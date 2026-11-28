@@ -365,6 +365,10 @@ public:
     // nullptr in mono mode - callers wanting stereo print must check.
     const float* getLastProcessedR() const noexcept { return lastProcessedR; }
     int getLastProcessedSamples() const noexcept { return lastProcessedSamples; }
+    // The last block ran no EQ or compressor: its source had been silent for
+    // the whole tail. A strip with a plug-in loaded still ran the plug-in, and
+    // the buffer above is the silence it handed over.
+    bool chainRestedLastBlock() const noexcept { return chainRested; }
 
     // inR == nullptr for mono. isMidi=true sources audio from the loaded
     // instrument plugin, ignoring inL/inR; trackMidi carries per-track
@@ -577,6 +581,7 @@ private:
     void relatchPdcIfDrained (float blockPeakAbs, int numSamples) noexcept;
     void drainPdcForSkip() noexcept;
     bool silentTailActive = false;
+    bool chainRested = false;
     std::int64_t silentTailInputSamples = 0;
     int silentTailQuietSamples = 0;
     int silentTailHoldSamples = 0;
@@ -662,6 +667,10 @@ private:
     // settled: the PDC delay, the oversampler's full FIR support and the
     // compressor stage's tail.
     std::int64_t silentTailDrainSamples() const noexcept;
+    // One block of the silent-tail count: true once the source has been
+    // silent for the tail's drain and the output quiet for the hold, when the
+    // chain rests. Leaves the gain smoothers where they are.
+    bool silentTailSettled (bool sourceSilent, int numSamples) noexcept;
 
     std::atomic<float> currentGrDb { 0.0f };
 #if DUSKSTUDIO_HAS_DUSK_DSP

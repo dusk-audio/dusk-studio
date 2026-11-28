@@ -2354,9 +2354,15 @@ ScenarioResult sunsetLandsWithAudio (ScenarioContext& ctx)
                 float noiseFloor = 0.0f;
                 for (std::int64_t i = noteAt - 512; i < noteAt - 64; ++i)
                     noiseFloor = std::max (noiseFloor, std::abs (synth[(std::size_t) i]));
+                // With no note the strip rests behind Sunset and plays exact
+                // silence, then wakes a few samples ahead of the note on
+                // Sunset's idle floor: the note starts where it clears the
+                // level the strip rests under, not the first sample that is
+                // not zero.
+                static constexpr float kRestFloor = 1.0e-5f;
                 std::int64_t onset = -1;
                 for (std::int64_t i = noteAt - 64; i < (std::int64_t) synth.size() && onset < 0; ++i)
-                    if (std::abs (synth[(std::size_t) i]) > 3.0f * noiseFloor)
+                    if (std::abs (synth[(std::size_t) i]) > 3.0f * std::max (noiseFloor, kRestFloor))
                         onset = i;
                 ctx.note (leg + ", 1x: Sunset reports " + std::to_string (latency) + " samples, impulse at "
                           + std::to_string (audioAt) + ", note starts at " + std::to_string (onset));

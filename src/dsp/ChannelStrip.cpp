@@ -12,6 +12,15 @@ namespace duskstudio
 namespace
 {
 constexpr float kHalfPi = 1.57079632679489661923f;
+// The level a strip's output has to fall to, after input that is exactly
+// silent, before its tail counts as over: -140 dBFS.
+constexpr float kTailSilence = 1.0e-7f;
+// A plug-in is seldom exactly silent: an analogue model idles on a noise floor
+// (the built-in synth's is near -110 dBFS). So behind a plug-in the strip goes
+// by its own meter's floor, -100 dBFS: the chain rests once both what the
+// plug-in hands over and what the chain makes of it read as nothing there. A
+// floor the EQ or the compressor lifts over that keeps the chain running.
+constexpr float kInsertSilence = 1.0e-5f;
 // What an unbound strip plays: a stage with no latency, so its compressor
 // stays out.
 const CompStageBlock kNoCompStage {};
@@ -609,6 +618,28 @@ const CompStageBlock& ChannelStrip::compStageBlock() const noexcept
 std::int64_t ChannelStrip::silentTailDrainSamples() const noexcept
 {
     return (std::int64_t) pdcAppliedSamples + 2 * osLatencySamples + compAlign.tailSamples();
+}
+
+bool ChannelStrip::silentTailSettled (bool sourceSilent, int numSamples) noexcept
+{
+    if (! sourceSilent)
+    {
+        silentTailActive = true;
+        silentTailInputSamples = 0;
+        silentTailQuietSamples = 0;
+        return false;
+    }
+    const std::int64_t requiredDrain = silentTailDrainSamples();
+    silentTailInputSamples = std::min (requiredDrain, silentTailInputSamples + numSamples);
+    if (silentTailActive && ! (silentTailInputSamples >= requiredDrain
+                               && silentTailQuietSamples >= silentTailHoldSamples))
+        return false;
+    silentTailActive = false;
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    currentGrDb.store (0.0f, std::memory_order_relaxed);
+   #endif
+    chainRested = true;
+    return true;
 }
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
@@ -1229,6 +1260,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     lastProcessedPtr = nullptr;
     lastProcessedR   = nullptr;
     lastProcessedSamples = 0;
+    chainRested = false;
     // Default the output meter to silence; the accumulate paths below overwrite
     // it with the real post-fader peak. Every early return after this (no input,
     // oversized block, not-passing skip, silent-input skip) then reads -inf
@@ -1330,6 +1362,17 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     // Input silence alone does not settle the downstream filters or console.
     const bool silentSkipEligible = isMidi ? ! hasLoadedMidiConsumer()
                                           : activeInsertMode == kInsertEmpty;
+    // A strip whose insert holds a plug-in runs it every block, so the
+    // plug-in keeps getting the block's MIDI (a note-off, a panic), and rests
+    // the chain after it on what the plug-in hands over instead of on the
+    // input. A hardware insert never rests: what comes back from outboard is
+    // not the strip's to call silent. Neither does a plug-in slot with nothing
+    // loaded, a frozen track (its chain is baked) or a freeze render, which
+    // takes every block.
+    const bool insertSkipEligible = ! silentSkipEligible && ! isFrozen && ! pingRequested
+                                 && hasLoadedMidiConsumer()
+                                 && (isMidi || (activeInsertMode == kInsertPlugin && req == kInsertPlugin))
+                                 && freezeCapL == nullptr && freezeCapR == nullptr;
     bool sourceSilent = false;
     if (silentSkipEligible)
     {
@@ -1342,30 +1385,14 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         const float peakL = peakAbs (inL, numSamples);
         const float peakR = (stereo && inR != nullptr) ? peakAbs (inR, numSamples) : 0.0f;
         sourceSilent = peakL <= 0.0f && peakR <= 0.0f;
-        if (! sourceSilent)
+        // Smoothers stay frozen once the audible tail has settled.
+        if (silentTailSettled (sourceSilent, numSamples))
         {
-            silentTailActive = true;
-            silentTailInputSamples = 0;
-            silentTailQuietSamples = 0;
-        }
-        else
-        {
-            const std::int64_t requiredDrain = silentTailDrainSamples();
-            silentTailInputSamples = std::min (requiredDrain, silentTailInputSamples + numSamples);
-            if (! silentTailActive || (silentTailInputSamples >= requiredDrain
-                                       && silentTailQuietSamples >= silentTailHoldSamples))
-            {
-                silentTailActive = false;
-                pdcSilentRun += numSamples;
-               #if DUSKSTUDIO_HAS_DUSK_DSP
-                currentGrDb.store (0.0f, std::memory_order_relaxed);
-               #endif
-                // Smoothers stay frozen once the audible tail has settled.
-                return;
-            }
+            pdcSilentRun += numSamples;
+            return;
         }
     }
-    else
+    else if (! insertSkipEligible)
     {
         silentTailActive = true;
         silentTailInputSamples = 0;
@@ -1528,8 +1555,22 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         // session's deepest-latency track on every downstream route.
         {
             const auto rng = findSignedMinMax (tempMono.data(), numSamples);
-            relatchPdcIfDrained (std::max (std::abs (rng.min), std::abs (rng.max)),
-                                  numSamples);
+            const float pk = std::max (std::abs (rng.min), std::abs (rng.max));
+            if (insertSkipEligible)
+                sourceSilent = pk <= kInsertSilence;
+            // Before the rest below, so a resting strip still takes a new
+            // delay and goes on reporting the one it will play at. What the
+            // strip calls silence is a silent gap to the delay too.
+            relatchPdcIfDrained (sourceSilent ? 0.0f : pk, numSamples);
+            if (insertSkipEligible)
+            {
+                if (silentTailSettled (sourceSilent, numSamples))
+                {
+                    lastProcessedPtr = tempMono.data();
+                    lastProcessedSamples = numSamples;
+                    return;
+                }
+            }
             // Skip PDC while freeze-capturing: the strip's delay-comp is an
             // inter-track alignment shift, not part of the track's audio. Baking
             // it in would double-apply it on frozen playback (which re-runs PDC),
@@ -1763,7 +1804,19 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             const auto rR = findSignedMinMax (R, numSamples);
             const float pk = std::max ({ std::abs (rL.min), std::abs (rL.max),
                                           std::abs (rR.min), std::abs (rR.max) });
-            relatchPdcIfDrained (pk, numSamples);
+            if (insertSkipEligible)
+                sourceSilent = pk <= kInsertSilence;
+            relatchPdcIfDrained (sourceSilent ? 0.0f : pk, numSamples);
+            if (insertSkipEligible)
+            {
+                if (silentTailSettled (sourceSilent, numSamples))
+                {
+                    lastProcessedPtr = L;
+                    lastProcessedR   = R;
+                    lastProcessedSamples = numSamples;
+                    return;
+                }
+            }
             // See the mono path: skip PDC while freeze-capturing so the baked WAV
             // is pre-PDC and frozen playback applies the alignment delay once.
             if (pdcAppliedSamples > 0 && freezeCapL == nullptr)
@@ -1818,13 +1871,13 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         lastProcessedSamples = numSamples;
     }
 
-    if (silentSkipEligible && sourceSilent && silentTailActive)
+    if ((silentSkipEligible || insertSkipEligible) && sourceSilent && silentTailActive)
     {
         const auto rangeL = findSignedMinMax (srcL, numSamples);
         const auto rangeR = findSignedMinMax (srcR, numSamples);
         const float peak = std::max ({ std::abs (rangeL.min), std::abs (rangeL.max),
                                       std::abs (rangeR.min), std::abs (rangeR.max) });
-        silentTailQuietSamples = peak <= 1.0e-7f
+        silentTailQuietSamples = peak <= (insertSkipEligible ? kInsertSilence : kTailSilence)
             ? std::min (silentTailHoldSamples, silentTailQuietSamples + numSamples) : 0;
     }
 

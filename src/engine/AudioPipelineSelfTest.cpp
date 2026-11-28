@@ -2350,7 +2350,8 @@ std::string AudioPipelineSelfTest::runPerfBenchmark (const std::string& label,
                                                       bool tapeOn, int oversamplingFactor,
                                                       int numWarmupBlocks, int numMeasureBlocks,
                                                       int workerCount, bool everyBlockToPool,
-                                                      int firstActiveTrack)
+                                                      int firstActiveTrack,
+                                                      bool instrumentTracks)
 {
     // Configure session for the requested load. prepareCleanState mutes
     // tracks 1..15 - un-mute the requested count and force a non-trivial
@@ -2382,7 +2383,11 @@ std::string AudioPipelineSelfTest::runPerfBenchmark (const std::string& label,
         s.hmGainDb.store    (eqEnabled ? 1.0f  : 0.0f, std::memory_order_relaxed);
         s.hfGainDb.store    (eqEnabled ? 2.0f  : 0.0f, std::memory_order_relaxed);
         session.track (t).inputMonitor.store (true, std::memory_order_relaxed);
+        if (instrumentTracks)
+            session.track (t).mode.store ((int) Track::Mode::Midi, std::memory_order_relaxed);
     }
+    if (instrumentTracks)
+        session.recomputeRtCounters();
     session.master().tapeEnabled.store (tapeOn, std::memory_order_relaxed);
     // tapeHQ is legacy - global oversampling factor is now the source of truth.
     session.master().tapeHQ.store      (false, std::memory_order_relaxed);
@@ -2394,6 +2399,29 @@ std::string AudioPipelineSelfTest::runPerfBenchmark (const std::string& label,
     if (workerCount >= 0)
         engine.setWorkerCountForTest (workerCount);
     engine.setPoolDispatchForcedForTest (everyBlockToPool);
+
+    // The built-in synth on every active track, with no note played: what a
+    // session of instrument tracks costs while nothing sounds.
+    const auto unloadInstruments = [this, instrumentTracks, firstActiveTrack, numActiveTracks]
+    {
+        if (! instrumentTracks) return;
+        for (int t = firstActiveTrack; t < firstActiveTrack + numActiveTracks; ++t)
+        {
+            engine.getStrip (t).unloadBuiltin();
+            session.track (t).mode.store ((int) Track::Mode::Mono, std::memory_order_relaxed);
+        }
+        session.recomputeRtCounters();
+    };
+    if (instrumentTracks)
+        for (int t = firstActiveTrack; t < firstActiveTrack + numActiveTracks; ++t)
+        {
+            std::string error;
+            if (! engine.getStrip (t).loadBuiltin ("dusk.builtin.synth", error))
+            {
+                unloadInstruments();
+                return label + ": (the built-in synth did not load: " + error + ")";
+            }
+        }
 
     // Per-input synthetic sine. Different freq per channel so each EQ band
     // sees real energy and the comp's detector isn't running on identical
@@ -2457,6 +2485,7 @@ std::string AudioPipelineSelfTest::runPerfBenchmark (const std::string& label,
 
     const auto pooled = (int) (engine.getPoolDispatchCount() - pooledAtMeasure);
     engine.setPoolDispatchForcedForTest (false);
+    unloadInstruments();
     if (times.empty())
         return label + ": (no measurement blocks)";
 
@@ -2580,6 +2609,12 @@ std::string AudioPipelineSelfTest::runPerfSuite()
                                        warm, meas));
         report.push_back ("");
     }
+
+    beginSection ("Idle instruments (48k/256, EQ + comp @1x)");
+    report.push_back (runPerfBenchmark ("16 instrument tracks, no notes              ",
+                                   48000.0, 256, 16, true, true, false, /*ox*/ 1,
+                                   warm, meas, /*workers*/ -1, false, 0, /*instruments*/ true));
+    report.push_back ("");
 
     // Multicore scaling: the heavy full-mixer config (the one that actually
     // saturates a core) at serial vs cores-2 workers. The two median figures
