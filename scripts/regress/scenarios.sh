@@ -1178,7 +1178,8 @@ bb_pipewire_clock_body() {
     local rc=0 case
     bb_wait_exit A 90 || rc=$?
     grep -E -- '^\[(PASS|FAIL|SKIP)\] device\.pipewire_' "$BB_SDIR/A.out" | sed 's/^/    /'
-    for case in device.pipewire_longer_cycle_keeps_playing device.pipewire_rate_change_follows \
+    for case in device.pipewire_longer_cycle_keeps_playing device.pipewire_longer_cycle_keeps_recording \
+        device.pipewire_rate_change_follows \
         device.pipewire_open_adopts_graph_rate device.pipewire_longer_cycle_keeps_mastering \
         device.pipewire_deferred_rate_change_follows device.pipewire_restart_reports_adopted_rate; do
         grep -qF -- "[PASS] ${case} " "$BB_SDIR/A.out" \

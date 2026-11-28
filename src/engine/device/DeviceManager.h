@@ -135,6 +135,9 @@ public:
     // Call before initialise(). Off Linux it is an unused no-op (the wrapper owns
     // its own juce backends and the native mock suite is Linux-only).
     void setDeviceTypesForTest (std::vector<std::unique_ptr<IODeviceType>> types);
+    // Test seam: back to the backends this build registers, enumerated afresh
+    // on next use, after a case that installed its own. No device may be open.
+    void restoreDeviceTypesForTest();
 
     // Test seam: drop the deliberate-change latch as a device coming up would.
     // A headless run holds no hardware, so the latch an explicit closeDevice

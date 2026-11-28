@@ -730,8 +730,18 @@ void DeviceManager::notifyChange() { impl->fireListeners(); }
 
 void DeviceManager::setDeviceTypesForTest (std::vector<std::unique_ptr<IODeviceType>> types)
 {
+    // The type in use goes with the set it came from.
+    impl->currentType = nullptr;
     impl->types = std::move (types);
     impl->backendsRegistered = true;
+}
+
+void DeviceManager::restoreDeviceTypesForTest()
+{
+    impl->currentType = nullptr;
+    impl->currentSetup = DeviceSetup{};
+    impl->types.clear();
+    impl->backendsRegistered = false;
 }
 
 void DeviceManager::clearDeviceChangePendingForTest() noexcept
