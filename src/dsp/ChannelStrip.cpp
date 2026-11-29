@@ -674,7 +674,10 @@ void ChannelStrip::countCompressorTail (int numSamples) noexcept
 
 bool ChannelStrip::silentTailSettled (bool sourceSilent, int numSamples) noexcept
 {
-    if (! sourceSilent)
+    // The plug-in takes a moved setting in over a ramp, and a mode over a duck
+    // that mutes it: in a silence it runs through from here, at rest or
+    // already in its tail, not on the next phrase.
+    if (! sourceSilent || compressorSettingsMoved())
     {
         restartSilentTail();
         return false;
@@ -683,13 +686,6 @@ bool ChannelStrip::silentTailSettled (bool sourceSilent, int numSamples) noexcep
     {
         // Count this block only when the delay lines will actually process it.
         silentTailInputSamples = std::min (silentTailDrainSamples(), silentTailInputSamples + numSamples);
-        return false;
-    }
-    if (compressorSettingsMoved())
-    {
-        // The plug-in takes a moved setting in over a ramp, and a mode over a
-        // duck that mutes it: in this silence, not on the next phrase.
-        restartSilentTail();
         return false;
     }
     silentTailActive = false;

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <random>
 #include <string>
 #include <system_error>
@@ -153,6 +154,9 @@ float worstGap (const std::vector<float>& aL, const std::vector<float>& aR,
     float gap = 0.0f;
     for (std::size_t i = 0; i < aL.size(); ++i)
     {
+        // std::max passes a NaN over.
+        if (! std::isfinite (aL[i] + aR[i] + bL[i] + bR[i]))
+            return std::numeric_limits<float>::infinity();
         gap = std::max ({ gap, std::abs (aL[i] - bL[i]), std::abs (aR[i] - bR[i]) });
         peakB = std::max ({ peakB, std::abs (bL[i]), std::abs (bR[i]) });
     }
@@ -320,6 +324,31 @@ TEST_CASE ("A strip whose compressor's mode moved while it rested meets the next
     const auto out = stripPhrases (Source::Track, false, 5.0, true, ModeMove { 2, 0, 2.5 });
     requireLikeKept (out, 0.0f);
     REQUIRE (out.restedBeforeMove);
+    REQUIRE (out.restedToTheEnd);
+}
+
+TEST_CASE ("A strip whose compressor's mode moved in its tail takes the switch before it rests",
+           "[channel-strip][rest][compressor]")
+{
+    // Six seconds into FET's settle the count is past the second the VCA and
+    // Opto ask for. The switch starts the settle again, so the strip runs the
+    // plug-in's duck out in the silence and rests a second later.
+    const int to = GENERATE (2, 0);
+    const auto out = stripPhrases (Source::Track, false, 8.0, true, ModeMove { 1, to, 6.0 });
+    requireLikeKept (out, 0.0f);
+    REQUIRE_FALSE (out.restedBeforeMove);
+    REQUIRE (out.restedAt >= secondsToBlocks (6.9));
+    REQUIRE (out.restedToTheEnd);
+}
+
+TEST_CASE ("A strip rests on its compressor's release, not on a time since the phrase",
+           "[channel-strip][rest][compressor]")
+{
+    // Opto lets go over about six seconds, far longer than the second it
+    // settles for: a strip resting on the settle alone would freeze it there.
+    const auto out = stripPhrases (Source::Track, false, 10.0, true, ModeMove { 0, -1, 0.0 });
+    requireLikeKept (out, 0.02f);
+    REQUIRE (out.restedAt >= secondsToBlocks (5.0));
     REQUIRE (out.restedToTheEnd);
 }
 

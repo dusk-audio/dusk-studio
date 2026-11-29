@@ -209,8 +209,9 @@ canonical source.
   instrument tracks with no notes playing cost the audio thread under a third
   of what they did. A compressor that has been working runs on through the
   silence until it has let go, so the next phrase meets it as it does in the
-  plug-in: a second or two in Opto and VCA, up to about twenty seconds in
-  FET. The same holds for an audio track between regions and for a bus.
+  plug-in: about a second and a half in VCA, seven or eight in Opto and up
+  to about twenty in FET. The same holds for an audio track between regions
+  and for a bus.
 - **Hidden views rest.** The tape strip while the timeline is collapsed, the
   MASTERING page and its overview while another stage shows, and the
   transport bar's display on the stages that do not show it stop their
