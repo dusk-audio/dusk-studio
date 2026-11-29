@@ -20,7 +20,8 @@ case "$beta_format" in
     *) printf 'Usage: %s [app] [LV2|CLAP]\n' "$0" >&2; exit 2 ;;
 esac
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/dusk-plugin-picker.XXXXXX")"
-trap 'xvfb_session_stop; sandbox_remove "$scratch"' EXIT
+trap 'xvfb_session_stop; null_audio_stop; sandbox_remove "$scratch"' EXIT
+null_audio_start || true
 
 for attempt in 1 2 3; do
     run_dir="$scratch/$attempt"

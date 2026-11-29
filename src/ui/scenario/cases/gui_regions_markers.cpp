@@ -265,10 +265,18 @@ std::optional<ScenarioResult> runMiniTimelineMarkers (GuiHost& host, ScenarioCon
         ctx.expect (! host.clickMiniMarker (0), "covered mini timeline still accepts native input");
         ctx.expect (host.inputAudioSettings ("escape"), "could not dismiss audio settings");
     } });
-    steps->push_back ({ 350, [&host, &ctx]
-    { ctx.expect (host.clickMiniMarker (1), "mini timeline did not reopen after the modal closed"); } });
-    steps->push_back ({ 200, [&ctx, &session, &transport]
-    { ctx.expect (transport.getPlayhead() == session.getMarkers()[1].timelineSamples, "reopened marker did not seek"); } });
+    const auto markerReady = [&host]
+    {
+        const auto rows = host.miniMarkerPaint();
+        return host.modalStackEmpty() && rows.size() > 1 && rows[1].labelWidth > 0
+            && host.panelFrames ("mini-timeline").value_or (0) >= 2;
+    };
+    const auto markerReached = [&session, &transport]
+    { return session.getMarkers().size() > 1 && transport.getPlayhead() == session.getMarkers()[1].timelineSamples; };
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickMiniMarker (1), "reopened marker did not accept a click"); },
+    markerReady, "mini timeline did not repaint its markers after the modal closed" });
+    steps->push_back ({ 0, [] {}, markerReached, "reopened marker did not seek" });
     steps->push_back ({ 150, [&host] { host.setTimelineShown (true); } });
     steps->push_back ({ 200, [&host, &ctx]
     {
@@ -299,13 +307,10 @@ std::optional<ScenarioResult> runMiniTimelineMarkers (GuiHost& host, ScenarioCon
         ctx.expect (! host.clickMiniMarker (0), "mini timeline accepts native input behind the alert");
         ctx.expect (host.pressPeerKey ("escape"), "the covering alert did not accept Escape");
     } });
-    steps->push_back ({ 350, [&host, &ctx]
-    {
-        ctx.expect (host.modalStackEmpty(), "Escape left the covering alert open");
-        ctx.expect (host.clickMiniMarker (1), "mini timeline did not reopen after the alert");
-    } });
-    steps->push_back ({ 200, [&ctx, &session, &transport]
-    { ctx.expect (transport.getPlayhead() == session.getMarkers()[1].timelineSamples, "reopened marker did not seek after the alert"); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickMiniMarker (1), "reopened marker did not accept a click after the alert"); },
+    markerReady, "mini timeline did not repaint its markers after the alert" });
+    steps->push_back ({ 0, [] {}, markerReached, "reopened marker did not seek after the alert" });
 
     // The strip rereads the regions only when the session counts an edit, as
     // every region edit, its undo and its redo do, and then at once.
@@ -991,9 +996,8 @@ std::optional<ScenarioResult> runMarkerGestures (GuiHost& host, ScenarioContext&
     auto& markers = ctx.session().getMarkers();
     auto& transport = ctx.engine().getTransport();
     const auto named = host.tapeRulerSample (0.3f);
-    const auto dropped = host.tapeRulerSample (0.6f);
     const auto unnamed = host.tapeRulerSample (0.2f);
-    if (named <= unnamed || dropped <= named) return ScenarioResult::fail ("tape ruler geometry unavailable");
+    if (named <= unnamed) return ScenarioResult::fail ("tape ruler geometry unavailable");
     auto steps = std::make_shared<std::vector<Step>>();
     const auto type = [&host, &ctx] (const std::string& text)
     {
@@ -1016,11 +1020,18 @@ std::optional<ScenarioResult> runMarkerGestures (GuiHost& host, ScenarioContext&
     {
         ctx.expect (host.modalStackEmpty() && markers.size() == 1 && markers.front().name == "chorus",
                     "typing in the naming prompt did not name the marker");
+        if (markers.size() != 1) return;
+        const auto from = markers.front().timelineSamples;
+        const auto dropped = host.tapeRulerSample (0.6f);
+        if (! ctx.expect (dropped > from, "the marker drag has no forward destination")) return;
         ctx.expect (host.dragTapeMarker (0, 0.6f), "the marker pill did not take a drag");
+        ctx.expect (markers.size() == 1 && markers.front().timelineSamples == dropped,
+                    "dragging the pill from " + std::to_string (from) + " did not reach sample "
+                        + std::to_string (dropped) + " (marker at "
+                        + (markers.empty() ? std::string ("none") : std::to_string (markers.front().timelineSamples)) + ")");
     } });
-    steps->push_back ({ 300, [&host, &ctx, &markers, dropped]
+    steps->push_back ({ 300, [&host, &ctx]
     {
-        ctx.expect (markers.size() == 1 && markers.front().timelineSamples == dropped, "dragging the pill did not move the marker");
         ctx.expect (host.clickTapeMarker (0, true), "the marker pill did not take a right-click");
     } });
     steps->push_back ({ 200, [&host, &ctx]
