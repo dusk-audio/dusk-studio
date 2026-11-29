@@ -2023,6 +2023,8 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
             "${DUSK_PLUGINS_PATH}/plugins/DuskVerb/core/DuskVerbDSP.cpp"
             "${DUSK_PLUGINS_PATH}/plugins/DuskVerb/core/DuskVerbPresetEngineConfig.cpp"
             "${DUSK_PLUGINS_PATH}/plugins/DuskVerb/core/dsp/NonLinBurstEngine.cpp"
+            "${DUSK_PLUGINS_PATH}/plugins/DuskVerb/core/dsp/AuditoriumTail.cpp"
+            "${DUSK_PLUGINS_PATH}/plugins/DuskVerb/core/dsp/SectionReverbEngine.cpp"
             ${_duskstudio_duskverb_2_engine_sources})
         set(_duskstudio_duskverb_2_generated_dir
             "${CMAKE_CURRENT_BINARY_DIR}/generated/duskverb-2")

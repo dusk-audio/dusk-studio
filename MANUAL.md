@@ -1908,11 +1908,11 @@ The controls are applied in the order polarity, width, mono, gain. Every one of 
 
 ### DuskVerb 2
 
-Dusk Audio's DuskVerb 2 plug-in is Dusk Studio's built-in reverb. Its engine menu offers thirteen plate, room, chamber, hall, spring, gated, reverse, shimmer and nonlinear engines, which run on the plug-in's own DSP and editor, so a setting sounds the same here as in the plug-in. Controls change labels or availability where an engine needs them; click **?** in the editor for its complete engine-specific reference.
+Dusk Audio's DuskVerb 2 plug-in is Dusk Studio's built-in reverb. Its engine menu offers twenty-one plate, room, chamber, hall, auditorium, spring, gated, reverse, shimmer and nonlinear engines, which run on the plug-in's own DSP and editor, so a setting sounds the same here as in the plug-in. Controls change labels or availability where an engine needs them; click **?** in the editor for its complete engine-specific reference.
 
 | Section | Controls and ranges | What they do |
 |---|---|---|
-| Engine | **Algorithm**: 13 engines | Chooses the reverb topology. |
+| Engine | **Algorithm**: 21 engines | Chooses the reverb topology. |
 | Input | **Pre-Delay**: 0 to 250 ms; **Pre-Delay Sync**: Free, 1/32, 1/16, 1/8, 1/4, 1/2 or 1/1; **Saturation**: 0 to 100% | Separates the source from the tail, optionally follows session tempo, and adds colour before the reverb. |
 | Filter | **Low Cut**: 5 to 500 Hz; **High Cut**: 1 to 20 kHz; **Mono Below**: 20 to 300 Hz; **Mono Depth**: 0 to 100% | Shapes what reaches the reverb and controls the low-frequency stereo content. |
 | Decay / Size | **Decay**: 0.2 to 30 s; **Size**: 0 to 100% | Sets the tail length and scale of the selected space. |
@@ -1921,7 +1921,7 @@ Dusk Audio's DuskVerb 2 plug-in is Dusk Studio's built-in reverb. Its engine men
 | Damping | **Bass Multiply**, **Mid Multiply**: 0.3 to 2.5; **Treble Multiply**: 0.1 to 1.5; **Low Crossover**: 200 Hz to 4 kHz; **High Crossover**: 1 to 12 kHz | Shapes how long different frequency bands decay. |
 | Modulation | **Depth**: 0 to 100%; **Rate**: 0.1 to 10 Hz | Adds movement to the tail, with engine-specific labels where applicable. |
 | Macro | **Tone**: −1 to +1; **Character**, **Duck**: 0 to 100% | Provides broad dark-to-bright, movement/grit and wet-ducking adjustments. |
-| Holds and modes | **Freeze**, **Gate**, **Tonal Correction**: Off / On | Freeze holds the tail, and is hidden on the Reverse and Nonlinear engines, which have no tail loop to hold. Gate and Tonal Correction appear on the engines that support them. |
+| Holds and modes | **Freeze**, **Gate**, **Tonal Correction**: Off / On | Freeze holds the tail, and is hidden on the engines that have no tail loop to hold: Reverse, Nonlinear, Room, Chamber II, Vintage Plate II, Hall II, Studio Plate, Modulated Hall and Auditorium. Gate and Tonal Correction appear on the engines that support them. |
 
 DuskVerb 2 keeps the plug-in's own defaults everywhere. Its first factory preset has **Mix (Dry / Wet) at 35%**, so a freshly loaded instance is audible. On an aux lane, turn on **Bus Mode** for a 100% wet return. **MIX LOCK**, under the **BUS** switch, keeps Dry / Wet and Bus Mode where they are when you recall a preset or **INIT**, so a return stays fully wet while you audition presets. **A** and **B** still bring back the complete sound. Its setting is saved with the session.
 

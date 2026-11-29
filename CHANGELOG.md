@@ -139,14 +139,21 @@ canonical source.
   with each band on the marking that plays where it played, or at the end of
   its knob when no marking reaches that far.
 - **Built-in units at their plug-ins' released versions.** DuskVerb 2, Tape
-  Echo 2, Tape Machine 2 and Sunset now build from DuskVerb 2 1.0.2, Tape
-  Echo 2 1.0.9, Tape Machine 2 1.0.13 and Sunset Circuits 1.1.0. DuskVerb 2
-  gains a **Nonlinear** engine with four presets of its own and **MIX LOCK**,
-  which keeps Dry / Wet and Bus Mode where they are when a preset or **INIT**
-  is recalled; its editor is smaller, and **FREEZE** is hidden on the Reverse
-  and Nonlinear engines, which have no tail to hold. Tape Echo 2 gains a
-  **NOISE** knob, which raises its hum and hiss by up to 60 dB, and a **HUM**
-  switch for 60 or 50 Hz mains. Sunset reports the same 13 samples of latency
+  Echo 2, Tape Machine 2 and Sunset now build from DuskVerb 2 1.1.0, Tape
+  Echo 2 1.1.0, Tape Machine 2 1.0.13 and Sunset Circuits 1.1.0. DuskVerb 2
+  gains nine engines, **Nonlinear**, **Room**, **Chamber II**, **Vintage
+  Plate II**, **Hall II**, **Compact Plate**, **Studio Plate**, **Modulated
+  Hall** and **Auditorium**, four Nonlinear presets, 21 factory programs in
+  seven new families, and **MIX LOCK**, which keeps Dry / Wet and Bus Mode
+  where they are when a preset or **INIT** is recalled. Ten of its earlier
+  factory presets play on the new engines and it uses less CPU. Its editor
+  is smaller, and **FREEZE** shows only on the engines that have a tail to
+  hold: it is hidden on Reverse, Nonlinear and every new engine but Compact
+  Plate. Tape Echo 2 gains a **NOISE** knob, which raises its hum and hiss by
+  up to 60 dB, and a **HUM** switch for 60 or 50 Hz mains. Its echo, tape and
+  spring reverb are refit to measurements of the original unit and it needs
+  about a third of the CPU: a session that uses it opens with the same
+  settings and sounds different. Sunset reports the same 13 samples of latency
   at every **Oversampling** setting, where it reported none at 1x and more at
   4x than at 2x. The DuskVerb 2 and Tape Echo 2 editors show the version that
   is built in, where they showed 0.1.0 and 1.0.1 whatever it was. Tape
