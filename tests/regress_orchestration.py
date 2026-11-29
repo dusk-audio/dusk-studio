@@ -1865,7 +1865,8 @@ leg_bb_pipewire_clock
     clock_app = clock_env_root / "app"
     clock_app.write_text("#!/bin/bash\n[[ ! -v PIPEWIRE_REMOTE ]] || exit 92\n" +
                         "printf '[PASS] device.pipewire_%s (fixture)\\n' " +
-                        "longer_cycle_keeps_playing rate_change_follows open_adopts_graph_rate " +
+                        "longer_cycle_keeps_playing longer_cycle_keeps_recording rate_change_follows " +
+                        "open_adopts_graph_rate " +
                         "longer_cycle_keeps_mastering deferred_rate_change_follows restart_reports_adopted_rate\n")
     clock_app.chmod(0o755)
     result = subprocess.run(["bash", "-c", r'''

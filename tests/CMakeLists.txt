@@ -117,6 +117,7 @@ add_executable(dusk-studio-tests
     clap_editor_lifecycle.cpp
     panic_probe_fixtures.cpp
     plugin_state_diagnostics.cpp
+    channel_strip_insert_rest.cpp
     channel_strip_midi_gate.cpp
     channel_strip_will_run_chain.cpp
     channel_strip_hardware_insert_lanes.cpp

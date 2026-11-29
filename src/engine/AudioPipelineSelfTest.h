@@ -148,7 +148,8 @@ private:
                                     int numWarmupBlocks, int numMeasureBlocks,
                                     int workerCount = -1,
                                     bool everyBlockToPool = false,
-                                    int firstActiveTrack = 0);
+                                    int firstActiveTrack = 0,
+                                    bool instrumentTracks = false);
 
     struct PerfRow
     {
