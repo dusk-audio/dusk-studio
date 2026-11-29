@@ -73,6 +73,7 @@ public:
 
     void clear()               noexcept { data.clear(); }
     bool isEmpty()       const noexcept { return data.empty(); }
+    std::size_t remainingBytes() const noexcept { return capBytes > data.size() ? capBytes - data.size() : 0; }
 
     // Reserves capacity AND caps it: once reserved, addEvent never grows past
     // `n` bytes - it drops events that would exceed the cap instead of

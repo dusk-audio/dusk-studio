@@ -2368,6 +2368,7 @@ std::string AudioPipelineSelfTest::runPerfBenchmark (const std::string& label,
     const int oxClamped = (oversamplingFactor == 2 || oversamplingFactor == 4) ? oversamplingFactor : 1;
     session.oversamplingFactor.store (oxClamped, std::memory_order_relaxed);
 
+    std::array<bool, Session::kNumTracks> previousEq {};
     for (int t = firstActiveTrack; t < firstActiveTrack + numActiveTracks; ++t)
     {
         auto& s = session.track (t).strip;
@@ -2384,7 +2385,10 @@ std::string AudioPipelineSelfTest::runPerfBenchmark (const std::string& label,
         s.hfGainDb.store    (eqEnabled ? 2.0f  : 0.0f, std::memory_order_relaxed);
         session.track (t).inputMonitor.store (true, std::memory_order_relaxed);
         if (instrumentTracks)
+        {
+            previousEq[(size_t) t] = s.eqEnabled.exchange (eqEnabled, std::memory_order_relaxed);
             session.track (t).mode.store ((int) Track::Mode::Midi, std::memory_order_relaxed);
+        }
     }
     if (instrumentTracks)
         session.recomputeRtCounters();
@@ -2402,12 +2406,13 @@ std::string AudioPipelineSelfTest::runPerfBenchmark (const std::string& label,
 
     // The built-in synth on every active track, with no note played: what a
     // session of instrument tracks costs while nothing sounds.
-    const auto unloadInstruments = [this, instrumentTracks, firstActiveTrack, numActiveTracks]
+    const auto unloadInstruments = [this, instrumentTracks, firstActiveTrack, numActiveTracks, &previousEq]
     {
         if (! instrumentTracks) return;
         for (int t = firstActiveTrack; t < firstActiveTrack + numActiveTracks; ++t)
         {
             engine.getStrip (t).unloadBuiltin();
+            session.track (t).strip.eqEnabled.store (previousEq[(size_t) t], std::memory_order_relaxed);
             session.track (t).mode.store ((int) Track::Mode::Mono, std::memory_order_relaxed);
         }
         session.recomputeRtCounters();
@@ -2609,6 +2614,12 @@ std::string AudioPipelineSelfTest::runPerfSuite()
                                        warm, meas));
         report.push_back ("");
     }
+
+    beginSection ("Idle instruments (48k/256, EQ bypassed, comp @1x)");
+    report.push_back (runPerfBenchmark ("16 instrument tracks, no notes              ",
+                                   48000.0, 256, 16, false, true, false, /*ox*/ 1,
+                                   warm, meas, /*workers*/ -1, false, 0, /*instruments*/ true));
+    report.push_back ("");
 
     beginSection ("Idle instruments (48k/256, EQ + comp @1x)");
     report.push_back (runPerfBenchmark ("16 instrument tracks, no notes              ",

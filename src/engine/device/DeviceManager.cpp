@@ -736,14 +736,6 @@ void DeviceManager::setDeviceTypesForTest (std::vector<std::unique_ptr<IODeviceT
     impl->backendsRegistered = true;
 }
 
-void DeviceManager::restoreDeviceTypesForTest()
-{
-    impl->currentType = nullptr;
-    impl->currentSetup = DeviceSetup{};
-    impl->types.clear();
-    impl->backendsRegistered = false;
-}
-
 void DeviceManager::clearDeviceChangePendingForTest() noexcept
 {
     impl->deviceChangePending.store (false, std::memory_order_release);

@@ -429,7 +429,6 @@ void DeviceManager::notifyChange() { impl->fireListeners(); }
 
 // The native mock suite is Linux-only; off Linux this seam is never referenced.
 void DeviceManager::setDeviceTypesForTest (std::vector<std::unique_ptr<IODeviceType>>) {}
-void DeviceManager::restoreDeviceTypesForTest() {}
 
 void DeviceManager::clearDeviceChangePendingForTest() noexcept
 {

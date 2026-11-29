@@ -482,6 +482,32 @@ TEST_CASE ("MidiCollector ends, and does not start, notes left over from blocks 
     CHECK (later[0].key == 67);
 }
 
+TEST_CASE ("MidiCollector preserves a missed release when the next block is full", "[midi][collector]")
+{
+    const bool split = GENERATE (false, true);
+    MidiCollector collector;
+    collector.reset (48000.0, 0.0);
+    dusk::MidiBuffer out;
+    out.reserveBytes (dusk::kMidiBlockBytes);
+    addNote (collector, true, 60, 1.0);
+    addNote (collector, false, 60, 18.0);
+    collector.removeNextSubBlock (out, 512, { 0, 1024, 1 }, 1024.0 / 48.0);
+    REQUIRE (placed (out) == std::vector<Placed> { { kOn, 48 } });
+
+    // The timestamp and length leave this much payload in a full input ring.
+    std::vector<std::uint8_t> dump (dusk::kMidiBlockBytes - sizeof (double) - sizeof (std::int32_t), 0);
+    dump.front() = 0xf0;
+    dump.back() = 0xf7;
+    REQUIRE (collector.addMessage (dump.data(), (int) dump.size(), 22.0));
+    out.clear();
+    const dusk::MidiCyclePlace place { 0, split ? 1024 : 512, 2 };
+    collector.removeNextSubBlock (out, 512, place, (1024.0 + place.samples) / 48.0);
+    REQUIRE (placed (out) == std::vector<Placed> { { kOff, 0 } });
+    out.clear();
+    collector.removeNextSubBlock (out, 512, { 0, 512, 3 }, 64.0);
+    REQUIRE (placed (out) == std::vector<Placed> { { 0xf0, 0 } });
+}
+
 // A cycle played to its end leaves nothing behind for a later one.
 TEST_CASE ("MidiCollector keeps nothing of a cycle it played in full", "[midi][collector]")
 {
