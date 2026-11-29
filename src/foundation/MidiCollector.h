@@ -183,35 +183,49 @@ public:
     void removeNextSubBlock (dusk::MidiBuffer& out, int numSamples,
                              const MidiCyclePlace& place, double nowMs) noexcept
     {
-        if (place.samples <= numSamples)
-        {
+        const bool whole = place.samples <= numSamples;
+        const int offset = whole ? 0 : place.offset;
+        if (offset <= 0 || place.serial != heldCycle)
             releaseHeld (out, heldEnd);
+        if (whole && out.isEmpty())
+        {
             removeNextBlock (out, numSamples, nowMs);
             return;
         }
-        if (place.offset <= 0 || place.serial != heldCycle)
-            releaseHeld (out, heldEnd);
-        if (place.offset <= 0)
+        if (offset <= 0)
         {
-            removeNextBlock (cycle, place.samples, nowMs);
+            heldEnd = whole ? numSamples : place.samples;
+            removeNextBlock (cycle, heldEnd, nowMs);
             heldCycle = place.serial;
-            heldEnd = place.samples;
         }
         if (numSamples <= 0) return;
 
         // This cycle's blocks that never ran, then this block's own events.
-        const int taken = cycleTaken;
-        releaseHeld (out, place.offset, false);
+        releaseHeld (out, offset, false);
+        // If the recovered events leave too little room for this block,
+        // keep it in the cycle. Its releases are then owed on the next call.
+        if (! out.isEmpty())
+        {
+            auto room = out.remainingBytes();
+            for (const auto meta : cycle)
+            {
+                if (meta.samplePosition < cycleTaken || meta.samplePosition >= offset + numSamples
+                    || ! out.fitsWhenEmpty (meta.numBytes)) continue;
+                const auto bytes = MidiBuffer::recordBytes (meta.numBytes);
+                if (bytes > room) return;
+                room -= bytes;
+            }
+        }
         bool overCap = false;
         for (const auto meta : cycle)
         {
-            const int pos = meta.samplePosition - place.offset;
-            if (meta.samplePosition < taken || pos < 0 || pos >= numSamples) continue;
+            const int pos = meta.samplePosition - offset;
+            if (meta.samplePosition < cycleTaken || pos >= numSamples) continue;
             if (! out.addEvent (meta.data, meta.numBytes, pos) && out.fitsWhenEmpty (meta.numBytes))
                 overCap = true;
         }
         if (overCap) out.clear();
-        cycleTaken = std::max (taken, place.offset + numSamples);
+        cycleTaken = std::max (cycleTaken, offset + numSamples);
     }
 
 private:

@@ -6,15 +6,9 @@
 #include "../../audiofile/FileWriter.h"
 #include "../../device/DeviceManager.h"
 #include "../../device/IODevice.h"
-#include "../../device/IODeviceCallback.h"
-#include "../../device/IODeviceType.h"
 #include "../../../session/Session.h"
-#if defined(DUSKSTUDIO_HAS_PIPEWIRE)
- #include "../../pipewire/PipeWireAudioIODeviceType.h"
-#endif
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -408,144 +402,25 @@ std::optional<ScenarioResult> longerCycleKeepsMastering (ScenarioContext& ctx)
 }
 
 #if defined(DUSKSTUDIO_HAS_PIPEWIRE)
-// The owned graph's input is silence, and silence cannot show a gap. These
-// stand between the PipeWire device and the engine and hand the engine a
-// sawtooth that counts samples instead, block after block as the device
-// delivers them, so a take read back says whether every block arrived once.
-// The period is a prime: no run of dropped or repeated blocks is a whole
-// number of periods long.
-constexpr int kSawPeriod = 251;
-constexpr int kSawMaxBlock = 8192;
-constexpr int kSawMaxChannels = 32;
-
-float sawAt (std::uint64_t sample) { return 0.5f * (float) (sample % kSawPeriod) / (float) kSawPeriod; }
-
-class SawInput final : public device::IODeviceCallback
+// Consecutive samples of a sine satisfy this recurrence at any starting phase.
+void checkRecordingTone (ScenarioContext& ctx, const std::vector<float>& samples, double rate)
 {
-public:
-    void audioDeviceIOCallback (const float* const* inputs, int numInputs, float* const* outputs,
-                                int numOutputs, int samples, const device::CallbackContext& context) override
+    const double coefficient = 2.0 * std::cos (2.0 * 3.141592653589793 * 440.0 / rate);
+    float peak = 0.0f;
+    for (std::size_t i = 0; i < samples.size(); ++i)
     {
-        if (samples > kSawMaxBlock || numInputs > kSawMaxChannels)
+        peak = std::max (peak, std::abs (samples[i]));
+        if (i < 2) continue;
+        const double expected = coefficient * samples[i - 1] - samples[i - 2];
+        if (! (std::abs (samples[i] - expected) < 1.0e-4))
         {
-            oversized.store (true, std::memory_order_relaxed);
-            target->audioDeviceIOCallback (inputs, numInputs, outputs, numOutputs, samples, context);
+            ctx.expect (false, "capture tone discontinuity at sample " + std::to_string (i)
+                              + ": expected " + std::to_string (expected)
+                              + ", got " + std::to_string (samples[i]));
             return;
         }
-        for (int i = 0; i < samples; ++i)
-            saw[(std::size_t) i] = sawAt (counted + (std::uint64_t) i);
-        counted += (std::uint64_t) samples;
-        std::array<const float*, kSawMaxChannels> channels;
-        channels.fill (saw.data());
-        target->audioDeviceIOCallback (channels.data(), numInputs, outputs, numOutputs, samples, context);
     }
-    void audioDeviceAboutToStart (device::IODevice*) override { target->audioDeviceAboutToStart (shown); }
-    void audioDeviceStopped() override                        { target->audioDeviceStopped(); }
-    void audioDeviceError (const std::string& message) override { target->audioDeviceError (message); }
-
-    // Set before the stream starts, read on the device thread.
-    device::IODeviceCallback* target = nullptr;
-    device::IODevice* shown = nullptr;
-    std::atomic<bool> oversized { false };
-
-private:
-    std::array<float, kSawMaxBlock> saw {};
-    std::uint64_t counted = 0;   // device thread only
-};
-
-class SawDevice final : public device::IODevice
-{
-public:
-    explicit SawDevice (std::unique_ptr<device::IODevice> real) : inner (std::move (real)) {}
-
-    std::string getName() const override                      { return inner->getName(); }
-    std::vector<std::string> getOutputChannelNames() override { return inner->getOutputChannelNames(); }
-    std::vector<std::string> getInputChannelNames() override  { return inner->getInputChannelNames(); }
-    std::vector<double> getAvailableSampleRates() override    { return inner->getAvailableSampleRates(); }
-    std::vector<int> getAvailableBufferSizes() override       { return inner->getAvailableBufferSizes(); }
-    int getDefaultBufferSize() override                       { return inner->getDefaultBufferSize(); }
-    std::string open (const device::ChannelSet& ins, const device::ChannelSet& outs, double rate, int block) override
-    {
-        return inner->open (ins, outs, rate, block);
-    }
-    void close() override  { inner->close(); }
-    bool isOpen() override { return inner->isOpen(); }
-    void start (device::IODeviceCallback* callback) override
-    {
-        input.target = callback;
-        input.shown = this;
-        inner->start (&input);
-    }
-    void stop() override      { inner->stop(); }
-    bool isPlaying() override { return inner->isPlaying(); }
-    std::string getLastError() override       { return inner->getLastError(); }
-    int getCurrentBufferSizeSamples() override { return inner->getCurrentBufferSizeSamples(); }
-    double getCurrentSampleRate() override     { return inner->getCurrentSampleRate(); }
-    int getCurrentBitDepth() override          { return inner->getCurrentBitDepth(); }
-    device::ChannelSet getActiveOutputChannels() const override { return inner->getActiveOutputChannels(); }
-    device::ChannelSet getActiveInputChannels() const override  { return inner->getActiveInputChannels(); }
-    int getOutputLatencyInSamples() override { return inner->getOutputLatencyInSamples(); }
-    int getInputLatencyInSamples() override  { return inner->getInputLatencyInSamples(); }
-    int getXRunCount() const noexcept override { return inner->getXRunCount(); }
-    device::DeviceClock getMovedClock() const override { return inner->getMovedClock(); }
-
-    std::unique_ptr<device::IODevice> inner;
-    SawInput input;
-};
-
-class SawType final : public device::IODeviceType
-{
-public:
-    std::string getTypeName() const override { return inner.getTypeName(); }
-    void scanForDevices() override           { inner.scanForDevices(); }
-    std::vector<std::string> getDeviceNames (bool wantInputNames) const override { return inner.getDeviceNames (wantInputNames); }
-    int getDefaultDeviceIndex (bool forInput) const override { return inner.getDefaultDeviceIndex (forInput); }
-    int getIndexOfDevice (device::IODevice* opened, bool asInput) const override
-    {
-        auto* saw = dynamic_cast<SawDevice*> (opened);
-        return inner.getIndexOfDevice (saw != nullptr ? saw->inner.get() : opened, asInput);
-    }
-    std::unique_ptr<device::IODevice> createDevice (const std::string& output, const std::string& input) override
-    {
-        auto real = inner.createDevice (output, input);
-        if (real == nullptr) return nullptr;
-        return std::make_unique<SawDevice> (std::move (real));
-    }
-    bool clockSetByGraph() const override { return inner.clockSetByGraph(); }
-
-private:
-    PipeWireAudioIODeviceType inner;
-};
-
-// What the take of a sawtooth input holds: how many samples do not follow the
-// one before them, and where the first is.
-struct SawRead
-{
-    std::int64_t frames = 0, breaks = 0, firstBreak = -1;
-    float peak = 0.0f, before = 0.0f, after = 0.0f;
-};
-
-SawRead readSaw (const std::vector<float>& take)
-{
-    static constexpr float kStep = 0.5f / (float) kSawPeriod;
-    static constexpr float kWrap = kStep - 0.5f;
-    static constexpr float kTolerance = 5.0e-5f;
-    SawRead read;
-    read.frames = (std::int64_t) take.size();
-    for (std::size_t i = 0; i < take.size(); ++i)
-    {
-        read.peak = std::max (read.peak, std::abs (take[i]));
-        if (i == 0) continue;
-        const float rise = take[i] - take[i - 1];
-        if (std::abs (rise - kStep) <= kTolerance || std::abs (rise - kWrap) <= kTolerance) continue;
-        if (read.breaks++ == 0)
-        {
-            read.firstBreak = (std::int64_t) i;
-            read.before = take[i - 1];
-            read.after = take[i];
-        }
-    }
-    return read;
+    ctx.expect (peak > 0.1f, "the take does not hold the graph's capture tone");
 }
 #endif
 
@@ -569,23 +444,15 @@ std::optional<ScenarioResult> longerCycleKeepsRecording (ScenarioContext& ctx)
     auto& engine = ctx.engine();
     auto& manager = engine.getDeviceManager();
     auto& transport = engine.getTransport();
-    // The sawtooth device in place of the PipeWire one, until the case ends.
-    // Registered first, so it runs after the cleanup that closes the device.
-    engine.detachAudioCallback();
-    manager.closeDevice();
-    ctx.cleanup ([&manager] { manager.restoreDeviceTypesForTest(); });
-    {
-        std::vector<std::unique_ptr<device::IODeviceType>> types;
-        types.push_back (std::make_unique<SawType>());
-        manager.setDeviceTypesForTest (std::move (types));
-    }
     auto run = openOwnedGraph (ctx, *graph);
     if (run == nullptr) return ctx.verdict();
     if (! ctx.expect (run->forcedBlock > run->block, "the graph cannot run a quantum longer than "
                                                          + std::to_string (run->block)))
         return ctx.verdict();
-    auto* saw = dynamic_cast<SawDevice*> (manager.getCurrentDevice());
-    if (! ctx.expect (saw != nullptr, "the device the case records from is not the sawtooth one"))
+    auto setup = manager.getSetup();
+    setup.inputDeviceName = "Dusk recording tone";
+    const auto openError = manager.setSetup (setup, false);
+    if (! ctx.expect (openError.empty(), "could not open the graph's capture tone: " + openError))
         return ctx.verdict();
 
     ctx.keep (ctx.session().deviceCaptureChannels);
@@ -616,7 +483,7 @@ std::optional<ScenarioResult> longerCycleKeepsRecording (ScenarioContext& ctx)
     ctx.waitUntil ([&engine, run]
                    {
                        return engine.getTransport().getCommittedPlayhead() >= kTakeStart + (std::int64_t) run->block * 16;
-                   }, 5000, [&ctx, &engine, run, saw, recordedFrom]
+                   }, 5000, [&ctx, &engine, run, recordedFrom]
     {
         std::string error;
         if (! ctx.expect (setGraphSetting (run->graph, "clock.force-quantum", run->forcedBlock, error), error))
@@ -625,7 +492,7 @@ std::optional<ScenarioResult> longerCycleKeepsRecording (ScenarioContext& ctx)
             return;
         }
         run->mark = markNow (engine);
-        ctx.later (kWindowMs, [&ctx, &engine, run, saw, recordedFrom]
+        ctx.later (kWindowMs, [&ctx, &engine, run, recordedFrom]
         {
             const auto forcedAt = run->mark.playhead - kTakeStart;
             const double share = renderedShare (engine, run->mark, run->rate);
@@ -644,9 +511,8 @@ std::optional<ScenarioResult> longerCycleKeepsRecording (ScenarioContext& ctx)
                            {
                                return ! engine.getRecordManager().isActive()
                                    && engine.getCurrentBlockSize() == run->forcedBlock;
-                           }, 5000, [&ctx, run, saw, forcedAt, seconds]
+                           }, 5000, [&ctx, run, forcedAt, seconds]
             {
-                ctx.expect (! saw->input.oversized.load(), "the device handed over a block the sawtooth could not fill");
                 const auto& regions = ctx.session().track (kTrack).regions;
                 if (! ctx.expect (regions.size() == 1, "the take left " + std::to_string (regions.size())
                                                            + " regions, not one"))
@@ -675,16 +541,7 @@ std::optional<ScenarioResult> longerCycleKeepsRecording (ScenarioContext& ctx)
                     float* dest[] { samples.data() };
                     if (ctx.expect (reader->read (dest, 1, 0, (std::int64_t) samples.size()) == (std::int64_t) samples.size(),
                                     "the take's file could not be read in full"))
-                    {
-                        const auto read = readSaw (samples);
-                        ctx.expect (read.peak > 0.4f, "the take does not hold the input (peak "
-                                                          + std::to_string (read.peak) + ")");
-                        ctx.expect (read.breaks == 0,
-                                    "the take has " + std::to_string (read.breaks) + " gaps or repeats, the first at sample "
-                                        + std::to_string (read.firstBreak) + " (" + std::to_string (read.before)
-                                        + " then " + std::to_string (read.after) + "), with the quantum changed at "
-                                        + std::to_string (forcedAt));
-                    }
+                        checkRecordingTone (ctx, samples, run->rate);
                 }
                 ctx.complete (ctx.verdict());
             }, "the take did not end, or the engine did not take the graph's new quantum once it had");

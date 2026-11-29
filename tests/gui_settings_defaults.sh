@@ -7,7 +7,8 @@ source "$repo_root/scripts/regress/xvfb.sh"
 source "$repo_root/scripts/regress/scenarios.sh"
 app="${1:-$repo_root/build/DuskStudio_artefacts/Release/DuskStudio}"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/dusk-settings-defaults.XXXXXX")"
-trap 'xvfb_session_stop; sandbox_remove "$scratch"' EXIT
+trap 'xvfb_session_stop; null_audio_stop; sandbox_remove "$scratch"' EXIT
+null_audio_start || true
 
 for enabled in 0 1; do
     for attempt in 1 2 3; do

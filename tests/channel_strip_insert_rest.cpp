@@ -164,6 +164,32 @@ TEST_CASE ("A strip with a plug-in rests its chain once the plug-in's output has
     REQUIRE (s.masterPeak() > 0.05f);
 }
 
+TEST_CASE ("Quiet insert audio reaches the mix and PRINT through the strip EQ",
+           "[channel-strip][rest][issue-1015]")
+{
+    const bool stereo = GENERATE (false, true);
+    const bool print = GENERATE (false, true);
+    Strip s;
+    loadUtility (s);
+    s.strip.setNeedsProcessedMono (print);
+    s.params.hfGainDb.store (15.0f);
+    s.params.hfFreq.store (2000.0f);
+    s.params.eqEnabled.store (true);
+    Block tone {};
+    for (std::size_t i = 0; i < tone.size(); ++i)
+        tone[i] = 8.0e-6f * (float) std::sin (1.5707963267948966 * (double) i);
+    juce::MidiBuffer none;
+    for (int b = 0; b < 200; ++b)
+        s.block (tone.data(), stereo ? tone.data() : nullptr, none, false);
+    REQUIRE (s.masterPeak() > 2.0e-5f);
+    if (print)
+    {
+        const auto* processed = s.strip.getLastProcessedMono();
+        REQUIRE (processed != nullptr);
+        REQUIRE (*std::max_element (processed, processed + kBlock) > 3.0e-5f);
+    }
+}
+
 TEST_CASE ("An instrument strip with no note played rests its chain",
            "[channel-strip][rest][midi][issue-1015]")
 {
@@ -185,6 +211,30 @@ TEST_CASE ("An instrument strip with no note played rests its chain",
     INFO ("master peak " << peak << ", processed peak " << processedPeak << ", rested " << rested << " of 200");
     REQUIRE (rested >= 150);
     REQUIRE (s.strip.chainRestedLastBlock());
+
+    SECTION ("boosting the EQ wakes the chain when the shaped noise exceeds the floor")
+    {
+        s.params.hmGainDb.store (15.0f);
+        s.params.hmFreq.store (5000.0f);
+        s.params.hfGainDb.store (15.0f);
+        s.params.hfFreq.store (2000.0f);
+        s.params.eqEnabled.store (true);
+        float boosted = 0.0f;
+        for (int b = 0; b < 200; ++b)
+        {
+            s.block (nullptr, nullptr, none, true);
+            boosted = std::max (boosted, s.masterPeak());
+        }
+        REQUIRE (boosted > 1.0e-5f);
+    }
+
+    SECTION ("compressor makeup keeps the chain running on quiet input")
+    {
+        s.params.compEnabled.store (true);
+        s.params.comp.set (duskstudio::CompParamId::OptoGain, 70.0f);
+        s.block (nullptr, nullptr, none, true);
+        REQUIRE_FALSE (s.strip.chainRestedLastBlock());
+    }
 }
 
 TEST_CASE ("A plug-in strip drains the last delayed block before resting",
@@ -218,7 +268,6 @@ TEST_CASE ("Muting a resting plug-in strip parks the fader before its next sound
     const bool stereo = GENERATE (false, true);
     Strip s;
     loadUtility (s);
-    s.strip.setNeedsProcessedMono (true);
     juce::MidiBuffer none;
     const auto play = [&] (const Block& input, bool passing)
     {
@@ -232,6 +281,7 @@ TEST_CASE ("Muting a resting plug-in strip parks the fader before its next sound
     for (int b = 0; b < 400 && ! s.strip.chainRestedLastBlock(); ++b)
         play (kSilence, true);
     REQUIRE (s.strip.chainRestedLastBlock());
+    s.strip.setNeedsProcessedMono (true);
     for (int b = 0; b <= kHoldBlocks; ++b)
         play (kSilence, false);
     play (tone, true);

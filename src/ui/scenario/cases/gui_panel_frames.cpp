@@ -76,20 +76,61 @@ std::function<bool()> framesQuiet (GuiHost& host, Panels panels)
     };
 }
 
+struct FrameWindow
+{
+    std::vector<std::uint64_t> frames;
+    Clock::time_point at {};
+};
+
+// An interruption resets the phase analyzer, which redraws as it warms up again.
+// Only the mastering panels need uninterrupted audio for a no-change observation.
+std::function<bool()> idleWindow (GuiHost& host, ScenarioContext& ctx, Panels panels,
+                                  std::shared_ptr<FrameWindow> start, bool safetyFrame,
+                                  const AudioEngine* audio)
+{
+    return [&host, &ctx, panels, start, safetyFrame, audio, quiet = framesQuiet (host, panels),
+            gated = std::optional<std::int64_t> {}]() mutable
+    {
+        if (audio != nullptr)
+        {
+            const auto count = audio->getGatedBlockCount();
+            if (gated && count != *gated)
+            {
+                if (start->at != Clock::time_point {})
+                {
+                    ctx.note ("audio was interrupted during the idle frame measurement; starting a new window");
+                    if (safetyFrame) host.panelFramesOnDemand (true, false);
+                }
+                start->at = {};
+                quiet = framesQuiet (host, panels);
+            }
+            gated = count;
+        }
+        if (start->at == Clock::time_point {})
+        {
+            if (audio != nullptr && audio->getCurrentSampleRate() > 0.0
+                && ctx.session().mastering().phase.enabled.load())
+            {
+                const auto* report = host.masteringPhaseReport();
+                if (report == nullptr || report->warming) return false;
+            }
+            if (! quiet()) return false;
+            if (safetyFrame) host.panelFramesOnDemand (true, true);
+            start->frames.clear();
+            for (const auto& tag : panels)
+                start->frames.push_back (host.panelFrames (tag).value_or (0));
+            start->at = Clock::now();
+        }
+        return Clock::now() - start->at >= std::chrono::milliseconds (safetyFrame ? kFloorWindowMs : kHoldMs);
+    };
+}
+
 // With the safety frame off, panels at rest draw nothing at all for kHoldMs.
 void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
-                     const Panels& panels, const std::string& what)
+                     const Panels& panels, const std::string& what, const AudioEngine* audio = nullptr)
 {
-    auto base = std::make_shared<std::vector<std::uint64_t>>();
-    steps.push_back ({ 0, [] {}, framesQuiet (host, panels),
-        what + " never stopped drawing while nothing changed", {}, kDrawBoundMs });
-    steps.push_back ({ 0, [&host, panels, base]
-    {
-        base->clear();
-        for (const auto& tag : panels)
-            base->push_back (host.panelFrames (tag).value_or (0));
-    } });
-    steps.push_back ({ kHoldMs, [&host, &ctx, panels, base, what]
+    auto start = std::make_shared<FrameWindow>();
+    steps.push_back ({ 0, [&host, &ctx, panels, start, what]
     {
         std::uint64_t drawn = 0;
         std::string by;
@@ -97,7 +138,7 @@ void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& ste
         {
             const auto frames = host.panelFrames (panels[i]);
             if (! ctx.expect (frames.has_value(), what + " closed while it was watched")) return;
-            const auto frameCount = *frames - (*base)[i];
+            const auto frameCount = *frames - start->frames[i];
             if (frameCount == 0) continue;
             drawn += frameCount;
             by += (by.empty() ? ": " : ", ") + panels[i] + " " + std::to_string (frameCount)
@@ -105,7 +146,8 @@ void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& ste
         }
         ctx.expect (drawn == 0, what + " drew " + std::to_string (drawn) + " frames in "
                                     + std::to_string (kHoldMs) + " ms with nothing changing" + by);
-    } });
+    }, idleWindow (host, ctx, panels, start, false, audio),
+    what + " never provided a full idle observation window", {}, kDrawBoundMs + kHoldMs });
 }
 
 enum class Cause { model, input };
@@ -183,27 +225,13 @@ void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
     }, what + " was not watched to its end", {}, kDrawBoundMs });
 }
 
-struct FloorStart
-{
-    std::vector<std::uint64_t> frames;
-    Clock::time_point at {};
-};
-
 // With the safety frame back on, each panel at rest draws at least once and never
 // more often than the floor allows.
 void pushFloor (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
-                const Panels& panels, const std::string& what)
+                const Panels& panels, const std::string& what, const AudioEngine* audio = nullptr)
 {
-    auto start = std::make_shared<FloorStart>();
-    steps.push_back ({ 0, [&host, panels, start]
-    {
-        host.panelFramesOnDemand (true, true);
-        start->frames.clear();
-        for (const auto& tag : panels)
-            start->frames.push_back (host.panelFrames (tag).value_or (0));
-        start->at = Clock::now();
-    }, framesQuiet (host, panels), "the panel never came to rest before the safety frame", {}, kDrawBoundMs });
-    steps.push_back ({ kFloorWindowMs, [&host, &ctx, panels, start, what]
+    auto start = std::make_shared<FrameWindow>();
+    steps.push_back ({ 0, [&host, &ctx, panels, start, what]
     {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - start->at).count();
         const auto most = static_cast<std::uint64_t> (ms / kFloorMs + 1);
@@ -220,7 +248,8 @@ void pushFloor (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                                            + host.panelFrameCause (panels[i]) + ")");
         }
         host.panelFramesOnDemand (false, true);
-    } });
+    }, idleWindow (host, ctx, panels, start, true, audio),
+    what + " never provided a full safety frame observation window", {}, kDrawBoundMs + kFloorWindowMs });
 }
 
 void pushOpened (GuiHost& host, std::vector<Step>& steps, const Panels& panels,
@@ -438,7 +467,7 @@ std::optional<ScenarioResult> runMasteringPanelsOnDemand (GuiHost& host, Scenari
     const Panels all { "mastering-eq", "mastering-comp", "mastering-limiter", "mastering-phase" };
     auto steps = std::make_shared<std::vector<Step>>();
     pushOpened (host, *steps, all, [&host] { return host.masteringPanelsOpen() == host.masteringPanelsExpected(); }, "the mastering panels");
-    pushStaysStill (host, ctx, *steps, all, "the idle mastering panels");
+    pushStaysStill (host, ctx, *steps, all, "the idle mastering panels", &engine);
     pushDrawsOn (host, ctx, *steps, { "mastering-eq" }, "an EQ band's gain changing", [&mastering]
     {
         mastering.eqBandGainDb[2].store (mastering.eqBandGainDb[2].load() + 3.0f);
@@ -462,8 +491,8 @@ std::optional<ScenarioResult> runMasteringPanelsOnDemand (GuiHost& host, Scenari
     for (const auto& tag : all)
         pushDrawsOn (host, ctx, *steps, { tag }, "moving the pointer over " + tag,
                      [&host, tag] { return host.panelInput (tag, "hover"); }, Cause::input);
-    pushStaysStill (host, ctx, *steps, all, "the mastering panels after the changes");
-    pushFloor (host, ctx, *steps, all, "the idle mastering panels");
+    pushStaysStill (host, ctx, *steps, all, "the mastering panels after the changes", &engine);
+    pushFloor (host, ctx, *steps, all, "the idle mastering panels", &engine);
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

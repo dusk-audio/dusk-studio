@@ -365,9 +365,8 @@ public:
     // nullptr in mono mode - callers wanting stereo print must check.
     const float* getLastProcessedR() const noexcept { return lastProcessedR; }
     int getLastProcessedSamples() const noexcept { return lastProcessedSamples; }
-    // The last block ran no EQ or compressor: its source had been silent for
-    // the whole tail. A strip with a plug-in loaded still ran the plug-in, and
-    // the buffer above is the silence it handed over.
+    // The strip skipped its compressor and mix after the tail settled. A
+    // loaded insert still ran, as did any EQ needed to check its noise floor.
     bool chainRestedLastBlock() const noexcept { return chainRested; }
 
     // inR == nullptr for mono. isMidi=true sources audio from the loaded

@@ -563,7 +563,7 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
         runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
         return std::nullopt;
     }
-    steps->push_back ({ 1200, [&ctx, &engine, &track, &strip, soundfont]
+    steps->push_back ({ 0, [&ctx, &engine, &track, &strip, soundfont]
     {
         ctx.expect (strip.isNativeMultisampleLoaded(), "soundfont was not loaded");
         ctx.expect (! strip.nativeMultisampleReloadFailed(), "soundfont reported a load failure");
@@ -576,7 +576,8 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
                     && track.midiInputIndex.load() == engine.getVirtualKeyboardInputIndex(),
                     "converted track did not select the virtual keyboard");
         ctx.expect (track.inputMonitor.load(), "converted track did not enable input monitoring");
-    } });
+    }, [&strip] { return strip.isNativeMultisampleLoaded() || strip.nativeMultisampleReloadFailed(); },
+    "the chosen soundfont did not finish loading" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif
