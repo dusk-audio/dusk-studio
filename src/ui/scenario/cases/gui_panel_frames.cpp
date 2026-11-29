@@ -575,6 +575,54 @@ std::optional<ScenarioResult> runPianoRollOnDemand (GuiHost& host, ScenarioConte
     return std::nullopt;
 }
 
+std::optional<ScenarioResult> runStartupOnDemand (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native startup window");
+   #else
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires no open dialog");
+    if (! host.openStartupDialog ({ ctx.tempDir() / "First", ctx.tempDir() / "Second" }, false))
+        return ScenarioResult::fail ("the startup dialog did not open");
+    ctx.cleanup ([&host] { host.closeStartupDialog(); host.panelFramesOnDemand (false, true); });
+    const Panels startup { "startup" };
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushOpened (host, *steps, startup, [&host] { return host.startupDialogOpen(); }, "the startup dialog");
+    pushStaysStill (host, ctx, *steps, startup, "the recent sessions list");
+    pushDrawsOn (host, ctx, *steps, startup, "moving the pointer over the startup dialog",
+                 [&host] { return host.panelInput ("startup", "hover"); }, Cause::input);
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickStartupControl ("row:1"), "the second recent session did not take a click"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.startupSelectedRow() == 1; },
+                        "the second recent session was not selected" });
+    const auto beforeUpdate = std::make_shared<std::uint64_t> (0);
+    pushDrawsOn (host, ctx, *steps, startup, "a newer release becoming available", [&host, beforeUpdate]
+    {
+        *beforeUpdate = host.panelFrames ("startup").value_or (0);
+        return host.showStartupUpdate ("v9.0.0");
+    });
+    steps->push_back ({ 0, [] {}, [&host, beforeUpdate]
+    { return host.panelFrames ("startup").value_or (0) >= *beforeUpdate + 3; },
+    "the update banner did not keep flashing with the safety frame off", {}, kDrawBoundMs });
+    pushStaysStill (host, ctx, *steps, startup, "the startup dialog after the banner stopped flashing");
+    steps->push_back ({ 0, [&host, &ctx, beforeUpdate]
+    {
+        const auto drawn = host.panelFrames ("startup").value_or (0) - *beforeUpdate;
+        ctx.expect (drawn <= 12, "the update banner took " + std::to_string (drawn) + " frames for ten blinks");
+    } });
+    pushFloor (host, ctx, *steps, startup, "the idle startup dialog");
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar startupDialog { Scenario {
+    "gui.idle_startup_draws_on_demand", { "gui", "panel", "startup" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, runStartupOnDemand
+} };
+
 const ScenarioRegistrar miniTimeline { Scenario {
     "gui.idle_mini_timeline_draws_on_demand", { "gui", "panel" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,

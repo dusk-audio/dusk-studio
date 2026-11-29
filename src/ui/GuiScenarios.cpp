@@ -1937,6 +1937,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return false;
        #endif
     }
+    bool showStartupUpdate (const std::string& tag) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (owner.startupView == nullptr) return false;
+        owner.startupView->setUpdateAvailable (tag);
+        return true;
+       #else
+        (void) tag;
+        return false;
+       #endif
+    }
     void closeStartupDialog() override
     {
         owner.startupChoiceForScenario = {};

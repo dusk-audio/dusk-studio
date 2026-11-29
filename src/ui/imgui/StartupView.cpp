@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <string>
 #include <cmath>
 #include <cstdio>
@@ -48,7 +49,7 @@ constexpr unsigned int kAmber = 0xe0a050ff;
 
 // The blink draws the eye, then the badge settles on steady amber rather than
 // strobing for as long as the dialog is open.
-constexpr int kBlinkFrames = 30;
+constexpr auto kBlinkInterval = std::chrono::milliseconds (500);
 constexpr int kMaxBlinks = 10;
 
 ImU32 rgba (unsigned int hex)
@@ -186,8 +187,13 @@ public:
     void setUpdateAvailable (const std::string& tagName) override
     {
         updateBanner = "Update available: " + tagName + "  -  click to download";
-        blinkFrames = 0;
-        blinks = 0;
+        bannerShown = std::chrono::steady_clock::now();
+    }
+
+    std::optional<std::uint64_t> liveStamp() override
+    {
+        return StampHash {}.add (showTemplates).add (selectedRow).add (scrollRow)
+                           .add (updateBanner).add (bannerLit()).value;
     }
 
     void reserveAtlasImages (ImFontAtlas& atlas) override
@@ -432,18 +438,17 @@ private:
         }
     }
 
+    bool bannerLit() const
+    {
+        if (updateBanner.empty()) return false;
+        const auto phase = (std::chrono::steady_clock::now() - bannerShown) / kBlinkInterval;
+        return phase >= kMaxBlinks || phase % 2 == 0;
+    }
+
     void drawUpdateBanner (dw::Context& ctx, ImVec2 at, float width)
     {
         const float scale = ctx.scale;
         const ImVec2 br (at.x + width, at.y + scale * kBannerH);
-
-        if (blinks < kMaxBlinks && ++blinkFrames >= kBlinkFrames)
-        {
-            blinkFrames = 0;
-            ++blinks;
-            flashOn = ! flashOn;
-        }
-        const bool lit = blinks >= kMaxBlinks || flashOn;
 
         if (dw::hitArea (ctx, "##update-banner", at, br)
             && ImGui::IsMouseClicked (ImGuiMouseButton_Left) && openDownloads)
@@ -451,7 +456,7 @@ private:
 
         dw::text (ctx, ctx.fonts->band, scale * 12.0f,
                   ImVec2 (at.x, at.y + scale * 5.0f), width,
-                  lit ? rgba (kAmber) : rgba (kTextLo), updateBanner.c_str(),
+                  bannerLit() ? rgba (kAmber) : rgba (kTextLo), updateBanner.c_str(),
                   dw::Align::left);
     }
 
@@ -616,9 +621,7 @@ private:
     int scrollRow = 0;
     float wheelRows = 0.0f;
     int visibleRows = 0;
-    int blinkFrames = 0;
-    int blinks = kMaxBlinks;
-    bool flashOn = true;
+    std::chrono::steady_clock::time_point bannerShown {};
     std::array<ImVec2, 3> scenarioTabs {};
     ImVec2 scenarioOpen {}, scenarioQuit {};
     std::vector<ImVec2> scenarioRows, scenarioTemplates;
