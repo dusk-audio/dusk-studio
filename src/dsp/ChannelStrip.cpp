@@ -630,10 +630,13 @@ bool ChannelStrip::silentTailSettled (bool sourceSilent, int numSamples) noexcep
         return false;
     }
     const std::int64_t requiredDrain = silentTailDrainSamples();
-    silentTailInputSamples = std::min (requiredDrain, silentTailInputSamples + numSamples);
-    if (silentTailActive && ! (silentTailInputSamples >= requiredDrain
-                               && silentTailQuietSamples >= silentTailHoldSamples))
+    if (silentTailActive && (silentTailInputSamples < requiredDrain
+                             || silentTailQuietSamples < silentTailHoldSamples))
+    {
+        // Count this block only when the delay lines will actually process it.
+        silentTailInputSamples = std::min (requiredDrain, silentTailInputSamples + numSamples);
         return false;
+    }
     silentTailActive = false;
    #if DUSKSTUDIO_HAS_DUSK_DSP
     currentGrDb.store (0.0f, std::memory_order_relaxed);
@@ -1181,7 +1184,7 @@ bool ChannelStrip::willRunChain (const float* inL, const float* inR, bool isMidi
     // runs only on input that is not exactly silent.
     const std::int64_t requiredDrain = silentTailDrainSamples();
     const bool settled = ! silentTailActive
-        || (std::min (requiredDrain, silentTailInputSamples + numSamples) >= requiredDrain
+        || (silentTailInputSamples >= requiredDrain
             && silentTailQuietSamples >= silentTailHoldSamples);
     if (! settled) return true;
 
@@ -1336,6 +1339,8 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     const bool pingRequested = (req == kInsertHardware
                                 || activeInsertMode == kInsertHardware)
                             && hardwareSlot.isPingRequested();
+    if (! passByGate)
+        parkGainSmoothers (numSamples);
     // A muted or soloed-out MIDI track stays on the full pass only while a
     // plugin is loaded to receive the block's MIDI: that is the only thing a
     // panic's note-offs can flush. A MIDI track with nothing loaded has
@@ -1343,7 +1348,6 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     if (! passByGate && ! (isMidi && hasLoadedMidiConsumer())
         && ! needsProcessedMono && ! pingRequested && (freezeCapL == nullptr || freezeCapR == nullptr))
     {
-        parkGainSmoothers (numSamples);
         // The PDC lines still hold the last pdcAppliedSamples of pre-skip
         // audio (and the oversampler's half-band FIRs hold osLatencySamples
         // more); a plain return would freeze that there and replay it into
@@ -1893,15 +1897,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     }
 
     if (! passByGate)
-    {
-        // Strip is muted/soloed-out/IN-off - ramp the gains down but don't
-        // accumulate to master/buses. The DSP STILL ran above, so a
-        // recording-armed track with `printEffects` can still capture the
-        // post-effects signal even when the engineer has IN off (direct
-        // hardware monitoring scenario).
-        parkGainSmoothers (numSamples);
         return;
-    }
 
     // Hoist the bus-active set out of the inner sample loop. The common
     // case (and the only case for a bare-bones session) is "no bus

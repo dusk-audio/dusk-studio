@@ -187,6 +187,58 @@ TEST_CASE ("An instrument strip with no note played rests its chain",
     REQUIRE (s.strip.chainRestedLastBlock());
 }
 
+TEST_CASE ("A plug-in strip drains the last delayed block before resting",
+           "[channel-strip][rest][pdc][issue-1015]")
+{
+    const bool stereo = GENERATE (false, true);
+    Strip s;
+    loadUtility (s);
+    static constexpr int delayBlocks = 32;
+    s.strip.setPdcCompensationSamples (delayBlocks * kBlock);
+    juce::MidiBuffer none;
+    const auto play = [&] (const Block& input)
+    {
+        s.block (input.data(), stereo ? input.data() : nullptr, none, false);
+    };
+
+    play (toneBlock (0.25f));
+    for (int b = 1; b < delayBlocks; ++b)
+    {
+        REQUIRE_THAT (s.masterPeak(), WithinAbs (0.0, 1.0e-5));
+        play (kSilence);
+    }
+    REQUIRE_THAT (s.masterPeak(), WithinAbs (0.0, 1.0e-5));
+    play (kSilence);
+    REQUIRE (s.masterPeak() > 0.05f);
+}
+
+TEST_CASE ("Muting a resting plug-in strip parks the fader before its next sound",
+           "[channel-strip][rest][mute][issue-1015]")
+{
+    const bool stereo = GENERATE (false, true);
+    Strip s;
+    loadUtility (s);
+    s.strip.setNeedsProcessedMono (true);
+    juce::MidiBuffer none;
+    const auto play = [&] (const Block& input, bool passing)
+    {
+        s.block (input.data(), stereo ? input.data() : nullptr, none, false, passing);
+    };
+    const Block tone = toneBlock (0.25f);
+    for (int b = 0; b < 40; ++b)
+        play (tone, true);
+    const float fullPeak = s.masterPeak();
+    REQUIRE (fullPeak > 0.05f);
+    for (int b = 0; b < 400 && ! s.strip.chainRestedLastBlock(); ++b)
+        play (kSilence, true);
+    REQUIRE (s.strip.chainRestedLastBlock());
+    for (int b = 0; b <= kHoldBlocks; ++b)
+        play (kSilence, false);
+    play (tone, true);
+    REQUIRE (s.masterPeak() > 0.0f);
+    REQUIRE (s.masterPeak() < 0.1f * fullPeak);
+}
+
 TEST_CASE ("A hardware insert, a freeze render and an unloaded plug-in slot do not rest on the insert's output",
            "[channel-strip][rest][issue-1015]")
 {
