@@ -26,8 +26,34 @@ constexpr const char* kBandGainReductionSymbols[kCompBandCount] = { "gr_low", "g
 // Multi-Comp 2's modes (its duskaudio::MultiCompMode): Opto, FET Black and VCA
 // are the strip's three, Bus is the console bus compressor, 7 the multiband.
 constexpr int kStripModeCount = 3;
+constexpr int kOptoMode       = 0;
+constexpr int kFetMode        = 1;
+constexpr int kVcaMode        = 2;
 constexpr int kBusMode        = 3;
 constexpr int kMultibandMode  = 7;
+
+constexpr float kReleasedDb = 0.01f;
+
+// The silence each mode runs once released before its owner may rest it,
+// measured on the next phrase against the plug-in run on through a minute of
+// silence after loud phrases of 8 to 60 dB of reduction. After these, Opto
+// leaves at most 0.004 dB, the VCA (its detector down at its floor) nothing
+// and the Bus 0.001 dB. FET BLACK's slow populations let go with a time
+// constant of about four seconds, under a reduction already let go: resting
+// as it releases left up to 1.6 dB (5 dB at +20 dB Input, 1100 ms Release);
+// after 16 s, at most 0.035 dB at its default Input and 0.13 dB at that
+// extreme. The multiband, which nothing rests, takes the Bus's.
+double restSettleSecondsFor (int mode) noexcept
+{
+    switch (mode)
+    {
+        case kOptoMode: return 1.0;
+        case kFetMode:  return 16.0;
+        case kVcaMode:  return 1.0;
+        default:        break;
+    }
+    return 2.0;
+}
 
 std::uint32_t faceMaskFor (CompStage kind) noexcept
 {
@@ -143,6 +169,7 @@ struct MultiCompStage::Impl
     int channels = 2;
     int maxBlock = 0;
     int latency = 0;
+    double sampleRate = 48000.0;
     bool prepared = false;
     // The stage has run since it was last at rest.
     bool held = false;
@@ -260,6 +287,7 @@ void MultiCompStage::prepare (double sampleRate, int blockSize, int channels)
     plugin.activate (sampleRate, bs);
     impl->latency = std::max (0, plugin.latencySamples());
     impl->maxBlock = bs;
+    impl->sampleRate = std::isfinite (sampleRate) && sampleRate > 0.0 ? sampleRate : 48000.0;
     impl->held = false;
     impl->prepared = true;
     impl->forgetValues();
@@ -332,6 +360,39 @@ float MultiCompStage::gainReductionDb() const noexcept
 {
     if (impl->grIndex < 0) return 0.0f;
     return impl->plugin->getParameterValue ((std::uint32_t) impl->grIndex);
+}
+
+bool MultiCompStage::released() const noexcept
+{
+    return gainReductionDb() >= -kReleasedDb;
+}
+
+int MultiCompStage::restSettleSamples() const noexcept
+{
+    const auto& s = *impl;
+    const int mode = std::isfinite (s.pushedMode) ? (int) s.pushedMode : (int) s.modeFor (kFetMode);
+    return (int) std::ceil (restSettleSecondsFor (mode) * s.sampleRate);
+}
+
+bool MultiCompStage::settingsMoved (const CompParams& comp, int stripMode) const noexcept
+{
+    const auto& s = *impl;
+    for (std::size_t i = 0; i < s.boundCount; ++i)
+        if (! sameBits (comp.get (s.bound[i].id), s.bound[i].pushed))
+            return true;
+    return s.modeIndex >= 0 && ! sameBits (s.modeFor (stripMode), s.pushedMode);
+}
+
+float MultiCompStage::busFadePosition() const noexcept
+{
+    return builtin::multiComp2BusFadePosition (impl->instance);
+}
+
+bool MultiCompStage::busFadeTravelling (bool fadeOn) const noexcept
+{
+    if (impl->kind != CompStage::Bus) return false;
+    const float position = busFadePosition();
+    return fadeOn ? position < 1.0f : position > 0.0f;
 }
 
 float MultiCompStage::bandGainReductionDb (int band) const noexcept

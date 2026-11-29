@@ -51,6 +51,29 @@ public:
     // The plug-in's GR output, in dB at or below 0.
     float gainReductionDb() const noexcept;
 
+    // A strip or bus that stops running this stage on silence freezes it, and
+    // the next input meets what it froze. That plays as the plug-in run on
+    // through the silence only once the plug-in has let go of its reduction
+    // (released, its GR output, which is the gain it applies and has no
+    // needle ballistics, within a hundredth of a dB of unity) and has gone on
+    // running on silence for restSettleSamples() more: its detectors keep
+    // moving under a reduction already let go, and FET BLACK's slow
+    // populations hold most; the settle is the last pushed mode's. Audio
+    // thread.
+    bool released() const noexcept;
+    int restSettleSamples() const noexcept;
+
+    // Whether pushParameters would send the plug-in anything: a setting that
+    // moved since it last took them, which it takes in over a ramp or, for a
+    // mode, a duck that mutes it for a few milliseconds. Audio thread.
+    bool settingsMoved (const CompParams& comp, int stripMode) const noexcept;
+
+    // Where the Bus mode's FADE stands, 0 (none) to 1 (faded out), and
+    // whether it is still on its way to the end `fadeOn` points it at. The
+    // fade travels in real time, silence or not. Audio thread.
+    float busFadePosition() const noexcept;
+    bool busFadeTravelling (bool fadeOn) const noexcept;
+
     // One Multiband band's GR output (band 0..kCompBandCount - 1), in dB at or
     // below 0; 0 on the other kinds and for a band out of range. The plug-in
     // publishes it through an atomic, so any thread may read it. This is the

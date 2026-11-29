@@ -99,6 +99,7 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     silentTailActive = false;
     silentTailInputSamples = 0;
     silentTailQuietSamples = 0;
+    silentTailCompSamples = 0;
     silentTailHoldSamples = std::max (1, (int) std::ceil (sampleRate * 0.020));
 
     // PDC compensation delay lines, pre-sized to the max so setDelay() is a pure
@@ -627,21 +628,68 @@ std::int64_t ChannelStrip::silentTailDrainSamples() const noexcept
     return (std::int64_t) pdcAppliedSamples + 2 * osLatencySamples + compAlign.tailSamples();
 }
 
+void ChannelStrip::restartSilentTail() noexcept
+{
+    silentTailActive = true;
+    silentTailInputSamples = 0;
+    silentTailQuietSamples = 0;
+    silentTailCompSamples = 0;
+}
+
+bool ChannelStrip::silentTailOwed() const noexcept
+{
+    if (! silentTailActive) return false;
+    if (silentTailInputSamples < silentTailDrainSamples() || silentTailQuietSamples < silentTailHoldSamples)
+        return true;
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    // A compressor frozen before it has let go meets the next phrase with what
+    // it still held, where the plug-in would have released through the silence.
+    return compAlign.compressorRunning() && silentTailCompSamples < runningCompressor().restSettleSamples();
+   #else
+    return false;
+   #endif
+}
+
+bool ChannelStrip::compressorSettingsMoved() const noexcept
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    return paramsRef != nullptr && compAlign.compressorRunning()
+        && runningCompressor().settingsMoved (paramsRef->comp,
+                                              paramsRef->compMode.load (std::memory_order_relaxed));
+   #else
+    return false;
+   #endif
+}
+
+void ChannelStrip::countCompressorTail (int numSamples) noexcept
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    const auto& comp = runningCompressor();
+    silentTailCompSamples = ! compAlign.compressorRunning() || comp.released()
+        ? std::min (comp.restSettleSamples(), silentTailCompSamples + numSamples) : 0;
+   #else
+    (void) numSamples;
+   #endif
+}
+
 bool ChannelStrip::silentTailSettled (bool sourceSilent, int numSamples) noexcept
 {
     if (! sourceSilent)
     {
-        silentTailActive = true;
-        silentTailInputSamples = 0;
-        silentTailQuietSamples = 0;
+        restartSilentTail();
         return false;
     }
-    const std::int64_t requiredDrain = silentTailDrainSamples();
-    if (silentTailActive && (silentTailInputSamples < requiredDrain
-                             || silentTailQuietSamples < silentTailHoldSamples))
+    if (silentTailOwed())
     {
         // Count this block only when the delay lines will actually process it.
-        silentTailInputSamples = std::min (requiredDrain, silentTailInputSamples + numSamples);
+        silentTailInputSamples = std::min (silentTailDrainSamples(), silentTailInputSamples + numSamples);
+        return false;
+    }
+    if (compressorSettingsMoved())
+    {
+        // The plug-in takes a moved setting in over a ramp, and a mode over a
+        // duck that mutes it: in this silence, not on the next phrase.
+        restartSilentTail();
         return false;
     }
     silentTailActive = false;
@@ -653,6 +701,11 @@ bool ChannelStrip::silentTailSettled (bool sourceSilent, int numSamples) noexcep
 }
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
+const MultiCompStage& ChannelStrip::runningCompressor() const noexcept
+{
+    return compRunWidth.load (std::memory_order_relaxed) == 2 ? stereoComp : monoComp;
+}
+
 void ChannelStrip::runCompressor (float* L, float* R, int numSamples, bool engaged) noexcept
 {
     auto& active = R != nullptr ? stereoComp : monoComp;
@@ -1083,6 +1136,7 @@ void ChannelStrip::drainPdcForSkip() noexcept
     silentTailActive = false;
     silentTailInputSamples = 0;
     silentTailQuietSamples = 0;
+    silentTailCompSamples = 0;
     // Same series-tail length the per-track silent skip uses: PDC delay and
     // oversampler are chained, so when both are active the held tail is the SUM.
     // Comparing against kMaxPdcSamples instead would skip the reset once
@@ -1189,11 +1243,7 @@ bool ChannelStrip::willRunChain (const float* inL, const float* inR, bool isMidi
 
     // A tail still draining runs whatever the input holds; a settled strip
     // runs only on input that is not exactly silent.
-    const std::int64_t requiredDrain = silentTailDrainSamples();
-    const bool settled = ! silentTailActive
-        || (silentTailInputSamples >= requiredDrain
-            && silentTailQuietSamples >= silentTailHoldSamples);
-    if (! settled) return true;
+    if (silentTailOwed() || compressorSettingsMoved()) return true;
 
     const auto peakAbs = [numSamples] (const float* buf) -> float
     {
@@ -1407,11 +1457,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         }
     }
     else if (! insertSkipEligible)
-    {
-        silentTailActive = true;
-        silentTailInputSamples = 0;
-        silentTailQuietSamples = 0;
-    }
+        restartSilentTail();
 
     updateGainTargets (passByGate);
     updateEqParameters();
@@ -1907,6 +1953,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                                       std::abs (rangeR.min), std::abs (rangeR.max) });
         silentTailQuietSamples = peak <= std::max (insertFloor, kTailSilence)
             ? std::min (silentTailHoldSamples, silentTailQuietSamples + numSamples) : 0;
+        countCompressorTail (numSamples);
     }
 
     // Offline freeze render tap: srcL/srcR are the post-EQ/comp, pre-fader

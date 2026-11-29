@@ -39,4 +39,9 @@ float multiComp2EditorValue (void* instance, std::uint32_t index) noexcept
 {
     return instance != nullptr ? multiCompGetParameterValue (instance, index) : 0.0f;
 }
+
+float multiComp2BusFadePosition (void* instance) noexcept
+{
+    return instance != nullptr ? multiCompGetBusFadePosition (instance) : 0.0f;
+}
 } // namespace duskstudio::builtin

@@ -209,4 +209,8 @@ void resetMultiComp2 (void* instance) noexcept;
 // the three crossovers as its DSP orders them. Any thread; 0 for a null
 // instance.
 float multiComp2EditorValue (void* instance, std::uint32_t index) noexcept;
+
+// Where that plug-in's Bus FADE stands, 0 (none) to 1 (faded out). Any
+// thread; 0 for a null instance.
+float multiComp2BusFadePosition (void* instance) noexcept;
 } // namespace duskstudio::builtin

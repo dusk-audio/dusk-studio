@@ -34,7 +34,11 @@ public:
     // SIP gate (mute/solo) before invoking.
     void processInPlace (float* L, float* R, int numSamples) noexcept;
 
-    bool hasPendingDrain() const noexcept { return drainQuietRemaining > 0; }
+    // The engine runs the bus on silent input while this holds: its filters
+    // still sound, its compressor has not let go and settled (see
+    // MultiCompStage::released), its fade is still on its way, or a setting
+    // of it moved that it has not taken in.
+    bool hasPendingDrain() const noexcept;
     void discardPendingDrain() noexcept;
 
     // The buses' compressor stage (see CompStageClock), which the engine
@@ -62,6 +66,7 @@ private:
 #endif
     CompStageAlign compAlign;
     const CompStageBlock* compStage = nullptr;
+    bool compressorSettingsMoved() const noexcept;
 
     void updateGainTargets() noexcept;
 

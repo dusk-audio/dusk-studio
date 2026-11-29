@@ -401,7 +401,10 @@ TEST_CASE ("BusStrip: silent-input skipping preserves delayed and filtered outpu
                                expectedLeft (left), expectedRight (left);
             float worst = 0.0f, referenceTail = 0.0f;
             bool slept = false;
-            for (int block = 0; block < 48000 / blockSize + 2; ++block)
+            // An engaged compressor keeps the bus awake while it lets go and
+            // runs its settle on the silence.
+            const int seconds = effect == 2 ? 3 : 1;
+            for (int block = 0; block < seconds * 48000 / blockSize + 2; ++block)
             {
                 std::fill (left.begin(), left.end(), 0.0f);
                 std::fill (right.begin(), right.end(), 0.0f);
