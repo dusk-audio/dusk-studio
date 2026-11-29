@@ -14,8 +14,6 @@ Sessions save in format 12, which Dusk Studio 0.16.0 and earlier cannot open. Ke
 
 At very small audio buffers, other busy programs can make occasional blocks run late. If you hear clicks, raise the audio buffer size.
 
-On Linux, while a PipeWire graph runs a longer block than the one Dusk Studio started with, notes played in from a MIDI keyboard and MIDI sent to other gear are placed to within one of the graph's blocks rather than to the sample. Exact timing returns once playback and recording have stopped.
-
 ### Downloads
 
 - **Linux** (`.tar.xz`, x86_64 and aarch64): unsigned. Extract, then run

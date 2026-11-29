@@ -201,6 +201,10 @@ canonical source.
   thread about a twentieth of what it did. An LV2 plug-in's worker thread
   sleeps until the plug-in queues work for it, where it woke about 50 times
   a second.
+- **Hidden views rest.** The tape strip while the timeline is collapsed, the
+  MASTERING page and its overview while another stage shows, and the
+  transport bar's display on the stages that do not show it stop their
+  refresh work until they are shown again.
 - **A still console stays still.** The VU meters, gain-reduction meters, level
   meters, peak readouts and section lights repaint only when what they show
   has changed, so a stopped console with no input no longer redraws them 30
@@ -348,6 +352,31 @@ canonical source.
   the graph's was, and the next launch asked for that. The rate and block
   size you pick are now what is saved, even when the graph runs at others.
   Opening a session updates the saved rate only if PipeWire adopts the session's rate.
+- **Saved rate and block size in the audio settings.** With the PipeWire
+  graph held at another rate or block size, the **Sample rate** and **Buffer
+  size** lists showed the running one as if you had picked it. They keep
+  showing the saved one and name the running one beside it, as in **48000 Hz
+  (saved; now running 44100 Hz)**; picking the running one saves it. **Run
+  Self-Test...** puts back the rate and block size you chose.
+- **Live MIDI on a longer PipeWire block.** While a PipeWire graph ran a
+  longer block than the one Dusk Studio started with, notes played in from a
+  MIDI keyboard all landed at the start of the graph's block, and MIDI sent
+  to other gear went out early, by about 32 ms for a 512-sample stream on a
+  graph forced to 2048 samples at 48 kHz. Both keep their timing to the
+  sample. A note-off waiting for the rest of such a block is still sent when
+  that rest never runs, and a release is kept when the output buffer is
+  full, so neither leaves a note hanging.
+- **A muted track's fade back in.** A muted or soloed-out track whose chain
+  keeps running, as on an armed track with **PRINT** on or a MIDI track with
+  an instrument, never finished its 20 ms fade to zero, so it faded back in
+  from a level that depended on the block size. It fades in from zero like
+  every other track.
+- **macOS: the file browser with a share or disk mounted.** With a network
+  share or an external disk mounted, the first file browser raised the
+  system's volume prompt with no explanation under it, and the window did
+  not react until it was answered. The prompt now says why Dusk Studio asks,
+  and the browser's panel opens at once, shows its folder when you answer
+  and can be closed while it waits.
 - **Rate-limit notice.** When an online SFZ repository is rate limited, a
   reset time that has already passed, or lies more than a day away, reads
   "Try again later." instead of a clock time.
