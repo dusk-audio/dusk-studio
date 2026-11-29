@@ -597,6 +597,8 @@ std::optional<ScenarioResult> longerCycleKeepsRecording (ScenarioContext& ctx)
     transport.setLoopEnabled (false);
     transport.setPunchEnabled (false);
     auto& track = ctx.session().track (kTrack);
+    // Registered before the keeps, so it counts the values they put back.
+    ctx.cleanup ([&ctx] { ctx.session().recomputeRtCounters(); });
     ctx.keep (track.recordArmed);
     ctx.keep (track.inputSource);
     ctx.keep (track.mode);
@@ -604,7 +606,6 @@ std::optional<ScenarioResult> longerCycleKeepsRecording (ScenarioContext& ctx)
     track.inputSource.store (0, std::memory_order_relaxed);
     track.recordArmed.store (true, std::memory_order_relaxed);
     ctx.session().recomputeRtCounters();
-    ctx.cleanup ([&ctx] { ctx.session().recomputeRtCounters(); });
 
     transport.setPlayhead (kTakeStart);
     engine.record();
