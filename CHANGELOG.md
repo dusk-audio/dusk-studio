@@ -236,6 +236,15 @@ canonical source.
   audio settings, the SFZ library, the compressor editors on the strips,
   buses and master, the built-in unit editors on the strips and the aux
   lane's built-in unit panel still draw every frame.
+- **One green for "in".** A section's status light said the section was in
+  with a different colour on each: gold on the compressors, tan on the tape,
+  blue on the mastering EQ, red on the limiter. Every section header lights
+  the same green, on the console and on the MASTERING page, and in
+  Multi-Comp 2's editor **AUTO MAKEUP** lights green where it lit red beside
+  **BYPASS**, which stays red. The EQ, COMP and TAPE headers lose the
+  outlined pill they drew inside their section's own box. At the eight-strip
+  width the Opto and VCA controls sit in the middle of the compressor
+  section, where they sat at its top.
 - **DSP readout colours.** The readout turns red only for a backend xrun, a
   stream disruption the audio backend reported. An engine overrun on its own,
   load above 85% or a realtime warning turns it amber, since device buffering
