@@ -326,7 +326,6 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     // the editor, and a right-click anywhere opens the section menu.
     eqHeaderBtn = std::make_unique<SplitModuleButton> ("EQ");
     eqHeaderBtn->setFramed (false);
-    eqHeaderBtn->setAccentColour (eqGreen);
     eqHeaderBtn->setCallbacks (
         [this] { return ! bus.strip.eqEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -382,7 +381,6 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     // processor remains a fixed SSL-style glue topology.
     compHeaderBtn = std::make_unique<SplitModuleButton> ("COMP");
     compHeaderBtn->setFramed (false);
-    compHeaderBtn->setAccentColour (compGold);
     compHeaderBtn->setCallbacks (
         [this] { return ! bus.strip.compEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -619,8 +617,6 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
 
     // Compact split buttons use the same two primary hitboxes as the expanded
     // headers, while retaining their section-specific accent colours.
-    eqCompactButton.setAccentColour (juce::Colour (0xff5fc46f));
-    compCompactButton.setAccentColour (juce::Colour (0xffe0c050));
     eqCompactButton.setCallbacks (
         [this] { return ! bus.strip.eqEnabled.load (std::memory_order_relaxed); },
         [this]

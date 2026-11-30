@@ -390,7 +390,6 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     // the editor. Right-clicking either side opens the section menu.
     eqHeaderBtn = std::make_unique<SplitModuleButton> ("EQ");
     eqHeaderBtn->setFramed (false);
-    eqHeaderBtn->setAccentColour (juce::Colour (0xff5fc46f));
     eqHeaderBtn->setCallbacks (
         [this] { return ! params.eqEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -533,7 +532,6 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     //     RIGHT. The standalone THR knob is gone.
     compHeaderBtn = std::make_unique<SplitModuleButton> ("COMP");
     compHeaderBtn->setFramed (false);
-    compHeaderBtn->setAccentColour (compGold);
     compHeaderBtn->setCallbacks (
         [this] { return ! params.compEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -634,8 +632,6 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
 
     // Compact buttons share the exact split hitboxes with the expanded
     // headers and keep the established EQ/COMP accent colours.
-    eqCompactButton.setAccentColour (juce::Colour (0xff5fc46f));
-    compCompactButton.setAccentColour (juce::Colour (0xffe0c050));
     eqCompactButton.setCallbacks (
         [this] { return ! params.eqEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -668,8 +664,6 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
 
     // Compact TAPE uses the same split status/editor hitboxes as EQ and COMP.
     {
-        const auto tapeAccent = juce::Colour (0xffd0a060);
-        tapeButton.setAccentColour (tapeAccent);
         tapeButton.setCallbacks (
             [this] { return ! params.tapeEnabled.load (std::memory_order_relaxed); },
             [this]
@@ -685,7 +679,6 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
         // Expanded TAPE matches the same split-button treatment.
         tapeHeaderBtn = std::make_unique<SplitModuleButton> ("TAPE");
         tapeHeaderBtn->setFramed (false);
-        tapeHeaderBtn->setAccentColour (tapeAccent);
         tapeHeaderBtn->setCallbacks (
             [this] { return ! params.tapeEnabled.load (std::memory_order_relaxed); },
             [this]

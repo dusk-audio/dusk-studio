@@ -52,7 +52,7 @@ constexpr float kMeterInterval = 1.0f / 30.0f;
 
 constexpr unsigned int kPanelFill = 0x20202aff;
 constexpr unsigned int kPanelBorder = 0x3a3a46ff;
-constexpr unsigned int kHeaderAccent = 0xe05050ff;
+constexpr unsigned int kHeaderAccent = 0x60d060ff;
 constexpr unsigned int kCaptionText = 0xa0a0a8ff;
 constexpr unsigned int kWellTop = 0x0c0c0cff;
 constexpr unsigned int kWellBottom = 0x181818ff;

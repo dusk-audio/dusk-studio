@@ -101,13 +101,6 @@ public:
         if (isVisible()) refresh();
     }
 
-    void setAccentColour (juce::Colour newAccent)
-    {
-        if (accent == newAccent) return;
-        accent = newAccent;
-        repaint();
-    }
-
     void setTooltip (const juce::String& newTooltip) override
     {
         juce::SettableTooltipClient::setTooltip (newTooltip);
@@ -121,6 +114,8 @@ public:
         if (bounds.isEmpty()) return;
 
         const bool bypassed = shownBypassed;
+        // One colour says "in" on every section, whatever the section's own.
+        const juce::Colour accent (0xff60d060);
         const auto indicatorArea = indicatorButton.getBounds().toFloat();
         const auto editorArea = editorButton.getBounds().toFloat();
 
@@ -297,7 +292,6 @@ private:
     ActionCallback openEditorFn;
     ActionCallback openContextMenuFn;
     juce::String label;
-    juce::Colour accent { 0xff60d060 };
     bool hasCustomAccessibilityTitle = false;
     bool shownBypassed = true;
     bool framed = true;

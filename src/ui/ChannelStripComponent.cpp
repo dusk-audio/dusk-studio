@@ -364,7 +364,6 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // label hitbox opens the editor. Right-click anywhere opens the EQ menu.
     eqHeaderBtn = std::make_unique<SplitModuleButton> ("EQ");
     eqHeaderBtn->setFramed (false);
-    eqHeaderBtn->setAccentColour (juce::Colour (fourKColors::kLfGreen));
     eqHeaderBtn->setCallbacks (
         [this] { return ! track.strip.eqEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -385,7 +384,6 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // selected OPTO/FET/VCA mode while remaining the editor hitbox.
     compModeButton = std::make_unique<SplitModuleButton> ("COMP");
     compModeButton->setFramed (false);
-    compModeButton->setAccentColour (juce::Colour (fourKColors::kCompGold));
     compModeButton->setCallbacks (
         [this] { return ! track.strip.compEnabled.load (std::memory_order_relaxed); },
         [this] { setCompEnabled (! track.strip.compEnabled.load (std::memory_order_relaxed)); },
@@ -1374,9 +1372,6 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
 
     // Compact-mode placeholder buttons. Hidden by default; setCompactMode(true)
     // makes them visible and hides the full inline EQ + COMP + AUX controls.
-    eqCompactButton  .setAccentColour (juce::Colour (fourKColors::kLfGreen));
-    compCompactButton.setAccentColour (juce::Colour (fourKColors::kCompGold));
-    auxCompactButton .setAccentColour (juce::Colour (0xff9080c0));   // SEND violet
     eqCompactButton.setCallbacks (
         [this] { return ! track.strip.eqEnabled.load (std::memory_order_relaxed); },
         [this]
