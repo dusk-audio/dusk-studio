@@ -162,7 +162,9 @@ public:
                                                  -indicatorSize * 0.10f));
         }
 
-        g.setColour (bypassed ? juce::Colour (0xff77777f)
+        // With no pill behind it the dim label sits on the section's own
+        // colour, which on the master EQ's teal needs a lighter grey to read.
+        g.setColour (bypassed ? juce::Colour (framed ? 0xff77777f : 0xff9a9aa2)
                               : juce::Colours::white);
         g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
         g.drawText (label, editorArea.reduced (3.0f, 0.0f),

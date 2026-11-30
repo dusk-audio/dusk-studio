@@ -165,11 +165,12 @@ void styleEditorAccentLabel (juce::Label& l, const juce::String& text,
     l.setFont (juce::Font (juce::FontOptions (fontHeight, juce::Font::bold)));
 }
 
-void styleEditorEnableBtn (juce::TextButton& b, juce::Colour onColour)
+// On, the switch lights the section lamps' green, as the header does.
+void styleEditorEnableBtn (juce::TextButton& b)
 {
     b.setClickingTogglesState (true);
     b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff202024));
-    b.setColour (juce::TextButton::buttonOnColourId, onColour);
+    b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff60d060));
     b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xffd0c0a0));
     b.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xff121214));
 }
@@ -180,7 +181,7 @@ public:
     BusEqEditorPanel (Bus& busRef) : bus (busRef)
     {
         const auto eqGreen = juce::Colour (0xff80c090);
-        styleEditorEnableBtn (enableBtn, eqGreen);
+        styleEditorEnableBtn (enableBtn);
         enableBtn.setButtonText ("EQ");
         enableBtn.setToggleState (bus.strip.eqEnabled.load (std::memory_order_relaxed),
                                     juce::dontSendNotification);
@@ -616,7 +617,7 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     addAndMakeVisible (outputPeakLabel);
 
     // Compact split buttons use the same two primary hitboxes as the expanded
-    // headers, while retaining their section-specific accent colours.
+    // headers.
     eqCompactButton.setCallbacks (
         [this] { return ! bus.strip.eqEnabled.load (std::memory_order_relaxed); },
         [this]

@@ -62,7 +62,7 @@ src/ui/BusComponent.cpp	234
 src/ui/BusComponent.h	45
 src/ui/ChannelEqEditor.cpp	77
 src/ui/ChannelEqEditor.h	13
-src/ui/ChannelStripComponent.cpp	605
+src/ui/ChannelStripComponent.cpp	599
 src/ui/ChannelStripComponent.h	94
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8
@@ -103,7 +103,7 @@ src/ui/Lv2PluginEditorComponent.cpp	3
 src/ui/Lv2PluginEditorComponent.h	4
 src/ui/MainComponent.cpp	403
 src/ui/MainComponent.h	54
-src/ui/MasterStripComponent.cpp	266
+src/ui/MasterStripComponent.cpp	265
 src/ui/MasterStripComponent.h	55
 src/ui/MasteringView.cpp	126
 src/ui/MasteringView.h	24

@@ -20,6 +20,7 @@ namespace
 namespace dw = DuskWidgets;
 constexpr ImU32 kWarning = IM_COL32 (240, 112, 96, 255);
 constexpr ImU32 kHealthy = IM_COL32 (112, 194, 112, 255);
+constexpr ImU32 kHeaderLit = IM_COL32 (96, 208, 96, 255);
 constexpr ImU32 kAccent = IM_COL32 (90, 138, 208, 255);
 constexpr ImU32 kWaiting = IM_COL32 (224, 176, 64, 255);
 constexpr ImU32 kBright = IM_COL32 (224, 224, 230, 255);
@@ -166,7 +167,7 @@ private:
         controls[10] = { { left, y }, { left + width * 0.2f, y + ctx.s (22.0f) } };
         header = { left, y, right, y + ctx.s (22.0f) };
         const auto pill = dw::modulePill (ctx, "##phase-header", { left, y }, { right, y + ctx.s (22.0f) }, "PHASE",
-                                          on, report.broadband.correlationValid ? kHealthy : kWaiting);
+                                          on, report.broadband.correlationValid ? kHeaderLit : kWaiting);
         formTooltip ("Switch the analysis on or off. Lit: green with a reading, amber while it waits.");
         if (pill.toggled || pill.labelClicked)
         {

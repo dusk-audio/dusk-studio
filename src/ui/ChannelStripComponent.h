@@ -290,6 +290,8 @@ private:
     // grammar as the EQ / COMP header LEDs. Green = insert engaged.
     std::unique_ptr<class CompBypassLed> insertBypassLed;
     bool insertSlotOccupied() const;
+    // A hardware insert with no output and no input channel: it passes nothing.
+    bool hardwareInsertUnrouted() const;
 
     juce::Rectangle<int> eqArea, compArea;
     int eqFilterSeparatorY = 0;
