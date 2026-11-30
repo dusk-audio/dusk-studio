@@ -224,17 +224,18 @@ canonical source.
   tick. The mini timeline rereads the regions twice a second, at once when a
   region is added or removed or a marker changes.
 - **Native panels draw only when something changes.** The mini timeline, the
-  mastering EQ, limiter and phase panels, the piano roll, the virtual
-  keyboard and the startup window draw when the pointer moves over them, on
-  a click, a key or a window resize, and when what they show changes: the
-  playhead, a marker, a region, a parameter, a meter, the spectrum or the
-  startup window's update banner. Otherwise they draw four times a second.
-  Before, every native panel drew 60 frames a second, so the mini timeline
-  kept the main window rendering with the transport stopped, and the startup
-  window left open took over half a CPU core on a software renderer, where
-  it now takes about a twentieth. The audio editor, the audio settings, the
-  SFZ library, the compressor editors, the built-in unit editors on the
-  strips and the aux lane's built-in unit panel still draw every frame.
+  mastering EQ, compressor, limiter and phase panels, the piano roll, the
+  virtual keyboard and the startup window draw when the pointer moves over
+  them, on a click, a key or a window resize, and when what they show
+  changes: the playhead, a marker, a region, a parameter, a meter, the
+  spectrum or the startup window's update banner. Otherwise they draw four
+  times a second. Before, every native panel drew 60 frames a second, so the
+  mini timeline kept the main window rendering with the transport stopped,
+  and the startup window left open took over half a CPU core on a software
+  renderer, where it now takes about a twentieth. The audio editor, the
+  audio settings, the SFZ library, the compressor editors on the strips,
+  buses and master, the built-in unit editors on the strips and the aux
+  lane's built-in unit panel still draw every frame.
 - **DSP readout colours.** The readout turns red only for a backend xrun, a
   stream disruption the audio backend reported. An engine overrun on its own,
   load above 85% or a realtime warning turns it amber, since device buffering
