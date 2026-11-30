@@ -418,6 +418,7 @@ public:
     virtual bool openStartupDialog (const std::vector<std::filesystem::path>& sessions,
                                     bool runChoice) = 0;
     virtual bool startupDialogOpen() const = 0;
+    virtual bool showStartupUpdate (const std::string& tag) = 0;
     virtual void closeStartupDialog() = 0;
     // "row:N", "template:N", "tab-recent", "tab-open", "tab-new", "open" or
     // "quit", clicked where the dialog last drew it; "scroll-down" wheels the

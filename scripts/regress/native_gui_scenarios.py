@@ -16,6 +16,7 @@ def drive(binary, work):
     cases = ["gui.native_wayland_foreign_editors",
              "gui.idle_mini_timeline_draws_on_demand",
              "gui.idle_mastering_panels_draw_on_demand",
+             "gui.idle_startup_draws_on_demand",
              "gui.idle_virtual_keyboard_draws_on_demand",
              "gui.idle_piano_roll_draws_on_demand",
              "gui.idle_window_paints_nothing",
