@@ -363,6 +363,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // Split EQ header: the left status hitbox toggles bypass while the right
     // label hitbox opens the editor. Right-click anywhere opens the EQ menu.
     eqHeaderBtn = std::make_unique<SplitModuleButton> ("EQ");
+    eqHeaderBtn->setFramed (false);
     eqHeaderBtn->setAccentColour (juce::Colour (fourKColors::kLfGreen));
     eqHeaderBtn->setCallbacks (
         [this] { return ! track.strip.eqEnabled.load (std::memory_order_relaxed); },
@@ -383,6 +384,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // COMP uses the same split grammar. The label continues to surface the
     // selected OPTO/FET/VCA mode while remaining the editor hitbox.
     compModeButton = std::make_unique<SplitModuleButton> ("COMP");
+    compModeButton->setFramed (false);
     compModeButton->setAccentColour (juce::Colour (fourKColors::kCompGold));
     compModeButton->setCallbacks (
         [this] { return ! track.strip.compEnabled.load (std::memory_order_relaxed); },
@@ -7051,14 +7053,16 @@ void ChannelStripComponent::resized()
             }
             else
             {
+                // The knob and the switch under it sit in the middle of the
+                // body as one group, where FET's four knobs fill it.
+                static constexpr int kLimitH = 18;
+                body.removeFromTop ((body.getHeight() - (kCompKnobRowH + kCompKnobGap + kLimitH)) / 2);
                 auto row1 = body.removeFromTop (kCompKnobRowH);
                 body.removeFromTop (kCompKnobGap);
-                auto row2 = body.removeFromTop (kCompKnobRowH);
                 layoutKnobCell (row1, optoGainKnob, optoGainLabel);
-                const int limW = std::min (54, row2.getWidth());
-                optoLimitButton.setBounds (row2.getX() + (row2.getWidth() - limW) / 2,
-                                            row2.getY() + (row2.getHeight() - 18) / 2,
-                                            limW, 18);
+                const int limW = std::min (54, body.getWidth());
+                optoLimitButton.setBounds (body.getX() + (body.getWidth() - limW) / 2,
+                                            body.getY(), limW, kLimitH);
             }
         }
         else if (currentMode == 1)  // FET
@@ -7098,6 +7102,7 @@ void ChannelStripComponent::resized()
             }
             else
             {
+                body.removeFromTop ((body.getHeight() - kCompKnobRowH) / 2);
                 auto row1 = body.removeFromTop (kCompKnobRowH);
                 const int colW = row1.getWidth() / 2;
                 layoutKnobCell (row1.removeFromLeft (colW), vcaRatioKnob,  vcaRatioLabel);

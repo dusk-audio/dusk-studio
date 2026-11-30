@@ -325,6 +325,7 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     // Split EQ header: status-light click toggles bypass, label click opens
     // the editor, and a right-click anywhere opens the section menu.
     eqHeaderBtn = std::make_unique<SplitModuleButton> ("EQ");
+    eqHeaderBtn->setFramed (false);
     eqHeaderBtn->setAccentColour (eqGreen);
     eqHeaderBtn->setCallbacks (
         [this] { return ! bus.strip.eqEnabled.load (std::memory_order_relaxed); },
@@ -380,6 +381,7 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     // Comp section. The split header mirrors the channel-strip COMP and the
     // processor remains a fixed SSL-style glue topology.
     compHeaderBtn = std::make_unique<SplitModuleButton> ("COMP");
+    compHeaderBtn->setFramed (false);
     compHeaderBtn->setAccentColour (compGold);
     compHeaderBtn->setCallbacks (
         [this] { return ! bus.strip.compEnabled.load (std::memory_order_relaxed); },

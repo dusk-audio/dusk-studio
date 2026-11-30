@@ -66,6 +66,15 @@ public:
 
     const juce::String& getLabelText() const noexcept { return label; }
 
+    // A header inside a section's own box draws no pill of its own, so it
+    // reads as part of that section. A button standing alone keeps its frame.
+    void setFramed (bool shouldBeFramed)
+    {
+        if (framed == shouldBeFramed) return;
+        framed = shouldBeFramed;
+        repaint();
+    }
+
     void setAccessibilityTitle (const juce::String& newTitle)
     {
         hasCustomAccessibilityTitle = true;
@@ -115,16 +124,22 @@ public:
         const auto indicatorArea = indicatorButton.getBounds().toFloat();
         const auto editorArea = editorButton.getBounds().toFloat();
 
-        g.setColour (juce::Colour (0xff202024).withAlpha (0.92f));
-        g.fillRoundedRectangle (bounds, 4.0f);
+        if (framed)
+        {
+            g.setColour (juce::Colour (0xff202024).withAlpha (0.92f));
+            g.fillRoundedRectangle (bounds, 4.0f);
+        }
 
         paintHitboxState (g, bounds, indicatorArea, indicatorButton);
         paintHitboxState (g, bounds, editorArea, editorButton);
 
-        g.setColour (juce::Colour (0xff4a4a50).withAlpha (0.55f));
-        g.drawVerticalLine (indicatorButton.getRight(),
-                            bounds.getY() + 3.0f,
-                            bounds.getBottom() - 3.0f);
+        if (framed)
+        {
+            g.setColour (juce::Colour (0xff4a4a50).withAlpha (0.55f));
+            g.drawVerticalLine (indicatorButton.getRight(),
+                                bounds.getY() + 3.0f,
+                                bounds.getBottom() - 3.0f);
+        }
 
         const float indicatorSize = std::clamp (
             std::min (indicatorArea.getWidth() - 8.0f,
@@ -158,8 +173,11 @@ public:
         g.drawText (label, editorArea.reduced (3.0f, 0.0f),
                     juce::Justification::centred, false);
 
-        g.setColour (juce::Colour (0xff55555c));
-        g.drawRoundedRectangle (bounds, 4.0f, 0.9f);
+        if (framed)
+        {
+            g.setColour (juce::Colour (0xff55555c));
+            g.drawRoundedRectangle (bounds, 4.0f, 0.9f);
+        }
     }
 
     void resized() override
@@ -282,6 +300,7 @@ private:
     juce::Colour accent { 0xff60d060 };
     bool hasCustomAccessibilityTitle = false;
     bool shownBypassed = true;
+    bool framed = true;
     PaintedValue paintedBypassed;
 };
 } // namespace duskstudio
