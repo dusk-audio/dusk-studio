@@ -1210,6 +1210,7 @@ if(DUSK_PLUGINS_PATH)
         comp_editor_host.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/CompEditorHost.cpp
         comp_stage_strips.cpp
+        comp_rest_release.cpp
         comp_donor_guards.cpp
         tape_core_regression.cpp
         bus_strip.cpp

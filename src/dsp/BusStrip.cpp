@@ -51,9 +51,24 @@ void BusStrip::prepare (double sampleRate, int blockSize)
     drainQuietTarget = std::max (drainQuietTarget, 2 * compLatency + 1);
 }
 
+bool BusStrip::compressorSettingsMoved() const noexcept
+{
+#if DUSKSTUDIO_HAS_DUSK_DSP
+    return paramsRef != nullptr && compAlign.compressorRunning()
+        && busComp.settingsMoved (paramsRef->comp, 0);
+#else
+    return false;
+#endif
+}
+
+bool BusStrip::hasPendingDrain() const noexcept
+{
+    return drainQuietRemaining > 0 || compressorSettingsMoved();
+}
+
 void BusStrip::discardPendingDrain() noexcept
 {
-    if (! hasPendingDrain()) return;
+    if (drainQuietRemaining <= 0) return;
     toneEq.reset();
     compAlign.pause();
     drainQuietRemaining = 0;
@@ -130,6 +145,9 @@ void BusStrip::processInPlace (float* L, float* R, int numSamples) noexcept
 #if DUSKSTUDIO_HAS_DUSK_DSP
     const bool compEnabled = paramsRef != nullptr
                           && paramsRef->compEnabled.load (std::memory_order_relaxed);
+    // The plug-in takes a moved setting in over a ramp, as a FADE pressed
+    // runs its course: in the silence, not on the next phrase.
+    const bool settingsMoved = compressorSettingsMoved();
     if (paramsRef != nullptr && (compEnabled || compAlign.compressorRunning() || busComp.editorOpen()))
         busComp.pushParameters (paramsRef->comp, true, 0);
     compAlign.process (L, R, numSamples, stage, compEnabled, &busComp);
@@ -137,8 +155,19 @@ void BusStrip::processInPlace (float* L, float* R, int numSamples) noexcept
     if (paramsRef != nullptr)
         paramsRef->meterGrDb.store (compAlign.compressorRunning() ? busComp.gainReductionDb() : 0.0f,
                                      std::memory_order_relaxed);
+
+    // A compressor frozen while it still holds a reduction, or while its fade
+    // is on its way, would meet the next phrase with what the plug-in lets go
+    // of through the silence.
+    const bool compRunning = compAlign.compressorRunning();
+    const bool fadeOn = paramsRef != nullptr && paramsRef->comp.get (CompParamId::BusFade) >= 0.5f;
+    const bool compOwed = compRunning && (settingsMoved || ! busComp.released() || busComp.busFadeTravelling (fadeOn));
+    const int quietTarget = compRunning ? std::max (drainQuietTarget, busComp.restSettleSamples())
+                                        : drainQuietTarget;
 #else
     compAlign.process (L, R, numSamples, stage, false, nullptr);
+    const bool compOwed = false;
+    const int quietTarget = drainQuietTarget;
 #endif
 
     float postPeakL = 0.0f, postPeakR = 0.0f;
@@ -161,7 +190,7 @@ void BusStrip::processInPlace (float* L, float* R, int numSamples) noexcept
     }
     // Measure before pan/fader so a closed fader cannot hide a live filter
     // tail. The quiet dwell also drains the full FIR beyond its group delay.
-    drainQuietRemaining = inputActive || outputActive ? drainQuietTarget
+    drainQuietRemaining = inputActive || outputActive || compOwed ? quietTarget
         : std::max (0, drainQuietRemaining - numSamples);
 
     if (paramsRef != nullptr)

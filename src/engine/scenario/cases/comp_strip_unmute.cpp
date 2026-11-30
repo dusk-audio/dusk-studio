@@ -36,8 +36,8 @@ constexpr int kMeasured = 4800;
 // Reset there instead, the compressors came back 1.6 to 3 dB over their
 // settled peak on a strip, under its 20 ms fade-in, and 7 to 15 dB on a bus,
 // which has none. Kept, they come back within 0.1 dB, and a bus fed by a
-// strip that was out within 0.9 dB: the bus compressor runs on the silence
-// it drains before it sleeps.
+// strip that was out within 0.9 dB: the bus compressor runs on through the
+// silence, letting go as the plug-in does.
 constexpr double kMaxRiseDb = 1.0;
 // Until the mix latency has passed after the block a strip or bus is heard
 // again, the master plays what the stages held from before (the compressor

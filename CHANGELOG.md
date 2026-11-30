@@ -139,14 +139,21 @@ canonical source.
   with each band on the marking that plays where it played, or at the end of
   its knob when no marking reaches that far.
 - **Built-in units at their plug-ins' released versions.** DuskVerb 2, Tape
-  Echo 2, Tape Machine 2 and Sunset now build from DuskVerb 2 1.0.2, Tape
-  Echo 2 1.0.9, Tape Machine 2 1.0.13 and Sunset Circuits 1.1.0. DuskVerb 2
-  gains a **Nonlinear** engine with four presets of its own and **MIX LOCK**,
-  which keeps Dry / Wet and Bus Mode where they are when a preset or **INIT**
-  is recalled; its editor is smaller, and **FREEZE** is hidden on the Reverse
-  and Nonlinear engines, which have no tail to hold. Tape Echo 2 gains a
-  **NOISE** knob, which raises its hum and hiss by up to 60 dB, and a **HUM**
-  switch for 60 or 50 Hz mains. Sunset reports the same 13 samples of latency
+  Echo 2, Tape Machine 2 and Sunset now build from DuskVerb 2 1.1.0, Tape
+  Echo 2 1.1.0, Tape Machine 2 1.0.13 and Sunset Circuits 1.1.0. DuskVerb 2
+  gains nine engines, **Nonlinear**, **Room**, **Chamber II**, **Vintage
+  Plate II**, **Hall II**, **Compact Plate**, **Studio Plate**, **Modulated
+  Hall** and **Auditorium**, four Nonlinear presets, 21 factory programs in
+  seven new families, and **MIX LOCK**, which keeps Dry / Wet and Bus Mode
+  where they are when a preset or **INIT** is recalled. Ten of its earlier
+  factory presets play on the new engines and it uses less CPU. Its editor
+  is smaller, and **FREEZE** shows only on the engines that have a tail to
+  hold: it is hidden on Reverse, Nonlinear and every new engine but Compact
+  Plate. Tape Echo 2 gains a **NOISE** knob, which raises its hum and hiss by
+  up to 60 dB, and a **HUM** switch for 60 or 50 Hz mains. Its echo, tape and
+  spring reverb are refit to measurements of the original unit and it needs
+  about a third of the CPU: a session that uses it opens with the same
+  settings and sounds different. Sunset reports the same 13 samples of latency
   at every **Oversampling** setting, where it reported none at 1x and more at
   4x than at 2x. The DuskVerb 2 and Tape Echo 2 editors show the version that
   is built in, where they showed 0.1.0 and 1.0.1 whatever it was. Tape
@@ -194,6 +201,21 @@ canonical source.
   thread about a twentieth of what it did. An LV2 plug-in's worker thread
   sleeps until the plug-in queues work for it, where it woke about 50 times
   a second.
+- **Silent instrument and insert tracks rest.** A MIDI track with an
+  instrument, or an audio track with an insert plug-in, ran its EQ,
+  compressor and oversampler on every block, sounding or not. The plug-in
+  still runs every block. Once what it puts out has been silent for the
+  strip's tail, the rest of the strip sleeps until the next sound. Sixteen
+  instrument tracks with no notes playing cost the audio thread under a third
+  of what they did. A compressor that has been working runs on through the
+  silence until it has let go, so the next phrase meets it as it does in the
+  plug-in: about a second and a half in VCA, seven or eight in Opto and up
+  to about twenty in FET. The same holds for an audio track between regions
+  and for a bus.
+- **Hidden views rest.** The tape strip while the timeline is collapsed, the
+  MASTERING page and its overview while another stage shows, and the
+  transport bar's display on the stages that do not show it stop their
+  refresh work until they are shown again.
 - **A still console stays still.** The VU meters, gain-reduction meters, level
   meters, peak readouts and section lights repaint only when what they show
   has changed, so a stopped console with no input no longer redraws them 30
@@ -341,6 +363,31 @@ canonical source.
   the graph's was, and the next launch asked for that. The rate and block
   size you pick are now what is saved, even when the graph runs at others.
   Opening a session updates the saved rate only if PipeWire adopts the session's rate.
+- **Saved rate and block size in the audio settings.** With the PipeWire
+  graph held at another rate or block size, the **Sample rate** and **Buffer
+  size** lists showed the running one as if you had picked it. They keep
+  showing the saved one and name the running one beside it, as in **48000 Hz
+  (saved; now running 44100 Hz)**; picking the running one saves it. **Run
+  Self-Test...** puts back the rate and block size you chose.
+- **Live MIDI on a longer PipeWire block.** While a PipeWire graph ran a
+  longer block than the one Dusk Studio started with, notes played in from a
+  MIDI keyboard all landed at the start of the graph's block, and MIDI sent
+  to other gear went out early, by about 32 ms for a 512-sample stream on a
+  graph forced to 2048 samples at 48 kHz. Both keep their timing to the
+  sample. A note-off waiting for the rest of such a block is still sent when
+  that rest never runs, and a release is kept when the output buffer is
+  full, so neither leaves a note hanging.
+- **A muted track's fade back in.** A muted or soloed-out track whose chain
+  keeps running, as on an armed track with **PRINT** on or a MIDI track with
+  an instrument, never finished its 20 ms fade to zero, so it faded back in
+  from a level that depended on the block size. It fades in from zero like
+  every other track.
+- **macOS: the file browser with a share or disk mounted.** With a network
+  share or an external disk mounted, the first file browser raised the
+  system's volume prompt with no explanation under it, and the window did
+  not react until it was answered. The prompt now says why Dusk Studio asks,
+  and the browser's panel opens at once, shows its folder when you answer
+  and can be closed while it waits.
 - **Rate-limit notice.** When an online SFZ repository is rate limited, a
   reset time that has already passed, or lies more than a day away, reads
   "Try again later." instead of a clock time.

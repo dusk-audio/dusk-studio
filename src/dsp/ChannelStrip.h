@@ -584,6 +584,22 @@ private:
     std::int64_t silentTailInputSamples = 0;
     int silentTailQuietSamples = 0;
     int silentTailHoldSamples = 0;
+    // Silent-tail samples the compressor has run released (see
+    // MultiCompStage::released); it rests once this reaches its settle.
+    int silentTailCompSamples = 0;
+    void restartSilentTail() noexcept;
+    // The silent tail still has blocks to run before the chain may rest:
+    // the drain, the quiet hold, or the compressor's release and settle.
+    bool silentTailOwed() const noexcept;
+    // The running compressor has settings it has not taken in.
+    bool compressorSettingsMoved() const noexcept;
+    // Kept out of line, as parkGainSmoothers is.
+#if defined(_MSC_VER)
+    __declspec(noinline)
+#elif defined(__GNUC__)
+    __attribute__((noinline))
+#endif
+    void countCompressorTail (int numSamples) noexcept;
 
     // Rounded group delay for PDC / frozen alignment. Twice this bounds the
     // full FIR support that the silent-source drain must let through.
@@ -658,6 +674,8 @@ private:
     __attribute__((noinline))
 #endif
     void runCompressor (float* L, float* R, int numSamples, bool engaged) noexcept;
+    // The compressor of the width the strip last ran.
+    const MultiCompStage& runningCompressor() const noexcept;
 #endif
     CompStageAlign compAlign;
     const CompStageBlock* compStage = nullptr;
@@ -667,8 +685,9 @@ private:
     // compressor stage's tail.
     std::int64_t silentTailDrainSamples() const noexcept;
     // One block of the silent-tail count: true once the source has been
-    // silent for the tail's drain and the output quiet for the hold, when the
-    // chain rests. Leaves the gain smoothers where they are.
+    // silent for the tail's drain, the output quiet for the hold and a running
+    // compressor released and settled, when the chain rests. Leaves the gain
+    // smoothers where they are.
     bool silentTailSettled (bool sourceSilent, int numSamples) noexcept;
 
     std::atomic<float> currentGrDb { 0.0f };

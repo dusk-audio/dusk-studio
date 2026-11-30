@@ -886,7 +886,9 @@ TEST_CASE ("Channel silent-input skip preserves slow filter tails before a close
     actual.silence(); reference.silence(); frozen.silence();
     bool skipped = false;
     bool heardLateTail = false;
-    for (int block = 0; block < 512; ++block)
+    // Long enough for the compressor to let go and run its settle on silence
+    // before the strip sleeps.
+    for (int block = 0; block < 2048; ++block)
     {
         CAPTURE (block);
         actual.run(); reference.run();
@@ -902,7 +904,7 @@ TEST_CASE ("Channel silent-input skip preserves slow filter tails before a close
     }
     REQUIRE (heardLateTail);
     REQUIRE (skipped);
-    for (int block = 712; block < 720; ++block)
+    for (int block = 2248; block < 2256; ++block)
     {
         actual.signal (block); reference.signal (block); frozen.signal (block);
         actual.run(); reference.run(); frozen.run();
