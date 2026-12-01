@@ -6890,12 +6890,12 @@ void ChannelStripComponent::resized()
 
     // Plugin-slot button right below the IN/ARM/PRINT row. Always visible -
     // available in both compact and full modes since it's independent of the
-    // EQ/COMP collapse. Full mode matches the EQ/COMP headers' inset (3) so
-    // the insert row reads as the same width as the track; compact keeps the
-    // pills' inset (4) so the stacked section buttons share one width.
+    // EQ/COMP collapse. Full mode takes the inset of the buttons above it (1),
+    // so the two rows end on the same edges; compact keeps the pills' inset
+    // (4) so the stacked section buttons share one width.
     {
         const auto insertRow = area.removeFromTop (18);
-        pluginSlotButton.setBounds (insertRow.reduced (compactMode ? 4 : 3, 0));
+        pluginSlotButton.setBounds (insertRow.reduced (compactMode ? 4 : 1, 0));
         // Hit area = the row's full height x 16 px; the painted dot centres
         // itself (CompBypassLed caps the visual at 10 px).
         if (insertBypassLed != nullptr)
