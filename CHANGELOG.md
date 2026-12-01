@@ -5,7 +5,7 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.17.0] - 2026-11-30
+## [0.17.0] - 2026-12-01
 
 ### Added
 
@@ -236,6 +236,23 @@ canonical source.
   audio settings, the SFZ library, the compressor editors on the strips,
   buses and master, the built-in unit editors on the strips and the aux
   lane's built-in unit panel still draw every frame.
+- **One green for "in".** A lit status light or switch said "in" in a
+  different colour on each section: gold on a strip's compressor, powder
+  blue on a bus's and the master's, tan on the tape, violet on the compact
+  AUX button, blue on the mastering EQ, red on the limiter. Every section
+  header lights the same green, on the console and on the MASTERING page,
+  where PHASE keeps its amber while it waits for a reading. The EQ editors'
+  on/off switches and the MASTERING page's **AUTO MAKEUP** light it too, and
+  in Multi-Comp 2's editor **AUTO MAKEUP** lights green where it lit red
+  beside **BYPASS**, which stays red. **IN** and **PRINT** light that green,
+  where they lit cyan and gold; **ARM** keeps record red. Off, the three
+  read the same grey, where **ARM**'s red label looked armed. The EQ's **E**
+  / **G** chip, a choice and not a switch, loses its brown fill. An insert's
+  light stays dark on a hardware insert patched to no channel, where it lit
+  as if the insert were in. The EQ, COMP and TAPE headers lose the outlined
+  pill they drew inside their section's own box. At the eight-strip width
+  the Opto and VCA controls sit in the middle of the compressor section,
+  where they sat at its top.
 - **DSP readout colours.** The readout turns red only for a backend xrun, a
   stream disruption the audio backend reported. An engine overrun on its own,
   load above 85% or a realtime warning turns it amber, since device buffering

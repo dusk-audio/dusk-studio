@@ -898,7 +898,7 @@ private:
         const float by0 = top + (cellH - buttonH) * 0.5f;
         dw::ButtonStyle style;
         style.offFill = rgba (kSwitchOff);
-        style.onFill = accent;
+        style.onFill = rgba (kHeaderAccent);
         style.offText = rgba (kSwitchText);
         style.onText = ctx.theme->textOn;
         style.fontSize = 9.5f;

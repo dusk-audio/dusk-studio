@@ -66,6 +66,15 @@ public:
 
     const juce::String& getLabelText() const noexcept { return label; }
 
+    // A header inside a section's own box draws no pill of its own, so it
+    // reads as part of that section. A button standing alone keeps its frame.
+    void setFramed (bool shouldBeFramed)
+    {
+        if (framed == shouldBeFramed) return;
+        framed = shouldBeFramed;
+        repaint();
+    }
+
     void setAccessibilityTitle (const juce::String& newTitle)
     {
         hasCustomAccessibilityTitle = true;
@@ -92,13 +101,6 @@ public:
         if (isVisible()) refresh();
     }
 
-    void setAccentColour (juce::Colour newAccent)
-    {
-        if (accent == newAccent) return;
-        accent = newAccent;
-        repaint();
-    }
-
     void setTooltip (const juce::String& newTooltip) override
     {
         juce::SettableTooltipClient::setTooltip (newTooltip);
@@ -112,19 +114,27 @@ public:
         if (bounds.isEmpty()) return;
 
         const bool bypassed = shownBypassed;
+        // One colour says "in" on every section, whatever the section's own.
+        const juce::Colour accent (0xff60d060);
         const auto indicatorArea = indicatorButton.getBounds().toFloat();
         const auto editorArea = editorButton.getBounds().toFloat();
 
-        g.setColour (juce::Colour (0xff202024).withAlpha (0.92f));
-        g.fillRoundedRectangle (bounds, 4.0f);
+        if (framed)
+        {
+            g.setColour (juce::Colour (0xff202024).withAlpha (0.92f));
+            g.fillRoundedRectangle (bounds, 4.0f);
+        }
 
         paintHitboxState (g, bounds, indicatorArea, indicatorButton);
         paintHitboxState (g, bounds, editorArea, editorButton);
 
-        g.setColour (juce::Colour (0xff4a4a50).withAlpha (0.55f));
-        g.drawVerticalLine (indicatorButton.getRight(),
-                            bounds.getY() + 3.0f,
-                            bounds.getBottom() - 3.0f);
+        if (framed)
+        {
+            g.setColour (juce::Colour (0xff4a4a50).withAlpha (0.55f));
+            g.drawVerticalLine (indicatorButton.getRight(),
+                                bounds.getY() + 3.0f,
+                                bounds.getBottom() - 3.0f);
+        }
 
         const float indicatorSize = std::clamp (
             std::min (indicatorArea.getWidth() - 8.0f,
@@ -152,14 +162,19 @@ public:
                                                  -indicatorSize * 0.10f));
         }
 
-        g.setColour (bypassed ? juce::Colour (0xff77777f)
+        // With no pill behind it the dim label sits on the section's own
+        // colour, which on the master EQ's teal needs a lighter grey to read.
+        g.setColour (bypassed ? juce::Colour (framed ? 0xff77777f : 0xff9a9aa2)
                               : juce::Colours::white);
         g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
         g.drawText (label, editorArea.reduced (3.0f, 0.0f),
                     juce::Justification::centred, false);
 
-        g.setColour (juce::Colour (0xff55555c));
-        g.drawRoundedRectangle (bounds, 4.0f, 0.9f);
+        if (framed)
+        {
+            g.setColour (juce::Colour (0xff55555c));
+            g.drawRoundedRectangle (bounds, 4.0f, 0.9f);
+        }
     }
 
     void resized() override
@@ -279,9 +294,9 @@ private:
     ActionCallback openEditorFn;
     ActionCallback openContextMenuFn;
     juce::String label;
-    juce::Colour accent { 0xff60d060 };
     bool hasCustomAccessibilityTitle = false;
     bool shownBypassed = true;
+    bool framed = true;
     PaintedValue paintedBypassed;
 };
 } // namespace duskstudio

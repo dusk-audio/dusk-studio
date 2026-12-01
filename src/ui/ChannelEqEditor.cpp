@@ -81,14 +81,14 @@ ChannelEqEditor::ChannelEqEditor (Track& t) : track (t)
     refreshTypeButton();
     addAndMakeVisible (typeButton);
 
-    // EQ section ON/OFF toggle - pill with green LED-style fill when
-    // engaged. Mirrors track.strip.eqEnabled so it stays in sync with
-    // the strip's header pill + the band-knob auto-arm path.
+    // EQ section ON/OFF toggle, lit the section lamps' green when engaged.
+    // Mirrors track.strip.eqEnabled so it stays in sync with the strip's
+    // header + the band-knob auto-arm path.
     enableButton.setClickingTogglesState (true);
     enableButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff202024));
-    enableButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff20603a));   // muted green
+    enableButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff60d060));
     enableButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xffb0b0b8));
-    enableButton.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
+    enableButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xff121214));
     enableButton.setTooltip ("EQ section on / off (bypasses HPF + LPF + all 4 bands).");
     enableButton.setToggleState (track.strip.eqEnabled.load (std::memory_order_relaxed),
                                    juce::dontSendNotification);

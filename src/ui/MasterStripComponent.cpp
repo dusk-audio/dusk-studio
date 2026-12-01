@@ -111,11 +111,12 @@ void styleEditorAccentLabel (juce::Label& l, const juce::String& text,
     l.setFont (juce::Font (juce::FontOptions (fontHeight, juce::Font::bold)));
 }
 
-void styleEditorEnableBtn (juce::TextButton& b, juce::Colour onColour)
+// On, the switch lights the section lamps' green, as the header does.
+void styleEditorEnableBtn (juce::TextButton& b)
 {
     b.setClickingTogglesState (true);
     b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff202024));
-    b.setColour (juce::TextButton::buttonOnColourId, onColour);
+    b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff60d060));
     b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xffd0c0a0));
     b.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xff121214));
 }
@@ -138,7 +139,7 @@ public:
         // blue chassis. Variable name kept for callsite compatibility.
         const auto pultecGold  = juce::Colour (0xff1a1a1c);   // bakelite black
         const auto pultecCream = juce::Colour (0xfff0e8d0);   // stencil cream
-        styleEditorEnableBtn (enableBtn, juce::Colour (0xff7090a0));
+        styleEditorEnableBtn (enableBtn);
         enableBtn.setButtonText ("EQ");
         enableBtn.setToggleState (params.eqEnabled.load (std::memory_order_relaxed),
                                     juce::dontSendNotification);
@@ -389,7 +390,7 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     // Split EQ header: the status hitbox toggles bypass and the label opens
     // the editor. Right-clicking either side opens the section menu.
     eqHeaderBtn = std::make_unique<SplitModuleButton> ("EQ");
-    eqHeaderBtn->setAccentColour (juce::Colour (0xff5fc46f));
+    eqHeaderBtn->setFramed (false);
     eqHeaderBtn->setCallbacks (
         [this] { return ! params.eqEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -531,7 +532,7 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     //   - Knob grid (RAT / MAK on top, ATK / REL on bottom) on the
     //     RIGHT. The standalone THR knob is gone.
     compHeaderBtn = std::make_unique<SplitModuleButton> ("COMP");
-    compHeaderBtn->setAccentColour (compGold);
+    compHeaderBtn->setFramed (false);
     compHeaderBtn->setCallbacks (
         [this] { return ! params.compEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -631,9 +632,7 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     addAndMakeVisible (compRelease);  addAndMakeVisible (compMakeup);
 
     // Compact buttons share the exact split hitboxes with the expanded
-    // headers and keep the established EQ/COMP accent colours.
-    eqCompactButton.setAccentColour (juce::Colour (0xff5fc46f));
-    compCompactButton.setAccentColour (juce::Colour (0xffe0c050));
+    // headers.
     eqCompactButton.setCallbacks (
         [this] { return ! params.eqEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -665,36 +664,32 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     addAndMakeVisible (compRelLabel); addAndMakeVisible (compMakLabel);
 
     // Compact TAPE uses the same split status/editor hitboxes as EQ and COMP.
-    {
-        const auto tapeAccent = juce::Colour (0xffd0a060);
-        tapeButton.setAccentColour (tapeAccent);
-        tapeButton.setCallbacks (
-            [this] { return ! params.tapeEnabled.load (std::memory_order_relaxed); },
-            [this]
-            {
-                const bool now = ! params.tapeEnabled.load (std::memory_order_relaxed);
-                params.tapeEnabled.store (now, std::memory_order_relaxed);
-            },
-            [this] { openTapeEditor(); },
-            [this] { showTapeSectionMenu(); });
-        tapeButton.setTooltip ("Click the light to bypass/engage tape; click TAPE to open the editor; right-click for the TAPE menu.");
-        addChildComponent (tapeButton);
+    tapeButton.setCallbacks (
+        [this] { return ! params.tapeEnabled.load (std::memory_order_relaxed); },
+        [this]
+        {
+            const bool now = ! params.tapeEnabled.load (std::memory_order_relaxed);
+            params.tapeEnabled.store (now, std::memory_order_relaxed);
+        },
+        [this] { openTapeEditor(); },
+        [this] { showTapeSectionMenu(); });
+    tapeButton.setTooltip ("Click the light to bypass/engage tape; click TAPE to open the editor; right-click for the TAPE menu.");
+    addChildComponent (tapeButton);
 
-        // Expanded TAPE matches the same split-button treatment.
-        tapeHeaderBtn = std::make_unique<SplitModuleButton> ("TAPE");
-        tapeHeaderBtn->setAccentColour (tapeAccent);
-        tapeHeaderBtn->setCallbacks (
-            [this] { return ! params.tapeEnabled.load (std::memory_order_relaxed); },
-            [this]
-            {
-                const bool now = ! params.tapeEnabled.load (std::memory_order_relaxed);
-                params.tapeEnabled.store (now, std::memory_order_relaxed);
-            },
-            [this] { openTapeEditor(); },
-            [this] { showTapeSectionMenu(); });
-        tapeHeaderBtn->setTooltip ("Click the light to bypass/engage tape; click TAPE to open the editor; right-click for the TAPE menu.");
-        addAndMakeVisible (tapeHeaderBtn.get());
-    }
+    // Expanded TAPE matches the same split-button treatment.
+    tapeHeaderBtn = std::make_unique<SplitModuleButton> ("TAPE");
+    tapeHeaderBtn->setFramed (false);
+    tapeHeaderBtn->setCallbacks (
+        [this] { return ! params.tapeEnabled.load (std::memory_order_relaxed); },
+        [this]
+        {
+            const bool now = ! params.tapeEnabled.load (std::memory_order_relaxed);
+            params.tapeEnabled.store (now, std::memory_order_relaxed);
+        },
+        [this] { openTapeEditor(); },
+        [this] { showTapeSectionMenu(); });
+    tapeHeaderBtn->setTooltip ("Click the light to bypass/engage tape; click TAPE to open the editor; right-click for the TAPE menu.");
+    addAndMakeVisible (tapeHeaderBtn.get());
 
     faderSlider.setRange (ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1);
     faderSlider.setSkewFactorFromMidPoint (-12.0);
@@ -1423,7 +1418,7 @@ void MasterStripComponent::resized()
     auto tapeRow = area.removeFromTop (tapeRowH);
     // Regular mode: frame the TAPE header in its own chassis band (like EQ /
     // COMP) so it reads as a distinct section, not part of the fader area
-    // below. Compact mode already has the amber pill, so no band there.
+    // below. Compact mode already has its framed button, so no band there.
     tapeArea = compactMode ? juce::Rectangle<int>() : tapeRow;
     auto buttonRow = compactMode ? tapeRow.reduced (4, 0)
                                  : tapeRow.reduced (4, 2);

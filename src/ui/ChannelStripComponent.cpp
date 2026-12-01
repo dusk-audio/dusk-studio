@@ -61,6 +61,10 @@ namespace
 {
 // Stated once rather than ten times: the strip's default control fill.
 const juce::Colour kControlBackground { 0xff202024 };
+// A switch that is off reads the same on every button, and one that is on
+// lights the section lamps' green. ARM keeps record red.
+const juce::Colour kControlOffText { 0xff8a8a92 };
+const juce::Colour kControlLit { 0xff60d060 };
 } // namespace
 
 
@@ -328,8 +332,9 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
 
     // EQ type chip (E/G) - section-wide mode control beside the EQ header.
     eqTypeChip.setMouseClickGrabsKeyboardFocus (false);
-    eqTypeChip.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff5a3a20));   // brown default
-    eqTypeChip.setColour (juce::TextButton::buttonOnColourId, kControlBackground);   // black when G
+    // E or G is a choice, not a switch that is on: neither letter fills.
+    eqTypeChip.setColour (juce::TextButton::buttonColourId,   kControlBackground);
+    eqTypeChip.setColour (juce::TextButton::buttonOnColourId, kControlBackground);
     eqTypeChip.setColour (juce::TextButton::textColourOffId,  juce::Colours::white);
     eqTypeChip.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
     eqTypeChip.setClickingTogglesState (true);
@@ -363,7 +368,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // Split EQ header: the left status hitbox toggles bypass while the right
     // label hitbox opens the editor. Right-click anywhere opens the EQ menu.
     eqHeaderBtn = std::make_unique<SplitModuleButton> ("EQ");
-    eqHeaderBtn->setAccentColour (juce::Colour (fourKColors::kLfGreen));
+    eqHeaderBtn->setFramed (false);
     eqHeaderBtn->setCallbacks (
         [this] { return ! track.strip.eqEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -383,7 +388,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // COMP uses the same split grammar. The label continues to surface the
     // selected OPTO/FET/VCA mode while remaining the editor hitbox.
     compModeButton = std::make_unique<SplitModuleButton> ("COMP");
-    compModeButton->setAccentColour (juce::Colour (fourKColors::kCompGold));
+    compModeButton->setFramed (false);
     compModeButton->setCallbacks (
         [this] { return ! track.strip.compEnabled.load (std::memory_order_relaxed); },
         [this] { setCompEnabled (! track.strip.compEnabled.load (std::memory_order_relaxed)); },
@@ -919,8 +924,8 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // Input monitor toggle (IN)
     monitorButton.setClickingTogglesState (true);
     monitorButton.setColour (juce::TextButton::buttonColourId,   kControlBackground);
-    monitorButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (fourKColors::kPanCyan));
-    monitorButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xff708090));
+    monitorButton.setColour (juce::TextButton::buttonOnColourId, kControlLit);
+    monitorButton.setColour (juce::TextButton::textColourOffId,  kControlOffText);
     monitorButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xff121214));
     monitorButton.setToggleState (track.inputMonitor.load (std::memory_order_relaxed),
                                    juce::dontSendNotification);
@@ -936,7 +941,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     armButton.setClickingTogglesState (true);
     armButton.setColour (juce::TextButton::buttonColourId,   kControlBackground);
     armButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd03030));
-    armButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xffd06060));
+    armButton.setColour (juce::TextButton::textColourOffId,  kControlOffText);
     armButton.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
     armButton.setToggleState (track.recordArmed.load (std::memory_order_relaxed),
                                juce::dontSendNotification);
@@ -994,8 +999,8 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // disk so the engineer can re-EQ / re-comp at mix time.
     printButton.setClickingTogglesState (true);
     printButton.setColour (juce::TextButton::buttonColourId,   kControlBackground);
-    printButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd09060));
-    printButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xff8a7060));
+    printButton.setColour (juce::TextButton::buttonOnColourId, kControlLit);
+    printButton.setColour (juce::TextButton::textColourOffId,  kControlOffText);
     printButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xff121214));
     printButton.setToggleState (track.printEffects.load (std::memory_order_relaxed),
                                  juce::dontSendNotification);
@@ -1356,14 +1361,14 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     insertBypassLed = std::make_unique<CompBypassLed> (
         [this]
         {
-            return insertSlotOccupied()
+            return insertSlotOccupied() && ! hardwareInsertUnrouted()
                 && ! track.strip.insertBypassed.load (std::memory_order_relaxed);
         },
         [this]
         {
-            // Empty slot: nothing to bypass - don't flip (and persist) state
-            // the user can't see.
-            if (! insertSlotOccupied()) return;
+            // Empty slot, or a hardware insert patched to nothing: nothing to
+            // bypass - don't flip (and persist) state the user can't see.
+            if (! insertSlotOccupied() || hardwareInsertUnrouted()) return;
             const bool now = ! track.strip.insertBypassed.load (std::memory_order_relaxed);
             track.strip.insertBypassed.store (now, std::memory_order_release);
         });
@@ -1372,9 +1377,6 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
 
     // Compact-mode placeholder buttons. Hidden by default; setCompactMode(true)
     // makes them visible and hides the full inline EQ + COMP + AUX controls.
-    eqCompactButton  .setAccentColour (juce::Colour (fourKColors::kLfGreen));
-    compCompactButton.setAccentColour (juce::Colour (fourKColors::kCompGold));
-    auxCompactButton .setAccentColour (juce::Colour (0xff9080c0));   // SEND violet
     eqCompactButton.setCallbacks (
         [this] { return ! track.strip.eqEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -2256,6 +2258,16 @@ bool ChannelStripComponent::insertSlotOccupied() const
     if (pluginSlot.isLoaded())
         return true;
     return st.insertMode.load (std::memory_order_acquire) == ChannelStrip::kInsertHardware;
+}
+
+bool ChannelStripComponent::hardwareInsertUnrouted() const
+{
+    if (engine.getChannelStrip (trackIndex).insertMode.load (std::memory_order_acquire)
+            != ChannelStrip::kInsertHardware)
+        return false;
+    const auto routing = track.hardwareInsert.routing.current();
+    return routing.outputChL < 0 && routing.outputChR < 0
+        && routing.inputChL < 0 && routing.inputChR < 0;
 }
 
 void ChannelStripComponent::refreshPluginSlotButton()
@@ -4045,7 +4057,7 @@ void ChannelStripComponent::refreshPrintButtonForMode()
         printButton.setEnabled (true);
         printButton.setButtonText ("PRINT");
         printButton.setColour (juce::TextButton::buttonColourId,  kControlBackground);
-        printButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff8a7060));
+        printButton.setColour (juce::TextButton::textColourOffId, kControlOffText);
         printButton.setToggleState (track.printEffects.load (std::memory_order_relaxed),
                                      juce::dontSendNotification);
         printButton.setTooltip ("PRINT - when on, the recorded WAV captures "
@@ -4076,7 +4088,7 @@ void ChannelStripComponent::refreshPrintButtonForMode()
     printButton.setColour (juce::TextButton::buttonColourId,
                             frozen ? juce::Colour (0xff2a5a78) : kControlBackground);
     printButton.setColour (juce::TextButton::textColourOffId,
-                            frozen ? juce::Colour (0xffbfe4ff) : juce::Colour (0xff8a7060));
+                            frozen ? juce::Colour (0xffbfe4ff) : kControlOffText);
     printButton.setTooltip (frozen
         ? "FROZEN - the " + what + " are rendered to audio and bypassed to free "
           "CPU. Click to unfreeze and edit again."
@@ -6282,7 +6294,7 @@ void ChannelStripComponent::refreshCompModeButtonState()
     // Label always carries "COMP" so the section reads as a compressor at a
     // glance whatever its state: disabled -> "COMP"; enabled -> "COMP - <mode>"
     // (OPTO / FET / VCA) so the active topology is explicit without right-
-    // clicking the mode menu. The LED on the left of the pill also shows
+    // clicking the mode menu. The LED on the header's left also shows
     // engaged state.
     const bool enabled = track.strip.compEnabled.load (std::memory_order_relaxed);
     const int m = jlimit (0, 2, track.strip.compMode.load (std::memory_order_relaxed));
@@ -6878,12 +6890,12 @@ void ChannelStripComponent::resized()
 
     // Plugin-slot button right below the IN/ARM/PRINT row. Always visible -
     // available in both compact and full modes since it's independent of the
-    // EQ/COMP collapse. Full mode matches the EQ/COMP headers' inset (3) so
-    // the insert row reads as the same width as the track; compact keeps the
-    // pills' inset (4) so the stacked section buttons share one width.
+    // EQ/COMP collapse. Full mode takes the inset of the buttons above it (1),
+    // so the two rows end on the same edges; compact keeps the pills' inset
+    // (4) so the stacked section buttons share one width.
     {
         const auto insertRow = area.removeFromTop (18);
-        pluginSlotButton.setBounds (insertRow.reduced (compactMode ? 4 : 3, 0));
+        pluginSlotButton.setBounds (insertRow.reduced (compactMode ? 4 : 1, 0));
         // Hit area = the row's full height x 16 px; the painted dot centres
         // itself (CompBypassLed caps the visual at 10 px).
         if (insertBypassLed != nullptr)
@@ -6996,6 +7008,7 @@ void ChannelStripComponent::resized()
     constexpr int kCompKnobLabelH   = 10;
     constexpr int kCompKnobRowH     = kCompKnobLabelH + kCompKnobBlockH;
     constexpr int kCompKnobGap      = 4;
+    static constexpr int kCompLimitH = 18;
 
     // Body height = standard 2 × knob row + gap, plus a small extra
     // strip kept at 0 - the Fst/Slo hint labels under ATK/REL were
@@ -7046,19 +7059,20 @@ void ChannelStripComponent::resized()
                 const int limW = std::min (54, row.getWidth());
                 optoLimitButton.setBounds (
                     row.getX() + (row.getWidth() - limW) / 2,
-                    row.getY() + (row.getHeight() - 18) / 2,
-                    limW, 18);
+                    row.getY() + (row.getHeight() - kCompLimitH) / 2,
+                    limW, kCompLimitH);
             }
             else
             {
+                // The knob and the switch under it sit in the middle of the
+                // body as one group, where FET's four knobs fill it.
+                body.removeFromTop ((body.getHeight() - (kCompKnobRowH + kCompKnobGap + kCompLimitH)) / 2);
                 auto row1 = body.removeFromTop (kCompKnobRowH);
                 body.removeFromTop (kCompKnobGap);
-                auto row2 = body.removeFromTop (kCompKnobRowH);
                 layoutKnobCell (row1, optoGainKnob, optoGainLabel);
-                const int limW = std::min (54, row2.getWidth());
-                optoLimitButton.setBounds (row2.getX() + (row2.getWidth() - limW) / 2,
-                                            row2.getY() + (row2.getHeight() - 18) / 2,
-                                            limW, 18);
+                const int limW = std::min (54, body.getWidth());
+                optoLimitButton.setBounds (body.getX() + (body.getWidth() - limW) / 2,
+                                            body.getY(), limW, kCompLimitH);
             }
         }
         else if (currentMode == 1)  // FET
@@ -7086,7 +7100,7 @@ void ChannelStripComponent::resized()
                 layoutKnobCell (row2,                        fetReleaseKnob, fetReleaseLabel);
             }
         }
-        else  // VCA: RAT and MAK in FET's slots; it has no attack or release
+        else  // VCA: RAT and MAK only; it has no attack or release
         {
             if (oneRowComp)
             {
@@ -7098,6 +7112,7 @@ void ChannelStripComponent::resized()
             }
             else
             {
+                body.removeFromTop ((body.getHeight() - kCompKnobRowH) / 2);
                 auto row1 = body.removeFromTop (kCompKnobRowH);
                 const int colW = row1.getWidth() / 2;
                 layoutKnobCell (row1.removeFromLeft (colW), vcaRatioKnob,  vcaRatioLabel);
