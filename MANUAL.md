@@ -795,7 +795,7 @@ Each channel has one insert slot, which can hold either a plugin or a hardware i
 - Click the empty slot (it reads **Insert**) and choose **Plugin (VST3 / CLAP / LV2 / AU)** to open the plugin picker.
 - Right-click an empty slot for **Add insert...**. A loaded plugin offers **Open editor** (or **Close editor**), **Replace insert...**, and **Remove plugin**. A hardware insert offers **Edit hardware insert...**, **Replace insert...**, and **Remove hardware insert**. Choose **Hardware Insert** in the Add or Replace chooser to configure outboard gear.
 - When a plugin is loaded, the slot shows its name. Its editor opens as soon as you pick it; after that, click the slot to open the editor again.
-- The LED on the slot's left edge bypasses the insert — green when engaged, dark when bypassed, empty, or a hardware insert patched to no output and no input, click to toggle (same grammar as the EQ and COMP LEDs). The insert keeps processing while bypassed, so re-engaging is click-free.
+- The LED on the slot's left edge bypasses the insert: green when engaged, dark when bypassed, click to toggle (same grammar as the EQ and COMP LEDs). It stays dark, and a click on it does nothing, while the slot is empty or holds a hardware insert patched to no output and no input. The insert keeps processing while bypassed, so re-engaging is click-free.
 
 The insert sits **before** the HPF, so any plugin you load drives the rest of the channel's tone shaping.
 
