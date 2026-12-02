@@ -52,6 +52,8 @@ void MasterBus::prepare (double sampleRate, int blockSize, int oversamplingFacto
     // and size the dry delay to match so the crossfade is phase-coherent and
     // bit-perfect.
     tapeLatencySamples = std::max (0, tape.latencySamples());
+    tapeMissedInput = false;
+    tapeHoldSamples = 0;
     {
         const int maxDelay = std::max (1, tapeLatencySamples);
         tapeDryDelayL.setMaximumDelayInSamples (maxDelay);
@@ -222,9 +224,9 @@ void MasterBus::processInPlace (float* L, float* R, int numSamples) noexcept
     if (paramsRef != nullptr)
         tape.pushParameters (paramsRef->tape);
 
-    // The tape handles its own internal oversampling. It hard-bypasses
-    // (early-returns, no ramp), so we own the
-    // on/off crossfade here: blend the dry (pre-tape) signal against the wet
+    // The tape handles its own internal oversampling. The master owns the
+    // on/off crossfade rather than the plug-in's own bypass, which would keep
+    // the tape running: blend the dry (pre-tape) signal against the wet
     // output over 20 ms. Tape is run only while audible - fully on, or still
     // fading - so a disengaged tape costs ~nothing. Chunked to tapeMaxBlock
     // because the core's internal scratch is sized to the prepared block.
@@ -236,17 +238,17 @@ void MasterBus::processInPlace (float* L, float* R, int numSamples) noexcept
     }
     tapeMix.setTargetValue (tapeTarget);
 
-    // A passthrough path (Thru) hands the input straight back with no delay, so
-    // running it would put the master's output ahead of the latency it reports.
-    // The delayed dry is that same signal, aligned, and a blend between two
-    // identical signals has nothing to fade.
-    const bool passthrough = tape.isPassthroughPath();
-    if (passthrough)
-        tapeMix.setCurrentAndTargetValue (tapeTarget);
-
     const bool blending = tapeMix.isSmoothing();
     const bool runTape  = tapeOn || blending;            // wet needed this block
     const bool alignDry = tapeLatencySamples > 0;        // the tape core's own delay
+
+    if (! runTape)
+        tapeMissedInput = true;
+    else if (tapeMissedInput)
+    {
+        tapeMissedInput = false;
+        tapeHoldSamples = tapeLatencySamples;
+    }
 
     // The tape core reports a constant latency at every oversampling factor, so
     // the dry alignment below runs whenever a tape is prepared. A core that
@@ -284,16 +286,20 @@ void MasterBus::processInPlace (float* L, float* R, int numSamples) noexcept
 
             const float* dryL = tapeDryL.data();
             const float* dryR = tapeDryR.data();
-            if (! runTape || passthrough)
+            const int hold = runTape ? std::min (n, tapeHoldSamples) : 0;
+            tapeHoldSamples -= hold;
+            if (! runTape)
             {
-                // Fully off, or on a passthrough path -> emit the delayed dry so
-                // master latency stays constant (no timing jump on re-engage).
+                // Fully off -> emit the delayed dry so master latency stays
+                // constant (no timing jump on re-engage).
                 std::copy (dryL, dryL + n, Lc);
                 std::copy (dryR, dryR + n, Rc);
             }
-            else if (blending)
+            else if (blending || hold > 0)
             {
-                for (int i = 0; i < n; ++i)
+                std::copy (dryL, dryL + hold, Lc);
+                std::copy (dryR, dryR + hold, Rc);
+                for (int i = hold; i < n; ++i)
                 {
                     const float g = tapeMix.getNextValue();   // 0 = dry, 1 = wet
                     Lc[i] = dryL[i] * (1.0f - g) + Lc[i] * g;

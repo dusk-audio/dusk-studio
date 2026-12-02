@@ -376,6 +376,12 @@ To move them:
    `git commit-tree <commit>^{tree} -p <dusk-studio-pin head> -p <commit>`,
    push it, then write its hash into `DONOR_REV` and into the two donor
    revisions in LICENSES.txt.
+   A fix that has to reach Dusk Studio before its plug-in's next release tag
+   can instead be cherry-picked onto `dusk-studio-pin`, as Tape Machine 2's
+   latency fixes were for 0.17.0. A cherry-pick has a new hash, so once that
+   plug-in's next tag lands on donor `main`, `scripts/check-pins.sh` reports
+   the pin behind it and the release workflow stops until the pin moves to
+   the tag by the merge above.
 3. Reconfigure both build trees, build, and run the suite. A donor that added
    a source file to a plug-in fails at link time until the file joins that
    plug-in's list in the root `CMakeLists.txt`; one that added a parameter
