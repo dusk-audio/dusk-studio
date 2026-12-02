@@ -1101,7 +1101,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         if (capturing && ! wasCapturing && panelWidget != nullptr)
             if (auto* window = host.window())
             {
-                window->focus();
+                callOutOfFrame ([window] { window->focus(); });
                 ++keyboardRequests;
             }
         wasCapturing = capturing;
@@ -1140,7 +1140,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             const auto shortcut = shellShortcutFor ({ key, io.KeyCtrl, io.KeySuper, io.KeyShift, io.KeyAlt });
            #endif
             if (shortcut && (view == nullptr || ! view->claimsShortcut (*shortcut)))
-                callbacks.shortcut (*shortcut);
+                callOutOfFrame ([&] { callbacks.shortcut (*shortcut); });
         };
         for (const auto& binding : shortcutBindings())
             forward (binding.key);
@@ -1158,13 +1158,26 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         } };
         for (const auto& binding : stages)
             if (ImGui::IsKeyPressed (binding.key, false) && ! view->claimsShortcut (binding.shortcut))
-                callbacks.shortcut (binding.shortcut);
+                callOutOfFrame ([&] { callbacks.shortcut (binding.shortcut); });
     }
 
     void requestDismiss()
     {
         if (auto callback = callbacks.dismissed)
-            callback();
+            callOutOfFrame (callback);
+    }
+
+    // Windows delivers focus and size messages before the call that caused them
+    // returns, so a call from the frame to the shell or the window system can run
+    // another window's handlers first, and a Dear ImGui widget's handler makes its
+    // own context current. The rest of the frame, End() and the framework's
+    // Render() with it, has to go on in this panel's.
+    template <typename Call>
+    static void callOutOfFrame (Call&& call)
+    {
+        ImGuiContext* const frame = ImGui::GetCurrentContext();
+        call();
+        ImGui::SetCurrentContext (frame);
     }
 
     // Declared last so the host - whose teardown reaches back through the callbacks

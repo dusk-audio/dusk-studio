@@ -499,6 +499,18 @@ canonical source.
   Developer ID. The release job now hands its imported identity to that
   stage, which signs them with hardened runtime and a secure timestamp. The
   unsigned route still signs ad hoc.
+- **Inch marks in the PDF manual.** MANUAL.pdf printed Tape Machine 2's head
+  widths as 1/4, 1/2 and 1, because the manual's body font has no inch mark
+  (″) and the PDF build left a blank where a character was missing. The inch
+  mark now comes from the same fallback font as the manual's other symbols,
+  and any character the manual's fonts lack stops the PDF build instead of
+  going missing.
+- **A list no longer crashes Dusk Studio on Windows.** Opening a list in one
+  of the app's panels while another panel had the keyboard crashed it on
+  Windows: on the MASTERING page, one module's list opened after another's
+  was enough. Windows moves the keyboard while the panel that asked for it
+  is still drawing, and the panel giving it up took the drawing over. Each
+  panel now finishes drawing on its own.
 
 ## [0.16.0] - 2026-11-01
 

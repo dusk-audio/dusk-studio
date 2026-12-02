@@ -1565,6 +1565,9 @@ manual_builder = (source_root / "docs" / "build-pdf.sh").read_text(encoding="utf
 assert '--metadata=subject:"Dusk Studio ${VERSION} User Manual"' in manual_builder, (
     "manual builder must embed VERSION in PDF metadata"
 )
+assert "\\tracinglostchars=3" in manual_builder.splitlines(), (
+    "manual builder must fail on a character its fonts lack, not leave a blank"
+)
 tsan_suppressions = (source_root / "tools" / "tsan_suppressions.txt").read_text(
     encoding="utf-8"
 )
