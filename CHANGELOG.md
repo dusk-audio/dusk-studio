@@ -505,6 +505,12 @@ canonical source.
   mark now comes from the same fallback font as the manual's other symbols,
   and any character the manual's fonts lack stops the PDF build instead of
   going missing.
+- **A list no longer crashes Dusk Studio on Windows.** Opening a list in one
+  of the app's panels while another panel had the keyboard crashed it on
+  Windows: on the MASTERING page, one module's list opened after another's
+  was enough. Windows moves the keyboard while the panel that asked for it
+  is still drawing, and the panel giving it up took the drawing over. Each
+  panel now finishes drawing on its own.
 
 ## [0.16.0] - 2026-11-01
 
