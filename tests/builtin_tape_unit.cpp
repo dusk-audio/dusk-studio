@@ -13,7 +13,7 @@
 // The built-in tape unit is Tape Machine 2, Dusk's own DAF plug-in, run in
 // process: the same plug-in the master tape runs. A tape is not transparent by
 // design, so the unity assertion goes through the plug-in's own Thru path, which
-// is the setting that means "off the tape". The unit took over the id of the
+// is the setting that means "off the tape", delayed by the unit's latency. The unit took over the id of the
 // knob tape unit it replaced, so a session saved with that unit restores into it.
 
 using namespace duskstudio::builtin;
@@ -115,30 +115,35 @@ TEST_CASE ("tape unit turns silence into silence", "[builtin][tape]")
 
 TEST_CASE ("tape unit on the Thru path is unity gain", "[builtin][tape]")
 {
+    // Thru hands back the input delayed by the latency the unit reports, so a
+    // track switched to it stays in step with the rest of the mix.
     NativeBuiltinSlot slot;
     loadTape (slot);
     set (slot, "signalPath", (float) kThruPath);
 
+    // Past the plug-in's own morph to the Thru path.
+    static constexpr int kBlocks = 40;
+    std::vector<float> inL, inR;
     std::vector<float> l ((size_t) kBlock), r ((size_t) kBlock);
-    for (int b = 0; b < 20; ++b)
+    for (int b = 0; b < kBlocks; ++b)
     {
         fillTone (l, r, b * kBlock);
+        inL.insert (inL.end(), l.begin(), l.end());
+        inR.insert (inR.end(), r.begin(), r.end());
         slot.processStereo (l.data(), r.data(), l.data(), r.data(), kBlock);
     }
 
-    fillTone (l, r, 20 * kBlock);
-    const auto expectedL = l;
-    const auto expectedR = r;
-    slot.processStereo (l.data(), r.data(), l.data(), r.data(), kBlock);
-
-    for (int i = 0; i < kBlock; ++i)
+    const int latency = slot.getLatencySamples();
+    REQUIRE (latency > 0);
+    const size_t start = (size_t) ((kBlocks - 1) * kBlock);
+    for (size_t i = 0; i < (size_t) kBlock; ++i)
     {
-        REQUIRE_THAT (l[(size_t) i], WithinAbs (expectedL[(size_t) i], 1e-6));
-        REQUIRE_THAT (r[(size_t) i], WithinAbs (expectedR[(size_t) i], 1e-6));
+        REQUIRE_THAT (l[i], WithinAbs (inL[start + i - (size_t) latency], 1e-6));
+        REQUIRE_THAT (r[i], WithinAbs (inR[start + i - (size_t) latency], 1e-6));
     }
 }
 
-TEST_CASE ("tape unit reports latency only on a path that takes it", "[builtin][tape]")
+TEST_CASE ("tape unit reports the same latency on every path", "[builtin][tape]")
 {
     NativeBuiltinSlot slot;
     loadTape (slot);
@@ -146,15 +151,18 @@ TEST_CASE ("tape unit reports latency only on a path that takes it", "[builtin][
     // Repro: the core's filter round trip, which plugin delay compensation has
     // to cover.
     runSilence (slot, 1);
-    REQUIRE (slot.getLatencySamples() > 0);
+    const int repro = slot.getLatencySamples();
+    REQUIRE (repro == 87);
 
-    // Thru is a sample-exact passthrough that never enters those filters, so
-    // reporting the same figure would have PDC shift every other track to match
-    // a delay this insert is not adding. The plug-in restates its latency after
-    // the block that carries the change.
-    set (slot, "signalPath", (float) kThruPath);
-    runSilence (slot, 1);
-    REQUIRE (slot.getLatencySamples() == 0);
+    // Sync, Input and Thru delay the input by as much, so a path change never
+    // moves the track against the rest of the mix.
+    for (const int path : { 1, 2, kThruPath })
+    {
+        INFO ("signal path " << path);
+        set (slot, "signalPath", (float) path);
+        runSilence (slot, 1);
+        REQUIRE (slot.getLatencySamples() == repro);
+    }
 
     slot.setBypassed (true);
     REQUIRE (slot.getLatencySamples() == 0);

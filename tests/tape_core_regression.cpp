@@ -32,6 +32,7 @@ constexpr double kSampleRate = 48000.0;
 constexpr int    kBlock      = 256;
 constexpr int    kWarmupBlocks = 32;
 constexpr int    kSignalBlocks = 24;
+constexpr int    kTailBlocks   = 1;     // room for the latency, so the whole signal is measured
 
 struct Rng
 {
@@ -83,9 +84,9 @@ void makeSignal (std::vector<float>& L, std::vector<float>& R, int total)
 void makeInput (std::vector<float>& L, std::vector<float>& R)
 {
     const int warmup = kWarmupBlocks * kBlock;
-    const int total  = warmup + kSignalBlocks * kBlock;
+    const int total  = warmup + (kSignalBlocks + kTailBlocks) * kBlock;
     std::vector<float> sigL, sigR;
-    makeSignal (sigL, sigR, total - warmup);
+    makeSignal (sigL, sigR, kSignalBlocks * kBlock);
     L.assign ((size_t) total, 0.0f);
     R.assign ((size_t) total, 0.0f);
     std::copy (sigL.begin(), sigL.end(), L.begin() + warmup);
@@ -155,12 +156,12 @@ struct Measure
     double rms = 0.0;
 };
 
-// Measured over the signal region only, past the warmup and past the reported
-// latency, so neither the settling nor the group delay is in the numbers.
+// Measured over the signal as it comes out, the reported latency after it went
+// in, so neither the settling nor the group delay is in the numbers.
 Measure measure (const Render& r)
 {
     const int first = kWarmupBlocks * kBlock + r.latency;
-    const int last  = (int) r.L.size();
+    const int last  = std::min ((int) r.L.size(), first + kSignalBlocks * kBlock);
     Measure m;
     double sum = 0.0;
     int n = 0;
@@ -191,7 +192,7 @@ TEST_CASE ("TapeMachineDSP latency is stable per oversampling factor", "[tape][r
         core.prepare (kSampleRate, kBlock);
 
         INFO ("oversampling choice " << osChoice);
-        REQUIRE (core.latencySamples() == 62);
+        REQUIRE (core.latencySamples() == 87);
     }
 }
 
@@ -217,7 +218,7 @@ TEST_CASE ("TapeMachineDSP holds its tone across a fixed render", "[tape][regres
     // architectures this suite runs on.
     INFO ("peak " << m.peak << " rms " << m.rms);
     REQUIRE_THAT (m.peak, Catch::Matchers::WithinRel (0.681335, 0.002));
-    REQUIRE_THAT (m.rms,  Catch::Matchers::WithinRel (0.111072, 0.001));
+    REQUIRE_THAT (m.rms,  Catch::Matchers::WithinRel (0.112387, 0.001));
 }
 
 TEST_CASE ("TapeMachineDSP ignores the oversampling choice", "[tape][regression]")

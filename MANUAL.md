@@ -1025,7 +1025,7 @@ The master tape is Dusk Audio's Tape Machine 2 plug-in, compiled into Dusk Studi
 - **Open the editor**: click the **TAPE** label, or right-click anywhere on the split button and choose **Open editor…**. Tape Machine 2's own editor opens over a dimmed window, the same editor its VST3, CLAP and AU builds show, scaled down if the window is too small to hold it. Click outside it, click **TAPE** again or press **Escape** to dismiss it. It holds the machine (Swiss or American), tape speed and formulation, signal path, EQ standard and calibration, input drive, bias, high/low-pass filters, wow, flutter, noise and output level, **Auto cal**, the editor's **AUTO BIAS** (calibrates bias for the selected tape type and speed; disables the Bias knob), and **Auto comp**, its **GAIN LINK** (sets Output to the exact opposite of Input, so the gain added going in is taken off coming out; what the tape itself does to the level stays, so a loud source driven hard comes out lower as the tape compresses; overrides Output). The American deck adds its head width and its crosstalk, wow-and-flutter and transformer switches, and the **ADVANCED** page holds the repro-head EQ. Touching any control engages the tape stage.
 - **Presets**: the editor's preset bar holds the plug-in's factory presets and any you save yourself. Every setting, a preset's included, is saved with the session.
 
-- **Oversampling**: the tape engine anti-aliases locally around each of its nonlinear stages and runs a fixed internal rate, so the engine-wide **Effect Oversampling** setting in the Audio Device panel no longer changes it. That setting still drives every other oversampled stage. The tape stage reports a constant 62 samples of latency, which delay compensation covers.
+- **Oversampling**: the tape engine anti-aliases locally around each of its nonlinear stages and runs a fixed internal rate, so the engine-wide **Effect Oversampling** setting in the Audio Device panel no longer changes it. That setting still drives every other oversampled stage. The tape stage reports a constant 87 samples of latency at 44.1 and 48 kHz (a few more at higher sample rates), the same on every signal path, Thru included, which delay compensation covers.
 
 ![The tape-machine editor.](docs/images/fx-03-tape.png)
 
@@ -1969,7 +1969,7 @@ Dusk Audio's Tape Machine 2 plug-in, the same one the master tape runs, compiled
 | Machine | Swiss / American | Swiss | Which deck is modelled. |
 | Speed | 7.5 / 15 / 30 / 3.75 IPS | 15 IPS | Tape speed. Slower is warmer and less extended. |
 | Tape | four formulations | the first | Tape formulation. Each has its own saturation character and headroom. |
-| Path | Repro / Sync / Input / Thru | Repro | Which head the signal comes off. **Thru** is a bit-exact passthrough, the way pulling the tape out would be. |
+| Path | Repro / Sync / Input / Thru | Repro | Which head the signal comes off. **Thru** is the input unchanged, delayed by the unit's latency, the way pulling the tape out would be. Switching to or from it is a morph of about 45 ms, with no click or gap. |
 | EQ | NAB / CCIR | NAB | Replay equalisation standard. |
 | Input | −12 dB to +12 dB | 0 dB | Level onto the tape. This is the drive control. |
 | Bias | 0% to 100% | 50% | Bias current. 50 is optimal; away from it loses top end and adds distortion. |
@@ -1984,7 +1984,7 @@ Dusk Audio's Tape Machine 2 plug-in, the same one the master tape runs, compiled
 | Repro EQ | −12 dB to +12 dB | 0 dB | The **ADVANCED** page's repro-head LF, LMF, HMF and HF bands. |
 | Bypass | Off / On | Off | The plug-in's own bypass. |
 
-The editor's preset bar holds the plug-in's factory presets and any you save yourself. The unit reports **62 samples** of latency on every path except Thru, where it reports none because Thru does not enter the filters that cost it. Delay compensation covers the difference either way. Its settings are saved with the session as the plug-in's own parameter values. Sessions saved with the older knob-panel Tape unit load into Tape Machine 2 with their settings.
+The editor's preset bar holds the plug-in's factory presets and any you save yourself. The unit reports **87 samples** of latency at 44.1 and 48 kHz (91 at 88.2 kHz, 92 at 96, 100 at 176.4 and 102 at 192), the same on every path: on Thru and on the plug-in's own Bypass the signal is delayed by as much, so switching never moves the track against the rest of the mix. Delay compensation covers it. Its settings are saved with the session as the plug-in's own parameter values. Sessions saved with the older knob-panel Tape unit load into Tape Machine 2 with their settings.
 
 ![The Tape Machine 2 unit's editor.](docs/images/bi-04-tape.png)
 

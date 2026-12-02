@@ -105,13 +105,19 @@ private:
     // Dry-path PDC for the tape crossfade. Tape carries its own delay when
     // engaged; delaying the dry by the same amount keeps the on/off blend
     // phase-coherent (no comb mid-fade) and seamless (no timing jump at the
-    // fade ends). Resolved in prepare from the core's processing-path figure,
-    // which is what the master holds on every path, and max sized to it. Fed
-    // every block so the ring stays warm for the next toggle - a constant,
-    // sub-ms master latency.
+    // fade ends). Resolved in prepare from the plug-in's latency, which is the
+    // same on every signal path, and max sized to it. Fed
+    // every block so the ring stays warm for the next toggle - a constant
+    // master latency, about 2 ms at 48 kHz.
     dusk::audio::IntDelayLine tapeDryDelayL;
     dusk::audio::IntDelayLine tapeDryDelayR;
     int tapeLatencySamples = 0;
+
+    // The tape is not run while it is out, so when it comes back its delay
+    // still holds the programme from before it went out. Its first latency of
+    // output is replaced by the delayed dry, and the fade in starts after it.
+    bool tapeMissedInput = false;
+    int  tapeHoldSamples = 0;
 
 public:
     // The master's own delay, which the tape stage holds whether the tape is

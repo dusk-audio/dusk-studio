@@ -25,13 +25,10 @@ public:
     // Latency is resolved here, so latencySamples() is correct once this returns.
     void prepare (double sampleRate, int blockSize);
 
-    // The processing paths' delay, resolved in prepare and constant for its
-    // life. The plug-in reports zero while its signal path is a passthrough; the
-    // master aligns to the processing figure at all times so a path change
-    // never moves the mix, and isPassthroughPath() says when the plug-in is
-    // handing the input straight back.
+    // The plug-in's delay, resolved in prepare and constant for its life: it is
+    // the same on every signal path, Thru included, which hands back the input
+    // delayed by as much.
     int  latencySamples() const noexcept;
-    bool isPassthroughPath() const noexcept;
 
     void pushParameters (const TapeParams& p) noexcept;
     void processInPlace (float* L, float* R, int numSamples) noexcept;

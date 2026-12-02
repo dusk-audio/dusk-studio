@@ -138,9 +138,10 @@ canonical source.
   and control surfaces move the markings. Sessions from 0.14 to 0.16 open
   with each band on the marking that plays where it played, or at the end of
   its knob when no marking reaches that far.
-- **Built-in units at their plug-ins' released versions.** DuskVerb 2, Tape
+- **Built-in units at their plug-ins' newest versions.** DuskVerb 2, Tape
   Echo 2, Tape Machine 2 and Sunset now build from DuskVerb 2 1.1.0, Tape
-  Echo 2 1.1.0, Tape Machine 2 1.0.13 and Sunset Circuits 1.1.0. DuskVerb 2
+  Echo 2 1.1.0, Tape Machine 2 1.0.13 with the fixes made for its next
+  release, and Sunset Circuits 1.1.0. DuskVerb 2
   gains nine engines, **Nonlinear**, **Room**, **Chamber II**, **Vintage
   Plate II**, **Hall II**, **Compact Plate**, **Studio Plate**, **Modulated
   Hall** and **Auditorium**, four Nonlinear presets, 21 factory programs in
@@ -159,9 +160,12 @@ canonical source.
   is built in, where they showed 0.1.0 and 1.0.1 whatever it was. Tape
   Machine 2 uses less CPU, morphs over about 60 ms when the machine, the
   speed or the calibration changes, loads a preset without a burst, makes
-  Gain Link the exact inverse of Input and aliases less on hot presets; its
-  latency goes from 56 to 62 samples. Five of DuskVerb 2's presets are
-  retuned.
+  Gain Link the exact inverse of Input and aliases less on hot presets. Its
+  latency goes from 56 to 87 samples at 44.1 and 48 kHz and is the delay of
+  the path it runs, on every signal path: Thru and the plug-in's own Bypass
+  hand back the input delayed by as much, after a morph of about 45 ms, so
+  switching to them never moves a track against the rest of the mix. Five of
+  DuskVerb 2's presets are retuned.
   A MIDI binding on DuskVerb 2's **Algorithm** or on a Sunset mod-matrix
   destination covers the plug-in's longer list of choices, so a controller
   value that picked one engine or destination in 0.16 can pick another:

@@ -103,10 +103,8 @@ struct MasterTape::Impl
     // next push.
     std::vector<float> pushed;
 
-    int engageIndex     = -1;
-    int signalPathIndex = -1;
-    int thruPath        = -1;
-    int processingLatency = 0;
+    int engageIndex = -1;
+    int latency     = 0;
 };
 
 MasterTape::MasterTape() : impl (std::make_unique<Impl>())
@@ -124,14 +122,6 @@ MasterTape::MasterTape() : impl (std::make_unique<Impl>())
         for (const auto& b : kBindings)
             if (d.symbol == b.symbol)
                 impl->bound[i] = &b;
-
-        if (d.symbol == "signalPath")
-        {
-            impl->signalPathIndex = (int) i;
-            for (std::size_t e = 0; e < d.enumLabels.size(); ++e)
-                if (d.enumLabels[e] == "Thru")
-                    impl->thruPath = (int) std::lround (d.enumValues[e]);
-        }
     }
 }
 
@@ -140,15 +130,9 @@ MasterTape::~MasterTape() = default;
 void MasterTape::prepare (double sampleRate, int blockSize)
 {
     auto& plugin = *impl->plugin;
-
-    // The plug-in's report is path-dependent and reads zero on Thru, so take the
-    // processing figure with the path forced to Repro. The first push restores
-    // the session's path before any audio reaches the plug-in.
-    if (impl->signalPathIndex >= 0)
-        plugin.setParameterValue ((std::uint32_t) impl->signalPathIndex, 0.0f);
     plugin.deactivate();
     plugin.activate (sampleRate, std::max (1, blockSize));
-    impl->processingLatency = std::max (0, plugin.latencySamples());
+    impl->latency = std::max (0, plugin.latencySamples());
 
     std::fill (impl->pushed.begin(), impl->pushed.end(),
                std::numeric_limits<float>::quiet_NaN());
@@ -156,15 +140,7 @@ void MasterTape::prepare (double sampleRate, int blockSize)
 
 int MasterTape::latencySamples() const noexcept
 {
-    return impl->processingLatency;
-}
-
-bool MasterTape::isPassthroughPath() const noexcept
-{
-    if (impl->signalPathIndex < 0)
-        return false;
-    const float path = impl->pushed[(std::size_t) impl->signalPathIndex];
-    return ! std::isnan (path) && (int) std::lround (path) == impl->thruPath;
+    return impl->latency;
 }
 
 void MasterTape::pushParameters (const TapeParams& p) noexcept
