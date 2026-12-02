@@ -57,16 +57,22 @@ trap 'rm -rf "${PROCESSED_DIR}"' EXIT
 perl -CSD -pe 's/[ \t]*\x{2014}[ \t]*/ - /g' "${SRC}" > "${PROCESSED}"
 
 # The body font (Latin Modern, pandoc's xelatex default) lacks the handful of
-# symbol glyphs the manual uses - musical note, sharp, flat, geometric
-# triangles/discs, transport arrows, >=, keyboard, refresh. Map each to a
-# DejaVu Sans fallback (ships via fonts-dejavu and covers all of them) so they
-# render instead of dropping out. A codepoint missing from this list renders as
-# nothing at all, silently apart from a xelatex "Missing character" warning.
-# Only these codepoints fall back; the rest stays Latin Modern.
+# symbol glyphs the manual uses - inch mark, musical note, sharp, flat,
+# geometric triangles/discs, transport arrows, >=, keyboard, refresh. Map each
+# to a DejaVu Sans fallback (ships via fonts-dejavu and covers all of them) so
+# they render instead of dropping out. Only these codepoints fall back; the
+# rest stays Latin Modern. A character the font in use lacks and this list
+# does not map stops the render: \tracinglostchars=3 makes xelatex's "Missing
+# character" an error, where on its own it leaves a blank in the PDF and only
+# warns.
 HEADER="${PROCESSED_DIR}/glyph-fallback.tex"
 cat > "${HEADER}" <<'TEX'
+\tracinglostchars=3
 \usepackage{newunicodechar}
 \newfontfamily\glyphfallback{DejaVu Sans}
+% unicode-math takes the prime characters for math at \begin{document}, which
+% turns a text inch mark into "Missing $ inserted", so this one maps after it.
+\AtBeginDocument{\newunicodechar{″}{{\glyphfallback ″}}}
 \newunicodechar{≥}{{\glyphfallback ≥}}
 \newunicodechar{⌨}{{\glyphfallback ⌨}}
 \newunicodechar{■}{{\glyphfallback ■}}

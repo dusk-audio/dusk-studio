@@ -499,6 +499,12 @@ canonical source.
   Developer ID. The release job now hands its imported identity to that
   stage, which signs them with hardened runtime and a secure timestamp. The
   unsigned route still signs ad hoc.
+- **Inch marks in the PDF manual.** MANUAL.pdf printed Tape Machine 2's head
+  widths as 1/4, 1/2 and 1, because the manual's body font has no inch mark
+  (″) and the PDF build left a blank where a character was missing. The inch
+  mark now comes from the same fallback font as the manual's other symbols,
+  and any character the manual's fonts lack stops the PDF build instead of
+  going missing.
 
 ## [0.16.0] - 2026-11-01
 
