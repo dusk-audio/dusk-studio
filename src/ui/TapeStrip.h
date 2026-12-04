@@ -9,12 +9,17 @@
 #include "WheelScroll.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
 namespace duskstudio
 {
+#if DUSKSTUDIO_HAS_NATIVE_UI
+namespace imgui { class TapeRegionPreviews; }
+#endif
+
 // Arrangement view: one row per visible track, regions painted as
 // rounded blocks, playhead vertical line, time ruler at top.
 class TapeStrip final : public juce::Component,
@@ -265,6 +270,9 @@ public:
     }
 
 private:
+#if DUSKSTUDIO_HAS_NATIVE_UI
+    std::unique_ptr<imgui::TapeRegionPreviews> regionPreviews;
+#endif
     void timerCallback() override;
     // Everything the timer does is for what the strip draws, so it rests while
     // the strip is hidden and starts again, with a tick at once, when it shows.

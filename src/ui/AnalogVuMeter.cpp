@@ -6,38 +6,54 @@ namespace duskstudio
 {
 namespace
 {
-const juce::Colour kFaceTop        { 0xfff5f5f0 };
-const juce::Colour kFaceBottom     { 0xffe2e2dc };
-const juce::Colour kBezelOuter     { 0xff1a1410 };  // warm dark brown - TEAC look
-const juce::Colour kBezelInner     { 0xff2a2218 };  // mid brown highlight ring
-const juce::Colour kInk            { 0xff111114 };
-const juce::Colour kInkSoft        { 0xff5a5a60 };
-const juce::Colour kRedZone        { 0xffb02020 };
-const juce::Colour kNeedle         { 0xff141418 };
-const juce::Colour kNeedleR        { 0xff8a2828 };
-const juce::Colour kPivotHousing   { 0xff1c1c20 };
-const juce::Colour kPeakLedOff     { 0xff5a1a1a };
-const juce::Colour kPeakLedOn      { 0xffff3030 };
+using Colour = juce::Colour;
+using ColourGradient = juce::ColourGradient;
+using Font = juce::Font;
+using FontOptions = juce::FontOptions;
+using Justification = juce::Justification;
+using Line = juce::Line<float>;
+using Point = juce::Point<float>;
+using Stroke = juce::PathStrokeType;
+
+const Colour kFaceTop        { 0xfff5f5f0 };
+const Colour kFaceBottom     { 0xffe2e2dc };
+const Colour kBezelOuter     { 0xff1a1410 };  // warm dark brown - TEAC look
+const Colour kBezelInner     { 0xff2a2218 };  // mid brown highlight ring
+const Colour kInk            { 0xff111114 };
+const Colour kInkSoft        { 0xff5a5a60 };
+const Colour kRedZone        { 0xffb02020 };
+const Colour kNeedle         { 0xff141418 };
+const Colour kNeedleR        { 0xff8a2828 };
+const Colour kPivotHousing   { 0xff1c1c20 };
+const Colour kPeakLedOff     { 0xff5a1a1a };
+const Colour kPeakLedOn      { 0xffff3030 };
 
 // Warm-cream "rich" palette (TEAC/Tascam look), used only when richStyle is on.
-const juce::Colour kCreamCore      { 0xfff6f1e3 };  // lit ivory centre
-const juce::Colour kCreamRim       { 0xffe6dcc4 };  // aged cream at the edges
-const juce::Colour kVignette       { 0x33000000 };  // corner darken (aging)
-const juce::Colour kBezelHi        { 0xff4a4038 };  // top/left frame lip (lit)
-const juce::Colour kBezelLo        { 0xff120d09 };  // bottom/right frame lip
-const juce::Colour kGlassSheen     { 0xffffffff };  // specular reflection (low alpha)
-const juce::Colour kHubHi          { 0xffe8e8ee };  // chrome dome highlight
-const juce::Colour kHubMid         { 0xff8e8e96 };
-const juce::Colour kHubLo          { 0xff2a2a30 };  // chrome dome shadow
-const juce::Colour kRedWashCol     { 0xffb02020 };  // ink-wash under the 0..+3 arc
+const Colour kCreamCore      { 0xfff6f1e3 };  // lit ivory centre
+const Colour kCreamRim       { 0xffe6dcc4 };  // aged cream at the edges
+const Colour kVignette       { 0x33000000 };  // corner darken (aging)
+const Colour kBezelHi        { 0xff4a4038 };  // top/left frame lip (lit)
+const Colour kBezelLo        { 0xff120d09 };  // bottom/right frame lip
+const Colour kGlassSheen     { 0xffffffff };  // specular reflection (low alpha)
+const Colour kHubHi          { 0xffe8e8ee };  // chrome dome highlight
+const Colour kHubMid         { 0xff8e8e96 };
+const Colour kHubLo          { 0xff2a2a30 };  // chrome dome shadow
+const Colour kRedWashCol     { 0xffb02020 };  // ink-wash under the 0..+3 arc
+
+const Colour kTapeInk        { 0xff262018 };
+const Colour kTapeHot        { 0xffc42a22 };
+const Colour kTapeNeedle     { 0xff1c1812 };
+constexpr float kTapeFaceInset = 2.5f;
+constexpr float kTapeSweepStart = -2.70f;
+constexpr float kTapeSweepEnd   = -0.44f;
+constexpr float kHalfPi = 1.5707963268f;
 
 // Scale endpoints in VU dB (mirrors TapeMachine clamp).
 constexpr float kVuMin = -20.0f;
 constexpr float kVuMax =   3.0f;
 
-// IEC 60268-17 ballistics (300 ms rise to 99 % via 65 ms RC) + mechanical
-// spring overshoot. Same constants TapeMachine uses so the needles share
-// dynamic behaviour, not just scale.
+// IEC 60268-17 ballistics (300 ms rise to 99 % via 65 ms RC) and mechanical
+// spring overshoot for the generic console meters.
 constexpr float kRefreshHz         = 60.0f;
 // A settled needle only has to notice a level arriving, and stepping it at the
 // refresh rate would keep a 60 Hz deadline running in an idle app.
@@ -87,6 +103,17 @@ float vuDbToAngleFrac (float vuDb) noexcept
         }
     }
     return kAnchors[kNumAnchors - 1].angleFrac;
+}
+
+// Tape Machine 2's broadcast scale is linear in signal level with +3 at full sweep.
+float tapeVuDbToAngleFrac (float db) noexcept
+{
+    return 2.0f * std::clamp (std::pow (10.0f, (db - kVuMax) / 20.0f), 0.0f, 1.0f) - 1.0f;
+}
+
+float tapeScreenAngle (float angleFrac) noexcept
+{
+    return kTapeSweepStart + (angleFrac + 1.0f) * 0.5f * (kTapeSweepEnd - kTapeSweepStart);
 }
 
 struct ScaleMark
@@ -145,7 +172,18 @@ void AnalogVuMeter::setCompactScale (bool compact)
 {
     if (compactScale == compact) return;
     compactScale = compact;
-    rebuildCachedFace();
+    if (! tapeMachineFace) rebuildCachedFace();
+    repaint();
+}
+
+void AnalogVuMeter::setTapeMachineFace (bool enabled)
+{
+    if (tapeMachineFace == enabled) return;
+    tapeMachineFace = enabled;
+    snapNeedles = true;
+    peakHoldUntilMs = 0;
+    peakLit = false;
+    resized();
     repaint();
 }
 
@@ -177,11 +215,17 @@ float currentDisplayScale (const juce::Component& comp) noexcept
 
 void AnalogVuMeter::resized()
 {
-    // Aspect-locked dial with a wide hardware-style sweep (150° total).
-    // Pivot at the bottom-centre of a tight safe area; arcRadius is solved
-    // from the sweep angle so the extreme labels just clear the safe edges
-    // horizontally and the arc top clears the safe top. Always circular -
-    // single scalar radius driving every element.
+    if (tapeMachineFace)
+    {
+        const auto face = getLocalBounds().toFloat().reduced (kTapeFaceInset);
+        pivot = { face.getCentreX(), face.getBottom() - 2.5f };
+        arcRadius = std::max (1.0f, face.getHeight() - 5.5f);
+        arcWidthScale = std::max (1.0f, face.getWidth() * 0.44f) / arcRadius;
+        halfArcDeg = (kTapeSweepEnd - kTapeSweepStart) * 0.5f / kDegToRad;
+        rebuildCachedFace();
+        return;
+    }
+
     const auto safe = getLocalBounds().toFloat().reduced (6.0f, 4.0f);
     pivot.x = safe.getCentreX();
     pivot.y = safe.getBottom() - 4.0f;
@@ -213,6 +257,7 @@ void AnalogVuMeter::resized()
     const float topHeadroom = compactScale ? 6.0f : 14.0f;
     const float rByHeight   = std::max (1.0f, safe.getHeight() - topHeadroom);
     arcRadius = std::max (10.0f, std::min (rByWidth, rByHeight));
+    arcWidthScale = 1.0f;
     rebuildCachedFace();
 }
 
@@ -244,27 +289,24 @@ void AnalogVuMeter::timerCallback()
     const float vuCoeff = 1.0f - std::exp (-1000.0f * dt / kVuTimeConstantMs);
     const float critDamp = kOvershootDamping * 2.0f * std::sqrt (kOvershootStiff);
 
-    // Returns clamped VU dB for the needle AND writes the pre-clamp value
-    // into `outRawVuDb` so the PEAK LED can fire above the scale's visible
-    // ceiling (the needle pegs at +3 long before the user actually wants
-    // to see a peak warning).
-    auto rmsToVuDb = [this] (const std::atomic<float>* atom, float& outRawVuDb)
-    {
-        const float rms = std::max (1.0e-6f, atom->load (std::memory_order_relaxed));
-        const float dbFs = 20.0f * std::log10 (rms);
-        const float rawVu = dbFs - referenceDbFs;
-        outRawVuDb = rawVu;
-        return std::clamp (rawVu, kVuMin, kVuMax);
-    };
-
     auto tickChannel = [&] (const std::atomic<float>* atom, float& pos, float& vel, float& rawVu)
     {
-        const float target = vuDbToAngleFrac (rmsToVuDb (atom, rawVu));
+        const float floor = tapeMachineFace ? 1.0e-4f : 1.0e-6f;
+        const float level = std::max (floor, atom->load (std::memory_order_relaxed));
+        rawVu = 20.0f * std::log10 (level) - referenceDbFs;
+        const float target = tapeMachineFace ? tapeVuDbToAngleFrac (rawVu) : vuDbToAngleFrac (rawVu);
         if (snapNeedles)
         {
             pos = target;
             vel = 0.0f;
             return true;
+        }
+
+        if (tapeMachineFace)
+        {
+            // The donor already applies the meter envelope. Match the display's 25 ms smoothing.
+            pos += (target - pos) * (1.0f - std::exp (-40.0f / static_cast<float> (timerHz)));
+            return std::abs (target - pos) < 0.001f;
         }
 
         const float springForce  = (target - pos) * kOvershootStiff;
@@ -293,13 +335,14 @@ void AnalogVuMeter::timerCallback()
         startTimerHz (timerHz);
     }
 
-    const auto nowMs = juce::Time::getMillisecondCounter();
-    const float maxRaw = std::max (rawL, rawR);
-    if (maxRaw >= kPeakTriggerVuDb)
-        peakHoldUntilMs = nowMs + (std::uint32_t) kPeakHoldMs;
-    // Wrap-safe: the millisecond counter wraps every ~49 days, and the signed
-    // remaining time stays right across the wrap.
-    peakLit = peakHoldUntilMs != 0 && (std::int32_t) (peakHoldUntilMs - nowMs) > 0;
+    if (! tapeMachineFace)
+    {
+        const auto nowMs = juce::Time::getMillisecondCounter();
+        if (std::max (rawL, rawR) >= kPeakTriggerVuDb)
+            peakHoldUntilMs = nowMs + (std::uint32_t) kPeakHoldMs;
+        // Signed remaining time stays right across the millisecond counter wrap.
+        peakLit = peakHoldUntilMs != 0 && (std::int32_t) (peakHoldUntilMs - nowMs) > 0;
+    }
 
     // Re-bake the cache if the window moved to a different-DPI monitor so the
     // face stays crisp (resize already rebuilds for size changes).
@@ -311,7 +354,9 @@ void AnalogVuMeter::timerCallback()
     }
 
     // Pixels the needle tip travels per unit of angleFrac.
-    const float tipTravelPx = (baselineRad - arcRadius * 0.02f) * halfArcDeg * kDegToRad;
+    const float tipRadius = tapeMachineFace ? arcRadius * 0.95f : baselineRad - arcRadius * 0.02f;
+    const float tipTravelPx = tipRadius * halfArcDeg * kDegToRad
+                              * std::max (1.0f, arcWidthScale);
     const float needleEps = tipTravelPx > 0.0f ? kSubPixelRepaint / tipTravelPx : 0.0f;
     const bool movedL = paintedNeedleL.changed (needlePosL, needleEps);
     const bool movedR = rightRms != nullptr && paintedNeedleR.changed (needlePosR, needleEps);
@@ -342,7 +387,12 @@ void AnalogVuMeter::rebuildCachedFace()
     cachedFace = juce::Image (juce::Image::ARGB, pw, ph, true);
     juce::Graphics g (cachedFace);
     g.addTransform (juce::AffineTransform::scale (lastScale));
-    const auto bounds = juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h);
+    const auto bounds = FaceBounds (0.0f, 0.0f, (float) w, (float) h);
+    if (tapeMachineFace)
+    {
+        rebuildTapeMachineFace (g, bounds);
+        return;
+    }
 
     // Bezel + face. Two-tone outline + cream paper fill with a vertical
     // gradient so the face has a faint analog patina.
@@ -399,8 +449,6 @@ void AnalogVuMeter::rebuildCachedFace()
 
     const float jucePi = juce::MathConstants<float>::pi;
 
-    // ALL element radii are fractions of the single arcRadius scalar so
-    // the dial stays circular when the host strip changes aspect ratio.
     // Layout (smallest -> largest from pivot):
     //   baselineRad   curved scale arc + bottom of every tick
     //   tick top       baselineRad + tickLenMaj  (numbered) / + tickLenMin (sub)
@@ -624,6 +672,75 @@ void AnalogVuMeter::rebuildCachedFace()
     }
 }
 
+void AnalogVuMeter::rebuildTapeMachineFace (Graphics& g, FaceBounds bounds)
+{
+    const auto face = bounds.reduced (kTapeFaceInset);
+    g.setColour (Colour (0xff5c482c));
+    g.fillRoundedRectangle (bounds, 2.0f);
+    g.setGradientFill (ColourGradient (Colour (0xffaa8e64), bounds.getX(), bounds.getY(),
+                                       Colour (0xff78603c), bounds.getRight(), bounds.getBottom(), false));
+    g.fillRoundedRectangle (bounds.reduced (0.7f), 1.5f);
+    g.setColour (Colour (0xff382c1e));
+    g.fillRoundedRectangle (bounds.reduced (1.5f), 1.1f);
+    if (face.isEmpty()) return;
+
+    g.setGradientFill (ColourGradient (Colour (0xfff6eed6), face.getX(), face.getY(),
+                                       Colour (0xffe0d4b6), face.getX(), face.getBottom(), false));
+    g.fillRoundedRectangle (face, 0.8f);
+
+    baselineRad = arcRadius * 0.90f;
+    const auto point = [&] (float radius, float angle)
+    {
+        return Point (pivot.x + std::cos (angle) * radius * arcWidthScale,
+                      pivot.y + std::sin (angle) * radius);
+    };
+
+    // The donor has a red overload arc and independent ticks on the ivory scale.
+    decltype (needlePath) overloadArc;
+    overloadArc.addCentredArc (pivot.x, pivot.y, baselineRad * arcWidthScale, baselineRad, 0.0f,
+                               tapeScreenAngle (tapeVuDbToAngleFrac (0.0f)) + kHalfPi,
+                               kTapeSweepEnd + kHalfPi, true);
+    g.setColour (kTapeHot);
+    g.strokePath (overloadArc, Stroke (1.35f, Stroke::curved, Stroke::rounded));
+
+    // Keep the donor's tick positions. Omit tightly spaced numerals and the
+    // percent row at this scale so the low end remains readable.
+    static constexpr ScaleMark ticks[] = {
+        { -20.0f, "20", false, true }, { -10.0f, "10", false, true },
+        {  -7.0f, nullptr, false, true }, { -5.0f, nullptr, false, true },
+        {  -3.0f, "3", false, true }, { -2.0f, nullptr, false, false },
+        {  -1.0f, nullptr, false, true }, { 0.0f, "0", false, true },
+        {   1.0f, "1", true, true }, { 2.0f, nullptr, true, false },
+        {   3.0f, "3", true, true },
+    };
+    const float labelSize = std::clamp (arcRadius * 0.16f, 4.8f, 6.5f);
+    g.setFont (Font (FontOptions (labelSize, Font::bold)));
+    for (const auto& tick : ticks)
+    {
+        const float angle = tapeScreenAngle (tapeVuDbToAngleFrac (tick.vuDb));
+        g.setColour (tick.red ? kTapeHot : kTapeInk);
+        g.drawLine (Line (point (baselineRad, angle),
+                          point (baselineRad + (tick.primary ? 2.0f : 1.2f), angle)),
+                    tick.primary ? 0.85f : 0.55f);
+        if (tick.label != nullptr)
+        {
+            const auto position = point (arcRadius * 0.73f, angle);
+            g.drawText (tick.label, FaceBounds (0.0f, 0.0f, 12.0f, labelSize + 1.0f).withCentre (position),
+                        Justification::centred, false);
+        }
+    }
+
+    g.setFont (Font (FontOptions (labelSize + 0.5f, Font::bold)));
+    g.setColour (kTapeInk);
+    const auto mark = FaceBounds (face.getX() + 2.0f, face.getY() + 1.0f, 8.0f, labelSize + 2.0f);
+    g.drawText ("-", mark, Justification::centred, false);
+    g.setColour (kTapeHot);
+    g.drawText ("+", mark.withRightX (face.getRight() - 2.0f), Justification::centred, false);
+    g.setColour (kTapeInk);
+    g.drawText ("VU", FaceBounds (0.0f, 0.0f, 18.0f, labelSize + 2.0f)
+                         .withCentre ({ pivot.x, pivot.y - arcRadius * 0.42f }), Justification::centred, false);
+}
+
 void AnalogVuMeter::paint (juce::Graphics& g)
 {
     // Blit the physical-resolution cache back to logical bounds so it stays crisp on
@@ -659,21 +776,40 @@ void AnalogVuMeter::paint (juce::Graphics& g)
     // angle so the tip lands on the scale.
     auto drawRichNeedle = [&] (float angleFrac, juce::Colour c)
     {
-        const float tipR  = baselineRad - arcRadius * 0.02f;
-        const float halfW = std::max (1.1f, arcRadius * 0.020f);
+        const float tipR  = tapeMachineFace ? arcRadius * 0.95f : baselineRad - arcRadius * 0.02f;
+        const float halfW = tapeMachineFace ? std::max (0.45f, arcRadius * 0.015f)
+                                            : std::max (1.1f, arcRadius * 0.020f);
         const float px = pivot.x, py = pivot.y;
         needlePath.clear();
         needlePath.startNewSubPath (px, py - tipR);   // fine tip
         needlePath.lineTo (px + halfW, py);           // base right
         needlePath.lineTo (px - halfW, py);           // base left
         needlePath.closeSubPath();
-        const auto rot = juce::AffineTransform::rotation (
-            juce::degreesToRadians (angleFrac * halfArcDeg), px, py);
+        const float angle = tapeMachineFace ? tapeScreenAngle (angleFrac) + kHalfPi
+                                            : juce::degreesToRadians (angleFrac * halfArcDeg);
+        const auto rot = juce::AffineTransform::rotation (angle, px, py);
+        const auto dial = tapeMachineFace ? rot.scaled (arcWidthScale, 1.0f, px, py) : rot;
         g.setColour (juce::Colour (0x33000000));      // soft shadow
-        g.fillPath (needlePath, rot.followedBy (juce::AffineTransform::translation (1.0f, 1.5f)));
+        const auto shadow = tapeMachineFace ? Point (0.65f, 0.5f) : Point (1.0f, 1.5f);
+        g.fillPath (needlePath, dial.followedBy (juce::AffineTransform::translation (shadow.x, shadow.y)));
         g.setColour (c);                              // body
-        g.fillPath (needlePath, rot);
+        g.fillPath (needlePath, dial);
     };
+
+    if (tapeMachineFace)
+    {
+        if (rightRms != nullptr) drawRichNeedle (needlePosR, kNeedleR);
+        drawRichNeedle (needlePosL, kTapeNeedle);
+
+        const auto cap = FaceBounds (0.0f, 0.0f, 2.7f, 2.7f).withCentre (pivot);
+        g.setColour (Colour (0x5a282016));
+        g.fillEllipse (cap.expanded (0.6f));
+        g.setColour (kTapeNeedle);
+        g.fillEllipse (cap);
+        g.setColour (Colour (0x96968c78));
+        g.fillEllipse (cap.reduced (0.9f).translated (-0.25f, -0.25f));
+        return;
+    }
 
     // Right needle slightly behind the left one (drawn first) so a centred-
     // pan stereo signal shows the mono read-out cleanly with the L on top.

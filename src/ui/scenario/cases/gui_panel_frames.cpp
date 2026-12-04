@@ -118,7 +118,7 @@ std::function<bool()> idleWindow (GuiHost& host, ScenarioContext& ctx, Panels pa
             if (safetyFrame) host.panelFramesOnDemand (true, true);
             start->frames.clear();
             for (const auto& tag : panels)
-                start->frames.push_back (host.panelFrames (tag).value_or (0));
+                start->frames.push_back (host.observePanelFrames (tag));
             start->at = Clock::now();
         }
         return Clock::now() - start->at >= std::chrono::milliseconds (safetyFrame ? kFloorWindowMs : kHoldMs);
@@ -137,12 +137,13 @@ void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& ste
         for (std::size_t i = 0; i < panels.size(); ++i)
         {
             const auto frames = host.panelFrames (panels[i]);
-            if (! ctx.expect (frames.has_value(), what + " closed while it was watched")) return;
+            if (! ctx.expect (frames && *frames >= start->frames[i],
+                              panels[i] + " closed or reset its frame count while it was watched")) return;
             const auto frameCount = *frames - start->frames[i];
             if (frameCount == 0) continue;
             drawn += frameCount;
             by += (by.empty() ? ": " : ", ") + panels[i] + " " + std::to_string (frameCount)
-                  + " (the newest for " + host.panelFrameCause (panels[i]) + ")";
+                  + " (" + host.panelFrameCauses (panels[i]) + ")";
         }
         ctx.expect (drawn == 0, what + " drew " + std::to_string (drawn) + " frames in "
                                     + std::to_string (kHoldMs) + " ms with nothing changing" + by);
@@ -239,13 +240,14 @@ void pushFloor (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
         for (std::size_t i = 0; i < panels.size(); ++i)
         {
             const auto frames = host.panelFrames (panels[i]);
-            if (! ctx.expect (frames.has_value(), panels[i] + " closed while " + what + " was watched")) continue;
+            if (! ctx.expect (frames && *frames >= start->frames[i],
+                              panels[i] + " closed or reset its frame count while it was watched")) continue;
             const auto drawn = *frames - start->frames[i];
             ctx.expect (drawn >= 1, panels[i] + " drew no safety frame" + in);
             ctx.expect (drawn <= most, panels[i] + " drew " + std::to_string (drawn) + " frames" + in
                                            + " with nothing changing, more than the safety frame's "
-                                           + std::to_string (most) + " (the newest for "
-                                           + host.panelFrameCause (panels[i]) + ")");
+                                           + std::to_string (most) + " ("
+                                           + host.panelFrameCauses (panels[i]) + ")");
         }
         host.panelFramesOnDemand (false, true);
     }, idleWindow (host, ctx, panels, start, true, audio),
@@ -617,6 +619,131 @@ std::optional<ScenarioResult> runStartupOnDemand (GuiHost& host, ScenarioContext
     return std::nullopt;
    #endif
 }
+
+std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext& ctx, bool inlineAux)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    (void) inlineAux;
+    return ScenarioResult::skip ("requires the native built-in panels");
+   #else
+    auto& engine = ctx.engine();
+    if (! host.canEmbedPluginEditors() || ! engine.getTransport().isStopped() || ! host.modalStackEmpty())
+        return ScenarioResult::skip ("requires a stopped transport and an embeddable window with no modal");
+
+    static constexpr const char* kUnit = "dusk.builtin.utility";
+    builtin::NativeBuiltinSlot* loadedSlot = nullptr;
+    keepStage (host, ctx);
+    ctx.cleanup (host.preserveKeyboardFocus());
+    ctx.cleanup ([&host] { host.panelFramesOnDemand (false, true); });
+    if (inlineAux)
+    {
+        auto& aux = engine.getAuxLaneStrip (kAuxLane);
+        if (aux.insertMode[kAuxSlot].load() != AuxLaneStrip::kInsertEmpty
+            || aux.getPluginSlot (kAuxSlot).holdsPlugin() || aux.isBuiltinLoaded (kAuxSlot)
+            || aux.isNativeClapLoaded (kAuxSlot) || aux.isNativeLv2Loaded (kAuxSlot)
+            || aux.isNativeVst3Loaded (kAuxSlot) || aux.isNativeAuLoaded (kAuxSlot)
+            || aux.nativeInsertRestoreFailed (kAuxSlot))
+            return ScenarioResult::skip ("requires an empty first aux insert");
+        host.switchToStage (GuiHost::Stage::Aux);
+        auto* lane = host.auxLane (kAuxLane);
+        if (lane == nullptr) return ScenarioResult::fail ("the first aux lane is missing");
+        keepCarriedInsert (ctx, ctx.session().auxLane (kAuxLane), kAuxSlot);
+        ctx.cleanup ([&host, &engine, &aux, lane, mode = aux.insertMode[kAuxSlot].load()]
+        {
+            drainModals (host);
+            engine.suspendProcessing();
+            aux.unloadBuiltin (kAuxSlot);
+            aux.insertMode[kAuxSlot].store (mode);
+            engine.resumeProcessing();
+            lane->refreshSlot (kAuxSlot);
+            lane->rebuildSlots();
+        });
+        if (! lane->loadBuiltin (kAuxSlot, kUnit))
+            return ScenarioResult::fail ("Utility could not load in the aux lane");
+        loadedSlot = &aux.getBuiltinSlot (kAuxSlot);
+    }
+    else
+    {
+        host.switchToStage (GuiHost::Stage::Mixing);
+        int trackIndex = 0;
+        for (; trackIndex < Session::kNumTracks; ++trackIndex)
+        {
+            const auto& candidate = engine.getChannelStrip (trackIndex);
+            // The filter query provides a visible-strip check without clicking a control.
+            if (candidate.insertMode.load() != ChannelStrip::kInsertHardware
+                && ! candidate.getPluginSlot().holdsPlugin() && ! candidate.isBuiltinLoaded()
+                && ! candidate.isNativeClapLoaded() && ! candidate.isNativeLv2Loaded()
+                && ! candidate.isNativeVst3Loaded() && ! candidate.isNativeAuLoaded()
+                && ! candidate.isNativeMultisampleLoaded() && ! candidate.nativeInsertRestoreFailed()
+                && host.stripFilterText (trackIndex, true))
+                break;
+        }
+        if (trackIndex == Session::kNumTracks)
+            return ScenarioResult::skip ("requires an empty insert on a visible track");
+        auto& strip = engine.getChannelStrip (trackIndex);
+        auto* track = host.strip (trackIndex);
+        if (track == nullptr) return ScenarioResult::fail ("the selected track strip is missing");
+        ctx.cleanup ([&host, selected = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+        {
+            host.restoreTrackFocus (selected, focused);
+        });
+        keepCarriedInsert (ctx, ctx.session().track (trackIndex));
+        ctx.cleanup ([&host, &engine, &strip, track, trackIndex, mode = strip.insertMode.load()]
+        {
+            drainModals (host);
+            host.closeBuiltin (trackIndex);
+            engine.suspendProcessing();
+            strip.unloadBuiltin();
+            strip.insertMode.store (mode);
+            engine.resumeProcessing();
+            track->refreshInsertButton();
+        });
+        track->loadBuiltin (kUnit);
+        if (! strip.isBuiltinLoaded() || ! host.clickInsert (trackIndex, false))
+            return ScenarioResult::fail ("Utility could not open on the selected track");
+        loadedSlot = &strip.getBuiltinSlot();
+    }
+
+    const std::string tag = inlineAux ? "aux-builtin" : "builtin-editor";
+    const Panels panels { tag };
+    auto& slot = *loadedSlot;
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushOpened (host, *steps, panels, [] { return true; }, "Utility's parameter panel");
+    pushStaysStill (host, ctx, *steps, panels, "the idle Utility panel");
+    for (int index = 0; index < slot.paramCount(); ++index)
+    {
+        const auto* info = slot.paramInfo (index);
+        if (info == nullptr || info->hidden) continue;
+        const float next = info->minValue;
+        const float other = info->maxValue;
+        pushDrawsOn (host, ctx, *steps, panels, std::string ("changing Utility's ") + info->name,
+                     [&slot, index, next, other]
+        {
+            const float current = slot.getParamValue (index);
+            slot.setParamValue (index, std::abs (current - next) < 0.001f ? other : next);
+            return std::abs (slot.getParamValue (index) - current) > 0.001f;
+        });
+    }
+    pushDrawsOn (host, ctx, *steps, panels, "moving the pointer over Utility",
+                 [&host, tag] { return host.panelInput (tag, "hover"); }, Cause::input);
+    pushStaysStill (host, ctx, *steps, panels, "the Utility panel after the changes");
+    pushFloor (host, ctx, *steps, panels, "the idle Utility panel");
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar builtinUnit { Scenario {
+    "gui.idle_builtin_unit_draws_on_demand", { "gui", "panel", "strip" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinOnDemand (host, ctx, false); }
+} };
+
+const ScenarioRegistrar builtinLane { Scenario {
+    "gui.idle_builtin_lane_draws_on_demand", { "gui", "panel", "aux" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinOnDemand (host, ctx, true); }
+} };
 
 const ScenarioRegistrar startupDialog { Scenario {
     "gui.idle_startup_draws_on_demand", { "gui", "panel", "startup" }, Needs::Engine | Needs::Gui,

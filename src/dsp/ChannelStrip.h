@@ -38,10 +38,9 @@
 #include "HardwareInsertSlot.h"
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
-  // The EQ is the framework-free donor core, run 1x internally inside the
-  // strip's own StereoOversampler (its console saturation is the only
-  // saturating stage there and the wrap band-limits it). The compressor is
-  // Multi-Comp 2, which oversamples itself and runs after the wrap.
+  // The strip runs the donor EQ stages inside its own StereoOversampler.
+  // Multi-Comp 2 oversamples itself and runs after the wrap.
+  #include "ChannelDigitalEq.h"
   #include <dsp/FourKEQDSP.hpp>
   #include "MultiCompStage.h"
 #endif
@@ -64,6 +63,8 @@ public:
     // audio thread does at the top of each block, so a test can drive a bare
     // core exactly as a strip does.
     static void pushEqParameters (duskaudio::FourKEQDSP& core, const ChannelStripParams& params) noexcept;
+    ChannelDigitalEq& getDigitalEq() noexcept { return digitalEq; }
+    const ChannelDigitalEq& getDigitalEq() const noexcept { return digitalEq; }
 #endif
 
     // Cross-track Plugin Delay Compensation. The engine's PDC aggregator
@@ -631,6 +632,10 @@ private:
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
     duskaudio::FourKEQDSP eq;
+    ChannelDigitalEq digitalEq;
+    dusk::audio::PlanarBuffer eqTransitionScratch;
+    dusk::audio::SmoothedValue<float> digitalEqMix;
+    bool eqModeInitialized = false;
     // On false->true we eq.reset() so a disabled-then-re-enabled EQ
     // doesn't emit a transient from stale filter history.
     bool prevEqEnabled { true };
@@ -654,8 +659,11 @@ private:
     };
     static_assert (sizeof (EqSnapshot) == 22 * sizeof (float), "EqSnapshot must stay padding-free for memcmp");
     EqSnapshot lastEqParams {};
-    static EqSnapshot eqSnapshotFor (const ChannelStripParams& params) noexcept;
+    static EqSnapshot eqSnapshotFor (const ChannelStripParams& params, bool eqEnabled) noexcept;
     static void applyEqSnapshot (duskaudio::FourKEQDSP& core, const EqSnapshot& p) noexcept;
+    void updateEqParameters (bool eqEnabled) noexcept;
+    void runEq (float* left, float* right, int numSamples) noexcept;
+    void processEqBlock (float* left, float* right, int numSamples) noexcept;
 
     // The strip's width can change from one block to the next (a track's mode
     // or its R input moves without a re-prepare), so it holds a compressor for
@@ -688,7 +696,7 @@ private:
     // silent for the tail's drain, the output quiet for the hold and a running
     // compressor released and settled, when the chain rests. Leaves the gain
     // smoothers where they are.
-    bool silentTailSettled (bool sourceSilent, int numSamples) noexcept;
+    bool silentTailSettled (bool sourceSilent, int numSamples, bool eqRuns) noexcept;
 
     std::atomic<float> currentGrDb { 0.0f };
 #if DUSKSTUDIO_HAS_DUSK_DSP
@@ -726,6 +734,5 @@ private:
     __attribute__((noinline))
 #endif
     void parkGainSmoothers (int numSamples) noexcept;
-    void updateEqParameters() noexcept;
 };
 } // namespace duskstudio

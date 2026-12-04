@@ -355,7 +355,7 @@ public:
                std::function<void()> onDismiss = {},
                bool dismissOnClickOutside = true,
                bool dismissOnEscape = true,
-               float dimAlpha = 0.55f,   // processing editors pass kEditorDimAlpha
+               float dimAlpha = kEditorDimAlpha,
                bool hidePluginEditors = true,
                bool useOverlay = true,
                bool forwardShortcuts = true,
@@ -482,9 +482,7 @@ public:
         // Reset explicitly - a prior show(..., forwardShortcuts=false) on this
         // instance leaves it disabled (close() doesn't reset it).
         forwardShortcuts_ = true;
-        // showBorrowed is plugin-editors-only - use the lighter editor dim so
-        // the strip meters behind stay readable while auditioning.
-        dim_ = std::make_unique<DimOverlay> (kEditorDimAlpha);
+        dim_ = std::make_unique<DimOverlay>();
         dim_->setBounds (parent.getLocalBounds());
         userOnDismiss = std::move (onDismiss);
         borrowedHostResized = std::move (onHostResized);

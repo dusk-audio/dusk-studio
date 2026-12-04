@@ -149,6 +149,9 @@ void fillTrack (Track& t, int k)
     s.hmQ = step (k, 0.6f, 0.1f);
     s.hfGainDb = step (k, -7.0f, 0.5f);
     s.hfFreq = step (k, 5000.0f, 50.0f);
+    s.digitalEq.values[82].store (step (k, -12.0f, 0.5f));
+    s.digitalEq.values[85].store (static_cast<float> (k % 5));
+    s.digitalEq.presets = { k, k + 1, k + 2 };
     s.hpfDial.set (step (k, 1.0f, 0.1f), s.hpfFreq.load(), odd (k));
     s.lpfDial.set (step (k, 1.01f, 0.1f), s.lpfFreq.load(), odd (k + 1));
 

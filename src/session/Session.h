@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 #include "AtomicSnapshot.h"
+#include "ChannelDigitalEqState.h"
 #include "CompParams.h"
 #include "MidiEvents.h"
 #include "MidiPlayback.h"
@@ -289,7 +290,9 @@ struct ChannelStripParams
     };
     std::array<std::atomic<bool>, kNumAuxSends> auxSendPreFader {};
 
-    // 4K-style EQ: HPF + 4-band parametric + LPF + Brown/Black mode.
+    // HPF + four shared bands + LPF. Digital plays frequency markings
+    // directly in Hz. The E- and G-type modes use the
+    // 4K console dial law.
     // A filter's frequency is the Hz it plays, its -3 dB point. A band's is
     // the console's frequency marking, the number 4K EQ 2's knob reads, which
     // the core plays through its measured dial law, as the plug-in does: the
@@ -304,6 +307,7 @@ struct ChannelStripParams
     std::atomic<float> lpfFreq    { 20000.0f };
     std::atomic<float> lfGainDb   { 0.0f };
     std::atomic<float> lfFreq     { kLfFreqDefault };
+    std::atomic<bool>  eqLfBell   { false };
     std::atomic<float> lmGainDb   { 0.0f };
     std::atomic<float> lmFreq     { kLmFreqDefault };
     std::atomic<float> lmQ        { 0.7f };
@@ -312,9 +316,31 @@ struct ChannelStripParams
     std::atomic<float> hmQ        { 0.7f };
     std::atomic<float> hfGainDb   { 0.0f };
     std::atomic<float> hfFreq     { kHfFreqDefault };
-    std::atomic<bool>  eqBlackMode { false };  // false = Brown (E-series), true = Black (G-series)
+    std::atomic<bool>  eqHfBell   { false };
+
+    ChannelDigitalEqState digitalEq;
+
+    // Keep the last analog voicing while Digital is selected so that a
+    // legacy filter dial can resume in the voicing it was saved with.
+    std::atomic<bool>  eqBlackMode { false };
+    std::atomic<bool>  eqDigitalMode { false };
     // Auto-arms on first knob adjustment.
     std::atomic<bool>  eqEnabled   { false };
+
+    enum class EqMode { EType, GType, Digital };
+
+    EqMode eqMode() const noexcept
+    {
+        if (eqDigitalMode.load (std::memory_order_acquire)) return EqMode::Digital;
+        return eqBlackMode.load (std::memory_order_relaxed) ? EqMode::GType : EqMode::EType;
+    }
+
+    void setEqMode (EqMode mode) noexcept
+    {
+        if (mode != EqMode::Digital)
+            eqBlackMode.store (mode == EqMode::GType, std::memory_order_relaxed);
+        eqDigitalMode.store (mode == EqMode::Digital, std::memory_order_release);
+    }
 
     // The frequencies above by index.
     enum class EqFreq : int { Hpf = 0, Lpf, Lf, Lm, Hm, Hf };
@@ -1493,9 +1519,7 @@ struct MasterBusParams
 
     TapeParams tape;
 
-    // Pultec-style Tube EQ. Minimal control surface: LF boost, HF
-    // boost, drive, output gain. Frequencies + bandwidth are musical
-    // defaults internally.
+    // Pultec-style Tube EQ program section.
     std::atomic<bool>  eqEnabled       { false };
     std::atomic<float> eqLfBoost       { 0.0f };   // 0..10
     std::atomic<float> eqLfAtten       { 0.0f };   // 0..10 (LF cut shelf)
@@ -1506,6 +1530,16 @@ struct MasterBusParams
     std::atomic<float> eqHfAtten       { 0.0f };   // 0..10 (HF cut shelf)
     std::atomic<float> eqHfAttenFreq   { 10000.0f }; // discrete: 5k/10k/20k Hz
     std::atomic<float> eqOutputGainDb  { 0.0f };
+
+    // Keep the midrange stage out of sessions saved before it was exposed.
+    std::atomic<bool>  eqMidEnabled   { false };
+    std::atomic<bool>  eqMidIn        { true };
+    std::atomic<float> eqMidLowFreq   { 500.0f };
+    std::atomic<float> eqMidLowPeak   { 0.0f };
+    std::atomic<float> eqMidDipFreq   { 700.0f };
+    std::atomic<float> eqMidDip       { 0.0f };
+    std::atomic<float> eqMidHighFreq  { 3000.0f };
+    std::atomic<float> eqMidHighPeak  { 0.0f };
 
     std::atomic<bool>  compEnabled    { false };
 

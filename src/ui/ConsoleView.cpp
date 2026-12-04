@@ -75,7 +75,7 @@ bool ConsoleView::rebuildTrackStrips (const TrackMovePlan& plan)
         strip = std::make_unique<ChannelStripComponent> (
             t, sessionRef.track (t), sessionRef, engineRef.getStrip (t).getPluginSlot(), engineRef);
         addChildComponent (strip.get());
-        strip->setCompactMode (userWantsCompact || autoCompact);
+        strip->setCompactMode (userWantsCompact || autoCompact, userWantsCompact);
         strip->setMixingMode (stripsMixing);
         if (stripFocusCb)
             strip->onTrackFocusRequested = [this] (int track) { focusStrip (track); };
@@ -252,10 +252,6 @@ void ConsoleView::resized()
     const int y = area.getY();
     const int h = area.getHeight();
 
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->setHorizontalDensity (channelFit.density);
-
     // Buses + master ANCHORED to the right edge. Channel strips fill
     // from the left up to `visibleChannels`; any leftover horizontal
     // room sits as a flex gap between the channel column and the bus
@@ -308,7 +304,7 @@ void ConsoleView::applyCompactState()
     const bool compact = userWantsCompact || autoCompact;
     for (auto& strip : strips)
         if (strip != nullptr)
-            strip->setCompactMode (compact);
+            strip->setCompactMode (compact, userWantsCompact);
     // Bus + master strips collapse their EQ + COMP sections AND shrink
     // their VU meters when the tape TIMELINE consumes vertical room, so
     // the whole console reads as a single compact-state grammar across

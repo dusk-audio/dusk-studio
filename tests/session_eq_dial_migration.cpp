@@ -215,14 +215,14 @@ TEST_CASE ("A v7 session's band dials load as their markings and its filter dial
         REQUIRE (SessionSerializer::save (*session, file));
         const auto saved = read (file);
         REQUIRE (saved.is_object());
-        CHECK (saved["version"].get<int>() == 12);
+        CHECK (saved["version"].get<int>() == 14);
         CHECK_THAT (saved["tracks"][0]["eq"]["hf"]["freq"].get<float>(), WithinAbs (kDials.hf, 0.0));
         for (const char* band : { "lf", "lm", "hm", "hf" })
             CHECK_FALSE (saved["tracks"][0]["eq"][band].contains ("freq_dial"));
         CHECK_THAT (saved["tracks"][0]["hpf"]["freq"].get<float>(), WithinRel (loaded.hpf, 1.0e-6f));
         CHECK_THAT (saved["tracks"][0]["hpf"]["freq_dial"].get<float>(), WithinAbs (kDials.hpf, 0.0));
 
-        // A format 12 file is converted already: loading it again must not
+        // The saved file is converted already: loading it again must not
         // convert twice.
         auto reloaded = std::make_unique<Session>();
         REQUIRE (SessionSerializer::load (*reloaded, file));
@@ -789,7 +789,7 @@ TEST_CASE ("A format 8 to 11 band takes its kept dial as its marking, or the mar
     CHECK (session->track (3).strip.hpfDial.raw() == 0);
     CHECK (session->track (3).strip.lpfDial.raw() == 0);
 
-    // Saved as format 12: markings alone, with no dial beside any band.
+    // The saved file holds markings alone, with no dial beside any band.
     REQUIRE (SessionSerializer::save (*session, file));
     const auto saved = read (file);
     REQUIRE (saved.is_object());

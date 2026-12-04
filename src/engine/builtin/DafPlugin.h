@@ -2,6 +2,7 @@
 
 #include "../../foundation/TransportPosition.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -67,6 +68,7 @@ struct DafEditorCallbacks
     std::function<void (std::uint8_t channel, std::uint8_t note, std::uint8_t velocity)> noteSent;
     // Aliases the host application and retains its display owner through editor teardown.
     std::shared_ptr<void> hostApplication;
+    bool usePluginDirectAccess = true;
 };
 
 // A plug-in's own editor, embedded in a native parent the host owns. Every call is
@@ -181,6 +183,9 @@ std::unique_ptr<DafPlugin> createTapeEcho2();
 std::unique_ptr<DafPlugin> createDuskVerb2();
 std::unique_ptr<DafPlugin> createTapeMachine2();
 std::unique_ptr<DafPlugin> createSunset();
+
+// The linear stereo record-level envelope displayed by the Tape Machine 2 editor.
+std::array<float, 2> tapeMachineInputVu (const DafPlugin& tape) noexcept;
 
 // Multi-Comp 2, the compressor the mixer's strips, buses and master each hold;
 // not an insertable unit. Bit n of faceMask lets its editor's mode row offer

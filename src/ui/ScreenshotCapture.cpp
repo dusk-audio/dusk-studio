@@ -11,6 +11,7 @@
 #include "MainComponent.h"
 
 #include "ConsoleView.h"
+#include "NativeRasterShell.h"
 #include "TransportBar.h"
 #include "TapeStrip.h"
 #include "AuxLaneComponent.h"
@@ -19,7 +20,6 @@
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "imgui/DuskPanelWindow.h"
 #endif
-#include "ChannelEqEditor.h"
 #include "MidiBindingsPanel.h"
 #include "HardwareInsertEditor.h"
 #include "PluginPickerPanel.h"
@@ -40,10 +40,53 @@
 #include <filesystem>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <system_error>
 
 namespace duskstudio
 {
+namespace shell
+{
+using Graphics = juce::Graphics;
+
+class RasterImage
+{
+    using Image = juce::Image;
+
+public:
+    RasterImage (const unsigned char* data, int width, int height, bool hasAlpha)
+        : frame (hasAlpha ? Image::ARGB : Image::RGB, width, height, false)
+    {
+        const std::size_t channels = hasAlpha ? 4u : 3u;
+        const Image::BitmapData pixels (frame, Image::BitmapData::writeOnly);
+        for (int y = 0; y < height; ++y)
+        {
+            const auto* row = data + static_cast<std::size_t> (y) * static_cast<std::size_t> (width) * channels;
+            for (int x = 0; x < width; ++x, row += channels)
+                pixels.setPixelColour (x, y, juce::Colour (row[0], row[1], row[2], hasAlpha ? row[3] : (unsigned char) 255));
+        }
+    }
+
+    Image frame;
+};
+
+std::shared_ptr<const RasterImage> makeRgbRaster (const unsigned char* rgb, int width, int height)
+{
+    return std::make_shared<RasterImage> (rgb, width, height, false);
+}
+
+std::shared_ptr<const RasterImage> makeRgbaRaster (const unsigned char* rgba, int width, int height)
+{
+    return std::make_shared<RasterImage> (rgba, width, height, true);
+}
+
+void paintRaster (void* target, const RasterImage& raster, float x, float y, float width, float height)
+{
+    static_cast<Graphics*> (target)->drawImage (raster.frame, { x, y, width, height },
+                                               juce::RectanglePlacement::centred);
+}
+} // namespace shell
+
 namespace
 {
 void writePng (const juce::Image& img, const juce::File& f)
@@ -384,21 +427,6 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
         HardwareInsertEditor p (session.track (0).hardwareInsert, engine.getDeviceManager(), [] {}, true);
         modalShot (p, 480, 520, "pl-04-hw-insert.png", 300);
     }
-    {
-        // Channel EQ editor - the 4-band EQ the strip's EQ button opens. Give
-        // it a few non-flat bands so the curve reads.
-        auto& s = session.track (0).strip;
-        s.eqEnabled.store (true, std::memory_order_relaxed);
-        s.lfGainDb.store (3.0f, std::memory_order_relaxed);
-        s.lmGainDb.store (-4.0f, std::memory_order_relaxed);
-        s.hmGainDb.store (2.5f, std::memory_order_relaxed);
-        s.hfGainDb.store (4.0f, std::memory_order_relaxed);
-        ChannelEqEditor eq (session.track (0));
-        const int w = eq.getWidth()  > 0 ? eq.getWidth()  : 560;
-        const int h = eq.getHeight() > 0 ? eq.getHeight() : 360;
-        modalShot (eq, w, h, "fx-01-eq.png", 300);
-    }
-    // fx-03-tape is Tape Machine 2's own editor, read back in captureNativePanels.
     // qg-01-startup and qg-02-audio-settings are native panels now, captured with
     // the other framework children in captureNativePanels below.
     {
@@ -547,21 +575,11 @@ bool pastePpm (juce::Image& into, const juce::File& ppm, juce::Rectangle<int> at
         != static_cast<int> (rgb.size()))
         return false;
 
-    juce::Image frame (juce::Image::RGB, width, height, false);
-    {
-        const juce::Image::BitmapData pixels (frame, juce::Image::BitmapData::writeOnly);
-        for (int y = 0; y < height; ++y)
-        {
-            const unsigned char* row = rgb.data()
-                                     + static_cast<std::size_t> (y)
-                                           * static_cast<std::size_t> (width) * 3u;
-            for (int x = 0; x < width; ++x, row += 3)
-                pixels.setPixelColour (x, y, juce::Colour (row[0], row[1], row[2]));
-        }
-    }
-
-    juce::Graphics g (into);
-    g.drawImage (frame, at.toFloat(), juce::RectanglePlacement::centred);
+    const auto frame = shell::makeRgbRaster (rgb.data(), width, height);
+    shell::Graphics g (into);
+    const auto bounds = at.toFloat();
+    shell::paintRaster (&g, *frame, bounds.getX(), bounds.getY(),
+                        bounds.getWidth(), bounds.getHeight());
     ppm.deleteFile();
     return true;
 }
@@ -639,6 +657,35 @@ void MainComponent::captureNativePanels (std::string outDir)
         }
         self.switchToStage (AudioEngine::Stage::Mixing);
         self.resized();
+    } });
+
+    steps->push_back ({ 600, [] (MainComponent& self)
+    {
+        auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
+        if (strip0 == nullptr) return;
+        auto& strip = self.session.track (0).strip;
+        strip.eqEnabled.store (true, std::memory_order_relaxed);
+        strip.lfGainDb.store (3.0f, std::memory_order_relaxed);
+        strip.lmGainDb.store (-4.0f, std::memory_order_relaxed);
+        strip.hmGainDb.store (2.5f, std::memory_order_relaxed);
+        strip.hfGainDb.store (4.0f, std::memory_order_relaxed);
+        strip0->openEqEditorForCapture();
+    } });
+    steps->push_back ({ 1200, [outDir] (MainComponent& self)
+    {
+        if (self.consoleView != nullptr)
+            if (auto* strip0 = self.consoleView->getStripComponent (0))
+                strip0->captureEqEditor (outDir + "/fx-01-eq.ppm");
+    }, [] (MainComponent& self)
+    {
+        auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
+        return strip0 == nullptr || ! strip0->isEqEditorOpen() || strip0->eqEditorDrawnForScenario();
+    } });
+    steps->push_back ({ 300, [] (MainComponent& self)
+    {
+        if (self.consoleView != nullptr)
+            if (auto* strip0 = self.consoleView->getStripComponent (0))
+                strip0->closeEqEditor();
     } });
 
     // The compressor editor is Multi-Comp 2's own, a window the panel capture cannot

@@ -1528,6 +1528,12 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         if (consoleView != nullptr)
         {
             if (auto* const master = consoleView->getMasterStripComponent();
+                master != nullptr && master->isEqEditorOpen())
+            {
+                master->closeEqEditor();
+                return true;
+            }
+            if (auto* const master = consoleView->getMasterStripComponent();
                 master != nullptr && master->isTapeEditorOpen())
             {
                 master->closeTapeEditor();
@@ -1548,6 +1554,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             for (int t = 0; t < Session::kNumTracks; ++t)
             {
                 auto* const strip = consoleView->getStripComponent (t);
+                if (strip != nullptr && strip->isEqEditorOpen())
+                {
+                    strip->closeEqEditor();
+                    return true;
+                }
                 if (strip != nullptr && strip->isBuiltinEditorOpen())
                 {
                     strip->closeBuiltinEditorPopup();
@@ -5993,20 +6004,28 @@ void MainComponent::finishDpImport()
 
             // Map the DP 3-band EQ onto Dusk's 4-band: Low->LF, High->HF, and
             // Mid->LM or HM by frequency (the unused band stays flat). The DP
-            // gives each band in Hz; it takes the marking that plays there.
+            // gives each band in Hz; the console EQ needs the corresponding dial marking.
             using EqFreq = ChannelStripParams::EqFreq;
+            using EqMode = ChannelStripParams::EqMode;
             const auto& m = it.mixer;
-            const bool black = s.eqBlackMode.load (std::memory_order_relaxed);
+            const auto mode = s.eqMode();
+            const auto knobFrequency = [mode] (EqFreq band, float hz, float lo, float hi)
+            {
+                return mode == EqMode::Digital ? (std::isfinite (hz) ? std::clamp (hz, lo, hi) : lo)
+                                               : channelEqMarkingForHz (band, hz, mode == EqMode::GType);
+            };
             s.eqEnabled.store (m.eqOn, std::memory_order_relaxed);
             s.lfGainDb.store (jlimit (-15.0f, 15.0f, m.lowGainDb), std::memory_order_relaxed);
-            s.setEqFreq (EqFreq::Lf, channelEqMarkingForHz (EqFreq::Lf, m.lowFreqHz, black));
+            s.setEqFreq (EqFreq::Lf, knobFrequency (EqFreq::Lf, m.lowFreqHz,
+                                                   ChannelStripParams::kLfFreqMin, ChannelStripParams::kLfFreqMax));
             // DP has one mid band -> Dusk has two (LM/HM). Drive the band that
             // matches the frequency and reset the other to flat defaults, so an
             // import into a non-empty session doesn't leave stale EQ behind.
             if (m.midFreqHz < 1500.0f)
             {
                 s.lmGainDb.store (jlimit (-15.0f, 15.0f, m.midGainDb), std::memory_order_relaxed);
-                s.setEqFreq (EqFreq::Lm, channelEqMarkingForHz (EqFreq::Lm, m.midFreqHz, black));
+                s.setEqFreq (EqFreq::Lm, knobFrequency (EqFreq::Lm, m.midFreqHz,
+                                                       ChannelStripParams::kLmFreqMin, ChannelStripParams::kLmFreqMax));
                 s.lmQ     .store (jlimit (0.4f, 4.0f, m.midQ), std::memory_order_relaxed);
                 s.hmGainDb.store (0.0f, std::memory_order_relaxed);
                 s.setEqFreq (EqFreq::Hm, ChannelStripParams::kHmFreqDefault);
@@ -6015,14 +6034,16 @@ void MainComponent::finishDpImport()
             else
             {
                 s.hmGainDb.store (jlimit (-15.0f, 15.0f, m.midGainDb), std::memory_order_relaxed);
-                s.setEqFreq (EqFreq::Hm, channelEqMarkingForHz (EqFreq::Hm, m.midFreqHz, black));
+                s.setEqFreq (EqFreq::Hm, knobFrequency (EqFreq::Hm, m.midFreqHz,
+                                                       ChannelStripParams::kHmFreqMin, ChannelStripParams::kHmFreqMax));
                 s.hmQ     .store (jlimit (0.4f, 4.0f, m.midQ), std::memory_order_relaxed);
                 s.lmGainDb.store (0.0f, std::memory_order_relaxed);
                 s.setEqFreq (EqFreq::Lm, ChannelStripParams::kLmFreqDefault);
                 s.lmQ     .store (0.7f, std::memory_order_relaxed);
             }
             s.hfGainDb.store (jlimit (-15.0f, 15.0f, m.highGainDb), std::memory_order_relaxed);
-            s.setEqFreq (EqFreq::Hf, channelEqMarkingForHz (EqFreq::Hf, m.highFreqHz, black));
+            s.setEqFreq (EqFreq::Hf, knobFrequency (EqFreq::Hf, m.highFreqHz,
+                                                   ChannelStripParams::kHfFreqMin, ChannelStripParams::kHfFreqMax));
         }
         ++imported;
     }
@@ -6838,6 +6859,7 @@ void MainComponent::closeConsoleEditors()
     for (int t = 0; t < Session::kNumTracks; ++t)
         if (auto* strip = consoleView->getStripComponent (t))
         {
+            strip->closeEqEditor();
             strip->closeCompEditorPopup();
             strip->closeBuiltinEditorPopup();
         }
@@ -6845,6 +6867,7 @@ void MainComponent::closeConsoleEditors()
         if (auto* bus = consoleView->getBusComponent (b)) bus->closeCompEditorPopup();
     if (auto* master = consoleView->getMasterStripComponent())
     {
+        master->closeEqEditor();
         master->closeTapeEditor();
         master->closeCompEditorPopup();
     }

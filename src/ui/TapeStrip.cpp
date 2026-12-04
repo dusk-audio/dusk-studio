@@ -11,6 +11,9 @@
 #include "DroppedFiles.h"
 #include "FadeCurve.h"
 #include "TimelineFollow.h"
+#if DUSKSTUDIO_HAS_NATIVE_UI
+# include "imgui/TapeRegionPreviews.h"
+#endif
 #if defined (__linux__)
 # include "KeyboardStateLinux.h"
 #endif
@@ -240,6 +243,9 @@ void TapeStrip::promptRenameMarker (int markerIdx, const juce::String& title)
 TapeStrip::TapeStrip (Session& s, AudioEngine& e)
     : session (s), engine (e)
 {
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    regionPreviews = std::make_unique<imgui::TapeRegionPreviews>();
+   #endif
     setOpaque (true);
     engine.getUndoManager().addChangeListener (this, [this] { undoHistoryChanged(); });
     observedHistory = undoHistory();
@@ -772,6 +778,9 @@ void TapeStrip::zoomFit() noexcept
 
 void TapeStrip::refreshAfterSessionLoad()
 {
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    regionPreviews->clear();
+   #endif
     // New session in the same component instance: drop any edit state that
     // points at the PREVIOUS session's regions, so shortcuts (delete / cut /
     // nudge / take-cycle) can't act on a stale or now-different region.
@@ -1284,6 +1293,9 @@ void TapeStrip::timerCallback()
     // whole strip if anything changed. Cheap - there are 24 tracks and we just
     // compare a String, a Colour, a short badge text and two counts each tick.
     bool stateChanged = false;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    stateChanged = regionPreviews->poll();
+   #endif
     bool namesChanged = false;
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
@@ -3578,6 +3590,16 @@ void TapeStrip::paint (juce::Graphics& g)
 
     const double px = pixelsPerSecond();
     const double sr = engine.getTimelineSampleRate();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    regionPreviews->beginFrame (session, sr);
+    const auto previewBox = [] (const auto& region, int start, int end)
+    {
+        const auto inside = region.reduced (1, 1);
+        return imgui::TapeRegionPreviews::Box { inside.getX(), inside.getY(), inside.getWidth(),
+                                               inside.getHeight(), inside.getX() - start,
+                                               std::max (2, end - start) };
+    };
+   #endif
     if (px > 0.0)
     {
         g.setColour (juce::Colour (0xff707074));
@@ -3776,12 +3798,9 @@ void TapeStrip::paint (juce::Graphics& g)
                 g.drawRoundedRectangle (regionRect.toFloat().reduced (0.5f), 2.0f, 0.8f);
             }
 
-            // Tiny waveform-stub stripe along the centre - not real audio, just
-            // a visual cue that the block holds something.
-            g.setColour (session.track (t).colour.brighter (0.4f).withAlpha (0.6f));
-            const float midY = (float) regionRect.getCentreY();
-            g.drawHorizontalLine ((int) midY, (float) regionRect.getX() + 2.0f,
-                                   (float) regionRect.getRight() - 2.0f);
+           #if DUSKSTUDIO_HAS_NATIVE_UI
+            regionPreviews->audio (&g, t, ri, region, previewBox (regionRect, x0, x1));
+           #endif
 
             // User-supplied region label, drawn over the body's
             // top-left. Only when set + the region is wide enough
@@ -3955,11 +3974,8 @@ void TapeStrip::paint (juce::Graphics& g)
             }
         }
 
-        // MIDI regions on this track. Same anchor + bounds math as audio
-        // regions; the inside paints a stylised note-pile (small dots at
-        // each note's start position, vertically distributed by pitch)
-        // so the user can read note density at a glance from the timeline.
-        const auto& midiRegions = session.track (t).midiRegions.current();
+        const auto& midi = session.track (t).midiRegions;
+        const auto& midiRegions = midi.current();
         for (int mri = 0; mri < (int) midiRegions.size(); ++mri)
         {
             const auto& region = midiRegions[(size_t) mri];
@@ -3999,6 +4015,11 @@ void TapeStrip::paint (juce::Graphics& g)
                 g.setColour (base.withAlpha (region.muted ? 0.45f : 0.85f));
                 g.drawRoundedRectangle (regionRect.toFloat().reduced (0.5f), 2.0f, 0.8f);
             }
+
+           #if DUSKSTUDIO_HAS_NATIVE_UI
+            regionPreviews->midi (&g, t, mri, region, previewBox (regionRect, x0, x1),
+                                  session, midi.generation());
+           #endif
 
             // User-supplied label, top-left of the region body. Same
             // shadow + white-text combo the audio painter uses. Shift
@@ -4056,30 +4077,6 @@ void TapeStrip::paint (juce::Graphics& g)
                 g.drawText (badgeLabel, badge, juce::Justification::centred, false);
             }
 
-            // Note dots. Walk the region's notes; each note's start tick
-            // converted back to a fraction of region length gives an X
-            // position; pitch (0..127) gives a Y position inside the
-            // region rect. Caps the per-region dot count to keep paint
-            // cheap on dense regions.
-            if (region.lengthInTicks > 0 && ! region.notes.empty())
-            {
-                const float rx = (float) regionRect.getX();
-                const float ry = (float) regionRect.getY();
-                const float rw = (float) regionRect.getWidth();
-                const float rh = (float) regionRect.getHeight();
-                const float dotSize = std::max (1.0f, rh * 0.07f);
-                g.setColour (base.brighter (0.4f).withAlpha (0.85f));
-                const int maxDots = std::min ((int) region.notes.size(), 256);
-                for (int i = 0; i < maxDots; ++i)
-                {
-                    const auto& n = region.notes[(size_t) i];
-                    const float fx = (float) n.startTick / (float) region.lengthInTicks;
-                    const float fy = 1.0f - jlimit (0.0f, 1.0f, (float) n.noteNumber / 127.0f);
-                    g.fillRect (rx + fx * rw - dotSize * 0.5f,
-                                 ry + fy * rh - dotSize * 0.5f,
-                                 dotSize, dotSize);
-                }
-            }
         }
 
         // Automation ribbon (overlay)

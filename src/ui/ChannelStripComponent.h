@@ -9,15 +9,16 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include "CompMeterStrip.h"
 #include "SplitModuleButton.h"
-#include "ConsoleLayout.h"
 #include "EmbeddedModal.h"
 #include "imgui/CompEditorHost.h"
 #include "DuskComboBox.h"
 #include "NativeEditorOwner.h"
 #include "LevelMeterDraw.h"
+#include "ChannelEqResponse.h"
 #include "RepaintGate.h"
 #include "../session/AutomationRecorder.h"
 #include "../session/Session.h"
@@ -28,6 +29,7 @@ namespace duskstudio
 class AudioEngine;
 
 namespace imgui { class DuskPanelWindow; }
+namespace builtin { struct ChannelEqEditorView; }
 
 class ChannelStripComponent final : public juce::Component,
                                        private dusk::Timer
@@ -46,6 +48,11 @@ public:
     // Screenshot-harness only: apply the current meter atoms and tracking
     // toggles synchronously because the harness blocks normal timer delivery.
     void refreshMetersForCapture();
+
+    void openEqEditorForCapture();
+    void captureEqEditor (const std::string& capturePath);
+    bool isEqEditorOpen() const noexcept;
+    void closeEqEditor();
 
     // Screenshot-harness only: the compressor editor is Multi-Comp 2's own window,
     // which createComponentSnapshot cannot reach, so it is read back once drawn.
@@ -109,7 +116,7 @@ public:
     double faderValueForScenario() const { return faderSlider.getValue(); }
     auto* moduleButtonForScenario (int module)
     {
-        return module == 0 ? (compactMode ? &eqCompactButton : eqHeaderBtn.get())
+        return module == 0 ? (eqCompactButton.isVisible() ? &eqCompactButton : eqHeaderBtn.get())
              : module == 1 ? (compactMode ? &compCompactButton : compModeButton.get())
              : compactMode ? &auxCompactButton : nullptr;
     }
@@ -121,11 +128,15 @@ public:
     bool moduleEditorOpenForScenario (int module) const;
     std::string compLabelForScenario() const
     {
-        return compModeButton != nullptr ? compModeButton->getLabelText().toStdString() : std::string {};
+        const auto* header = compactMode ? &compCompactButton : compModeButton.get();
+        return header != nullptr ? header->displayedLabel().toStdString() : std::string {};
     }
     // The strip name the open EQ editor is titled with, empty when it is not
     // up. The comp editor is Multi-Comp 2's own and carries no title of ours.
     std::string moduleEditorTitleForScenario (int module) const;
+    bool eqEditorDrawnForScenario() const noexcept;
+    bool editEqEditorForScenario (std::string_view symbol, float value);
+    std::optional<float> eqEditorValueForScenario (std::string_view symbol) const noexcept;
     void closeModuleEditorsForScenario();
     // A key into the open built-in unit editor, as its child would take it with
     // the keyboard.
@@ -142,6 +153,17 @@ public:
     auto insertPointForScenario() const { return pluginSlotButton.getBounds().getCentre(); }
     auto namePointForScenario() const { return nameLabel.getBounds().getCentre(); }
     auto printPointForScenario() const { return printButton.getBounds().getCentre(); }
+    auto eqPreviewPointForScenario() const noexcept
+    {
+        return timelineExpanded && eqBandArea.isEmpty() && ! eqGraphArea.isEmpty()
+            ? std::optional { eqGraphArea.getCentre() } : std::nullopt;
+    }
+    auto eqActionPointForScenario (std::size_t band, bool shape) const noexcept
+    {
+        const auto bounds = shape ? eqShapeCells[band] : eqRows[band].rowLabel.getBounds();
+        return ! eqBandArea.isEmpty() && ! bounds.isEmpty() && (shape || compactMode)
+            ? std::optional { bounds.getCentre() } : std::nullopt;
+    }
     std::string insertLabelForScenario() const { return pluginSlotButton.getButtonText().toStdString(); }
     std::string inputTextForScenario() const { return inputSelector.getText().toStdString(); }
     const class PluginSlot* pluginSlotForScenario() const noexcept { return &pluginSlot; }
@@ -180,7 +202,7 @@ public:
     // Hides inline EQ + COMP, swaps in popup-launcher buttons. Used
     // when TIMELINE expands so fader / bus / meters / M-S-Ø stay
     // visible.
-    void setCompactMode (bool compact);
+    void setCompactMode (bool compact, bool timelineShown = false);
     bool isCompactMode() const noexcept { return compactMode; }
     bool grMeterShownForScenario() const
     {
@@ -222,7 +244,6 @@ public:
         return true;
     }
 
-    void setHorizontalDensity (consolelayout::HorizontalDensity density);
 
 private:
     void timerCallback() override;
@@ -293,16 +314,25 @@ private:
     // A hardware insert with no output and no input channel: it passes nothing.
     bool hardwareInsertUnrouted() const;
 
-    juce::Rectangle<int> eqArea, compArea;
-    int eqFilterSeparatorY = 0;
+    juce::Rectangle<int> eqArea, eqModeArea, eqGraphArea, eqBandArea, eqFilterArea, compArea;
+    ChannelEqResponse eqResponse;
+    bool showEqGraph = false;
+    bool timelineExpanded = false;
+    bool timelineEqControlsExpanded = false;
+    std::size_t compactEqBand = 3; // LF, the leftmost band
+    std::array<decltype (eqArea), 3> eqLegends;
+    std::array<decltype (eqArea), 4> eqShapeCells;
+    std::array<int, 2> shownEqShapes { -1, -1 };
+    int eqShape (bool high) const;
+    void toggleEqShape (bool high);
+    void selectEqBand (std::size_t band);
 
     juce::Slider hpfKnob   { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     juce::Slider lpfKnob   { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
-    juce::Label  hpfLabel;
-    juce::Label  lpfLabel;
-    juce::Label  eqGainColumnLabel, eqFreqColumnLabel, eqQColumnLabel;
-    // Section-wide EQ type belongs in the header beside the EQ enable control.
-    juce::TextButton eqTypeChip { "E" };
+    SplitModuleButton::ButtonHitTarget hpfSwitch { "HP" }, lpfSwitch { "LP" };
+    SplitModuleTextButtonBase eqDigitalButton { "Digital" }, eqETypeButton { "E-Type" },
+                              eqGTypeButton { "G-Type" },
+                              eqGraphButton { "+" };
 
     // Split header: left status light toggles bypass, right label opens the
     // editor, and right-click anywhere opens the section menu.
@@ -643,17 +673,19 @@ private:
 
     bool compactMode = false;
     std::function<void (std::string)> sfzSourceOpenForScenario;
-    consolelayout::HorizontalDensity horizontalDensity =
-        consolelayout::HorizontalDensity::Comfortable;
     SplitModuleButton eqCompactButton   { "EQ" };
     SplitModuleButton compCompactButton { "COMP" };
     SplitModuleButton auxCompactButton  { "AUX" };
-    // EQ / COMP / AUX compact editors, each a centred EmbeddedModal (dim
-    // backdrop, Esc / click-outside dismiss, transport-key forwarding, focus
-    // restore all handled internally). Mutually exclusive - opening one closes
-    // the others.
-    EmbeddedModal eqEditorModal { EmbeddedModal::SafeAcrossTrackMove {} };
     EmbeddedModal auxEditorModal { EmbeddedModal::SafeAcrossTrackMove {} };
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    std::unique_ptr<builtin::ChannelEqEditorView> eqEditorView;
+    std::unique_ptr<imgui::DafEditorHost> eqEditor;
+    std::unique_ptr<DimOverlay> eqEditorDim;
+    PluginEditorHider eqEditorHider;
+    bool eqEditorGraphShown = false;
+    imgui::DafEditorHost::Geometry eqEditorGeometry();
+    void finishEqEditorClose();
+   #endif
     // COMP opens Multi-Comp 2's own editor for the stage this strip runs, built on
     // first open because most strips never open one.
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -679,6 +711,7 @@ private:
     PluginEditorHider sfzLibraryHider;
    #endif
     void openEqEditorPopup();
+    void shutDownEqEditor();
     void openBuiltinEditorPopup();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     imgui::DafEditorHost::Geometry compEditorGeometry();
@@ -696,7 +729,12 @@ private:
     void openAuxEditorPopup();
     void setAuxSectionVisible (bool visible);
 
-    void setEqSectionVisible (bool visible);
+    void layoutEqSection (decltype (eqArea)&);
+    void layoutEqModeButtons();
+    void refreshEqSwitches();
+    void refreshEqGraph();
+    void paintEqSection (juce::Graphics&) const;
+    void paintEqGraph (juce::Graphics&) const;
     void setCompSectionVisible (bool visible);
 };
 } // namespace duskstudio

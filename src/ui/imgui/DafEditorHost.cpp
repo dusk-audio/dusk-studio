@@ -405,12 +405,12 @@ struct DafEditorHost::Impl final : private dusk::Timer
     {
         if (unit.setParam)
             unit.setParam (index, value);
-        // The control under the pointer already shows what it set, and the unit
-        // may hold a conformed value; take that as pushed so the next tick does
-        // not send a value back into the gesture.
+        // A control already shows the edit it sent. A unit with narrower limits
+        // can reflect its accepted value in the next parameter update.
         if (unit.paramValue != nullptr && index >= 0
             && index < (int) pushedValues.size())
-            pushedValues[(std::size_t) index] = unit.paramValue (index);
+            pushedValues[(std::size_t) index] = unit.reflectConformedEdits && std::isfinite (value)
+                                             ? value : unit.paramValue (index);
     }
 
     void pushChangedValues()

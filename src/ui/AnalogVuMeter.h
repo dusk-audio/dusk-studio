@@ -23,6 +23,9 @@ namespace duskstudio
 // caller that already collapses L/R upstream).
 class AnalogVuMeter final : public juce::Component, private dusk::Timer
 {
+    using Graphics = juce::Graphics;
+    using FaceBounds = juce::Rectangle<float>;
+
 public:
     // leftRmsAtom must be non-null; rightRmsAtom may be null for mono. Atoms
     // hold a linear level (not dB), detector chosen by the caller, so the UI
@@ -47,6 +50,10 @@ public:
     // with the master VU so the visual family reads as one unit.
     void setCompactScale (bool compact);
 
+    // Use Tape Machine 2's brass face, broadcast scale and light needle
+    // smoothing for a shallow inline meter window.
+    void setTapeMachineFace (bool enabled);
+
     // Opt-in "rich" photoreal face: warm-cream radial gradient + aging
     // vignette, glass specular sheen, beveled bezel, chrome screw hub, and a
     // tapered shadowed needle. Default OFF = the plain face every meter has
@@ -54,7 +61,7 @@ public:
     // stay unchanged for an A/B. Triggers a face rebuild.
     void setRichStyle (bool rich);
 
-    void paint (juce::Graphics&) override;
+    void paint (Graphics&) override;
     void resized() override;
     void visibilityChanged() override { showStateChanged(); }
     void parentHierarchyChanged() override { showStateChanged(); }
@@ -67,11 +74,13 @@ public:
 private:
     void timerCallback() override;
     void rebuildCachedFace();
+    void rebuildTapeMachineFace (Graphics&, FaceBounds);
 
     const std::atomic<float>* leftRms  = nullptr;
     const std::atomic<float>* rightRms = nullptr;
     float referenceDbFs = -18.0f;
     bool  compactScale  = false;
+    bool  tapeMachineFace = false;
     bool  richStyle     = false;   // warm-cream photoreal face (master only)
 
     // Re-used per frame for the tapered needle so paint() stays allocation-free
@@ -107,6 +116,7 @@ private:
     // mechanics of a real analog galvanometer. Cached at resize.
     juce::Point<float> pivot;
     float arcRadius   = 0.0f;
+    float arcWidthScale = 1.0f;
     float baselineRad = 0.0f;    // where the scale baseline + tick bottoms sit
     float halfArcDeg  = 45.0f;   // each side from straight-up
 
@@ -120,7 +130,7 @@ private:
 
     // Cached LED geometry computed in rebuildCachedFace so paint() can
     // overlay the lit state without recomputing layout each frame.
-    juce::Rectangle<float> peakLedRect;
+    FaceBounds peakLedRect;
 
     PaintedValue paintedNeedleL, paintedNeedleR, paintedPeakLed;
 };

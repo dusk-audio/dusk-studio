@@ -379,9 +379,10 @@ public:
        #if DUSKSTUDIO_DAF_UNIT_EDITOR
         try
         {
+            void* instance = callbacks.usePluginDirectAccess ? exporter.getInstancePointer() : nullptr;
             auto editor = std::make_unique<ExporterEditor> (
                 std::move (callbacks), nativeParent, exporter.getSampleRate(),
-                exporter.getInstancePointer(), width, height, scaleFactor);
+                instance, width, height, scaleFactor);
            #if DAF_PLUGIN_WANT_STATE && DAF_PLUGIN_WANT_FULL_STATE
             // An editor keeps its own copy of some state, DuskVerb 2's MIX LOCK
             // for one, and learns it only by being told: the plug-in's format

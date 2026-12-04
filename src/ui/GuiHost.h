@@ -311,10 +311,10 @@ public:
     // Frames the open native panel with this log tag ("mini-timeline", "piano-roll",
     // "mastering-eq", ...) has completed; empty while none is open.
     virtual std::optional<std::uint64_t> panelFrames (const std::string& logTag) const = 0;
-    // What that panel's newest frame was drawn for, in a few words: the kind of
-    // input that reached it, what else changed, or a repaint the system asked
-    // for. Empty without one.
-    virtual std::string panelFrameCause (const std::string& logTag) const = 0;
+    // Return the frame count and begin recording causes for the next observation.
+    virtual std::uint64_t observePanelFrames (const std::string& logTag) = 0;
+    // The first and latest frame causes in the observation, if it drew anything.
+    virtual std::string panelFrameCauses (const std::string& logTag) const = 0;
     // How far that panel's last frame drawn after a rest moved Dear ImGui's clock, in
     // seconds. Cleared by the call; empty when it drew none since, or none is open.
     virtual std::optional<float> panelClockAfterRest (const std::string& logTag) = 0;
@@ -474,6 +474,10 @@ public:
     virtual bool stripModuleEditorOpen (int track, int module) const = 0;
     // The strip name the open EQ editor is titled with.
     virtual std::string stripModuleEditorTitle (int track, int module) const = 0;
+    // The native channel EQ's first frame and host parameter exchange.
+    virtual bool stripEqEditorDrawn (int track) const = 0;
+    virtual bool stripEqEditorEdit (int track, const std::string& symbol, float value) = 0;
+    virtual std::optional<float> stripEqEditorShows (int track, const std::string& symbol) const = 0;
     virtual void closeStripModuleEditors (int track) = 0;
     // A key into the compressor editor or built-in unit editor the strip has open.
     virtual bool inputStripPanel (int track, const std::string& input) = 0;

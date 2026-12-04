@@ -37,9 +37,8 @@ bool knob (dw::Context& ctx, const char* id, ImVec2 centre, float radius,
 
 bool button (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label,
              std::atomic<bool>& flag, unsigned int onFill, unsigned int offText,
-             unsigned int onText, float fontSize)
+             unsigned int onText, float fontSize, dw::ButtonStyle style = {})
 {
-    dw::ButtonStyle style;
     style.onFill = onFill;
     style.offText = offText;
     style.onText = onText;
@@ -118,9 +117,12 @@ StripFrameResult ChannelStripView::draw (dw::Context& ctx, ImVec2 origin, float 
         y = br.y + s (2.0f);
     }
 
+    dw::ButtonStyle trackButtonStyle;
+    trackButtonStyle.offFill = theme.buttonPanel;
+    trackButtonStyle.rounding = 1.5f;
+
     {
-        dw::ButtonStyle style;
-        style.offFill = theme.buttonPanel;
+        auto style = trackButtonStyle;
         style.offText = pal.ioText;
         if (dw::textButton (ctx, "##io", ImVec2 (left, y),
                             ImVec2 (right, y + s (layout::kIoButtonH)), "MONO  IN 1", false,
@@ -145,15 +147,14 @@ StripFrameResult ChannelStripView::draw (dw::Context& ctx, ImVec2 origin, float 
             const ImVec2 tl (left + w3 * i + s (1.0f), y + s (1.0f));
             const ImVec2 br (left + w3 * (i + 1) - s (1.0f), y + h - s (1.0f));
             button (ctx, row[i].id, tl, br, row[i].label, *row[i].flag, row[i].on,
-                    row[i].offText, row[i].onText, 9.5f);
+                    row[i].offText, row[i].onText, 9.5f, trackButtonStyle);
         }
         y += h;
     }
 
     {
         const ImVec2 tl (left + s (3.0f), y), br (right - s (3.0f), y + s (layout::kRowH));
-        dw::ButtonStyle style;
-        style.offFill = theme.buttonPanel;
+        auto style = trackButtonStyle;
         style.offText = pal.insertText;
         const auto insert = dw::textButton (ctx, "##insert", tl, br, "Baroness", false, style);
         if (insert.rightClicked)
@@ -176,25 +177,49 @@ StripFrameResult ChannelStripView::draw (dw::Context& ctx, ImVec2 origin, float 
         const float pw = innerW - s (6.0f);
         float py = y;
 
-        const ImVec2 chipTL (px + pw - s (28.0f), py + s (1.0f));
-        const ImVec2 chipBR (px + pw - s (1.0f), py + s (layout::kEqHeaderH) - s (1.0f));
-        const bool black = params.eqBlackMode.load (std::memory_order_relaxed);
+        using EqMode = StripParams::EqMode;
+        struct ModeOption { const char* id; const char* label; EqMode mode; float width; };
+        static constexpr ModeOption modes[] {
+            { "##digital", "DIGITAL", EqMode::Digital, 35.0f },
+            { "##eType",    "E",      EqMode::EType,   16.0f },
+            { "##gType",    "G",      EqMode::GType,   16.0f },
+        };
+        const float headerBottom = py + s (layout::kEqHeaderH);
+        const float modesLeft = px + pw - s (modes[0].width + modes[1].width + modes[2].width);
+        const auto eqMode = params.eqMode.load (std::memory_order_relaxed);
+        dw::panel (ctx, ImVec2 (modesLeft, py), ImVec2 (px + pw, headerBottom),
+                   theme.buttonPanel, theme.pillBorder, 0.7f, s (1.5f), s (0.8f));
+        float modeX = modesLeft;
+        for (const auto& option : modes)
         {
-            dw::ButtonStyle style;
-            style.onFill = pal.eqTypeChip;
-            style.offText = theme.textBright;
-            style.onText = theme.textBright;
-            if (dw::textButton (ctx, "##eqtype", chipTL, chipBR, black ? "G" : "E", black, style)
-                    .clicked)
-                params.eqBlackMode.store (! black, std::memory_order_relaxed);
+            const float cellWidth = s (option.width);
+            const bool hovered = dw::hitArea (ctx, option.id, ImVec2 (modeX, py),
+                                              ImVec2 (modeX + cellWidth, headerBottom));
+            if (hovered && ImGui::IsMouseReleased (ImGuiMouseButton_Left))
+                params.eqMode.store (option.mode, std::memory_order_relaxed);
+
+            const bool selected = eqMode == option.mode;
+            const ImVec2 dot (modeX + s (4.5f), (py + headerBottom) * 0.5f);
+            dl->AddCircle (dot, s (2.5f), selected ? pal.eqAccent : theme.pillBorder, 12, s (0.8f));
+            if (selected)
+                dl->AddCircleFilled (dot, s (1.6f), pal.eqAccent, 12);
+            const float textLeft = modeX + s (8.0f);
+            dw::text (ctx, ctx.fonts->pill, s (7.0f), ImVec2 (textLeft, py + s (3.5f)),
+                      modeX + cellWidth - textLeft,
+                      selected || hovered ? theme.textBright : theme.textDim, option.label);
+            modeX += cellWidth;
         }
 
         const bool eqOn = params.eqEnabled.load (std::memory_order_relaxed);
         if (dw::modulePill (ctx, "##eqhdr", ImVec2 (px, py),
-                            ImVec2 (chipTL.x - s (2.0f), py + s (layout::kEqHeaderH)), "EQ",
+                            ImVec2 (modesLeft - s (2.0f), headerBottom), nullptr,
                             eqOn, pal.lfGreen)
                 .toggled)
             params.eqEnabled.store (! eqOn, std::memory_order_relaxed);
+        const float titleSize = s (10.5f);
+        dw::text (ctx, ctx.fonts->pill, titleSize,
+                  ImVec2 (px, (py + headerBottom - titleSize) * 0.5f - s (1.0f)), pw,
+                  eqOn ? theme.textBright : theme.textBypassed, "EQ");
         py += s (layout::kEqHeaderH);
 
         const float halfW = pw * 0.5f;
@@ -225,16 +250,17 @@ StripFrameResult ChannelStripView::draw (dw::Context& ctx, ImVec2 origin, float 
         py += s (layout::kColumnHeaderH);
 
         struct Band { const char* label; std::atomic<float>* gain; std::atomic<float>* freq;
-                      std::atomic<float>* q; const Range* freqRange; float freqDefault;
+                      std::atomic<float>* q; std::atomic<bool>* bell;
+                      const Range* freqRange; float freqDefault;
                       unsigned int colour; };
         const Band bands[] = {
-            { "HF", &params.hfGainDb, &params.hfFreq, nullptr, &StripParams::hfFreqRange(),
+            { "HF", &params.hfGainDb, &params.hfFreq, nullptr, &params.hfBell, &StripParams::hfFreqRange(),
               8000.0f, pal.hfRed },
-            { "HM", &params.hmGainDb, &params.hmFreq, &params.hmQ, &StripParams::hmFreqRange(),
+            { "HM", &params.hmGainDb, &params.hmFreq, &params.hmQ, nullptr, &StripParams::hmFreqRange(),
               2000.0f, pal.hmGreen },
-            { "LM", &params.lmGainDb, &params.lmFreq, &params.lmQ, &StripParams::lmFreqRange(),
+            { "LM", &params.lmGainDb, &params.lmFreq, &params.lmQ, nullptr, &StripParams::lmFreqRange(),
               600.0f, pal.lmBlue },
-            { "LF", &params.lfGainDb, &params.lfFreq, nullptr, &StripParams::lfFreqRange(),
+            { "LF", &params.lfGainDb, &params.lfFreq, nullptr, &params.lfBell, &StripParams::lfFreqRange(),
               100.0f, pal.lfGraphite },
         };
 
@@ -269,6 +295,24 @@ StripFrameResult ChannelStripView::draw (dw::Context& ctx, ImVec2 origin, float 
                                   ImVec2 (px + s (layout::kRowLabelW) + colW * 2.5f, cy), kr,
                                   *bands[b].q, StripParams::qRange(), 0.7f, bands[b].colour,
                                   nullptr, buf);
+            }
+            else if (auto* shape = bands[b].bell)
+            {
+                const float centreX = px + s (layout::kRowLabelW) + colW * 2.5f;
+                const float halfWidth = colW * 0.5f - s (1.0f);
+                const ImVec2 tl (centreX - halfWidth, cy - s (7.0f));
+                const ImVec2 br (centreX + halfWidth, cy + s (7.0f));
+                dw::ButtonStyle style;
+                style.onFill = dw::withAlpha (pal.eqAccent, 0.24f);
+                style.onText = theme.textBright;
+                style.offText = theme.textValue;
+                style.fontSize = 7.5f;
+                const bool bell = shape->load (std::memory_order_relaxed);
+                std::snprintf (id, sizeof id, "##shape%d", b);
+                const auto toggle = dw::textButton (ctx, id, tl, br, bell ? "BELL" : "SHELF", bell,
+                                                    style);
+                if (toggle.clicked)
+                    shape->store (! bell, std::memory_order_relaxed);
             }
         }
 

@@ -453,6 +453,16 @@ public:
     ImVec2 preferredSize() const override { return { 480.0f, 240.0f }; }
     bool wantsPlate() const override { return false; }
 
+    std::optional<std::uint64_t> liveStamp() override
+    {
+        StampHash hash;
+        for (const auto& group : groups)
+            for (const auto* controls : { &group.knobs, &group.selectors, &group.toggles })
+                for (const auto& item : *controls)
+                    hash.add (slot.getParamValue (item.param));
+        return hash.value;
+    }
+
     const std::vector<Placement>& placements() const override { return placed; }
 
     void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override

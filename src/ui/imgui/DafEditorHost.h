@@ -55,6 +55,7 @@ public:
         std::function<float (int index)> paramValue;
         std::function<void (int index, float value)> setParam;
         std::function<void (int index)> noteTouched;
+        bool reflectConformedEdits = false;
     };
 
     struct Callbacks

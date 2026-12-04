@@ -1159,6 +1159,13 @@ std::optional<ScenarioResult> runTrackMoveUndoUnderMenu (GuiHost& host, Scenario
     if (auto early = seedTapeRegion (host, ctx, region)) return early;
     auto& session = ctx.session();
     auto& engine = ctx.engine();
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    ctx.cleanup ([&engine]
+    {
+        for (int t = 0; t < Session::kNumTracks; ++t)
+            engine.getChannelStrip (t).getDigitalEq().setSolo (-1, false);
+    });
+   #endif
     for (const int t : { 1, 2 })
     {
         if (session.track (t).frozen.load() || ! session.track (t).midiRegions.current().empty())
@@ -1246,15 +1253,27 @@ std::optional<ScenarioResult> runTrackMoveUndoUnderMenu (GuiHost& host, Scenario
     // An editor holds its strip, not a row, and the move closes it with the strip.
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (host.clickStripModule (0, 0, true, false), "the moved track's EQ label is not on screen"); } });
-    steps->push_back ({ 300, [&host, &ctx]
+    steps->push_back ({ 300, [&host, &ctx, &engine]
     {
         ctx.expect (host.stripModuleEditorOpen (0, 0), "the EQ label did not open its editor");
+       #if DUSKSTUDIO_HAS_DUSK_DSP
+        // As the editor solos a band.
+        engine.getChannelStrip (0).getDigitalEq().setSolo (2, false);
+       #else
+        (void) engine;
+       #endif
         ctx.expect (host.pressPeerKey ("command + Z"), "the window did not take the undo key over the EQ editor");
     } });
-    steps->push_back ({ 300, [&host, &ctx, inPlace]
+    steps->push_back ({ 300, [&host, &ctx, inPlace, launched]
     {
         ctx.expect (inPlace(), "the undo over the EQ editor did not run ('" + host.modalText() + "')");
         ctx.expect (host.modalStackEmpty(), "the undo left '" + host.modalText() + "' up over the moved strip");
+        ctx.expect (! host.stripModuleEditorOpen (0, 0), "the undo left the EQ editor open");
+       #if DUSKSTUDIO_HAS_DUSK_DSP
+        ctx.expect (launched[2]->getDigitalEq().getSoloBand() < 0, "the undo closed the EQ editor with its band solo left on");
+       #else
+        (void) launched;
+       #endif
         ctx.expect (host.clickStripModule (2, 0, true, false), "track 3's EQ label is not on screen after the undo");
     } });
     steps->push_back ({ 300, [&host, &ctx]
@@ -1268,6 +1287,7 @@ std::optional<ScenarioResult> runTrackMoveUndoUnderMenu (GuiHost& host, Scenario
     {
         ctx.expect (movedUp(), "the redo over the EQ editor did not run ('" + host.modalText() + "')");
         ctx.expect (host.modalStackEmpty(), "the redo left '" + host.modalText() + "' up over the moved strip");
+        ctx.expect (! host.stripModuleEditorOpen (2, 0), "the redo left the EQ editor open");
         const auto fixture = ctx.fixture ("no_window.clap");
         auto* strip = host.strip (0);
         std::string error;

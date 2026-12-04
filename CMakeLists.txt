@@ -561,6 +561,9 @@ if(DEFINED DUSK_PLUGINS_PATH)
     list(GET _duskstudio_compatible_donor_dsp_dirs 0 DUSKSTUDIO_DONOR_DSP_DIR)
     get_filename_component(DUSKSTUDIO_DONOR_SHARED_DIR
         "${DUSKSTUDIO_DONOR_DSP_DIR}" DIRECTORY)
+    if(EXISTS "${DUSK_PLUGINS_PATH}/plugins/multi-q/core/MultiQTubeNetwork.hpp")
+        set(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK TRUE)
+    endif()
 endif()
 
 # Resolves a framework checkout into <outVar>, or leaves it empty when none is
@@ -1058,7 +1061,6 @@ target_sources(DuskStudio PRIVATE
     src/ui/BusComponent.cpp
     src/ui/BounceDialog.cpp
     src/ui/FreezeDialog.cpp
-    src/ui/ChannelEqEditor.cpp
     src/ui/ChannelStripComponent.cpp
     src/ui/CompMeterStrip.cpp
     src/ui/SelfTestPanel.cpp
@@ -1768,7 +1770,7 @@ if(DEFINED DUSK_PLUGINS_PATH)
     # plugin owns its DSP; Dusk Studio vendors:
     #   - shared-daf/dsp (FourKEQDSP, the 4K EQ 2 core every channel EQ
     #                 runs)
-    #   - multi-q    (MultiQTube, the master program EQ core)
+    #   - multi-q    (the channel Digital EQ and the master program EQ)
     # Every compressor is the Multi-Comp 2 built-in below.
     # SYSTEM include — vendored DSP headers carry benign warnings
     # (shadows, sign conversions) we don't own. Marking them SYSTEM
@@ -1786,14 +1788,50 @@ if(DEFINED DUSK_PLUGINS_PATH)
     # rather than in the main source list: they run the Tape Machine 2 and
     # Multi-Comp 2 built-ins below, which exist only under DUSK_PLUGINS_PATH.
     target_sources(DuskStudio PRIVATE
+        src/dsp/ChannelDigitalEq.cpp
         src/dsp/MasterTape.cpp
         src/dsp/MultiCompStage.cpp
         src/dsp/MultibandCompPresets.cpp
         "${DUSKSTUDIO_DONOR_DSP_DIR}/FourKEQDSP.cpp")
 
+    set(_multi_q_core "${DUSK_PLUGINS_PATH}/plugins/multi-q/core")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_multi_q_core}/MultiQDSP.cpp")
+    file(READ "${_multi_q_core}/MultiQDSP.cpp" _channel_q_dsp)
+    string(REPLACE "\r\n" "\n" _channel_q_dsp "${_channel_q_dsp}")
+    foreach(_anchor
+            "    matchProc.reset();"
+            "            svfFilters[(size_t)(band - 1)].setCoeffs(c);"
+            "        hpfFilter.co[(size_t)stage] = c;"
+            "        lpfFilter.co[(size_t)stage] = c;")
+        string(FIND "${_channel_q_dsp}" "${_anchor}" _found)
+        if(_found LESS 0)
+            message(FATAL_ERROR "The Multi-Q 2 core no longer matches its channel DSP profile: ${_anchor}")
+        endif()
+        # The channel never uses Match, which resets under a lock. The strip's
+        # global oversampling can round low-frequency poles outside stability.
+        if(_anchor STREQUAL "    matchProc.reset();")
+            string(REPLACE "${_anchor}\n" "" _channel_q_dsp "${_channel_q_dsp}")
+        else()
+            string(REPLACE "${_anchor}" "        duskstudio::stabilizeDigitalEqFilter(c);\n${_anchor}"
+                   _channel_q_dsp "${_channel_q_dsp}")
+        endif()
+    endforeach()
+    set(_channel_q_source "${CMAKE_CURRENT_BINARY_DIR}/generated/channel-eq/MultiQDSP.cpp")
+    file(CONFIGURE OUTPUT "${_channel_q_source}" CONTENT
+        "#include \"dsp/ChannelDigitalEqStability.h\"\n${_channel_q_dsp}" @ONLY)
+    add_library(dusk_multi_q_digital_dsp STATIC "${_channel_q_source}" "${_multi_q_core}/MultiQMatch.cpp")
+    target_compile_features(dusk_multi_q_digital_dsp PRIVATE cxx_std_17)
+    target_include_directories(dusk_multi_q_digital_dsp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(dusk_multi_q_digital_dsp SYSTEM PRIVATE
+        "${_multi_q_core}" "${_multi_q_core}/.." "${DUSKSTUDIO_DONOR_DSP_DIR}")
+    target_link_libraries(DuskStudio PRIVATE dusk_multi_q_digital_dsp)
+
     # DUSKSTUDIO_HAS_DUSK_DSP gates the donor's framework-era processors as
     # well as its cores.
     target_compile_definitions(DuskStudio PRIVATE DUSKSTUDIO_HAS_DUSK_DSP=1)
+    if(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK)
+        target_compile_definitions(DuskStudio PRIVATE DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK=1)
+    endif()
 
     # Built-in units that are Dusk's own DAF plug-ins, run in process. Each is a
     # static library of the plug-in, its DSP core and DAF's static-target entry
@@ -1876,17 +1914,20 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
 
         function(duskstudio_add_daf_builtin_library
                  target withEditor pluginNamespace pluginDir bridgeSource)
-            cmake_parse_arguments(BUILTIN "" "UI_SOURCE"
+            cmake_parse_arguments(BUILTIN "UI_ONLY" "UI_SOURCE"
                 "DSP_SOURCES;INCLUDE_DIRS;COMPILE_DEFINITIONS" ${ARGN})
             if(BUILTIN_UNPARSED_ARGUMENTS)
                 message(FATAL_ERROR
                     "duskstudio_add_daf_builtin_library(${target}): unknown arguments: "
                     "${BUILTIN_UNPARSED_ARGUMENTS}")
             endif()
-            add_library("${target}" STATIC
-                "${DUSKSTUDIO_DAF_SOURCE_DIR}/daf/DafPluginMain.cpp"
-                ${BUILTIN_DSP_SOURCES}
-                "${bridgeSource}")
+            add_library("${target}" STATIC)
+            if(NOT BUILTIN_UI_ONLY)
+                target_sources("${target}" PRIVATE
+                    "${DUSKSTUDIO_DAF_SOURCE_DIR}/daf/DafPluginMain.cpp"
+                    ${BUILTIN_DSP_SOURCES}
+                    "${bridgeSource}")
+            endif()
             target_include_directories("${target}" SYSTEM PRIVATE
                 "${pluginDir}"
                 "${DUSK_PLUGINS_PATH}/plugins/shared-daf"
@@ -1948,6 +1989,193 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
                 ${prefix}_VERSION_MINOR=${CMAKE_MATCH_2}
                 ${prefix}_VERSION_PATCH=${CMAKE_MATCH_3}
                 PARENT_SCOPE)
+        endfunction()
+
+        function(duskstudio_replace_master_tube_text old new)
+            string(FIND "${source}" "${old}" found)
+            if(found LESS 0)
+                message(FATAL_ERROR "The Multi-Q 2 editor no longer matches its Master Tube profile: ${old}")
+            endif()
+            string(REPLACE "${old}" "${new}" source "${source}")
+            set(source "${source}" PARENT_SCOPE)
+        endfunction()
+
+        function(duskstudio_master_tube_ui out plugin_dir)
+            set(input "${plugin_dir}/MultiQUI.cpp")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
+            file(READ "${input}" source)
+            string(REPLACE "\r\n" "\n" source "${source}")
+            # Build a restricted profile of the donor editor. Studio owns the
+            # Master DSP, so only expose parameters with a live Master binding.
+            duskstudio_replace_master_tube_text("#if DAF_PLUGIN_WANT_DIRECT_ACCESS" "#if 0")
+            duskstudio_replace_master_tube_text(
+                "#include \"MultiQAccess.hpp\"   // same-process meter/analyzer bridge (weak accessors)\n" "")
+            duskstudio_replace_master_tube_text(
+                "            values[i] = kMqParams[i].def;"
+                "            values[i] = kMqParams[i].def;\n        values[kParamEqType] = kTubeModeIndex;")
+            duskstudio_replace_master_tube_text(
+                "if (index >= kParamCount) return;"
+                "if (index >= kParamCount || index == kParamEqType) return;")
+            duskstudio_replace_master_tube_text("bool tubeAnalyzer_ = true;" "bool tubeAnalyzer_ = false;")
+            duskstudio_replace_master_tube_text(
+                "        // analyzer HUD toggles (top-left interior, clear of the dB label column)."
+                "#if 0\n        // analyzer HUD toggles (top-left interior, clear of the dB label column).")
+            if(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK)
+                set(has_tube_rack 1)
+                duskstudio_replace_master_tube_text(
+                    "        setGeometryConstraints(kMinWidth, kMinHeight, false);\n" "")
+                duskstudio_replace_master_tube_text(
+                    "        drawEdgeMeters(dl, TGY0 + 2.f, kTrimStrip[3] - offset);"
+                    "")
+                duskstudio_replace_master_tube_text(
+                    "    }\n\n    void drawTubeRack(ImDrawList* dl, bool progIn, bool midOn)"
+                    "#endif\n    }\n\n    void drawTubeRack(ImDrawList* dl, bool progIn, bool midOn)")
+                duskstudio_replace_master_tube_text(
+                    [=[            tubeToggle(dl, "tprgin", 205.f, 414.f, "IN", progIn, true, [this] { toggleParam(kParamTubeEqProgramIn); });]=]
+                    "")
+                duskstudio_replace_master_tube_text(
+                    [=[            static const char* const kDrive[] = { "0", "50", "100" };
+            const float cx = 0.5f * (kTrimStrip[0] + kTrimStrip[2]);
+            tubeKnob(dl, "tin",  kParamTubeEqInputGain,  cx, 306.f, kTubeTrimR, "INPUT",  kTrim, 3, 1.f, true, TubeKnobLook::nub);
+            tubeKnob(dl, "tdrv", kParamTubeEqTubeDrive,  cx, 447.f, kTubeTrimR, "DRIVE",  kDrive, 3, 100.f, true, TubeKnobLook::nub);
+            tubeKnob(dl, "tout", kParamTubeEqOutputGain, cx, 588.f, kTubeTrimR, "OUTPUT", kTrim, 3, 1.f, true, TubeKnobLook::nub);]=]
+                    [=[            const float cx = 0.5f * (kTrimStrip[0] + kTrimStrip[2]);
+            tubeKnob(dl, "tout", kParamTubeEqOutputGain, cx, 355.f, kTubeTrimR, "OUTPUT", kTrim, 3, 1.f, true, TubeKnobLook::nub);]=])
+            else()
+                set(has_tube_rack 0)
+                duskstudio_replace_master_tube_text("        setGeometryConstraints(624, 408, false);\n" "")
+                duskstudio_replace_master_tube_text(
+                    "        // ---- response curve area ----"
+                    "        if (showGraph)\n        {\n        // ---- response curve area ----")
+                duskstudio_replace_master_tube_text(
+                    "        // ---- control chassis ----\n        const float PY0 = 316.f, PY1 = 662.f;"
+                    "#endif\n        }\n        // ---- control chassis ----\n        const float offset = showGraph ? 0.f : kMasterTubeGraphBand;\n        const float PY0 = 316.f - offset, PY1 = kMasterTubeControlBottom - offset;")
+                duskstudio_replace_master_tube_text(
+                    [=[            tubeKnob(dl, "tin",  kParamTubeEqInputGain,  -12.f, 12.f, cx, PY0 + 58,  22.f, "INPUT", "%.1f", " dB");
+            tubeKnob(dl, "tdrv", kParamTubeEqTubeDrive,   0.f,  1.f,  cx, PY0 + 150, 22.f, "DRIVE", "%.0f", "%", 100.f);
+            tubeKnob(dl, "tout", kParamTubeEqOutputGain, -12.f, 12.f, cx, PY0 + 242, 22.f, "OUTPUT", "%.1f", " dB");]=]
+                    [=[            tubeKnob(dl, "tout", kParamTubeEqOutputGain, -12.f, 12.f, cx, PY0 + 130, 22.f, "OUTPUT", "%.1f", " dB");]=])
+            endif()
+
+            duskstudio_replace_master_tube_text(
+                "class MultiQUI : public UI, public duskdaf::ParamHost"
+                [=[namespace
+{
+    constexpr float kMasterTubeTopTrim = 44.f;
+    constexpr float kMasterTubeBottomMargin = 12.f;
+   #if DUSKSTUDIO_MASTER_TUBE_RACK
+    constexpr float kMasterTubeControlBottom = kMidPlate[3];
+    constexpr float kMasterTubeGraphBand = kTubeGraphBand;
+   #else
+    constexpr float kMasterTubeControlBottom = 662.f;
+    constexpr float kMasterTubeGraphBand = 212.f;
+   #endif
+
+    float masterTubeDesignHeight(bool graphShown)
+    {
+        const float bottom = kMasterTubeControlBottom - (graphShown ? 0.f : kMasterTubeGraphBand);
+        return bottom - kMasterTubeTopTrim + kMasterTubeBottomMargin;
+    }
+}
+
+class MultiQUI : public UI, public duskdaf::ParamHost]=])
+
+            string(FIND "${source}" "    void onImGuiDisplay() override" frame_begin)
+            string(FIND "${source}" "    // Control-area vertical remap" frame_end)
+            if(frame_begin LESS 0 OR frame_end LESS_EQUAL frame_begin)
+                message(FATAL_ERROR "The Multi-Q 2 editor no longer matches its Master Tube frame profile")
+            endif()
+            math(EXPR frame_length "${frame_end} - ${frame_begin}")
+            string(SUBSTRING "${source}" ${frame_begin} ${frame_length} donor_frame)
+            duskstudio_replace_master_tube_text("${donor_frame}" [=[    void onImGuiDisplay() override
+    {
+        auto* graphShown = static_cast<bool*>(getPluginInstancePointer());
+        const bool graphVisible = graphShown != nullptr && *graphShown;
+        const float h = masterTubeDesignHeight(graphVisible);
+        const float winW = static_cast<float>(getWidth()), winH = static_cast<float>(getHeight());
+        const float s = std::min(winW / kDesignW, winH / h);
+        const ImVec2 origin((winW - kDesignW * s) * 0.5f, (winH - h * s) * 0.5f - kMasterTubeTopTrim * s);
+        panel.begin(s, origin, labelFont, this);
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(winW, winH));
+        ImGui::Begin("Master Tube", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(winW, winH), IM_COL32(30, 30, 33, 255));
+
+        constexpr float toolbarBottom = kMasterTubeTopTrim + 38.f;
+        dl->AddRectFilled(panel.P(0, kMasterTubeTopTrim), panel.P(kDesignW, toolbarBottom), IM_COL32(16, 17, 20, 255));
+        dl->AddLine(panel.P(0, toolbarBottom), panel.P(kDesignW, toolbarBottom), IM_COL32(60, 64, 72, 255), s);
+        panel.text(dl, 16.f, kMasterTubeTopTrim + 10.f, 16.f, IM_COL32(222, 225, 231, 255), "MASTER", -1, true);
+
+        const float right = kDesignW - 16.f;
+        const float buttonTop = kMasterTubeTopTrim + 6.f, buttonBottom = kMasterTubeTopTrim + 32.f;
+        const char* graphLabel = graphVisible ? "HIDE GRAPH" : "SHOW GRAPH";
+        const bool bypassed = values[kBypass] > 0.5f;
+        const char* bypassLabel = bypassed ? "BYPASSED" : "BYPASS";
+        const auto toggleGraphVisibility = [&]
+        {
+            if (graphShown != nullptr)
+                *graphShown = !graphVisible;
+        };
+       #if DUSKSTUDIO_MASTER_TUBE_RACK
+        if (rackButton(dl, "hidegraph", right - 276.f, right - 140.f, buttonTop, buttonBottom,
+                       graphLabel, headerTheme::textSize))
+            toggleGraphVisibility();
+        if (rackButton(dl, "rackbypass", right - 92.f, right, buttonTop, buttonBottom,
+                       bypassLabel, headerTheme::textSize, true, false, bypassed))
+            toggleParam(kBypass);
+        drawTube(dl, graphVisible);
+       #else
+        headerButton(dl, "hidegraph", right - 276.f, buttonTop, right - 140.f, buttonBottom,
+                     graphLabel, kPanel, IM_COL32(245, 245, 245, 255), toggleGraphVisibility);
+        headerButton(dl, "rackbypass", right - 92.f, buttonTop, right, buttonBottom,
+                     bypassLabel, bypassed ? IM_COL32(150, 60, 48, 255) : kGreenBtn,
+                     IM_COL32(245, 245, 245, 255), [this] { toggleParam(kBypass); });
+        showGraph = graphVisible;
+        drawTube(dl);
+       #endif
+        if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_B, false))
+            toggleParam(kBypass);
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        textInputFocus.update(*this);
+    }
+
+]=])
+
+            set(directory "${CMAKE_CURRENT_BINARY_DIR}/generated/master-tube-eq")
+            file(MAKE_DIRECTORY "${directory}")
+            set(output "${directory}/MultiQUI.cpp")
+            file(WRITE "${output}.tmp" "#define DUSKSTUDIO_MASTER_TUBE_RACK ${has_tube_rack}\n${source}\n" [=[
+#include "DafExporterBridge.hpp"
+
+namespace duskstudio::builtin
+{
+std::pair<int, int> masterTubeEditorDesignSize (bool graphShown)
+{
+    return { static_cast<int> (DAF_NAMESPACE::kDesignW),
+             static_cast<int> (DAF_NAMESPACE::masterTubeDesignHeight (graphShown)) };
+}
+
+std::unique_ptr<DafEditor> createMasterTubeEditor (
+    std::uintptr_t parent, std::uint32_t width, std::uint32_t height,
+    double scale, double sampleRate, bool& graphShown, DafEditorCallbacks callbacks)
+{
+    return std::make_unique<DAF_NAMESPACE::ExporterEditor> (
+        std::move (callbacks), parent, sampleRate, &graphShown, width, height, scale);
+}
+}
+]=])
+            file(COPY_FILE "${output}.tmp" "${output}" ONLY_IF_DIFFERENT)
+            file(REMOVE "${output}.tmp")
+
+            configure_file("${plugin_dir}/DafPluginInfo.h" "${directory}/DafPluginInfo.h" COPYONLY)
+            set(${out} "${output}" PARENT_SCOPE)
         endfunction()
 
         duskstudio_donor_project_version(_duskstudio_tape_echo_2_definitions
@@ -2112,6 +2340,30 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
         endif()
 
         if(TARGET dusk_native_ui)
+            set(_multi_q_dir "${DUSK_PLUGINS_PATH}/plugins/multi-q")
+            duskstudio_donor_project_version(_multi_q_version
+                "${_multi_q_dir}/daf-plugin" MultiQ2DAF MQ2)
+            include(cmake/MultiQChannelEditor.cmake)
+            duskstudio_channel_eq_ui(_channel_eq_ui "${_multi_q_dir}/daf-plugin")
+            duskstudio_add_daf_builtin_library(
+                dusk_daf_channel_eq_ui ON DuskChannelEq
+                "${_multi_q_dir}/daf-plugin" "" UI_ONLY
+                INCLUDE_DIRS "${_multi_q_dir}" "${_multi_q_dir}/core" "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/builtin/daf"
+                COMPILE_DEFINITIONS ${_multi_q_version}
+                UI_SOURCE "${_channel_eq_ui}")
+            target_include_directories(DuskStudio SYSTEM PRIVATE "${_multi_q_dir}/daf-plugin")
+            target_link_libraries(DuskStudio PRIVATE dusk_daf_channel_eq_ui)
+
+            duskstudio_master_tube_ui(_master_tube_ui "${_multi_q_dir}/daf-plugin")
+            get_filename_component(_master_tube_include "${_master_tube_ui}" DIRECTORY)
+            duskstudio_add_daf_builtin_library(
+                dusk_daf_master_tube_ui ON DuskMasterTube
+                "${_master_tube_include}" "" UI_ONLY
+                INCLUDE_DIRS "${_multi_q_dir}/daf-plugin" "${_multi_q_dir}/core"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/builtin/daf"
+                COMPILE_DEFINITIONS ${_multi_q_version}
+                UI_SOURCE "${_master_tube_ui}")
+            target_link_libraries(DuskStudio PRIVATE dusk_daf_master_tube_ui)
             duskstudio_add_daf_builtin_library(
                 dusk_daf_tape_echo_2_ui ON DuskTapeEcho2
                 "${_duskstudio_tape_echo_2_dir}"
@@ -2129,14 +2381,17 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
                 COMPILE_DEFINITIONS ${_duskstudio_duskverb_2_definitions}
                 UI_SOURCE "${_duskstudio_duskverb_2_dir}/DuskVerbUI.cpp")
             set_target_properties(dusk_daf_duskverb_2_ui PROPERTIES UNITY_BUILD OFF)
+            include(cmake/MasterTapeEditor.cmake)
+            duskstudio_master_tape_editor_ui(_master_tape_ui "${_duskstudio_tape_machine_2_dir}")
             duskstudio_add_daf_builtin_library(
                 dusk_daf_tape_machine_2_ui ON DuskTapeMachine2
                 "${_duskstudio_tape_machine_2_dir}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/builtin/daf/TapeMachine2.cpp"
                 DSP_SOURCES ${_duskstudio_tape_machine_2_dsp_sources}
                 INCLUDE_DIRS ${_duskstudio_tape_machine_2_includes}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/builtin/daf"
                 COMPILE_DEFINITIONS ${_duskstudio_tape_machine_2_definitions}
-                UI_SOURCE "${_duskstudio_tape_machine_2_dir}/TapeMachineUI.cpp")
+                UI_SOURCE "${_master_tape_ui}")
             duskstudio_add_daf_builtin_library(
                 dusk_daf_sunset_ui ON DuskSunset
                 "${_duskstudio_sunset_dir}"
@@ -2392,6 +2647,9 @@ endif()
 if(DUSKSTUDIO_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+    if(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK)
+        target_compile_definitions(dusk-studio-tests PRIVATE DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK=1)
+    endif()
 endif()
 
 # Packaging via CPack. Generators are selected by scripts/package-*.{sh,ps1}

@@ -22,6 +22,7 @@
 #endif
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -85,7 +86,7 @@ inline std::optional<PluginDescriptor> descriptorFromObject (
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 12;
+constexpr int kFormatVersion = 14;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
@@ -831,6 +832,18 @@ bool migrateSession (nlohmann::json& root, int from)
                 ++v;
                 break;
 
+            case 12:
+                if (root.is_object()) root["version"] = 13;
+                ++v;
+                break;
+
+            case 13:
+                // The six matched filters keep their settings. The two
+                // Digital-only bands from format 13 have no strip counterpart.
+                if (root.is_object()) root["version"] = 14;
+                ++v;
+                break;
+
             default:
                 std::fprintf (stderr,
                               "[Dusk Studio/SessionSerializer] no migrator from v%d to v%d\n",
@@ -1118,7 +1131,8 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     obj["aux_send_db"]        = std::move (auxLevels);
     obj["aux_send_pre_fader"] = std::move (auxPrePost);
 
-    const bool eqBlack = t.strip.eqBlackMode.load();
+    const bool eqDigital = t.strip.eqDigitalMode.load (std::memory_order_acquire);
+    const bool eqBlack = t.strip.eqBlackMode.load (std::memory_order_relaxed);
     // A filter's format-7 dial goes out while its frequency has not moved,
     // with the voicing it plays in: one a voicing switch suspended plays again
     // when the reopened session switches back (LegacyEqDial).
@@ -1148,6 +1162,7 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     JObj eq;
     eq["enabled"] = t.strip.eqEnabled.load();
     eq["type"]    = eqBlack ? "black" : "brown";
+    if (eqDigital) eq["digital"] = true;
     auto bandObj = [] (float gain, float freq, float q = -1.0f)
     {
         JObj b;
@@ -1157,9 +1172,21 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
         return b;
     };
     eq["lf"] = bandObj (t.strip.lfGainDb.load(), t.strip.lfFreq.load());
+    if (t.strip.eqLfBell.load()) eq["lf"]["bell"] = true;
     eq["lm"] = bandObj (t.strip.lmGainDb.load(), t.strip.lmFreq.load(), t.strip.lmQ.load());
     eq["hm"] = bandObj (t.strip.hmGainDb.load(), t.strip.hmFreq.load(), t.strip.hmQ.load());
     eq["hf"] = bandObj (t.strip.hfGainDb.load(), t.strip.hfFreq.load());
+    if (t.strip.eqHfBell.load()) eq["hf"]["bell"] = true;
+    auto controls = JObj::object();
+    const auto digitalValues = t.strip.digitalEq.snapshot();
+    for (std::size_t i = 0; i < digitalValues.size(); ++i)
+        if (std::isfinite (digitalValues[i]))
+            controls[std::to_string (i)] = digitalValues[i];
+    if (! controls.empty())
+        eq["digital_controls"] = std::move (controls);
+    const auto& presets = t.strip.digitalEq.presets;
+    if (std::any_of (presets.begin(), presets.end(), [] (int i) { return i >= 0; }))
+        eq["digital_presets"] = presets;
     obj["eq"] = std::move (eq);
 
     JObj comp;
@@ -1777,11 +1804,10 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
                                      ChannelStripParams::kLpfMaxHz);
     }
 
+    const auto& eq = json::child (v, "eq");
     {
-        const auto& eq = json::child (v, "eq");
-        if (json::has (eq, "enabled")) t.strip.eqEnabled.store (json::getBool (eq, "enabled", false));
         if (auto type = json::getString (eq, "type"); ! type.empty())
-            t.strip.eqBlackMode.store (type == "black");
+            t.strip.eqBlackMode.store (type == "black", std::memory_order_relaxed);
 
         auto restoreBand = [&eq] (const char* key, std::atomic<float>* gain,
                                    std::atomic<float>* freq, std::atomic<float>* q,
@@ -1807,6 +1833,29 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
                      ChannelStripParams::kHmFreqMin, ChannelStripParams::kHmFreqMax);
         restoreBand ("hf", &t.strip.hfGainDb, &t.strip.hfFreq, nullptr, ChannelStripParams::kHfFreqDefault,
                      ChannelStripParams::kHfFreqMin, ChannelStripParams::kHfFreqMax);
+        t.strip.eqLfBell.store (json::getBool (json::child (eq, "lf"), "bell", false), std::memory_order_relaxed);
+        t.strip.eqHfBell.store (json::getBool (json::child (eq, "hf"), "bell", false), std::memory_order_relaxed);
+    }
+
+    {
+        auto& digital = t.strip.digitalEq;
+        digital.reset();
+        const auto& controls = json::child (eq, "digital_controls");
+        for (auto it = controls.begin(); it != controls.end(); ++it)
+        {
+            const auto& key = it.key();
+            const auto* end = key.data() + key.size();
+            std::size_t slot = 0;
+            const auto parsed = std::from_chars (key.data(), end, slot);
+            if (parsed.ec != std::errc {} || parsed.ptr != end || slot >= digital.values.size())
+                continue;
+            const float value = json::finiteFloat (it.value(), ChannelDigitalEqState::kDefault);
+            if (std::isfinite (value))
+                digital.values[slot].store (value, std::memory_order_relaxed);
+        }
+        const auto& presets = json::array (eq, "digital_presets");
+        for (std::size_t i = 0; i < std::min (presets.size(), digital.presets.size()); ++i)
+            digital.presets[i] = static_cast<int> (std::clamp (json::finiteFloat (presets[i], -1.0f), -1.0f, 16383.0f));
     }
 
     {
@@ -1836,6 +1885,10 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
                 f.dial.clear();
         }
     }
+
+    t.strip.eqDigitalMode.store (json::getBool (eq, "digital", false), std::memory_order_release);
+    if (json::has (eq, "enabled"))
+        t.strip.eqEnabled.store (json::getBool (eq, "enabled", false), std::memory_order_release);
 
     {
         const auto& comp = json::child (v, "comp");
@@ -2383,6 +2436,17 @@ juce::String SessionSerializer::serialize (const Session& s)
     master["eq_hf_atten"]           = s.master().eqHfAtten.load();
     master["eq_hf_atten_freq"]      = s.master().eqHfAttenFreq.load();
     master["eq_output_gain_db"]     = s.master().eqOutputGainDb.load();
+
+    master["eq_mid"] = {
+        { "enabled",   s.master().eqMidEnabled.load() },
+        { "in",        s.master().eqMidIn.load() },
+        { "low_freq",  s.master().eqMidLowFreq.load() },
+        { "low_peak",  s.master().eqMidLowPeak.load() },
+        { "dip_freq",  s.master().eqMidDipFreq.load() },
+        { "dip",       s.master().eqMidDip.load() },
+        { "high_freq", s.master().eqMidHighFreq.load() },
+        { "high_peak", s.master().eqMidHighPeak.load() },
+    };
 
     {
         JObj comp;
@@ -2973,8 +3037,8 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
         // value instead of resetting to the model default - the clamp tests
         // pin that retention. Only a wholly absent section resets every field,
         // so nothing inherits the previously loaded session's master chain.
-        // Present-but-invalid values fall to the default too. The compressor
-        // is the exception: its comp object resets whatever it omits.
+        // Present-but-invalid values fall to the default too. The midrange and
+        // compressor objects reset whatever they omit.
         // Mirror json::child's resolution above: it yields the shared empty
         // object unless "master" is an object, so a non-object must count as
         // absent here or every field silently inherits.
@@ -3010,6 +3074,19 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
         loadMasterFloat (s.master().eqHfAtten,           kMasterDefaults.eqHfAtten,           "eq_hf_atten",           0.0f, 10.0f);
         loadMasterFloat (s.master().eqHfAttenFreq,       kMasterDefaults.eqHfAttenFreq,       "eq_hf_atten_freq",   5000.0f, 20000.0f);
         loadMasterFloat (s.master().eqOutputGainDb,      kMasterDefaults.eqOutputGainDb,      "eq_output_gain_db",   -12.0f, 12.0f);
+
+        {
+            const auto& mid = json::child (master, "eq_mid");
+            auto& m = s.master();
+            storeFiniteClampedFloat (m.eqMidLowFreq,  mid, "low_freq",  kMasterDefaults.eqMidLowFreq.load(),    200.0f, 1000.0f);
+            storeFiniteClampedFloat (m.eqMidLowPeak,  mid, "low_peak",  kMasterDefaults.eqMidLowPeak.load(),      0.0f,   10.0f);
+            storeFiniteClampedFloat (m.eqMidDipFreq,  mid, "dip_freq",  kMasterDefaults.eqMidDipFreq.load(),    200.0f, 7000.0f);
+            storeFiniteClampedFloat (m.eqMidDip,      mid, "dip",       kMasterDefaults.eqMidDip.load(),          0.0f,   10.0f);
+            storeFiniteClampedFloat (m.eqMidHighFreq, mid, "high_freq", kMasterDefaults.eqMidHighFreq.load(),  1500.0f, 5000.0f);
+            storeFiniteClampedFloat (m.eqMidHighPeak, mid, "high_peak", kMasterDefaults.eqMidHighPeak.load(),     0.0f,   10.0f);
+            m.eqMidIn.store (json::getBool (mid, "in", kMasterDefaults.eqMidIn.load()));
+            m.eqMidEnabled.store (json::getBool (mid, "enabled", kMasterDefaults.eqMidEnabled.load()));
+        }
 
         {
             const auto& comp = json::child (master, "comp");

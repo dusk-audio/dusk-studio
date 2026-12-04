@@ -47,6 +47,7 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (d.lpfFreq, s.lpfFreq);
     f.atomic (d.lfGainDb, s.lfGainDb);
     f.atomic (d.lfFreq, s.lfFreq);
+    f.atomic (d.eqLfBell, s.eqLfBell);
     f.atomic (d.lmGainDb, s.lmGainDb);
     f.atomic (d.lmFreq, s.lmFreq);
     f.atomic (d.lmQ, s.lmQ);
@@ -55,9 +56,14 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (d.hmQ, s.hmQ);
     f.atomic (d.hfGainDb, s.hfGainDb);
     f.atomic (d.hfFreq, s.hfFreq);
+    f.atomic (d.eqHfBell, s.eqHfBell);
+    for (std::size_t i = 0; i < d.digitalEq.values.size(); ++i)
+        f.atomic (d.digitalEq.values[i], s.digitalEq.values[i]);
+    f.value (d.digitalEq.presets, s.digitalEq.presets);
     f.atomic (d.eqBlackMode, s.eqBlackMode);
     f.dial (d.hpfDial, s.hpfDial);
     f.dial (d.lpfDial, s.lpfDial);
+    f.atomic (d.eqDigitalMode, s.eqDigitalMode, std::memory_order_release);
     f.atomic (d.eqEnabled, s.eqEnabled, std::memory_order_release);
 
     f.atomic (d.compEnabled, s.compEnabled);

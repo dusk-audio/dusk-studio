@@ -9,19 +9,151 @@
 #include "../dsp/MasterTape.h"
 #include "../engine/builtin/DafPlugin.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "../engine/builtin/daf/MasterTapeEditorScope.h"
  #include "NativeEditorEmbedScale.h"
  #include "PlatformWindowing.h"
 #endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
+#include <cstdlib>
+#include <type_traits>
+#include <utility>
+
+#if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+ #include <daf-plugin/MultiQParams.hpp>
+#endif
 
 namespace duskstudio
 {
+#if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+namespace builtin
+{
+std::pair<int, int> masterTubeEditorDesignSize (bool graphShown);
+std::unique_ptr<DafEditor> createMasterTubeEditor (
+    std::uintptr_t parent, std::uint32_t width, std::uint32_t height,
+    double scale, double sampleRate, bool& graphShown, DafEditorCallbacks callbacks);
+}
+#endif
+
 namespace
 {
+using juce::dontSendNotification;
+constexpr int kTapeBodyHeight = 144;
+constexpr int kMinTapeBodyHeight = 136;
+constexpr int kTapeDeckRowHeight = 18;
+constexpr int kTapeSettingsRowHeight = 31;
+constexpr int kTapeHeaderHeight = 24;
+
+using TapeColour = juce::Colour;
+using TapeGraphics = juce::Graphics;
+using TapeGradient = juce::ColourGradient;
+
+TapeColour tapeAccent (bool american)
+{
+    return TapeColour (american ? 0xffb07446 : 0xff607896);
+}
+
+class TapeModuleLookAndFeel final : public juce::LookAndFeel_V4
+{
+    using Slider = juce::Slider;
+    using Button = juce::Button;
+    using TapePath = juce::Path;
+    using Stroke = juce::PathStrokeType;
+    using FloatRect = juce::Rectangle<float>;
+    using Point = juce::Point<float>;
+
+public:
+    void drawRotarySlider (TapeGraphics& g, int x, int y, int width, int height,
+                           float pos, float start, float end, Slider& slider) override
+    {
+        const float cx = static_cast<float> (x) + static_cast<float> (width) * 0.5f;
+        const float cy = static_cast<float> (y) + static_cast<float> (height) * 0.5f;
+        const float radius = static_cast<float> (std::min (width, height)) * 0.5f - 1.0f;
+        if (radius < 4.0f) return;
+
+        const auto point = [cx, cy] (float angle, float r) -> Point
+        {
+            return { cx + std::sin (angle) * r, cy - std::cos (angle) * r };
+        };
+        g.setColour (TapeColour (0xff514d46));
+        for (int i = 0; i <= 10; ++i)
+        {
+            const auto angle = start + (end - start) * static_cast<float> (i) / 10.0f;
+            const auto inner = point (angle, radius * 0.88f);
+            const auto outer = point (angle, radius);
+            g.drawLine (inner.x, inner.y, outer.x, outer.y, (i % 5 == 0) ? 1.0f : 0.65f);
+        }
+
+        const float r = radius * 0.78f;
+        const FloatRect body (cx - r, cy - r, r * 2.0f, r * 2.0f);
+        g.setColour (TapeColour (0x45000000));
+        g.fillEllipse (body.expanded (0.8f).translated (0.0f, 1.5f));
+        g.setGradientFill (TapeGradient (TapeColour (0xffd9d9d7), cx - r, cy - r,
+                                        TapeColour (0xff55575a), cx + r, cy + r, false));
+        g.fillEllipse (body);
+        g.setColour (TapeColour (0xff454545));
+        g.drawEllipse (body, 0.8f);
+        const auto face = body.reduced (r * 0.18f);
+        g.setGradientFill (TapeGradient (TapeColour (0xfffbfbf8), cx - r * 0.60f, cy - r,
+                                        TapeColour (0xff8e9094), cx + r * 0.72f, cy + r, false));
+        g.fillEllipse (face);
+        g.setColour (TapeColour (0xfff3f4f0).withAlpha (0.6f));
+        g.drawEllipse (face.reduced (0.8f), 0.55f);
+        g.setColour (TapeColour (0xff5f6266).withAlpha (0.25f));
+        g.drawEllipse (face.reduced (r * 0.20f), 0.55f);
+        g.drawEllipse (face.reduced (r * 0.31f), 0.5f);
+
+        const float angle = start + (end - start) * pos;
+        const auto inner = point (angle, r * 0.20f);
+        const auto outer = point (angle, r * 0.72f);
+        g.setColour (TapeColour (0xff252426));
+        g.drawLine (inner.x, inner.y, outer.x, outer.y, 1.55f);
+        const auto tip = point (angle, r * 0.86f);
+        g.setColour (slider.findColour (Slider::rotarySliderFillColourId));
+        g.drawLine (outer.x, outer.y, tip.x, tip.y, 1.55f);
+    }
+
+    void drawButtonBackground (TapeGraphics& g, Button& button, const TapeColour&,
+                               bool highlighted, bool down) override
+    {
+        const auto bounds = button.getLocalBounds().toFloat().reduced (1.0f);
+        const bool linked = button.getToggleState();
+        const auto accent = button.findColour (SplitModuleTextButtonBase::buttonOnColourId);
+        g.setColour (TapeColour (down ? 0xff8f8e89 : highlighted ? 0xffdad9d2 : 0xffbbb9b1));
+        g.fillRoundedRectangle (bounds, 3.0f);
+        g.setColour (linked ? accent : TapeColour (0xff66625b));
+        g.drawRoundedRectangle (bounds, 3.0f, 0.8f);
+
+        const float cx = bounds.getCentreX();
+        const float cy = bounds.getCentreY();
+        TapePath shackle;
+        shackle.startNewSubPath (cx - 3.9f, cy + 0.9f);
+        shackle.lineTo (cx - 3.9f, cy - 3.9f);
+        shackle.cubicTo (cx - 3.9f, cy - 8.9f, cx + 4.1f, cy - 8.9f, cx + 4.1f, cy - 3.9f);
+        if (linked)
+            shackle.lineTo (cx + 4.1f, cy + 0.9f);
+        else
+            shackle.lineTo (cx + 4.1f, cy - 2.5f);
+        g.setColour (linked ? accent : TapeColour (0xff494744));
+        g.strokePath (shackle, Stroke (1.65f));
+        g.fillRoundedRectangle (cx - 5.9f, cy - 0.7f, 11.8f, 7.8f, 1.3f);
+        g.setColour (TapeColour (0xffe9e6df));
+        g.fillEllipse (cx - 0.9f, cy + 1.1f, 1.8f, 1.8f);
+        g.drawLine (cx, cy + 2.5f, cx, cy + 4.5f, 0.8f);
+    }
+};
+
+TapeModuleLookAndFeel& tapeModuleStyle()
+{
+    static TapeModuleLookAndFeel style;
+    return style;
+}
+
 template <typename T>
 inline T jlimit (T lo, T hi, T value) noexcept { return std::clamp (value, lo, std::max (lo, hi)); }
+
 void styleSmallKnob (juce::Slider& s, double minV, double maxV, double midPt,
                       double initialV, juce::Colour col, const juce::String& suffix,
                       int decimals)
@@ -51,310 +183,114 @@ void styleSmallLabel (juce::Label& lbl, const juce::String& text, juce::Colour c
     lbl.setText (text, juce::dontSendNotification);
     lbl.setJustificationType (juce::Justification::centred);
     lbl.setColour (juce::Label::textColourId, col);
-    // Bumped from 8.5 pt -> 10.5 pt + minimum horizontal scale so the
-    // program-EQ captions ("HF BOOST FREQ", "HF− ATTEN FREQ") stay legible
-    // against the new blue section background without clipping at the
-    // narrow column width.
     lbl.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
     lbl.setMinimumHorizontalScale (0.6f);
 }
 
-// Match ChannelEqEditor's visual grammar so the strip types share one
-// editor-modal look.
-constexpr int kEditorKnobSize    = 56;
-constexpr int kEditorValueH      = 18;
-constexpr int kEditorKnobBlockH  = kEditorKnobSize + kEditorValueH + 6;   // 80
-constexpr int kEditorOuterPad    = 12;
-constexpr int kEditorHeaderH     = 24;
-constexpr int kEditorHeaderGap   = 8;
-constexpr int kEditorLabelRowH   = 18;
-
-void styleEditorKnob (juce::Slider& k, juce::Colour fill,
-                       double mn, double mx, double defaultVal, double skewMid,
-                       const juce::String& suffix, int decimals)
+#if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+struct MasterTubeField
 {
-    k.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    k.setColour (juce::Slider::rotarySliderFillColourId, fill);
-    k.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour (0xff404048));
-    const double step = (mn < 0 ? 0.1 : 0.01);
-    k.setRange (mn, mx, step);
-    if (skewMid > mn && skewMid < mx) k.setSkewFactorFromMidPoint (skewMid);
-    k.setDoubleClickReturnValue (true, defaultVal);
-    k.setTextBoxStyle (juce::Slider::TextBoxBelow, true, 80, 18);
-    k.setColour (juce::Slider::textBoxTextColourId,       juce::Colour (0xffe0e0e0));
-    k.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0));
-    k.setColour (juce::Slider::textBoxOutlineColourId,    juce::Colour (0));
-    k.setNumDecimalPlacesToDisplay (decimals);
-    k.setTextValueSuffix (suffix);
-    // Shift-drag fine-adjust (velocity-precision swap on shift hold).
-    k.setVelocityBasedMode (false);
-    k.setVelocityModeParameters (1.0, 1, 0.0, /*userCanPressKeyToSwap*/ true);
-}
-
-void styleEditorLabel (juce::Label& l, const juce::String& text, juce::Colour accent)
-{
-    l.setText (text, juce::dontSendNotification);
-    l.setJustificationType (juce::Justification::centred);
-    l.setColour (juce::Label::textColourId, accent.brighter (0.2f));
-    l.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::bold)));
-}
-
-// Centred caption: at editorTitle::kFontSize the strip name every editor popup
-// carries on its top row.
-void styleEditorAccentLabel (juce::Label& l, const juce::String& text,
-                              float fontHeight = 11.0f,
-                              std::uint32_t colour = 0xffb07050)
-{
-    l.setText (text, juce::dontSendNotification);
-    l.setJustificationType (juce::Justification::centred);
-    l.setColour (juce::Label::textColourId, juce::Colour (colour));
-    l.setFont (juce::Font (juce::FontOptions (fontHeight, juce::Font::bold)));
-}
-
-// On, the switch lights the section lamps' green, as the header does.
-void styleEditorEnableBtn (juce::TextButton& b)
-{
-    b.setClickingTogglesState (true);
-    b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff202024));
-    b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff60d060));
-    b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xffd0c0a0));
-    b.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xff121214));
-}
-
-// Master EQ modal - full(er) program-EQ surface mirroring the donor's
-// TubeEQProcessor parameter set. 2×4 grid:
-//   Row 1 (LF + OUT):  LF BOOST | LF ATTEN | LF FREQ | OUT
-//   Row 2 (HF):        HF BOOST | HF ATTEN | HF BOOST FREQ | HF ATTEN FREQ
-// program-EQ freq pickers are discrete (donor accepts float; we expose the
-// canonical Pultec-hardware values via DuskComboBox so the UX matches
-// what engineers expect from EQP-1A clones). Bandwidth + Mid Dip/Peak
-// + Tube Drive + Input gain stay hidden - bandwidth/drive are fixed
-// per spec; Mid section belongs on the dedicated mastering view.
-class MasterEqEditorPanel final : public juce::Component
-{
-public:
-    MasterEqEditorPanel (MasterBusParams& p) : params (p)
-    {
-        // Hardware-grammar palette: black knobs + cream stencils + teal
-        // blue chassis. Variable name kept for callsite compatibility.
-        const auto pultecGold  = juce::Colour (0xff1a1a1c);   // bakelite black
-        const auto pultecCream = juce::Colour (0xfff0e8d0);   // stencil cream
-        styleEditorEnableBtn (enableBtn);
-        enableBtn.setButtonText ("EQ");
-        enableBtn.setToggleState (params.eqEnabled.load (std::memory_order_relaxed),
-                                    juce::dontSendNotification);
-        enableBtn.onClick = [this]
-        {
-            params.eqEnabled.store (enableBtn.getToggleState(), std::memory_order_relaxed);
-        };
-        addAndMakeVisible (enableBtn);
-
-        // The master strip has one fixed name; the title says so, the same way
-        // every other editor popup names the strip that opened it.
-        styleEditorAccentLabel (titleLbl, "MASTER", editorTitle::kFontSize, editorTitle::kColour);
-        titleLbl.setMinimumHorizontalScale (1.0f);
-        addAndMakeVisible (titleLbl);
-
-        styleEditorKnob (lfBoost,   pultecGold,   0.0,  10.0,   3.0,  3.0, "", 1);
-        styleEditorKnob (lfAtten,   pultecGold,   0.0,  10.0,   3.0,  3.0, "", 1);
-        styleEditorKnob (hfBoost,   pultecGold,   0.0,  10.0,   3.0,  3.0, "", 1);
-        styleEditorKnob (hfAtten,   pultecGold,   0.0,  10.0,   3.0,  3.0, "", 1);
-        styleEditorKnob (hfBandwidth, pultecGold, 0.0,  10.0,   0.5,  5.0, "", 1);
-        lfBoost     .setValue (params.eqLfBoost         .load(), juce::dontSendNotification);
-        lfAtten     .setValue (params.eqLfAtten         .load(), juce::dontSendNotification);
-        hfBoost     .setValue (params.eqHfBoost         .load(), juce::dontSendNotification);
-        hfAtten     .setValue (params.eqHfAtten         .load(), juce::dontSendNotification);
-        hfBandwidth .setValue (params.eqHfBoostBandwidth.load(), juce::dontSendNotification);
-
-        auto arm = [this]
-        {
-            params.eqEnabled.store (true, std::memory_order_release);
-            enableBtn.setToggleState (true, juce::dontSendNotification);
-        };
-        lfBoost    .setTooltip ("program-EQ LF boost (0..10). Double-click for 3; Shift-drag for fine.");
-        lfAtten    .setTooltip ("program-EQ LF attenuate (0..10). Double-click for 3; Shift-drag for fine.");
-        hfBoost    .setTooltip ("program-EQ HF boost (0..10). Double-click for 3; Shift-drag for fine.");
-        hfAtten    .setTooltip ("program-EQ HF attenuate (0..10). Double-click for 3; Shift-drag for fine.");
-        hfBandwidth.setTooltip ("program-EQ HF bandwidth (Sharp..Broad, 0..10). Double-click for 0.5; Shift-drag for fine.");
-        lfBoost    .onValueChange = [this, arm] { params.eqLfBoost         .store ((float) lfBoost    .getValue(), std::memory_order_relaxed); arm(); };
-        lfAtten    .onValueChange = [this, arm] { params.eqLfAtten         .store ((float) lfAtten    .getValue(), std::memory_order_relaxed); arm(); };
-        hfBoost    .onValueChange = [this, arm] { params.eqHfBoost         .store ((float) hfBoost    .getValue(), std::memory_order_relaxed); arm(); };
-        hfAtten    .onValueChange = [this, arm] { params.eqHfAtten         .store ((float) hfAtten    .getValue(), std::memory_order_relaxed); arm(); };
-        hfBandwidth.onValueChange = [this, arm] { params.eqHfBoostBandwidth.store ((float) hfBandwidth.getValue(), std::memory_order_relaxed); arm(); };
-
-        addAndMakeVisible (lfBoost); addAndMakeVisible (lfAtten);
-        addAndMakeVisible (hfBoost); addAndMakeVisible (hfAtten);
-        addAndMakeVisible (hfBandwidth);
-
-        // Thumb override - styleEditorKnob doesn't explicitly set thumb
-        // colour; cream pointer reads against the black bakelite body.
-        for (auto* k : { &lfBoost, &lfAtten, &hfBoost, &hfAtten, &hfBandwidth })
-        {
-            k->setColour (juce::Slider::thumbColourId, pultecCream);
-        }
-
-        // program-EQ discrete-frequency rotaries (dented knobs). Same range
-        // / format logic as the inline strip version - snaps to the
-        // hardware-canonical Hz positions and renders the label in the
-        // textbox below.
-        auto setupFreqKnob = [this, arm, pultecGold, pultecCream] (juce::Slider& k, const int* hz, int count,
-                                                                       std::atomic<float>& atom)
-        {
-            k.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-            k.setColour (juce::Slider::rotarySliderFillColourId,    pultecGold);
-            k.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour (0xff0a0a0c));
-            k.setColour (juce::Slider::thumbColourId,               pultecCream);
-            k.setColour (juce::Slider::textBoxTextColourId,         pultecCream);
-            k.setColour (juce::Slider::textBoxBackgroundColourId,   juce::Colour (0));
-            k.setColour (juce::Slider::textBoxOutlineColourId,      juce::Colour (0));
-            k.setRange (0.0, (double) (count - 1), 1.0);
-            k.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 18);
-            k.textFromValueFunction = [hz, count] (double v) -> juce::String
-            {
-                const int idx = jlimit (0, count - 1, (int) std::round (v));
-                const int h = hz[idx];
-                return h >= 1000 ? juce::String (h / 1000) + " kHz"
-                                  : juce::String (h)        + " Hz";
-            };
-            const float current = atom.load (std::memory_order_relaxed);
-            int bestIdx = 0;
-            float bestDist = std::abs (current - (float) hz[0]);
-            for (int i = 1; i < count; ++i)
-            {
-                const float d = std::abs (current - (float) hz[i]);
-                if (d < bestDist) { bestDist = d; bestIdx = i; }
-            }
-            k.setValue ((double) bestIdx, juce::dontSendNotification);
-            k.updateText();
-            k.onValueChange = [&k, hz, count, &atom, arm]
-            {
-                const int idx = jlimit (0, count - 1, (int) std::round (k.getValue()));
-                atom.store ((float) hz[idx], std::memory_order_relaxed);
-                arm();
-            };
-            addAndMakeVisible (k);
-        };
-        static const int kLfHz[]      = { 20, 30, 60, 100 };
-        static const int kHfBoostHz[] = { 3000, 4000, 5000, 8000, 10000, 12000, 16000 };
-        static const int kHfAttenHz[] = { 5000, 10000, 20000 };
-        setupFreqKnob (lfFreqKnob,      kLfHz,      4, params.eqLfFreq);
-        setupFreqKnob (hfBoostFreqKnob, kHfBoostHz, 7, params.eqHfBoostFreq);
-        setupFreqKnob (hfAttenFreqKnob, kHfAttenHz, 3, params.eqHfAttenFreq);
-        lfFreqKnob     .setTooltip ("program-EQ LF frequency (20/30/60/100 Hz). Detent-snapped.");
-        hfBoostFreqKnob.setTooltip ("program-EQ HF boost frequency (3/4/5/8/10/12/16 kHz). Detent-snapped.");
-        hfAttenFreqKnob.setTooltip ("program-EQ HF attenuate frequency (5/10/20 kHz). Detent-snapped.");
-
-        styleEditorLabel (lfBoostLbl,     "LF BOOST",      pultecCream);
-        styleEditorLabel (lfAttenLbl,     "LF ATTEN",      pultecCream);
-        styleEditorLabel (lfFreqLbl,      "LF FREQ",       pultecCream);
-        styleEditorLabel (hfBandwidthLbl, "HF BANDWIDTH",  pultecCream);
-        styleEditorLabel (hfBoostLbl,     "HF BOOST",      pultecCream);
-        styleEditorLabel (hfAttenLbl,     "HF ATTEN",      pultecCream);
-        styleEditorLabel (hfBoostFreqLbl, "HF BOOST FREQ", pultecCream);
-        styleEditorLabel (hfAttenFreqLbl, "HF ATTEN FREQ", pultecCream);
-        // Smaller font on the combo-row labels so the multi-word freq
-        // captions don't overflow the column width.
-        auto shrinkLabel = [] (juce::Label& l)
-        {
-            l.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
-        };
-        shrinkLabel (lfFreqLbl); shrinkLabel (hfBoostFreqLbl);
-        shrinkLabel (hfAttenFreqLbl); shrinkLabel (lfAttenLbl);
-        shrinkLabel (hfBoostLbl); shrinkLabel (hfAttenLbl); shrinkLabel (lfBoostLbl);
-        shrinkLabel (hfBandwidthLbl);
-        addAndMakeVisible (lfBoostLbl); addAndMakeVisible (lfAttenLbl);
-        addAndMakeVisible (lfFreqLbl);  addAndMakeVisible (hfBandwidthLbl);
-        addAndMakeVisible (hfBoostLbl); addAndMakeVisible (hfAttenLbl);
-        addAndMakeVisible (hfBoostFreqLbl); addAndMakeVisible (hfAttenFreqLbl);
-
-        // Single-column 4-row stack: LF row + HF BOOST row + HF ATTEN
-        // row + HF BANDWIDTH row. No captions, no separator.
-        const int bandsH = 4 * (kEditorLabelRowH + kEditorKnobBlockH)
-                          + 3 * kSubRowGap;
-        setSize (520, kEditorOuterPad * 2 + kEditorHeaderH + kEditorHeaderGap
-                       + bandsH + 8);
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        // program-EQ EQP-1A chassis blue (teal) - same paint as the inline
-        // strip's eqArea so the popup reads as the same hardware unit
-        // scaled up.
-        g.fillAll (juce::Colour (0xff2c5060));
-        g.setColour (juce::Colour (0xff90c0d0).withAlpha (0.45f));
-        g.drawRect (getLocalBounds(), 1);
-    }
-
-    static constexpr int kSubRowGap       = 4;
-
-    void resized() override
-    {
-        auto area = getLocalBounds().reduced (kEditorOuterPad);
-        auto header = area.removeFromTop (kEditorHeaderH);
-        titleLbl.setBounds (header.withTrimmedLeft (60).withTrimmedRight (60));
-        enableBtn.setBounds (header.removeFromRight (60));
-        area.removeFromTop (kEditorHeaderGap);
-
-        // Row 1: LF BOOST | LF ATTEN | LF FREQ (3 equal cells)
-        {
-            auto rLbl  = area.removeFromTop (kEditorLabelRowH);
-            auto rKnob = area.removeFromTop (kEditorKnobBlockH);
-            const int colW = rLbl.getWidth() / 3;
-            lfBoostLbl.setBounds (rLbl .removeFromLeft (colW));
-            lfAttenLbl.setBounds (rLbl .removeFromLeft (colW));
-            lfFreqLbl .setBounds (rLbl);
-            lfBoost   .setBounds (rKnob.removeFromLeft (colW));
-            lfAtten   .setBounds (rKnob.removeFromLeft (colW));
-            lfFreqKnob.setBounds (rKnob);
-            area.removeFromTop (kSubRowGap);
-        }
-
-        // Row 2: HF BOOST | HF BOOST FREQ (2 equal cells)
-        {
-            auto rLbl  = area.removeFromTop (kEditorLabelRowH);
-            auto rKnob = area.removeFromTop (kEditorKnobBlockH);
-            const int colW = rLbl.getWidth() / 2;
-            hfBoostLbl     .setBounds (rLbl .removeFromLeft (colW));
-            hfBoostFreqLbl .setBounds (rLbl);
-            hfBoost         .setBounds (rKnob.removeFromLeft (colW));
-            hfBoostFreqKnob .setBounds (rKnob);
-            area.removeFromTop (kSubRowGap);
-        }
-
-        // Row 3: HF ATTEN | HF ATTEN FREQ (2 equal cells)
-        {
-            auto rLbl  = area.removeFromTop (kEditorLabelRowH);
-            auto rKnob = area.removeFromTop (kEditorKnobBlockH);
-            const int colW = rLbl.getWidth() / 2;
-            hfAttenLbl     .setBounds (rLbl .removeFromLeft (colW));
-            hfAttenFreqLbl .setBounds (rLbl);
-            hfAtten         .setBounds (rKnob.removeFromLeft (colW));
-            hfAttenFreqKnob .setBounds (rKnob);
-            area.removeFromTop (kSubRowGap);
-        }
-
-        // Row 4: HF BANDWIDTH centred (single knob).
-        {
-            auto rLbl  = area.removeFromTop (kEditorLabelRowH);
-            auto rKnob = area.removeFromTop (kEditorKnobBlockH);
-            const int knobW = std::min (rKnob.getWidth() / 3, 120);
-            const int knobX = rKnob.getX() + (rKnob.getWidth() - knobW) / 2;
-            hfBandwidthLbl.setBounds (knobX, rLbl .getY(), knobW, rLbl .getHeight());
-            hfBandwidth   .setBounds (knobX, rKnob.getY(), knobW, rKnob.getHeight());
-        }
-    }
-
-private:
-    MasterBusParams& params;
-    juce::TextButton enableBtn;
-    juce::Label titleLbl;
-    juce::Slider lfBoost, lfAtten, hfBoost, hfAtten, hfBandwidth;
-    juce::Slider lfFreqKnob      { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
-    juce::Slider hfBoostFreqKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
-    juce::Slider hfAttenFreqKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
-    juce::Label  lfBoostLbl, lfAttenLbl, lfFreqLbl, hfBandwidthLbl;
-    juce::Label  hfBoostLbl, hfAttenLbl, hfBoostFreqLbl, hfAttenFreqLbl;
+    int index;
+    std::atomic<float> MasterBusParams::* atom;
+    const float* detents = nullptr;
+    std::size_t count = 0;
 };
+
+const MasterTubeField* masterTubeField (int index)
+{
+    static constexpr MasterTubeField fields[] {
+        { kParamTubeEqLfBoostGain, &MasterBusParams::eqLfBoost },
+        { kParamTubeEqLfAttenGain, &MasterBusParams::eqLfAtten },
+        { kParamTubeEqLfBoostFreq, &MasterBusParams::eqLfFreq,
+                                  mqp::kLfBoostHz, std::size (mqp::kLfBoostHz) },
+        { kParamTubeEqHfBoostGain, &MasterBusParams::eqHfBoost },
+        { kParamTubeEqHfBoostFreq, &MasterBusParams::eqHfBoostFreq,
+                                  mqp::kHfBoostHz, std::size (mqp::kHfBoostHz) },
+        { kParamTubeEqHfBoostBandwidth, &MasterBusParams::eqHfBoostBandwidth },
+        { kParamTubeEqHfAttenGain, &MasterBusParams::eqHfAtten },
+        { kParamTubeEqHfAttenFreq, &MasterBusParams::eqHfAttenFreq,
+                                  mqp::kHfAttenHz, std::size (mqp::kHfAttenHz) },
+        { kParamTubeEqMidLowFreq, &MasterBusParams::eqMidLowFreq,
+                                  mqp::kMidLowHz, std::size (mqp::kMidLowHz) },
+        { kParamTubeEqMidLowPeak, &MasterBusParams::eqMidLowPeak },
+        { kParamTubeEqMidDipFreq, &MasterBusParams::eqMidDipFreq,
+                                  mqp::kMidDipHz, std::size (mqp::kMidDipHz) },
+        { kParamTubeEqMidDip, &MasterBusParams::eqMidDip },
+        { kParamTubeEqMidHighFreq, &MasterBusParams::eqMidHighFreq,
+                                   mqp::kMidHighHz, std::size (mqp::kMidHighHz) },
+        { kParamTubeEqMidHighPeak, &MasterBusParams::eqMidHighPeak },
+        { kParamTubeEqOutputGain, &MasterBusParams::eqOutputGainDb },
+    };
+    const auto* field = std::find_if (std::begin (fields), std::end (fields),
+                                     [index] (const auto& item) { return item.index == index; });
+    return field != std::end (fields) ? field : nullptr;
+}
+
+float masterTubeValue (const MasterBusParams& params, int index)
+{
+    switch (index)
+    {
+        case kParamBypass: return params.eqEnabled.load (std::memory_order_relaxed) ? 0.0f : 1.0f;
+       #if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
+        case kParamTubeEqMidEnabled: return params.eqMidEnabled.load (std::memory_order_relaxed);
+        case kParamTubeEqMidIn: return params.eqMidIn.load (std::memory_order_relaxed);
+       #else
+        case kParamTubeEqMidEnabled: return params.eqMidEnabled.load (std::memory_order_relaxed)
+                                         && params.eqMidIn.load (std::memory_order_relaxed);
+       #endif
+        case kParamTubeEqTubeDrive: return 0.02f;
+        default: break;
+    }
+    const auto* field = masterTubeField (index);
+    if (field == nullptr)
+        return kMqParams[index].def;
+
+    const float value = (params.*field->atom).load (std::memory_order_relaxed);
+    if (field->detents == nullptr)
+        return value;
+
+    const auto* nearest = std::min_element (field->detents, field->detents + field->count,
+        [value] (float a, float b) { return std::abs (a - value) < std::abs (b - value); });
+    return static_cast<float> (nearest - field->detents);
+}
+
+void editMasterTube (MasterBusParams& params, int index, float value)
+{
+    if (! std::isfinite (value)) return;
+    if (index == kParamBypass)
+    {
+        params.eqEnabled.store (value < 0.5f, std::memory_order_release);
+        return;
+    }
+
+    if (index == kParamTubeEqMidEnabled)
+    {
+        const bool on = value >= 0.5f;
+       #if ! DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
+        if (on)
+            params.eqMidIn.store (true, std::memory_order_relaxed);
+       #endif
+        params.eqMidEnabled.store (on, std::memory_order_relaxed);
+    }
+   #if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
+    else if (index == kParamTubeEqMidIn)
+    {
+        params.eqMidIn.store (value >= 0.5f, std::memory_order_relaxed);
+    }
+   #endif
+    else
+    {
+        const auto* field = masterTubeField (index);
+        if (field == nullptr) return;
+        const auto& spec = kMqParams[index];
+        const float bounded = std::clamp (value, spec.min, spec.max);
+        const float stored = field->detents != nullptr ? field->detents[std::lround (bounded)] : bounded;
+        (params.*field->atom).store (stored, std::memory_order_relaxed);
+    }
+    params.eqEnabled.store (true, std::memory_order_release);
+}
+#endif
+
 
 } // namespace
 
@@ -374,7 +310,7 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     // ballistics applied to the linear RMS amplitudes. Two needles (L + R).
     vuMeter = std::make_unique<AnalogVuMeter> (
         &params.meterPostMasterRmsL, &params.meterPostMasterRmsR);
-    vuMeter->setRichStyle (true);   // warm-cream photoreal face on the master only (bus meters stay plain)
+    vuMeter->setRichStyle (true);
     addAndMakeVisible (*vuMeter);
 
     // EQ + comp section toggles + their parameter knobs. program-EQ EQP-1A
@@ -385,7 +321,7 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     const auto pultecBlack = juce::Colour (0xff1a1a1c);
     const auto pultecCream = juce::Colour (0xfff0e8d0);
     const auto pultecGold  = pultecBlack;   // legacy variable name; now black
-    const auto compGold    = juce::Colour (0xff7da8c5);   // SSL G-bus comp powder blue (legacy var name)
+    const auto compFill    = juce::Colour (0xffa4aa9c);
 
     // Split EQ header: the status hitbox toggles bypass and the label opens
     // the editor. Right-clicking either side opens the section menu.
@@ -441,17 +377,9 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     addAndMakeVisible (eqLfBoost); addAndMakeVisible (eqLfAtten);
     addAndMakeVisible (eqHfBoost); addAndMakeVisible (eqHfAtten);
 
-    // HF Bandwidth lives in the popup editor only - set-once setup
-    // control. See MasterEqEditorPanel for the knob.
+    // HF Bandwidth is available in the Tube editor.
 
-    // Discrete Pultec-position freq pickers (LF FREQ, HF BOOST FREQ,
-    // HF ATTEN FREQ). Lists + format mirror MasterEqEditorPanel so the
-    // inline surface stays in lock-step with the popup.
-    // Stepped rotary knob - snaps to the discrete program-EQ position
-    // indices (0..N-1). textFromValueFunction maps the index back to
-    // the Hz / kHz string so the knob's textbox reads like a freq
-    // picker. Dragging the knob feels detent-like because the range
-    // step is 1 and JUCE rounds to the nearest integer.
+    // The strip and editor share the same frequency detents.
     auto setupStripFreqKnob = [this, armMasterEq, pultecBlack, pultecCream]
                                   (juce::Slider& k, const int* hz, int count,
                                    std::atomic<float>& atom)
@@ -470,7 +398,7 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
         {
             const int idx = jlimit (0, count - 1, (int) std::round (v));
             const int h = hz[idx];
-            return h >= 1000 ? juce::String (h / 1000) + " kHz"
+            return h >= 1000 ? juce::String (h / 1000) + "k"
                               : juce::String (h)        + " Hz";
         };
         // Initial value: nearest discrete index for the stored atom Hz.
@@ -502,37 +430,22 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     eqHfBoostFreqKnob.setTooltip ("program-EQ HF boost frequency (3/4/5/8/10/12/16 kHz). Detent-snapped.");
     eqHfAttenFreqKnob.setTooltip ("program-EQ HF attenuate frequency (5/10/20 kHz). Detent-snapped.");
 
-    // Inline now shows the full program-EQ surface (mirrors the popup editor):
-    // Row 1 = 4 gain knobs, Row 2 = LF FREQ / HF BANDWIDTH / HF BOOST FREQ
-    // / HF ATTEN FREQ, Row 3 = OUT centred. The "FREQS..." button is gone.
-    styleSmallLabel (eqLfBoostLabel, "LF BOOST", pultecCream);
-    styleSmallLabel (eqLfAttenLabel, "LF ATTEN", pultecCream);
-    styleSmallLabel (eqHfBoostLabel, "HF BOOST", pultecCream);
-    // U+2212 minus. Construct via CharPointer_UTF8 - juce::String's const char*
-    // ctor uses the system locale, which mangles UTF-8 into garbage on Linux
-    // ("HFâ\x88\x92" instead of "HF−").
-    styleSmallLabel (eqHfAttenLabel,
-                      juce::String (juce::CharPointer_UTF8 ("HF\xe2\x88\x92 ATTEN")),
-                      pultecCream);
-    styleSmallLabel (eqLfFreqLabel,      "LF FREQ",       pultecCream);
-    styleSmallLabel (eqHfBoostFreqLabel, "HF BOOST FREQ", pultecCream);
-    styleSmallLabel (eqHfAttenFreqLabel,
-                      juce::String (juce::CharPointer_UTF8 ("HF\xe2\x88\x92 ATTEN FREQ")),
-                      pultecCream);
+    styleSmallLabel (eqLfBoostLabel,     "LF BOOST", pultecCream);
+    styleSmallLabel (eqLfAttenLabel,     "LF ATTEN", pultecCream);
+    styleSmallLabel (eqLfFreqLabel,      "LF FREQ",  pultecCream);
+    styleSmallLabel (eqHfBoostLabel,     "HF BST",   pultecCream);
+    styleSmallLabel (eqHfAttenLabel,     "HF CUT",   pultecCream);
+    styleSmallLabel (eqHfBoostFreqLabel, "+ FREQ",   pultecCream);
+    styleSmallLabel (eqHfAttenFreqLabel, "- FREQ",   pultecCream);
     addAndMakeVisible (eqLfBoostLabel); addAndMakeVisible (eqLfAttenLabel);
     addAndMakeVisible (eqHfBoostLabel); addAndMakeVisible (eqHfAttenLabel);
     addAndMakeVisible (eqLfFreqLabel);
     addAndMakeVisible (eqHfBoostFreqLabel);
     addAndMakeVisible (eqHfAttenFreqLabel);
 
-    // Comp section. The split header matches the bus + channel strips; the
-    // processor remains a fixed SSL-style glue topology.
-    //   - CompMeterStrip on the LEFT (triangle-handle threshold, IN bar
-    //     + dB scale + GR bar). Threshold drag writes bus_threshold.
-    //   - Knob grid (RAT / MAK on top, ATK / REL on bottom) on the
-    //     RIGHT. The standalone THR knob is gone.
     compHeaderBtn = std::make_unique<SplitModuleButton> ("COMP");
     compHeaderBtn->setFramed (false);
+    compHeaderBtn->setCompressorFace (CompressorFace::bus);
     compHeaderBtn->setCallbacks (
         [this] { return ! params.compEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -588,15 +501,13 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     compMeter->setHandleOnRight (true);
     addAndMakeVisible (compMeter.get());
 
-    // RAT / ATK / REL / MAK are Multi-Comp 2's Bus-mode controls: each travels
-    // the plug-in's host range (ratio, attack and release by step), returns to
-    // the plug-in's default on double-click and reads as the plug-in prints the
-    // value. Moving one leaves the engage switch as it is.
-    const auto bindCompKnob = [this, compGold] (auto& knob, CompParamId id, const std::string& tooltip)
+    const auto bindCompKnob = [this, compFill] (auto& knob, auto& label, const char* caption,
+                                                CompParamId id, const std::string& tooltip)
     {
         const auto& spec = compParamSpec (id);
+        knob.getProperties().set ("dusk_compactValueText", true);
         styleSmallKnob (knob, spec.hostMin, spec.hostMax, spec.hostDefault, params.comp.get (id),
-                        compGold, "", 0);
+                        compFill, "", 0);
         knob.setRange (spec.hostMin, spec.hostMax, spec.integer ? 1.0 : 0.0);
         knob.setSkewFactor (1.0);
         knob.setDoubleClickReturnValue (true, spec.hostDefault);
@@ -613,20 +524,37 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
         knob.onValueChange = [this, &knob, id] { params.comp.set (id, (float) knob.getValue()); };
         knob.setTooltip (tooltip);
         knob.updateText();
+        styleSmallLabel (label, caption, compFill);
+        compHeaderBtn->styleCompressorKnob (knob, label);
     };
     const auto steps = [this] (CompParamId id) { return engine.compStepsText (CompStage::Bus, id, " / "); };
-    bindCompKnob (compRatio,   CompParamId::BusRatio,   "Master bus comp ratio (stepped: " + steps (CompParamId::BusRatio) + ").");
-    bindCompKnob (compAttack,  CompParamId::BusAttack,  "Master bus comp attack (stepped: " + steps (CompParamId::BusAttack) + ").");
-    bindCompKnob (compRelease, CompParamId::BusRelease, "Master bus comp release (stepped: " + steps (CompParamId::BusRelease) + ").");
-    bindCompKnob (compMakeup,  CompParamId::BusMakeup,
+    bindCompKnob (compRatio,   compRatLabel, "RAT", CompParamId::BusRatio,
+                  "Master bus comp ratio (stepped: " + steps (CompParamId::BusRatio) + ").");
+    SplitModuleButton::styleCompressorRatio (compRatio, compRatLabel);
+    bindCompKnob (compAttack,  compAtkLabel, "ATK", CompParamId::BusAttack,
+                  "Master bus comp attack (stepped: " + steps (CompParamId::BusAttack) + ").");
+    bindCompKnob (compRelease, compRelLabel, "REL", CompParamId::BusRelease,
+                  "Master bus comp release (stepped: " + steps (CompParamId::BusRelease) + ").");
+    bindCompKnob (compMakeup, compMakLabel, "MAK", CompParamId::BusMakeup,
                   "Master bus comp make-up gain ("
                       + engine.compStepsText (CompStage::Bus, CompParamId::BusMakeup, " to ")
                       + "). Double-click for "
                       + engine.compValueText (CompStage::Bus, CompParamId::BusMakeup,
                                               compParamSpec (CompParamId::BusMakeup).hostDefault)
                       + "; Shift-drag for fine.");
-    for (auto* k : { &compRatio, &compAttack, &compRelease, &compMakeup })
-        k->setColour (juce::Slider::thumbColourId, juce::Colours::white);
+    auto& threshold = compHeaderBtn->addCompressorPrimary (*this);
+    bindCompKnob (threshold.knob, threshold.label, "THRESH", CompParamId::BusThreshold,
+                  "Master compressor threshold. Double-click returns to the default.");
+    threshold.knob.setTitle ("Master compressor threshold");
+    threshold.knob.onValueChange = [this, &knob = threshold.knob]
+    {
+        params.comp.set (CompParamId::BusThreshold, (float) knob.getValue());
+        if (! knob.returningToDefault())
+        {
+            params.compEnabled.store (true, std::memory_order_relaxed);
+            compHeaderBtn->refresh();
+        }
+    };
 
     addAndMakeVisible (compRatio);    addAndMakeVisible (compAttack);
     addAndMakeVisible (compRelease);  addAndMakeVisible (compMakeup);
@@ -642,6 +570,7 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
         },
         [this] { openEqEditorPopup(); },
         [this] { showEqSectionMenu(); });
+    compCompactButton.setCompressorFace (CompressorFace::bus);
     compCompactButton.setCallbacks (
         [this] { return ! params.compEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -656,10 +585,6 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     addChildComponent (eqCompactButton);
     addChildComponent (compCompactButton);
 
-    styleSmallLabel (compRatLabel, "RAT", compGold);
-    styleSmallLabel (compAtkLabel, "ATK", compGold);
-    styleSmallLabel (compRelLabel, "REL", compGold);
-    styleSmallLabel (compMakLabel, "MAK", compGold);
     addAndMakeVisible (compRatLabel); addAndMakeVisible (compAtkLabel);
     addAndMakeVisible (compRelLabel); addAndMakeVisible (compMakLabel);
 
@@ -676,7 +601,6 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     tapeButton.setTooltip ("Click the light to bypass/engage tape; click TAPE to open the editor; right-click for the TAPE menu.");
     addChildComponent (tapeButton);
 
-    // Expanded TAPE matches the same split-button treatment.
     tapeHeaderBtn = std::make_unique<SplitModuleButton> ("TAPE");
     tapeHeaderBtn->setFramed (false);
     tapeHeaderBtn->setCallbacks (
@@ -690,6 +614,7 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
         [this] { showTapeSectionMenu(); });
     tapeHeaderBtn->setTooltip ("Click the light to bypass/engage tape; click TAPE to open the editor; right-click for the TAPE menu.");
     addAndMakeVisible (tapeHeaderBtn.get());
+    initTapeControls();
 
     faderSlider.setRange (ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1);
     faderSlider.setSkewFactorFromMidPoint (-12.0);
@@ -798,6 +723,9 @@ MasterStripComponent::~MasterStripComponent()
     stopTimer();
     recordFader (false, 0.0f);
    #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (eqEditor != nullptr)
+        eqEditor->shutdown();
+    eqEditorDim.reset();
     if (tapeEditor != nullptr)
         tapeEditor->shutdown();
     tapeEditorDim.reset();
@@ -805,6 +733,318 @@ MasterStripComponent::~MasterStripComponent()
         compEditor->shutdown();
     compEditorDim.reset();
    #endif
+}
+
+void MasterStripComponent::initTapeControls()
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    auto& plugin = engine.getMasterBus().getTape().plugin();
+    const auto& descriptors = plugin.params();
+    const auto find = [&descriptors] (const char* symbol, bool output = false)
+    {
+        const auto it = std::find_if (descriptors.begin(), descriptors.end(), [=] (const auto& p)
+        {
+            return p.symbol == symbol && p.isOutput == output && ! p.isHidden;
+        });
+        return it == descriptors.end() ? -1 : static_cast<int> (it - descriptors.begin());
+    };
+    tapeInputParam   = find ("inputGain");
+    tapeOutputParam  = find ("outputGain");
+    tapeMachineParam = find ("tapeMachine");
+    tapeLinkParam    = find ("autoComp");
+    tapeEditorVuL    = find ("vuL", true);
+    tapeEditorVuR    = find ("vuR", true);
+    tapeSpeedParam   = find ("tapeSpeed");
+    tapeBiasParam    = find ("bias");
+    tapeAutoBiasParam = find ("autoCal");
+    if (std::min ({ tapeInputParam, tapeOutputParam, tapeMachineParam, tapeLinkParam,
+                   tapeSpeedParam, tapeBiasParam, tapeAutoBiasParam }) < 0)
+        return;
+
+    const auto& machine = descriptors[static_cast<std::size_t> (tapeMachineParam)];
+    if (machine.enumValues.size() != 2) return;
+    const auto& speed = descriptors[static_cast<std::size_t> (tapeSpeedParam)];
+    if (speed.enumValues.empty() || speed.enumLabels.size() != speed.enumValues.size())
+        return;
+
+    const TapeColour ink (0xff282824);
+    const auto bindDial = [&] (auto& slider, auto& label, int index, const char* caption,
+                               const char* title, const char* id)
+    {
+        const auto& spec = descriptors[static_cast<std::size_t> (index)];
+        const bool isBias = index == tapeBiasParam;
+        const auto textBoxPosition = slider.getTextBoxPosition();
+        styleSmallKnob (slider, spec.minValue, spec.maxValue, spec.defaultValue, spec.defaultValue,
+                        tapeAccent (false), "", isBias ? 0 : 1);
+        slider.setLookAndFeel (&tapeModuleStyle());
+        slider.setTextBoxStyle (textBoxPosition, false, 48, 11);
+        slider.setColour (std::decay_t<decltype (slider)>::textBoxTextColourId, ink);
+        using String = std::decay_t<decltype (label.getText())>;
+        slider.textFromValueFunction = [this, &plugin, index, isBias, neutral = spec.defaultValue,
+                                         unit = spec.unit] (double value) -> String
+        {
+            if (isBias)
+            {
+                if (params.tape.autoCal.load (std::memory_order_relaxed)) return "AUTO";
+                const auto offset = static_cast<int> (std::lround (value - neutral));
+                return String (offset > 0 ? "+" : "") + String (offset) + "%";
+            }
+            char formatted[64] {};
+            if (plugin.getParameterValueText (static_cast<std::uint32_t> (index),
+                                              static_cast<float> (value), formatted, sizeof formatted))
+                return formatted;
+            return String (value, 1) + " " + unit;
+        };
+        slider.valueFromTextFunction = [&plugin, &slider, index, isBias, neutral = spec.defaultValue]
+                                        (const auto& text) -> double
+        {
+            float value = 0.0f;
+            const auto input = text.toStdString();
+            if (! isBias
+                && plugin.getParameterValueFromText (static_cast<std::uint32_t> (index), input.c_str(), value)
+                && std::isfinite (value))
+                return value;
+            char* end = nullptr;
+            const double parsed = std::strtod (input.c_str(), &end);
+            return end != input.c_str() && std::isfinite (parsed) ? parsed + (isBias ? neutral : 0.0)
+                                                                 : slider.getValue();
+        };
+        slider.onValueChange = [this, &slider, index]
+        {
+            editTapeControl (index, static_cast<float> (slider.getValue()));
+        };
+        slider.setTitle (title);
+        slider.setTooltip (title);
+        slider.setComponentID (id);
+        slider.updateText();
+        styleSmallLabel (label, caption, ink);
+        tapeControls.addAndMakeVisible (slider);
+        tapeControls.addAndMakeVisible (label);
+    };
+    bindDial (tapeInput, tapeInputLabel, tapeInputParam, "INPUT", "Tape input gain", "master-tape-input");
+    bindDial (tapeOutput, tapeOutputLabel, tapeOutputParam, "OUTPUT", "Tape output gain", "master-tape-output");
+    bindDial (tapeBias, tapeBiasLabel, tapeBiasParam, "BIAS", "Tape bias", "master-tape-bias");
+
+    tapeGainLink.setLookAndFeel (&tapeModuleStyle());
+    tapeGainLink.setClickingTogglesState (true);
+    tapeGainLink.setColour (decltype (tapeGainLink)::buttonOnColourId, tapeAccent (false));
+    tapeGainLink.setTitle ("Tape gain link");
+    tapeGainLink.setComponentID ("master-tape-link");
+    tapeGainLink.setTooltip ("Link input and output gain in opposite directions.");
+    tapeGainLink.onClick = [this]
+    {
+        editTapeControl (tapeLinkParam, tapeGainLink.getToggleState() ? 1.0f : 0.0f);
+    };
+    tapeControls.addAndMakeVisible (tapeGainLink);
+
+    const auto bindMachine = [&] (auto& button, bool american, const char* title, const char* id)
+    {
+        SplitModuleButton::styleEqModeButton (button);
+        button.setTitle (title);
+        button.setTooltip (title);
+        button.setComponentID (id);
+        button.onClick = [this, value = machine.enumValues[american ? 1u : 0u]]
+        {
+            editTapeControl (tapeMachineParam, value);
+        };
+        tapeControls.addAndMakeVisible (button);
+    };
+    bindMachine (tapeSwiss, false, "Swiss tape machine", "master-tape-swiss");
+    bindMachine (tapeAmerican, true, "American tape machine", "master-tape-american");
+
+    for (std::size_t i = 0; i < speed.enumLabels.size(); ++i)
+    {
+        const auto& label = speed.enumLabels[i];
+        const int id = static_cast<int> (i) + 1;
+        const auto suffix = label.find (" IPS");
+        tapeSpeed.addItem (label.substr (0, suffix), id);
+        if (label == "3.75 IPS") tapeSlowSpeedId = id;
+        if (label == "15 IPS") tapeDefaultSpeedId = id;
+    }
+    tapeSpeed.setColour (DuskComboBox::backgroundColourId, TapeColour (0xffdedcd7));
+    tapeSpeed.setColour (DuskComboBox::textColourId, ink);
+    tapeSpeed.setColour (DuskComboBox::arrowColourId, ink);
+    tapeSpeed.setColour (DuskComboBox::outlineColourId, TapeColour (0xff77736c));
+    tapeSpeed.setTitle ("Tape speed in inches per second");
+    tapeSpeed.setTooltip ("15* means the Swiss deck is running at 15 IPS while 3.75 IPS is stored.");
+    tapeSpeed.setComponentID ("master-tape-speed");
+    tapeSpeed.onChange = [this, &speed]
+    {
+        const int id = tapeSpeed.getSelectedId();
+        if (id > 0 && tapeSpeed.isItemEnabled (id))
+            editTapeControl (tapeSpeedParam, speed.enumValues[static_cast<std::size_t> (id - 1)]);
+    };
+    styleSmallLabel (tapeSpeedLabel, "SPEED (IPS)", ink);
+    tapeControls.addAndMakeVisible (tapeSpeed);
+    tapeControls.addAndMakeVisible (tapeSpeedLabel);
+
+    using TapeButton = decltype (tapeAutoBias);
+    tapeAutoBias.setClickingTogglesState (true);
+    tapeAutoBias.setColour (TapeButton::buttonColourId, TapeColour (0xffd5d4ce));
+    tapeAutoBias.setColour (TapeButton::buttonOnColourId, tapeAccent (false).darker (0.24f));
+    tapeAutoBias.setColour (TapeButton::textColourOffId, ink);
+    tapeAutoBias.setColour (TapeButton::textColourOnId, TapeColour (0xfff7f5f0));
+    tapeAutoBias.setTitle ("Tape automatic bias");
+    tapeAutoBias.setComponentID ("master-tape-auto-bias");
+    tapeAutoBias.setTooltip ("Set bias automatically from the tape type and speed.");
+    tapeAutoBias.onClick = [this]
+    {
+        editTapeControl (tapeAutoBiasParam, tapeAutoBias.getToggleState() ? 1.0f : 0.0f);
+    };
+    tapeControls.addAndMakeVisible (tapeAutoBias);
+
+    tapeVuL = std::make_unique<AnalogVuMeter> (&tapeRecordLevelL);
+    tapeVuR = std::make_unique<AnalogVuMeter> (&tapeRecordLevelR);
+    for (auto* meter : { tapeVuL.get(), tapeVuR.get() })
+    {
+        // Tape Machine 2 uses a rectified envelope and a -12 dBFS sine at 0 VU.
+        meter->setReferenceLevelDb (-15.92f);
+        meter->setRichStyle (true);
+        meter->setTapeMachineFace (true);
+        tapeControls.addAndMakeVisible (*meter);
+    }
+    tapeVuL->setComponentID ("master-tape-record-l");
+    tapeVuR->setComponentID ("master-tape-record-r");
+    addChildComponent (tapeControls);
+
+    tapeExpandButton.setTitle ("Show tape controls");
+    tapeExpandButton.setTooltip ("Show tape controls");
+    tapeExpandButton.setComponentID ("master-tape-expand");
+    tapeExpandButton.onClick = [this]
+    {
+        tapeExpanded = ! tapeExpanded;
+        resized();
+        repaint();
+    };
+    addChildComponent (tapeExpandButton);
+   #endif
+}
+
+ #if DUSKSTUDIO_HAS_DUSK_DSP
+void MasterStripComponent::editTapeControl (int index, float value)
+{
+    if (index < 0 || ! std::isfinite (value)) return;
+    auto& tape = engine.getMasterBus().getTape();
+    if (index == tapeBiasParam && tape.sessionValue (params, tapeAutoBiasParam) > 0.5f)
+        return;
+    if (index == tapeOutputParam && tape.sessionValue (params, tapeLinkParam) > 0.5f)
+        tape.setSessionValue (params, tapeInputParam, -value);
+    else
+        tape.setSessionValue (params, index, value);
+    params.tapeEnabled.store (true, std::memory_order_relaxed);
+    syncTapeControls();
+}
+ #endif
+
+void MasterStripComponent::syncTapeControls()
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (! tapeControls.isVisible()) return;
+    auto& tape = engine.getMasterBus().getTape();
+    const auto read = [&] (int index) { return tape.sessionValue (params, index); };
+    const auto recordLevel = tapeRecordLevels();
+    tapeRecordLevelL.store (recordLevel[0], std::memory_order_relaxed);
+    tapeRecordLevelR.store (recordLevel[1], std::memory_order_relaxed);
+    tapeVuL->showStateChanged();
+    tapeVuR->showStateChanged();
+
+    const float input = read (tapeInputParam);
+    const bool linked = read (tapeLinkParam) > 0.5f;
+    if (! tapeInput.isMouseButtonDown())
+        tapeInput.setValue (input, dontSendNotification);
+    if (! tapeOutput.isMouseButtonDown())
+        tapeOutput.setValue (linked ? -input : read (tapeOutputParam), dontSendNotification);
+    tapeGainLink.setToggleState (linked, dontSendNotification);
+
+    const bool automaticBias = read (tapeAutoBiasParam) > 0.5f;
+    if (automaticBias || ! tapeBias.isMouseButtonDown())
+        tapeBias.setValue (read (tapeBiasParam), dontSendNotification);
+    if (tapeBias.isEnabled() == automaticBias)
+    {
+        tapeBias.setEnabled (! automaticBias);
+        tapeBias.updateText();
+    }
+    tapeAutoBias.setToggleState (automaticBias, dontSendNotification);
+
+    const auto& choices = tape.plugin().params()[static_cast<std::size_t> (tapeMachineParam)].enumValues;
+    const bool american = std::abs (read (tapeMachineParam) - choices[1]) < 0.01f;
+    if (tapeAmerican.getToggleState() != american || tapeSwiss.getToggleState() == american)
+    {
+        tapeSwiss.setToggleState (! american, dontSendNotification);
+        tapeAmerican.setToggleState (american, dontSendNotification);
+        const auto accent = tapeAccent (american);
+        tapeInput.setColour (decltype (tapeInput)::rotarySliderFillColourId, accent);
+        tapeOutput.setColour (decltype (tapeOutput)::rotarySliderFillColourId, accent);
+        tapeBias.setColour (decltype (tapeBias)::rotarySliderFillColourId, accent);
+        tapeGainLink.setColour (decltype (tapeGainLink)::buttonOnColourId, accent);
+        tapeAutoBias.setColour (decltype (tapeAutoBias)::buttonOnColourId, accent.darker (0.24f));
+    }
+    if (tapeSlowSpeedId > 0 && tapeSpeed.isItemEnabled (tapeSlowSpeedId) != american)
+        tapeSpeed.setItemEnabled (tapeSlowSpeedId, american);
+    const auto& speeds = tape.plugin().params()[static_cast<std::size_t> (tapeSpeedParam)].enumValues;
+    const float rawSpeed = read (tapeSpeedParam);
+    const auto selected = std::find_if (speeds.begin(), speeds.end(), [rawSpeed] (float value)
+    {
+        return std::abs (value - rawSpeed) < 0.01f;
+    });
+    const auto speedId = selected == speeds.end() ? 0 : static_cast<int> (selected - speeds.begin()) + 1;
+    if (! american && speedId > 0 && speedId == tapeSlowSpeedId && tapeDefaultSpeedId > 0)
+    {
+        const auto effectiveSpeed = tapeSpeed.getItemText (tapeDefaultSpeedId - 1) + "*";
+        if (tapeSpeed.getText() != effectiveSpeed)
+            tapeSpeed.setText (effectiveSpeed, dontSendNotification);
+    }
+    else
+        tapeSpeed.setSelectedId (speedId, dontSendNotification);
+   #endif
+}
+
+std::array<float, 2> MasterStripComponent::tapeRecordLevels() const noexcept
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (params.tapeEnabled.load (std::memory_order_relaxed))
+        return builtin::tapeMachineInputVu (engine.getMasterBus().getTape().plugin());
+   #endif
+    return {};
+}
+
+void MasterStripComponent::layoutTapeControls()
+{
+    auto body = tapeControls.getLocalBounds().reduced (8, 3);
+    auto deck = body.removeFromTop (kTapeDeckRowHeight);
+    tapeSwiss.setBounds (deck.removeFromLeft (deck.getWidth() / 2).reduced (1, 0));
+    tapeAmerican.setBounds (deck.reduced (1, 0));
+    body.removeFromTop (3);
+
+    auto settings = body.removeFromBottom (kTapeSettingsRowHeight);
+    const int deficit = kTapeBodyHeight - tapeControls.getHeight();
+    auto meters = body.removeFromTop (37 - deficit);
+    const int width = (meters.getWidth() - 6) / 2;
+    const auto leftMeter = meters.removeFromLeft (width);
+    tapeVuL->setBounds (leftMeter);
+    tapeVuL->setCompactScale (width < 88);
+    meters.removeFromLeft (6);
+    tapeVuR->setBounds (meters);
+    tapeVuR->setCompactScale (meters.getWidth() < 88);
+    body.removeFromTop (3);
+    const int dialWidth = body.getWidth() / 3;
+    const auto layoutGain = [] (auto cell, auto& knob, auto& label)
+    {
+        label.setBounds (cell.removeFromTop (11));
+        knob.setBounds (cell);
+    };
+    layoutGain (body.removeFromLeft (dialWidth), tapeInput, tapeInputLabel);
+    layoutGain (body.removeFromLeft (dialWidth), tapeBias, tapeBiasLabel);
+    layoutGain (body, tapeOutput, tapeOutputLabel);
+
+    static constexpr int kLinkWidth = 24;
+    const int speedWidth = std::min (84, (settings.getWidth() - kLinkWidth) * 3 / 5);
+    auto speed = settings.removeFromLeft (speedWidth);
+    auto link = settings.removeFromLeft (kLinkWidth).reduced (1, 0);
+    tapeSpeedLabel.setBounds (speed.removeFromTop (11));
+    tapeSpeed.setBounds (speed);
+    tapeGainLink.setBounds (link.removeFromBottom (speed.getHeight()));
+    tapeAutoBias.setBounds (settings.reduced (1, 0).removeFromBottom (speed.getHeight()));
 }
 
 void MasterStripComponent::timerCallback()
@@ -852,6 +1092,7 @@ void MasterStripComponent::syncShownView()
 {
     if (vuMeter != nullptr) vuMeter->showStateChanged();
     if (compMeter != nullptr) compMeter->showStateChanged();
+    syncTapeControls();
 
     // Compact-mode button illumination - same grammar as bus + channel
     // strips. EQ + COMP pills light up when their corresponding
@@ -950,6 +1191,22 @@ void MasterStripComponent::syncShownView()
         (void) eqOn;
     }
     if (compHeaderBtn != nullptr) compHeaderBtn->refresh();
+    const float reduction = params.meterGrDb.load (std::memory_order_relaxed);
+    if (compactMode)
+        compCompactButton.setCompressorReduction (reduction);
+    else if (compHeaderBtn != nullptr)
+    {
+        std::optional<float> needleDb;
+       #if DUSKSTUDIO_HAS_DUSK_DSP
+        auto& stage = engine.getMasterBus().getCompressor();
+        needleDb = readCompressorNeedle (CompressorFace::bus, builtin::multiComp2Instance (stage.plugin()));
+       #endif
+        if (compHeaderBtn->setCompressorReduction (reduction, std::nullopt, needleDb))
+        {
+            countGatedRepaint();
+            compHeaderBtn->repaintCompressorReading (*this, compArea);
+        }
+    }
     // Cross-surface sync: when the popup EQ editor mutates an atom, the
     // inline knob / combo lags until something else triggers a repaint.
     // Poll every atom against the inline widget and snap if the values
@@ -1085,22 +1342,28 @@ void MasterStripComponent::paint (juce::Graphics& g)
         // No section captions / vertical separator - single-column
         // stacked layout (see resized() for the row breakdown).
     }
-    if (! compArea.isEmpty())
+    if (! compArea.isEmpty() && compHeaderBtn != nullptr && g.clipRegionIntersects (compArea))
+        compHeaderBtn->paintCompressorFace (g, compArea);
+    if (! tapeArea.isEmpty() && g.clipRegionIntersects (tapeArea))
     {
-        // SSL G-bus comp chassis - near-black with powder-blue accent.
-        g.setColour (juce::Colour (0xff0a0a0a));
-        g.fillRoundedRectangle (compArea.toFloat(), 3.0f);
-        g.setColour (juce::Colour (0xff7da8c5).withAlpha (0.40f));
-        g.drawRoundedRectangle (compArea.toFloat().reduced (0.5f), 3.0f, 0.8f);
-    }
-    if (! tapeArea.isEmpty())
-    {
-        // Warm tape-deck chassis (TEAC/Studer brown) + amber accent. The inset
-        // split button leaves the band visible around it, as in EQ and COMP.
-        g.setColour (juce::Colour (0xff261d12));
-        g.fillRoundedRectangle (tapeArea.toFloat(), 3.0f);
-        g.setColour (juce::Colour (0xffd0a060).withAlpha (0.45f));
-        g.drawRoundedRectangle (tapeArea.toFloat().reduced (0.5f), 3.0f, 0.8f);
+        const auto panel = tapeArea.toFloat();
+        const int railHeight = tapeControls.isVisible()
+            ? kTapeHeaderHeight + kTapeDeckRowHeight + 5 : kTapeHeaderHeight;
+        const auto rail = panel.withHeight (static_cast<float> (railHeight));
+        g.setGradientFill (TapeGradient (TapeColour (0xffd6d4ce), panel.getX(), panel.getY(),
+                                        TapeColour (0xffa7a5a0), panel.getX(), panel.getBottom(), false));
+        g.fillRoundedRectangle (panel, 3.0f);
+        for (int y = tapeArea.getY() + railHeight + 3; y < tapeArea.getBottom() - 2; y += 3)
+        {
+            g.setColour (TapeColour (0x16727270));
+            g.drawHorizontalLine (y, panel.getX() + 2.0f, panel.getRight() - 2.0f);
+            g.setColour (TapeColour (0x26f6f5ef));
+            g.drawHorizontalLine (y + 1, panel.getX() + 2.0f, panel.getRight() - 2.0f);
+        }
+        g.setColour (TapeColour (0xff242528));
+        g.fillRoundedRectangle (rail.reduced (1.0f), 2.5f);
+        g.setColour (TapeColour (0xffededdf).withAlpha (0.72f));
+        g.drawRoundedRectangle (panel.reduced (0.6f), 2.5f, 0.8f);
     }
 
     // Stereo LED meter - two vertical bars (L | R) inside meterArea.
@@ -1236,7 +1499,15 @@ void MasterStripComponent::setCompactMode (bool compact)
     eqLfFreqKnob     .setVisible (sec);  eqLfFreqLabel     .setVisible (sec);
     eqHfBoostFreqKnob.setVisible (sec);  eqHfBoostFreqLabel.setVisible (sec);
     eqHfAttenFreqKnob.setVisible (sec);  eqHfAttenFreqLabel.setVisible (sec);
-    if (compHeaderBtn != nullptr) compHeaderBtn->setVisible (sec);
+    if (compHeaderBtn != nullptr)
+    {
+        compHeaderBtn->setVisible (sec);
+        if (auto* threshold = compHeaderBtn->compressorPrimary())
+        {
+            threshold->knob.setVisible (sec);
+            threshold->label.setVisible (sec);
+        }
+    }
     compRatio   .setVisible (sec);  compRatLabel.setVisible (sec);
     compAttack  .setVisible (sec);  compAtkLabel.setVisible (sec);
     compRelease .setVisible (sec);  compRelLabel.setVisible (sec);
@@ -1267,11 +1538,8 @@ void MasterStripComponent::resized()
     // enough to not steal noticeable layout room.
     auto area = getLocalBounds().reduced (6);
     area.removeFromTop (6);
-    {
-        auto headerRow = area.removeFromTop (22);
-        nameLabel.setBounds (headerRow);
-    }
-    area.removeFromTop (6);
+    nameLabel.setBounds (area.removeFromTop (20));
+    area.removeFromTop (3);
 
     // Bottom row: M / STEREO / Auto compressed onto a single 24 px row
     // (was 24+2+16+4 = 46 px). Frees ~22 px for the fader.
@@ -1284,62 +1552,36 @@ void MasterStripComponent::resized()
         area.removeFromBottom (4);
     }
 
-    // Analog VU meter at the top - same proportions as the bus strips so the
-    // meter row reads consistently across the console. Width matches the
-    // EQ/COMP/TAPE pill row below (reduced(4,0)) so they line up; the dial
-    // inside is aspect-locked and centres, so the box can take the pill width
-    // without the dial distorting. Height shrinks in compact mode (TIMELINE
-    // tape strip expanded) so the fader stack keeps its room.
+    const auto vuBounds = SplitModuleButton::outputVuBounds (area, compactVu);
     if (vuMeter != nullptr)
-    {
-        const int stripW = area.getWidth();
-        const int heightDriver = compactVu ? stripW * 6 / 12 : stripW * 7 / 12;
-        const int minH = compactVu ? 36 : 40;
-        const int vuH  = std::max (minH, heightDriver);
-        const int vuW  = std::max (1, stripW - 8);
-        auto slot = area.removeFromTop (vuH);
-        vuMeter->setBounds (slot.withSizeKeepingCentre (vuW, vuH));
-        area.removeFromTop (4);
-    }
-
-    // 26 px rotary diameter (matches channel strip) + 14 px textbox below.
-    constexpr int kKnobDia    = 26;
-    constexpr int kTextBoxH   = 14;
-    constexpr int kKnobBlockH = kKnobDia + kTextBoxH + 2;   // 42
+        vuMeter->setBounds (vuBounds);
 
     if (compactMode)
     {
-        constexpr int kCompactBtnH = 20;
-        eqCompactButton.setBounds (area.removeFromTop (kCompactBtnH).reduced (4, 0));
-        eqArea = juce::Rectangle<int>();
+        eqCompactButton.setBounds (area.removeFromTop (20).reduced (4, 0));
+        eqArea = {};
         area.removeFromTop (4);
-        compCompactButton.setBounds (area.removeFromTop (kCompactBtnH).reduced (4, 0));
-        compArea = juce::Rectangle<int>();
+        const int compHeight = SplitModuleButton::compactCompressorHeight (area.getWidth() - 8);
+        compCompactButton.setBounds (area.removeFromTop (compHeight).reduced (4, 0));
+        compArea = {};
         area.removeFromTop (6);
     }
     else
     {
-    // EQ section: 3-row stack mirroring the Pultec's grouped sections. The HF
-    // controls split across two 2-cell rows (instead of one 4-cell row) so
-    // each cell stays wide enough for the full "HF BOOST FREQ" / "HF− ATTEN
-    // FREQ" labels even at a much narrower strip width. HF Bandwidth lives in
-    // the popup editor only (set-once setup control).
-    //   Row 1:  LF BOOST | LF ATTEN | LF FREQ   (3 equal cells)
-    //   Row 2:  HF BOOST | HF BOOST FREQ        (2 equal cells)
-    //   Row 3:  HF− ATTEN | HF− ATTEN FREQ      (2 equal cells)
     {
-        constexpr int kRowGap     = 4;
-        constexpr int kBandRowH   = 10 + kKnobBlockH;   // 52
-        constexpr int kEqSectionH = 20 + 2 + 3 * kBandRowH + 2 * kRowGap;
+        static constexpr int kCaptionH   = 10;
+        static constexpr int kKnobBlockH = 38;
+        static constexpr int kRowGap     = 2;
+        static constexpr int kEqSectionH = 20 + 2 + 2 * (kCaptionH + kKnobBlockH) + kRowGap;
         eqArea = area.removeFromTop (kEqSectionH);
+        area.removeFromTop (3);
         auto s = eqArea;
         if (eqHeaderBtn != nullptr) eqHeaderBtn->setBounds (s.removeFromTop (20).reduced (4, 0));
         else                         s.removeFromTop (20);
         s.removeFromTop (2);
 
-        // Row 1: LF BOOST | LF ATTEN | LF FREQ (3 equal cells).
         {
-            auto lbl  = s.removeFromTop (10);
+            auto lbl  = s.removeFromTop (kCaptionH);
             auto knob = s.removeFromTop (kKnobBlockH);
             const int colW = lbl.getWidth() / 3;
             eqLfBoostLabel.setBounds (lbl .removeFromLeft (colW));
@@ -1351,79 +1593,77 @@ void MasterStripComponent::resized()
             s.removeFromTop (kRowGap);
         }
 
-        // Row 2: HF BOOST | HF BOOST FREQ (2 equal cells).
         {
-            auto lbl  = s.removeFromTop (10);
+            auto lbl  = s.removeFromTop (kCaptionH);
             auto knob = s.removeFromTop (kKnobBlockH);
-            const int colW = lbl.getWidth() / 2;
+            const int colW = lbl.getWidth() / 4;
             eqHfBoostLabel     .setBounds (lbl .removeFromLeft (colW));
-            eqHfBoostFreqLabel .setBounds (lbl);
+            eqHfBoostFreqLabel .setBounds (lbl .removeFromLeft (colW));
             eqHfBoost          .setBounds (knob.removeFromLeft (colW));
-            eqHfBoostFreqKnob  .setBounds (knob);
-            s.removeFromTop (kRowGap);
-        }
-
-        // Row 3: HF− ATTEN | HF− ATTEN FREQ (2 equal cells).
-        {
-            auto lbl  = s.removeFromTop (10);
-            auto knob = s.removeFromTop (kKnobBlockH);
-            const int colW = lbl.getWidth() / 2;
+            eqHfBoostFreqKnob  .setBounds (knob.removeFromLeft (colW));
             eqHfAttenLabel     .setBounds (lbl .removeFromLeft (colW));
             eqHfAttenFreqLabel .setBounds (lbl);
             eqHfAtten          .setBounds (knob.removeFromLeft (colW));
             eqHfAttenFreqKnob  .setBounds (knob);
         }
     }
-    area.removeFromTop (4);
-
+    compArea = area.removeFromTop (SplitModuleButton::kCompressorFaceHeight);
+    if (compHeaderBtn != nullptr)
     {
-        constexpr int kCompKnobLabelH = 10;
-        constexpr int kCompKnobRowH   = kCompKnobLabelH + kKnobBlockH;
-
-        // Single-row COMP body (matches channel + bus strip grammar):
-        // 4 knobs (RAT / ATK / REL / MAK) across one row.
-        constexpr int kCompBodyH = kCompKnobRowH;
-        constexpr int kCompSectionH = 20 + 2 + kCompBodyH + 2;
-        compArea = area.removeFromTop (kCompSectionH);
-        auto s = compArea.reduced (4, 2);
-
-        auto headerRow = s.removeFromTop (20);
-        if (compHeaderBtn != nullptr) compHeaderBtn->setBounds (headerRow);
-        s.removeFromTop (2);
-
-        auto body = s.removeFromTop (kCompBodyH);
-
-        auto layoutCell = [&] (juce::Rectangle<int> cell,
-                                 juce::Slider& knob, juce::Label& label)
-        {
-            label.setBounds (cell.removeFromTop (kCompKnobLabelH));
-            knob.setBounds  (cell.getX(), cell.getY(), cell.getWidth(), kKnobBlockH);
-        };
-
-        const int colW = body.getWidth() / 4;
-        layoutCell (body.removeFromLeft (colW), compRatio,   compRatLabel);
-        layoutCell (body.removeFromLeft (colW), compAttack,  compAtkLabel);
-        layoutCell (body.removeFromLeft (colW), compRelease, compRelLabel);
-        layoutCell (body,                        compMakeup,  compMakLabel);
+        compHeaderBtn->setBounds (SplitModuleButton::compressorHeaderBounds (compArea));
+        if (auto* threshold = compHeaderBtn->compressorPrimary())
+            SplitModuleButton::layoutCompressorKnob (
+                SplitModuleButton::compressorControlCell (compArea, 0, 4), threshold->knob, threshold->label);
     }
+    SplitModuleButton::layoutCompressorKnob (
+        SplitModuleButton::compressorControlCell (compArea, 1, 4), compAttack, compAtkLabel);
+    SplitModuleButton::layoutCompressorKnob (
+        SplitModuleButton::compressorControlCell (compArea, 2, 4), compRelease, compRelLabel);
+    SplitModuleButton::layoutCompressorKnob (
+        SplitModuleButton::compressorControlCell (compArea, 3, 4), compMakeup, compMakLabel);
+    SplitModuleButton::layoutCompressorRatio (compArea, compRatio, compRatLabel);
     area.removeFromTop (6);
     } // end !compactMode EQ + COMP branch
 
-    // TAPE row swaps between equivalent compact and regular split buttons.
-    // Visibility is set in setCompactMode.
-    // Compact size matches the master EQ + COMP pills above
-    // (20h × reduced(4,0)) so the three-pill stack reads as one
-    // visual unit; the regular chassis adds a 2 px vertical inset.
-    const int tapeRowH = compactMode ? 20 : 24;
-    auto tapeRow = area.removeFromTop (tapeRowH);
-    // Regular mode: frame the TAPE header in its own chassis band (like EQ /
-    // COMP) so it reads as a distinct section, not part of the fader area
-    // below. Compact mode already has its framed button, so no band there.
-    tapeArea = compactMode ? juce::Rectangle<int>() : tapeRow;
-    auto buttonRow = compactMode ? tapeRow.reduced (4, 0)
-                                 : tapeRow.reduced (4, 2);
-    if (compactMode)                              tapeButton.setBounds (buttonRow);
-    else if (tapeHeaderBtn != nullptr)            tapeHeaderBtn->setBounds (buttonRow);
+    const int tapeRowH = compactMode ? 20 : kTapeHeaderHeight;
+    const auto tapeRow = area.removeFromTop (tapeRowH);
+    const bool hasTapeControls = ! compactMode && tapeVuL != nullptr;
+    // Leave room for the fader's scale, cap and numerical readout even when
+    // the strip is just above the automatic compact-mode threshold.
+    static constexpr int kMinFaderSpace = 145;
+    const int availableTapeHeight = area.getHeight() - kMinFaderSpace;
+    const bool canExpand = hasTapeControls && availableTapeHeight >= kMinTapeBodyHeight;
+    const bool expanded = canExpand && tapeExpanded;
+    tapeExpandButton.setVisible (hasTapeControls);
+    tapeExpandButton.setEnabled (canExpand);
+    tapeExpandButton.setButtonText (expanded ? "-" : "+");
+    tapeExpandButton.setTitle (expanded ? "Hide tape controls" : "Show tape controls");
+    tapeExpandButton.setTooltip (canExpand ? (expanded ? "Hide tape controls" : "Show tape controls")
+                                          : "Increase the strip height to show tape controls");
+    if (compactMode)
+    {
+        tapeArea = {};
+        tapeButton.setBounds (tapeRow.reduced (4, 0));
+    }
+    else if (tapeHeaderBtn != nullptr)
+    {
+        tapeArea = tapeRow;
+        auto header = tapeRow.reduced (4, 2);
+        static constexpr int kExpandWidth = 22;
+        if (hasTapeControls)
+            tapeExpandButton.setBounds (header.removeFromRight (kExpandWidth).reduced (1));
+        tapeHeaderBtn->setLabelCentreOffset (hasTapeControls ? kExpandWidth / 2 : 0);
+        tapeHeaderBtn->setBounds (header);
+        if (expanded)
+        {
+            const auto body = area.removeFromTop (std::min (kTapeBodyHeight, availableTapeHeight));
+            tapeArea = tapeArea.getUnion (body);
+            tapeControls.setBounds (body);
+            layoutTapeControls();
+        }
+    }
+    tapeControls.setVisible (expanded);
+    syncTapeControls();
 
     // Extra headroom below the tape row so the "GR" caption painted
     // above the gain-reduction meter doesn't collide with the gear
@@ -1437,10 +1677,7 @@ void MasterStripComponent::resized()
     // stays graphical - the GR LED bar communicates it without a number.
     outputPeakLabel.setVisible (true);
 
-    // Centred [fader | level meter | GR LED] cluster - fader-side grammar
-    // matching channel + bus strips, but centred in the (wider) master strip
-    // instead of right-pinned. Scale labels are drawn by paint() to the LEFT
-    // of the slider's track, with no separate carved column.
+    // Scale labels are painted to the left of the slider track, without a separate column.
     constexpr int kMeterW          = 16;
     constexpr int kGrLedW          = 20;
     constexpr int kMeterToGrGap    = 1;
@@ -1558,7 +1795,7 @@ void MasterStripComponent::openTapeEditor()
         closeTapeEditor();
         return;
     }
-    if (eqEditorModal.isOpen()) eqEditorModal.close();
+    closeEqEditor();
 
     auto* topLevel = getTopLevelComponent();
     if (topLevel == nullptr) topLevel = this;
@@ -1586,13 +1823,20 @@ void MasterStripComponent::openTapeEditor()
                                     builtin::DafEditorCallbacks callbacks,
                                     std::string& error)
         {
+            // The stage stops running in bypass, leaving its last record level in the donor.
+            callbacks.usePluginDirectAccess = false;
+            const builtin::MasterTapeEditorScope editorScope;
             return engine.getMasterBus().getTape().plugin()
                        .createEditor (parent, width, height, scale, std::move (callbacks), error);
         };
         unit.paramCount = [this]
             { return (int) engine.getMasterBus().getTape().plugin().params().size(); };
         unit.paramValue = [this] (int index)
-            { return engine.getMasterBus().getTape().sessionValue (params, index); };
+        {
+            if (index == tapeEditorVuL || index == tapeEditorVuR)
+                return tapeRecordLevels()[index == tapeEditorVuL ? 0u : 1u];
+            return engine.getMasterBus().getTape().sessionValue (params, index);
+        };
         // Working any control but the power switch engages the tape, so dialling
         // it in never needs a separate engage click.
         unit.setParam = [this] (int index, float value)
@@ -1726,12 +1970,113 @@ void MasterStripComponent::mouseDown (const juce::MouseEvent& e)
 
 void MasterStripComponent::openEqEditorPopup()
 {
-    if (eqEditorModal.isOpen()) { eqEditorModal.close(); return; }
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    if (isEqEditorOpen())
+    {
+        closeEqEditor();
+        return;
+    }
+    closeTapeEditor();
     closeCompEditorPopup();
-    auto* host = getTopLevelComponent();
-    if (host == nullptr) host = this;
-    eqEditorModal.show (*host, std::make_unique<MasterEqEditorPanel> (params));
+    auto* topLevel = getTopLevelComponent();
+    if (topLevel == nullptr) topLevel = this;
+    const auto parent = embedscale::nativeParentHandle (*topLevel);
+    if (parent == 0)
+    {
+        showDuskAlert (*topLevel, "Master EQ", "The editor cannot open: the main window is not ready.");
+        return;
+    }
+
+    if (auto hook = EmbeddedModal::beforeModalShown())
+        hook();
+
+    if (eqEditor == nullptr)
+    {
+        eqEditor = std::make_unique<imgui::DafEditorHost> (
+            "master-tube-editor", "The Master EQ editor", imgui::firstFrameMarkerPath ("master-tube-editor"));
+        imgui::DafEditorHost::Unit unit;
+        unit.createEditor = [this] (std::uintptr_t nativeParent, std::uint32_t width,
+                                    std::uint32_t height, double scale,
+                                    builtin::DafEditorCallbacks callbacks, std::string&)
+        {
+            return builtin::createMasterTubeEditor (nativeParent, width, height, scale,
+                                                    engine.getTimelineSampleRate(), eqEditorGraphShown,
+                                                    std::move (callbacks));
+        };
+        unit.paramCount = [] { return kParamCount; };
+        unit.paramValue = [this] (int index) { return masterTubeValue (params, index); };
+        unit.setParam = [this] (int index, float value) { editMasterTube (params, index, value); };
+        eqEditor->setUnit (std::move (unit));
+
+        imgui::DafEditorHost::Callbacks callbacks;
+        callbacks.closed = [this]
+        {
+            eqEditorDim.reset();
+            eqEditorHider.restore();
+            if (auto* target = EmbeddedModal::focusRestoreTarget().getComponent())
+                target->grabKeyboardFocus();
+        };
+        callbacks.gestureEnded = []
+        {
+            if (auto* target = EmbeddedModal::focusRestoreTarget().getComponent())
+                target->grabKeyboardFocus();
+        };
+        callbacks.geometry = [this] { return eqEditorGeometry(); };
+        eqEditor->setCallbacks (std::move (callbacks));
+    }
+
+    eqEditorGraphShown = false;
+    eqEditorDim = std::make_unique<DimOverlay> (kEditorDimAlpha);
+    eqEditorDim->setBounds (topLevel->getLocalBounds());
+    eqEditorDim->onClick = [this] { closeEqEditor(); };
+    topLevel->addAndMakeVisible (eqEditorDim.get());
+    eqEditorHider.hideUnder (*topLevel, { eqEditorDim.get() });
+    if (eqEditor->open (parent, eqEditorGeometry()))
+        return;
+
+    eqEditorDim.reset();
+    eqEditorHider.restore();
+    const auto& why = eqEditor->lastOpenFailure();
+    showDuskAlert (*topLevel, "Master EQ",
+                   why.empty() ? "The editor cannot open on this display backend." : why.c_str());
+   #else
+    showDuskAlert (*this, "Master EQ", "The Tube editor needs the built-in native UI.");
+   #endif
 }
+
+void MasterStripComponent::closeEqEditor()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (isEqEditorOpen())
+        eqEditor->close();
+   #endif
+}
+
+bool MasterStripComponent::isEqEditorOpen() const noexcept
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return eqEditor != nullptr && eqEditor->isOpen();
+   #else
+    return false;
+   #endif
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+imgui::DafEditorHost::Geometry MasterStripComponent::eqEditorGeometry()
+{
+    auto* topLevel = getTopLevelComponent();
+    if (topLevel == nullptr) return {};
+    const auto [width, height] = builtin::masterTubeEditorDesignSize (eqEditorGraphShown);
+    const auto fitted = embedscale::fittedChildGeometry (*topLevel, width, height);
+    if (eqEditorDim != nullptr)
+    {
+        eqEditorDim->setBounds (topLevel->getLocalBounds());
+        eqEditorDim->setNativeChildArea (fitted.logical.expanded (1));
+    }
+    const auto& g = fitted.geometry;
+    return { g.x, g.y, g.width, g.height, g.scale };
+}
+#endif
 
 #if DUSKSTUDIO_HAS_NATIVE_UI
 imgui::DafEditorHost::Geometry MasterStripComponent::compEditorGeometry()
@@ -1770,7 +2115,7 @@ void MasterStripComponent::openCompEditorPopup()
         closeCompEditorPopup();
         return;
     }
-    if (eqEditorModal.isOpen()) eqEditorModal.close();
+    closeEqEditor();
 
     auto* topLevel = getTopLevelComponent();
     if (topLevel == nullptr) topLevel = this;
@@ -1884,9 +2229,6 @@ void MasterStripComponent::showCompSectionMenu()
 
 void MasterStripComponent::showTapeSectionMenu()
 {
-    // Tape has no inline strip knobs (its only controls live in the popup
-    // editor), so there is no per-knob double-click precedent to build a
-    // whole-section reset from - the menu offers just "Open editor...".
     juce::PopupMenu menu;
     menu.addItem (11, "Open editor...");
     juce::Component& anchor = compactMode ? (juce::Component&) tapeButton
@@ -1916,6 +2258,17 @@ void MasterStripComponent::resetEqSection()
     reset (eqLfFreqKnob);
     reset (eqHfBoostFreqKnob);
     reset (eqHfAttenFreqKnob);
+    static const MasterBusParams defaults;
+    params.eqHfBoostBandwidth.store (defaults.eqHfBoostBandwidth.load(), std::memory_order_relaxed);
+    params.eqOutputGainDb.store (defaults.eqOutputGainDb.load(), std::memory_order_relaxed);
+    params.eqMidEnabled.store (defaults.eqMidEnabled.load(), std::memory_order_relaxed);
+    params.eqMidIn.store (defaults.eqMidIn.load(), std::memory_order_relaxed);
+    params.eqMidLowFreq.store (defaults.eqMidLowFreq.load(), std::memory_order_relaxed);
+    params.eqMidLowPeak.store (defaults.eqMidLowPeak.load(), std::memory_order_relaxed);
+    params.eqMidDipFreq.store (defaults.eqMidDipFreq.load(), std::memory_order_relaxed);
+    params.eqMidDip.store (defaults.eqMidDip.load(), std::memory_order_relaxed);
+    params.eqMidHighFreq.store (defaults.eqMidHighFreq.load(), std::memory_order_relaxed);
+    params.eqMidHighPeak.store (defaults.eqMidHighPeak.load(), std::memory_order_relaxed);
     params.eqEnabled.store (wasEnabled, std::memory_order_release);
     if (eqHeaderBtn != nullptr) eqHeaderBtn->refresh();
 }
@@ -1946,5 +2299,7 @@ void MasterStripComponent::syncCompKnobs()
     sync (compAttack,  CompParamId::BusAttack);
     sync (compRelease, CompParamId::BusRelease);
     sync (compMakeup,  CompParamId::BusMakeup);
+    if (auto* threshold = compHeaderBtn->compressorPrimary())
+        sync (threshold->knob, CompParamId::BusThreshold);
 }
 } // namespace duskstudio

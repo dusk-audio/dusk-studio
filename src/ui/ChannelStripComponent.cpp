@@ -4,7 +4,6 @@
 #include "DuskFileBrowser.h"
 #include "DuskLabelEditor.h"
 #include "DuskStudioLookAndFeel.h"
-#include "ChannelEqEditor.h"
 #include "EqKnobTravel.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "NativeEditorEmbedScale.h"
@@ -41,15 +40,32 @@
 #include "../engine/AudioEngine.h"
 #include "../engine/PluginSlot.h"
 #include "../engine/PluginManager.h"
+#if DUSKSTUDIO_HAS_DUSK_DSP
+ #include "../engine/builtin/DafPlugin.h"
+ #include <DuskAccessBridge.hpp>
+#endif
 #include "../engine/hosting/NativeRestorePolicy.h"
 #include "PlatformWindowing.h"
 #include "../session/ParamEditAction.h"
 #include "../session/RegionEditActions.h"
 #include "AuxSendText.h"
+#include "imgui/ChannelEqLegend.h"
+#if DUSKSTUDIO_HAS_DUSK_DSP
+ #include "imgui/ChannelEqDafEditor.h"
+ #if DUSKSTUDIO_HAS_NATIVE_UI
+  #include "../engine/builtin/daf/MultiQChannelEditor.h"
+ #endif
+#endif
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <cstdio>
+
+#if DUSKSTUDIO_HAS_DUSK_DSP
+DUSK_ACCESS_DECL (float, multiCompGetInputLevel);
+#endif
 
 namespace duskstudio
 {
@@ -59,12 +75,19 @@ static_assert (kAuxSendKnobOffDb <= ChannelStripParams::kAuxSendMinDb
 
 namespace
 {
+using EqMode = ChannelStripParams::EqMode;
+constexpr int kEqBandHeadingHeight = 16;
+constexpr int kEqRegularBandControlHeight = 34;
+constexpr int kEqCompactBandControlHeight = 47;
+constexpr int kEqLegendHeight = 13;
+constexpr int kEqFilterHeight = 36;
 // Stated once rather than ten times: the strip's default control fill.
 const juce::Colour kControlBackground { 0xff202024 };
 // A switch that is off reads the same on every button, and one that is on
 // lights the section lamps' green. ARM keeps record red.
 const juce::Colour kControlOffText { 0xff8a8a92 };
 const juce::Colour kControlLit { 0xff60d060 };
+
 } // namespace
 
 
@@ -114,10 +137,6 @@ struct BandSpec
     std::atomic<float>* (*qPtr)    (ChannelStripParams&) = nullptr;
 };
 
-// Top-to-bottom order: HF (treble) on top, LF (bass) on the bottom - matches
-// the SSL/console convention and the user's spatial expectation. HF and LF
-// are shelf-only here (no Q), HM and LM are bell with Q exposed - three
-// knobs per row, mirroring the SSL E-EQ layout.
 static const std::array<BandSpec, 4>& bandSpecs()
 {
     static const std::array<BandSpec, 4> specs {{
@@ -150,22 +169,18 @@ void styleCompactKnob (juce::Slider& k, juce::Colour fill)
     k.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour (0xff404048));
 }
 
-enum class ValueLabelDensity
-{
-    regular,
-    compactAtEightUp
-};
+constexpr std::array kChannelCompFaces { CompressorFace::opto, CompressorFace::fet, CompressorFace::vca };
 
 void enableValueLabel (juce::Slider& k, const juce::String& suffix, int decimals,
-                       ValueLabelDensity density = ValueLabelDensity::regular)
+                       bool compactText = false)
 {
     // readOnly=false so single-click on the value text opens an inline
     // editor and the user can type a precise value. Background + outline
     // stay transparent so the value reads as a plain number against the
     // strip's tinted section bands rather than a boxed-in textbox.
-    if (density == ValueLabelDensity::compactAtEightUp)
-        k.getProperties().set ("dusk_compactAtEightUp", true);
-    k.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 14);
+    if (compactText)
+        k.getProperties().set ("dusk_compactValueText", true);
+    k.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, compactText ? 12 : 14);
     k.setTextValueSuffix (suffix);
     k.setNumDecimalPlacesToDisplay (decimals);
     k.setColour (juce::Slider::textBoxTextColourId,       juce::Colour (0xffd8d8d8));
@@ -265,13 +280,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
         return text.getDoubleValue() * (isKhz ? 1000.0 : 1.0);
     };
 
-    // Top filter section: HPF + LPF, white-faced (SSL 9000 J grammar).
     const auto filterWhite = juce::Colour (sslEqColors::kFilterWhite);
-    hpfLabel.setText ("HPF", juce::dontSendNotification);
-    hpfLabel.setJustificationType (juce::Justification::centred);
-    hpfLabel.setColour (juce::Label::textColourId, filterWhite);
-    hpfLabel.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-    addAndMakeVisible (hpfLabel);
 
     hpfKnob.setRange (ChannelStripParams::kHpfMinHz, ChannelStripParams::kHpfMaxHz, 1.0);
     hpfKnob.setSkewFactorFromMidPoint (80.0);
@@ -280,7 +289,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     hpfKnob.setTitle ("High-pass frequency");
     hpfKnob.setHelpText ("Channel high-pass filter cutoff, in hertz; OFF when fully down.");
     styleCompactKnob (hpfKnob, filterWhite);
-    enableValueLabel (hpfKnob, "", 0);
+    enableValueLabel (hpfKnob, "", 0, true);
     // OFF follows the switch, not the knob: a converted older session can
     // leave a filter on at its OFF end, where it still plays.
     sampleFilter (shownHpf, track.strip.hpfEnabled, track.strip.hpfFreq);
@@ -300,12 +309,6 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     hpfKnob.addMouseListener (this, false);
     addAndMakeVisible (hpfKnob);
 
-    lpfLabel.setText ("LPF", juce::dontSendNotification);
-    lpfLabel.setJustificationType (juce::Justification::centred);
-    lpfLabel.setColour (juce::Label::textColourId, filterWhite);
-    lpfLabel.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-    addAndMakeVisible (lpfLabel);
-
     lpfKnob.setRange (ChannelStripParams::kLpfMinHz, ChannelStripParams::kLpfMaxHz, 1.0);
     lpfKnob.setSkewFactorFromMidPoint (8000.0);
     lpfKnob.setDoubleClickReturnValue (true, ChannelStripParams::kLpfOffHz);
@@ -313,7 +316,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     lpfKnob.setTitle ("Low-pass frequency");
     lpfKnob.setHelpText ("Channel low-pass filter cutoff, in hertz; OFF when fully up.");
     styleCompactKnob (lpfKnob, filterWhite);
-    enableValueLabel (lpfKnob, "", 0);
+    enableValueLabel (lpfKnob, "", 0, true);
     sampleFilter (shownLpf, track.strip.lpfEnabled, track.strip.lpfFreq);
     lpfKnob.textFromValueFunction = [this] (double v)
     {
@@ -330,39 +333,55 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     lpfKnob.onValueChange = [this] { onLpfKnobChanged(); };
     addAndMakeVisible (lpfKnob);
 
-    // EQ type chip (E/G) - section-wide mode control beside the EQ header.
-    eqTypeChip.setMouseClickGrabsKeyboardFocus (false);
-    // E or G is a choice, not a switch that is on: neither letter fills.
-    eqTypeChip.setColour (juce::TextButton::buttonColourId,   kControlBackground);
-    eqTypeChip.setColour (juce::TextButton::buttonOnColourId, kControlBackground);
-    eqTypeChip.setColour (juce::TextButton::textColourOffId,  juce::Colours::white);
-    eqTypeChip.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
-    eqTypeChip.setClickingTogglesState (true);
-    eqTypeChip.setTooltip ("EQ type: E (Brown) / G (Black)");
-    eqTypeChip.setTitle ("EQ type");
-    eqTypeChip.setHelpText ("Switches the channel EQ between the E (Brown) and G (Black) curves.");
-    eqTypeChip.setToggleState (track.strip.eqBlackMode.load (std::memory_order_relaxed),
-                                 juce::dontSendNotification);
-    eqTypeChip.setButtonText (eqTypeChip.getToggleState() ? "G" : "E");
-    eqTypeChip.onClick = [this]
+    const auto setupFilterSwitch = [this] (auto& button, auto& enabled, const char* title, const char* id)
     {
-        const bool nowBlack = eqTypeChip.getToggleState();
-        track.strip.eqBlackMode.store (nowBlack, std::memory_order_relaxed);
-        eqTypeChip.setButtonText (nowBlack ? "G" : "E");
+        button.setClickingTogglesState (true);
+        button.setTitle (title);
+        button.setTooltip (title);
+        button.setComponentID (id);
+        button.onClick = [this, &enabled]
+        {
+            const bool on = ! enabled.load (std::memory_order_relaxed);
+            enabled.store (on, std::memory_order_relaxed);
+            if (on) track.strip.eqEnabled.store (true, std::memory_order_release);
+            refreshEqSwitches();
+            refreshEqGraph();
+            eqHeaderBtn->refresh();
+        };
+        addAndMakeVisible (button);
     };
-    addAndMakeVisible (eqTypeChip);
+    setupFilterSwitch (hpfSwitch, track.strip.hpfEnabled, "Enable high-pass filter", "channel-eq-hpf");
+    setupFilterSwitch (lpfSwitch, track.strip.lpfEnabled, "Enable low-pass filter", "channel-eq-lpf");
 
-    auto setupEqColumnLabel = [this] (juce::Label& label, const char* text)
+    const auto setupTypeButton = [this] (auto& button, EqMode mode, const char* id, const char* tooltip)
     {
-        label.setText (text, juce::dontSendNotification);
-        label.setJustificationType (juce::Justification::centred);
-        label.setColour (juce::Label::textColourId, juce::Colour (0xff8e9298));
-        label.setFont (juce::Font (juce::FontOptions (8.0f, juce::Font::bold)));
-        addAndMakeVisible (label);
+        SplitModuleButton::styleEqModeButton (button);
+        button.setTooltip (tooltip);
+        button.setComponentID (id);
+        button.onClick = [this, mode]
+        {
+            track.strip.setEqMode (mode);
+            refreshEqSwitches();
+            refreshEqGraph();
+        };
+        addAndMakeVisible (button);
     };
-    setupEqColumnLabel (eqGainColumnLabel, "GAIN");
-    setupEqColumnLabel (eqFreqColumnLabel, "FREQ");
-    setupEqColumnLabel (eqQColumnLabel,    "Q");
+    setupTypeButton (eqDigitalButton, EqMode::Digital, "channel-eq-type-digital", "Multi-Q 2 Digital");
+    setupTypeButton (eqETypeButton, EqMode::EType, "channel-eq-type-e", "E-Type (brown)");
+    setupTypeButton (eqGTypeButton, EqMode::GType, "channel-eq-type-g", "G-Type (black)");
+    refreshEqSwitches();
+
+    eqGraphButton.setComponentID ("channel-eq-graph-toggle");
+    eqGraphButton.onClick = [this]
+    {
+        if (timelineExpanded)
+            timelineEqControlsExpanded = ! timelineEqControlsExpanded;
+        else
+            showEqGraph = ! showEqGraph;
+        resized();
+        repaint();
+    };
+    addAndMakeVisible (eqGraphButton);
 
     //  EQ region 
     // Split EQ header: the left status hitbox toggles bypass while the right
@@ -397,11 +416,6 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     compModeButton->setTooltip ("Click the status light to bypass/engage compression; click COMP to open the editor; right-click for the COMP menu.");
     addAndMakeVisible (compModeButton.get());
 
-    refreshCompModeButtonState();
-    refreshCompKnobVisibility();
-    lastAppliedCompMode = jlimit (0, 2,
-        track.strip.compMode.load (std::memory_order_relaxed));
-
     // Every knob is one of Multi-Comp 2's own controls: it travels the
     // plug-in's host range, double-click returns it to the plug-in's default
     // and it reads as the plug-in prints the value.
@@ -412,8 +426,6 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
         k.setRange (spec.hostMin, spec.hostMax, spec.integer ? 1.0 : 0.0);
         k.setValue (track.strip.comp.get (id), juce::dontSendNotification);
         k.setDoubleClickReturnValue (true, spec.hostDefault);
-        k.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (fourKColors::kCompGold));
-        k.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour (0xff404048));
         k.setTooltip (tooltip);
         // Accessibility (H4): the tooltip is the help text spoken on focus or
         // hover; labelText (e.g. "MAK", "ATK") is the role name spoken before
@@ -421,8 +433,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
         // textFromValueFunction.
         k.setTitle (labelText);
         k.setHelpText (tooltip);
-        // Four cells to a row leave "-12.5 dB" no room at the regular size, so
-        // the text shrinks to fit rather than losing its unit to an ellipsis.
+        // Keep the value and its unit visible in the narrow compressor cells.
         k.getProperties().set ("dusk_compactValueText", true);
         enableValueLabel (k, "", 0);
         k.textFromValueFunction = [eng = &engine, id] (double v) -> std::string
@@ -444,12 +455,30 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
 
         label.setText (labelText, juce::dontSendNotification);
         label.setJustificationType (juce::Justification::centred);
-        label.setColour (juce::Label::textColourId, juce::Colour (0xffb07050));
         label.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
+        compModeButton->styleCompressorKnob (k, label, id == CompParamId::FetRatio);
     };
 
-    // Opto: gain + LIMIT; its peak reduction is the meter strip's handle.
-    setupCompKnob (optoGainKnob, optoGainLabel, "MAK", CompParamId::OptoGain,
+    const auto setupPrimary = [this, &setupCompKnob] (CompressorFace face, int mode,
+                                                      const char* legend, const char* name,
+                                                      const char* tooltip)
+    {
+        const auto id = comp::roleParam (mode, comp::Role::Threshold).id;
+        auto& primary = compModeButton->addCompressorPrimary (*this, face);
+        setupCompKnob (primary.knob, primary.label, legend, id, tooltip);
+        primary.knob.setTitle (name);
+        primary.knob.addMouseListener (this, false);
+        primary.knob.onValueChange = [this, &knob = primary.knob, id]
+        {
+            track.strip.comp.set (id, (float) knob.getValue());
+            if (! knob.returningToDefault()) armCompOnUserEdit();
+        };
+    };
+
+    compModeButton->setCompressorFace (CompressorFace::opto);
+    setupPrimary (CompressorFace::opto, comp::kOptoMode, "PEAK REDUCTION", "Peak Reduction",
+                  "Peak reduction of the optical compressor. Double-click returns to the default.");
+    setupCompKnob (optoGainKnob, optoGainLabel, "GAIN", CompParamId::OptoGain,
                    "Gain after the optical cell. Double-click returns to unity.");
     // The makeup knob of every mode routes to the same logical MIDI Learn
     // target, so one binding follows the user's mode switches.
@@ -459,15 +488,15 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     optoLimitButton.setClickingTogglesState (true);
     optoLimitButton.setToggleState (track.strip.comp.get (CompParamId::OptoLimit) > 0.5f,
                                      juce::dontSendNotification);
-    optoLimitButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff181820));
-    optoLimitButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd09060));
-    optoLimitButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xffd09060));
-    optoLimitButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xff121214));
-    optoLimitButton.setTooltip ("Limit mode (more aggressive than Compress)");
+    optoLimitButton.setButtonText (optoLimitButton.getToggleState() ? "LIMIT" : "COMPRESS");
+    optoLimitButton.setTitle ("Compress / Limit");
+    SplitModuleButton::styleOptoLimitSwitch (optoLimitButton);
+    optoLimitButton.setTooltip ("Switch between Compress and Limit");
     optoLimitButton.onClick = [this]
     {
         const bool nowOn = optoLimitButton.getToggleState();
         track.strip.comp.set (CompParamId::OptoLimit, nowOn ? 1.0f : 0.0f);
+        optoLimitButton.setButtonText (nowOn ? "LIMIT" : "COMPRESS");
         // Only arm the comp when the user is ENGAGING limit, not when
         // they're disengaging it. Toggling a sub-feature off shouldn't
         // imply "user wants the comp engaged".
@@ -475,30 +504,32 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     };
     addAndMakeVisible (optoLimitButton);
 
-    // FET: ratio + attack + release + output; its input is the meter strip's
-    // handle. The ratio is a 5-step knob (4:1 / 8:1 / 12:1 / 20:1 / All).
+    compModeButton->setCompressorFace (CompressorFace::fet);
+    setupPrimary (CompressorFace::fet, comp::kFetMode, "INPUT", "Input",
+                  "Input drive into the FET compressor. Double-click returns to the default.");
     setupCompKnob (fetRatioKnob, fetRatioLabel, "RATIO", CompParamId::FetRatio,
                    "FET ratio: " + engine.compStepsText (CompStage::Strip, CompParamId::FetRatio, " / "));
+    fetRatioKnob.setTextBoxStyle (decltype (fetRatioKnob)::NoTextBox, true, 0, 0);
     fetRatioKnob.setTitle ("FET ratio");
     fetRatioKnob.setHelpText ("FET compressor ratio: 4 to 1, 8 to 1, 12 to 1, 20 to 1, or All-buttons-in mode.");
-    setupCompKnob (fetAttackKnob,  fetAttackLabel,  "ATK", CompParamId::FetAttack,
+    setupCompKnob (fetAttackKnob,  fetAttackLabel,  "ATTACK", CompParamId::FetAttack,
                    "Attack, " + engine.compStepsText (CompStage::Strip, CompParamId::FetAttack, " to ") + "; higher is faster.");
-    setupCompKnob (fetReleaseKnob, fetReleaseLabel, "REL", CompParamId::FetRelease,
+    setupCompKnob (fetReleaseKnob, fetReleaseLabel, "RELEASE", CompParamId::FetRelease,
                    "Release, " + engine.compStepsText (CompStage::Strip, CompParamId::FetRelease, " to ") + "; higher is faster.");
-    setupCompKnob (fetOutputKnob,  fetOutputLabel,  "MAK", CompParamId::FetOutput, "Output gain (dB)");
+    setupCompKnob (fetOutputKnob,  fetOutputLabel,  "OUTPUT", CompParamId::FetOutput, "Output gain (dB)");
     fetOutputKnob.addMouseListener (this, false);
     addAndMakeVisible (fetRatioKnob);   addAndMakeVisible (fetRatioLabel);
     addAndMakeVisible (fetAttackKnob);  addAndMakeVisible (fetAttackLabel);
     addAndMakeVisible (fetReleaseKnob); addAndMakeVisible (fetReleaseLabel);
     addAndMakeVisible (fetOutputKnob);  addAndMakeVisible (fetOutputLabel);
 
-    // VCA: compression + output; its threshold is the meter strip's handle, so
-    // the engineer pulls it directly against the input level, the way a real
-    // VCA panel works. VCA has no attack or release of its own.
-    setupCompKnob (vcaRatioKnob,  vcaRatioLabel,  "RAT", CompParamId::VcaCompression,
+    compModeButton->setCompressorFace (CompressorFace::vca);
+    setupPrimary (CompressorFace::vca, comp::kVcaMode, "THRESH", "Threshold",
+                  "VCA compressor threshold. Double-click returns to the default.");
+    setupCompKnob (vcaRatioKnob,  vcaRatioLabel,  "COMPRESSION", CompParamId::VcaCompression,
                    "Compression, read as the ratio it sets: "
                        + engine.compStepsText (CompStage::Strip, CompParamId::VcaCompression, " to ") + ".");
-    setupCompKnob (vcaOutputKnob, vcaOutputLabel, "MAK", CompParamId::VcaOutput, "Output gain (dB)");
+    setupCompKnob (vcaOutputKnob, vcaOutputLabel, "OUTPUT", CompParamId::VcaOutput, "Output gain (dB)");
     vcaOutputKnob.addMouseListener (this, false);
     addAndMakeVisible (vcaRatioKnob);    addAndMakeVisible (vcaRatioLabel);
     addAndMakeVisible (vcaOutputKnob);   addAndMakeVisible (vcaOutputLabel);
@@ -537,7 +568,8 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
         row.rowLabel.setText (spec.rowName, juce::dontSendNotification);
         row.rowLabel.setJustificationType (juce::Justification::centred);
         row.rowLabel.setColour (juce::Label::textColourId, spec.accent.brighter (0.2f));
-        row.rowLabel.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+        row.rowLabel.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+        row.rowLabel.setInterceptsMouseClicks (false, false);
         addAndMakeVisible (row.rowLabel);
 
         row.gain = std::make_unique<juce::Slider>();
@@ -545,10 +577,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
         row.gain->setRange (ChannelStripParams::kBandGainMin, ChannelStripParams::kBandGainMax, 0.1);
         row.gain->setDoubleClickReturnValue (true, 0.0);
         row.gain->setTooltip (juce::String (spec.rowName) + " Gain (dB)");
-        // Exact fractional values such as -12.5 are wider than an EightUp
-        // cell. Preserve the number and use shrink-to-fit typography only at
-        // that density instead of ellipsising or rounding.
-        enableValueLabel (*row.gain, "", 1, ValueLabelDensity::compactAtEightUp);
+        enableValueLabel (*row.gain, "", 1, true);
         row.gain->textFromValueFunction = [] (double v) { return formatBandGain (v); };
         row.gain->setValue (spec.gainPtr (track.strip)->load (std::memory_order_relaxed),
                             juce::dontSendNotification);
@@ -572,7 +601,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
         followEqKnobTravel (*row.freq, { spec.freqKnob, spec.freqMin, spec.freqMax, spec.freqDefault }, 1.0);
         row.freq->setDoubleClickReturnValue (true, spec.freqDefault);
         row.freq->setTooltip (juce::String (spec.rowName) + " Frequency (Hz)");
-        enableValueLabel (*row.freq, "", 0, ValueLabelDensity::compactAtEightUp);
+        enableValueLabel (*row.freq, "", 0, true);
         // textFromValueFunction must be set BEFORE setValue, otherwise the
         // initial text is rendered with the default formatter ("2000") and
         // doesn't get our "2.0k" notation until the user moves the knob.
@@ -595,7 +624,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
             followEqKnobTravel (*row.q, { EqKnob::Q, ChannelStripParams::kBandQMin, ChannelStripParams::kBandQMax, 1.0 }, 0.01);
             row.q->setDoubleClickReturnValue (true, 0.7);
             row.q->setTooltip (juce::String (spec.rowName) + " Q (bandwidth)");
-            enableValueLabel (*row.q, "", 1, ValueLabelDensity::compactAtEightUp);
+            enableValueLabel (*row.q, "", 1, true);
             row.q->setValue (spec.qPtr (track.strip)->load (std::memory_order_relaxed),
                               juce::dontSendNotification);
             {
@@ -1377,6 +1406,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
 
     // Compact-mode placeholder buttons. Hidden by default; setCompactMode(true)
     // makes them visible and hides the full inline EQ + COMP + AUX controls.
+    eqCompactButton.setFramed (false);
     eqCompactButton.setCallbacks (
         [this] { return ! track.strip.eqEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -1407,6 +1437,9 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     addChildComponent (eqCompactButton);    // hidden until compact mode flips on
     addChildComponent (compCompactButton);
     addChildComponent (auxCompactButton);
+    lastAppliedCompMode = comp::compModeOf (track.strip);
+    refreshCompModeButtonState();
+    refreshCompKnobVisibility();
 
     // Accessibility floor (deeper a11y pass - names every user-driven
     // control on the strip so screen readers announce intent, not just
@@ -1422,6 +1455,11 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     printButton .setTitle ("Track " + tn + " print effects on record");
     hpfKnob     .setTitle ("Track " + tn + " high-pass filter frequency");
     lpfKnob     .setTitle ("Track " + tn + " low-pass filter frequency");
+    hpfSwitch   .setTitle ("Track " + tn + " high-pass filter enable");
+    lpfSwitch   .setTitle ("Track " + tn + " low-pass filter enable");
+    eqDigitalButton.setTitle ("Track " + tn + " Digital EQ");
+    eqETypeButton.setTitle ("Track " + tn + " E-Type EQ");
+    eqGTypeButton.setTitle ("Track " + tn + " G-Type EQ");
     for (size_t i = 0; i < eqRows.size(); ++i)
     {
         const auto band = "Track " + tn + " " + bandSpecs()[i].rowName;
@@ -1451,7 +1489,7 @@ ChannelStripComponent::~ChannelStripComponent()
     // modeSelector / midiActivityLed children, so its body must be gone while
     // those members are still alive - closeAndDeleteBodyNow() runs here, before
     // any member destructs. Same variant MainComponent uses for shutdown.
-    eqEditorModal.closeAndDeleteBodyNow();
+    shutDownEqEditor();
     auxEditorModal.closeAndDeleteBodyNow();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     // The native windows go synchronously here; no deferred message-loop tick is
@@ -1539,24 +1577,156 @@ void ChannelStripComponent::rebuildMidiOutputDropdown()
                                         juce::dontSendNotification);
 }
 
-void ChannelStripComponent::setEqSectionVisible (bool visible)
+void ChannelStripComponent::layoutEqSection (decltype (eqArea)& stripArea)
 {
-    hpfKnob.setVisible (visible);
-    hpfLabel.setVisible (visible);
-    lpfKnob.setVisible (visible);
-    lpfLabel.setVisible (visible);
-    eqGainColumnLabel.setVisible (visible);
-    eqFreqColumnLabel.setVisible (visible);
-    eqQColumnLabel   .setVisible (visible);
-    eqTypeChip.setVisible (visible);
-    if (eqHeaderBtn != nullptr) eqHeaderBtn->setVisible (visible);
-    for (auto& row : eqRows)
+    static constexpr int kHeaderHeight = 16;
+    static constexpr int kModeHeight = 16;
+    static constexpr int kPanelPadding = 3;
+    const int bandControlHeight = compactMode ? kEqCompactBandControlHeight : kEqRegularBandControlHeight;
+    const int bandHeight = kEqBandHeadingHeight + (compactMode ? 1 : 3) * (bandControlHeight + kEqLegendHeight);
+    const int graphHeight = std::clamp ((stripArea.getWidth() - 8) * 5 / 11, 52, compactMode ? 72 : 76);
+    const int panelHeight = kHeaderHeight + kModeHeight + bandHeight + kEqFilterHeight + kPanelPadding;
+    static constexpr int kCompactSpaceForFaderAndOtherModules = 290;
+    const int compactEqBudget = stripArea.getHeight() - kCompactSpaceForFaderAndOtherModules;
+    const int minimumGraph = timelineExpanded ? 34 : 0;
+    const bool controlsFit = ! compactMode || (stripArea.getWidth() >= 96 && compactEqBudget >= panelHeight + minimumGraph);
+    const bool showPanel = controlsFit && (! timelineExpanded || timelineEqControlsExpanded);
+    const bool showPreview = timelineExpanded && ! showPanel;
+    const bool showHeader = showPanel || showPreview;
+    // Keep the editable controls when the graph would take space from the fader.
+    const bool graphFits = ! compactMode || compactEqBudget >= panelHeight + graphHeight;
+    const bool showToggle = timelineExpanded ? controlsFit : showPanel && graphFits;
+
+    hpfKnob.setVisible (showPanel);
+    hpfSwitch.setVisible (showPanel);
+    lpfKnob.setVisible (showPanel);
+    lpfSwitch.setVisible (showPanel);
+    eqGraphButton.setVisible (showToggle);
+    if (showToggle)
     {
-        if (row.gain) row.gain->setVisible (visible);
-        if (row.freq) row.freq->setVisible (visible);
-        if (row.q)    row.q   ->setVisible (visible);
-        row.rowLabel  .setVisible (visible);
+        const bool expanded = timelineExpanded ? showPanel : showEqGraph;
+        const char* title = timelineExpanded ? (expanded ? "Collapse EQ controls" : "Expand EQ controls")
+                                            : (expanded ? "Hide EQ response graph" : "Show EQ response graph");
+        eqGraphButton.setButtonText (timelineExpanded ? (expanded ? L"▴" : L"▾") : L"∿");
+        eqGraphButton.setTitle (getTitle() + " " + title);
+        eqGraphButton.setTooltip (title);
     }
+    eqHeaderBtn->setVisible (showHeader);
+    eqCompactButton.setVisible (! showHeader);
+    eqShapeCells = {};
+    for (std::size_t i = 0; i < eqRows.size(); ++i)
+    {
+        auto& row = eqRows[i];
+        const bool showBand = showPanel && (! compactMode || i == compactEqBand);
+        row.gain->setVisible (showBand);
+        row.freq->setVisible (showBand);
+        if (row.q != nullptr) row.q->setVisible (showBand);
+        row.rowLabel.setVisible (showPanel);
+    }
+
+    eqGraphArea = {};
+    if (! showHeader)
+    {
+        const auto header = stripArea.removeFromTop (20).reduced (4, 0);
+        eqCompactButton.setBounds (header);
+        eqModeArea = stripArea.removeFromTop (kModeHeight).reduced (4, 0);
+        eqArea = header.getUnion (eqModeArea);
+        eqBandArea = {};
+        eqFilterArea = {};
+        layoutEqModeButtons();
+        stripArea.removeFromTop (4);
+        return;
+    }
+
+    static constexpr int headerHeight = kHeaderHeight + kModeHeight + kPanelPadding;
+    const int visibleGraphHeight = showPreview ? std::clamp (compactEqBudget - headerHeight, 34, std::min (60, graphHeight))
+                                 : timelineExpanded ? std::min (graphHeight, compactEqBudget - panelHeight)
+                                 : graphFits && showEqGraph ? graphHeight : 0;
+    eqArea = stripArea.removeFromTop ((showPanel ? panelHeight : headerHeight) + visibleGraphHeight);
+    stripArea.removeFromTop (compactMode ? 4 : 3);
+    auto body = eqArea.reduced (3, 0);
+    auto header = body.removeFromTop (kHeaderHeight);
+    const int titleCentre = header.getCentreX();
+    if (showToggle)
+        eqGraphButton.setBounds (header.removeFromRight (22).reduced (1));
+    eqHeaderBtn->setLabelCentreOffset (titleCentre - header.getCentreX());
+    eqHeaderBtn->setBounds (header);
+
+    eqModeArea = body.removeFromTop (kModeHeight);
+    layoutEqModeButtons();
+    if (visibleGraphHeight > 0)
+        eqGraphArea = body.removeFromTop (visibleGraphHeight).reduced (1, 1);
+    if (! showPanel)
+    {
+        eqBandArea = {};
+        eqFilterArea = {};
+        refreshEqGraph();
+        return;
+    }
+
+    eqBandArea = body.removeFromTop (bandHeight);
+    auto controls = eqBandArea;
+    auto headings = controls.removeFromTop (kEqBandHeadingHeight);
+    for (std::size_t i = eqRows.size(); i > 0; --i)
+        eqRows[i - 1].rowLabel.setBounds (headings.removeFromLeft (headings.getWidth() / static_cast<int> (i)));
+
+    if (compactMode)
+    {
+        auto& row = eqRows[compactEqBand];
+        auto captions = controls.removeFromTop (kEqLegendHeight);
+        for (int i = 0; i < 3; ++i)
+            eqLegends[static_cast<std::size_t> (i)] = captions.removeFromLeft (captions.getWidth() / (3 - i));
+        row.freq->setBounds (controls.removeFromLeft (eqLegends[0].getWidth()));
+        const auto middle = controls.removeFromLeft (eqLegends[1].getWidth());
+        if (row.q != nullptr) row.q->setBounds (middle);
+        else eqShapeCells[compactEqBand] = middle;
+        row.gain->setBounds (controls);
+    }
+    else
+    {
+        for (std::size_t axis = 0; axis < eqLegends.size(); ++axis)
+        {
+            eqLegends[axis] = controls.removeFromTop (kEqLegendHeight);
+            auto cells = controls.removeFromTop (bandControlHeight);
+            for (std::size_t i = eqRows.size(); i > 0; --i)
+            {
+                auto& row = eqRows[i - 1];
+                const auto cell = cells.removeFromLeft (cells.getWidth() / static_cast<int> (i));
+                if (axis == 0) row.freq->setBounds (cell);
+                else if (axis == 2) row.gain->setBounds (cell);
+                else if (row.q != nullptr) row.q->setBounds (cell);
+                else eqShapeCells[i - 1] = cell;
+            }
+        }
+    }
+
+    eqFilterArea = body.removeFromTop (kEqFilterHeight);
+    const int toggleWidth = std::clamp (eqFilterArea.getWidth() / 4 - 2, 0, imgui::kConsoleToggleMaxWidth);
+    const auto placeFilter = [toggleWidth] (auto cell, auto& knob, auto& button)
+    {
+        cell.reduce (1, 1);
+        cell = cell.withSizeKeepingCentre (std::min (cell.getWidth(), toggleWidth + 36), cell.getHeight());
+        const auto switchArea = cell.removeFromLeft (toggleWidth);
+        button.setBounds (switchArea.withSizeKeepingCentre (switchArea.getWidth(), imgui::kConsoleToggleHeight));
+        knob.setBounds (cell);
+    };
+    auto filterCells = eqFilterArea;
+    placeFilter (filterCells.removeFromLeft (filterCells.getWidth() / 2), hpfKnob, hpfSwitch);
+    placeFilter (filterCells, lpfKnob, lpfSwitch);
+    refreshEqGraph();
+}
+
+void ChannelStripComponent::layoutEqModeButtons()
+{
+    auto row = eqModeArea.reduced (1, 0);
+    const bool fullLabels = row.getWidth() >= 144;
+    const bool shortLabels = ! fullLabels && row.getWidth() >= 82;
+    eqDigitalButton.setButtonText (fullLabels ? "Digital" : (shortLabels ? "DIGITAL" : "D"));
+    eqETypeButton.setButtonText (fullLabels ? "E-Type" : "E");
+    eqGTypeButton.setButtonText (fullLabels ? "G-Type" : "G");
+    eqDigitalButton.setBounds (row.removeFromLeft (shortLabels ? 49 : row.getWidth() / 3));
+    eqETypeButton.setBounds (row.removeFromLeft (row.getWidth() / 2));
+    eqGTypeButton.setBounds (row);
 }
 
 void ChannelStripComponent::setCompSectionVisible (bool visible)
@@ -1580,6 +1750,15 @@ void ChannelStripComponent::setCompSectionVisible (bool visible)
         refreshCompModeButtonState();
         refreshCompKnobVisibility();
     }
+    else if (compModeButton != nullptr)
+    {
+        for (const auto face : kChannelCompFaces)
+            if (auto* primary = compModeButton->compressorPrimary (face))
+            {
+                primary->knob.setVisible (false);
+                primary->label.setVisible (false);
+            }
+    }
 }
 
 void ChannelStripComponent::setAuxSectionVisible (bool visible)
@@ -1589,14 +1768,13 @@ void ChannelStripComponent::setAuxSectionVisible (bool visible)
     for (auto& l : auxKnobLabels)   l.setVisible (visible);
 }
 
-void ChannelStripComponent::setCompactMode (bool compact)
+void ChannelStripComponent::setCompactMode (bool compact, bool timelineShown)
 {
-    if (compactMode == compact) return;
+    if (compactMode == compact && timelineExpanded == timelineShown) return;
     compactMode = compact;
+    timelineExpanded = timelineShown;
 
-    setEqSectionVisible   (! compact);
     setCompSectionVisible (! compact);
-    eqCompactButton  .setVisible (compact);
     compCompactButton.setVisible (compact);
 
     if (compact)
@@ -1648,31 +1826,6 @@ void ChannelStripComponent::setMixingMode (bool mixing)
         auxCompactButton.setVisible (false);
     }
 
-    resized();
-    repaint();
-}
-
-void ChannelStripComponent::setHorizontalDensity (consolelayout::HorizontalDensity density)
-{
-    if (horizontalDensity == density) return;
-    horizontalDensity = density;
-    const bool useCompactText = density == consolelayout::HorizontalDensity::EightUp;
-    const auto applyDensity = [useCompactText] (auto* slider)
-    {
-        if (slider == nullptr
-            || ! (bool) slider->getProperties().getWithDefault (
-                "dusk_compactAtEightUp", false))
-            return;
-
-        slider->getProperties().set ("dusk_compactValueText", useCompactText);
-        slider->lookAndFeelChanged();
-    };
-    for (auto& row : eqRows)
-    {
-        applyDensity (row.gain.get());
-        applyDensity (row.freq.get());
-        applyDensity (row.q.get());
-    }
     resized();
     repaint();
 }
@@ -3168,7 +3321,7 @@ void ChannelStripComponent::resetRemoteEditorEmbed()
 
 void ChannelStripComponent::closeEditorsForTrackMove()
 {
-    eqEditorModal.closeAndDeleteBodyNow();
+    shutDownEqEditor();
     auxEditorModal.closeAndDeleteBodyNow();
     ioConfigModal.closeAndDeleteBodyNow();
     hardwareInsertModal.closeAndDeleteBodyNow();
@@ -4180,21 +4333,202 @@ void ChannelStripComponent::refreshIoConfigButton()
 
 void ChannelStripComponent::openEqEditorPopup()
 {
-    if (eqEditorModal.isOpen()) { eqEditorModal.close(); return; }
-
-    // Mutual exclusion - one processing editor at a time.
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    if (isEqEditorOpen())
+    {
+        closeEqEditor();
+        return;
+    }
     closeCompEditorPopup();
-    if (auxEditorModal.isOpen())  auxEditorModal.close();
-
-    auto panel = std::make_unique<ChannelEqEditor> (track);
-    panel->setSize (380, 500);
-
+    auxEditorModal.close();
     auto* topLevel = getTopLevelComponent();
     if (topLevel == nullptr) topLevel = this;
+    const auto parent = embedscale::nativeParentHandle (*topLevel);
+    if (parent == 0)
+    {
+        showDuskAlert (*topLevel, "Multi-Q 2", "The editor cannot open because the main window is not ready.");
+        return;
+    }
 
-    eqEditorModal.show (*topLevel, std::move (panel),
-                        /*onDismiss*/ {}, /*dismissOnClickOutside*/ true,
-                        /*dismissOnEscape*/ true, kEditorDimAlpha);
+    if (auto hook = EmbeddedModal::beforeModalShown())
+        hook();
+
+    if (eqEditor == nullptr)
+    {
+        eqEditorView = std::make_unique<builtin::ChannelEqEditorView>();
+        const auto refreshResponse = [this]
+        {
+            const double rate = engine.getTimelineSampleRate();
+            const int factor = session.oversamplingFactor.load (std::memory_order_relaxed);
+            if (eqResponse.update (track.strip, rate * factor) && ! eqGraphArea.isEmpty())
+                repaint (eqGraphArea);
+        };
+        eqEditorView->response = [this, refreshResponse]
+        {
+            refreshResponse();
+            return eqResponse.total();
+        };
+        eqEditorView->digitalInstance = &engine.getChannelStrip (trackIndex).getDigitalEq();
+        eqEditorView->oversamplingFactor = [this] { return session.oversamplingFactor.load (std::memory_order_relaxed); };
+        eqEditorView->effectiveSampleRate = [this]
+        {
+            return engine.getTimelineSampleRate() * session.oversamplingFactor.load (std::memory_order_relaxed);
+        };
+        eqEditorView->uiPresets = [this]
+        {
+            const auto& indices = track.strip.digitalEq.presets;
+            return std::to_string (indices[0]) + "," + std::to_string (indices[1]) + "," + std::to_string (indices[2]);
+        };
+        eqEditorView->trackName = [this] { return track.name.toStdString(); };
+        eqEditorView->britGraphVisible = [this] { return eqEditorGraphShown; };
+        eqEditorView->toggleBritGraph = [this] { eqEditorGraphShown = ! eqEditorGraphShown; };
+        eqEditor = std::make_unique<imgui::DafEditorHost> (
+            "channel-eq-editor", "The Multi-Q 2 editor", imgui::firstFrameMarkerPath ("channel-eq-editor"));
+
+        imgui::DafEditorHost::Unit unit;
+        unit.createEditor = [this] (std::uintptr_t nativeParent, std::uint32_t width,
+                                    std::uint32_t height, double scale,
+                                    builtin::DafEditorCallbacks callbacks, std::string&)
+        {
+            callbacks.stateEdited = [this] (const std::string& key, const std::string& value)
+            {
+                std::array<int, 3> indices {};
+                if (key == "uiPresets" && std::sscanf (value.c_str(), "%d,%d,%d", &indices[0], &indices[1], &indices[2]) == 3)
+                    track.strip.digitalEq.presets = indices;
+            };
+            return builtin::createChannelEqEditor (nativeParent, width, height, scale,
+                                                    eqEditorView->effectiveSampleRate(), *eqEditorView,
+                                                    std::move (callbacks));
+        };
+        unit.paramCount = imgui::channelEqDaf::parameterCount;
+        unit.paramValue = [this] (int index)
+        {
+            if (index == kParamHqEnabled)
+            {
+                const int factor = eqEditorView->oversamplingFactor();
+                return factor == 4 ? 2.0f : factor == 2 ? 1.0f : 0.0f;
+            }
+            return imgui::channelEqDaf::value (track.strip, index);
+        };
+        unit.setParam = [this] (int index, float value)
+        {
+            imgui::channelEqDaf::edit (track.strip, index, value);
+            if (index == kParamEqType && track.strip.eqMode() != ChannelStripParams::EqMode::Digital)
+                engine.getChannelStrip (trackIndex).getDigitalEq().setSolo (-1, false);
+            repaint (eqArea);
+        };
+        unit.reflectConformedEdits = true;
+        eqEditor->setUnit (std::move (unit));
+
+        imgui::DafEditorHost::Callbacks callbacks;
+        callbacks.closed = [this] { finishEqEditorClose(); };
+        callbacks.gestureEnded = []
+        {
+            if (auto* target = EmbeddedModal::focusRestoreTarget().getComponent())
+                target->grabKeyboardFocus();
+        };
+        callbacks.geometry = [this] { return eqEditorGeometry(); };
+        eqEditor->setCallbacks (std::move (callbacks));
+    }
+
+    eqEditorDim = std::make_unique<DimOverlay> (kEditorDimAlpha);
+    eqEditorDim->setBounds (topLevel->getLocalBounds());
+    eqEditorDim->onClick = [this] { closeEqEditor(); };
+    topLevel->addAndMakeVisible (eqEditorDim.get());
+    eqEditorHider.hideUnder (*topLevel, { eqEditorDim.get() });
+
+    if (eqEditor->open (parent, eqEditorGeometry()))
+        return;
+
+    finishEqEditorClose();
+    const auto& why = eqEditor->lastOpenFailure();
+    showDuskAlert (*topLevel, "Multi-Q 2",
+                   why.empty() ? "The editor cannot open on this display backend." : why.c_str());
+   #else
+    showDuskAlert (*this, "Multi-Q 2", "The editor needs the built-in native UI.");
+   #endif
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+imgui::DafEditorHost::Geometry ChannelStripComponent::eqEditorGeometry()
+{
+    auto* topLevel = getTopLevelComponent();
+    if (topLevel == nullptr) return {};
+    const bool digital = track.strip.eqMode() == ChannelStripParams::EqMode::Digital;
+    const auto fitted = embedscale::fittedChildGeometry (*topLevel, builtin::ChannelEqEditorView::designWidth(),
+        builtin::ChannelEqEditorView::designHeight (eqEditorGraphShown, digital));
+    if (eqEditorDim != nullptr)
+    {
+        eqEditorDim->setBounds (topLevel->getLocalBounds());
+        eqEditorDim->setNativeChildArea (fitted.logical.expanded (1));
+    }
+    const auto& g = fitted.geometry;
+    return { g.x, g.y, g.width, g.height, g.scale };
+}
+
+void ChannelStripComponent::finishEqEditorClose()
+{
+    engine.getChannelStrip (trackIndex).getDigitalEq().setSolo (-1, false);
+    eqEditorDim.reset();
+    eqEditorHider.restore();
+    if (auto* target = EmbeddedModal::focusRestoreTarget().getComponent())
+        target->grabKeyboardFocus();
+}
+#endif
+
+bool ChannelStripComponent::isEqEditorOpen() const noexcept
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    return eqEditor != nullptr && eqEditor->isOpen();
+   #else
+    return false;
+   #endif
+}
+
+void ChannelStripComponent::closeEqEditor()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    if (isEqEditorOpen())
+        eqEditor->close();
+   #endif
+}
+
+void ChannelStripComponent::shutDownEqEditor()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    if (eqEditor != nullptr)
+    {
+        // shutdown() skips the closed callback, which is what clears a band solo.
+        eqEditor->shutdown();
+        engine.getChannelStrip (trackIndex).getDigitalEq().setSolo (-1, false);
+    }
+    eqEditorDim.reset();
+    eqEditorHider.restore();
+   #endif
+}
+
+void ChannelStripComponent::openEqEditorForCapture()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    if (! isEqEditorOpen())
+    {
+        eqEditorGraphShown = true;
+        openEqEditorPopup();
+    }
+   #endif
+}
+
+void ChannelStripComponent::captureEqEditor (const std::string& capturePath)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    if (eqEditorDrawnForScenario()
+        && duskstudio::platform::captureNativeWindowToPpm (eqEditor->nativeWindow(), capturePath))
+        return;
+    std::remove (capturePath.c_str());
+    std::fprintf (stderr, "[capture] the Multi-Q 2 editor gave no frame for %s\n", capturePath.c_str());
+   #else
+    (void) capturePath;
+   #endif
 }
 
 void ChannelStripComponent::openCompEditorForCapture()
@@ -4242,7 +4576,7 @@ bool ChannelStripComponent::inputPanelForScenario (const std::string& input)
 
 bool ChannelStripComponent::moduleEditorOpenForScenario (int module) const
 {
-    if (module == 0) return eqEditorModal.isOpen();
+    if (module == 0) return isEqEditorOpen();
     if (module == 2) return auxEditorModal.isOpen();
     return isCompEditorOpen();
 }
@@ -4258,15 +4592,48 @@ bool ChannelStripComponent::isCompEditorOpen() const noexcept
 
 std::string ChannelStripComponent::moduleEditorTitleForScenario (int module) const
 {
-    if (module == 0)
-        if (auto* eq = dynamic_cast<ChannelEqEditor*> (eqEditorModal.getBody()))
-            return eq->titleForScenario();
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    return module == 0 && eqEditorDrawnForScenario() ? eqEditorView->trackName() : std::string {};
+   #else
+    (void) module;
     return {};
+   #endif
+}
+
+bool ChannelStripComponent::eqEditorDrawnForScenario() const noexcept
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    return isEqEditorOpen() && eqEditor->hasRenderedFrame();
+   #else
+    return false;
+   #endif
+}
+
+bool ChannelStripComponent::editEqEditorForScenario (std::string_view symbol, float value)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    return isEqEditorOpen() && eqEditor->editForScenario (imgui::channelEqDaf::parameterIndex (symbol), value);
+   #else
+    (void) symbol;
+    (void) value;
+    return false;
+   #endif
+}
+
+std::optional<float> ChannelStripComponent::eqEditorValueForScenario (std::string_view symbol) const noexcept
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
+    if (isEqEditorOpen())
+        return eqEditor->shownValueForScenario (imgui::channelEqDaf::parameterIndex (symbol));
+   #else
+    (void) symbol;
+   #endif
+    return std::nullopt;
 }
 
 void ChannelStripComponent::closeModuleEditorsForScenario()
 {
-    eqEditorModal.close();
+    closeEqEditor();
     auxEditorModal.close();
     closeCompEditorPopup();
 }
@@ -4360,7 +4727,7 @@ void ChannelStripComponent::openSfzLibrary()
     closeBuiltinEditorPopup();
     closePluginEditor();
     pluginEditorModal.closeAndDeleteBodyNow();
-    if (eqEditorModal.isOpen()) eqEditorModal.close();
+    closeEqEditor();
     if (auxEditorModal.isOpen()) auxEditorModal.close();
     auto* topLevel = getTopLevelComponent();
     if (topLevel == nullptr) topLevel = this;
@@ -4748,7 +5115,7 @@ void ChannelStripComponent::openBuiltinEditorPopup()
     }
 
     closeCompEditorPopup();
-    if (eqEditorModal.isOpen())  eqEditorModal.close();
+    closeEqEditor();
     if (auxEditorModal.isOpen()) auxEditorModal.close();
 
     auto* topLevel = getTopLevelComponent();
@@ -4882,7 +5249,7 @@ void ChannelStripComponent::openCompEditorPopup()
         return;
     }
 
-    if (eqEditorModal.isOpen())  eqEditorModal.close();
+    closeEqEditor();
     if (auxEditorModal.isOpen()) auxEditorModal.close();
 
     auto* topLevel = getTopLevelComponent();
@@ -5170,7 +5537,7 @@ void ChannelStripComponent::openAuxEditorPopup()
 {
     if (auxEditorModal.isOpen()) { auxEditorModal.close(); return; }
 
-    if (eqEditorModal.isOpen())   eqEditorModal.close();
+    closeEqEditor();
     closeCompEditorPopup();
 
     // AuxSendsCompactPanel sizes itself in its ctor.
@@ -5231,16 +5598,6 @@ void ChannelStripComponent::timerCallback()
     {
         nativeEditorReopenPending = false;
         openPluginEditor();
-    }
-
-    // An open editor titles itself with the strip's name, so a rename that
-    // lands while it is up has to reach it. The aux popup and the native comp
-    // view read the name for themselves; the EQ popup is pushed from here,
-    // and its filter knobs with it.
-    if (auto* eq = dynamic_cast<ChannelEqEditor*> (eqEditorModal.getBody()))
-    {
-        eq->refreshTitle();
-        eq->refreshFilters();
     }
 
     // MIDI activity LED. Read-and-clear the engine's flag each tick - a
@@ -5408,19 +5765,9 @@ void ChannelStripComponent::syncShownView()
             resized();   // re-layout so the new mode's knobs land in
                           // their cells instead of the prior mode's
                           // stale positions.
+            repaint (compArea);
         }
     }
-    // Sync the dedicated E/G chip's label + toggle state from the atom
-    // so external writes (popup editor type picker) reflect inline.
-    {
-        const bool isBlack = track.strip.eqBlackMode.load (std::memory_order_relaxed);
-        if (eqTypeChip.getToggleState() != isBlack)
-        {
-            eqTypeChip.setToggleState (isBlack, juce::dontSendNotification);
-            eqTypeChip.setButtonText (isBlack ? "G" : "E");
-        }
-    }
-
     // Sync the inline COMP and filter knobs with their underlying atoms so
     // writes from the meter-strip threshold drag, the popout editors, MIDI
     // or a control surface reflect here without the user having to reload.
@@ -5697,6 +6044,34 @@ void ChannelStripComponent::mouseDown (const juce::MouseEvent& e)
     // selected the track.
     if (onTrackFocusRequested) onTrackFocusRequested (trackIndex);
 
+    if (e.eventComponent == this && e.mods.isLeftButtonDown() && ! e.mods.isPopupMenu()
+        && eqBandArea.contains (e.getPosition()))
+    {
+        for (std::size_t i = 0; i < eqRows.size(); ++i)
+        {
+            if (compactMode && eqRows[i].rowLabel.getBounds().contains (e.getPosition()))
+            {
+                selectEqBand (i);
+                return;
+            }
+            if (eqShapeCells[i].contains (e.getPosition()))
+            {
+                toggleEqShape (i == 0);
+                return;
+            }
+        }
+    }
+
+    if (e.eventComponent == this && timelineExpanded && eqBandArea.isEmpty()
+        && eqGraphArea.contains (e.getPosition()))
+    {
+        if (e.mods.isPopupMenu())
+            showEqSectionMenu();
+        else if (e.mods.isLeftButtonDown())
+            openEqEditorPopup();
+        return;
+    }
+
     // Right-click on a specific child surface routes to the MIDI Learn
     // menu for that target. The route is gated on eventComponent so a
     // hit on the strip background still falls through to the colour menu.
@@ -5838,13 +6213,21 @@ void ChannelStripComponent::mouseDown (const juce::MouseEvent& e)
         // Comp threshold/makeup: each per-mode control routes to the LOGICAL
         // target so the binding survives mode swaps (the audio thread reads
         // compMode and moves the parameter that mode plays for the role).
-        // Every mode's threshold is the GR-strip drag handle.
         if (compMeter != nullptr && e.eventComponent == compMeter.get())
         {
             midilearn::showLearnMenu (*compMeter, session,
                                         MidiBindingTarget::TrackCompThresh, trackIndex);
             return;
         }
+        if (compModeButton != nullptr)
+            if (auto* primary = compModeButton->compressorPrimary (
+                    kChannelCompFaces[(size_t) comp::compModeOf (track.strip)]);
+                primary != nullptr && e.eventComponent == &primary->knob)
+            {
+                midilearn::showLearnMenu (primary->knob, session,
+                                        MidiBindingTarget::TrackCompThresh, trackIndex);
+                return;
+            }
         if (e.eventComponent == &optoGainKnob
             || e.eventComponent == &fetOutputKnob
             || e.eventComponent == &vcaOutputKnob)
@@ -6163,16 +6546,13 @@ void ChannelStripComponent::refreshInputSelectorVisibility()
 void ChannelStripComponent::onHpfKnobChanged()
 {
     track.strip.moveEqFreq (ChannelStripParams::EqFreq::Hpf, (float) hpfKnob.getValue());
-    // The knob wrote its text before this switched the filter.
-    sampleFilter (shownHpf, track.strip.hpfEnabled, track.strip.hpfFreq);
-    hpfKnob.updateText();
+    refreshEqSwitches();
 }
 
 void ChannelStripComponent::onLpfKnobChanged()
 {
     track.strip.moveEqFreq (ChannelStripParams::EqFreq::Lpf, (float) lpfKnob.getValue());
-    sampleFilter (shownLpf, track.strip.lpfEnabled, track.strip.lpfFreq);
-    lpfKnob.updateText();
+    refreshEqSwitches();
 }
 
 bool ChannelStripComponent::sampleFilter (ShownFilter& shown, const std::atomic<bool>& enabled,
@@ -6184,6 +6564,224 @@ bool ChannelStripComponent::sampleFilter (ShownFilter& shown, const std::atomic<
     shown.enabled = on;
     shown.held = hz;
     return true;
+}
+
+int ChannelStripComponent::eqShape (bool high) const
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (track.strip.eqMode() == EqMode::Digital)
+        return channelDigitalControls::shape (track.strip, high ? 6 : 1);
+   #endif
+    return (high ? track.strip.eqHfBell : track.strip.eqLfBell).load (std::memory_order_relaxed) ? 1 : 0;
+}
+
+void ChannelStripComponent::toggleEqShape (bool high)
+{
+    const bool bell = eqShape (high) == 0;
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    imgui::channelEqDaf::edit (track.strip, high ? kParamBritishHfBell : kParamBritishLfBell, bell ? 1.f : 0.f);
+   #else
+    (high ? track.strip.eqHfBell : track.strip.eqLfBell).store (bell, std::memory_order_relaxed);
+    track.strip.eqEnabled.store (true, std::memory_order_release);
+   #endif
+    refreshEqSwitches();
+    refreshEqGraph();
+    eqHeaderBtn->refresh();
+}
+
+void ChannelStripComponent::selectEqBand (std::size_t band)
+{
+    compactEqBand = band;
+    resized();
+    repaint (eqArea);
+}
+
+void ChannelStripComponent::refreshEqSwitches()
+{
+    const auto& strip = track.strip;
+    const auto mode = strip.eqMode();
+    const bool modeChanged = eqDigitalButton.getToggleState() != (mode == EqMode::Digital)
+                          || eqGTypeButton.getToggleState() != (mode == EqMode::GType);
+    eqDigitalButton.setToggleState (mode == EqMode::Digital, juce::dontSendNotification);
+    eqETypeButton.setToggleState (mode == EqMode::EType, juce::dontSendNotification);
+    eqGTypeButton.setToggleState (mode == EqMode::GType, juce::dontSendNotification);
+    const std::array shapes { eqShape (false), eqShape (true) };
+    if (modeChanged || shapes != shownEqShapes)
+        repaint (eqBandArea.getUnion (eqFilterArea));
+    shownEqShapes = shapes;
+
+    const auto syncFilter = [&] (auto& shown, auto& button, auto& knob, const auto& enabled, const auto& freq)
+    {
+        if (sampleFilter (shown, enabled, freq))
+        {
+            countGatedRepaint();
+            knob.updateText();
+        }
+        button.setToggleState (shown.enabled, juce::dontSendNotification);
+    };
+    syncFilter (shownHpf, hpfSwitch, hpfKnob, strip.hpfEnabled, strip.hpfFreq);
+    syncFilter (shownLpf, lpfSwitch, lpfKnob, strip.lpfEnabled, strip.lpfFreq);
+}
+
+void ChannelStripComponent::refreshEqGraph()
+{
+    if (eqGraphArea.isEmpty()) return;
+    const double rate = engine.getTimelineSampleRate();
+    const int factor = session.oversamplingFactor.load (std::memory_order_relaxed);
+    if (eqResponse.update (track.strip, rate * factor))
+        repaint (eqGraphArea);
+}
+
+void ChannelStripComponent::paintEqSection (juce::Graphics& g) const
+{
+    if (eqArea.isEmpty() || ! g.clipRegionIntersects (eqArea)) return;
+
+    using Colour = juce::Colour;
+    const auto frame = eqArea.toFloat();
+    g.setColour (Colour (imgui::kEqPanelBackground));
+    g.fillRoundedRectangle (frame, 3.0f);
+    g.setColour (Colour (0xff80c090).withAlpha (0.48f));
+    g.drawRoundedRectangle (frame.reduced (0.5f), 3.0f, 0.8f);
+
+    g.setColour (Colour (0xff48564a));
+    g.drawHorizontalLine (eqModeArea.getY(), static_cast<float> (eqModeArea.getX()),
+                          static_cast<float> (eqModeArea.getRight()));
+    paintEqGraph (g);
+    if (eqBandArea.isEmpty()) return;
+
+    const auto plate = [&g] (auto cell, imgui::EqPlate style)
+    {
+        imgui::paintEqPlate (&g, cell.getX(), cell.getY(), cell.getWidth(), cell.getHeight(), style);
+    };
+    const Colour outline (0xff485349);
+    for (std::size_t i = 0; i < eqRows.size(); ++i)
+    {
+        const auto heading = eqRows[i].rowLabel.getBounds();
+        const auto column = compactMode ? heading : heading.withY (heading.getBottom()).withBottom (eqBandArea.getBottom());
+        g.setColour (outline);
+        g.drawRect (column);
+
+        // The raster legends below also inherit this opacity.
+        g.setColour (bandSpecs()[i].accent.withAlpha (0.68f));
+        if (! compactMode) continue;
+
+        const auto tag = heading.toFloat().reduced (2.0f, 2.0f);
+        g.drawRoundedRectangle (tag.reduced (0.4f), 2.0f, 0.8f);
+        if (i == compactEqBand)
+            plate (heading.reduced (2, 0).removeFromBottom (2), imgui::EqPlate::selection);
+    }
+
+    const auto caption = [&] (auto cell, const char* text)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        imgui::paintEqLegend (&g, text, cell.getX(), cell.getY(), cell.getWidth(), cell.getHeight());
+       #else
+        using Font = juce::Font;
+        using FontOptions = juce::FontOptions;
+        using Justification = juce::Justification;
+        g.setColour (Colour (0xfff6f6f6));
+        g.setFont (Font (FontOptions (11.0f, Font::bold)));
+        g.drawFittedText (text, cell, Justification::centred, 1);
+       #endif
+    };
+    for (std::size_t i = 0; i < eqLegends.size(); ++i)
+    {
+        const auto cell = eqLegends[i];
+        plate (cell, imgui::EqPlate::caption);
+        const char* text = "Q / SHAPE";
+        if (i == 0) text = compactMode ? "FREQ" : "FREQ  Hz";
+        else if (i == 2) text = compactMode ? "GAIN" : "GAIN  dB";
+        else if (compactMode) text = eqRows[compactEqBand].q ? "Q" : "SHAPE";
+        caption (cell.reduced (1, 0), text);
+    }
+    g.setColour (outline);
+    g.drawRect (eqFilterArea);
+    for (const std::size_t i : { std::size_t { 0 }, std::size_t { 3 } })
+    {
+        if (eqShapeCells[i].isEmpty()) continue;
+        const auto face = eqShapeCells[i].withSizeKeepingCentre (hpfSwitch.getWidth(), imgui::kConsoleToggleHeight);
+        const int shape = eqShape (i == 0);
+        const bool bell = shape == 1;
+        const char* text = shape == 2 ? (i == 0 ? "LP" : "HP") : bell ? "BELL" : "SHELF";
+        imgui::paintConsoleToggle (&g, face, text, bell, false, caption);
+    }
+    imgui::paintConsoleToggle (&g, hpfSwitch.getBounds(), "HP", hpfSwitch.getToggleState(),
+                               hpfSwitch.hasKeyboardFocus (false), caption);
+    imgui::paintConsoleToggle (&g, lpfSwitch.getBounds(), "LP", lpfSwitch.getToggleState(),
+                               lpfSwitch.hasKeyboardFocus (false), caption);
+}
+
+void ChannelStripComponent::paintEqGraph (juce::Graphics& g) const
+{
+    if (eqGraphArea.isEmpty() || ! g.clipRegionIntersects (eqGraphArea)) return;
+
+    const auto frame = eqGraphArea.toFloat();
+    auto plot = frame.reduced (5.0f, 3.0f).withTrimmedBottom (10.0f);
+    const bool showGainScale = frame.getWidth() >= 128.0f;
+    if (showGainScale)
+        plot = plot.withTrimmedLeft (14.0f);
+
+    g.setColour (juce::Colour (0xff536356));
+    g.drawRoundedRectangle (frame.reduced (0.5f), 2.0f, 0.8f);
+    g.setFont (juce::Font (juce::FontOptions (8.0f)));
+
+    const auto yAt = [plot] (float db)
+    {
+        return plot.getCentreY() - std::clamp (db, -18.0f, 18.0f) * plot.getHeight() / 36.0f;
+    };
+    for (int db : { -12, -6, 0, 6, 12 })
+    {
+        const float y = yAt (static_cast<float> (db));
+        g.setColour (juce::Colour (db == 0 ? 0xff68786a : 0xff353e37));
+        g.drawLine (plot.getX(), y, plot.getRight(), y, 0.7f);
+        if (showGainScale && db % 12 == 0)
+        {
+            const auto cell = frame.withRight (plot.getX() - 2.0f).withY (y - 4.0f).withHeight (8.0f);
+            g.setColour (juce::Colour (0xffaeb9af));
+            g.drawText (juce::String (db), cell.toNearestInt(), juce::Justification::centredRight);
+        }
+    }
+
+    static constexpr std::array marks { 20.0f, 100.0f, 1000.0f, 10000.0f };
+    static constexpr std::array captions { "20", "100", "1k", "10k" };
+    for (std::size_t i = 0; i < marks.size(); ++i)
+    {
+        const float fraction = std::log10 (marks[i] / ChannelEqResponse::kMinFrequency) / 3.0f;
+        const float x = plot.getX() + plot.getWidth() * fraction;
+        g.setColour (juce::Colour (0xff353e37));
+        g.drawLine (x, plot.getY(), x, plot.getBottom(), 0.7f);
+        const float labelX = std::max (frame.getX() + 2.0f, x - 9.0f);
+        const auto cell = frame.withX (labelX).withWidth (18.0f).withY (plot.getBottom()).withHeight (10.0f);
+        g.setColour (juce::Colour (0xffaeb9af));
+        g.drawText (captions[i], cell.toNearestInt(), juce::Justification::centred);
+    }
+
+    const auto trace = [&] (const ChannelEqResponse::Curve& points, auto colour, bool band)
+    {
+        juce::Path line;
+        line.startNewSubPath (plot.getX(), yAt (points.front()));
+        for (std::size_t i = 1; i < points.size(); ++i)
+        {
+            const float fraction = static_cast<float> (i) / static_cast<float> (points.size() - 1);
+            line.lineTo (plot.getX() + plot.getWidth() * fraction, yAt (points[i]));
+        }
+        const float opacity = eqResponse.isBypassed() ? 0.48f : 1.0f;
+        if (band)
+        {
+            auto fill = line;
+            fill.lineTo (plot.getRight(), yAt (0.0f));
+            fill.lineTo (plot.getX(), yAt (0.0f));
+            fill.closeSubPath();
+            g.setColour (colour.withAlpha (0.32f * opacity));
+            g.fillPath (fill);
+        }
+        g.setColour (colour.withAlpha (opacity));
+        g.strokePath (line, juce::PathStrokeType (band ? 0.85f : 1.6f));
+    };
+    for (std::size_t i = 0; i < ChannelEqResponse::kBandCount; ++i)
+        if (eqResponse.bandActive (i))
+            trace (eqResponse.band (i), bandSpecs()[eqRows.size() - 1 - i].accent.brighter (0.3f), true);
+    trace (eqResponse.total(), juce::Colour (0xfff0f2e8), false);
 }
 
 // What the strip shows of state that changes behind it: the module lights, the
@@ -6202,23 +6800,13 @@ void ChannelStripComponent::refreshShownView()
     if (compactMode)
     {
         eqCompactButton.refresh();
-        compCompactButton.refresh();
         auxCompactButton.refresh();
     }
+    refreshEqGraph();
 
     // MIDI, a control surface or the EQ editor can switch a filter without moving
     // its knob, and its text reads the switch.
-    const auto& sp = track.strip;
-    if (sampleFilter (shownHpf, sp.hpfEnabled, sp.hpfFreq))
-    {
-        countGatedRepaint();
-        hpfKnob.updateText();
-    }
-    if (sampleFilter (shownLpf, sp.lpfEnabled, sp.lpfFreq))
-    {
-        countGatedRepaint();
-        lpfKnob.updateText();
-    }
+    refreshEqSwitches();
 
     // GR repaint is handled inside CompMeterStrip's own Timer.
     if (! inputMeterArea.isEmpty())
@@ -6281,27 +6869,53 @@ void ChannelStripComponent::refreshForShowState()
 void ChannelStripComponent::setCompMode (int modeIndex)
 {
     track.strip.compMode.store (modeIndex, std::memory_order_relaxed);
-    // First explicit pick locks the button into showing the mode name.
     track.strip.compModePicked.store (true, std::memory_order_relaxed);
+    lastAppliedCompMode = comp::compModeOf (track.strip);
     refreshCompModeButtonState();
     refreshCompKnobVisibility();
     resized();  // mode swap reshapes the comp body
+    repaint (compArea);
 }
 
 void ChannelStripComponent::refreshCompModeButtonState()
 {
     if (compModeButton == nullptr) return;
-    // Label always carries "COMP" so the section reads as a compressor at a
-    // glance whatever its state: disabled -> "COMP"; enabled -> "COMP - <mode>"
-    // (OPTO / FET / VCA) so the active topology is explicit without right-
-    // clicking the mode menu. The LED on the header's left also shows
-    // engaged state.
-    const bool enabled = track.strip.compEnabled.load (std::memory_order_relaxed);
-    const int m = jlimit (0, 2, track.strip.compMode.load (std::memory_order_relaxed));
-    const char* names[] = { "OPTO", "FET", "VCA" };
-    compModeButton->setLabelText (enabled ? juce::String ("COMP - ") + names[m]
-                                          : juce::String ("COMP"));
-    compModeButton->refresh();   // refresh LED state too
+    static const juce::String names[] { "COMP - OPTO", "COMP - FET", "COMP - VCA" };
+    const auto mode = (size_t) comp::compModeOf (track.strip);
+    const auto face = kChannelCompFaces[mode];
+    compModeButton->setLabelText (names[mode]);
+    compModeButton->setCompressorFace (face);
+    compCompactButton.setLabelText (names[mode]);
+    compCompactButton.setCompressorFace (face);
+
+    std::optional<bool> aboveThreshold;
+    std::optional<float> needleDb;
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (! compactMode)
+    {
+        const bool stereo = track.mode.load (std::memory_order_relaxed) != (int) Track::Mode::Mono
+                         || track.frozen.load (std::memory_order_relaxed);
+        auto& strip = engine.getChannelStrip (trackIndex);
+        auto& active = strip.getEditorCompressor (stereo);
+        if (auto* instance = builtin::multiComp2Instance (active.plugin()))
+        {
+            needleDb = readCompressorNeedle (face, instance);
+            const auto readInput = multiCompGetInputLevel;
+            if (face == CompressorFace::vca && readInput != nullptr && strip.compressorRunWidth() != 0
+                && track.strip.compEnabled.load (std::memory_order_relaxed))
+            {
+                const float inputDb = readInput (instance);
+                if (std::isfinite (inputDb))
+                    aboveThreshold = inputDb >= track.strip.comp.get (CompParamId::VcaThreshold);
+            }
+        }
+    }
+   #endif
+    const float reduction = track.meterGrDb.load (std::memory_order_relaxed);
+    auto& header = compactMode ? compCompactButton : *compModeButton;
+    header.refresh();
+    if (header.setCompressorReduction (reduction, aboveThreshold, needleDb) && ! compactMode)
+        header.repaintCompressorReading (*this, compArea);
 }
 
 void ChannelStripComponent::refreshCompKnobVisibility()
@@ -6313,9 +6927,15 @@ void ChannelStripComponent::refreshCompKnobVisibility()
     const int m = comp::compModeOf (track.strip);
     const bool isOpto = (m == comp::kOptoMode), isFet = (m == comp::kFetMode), isVca = (m == comp::kVcaMode);
 
-    // Opto's peak reduction, FET's input and VCA's threshold are all set via
-    // the triangle drag handle on the GR meter strip, so the knob grid holds
-    // the mode's other controls only.
+    if (compModeButton != nullptr)
+        for (const auto face : kChannelCompFaces)
+            if (auto* primary = compModeButton->compressorPrimary (face))
+            {
+                const bool visible = face == kChannelCompFaces[(size_t) m];
+                primary->knob.setVisible (visible);
+                primary->label.setVisible (visible);
+            }
+
     optoGainKnob   .setVisible (isOpto);  optoGainLabel   .setVisible (isOpto);
     optoLimitButton.setVisible (isOpto);
 
@@ -6330,20 +6950,27 @@ void ChannelStripComponent::refreshCompKnobVisibility()
 
 void ChannelStripComponent::showEqSectionMenu()
 {
-    // Unified EQ section menu - shared by the full header and the compact
-    // pill. Character items (Brown / Black) + whole-section reset + open
-    // editor. Bypass toggle lives on the header's left-click.
-    const bool isBlack = track.strip.eqBlackMode.load (std::memory_order_relaxed);
+    const auto mode = track.strip.eqMode();
     juce::PopupMenu menu;
-    menu.addItem (1, "Brown - E-series, classic",   true, ! isBlack);
-    menu.addItem (2, "Black - G-series, modern",    true,   isBlack);
+    menu.addItem (3, "Digital - Multi-Q 2",        true, mode == EqMode::Digital);
+    menu.addItem (1, "Brown - E-series, classic",   true, mode == EqMode::EType);
+    menu.addItem (2, "Black - G-series, modern",    true, mode == EqMode::GType);
+    menu.addSeparator();
+    menu.addItem (20, "LF bell", true, eqShape (false) == 1);
+    menu.addItem (21, "HF bell", true, eqShape (true) == 1);
+    if (compactMode && ! eqBandArea.isEmpty())
+    {
+        menu.addSeparator();
+        for (std::size_t i = eqRows.size(); i > 0; --i)
+            menu.addItem (30 + static_cast<int> (i - 1),
+                          std::string ("Edit ") + bandSpecs()[i - 1].rowName, true, compactEqBand == i - 1);
+    }
     menu.addSeparator();
     menu.addItem (10, "Reset EQ");
     menu.addSeparator();
     menu.addItem (11, "Open editor...");
 
-    juce::Component& anchor = compactMode ? (juce::Component&) eqCompactButton
-                                          : (juce::Component&) *eqHeaderBtn;
+    auto& anchor = eqCompactButton.isVisible() ? eqCompactButton : *eqHeaderBtn;
     showContextMenu (menu, anchor,
         [safeThis = juce::Component::SafePointer<ChannelStripComponent> (this)]
         (int chosen)
@@ -6352,9 +6979,15 @@ void ChannelStripComponent::showEqSectionMenu()
             if (self == nullptr) return;
             switch (chosen)
             {
-                case 1: case 2:
-                    self->track.strip.eqBlackMode.store (chosen == 2, std::memory_order_relaxed);
-                    if (self->eqHeaderBtn != nullptr) self->eqHeaderBtn->refresh();
+                case 1: case 2: case 3:
+                    self->track.strip.setEqMode (chosen == 3 ? EqMode::Digital
+                                                            : (chosen == 2 ? EqMode::GType : EqMode::EType));
+                    self->refreshEqSwitches();
+                    self->refreshEqGraph();
+                    break;
+                case 20: case 21: self->toggleEqShape (chosen == 21); break;
+                case 30: case 31: case 32: case 33:
+                    self->selectEqBand (static_cast<std::size_t> (chosen - 30));
                     break;
                 case 10: self->resetEqSection();    break;
                 case 11: self->openEqEditorPopup(); break;
@@ -6456,7 +7089,11 @@ void ChannelStripComponent::resetEqSection()
         if (row.freq != nullptr) reset (*row.freq);
         if (row.q    != nullptr) reset (*row.q);
     }
+    track.strip.eqLfBell.store (false, std::memory_order_relaxed);
+    track.strip.eqHfBell.store (false, std::memory_order_relaxed);
+    track.strip.digitalEq.reset();
     track.strip.eqEnabled.store (wasEnabled, std::memory_order_release);
+    repaint (eqBandArea);
     if (eqHeaderBtn != nullptr) eqHeaderBtn->refresh();
 }
 
@@ -6486,9 +7123,16 @@ void ChannelStripComponent::syncCompControls()
     sync (fetOutputKnob,  CompParamId::FetOutput);
     sync (vcaRatioKnob,   CompParamId::VcaCompression);
     sync (vcaOutputKnob,  CompParamId::VcaOutput);
+    if (compModeButton != nullptr)
+        for (size_t mode = 0; mode < kChannelCompFaces.size(); ++mode)
+            if (auto* primary = compModeButton->compressorPrimary (kChannelCompFaces[mode]))
+                sync (primary->knob, comp::roleParam ((int) mode, comp::Role::Threshold).id);
     const bool limit = c.get (CompParamId::OptoLimit) > 0.5f;
     if (optoLimitButton.getToggleState() != limit)
+    {
         optoLimitButton.setToggleState (limit, juce::dontSendNotification);
+        optoLimitButton.setButtonText (limit ? "LIMIT" : "COMPRESS");
+    }
 }
 
 void ChannelStripComponent::resetAuxSection()
@@ -6601,29 +7245,10 @@ void ChannelStripComponent::paint (juce::Graphics& g)
         }
     }
 
-    // EQ region: full background (header + HPF row + 4 band rows)
-    if (! eqArea.isEmpty())
-    {
-        g.setColour (juce::Colour (0xff1f231e));
-        g.fillRoundedRectangle (eqArea.toFloat(), 3.0f);
-        g.setColour (juce::Colour (0xff80c090).withAlpha (0.40f));
-        g.drawRoundedRectangle (eqArea.toFloat().reduced (0.5f), 3.0f, 0.8f);
-        if (eqFilterSeparatorY > 0)
-        {
-            g.setColour (juce::Colour (0xff80c090).withAlpha (0.18f));
-            g.drawHorizontalLine (eqFilterSeparatorY,
-                                    (float) eqArea.getX() + 8.0f,
-                                    (float) eqArea.getRight() - 8.0f);
-        }
-    }
+    paintEqSection (g);
 
-    if (! compArea.isEmpty())
-    {
-        g.setColour (juce::Colour (0xff241f1c));
-        g.fillRoundedRectangle (compArea.toFloat(), 3.0f);
-        g.setColour (juce::Colour (fourKColors::kCompGold).withAlpha (0.40f));
-        g.drawRoundedRectangle (compArea.toFloat().reduced (0.5f), 3.0f, 0.8f);
-    }
+    if (compModeButton != nullptr && ! compArea.isEmpty() && g.clipRegionIntersects (compArea))
+        compModeButton->paintCompressorFace (g, compArea);
 
     // SEND box - same framed-block shape as EQ/COMP
     // with the AUX purple accent so the row reads as a coherent section
@@ -6904,220 +7529,86 @@ void ChannelStripComponent::resized()
     }
     area.removeFromTop (2);
 
-    // In compact mode the EQ + COMP sections collapse to two narrow buttons
-    // so the fader / bus assigns / meter / M-S-Ø stay visible when the
-    // TIMELINE view is consuming half the window. Click either button to
-    // open the full editor as a popup.
+    layoutEqSection (area);
     if (compactMode)
     {
-        // Match bus + master compact pill sizing (20h × reduced(4,0))
-        // so the three strip types read with the same compact grammar.
-        constexpr int kCompactBtnH = 20;
-        eqCompactButton  .setBounds (area.removeFromTop (kCompactBtnH).reduced (4, 0));
-        area.removeFromTop (4);
-        compCompactButton.setBounds (area.removeFromTop (kCompactBtnH).reduced (4, 0));
+        static constexpr int kCompactBtnInset = 4;
+        const int compHeight = SplitModuleButton::compactCompressorHeight (area.getWidth() - 2 * kCompactBtnInset);
+        compCompactButton.setBounds (area.removeFromTop (compHeight).reduced (kCompactBtnInset, 0));
         area.removeFromTop (8);
-        eqArea   = juce::Rectangle<int>();
-        compArea = juce::Rectangle<int>();
-        eqFilterSeparatorY = 0;
+        compArea = {};
     }
     else
     {
 
-    // Compact SSL-style EQ: filters stay at the top, then every band occupies
-    // one GAIN / FREQ / Q row. Shelf bands leave Q empty. Keeping each band on
-    // one horizontal scan line preserves direct console operation while giving
-    // the fader the vertical priority it needs.
-    constexpr int kKnobSize       = 26;
-    constexpr int kValueLabelH    = 12;
-    constexpr int kKnobBlockH     = kKnobSize + kValueLabelH + 2;
-    constexpr int kEqHeaderH      = 16;
-    constexpr int kFilterLabelH   = 10;
-    constexpr int kEqHpfRowH      = kFilterLabelH + kKnobBlockH;
-    constexpr int kFilterBandGap  = 5;
-    constexpr int kColumnHeaderH  = 10;
-    constexpr int kEqBandRowH     = kKnobBlockH;
-    constexpr int kEqBandGap      = 2;
-    const int kRowLabelW = horizontalDensity == consolelayout::HorizontalDensity::EightUp
-                         ? 24 : 28;
-    constexpr int kEqBandCount    = 4;
-
-    eqArea = area.removeFromTop (kEqHeaderH + kEqHpfRowH + kFilterBandGap
-                                    + kColumnHeaderH
-                                    + kEqBandCount * kEqBandRowH
-                                    + (kEqBandCount - 1) * kEqBandGap);
+    compArea = area.removeFromTop (SplitModuleButton::kCompressorFaceHeight);
+    if (compModeButton != nullptr)
     {
-        auto s = eqArea.reduced (3, 0);
-        auto header = s.removeFromTop (kEqHeaderH);
-        auto typeSlot = header.removeFromRight (28);
-        header.removeFromRight (2);
-        eqTypeChip.setBounds (typeSlot.reduced (1, 1));
-        if (eqHeaderBtn != nullptr) eqHeaderBtn->setBounds (header);
-
-        // Centre the HPF / LPF pair across the full EQ panel. The band rows
-        // below keep their left label gutter, but carrying that offset into
-        // the filter row makes the pair read as shifted to the right.
+        compModeButton->setBounds (SplitModuleButton::compressorHeaderBounds (compArea));
+        const auto layout = [this] (int column, int columns, auto& knob, auto& label)
         {
-            auto labelRow = s.removeFromTop (kFilterLabelH);
-            auto knobRow  = s.removeFromTop (kKnobBlockH);
-
-            const int colW = knobRow.getWidth() / 2;
-            const int leftX  = knobRow.getX();
-            const int rightX = leftX + colW;
-
-            hpfLabel.setBounds (leftX,  labelRow.getY(), colW, kFilterLabelH);
-            lpfLabel.setBounds (rightX, labelRow.getY(), colW, kFilterLabelH);
-            hpfKnob .setBounds (leftX,  knobRow.getY(),  colW, kKnobBlockH);
-            lpfKnob .setBounds (rightX, knobRow.getY(),  colW, kKnobBlockH);
-        }
-
-        eqFilterSeparatorY = s.removeFromTop (kFilterBandGap).getCentreY();
-        auto columnHeader = s.removeFromTop (kColumnHeaderH);
-        columnHeader.removeFromLeft (kRowLabelW);
-        const int headerColW = columnHeader.getWidth() / 3;
-        eqGainColumnLabel.setBounds (columnHeader.removeFromLeft (headerColW));
-        eqFreqColumnLabel.setBounds (columnHeader.removeFromLeft (headerColW));
-        eqQColumnLabel   .setBounds (columnHeader);
-
-        for (size_t i = 0; i < eqRows.size(); ++i)
+            SplitModuleButton::layoutCompressorKnob (
+                SplitModuleButton::compressorControlCell (compArea, column, columns), knob, label);
+        };
+        const int mode = comp::compModeOf (track.strip);
+        auto* primary = compModeButton->compressorPrimary (kChannelCompFaces[(size_t) mode]);
+        const auto setCaption = [narrow = compArea.getWidth() < 132] (auto& label,
+                                                                     const char* full, const char* shortForm)
         {
-            auto row = s.removeFromTop (kEqBandRowH);
-            auto labelArea = row.removeFromLeft (kRowLabelW);
-            eqRows[i].rowLabel.setBounds (labelArea.getX(), row.getY(),
-                                           labelArea.getWidth(), kKnobSize);
-
-            const int colW = row.getWidth() / 3;
-            auto gainCell = row.removeFromLeft (colW);
-            auto freqCell = row.removeFromLeft (colW);
-            auto qCell = row;
-            eqRows[i].gain->setBounds (gainCell);
-            eqRows[i].freq->setBounds (freqCell);
-            if (eqRows[i].q != nullptr)
-                eqRows[i].q->setBounds (qCell);
-
-            if (i + 1 < eqRows.size())
-                s.removeFromTop (kEqBandGap);
-        }
-    }
-    area.removeFromTop (3);
-
-    // COMP knob diameter matches EQ + AUX (24 px) so every knob down the
-    // strip reads as one visual rhythm.
-    constexpr int kCompKnobSize     = 24;
-    constexpr int kCompKnobBlockH   = kCompKnobSize + kValueLabelH + 2;
-    constexpr int kCompKnobLabelH   = 10;
-    constexpr int kCompKnobRowH     = kCompKnobLabelH + kCompKnobBlockH;
-    constexpr int kCompKnobGap      = 4;
-    static constexpr int kCompLimitH = 18;
-
-    // Body height = standard 2 × knob row + gap, plus a small extra
-    // strip kept at 0 - the Fst/Slo hint labels under ATK/REL were
-    // removed; the value-label rendering inside each knob block now
-    // gets the full block height with no extra padding.
-    constexpr int kCompBodyExtraH = 0;
-    constexpr int kCompBodyH = 2 * kCompKnobRowH + kCompKnobGap + kCompBodyExtraH;
-    // EightUp restores two rows so each FET/VCA control keeps a readable cell
-    // at the narrow channel width. Comfortable strips retain the shorter row.
-    const bool oneRowComp = horizontalDensity != consolelayout::HorizontalDensity::EightUp;
-    const int effectiveCompBodyH = oneRowComp ? kCompKnobRowH : kCompBodyH;
-    compArea = area.removeFromTop (16 + 2 + effectiveCompBodyH + 4);
-    {
-        auto s = compArea.reduced (3, 2);
-
-        // Header row: single centered COMP button. Left-click toggles
-        // enabled; right-click pops the mode picker. Built-in LED +
-        // label.
-        auto headerRow = s.removeFromTop (16);
-        if (compModeButton != nullptr)
-            compModeButton->setBounds (headerRow);
-        s.removeFromTop (2);
-
-        auto body = s.removeFromTop (effectiveCompBodyH);
-
-        auto layoutKnobCell = [&] (juce::Rectangle<int> cell,
-                                    juce::Slider& knob, juce::Label& label)
-        {
-            label.setBounds (cell.removeFromTop (kCompKnobLabelH));
-            knob.setBounds  (cell.getX(), cell.getY(), cell.getWidth(), kCompKnobBlockH);
+            label.setText (narrow ? shortForm : full, juce::dontSendNotification);
         };
 
-        const int currentMode = jlimit (0, 2,
-            track.strip.compMode.load (std::memory_order_relaxed));
-
-        if (currentMode == 0)  // OPTO: GAIN knob top, LIMIT toggle bottom
+        if (mode == comp::kOptoMode)
         {
-            if (oneRowComp)
+            const auto meter = SplitModuleButton::compressorMeterBounds (compArea);
+            const auto switchRow = SplitModuleButton::compressorControlCell (compArea, 0, 1)
+                                       .withY (meter.getBottom() + 1).withHeight (18);
+            optoLimitButton.setBounds (switchRow.withSizeKeepingCentre (std::min (132, switchRow.getWidth()), 18));
+            const auto dialCell = [this] (int column)
             {
-                // OPTO single-row: GAIN cell on the LEFT half,
-                // LIMIT toggle vertically centred in the RIGHT half.
-                // Matches the 1-row footprint used by FET/VCA so the
-                // strip's COMP section height is mode-independent.
-                auto row     = body.removeFromTop (kCompKnobRowH);
-                const int colW = row.getWidth() / 2;
-                auto gainCell  = row.removeFromLeft (colW);
-                layoutKnobCell (gainCell, optoGainKnob, optoGainLabel);
-                const int limW = std::min (54, row.getWidth());
-                optoLimitButton.setBounds (
-                    row.getX() + (row.getWidth() - limW) / 2,
-                    row.getY() + (row.getHeight() - kCompLimitH) / 2,
-                    limW, kCompLimitH);
-            }
-            else
+                return SplitModuleButton::compressorControlCell (compArea, column, 2)
+                    .withTop (optoLimitButton.getBottom() + 1).withBottom (compArea.getBottom() - 2);
+            };
+            int captionHeight = 10;
+            if (primary != nullptr)
             {
-                // The knob and the switch under it sit in the middle of the
-                // body as one group, where FET's four knobs fill it.
-                body.removeFromTop ((body.getHeight() - (kCompKnobRowH + kCompKnobGap + kCompLimitH)) / 2);
-                auto row1 = body.removeFromTop (kCompKnobRowH);
-                body.removeFromTop (kCompKnobGap);
-                layoutKnobCell (row1, optoGainKnob, optoGainLabel);
-                const int limW = std::min (54, body.getWidth());
-                optoLimitButton.setBounds (body.getX() + (body.getWidth() - limW) / 2,
-                                            body.getY(), limW, kCompLimitH);
+                const auto reductionCell = dialCell (1);
+                const auto font = primary->label.getFont().withHorizontalScale (1.0f);
+                const auto singleLineWidth = juce::GlyphArrangement::getStringWidth (font, "PEAK REDUCTION");
+                const auto availableWidth = static_cast<float> (std::max (1, reductionCell.getWidth() - 4));
+                const bool wrap = availableWidth < 0.75f * singleLineWidth;
+                const auto legendWidth = wrap ? juce::GlyphArrangement::getStringWidth (font, "REDUCTION")
+                                              : singleLineWidth;
+                captionHeight = wrap ? 18 : 10;
+                primary->label.setFont (font.withHorizontalScale (std::min (1.0f, availableWidth / legendWidth)));
+                primary->label.setText (wrap ? "PEAK\nREDUCTION" : "PEAK REDUCTION", juce::dontSendNotification);
+                SplitModuleButton::layoutCompressorKnob (reductionCell, primary->knob, primary->label, captionHeight);
             }
+            SplitModuleButton::layoutCompressorKnob (dialCell (0), optoGainKnob, optoGainLabel, captionHeight);
         }
-        else if (currentMode == 1)  // FET
+        else if (mode == comp::kFetMode)
         {
-            if (oneRowComp)
+            if (primary != nullptr)
             {
-                // RAT / ATK / REL / MAK - matches the bus comp's single-row
-                // order so every comp in the mixer reads identically.
-                auto row = body.removeFromTop (kCompKnobRowH);
-                const int colW = row.getWidth() / 4;
-                layoutKnobCell (row.removeFromLeft (colW), fetRatioKnob,   fetRatioLabel);
-                layoutKnobCell (row.removeFromLeft (colW), fetAttackKnob,  fetAttackLabel);
-                layoutKnobCell (row.removeFromLeft (colW), fetReleaseKnob, fetReleaseLabel);
-                layoutKnobCell (row,                        fetOutputKnob,  fetOutputLabel);
+                setCaption (primary->label, "INPUT", "IN");
+                layout (0, 4, primary->knob, primary->label);
             }
-            else
-            {
-                auto row1 = body.removeFromTop (kCompKnobRowH);
-                body.removeFromTop (kCompKnobGap);
-                auto row2 = body.removeFromTop (kCompKnobRowH);
-                const int colW = row1.getWidth() / 2;
-                layoutKnobCell (row1.removeFromLeft (colW), fetRatioKnob,   fetRatioLabel);
-                layoutKnobCell (row1,                       fetOutputKnob,  fetOutputLabel);
-                layoutKnobCell (row2.removeFromLeft (colW), fetAttackKnob,  fetAttackLabel);
-                layoutKnobCell (row2,                        fetReleaseKnob, fetReleaseLabel);
-            }
+            setCaption (fetAttackLabel, "ATTACK", "ATK");
+            setCaption (fetReleaseLabel, "RELEASE", "REL");
+            setCaption (fetOutputLabel, "OUTPUT", "OUT");
+            layout (1, 4, fetAttackKnob, fetAttackLabel);
+            layout (2, 4, fetReleaseKnob, fetReleaseLabel);
+            layout (3, 4, fetOutputKnob, fetOutputLabel);
+            SplitModuleButton::layoutCompressorRatio (compArea, fetRatioKnob, fetRatioLabel);
         }
-        else  // VCA: RAT and MAK only; it has no attack or release
+        else
         {
-            if (oneRowComp)
-            {
-                auto row = body.removeFromTop (kCompKnobRowH);
-                const int colW = row.getWidth() / 4;
-                layoutKnobCell (row.removeFromLeft (colW), vcaRatioKnob,  vcaRatioLabel);
-                row.removeFromLeft (colW * 2);
-                layoutKnobCell (row,                        vcaOutputKnob, vcaOutputLabel);
-            }
-            else
-            {
-                body.removeFromTop ((body.getHeight() - kCompKnobRowH) / 2);
-                auto row1 = body.removeFromTop (kCompKnobRowH);
-                const int colW = row1.getWidth() / 2;
-                layoutKnobCell (row1.removeFromLeft (colW), vcaRatioKnob,  vcaRatioLabel);
-                layoutKnobCell (row1,                       vcaOutputKnob, vcaOutputLabel);
-            }
+            if (primary != nullptr)
+                layout (0, 3, primary->knob, primary->label);
+            setCaption (vcaRatioLabel, "COMPRESSION", "COMP");
+            setCaption (vcaOutputLabel, "OUTPUT", "OUT");
+            layout (1, 3, vcaRatioKnob, vcaRatioLabel);
+            layout (2, 3, vcaOutputKnob, vcaOutputLabel);
         }
     }
     area.removeFromTop (6);
@@ -7131,8 +7622,7 @@ void ChannelStripComponent::resized()
     //    EQ -> COMP -> SENDS -> PAN -> fader.
     if (compactMode)
     {
-        // Match the EQ + COMP compact pill geometry (20h × reduced(4,0))
-        // so the three stacked pills read as one cohesive group.
+        // Match the section pills' horizontal inset.
         auxCompactButton.setBounds (area.removeFromTop (20).reduced (4, 0));
         area.removeFromTop (4);
         auxRowArea = juce::Rectangle<int>();

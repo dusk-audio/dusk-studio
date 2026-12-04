@@ -77,6 +77,8 @@ public:
             label->setFont (juce::Font (juce::FontOptions (10.5f)));
             label->setMinimumHorizontalScale (0.45f);
         }
+        if ((bool) slider.getProperties().getWithDefault ("dusk_compressorValueText", false))
+            label->setBorderSize ({ 1, 1, 1, 1 });
         return label;
     }
 

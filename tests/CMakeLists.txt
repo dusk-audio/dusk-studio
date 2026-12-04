@@ -1241,6 +1241,7 @@ if(DUSK_PLUGINS_PATH)
         master_tape_alignment.cpp
         master_tape_session.cpp
         master_strip_chain.cpp
+        ${CMAKE_SOURCE_DIR}/src/dsp/ChannelDigitalEq.cpp
         ${CMAKE_SOURCE_DIR}/src/dsp/MasterBus.cpp
         ${CMAKE_SOURCE_DIR}/src/dsp/MasterTape.cpp
         ${CMAKE_SOURCE_DIR}/src/dsp/MultiCompStage.cpp
@@ -1261,8 +1262,13 @@ if(DUSK_PLUGINS_PATH)
     # tape core tape_core_regression.cpp measures. The strips, buses and
     # master compress through the Multi-Comp 2 built-in.
     target_link_libraries(dusk-studio-tests PRIVATE
+        dusk_multi_q_digital_dsp
         dusk_daf_tape_machine_2
         dusk_daf_multi_comp_2)
+    # MasterBus and its A/B test take the same Tube EQ path as the app.
+    if(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK)
+        target_compile_definitions(dusk-studio-tests PRIVATE DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK=1)
+    endif()
 
     # projucer-shim satisfies TubeEQProcessor.h's `#include <JuceHeader.h>`
     # (the donor EQ under A/B test in tube_multiq_ab.cpp); the shim pulls in a

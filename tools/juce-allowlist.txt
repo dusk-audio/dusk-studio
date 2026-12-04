@@ -60,10 +60,8 @@ src/ui/BounceDialog.cpp	45
 src/ui/BounceDialog.h	12
 src/ui/BusComponent.cpp	234
 src/ui/BusComponent.h	45
-src/ui/ChannelEqEditor.cpp	77
-src/ui/ChannelEqEditor.h	13
-src/ui/ChannelStripComponent.cpp	599
-src/ui/ChannelStripComponent.h	94
+src/ui/ChannelStripComponent.cpp	575
+src/ui/ChannelStripComponent.h	92
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8
 src/ui/CompBypassLed.h	10
@@ -124,7 +122,7 @@ src/ui/PluginPickerPanel.cpp	70
 src/ui/PluginPickerPanel.h	13
 src/ui/PluginScanModal.cpp	32
 src/ui/PluginScanModal.h	11
-src/ui/ScreenshotCapture.cpp	37
+src/ui/ScreenshotCapture.cpp	34
 src/ui/SectionPillButton.h	7
 src/ui/SelfTestPanel.cpp	10
 src/ui/SelfTestPanel.h	7

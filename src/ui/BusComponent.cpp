@@ -1,6 +1,7 @@
 #include "BusComponent.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/CompModeMap.h"
+#include "../engine/builtin/DafPlugin.h"
 #include "DuskContextMenu.h"
 #include "DuskLabelEditor.h"
 #include "DuskStudioLookAndFeel.h"  // fourKColors palette
@@ -318,7 +319,7 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     addAndMakeVisible (*vuMeter);
 
     const auto eqGreen = juce::Colour (0xff80c090);
-    const auto compGold = juce::Colour (0xff7da8c5);   // SSL G-bus comp powder blue (legacy var name)
+    const auto compFill = juce::Colour (0xffa4aa9c);
     // Pan red - matches the channel-strip pan colour (0xffc04040) so the
     // pan-control language is consistent across channels and buses.
     const auto panRed   = juce::Colour (0xffc04040);
@@ -382,6 +383,7 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     // processor remains a fixed SSL-style glue topology.
     compHeaderBtn = std::make_unique<SplitModuleButton> ("COMP");
     compHeaderBtn->setFramed (false);
+    compHeaderBtn->setCompressorFace (CompressorFace::bus);
     compHeaderBtn->setCallbacks (
         [this] { return ! bus.strip.compEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -437,15 +439,13 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     compMeter->setHandleOnRight (true);
     addAndMakeVisible (compMeter.get());
 
-    // RAT / ATK / REL / MAK are Multi-Comp 2's Bus-mode controls: each travels
-    // the plug-in's host range (ratio, attack and release by step), returns to
-    // the plug-in's default on double-click and reads as the plug-in prints the
-    // value. Moving one leaves the engage switch as it is.
-    const auto bindCompKnob = [this, compGold] (auto& knob, CompParamId id, const std::string& tooltip)
+    const auto bindCompKnob = [this, compFill] (auto& knob, auto& label, const char* caption,
+                                                CompParamId id, const std::string& tooltip)
     {
         const auto& spec = compParamSpec (id);
+        knob.getProperties().set ("dusk_compactValueText", true);
         styleSmallKnob (knob, spec.hostMin, spec.hostMax, spec.hostDefault, bus.strip.comp.get (id),
-                        compGold, "", 0);
+                        compFill, "", 0);
         knob.setRange (spec.hostMin, spec.hostMax, spec.integer ? 1.0 : 0.0);
         knob.setSkewFactor (1.0);
         knob.setDoubleClickReturnValue (true, spec.hostDefault);
@@ -462,29 +462,39 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
         knob.onValueChange = [this, &knob, id] { bus.strip.comp.set (id, (float) knob.getValue()); };
         knob.setTooltip (tooltip);
         knob.updateText();
+        styleSmallLabel (label, caption, compFill);
+        compHeaderBtn->styleCompressorKnob (knob, label);
     };
     const auto steps = [this] (CompParamId id) { return engine.compStepsText (CompStage::Bus, id, " / "); };
-    bindCompKnob (compRatio,   CompParamId::BusRatio,   "Bus comp ratio (stepped: " + steps (CompParamId::BusRatio) + ").");
-    bindCompKnob (compAttack,  CompParamId::BusAttack,  "Bus comp attack (stepped: " + steps (CompParamId::BusAttack) + ").");
-    bindCompKnob (compRelease, CompParamId::BusRelease, "Bus comp release (stepped: " + steps (CompParamId::BusRelease) + ").");
-    bindCompKnob (compMakeup,  CompParamId::BusMakeup,
+    bindCompKnob (compRatio,   compRatLbl, "RAT", CompParamId::BusRatio,
+                  "Bus comp ratio (stepped: " + steps (CompParamId::BusRatio) + ").");
+    compHeaderBtn->styleCompressorRatio (compRatio, compRatLbl);
+    bindCompKnob (compAttack,  compAtkLbl, "ATK", CompParamId::BusAttack,
+                  "Bus comp attack (stepped: " + steps (CompParamId::BusAttack) + ").");
+    bindCompKnob (compRelease, compRelLbl, "REL", CompParamId::BusRelease,
+                  "Bus comp release (stepped: " + steps (CompParamId::BusRelease) + ").");
+    bindCompKnob (compMakeup, compMakLbl, "MAK", CompParamId::BusMakeup,
                   "Bus comp make-up gain (" + engine.compStepsText (CompStage::Bus, CompParamId::BusMakeup, " to ")
                       + "). Double-click for "
                       + engine.compValueText (CompStage::Bus, CompParamId::BusMakeup,
                                               compParamSpec (CompParamId::BusMakeup).hostDefault)
                       + "; Shift-drag for fine.");
-    // White pointer on the powder-blue body - matches the SSL G-bus
-    // comp's painted-line indicator. styleSmallKnob's default thumb
-    // (fill-brightened) washes out against the light blue.
-    for (auto* k : { &compRatio, &compAttack, &compRelease, &compMakeup })
-        k->setColour (juce::Slider::thumbColourId, juce::Colours::white);
+    auto& threshold = compHeaderBtn->addCompressorPrimary (*this);
+    bindCompKnob (threshold.knob, threshold.label, "THRESH", CompParamId::BusThreshold,
+                  "Bus compressor threshold. Double-click returns to the default.");
+    threshold.knob.setTitle ("Bus compressor threshold");
+    threshold.knob.onValueChange = [this, &knob = threshold.knob]
+    {
+        bus.strip.comp.set (CompParamId::BusThreshold, (float) knob.getValue());
+        if (! knob.returningToDefault())
+        {
+            bus.strip.compEnabled.store (true, std::memory_order_release);
+            compHeaderBtn->refresh();
+        }
+    };
 
     addAndMakeVisible (compRatio);  addAndMakeVisible (compAttack);
     addAndMakeVisible (compRelease); addAndMakeVisible (compMakeup);
-    styleSmallLabel (compRatLbl, "RAT", compGold);
-    styleSmallLabel (compAtkLbl, "ATK", compGold);
-    styleSmallLabel (compRelLbl, "REL", compGold);
-    styleSmallLabel (compMakLbl, "MAK", compGold);
     addAndMakeVisible (compRatLbl); addAndMakeVisible (compAtkLbl);
     addAndMakeVisible (compRelLbl); addAndMakeVisible (compMakLbl);
 
@@ -627,6 +637,7 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
         },
         [this] { openEqEditorPopup(); },
         [this] { showEqSectionMenu(); });
+    compCompactButton.setCompressorFace (CompressorFace::bus);
     compCompactButton.setCallbacks (
         [this] { return ! bus.strip.compEnabled.load (std::memory_order_relaxed); },
         [this]
@@ -921,6 +932,22 @@ void BusComponent::syncShownView()
     // editor actions, MIDI bindings) are reflected without a click.
     if (eqHeaderBtn != nullptr) eqHeaderBtn->refresh();
     if (compHeaderBtn != nullptr) compHeaderBtn->refresh();
+    const float reduction = bus.strip.meterGrDb.load (std::memory_order_relaxed);
+    if (compactMode)
+        compCompactButton.setCompressorReduction (reduction);
+    else if (compHeaderBtn != nullptr)
+    {
+        std::optional<float> needleDb;
+       #if DUSKSTUDIO_HAS_DUSK_DSP
+        auto& stage = engine.getBusStrip (busIndex).getCompressor();
+        needleDb = readCompressorNeedle (CompressorFace::bus, builtin::multiComp2Instance (stage.plugin()));
+       #endif
+        if (compHeaderBtn->setCompressorReduction (reduction, std::nullopt, needleDb))
+        {
+            countGatedRepaint();
+            compHeaderBtn->repaintCompressorReading (*this, compArea);
+        }
+    }
 }
 
 void BusComponent::mouseDown (const juce::MouseEvent& e)
@@ -1051,16 +1078,8 @@ void BusComponent::paint (juce::Graphics& g)
         g.drawRoundedRectangle (eqArea.toFloat().reduced (0.5f), 3.0f, 0.8f);
     }
 
-    // COMP region: amber-tinted background + gold outline.
-    if (! compArea.isEmpty())
-    {
-        // SSL G-bus comp chassis - near-black with a soft powder-blue
-        // outline. Matches the EQ section's hardware-grammar treatment.
-        g.setColour (juce::Colour (0xff0a0a0a));
-        g.fillRoundedRectangle (compArea.toFloat(), 3.0f);
-        g.setColour (juce::Colour (0xff7da8c5).withAlpha (0.40f));
-        g.drawRoundedRectangle (compArea.toFloat().reduced (0.5f), 3.0f, 0.8f);
-    }
+    if (! compArea.isEmpty() && compHeaderBtn != nullptr && g.clipRegionIntersects (compArea))
+        compHeaderBtn->paintCompressorFace (g, compArea);
 
     // Stereo LED meter - two columns side by side inside meterArea.
     if (! meterArea.isEmpty())
@@ -1207,7 +1226,15 @@ void BusComponent::setCompactMode (bool compact)
     eqLfGain  .setVisible (sec);  eqLfLbl .setVisible (sec);
     eqMidGain .setVisible (sec);  eqMidLbl.setVisible (sec);
     eqHfGain  .setVisible (sec);  eqHfLbl .setVisible (sec);
-    if (compHeaderBtn != nullptr) compHeaderBtn->setVisible (sec);
+    if (compHeaderBtn != nullptr)
+    {
+        compHeaderBtn->setVisible (sec);
+        if (auto* threshold = compHeaderBtn->compressorPrimary())
+        {
+            threshold->knob.setVisible (sec);
+            threshold->label.setVisible (sec);
+        }
+    }
     compRatio  .setVisible (sec);  compRatLbl.setVisible (sec);
     compAttack .setVisible (sec);  compAtkLbl.setVisible (sec);
     compRelease.setVisible (sec);  compRelLbl.setVisible (sec);
@@ -1229,33 +1256,9 @@ void BusComponent::resized()
     nameLabel.setBounds (area.removeFromTop (20));
     area.removeFromTop (3);
 
-    // Analog VU meter at ~12:7 (~1.71:1) aspect ratio. Sits between the
-    // name label and the EQ block so the user reads level first (the
-    // most common monitoring task). The squatter 12:7 ratio (vs the
-    // 12:5 photo aspect) leaves more vertical room for the EQ + comp
-    // section below at narrow strip widths.
+    const auto vuBounds = SplitModuleButton::outputVuBounds (area, compactVu);
     if (vuMeter != nullptr)
-    {
-        // Width matches the EQ/COMP pill row below (reduced(4,0)) so the meter
-        // and the section pills line up. The dial inside is aspect-locked and
-        // centres itself, so the box can take the full pill width without
-        // distorting (and the dial grows to its height cap). Height still drives
-        // the dial size: it shrinks when the TIMELINE tape strip is expanded
-        // (the fader needs the room).
-        const int stripW = area.getWidth();
-        const int heightDriver = compactVu ? stripW * 6 / 12 : stripW * 7 / 12;
-        const int minH = compactVu ? 32 : 36;
-        const int vuH  = std::max (minH, heightDriver);
-        const int vuW  = std::max (1, stripW - 8);
-        auto slot = area.removeFromTop (vuH);
-        vuMeter->setBounds (slot.withSizeKeepingCentre (vuW, vuH));
-        area.removeFromTop (3);
-    }
-
-    // No plugin slots on buses - reserved space stays a thin gap so the
-    // strip's vertical layout matches the channel strips' rhythm. Plugins
-    // live on AUX return lanes (the AUX stage), not on bus subgroups.
-    area.removeFromTop (3);
+        vuMeter->setBounds (vuBounds);
 
     // 26 px rotary + 14 px textbox. Block width is 40 - wider than the
     // initial 28 to keep value readouts ("4.0:1", "1100", etc.) un-truncated
@@ -1279,18 +1282,12 @@ void BusComponent::resized()
 
     if (compactMode)
     {
-        // Compact: collapse EQ + COMP to a single button each, stacked
-        // vertically so the strip's vertical rhythm still reads but the
-        // section knobs are off-screen. paint() suppresses the eqArea /
-        // compArea tinted frame when these rects are empty.
-        constexpr int kCompactBtnH = 20;
-        auto eqBtnRow = area.removeFromTop (kCompactBtnH);
-        eqCompactButton.setBounds (eqBtnRow.reduced (4, 0));
-        eqArea = juce::Rectangle<int>();
-        area.removeFromTop (3);
-        auto compBtnRow = area.removeFromTop (kCompactBtnH);
-        compCompactButton.setBounds (compBtnRow.reduced (4, 0));
-        compArea = juce::Rectangle<int>();
+        eqCompactButton.setBounds (area.removeFromTop (20).reduced (4, 0));
+        eqArea = {};
+        area.removeFromTop (4);
+        const int compHeight = SplitModuleButton::compactCompressorHeight (area.getWidth() - 8);
+        compCompactButton.setBounds (area.removeFromTop (compHeight).reduced (4, 0));
+        compArea = {};
         area.removeFromTop (3);
     }
     else
@@ -1300,6 +1297,7 @@ void BusComponent::resized()
     {
         constexpr int kEqSectionH = 16 + 1 + 10 + kKnobBlockH;
         eqArea = area.removeFromTop (kEqSectionH);
+        area.removeFromTop (3);
         auto s = eqArea;
         if (eqHeaderBtn != nullptr) eqHeaderBtn->setBounds (s.removeFromTop (16).reduced (4, 0));
         s.removeFromTop (1);
@@ -1318,38 +1316,22 @@ void BusComponent::resized()
         eqMidGain.setBounds (knobRow.removeFromLeft (blockW));
         eqHfGain .setBounds (knobRow.removeFromLeft (blockW));
     }
-    area.removeFromTop (3);
-
+    compArea = area.removeFromTop (SplitModuleButton::kCompressorFaceHeight);
+    if (compHeaderBtn != nullptr)
     {
-        constexpr int kCompKnobLabelH = 10;
-        constexpr int kCompKnobRowH   = kCompKnobLabelH + kKnobBlockH;
-
-        // Single-row COMP body (matches channel-strip track-3 grammar):
-        // 4 knobs (RAT / ATK / REL / MAK) across one row - no 2×2 grid.
-        constexpr int kCompBodyH = kCompKnobRowH;
-        constexpr int kCompSectionH = 16 + 2 + kCompBodyH + 2;
-        compArea = area.removeFromTop (kCompSectionH);
-        auto s = compArea.reduced (3, 2);
-
-        auto headerRow = s.removeFromTop (16);
-        if (compHeaderBtn != nullptr) compHeaderBtn->setBounds (headerRow);
-        s.removeFromTop (2);
-
-        auto body = s.removeFromTop (kCompBodyH);
-
-        auto layoutCell = [&] (juce::Rectangle<int> cell,
-                                 juce::Slider& knob, juce::Label& label)
-        {
-            label.setBounds (cell.removeFromTop (kCompKnobLabelH));
-            knob.setBounds  (cell.getX(), cell.getY(), cell.getWidth(), kKnobBlockH);
-        };
-
-        const int colW = body.getWidth() / 4;
-        layoutCell (body.removeFromLeft (colW), compRatio,   compRatLbl);
-        layoutCell (body.removeFromLeft (colW), compAttack,  compAtkLbl);
-        layoutCell (body.removeFromLeft (colW), compRelease, compRelLbl);
-        layoutCell (body,                        compMakeup,  compMakLbl);
+        compHeaderBtn->setBounds (SplitModuleButton::compressorHeaderBounds (compArea));
+        if (auto* threshold = compHeaderBtn->compressorPrimary())
+            SplitModuleButton::layoutCompressorKnob (
+                SplitModuleButton::compressorControlCell (compArea, 0, 4),
+                threshold->knob, threshold->label);
     }
+    SplitModuleButton::layoutCompressorKnob (
+        SplitModuleButton::compressorControlCell (compArea, 1, 4), compAttack, compAtkLbl);
+    SplitModuleButton::layoutCompressorKnob (
+        SplitModuleButton::compressorControlCell (compArea, 2, 4), compRelease, compRelLbl);
+    SplitModuleButton::layoutCompressorKnob (
+        SplitModuleButton::compressorControlCell (compArea, 3, 4), compMakeup, compMakLbl);
+    SplitModuleButton::layoutCompressorRatio (compArea, compRatio, compRatLbl);
     area.removeFromTop (3);
     } // end !compactMode EQ + COMP branch
 
@@ -1681,6 +1663,8 @@ void BusComponent::syncCompKnobs()
     sync (compAttack,  CompParamId::BusAttack);
     sync (compRelease, CompParamId::BusRelease);
     sync (compMakeup,  CompParamId::BusMakeup);
+    if (auto* threshold = compHeaderBtn->compressorPrimary())
+        sync (threshold->knob, CompParamId::BusThreshold);
 }
 
 // Every Bus-mode control, the threshold handle's included, back to the

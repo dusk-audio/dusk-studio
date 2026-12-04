@@ -875,10 +875,15 @@ struct CloneTrackAction::Impl
     bool  hpfEnabled = false; float hpfFreq = 20.0f;
     bool  lpfEnabled = false; float lpfFreq = 20000.0f;
     float lfGainDb = 0.0f, lfFreq = ChannelStripParams::kLfFreqDefault;
+    bool  eqLfBell = false;
     float lmGainDb = 0.0f, lmFreq = ChannelStripParams::kLmFreqDefault, lmQ = 0.7f;
     float hmGainDb = 0.0f, hmFreq = ChannelStripParams::kHmFreqDefault, hmQ = 0.7f;
     float hfGainDb = 0.0f, hfFreq = ChannelStripParams::kHfFreqDefault;
+    bool  eqHfBell = false;
+    ChannelDigitalEqState::Snapshot digitalEq {};
+    std::array<int, 3> eqPresets {};
     bool  eqBlackMode = false;
+    bool  eqDigitalMode = false;
     bool  eqEnabled = false;
     // Each filter's format-7 dial with the frequency and voicing it pairs
     // with (LegacyEqDial::raw), so a clone and its undo keep the exact sound.
@@ -1066,6 +1071,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.lpfFreq    = t.strip.lpfFreq.load    (std::memory_order_relaxed);
     s.lfGainDb   = t.strip.lfGainDb.load   (std::memory_order_relaxed);
     s.lfFreq     = t.strip.lfFreq.load     (std::memory_order_relaxed);
+    s.eqLfBell   = t.strip.eqLfBell.load   (std::memory_order_relaxed);
     s.lmGainDb   = t.strip.lmGainDb.load   (std::memory_order_relaxed);
     s.lmFreq     = t.strip.lmFreq.load     (std::memory_order_relaxed);
     s.lmQ        = t.strip.lmQ.load        (std::memory_order_relaxed);
@@ -1074,6 +1080,10 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.hmQ        = t.strip.hmQ.load        (std::memory_order_relaxed);
     s.hfGainDb   = t.strip.hfGainDb.load   (std::memory_order_relaxed);
     s.hfFreq     = t.strip.hfFreq.load     (std::memory_order_relaxed);
+    s.eqHfBell   = t.strip.eqHfBell.load   (std::memory_order_relaxed);
+    s.digitalEq = t.strip.digitalEq.snapshot();
+    s.eqPresets = t.strip.digitalEq.presets;
+    s.eqDigitalMode = t.strip.eqDigitalMode.load (std::memory_order_acquire);
     s.eqBlackMode = t.strip.eqBlackMode.load (std::memory_order_relaxed);
     s.eqEnabled   = t.strip.eqEnabled.load   (std::memory_order_relaxed);
     s.hpfDial = t.strip.hpfDial.raw();
@@ -1301,6 +1311,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     t.strip.lpfFreq.store    (s.lpfFreq,    std::memory_order_relaxed);
     t.strip.lfGainDb.store   (s.lfGainDb,   std::memory_order_relaxed);
     t.strip.lfFreq.store     (s.lfFreq,     std::memory_order_relaxed);
+    t.strip.eqLfBell.store   (s.eqLfBell,   std::memory_order_relaxed);
     t.strip.lmGainDb.store   (s.lmGainDb,   std::memory_order_relaxed);
     t.strip.lmFreq.store     (s.lmFreq,     std::memory_order_relaxed);
     t.strip.lmQ.store        (s.lmQ,        std::memory_order_relaxed);
@@ -1309,10 +1320,14 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     t.strip.hmQ.store        (s.hmQ,        std::memory_order_relaxed);
     t.strip.hfGainDb.store   (s.hfGainDb,   std::memory_order_relaxed);
     t.strip.hfFreq.store     (s.hfFreq,     std::memory_order_relaxed);
+    t.strip.eqHfBell.store   (s.eqHfBell,   std::memory_order_relaxed);
+    t.strip.digitalEq.restore (s.digitalEq);
+    t.strip.digitalEq.presets = s.eqPresets;
     t.strip.eqBlackMode.store (s.eqBlackMode, std::memory_order_relaxed);
     // After the frequencies and voicing they pair with.
     t.strip.hpfDial.setRaw (s.hpfDial);
     t.strip.lpfDial.setRaw (s.lpfDial);
+    t.strip.eqDigitalMode.store (s.eqDigitalMode, std::memory_order_release);
     t.strip.eqEnabled.store (s.eqEnabled, std::memory_order_release);
 
     t.strip.compEnabled.store    (s.compEnabled,    std::memory_order_relaxed);

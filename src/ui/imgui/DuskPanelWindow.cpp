@@ -637,7 +637,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             // frame per tick on a platform that paints on every invalidate.
             if (now - drawnAt >= std::chrono::milliseconds (kActivePumpMs))
             {
-                askedFor = what;
+                noteFrameRequest (what);
                 repaint();
             }
         }
@@ -667,7 +667,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             if (frameWanted (now))
             {
                 lastWantedAt = now;
-                askedFor = wantedFor;
+                noteFrameRequest (wantedFor);
                 DGL::ImGuiTopLevelWidget::idleCallback();
             }
             else
@@ -675,7 +675,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 afterGap = true;
                 if ((! scenarioFramesOnDemand || scenarioFrameFloor) && now - drawnAt >= kFrameFloor)
                 {
-                    askedFor = "the periodic frame";
+                    noteFrameRequest ("the periodic frame");
                     DGL::ImGuiTopLevelWidget::idleCallback();
                 }
             }
@@ -827,6 +827,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         void onDisplay() override
         {
             if (owner.framesPausedForScenario) return;
+            // Input replay during drawing can request the next frame.
+            const char* const asked = std::exchange (askedFor, nullptr);
             if (const int interval = scenarioFrameIntervalMs(); interval > 0)
             {
                 // Held on the message thread, as a software renderer's frame is: no
@@ -849,8 +851,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             drawnAt = std::chrono::steady_clock::now();
             framesOwed = std::max (0, framesOwed - 1);
             // A frame nothing here asked for is the system's: an expose, a resize.
-            const char* const asked = std::exchange (askedFor, nullptr);
-            frameCause = asked != nullptr ? asked : "a repaint the system asked for";
+            latestFrameCause = asked != nullptr ? asked : "a repaint the system asked for";
+            if (firstFrameCause == nullptr)
+                firstFrameCause = latestFrameCause;
             ++owner.completedFrames;
             ++framesShown;
             owner.captureFrameIfAsked (static_cast<int> (getWidth()),
@@ -858,6 +861,12 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         }
 
     private:
+        void noteFrameRequest (const char* reason) noexcept
+        {
+            if (askedFor == nullptr)
+                askedFor = reason;
+        }
+
         // Asked between frames, so Dear ImGui's state is what the last frame left.
         bool frameWanted (std::chrono::steady_clock::time_point now)
         {
@@ -939,9 +948,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         const char* askedFor = nullptr;   // why the frame now on its way was asked for
 
     public:
-        // Why the newest frame was drawn: the input that reached the panel, what
-        // else called for it, or the system. Empty before the first.
-        const char* frameCause = "";
+        const char* firstFrameCause = nullptr;
+        const char* latestFrameCause = nullptr;
         // Dear ImGui's frame time on the last frame drawn after a gap.
         std::optional<float> clockAfterGap;
         // Frames this widget has drawn since it opened.
@@ -1451,9 +1459,22 @@ std::uint64_t DuskPanelWindow::completedFramesForScenario() const noexcept
 {
     return impl->completedFrames;
 }
-std::string DuskPanelWindow::frameCauseForScenario() const
+std::uint64_t DuskPanelWindow::observeFramesForScenario() noexcept
 {
-    return isOpen() && impl->panelWidget != nullptr ? std::string (impl->panelWidget->frameCause) : std::string();
+    if (auto* widget = impl->panelWidget)
+    {
+        widget->firstFrameCause = nullptr;
+        widget->latestFrameCause = nullptr;
+    }
+    return impl->completedFrames;
+}
+std::string DuskPanelWindow::frameCausesForScenario() const
+{
+    const auto* widget = impl->panelWidget;
+    if (! isOpen() || widget == nullptr || widget->firstFrameCause == nullptr)
+        return {};
+    return std::string ("first for ") + widget->firstFrameCause
+           + ", latest for " + widget->latestFrameCause;
 }
 void DuskPanelWindow::pauseFramesForScenario (bool paused) noexcept
 {

@@ -190,8 +190,8 @@ In compact mode (window narrower than 1850 px) labels shorten: `TIMELINE` become
 | 2   | Insert slot         | One plugin or one hardware insert. 20 ms crossfade between modes.                                           |
 | 3   | HPF                 | High-pass filter, 20–300 Hz. LED green when on.                                                             |
 | 4   | LPF                 | Low-pass filter, 3 kHz–20 kHz.                                                                              |
-| 5   | 4-band EQ           | LF (shelf) / LM (peak) / HM (peak) / HF (shelf). Click the header's left status light to bypass/engage, click the **EQ** label to open the editor, or right-click anywhere on it for the EQ menu (E / G character, reset, open editor). |
-| 6   | Compressor          | Multi-Comp 2's Opto / FET / VCA. Click the header's left status light to bypass/engage, click the **COMP** label to open Multi-Comp 2's editor, or right-click anywhere on it for the COMP menu (mode, reset, open editor). |
+| 5   | 4-band EQ           | LF and HF switch between shelf and bell. LM and HM are bell bands. Click the left status light to bypass or engage, click **EQ** to open Multi-Q 2, or right-click the header for the EQ menu. |
+| 6   | Compressor          | Multi-Comp 2's Opto / FET / VCA. Click the header's left status light to bypass or engage, click the mode title to open Multi-Comp 2's editor, or right-click the header for the COMP menu (mode, reset, open editor). |
 | 7   | Aux 1 send          | Post-fader by default; right-click to flip pre-fader.                                                       |
 | 8   | Aux 2 send          |                                                                                                             |
 | 9   | Aux 3 send          |                                                                                                             |
@@ -231,7 +231,7 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 | 5   | Fader          | −∞ to +12 dB.                                                            |
 | 6   | Mute / Solo    | Same additive solo-in-place rule as channels.                            |
 | 7   | Peak meter     | Post-fader L/R.                                                          |
-| 8   | VU meter       | 300 ms RMS, matched to the tape sat's internal VU integrator.            |
+| 8   | VU meter       | Post-fader stereo RMS with a 300 ms time constant and 0 VU at −18 dBFS RMS. |
 
 ## The master strip
 
@@ -245,7 +245,7 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 | 4   | Master fader          | −∞ to +12 dB.                                                                                    |
 | 5   | Mono                  | Sums L+R to mono on both legs for phase / single-speaker checks.                                 |
 | 6   | Peak meters           | Post-output L/R.                                                                                 |
-| 7   | VU meters             | Post-output 300 ms RMS.                                                                          |
+| 7   | VU meters             | Post-output stereo RMS with a 300 ms time constant and 0 VU at −18 dBFS RMS.                          |
 | 8   | GR meter              | Master compressor gain reduction.                                                                |
 
 ## The AUX view
@@ -555,7 +555,7 @@ The bank selector appears only when the window is too narrow for all 24 strips, 
 
 A control surface's bank is a separate, fixed axis: eight strips at a time, tracks 1–8, 9–16, or 17–24. In EightUp the screen pages and hardware banks align exactly. At other window widths they remain separate axes but stay in step: picking a page moves the surface to the bank holding that page's first track, and **Bank Left** / **Bank Right** on the surface moves the page to the one holding that bank's first track. When every strip fits on screen there is no page to pick, so the surface — and the bank-relative MIDI bindings that follow it — stays where you left it.
 
-Modal dialogs (audio settings, plugin picker, region editor, piano roll, import target picker) appear centered with a dimmed backdrop behind them. Press **Esc** or click outside the modal to dismiss.
+Modal dialogs (audio settings, plugin picker, region editor, piano roll, import target picker) appear centered over a darkened workspace. Press **Esc** or click outside the modal to dismiss.
 
 The Startup dialog, audio editor, piano roll, Settings, SFZ Manager and Notepad can display Chinese, Japanese and Korean text using fonts installed on your computer. If a character has no available font, it appears as a replacement mark. Hebrew and Arabic names read right to left in the Startup dialog, audio editor, piano roll, mini timeline strip and SFZ Manager, with Arabic letters joined. A name too long for its space keeps its first letters. Text fields and the Notepad keep the order you typed.
 
@@ -738,9 +738,9 @@ Mute, Solo, and the input-monitor (IN) toggle gate the entire accumulation — w
 
 This is the order the audio actually flows. On screen, controls are arranged for ergonomics — the fader is at the bottom, the EQ in the middle — but the underlying chain never changes.
 
-EQ, COMP, and compact AUX controls are split buttons. The left 20% contains the status light; click it to bypass or engage the section without opening anything. The right 80% contains the label; click it once to open the editor. Right-click anywhere on the unified button for the section menu. Engaged sections have a solid green light, the same green on every section, and a bright label; bypassed sections have a dark, hollow light and dim label. The compact AUX bypass mutes all four sends without changing their individual levels, so engaging it restores the previous send mix.
+EQ, COMP, and compact AUX controls are split buttons. The left 20% contains the status light; click it to bypass or engage the section without opening anything. The right 80% contains the label; click it once to open the editor. Right-click anywhere on the unified button for the section menu. Engaged sections have a solid green light and bypassed sections have a dark, hollow light. Track, bus, and master compressors use that same round lamp. The compact AUX bypass mutes all four sends without changing their individual levels, so engaging it restores the previous send mix.
 
-Every EQ or AUX editor a strip opens carries that strip's name centred at the top of the editor, so you can always tell which strip the modal belongs to: the track name on a channel strip, the bus name on a bus, **MASTER** on the master strip. Rename a strip while its editor is open and the title follows; a name too long for the row is shortened with an ellipsis rather than widening the editor. **COMP** opens Multi-Comp 2's own editor, which shows the plug-in's face and no strip name.
+The channel EQ toolbar shows the track name and follows a rename while the editor is open. The AUX editor puts the track name at the top. **COMP** opens Multi-Comp 2's own editor.
 
 ## Track name and colour
 
@@ -801,15 +801,15 @@ The insert sits **before** the HPF, so any plugin you load drives the rest of th
 
 ## HPF (high-pass filter)
 
-- **Enable**: click the label to toggle. The LED lights green when on.
-- **Frequency**: 20 to 300 Hz, the frequency where the filter is 3 dB down. At 20 Hz the filter is effectively bypassed (the LED stays unlit until you drag above 20 Hz). The E character's HPF rolls off at 12 dB per octave, the G character's at 18.
+- **Enable**. Click **HP** beside its cutoff knob at the bottom left of the track EQ. Like **LP**, it sits recessed and lights green when on. Click again to release it and retain the cutoff frequency. Switching **HP** on also engages the EQ section.
+- **Frequency**. 20 to 300 Hz, the frequency where the filter is 3 dB down. Turning the knob down to 20 Hz switches the filter off. The HPF rolls off at 12 dB per octave in **E-Type** and 18 in **G-Type**. In **Digital** it starts at 12, and Multi-Q 2's slope control sets it from 6 to 96.
 
 A modest HPF (60–80 Hz on vocals, 100 Hz on most instruments, 30 Hz on bass) cleans up rumble before it hits the EQ.
 
 ## LPF (low-pass filter)
 
-- **Enable**: toggle as for HPF.
-- **Frequency**: 3 kHz to 20 kHz, again the 3 dB point. At 20 kHz the filter is effectively bypassed.
+- **Enable**. Click **LP** beside its cutoff knob at the bottom right of the track EQ. This works like **HP**.
+- **Frequency**. 3 kHz to 20 kHz, again the 3 dB point. Turning the knob up to 20 kHz switches the filter off. The LPF rolls off at 12 dB per octave, and in **Digital** Multi-Q 2's slope control sets it as for the HPF.
 
 Useful for taming hi-hat bleed, cymbal harshness on a mic that's picking up too much top, or muffling a track you want pushed to the back of the mix.
 
@@ -819,31 +819,38 @@ Sessions saved by earlier versions are converted when they open. Each filter kee
 
 ![The channel EQ editor — HPF, LPF, and four parametric bands.](docs/images/fx-01-eq.png)
 
-A British console-style 4-band EQ. Click the header's left status light to bypass or engage it; click the **EQ** label once to open the editor. Right-click anywhere on the header for the EQ menu — the saturation character, **Reset EQ**, and **Open editor…**. The saturation character:
+A four-band EQ with Digital and two British console types. Click the header's left status light to bypass or engage it. Click **EQ** to open the native Multi-Q 2 editor. Right-click the header for the EQ type, **Reset EQ**, and **Open editor…**. Pick a type just below the header. The light beside its name marks the selection. The three buttons stay available in narrow strips and shorten their labels to fit.
 
-- **E** (brown, default): brown character — slightly more aggressive midrange.
-- **G** (black): black character — smoother high band.
+- **Digital** uses Multi-Q 2's Digital processing for the four shared bands and HP/LP. The frequency readouts give the filters' actual frequencies in Hz.
+- **E-Type** has the brown character and a slightly more aggressive midrange. This is the default.
+- **G-Type** has the black character and a smoother high band.
+
+Multi-Q 2 opens to **Brit** for either console voicing or **Digital** for the Digital strip EQ. In **Brit**, choose **BROWN (E)** or **BLACK (G)**. Selecting **Brit** recalls the last console voicing. Switching modes preserves the shared frequencies, gains, Q settings, pass-filter switches and shelf/bell settings for comparison. The Brit graph starts collapsed. Click **SHOW GRAPH** to open it. The Digital graph stays open with its input and output meters. Both graphs preview the current settings while the EQ is bypassed. Click outside the editor or press **Escape** to close it.
+
+Select one of the six bands below the Digital graph to open its detail controls. Each maps to the corresponding strip filter. Digital processing settings such as band routing, dynamics, and pass-filter slope remain saved when you switch to Brit. The oversampling indicator follows the global **Effect Oversampling** setting. **Reset EQ** resets both the Digital settings and the shared strip controls.
+
+With the timeline closed, the inline graph starts hidden. Click the curve button in the EQ header to show or hide it. The graph draws each adjusted band in its own color and the combined response in white. Regular shows four band columns, **LF**, **LM**, **HM**, and **HF**, with horizontal labels for frequency, Q or shape, and gain. Click the LF or HF shape button to toggle it. **SHELF** appears raised and gray. **BELL** sits recessed and lights green. In Compact, select a band to edit its frequency, Q or shape, and gain. Both pass filters stay available below the selected band. The header menu also offers the shape switches and compact band selection.
 
 The four bands are:
 
 | Band   | Type       | Freq range     | Default freq | Gain   | Q range |
 | ------ | ---------- | -------------- | ------------ | ------ | ------- |
-| **LF** | Low shelf  | 30–450 Hz      | 200 Hz       | ±15 dB | n/a     |
+| **LF** | Shelf or bell | 30–450 Hz      | 200 Hz       | ±15 dB | n/a     |
 | **LM** | Peaking    | 200 Hz–2.5 kHz | 1 kHz        | ±15 dB | 0.4–4.0 |
 | **HM** | Peaking    | 600 Hz–7 kHz   | 3 kHz        | ±15 dB | 0.4–4.0 |
-| **HF** | High shelf | 1.5–16 kHz     | 8 kHz        | ±15 dB | n/a     |
+| **HF** | Shelf or bell | 1.5–16 kHz     | 8 kHz        | ±15 dB | n/a     |
 
-The frequency knobs carry the console's frequency markings, as the knobs of the 4K EQ 2 plug-in do: a knob turned to the same place reads the same and sounds the same on both. The frequency a band plays is not the one its knob reads. The strip plays each marking where measurements of the console put it, and that differs with the saturation character: with **E**, LM at 1 kHz peaks near 800 Hz and HF at 8 kHz has its corner near 2.7 kHz; with **G**, LM at 1 kHz peaks near 590 Hz. Switching between **E** and **G** moves where each band plays, not its knob or what the knob reads. From 3 dB of boost or cut, roughly half to two-thirds of a shelf's boost or cut is in at its corner, and nearly all of it two octaves further out. As on the console, gain moves a peaking band's centre, by up to about 2.5%.
+In **E-Type** and **G-Type**, the frequency knobs use the measured 4K EQ 2 console markings. In **E-Type**, LM at 1 kHz peaks near 800 Hz and HF at 8 kHz has its corner near 2.7 kHz. In **G-Type**, LM at 1 kHz peaks near 590 Hz. Mode changes preserve the knob settings and crossfade the sound between Digital and the console EQ. From 3 dB of boost or cut, roughly half to two-thirds of a console shelf's boost or cut is in at its corner, and nearly all of it two octaves further out. As on the console, gain moves a peaking band's centre, by up to about 2.5%.
 
 Sessions saved by earlier versions are converted when they open. A band saved by 0.14 to 0.16 moves to the marking that plays where it played, with the track's saturation character, so it keeps its frequency. A band that played further out than any marking on its knob reaches, such as an **E** HF shelf with its corner above about 6 kHz, moves to that end of the knob, the nearest it can play. A band saved before 0.14 keeps its setting, at the end of its knob if it was further out, and plays as it did, apart from the very top of the audio band at 1× and 2× **Effect oversampling**, where the EQ no longer cramps (below).
 
-Each knob is a rotary slider. Drag up to turn it clockwise, down to turn it back. Use a vertical drag for gain, a horizontal drag for frequency. There are no numeric text boxes on the knobs; the values display below.
+Each knob is a rotary slider. Drag up to turn it clockwise, down to turn it back. Use a vertical drag for gain or a horizontal drag for frequency. Click the value below a knob to enter a precise setting.
 
 Gain and frequency rise clockwise. A Q knob runs the other way: 3, its narrowest, at the left end and 0.5, its broadest, at the right, so turning it clockwise widens the band. The frequency and Q knobs pass through the settings the console was measured at, one at every twentieth of their travel, and sweep evenly between them, on the strip and in the editor alike, as the knobs of the 4K EQ 2 plug-in do. Pointing straight up, LF reads 200 Hz, LM 1 kHz, HM 3 kHz, HF 8 kHz and a Q knob 1.5. A Q below 0.5 or above 3, set by MIDI, a control surface or an earlier version, keeps playing while its knob rests at the nearer end, until the knob is turned.
 
 The EQ does not cramp near Nyquist at any **Effect oversampling** setting, the default 1× included: a band set high keeps its shape up to 20 kHz. At a 44.1 kHz session rate, 2× and 4× take about 1 dB off the very top of the band, around 20 kHz, in each oversampled stage, whatever the EQ is set to; at 48 kHz they do not.
 
-The band shapes, the way gain lands, the filter slopes and the console character are calibrated against measurements of the hardware, so a setting reads as the console's own rather than as a textbook filter at the same frequency. The console character is always on, at a fixed light amount, whether the EQ section is engaged or not; a silent channel stays silent through it.
+The E-Type and G-Type shapes and console character are calibrated against measurements of the hardware. That light console color stays active when the EQ bands are bypassed in either console mode. Digital uses the clean filter path.
 
 ## Compressor
 
@@ -851,17 +858,17 @@ The band shapes, the way gain lands, the filter slopes and the console character
 
 The channel compressor is Dusk Audio's Multi-Comp 2 plug-in, compiled into Dusk Studio and running the plug-in's own DSP, so a setting sounds the same here as in the plug-in. A channel strip offers three of its modes, **Opto**, **FET** and **VCA**, one at a time. Settings are remembered per mode: switch from FET back to Opto and your Opto settings are exactly as you left them.
 
-Click the header's left status light to bypass or engage the compressor; click the **COMP** label once to open the editor. Right-click anywhere on the header for the COMP menu: the mode (**OPTO**, **FET** or **VCA**), **Reset comp**, and **Open editor...**. **Reset comp** returns every compressor setting of the strip, in all three modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
+The compressor face and its **OPTO**, **FET** or **VCA** title identify the mode in Regular and Compact, including when bypassed. Click the title to open the editor and the left status light to bypass or engage the compressor. Right-click the header to choose a mode, **Reset comp**, or **Open editor...**. **Reset comp** returns every compressor setting of the strip, in all three modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
 
-The strip shows the mode's controls. The triangle handle on the right edge of the gain-reduction meter strip sets the mode's main control: **PEAK REDUCTION** in Opto, **INPUT** in FET and the threshold in VCA. The knobs below the header hold the rest:
+Each full face uses the same gain-reduction needle movement and scale as the compressor editor's **GR** display. The compact header shows a gain-reduction bar and a dB readout. The triangle handle beside the fader shares its setting with **PEAK REDUCTION** in Opto, **INPUT** in FET, or **THRESH** in VCA.
 
-- **Opto**: **MAK**, the gain after the optical cell, and **LIMIT**.
-- **FET**: **RATIO**, **ATK**, **REL** and **MAK**, its output.
-- **VCA**: **RAT**, its compression, and **MAK**, its output.
+- **Opto** has **GAIN** and the **COMPRESS** / **LIMIT** switch.
+- **FET** has **INPUT**, **ATTACK**, **RELEASE**, and **OUTPUT** in one row. Click a ratio in the **RATIO** bank below to select it.
+- **VCA** has **COMPRESSION** and **OUTPUT**.
 
 Each of these is one of Multi-Comp 2's own controls: it travels the plug-in's whole range, reads as the plug-in prints it, and a double-click returns it to the plug-in's default. Every knob takes a vertical drag; hold **Shift** while dragging for fine adjustment, and use the scroll wheel for small steps. Dragging the handle or moving a knob engages the compressor, and so does switching **LIMIT** on; switching it off does not. A double-click on the handle returns only that control to its default and leaves the status light alone. Right-click the handle to MIDI Learn it.
 
-**The editor.** **COMP** opens Multi-Comp 2's own editor over a dimmed window, scaled down if the window is too small to hold it. The tabs along its top, **OPTO**, **FET BLACK** and **VCA**, pick the mode as the COMP menu does. **AUTO MAKEUP** replaces the face's own make-up or output control with an automatic one: it matches the output's level to the input's, measured over about two seconds, by as much as 24 dB either way, and reaches that level within about a second of playback starting. **BYPASS** is the same switch as the status light. The editor opens on the compressor's settings as they stand, **BYPASS** included, whether or not the track has played since they changed. The face holds the mode's controls the strip has no room for as well, among them **MIX**, the sidechain filter (**SC HP** on Opto, **PULL/SC** on VCA) and the meter switches. A tab leaves the status light alone; any other control engages the compressor, as on the strip. Click outside the editor or press **Escape** to close it. The plug-in's settings drawer is not offered: stereo link, drive, the sidechain EQ and listen, true peak, analog noise and the FET's threshold, transient and curve stay at the plug-in's defaults, and a FET threshold carried over from an older session keeps playing with no control of its own.
+**The editor.** The compressor title opens Multi-Comp 2's own editor over a dimmed window, scaled down if the window is too small to hold it. The tabs along its top, **OPTO**, **FET BLACK** and **VCA**, pick the mode as the COMP menu does. **AUTO MAKEUP** replaces the face's own make-up or output control with an automatic one: it matches the output's level to the input's, measured over about two seconds, by as much as 24 dB either way, and reaches that level within about a second of playback starting. **BYPASS** is the same switch as the status light. The editor opens on the compressor's settings as they stand, **BYPASS** included, whether or not the track has played since they changed. The face holds the mode's controls the strip has no room for as well, among them **MIX**, the sidechain filter (**SC HP** on Opto, **PULL/SC** on VCA) and the meter switches. A tab leaves the status light alone; any other control engages the compressor, as on the strip. Click outside the editor or press **Escape** to close it. The plug-in's settings drawer is not offered: stereo link, drive, the sidechain EQ and listen, true peak, analog noise and the FET's threshold, transient and curve stay at the plug-in's defaults, and a FET threshold carried over from an older session keeps playing with no control of its own.
 
 **Oversampling and latency.** The compressor always runs at Multi-Comp 2's own 2× oversampling, whatever **Effect Oversampling** is set to: that is the setting its sound was matched to the plug-in at. A bypassed compressor is not run at all. While any channel's compressor is engaged, every channel carries the compressor's delay, about 73 samples at 44.1 and 48 kHz and 79 at 96 kHz, so the tracks stay lined up whichever of them are compressed. The delay stays until the transport is stopped with every channel's compressor bypassed, so switching one in or out while playing never moves the timing; the first compressor engaged fades in once the delay is in place. Delay compensation covers it, bounces and freezes trim it out, and a take recorded with **PRINT** on is placed without it (see *Print mode* under Recording).
 
@@ -871,8 +878,8 @@ Sessions saved by earlier versions are converted when they open: each compressor
 
 A program-dependent optical compressor.
 
-- **PEAK REDUCTION** (the handle): 0 to 100, from no reduction at the top of the meter strip to the most at the bottom. 0 by default.
-- **MAK**: the gain after the optical cell, on the plug-in's 0 to 100 scale. Unity reads 20, the default.
+- **PEAK REDUCTION**: 0 to 100, from no reduction at the top of the fader-side handle's travel to the most at the bottom. 0 by default.
+- **GAIN**: the gain after the optical cell, on the plug-in's 0 to 100 scale. Unity reads 20, the default.
 - **LIMIT**: switches the cell from compressing to limiting, a firmer action. Off by default.
 
 Opto has no ratio, attack or release: the optical model sets them, and its attack and release follow the program. Good on vocals, bass, and any source where you want compression to be felt but not heard.
@@ -881,20 +888,20 @@ Opto has no ratio, attack or release: the optical model sets them, and its attac
 
 A fast solid-state compressor, shown as **FET BLACK** in the editor.
 
-- **INPUT** (the handle): −20 to +40 dB of drive into the compressor, −20 dB at the top of the meter strip and +40 dB at the bottom; more input compresses harder. 0 dB by default.
+- **INPUT**: −20 to +40 dB of drive into the compressor, from −20 dB at the top of the fader-side handle's travel to +40 dB at the bottom. More input compresses harder. 0 dB by default.
 - **RATIO**: a stepped selector, **4:1**, **8:1**, **12:1**, **20:1** or **All** (the all-ratios-engaged "all-in" mode, extremely aggressive, almost a distortion effect). 4:1 by default.
-- **ATK** and **REL**: the plug-in's numbered dials, 1.0 to 7.0; higher is faster. Attack reads 2.0 and release 3.0 by default.
-- **MAK**: the output level, −20 to +20 dB. 0 dB by default.
+- **ATTACK** and **RELEASE**: the plug-in's numbered dials, 1.0 to 7.0, with higher values acting faster. Attack reads 2.0 and release 3.0 by default.
+- **OUTPUT**: −20 to +20 dB. 0 dB by default.
 
-The FET has no threshold control: drive it with **INPUT** and set its level with **MAK**. The FET is the right tool for drums, electric guitar, and anything where you want compression to be heard. The "All" setting is famously useful on parallel drum buses.
+Drive the FET with **INPUT** and set its level with **OUTPUT**. The FET is the right tool for drums, electric guitar, and anything where you want compression to be heard. The "All" setting is famously useful on parallel drum buses.
 
 ### VCA
 
 A clean, predictable compressor.
 
-- **Threshold** (the handle): −55 to 0 dB, read on the level meter's scale beside it. −27 dB by default. Above this, compression begins.
-- **RAT**: the compression, read as the ratio it sets, from 1.0:1 to **INF**. About 4.2:1 by default.
-- **MAK**: the output level, −20 to +20 dB. 0 dB by default.
+- **THRESH**: −55 to 0 dB, also read on the level scale next to the fader-side handle. −27 dB by default. Above this, compression begins.
+- **COMPRESSION**: the ratio from 1.0:1 to **INF**. About 4.2:1 by default.
+- **OUTPUT**: −20 to +20 dB. 0 dB by default.
 
 The VCA has no attack or release control. The VCA face in the editor has a **PULL/SC** switch under its threshold, out by default. Out, the compressor hears lows and mids alike. In, it tilts the sidechain so lows drive the compressor less and mids and highs drive it more, which keeps bass from pumping it.
 
@@ -979,15 +986,15 @@ The EQ's status light bypasses the HPF with the bands, and moving any band knob 
 
 ## Bus compressor
 
-A console-style glue compressor: Multi-Comp 2's Bus mode, compiled into Dusk Studio as on the channel strips.
+The bus and master strips run Multi-Comp 2's Bus mode. The regular **COMP** face puts the same gain-reduction needle as the editor above Threshold, Attack, Release, and Makeup, with clickable ratio buttons below the dials. The compact header shows a bar and a dB readout. The bus output VU above the EQ shows the output level.
 
-- **Threshold**: −30 to +15 dB, set with the handle on the gain-reduction meter beside the fader. The handle spans that range over its full height, so its 0 dB default is not the level meter's 0 dB tick. Dragging it engages the compressor.
+- **THRESH**: −30 to +15 dB on the face and the handle beside the fader. The handle spans that range over its full height. Dragging either control engages the compressor. The default is 0 dB.
 - **RAT**: 2:1, 4:1 or 10:1. 2:1 by default.
 - **ATK**: 0.1ms, 0.3ms, 1ms, 3ms, 10ms or 30ms. 1ms by default.
 - **REL**: 0.1s, 0.3s, 0.6s, 1.2s or Auto, a program-dependent release. 0.3s by default.
 - **MAK**: make-up gain, 0.0 dB to 20.0 dB. 0.0 dB by default.
 
-Only the threshold engages the bus compressor: its knobs, on the strip and in the editor, leave the status light as it is. A double-click returns a knob or the handle to the plug-in's default. Right-click the header for the COMP menu: **Reset comp** and **Open editor...**. Click the **COMP** label to open Multi-Comp 2's Bus face over a dimmed window. Besides the controls above it holds **SC FILTER**, **MIX**, the **HR** headroom trim and **AUTO FADE** with its **RATE**, and its **IN** switch is the status light. Click outside it or press **Escape** to close it.
+Adjusting ratio, attack, release, and make-up leaves the status light as it is. A double-click returns a knob or the handle to the plug-in's default. Right-click the header for **Reset comp** and **Open editor...**. Click the **COMP** label to open Multi-Comp 2's Bus face over a dimmed window. Besides the controls above it holds **SC FILTER**, **MIX**, the **HR** headroom trim and **AUTO FADE** with its **RATE**, and its **IN** switch is the status light. Click outside it or press **Escape** to close it.
 
 As on the channel strips, the bus compressors run at Multi-Comp 2's own 2× whatever **Effect Oversampling** is set to, and a bypassed one is not run. While any bus compressor is engaged, every bus carries its delay, and so do the tracks and aux returns that reach the master directly, until the transport is stopped with every bus compressor bypassed.
 
@@ -999,13 +1006,13 @@ Identical in function to the channel strip versions. Bus solos follow the same a
 
 ## Meters
 
-Each bus shows a post-bus peak meter (L and R) plus a slim VU-style RMS meter integrated at 300 ms, matched to the tape saturation's internal VU integrator. The compressor's gain-reduction meter sits beside the fader, right of the level meter.
+Each bus shows post-fader stereo peak and RMS. The analog VU uses a 300 ms RMS time constant, with 0 VU at −18 dBFS RMS. The compressor's gain-reduction meter sits beside the fader, right of the level meter.
 
 \newpage
 
 # The master strip
 
-The rightmost strip. Receives the sum of every channel that is not routed exclusively through a bus, plus every bus's output, plus every aux return.
+The rightmost strip is the same width as a bus strip. It receives the sum of every channel that is not routed exclusively through a bus, plus every bus's output and every aux return.
 
 ## Signal flow
 
@@ -1022,8 +1029,10 @@ master input → program EQ → master bus compressor → tape saturation → ma
 The master tape is Dusk Audio's Tape Machine 2 plug-in, compiled into Dusk Studio and running the plug-in's own DSP, so a setting sounds the same here as in the plug-in.
 
 - **Bypass / engage**: click the left status light to toggle the tape stage in or out of the signal path. The editor's **BYPASS** switch is the same switch.
-- **Open the editor**: click the **TAPE** label, or right-click anywhere on the split button and choose **Open editor…**. Tape Machine 2's own editor opens over a dimmed window, the same editor its VST3, CLAP and AU builds show, scaled down if the window is too small to hold it. Click outside it, click **TAPE** again or press **Escape** to dismiss it. It holds the machine (Swiss or American), tape speed and formulation, signal path, EQ standard and calibration, input drive, bias, high/low-pass filters, wow, flutter, noise and output level, **Auto cal**, the editor's **AUTO BIAS** (calibrates bias for the selected tape type and speed; disables the Bias knob), and **Auto comp**, its **GAIN LINK** (sets Output to the exact opposite of Input, so the gain added going in is taken off coming out; what the tape itself does to the level stays, so a loud source driven hard comes out lower as the tape compresses; overrides Output). The American deck adds its head width and its crosstalk, wow-and-flutter and transformer switches, and the **ADVANCED** page holds the repro-head EQ. Touching any control engages the tape stage.
+- **Strip controls**. Click **+** at the right of **TAPE** in the regular master strip to expand the controls. Click **-** to collapse them. Select **SWISS** or **AMERICAN** in the radio row above the left and right VUs. **INPUT** sets input drive and **OUTPUT** sets playback gain. Click the lock to link the gain knobs so turning either moves the other by the same amount in the opposite direction. Unlocking restores the independent output setting. The **SPEED (IPS)** dropdown selects tape speed. The Swiss deck shows **15\*** when it runs at 15 IPS with 3.75 IPS saved. Switch **AUTO BIAS** off to adjust the center **BIAS** dial by hand. Compact mode folds the controls away.
+- **Open the editor**: click the **TAPE** label, or right-click anywhere on the split button and choose **Open editor…**. The tape editor opens over a dimmed window. Its toolbar is labeled **MASTER** and holds the preset browser, bypass and advanced controls. The editor scales down to fit the window. Click outside it, click **TAPE** again or press **Escape** to dismiss it. It holds the machine (Swiss or American), tape speed and formulation, signal path, EQ standard and calibration, input drive, bias, high/low-pass filters, wow, flutter, noise and output level, **Auto cal**, the editor's **AUTO BIAS** (calibrates bias for the selected tape type and speed; disables the Bias knob), and **Auto comp**, its **GAIN LINK** (sets Output to the exact opposite of Input, so the gain added going in is taken off coming out; what the tape itself does to the level stays, so a loud source driven hard comes out lower as the tape compresses; overrides Output). The American deck adds its head width and its crosstalk, wow-and-flutter and transformer switches, and the **ADVANCED** page holds the repro-head EQ. Touching any control engages the tape stage.
 - **Presets**: the editor's preset bar holds the plug-in's factory presets and any you save yourself. Every setting, a preset's included, is saved with the session.
+- **VU meters**. Both views show the left and right record level after **INPUT** gain. A sine reaching the tape at −12 dBFS peak reads 0 VU. The needles return to rest when the Master tape stage is bypassed.
 
 - **Oversampling**: the tape engine anti-aliases locally around each of its nonlinear stages and runs a fixed internal rate, so the engine-wide **Effect Oversampling** setting in the Audio Device panel no longer changes it. That setting still drives every other oversampled stage. The tape stage reports a constant 87 samples of latency at 44.1 and 48 kHz (a few more at higher sample rates), the same on every signal path, Thru included, which delay compensation covers.
 
@@ -1033,22 +1042,23 @@ Tape saturation is the right tool to glue a mix together. A light application th
 
 ## Program EQ
 
-A passive-style tube program equaliser.
+The program EQ uses the Multi-Q 2 Tube core. The regular master strip groups the low-frequency controls in the top row and the high-frequency controls in the row below. **HF BST** is paired with **+ FREQ** for high boost, and **HF CUT** is paired with **- FREQ** for high attenuation. Compact mode shows the EQ header. Click its status light to bypass or engage the EQ. Click **EQ** to open Multi-Q 2's Tube editor with the Program and Midrange modules, **HF Bandwidth**, and **Output** trim. Click **SHOW GRAPH** to open the response graph, which starts hidden each time the editor opens. The editor uses the same Program EQ settings as the strip.
 
 - **LF Boost** and **LF Atten**: a low shelf with separately controllable boost and cut. The classic boost-and-cut trick — boosting and cutting at the same low frequency — creates a notch above the boost band and a slight bass lift.
 - **LF Boost Freq**: 20, 30, 60, or 100 Hz.
 - **HF Boost**: a peaking boost band, 0–10 scale.
 - **HF Boost Freq**: 3, 4, 5, 8, 10, 12, or 16 kHz.
-- **HF Bandwidth**: Sharp (0) to Broad (10). 0.5 is the default.
+- **HF Bandwidth**: Sharp (0) to Broad (1). 0.5 is the default. A saved value above 1 remains in effect until the knob is edited.
 - **HF Atten**: a high-shelf cut, 0–10 scale.
 - **HF Atten Freq**: 5, 10, or 20 kHz.
 - **Output**: ±12 dB.
+- **Midrange**: use **POWER** to engage the second module, then choose frequencies and amounts for the low peak, dip, and high peak. It starts powered off in new and older sessions. In the rack editor, **IN** switches the Midrange filter network independently of the module's amplifier.
 
 The program EQ is tube-saturated; pushing the boosts harder adds harmonic content rather than just a clean gain change.
 
 ## Master bus compressor
 
-Multi-Comp 2's Bus mode, the same compressor with the same controls, ranges and defaults as the bus strips (see *Bus compressor*), typically used with slower settings: a 10ms attack, Auto release, a 2:1 or 4:1 ratio, and 1–3 dB of gain reduction on peaks. Click the left status light to bypass/engage, click the **COMP** label to open Multi-Comp 2's Bus face, or right-click anywhere for the COMP menu. Only the threshold handle, on the strip or in the editor, engages it. While it is engaged the master carries its delay, until the transport is stopped with it bypassed.
+Multi-Comp 2's Bus mode uses the same face, controls, ranges and defaults as the bus strips (see *Bus compressor*). A 10 ms attack, Auto release, a 2:1 or 4:1 ratio, and 1–3 dB of gain reduction on peaks are typical slower settings. Click the left status light to bypass or engage, click the **COMP** label to open the editor, or right-click the header for the COMP menu. Moving the threshold engages the compressor from its knob or the fader-side handle. While it is engaged the master carries its delay, until the transport is stopped with it bypassed.
 
 ## Master fader
 
@@ -1060,7 +1070,7 @@ A small **MONO/STEREO** button below the master fader. When pushed, the master o
 
 ## Output meters
 
-Two peak meters (L and R) plus two RMS VU meters. The compressor's gain-reduction meter sits beside the fader, right of the level meter.
+The peak and RMS VUs read the left and right master outputs after the fader and mono sum. The analog VU uses a 300 ms RMS time constant, with 0 VU at −18 dBFS RMS. The compressor's gain-reduction meter sits beside the fader, right of the level meter.
 
 \newpage
 
@@ -1361,7 +1371,7 @@ A region that names no take (an imported file, a reversed or rendered region, or
 
 With **MIDI Merge** off, MIDI tracks keep their own take history. Each MIDI region holds up to **8 previous takes**; see *Take count and MIDI take cycling* under The tape strip. Merging preserves that history while adding to the current performance.
 
-Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions are saved in format 12, which holds Multi-Comp 2's settings for every compressor along with the full MIDI channel performance and managed SFZ references. Dusk Studio 0.16 and earlier cannot open them, so keep a copy before saving if you still need an older version.
+Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions are saved in format 14, which stores the Digital controls for the six filters matched to the console. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that supports up to format 13.
 
 Opening a newer format leaves the current session in place and raises the **Session needs a newer Dusk Studio** alert. The status bar reports **Session format [file version] is newer than supported format [supported version]. Upgrade Dusk Studio to open: [session name]**.
 
@@ -1383,7 +1393,7 @@ A loop take keeps up to 1,024 passes per track. Passes past that are not recorde
 
 The tape strip is Dusk Studio's timeline view. It is collapsed by default. Click **▾ TIMELINE** at the top right of the transport bar (or the small drawer-handle below the bar) to expand it.
 
-When expanded, the channel strips automatically compact so that the timeline gets vertical space. EQ and compressor controls collapse into header buttons; click a header to open a modal editor with the full controls. The GR meter and threshold handle beside each fader stay on every channel strip, bus, and the master.
+When expanded, the channel strips automatically compact so that the timeline gets vertical space. The channel EQ starts with its header, mode selectors, and response graph. Click **EQ** or the graph to open the full editor. Click the down arrow to show the band selectors and inline controls when the strip has room. Click the up arrow to return to the graph preview. The channel compressor collapses to a header with a gain-reduction bar and dB value. Click its header title to open its full editor. The GR meter and threshold handle beside each fader stay on every channel strip, bus, and the master.
 
 ## Layout
 
@@ -1417,7 +1427,7 @@ Click the ruler to seek the playhead. Drag across the ruler, then choose **Set l
 
 ## Regions
 
-Each region is drawn as a rounded coloured rectangle. Audio regions show a waveform thumbnail; MIDI regions show a piano-keyboard glyph and the first few notes. The region's left edge is its start position; the right edge is start + length.
+Audio regions show the waveform of the source audio inside the region's trim. MIDI regions draw notes at their positions and pitches, with each mark spanning the note's duration inside the region. The left edge of each region is its start and the right edge is its end.
 
 A MIDI region plays only what lies inside it. A note that runs past the right edge stops at the edge, and a note that starts after it does not play. A note still sounding at a loop end stops there, without cutting the notes you play live.
 
@@ -2293,7 +2303,7 @@ In addition to MCU support, any control in Dusk Studio can be bound to a MIDI CC
 
 The binding is captured and immediately active. The next time that CC arrives, the control responds.
 
-A bound EQ or compressor control acts as its knob does: moving a channel or bus EQ band, or turning a highpass up off OFF, engages that EQ if it was bypassed, and moving a channel compressor's threshold or makeup engages that compressor. Each moves the control the strip's mode plays for it, as the strip's handle and **MAK** knob do, across the plug-in's whole range. The master compressor's threshold, makeup and ratio bindings move Multi-Comp 2's Bus-mode controls across their ranges and leave the master compressor's status light as it is.
+A bound EQ or compressor control acts as its knob does. Moving a channel or bus EQ band, or turning a highpass up off OFF, engages that EQ if it was bypassed, and moving a channel compressor's threshold or makeup engages that compressor. Each moves the control for the active mode across the plug-in's whole range, just like the strip's handle and its **GAIN** or **OUTPUT** knob. The master compressor's threshold, makeup and ratio bindings move Multi-Comp 2's Bus-mode controls across their ranges and leave the master compressor's status light as it is.
 
 **Plugin parameters**: right-click a loaded insert slot and choose **MIDI Learn last-touched parameter**. Move the target knob in the plugin's own editor first, then trigger your controller — the binding targets whichever parameter you touched last. This works for standard-host plugins and for every native host (CLAP and VST3-Native on every OS, LV2-Native on Linux and macOS, and AudioUnit on macOS), including LV2 plugins whose parameters are atom "patch" properties (JUCE-built LV2s, notably).
 

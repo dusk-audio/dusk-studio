@@ -1,13 +1,20 @@
 #include <catch2/catch_test_macros.hpp>
 
+#if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "../src/dsp/MasterBus.h"
+#else
 #include <TubeEQProcessor.h>
+#include <random>
+#endif
 
 #include <core/MultiQTube.hpp>
 
+#include <algorithm>
 #include <cmath>
-#include <random>
 #include <vector>
 
+#if ! DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
 // MultiQTube.hpp claims to be a verbatim, framework-free transcription of
 // TubeEQProcessor.h (same magic numbers, same sample-level op order). MasterBus
 // swaps the JUCE TubeEQProcessor for the core, so this pins the swap as null:
@@ -160,9 +167,98 @@ DiffResult measure (const std::vector<float>& aL, const std::vector<float>& aR,
     return { maxAbs, finite };
 }
 } // namespace
+#endif
 
 TEST_CASE ("TubeEQProcessor vs MultiQTube A/B parity", "[tube][ab]")
 {
+#if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
+    static constexpr int kBlock = 32;
+    static constexpr int kOff = 8 * kBlock;
+    static constexpr int kOn = 12 * kBlock;
+    static constexpr int kTotal = 24 * kBlock;
+
+    std::vector<float> inL (kTotal), inR (kTotal);
+    for (int i = 0; i < kTotal; ++i)
+    {
+        const auto sample = static_cast<float> (i);
+        inL[static_cast<std::size_t> (i)] = 0.2f * std::sin (sample * 0.13f);
+        inR[static_cast<std::size_t> (i)] = 0.1f * std::cos (sample * 0.23f);
+    }
+
+    for (const double rate : { 22050.0, 48000.0, 96000.0 })
+    {
+        for (const int mode : { 0, 1, 2 })
+        {
+            CAPTURE (rate, mode);
+            duskaudio::MultiQTube reference;
+            reference.prepare (rate, kBlock, 2);
+            reference.setOversampling (mode);
+            const int latency = static_cast<int> (std::lround (reference.oversamplingDelay (mode)));
+            REQUIRE (latency > 0);
+
+            auto refParams = reference.getParameters();
+            refParams.midEnabled = mode != 0;
+            refParams.midIn = mode != 2;
+            refParams.tubeDrive = 0.02f;
+            refParams.lfBoostGain = 4.0f;
+            refParams.outputGain = -1.5f;
+            refParams.midLowFreq = 700.0f;
+            refParams.midLowPeak = 3.0f;
+            refParams.midDipFreq = 1500.0f;
+            refParams.midDip = 4.0f;
+            refParams.midHighFreq = 4000.0f;
+            refParams.midHighPeak = 5.0f;
+            reference.setParameters (refParams);
+
+            duskstudio::MasterBusParams params;
+            params.eqLfBoost.store (refParams.lfBoostGain);
+            params.eqOutputGainDb.store (refParams.outputGain);
+            params.eqMidEnabled.store (refParams.midEnabled);
+            params.eqMidIn.store (refParams.midIn);
+            params.eqMidLowFreq.store (refParams.midLowFreq);
+            params.eqMidLowPeak.store (refParams.midLowPeak);
+            params.eqMidDipFreq.store (refParams.midDipFreq);
+            params.eqMidDip.store (refParams.midDip);
+            params.eqMidHighFreq.store (refParams.midHighFreq);
+            params.eqMidHighPeak.store (refParams.midHighPeak);
+            duskstudio::MasterBus master;
+            master.bind (params);
+            master.prepare (rate, kBlock, 1 << mode);
+            REQUIRE (master.getOversamplingLatencySamples() == latency);
+            const int tapeDelay = master.getTapeLatencySamples();
+
+            auto refL = inL;
+            auto refR = inR;
+            float* first[] { refL.data(), refR.data() };
+            reference.process (first, 2, kOff);
+            reference.reset();
+            float* second[] { refL.data() + kOn, refR.data() + kOn };
+            reference.process (second, 2, kTotal - kOn);
+
+            auto outL = inL;
+            auto outR = inR;
+            outL.resize (static_cast<std::size_t> (kTotal + tapeDelay));
+            outR.resize (outL.size());
+            for (int offset = 0; offset < kTotal + tapeDelay; offset += kBlock)
+            {
+                params.eqEnabled.store (offset < kOff || offset >= kOn);
+                master.processInPlace (outL.data() + offset, outR.data() + offset,
+                                       std::min (kBlock, kTotal + tapeDelay - offset));
+            }
+
+            for (int i = 0; i < kTotal; ++i)
+            {
+                CAPTURE (i);
+                const bool dry = i >= kOff && i < kOn + latency;
+                const auto source = static_cast<std::size_t> (dry ? i - latency : i);
+                const auto output = static_cast<std::size_t> (i + tapeDelay);
+                using Catch::Matchers::WithinAbs;
+                REQUIRE_THAT (outL[output], WithinAbs (dry ? inL[source] : refL[source], 1.0e-6));
+                REQUIRE_THAT (outR[output], WithinAbs (dry ? inR[source] : refR[source], 1.0e-6));
+            }
+        }
+    }
+#else
     std::vector<float> Lin, Rin;
     makeInput (Lin, Rin);
 
@@ -210,4 +306,5 @@ TEST_CASE ("TubeEQProcessor vs MultiQTube A/B parity", "[tube][ab]")
         REQUIRE (multiQLatency == 0);   // 1x → no oversampler delay, matching TubeEQProcessor
         REQUIRE (isNull);               // verbatim transcription → bit-exact within 1e-6
     }
+#endif
 }

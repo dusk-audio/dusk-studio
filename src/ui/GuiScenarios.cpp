@@ -1148,11 +1148,21 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #endif
         return std::nullopt;
     }
-    std::string panelFrameCause (const std::string& logTag) const override
+    std::uint64_t observePanelFrames (const std::string& logTag) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (auto* window = imgui::DuskPanelWindow::openForScenario (logTag))
+            return window->observeFramesForScenario();
+       #else
+        (void) logTag;
+       #endif
+        return 0;
+    }
+    std::string panelFrameCauses (const std::string& logTag) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (const auto* window = imgui::DuskPanelWindow::openForScenario (logTag))
-            return window->frameCauseForScenario();
+            return window->frameCausesForScenario();
        #else
         (void) logTag;
        #endif
@@ -2190,6 +2200,21 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         auto* strip = owner.consoleView->getStripComponent (track);
         return strip == nullptr ? std::string {} : strip->moduleEditorTitleForScenario (module);
     }
+    bool stripEqEditorDrawn (int track) const override
+    {
+        auto* strip = owner.consoleView->getStripComponent (track);
+        return strip != nullptr && strip->eqEditorDrawnForScenario();
+    }
+    bool stripEqEditorEdit (int track, const std::string& symbol, float value) override
+    {
+        auto* strip = owner.consoleView->getStripComponent (track);
+        return strip != nullptr && strip->editEqEditorForScenario (symbol, value);
+    }
+    std::optional<float> stripEqEditorShows (int track, const std::string& symbol) const override
+    {
+        auto* strip = owner.consoleView->getStripComponent (track);
+        return strip != nullptr ? strip->eqEditorValueForScenario (symbol) : std::nullopt;
+    }
     void closeStripModuleEditors (int track) override
     {
         if (auto* strip = owner.consoleView->getStripComponent (track))
@@ -3177,6 +3202,21 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
             return strip != nullptr
                 && click (strip, control == "name" ? strip->namePointForScenario() : strip->printPointForScenario());
+        }
+        if (kind == StripKind::Channel && control.rfind ("eq-", 0) == 0)
+        {
+            auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
+            if (strip == nullptr) return false;
+            auto point = strip->eqPreviewPointForScenario();
+            if (control != "eq-graph")
+            {
+                static constexpr std::array names { "HF", "HM", "LM", "LF" };
+                const auto band = std::find (names.begin(), names.end(), control.substr (control.rfind ('-') + 1));
+                if (band == names.end()) return false;
+                point = strip->eqActionPointForScenario (static_cast<std::size_t> (band - names.begin()),
+                                                         control.rfind ("eq-shape-", 0) == 0);
+            }
+            return point && click (strip, *point);
         }
         if (kind == StripKind::Aux && (control == "name" || control == "mute" || control == "fader"
                                        || control == "insert"))

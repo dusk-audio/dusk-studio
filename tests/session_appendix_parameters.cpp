@@ -246,11 +246,19 @@ TEST_CASE ("Appendix A: master defaults and load ranges", "[session][appendix]")
         { "/master/eq_hf_boost_bandwidth", &p.eqHfBoostBandwidth, 0.5f, 0, 10 },
         { "/master/eq_hf_atten", &p.eqHfAtten, 0, 0, 10 },
         { "/master/eq_hf_atten_freq", &p.eqHfAttenFreq, 10000, 5000, 20000 },
+        { "/master/eq_mid/low_freq", &p.eqMidLowFreq, 500, 200, 1000 },
+        { "/master/eq_mid/low_peak", &p.eqMidLowPeak, 0, 0, 10 },
+        { "/master/eq_mid/dip_freq", &p.eqMidDipFreq, 700, 200, 7000 },
+        { "/master/eq_mid/dip", &p.eqMidDip, 0, 0, 10 },
+        { "/master/eq_mid/high_freq", &p.eqMidHighFreq, 3000, 1500, 5000 },
+        { "/master/eq_mid/high_peak", &p.eqMidHighPeak, 0, 0, 10 },
     };
     addComp (numbers, p.comp, CompStage::Bus, "/master");
     checkParameters (session, numbers, {
         { "/master/tape_enabled", &p.tapeEnabled },
         { "/master/eq_enabled", &p.eqEnabled },
+        { "/master/eq_mid/enabled", &p.eqMidEnabled },
+        { "/master/eq_mid/in", &p.eqMidIn, true },
         { "/master/comp/enabled", &p.compEnabled },
         { "/master/mono_sum", &p.monoSum },
     });
@@ -267,6 +275,19 @@ TEST_CASE ("Appendix A: master defaults and load ranges", "[session][appendix]")
             const auto saved = Json::parse (SessionSerializer::serialize (session).toStdString());
             CHECK_THAT (saved["master"][choice.first].get<float>(), WithinAbs (value, 1e-6));
         }
+
+    auto legacy = Json::parse (SessionSerializer::serialize (session).toStdString());
+    legacy["master"].erase ("eq_mid");
+    p.eqMidIn.store (false);
+    load (session, legacy);
+    CHECK_FALSE (p.eqMidEnabled.load());
+    CHECK (p.eqMidIn.load());
+    CHECK_THAT (p.eqMidLowFreq.load(), WithinAbs (500.0f, 1e-6));
+    CHECK_THAT (p.eqMidLowPeak.load(), WithinAbs (0.0f, 1e-6));
+    CHECK_THAT (p.eqMidDipFreq.load(), WithinAbs (700.0f, 1e-6));
+    CHECK_THAT (p.eqMidDip.load(), WithinAbs (0.0f, 1e-6));
+    CHECK_THAT (p.eqMidHighFreq.load(), WithinAbs (3000.0f, 1e-6));
+    CHECK_THAT (p.eqMidHighPeak.load(), WithinAbs (0.0f, 1e-6));
 }
 
 TEST_CASE ("Appendix A: mastering defaults and load ranges", "[session][appendix]")

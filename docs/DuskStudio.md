@@ -108,7 +108,7 @@ Modeled after the Tascam Model 2400 layout:
   * Input selector (Mono/Stereo/MIDI toggle at top)
   * LED meter (peak + RMS, along the top or side of the strip)
   * HPF knob
-  * 4-band EQ section (4 frequency knobs + 4 gain knobs, or stacked like the Tascam)
+  * 4-band EQ section with Digital, Brown (E-Type) and Black (G-Type) modes. The EQ label opens Multi-Q 2 in Digital or Brit with the strip's settings. Digital displays a permanent graph and a detail panel for the selected filter. Both modes share the four EQ bands and HP/LP.
   * Compressor section (threshold, ratio, attack, release + FET/Opto switch)
   * Send 1 knob + Send 2 knob
   * Pan knob
@@ -121,8 +121,8 @@ Modeled after the Tascam Model 2400 layout:
   * Fader
   * Mute
   * Solo (aux-bus solo behaves identically to channel solo — see Solo semantics below)
-* **Master strip** (rightmost, wider):
-  * Pultec EQ controls
+* **Master strip** (rightmost, same width as a bus strip):
+  * Multi-Q 2 Tube EQ controls in two rows
   * Bus compressor controls
   * Tape saturation amount knob
   * Master L/R fader

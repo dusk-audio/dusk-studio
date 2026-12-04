@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
 #include <memory>
 #include <string>
 #include <utility>
@@ -77,6 +78,9 @@ public:
     }
     bool tapeEditorDrawnForScenario() const noexcept;
 
+    void closeEqEditor();
+    bool isEqEditorOpen() const noexcept;
+
     // The master compressor's editor, Multi-Comp 2's own over a dimmed window.
     // Opening toggles, as the COMP label does.
     void openCompEditorPopup();
@@ -119,9 +123,8 @@ private:
     juce::Slider     eqHfAtten   { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
     juce::Label      eqLfBoostLabel, eqLfAttenLabel;
     juce::Label      eqHfBoostLabel, eqHfAttenLabel;
-    // No OUT trim knob: eqOutputGainDb atom stays at 0 dB and still feeds
-    // the donor TubeEQ's outputGain. Master fader is the canonical
-    // output-level control.
+    // No OUT trim knob on the strip: the Tube editor's Output sets
+    // eqOutputGainDb, and the master fader is the strip's level control.
     // Stepped (dented) rotary knobs that snap to Pultec discrete
     // positions. Value is the index 0..N-1; textFromValueFunction
     // renders the Hz/kHz label. HF Bandwidth lives only in the popup
@@ -132,9 +135,7 @@ private:
     juce::Label      eqLfFreqLabel;
     juce::Label      eqHfBoostFreqLabel, eqHfAttenFreqLabel;
 
-    // Same shell as channel + bus strips: split module button on top,
-    // CompMeterStrip (triangle-handle threshold) left, knob grid right.
-    // Fixed SSL-style glue topology - no mode picker.
+    // Fixed SSL-style glue topology, with the same meter and controls as the buses.
     std::unique_ptr<SplitModuleButton> compHeaderBtn;
     std::unique_ptr<CompMeterStrip>   compMeter;
     juce::Slider     compRatio     { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
@@ -148,7 +149,36 @@ private:
     // opens the editor; right-clicking either side opens the section menu.
     SplitModuleButton tapeButton { "TAPE" };
     std::unique_ptr<SplitModuleButton> tapeHeaderBtn;
+    SplitModuleTextButtonBase tapeExpandButton { "+" }, tapeGainLink,
+                              tapeSwiss { "SWISS" }, tapeAmerican { "AMERICAN" },
+                              tapeAutoBias { "AUTO BIAS" };
+    Component tapeControls;
+    decltype (compAttack) tapeInput { decltype (compAttack)::RotaryHorizontalVerticalDrag,
+                                      decltype (compAttack)::TextBoxBelow };
+    decltype (compAttack) tapeOutput { decltype (compAttack)::RotaryHorizontalVerticalDrag,
+                                       decltype (compAttack)::TextBoxBelow };
+    decltype (compAttack) tapeBias { decltype (compAttack)::RotaryHorizontalVerticalDrag,
+                                     decltype (compAttack)::TextBoxBelow };
+    DuskComboBox tapeSpeed;
+    decltype (compRatLabel) tapeInputLabel, tapeBiasLabel, tapeOutputLabel, tapeSpeedLabel;
+    std::atomic<float> tapeRecordLevelL { 0.0f }, tapeRecordLevelR { 0.0f };
+    std::unique_ptr<AnalogVuMeter> tapeVuL, tapeVuR;
+    int tapeInputParam = -1, tapeOutputParam = -1, tapeMachineParam = -1, tapeLinkParam = -1;
+    int tapeEditorVuL = -1, tapeEditorVuR = -1;
+    int tapeSpeedParam = -1, tapeBiasParam = -1, tapeAutoBiasParam = -1;
+    int tapeSlowSpeedId = 0, tapeDefaultSpeedId = 0;
+    bool tapeExpanded = false;
+    void initTapeControls();
+    void syncTapeControls();
+    std::array<float, 2> tapeRecordLevels() const noexcept;
+    void editTapeControl (int index, float value);
+    void layoutTapeControls();
    #if DUSKSTUDIO_HAS_NATIVE_UI
+    imgui::DafEditorHost::Geometry eqEditorGeometry();
+    bool eqEditorGraphShown = false;
+    std::unique_ptr<imgui::DafEditorHost> eqEditor;
+    std::unique_ptr<class DimOverlay> eqEditorDim;
+    PluginEditorHider eqEditorHider;
     imgui::DafEditorHost::Geometry tapeEditorGeometry();
     void finishTapeEditorClose();
     std::unique_ptr<imgui::DafEditorHost> tapeEditor;
@@ -189,10 +219,9 @@ private:
     juce::Rectangle<int> meterArea;
     juce::Rectangle<int> eqArea;
     juce::Rectangle<int> compArea;
-    juce::Rectangle<int> tapeArea;   // framed band behind the TAPE header (regular mode)
+    juce::Rectangle<int> tapeArea;
     SplitModuleButton eqCompactButton  { "EQ"   };
     SplitModuleButton compCompactButton { "COMP" };
-    EmbeddedModal eqEditorModal { EmbeddedModal::SafeAcrossTrackMove {} };
     void openEqEditorPopup();
     // Unified section context menus (right-click on a header or compact pill):
     // whole-section reset (where a per-knob reset precedent exists) + open

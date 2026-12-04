@@ -89,8 +89,8 @@ the other sections are reached through the tabs along the top.
 | `ed-04-region-editor-modal.png` | L1413  | ✅   | Region editor modal over a region with fade-in/out. Same frame as `np-10-region-editor.png`. |
 | `ed-05-piano-roll-full.png`     | L1508  | ✅   | Piano roll with MIDI notes and the velocity lane.        |
 | `ed-06-take-lanes.png`          | L1476  | ✅   | Audio editor with three take lanes under a comp drawn from all three. The harness stages three takes over the same four seconds of the Vox track, comps them (take 1, then take 3, then take 2) and opens the editor on the lanes; the takes exist only for this figure. Native panel, same route as `np-10-region-editor.png`. |
-| `fx-01-eq.png`                  | L786   | ✅   | Channel EQ editor — HPF/LPF + 4 bands, curve-shaped.      |
-| `fx-02-comp.png`                | L845   | ✅   | Channel compressor editor (VCA mode): Multi-Comp 2's own editor, 1120 × 336 at its design size, read back from its window once painted, same route as `fx-03-tape.png`. The committed figure still shows the old compressor panel and needs recapturing. |
+| `fx-01-eq.png`                  | L820   | ✅   | Channel EQ in Multi-Q 2's Brit face with the response graph expanded. |
+| `fx-02-comp.png`                | L857   | ✅   | Channel compressor editor in VCA mode. The harness reads back Multi-Comp 2's own editor at its 1120 × 336 design size after it paints. |
 | `vkb-01-virtual-keyboard.png`   | L595   | ✅   | Virtual MIDI keyboard. Native panel: the app reads its own frame back and the script converts it. |
 | `fx-03-tape.png`                | L976   | ✅   | Master tape editor: Tape Machine 2's own editor, read back from its window once painted, same route as the built-in units' plug-in editors. |
 | `mm-01-automation-modes.png`    | L1598  | ✅   | A fader's automation-mode label (READ / WRITE / TOUCH).   |

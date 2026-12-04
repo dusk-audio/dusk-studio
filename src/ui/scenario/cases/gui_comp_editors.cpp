@@ -122,7 +122,7 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
     }, drawn, "the strip's compressor editor never drew a frame" });
     steps->push_back ({ 300, [&host, &ctx, &track]
     {
-        ctx.expect (host.stripCompLabel (kStripIndex) == "COMP - FET",
+        ctx.expect (host.stripCompLabel (kStripIndex) == "FET",
                     "the strip face shows '" + host.stripCompLabel (kStripIndex) + "' after the editor's FET tab and edit");
         ctx.expect (shows (host, Kind::Channel, kStripIndex, "daf_bypass", 0.0f), "BYPASS did not follow the engage");
         ctx.expect (host.compEditorEdit (Kind::Channel, kStripIndex, "daf_bypass", 1.0f), "the editor took no BYPASS edit");
@@ -139,7 +139,7 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
                     "a face mode change shows " + shownText (host, Kind::Channel, kStripIndex, "mode") + " in the editor");
         ctx.expect (shows (host, Kind::Channel, kStripIndex, "vca_output", -6.0f),
                     "a session Output change shows " + shownText (host, Kind::Channel, kStripIndex, "vca_output"));
-        ctx.expect (host.stripCompLabel (kStripIndex) == "COMP - VCA",
+        ctx.expect (host.stripCompLabel (kStripIndex) == "VCA",
                     "the strip face shows '" + host.stripCompLabel (kStripIndex) + "' for VCA");
         // As an undo of a mode change or a session load turns it, with no
         // dialog opened over the editor.
@@ -533,7 +533,7 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
         ctx.expect (strip.compEnabled.load(), "Reset comp bypassed the compressor");
         ctx.expect (strip.compMode.load() == 1, "Reset comp moved the mode to " + std::to_string (strip.compMode.load()));
         ctx.expect (strip.compModePicked.load(), "Reset comp cleared the mode the user picked");
-        ctx.expect (host.stripCompLabel (kStripIndex) == "COMP - FET",
+        ctx.expect (host.stripCompLabel (kStripIndex) == "FET",
                     "the strip face shows '" + host.stripCompLabel (kStripIndex) + "' after Reset comp");
         // And from the other side: a bypassed VCA strip whose mode was never picked.
         moveEveryStripValue (strip.comp);
@@ -660,6 +660,21 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
         othersKept ("a double-click on the bypassed strip's handle");
         ctx.expect (! strip.compEnabled.load(), "a double-click on the bypassed strip's handle engaged the compressor");
     } });
+    for (const bool compact : { false, true })
+    {
+        steps->push_back ({ 0, [&host, compact] { host.setStripCompact (kStripIndex, compact); } });
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            static constexpr const char* kFaceTitles[] { "OPTO", "FET", "VCA" };
+            steps->push_back ({ 0, [&strip, mode] { strip.compMode.store (mode); } });
+            steps->push_back ({ 100, [&host, &ctx, compact, mode]
+            {
+                const auto title = host.stripCompLabel (kStripIndex);
+                ctx.expect (title == kFaceTitles[mode], std::string (compact ? "Compact" : "Regular")
+                            + " bypassed strip showed '" + title + "' instead of " + kFaceTitles[mode]);
+            } });
+        }
+    }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

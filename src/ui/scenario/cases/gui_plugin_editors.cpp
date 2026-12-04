@@ -1317,9 +1317,14 @@ const ScenarioRegistrar splitModuleButtons { Scenario {
 
 std::optional<ScenarioResult> runEditorTitleNamesStrip (GuiHost& host, ScenarioContext& ctx)
 {
+   #if ! (DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP)
+    return ScenarioResult::skip ("requires the native Multi-Q 2 editor");
+   #endif
     auto& engine = ctx.engine();
     auto& session = ctx.session();
     if (! engine.getTransport().isStopped()) return ScenarioResult::skip ("requires stopped transport");
+    if (! host.canEmbedPluginEditors())
+        return ScenarioResult::skip ("requires a window the Multi-Q 2 editor can embed into");
     const auto originalDir = currentSessionDirectory (session);
     const auto originalStage = engine.getStage();
     const auto restore = ctx.tempDir() / "restore.json";
@@ -1336,28 +1341,65 @@ std::optional<ScenarioResult> runEditorTitleNamesStrip (GuiHost& host, ScenarioC
         applySessionDirectory (session, originalDir);
         host.switchToStage (guiStage (originalStage));
     });
+    auto& eq = session.track (0).strip;
+    eq.setEqMode (ChannelStripParams::EqMode::EType);
+    eq.eqEnabled.store (false);
+    eq.eqLfBell.store (false);
+    eq.eqHfBell.store (false);
+    const auto shows = [&host, &ctx] (const char* symbol, float expected)
+    {
+        const auto value = host.stripEqEditorShows (0, symbol);
+        ctx.expect (value && std::abs (*value - expected) < 0.005f,
+                    std::string ("the Multi-Q 2 editor showed the wrong value for ") + symbol);
+    };
     const std::string opened = "Sunburst Gtr";
     const std::string renamed = "Ribbon Room";
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&session, opened] { session.track (0).name = opened.c_str(); } });
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.clickStripModule (0, 0, true, false), "EQ module label is unavailable"); } });
-    steps->push_back ({ 500, [&host, &ctx, opened]
+    steps->push_back ({ 0, [&host, &ctx, opened, shows]
     {
-        ctx.expect (host.stripModuleEditorOpen (0, 0), "EQ label did not open its editor");
         ctx.expect (host.stripModuleEditorTitle (0, 0) == opened,
                     "EQ editor is not titled with the strip name: " + host.stripModuleEditorTitle (0, 0));
+        shows ("eq_type", 2.0f);
+        shows ("british_mode", 0.0f);
+        shows ("bypass", 1.0f);
+        ctx.expect (host.stripEqEditorEdit (0, "british_mode", 1.0f), "the editor did not take the G-Type edit");
+        ctx.expect (host.stripEqEditorEdit (0, "british_lf_bell", 1.0f), "the editor did not take the LF bell edit");
+        ctx.expect (host.stripEqEditorEdit (0, "british_hf_bell", 1.0f), "the editor did not take the HF bell edit");
+        ctx.expect (host.stripEqEditorEdit (0, "bypass", 0.0f), "the editor did not take the bypass edit");
+    }, [&host] { return host.stripEqEditorDrawn (0); }, "the EQ label did not open a drawn Multi-Q 2 editor" });
+    steps->push_back ({ 200, [&ctx, &session, &eq, renamed]
+    {
+        ctx.expect (eq.eqMode() == ChannelStripParams::EqMode::GType, "the G-Type edit did not reach the strip");
+        ctx.expect (eq.eqLfBell.load() && eq.eqHfBell.load(), "the bell edits did not reach the strip");
+        ctx.expect (eq.eqEnabled.load(), "the bypass edit did not engage the strip's EQ");
+        session.track (0).name = renamed.c_str();
+        eq.setEqMode (ChannelStripParams::EqMode::Digital);
+        eq.hfGainDb.store (-4.0f);
     } });
-    steps->push_back ({ 200, [&session, renamed] { session.track (0).name = renamed.c_str(); } });
-    steps->push_back ({ 500, [&host, &ctx, renamed]
+    steps->push_back ({ 500, [&host, &ctx, renamed, shows]
     {
         ctx.expect (host.stripModuleEditorOpen (0, 0), "the rename closed the EQ editor");
         ctx.expect (host.stripModuleEditorTitle (0, 0) == renamed,
                     "EQ editor title did not follow the rename: " + host.stripModuleEditorTitle (0, 0));
-        host.closeStripModuleEditors (0);
+        shows ("eq_type", 0.0f);
+        shows ("band7_gain", -4.0f);
+        ctx.expect (host.pressPeerKey ("escape"), "the window did not take Escape over the EQ editor");
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (! host.stripModuleEditorOpen (0, 0), "the EQ editor stayed open"); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickStripModule (0, 0, true, false), "the EQ label could not reopen its editor");
+    }, [&host] { return ! host.stripModuleEditorOpen (0, 0); }, "Escape left the EQ editor open" });
+    steps->push_back ({ 0, [&host, shows]
+    {
+        shows ("eq_type", 0.0f);
+        shows ("band2_shape", 1.0f);
+        shows ("band7_shape", 1.0f);
+        host.closeStripModuleEditors (0);
+    }, [&host] { return host.stripEqEditorDrawn (0); }, "the reopened Multi-Q 2 editor did not draw" });
+    steps->push_back ({ 0, [] {}, [&host] { return ! host.stripModuleEditorOpen (0, 0); }, "the EQ editor stayed open" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

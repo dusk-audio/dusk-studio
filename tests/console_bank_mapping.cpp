@@ -187,26 +187,21 @@ TEST_CASE ("Console layout: EightUp seats one hardware bank at the 1080p thresho
 
     const auto geometry = consolelayout::makeStripGeometry (
         width, fit.channels, fit.channels, fit.density);
-    REQUIRE (geometry.channelWidth == consolelayout::kEightUpChannelWidth);
+    REQUIRE (geometry.channelWidth >= consolelayout::kEightUpChannelWidth);
     REQUIRE (geometry.busWidth == consolelayout::kMinBusWidth);
-    REQUIRE (geometry.masterWidth == consolelayout::kMinMasterWidth);
+    REQUIRE (geometry.masterWidth == geometry.busWidth);
     REQUIRE (geometry.stripGap == consolelayout::kStripGap);
     REQUIRE (geometry.sectionGap == consolelayout::kSectionGap);
     REQUIRE (geometry.channelsClearBus());
-    REQUIRE (geometry.lastChannelRight + geometry.sectionGap
-             == geometry.busColumnLeft);
 
     // A maximized 1920 px MainComponent currently yields a 1904 px console.
-    // The two pixels above the exact floor stay as flex space before Bus 1.
     constexpr int maximizedConsoleWidth = 1920 - 16;
     const auto maximizedGeometry = consolelayout::makeStripGeometry (
         maximizedConsoleWidth, fit.channels, fit.channels, fit.density);
-    REQUIRE (maximizedGeometry.channelWidth == consolelayout::kEightUpChannelWidth);
+    REQUIRE (maximizedGeometry.channelWidth >= geometry.channelWidth);
     REQUIRE (maximizedGeometry.busWidth == consolelayout::kMinBusWidth);
-    REQUIRE (maximizedGeometry.masterWidth == consolelayout::kMinMasterWidth);
-    REQUIRE (maximizedGeometry.busColumnLeft
-             - maximizedGeometry.lastChannelRight
-             - maximizedGeometry.sectionGap == 2);
+    REQUIRE (maximizedGeometry.masterWidth == maximizedGeometry.busWidth);
+    REQUIRE (maximizedGeometry.channelsClearBus());
 
     const std::pair<int, int> expected[] = { { 1, 8 }, { 9, 16 }, { 17, 24 } };
     for (int page = 0; page < SessionLayout::kNumBanks; ++page)
@@ -247,7 +242,7 @@ TEST_CASE ("Console layout: full-floor page width preserves every documented min
         width, consolelayout::kMinStride, consolelayout::kMinStride);
     REQUIRE (geometry.channelWidth >= consolelayout::kMinChannelWidth);
     REQUIRE (geometry.busWidth >= consolelayout::kMinBusWidth);
-    REQUIRE (geometry.masterWidth >= consolelayout::kMinMasterWidth);
+    REQUIRE (geometry.masterWidth == geometry.busWidth);
     REQUIRE (geometry.channelsClearBus());
     REQUIRE (geometry.lastChannelRight + consolelayout::kSectionGap
              == geometry.busColumnLeft);
@@ -256,14 +251,17 @@ TEST_CASE ("Console layout: full-floor page width preserves every documented min
 TEST_CASE ("Console layout: forced sub-minimum bounds never overlap Bus 1",
            "[console][layout]")
 {
-    constexpr int forcedWidth = consolelayout::fullFloorPageContentWidth() - 64;
-    const auto geometry = consolelayout::makeStripGeometry (
-        forcedWidth, consolelayout::kMinStride, consolelayout::kMinStride);
+    constexpr int widths[] = { consolelayout::fullFloorPageContentWidth() - 64, 240, 12 };
+    for (const int width : widths)
+    {
+        CAPTURE (width);
+        const auto geometry = consolelayout::makeStripGeometry (
+            width, consolelayout::kMinStride, consolelayout::kMinStride);
 
-    REQUIRE (geometry.channelWidth < consolelayout::kMinChannelWidth);
-    REQUIRE (geometry.channelsClearBus());
-    REQUIRE (geometry.lastChannelRight + geometry.sectionGap
-             <= geometry.busColumnLeft);
+        REQUIRE (geometry.channelWidth < consolelayout::kMinChannelWidth);
+        REQUIRE (geometry.masterWidth == geometry.busWidth);
+        REQUIRE (geometry.channelsClearBus());
+    }
 }
 
 TEST_CASE ("Console layout: eight narrow pages cover every channel exactly",

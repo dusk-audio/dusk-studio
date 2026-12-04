@@ -5,7 +5,7 @@
 namespace duskstudio
 {
 DimOverlay::DimOverlay (float alpha)
-    : fillAlpha (std::clamp (alpha, 0.0f, 1.0f))
+    : fillAlpha (alpha > 0.0f ? std::clamp (alpha, kEditorDimAlpha, 1.0f) : 0.0f)
 {
     setInterceptsMouseClicks (true, false);
     setWantsKeyboardFocus (false);

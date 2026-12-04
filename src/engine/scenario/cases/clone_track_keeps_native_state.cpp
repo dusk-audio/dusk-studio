@@ -432,6 +432,9 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
     set (st.hmQ, 2.0f);
     set (st.hfGainDb, -5.0f);
     set (st.hfFreq, 10000.0f);
+    set (st.digitalEq.values[82], -6.0f);
+    set (st.digitalEq.values[85], 2.0f);
+    st.digitalEq.presets = { 3, 7, 9 };
 
     set (st.compEnabled, true);
     set (st.compModePicked, true);
