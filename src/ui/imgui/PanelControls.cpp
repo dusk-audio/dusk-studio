@@ -1,4 +1,5 @@
 #include "PanelControls.h"
+#include "DuskPanelWindow.h"
 #include "PanelTextItems.h"
 
 #include <DearImGui/imgui_internal.h>
@@ -231,6 +232,15 @@ const std::string& ComboModel::label (int index) const
     if (index < 0 || index >= static_cast<int> (labels.size()))
         return empty;
     return labels[static_cast<std::size_t> (index)];
+}
+
+std::uint64_t ComboModel::stamp() const noexcept
+{
+    StampHash hash;
+    hash.add (selected).add (labels.size());
+    for (const auto& entry : labels)
+        hash.add (entry);
+    return hash.value;
 }
 
 bool formCombo (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br,

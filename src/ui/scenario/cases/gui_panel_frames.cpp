@@ -1,7 +1,10 @@
 #include "../GuiScenarioSupport.h"
+#include "../../../engine/sfz/SfzLibraryService.h"
 #include "../../../session/SessionSerializer.h"
+#include "../../../session/TakeComp.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -262,6 +265,48 @@ void pushOpened (GuiHost& host, std::vector<Step>& steps, const Panels& panels,
     steps.push_back ({ 0, [&host] { host.panelFramesOnDemand (true, false); } });
 }
 
+struct Capture
+{
+    int width = 0, height = 0;
+    std::vector<unsigned char> rgb;
+
+    const unsigned char* pixel (int x, int y) const
+    {
+        if (x < 0 || y < 0 || x >= width || y >= height) return nullptr;
+        return &rgb[(static_cast<std::size_t> (y) * static_cast<std::size_t> (width) + static_cast<std::size_t> (x)) * 3u];
+    }
+};
+
+std::optional<Capture> readCapture (const std::filesystem::path& ppm)
+{
+    std::ifstream in (ppm, std::ios::binary);
+    std::string magic;
+    Capture capture;
+    int maxValue = 0;
+    in >> magic >> capture.width >> capture.height >> maxValue;
+    if (! in || magic != "P6" || capture.width <= 0 || capture.height <= 0 || maxValue != 255) return std::nullopt;
+    in.get();
+    capture.rgb.resize (static_cast<std::size_t> (capture.width) * static_cast<std::size_t> (capture.height) * 3u);
+    if (! in.read (reinterpret_cast<char*> (capture.rgb.data()), static_cast<std::streamsize> (capture.rgb.size())))
+        return std::nullopt;
+    return capture;
+}
+
+// The middle of the pixels along `row` that `wanted` picks; empty when there are none.
+std::optional<double> columnOf (const Capture& capture, int row, bool (*wanted) (const unsigned char*))
+{
+    double sum = 0.0;
+    int count = 0;
+    for (int x = 0; x < capture.width; ++x)
+        if (const auto* pixel = capture.pixel (x, row); pixel != nullptr && wanted (pixel))
+        {
+            sum += x;
+            ++count;
+        }
+    if (count == 0) return std::nullopt;
+    return sum / count;
+}
+
 struct DrawnPlayhead
 {
     double x = 0.0;
@@ -272,28 +317,12 @@ struct DrawnPlayhead
 // empty when the capture cannot be read or shows no playhead.
 std::optional<DrawnPlayhead> playheadIn (const std::filesystem::path& ppm)
 {
-    std::ifstream in (ppm, std::ios::binary);
-    std::string magic;
-    int width = 0, height = 0, maxValue = 0;
-    in >> magic >> width >> height >> maxValue;
-    if (! in || magic != "P6" || width <= 0 || height <= 0 || maxValue != 255) return std::nullopt;
-    in.get();
-    std::vector<unsigned char> rgb (static_cast<std::size_t> (width) * static_cast<std::size_t> (height) * 3u);
-    if (! in.read (reinterpret_cast<char*> (rgb.data()), static_cast<std::streamsize> (rgb.size()))) return std::nullopt;
-    const auto row = static_cast<std::size_t> (height / 2) * static_cast<std::size_t> (width);
-    double sum = 0.0;
-    int count = 0;
-    for (int x = 0; x < width; ++x)
-    {
-        const auto* pixel = &rgb[(row + static_cast<std::size_t> (x)) * 3u];
-        if (pixel[0] > 0xc0 && pixel[1] < 0x70 && pixel[2] < 0x70)
-        {
-            sum += x;
-            ++count;
-        }
-    }
-    if (count == 0) return std::nullopt;
-    return DrawnPlayhead { sum / count, width };
+    const auto capture = readCapture (ppm);
+    if (! capture) return std::nullopt;
+    const auto x = columnOf (*capture, capture->height / 2, [] (const unsigned char* pixel)
+                             { return pixel[0] > 0xc0 && pixel[1] < 0x70 && pixel[2] < 0x70; });
+    if (! x) return std::nullopt;
+    return DrawnPlayhead { *x, capture->width };
 }
 
 // Where the mini timeline puts a sample: the song runs to the last thing on the
@@ -734,6 +763,345 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
     return std::nullopt;
    #endif
 }
+
+// DuskPanelWindow's plate margin, in design pixels, around the body the editor's
+// points are measured from.
+constexpr double kPlateMargin = 6.0;
+constexpr int kRollMs = 1500;
+
+// A point audioEditorPoint gives, in the editor window's own pixels.
+std::optional<std::array<int, 2>> editorPixel (GuiHost& host, const std::string& kind, std::int64_t sample)
+{
+    const auto point = host.audioEditorPoint (kind, sample);
+    if (point.size() != 2) return std::nullopt;
+    const double scale = host.uiScale();
+    return std::array<int, 2> { static_cast<int> (std::lround ((kPlateMargin + point[0]) * scale)),
+                                static_cast<int> (std::lround ((kPlateMargin + point[1]) * scale)) };
+}
+
+bool isEditorPlayhead (const unsigned char* pixel)
+{
+    return pixel[0] >= 0xf0 && pixel[1] >= 0xd8 && pixel[1] <= 0xf4 && pixel[2] >= 0xb0 && pixel[2] <= 0xd0;
+}
+
+// The waveform's blue, bright on the focused region and dimmed on another.
+bool isEditorWaveform (const unsigned char* pixel)
+{
+    return pixel[2] >= 0x70 && pixel[2] >= pixel[0] + 0x30 && pixel[2] >= pixel[1];
+}
+
+// With DUSKSTUDIO_SCENARIO_CAPTURE_DIR set a capture is also kept there, for a reviewer.
+void keepCapture (const std::filesystem::path& ppm)
+{
+    const auto* destination = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR");
+    if (destination == nullptr || *destination == '\0') return;
+    const auto directory = std::filesystem::u8path (destination);
+    std::error_code error;
+    std::filesystem::create_directories (directory, error);
+    std::filesystem::copy_file (ppm, directory / ppm.filename(), std::filesystem::copy_options::overwrite_existing, error);
+}
+
+// What the audio editor shows once it comes to rest is its last frame: the capture's
+// playhead line must stand where the transport is.
+void pushEditorPlayheadShown (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& what)
+{
+    steps.push_back ({ 0, [] {}, framesQuiet (host, { "audio-editor" }),
+        "the audio editor never came to rest " + what, {}, kDrawBoundMs });
+    steps.push_back ({ 0, [&host, &ctx, what]
+    {
+        const auto ppm = ctx.tempDir() / "audio-editor-playhead.ppm";
+        if (! host.capturePanel ("audio-editor", ppm))
+        {
+            ctx.note ("this platform cannot read the audio editor back, so the playhead " + what + " is not checked");
+            return;
+        }
+        keepCapture (ppm);
+        const auto capture = readCapture (ppm);
+        const auto expected = editorPixel (host, "wave", ctx.engine().getTransport().getPlayhead());
+        if (! ctx.expect (capture && expected, "the audio editor read back " + what + " could not be placed")) return;
+        const auto drawn = columnOf (*capture, (*expected)[1], isEditorPlayhead);
+        if (! ctx.expect (drawn.has_value(), "the audio editor read back " + what + " shows no playhead")) return;
+        ctx.expect (std::abs (*drawn - (*expected)[0]) <= 3.0 + host.uiScale(),
+                    "the audio editor read back " + what + " has its playhead at x " + std::to_string (*drawn)
+                        + ", not at " + std::to_string ((*expected)[0]));
+    } });
+}
+
+std::optional<ScenarioResult> runAudioEditorOnDemand (GuiHost& host, ScenarioContext& ctx)
+{
+    if (auto early = beginTakeCase (host, ctx)) return early;
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    auto& transport = engine.getTransport();
+    auto& track = session.track (0);
+    const auto ids = addLevelTakes (ctx, track, 2);
+    if (! ids) return ScenarioResult::fail ("could not write the take fixture");
+    promoteTakeRange (session, track, track.takes[0], 0, kTakeCaseLength);
+    ctx.keep (session.tempoBpm);
+    ctx.cleanup ([&host, &session, &transport, mode = session.editMode, playhead = transport.getPlayhead(),
+                  loop = transport.isLoopEnabled(), loopStart = transport.getLoopStart(), loopEnd = transport.getLoopEnd(),
+                  size = host.mainWindowSize()]
+    {
+        host.panelFramesOnDemand (false, true);
+        if (size.size() >= 2) host.resizeMainWindow (size[0], size[1]);
+        transport.setState (Transport::State::Stopped);
+        transport.setPlayhead (playhead);
+        transport.setLoopRange (loopStart, loopEnd);
+        transport.setLoopEnabled (loop);
+        session.editMode = mode;
+    });
+    transport.setPlayhead (0);
+    if (! host.openAudioEditor (0, 0)) return ScenarioResult::fail ("the audio editor did not open");
+
+    const Panels editor { "audio-editor" };
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushOpened (host, *steps, editor, [&host] { return host.audioEditorTakeLanes().size() == 2; }, "the audio editor");
+    pushStaysStill (host, ctx, *steps, editor, "the idle audio editor");
+    pushDrawsOn (host, ctx, *steps, editor, "moving the playhead", [&transport]
+    {
+        transport.setPlayhead (transport.getPlayhead() == kTakeCaseLength * 3 / 4 ? kTakeCaseLength / 8
+                                                                               : kTakeCaseLength * 3 / 4);
+        return true;
+    });
+    pushEditorPlayheadShown (host, ctx, *steps, "after the playhead moved");
+
+    // A file the editor has not read yet: its waveform arrives from the worker after
+    // the frame the new regions drew, and only the waveform's own change can draw it.
+    pushDrawsOn (host, ctx, *steps, editor, "a new take landing on the track", [&ctx, &session, &track]
+    {
+        if (! addLevelTake (ctx, track, "New", 0, kTakeCaseLength, 0.9f)) return false;
+        promoteTakeRange (session, track, track.takes.back(), 0, kTakeCaseLength);
+        return true;
+    });
+    steps->push_back ({ 0, [] {}, framesQuiet (host, editor),
+        "the audio editor never came to rest after the new take", {}, kDrawBoundMs });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        const auto ppm = ctx.tempDir() / "audio-editor-waveform.ppm";
+        if (! host.capturePanel ("audio-editor", ppm))
+        {
+            ctx.note ("this platform cannot read the audio editor back, so the loaded waveform is not checked");
+            return;
+        }
+        keepCapture (ppm);
+        // A steady level draws as a line at that level, so the waveform's column is
+        // searched from the take stripe down to the lanes' lower quarter.
+        const auto capture = readCapture (ppm);
+        const auto top = editorPixel (host, "stripe", kTakeCaseLength * 3 / 8);
+        const auto bottom = editorPixel (host, "wave", kTakeCaseLength * 3 / 8);
+        if (! ctx.expect (capture && top && bottom, "the audio editor read back after the new take could not be placed"))
+            return;
+        bool shown = false;
+        for (int y = (*top)[1] + 4; y <= (*bottom)[1] && ! shown; ++y)
+            for (int dx = -2; dx <= 2 && ! shown; ++dx)
+                if (const auto* pixel = capture->pixel ((*bottom)[0] + dx, y))
+                    shown = isEditorWaveform (pixel);
+        ctx.expect (shown, "the new take's waveform was not drawn once it had loaded");
+    } });
+
+    auto rolled = std::make_shared<std::uint64_t> (0);
+    pushDrawsOn (host, ctx, *steps, editor, "the transport rolling", [&host, &transport, rolled]
+    {
+        transport.setPlayhead (0);
+        *rolled = host.panelFrames ("audio-editor").value_or (0);
+        transport.setState (Transport::State::Playing);
+        return true;
+    });
+    steps->push_back ({ 1000, [&host, &ctx, &transport, rolled]
+    {
+        const auto drawn = host.panelFrames ("audio-editor").value_or (0) - *rolled;
+        transport.setState (Transport::State::Stopped);
+        ctx.expect (transport.getPlayhead() > 0, "the transport did not roll");
+        ctx.expect (drawn >= 10, "the rolling playhead, moving hundreds of pixels a second, drew only "
+                                     + std::to_string (drawn) + " frames in a second");
+    } });
+    pushEditorPlayheadShown (host, ctx, *steps, "after the transport stopped");
+
+    // Zoomed all the way out the playhead crosses less than a pixel in kRollMs, so the
+    // rolling transport draws for that pixel at most rather than on every tick.
+    steps->push_back ({ 0, [&host] { host.clickAudioEditorButton ("Zoom fit"); } });
+    steps->push_back ({ 0, [&host, &transport]
+    {
+        transport.setPlayhead (0);
+        for (int i = 0; i < 80; ++i) host.pressPeerKey ("-", '-');
+    }, framesQuiet (host, editor), "the audio editor never came to rest before zooming out", {}, kDrawBoundMs });
+    steps->push_back ({ 0, [] {}, [&host]
+    {
+        const auto view = host.audioEditorView();
+        return ! view.empty() && view[0] <= 1.1e-5;
+    }, "the audio editor did not zoom all the way out", {}, kDrawBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, &transport, rolled]
+    {
+        const auto at = host.audioEditorPoint ("wave", 0);
+        ctx.expect (! at.empty() && at[0] >= 0, "zoomed out, the playhead at the start is not in view");
+        *rolled = host.panelFrames ("audio-editor").value_or (0);
+        transport.setState (Transport::State::Playing);
+    }, framesQuiet (host, editor), "the audio editor never came to rest zoomed out", {}, kDrawBoundMs });
+    steps->push_back ({ kRollMs, [&host, &ctx, &transport, rolled]
+    {
+        const auto drawn = host.panelFrames ("audio-editor").value_or (0) - *rolled;
+        transport.setState (Transport::State::Stopped);
+        ctx.expect (transport.getPlayhead() > 0, "the transport did not roll zoomed out");
+        ctx.expect (drawn <= 3, "zoomed all the way out, the rolling playhead drew " + std::to_string (drawn)
+                                    + " frames in " + std::to_string (kRollMs) + " ms ("
+                                    + host.panelFrameCauses ("audio-editor") + ")");
+    } });
+    pushDrawsOn (host, ctx, *steps, editor, "a click on Zoom fit",
+                 [&host] { return host.clickAudioEditorButton ("Zoom fit"); }, Cause::input);
+
+    pushDrawsOn (host, ctx, *steps, editor, "the region's gain changing", [&track]
+    {
+        if (track.regions.empty()) return false;
+        track.regions.front().gainDb = track.regions.front().gainDb > 0.0f ? -3.0f : 3.0f;
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "a take being renamed", [&track]
+    {
+        track.takes.front().name = track.takes.front().name == "First" ? "Second" : "First";
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "a take being soloed", [&engine, &session, take = ids->back()]
+    {
+        if (session.takeAudition.takeId == take) engine.clearTakeAudition();
+        else engine.setTakeAudition (0, take);
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "the loop range changing", [&transport]
+    {
+        transport.setLoopRange (kTakeCaseLength / 4, transport.getLoopEnd() == kTakeCaseLength / 2
+                                                         ? kTakeCaseLength * 3 / 4 : kTakeCaseLength / 2);
+        transport.setLoopEnabled (true);
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "the edit tool changing", [&session]
+    {
+        session.editMode = session.editMode == EditMode::Range ? EditMode::Grab : EditMode::Range;
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "the tempo changing", [&session]
+    {
+        session.tempoBpm.store (session.tempoBpm.load() >= 150.0f ? 100.0f : 160.0f);
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "the track freezing", [&track]
+    {
+        track.frozen.store (! track.frozen.load());
+        return true;
+    });
+    steps->push_back ({ 0, [&track] { track.frozen.store (false); } });
+    pushDrawsOn (host, ctx, *steps, editor, "the shell revealing a take",
+                 [&host, take = ids->front()] { return host.revealAudioEditorTake (take); });
+    pushDrawsOn (host, ctx, *steps, editor, "moving the pointer over it",
+                 [&host] { return host.panelInput ("audio-editor", "hover"); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, editor, "a click on the waveform",
+                 [&host] { return host.clickAudioEditorSample (kTakeCaseLength / 3); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, editor, "a key passed on by the shell",
+                 [&host] { return host.pressPeerKey ("=", '='); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, editor, "resizing the window", [&host]
+    {
+        const auto current = host.mainWindowSize();
+        if (current.size() < 4) return false;
+        const int narrower = current[0] - 60;
+        return host.resizeMainWindow (narrower >= current[2] ? narrower : current[0] + 60, current[1]);
+    }, Cause::input);
+    pushStaysStill (host, ctx, *steps, editor, "the audio editor after the changes");
+    pushFloor (host, ctx, *steps, editor, "the idle audio editor");
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+std::optional<ScenarioResult> runAudioSettingsOnDemand (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native settings panel");
+   #else
+    if (! host.modalStackEmpty() || host.audioSettingsOpen())
+        return ScenarioResult::skip ("requires no open modal");
+    ctx.cleanup ([&host] { host.closeAudioSettings(); host.panelFramesOnDemand (false, true); });
+    if (! host.openAudioSettings()) return ScenarioResult::fail ("the settings panel did not open");
+    auto& library = ctx.engine().getSfzLibrary();
+
+    const Panels settings { "audio-settings" };
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushOpened (host, *steps, settings, [&host] { return host.audioSettingsOpen(); }, "the settings panel");
+    pushStaysStill (host, ctx, *steps, settings, "the idle settings panel");
+    pushDrawsOn (host, ctx, *steps, settings, "moving the pointer over it",
+                 [&host] { return host.panelInput ("audio-settings", "hover"); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, settings, "a click on the SFZ Library tab",
+                 [&host] { return host.clickAudioSettingsControl ("tab-sfz-library"); }, Cause::input);
+    steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
+        "the SFZ library never finished its work", {}, kDrawBoundMs });
+    pushStaysStill (host, ctx, *steps, settings, "the idle SFZ Library page");
+    pushDrawsOn (host, ctx, *steps, settings, "the SFZ library reading its installed packs",
+                 [&library] { return library.requestInstalled(); });
+    steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
+        "the SFZ library never finished reading its installed packs", {}, kDrawBoundMs });
+    pushStaysStill (host, ctx, *steps, settings, "the settings panel after the changes");
+    pushFloor (host, ctx, *steps, settings, "the idle settings panel");
+    steps->push_back ({ 0, [&host] { host.closeAudioSettings(); } });
+    steps->push_back ({ 0, [] {}, [&host] { return ! host.audioSettingsOpen(); },
+        "the settings panel did not close", {}, kDrawBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+std::optional<ScenarioResult> runSfzLibraryOnDemand (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! (DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_MULTISAMPLE)
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native SFZ Manager");
+   #else
+    if (! ctx.engine().getTransport().isStopped() || ! host.modalStackEmpty())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Mixing);
+    ctx.cleanup ([&host] { host.closeSfzLibrary (kStripIndex); host.panelFramesOnDemand (false, true); });
+    if (! host.openSfzLibrary (kStripIndex)) return ScenarioResult::fail ("the SFZ Manager did not open");
+    auto& library = ctx.engine().getSfzLibrary();
+
+    const Panels manager { "sfz-library" };
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushOpened (host, *steps, manager, [&host] { return host.sfzLibraryOpen (kStripIndex); }, "the SFZ Manager");
+    steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
+        "the SFZ library never finished its work", {}, kDrawBoundMs });
+    pushStaysStill (host, ctx, *steps, manager, "the idle SFZ Manager");
+    pushDrawsOn (host, ctx, *steps, manager, "moving the pointer over it",
+                 [&host] { return host.panelInput ("sfz-library", "hover"); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, manager, "the pointer moving onto the Installed tab",
+                 [&host] { return host.sfzLibraryPointer (kStripIndex, "installed-tab", 0.5f, false); },
+                 Cause::input);
+    pushDrawsOn (host, ctx, *steps, manager, "the SFZ library reading its installed packs",
+                 [&library] { return library.requestInstalled(); });
+    steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
+        "the SFZ library never finished reading its installed packs", {}, kDrawBoundMs });
+    pushStaysStill (host, ctx, *steps, manager, "the SFZ Manager after the changes");
+    pushFloor (host, ctx, *steps, manager, "the idle SFZ Manager");
+    steps->push_back ({ 0, [&host] { host.closeSfzLibrary (kStripIndex); } });
+    steps->push_back ({ 0, [] {}, [&host] { return ! host.sfzLibraryOpen (kStripIndex); },
+        "the SFZ Manager did not close", {}, kDrawBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar audioEditor { Scenario {
+    "gui.idle_audio_editor_draws_on_demand", { "gui", "panel", "editor" }, Needs::Engine | Needs::Gui,
+    {}, {}, 180000, runAudioEditorOnDemand
+} };
+
+const ScenarioRegistrar audioSettings { Scenario {
+    "gui.idle_audio_settings_draws_on_demand", { "gui", "panel", "settings" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, runAudioSettingsOnDemand
+} };
+
+const ScenarioRegistrar sfzLibrary { Scenario {
+    "gui.idle_sfz_library_draws_on_demand", { "gui", "panel", "sfz" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, runSfzLibraryOnDemand
+} };
 
 const ScenarioRegistrar builtinUnit { Scenario {
     "gui.idle_builtin_unit_draws_on_demand", { "gui", "panel", "strip" }, Needs::Engine | Needs::Gui,

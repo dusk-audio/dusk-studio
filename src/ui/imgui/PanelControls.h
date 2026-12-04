@@ -3,6 +3,7 @@
 #include <DuskWidgets.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -74,6 +75,9 @@ struct ComboModel
 
     int count() const noexcept { return static_cast<int> (items.size()); }
     const std::string& label (int index) const;
+
+    // The labels and the selection folded into one value, for a view's liveStamp.
+    std::uint64_t stamp() const noexcept;
 };
 
 bool formCombo (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br,

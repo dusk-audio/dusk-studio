@@ -1495,7 +1495,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         const bool repeat = description == editorKeyHeld && now - editorKeyHeldAt < std::chrono::seconds (1);
         editorKeyHeld = description;
         editorKeyHeldAt = now;
-        if (audioEditorView->handleShellKey (description, repeat))
+        const bool handled = audioEditorView->handleShellKey (description, repeat);
+        audioEditorWindow->wake();
+        if (handled)
             return true;
         const auto chord = imgui::parseKeyDescription (description);
         const auto shortcut = chord ? imgui::shellShortcutFor (*chord) : std::nullopt;
