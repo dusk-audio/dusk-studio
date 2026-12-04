@@ -382,7 +382,7 @@ Detail on the ones that change the plan:
   an xdg-foreign handle, empty where there is none. Verified on both backends.
 - **Accessibility (9).** Marc chose a platform accessibility bridge on
   2026-09-08. Preserve existing JUCE semantics and provide native platform
-  exposure; G3 waits for implementation, parity and desktop checks. The
+  exposure; the G3 cutover waits for implementation, parity and desktop checks. The
   [accessibility plan](accessibility-plan.md) records the source inventory,
   the distinction between current semantics and new Linux AT-SPI support, and
   the first native control slice. The framework/ImGui bridge is still unbuilt.
@@ -679,7 +679,13 @@ application reads its own steady frame back as a PPM and
 
 ### G3 — The console
 
-**Preparation in progress; native console not started.** PRs #511–#513 removed
+**Under way for milestone 0.18, per [g3-console.md](g3-console.md).** That spec
+is the execution plan for this phase: the architecture, the feature inventory,
+accessibility, the scenario harness migration, the chunk order and lanes, the
+gate rules and the verification bar, with Marc's decisions of 2026-12-04. Where
+this section and that spec disagree, the spec wins.
+
+The preparation that came before it: PRs #511-#513 removed
 unused master/bus metering, channel drawing helpers and obsolete console layout
 branches. The channel fader's conflicting range override was also removed in
 PR `#513` so it uses the parameter domain of -100 to +12 dB, as documented. Together
@@ -703,19 +709,21 @@ muted, and records the
 It does not implement the native bridge or complete #305.
 
 G0, G1 and both G2 passes are already on main (G2 remainder: PR #356).
-The accessibility bridge's parity and desktop checks in §3 and G2's outstanding
-desktop sign-offs remain prerequisites for the console port.
+The accessibility bridge is now built inside G3 (AccessKit on Linux, macOS and
+Windows, decision D1 in the spec); its parity and desktop checks, and G2's
+outstanding desktop sign-offs, gate the cutover rather than the start.
 
 The largest and riskiest phase, and the one the spike measured.
-`ChannelStripComponent` (6,340 lines), `MasterStripComponent`, `BusComponent`,
+`ChannelStripComponent` (7,902 lines), `MasterStripComponent`, `BusComponent`,
 `AuxLaneComponent`, `ConsoleView`, `AnalogVuMeter`, `CompMeterStrip`,
 `SplitModuleButton` become one embedded framework window covering the console
-area. The 24-strip CPU prerequisite is satisfied by G1's baked domes and
+area; the AUX stage keeps a JUCE editor well between two native columns until
+H6/G5. The 24-strip CPU prerequisite is satisfied by G1's baked domes and
 30 Hz idle redraw (§2.2); draw-list caching was not needed for that budget.
 
-Owns: roughly 15 files, ~16,000 lines. Verify: 24-strip CPU under the budget
-agreed in G1; golden images per strip variant including the compact and 8-up
-density tiers; the automation, take and metering paths exercised live.
+Owns: about 19,400 lines of console code today. The JUCE console is deleted in
+0.18 after Marc's manual pass on the native one. Verify: the budgets and checks
+in the spec's verification bar.
 
 ### G4 — The arrangement
 
@@ -745,7 +753,9 @@ Owns: `MainComponent.{h,cpp}` (6,000 lines), `DuskStudioApp.{h,cpp}`,
 What is left once no UI is JUCE: `MessageThread.cpp` rewritten on the pugl
 world's timers and event loop, `juce_data_structures`, the remaining
 `juce_audio_formats` link, and the last `juce::String`/`File`/`Colour` holdouts in
-`src/session` and `src/engine` that were anchored by UI types.
+`src/session` and `src/engine` that were anchored by UI types. The session's
+names and colours leave JUCE types earlier, in G3 (decision D6 in
+[g3-console.md](g3-console.md)).
 
 Mastering and region waveforms already use native `WaveformSource` snapshots.
 The region editor requests bounded, exact visible-column details for sample-level
@@ -803,7 +813,8 @@ Owed to Marc's bench, and not inferable from this gate:
   needs, but neither has been built. If the shell's portability is in question
   before G5, build `dusk-gui-spike` on both.
 - **Accessibility bridge parity and desktop checks** (§3, row 9). The bridge
-  decision is made; implementation and screen-reader verification still gate G3.
+  decision is made; implementation and screen-reader verification still gate the
+  G3 cutover.
 
 ## 7. Naming
 
