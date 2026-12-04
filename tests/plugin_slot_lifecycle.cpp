@@ -827,6 +827,7 @@ PluginDescriptor sandboxTestDescriptor()
 // the slot at the built child and one of its stub modes.
 void useSandboxStub (PluginManager& manager, const char* modeArg)
 {
+    manager.allowStandardHostVst3ForTests (true);
     manager.setOopEnabled (true);
     manager.setHostExecutableOverride (DUSKSTUDIO_PLUGIN_HOST_PATH, modeArg);
 }
@@ -1007,6 +1008,7 @@ TEST_CASE ("PluginSlot falls back to in-process when the host binary is missing"
     juce::ScopedJuceInitialiser_GUI juceInit;
 
     PluginManager manager;
+    manager.allowStandardHostVst3ForTests (true);
     manager.setOopEnabled (true);
     manager.setHostExecutableOverride (
         (juce::File::getSpecialLocation (juce::File::tempDirectory)

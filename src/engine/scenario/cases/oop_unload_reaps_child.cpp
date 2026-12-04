@@ -130,7 +130,7 @@ std::optional<ScenarioResult> runUnloadReapsChild (ScenarioContext& ctx)
     state->manager = std::make_unique<PluginManager>();
     // The only stub mode that answers the load RPC, so the only one that leaves
     // a slot genuinely out of process with a child to account for.
-    oopstub::useStub (*state->manager, *host, "--ipc-load-reply-stub");
+    oopstub::useStub (ctx, *state->manager, *host, "--ipc-load-reply-stub");
 
     state->slot = std::make_unique<PluginSlot>();
     state->slot->setManager (*state->manager);

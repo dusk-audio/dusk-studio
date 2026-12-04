@@ -34,7 +34,7 @@ std::optional<ScenarioResult> runQuitDuringLoad (ScenarioContext& ctx)
     state->manager = std::make_unique<PluginManager>();
     // --ipc-stub completes the handshake and then never reads the control
     // channel, so the load RPC sits in its reply wait for its full deadline.
-    oopstub::useStub (*state->manager, *host, "--ipc-stub");
+    oopstub::useStub (ctx, *state->manager, *host, "--ipc-stub");
 
     state->slot = std::make_unique<PluginSlot>();
     state->slot->setManager (*state->manager);

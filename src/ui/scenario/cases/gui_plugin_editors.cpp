@@ -496,7 +496,7 @@ std::optional<ScenarioResult> startSandboxedRelayout (
 
     auto state = std::make_shared<SandboxState>();
     const bool oopWasEnabled = manager.isOopEnabled();
-    oopstub::useStub (manager, *childBinary, "--ipc-host");
+    oopstub::useStub (ctx, manager, *childBinary, "--ipc-host");
     keepCarriedInsert (ctx, ctx.session().track (kStripIndex));
     ctx.cleanup ([&ctx, &host, strip, &slot, oopWasEnabled]
     {
@@ -655,7 +655,7 @@ std::optional<ScenarioResult> runOopEditorFailureNoStrand (GuiHost& host, Scenar
     // The one stub mode that answers the load and then hands back a reply the
     // editor RPC cannot read, which is the failure this covers.
     const bool oopWasEnabled = manager.isOopEnabled();
-    oopstub::useStub (manager, *childBinary, "--ipc-load-reply-stub");
+    oopstub::useStub (ctx, manager, *childBinary, "--ipc-load-reply-stub");
     keepCarriedInsert (ctx, ctx.session().track (kStripIndex));
     ctx.cleanup ([&ctx, &slot, oopWasEnabled] { restoreInProcessHosting (ctx, slot, oopWasEnabled); });
 
@@ -812,7 +812,7 @@ std::optional<ScenarioResult> runSlotHealthLabels (GuiHost& host, ScenarioContex
         return ScenarioResult::skip ("the console has no strip to drive");
 
     const bool oopWasEnabled = manager.isOopEnabled();
-    oopstub::useStub (manager, *childBinary, "--ipc-load-reply-stub");
+    oopstub::useStub (ctx, manager, *childBinary, "--ipc-load-reply-stub");
     keepCarriedInsert (ctx, ctx.session().track (kStripIndex));
     keepCarriedInsert (ctx, ctx.session().auxLane (kAuxLane), kAuxSlot);
     ctx.cleanup ([&ctx, &host, &slot, &auxSlot, oopWasEnabled]
@@ -1520,7 +1520,8 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
     auto& strip = engine.getChannelStrip (0);
     auto& slot = strip.getPluginSlot();
     if (! engine.getTransport().isStopped()) return ScenarioResult::skip ("requires stopped transport");
-    if (slot.isLoaded()) return ScenarioResult::skip ("requires an empty standard plugin slot");
+    if (slot.isLoaded() || strip.isNativeVst3Loaded())
+        return ScenarioResult::skip ("requires an empty plugin slot");
     const auto originalDir = currentSessionDirectory (session);
     const auto originalStage = engine.getStage();
     const auto restore = ctx.tempDir() / "restore.json";
@@ -1564,27 +1565,34 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
             host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
     } });
     button ("Open");
-    steps->push_back ({ 0, [&ctx, &slot, component]
+    // The fixture's view attaches to no platform window, so the native host
+    // refuses its editor with an alert wherever one is opened.
+    const auto editorRefused = [&host, &ctx, component] (const std::string& what)
     {
-        ctx.expect (slot.isLoadedStandardVst3(), "Add insert did not load the VST3 fixture");
-        component->closeEditor();
+        ctx.expect (host.modalText().rfind ("Couldn't open VST3 editor", 0) == 0,
+                    what + " did not try the plugin's editor: '" + host.modalText() + "'");
+        dismissAlert (host);
+        ctx.expect (host.modalStackEmpty() && ! component->hasOpenEditor(),
+                    what + " left the refused editor up");
+    };
+    steps->push_back ({ 0, [&ctx, &slot, &strip, editorRefused]
+    {
+        ctx.expect (strip.isNativeVst3Loaded() && ! slot.isLoaded(),
+                    "Add insert did not load the VST3 fixture through the native host");
+        editorRefused ("Add insert");
     },
-    [&slot, component] { return slot.isLoadedStandardVst3() && component->hasOpenEditor(); },
-    "Add insert did not load the VST3 fixture and open its editor" });
+    [&host, &strip] { return strip.isNativeVst3Loaded() && ! host.modalStackEmpty(); },
+    "Add insert did not load the VST3 fixture and try its editor" });
     menu ("Open editor");
-    steps->push_back ({ 500, [&ctx, component]
-    {
-        ctx.expect (component->hasOpenEditor(), "Open editor did not open the loaded plugin");
-        component->closeEditor();
-    } });
+    steps->push_back ({ 500, [editorRefused] { editorRefused ("Open editor"); } });
     menu ("Replace insert...");
     button ("Cancel");
-    steps->push_back ({ 200, [&ctx, &slot]
-    { ctx.expect (slot.isLoadedStandardVst3(), "cancelling Replace removed the plugin"); } });
+    steps->push_back ({ 200, [&ctx, &strip]
+    { ctx.expect (strip.isNativeVst3Loaded(), "cancelling Replace removed the plugin"); } });
     menu ("Remove plugin");
-    steps->push_back ({ 300, [&ctx, &slot, component]
+    steps->push_back ({ 300, [&ctx, &slot, &strip, component]
     {
-        ctx.expect (! slot.isLoaded(), "Remove plugin left the plugin loaded");
+        ctx.expect (! strip.isNativeVst3Loaded() && ! slot.isLoaded(), "Remove plugin left the plugin loaded");
         ctx.expect (! component->hasOpenEditor(), "Remove plugin left its editor open");
     } });
     menu ("Add insert...");

@@ -2226,6 +2226,7 @@ std::optional<ScenarioResult> runOopCaptureFailureSave (GuiHost& host, ScenarioC
         return ScenarioResult::skip ("requires stopped live audio and no modal");
     const auto fixture = ctx.fixture ("crash_state.vst3");
     if (! fixture) return ScenarioResult::fail ("the state fixture is unavailable");
+    oopstub::allowStandardVst3 (ctx, manager);
     const auto originalDir = currentSessionDirectory (session);
     const auto restore = ctx.tempDir() / "restore.json";
     engine.publishPluginStateForSave (true);

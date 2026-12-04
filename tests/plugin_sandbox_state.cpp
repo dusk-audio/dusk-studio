@@ -125,6 +125,7 @@ struct SandboxedSplitSlot
 {
     SandboxedSplitSlot()
     {
+        manager.allowStandardHostVst3ForTests (true);
         manager.setOopEnabled (true);
         manager.setHostExecutableOverride (DUSKSTUDIO_PLUGIN_HOST_PATH, "--ipc-host");
         slot.setManager (manager);
@@ -495,6 +496,7 @@ TEST_CASE ("A standard VST3 sandbox releases held notes after reprepare and dens
     using Catch::Matchers::WithinAbs;
     juce::ScopedJuceInitialiser_GUI juceInit;
     duskstudio::PluginManager manager;
+    manager.allowStandardHostVst3ForTests (true);
     manager.setOopEnabled (true);
     manager.setHostExecutableOverride (DUSKSTUDIO_PLUGIN_HOST_PATH, "--ipc-host");
     duskstudio::PluginSlot slot;

@@ -2,7 +2,10 @@
 
 #include "Vst3Bundle.h"
 #include "Vst3Instance.h"
+#include "Vst3StandardHostReference.h"
 #include "../hosting/NativeInsertSlot.h"
+
+#include <cstdint>
 
 namespace duskstudio::vst3
 {
@@ -15,6 +18,16 @@ struct Vst3SlotTraits
     static bool pickPlugin (const Vst3Bundle& b, const std::string& requestedId,
                             std::string& idOut, std::string& errorOut)
     {
+        std::int32_t uid = 0, deprecatedUid = 0;
+        if (standardhost::parseClassReference (requestedId, uid, deprecatedUid))
+        {
+            // As JUCE's host matched it: either of its hashes names the class.
+            for (const auto& d : b.plugins())
+                if (d.standardHostUid == uid || d.standardHostDeprecatedUid == deprecatedUid)
+                { idOut = d.id; return true; }
+            errorOut = "module no longer advertises the class this session saved";
+            return false;
+        }
         if (! requestedId.empty())
         {
             for (const auto& d : b.plugins())

@@ -24,6 +24,11 @@ constexpr double kOopBudgetFraction = 0.85;
 #endif
 
 constexpr const char* kNotPreparedError = "plugin slot not prepared";
+constexpr const char* kVst3NativeOnlyError =
+    "VST3 plug-ins load through Dusk Studio's own VST3 host";
+constexpr const char* kVst3StateNotMovedError =
+    "VST3 plug-ins load through Dusk Studio's own VST3 host, and this one's saved state "
+    "could not be read for it";
 
 // The block length the time-budget watchdog holds a plugin to, or 0 to leave
 // it off. An RTSan build checks every intercepted call inside processBlock
@@ -931,6 +936,11 @@ bool PluginSlot::loadFromFile (const juce::File& pluginFile, juce::String& error
         errorMessage = kNotPreparedError;
         return false;
     }
+    if (pluginFile.hasFileExtension (".vst3") && ! manager->standardHostRunsVst3())
+    {
+        errorMessage = kVst3NativeOnlyError;
+        return false;
+    }
 
     // Invalidate any audio-thread-queued ParamWrites still in the FIFO -
     // their paramIndex targeted the now-deposed plugin. Release pairs
@@ -1051,6 +1061,11 @@ bool PluginSlot::loadFromDescriptor (const PluginDescriptor& descriptor,
     if (! hasBeenPrepared())
     {
         errorMessage = kNotPreparedError;
+        return false;
+    }
+    if (descriptor.formatName == "VST3" && ! manager->standardHostRunsVst3())
+    {
+        errorMessage = kVst3NativeOnlyError;
         return false;
     }
 
@@ -1234,6 +1249,11 @@ void PluginSlot::loadFromDescriptorAsync (const PluginDescriptor& descriptor,
     if (! hasBeenPrepared())
     {
         if (onDone) onDone (false, kNotPreparedError);
+        return;
+    }
+    if (descriptor.formatName == "VST3" && ! manager->standardHostRunsVst3())
+    {
+        if (onDone) onDone (false, kVst3NativeOnlyError);
         return;
     }
 
@@ -1655,6 +1675,8 @@ bool PluginSlot::restoreFromSavedState (
         return false;
     };
     preserveSavedState();
+    if (descriptorToLoad.formatName == "VST3" && ! manager->standardHostRunsVst3())
+        return rejectState (kVst3StateNotMovedError);
     const auto decodedState = decodeStoredStateBase64 (stateBase64.toStdString());
     if (decodedState.unreadable)
         return rejectState ("Saved plugin state is not valid base64");

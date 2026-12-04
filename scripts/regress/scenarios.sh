@@ -1079,7 +1079,8 @@ leg_bb_oop_child_kill() {
     bb_end "$rc"
 }
 
-# Mints a session holding one sandboxable plugin insert. Echoes its session.json.
+# Mints a session holding one sandboxable plugin insert, an LV2 the standard
+# host loads. Echoes its session.json.
 bb_mint_oop_session() {
     local name="$1"
     local dir="$BB_SDIR/$name"
@@ -1096,12 +1097,29 @@ bb_mint_oop_session() {
         return 1
     fi
     [[ -f "$dir/session.json" ]] || { bb_fail "the mint scenario wrote no session"; return 1; }
+    [[ -s "$dir/plugin-folder" ]] || { bb_fail "the mint scenario named no plugin folder"; return 1; }
     printf '%s' "$dir/session.json"
+}
+
+# The minted plugin's folder becomes a custom plugin folder in the leg's
+# private profile, which the sandbox child loads LV2 bundles from; JUCE's LV2
+# world reads no LV2_PATH.
+bb_oop_plugin_folder() {
+    local entry config="" folder
+    for entry in "${SANDBOX_ENV[@]}"; do
+        [[ "$entry" == DUSKSTUDIO_CONFIG_DIR=* ]] && config="${entry#*=}"
+    done
+    [[ -n "$config" ]] || { bb_fail "the leg has no private config folder"; return 1; }
+    folder="$(cat "$(dirname "$1")/plugin-folder")" || return 1
+    folder="${folder//\\/\\\\}"
+    folder="${folder//\"/\\\"}"
+    mkdir -p "$config" && printf '["%s"]\n' "$folder" >"$config/plugin-search-paths.json"
 }
 
 bb_oop_child_kill_body() {
     local session child
     session="$(bb_mint_oop_session oop-kill)" || return 1
+    bb_oop_plugin_folder "$session" || return 1
 
     bb_spawn A DUSKSTUDIO_USE_OOP_PLUGINS=1 "DUSKSTUDIO_LOAD_SESSION=$session" \
         "DUSKSTUDIO_QUIT_AFTER_MS=25000" -- || return 1
@@ -1139,6 +1157,7 @@ leg_bb_oop_quit_during_load() {
 bb_oop_quit_during_load_body() {
     local session
     session="$(bb_mint_oop_session oop-quit)" || return 1
+    bb_oop_plugin_folder "$session" || return 1
 
     # The timer is short enough that the quit lands while the sandboxed child is
     # still coming up, which is the case that used to hang until the IPC timeout.

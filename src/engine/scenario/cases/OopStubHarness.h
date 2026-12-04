@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../ScenarioContext.h"
 #include "../../PluginDescriptor.h"
 #include "../../PluginManager.h"
 #include "../../PluginSlot.h"
@@ -20,6 +21,15 @@
 // for, and a MIDI buffer to hand the slot's process entry.
 namespace duskstudio::scenario::oopstub
 {
+// The standard host runs VST3 only for cases that drive it, or the sandbox,
+// through a VST3 fixture or stub (PluginManager::standardHostRunsVst3), and
+// only until the case ends.
+inline void allowStandardVst3 (ScenarioContext& ctx, PluginManager& manager)
+{
+    manager.allowStandardHostVst3ForTests (true);
+    ctx.cleanup ([&manager] { manager.allowStandardHostVst3ForTests (false); });
+}
+
 #if DUSKSTUDIO_HAS_OOP_PLUGINS
 // The child ships beside the app; a build tree without it (or a platform that
 // does not build it) turns these scenarios into skips rather than failures.
@@ -60,9 +70,10 @@ inline PluginDescriptor stubDescriptor()
     return descriptor;
 }
 
-inline void useStub (PluginManager& manager, const std::filesystem::path& host,
-                     const char* modeArg)
+inline void useStub (ScenarioContext& ctx, PluginManager& manager,
+                     const std::filesystem::path& host, const char* modeArg)
 {
+    allowStandardVst3 (ctx, manager);
     manager.setOopEnabled (true);
     manager.setHostExecutableOverride (host.u8string(), modeArg);
 }

@@ -1847,7 +1847,7 @@ A few rules:
 
 Dusk Studio scans and hosts:
 
-- **VST3** on Linux, macOS, and Windows. Effects AND instruments load through Dusk Studio's own native VST3 host (rows tagged **VST3-Native**) on all three.
+- **VST3** on Linux, macOS, and Windows. Effects AND instruments load through Dusk Studio's own native VST3 host (rows tagged **VST3-Native**) on all three. VST3 never loads through the standard plugin host: a session that saved a VST3 there reopens it in the native host, and **Browse file…** loads a `.vst3` through the native host too.
 - **LV2** on Linux, macOS, and Windows. On Linux and macOS, effects and instruments load through Dusk Studio's own native LV2 host (rows tagged **LV2-Native**). On Windows there is no native LV2 host, so LV2 plugins load through the standard plugin host as rows tagged **LV2**. If a plugin update adds new instruments, run **Scan plugins** for them to appear.
 - **CLAP** on Linux, macOS, and Windows, through the native host — effects and instruments.
 - **AU** on macOS only, through Dusk Studio's native Audio Unit host — effects and instruments.
@@ -1892,7 +1892,7 @@ The insert chooser and the bottom of the picker also provide these actions where
 
 - **Hardware insert**: configure the slot as an external hardware insert instead of a plugin.
 - **SFZ Manager...**: browse downloaded instruments, online repositories and local soundfont files. Loading an instrument on an audio track converts the track to MIDI; see *Multi-sample instruments*.
-- **Browse file…**: load a plugin by file path (useful for plugins not yet in the scan cache).
+- **Browse file…**: load a plugin by file path (useful for plugins not yet in the scan cache). A `.vst3` loads through the native VST3 host: the first effect in it on an effect slot, the first instrument on an instrument slot.
 - **Scan plugins**: re-scan.
 
 ## Built-in insert units
@@ -2042,7 +2042,7 @@ In practice the differences are small:
 - Insert latency reported by a native-hosted plugin feeds plugin delay compensation like any other insert.
 - A slot holds one plugin regardless of host: loading a CLAP, an LV2-Native, a VST3-Native, an AudioUnit, or a standard-host plugin into the same slot replaces whatever was there.
 
-One caveat: a plugin's saved state does not generally transfer between hosting layers. If a session carried a plugin under the standard LV2 or VST3 host and you load the same plugin as a native row (or vice versa), it starts from its defaults — set it up once and save. Legacy sessions containing a JUCE-hosted Audio Unit are the exception: Dusk Studio migrates the component identifier and property-list state to the native AU slot on first load, and the next save writes only the native form.
+One caveat: a plugin's saved state does not generally transfer between hosting layers. If a session carried a plugin under the standard LV2 host and you load the same plugin as a native row (or vice versa), it starts from its defaults — set it up once and save. Sessions that carried a VST3 or an Audio Unit under the standard host are the exception: Dusk Studio moves the plugin to the native host on first load, with the component and controller state the standard host saved for a VST3 and the component identifier and property-list state for an Audio Unit, and the next save writes only the native form. A VST3 whose saved state cannot be read stays offline instead, its reference and state kept for the next save.
 
 **LV2-Native** file-backed state (a sampler's loaded bank, a convolution reverb's impulse response) is snapshotted into the session's `state/lv2/` folder on save and travels with the session — including through **Save As**. The folder keeps the previous save as a fallback generation; treat it as part of the session like `audio/`.
 
@@ -2056,7 +2056,7 @@ OOP is supported on:
 - **Windows**: always.
 - **macOS**: always. The plugin **editor** is hosted in-process via a shell instance and embeds as a centred modal like the other platforms — see *Opening the editor* above.
 
-Plugins run **in-process by default** — it gives the most responsive plugin editors and the lowest CPU cost. To run third-party binary plugins in the OOP sandbox instead, launch with `DUSKSTUDIO_USE_OOP_PLUGINS=1`; a plugin that crashes or hangs then takes down only the host child, not Dusk Studio. The switch reaches standard-host rows only. Native rows — **CLAP** and **VST3-Native** on every OS, **LV2-Native** on Linux and macOS, plus **AudioUnit** on macOS — always run in-process and ignore it, as *Native plugin hosting* above says. If the `dusk-studio-plugin-host` binary is missing the loader falls back to in-process automatically. Standard-host plugin **scanning** runs in the sandboxed child, so a plugin that crashes while being probed is blacklisted instead of crashing the app; native scanning follows the format-specific rules described under *Scanning*. The released macOS DMG includes the child, so standard-host scanning is sandboxed there too. (Dusk Studio's own bundled plugins always run in-process.)
+Plugins run **in-process by default** — it gives the most responsive plugin editors and the lowest CPU cost. To run third-party binary plugins in the OOP sandbox instead, launch with `DUSKSTUDIO_USE_OOP_PLUGINS=1`; a plugin that crashes or hangs then takes down only the host child, not Dusk Studio. The switch reaches standard-host rows only. Native rows — **CLAP** and **VST3-Native** on every OS, **LV2-Native** on Linux and macOS, plus **AudioUnit** on macOS — always run in-process and ignore it, as *Native plugin hosting* above says. VST3 plug-ins never run in the sandbox, including a VST3 a session saved from the standard host: they load through the native VST3 host. If the `dusk-studio-plugin-host` binary is missing the loader falls back to in-process automatically. Standard-host plugin **scanning** runs in the sandboxed child, so a plugin that crashes while being probed is blacklisted instead of crashing the app; native scanning follows the format-specific rules described under *Scanning*. The released macOS DMG includes the child, so standard-host scanning is sandboxed there too. (Dusk Studio's own bundled plugins always run in-process.)
 
 The sandbox child runs the plugin on one audio thread for as long as the child lives, and asks for that thread the realtime scheduling Dusk Studio's own DSP threads get:
 

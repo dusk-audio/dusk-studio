@@ -141,6 +141,7 @@ TEST_CASE ("PluginSlot forwards transport to sandboxed mono and stereo blocks", 
     }
 
     duskstudio::PluginManager manager;
+    manager.allowStandardHostVst3ForTests (true);
     manager.setOopEnabled (true);
     manager.setHostExecutableOverride (DUSKSTUDIO_PLUGIN_HOST_PATH, "--ipc-host");
     duskstudio::PluginDescriptor descriptor;

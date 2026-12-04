@@ -1,6 +1,7 @@
 #include "../GuiScenarioSupport.h"
 #include "../../FourKColours.h"
 #include "../../../engine/PluginSlot.h"
+#include "../../../engine/scenario/cases/OopStubHarness.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../session/ParamEditAction.h"
 #include "../../../session/RegionEditActions.h"
@@ -984,6 +985,8 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     steps->push_back ({ 700, [&host, &ctx, &engine]
     {
         auto& slot = engine.getChannelStrip (0).getPluginSlot();
+        // A standard-host VST3 load stays pending until JUCE has looked for it.
+        oopstub::allowStandardVst3 (ctx, engine.getPluginManager());
         PluginDescriptor missing;
         missing.name = "Missing";
         missing.formatName = "VST3";

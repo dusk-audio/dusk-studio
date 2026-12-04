@@ -7,6 +7,20 @@
 
 namespace duskstudio::vst3
 {
+namespace
+{
+// JUCE's getHashForRange. Each element widens the way JUCE's did, so a signed
+// char of the raw id sign-extends exactly as it did there.
+template <typename Range>
+std::int32_t standardHostHash (const Range& range) noexcept
+{
+    std::uint32_t value = 0;
+    for (const auto& item : range)
+        value = value * 31 + (std::uint32_t) item;
+    return (std::int32_t) value;
+}
+} // namespace
+
 struct Vst3Bundle::Impl
 {
     VST3::Hosting::Module::Ptr module;
@@ -46,6 +60,12 @@ bool Vst3Bundle::load (const std::string& path, std::string& errorOut)
         d.subCategories = ci.subCategoriesString();
         const auto& subs = ci.subCategories();
         d.isInstrument = std::find (subs.begin(), subs.end(), "Instrument") != subs.end();
+        const auto& tuid = ci.ID().data();
+        const Steinberg::FUID fuid (tuid);
+        const Steinberg::uint32 canonical[] = { fuid.getLong1(), fuid.getLong2(),
+                                                fuid.getLong3(), fuid.getLong4() };
+        d.standardHostUid = standardHostHash (canonical);
+        d.standardHostDeprecatedUid = standardHostHash (tuid);
         descriptors.push_back (std::move (d));
     }
 

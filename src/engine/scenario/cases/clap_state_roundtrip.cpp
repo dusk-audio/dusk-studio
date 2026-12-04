@@ -1,5 +1,6 @@
 #include "../Scenario.h"
 #include "../ScenarioContext.h"
+#include "OopStubHarness.h"
 #include "../../AudioEngine.h"
 #include "../../../dsp/AuxLaneStrip.h"
 #include "../../../dsp/ChannelStrip.h"
@@ -333,11 +334,22 @@ ScenarioResult runCheapStandardIdentity (ScenarioContext& ctx)
     auto& lane = ctx.session().auxLane (3);
     auto& trackSlot = engine.getChannelStrip (4).getPluginSlot();
     auto& auxSlot = engine.getAuxLaneStrip (3).getPluginSlot (0);
-    ctx.cleanup ([&trackSlot, &auxSlot] { trackSlot.unload(); auxSlot.unload(); });
+    oopstub::allowStandardVst3 (ctx, engine.getPluginManager());
+    ctx.cleanup ([&trackSlot, &auxSlot]
+    {
+        trackSlot.unload();
+        auxSlot.unload();
+        trackSlot.setBypassed (false);
+        auxSlot.setBypassed (false);
+    });
     const auto priorState = engine.getTransport().getState();
     ctx.cleanup ([&engine, priorState] { engine.getTransport().setState (priorState); });
     using SessionFile = decltype (ctx.session().getSessionDirectory());
     const SessionFile fixture (ctx.fixture ("relayout.vst3")->u8string().c_str());
+    // Held out of the audio path from the start: only the identity is under
+    // test, and the standard host's VST3 render is not real-time safe.
+    trackSlot.setBypassed (true);
+    auxSlot.setBypassed (true);
     decltype (trackSlot.getLoadedName()) error;
     if (! ctx.expect (trackSlot.loadFromFile (fixture, error), "could not load standard track insert: " + error.toStdString())
         || ! ctx.expect (auxSlot.loadFromFile (fixture, error), "could not load standard aux insert: " + error.toStdString()))

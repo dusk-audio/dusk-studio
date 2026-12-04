@@ -6,6 +6,7 @@
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../session/Session.h"
 #include "../../../session/SessionSerializer.h"
+#include "../../../foundation/Fs.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -21,16 +22,23 @@ constexpr int kTrackIndex = 0;
 
 // Not a check: this mints the session the black-box sandbox legs launch the real
 // app against, so the plugin reference it writes has to be one the JUCE-hosted
-// slot can reload out of process.
+// slot can reload out of process. VST3 never runs there
+// (PluginManager::standardHostRunsVst3), so it is an LV2. The legs make the
+// bundle's folder, named in the plugin-folder file beside the session, a custom
+// plugin folder of their private profile: the child loads LV2 from those.
 std::optional<ScenarioResult> runMint (ScenarioContext& ctx)
 {
     const char* const outSpec = std::getenv ("DUSKSTUDIO_SCENARIO_OUT");
     if (outSpec == nullptr || *outSpec == '\0')
         return ScenarioResult::skip ("DUSKSTUDIO_SCENARIO_OUT is not set");
 
-    const auto fixture = ctx.fixture ("relayout.vst3");
-    if (! fixture)
-        return ScenarioResult::skip ("missing fixture: relayout.vst3");
+    const auto found = ctx.fixture ("state_probe.lv2");
+    if (! found)
+        return ScenarioResult::skip ("missing fixture: state_probe.lv2");
+    std::error_code pathError;
+    const auto fixture = std::filesystem::absolute (*found, pathError);
+    if (pathError)
+        return ScenarioResult::fail ("could not resolve " + found->u8string());
 
     const std::filesystem::path target (outSpec);
     const auto sessionDir = target.parent_path();
@@ -54,7 +62,7 @@ std::optional<ScenarioResult> runMint (ScenarioContext& ctx)
 
     SessionString loadError;
     auto instance = manager.createPluginInstance (
-        SessionFile (fixture->u8string().c_str()),
+        SessionFile (fixture.u8string().c_str()),
         ScenarioContext::kSampleRate, ScenarioContext::kBlockSize, loadError);
     if (instance == nullptr)
         return ScenarioResult::fail ("the fixture did not load through the JUCE host: "
@@ -69,6 +77,8 @@ std::optional<ScenarioResult> runMint (ScenarioContext& ctx)
     ctx.setSessionDirectory (sessionDir);
     if (! SessionSerializer::save (session, target))
         return ScenarioResult::fail ("could not write " + target.u8string());
+    if (! dusk::fs::writeStringToFile (sessionDir / "plugin-folder", fixture.parent_path().u8string()))
+        return ScenarioResult::fail ("could not name the fixture's folder beside the session");
     if (! std::filesystem::is_regular_file (target, error))
         return ScenarioResult::fail ("the minted session file is missing");
 
@@ -94,7 +104,7 @@ const ScenarioRegistrar registrar { Scenario {
     "session.mint_oop_fixture",
     { "helper", "oop", "session" },
     Needs::Engine,
-    { "relayout.vst3" },
+    { "state_probe.lv2" },
     [] (ScenarioContext& ctx) -> std::optional<ScenarioResult> { return runMint (ctx); },
     60000
 } };

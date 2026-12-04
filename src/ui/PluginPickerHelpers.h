@@ -9,6 +9,7 @@ namespace duskstudio
 {
 class PluginManager;
 class PluginSlot;
+struct PluginDescriptor;
 
 // Shared plugin-picker UX used by per-channel insert slots and per-aux send-FX
 // slots. The picker, scan, and file-chooser flows are identical between the
@@ -123,9 +124,13 @@ void closeForShutdown();
 // `parentForLifetime` is a SafePointer to the UI component hosting the
 // browser. The async callback captures it and bails if the parent is
 // destroyed while the dialog is still open (user switches stages, quits).
+//
+// `onPickNativeVst3Row`, when set, takes a picked .vst3 instead of `slot`: the
+// file's class of the expected kind goes to it as a native picker row would.
 void openFileChooser (PluginSlot& slot,
                        std::function<void()> onChange,
                        juce::Component::SafePointer<juce::Component> parentForLifetime,
-                       PluginKind expectedKind = PluginKind::Effects);
+                       PluginKind expectedKind = PluginKind::Effects,
+                       std::function<void (const PluginDescriptor&)> onPickNativeVst3Row = {});
 }
 } // namespace duskstudio

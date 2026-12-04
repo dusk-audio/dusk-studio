@@ -141,6 +141,7 @@ add_executable(dusk-studio-tests
     hardware_insert.cpp
     base64_decode.cpp
     legacy_state_base64.cpp
+    vst3_standard_host_state.cpp
     session_round_trip.cpp
     session_unreferenced_audio.cpp
     session_builtin_insert_roundtrip.cpp
@@ -1065,6 +1066,7 @@ if(DUSKSTUDIO_NATIVE_VST3)
         vst3_instance_process.cpp
         vst3_native_slot.cpp
         vst3_scanner.cpp
+        vst3_standard_host_migration.cpp
         vst3_state_revision.cpp
         ${CMAKE_SOURCE_DIR}/src/engine/vst3/Vst3Bundle.cpp
         ${CMAKE_SOURCE_DIR}/src/engine/vst3/Vst3HostContext.cpp

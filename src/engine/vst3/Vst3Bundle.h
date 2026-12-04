@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,6 +16,11 @@ struct PluginDesc
     std::string version;
     std::string subCategories;   // pipe-separated, e.g. "Fx|EQ" or "Instrument|Synth"
     bool isInstrument = false;   // subCategories carries "Instrument"
+    // JUCE's two hashes of the class id, which name the class in a session the
+    // standard host saved: one over the id in its canonical order, one over
+    // the factory's bytes as they lie on this platform.
+    std::int32_t standardHostUid = 0;
+    std::int32_t standardHostDeprecatedUid = 0;
 };
 
 // Loads a .vst3 module (bundle directory or bare .so) through the Steinberg SDK's

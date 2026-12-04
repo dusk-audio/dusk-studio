@@ -12,6 +12,9 @@
 #if DUSKSTUDIO_HAS_MULTISAMPLE
  #include "../engine/multisample/AriaBank.h"
 #endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+ #include "../engine/NativeScanRows.h"
+#endif
 
 namespace duskstudio::pluginpicker
 {
@@ -303,7 +306,8 @@ void rejectMismatchedKind (PluginSlot& slot, PluginKind kind)
 void openFileChooser (PluginSlot& slot,
                         std::function<void()> onChange,
                        juce::Component::SafePointer<juce::Component> parentForLifetime,
-                       PluginKind expectedKind)
+                       PluginKind expectedKind,
+                       std::function<void (const PluginDescriptor&)> onPickNativeVst3Row)
 {
     // VST3 plugins are bundles (directories), so the chooser allows both
     // files and directories. canSelectDirectories lets the user pick the
@@ -326,10 +330,42 @@ void openFileChooser (PluginSlot& slot,
         /*selectDirectories*/      true,
     },
     [&slot, onChange = std::move (onChange),
-     parentForLifetime, expectedKind] (juce::File file)
+     parentForLifetime, expectedKind,
+     onPickNativeVst3Row = std::move (onPickNativeVst3Row)] (juce::File file)
     {
         if (parentForLifetime.getComponent() == nullptr) return;
         if (file == juce::File()) return;
+
+       #if DUSKSTUDIO_HAS_NATIVE_VST3
+        // The standard host does not run VST3 here, so a .vst3 loads as its
+        // picker row would: the file's first class of the kind the slot takes.
+        if (onPickNativeVst3Row && file.hasFileExtension (".vst3"))
+        {
+            std::vector<PluginDescriptor> classes;
+            nativescan::appendVst3Rows (std::filesystem::u8path (file.getFullPathName().toStdString()),
+                                        classes);
+            const bool wantInstrument = expectedKind == PluginKind::Instruments;
+            const auto match = std::find_if (classes.begin(), classes.end(),
+                [wantInstrument] (const PluginDescriptor& row) { return row.isInstrument == wantInstrument; });
+            if (match != classes.end())
+            {
+                onPickNativeVst3Row (*match);
+                return;
+            }
+            if (! classes.empty())
+            {
+                rejectMismatchedKind (slot, expectedKind);
+                if (onChange) onChange();
+                return;
+            }
+            const auto error = "No plugin descriptions found in " + file.getFullPathName();
+            if (auto* parent = parentForLifetime.getComponent())
+                showDuskAlert (*parent->getTopLevelComponent(), "Plugin load failed", error);
+            else
+                showLoadFailureAlertFallback (error);
+            return;
+        }
+       #endif
 
         juce::String error;
         const bool ok = slot.loadFromFile (file, error);
@@ -519,6 +555,38 @@ void openPickerMenu (PluginSlot& slot,
 
     PluginPickerPanel::Callbacks cb;
 
+    // Native rows route to the native hosts, not the JUCE loader. The native
+    // handlers do their own success refresh + failure alert (loadNativeXxxFor*),
+    // so DON'T also fire the generic onChange here - on a failed load it would
+    // refresh state as if the slot loaded (the JUCE path only refreshes on a
+    // successful async load).
+    auto routeNativeRow = [onPickNativeClap, onPickNativeLv2, onPickNativeVst3,
+                           onPickNativeAu, onPickBuiltin] (const PluginDescriptor& desc)
+    {
+        // AU first: its location is a component identifier, not a path, so
+        // building a juce::File from it would trip the absolute-path assert
+        // and resolve against the working directory.
+        if (desc.formatName == "AudioUnit")
+        {
+            if (onPickNativeAu) onPickNativeAu (juce::String (desc.location));
+            return;
+        }
+        // Built-in rows carry a registry id, not a path, for the same reason.
+        if (desc.formatName == builtin::kFormatName)
+        {
+            if (onPickBuiltin) onPickBuiltin (desc.location);
+            return;
+        }
+        const juce::File bundle (desc.location);
+        const juce::String pluginId (desc.pluginId);
+        if (desc.formatName == "CLAP")
+        { if (onPickNativeClap) onPickNativeClap (bundle, pluginId); }
+        else if (desc.formatName == "LV2")
+        { if (onPickNativeLv2)  onPickNativeLv2  (bundle, pluginId); }
+        else if (desc.formatName == "VST3")
+        { if (onPickNativeVst3) onPickNativeVst3 (bundle, pluginId); }
+    };
+
     cb.onCancel = closeModal;
 
     cb.onScan = [closeModal, slotPtr, safeTarget, safeParent, onChange, kind,
@@ -551,11 +619,13 @@ void openPickerMenu (PluginSlot& slot,
                        std::move (reopenPicker));
     };
 
-    cb.onBrowseFile = [closeModal, slotPtr, safeTarget,                         onChange, kind]() mutable
+    std::function<void (const PluginDescriptor&)> browsedVst3;
+    if (onPickNativeVst3) browsedVst3 = routeNativeRow;
+    cb.onBrowseFile = [closeModal, slotPtr, safeTarget, onChange, kind, browsedVst3]() mutable
     {
         closeModal();
         if (safeTarget.getComponent() == nullptr) return;
-        openFileChooser (*slotPtr, std::move (onChange), safeTarget, kind);
+        openFileChooser (*slotPtr, std::move (onChange), safeTarget, kind, std::move (browsedVst3));
     };
 
     // Hardware-insert + soundfont bottom-row buttons are SUPPRESSED when
@@ -586,43 +656,15 @@ void openPickerMenu (PluginSlot& slot,
     juce::ignoreUnused (onPickSoundfont);
    #endif
 
-    cb.onPickPlugin = [closeModal, slotPtr, safeTarget, safeParent, onChange, kind,
-                       onPickNativeClap, onPickNativeLv2, onPickNativeVst3,
-                       onPickNativeAu, onPickBuiltin]
+    cb.onPickPlugin = [closeModal, slotPtr, safeTarget, safeParent, onChange, kind, routeNativeRow]
                         (const PluginDescriptor& desc) mutable
     {
         closeModal();
         if (safeTarget.getComponent() == nullptr) return;
 
-        // Native rows route to the native hosts, not the JUCE loader. The native
-        // handlers do their own success refresh + failure alert (loadNativeXxxFor*),
-        // so DON'T also fire the generic onChange here - on a failed load it would
-        // refresh state as if the slot loaded (the JUCE path only refreshes on a
-        // successful async load).
         if (desc.backend == PluginBackend::Native)
         {
-            // AU first: its location is a component identifier, not a path, so
-            // building a juce::File from it would trip the absolute-path assert
-            // and resolve against the working directory.
-            if (desc.formatName == "AudioUnit")
-            {
-                if (onPickNativeAu) onPickNativeAu (juce::String (desc.location));
-                return;
-            }
-            // Built-in rows carry a registry id, not a path, for the same reason.
-            if (desc.formatName == builtin::kFormatName)
-            {
-                if (onPickBuiltin) onPickBuiltin (desc.location);
-                return;
-            }
-            const juce::File bundle (desc.location);
-            const juce::String pluginId (desc.pluginId);
-            if (desc.formatName == "CLAP")
-            { if (onPickNativeClap) onPickNativeClap (bundle, pluginId); }
-            else if (desc.formatName == "LV2")
-            { if (onPickNativeLv2)  onPickNativeLv2  (bundle, pluginId); }
-            else if (desc.formatName == "VST3")
-            { if (onPickNativeVst3) onPickNativeVst3 (bundle, pluginId); }
+            routeNativeRow (desc);
             return;
         }
 

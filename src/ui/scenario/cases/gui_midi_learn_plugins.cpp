@@ -602,8 +602,10 @@ std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContex
     auto& engine = ctx.engine();
     if (! engine.getTransport().isStopped()) return ScenarioResult::skip ("requires stopped transport");
     auto& session = ctx.session();
-    auto& slot = engine.getChannelStrip (0).getPluginSlot();
-    if (slot.isLoaded()) return ScenarioResult::skip ("requires an empty standard plugin slot");
+    auto& channel = engine.getChannelStrip (0);
+    auto& slot = channel.getPluginSlot();
+    if (slot.isLoaded() || channel.isNativeVst3Loaded())
+        return ScenarioResult::skip ("requires an empty plugin slot");
     const auto originalDir = currentSessionDirectory (session);
     const auto originalStage = engine.getStage();
     const auto restore = ctx.tempDir() / "restore.json";
@@ -638,13 +640,17 @@ std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContex
     } });
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the fixture path"); } });
-    steps->push_back ({ 1200, [&host, &ctx, &slot]
+    steps->push_back ({ 1200, [&host, &ctx, &slot, &channel, fixture]
     {
-        ctx.expect (slot.isLoaded(), "Browse file did not load a plugin");
-        ctx.expect (slot.isLoadedStandardVst3(), "Browse file did not use the VST3 loader");
-        ctx.expect (slot.getLoadedName().toStdString() == "Dusk Runtime Relayout Fixture",
+        ctx.expect (channel.isNativeVst3Loaded(), "Browse file did not load the VST3 through the native host");
+        ctx.expect (! slot.isLoaded(), "Browse file loaded the VST3 into the standard host");
+       #if DUSKSTUDIO_HAS_NATIVE_VST3
+        const auto& native = channel.getNativeVst3Slot();
+        ctx.expect (std::filesystem::u8path (native.getPath()).filename() == fixture->filename()
+                        && ! native.getPluginId().empty(),
                     "Browse file loaded a different plugin");
-        ctx.expect (! slot.isLoadedPluginInstrument(), "effect Browse loaded an instrument");
+        ctx.expect (! native.isLoadedInstrument(), "effect Browse loaded an instrument");
+       #endif
         ctx.expect (! host.focusFileName(), "file browser remained open after accepting the path");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
