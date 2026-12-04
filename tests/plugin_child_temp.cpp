@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "TestProcessEnvironment.h"
 #include "TestTempDirectory.h"
+#include "engine/JuceCompat.h"
 #include "engine/ScanProcess.h"
 #include "engine/ipc/PluginScanProtocol.h"
 #include "engine/ipc/RemotePluginConnection.h"
@@ -41,6 +43,7 @@ std::array<bool, 3> driveSandboxedScanForTest (
 namespace
 {
 constexpr const char* kScanTempFixture = "plugin scan child temp folder fixture";
+constexpr const char* kLv2TempFixture = "LV2 format temp folder fixture";
 
 class ScopedTempDirVariable
 {
@@ -73,6 +76,16 @@ std::vector<std::string> entriesUnder (const std::filesystem::path& root)
 bool startsWithTemp (const std::string& name)
 {
     return name.rfind ("temp_", 0) == 0;
+}
+
+std::vector<std::string> tempFoldersIn (const std::filesystem::path& directory)
+{
+    std::vector<std::string> found;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator (directory, error))
+        if (entry.is_directory() && startsWithTemp (entry.path().filename().string()))
+            found.push_back (entry.path().filename().string());
+    return found;
 }
 
 struct Descriptor
@@ -229,6 +242,76 @@ TEST_CASE ("A plug-in host child that is killed leaves nothing in the temp folde
     SECTION ("reaped by an unload")
     {
         connection.disconnect();
+    }
+    const auto left = entriesUnder (root.path());
+    CAPTURE (left);
+    CHECK (left.empty());
+}
+
+// Spawned by the case below: builds the LV2 format as a plug-in host child does,
+// says so, and waits to be killed.
+TEST_CASE (kLv2TempFixture, "[.][lv2-temp-fixture]")
+{
+    duskstudio::juce_compat::FormatManager manager;
+    duskstudio::juce_compat::addFormat<juce::LV2PluginFormat> (manager);
+    static constexpr char built[] = "built\n";
+    REQUIRE (::write (STDOUT_FILENO, built, sizeof (built) - 1) == (ssize_t) (sizeof (built) - 1));
+    const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds (30);
+    while (std::chrono::steady_clock::now() < giveUp)
+        std::this_thread::sleep_for (std::chrono::milliseconds (100));
+}
+
+// Here the killed process shares its temp folder with the next one, as the app
+// does from run to run everywhere and a plug-in host child does on macOS and
+// Windows.
+TEST_CASE ("An LV2 temp folder a killed process left goes when the next process builds the format",
+           "[ipc][plugin][lv2][regression][issue-1023]")
+{
+    duskstudio::test::TempDirectory root ("dusk-tmpdir-test-");
+    const ScopedTempDirVariable redirect (root.path());
+    const duskstudio::test::ScopedEnvironmentVariable home ("HOME", root.path().string());
+
+    int ends[2] { -1, -1 };
+    REQUIRE (::pipe2 (ends, O_CLOEXEC) == 0);
+    Descriptor reader { ends[0] };
+    Descriptor writer { ends[1] };
+    posix_spawn_file_actions_t actions;
+    REQUIRE (::posix_spawn_file_actions_init (&actions) == 0);
+    REQUIRE (::posix_spawn_file_actions_adddup2 (&actions, writer.value, STDOUT_FILENO) == 0);
+    std::string self = dusk::fs::currentExecutablePath().string(), fixture = kLv2TempFixture;
+    char* arguments[] { self.data(), fixture.data(), nullptr };
+    pid_t pid = -1;
+    const int spawned = ::posix_spawn (&pid, self.c_str(), &actions, nullptr, arguments, environ);
+    ::posix_spawn_file_actions_destroy (&actions);
+    REQUIRE (spawned == 0);
+    ::close (writer.value);
+    writer.value = -1;
+
+    std::string output;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (30);
+    while (output.find ("built\n") == std::string::npos && std::chrono::steady_clock::now() < deadline)
+    {
+        pollfd ready { reader.value, POLLIN, 0 };
+        if (::poll (&ready, 1, 50) <= 0) continue;
+        char chunk[256];
+        const auto bytes = ::read (reader.value, chunk, sizeof (chunk));
+        if (bytes <= 0) break;
+        output.append (chunk, (std::size_t) bytes);
+    }
+    ::kill (pid, SIGKILL);
+    int status = 0;
+    REQUIRE (::waitpid (pid, &status, 0) == pid);
+    REQUIRE (output.find ("built\n") != std::string::npos);
+
+    const auto leftBehind = tempFoldersIn (root.path());
+    REQUIRE (leftBehind.size() == 1);
+    {
+        duskstudio::juce_compat::FormatManager next;
+        duskstudio::juce_compat::addDefaultFormats (next);
+        const auto during = tempFoldersIn (root.path());
+        CAPTURE (during);
+        CHECK (during.size() == 1);
+        CHECK (std::find (during.begin(), during.end(), leftBehind.front()) == during.end());
     }
     const auto left = entriesUnder (root.path());
     CAPTURE (left);

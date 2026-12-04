@@ -383,6 +383,9 @@ PluginManager::PluginManager()
     // juce_audio_processors which we already link. The compat shim covers
     // the upstream-vs-wayland-fork API split.
     juce_compat::addDefaultFormats (formatManager);
+    // A killed plug-in host child leaves its LV2 folder in its own executable's
+    // temp folder, which on macOS is not this one's.
+    lv2temp::sweep (lv2temp::juceTempDirectory (pluginHostExecutableName()));
 
     loadCache();
     juce_compat::restoreCustomLv2Bundles (formatManager, pluginpaths::stored (customLv2BundleList()));

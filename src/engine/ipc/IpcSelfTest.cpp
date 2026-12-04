@@ -142,7 +142,7 @@ int runIpcHostTest (const std::string& hostExecutablePath,
     // 1) Scan the plugin so we can build its PluginDescription. The
     // format manager is parent-side here only to produce the XML; the
     // actual instance lives in the child.
-    juce::AudioPluginFormatManager fm;
+    duskstudio::juce_compat::FormatManager fm;
     duskstudio::juce_compat::addDefaultFormats (fm);
     juce::OwnedArray<juce::PluginDescription> found;
     bool scanned = false;

@@ -945,6 +945,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/NativePluginCache.cpp
     src/engine/PlaybackEngine.cpp
     src/engine/PluginDescriptor.cpp
+    src/engine/JuceLv2TempFolders.cpp
     src/engine/PluginManager.cpp
     src/engine/ScanProcess.cpp
     src/engine/PluginSlot.cpp
@@ -1668,6 +1669,7 @@ if(_duskstudio_oop_enabled)
     target_sources(dusk-studio-plugin-host PRIVATE
         src/engine/ipc/PluginHostMain.cpp
         src/engine/ipc/PluginHostXErrors.cpp
+        src/engine/JuceLv2TempFolders.cpp
         src/engine/PluginDescriptor.cpp
         src/engine/RealtimeScheduling.cpp
         src/foundation/MessageThread.cpp

@@ -659,7 +659,9 @@ runs and are cleaned at its end (below).
 | Guest, package leg | `%LOCALAPPDATA%\dusk-regress-<timestamp>\` (marker `.dusk-regress-run`), each launch's `TEMP` and the app's log and crash reports inside it | `run-cleanup`, which first sends the folder's logs, phase 4's logs and every launch's app log and `crash-*.txt` here (`posts/guest-*`); a folder whose evidence it could not read or send (a refused read, a failed post, or more than 64 MB) is kept, named under `left in the guest:`, and fails the leg. A folder that still holds Notepad's saved session, which phase 4 did not put back, is kept the same way. A later run names an earlier run's folder under `left in the guest:` and leaves it; a clean removes it only after any saved Notepad session has been restored and its backup removed | the installed package (uninstalling needs a UAC prompt), and the `temp_*` and `dusk-*` entries that appeared in the account's `TEMP` while phase 4 ran |
 
 Phase 4 starts the app from Explorer, and Explorer hands it the account's own
-`TEMP`, so whatever temp folders the app leaves (#1003, #1023) land there. The
+`TEMP`, so whatever temp folders the app leaves land there: a launch that is
+killed leaves JUCE's LV2 `temp_<hex>` folder and its `temp_<hex>.dusk-owner`
+record until the next launch removes both (#1023). The
 account is shared with other work, which makes JUCE's `temp_<hex>` names too, so
 nothing there is removed: phase 4 counts what appeared while it ran, its row is a
 `WARN` saying so, and the trailer lists the count. Lending `TEMP` through
