@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "CompressorNeedle.h"
 #include "RepaintGate.h"
+#include "console/CompFacePalette.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -128,7 +129,7 @@ public:
 
     String displayedLabel() const
     {
-        return compressorFace ? String (faceColours (*compressorFace).title) : label;
+        return compressorFace ? String (console::compFaceColours (*compressorFace).title) : label;
     }
 
     void setCompressorFace (CompressorFace face)
@@ -138,11 +139,11 @@ public:
         repaint();
     }
 
-    static constexpr int kCompressorFaceHeight = 140;
+    static constexpr int kCompressorFaceHeight = console::kCompFaceHeight;
 
     static constexpr int compactCompressorHeight (int width) noexcept
     {
-        return width < 100 ? 32 : 20;
+        return console::compactCompFaceHeight (width);
     }
 
     static Rectangle<int> outputVuBounds (Rectangle<int>& stripArea, bool compact)
@@ -155,17 +156,17 @@ public:
 
     static Rectangle<int> compressorHeaderBounds (Rectangle<int> plate)
     {
-        return plate.reduced (3, 2).withHeight (16);
+        return plate.reduced (console::kCompHeaderInsetX, console::kCompHeaderInsetY)
+                    .withHeight (console::kCompHeaderHeight);
     }
 
     static Rectangle<int> compressorMeterBounds (Rectangle<int> plate)
     {
-        static constexpr int meterWidth = 96;
-        static constexpr int meterHeight = 44;
-        const auto slot = plate.reduced (6, 0).withY (plate.getY() + 19).withHeight (47);
-        const int width = std::min (slot.getWidth(), meterWidth);
-        const int height = (width * meterHeight + meterWidth / 2) / meterWidth;
-        return slot.withSizeKeepingCentre (width, height);
+        const auto slot = plate.reduced (console::kCompMeterInsetX, 0)
+                               .withY (plate.getY() + console::kCompMeterSlotTop)
+                               .withHeight (console::kCompMeterSlotHeight);
+        const int width = std::min (slot.getWidth(), console::kCompMeterWidth);
+        return slot.withSizeKeepingCentre (width, console::compMeterHeightForWidth (width));
     }
 
     // A new reading changes only the meter's row, which holds the VCA's
@@ -180,7 +181,9 @@ public:
 
     static Rectangle<int> compressorControlCell (Rectangle<int> plate, int column, int columns)
     {
-        const auto row = plate.reduced (3, 0).withY (plate.getY() + 70).withHeight (44);
+        const auto row = plate.reduced (console::kCompControlInsetX, 0)
+                              .withY (plate.getY() + console::kCompControlRowTop)
+                              .withHeight (console::kCompControlRowHeight);
         const int start = row.getWidth() * column / columns;
         const int end = row.getWidth() * (column + 1) / columns;
         return { row.getX() + start, row.getY(), end - start, row.getHeight() };
@@ -188,13 +191,15 @@ public:
 
     static Rectangle<int> compressorFooter (Rectangle<int> plate)
     {
-        return plate.reduced (6, 0).withY (plate.getY() + 116).withHeight (20);
+        return plate.reduced (console::kCompFooterInsetX, 0)
+                    .withY (plate.getY() + console::kCompFooterTop)
+                    .withHeight (console::kCompFooterHeight);
     }
 
     static void layoutCompressorRatio (Rectangle<int> plate, Slider& knob, Label& label)
     {
         auto row = compressorFooter (plate);
-        label.setBounds (row.removeFromLeft (26));
+        label.setBounds (row.removeFromLeft (console::kCompRatioLabelWidth));
         knob.setBounds (row);
     }
 
@@ -208,11 +213,11 @@ public:
         label.setJustificationType (Justification::centredLeft);
     }
 
-    static void layoutCompressorKnob (Rectangle<int> cell, Slider& knob, Label& label, int captionHeight = 10)
+    static void layoutCompressorKnob (Rectangle<int> cell, Slider& knob, Label& label,
+                                      int captionHeight = console::kCompCaptionHeight)
     {
-        static constexpr int dialHeight = 24;
         label.setBounds (cell.removeFromTop (captionHeight));
-        knob.setBounds (cell.removeFromTop (dialHeight + knob.getTextBoxHeight()));
+        knob.setBounds (cell.removeFromTop (console::kCompDialHeight + knob.getTextBoxHeight()));
     }
 
     static void styleOptoLimitSwitch (SplitModuleTextButtonBase& button)
@@ -248,11 +253,12 @@ public:
             const float db = needleDb.value_or (fallback);
             const float reading = bypassed && face == CompressorFace::fet ? -120.0f
                                 : vintage ? std::min (db, 0.0f) : db;
-            needle = static_cast<int> (std::lround (kNeedleSteps * compressorNeedlePosition (face, reading)));
+            needle = static_cast<int> (std::lround (console::kCompNeedleSteps * compressorNeedlePosition (face, reading)));
         }
         if (meterBypassed == bypassed
             && (framed ? reductionTenths == reduction
-                       : std::abs (needleStep - needle) < kNeedleRepaintSteps && vcaAboveThreshold == nowAbove))
+                       : std::abs (needleStep - needle) < console::kCompNeedleRepaintSteps
+                         && vcaAboveThreshold == nowAbove))
             return false;
         reductionTenths = reduction;
         needleStep = needle;
@@ -286,7 +292,7 @@ public:
     void styleCompressorKnob (Slider& knob, Label& legend, bool ratioBank = false)
     {
         if (! compressorFace) return;
-        const auto colours = faceColours (*compressorFace);
+        const auto colours = console::compFaceColours (*compressorFace);
         knob.setColour (Slider::rotarySliderFillColourId, Colour (colours.knob));
         knob.setColour (Slider::textBoxTextColourId, Colour (colours.ink));
         legend.setColour (Label::textColourId, Colour (colours.ink));
@@ -442,7 +448,7 @@ public:
 
         // With no pill behind it the dim label sits on the section's own
         // colour, which on the master EQ's teal needs a lighter grey to read.
-        g.setColour (compressorFace ? Colour (faceColours (*compressorFace).ink)
+        g.setColour (compressorFace ? Colour (console::compFaceColours (*compressorFace).ink)
                                     : Colour (bypassed ? (framed ? 0xff77777f : 0xff9a9aa2) : 0xffffffff));
         g.setFont (Font (FontOptions (stackedMeter && getWidth() < 40 ? 8.0f : 10.5f, Font::bold)));
 
@@ -477,33 +483,6 @@ public:
     }
 
 private:
-    struct FaceColours
-    {
-        const char* title;
-        std::uint32_t top, bottom, rim, ink, knob;
-        std::uint32_t glassTop, glassBottom, scale, needle;
-    };
-
-    static FaceColours faceColours (CompressorFace face) noexcept
-    {
-        switch (face)
-        {
-            case CompressorFace::opto:
-                return { "OPTO", 0xffc1c3bc, 0xff969991, 0xffe4e4dc, 0xff20231e, 0xff3b3e36,
-                         0xfff6ddaa, 0xffd4ad66, 0xff392e23, 0xff302219 };
-            case CompressorFace::fet:
-                return { "FET", 0xff30312c, 0xff1a1b17, 0xff57584d, 0xfff3ead7, 0xff4b4e44,
-                         0xfff6dba3, 0xffbc8a4d, 0xff3b2c1d, 0xff35261a };
-            case CompressorFace::vca:
-                return { "VCA", 0xff363735, 0xff222422, 0xffaeb1a6, 0xfff0eee5, 0xffb8bcb6,
-                         0xfff5db9e, 0xffcc9b53, 0xff125780, 0xff342b23 };
-            case CompressorFace::bus:
-            default:
-                return { "COMP", 0xff646b61, 0xff42493f, 0xff949d8e, 0xfff0f1e9, 0xffb1baaa,
-                         0xff282d26, 0xff111610, 0xffe2e9d9, 0xfff9f7dd };
-        }
-    }
-
     static void paintScrew (Graphics& g, float x, float y, Colour light)
     {
         g.setColour (Colour (0xff484c45));
@@ -516,7 +495,7 @@ private:
 
     static void paintFaceCoat (Graphics& g, Rectangle<float> panel, CompressorFace face, bool compact)
     {
-        const auto colours = faceColours (face);
+        const auto colours = console::compFaceColours (face);
         g.setGradientFill (Gradient (Colour (colours.top), panel.getX(), panel.getY(),
                                      Colour (colours.bottom), panel.getX(), panel.getBottom(), false));
         g.fillRoundedRectangle (panel, 2.0f);
@@ -608,7 +587,7 @@ private:
     void paintNeedleMeter (Graphics& g, Rectangle<float> bezel, CompressorFace face) const
     {
         if (bezel.getWidth() < 26.0f || bezel.getHeight() < 20.0f) return;
-        const auto colours = faceColours (face);
+        const auto colours = console::compFaceColours (face);
         g.setColour (Colour (0xff151713));
         g.fillRoundedRectangle (bezel, 2.0f);
         g.setColour (Colour (face == CompressorFace::opto ? 0xff56564d : 0xff717467));
@@ -677,7 +656,7 @@ private:
         const auto meterLabel = glass.withY (pivot.y - 9.5f).withHeight (7.0f);
         g.drawFittedText ("GR", meterLabel.toNearestInt(), Justification::centred, 1);
 
-        const auto needle = point (static_cast<float> (needleStep) / kNeedleSteps, 0.93f);
+        const auto needle = point (static_cast<float> (needleStep) / console::kCompNeedleSteps, 0.93f);
         g.setColour (Colour (colours.needle));
         g.drawLine (pivot.x, pivot.y, needle.x, needle.y, 1.1f);
         g.fillEllipse (pivot.x - 1.3f, pivot.y - 1.3f, 2.6f, 2.6f);
@@ -688,7 +667,7 @@ private:
         const auto jewel = [&](auto cell, const char* mark, bool active, std::uint32_t on, std::uint32_t off)
         {
             cell = cell.withSizeKeepingCentre (cell.getWidth(), 18);
-            g.setColour (Colour (faceColours (CompressorFace::vca).ink));
+            g.setColour (Colour (console::compFaceColours (CompressorFace::vca).ink));
             g.setFont (Font (FontOptions (7.0f, Font::bold)));
             g.drawFittedText (mark, cell.removeFromTop (8), Justification::centred, 1, 0.55f);
             const auto lamp = Rectangle<float> (5.7f, 5.7f).withCentre (cell.getCentre().toFloat());
@@ -952,9 +931,6 @@ private:
     std::optional<CompressorFace> compressorFace;
     std::array<std::unique_ptr<CompressorPrimary>, 4> primaryControls;
     int reductionTenths = 0;
-    static constexpr int kNeedleSteps = 1024;
-    // kSubPixelRepaint of needle tip travel on the widest meter.
-    static constexpr int kNeedleRepaintSteps = 4;
     int needleStep = 0;
     bool meterBypassed = true;
     std::optional<bool> vcaAboveThreshold;

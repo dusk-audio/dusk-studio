@@ -123,7 +123,6 @@ src/ui/PluginPickerPanel.h	13
 src/ui/PluginScanModal.cpp	32
 src/ui/PluginScanModal.h	11
 src/ui/ScreenshotCapture.cpp	34
-src/ui/SectionPillButton.h	7
 src/ui/SelfTestPanel.cpp	10
 src/ui/SelfTestPanel.h	7
 src/ui/ShortcutsPanel.h	36

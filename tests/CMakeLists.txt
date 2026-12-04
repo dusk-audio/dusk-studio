@@ -225,6 +225,7 @@ add_executable(dusk-studio-tests
     midi_button_edges.cpp
     session_mcu_roundtrip.cpp
     console_bank_mapping.cpp
+    console_comp_face_palette.cpp
     track_meter_source.cpp
     repaint_gate.cpp
     level_meter_draw.cpp
