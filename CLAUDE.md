@@ -1,6 +1,6 @@
 # Dusk Studio — instructions for coding agents
 
-This file is the single source of truth for every agent working in this repo. `AGENTS.md` is a symlink to it, so Claude Code and Codex read the same bytes; edit this file, never the link.
+Codex reads this file through the `AGENTS.md` symlink. Edit this file when updating project instructions.
 
 Dusk Studio is a portastudio-style DAW for Linux, C++17. It is being actively de-JUCE'd (see **De-JUCE — no new JUCE** below; read it before writing any new code). The authoritative spec is [DuskStudio.md](docs/DuskStudio.md). Read it before changing anything non-trivial.
 
@@ -14,14 +14,14 @@ Dusk Studio is a portastudio-style DAW for Linux, C++17. It is being actively de
 
 ## De-JUCE — no new JUCE (READ FIRST)
 
-Dusk Studio is being re-platformed to remove **all** JUCE by 1.0, incrementally, tower by tower (campaign map + tower order in [docs/dejuce/campaign.md](docs/dejuce/campaign.md); live state in the [de-JUCE roadmap memory](../../.claude/projects/-home-marc-projects-DuskStudio/memory/project_dejuce_roadmap.md)). Much of the code documented below still uses `juce::` — that is the *migration surface*, not a pattern to copy. **New code must not add JUCE.** Reach for the JUCE-free seam first; fall back to `juce::` only inside a file that is already coupled and has no seam yet.
+Dusk Studio is being re-platformed to remove **all** JUCE by 1.0, incrementally, tower by tower (campaign map + tower order in [docs/dejuce/campaign.md](docs/dejuce/campaign.md); live state in the [de-JUCE roadmap memory](../../.claude/projects/-home-marc-projects-DuskStudio/memory/project_dejuce_roadmap.md)). The existing JUCE code is the migration surface. **Do not add new JUCE code, including in files that already use JUCE.** Use DAF for new UI and framework-free seams for new engine, session and DSP code.
 
 **The gate.** [tools/juce-gate.sh](tools/juce-gate.sh) (CI, via `linux-build.yml`) is a ratchet over `src/`, enforcing three one-way rules against `tools/juce-allowlist.txt` (`path<TAB>count`, one line per coupled file):
 - A *clean* file that gains `juce::`/`<juce_` and isn't listed **fails the build**.
 - A listed file that carries **more** occurrences than its recorded count **fails the build**. Most feature work lands in already-coupled files (AudioEngine, Session, `src/ui/*`), which is where new JUCE actually accumulates — the count is what stops it. Use the seam instead.
 - A listed file that is now JUCE-free must be deleted from the list. Files leave and never rejoin.
 
-`tools/juce-gate.sh --update` re-records the list after migration work, and is itself a ratchet: it **refuses** to add a path or raise a count, so the command everyone runs after a migration can't launder a regression into the baseline. An addition that is genuinely unavoidable is a hand edit to the allowlist, which then shows up in review as its own line and needs justifying in the PR body. The allowlist must hold exactly one `path<TAB>count` record per file, counts decimal with no leading zero — anything else fails closed rather than silently skipping that file's ceiling.
+`tools/juce-gate.sh --update` re-records the list after migration work. It refuses to add a path or raise a count. The token count is a backstop. The no-new-JUCE rule also applies to changes that pass the gate by using aliases or removing other occurrences. The allowlist must hold exactly one `path<TAB>count` record per file, with decimal counts and no leading zeros.
 
 Two things the gate still can't catch — you must:
 - **Never write the literal `juce::` token in a comment** — the gate greps text, so `// mirrors juce::Foo` trips it. Write "JUCE's Foo" by name instead.
@@ -52,7 +52,7 @@ Two things the gate still can't catch — you must:
 | `juce::AbstractFifo` | `dusk::SpscIndexFifo` | [SpscIndexFifo.h](src/foundation/SpscIndexFifo.h) |
 | `juce::FloatVectorOperations` | `dusk::audio` vector helpers (`findSignedMinMax`, `vecAdd`, ...) | [VectorOps.h](src/foundation/VectorOps.h) |
 
-**No seam yet (still JUCE — don't spread it to clean files):** the GUI tower (`juce::Component/Graphics/Colour/Font/Slider/Label/Button` — a bespoke Wayland toolkit is the finale), and plugin-hosting `juce::AudioProcessor`/`AudioPluginInstance`. Editing these inside their already-coupled files is fine; do not pull them into a currently-clean file. For new UI use `DuskComboBox` / `duskstudio::showContextMenu`, never raw `juce::ComboBox` / `PopupMenu::showMenuAsync` / `juce::FileChooser`.
+**UI framework.** Build new controls, dialogs, and drawing with Dusk Audio Framework (DAF), including DuskWidgets and the native panel hosting in [src/ui/imgui/](src/ui/imgui/). Follow the [DAF GUI migration plan](docs/dejuce/gui-plan.md). Reuse existing shell interoperability at the host boundary while removing JUCE UI.
 
 ## Build
 
@@ -230,6 +230,18 @@ Then `ctest --test-dir build-tests -R release-mechanics-contract` must pass.
 
 When the manual and the code disagree, decide which one is wrong and fix that one in the same change. MANUAL.md quotes UI strings verbatim, so changing an alert means changing the quoted line with it.
 
+## Reviewing changes
+
+Use the following checks when the diff touches these areas. Validate findings against the implementation and relevant tests, and identify any platform or path you could not verify.
+
+- **Native editors.** Follow the source selection in `CMakeLists.txt` for each affected format. An unconditional header method needs a definition on every supported platform, including the Windows CLAP and VST3 implementations. Carry native handles as `std::uintptr_t`. Check embedding and resizing at non-unit zoom in both directions: X11 takes physical pixels, Cocoa takes logical points, and the superview's `isFlipped` determines its coordinate origin. Keep X11 geometry diagnostics Linux-gated.
+- **Plug-in loading and teardown.** On macOS, resolve bundle executable URLs against their base, check the conversion result, and release the URL on every path. When a foreign editor is deliberately kept alive on close, trace the callbacks and controller pointers it can still reach before releasing their owners. For hosting switches, trace which loader consumes the setting. For example, `DUSKSTUDIO_USE_OOP_PLUGINS` is read at startup and applies to the standard host path. Native format rows run in-process.
+- **Feature gates.** Check that uses, declarations, definitions and build sources are present under the same conditions. For an optional format, derive the default from dependency availability and preserve the configure error when the user explicitly requests a missing dependency.
+- **Session restore.** Loading mutates the live session. Follow `slotWithDefaults` for missing or partial mixer slots. Test a new persisted field by setting a non-default live value, then loading an older file that omits it and checking the model default. Check that numeric input is finite before narrowing or clamping it to the control's range. See [session restore tests](tests/session_missing_sections.cpp).
+- **Deferred engine callbacks.** For work posted to the message thread that captures `this`, use the existing lifetime latch for that callback path. Capture the latch by value, check it before accessing the engine, and invalidate it at the start of teardown. See `deviceCallbacksAlive` in [AudioEngine.cpp](src/engine/AudioEngine.cpp).
+- **Test determinism.** Use [TestTempDirectory.h](tests/TestTempDirectory.h) to claim a directory atomically across parallel test processes. For tests of sample content, call `setSynchronousReadersForTest(true)` before `preparePlayback()` to remove background prefetch timing from the assertion. For tests of loop-head caching, exercise the range filled by `PlaybackEngine::primeLoopCache`. For scanner tests, handle trailing path separators explicitly and assert the diagnostic that identifies the failure.
+- **Documentation.** For changes under `src/ui`, `src/session`, `src/dsp` or `src/engine`, compare the affected behaviour with the relevant chapter of [MANUAL.md](MANUAL.md). Update it in the same change when controls, shortcuts, parameter ranges, units, defaults, format or platform support, or user-visible session behaviour changes. When completing a documented project phase, update its status and any handoff that still describes it as upcoming.
+
 ## Code style
 
 - **C++17.** No `concepts`, no `std::format`, no `std::ranges` outside of trivially-replaceable uses.
@@ -245,7 +257,9 @@ When the manual and the code disagree, decide which one is wrong and fix that on
 
 - Never add an agent attribution trailer of any kind to a commit or PR body - no `Co-Authored-By`, no "Generated with", no tool name, whichever agent you are. Commits are authored by the user only.
 - Commits should be small and reviewable. Phase boundaries are natural commit boundaries.
-- Don't `git push` without explicit instruction. Don't force-push to `main` ever.
+- Before committing, review the staged diff in the active worktree (`git diff HEAD` for `git commit -a`). Before a push, inspect the outgoing commits. For a new branch or PR, review the full diff from the merge base with the target branch. Remove stray debug code, unused includes and edit narration. Use plain ASCII punctuation in added source comments and strings where typography is incidental. Preserve meaningful mathematical notation.
+- Push only with Marc's authorization, on a feature branch, and open a pull request. All changes to the default branch go through a PR, including release metadata.
+- For an explicitly authorized release, follow [Part 10 of the maintainer guide](docs/MAINTAINER-GUIDE.md#part-10---release). Tag the verified merged commit after Marc's manual pass on all three platforms. Published tags are immutable. Before announcement, run `scripts/verify-release-assets.sh` against the private release repository, verify the signed checksums against all downloaded payloads, and complete the guide's packaged-artifact acceptance checks.
 
 ## Agent directives — mechanical overrides
 
