@@ -392,7 +392,7 @@ private:
     juce::Rectangle<int> groupChipBounds;
     int  lastGroupId     = 0;
     bool lastGroupMaster = false;
-    juce::Colour lastTrackColour;   // cached so the timer repaints on external colour change (undo)
+    std::uint32_t lastTrackColour = 0;   // cached so the timer repaints on external colour change (undo)
     juce::Label inputPeakLabel;
     // Slider runs NoTextBox so the cap at min value doesn't overlap
     // the textbox area.
@@ -488,7 +488,7 @@ private:
     void showTrackMode (int mode);
     void refreshInputSelectorVisibility();
     void showColourMenu();
-    void applyTrackColour (juce::Colour c);
+    void applyTrackColour (std::uint32_t argb);
     void setCompMode (int modeIndex);
     // Cheap: button text + illumination. Called every tick + after any
     // compMode / compEnabled mutation.

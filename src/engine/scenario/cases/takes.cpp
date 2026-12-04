@@ -1218,7 +1218,7 @@ std::optional<ScenarioResult> auditionNeverReachesBounce (ScenarioContext& ctx)
                 break;
             case AuditionLeg::Stems:
                 run->printed = pathOf (BounceEngine::stemOutputFile (
-                    outFile, kTrackIdx, session.track (kTrackIdx).name.toStdString()));
+                    outFile, kTrackIdx, session.track (kTrackIdx).name));
                 started = run->bounce->start (outFile, ScenarioContext::kSampleRate, 1024, 1.0,
                                               BounceEngine::Mode::Stems, BounceEngine::Format::Wav, 320, 24);
                 break;

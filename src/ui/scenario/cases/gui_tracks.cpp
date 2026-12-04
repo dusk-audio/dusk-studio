@@ -61,7 +61,7 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
     } });
     steps->push_back ({ 200, [&host, &ctx, &track]
     {
-        ctx.expect (track.colour.getARGB() == fourKColors::kHpfBlue, "Blue did not colour the track");
+        ctx.expect (track.colour == fourKColors::kHpfBlue, "Blue did not colour the track");
         ctx.expect (host.tapeRegionColour (0, 0) == fourKColors::kHpfBlue, "the track's region did not take its colour");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
@@ -101,7 +101,7 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
     session.track (first).regions = { region };
     session.track (last).regions = { region };
     session.track (first).name = "keys";
-    const auto lastName = session.track (last).name.toStdString();
+    const auto lastName = session.track (last).name;
     auto view = host.tapeView();
     if (view.size() != 7) return ScenarioResult::fail ("the tape strip is missing");
     view[5] = 0.0;
@@ -158,7 +158,7 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
     } });
     steps->push_back ({ 200, [&host, &ctx, &session, lastName]
     {
-        ctx.expect (session.track (last).name.toStdString() == lastName, "Undo did not restore the track name");
+        ctx.expect (session.track (last).name == lastName, "Undo did not restore the track name");
         ctx.expect (host.tapeSelectedTrack() == first, "Undo dropped the selected track");
         ctx.expect (host.clickTapeTrackName (first, 2), "the name did not take a double-click");
     } });
@@ -719,10 +719,10 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         {
             const int was = t < (int) from.size() ? from[(std::size_t) t] : t;
             const auto expected = was == kick ? std::string ("kick") : was < kick ? "T" + std::to_string (was + 1)
-                                                                                  : session.track (t).name.toStdString();
-            held = held && session.track (t).name.toStdString() == expected
+                                                                                  : session.track (t).name;
+            held = held && session.track (t).name == expected
                         && &engine.getChannelStrip (t) == launched[(std::size_t) was];
-            if (t <= kick) got += " " + session.track (t).name.toStdString();
+            if (t <= kick) got += " " + session.track (t).name;
         }
         ctx.expect (held, failure + " (tracks from 1:" + got + ")");
     };
@@ -1089,7 +1089,7 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
         transport.setPlayhead (0);
         engine.getUndoManager().clearUndoHistory();
     });
-    const auto destName = dest.name.toStdString();
+    const auto destName = dest.name;
     auto steps = std::make_shared<std::vector<Step>>();
     const auto clone = [&host, &ctx, steps, destName] (const std::string& how)
     {
@@ -1117,7 +1117,7 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
         {
             ctx.expect (host.modalText() == expected, how + ": the alert read '" + host.modalText() + "'");
             ctx.expect (host.clickModalButton ("OK"), how + ": the alert has no OK button");
-            ctx.expect (dest.name.toStdString() == destName, how + ": the clone ran anyway");
+            ctx.expect (dest.name == destName, how + ": the clone ran anyway");
         } });
     };
 
@@ -1139,7 +1139,7 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
     {
         ctx.expect (host.modalStackEmpty(), "a clone with both clear still raised an alert");
         ctx.expect (dest.name == session.track (0).name + " (copy)", "a clone with both clear did not run");
-        ctx.expect (engine.getUndoManager().undo() && dest.name.toStdString() == destName,
+        ctx.expect (engine.getUndoManager().undo() && dest.name == destName,
                     "undo did not put the destination back");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });

@@ -46,8 +46,8 @@ TakeProvenance provenanceFor (int k)
 void fillTrack (Track& t, int k)
 {
     const auto text = [k] (const char* what) { return juce::String (what) + "-" + juce::String (k); };
-    t.name = text ("Track");
-    t.colour = colourFor (k, 0);
+    t.name = text ("Track").toStdString();
+    t.colour = colourFor (k, 0).getARGB();
 
     if (odd (k))
     {
@@ -775,7 +775,7 @@ TEST_CASE ("Session track move: a track never named shows the number of the row 
         for (int k = 0; k < kN; ++k)
         {
             INFO (when << ", slot " << k);
-            CHECK (session.track (k).name.toStdString() == (k == bass ? std::string ("Bass") : std::to_string (k + 1)));
+            CHECK (session.track (k).name == (k == bass ? std::string ("Bass") : std::to_string (k + 1)));
         }
     };
 

@@ -5588,7 +5588,7 @@ static void commitImport (Session& session, AudioEngine& engine, int trackIndex,
     um.perform (addRegion);
     if (! session.track (trackIndex).hasDefaultName (trackIndex)) return;
     const auto before = session.track (trackIndex).name;
-    const auto after = source.getFileNameWithoutExtension();
+    const auto after = source.getFileNameWithoutExtension().toStdString();
     um.perform (new ParamEditAction ([&session, trackIndex, after]  { session.track (trackIndex).name = after; },
                                      [&session, trackIndex, before] { session.track (trackIndex).name = before; }));
 }

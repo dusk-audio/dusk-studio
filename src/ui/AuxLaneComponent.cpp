@@ -247,7 +247,7 @@ public:
 
             // Track index + colour swatch.
             auto idxArea = row.removeFromLeft (22);
-            g.setColour (shown.colour.withAlpha (sendOn ? 0.9f : 0.35f));
+            g.setColour (juce::Colour (shown.colour).withAlpha (sendOn ? 0.9f : 0.35f));
             g.fillRect (idxArea.reduced (2, 4));
             g.setColour (sendOn ? juce::Colours::white : juce::Colour (0xff707078));
             g.drawText (std::to_string (i + 1), idxArea, juce::Justification::centred, false);
@@ -259,7 +259,7 @@ public:
             auto nameArea = row.removeFromLeft (std::max (60, row.getWidth() / 2));
             g.setColour (sendOn ? juce::Colour (0xffe0e0e4) : juce::Colour (0xff606068));
             const auto number = std::to_string (i + 1);
-            const auto rawName = shown.name.trim().toStdString();
+            const auto rawName = dusk::text::trim (shown.name);
             const auto displayName = rawName.empty() || rawName == number ? "Trk " + number
                                                                            : rawName;
             g.drawText (displayName, nameArea.reduced (4, 0),
@@ -349,8 +349,8 @@ private:
         bool sampled = false, sendOn = false;
         float inFrac = 0.0f;
         char dbText[24] = "-inf";
-        decltype (Track::colour) colour;
-        decltype (Track::name) name;
+        std::uint32_t colour = 0;
+        std::string name;
     };
 
     // The fill paint() draws for a row, at the meter width it last laid out.
@@ -461,12 +461,13 @@ AuxLaneComponent::AuxLaneComponent (AuxLane& l, AuxLaneStrip& s, int idx,
             txt = txt.substring (0, kAuxNameMaxChars);
             nameLabel.setText (txt, juce::dontSendNotification);
         }
-        if (txt == lane.name) return;
+        const auto name = txt.toStdString();
+        if (name == lane.name) return;
         const auto oldName = lane.name;
         auto& um = engine.getUndoManager();
         um.beginNewTransaction ("Aux name");
         um.perform (new ParamEditAction (
-            [&l = lane, txt]     { l.name = txt; },
+            [&l = lane, name]    { l.name = name; },
             [&l = lane, oldName] { l.name = oldName; }));
     };
     addAndMakeVisible (nameLabel);
@@ -707,7 +708,7 @@ void AuxLaneComponent::timerCallback()
 
 void AuxLaneComponent::syncShownView()
 {
-    if (! nameLabel.isBeingEdited() && nameLabel.getText (false) != lane.name)
+    if (! nameLabel.isBeingEdited() && nameLabel.getText (false).toStdString() != lane.name)
         nameLabel.setText (lane.name, juce::dontSendNotification);
 
     for (int i = 0; i < AuxLaneParams::kMaxLanePlugins; ++i)
@@ -2620,7 +2621,7 @@ void AuxLaneComponent::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (1.5f);
     g.setColour (juce::Colour (0xff181820));
     g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (lane.colour.withAlpha (0.85f));
+    g.setColour (juce::Colour (lane.colour).withAlpha (0.85f));
     g.fillRoundedRectangle (r.removeFromTop (4.0f), 2.0f);
     g.setColour (juce::Colour (0xff2a2a2e));
     g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.5f), 4.0f, 1.0f);

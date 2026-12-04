@@ -157,7 +157,7 @@ public:
             if (! (hasContent || armed)) continue;
 
             targets.push_back ({ StemTarget::Kind::Track, t,
-                                 stemOutputFile (base, t, tr.name.toStdString()) });
+                                 stemOutputFile (base, t, tr.name) });
 
             for (int a = 0; a < Session::kNumBuses; ++a)
                 if (tr.strip.busAssign[(size_t) a].load (std::memory_order_relaxed))
@@ -182,12 +182,12 @@ public:
             if (busActive[(size_t) a])
                 targets.push_back ({ StemTarget::Kind::Bus, a,
                                      namedStemOutputFile (base, "bus" + std::to_string (a + 1),
-                                                            session.bus (a).name.toStdString()) });
+                                                            session.bus (a).name) });
         for (int a = 0; a < Session::kNumAuxLanes; ++a)
             if (auxActive[(size_t) a])
                 targets.push_back ({ StemTarget::Kind::Aux, a,
                                      namedStemOutputFile (base, "aux" + std::to_string (a + 1),
-                                                            session.auxLane (a).name.toStdString()) });
+                                                            session.auxLane (a).name) });
         return targets;
     }
 

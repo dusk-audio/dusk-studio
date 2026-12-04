@@ -493,7 +493,7 @@ void TapeStrip::refreshLabelColumnWidth()
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         const auto& nm = session.track (t).name;
-        const juce::String s = nm.isNotEmpty() ? nm : juce::String (t + 1);
+        const juce::String s (nm.empty() ? std::to_string (t + 1) : nm);
         juce::GlyphArrangement ga;
         ga.addLineOfText (font, s, 0.0f, 0.0f);
         const int badgeW = takeBadgeWidth (t);
@@ -587,12 +587,13 @@ void TapeStrip::commitTrackName()
     if (t < 0 || t >= Session::kNumTracks) return;
     auto txt = nameEditor.getText().trim();
     if (txt.isEmpty()) txt << (t + 1);
+    const auto name = txt.toStdString();
     const auto oldName = session.track (t).name;
-    if (txt == oldName) return;
+    if (name == oldName) return;
     auto& um = engine.getUndoManager();
     um.beginNewTransaction ("Track name");
     um.perform (new ParamEditAction (
-        [&s = session, t, txt]     { s.track (t).name = txt; },
+        [&s = session, t, name]    { s.track (t).name = name; },
         [&s = session, t, oldName] { s.track (t).name = oldName; }));
     repaint();
 }
@@ -3727,19 +3728,19 @@ void TapeStrip::paint (juce::Graphics& g)
         auto labelRow = juce::Rectangle<int> (label.getX(), row.getY(),
                                                 label.getWidth(), row.getHeight());
         const bool rowSelected = std::binary_search (litTracks.begin(), litTracks.end(), t);
+        const juce::Colour trackColour (session.track (t).colour);
         if (rowSelected)
         {
-            g.setColour (session.track (t).colour.withAlpha (0.18f));
+            g.setColour (trackColour.withAlpha (0.18f));
             g.fillRect (row);
             g.fillRect (labelRow);
         }
-        g.setColour (session.track (t).colour.withAlpha (0.85f));
+        g.setColour (trackColour.withAlpha (0.85f));
         g.fillRect (labelRow.removeFromLeft (3));
         g.setColour (juce::Colour (rowSelected ? 0xffffffff : 0xffd0d0d0));
         g.setFont (trackLabelFont());
         const auto& trackName = session.track (t).name;
-        const juce::String displayLabel = trackName.isNotEmpty() ? trackName
-                                                                  : juce::String (t + 1);
+        const juce::String displayLabel (trackName.empty() ? std::to_string (t + 1) : trackName);
         const auto takeBadge = takeBadgeBounds (t);
         g.drawText (displayLabel,
                      takeBadge.isEmpty() ? labelRow.withTrimmedLeft (4)

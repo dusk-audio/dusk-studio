@@ -82,7 +82,7 @@ TEST_CASE ("loading a session with fewer tracks blanks the surplus mixer state",
 
     auto& ghost = s.track (5);
     ghost.name = "Ghost";
-    ghost.colour = juce::Colours::red;
+    ghost.colour = 0xffff0000u;
     ghost.strip.faderDb.store (-18.0f);
     ghost.strip.pan.store (0.75f);
     ghost.strip.mute.store (true);

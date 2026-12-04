@@ -858,8 +858,8 @@ enum class CloneNativeKind { None, Clap, Lv2, Vst3 };
 // Plugin state is captured as one descriptor/legacy-fallback/state unit.
 struct CloneTrackAction::Impl
 {
-    juce::String name;
-    juce::Colour colour;
+    std::string name;
+    std::uint32_t colour = 0;
     int mode = 0;
 
     // ChannelStripParams.

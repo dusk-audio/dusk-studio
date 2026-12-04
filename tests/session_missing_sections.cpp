@@ -261,11 +261,11 @@ TEST_CASE ("an unreadable name or colour resolves to the model default",
     s.setSessionDirectory (dir);
 
     s.track (0).name     = "ghost track";
-    s.track (0).colour   = juce::Colour (0xff102030);
+    s.track (0).colour   = 0xff102030u;
     s.bus (0).name       = "ghost bus";
-    s.bus (0).colour     = juce::Colour (0xff405060);
+    s.bus (0).colour     = 0xff405060u;
     s.auxLane (0).name   = "ghost aux";
-    s.auxLane (0).colour = juce::Colour (0xff708090);
+    s.auxLane (0).colour = 0xff708090u;
 
     const auto target = dir.getChildFile ("session.json");
 
@@ -385,7 +385,7 @@ TEST_CASE ("values the file spells out still apply",
     REQUIRE (SessionSerializer::load (s, target));
 
     REQUIRE (s.track (0).name     == "Vocals");
-    REQUIRE (s.track (0).colour   == juce::Colour (0xff112233));
+    REQUIRE (s.track (0).colour   == 0xff112233u);
     REQUIRE (strip.eqMode() == EqMode::GType);
     REQUIRE (strip.eqLfBell.load());
     REQUIRE_FALSE (strip.eqHfBell.load());
@@ -395,9 +395,9 @@ TEST_CASE ("values the file spells out still apply",
     CHECK (std::isinf (savedControls[140]));
     CHECK ((strip.digitalEq.presets == std::array<int, 3> { 3, 7, -1 }));
     REQUIRE (s.bus (0).name       == "Drums");
-    REQUIRE (s.bus (0).colour     == juce::Colour (0xff445566));
+    REQUIRE (s.bus (0).colour     == 0xff445566u);
     REQUIRE (s.auxLane (0).name   == "Plate");
-    REQUIRE (s.auxLane (0).colour == juce::Colour (0xff778899));
+    REQUIRE (s.auxLane (0).colour == 0xff778899u);
 
     strip.setEqMode (EqMode::Digital);
     REQUIRE_FALSE (strip.eqEnabled.load());

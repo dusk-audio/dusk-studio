@@ -8,12 +8,12 @@ namespace duskstudio
 {
 namespace
 {
-void styleSelectorButton (juce::TextButton& b, juce::Colour onColour)
+void styleSelectorButton (juce::TextButton& b, std::uint32_t onArgb)
 {
     b.setClickingTogglesState (true);
     b.setRadioGroupId (2001);
     b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff202024));
-    b.setColour (juce::TextButton::buttonOnColourId, onColour);
+    b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (onArgb));
     b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xff909094));
     b.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
 }
@@ -171,7 +171,7 @@ void AuxView::timerCallback()
     for (int i = 0; i < Session::kNumAuxLanes; ++i)
     {
         const auto& laneName = sessionPtr->auxLane (i).name;
-        if (selectorButtons[(size_t) i].getButtonText() != laneName)
+        if (selectorButtons[(size_t) i].getButtonText().toStdString() != laneName)
             selectorButtons[(size_t) i].setButtonText (laneName);
     }
 }
@@ -213,7 +213,7 @@ void AuxView::promptRenameLane (int index)
             {
                 if (txt.length() > kAuxNameMaxChars)
                     txt = txt.substring (0, kAuxNameMaxChars);
-                safeSelf->sessionPtr->auxLane (index).name = txt;
+                safeSelf->sessionPtr->auxLane (index).name = txt.toStdString();
                 safeSelf->selectorButtons[(size_t) index].setButtonText (txt);
             }
             safeSelf->renameModal.close();

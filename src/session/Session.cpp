@@ -1,5 +1,7 @@
 #include "Session.h"
 #include "TrackMove.h"
+#include "../foundation/Argb.h"
+#include "../foundation/Text.h"
 
 #include <algorithm>
 #include <map>
@@ -222,8 +224,8 @@ struct Land
 
 bool Track::hasDefaultName (int slot) const
 {
-    const auto trimmed = name.trim();
-    return trimmed.isEmpty() || trimmed.toStdString() == defaultName (slot);
+    const auto trimmed = dusk::text::trim (name);
+    return trimmed.empty() || trimmed == defaultName (slot);
 }
 
 Session::Session()
@@ -231,14 +233,14 @@ Session::Session()
     for (int i = 0; i < kNumTracks; ++i)
     {
         tracks[(size_t) i].name = Track::defaultName (i);
-        tracks[(size_t) i].colour = juce::Colour::fromHSV (i / (float) kNumTracks, 0.45f, 0.75f, 1.0f);
+        tracks[(size_t) i].colour = dusk::argb::fromHsv (i / (float) kNumTracks, 0.45f, 0.75f, 1.0f);
     }
 
     static const char* defaultBusNames[] = { "BUS 1", "BUS 2", "BUS 3", "BUS 4" };
     for (int i = 0; i < kNumBuses; ++i)
     {
         buses[(size_t) i].name = defaultBusNames[i];
-        buses[(size_t) i].colour = juce::Colour::fromHSV (0.55f + i * 0.07f, 0.35f, 0.72f, 1.0f);
+        buses[(size_t) i].colour = dusk::argb::fromHsv (0.55f + i * 0.07f, 0.35f, 0.72f, 1.0f);
     }
 
     static const char* defaultLaneNames[] = { "AUX 1", "AUX 2", "AUX 3", "AUX 4" };
@@ -247,7 +249,7 @@ Session::Session()
         auxLanes[(size_t) i].name = defaultLaneNames[i];
         // Different hue band so the AUX UI reads differently from the bus
         // strips and the track palette.
-        auxLanes[(size_t) i].colour = juce::Colour::fromHSV (0.78f + i * 0.05f, 0.40f, 0.78f, 1.0f);
+        auxLanes[(size_t) i].colour = dusk::argb::fromHsv (0.78f + i * 0.05f, 0.40f, 0.78f, 1.0f);
     }
 }
 

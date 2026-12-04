@@ -52,15 +52,6 @@ TEST_CASE ("AudioRegion colour reads and writes as ARGB, transparent included", 
     REQUIRE (region.customColour == juce::Colour());
 }
 
-TEST_CASE ("Track name and colour read as UTF-8 and ARGB", "[session][accessors]")
-{
-    Track track;
-    track.name = juce::String::fromUTF8 (kNonAscii.c_str());
-    track.colour = juce::Colour (0xff6090d0u);
-    REQUIRE (track.nameUtf8() == kNonAscii);
-    REQUIRE (track.colourArgb() == 0xff6090d0u);
-}
-
 TEST_CASE ("Region and take files read as filesystem paths, non-ASCII included", "[session][accessors]")
 {
     const std::string fileName = "Aufnahme \xc3\xbc\xc3\x9f \xe5\xa3\xb0.wav";

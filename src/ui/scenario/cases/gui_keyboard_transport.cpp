@@ -737,7 +737,7 @@ std::optional<ScenarioResult> runArmInputRefusal (GuiHost& host, ScenarioContext
             ctx.expect (! track.recordArmed.load() && ! strip->armLit(),
                         "a refused input left ARM enabled");
             const auto text = host.modalText();
-            ctx.expect (text.find ("No input for " + track.name.toStdString()) != std::string::npos,
+            ctx.expect (text.find ("No input for " + track.name) != std::string::npos,
                         "the refusal did not name the track");
             const auto reason = input == -1 ? "has no input selected" : "records from In 8, and the audio device has 1 input(s)";
             ctx.expect (text.find (reason) != std::string::npos, "the refusal did not explain the missing input");

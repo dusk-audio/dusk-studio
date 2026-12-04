@@ -387,7 +387,7 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
 
     auto& dstTrack = session.track (kDest);
     src.name = "Source";
-    src.colour = dstTrack.colour.contrasting();
+    src.colour = ~dstTrack.colour | 0xff000000u;
 
     auto& st = src.strip;
     set (st.faderDb, -7.25f);

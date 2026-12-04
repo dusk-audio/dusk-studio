@@ -266,7 +266,7 @@ public:
     // A bus rename lands while the popup is open, pushed in by the strip's poll.
     void refreshTitle()
     {
-        if (titleLbl.getText (false) != bus.name)
+        if (titleLbl.getText (false).toStdString() != bus.name)
             styleEditorAccentLabel (titleLbl, bus.name, editorTitle::kFontSize, editorTitle::kColour);
     }
 
@@ -296,12 +296,13 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     {
         const auto txt = nameLabel.getText().trim();
         if (txt.isEmpty()) { nameLabel.setText (bus.name, juce::dontSendNotification); return; }
-        if (txt == bus.name) return;
+        const auto name = txt.toStdString();
+        if (name == bus.name) return;
         const auto oldName = bus.name;
         auto& um = engine.getUndoManager();
         um.beginNewTransaction ("Bus name");
         um.perform (new ParamEditAction (
-            [&s = sessionRef, idx = busIndex, txt]     { s.bus (idx).name = txt; },
+            [&s = sessionRef, idx = busIndex, name]    { s.bus (idx).name = name; },
             [&s = sessionRef, idx = busIndex, oldName] { s.bus (idx).name = oldName; }));
     };
     addAndMakeVisible (nameLabel);
@@ -822,7 +823,7 @@ void BusComponent::syncShownView()
 
     // Refresh the name label when something external rewrites it (undo,
     // session reload) so the strip doesn't show a stale name.
-    if (! nameLabel.isBeingEdited() && nameLabel.getText (false) != bus.name)
+    if (! nameLabel.isBeingEdited() && nameLabel.getText (false).toStdString() != bus.name)
         nameLabel.setText (bus.name, juce::dontSendNotification);
 
     if (lastBusColour != bus.colour)
@@ -1003,7 +1004,7 @@ void BusComponent::mouseDown (const juce::MouseEvent& e)
     }
 }
 
-void BusComponent::applyBusColour (juce::Colour c)
+void BusComponent::applyBusColour (std::uint32_t c)
 {
     if (bus.colour == c) return;
     const auto oldColour = bus.colour;
@@ -1049,7 +1050,7 @@ void BusComponent::showColourMenu()
             if (self == nullptr) return;
             const int idx = result - 1;
             if (idx >= 0 && idx < (int) presetCopy.size())
-                self->applyBusColour (juce::Colour (presetCopy[(size_t) idx].second));
+                self->applyBusColour (presetCopy[(size_t) idx].second);
         });
 }
 
@@ -1063,9 +1064,10 @@ void BusComponent::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (4.0f);
     g.setColour (juce::Colour (0xff181820));
     g.fillRoundedRectangle (r, 5.0f);
-    g.setColour (bus.colour.withAlpha (0.85f));
+    const juce::Colour busColour (bus.colour);
+    g.setColour (busColour.withAlpha (0.85f));
     g.fillRoundedRectangle (r.removeFromTop (4.0f), 2.0f);
-    g.setColour (bus.colour.withAlpha (0.45f));
+    g.setColour (busColour.withAlpha (0.45f));
     g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (4.0f), 5.0f, 1.5f);
 
     // EQ region: green-tinted background + soft green outline, matching

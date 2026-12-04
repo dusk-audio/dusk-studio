@@ -1869,7 +1869,7 @@ std::optional<ScenarioResult> runImportUndoStep (GuiHost& host, ScenarioContext&
         steps->push_back ({ 700, [&host, &ctx, &session, &engine, t, what, count]
         {
             ctx.expect (count (t) == 2, "the " + what + " import did not add a region beside the recorded one");
-            ctx.expect (session.track (t).name.toStdString() == (t == audioTrack ? "Dropped" : "Notes"),
+            ctx.expect (session.track (t).name == (t == audioTrack ? "Dropped" : "Notes"),
                         "the " + what + " import did not name the track after the file");
             ctx.expect (engine.getUndoManager().getUndoDescription() == "Import file",
                         "the " + what + " import is not its own undo step");
@@ -1878,7 +1878,7 @@ std::optional<ScenarioResult> runImportUndoStep (GuiHost& host, ScenarioContext&
         steps->push_back ({ 300, [&host, &ctx, &session, t, what, count]
         {
             ctx.expect (count (t) == 1, "undoing the " + what + " import did not take off its region alone");
-            ctx.expect (session.track (t).name.toStdString() == std::to_string (t + 1),
+            ctx.expect (session.track (t).name == std::to_string (t + 1),
                         "undoing the " + what + " import did not give the track its name back");
             ctx.expect (host.pressKey ("command + Z"), "Undo was not handled");
         } });
@@ -1890,7 +1890,7 @@ std::optional<ScenarioResult> runImportUndoStep (GuiHost& host, ScenarioContext&
         steps->push_back ({ 300, [&ctx, &session, t, what, count]
         {
             ctx.expect (count (t) == 2, "redo did not bring back the recording and the " + what + " import");
-            ctx.expect (session.track (t).name.toStdString() == (t == audioTrack ? "Dropped" : "Notes"),
+            ctx.expect (session.track (t).name == (t == audioTrack ? "Dropped" : "Notes"),
                         "redoing the " + what + " import did not name the track again");
         } });
     }

@@ -1142,13 +1142,11 @@ struct Track
     // Midi   : MIDI in -> .mid -> drives the strip's hosted plugin
     enum class Mode : int { Mono = 0, Stereo = 1, Midi = 2 };
 
-    juce::String name;
-    juce::Colour colour;
-    std::string nameUtf8() const { return name.toStdString(); }
+    std::string name;          // UTF-8
+    std::uint32_t colour = 0;  // 0xAARRGGBB
     // A track never named carries its slot's number, empty reading the same.
     static std::string defaultName (int slot) { return std::to_string (slot + 1); }
     bool hasDefaultName (int slot) const;
-    std::uint32_t colourArgb() const noexcept { return colour.getARGB(); }
     ChannelStripParams strip;
 
     // The slot's audio mode (Plugin vs Hardware) lives on the strip;
@@ -1352,8 +1350,8 @@ struct BusParams
 
 struct Bus
 {
-    juce::String name;
-    juce::Colour colour;
+    std::string name;          // UTF-8
+    std::uint32_t colour = 0;  // 0xAARRGGBB
     BusParams strip;
 };
 
@@ -1404,8 +1402,8 @@ struct Marker
 
 struct AuxLane
 {
-    juce::String name;
-    juce::Colour colour;
+    std::string name;          // UTF-8
+    std::uint32_t colour = 0;  // 0xAARRGGBB
     AuxLaneParams params;
 
     // Per-slot plugin state. Slot's audio mode (Plugin vs Hardware)

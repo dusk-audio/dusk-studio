@@ -794,7 +794,7 @@ public:
         if (trackIdx >= 0 && trackIdx < Session::kNumTracks)
         {
             const auto& track = session.track (trackIdx);
-            hash.add (track.nameUtf8()).add (track.colourArgb()).add (track.frozen.load (std::memory_order_relaxed));
+            hash.add (track.name).add (track.colour).add (track.frozen.load (std::memory_order_relaxed));
             for (const auto& r : track.regions)
                 hash.add (r.filePath().u8string()).add (r.timelineStart).add (r.lengthInSamples).add (r.sourceOffset)
                     .add (r.numChannels).add (r.fadeInSamples).add (r.fadeOutSamples).add (r.fadeInShape)
@@ -3457,8 +3457,8 @@ private:
             const auto nameBox = inner.takeLeft (std::min (ctx.s (130.0f), inner.width() * 0.5f))
                                      .reduced (ctx.s (8.0f), ctx.s (2.0f));
             nameGlyphs.add (nameFace (*ctx.fonts), clippedName (ctx, nameBox, nameFace (*ctx.fonts), 12.5f,
-                                                                dw::brighter (argb (track.colourArgb()), 0.3f),
-                                                                track.nameUtf8()));
+                                                                dw::brighter (argb (track.colour), 0.3f),
+                                                                track.name));
 
             // Read again: the buttons above may have split or undone the region.
             const auto titleBox = inner.reduced (ctx.s (8.0f), ctx.s (2.0f));

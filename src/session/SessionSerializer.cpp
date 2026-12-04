@@ -26,6 +26,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -909,16 +910,28 @@ void fsyncFile (const juce::File& path)
    #endif
 }
 
-juce::String colourToHex (juce::Colour c)
+std::string argbToHex (std::uint32_t argb)
 {
-    return juce::String::toHexString ((int) c.getARGB()).paddedLeft ('0', 8);
+    char text[9] {};
+    std::snprintf (text, sizeof (text), "%08x", static_cast<unsigned> (argb));
+    return text;
 }
 
-juce::Colour hexToColour (const juce::String& s, juce::Colour fallback)
+// Every hex digit counts and anything else is skipped, so "#ff8040" and a stray
+// space still read, and of more than eight digits the last eight win: the
+// reading every session written so far was loaded with.
+std::uint32_t hexToArgb (const std::string& s, std::uint32_t fallback)
 {
-    if (s.isEmpty()) return fallback;
-    auto v = (std::uint32_t) s.getHexValue64();
-    return juce::Colour (v);
+    if (s.empty()) return fallback;
+    std::uint64_t v = 0;
+    for (const char c : s)
+    {
+        const int digit = c >= '0' && c <= '9' ? c - '0'
+                        : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                        : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (digit >= 0) v = (v << 4) | static_cast<std::uint64_t> (digit);
+    }
+    return static_cast<std::uint32_t> (v);
 }
 
 // JSON key for each automation parameter. Stable across spec evolution -
@@ -1022,8 +1035,8 @@ juce::File resolvePortablePath (const juce::String& stored,
 JObj trackToObject (const Track& t, const juce::File& sessionDir)
 {
     JObj obj;
-    obj["name"]   = toStd (t.name);
-    obj["colour"] = toStd (colourToHex (t.colour));
+    obj["name"]   = t.name;
+    obj["colour"] = argbToHex (t.colour);
 
     if (t.pluginDescriptor.has_value())
         obj["plugin_descriptor"] = descriptorToObject (*t.pluginDescriptor);
@@ -1434,8 +1447,8 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
 JObj busToObject (const Bus& a)
 {
     JObj obj;
-    obj["name"]     = toStd (a.name);
-    obj["colour"]   = toStd (colourToHex (a.colour));
+    obj["name"]     = a.name;
+    obj["colour"]   = argbToHex (a.colour);
     obj["fader_db"] = a.strip.faderDb.load();
     obj["pan"]      = a.strip.pan.load();
     obj["mute"]     = a.strip.mute.load();
@@ -1601,7 +1614,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
 {
     if (! v.is_object()) return;
     if (auto s = json::getString (v, "name");   ! s.empty()) t.name = s;
-    if (auto s = json::getString (v, "colour"); ! s.empty()) t.colour = hexToColour (s, t.colour);
+    if (auto s = json::getString (v, "colour"); ! s.empty()) t.colour = hexToArgb (s, t.colour);
 
     t.pluginDescriptor.reset();
     if (const auto it = v.find ("plugin_descriptor");
@@ -2192,7 +2205,7 @@ void restoreBus (Bus& a, const nlohmann::json& v, double defaultRecordBpm)
 {
     if (! v.is_object()) return;
     if (auto s = json::getString (v, "name");   ! s.empty()) a.name = s;
-    if (auto s = json::getString (v, "colour"); ! s.empty()) a.colour = hexToColour (s, a.colour);
+    if (auto s = json::getString (v, "colour"); ! s.empty()) a.colour = hexToArgb (s, a.colour);
     if (json::has (v, "fader_db"))
         storeFiniteClampedFloat (a.strip.faderDb, v["fader_db"], 0.0f, -100.0f, 12.0f);
     if (json::has (v, "pan"))
@@ -2270,8 +2283,8 @@ juce::String SessionSerializer::serialize (const Session& s)
     {
         const auto& lane = s.auxLane (i);
         JObj obj;
-        obj["name"]   = toStd (lane.name);
-        obj["colour"] = toStd (colourToHex (lane.colour));
+        obj["name"]   = lane.name;
+        obj["colour"] = argbToHex (lane.colour);
         obj["return_level_db"] = lane.params.returnLevelDb.load();
         obj["mute"]            = lane.params.mute.load();
         obj["output_pair"]     = lane.params.outputPair.load();
@@ -2373,7 +2386,7 @@ juce::String SessionSerializer::serialize (const Session& s)
         JObj obj;
         obj["name"]   = toStd (m.name);
         obj["time"]   = (std::int64_t) m.timelineSamples;
-        obj["colour"] = toStd (colourToHex (m.colour));
+        obj["colour"] = argbToHex (m.colour.getARGB());
         markersArr.push_back (std::move (obj));
     }
     root["markers"] = std::move (markersArr);
@@ -2835,7 +2848,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
             const auto v = slotWithDefaults (auxDefaults, auxLanesArr, i);
             auto& lane = s.auxLane (i);
             if (auto str = json::getString (v, "name");   ! str.empty()) lane.name   = str;
-            if (auto str = json::getString (v, "colour"); ! str.empty()) lane.colour = hexToColour (str, lane.colour);
+            if (auto str = json::getString (v, "colour"); ! str.empty()) lane.colour = hexToArgb (str, lane.colour);
             if (json::has (v, "return_level_db"))
                 storeFiniteClampedFloat (lane.params.returnLevelDb, v["return_level_db"], 0.0f,
                                          ChannelStripParams::kFaderMinDb,
@@ -2959,7 +2972,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
             const auto idx = s.addMarker (json::getInt64 (v, "time", 0),
                                           juce::String (json::getString (v, "name")).substring (0, 256));
             if (auto col = json::getString (v, "colour"); ! col.empty())
-                s.getMarkers()[(size_t) idx].colour = hexToColour (col, juce::Colour (0xffe0a050));
+                s.getMarkers()[(size_t) idx].colour = juce::Colour (hexToArgb (col, 0xffe0a050));
         }
     }
     {

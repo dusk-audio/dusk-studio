@@ -301,7 +301,7 @@ public:
         {
             const auto& track = session.track (trackIdx);
             hash.add (track.midiRegions.edits()).add (track.frozen.load (std::memory_order_relaxed))
-                .add (track.nameUtf8()).add (track.colourArgb());
+                .add (track.name).add (track.colour);
         }
         auto& undo = engine.getUndoManager();
         hash.add (transport.getPlayhead()).add (transport.isPlaying())
@@ -1475,9 +1475,9 @@ private:
             const auto& track = session.track (trackIdx);
             const float x = boxes[11].right() + 16, room = boxes[12].x - x - 16;
             const float nameWidth = std::min (130.0f, room * 0.45f);
-            const auto name = track.nameUtf8();
+            const auto name = track.name;
             title ({ x, boxes[11].y, nameWidth, 36 }, name == std::to_string (trackIdx + 1) ? "Track " + name : name,
-                   dw::brighter (argb (track.colourArgb()), 0.3f));
+                   dw::brighter (argb (track.colour), 0.3f));
             if (const auto* r = region())
                 title ({ x + nameWidth + 8, boxes[11].y, room - nameWidth - 8, 36 },
                        r->label.isEmpty() ? "MIDI region" : r->label.toStdString(), argb (0xffd0d0d8));

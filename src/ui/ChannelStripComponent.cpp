@@ -257,12 +257,13 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
         auto txt = nameLabel.getText().trim();
         if (txt.isEmpty()) txt = juce::String (trackIndex + 1);
         nameLabel.setText (txt, juce::dontSendNotification);
-        if (txt == track.name) return;
+        const auto name = txt.toStdString();
+        if (name == track.name) return;
         const auto oldName = track.name;
         auto& um = engine.getUndoManager();
         um.beginNewTransaction ("Track name");
         um.perform (new ParamEditAction (
-            [&s = session, idx = trackIndex, txt]     { s.track (idx).name = txt; },
+            [&s = session, idx = trackIndex, name]    { s.track (idx).name = name; },
             [&s = session, idx = trackIndex, oldName] { s.track (idx).name = oldName; }));
     };
     addAndMakeVisible (nameLabel);
@@ -659,7 +660,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // the strip headers.
     for (int i = 0; i < ChannelStripParams::kNumBuses; ++i)
     {
-        const auto busColour = session.bus (i).colour;
+        const juce::Colour busColour (session.bus (i).colour);
         lastBusColours[(size_t) i] = busColour.getARGB();
         auto btn = std::make_unique<juce::TextButton> (juce::String (i + 1));
         btn->setClickingTogglesState (true);
@@ -1000,7 +1001,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
         if (wanted && ! track.recordArmed.load (std::memory_order_relaxed)
             && session.canArmAudioTracks() && missing != Session::kInputAvailable)
         {
-            const std::string name = track.name.toStdString();
+            const std::string name = track.name;
             const std::string message = missing == Session::kNoInputSelected
                 ? name + " has no input selected. Choose one, then arm the track again."
                 : name + " records from In " + std::to_string (missing + 1)
@@ -1263,7 +1264,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
             constexpr int kAuxNameMaxChars = 12;
             if (txt.length() > kAuxNameMaxChars)
                 txt = txt.substring (0, kAuxNameMaxChars);
-            session.auxLane (i).name = txt;
+            session.auxLane (i).name = txt.toStdString();
             lblRef.setText (txt, juce::dontSendNotification);
         };
         addAndMakeVisible (lbl);
@@ -4379,7 +4380,7 @@ void ChannelStripComponent::openEqEditorPopup()
             const auto& indices = track.strip.digitalEq.presets;
             return std::to_string (indices[0]) + "," + std::to_string (indices[1]) + "," + std::to_string (indices[2]);
         };
-        eqEditorView->trackName = [this] { return track.name.toStdString(); };
+        eqEditorView->trackName = [this] { return track.name; };
         eqEditorView->britGraphVisible = [this] { return eqEditorGraphShown; };
         eqEditorView->toggleBritGraph = [this] { eqEditorGraphShown = ! eqEditorGraphShown; };
         eqEditor = std::make_unique<imgui::DafEditorHost> (
@@ -5423,7 +5424,7 @@ public:
                 constexpr int kAuxNameMaxChars = 12;
                 if (txt.length() > kAuxNameMaxChars)
                     txt = txt.substring (0, kAuxNameMaxChars);
-                sessionRef.auxLane (i).name = txt;
+                sessionRef.auxLane (i).name = txt.toStdString();
                 lbl.setText (txt, juce::dontSendNotification);
             };
             addAndMakeVisible (il);
@@ -5465,14 +5466,14 @@ public:
 
     void timerCallback() override
     {
-        if (titleLabel.getText (false) != track.name)
+        if (titleLabel.getText (false).toStdString() != track.name)
             titleLabel.setText (track.name, juce::dontSendNotification);
 
         for (int i = 0; i < ChannelStripParams::kNumAuxSends; ++i)
         {
             auto& lbl = indexLabels[(size_t) i];
             const auto& laneName = sessionRef.auxLane (i).name;
-            if (! lbl.isBeingEdited() && lbl.getText (false) != laneName)
+            if (! lbl.isBeingEdited() && lbl.getText (false).toStdString() != laneName)
                 lbl.setText (laneName, juce::dontSendNotification);
 
             // Live value (lane in Read/Touch, setpoint in Off) so the compact
@@ -5726,7 +5727,7 @@ void ChannelStripComponent::syncShownView()
     // (e.g. an audio import auto-renames the track to the file's basename).
     // Skip while the user is mid-edit so their typed text isn't stomped.
     if (! nameLabel.isBeingEdited()
-        && nameLabel.getText (false) != track.name)
+        && nameLabel.getText (false).toStdString() != track.name)
         nameLabel.setText (track.name, juce::dontSendNotification);
 
     if (lastTrackColour != track.colour)
@@ -5742,7 +5743,7 @@ void ChannelStripComponent::syncShownView()
     {
         auto& lbl = auxIndexLabels[(size_t) i];
         const auto& laneName = session.auxLane (i).name;
-        if (! lbl.isBeingEdited() && lbl.getText (false) != laneName)
+        if (! lbl.isBeingEdited() && lbl.getText (false).toStdString() != laneName)
             lbl.setText (laneName, juce::dontSendNotification);
     }
 
@@ -5799,7 +5800,7 @@ void ChannelStripComponent::syncShownView()
     // negligible (16 strips × 4 buses).
     for (int i = 0; i < ChannelStripParams::kNumBuses; ++i)
     {
-        const auto current = session.bus (i).colour;
+        const juce::Colour current (session.bus (i).colour);
         if (current.getARGB() != lastBusColours[(size_t) i])
         {
             lastBusColours[(size_t) i] = current.getARGB();
@@ -6251,7 +6252,7 @@ void ChannelStripComponent::mouseDown (const juce::MouseEvent& e)
         Component::mouseDown (e);
 }
 
-void ChannelStripComponent::applyTrackColour (juce::Colour c)
+void ChannelStripComponent::applyTrackColour (std::uint32_t c)
 {
     if (track.colour == c) return;
     const auto oldColour = track.colour;
@@ -6314,8 +6315,7 @@ void ChannelStripComponent::showColourMenu()
     {
         if (t == trackIndex) continue;
         const auto& destTrack = session.track (t);
-        const auto label = juce::String (t + 1) + ": "
-            + (destTrack.name.isNotEmpty() ? destTrack.name : juce::String());
+        const auto label = std::to_string (t + 1) + ": " + destTrack.name;
         cloneMenu.addItem (2000 + t, label);
     }
     menu.addSubMenu ("Clone to track...", cloneMenu);
@@ -6399,7 +6399,7 @@ void ChannelStripComponent::showColourMenu()
             }
             const int idx = result - 1;
             if (idx >= 0 && idx < (int) presetCopy.size())
-                self->applyTrackColour (juce::Colour (presetCopy[(size_t) idx].second));
+                self->applyTrackColour (presetCopy[(size_t) idx].second);
         });
 }
 
@@ -7210,7 +7210,7 @@ void ChannelStripComponent::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (1.5f);
     g.setColour (juce::Colour (0xff1a1a1c));
     g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (track.colour.withAlpha (0.85f));
+    g.setColour (juce::Colour (track.colour).withAlpha (0.85f));
     g.fillRoundedRectangle (r.removeFromTop (4.0f), 2.0f);
     g.setColour (juce::Colour (0xff2a2a2e));
     g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.5f), 4.0f, 1.0f);
@@ -7394,7 +7394,7 @@ void ChannelStripComponent::paint (juce::Graphics& g)
         }
         if (meterClipLit)
         {
-            g.setColour (decltype (track.colour) (0xffff2020));
+            g.setColour (juce::Colour (0xffff2020));
             g.fillRect (inputMeterArea.withHeight (4).reduced (1, 0));
         }
     }

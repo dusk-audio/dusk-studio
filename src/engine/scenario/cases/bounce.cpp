@@ -1864,7 +1864,7 @@ std::optional<ScenarioResult> stemsRenderWhatStartNamed (ScenarioContext& ctx)
     ctx.expect (named == 1, "start() named " + std::to_string (named) + " stems, not one");
     placeRegion (ctx, kLateTrack, source, 0, kLength);
     const auto lateStem = pathOf (BounceEngine::stemOutputFile (
-        sessionFile (base), kLateTrack, ctx.session().track (kLateTrack).name.toStdString()));
+        sessionFile (base), kLateTrack, ctx.session().track (kLateTrack).name));
     held->signal();
 
     ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire)

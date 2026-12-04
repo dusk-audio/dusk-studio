@@ -505,8 +505,8 @@ private:
 
     // Without these, the strip's only repaint trigger is playhead
     // motion - renaming a track wouldn't reflect until the next play.
-    std::array<juce::String, Session::kNumTracks> lastNames;
-    std::array<juce::Colour, Session::kNumTracks> lastColours;
+    std::array<std::string, Session::kNumTracks> lastNames;
+    std::array<std::uint32_t, Session::kNumTracks> lastColours {};
     std::array<std::string, Session::kNumTracks> lastTakeBadges;
     // Regions can land with nothing announcing them, as a take committed when
     // the device stops does.
@@ -718,7 +718,7 @@ private:
     template <typename Region>
     auto regionAccent (int track, const Region& region) const
     {
-        return region.customColour.isTransparent() ? session.track (track).colour : region.customColour;
+        return region.customColour.isTransparent() ? juce::Colour (session.track (track).colour) : region.customColour;
     }
 
     // For an edit that leaves every region at its index. The undo history as

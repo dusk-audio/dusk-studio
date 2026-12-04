@@ -721,7 +721,7 @@ TEST_CASE ("SessionSerializer round-trips the mixer", "[session][serializer]")
 
     auto& aux = a.auxLane (2);
     aux.name = "Plate";
-    aux.colour = juce::Colour (0xff3050b0);
+    aux.colour = 0xff3050b0u;
     aux.params.returnLevelDb.store (-6.0f);
     aux.params.mute.store (true);
     aux.params.outputPair.store (3);
@@ -754,7 +754,7 @@ TEST_CASE ("SessionSerializer round-trips the mixer", "[session][serializer]")
 
     const auto& auxB = b->auxLane (2);
     CHECK (auxB.name == "Plate");
-    CHECK (auxB.colour == juce::Colour (0xff3050b0));
+    CHECK (auxB.colour == 0xff3050b0u);
     CHECK_THAT (auxB.params.returnLevelDb.load(), WithinAbs (-6.0f, 1.0e-6f));
     CHECK (auxB.params.mute.load());
     CHECK (auxB.params.outputPair.load() == 3);

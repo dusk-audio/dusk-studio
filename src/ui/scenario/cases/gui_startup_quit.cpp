@@ -1231,9 +1231,9 @@ std::optional<ScenarioResult> runStartupNewCreates (GuiHost& host, ScenarioConte
             const auto& track = got.track (i);
             if (! ctx.expect (track.name == want.name && track.colour == want.colour
                                   && track.mode.load() == want.mode.load(),
-                              what + ": track " + std::to_string (i + 1) + " is '" + track.name.toStdString()
+                              what + ": track " + std::to_string (i + 1) + " is '" + track.name
                                   + "' in mode " + std::to_string (track.mode.load()) + ", the template's is '"
-                                  + want.name.toStdString() + "' in mode " + std::to_string (want.mode.load())))
+                                  + want.name + "' in mode " + std::to_string (want.mode.load())))
                 return;
         }
     };

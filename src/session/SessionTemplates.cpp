@@ -1,4 +1,5 @@
 #include "SessionTemplates.h"
+#include "../foundation/Argb.h"
 
 #include <algorithm>
 
@@ -71,9 +72,8 @@ void stampDefaults (Session& s, int firstFallbackTrack)
     for (int i = firstFallbackTrack; i < Session::kNumTracks; ++i)
     {
         auto& t = s.track (i);
-        t.name = juce::String (i + 1);
-        t.colour = juce::Colour::fromHSV (
-            i / (float) Session::kNumTracks, 0.45f, 0.75f, 1.0f);
+        t.name = Track::defaultName (i);
+        t.colour = dusk::argb::fromHsv (i / (float) Session::kNumTracks, 0.45f, 0.75f, 1.0f);
         t.mode.store ((int) Track::Mode::Mono, std::memory_order_relaxed);
     }
 }
@@ -86,7 +86,7 @@ void applyTrackTemplate (Session& s, const TrackTemplate (&entries)[N])
     {
         auto& t = s.track (i);
         t.name = entries[(size_t) i].name;
-        t.colour = juce::Colour (entries[(size_t) i].argb);
+        t.colour = entries[(size_t) i].argb;
         t.mode.store (entries[(size_t) i].mode, std::memory_order_relaxed);
     }
     stampDefaults (s, n);
