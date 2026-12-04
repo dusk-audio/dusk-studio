@@ -1269,17 +1269,8 @@ if(DUSK_PLUGINS_PATH)
         dusk_multi_q_digital_dsp
         dusk_daf_tape_machine_2
         dusk_daf_multi_comp_2)
-    # MasterBus and its A/B test take the same Tube EQ path as the app.
-    if(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK)
-        target_compile_definitions(dusk-studio-tests PRIVATE DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK=1)
-    endif()
 
-    # projucer-shim satisfies TubeEQProcessor.h's `#include <JuceHeader.h>`
-    # (the donor EQ under A/B test in tube_multiq_ab.cpp); the shim pulls in a
-    # few JUCE modules the base test link is missing, added below.
     target_include_directories(dusk-studio-tests SYSTEM PRIVATE
-        "${CMAKE_SOURCE_DIR}/external/projucer-shim"
-        "${DUSK_PLUGINS_PATH}/plugins/shared"
         "${DUSKSTUDIO_DONOR_SHARED_DIR}"
         "${DUSK_PLUGINS_PATH}/plugins/shared/AnalogEmulation"
         "${DUSK_PLUGINS_PATH}/plugins/multi-q"
@@ -1288,12 +1279,6 @@ if(DUSK_PLUGINS_PATH)
         "${DUSK_PLUGINS_PATH}/plugins/multi-comp"
         "${DUSKSTUDIO_DONOR_DSP_DIR}"
         "${DUSK_PLUGINS_PATH}/plugins/TapeMachine")
-
-    # Modules referenced only transitively by the projucer-shim umbrella header.
-    target_link_libraries(dusk-studio-tests PRIVATE
-        juce::juce_data_structures
-        juce::juce_events
-        juce::juce_gui_extra)
 
     target_compile_definitions(dusk-studio-tests PRIVATE DUSKSTUDIO_HAS_DUSK_DSP=1)
 endif()

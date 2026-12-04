@@ -333,7 +333,8 @@ TEST_CASE ("Comp stage: the master's compressor in or out leaves its timing alon
         }
         position[engaged ? 1 : 0] = peakAt (L);
     }
-    CHECK (position[0] == 6 * kBlock + 11 + latency + probe.getTapeLatencySamples());
+    CHECK (position[0] == 6 * kBlock + 11 + probe.getOversamplingLatencySamples() + latency
+                          + probe.getTapeLatencySamples());
     CHECK (position[1] == position[0]);
 }
 

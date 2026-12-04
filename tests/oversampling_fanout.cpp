@@ -25,8 +25,10 @@ using duskstudio::ChannelStrip;
 // Run at 2x or 4x, those harmonics sit below the raised Nyquist and the
 // downsampler removes them, so the folded tones fall away. That drop is what
 // shows the factor reached the stage, and the unit's own oversampler's
-// reported latency that it took the factor. The compressors are Multi-Comp 2
-// at its own 2x whatever the factor, which they read back.
+// reported latency that it took the factor. The master EQ's core never runs
+// below 88.2 kHz inside, so at 48 kHz it is already at 2x at 1x and only 4x
+// raises it. The compressors are Multi-Comp 2 at its own 2x whatever the
+// factor, which they read back.
 
 namespace
 {
@@ -165,20 +167,22 @@ TEST_CASE ("Effect oversampling raises the channel EQ rate", "[oversampling]")
 
 TEST_CASE ("Effect oversampling raises the master EQ rate", "[oversampling]")
 {
-    const double native = masterEqFolded (1);
-    CAPTURE (native);
-    REQUIRE (native > -90.0);
+    const double atOne = masterEqFolded (1);
+    CAPTURE (atOne);
+    REQUIRE (atOne < -100.0);
+    REQUIRE_THAT (masterEqFolded (2), WithinAbs (atOne, 0.5));
+    const double atFour = masterEqFolded (4);
+    CAPTURE (atFour);
+    REQUIRE (atFour - atOne < -20.0);
 
+    // The 2x round trip with its midrange padding, at 1x and 2x alike, and
+    // the 4x one; both come to whole samples.
     for (const int factor : { 1, 2, 4 })
     {
         CAPTURE (factor);
         duskstudio::MasterBus master;
         master.prepare (kSr, kBlock, factor);
-        REQUIRE (master.getOversamplingLatencySamples() == expectedLatency (factor));
-        if (factor == 1) continue;
-        const double folded = masterEqFolded (factor);
-        CAPTURE (folded);
-        REQUIRE (folded - native < -30.0);
+        REQUIRE (master.getOversamplingLatencySamples() == 69);
     }
 }
 

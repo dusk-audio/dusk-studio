@@ -42,14 +42,9 @@ function(duskstudio_channel_eq_ui out plugin_dir)
 
 ]=])
 
-    string(FIND "${source}" "    void drawRackHeader(ImDrawList* dl, int mode, float winW)" rack)
-    if(rack GREATER_EQUAL 0)
-        duskstudio_replace_channel_eq_text("        setGeometryConstraints(kMinWidth, kMinHeight, false);\n" "")
-        duskstudio_replace_channel_eq_section("    void drawRackHeader(ImDrawList* dl, int mode, float winW)"
-            "    void drawBritishHeader(ImDrawList* dl)" "")
-    else()
-        duskstudio_replace_channel_eq_text("        setGeometryConstraints(624, 408, false);\n" "")
-    endif()
+    duskstudio_replace_channel_eq_text("        setGeometryConstraints(kMinWidth, kMinHeight, false);\n" "")
+    duskstudio_replace_channel_eq_section("    void drawRackHeader(ImDrawList* dl, int mode, float winW)"
+        "    void drawBritishHeader(ImDrawList* dl)" "")
 
     duskstudio_replace_channel_eq_text([=[            values[i] = kMqParams[i].def;]=] [=[            values[i] = kMqParams[i].def;
         values[mqidx::enabled(3)] = values[mqidx::enabled(5)] = 0.f;]=])

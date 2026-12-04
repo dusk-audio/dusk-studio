@@ -1483,6 +1483,10 @@ struct TapeParams
     std::atomic<float> progHfTrimDb   { 0.0f };    // -24..+24
     std::atomic<float> reproSubBellDb { 0.0f };    // -12..+12
     std::atomic<float> progLfTrimDb   { 0.0f };    // -24..+24
+    std::atomic<float> playbackTrimDb    { 0.0f }; // -12..+12
+    std::atomic<float> sustainPresenceDb { 0.0f }; // -24..+24
+    std::atomic<float> sustainUpperMidDb { 0.0f }; // -24..+24
+    std::atomic<float> sustainAirDb      { 0.0f }; // -24..+24
 };
 
 struct MasterBusParams

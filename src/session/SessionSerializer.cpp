@@ -2422,6 +2422,10 @@ juce::String SessionSerializer::serialize (const Session& s)
         tape["prog_hf_trim_db"]   = t.progHfTrimDb.load();
         tape["repro_sub_bell_db"] = t.reproSubBellDb.load();
         tape["prog_lf_trim_db"]   = t.progLfTrimDb.load();
+        tape["playback_trim_db"]     = t.playbackTrimDb.load();
+        tape["sustain_presence_db"]  = t.sustainPresenceDb.load();
+        tape["sustain_upper_mid_db"] = t.sustainUpperMidDb.load();
+        tape["sustain_air_db"]       = t.sustainAirDb.load();
         master["tape"] = std::move (tape);
     }
 
@@ -3024,6 +3028,10 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
             t.progHfTrimDb.store   (tapeFloat ("prog_hf_trim_db",    0.0f, -24.0f, 24.0f));
             t.reproSubBellDb.store (tapeFloat ("repro_sub_bell_db",  0.0f, -12.0f, 12.0f));
             t.progLfTrimDb.store   (tapeFloat ("prog_lf_trim_db",    0.0f, -24.0f, 24.0f));
+            t.playbackTrimDb.store    (tapeFloat ("playback_trim_db",     0.0f, -12.0f, 12.0f));
+            t.sustainPresenceDb.store (tapeFloat ("sustain_presence_db",  0.0f, -24.0f, 24.0f));
+            t.sustainUpperMidDb.store (tapeFloat ("sustain_upper_mid_db", 0.0f, -24.0f, 24.0f));
+            t.sustainAirDb.store      (tapeFloat ("sustain_air_db",       0.0f, -24.0f, 24.0f));
 
             // Sessions written before the "tape" object carry the settings in
             // the legacy plugin-state blob. Migrate once; the next save drops

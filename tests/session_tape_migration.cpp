@@ -194,6 +194,10 @@ TEST_CASE ("SessionSerializer round-trips every Tape Machine 2 control", "[sessi
     t.progHfTrimDb.store (-1.25f);
     t.reproSubBellDb.store (4.0f);
     t.progLfTrimDb.store (-3.5f);
+    t.playbackTrimDb.store (-2.5f);
+    t.sustainPresenceDb.store (5.5f);
+    t.sustainUpperMidDb.store (-6.25f);
+    t.sustainAirDb.store (8.0f);
     REQUIRE (SessionSerializer::save (s, target));
 
     Session b;
@@ -217,12 +221,32 @@ TEST_CASE ("SessionSerializer round-trips every Tape Machine 2 control", "[sessi
     REQUIRE_THAT (r.progHfTrimDb.load(),   WithinAbs (-1.25f, 1.0e-5f));
     REQUIRE_THAT (r.reproSubBellDb.load(), WithinAbs (4.0f, 1.0e-5f));
     REQUIRE_THAT (r.progLfTrimDb.load(),   WithinAbs (-3.5f, 1.0e-5f));
+    REQUIRE_THAT (r.playbackTrimDb.load(),    WithinAbs (-2.5f, 1.0e-5f));
+    REQUIRE_THAT (r.sustainPresenceDb.load(), WithinAbs (5.5f, 1.0e-5f));
+    REQUIRE_THAT (r.sustainUpperMidDb.load(), WithinAbs (-6.25f, 1.0e-5f));
+    REQUIRE_THAT (r.sustainAirDb.load(),      WithinAbs (8.0f, 1.0e-5f));
+
+    SECTION ("a session saved before Tape Machine 2 1.0.14 loads its calibration at neutral")
+    {
+        const juce::String older =
+            "{\"version\":14,\"master\":{\"tape\":{\"speed\":2,\"prog_lf_trim_db\":1.5}}}";
+        REQUIRE (target.replaceWithText (older));
+
+        REQUIRE (SessionSerializer::load (b, target));
+        REQUIRE (r.speed.load() == 2);
+        REQUIRE_THAT (r.progLfTrimDb.load(),      WithinAbs (1.5f, 1.0e-5f));
+        REQUIRE_THAT (r.playbackTrimDb.load(),    WithinAbs (0.0f, 1.0e-5f));
+        REQUIRE_THAT (r.sustainPresenceDb.load(), WithinAbs (0.0f, 1.0e-5f));
+        REQUIRE_THAT (r.sustainUpperMidDb.load(), WithinAbs (0.0f, 1.0e-5f));
+        REQUIRE_THAT (r.sustainAirDb.load(),      WithinAbs (0.0f, 1.0e-5f));
+    }
 
     SECTION ("out-of-range values clamp to the plug-in's ranges")
     {
         const juce::String wild =
             "{\"version\":7,\"master\":{\"tape\":{\"speed\":9,\"eq_standard\":2,"
-            "\"head_width\":5,\"repro_lf_db\":40,\"lowpass_q\":0.1}}}";
+            "\"head_width\":5,\"repro_lf_db\":40,\"lowpass_q\":0.1,"
+            "\"playback_trim_db\":30,\"sustain_air_db\":-99}}}";
         REQUIRE (target.replaceWithText (wild));
 
         Session c;
@@ -232,5 +256,7 @@ TEST_CASE ("SessionSerializer round-trips every Tape Machine 2 control", "[sessi
         REQUIRE (c.master().tape.headWidth.load() == 2);
         REQUIRE_THAT (c.master().tape.reproLfDb.load(), WithinAbs (12.0f, 1.0e-5f));
         REQUIRE_THAT (c.master().tape.lowpassQ.load(),  WithinAbs (0.5f, 1.0e-5f));
+        REQUIRE_THAT (c.master().tape.playbackTrimDb.load(), WithinAbs (12.0f, 1.0e-5f));
+        REQUIRE_THAT (c.master().tape.sustainAirDb.load(),   WithinAbs (-24.0f, 1.0e-5f));
     }
 }

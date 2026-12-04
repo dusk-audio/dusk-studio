@@ -1,12 +1,8 @@
 #include "MasterBus.h"
 #include "../foundation/Decibels.h"
 #include "../foundation/ScopedNoDenormals.h"
-#if DUSKSTUDIO_HAS_DUSK_DSP && ! DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
- #include <daf-plugin/MultiQParams.hpp>
-#endif
 #include <algorithm>
 #include <cmath>
-#include <iterator>
 
 namespace duskstudio
 {
@@ -65,36 +61,22 @@ void MasterBus::prepare (double sampleRate, int blockSize, int oversamplingFacto
     }
 
     const int bsClamped = std::max (1, blockSize);
-    #if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
+    // The core never runs below 88.2 kHz inside (2x at 44.1 and 48 kHz), so
+    // Off and 2x are one rate there and the delay is the same at both.
     const int eqMode = oversamplingFactor == 4 ? 2 : oversamplingFactor == 2 ? 1 : 0;
     tubeEQ.prepare (sampleRate, bsClamped, 2);
     tubeEQ.setOversampling (eqMode);
     osLatencySamples = static_cast<int> (std::lround (tubeEQ.oversamplingDelay (eqMode)));
-    eqNeedsReset = false;
+    eqMix.reset (sampleRate, 0.020);
+    eqMixPrimed = false;
+    eqMissedInput = false;
     eqHoldSamples = 0;
-    eqHeldDryL.resize (static_cast<std::size_t> (osLatencySamples));
-    eqHeldDryR.resize (static_cast<std::size_t> (osLatencySamples));
-    const int maxEqDelay = osLatencySamples;
-    #else
-    currentOxFactor = (oversamplingFactor == 2 || oversamplingFactor == 4)
-                       ? oversamplingFactor : 1;
-    oversampler.setFactor (currentOxFactor);
-    oversampler.prepare (bsClamped);
-    osLatencySamples = (currentOxFactor > 1)
-        ? std::min (kMaxOsLatency, (int) std::lround (oversampler.latency()))
-        : 0;
-    prevWrapActive = false;
-    const int maxEqDelay = kMaxOsLatency;
+    eqMaxBlock = bsClamped;
+    eqDryL.resize (static_cast<std::size_t> (eqMaxBlock));
+    eqDryR.resize (static_cast<std::size_t> (eqMaxBlock));
 
-    const double prepSr = sampleRate * (double) currentOxFactor;
-    const int    prepBs = bsClamped * currentOxFactor;
-
-    tubeEQ.prepare (prepSr, prepBs, 2);
-    tubeEQ.reset();
-    #endif
-
-    osSkipDelayL.setMaximumDelayInSamples (maxEqDelay);
-    osSkipDelayR.setMaximumDelayInSamples (maxEqDelay);
+    osSkipDelayL.setMaximumDelayInSamples (osLatencySamples);
+    osSkipDelayR.setMaximumDelayInSamples (osLatencySamples);
     osSkipDelayL.setDelay (osLatencySamples);
     osSkipDelayR.setDelay (osLatencySamples);
 
@@ -107,7 +89,7 @@ void MasterBus::prepare (double sampleRate, int blockSize, int oversamplingFacto
 }
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
-void MasterBus::updateEqParameters (bool enabled) noexcept
+void MasterBus::updateEqParameters() noexcept
 {
     if (paramsRef == nullptr) return;
 
@@ -120,83 +102,83 @@ void MasterBus::updateEqParameters (bool enabled) noexcept
     p.hfBoostBandwidth = paramsRef->eqHfBoostBandwidth.load (std::memory_order_relaxed);
     p.hfAttenGain      = paramsRef->eqHfAtten.load (std::memory_order_relaxed);
     p.hfAttenFreq      = paramsRef->eqHfAttenFreq.load (std::memory_order_relaxed);
-    const bool midIn   = paramsRef->eqMidIn.load (std::memory_order_relaxed);
     p.midEnabled       = paramsRef->eqMidEnabled.load (std::memory_order_relaxed);
-   #if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
-    p.midIn            = midIn;
-   #else
-    p.midEnabled       = p.midEnabled && midIn;
-   #endif
+    p.midIn            = paramsRef->eqMidIn.load (std::memory_order_relaxed);
     p.midLowFreq       = paramsRef->eqMidLowFreq.load (std::memory_order_relaxed);
     p.midLowPeak       = paramsRef->eqMidLowPeak.load (std::memory_order_relaxed);
     p.midDipFreq       = paramsRef->eqMidDipFreq.load (std::memory_order_relaxed);
     p.midDip           = paramsRef->eqMidDip.load (std::memory_order_relaxed);
     p.midHighFreq      = paramsRef->eqMidHighFreq.load (std::memory_order_relaxed);
     p.midHighPeak      = paramsRef->eqMidHighPeak.load (std::memory_order_relaxed);
-   #if ! DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
-    // The original core takes raw Hz, while the editor shows detent positions.
-    const auto detent = [] (float hz, const auto& choices)
-    {
-        return *std::min_element (std::begin (choices), std::end (choices),
-            [hz] (float a, float b) { return std::abs (a - hz) < std::abs (b - hz); });
-    };
-    p.midLowFreq       = detent (p.midLowFreq, mqp::kMidLowHz);
-    p.midDipFreq       = detent (p.midDipFreq, mqp::kMidDipHz);
-    p.midHighFreq      = detent (p.midHighFreq, mqp::kMidHighHz);
-   #endif
     p.inputGain  = 0.0f;
     p.outputGain = paramsRef->eqOutputGainDb.load (std::memory_order_relaxed);
-    p.tubeDrive  = 0.02f;
-    p.bypass     = ! enabled;
+    p.tubeDrive  = kTubeDrive;
     tubeEQ.setParameters (p);
 }
 
-  #if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
 void MasterBus::processTubeEq (float* left, float* right, int numSamples, bool enabled) noexcept
 {
-    if (! enabled)
+    const float target = enabled ? 1.0f : 0.0f;
+    if (! eqMixPrimed)
     {
-        eqNeedsReset = true;
-        for (int i = 0; i < numSamples; ++i)
-        {
-            osSkipDelayL.pushSample (left[i]);
-            osSkipDelayR.pushSample (right[i]);
-            left[i] = osSkipDelayL.popSample();
-            right[i] = osSkipDelayR.popSample();
-        }
-        return;
+        eqMix.setCurrentAndTargetValue (target);
+        eqMixPrimed = true;
     }
+    eqMix.setTargetValue (target);
 
-    if (eqNeedsReset)
+    const bool blending = eqMix.isSmoothing();
+    const bool runEq = enabled || blending;
+    if (! runEq)
+        eqMissedInput = true;
+    else if (eqMissedInput)
     {
         tubeEQ.reset();
-        eqNeedsReset = false;
+        eqMissedInput = false;
         eqHoldSamples = osLatencySamples;
     }
+    if (runEq)
+        updateEqParameters();
 
-    const int hold = std::min (numSamples, eqHoldSamples);
-    eqHoldSamples -= hold;
-    for (int i = 0; i < hold; ++i)
+    for (int offset = 0; offset < numSamples; offset += eqMaxBlock)
     {
-        osSkipDelayL.pushSample (left[i]);
-        osSkipDelayR.pushSample (right[i]);
-        eqHeldDryL[static_cast<std::size_t> (i)] = osSkipDelayL.popSample();
-        eqHeldDryR[static_cast<std::size_t> (i)] = osSkipDelayR.popSample();
+        const int n = std::min (eqMaxBlock, numSamples - offset);
+        float* l = left + offset;
+        float* r = right + offset;
+        float* dryL = eqDryL.data();
+        float* dryR = eqDryR.data();
+        for (int i = 0; i < n; ++i)
+        {
+            osSkipDelayL.pushSample (l[i]);
+            osSkipDelayR.pushSample (r[i]);
+            dryL[i] = osSkipDelayL.popSample();
+            dryR[i] = osSkipDelayR.popSample();
+        }
+
+        if (! runEq)
+        {
+            std::copy_n (dryL, n, l);
+            std::copy_n (dryR, n, r);
+            continue;
+        }
+
+        float* channels[] { l, r };
+        tubeEQ.process (channels, 2, n);
+
+        const int hold = std::min (n, eqHoldSamples);
+        eqHoldSamples -= hold;
+        if (hold > 0 || blending)
+        {
+            std::copy_n (dryL, hold, l);
+            std::copy_n (dryR, hold, r);
+            for (int i = hold; i < n; ++i)
+            {
+                const float g = eqMix.getNextValue();
+                l[i] = dryL[i] * (1.0f - g) + l[i] * g;
+                r[i] = dryR[i] * (1.0f - g) + r[i] * g;
+            }
+        }
     }
-    for (int i = hold; i < numSamples; ++i)
-    {
-        osSkipDelayL.pushSample (left[i]);
-        osSkipDelayR.pushSample (right[i]);
-        osSkipDelayL.popSample();
-        osSkipDelayR.popSample();
-    }
-    updateEqParameters (true);
-    float* channels[] { left, right };
-    tubeEQ.process (channels, 2, numSamples);
-    std::copy_n (eqHeldDryL.begin(), hold, left);
-    std::copy_n (eqHeldDryR.begin(), hold, right);
 }
-  #endif
 #endif
 
 void MasterBus::processInPlace (float* L, float* R, int numSamples) noexcept
@@ -228,53 +210,7 @@ void MasterBus::processInPlace (float* L, float* R, int numSamples) noexcept
     const bool compOn = paramsRef != nullptr
                      && paramsRef->compEnabled.load (std::memory_order_relaxed);
 
-    #if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
     processTubeEq (L, R, numSamples, eqOn);
-    #else
-    updateEqParameters (eqOn);
-    const bool wrapActive = currentOxFactor > 1 && eqOn;
-    if (wrapActive && ! prevWrapActive)
-        oversampler.reset();
-    prevWrapActive = wrapActive;
-
-    if (wrapActive)
-    {
-        // Keep the skip ring warm (see header) - push the pre-wrap signal,
-        // discard the pops.
-        if (osLatencySamples > 0)
-        {
-            for (int i = 0; i < numSamples; ++i)
-            {
-                osSkipDelayL.pushSample (L[i]);  osSkipDelayL.popSample();
-                osSkipDelayR.pushSample (R[i]);  osSkipDelayR.popSample();
-            }
-        }
-
-        // Oversampled path. Wrap the TubeEQ inside the up/down so its
-        // saturation is band-limited before downsampling. It was prepped at
-        // oversampled rate / block size in prepare().
-        auto up = oversampler.processSamplesUp (L, R, numSamples);
-        float* eqPtrs[2] = { up.L, up.R };
-        tubeEQ.process (eqPtrs, 2, up.numSamples);
-        oversampler.processSamplesDown (L, R, numSamples);
-    }
-    else if (eqOn)
-    {
-        // Native-rate path (factor == 1). The tube EQ has no block-size limit.
-        float* eqPtrs[2] = { L, R };
-        tubeEQ.process (eqPtrs, 2, numSamples);
-    }
-    else if (currentOxFactor > 1 && osLatencySamples > 0)
-    {
-        // EQ bypassed -> oversampler skipped. Delay by its latency so the
-        // master's latency stays invariant to the EQ toggle.
-        for (int i = 0; i < numSamples; ++i)
-        {
-            osSkipDelayL.pushSample (L[i]);  L[i] = osSkipDelayL.popSample();
-            osSkipDelayR.pushSample (R[i]);  R[i] = osSkipDelayR.popSample();
-        }
-    }
-    #endif
 
     if (paramsRef != nullptr && (compOn || compAlign.compressorRunning() || busComp.editorOpen()))
         busComp.pushParameters (paramsRef->comp, true, 0);

@@ -1,181 +1,23 @@
 #include <catch2/catch_test_macros.hpp>
-
-#if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "../src/dsp/MasterBus.h"
-#else
-#include <TubeEQProcessor.h>
-#include <random>
-#endif
 
 #include <core/MultiQTube.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
-#if ! DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
-// MultiQTube.hpp claims to be a verbatim, framework-free transcription of
-// TubeEQProcessor.h (same magic numbers, same sample-level op order). MasterBus
-// swaps the JUCE TubeEQProcessor for the core, so this pins the swap as null:
-// identical parameter surface driven through both, measured against a ~1e-6
-// bound. The Parameters structs are field-identical, so one templated builder
-// fills both.
-namespace
+TEST_CASE ("MasterBus plays the Multi-Q 2 Tube core and its delay while bypassed", "[tube][ab]")
 {
-constexpr double kSampleRate = 48000.0;
-constexpr int    kBlock      = 512;
-constexpr int    kBlocks     = 40;
-constexpr int    kTotal      = kBlock * kBlocks;   // 20480 samples
-constexpr int    kWarmup     = kBlock * 16;        // 8192 samples before measuring
-constexpr double kPi         = 3.14159265358979323846;
-
-// Deterministic stereo excitation: log sine sweep + periodic impulses + noise.
-// L and R differ (offset phase + independent noise) so the per-channel HF
-// inductor state and transformer paths are genuinely exercised.
-void makeInput (std::vector<float>& L, std::vector<float>& R)
-{
-    L.assign ((size_t) kTotal, 0.0f);
-    R.assign ((size_t) kTotal, 0.0f);
-
-    std::mt19937 rng (0x54554245u);   // "TUBE"
-    std::uniform_real_distribution<float> noise (-1.0f, 1.0f);
-
-    const double f0 = 50.0, f1 = 15000.0;
-    const double logRatio = std::log (f1 / f0);
-
-    double phaseL = 0.0, phaseR = 1.3;
-    for (int n = 0; n < kTotal; ++n)
-    {
-        const double t = (double) n / (double) kTotal;
-        const double freq = f0 * std::exp (logRatio * t);
-        const double dphase = 2.0 * kPi * freq / kSampleRate;
-        phaseL += dphase;
-        phaseR += dphase;
-
-        float l = 0.30f * (float) std::sin (phaseL) + 0.10f * noise (rng);
-        float r = 0.30f * (float) std::sin (phaseR) + 0.10f * noise (rng);
-        if ((n % 4096) == 0) { l += 0.5f; r -= 0.5f; }
-
-        L[(size_t) n] = l;
-        R[(size_t) n] = r;
-    }
-}
-
-// The two Parameters structs share every field name, so one template fills both.
-template <typename P>
-P makeParams (float lfBoost, float lfBoostFreq, float lfAtten,
-              float hfBoost, float hfBoostFreq, float hfBw,
-              float hfAtten, float hfAttenFreq,
-              bool midEnabled, float midLowPeak, float midDip, float midHighPeak,
-              float outGain, float tubeDrive)
-{
-    P p {};
-    p.lfBoostGain      = lfBoost;
-    p.lfBoostFreq      = lfBoostFreq;
-    p.lfAttenGain      = lfAtten;
-    p.hfBoostGain      = hfBoost;
-    p.hfBoostFreq      = hfBoostFreq;
-    p.hfBoostBandwidth = hfBw;
-    p.hfAttenGain      = hfAtten;
-    p.hfAttenFreq      = hfAttenFreq;
-    p.midEnabled       = midEnabled;
-    p.midLowFreq  = 500.0f;  p.midLowPeak  = midLowPeak;
-    p.midDipFreq  = 700.0f;  p.midDip      = midDip;
-    p.midHighFreq = 3000.0f; p.midHighPeak = midHighPeak;
-    p.inputGain   = 0.0f;
-    p.outputGain  = outGain;
-    p.tubeDrive   = tubeDrive;
-    p.bypass      = false;
-    return p;
-}
-
-void runTube (const TubeEQProcessor::Parameters& p,
-              const std::vector<float>& Lin, const std::vector<float>& Rin,
-              std::vector<float>& Lout, std::vector<float>& Rout)
-{
-    TubeEQProcessor eq;
-    eq.prepare (kSampleRate, kBlock, 2);
-    eq.setParameters (p);
-
-    Lout.assign ((size_t) kTotal, 0.0f);
-    Rout.assign ((size_t) kTotal, 0.0f);
-
-    juce::AudioBuffer<float> buf (2, kBlock);
-    for (int off = 0; off < kTotal; off += kBlock)
-    {
-        const int n = std::min (kBlock, kTotal - off);
-        for (int i = 0; i < n; ++i)
-        {
-            buf.setSample (0, i, Lin[(size_t) (off + i)]);
-            buf.setSample (1, i, Rin[(size_t) (off + i)]);
-        }
-        buf.setSize (2, n, true, false, true);
-        eq.process (buf);
-        for (int i = 0; i < n; ++i)
-        {
-            Lout[(size_t) (off + i)] = buf.getSample (0, i);
-            Rout[(size_t) (off + i)] = buf.getSample (1, i);
-        }
-        buf.setSize (2, kBlock, true, false, true);
-    }
-}
-
-void runMultiQ (const duskaudio::MultiQTube::Parameters& p,
-                const std::vector<float>& Lin, const std::vector<float>& Rin,
-                std::vector<float>& Lout, std::vector<float>& Rout,
-                int& latencyOut)
-{
-    duskaudio::MultiQTube eq;
-    eq.prepare (kSampleRate, kBlock, 2);   // no setOversampling → 1x, matching
-                                            // MasterBus (its own wrap does OS)
-    eq.setParameters (p);
-    latencyOut = (int) std::lround (eq.oversamplingDelay (0));
-
-    Lout.assign ((size_t) kTotal, 0.0f);
-    Rout.assign ((size_t) kTotal, 0.0f);
-
-    for (int off = 0; off < kTotal; off += kBlock)
-    {
-        const int n = std::min (kBlock, kTotal - off);
-        float* ch[2] = { Lout.data() + off, Rout.data() + off };
-        for (int i = 0; i < n; ++i)
-        {
-            ch[0][i] = Lin[(size_t) (off + i)];
-            ch[1][i] = Rin[(size_t) (off + i)];
-        }
-        eq.process (ch, 2, n);
-    }
-}
-
-struct DiffResult { float maxAbs; bool finite; };
-
-DiffResult measure (const std::vector<float>& aL, const std::vector<float>& aR,
-                    const std::vector<float>& bL, const std::vector<float>& bR)
-{
-    float maxAbs = 0.0f;
-    bool  finite = true;
-    for (int n = kWarmup; n < kTotal; ++n)
-    {
-        const float dl = aL[(size_t) n] - bL[(size_t) n];
-        const float dr = aR[(size_t) n] - bR[(size_t) n];
-        if (! std::isfinite (aL[(size_t) n]) || ! std::isfinite (aR[(size_t) n]) ||
-            ! std::isfinite (bL[(size_t) n]) || ! std::isfinite (bR[(size_t) n]))
-            finite = false;
-        maxAbs = std::max (maxAbs, std::max (std::abs (dl), std::abs (dr)));
-    }
-    return { maxAbs, finite };
-}
-} // namespace
-#endif
-
-TEST_CASE ("TubeEQProcessor vs MultiQTube A/B parity", "[tube][ab]")
-{
-#if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
-    static constexpr int kBlock = 32;
+    // In, out for long enough that its 20 ms fade completes and the core
+    // stops, and in again: the core is reset and plays after its own delay
+    // and a fade. Compared where no fade is running.
+    static constexpr int kBlock = 64;
     static constexpr int kOff = 8 * kBlock;
-    static constexpr int kOn = 12 * kBlock;
-    static constexpr int kTotal = 24 * kBlock;
+    static constexpr int kOn = kOff + 64 * kBlock;
+    static constexpr int kTotal = kOn + 64 * kBlock;
 
     std::vector<float> inL (kTotal), inR (kTotal);
     for (int i = 0; i < kTotal; ++i)
@@ -199,7 +41,7 @@ TEST_CASE ("TubeEQProcessor vs MultiQTube A/B parity", "[tube][ab]")
             auto refParams = reference.getParameters();
             refParams.midEnabled = mode != 0;
             refParams.midIn = mode != 2;
-            refParams.tubeDrive = 0.02f;
+            refParams.tubeDrive = duskstudio::MasterBus::kTubeDrive;
             refParams.lfBoostGain = 4.0f;
             refParams.outputGain = -1.5f;
             refParams.midLowFreq = 700.0f;
@@ -226,6 +68,7 @@ TEST_CASE ("TubeEQProcessor vs MultiQTube A/B parity", "[tube][ab]")
             master.prepare (rate, kBlock, 1 << mode);
             REQUIRE (master.getOversamplingLatencySamples() == latency);
             const int tapeDelay = master.getTapeLatencySamples();
+            const int fade = static_cast<int> (std::floor (0.020 * rate));
 
             auto refL = inL;
             auto refR = inR;
@@ -248,8 +91,11 @@ TEST_CASE ("TubeEQProcessor vs MultiQTube A/B parity", "[tube][ab]")
 
             for (int i = 0; i < kTotal; ++i)
             {
+                const bool wet = i < kOff || i >= kOn + latency + fade;
+                const bool dry = i >= kOff + fade && i < kOn + latency;
+                if (! wet && ! dry)
+                    continue;
                 CAPTURE (i);
-                const bool dry = i >= kOff && i < kOn + latency;
                 const auto source = static_cast<std::size_t> (dry ? i - latency : i);
                 const auto output = static_cast<std::size_t> (i + tapeDelay);
                 using Catch::Matchers::WithinAbs;
@@ -258,53 +104,223 @@ TEST_CASE ("TubeEQProcessor vs MultiQTube A/B parity", "[tube][ab]")
             }
         }
     }
-#else
-    std::vector<float> Lin, Rin;
-    makeInput (Lin, Rin);
+}
 
-    struct Case { const char* name;
-                  float lfBoost, lfBoostFreq, lfAtten,
-                        hfBoost, hfBoostFreq, hfBw, hfAtten, hfAttenFreq;
-                  bool  midEnabled; float midLowPeak, midDip, midHighPeak,
-                        outGain, tubeDrive; };
+TEST_CASE ("The master EQ reports the delay it plays at every rate and factor", "[tube][latency]")
+{
+    // Cross-correlate the engaged EQ's output with white noise: the lag of the
+    // peak is the delay the EQ plays, which the engine's compensation and a
+    // render's trim take from getOversamplingLatencySamples(). The bypassed
+    // path is held to the same number by the A/B case above. The modelled
+    // networks add their own phase on top, up to 0.2 samples with the
+    // midrange off and 0.7 at 96 kHz with it on (its amplifier rolls off near
+    // 45 kHz); that is the unit's sound, not latency, so the peak may land
+    // that much late but never early.
+    static constexpr int kBlock = 256;
+    static constexpr int kTotal = 1 << 14;
+    static constexpr int kSkip = 4096;
+    static constexpr int kMaxLag = 160;
 
-    std::vector<Case> cases = {
-        // name                     lfB  lfF  lfA  hfB  hfF   bw  hfA  hfAf  midEn low dip high out  drive
-        { "a_flat_default",         0,   60,  0,   0, 8000, 0.5f, 0, 10000, false, 0,  0,  0,   0.0f, 0.0f },
-        { "b_masterbus_tube_02",    0,   60,  0,   0, 8000, 0.5f, 0, 10000, false, 0,  0,  0,   0.0f, 0.02f },
-        { "c_lf_boost_atten",     6.0f, 100, 4.0f, 0, 8000, 0.5f, 0, 10000, false, 0,  0,  0,   0.0f, 0.02f },
-        { "d_hf_boost_atten",       0,   60,  0, 5.0f,5000,0.3f,3.0f,10000, false, 0,  0,  0,   0.0f, 0.02f },
-        { "e_mid_section",          0,   60,  0,   0, 8000, 0.5f, 0, 10000, true,  4.0f,3.0f,2.0f,0.0f,0.02f },
-        { "f_full_curve",         4.0f, 100, 2.0f,4.0f,5000,0.4f,2.0f,10000, true, 3.0f,2.0f,3.0f, 1.5f,0.05f },
+    std::vector<float> noise (kTotal);
+    std::uint32_t state = 0x4d415354u;
+    for (auto& sample : noise)
+    {
+        state = state * 1664525u + 1013904223u;
+        sample = 0.1f * (static_cast<float> (state >> 8) / 8388608.0f - 1.0f);
+    }
+
+    for (const double rate : { 44100.0, 48000.0, 96000.0 })
+    {
+        for (const int factor : { 1, 2, 4 })
+        {
+            for (const bool mid : { false, true })
+            {
+                CAPTURE (rate, factor, mid);
+                duskstudio::MasterBusParams params;
+                params.eqEnabled.store (true);
+                params.eqMidEnabled.store (mid);
+                duskstudio::MasterBus master;
+                master.bind (params);
+                master.prepare (rate, kBlock, factor);
+                const int tapeDelay = master.getTapeLatencySamples();
+
+                std::vector<float> outL = noise, outR = noise;
+                for (int offset = 0; offset < kTotal; offset += kBlock)
+                    master.processInPlace (outL.data() + offset, outR.data() + offset, kBlock);
+
+                std::vector<double> correlation (kMaxLag + 1);
+                int bestLag = 0;
+                for (int lag = 0; lag <= kMaxLag; ++lag)
+                {
+                    double sum = 0.0;
+                    for (int i = kSkip; i < kTotal; ++i)
+                        sum += static_cast<double> (outL[static_cast<std::size_t> (i)])
+                             * static_cast<double> (noise[static_cast<std::size_t> (i - tapeDelay - lag)]);
+                    correlation[static_cast<std::size_t> (lag)] = sum;
+                    if (sum > correlation[static_cast<std::size_t> (bestLag)])
+                        bestLag = lag;
+                }
+                REQUIRE (bestLag > 0);
+                REQUIRE (bestLag < kMaxLag);
+                const double before = correlation[static_cast<std::size_t> (bestLag - 1)];
+                const double at = correlation[static_cast<std::size_t> (bestLag)];
+                const double after = correlation[static_cast<std::size_t> (bestLag + 1)];
+                const double peak = bestLag + 0.5 * (before - after) / (before - 2.0 * at + after);
+                CAPTURE (peak);
+                const int reported = master.getOversamplingLatencySamples();
+                REQUIRE (peak >= reported);
+                REQUIRE (peak < reported + (mid ? 0.75 : 0.25));
+            }
+        }
+    }
+
+    duskstudio::MasterBus master;
+    master.prepare (48000.0, kBlock, 1);
+    const int atOne = master.getOversamplingLatencySamples();
+    master.prepare (48000.0, kBlock, 2);
+    CHECK (master.getOversamplingLatencySamples() == atOne);
+    CHECK (atOne == 69);
+    master.prepare (96000.0, kBlock, 1);
+    CHECK (master.getOversamplingLatencySamples() == 11);
+    master.prepare (96000.0, kBlock, 2);
+    CHECK (master.getOversamplingLatencySamples() == 69);
+}
+
+TEST_CASE ("The master EQ plays the modelled unit at rest, at its own drive", "[tube]")
+{
+    // A 1 kHz sine through the master with the EQ in, every knob at 0, against
+    // the same master with it out. The tape is out and plays its delayed dry,
+    // so only the EQ differs between the two.
+    static constexpr double kRate = 48000.0;
+    static constexpr int kBlock = 512;
+    static constexpr int kSettle = 96;
+    static constexpr int kMeasure = 32;
+    static constexpr double kTwoPi = 6.283185307179586;
+
+    const auto render = [] (bool eqIn, float amplitude)
+    {
+        duskstudio::MasterBusParams params;
+        params.eqEnabled.store (eqIn);
+        duskstudio::MasterBus master;
+        master.bind (params);
+        master.prepare (kRate, kBlock, 1);
+        std::vector<float> l (kBlock), r (kBlock), out;
+        double phase = 0.0;
+        for (int b = 0; b < kSettle + kMeasure; ++b)
+        {
+            for (int i = 0; i < kBlock; ++i)
+            {
+                l[static_cast<std::size_t> (i)] = r[static_cast<std::size_t> (i)]
+                    = amplitude * static_cast<float> (std::sin (phase));
+                phase += kTwoPi * 1000.0 / kRate;
+            }
+            master.processInPlace (l.data(), r.data(), kBlock);
+            if (b >= kSettle) out.insert (out.end(), l.begin(), l.end());
+        }
+        return out;
+    };
+    const auto toneDb = [] (const std::vector<float>& v, double hz)
+    {
+        double re = 0.0, im = 0.0, wsum = 0.0;
+        for (std::size_t i = 0; i < v.size(); ++i)
+        {
+            const double w = 0.5 - 0.5 * std::cos (kTwoPi * static_cast<double> (i) / static_cast<double> (v.size() - 1));
+            const double a = kTwoPi * hz * static_cast<double> (i) / kRate;
+            re += w * v[i] * std::cos (a);
+            im -= w * v[i] * std::sin (a);
+            wsum += w;
+        }
+        return 20.0 * std::log10 (std::max (2.0 * std::hypot (re, im) / wsum, 1.0e-15));
     };
 
-    for (const auto& c : cases)
+    const double levelIn = toneDb (render (true, 0.1f), 1000.0) - toneDb (render (false, 0.1f), 1000.0);
+    CAPTURE (levelIn);
+    CHECK (levelIn > 0.9);
+    CHECK (levelIn < 1.4);
+
+    // The reference unit's own drive: at 0 dBFS the third harmonic leads, about
+    // 70 dB down, with the second some 8 dB under it.
+    const auto full = render (true, 1.0f);
+    const double fundamental = toneDb (full, 1000.0);
+    const double h2 = toneDb (full, 2000.0) - fundamental;
+    const double h3 = toneDb (full, 3000.0) - fundamental;
+    CAPTURE (h2, h3);
+    CHECK (h3 > -73.0);
+    CHECK (h3 < -67.0);
+    CHECK (h2 < h3 - 4.0);
+    CHECK (h2 > -85.0);
+}
+
+TEST_CASE ("Engaging and bypassing the master EQ crossfades at an unchanged latency", "[tube][latency]")
+{
+    // A steady 100 Hz tone, whose own sample-to-sample change is small next to
+    // the EQ's level at rest (+1.15 dB): a hard switch between the delayed dry
+    // and the EQ steps by more than the tone ever moves. Blocks of 300 samples
+    // put every switch at a different point of the 480-sample cycle, and the
+    // two-block bypass turns round inside the fade.
+    static constexpr double kRate = 48000.0;
+    static constexpr int kBlock = 300;
+    static constexpr double kTwoPi = 6.283185307179586;
+    struct Span { bool eqIn; int blocks; };
+    static constexpr Span kSpans[] { { false, 60 }, { true, 60 }, { false, 2 }, { true, 60 }, { false, 60 }, { true, 60 } };
+
+    for (const int factor : { 1, 4 })
     {
-        const auto tp = makeParams<TubeEQProcessor::Parameters> (
-            c.lfBoost, c.lfBoostFreq, c.lfAtten, c.hfBoost, c.hfBoostFreq, c.hfBw,
-            c.hfAtten, c.hfAttenFreq, c.midEnabled, c.midLowPeak, c.midDip,
-            c.midHighPeak, c.outGain, c.tubeDrive);
-        const auto mp = makeParams<duskaudio::MultiQTube::Parameters> (
-            c.lfBoost, c.lfBoostFreq, c.lfAtten, c.hfBoost, c.hfBoostFreq, c.hfBw,
-            c.hfAtten, c.hfAttenFreq, c.midEnabled, c.midLowPeak, c.midDip,
-            c.midHighPeak, c.outGain, c.tubeDrive);
+        CAPTURE (factor);
+        duskstudio::MasterBusParams params;
+        duskstudio::MasterBus master;
+        master.bind (params);
+        master.prepare (kRate, kBlock, factor);
+        const int eqDelay = master.getOversamplingLatencySamples();
+        const int delay = eqDelay + master.getTapeLatencySamples();
 
-        std::vector<float> tL, tR, mL, mR;
-        runTube (tp, Lin, Rin, tL, tR);
-        int multiQLatency = -1;
-        runMultiQ (mp, Lin, Rin, mL, mR, multiQLatency);
+        std::vector<float> in, out;
+        std::vector<int> spanEnd;
+        std::vector<float> l (kBlock), r (kBlock);
+        double phase = 0.0;
+        for (const auto& span : kSpans)
+        {
+            params.eqEnabled.store (span.eqIn);
+            for (int b = 0; b < span.blocks; ++b)
+            {
+                for (int i = 0; i < kBlock; ++i)
+                {
+                    const auto x = 0.5f * static_cast<float> (std::sin (phase));
+                    phase += kTwoPi * 100.0 / kRate;
+                    in.push_back (x);
+                    l[static_cast<std::size_t> (i)] = r[static_cast<std::size_t> (i)] = x;
+                }
+                master.processInPlace (l.data(), r.data(), kBlock);
+                out.insert (out.end(), l.begin(), l.end());
+            }
+            spanEnd.push_back (static_cast<int> (out.size()));
+        }
+        REQUIRE (master.getOversamplingLatencySamples() == eqDelay);
 
-        const DiffResult d = measure (tL, tR, mL, mR);
-        const bool isNull = d.maxAbs <= 1.0e-6f;
+        // The largest change from one sample to the next, over [from, to).
+        const auto largestStep = [&out] (int from, int to)
+        {
+            float largest = 0.0f;
+            for (int n = std::max (1, from); n < to; ++n)
+                largest = std::max (largest, std::abs (out[static_cast<std::size_t> (n)]
+                                                       - out[static_cast<std::size_t> (n - 1)]));
+            return largest;
+        };
+        static constexpr int kSettled = 20 * kBlock;
+        const float settledIn = largestStep (spanEnd[1] - kSettled, spanEnd[1]);
+        const float settledOut = largestStep (spanEnd[0] - kSettled, spanEnd[0]);
+        CAPTURE (settledIn, settledOut);
+        REQUIRE (settledIn > settledOut * 1.1f);
 
-        UNSCOPED_INFO ("config=" << c.name
-                       << "  maxAbsDiff=" << d.maxAbs
-                       << "  null(<=1e-6)=" << (isNull ? "yes" : "no")
-                       << "  MultiQTube.latency=" << multiQLatency);
+        const float anywhere = largestStep (delay + 1, static_cast<int> (out.size()));
+        CAPTURE (anywhere);
+        CHECK (anywhere <= settledIn * 1.02f);
 
-        REQUIRE (d.finite);
-        REQUIRE (multiQLatency == 0);   // 1x → no oversampler delay, matching TubeEQProcessor
-        REQUIRE (isNull);               // verbatim transcription → bit-exact within 1e-6
+        // Bypassed and settled, the output is the input at the same delay as
+        // before the first engage.
+        for (const int end : { spanEnd[0], spanEnd[4] })
+            for (int n = end - kSettled; n < end; ++n)
+                REQUIRE_THAT (out[static_cast<std::size_t> (n)],
+                              Catch::Matchers::WithinAbs (in[static_cast<std::size_t> (n - delay)], 1.0e-6));
     }
-#endif
 }

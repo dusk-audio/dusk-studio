@@ -561,9 +561,6 @@ if(DEFINED DUSK_PLUGINS_PATH)
     list(GET _duskstudio_compatible_donor_dsp_dirs 0 DUSKSTUDIO_DONOR_DSP_DIR)
     get_filename_component(DUSKSTUDIO_DONOR_SHARED_DIR
         "${DUSKSTUDIO_DONOR_DSP_DIR}" DIRECTORY)
-    if(EXISTS "${DUSK_PLUGINS_PATH}/plugins/multi-q/core/MultiQTubeNetwork.hpp")
-        set(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK TRUE)
-    endif()
 endif()
 
 # Resolves a framework checkout into <outVar>, or leaves it empty when none is
@@ -1832,9 +1829,6 @@ if(DEFINED DUSK_PLUGINS_PATH)
     # DUSKSTUDIO_HAS_DUSK_DSP gates the donor's framework-era processors as
     # well as its cores.
     target_compile_definitions(DuskStudio PRIVATE DUSKSTUDIO_HAS_DUSK_DSP=1)
-    if(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK)
-        target_compile_definitions(DuskStudio PRIVATE DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK=1)
-    endif()
 
     # Built-in units that are Dusk's own DAF plug-ins, run in process. Each is a
     # static library of the plug-in, its DSP core and DAF's static-target entry
@@ -2023,42 +2017,25 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
             duskstudio_replace_master_tube_text(
                 "        // analyzer HUD toggles (top-left interior, clear of the dB label column)."
                 "#if 0\n        // analyzer HUD toggles (top-left interior, clear of the dB label column).")
-            if(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK)
-                set(has_tube_rack 1)
-                duskstudio_replace_master_tube_text(
-                    "        setGeometryConstraints(kMinWidth, kMinHeight, false);\n" "")
-                duskstudio_replace_master_tube_text(
-                    "        drawEdgeMeters(dl, TGY0 + 2.f, kTrimStrip[3] - offset);"
-                    "")
-                duskstudio_replace_master_tube_text(
-                    "    }\n\n    void drawTubeRack(ImDrawList* dl, bool progIn, bool midOn)"
-                    "#endif\n    }\n\n    void drawTubeRack(ImDrawList* dl, bool progIn, bool midOn)")
-                duskstudio_replace_master_tube_text(
-                    [=[            tubeToggle(dl, "tprgin", 205.f, 414.f, "IN", progIn, true, [this] { toggleParam(kParamTubeEqProgramIn); });]=]
-                    "")
-                duskstudio_replace_master_tube_text(
-                    [=[            static const char* const kDrive[] = { "0", "50", "100" };
+            duskstudio_replace_master_tube_text(
+                "        setGeometryConstraints(kMinWidth, kMinHeight, false);\n" "")
+            duskstudio_replace_master_tube_text(
+                "        drawEdgeMeters(dl, TGY0 + 2.f, kTrimStrip[3] - offset);"
+                "")
+            duskstudio_replace_master_tube_text(
+                "    }\n\n    void drawTubeRack(ImDrawList* dl, bool progIn, bool midOn)"
+                "#endif\n    }\n\n    void drawTubeRack(ImDrawList* dl, bool progIn, bool midOn)")
+            duskstudio_replace_master_tube_text(
+                [=[            tubeToggle(dl, "tprgin", 205.f, 414.f, "IN", progIn, true, [this] { toggleParam(kParamTubeEqProgramIn); });]=]
+                "")
+            duskstudio_replace_master_tube_text(
+                [=[            static const char* const kDrive[] = { "0", "50", "100" };
             const float cx = 0.5f * (kTrimStrip[0] + kTrimStrip[2]);
             tubeKnob(dl, "tin",  kParamTubeEqInputGain,  cx, 306.f, kTubeTrimR, "INPUT",  kTrim, 3, 1.f, true, TubeKnobLook::nub);
             tubeKnob(dl, "tdrv", kParamTubeEqTubeDrive,  cx, 447.f, kTubeTrimR, "DRIVE",  kDrive, 3, 100.f, true, TubeKnobLook::nub);
             tubeKnob(dl, "tout", kParamTubeEqOutputGain, cx, 588.f, kTubeTrimR, "OUTPUT", kTrim, 3, 1.f, true, TubeKnobLook::nub);]=]
-                    [=[            const float cx = 0.5f * (kTrimStrip[0] + kTrimStrip[2]);
+                [=[            const float cx = 0.5f * (kTrimStrip[0] + kTrimStrip[2]);
             tubeKnob(dl, "tout", kParamTubeEqOutputGain, cx, 355.f, kTubeTrimR, "OUTPUT", kTrim, 3, 1.f, true, TubeKnobLook::nub);]=])
-            else()
-                set(has_tube_rack 0)
-                duskstudio_replace_master_tube_text("        setGeometryConstraints(624, 408, false);\n" "")
-                duskstudio_replace_master_tube_text(
-                    "        // ---- response curve area ----"
-                    "        if (showGraph)\n        {\n        // ---- response curve area ----")
-                duskstudio_replace_master_tube_text(
-                    "        // ---- control chassis ----\n        const float PY0 = 316.f, PY1 = 662.f;"
-                    "#endif\n        }\n        // ---- control chassis ----\n        const float offset = showGraph ? 0.f : kMasterTubeGraphBand;\n        const float PY0 = 316.f - offset, PY1 = kMasterTubeControlBottom - offset;")
-                duskstudio_replace_master_tube_text(
-                    [=[            tubeKnob(dl, "tin",  kParamTubeEqInputGain,  -12.f, 12.f, cx, PY0 + 58,  22.f, "INPUT", "%.1f", " dB");
-            tubeKnob(dl, "tdrv", kParamTubeEqTubeDrive,   0.f,  1.f,  cx, PY0 + 150, 22.f, "DRIVE", "%.0f", "%", 100.f);
-            tubeKnob(dl, "tout", kParamTubeEqOutputGain, -12.f, 12.f, cx, PY0 + 242, 22.f, "OUTPUT", "%.1f", " dB");]=]
-                    [=[            tubeKnob(dl, "tout", kParamTubeEqOutputGain, -12.f, 12.f, cx, PY0 + 130, 22.f, "OUTPUT", "%.1f", " dB");]=])
-            endif()
 
             duskstudio_replace_master_tube_text(
                 "class MultiQUI : public UI, public duskdaf::ParamHost"
@@ -2066,13 +2043,8 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
 {
     constexpr float kMasterTubeTopTrim = 44.f;
     constexpr float kMasterTubeBottomMargin = 12.f;
-   #if DUSKSTUDIO_MASTER_TUBE_RACK
     constexpr float kMasterTubeControlBottom = kMidPlate[3];
     constexpr float kMasterTubeGraphBand = kTubeGraphBand;
-   #else
-    constexpr float kMasterTubeControlBottom = 662.f;
-    constexpr float kMasterTubeGraphBand = 212.f;
-   #endif
 
     float masterTubeDesignHeight(bool graphShown)
     {
@@ -2125,7 +2097,6 @@ class MultiQUI : public UI, public duskdaf::ParamHost]=])
             if (graphShown != nullptr)
                 *graphShown = !graphVisible;
         };
-       #if DUSKSTUDIO_MASTER_TUBE_RACK
         if (rackButton(dl, "hidegraph", right - 276.f, right - 140.f, buttonTop, buttonBottom,
                        graphLabel, headerTheme::textSize))
             toggleGraphVisibility();
@@ -2133,15 +2104,6 @@ class MultiQUI : public UI, public duskdaf::ParamHost]=])
                        bypassLabel, headerTheme::textSize, true, false, bypassed))
             toggleParam(kBypass);
         drawTube(dl, graphVisible);
-       #else
-        headerButton(dl, "hidegraph", right - 276.f, buttonTop, right - 140.f, buttonBottom,
-                     graphLabel, kPanel, IM_COL32(245, 245, 245, 255), toggleGraphVisibility);
-        headerButton(dl, "rackbypass", right - 92.f, buttonTop, right, buttonBottom,
-                     bypassLabel, bypassed ? IM_COL32(150, 60, 48, 255) : kGreenBtn,
-                     IM_COL32(245, 245, 245, 255), [this] { toggleParam(kBypass); });
-        showGraph = graphVisible;
-        drawTube(dl);
-       #endif
         if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_B, false))
             toggleParam(kBypass);
         ImGui::End();
@@ -2154,7 +2116,7 @@ class MultiQUI : public UI, public duskdaf::ParamHost]=])
             set(directory "${CMAKE_CURRENT_BINARY_DIR}/generated/master-tube-eq")
             file(MAKE_DIRECTORY "${directory}")
             set(output "${directory}/MultiQUI.cpp")
-            file(WRITE "${output}.tmp" "#define DUSKSTUDIO_MASTER_TUBE_RACK ${has_tube_rack}\n${source}\n" [=[
+            file(WRITE "${output}.tmp" "${source}\n" [=[
 #include "DafExporterBridge.hpp"
 
 namespace duskstudio::builtin
@@ -2650,9 +2612,6 @@ endif()
 if(DUSKSTUDIO_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
-    if(DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK)
-        target_compile_definitions(dusk-studio-tests PRIVATE DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK=1)
-    endif()
 endif()
 
 # Packaging via CPack. Generators are selected by scripts/package-*.{sh,ps1}

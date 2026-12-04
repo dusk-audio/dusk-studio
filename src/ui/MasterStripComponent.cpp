@@ -231,14 +231,9 @@ float masterTubeValue (const MasterBusParams& params, int index)
     switch (index)
     {
         case kParamBypass: return params.eqEnabled.load (std::memory_order_relaxed) ? 0.0f : 1.0f;
-       #if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
         case kParamTubeEqMidEnabled: return params.eqMidEnabled.load (std::memory_order_relaxed);
         case kParamTubeEqMidIn: return params.eqMidIn.load (std::memory_order_relaxed);
-       #else
-        case kParamTubeEqMidEnabled: return params.eqMidEnabled.load (std::memory_order_relaxed)
-                                         && params.eqMidIn.load (std::memory_order_relaxed);
-       #endif
-        case kParamTubeEqTubeDrive: return 0.02f;
+        case kParamTubeEqTubeDrive: return MasterBus::kTubeDrive;
         default: break;
     }
     const auto* field = masterTubeField (index);
@@ -265,19 +260,12 @@ void editMasterTube (MasterBusParams& params, int index, float value)
 
     if (index == kParamTubeEqMidEnabled)
     {
-        const bool on = value >= 0.5f;
-       #if ! DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
-        if (on)
-            params.eqMidIn.store (true, std::memory_order_relaxed);
-       #endif
-        params.eqMidEnabled.store (on, std::memory_order_relaxed);
+        params.eqMidEnabled.store (value >= 0.5f, std::memory_order_relaxed);
     }
-   #if DUSKSTUDIO_HAS_MULTIQ_TUBE_RACK
     else if (index == kParamTubeEqMidIn)
     {
         params.eqMidIn.store (value >= 0.5f, std::memory_order_relaxed);
     }
-   #endif
     else
     {
         const auto* field = masterTubeField (index);
