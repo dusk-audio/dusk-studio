@@ -5,6 +5,7 @@
 #include "PumpPacing.h"
 #include "SharedWaylandApplication.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
@@ -17,6 +18,13 @@ namespace duskstudio::imgui
 {
 namespace
 {
+// Message thread only, as every host is.
+std::vector<const DafEditorHost*>& liveHosts()
+{
+    static std::vector<const DafEditorHost*> hosts;
+    return hosts;
+}
+
 bool differs (const DafEditorHost::Geometry& a, const DafEditorHost::Geometry& b)
 {
     return a.x != b.x || a.y != b.y || a.width != b.width || a.height != b.height
@@ -221,8 +229,13 @@ struct DafEditorHost::Impl final : private dusk::Timer
         pushAllValues = true;
         pushChangedValues();
         pushAgainAfterPump = true;
+        framesSeen = 0;
+        lastFrameAt = std::chrono::steady_clock::now();
         if (pumpIntervalMs > 0)
+        {
+            timerInterval = pumpIntervalMs;
             startTimer (pumpIntervalMs);
+        }
         return true;
     }
 
@@ -344,6 +357,30 @@ struct DafEditorHost::Impl final : private dusk::Timer
             pushAllValues = true;
         pushChangedValues();
         followGeometry();
+        if (editor != nullptr && ! closeRequested)
+            paceToFrames (finished);
+    }
+
+    // An editor that has stopped drawing is pumped at kRestingPumpMs, so it reads
+    // its input at most that late. One whose backend counts no frames is never
+    // seen to rest and keeps the caller's interval.
+    void paceToFrames (std::chrono::steady_clock::time_point now)
+    {
+        if (pumpIntervalMs <= 0)
+            return;
+        const auto frames = editor->completedDisplayCount();
+        if (frames != framesSeen)
+        {
+            framesSeen = frames;
+            lastFrameAt = now;
+        }
+        const bool resting = frames > 0 && now - lastFrameAt >= kRestAfter;
+        const int interval = resting ? std::max (pumpIntervalMs, kRestingPumpMs) : pumpIntervalMs;
+        if (interval != timerInterval)
+        {
+            timerInterval = interval;
+            startTimer (interval);
+        }
     }
 
     // Paced by nextPumpAfter: Sunset's editor on a software renderer takes about
@@ -458,10 +495,16 @@ struct DafEditorHost::Impl final : private dusk::Timer
         std::fflush (stderr);
     }
 
+    static constexpr int kRestingPumpMs = 32;
+    static constexpr auto kRestAfter = std::chrono::milliseconds (750);
+
     std::string logTag;
     std::string displayName;
     FirstFrameProbe probe;
     int pumpIntervalMs = 16;
+    int timerInterval = 0;
+    std::uint64_t framesSeen = 0;
+    std::chrono::steady_clock::time_point lastFrameAt {};
     std::chrono::steady_clock::time_point nextTickAt {};
     Unit unit;
     Callbacks callbacks;
@@ -497,9 +540,14 @@ DafEditorHost::DafEditorHost (std::string logTag, std::string displayName,
     : impl (std::make_unique<Impl> (std::move (logTag), std::move (displayName),
                                     std::move (firstFrameMarker), pumpIntervalMs))
 {
+    liveHosts().push_back (this);
 }
 
-DafEditorHost::~DafEditorHost() = default;
+DafEditorHost::~DafEditorHost()
+{
+    auto& hosts = liveHosts();
+    hosts.erase (std::remove (hosts.begin(), hosts.end(), this), hosts.end());
+}
 
 void DafEditorHost::setUnit (Unit unit) { impl->unit = std::move (unit); }
 
@@ -547,6 +595,19 @@ bool DafEditorHost::editForScenario (int index, float value)
     handed.parameterEdited ((std::uint32_t) index, value);
     handed.gesture ((std::uint32_t) index, false);
     return true;
+}
+
+std::uint64_t DafEditorHost::completedFramesForScenario() const noexcept
+{
+    return impl->editor != nullptr && ! impl->closeRequested ? impl->editor->completedDisplayCount() : 0;
+}
+
+const DafEditorHost* DafEditorHost::openForScenario (const std::string& logTag) noexcept
+{
+    for (const auto* host : liveHosts())
+        if (host->impl->logTag == logTag && host->nativeWindow() != 0)
+            return host;
+    return nullptr;
 }
 
 std::optional<float> DafEditorHost::shownValueForScenario (int index) const

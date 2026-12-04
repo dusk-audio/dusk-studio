@@ -15,9 +15,9 @@ function(duskstudio_master_tape_editor_ui out plugin_dir)
 
     duskstudio_replace_master_tape_editor_text([=[#include "DafUI.hpp"]=] [=[#include "DafUI.hpp"
 #include "MasterTapeEditorScope.h"]=])
-    duskstudio_replace_master_tape_editor_text([=[class TapeMachineUI : public UI, public duskdaf::ParamHost
+    duskstudio_replace_master_tape_editor_text([=[class TapeMachineUI : public duskdaf::RestingEditor<UI>, public duskdaf::ParamHost
 {
-public:]=] [=[class TapeMachineUI : public UI, public duskdaf::ParamHost
+public:]=] [=[class TapeMachineUI : public duskdaf::RestingEditor<UI>, public duskdaf::ParamHost
 {
     const bool masterEditor = duskstudio::builtin::MasterTapeEditorScope::isActive();
 

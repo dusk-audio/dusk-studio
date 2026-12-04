@@ -1148,6 +1148,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #endif
         return std::nullopt;
     }
+    std::optional<std::uint64_t> dafEditorFrames (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* editor = imgui::DafEditorHost::openForScenario (logTag);
+        const auto frames = editor != nullptr ? editor->completedFramesForScenario() : 0;
+        return frames > 0 ? std::optional<std::uint64_t> (frames) : std::nullopt;
+       #else
+        (void) logTag;
+        return std::nullopt;
+       #endif
+    }
     std::uint64_t observePanelFrames (const std::string& logTag) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI

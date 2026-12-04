@@ -1075,6 +1075,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_audio_takes.cpp
     src/ui/scenario/cases/gui_comp_editors.cpp
     src/ui/scenario/cases/gui_comp_faces.cpp
+    src/ui/scenario/cases/gui_editor_frames.cpp
     src/ui/scenario/cases/gui_idle_window.cpp
     src/ui/scenario/cases/gui_import_browser.cpp
     src/ui/scenario/cases/gui_keyboard_transport.cpp
@@ -2038,7 +2039,7 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
             tubeKnob(dl, "tout", kParamTubeEqOutputGain, cx, 355.f, kTubeTrimR, "OUTPUT", kTrim, 3, 1.f, true, TubeKnobLook::nub);]=])
 
             duskstudio_replace_master_tube_text(
-                "class MultiQUI : public UI, public duskdaf::ParamHost"
+                "class MultiQUI : public duskdaf::RestingEditor<UI>, public duskdaf::ParamHost"
                 [=[namespace
 {
     constexpr float kMasterTubeTopTrim = 44.f;
@@ -2053,7 +2054,7 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
     }
 }
 
-class MultiQUI : public UI, public duskdaf::ParamHost]=])
+class MultiQUI : public duskdaf::RestingEditor<UI>, public duskdaf::ParamHost]=])
 
             string(FIND "${source}" "    void onImGuiDisplay() override" frame_begin)
             string(FIND "${source}" "    // Control-area vertical remap" frame_end)

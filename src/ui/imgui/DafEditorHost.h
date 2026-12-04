@@ -120,6 +120,13 @@ public:
     // while no editor is open.
     bool editForScenario (int index, float value);
 
+    // Frames the open editor has completed; zero while none is open, and always
+    // zero on a backend that does not count them.
+    std::uint64_t completedFramesForScenario() const noexcept;
+
+    // The host with this log tag whose editor is open; null when none is.
+    static const DafEditorHost* openForScenario (const std::string& logTag) noexcept;
+
     // The value the open editor was last handed, or taken from it, for that
     // parameter. Empty while no editor is open or before its first push.
     std::optional<float> shownValueForScenario (int index) const;
