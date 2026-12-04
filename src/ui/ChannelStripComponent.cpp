@@ -1,4 +1,5 @@
 #include "ChannelStripComponent.h"
+#include "console/ConsoleModel.h"
 #include "CompBypassLed.h"
 #include "DuskContextMenu.h"
 #include "DuskFileBrowser.h"
@@ -227,8 +228,9 @@ inline std::string formatBandGain (double db)
 } // namespace
 
 ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
-                                                PluginSlot& slot, AudioEngine& eng)
-    : trackIndex (idx), track (t), session (s), pluginSlot (slot), engine (eng)
+                                                PluginSlot& slot, AudioEngine& eng,
+                                                const console::ConsoleModel& model)
+    : trackIndex (idx), track (t), session (s), pluginSlot (slot), engine (eng), consoleModel (model)
 {
     // Accessibility floor: screen readers announce the strip as
     // "Track N" instead of the default "Component". Description
@@ -5583,11 +5585,6 @@ void ChannelStripComponent::timerCallback()
         closePluginEditor();
    #endif
 
-    // Runs shown or hidden: besides the slot button it drops any editor whose
-    // instance a clone or undo replaced, and a plug-in editor's own window can
-    // stay open while its strip is on another page or behind another stage.
-    refreshPluginSlotButton();
-
     // A device that goes while the popup is open takes its inputs with it.
     if (ioConfigModal.isOpen())
         refreshInputAvailability();
@@ -5601,10 +5598,7 @@ void ChannelStripComponent::timerCallback()
         openPluginEditor();
     }
 
-    // MIDI activity LED. Read-and-clear the engine's flag each tick - a
-    // continuous stream sets it back to true on the next block, so the LED
-    // stays lit while traffic flows and turns off ~33 ms after it stops.
-    midiActivityFired = track.midiActivity.exchange (false, std::memory_order_relaxed);
+    midiActivityFired = consoleModel.channel (trackIndex).midiActivity;
 
     // Input level meter. Stereo mode also smooths the R channel so the second
     // LED bar can be drawn alongside.

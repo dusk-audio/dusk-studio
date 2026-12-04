@@ -241,20 +241,9 @@ public:
         const bool bypassed = isBypassed();
         const auto nowAbove = ! bypassed && compressorFace == CompressorFace::vca
             ? aboveThreshold : std::nullopt;
-        const int reduction = bypassed || ! std::isfinite (signedDb) ? 0
-            : static_cast<int> (std::lround (10.0f * std::clamp (-signedDb, 0.0f, 60.0f)));
-        int needle = 0;
-        if (! framed && compressorFace)
-        {
-            const auto face = *compressorFace;
-            const bool vintage = face == CompressorFace::opto || face == CompressorFace::fet;
-            const float fallback = bypassed ? 0.0f
-                                  : face == CompressorFace::bus ? -signedDb : signedDb;
-            const float db = needleDb.value_or (fallback);
-            const float reading = bypassed && face == CompressorFace::fet ? -120.0f
-                                : vintage ? std::min (db, 0.0f) : db;
-            needle = static_cast<int> (std::lround (console::kCompNeedleSteps * compressorNeedlePosition (face, reading)));
-        }
+        const int reduction = console::compReductionTenths (bypassed, signedDb);
+        const int needle = ! framed && compressorFace
+            ? console::compNeedleStep (*compressorFace, bypassed, signedDb, needleDb) : 0;
         if (meterBypassed == bypassed
             && (framed ? reductionTenths == reduction
                        : std::abs (needleStep - needle) < console::kCompNeedleRepaintSteps

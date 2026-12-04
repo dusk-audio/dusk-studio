@@ -1,4 +1,5 @@
 #include "AnalogVuMeter.h"
+#include "console/VuNeedle.h"
 #include <algorithm>
 #include <cmath>
 
@@ -48,19 +49,13 @@ constexpr float kTapeSweepStart = -2.70f;
 constexpr float kTapeSweepEnd   = -0.44f;
 constexpr float kHalfPi = 1.5707963268f;
 
-// Scale endpoints in VU dB (mirrors TapeMachine clamp).
-constexpr float kVuMin = -20.0f;
-constexpr float kVuMax =   3.0f;
+using console::tapeVuDbToAngleFrac;
+using console::vuDbToAngleFrac;
 
-// IEC 60268-17 ballistics (300 ms rise to 99 % via 65 ms RC) and mechanical
-// spring overshoot for the generic console meters.
 constexpr float kRefreshHz         = 60.0f;
 // A settled needle only has to notice a level arriving, and stepping it at the
 // refresh rate would keep a 60 Hz deadline running in an idle app.
 constexpr int   kSettledHz         = 30;
-constexpr float kVuTimeConstantMs  = 65.0f;
-constexpr float kOvershootDamping  = 0.78f;
-constexpr float kOvershootStiff    = 180.0f;
 constexpr float kDegToRad          = 3.14159265358979f / 180.0f;
 
 // Below this face width the numeric scale labels are suppressed - they
@@ -69,47 +64,6 @@ constexpr float kDegToRad          = 3.14159265358979f / 180.0f;
 constexpr int   kLabelMinWidth   = 88;
 constexpr float kPeakHoldMs      = 600.0f;
 constexpr float kPeakTriggerVuDb = 4.0f;
-
-// Scale anchor: where on the swept arc a given VU dB lands. angleFrac is
-// [-1, +1] = leftmost to rightmost edge of the half-sweep. Mirrors the
-// non-linear spacing of a real analog VU face: the −20..−10 stretch
-// covers a lot of arc, the run from −3 to 0 is much tighter, the red
-// 0..+3 zone takes up the right ~⅓ of the sweep. The needle reads the
-// same anchors so its rest-to-peak motion lands on the right labels.
-struct ScaleAnchor { float vuDb; float angleFrac; };
-const ScaleAnchor kAnchors[] = {
-    { -20.0f, -1.000f },
-    { -10.0f, -0.560f },
-    {  -7.0f, -0.380f },
-    {  -5.0f, -0.230f },
-    {  -3.0f, -0.080f },
-    {   0.0f,  0.210f },
-    {   3.0f,  1.000f },
-};
-constexpr int kNumAnchors = sizeof (kAnchors) / sizeof (kAnchors[0]);
-
-float vuDbToAngleFrac (float vuDb) noexcept
-{
-    if (vuDb <= kAnchors[0].vuDb)                 return kAnchors[0].angleFrac;
-    if (vuDb >= kAnchors[kNumAnchors - 1].vuDb)   return kAnchors[kNumAnchors - 1].angleFrac;
-    for (int i = 1; i < kNumAnchors; ++i)
-    {
-        if (vuDb <= kAnchors[i].vuDb)
-        {
-            const auto& a = kAnchors[i - 1];
-            const auto& b = kAnchors[i];
-            const float t = (vuDb - a.vuDb) / (b.vuDb - a.vuDb);
-            return a.angleFrac + t * (b.angleFrac - a.angleFrac);
-        }
-    }
-    return kAnchors[kNumAnchors - 1].angleFrac;
-}
-
-// Tape Machine 2's broadcast scale is linear in signal level with +3 at full sweep.
-float tapeVuDbToAngleFrac (float db) noexcept
-{
-    return 2.0f * std::clamp (std::pow (10.0f, (db - kVuMax) / 20.0f), 0.0f, 1.0f) - 1.0f;
-}
 
 float tapeScreenAngle (float angleFrac) noexcept
 {
@@ -285,9 +239,7 @@ void AnalogVuMeter::timerCallback()
         return;
     }
 
-    const float dt      = 1.0f / kRefreshHz;
-    const float vuCoeff = 1.0f - std::exp (-1000.0f * dt / kVuTimeConstantMs);
-    const float critDamp = kOvershootDamping * 2.0f * std::sqrt (kOvershootStiff);
+    const float dt = 1.0f / kRefreshHz;
 
     auto tickChannel = [&] (const std::atomic<float>* atom, float& pos, float& vel, float& rawVu)
     {
@@ -295,34 +247,18 @@ void AnalogVuMeter::timerCallback()
         const float level = std::max (floor, atom->load (std::memory_order_relaxed));
         rawVu = 20.0f * std::log10 (level) - referenceDbFs;
         const float target = tapeMachineFace ? tapeVuDbToAngleFrac (rawVu) : vuDbToAngleFrac (rawVu);
+        console::VuNeedle needle { pos, vel };
+        bool settled = true;
         if (snapNeedles)
-        {
-            pos = target;
-            vel = 0.0f;
-            return true;
-        }
-
-        if (tapeMachineFace)
-        {
-            // The donor already applies the meter envelope. Match the display's 25 ms smoothing.
-            pos += (target - pos) * (1.0f - std::exp (-40.0f / static_cast<float> (timerHz)));
-            return std::abs (target - pos) < 0.001f;
-        }
-
-        const float springForce  = (target - pos) * kOvershootStiff;
-        const float dampingForce = -vel * critDamp;
-        vel += (springForce + dampingForce) * dt;
-        pos += vel * dt;
-        pos += vuCoeff * (target - pos) * 0.3f;
-        pos  = std::clamp (pos, -1.0f, 1.0f);
-
-        const bool settled = std::abs (vel) < 0.001f && std::abs (target - pos) < 0.001f;
-        if (settled)
-            vel = 0.0f;
+            needle.snapTo (target);
+        else
+            settled = tapeMachineFace ? needle.stepTape (target, timerHz) : needle.step (target, dt);
+        pos = needle.position;
+        vel = needle.velocity;
         return settled;
     };
 
-    float rawL = kVuMin, rawR = kVuMin;
+    float rawL = console::kVuMinDb, rawR = console::kVuMinDb;
     bool settled = tickChannel (leftRms, needlePosL, needleVelL, rawL);
     if (rightRms != nullptr)
         settled = tickChannel (rightRms, needlePosR, needleVelR, rawR) && settled;

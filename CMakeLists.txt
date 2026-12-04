@@ -1065,6 +1065,8 @@ target_sources(DuskStudio PRIVATE
     src/ui/SelfTestPanel.cpp
     src/engine/AudioPipelineSelfTest.cpp
     src/ui/ConsoleView.cpp
+    src/ui/console/ConsoleController.cpp
+    src/ui/console/ConsoleModel.cpp
     src/ui/DimOverlay.cpp
     src/ui/HardwareInsertEditor.cpp
     src/ui/ImportTargetPicker.cpp

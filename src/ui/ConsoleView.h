@@ -1,7 +1,6 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "../foundation/MessageThread.h"
 #include <array>
 #include <functional>
 #include <memory>
@@ -10,22 +9,22 @@
 #include "BusComponent.h"
 #include "ChannelStripComponent.h"
 #include "MasterStripComponent.h"
+#include "console/ConsoleController.h"
+#include "console/ConsoleModel.h"
 #include "../session/Session.h"
 #include "../session/TrackMove.h"
 #include "../engine/AudioEngine.h"
 
 namespace duskstudio
 {
-class ConsoleView final : public juce::Component,
-                          private dusk::Timer
+class ConsoleView final : public juce::Component
 {
 public:
     // Engine ref so each ChannelStripComponent gets a PluginSlot
     // reference - UI calls slot.loadFromFile etc. on message thread.
     ConsoleView (Session& session, AudioEngine& engine);
-    // stopTimer() before derived members destruct - base Timer::~Timer runs
-    // too late (its callback could touch already-dead members).
-    ~ConsoleView() override { stopTimer(); }
+    // The controller's hooks reach the strips, so it stops before they go.
+    ~ConsoleView() override { controller.stop(); }
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -39,8 +38,8 @@ public:
     // Rings the strip and pages the console to it when banking is active.
     // select passes it on to the strip-focus callback.
     void focusStrip (int track, bool select = true);
-    int  getFocusedStrip() const noexcept { return focusedStrip; }
-    void restoreFocusForScenario (int track) { focusedStrip = track; repaint(); }
+    int  getFocusedStrip() const noexcept { return model.focusedStrip(); }
+    void restoreFocusForScenario (int track) { model.setFocusedStrip (track); repaint(); }
 
     // Min: VCA comp's "513 ms" / "0.2 ms" textboxes don't clip.
     static constexpr int kMinChannelWidth = consolelayout::kMinChannelWidth;
@@ -101,7 +100,7 @@ public:
     // Screen page index (0..numBanks()-1), NOT a hardware bank. The matching
     // hardware bank is derived by ConsoleBankState - see BankMapping.h.
     void setBank (int bankIndex);
-    int  getBank() const noexcept { return bankState.screenBank; }
+    int  getBank() const noexcept { return model.page(); }
 
     // Component accessors for the screenshot-capture harness. Return the
     // realised strip components so the capture pass can snapshot one strip
@@ -143,31 +142,20 @@ public:
     void setOnStripFocusRequested (std::function<void (int)> cb);
 
 private:
-    // Applied state = userWantsCompact OR autoCompact.
-    bool userWantsCompact = false;
-    bool autoCompact      = false;
-    bool stripsMixing     = false;
     void applyCompactState();
     bool rebuildTrackStrips (const TrackMovePlan& plan);
 
     std::array<std::unique_ptr<BusComponent>,       Session::kNumBuses> busStrips;
     std::unique_ptr<MasterStripComponent> masterStrip;
 
-    ConsoleBankState bankState;
-    bool showingAllTracks = false;
-
-    // -1 = none. Drives the focus ring + (via stripFocusCb) the A/S/X target.
-    int focusedStrip = -1;
     std::function<void (int)> stripFocusCb;
 
     void updateBankVisibility();
     void applyBankChange();
-    void applyBankTransition (const BankTransition& transition);
+    std::unique_ptr<ChannelStripComponent> makeStrip (int track);
 
-    // Polls session.mcu.bank so the MCU surface's Bank Left/Right buttons
-    // (handled on the audio thread) drive the visible page + bank-relative
-    // bindings, keeping the surface and the on-screen view on the same 8.
-    // Also the only place a move queued by a resize reaches the surface.
-    void timerCallback() override;
+    // Declared after the strips so the controller, whose hooks reach them, goes first.
+    console::ConsoleModel model;
+    console::ConsoleController controller { sessionRef, model };
 };
 } // namespace duskstudio

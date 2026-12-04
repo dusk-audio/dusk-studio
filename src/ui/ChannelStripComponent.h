@@ -30,14 +30,17 @@ class AudioEngine;
 
 namespace imgui { class DuskPanelWindow; }
 namespace builtin { struct ChannelEqEditorView; }
+namespace console { class ConsoleModel; }
 
 class ChannelStripComponent final : public juce::Component,
                                        private dusk::Timer
 {
 public:
     using StripSafePointer = juce::Component::SafePointer<ChannelStripComponent>;
+    // The console's controller samples what the strip shows into consoleModel.
     ChannelStripComponent (int trackIndex, Track& trackRef, Session& sessionRef,
-                            class PluginSlot& slotRef, AudioEngine& engineRef);
+                            class PluginSlot& slotRef, AudioEngine& engineRef,
+                            const console::ConsoleModel& consoleModel);
     ~ChannelStripComponent() override;
 
     // Screenshot-harness only: re-read the insert slot's state into its button
@@ -263,6 +266,7 @@ private:
     Session& session;
     class PluginSlot& pluginSlot;
     AudioEngine& engine;
+    const console::ConsoleModel& consoleModel;
     std::array<std::uint32_t, ChannelStripParams::kNumBuses> lastBusColours {};
     // The input meter draws only what the timer sampled into these, so its
     // repaint gate keys on exactly what paint() shows.
@@ -529,7 +533,6 @@ private:
     void openPluginPicker();
     void unloadPluginSlot();
     void removeHardwareInsert();
-    void refreshPluginSlotButton();
 
     // Flips insertMode to Hardware and shows HardwareInsertEditor in
     // an EmbeddedModal owned by this strip.
@@ -662,6 +665,12 @@ public:
     // Before a track move: every editor and panel over this strip holds its
     // slot's insert or parameters, which are about to belong to another track.
     void closeEditorsForTrackMove();
+
+    // The console's controller runs this every tick, shown or hidden: besides the
+    // slot button it drops any editor whose instance a clone or undo replaced,
+    // and a plug-in editor's own window can stay open while its strip is on
+    // another page or behind another stage.
+    void refreshPluginSlotButton();
     // False when no panel took the request: the unit opened its own plug-in editor,
     // which captureBuiltinPluginEditor reads back, or nothing opened.
     bool openBuiltinEditorForCapture (const std::string& capturePath);

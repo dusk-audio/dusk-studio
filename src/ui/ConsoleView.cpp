@@ -11,16 +11,18 @@ void ConsoleView::dropAllPluginEditors (NativeEditorTeardown teardown)
             strip->dropPluginEditor (teardown);
 }
 
+std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
+{
+    return std::make_unique<ChannelStripComponent> (track, sessionRef.track (track), sessionRef,
+                                                     engineRef.getStrip (track).getPluginSlot(), engineRef,
+                                                     model);
+}
+
 ConsoleView::ConsoleView (Session& session, AudioEngine& engine) : sessionRef (session), engineRef (engine)
 {
-    // Follow the MCU surface's bank (set on the audio thread by the Bank
-    // Left/Right buttons). Fires on the message loop, after this ctor.
-    startTimerHz (20);
-
     for (int i = 0; i < Session::kNumTracks; ++i)
     {
-        strips[(size_t) i] = std::make_unique<ChannelStripComponent> (
-            i, session.track (i), session, engine.getStrip (i).getPluginSlot(), engine);
+        strips[(size_t) i] = makeStrip (i);
         addAndMakeVisible (strips[(size_t) i].get());
     }
     for (int i = 0; i < Session::kNumBuses; ++i)
@@ -35,10 +37,32 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine) : sessionRef (s
         engine);
     addAndMakeVisible (masterStrip.get());
 
-    // ConsoleView owns only the bank-state model + visibility. The BANK A/B
-    // controls live in MainComponent (under the stage selector) so the channel
-    // strips get the full vertical body for taller faders.
+    // The BANK A/B controls live in MainComponent (under the stage selector) so
+    // the channel strips get the full vertical body for taller faders.
     updateBankVisibility();
+
+    console::ConsoleHooks hooks;
+    hooks.pageMoved = [this] { applyBankChange(); };
+    hooks.focusMoved = [this] (int track, bool select)
+    {
+        repaint();
+        if (select && stripFocusCb) stripFocusCb (track);
+    };
+    hooks.compactChanged = [this] { applyCompactState(); };
+    hooks.mixingChanged = [this]
+    {
+        for (auto& strip : strips)
+            if (strip != nullptr)
+                strip->setMixingMode (model.mixing);
+    };
+    hooks.refreshInsert = [this] (int track)
+    {
+        if (auto& strip = strips[(size_t) track]; strip != nullptr)
+            strip->refreshPluginSlotButton();
+    };
+    controller.setHooks (std::move (hooks));
+    // Fires on the message loop, after this constructor.
+    controller.start();
 }
 
 void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
@@ -51,8 +75,8 @@ void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
 bool ConsoleView::followTrackMove (const TrackMovePlan& plan)
 {
     const bool focusLost = rebuildTrackStrips (plan);
-    if (focusedStrip >= 0 && focusedStrip < Session::kNumTracks)
-        focusedStrip = plan.oldToNew[(size_t) focusedStrip];
+    if (const int focused = model.focusedStrip(); focused >= 0 && focused < Session::kNumTracks)
+        model.setFocusedStrip (plan.oldToNew[(size_t) focused]);
     repaint();
     return focusLost;
 }
@@ -72,11 +96,10 @@ bool ConsoleView::rebuildTrackStrips (const TrackMovePlan& plan)
             removeChildComponent (strip.get());
         }
         strip.reset();
-        strip = std::make_unique<ChannelStripComponent> (
-            t, sessionRef.track (t), sessionRef, engineRef.getStrip (t).getPluginSlot(), engineRef);
+        strip = makeStrip (t);
         addChildComponent (strip.get());
-        strip->setCompactMode (userWantsCompact || autoCompact, userWantsCompact);
-        strip->setMixingMode (stripsMixing);
+        strip->setCompactMode (model.compact(), model.userCompact);
+        strip->setMixingMode (model.mixing);
         if (stripFocusCb)
             strip->onTrackFocusRequested = [this] (int track) { focusStrip (track); };
     }
@@ -121,8 +144,7 @@ int ConsoleView::numBanks() const noexcept
 
 void ConsoleView::synchroniseBankStateForWidth (int componentWidth) noexcept
 {
-    bankState.resize (numBanksForWidth (componentWidth),
-                      channelsThatFitForWidth (componentWidth));
+    model.bankState().resize (numBanksForWidth (componentWidth), channelsThatFitForWidth (componentWidth));
 }
 
 int ConsoleView::bankStride() const noexcept
@@ -143,17 +165,7 @@ std::pair<int, int> ConsoleView::rangeForBank (int bankIndex) const noexcept
 
 void ConsoleView::setBank (int bankIndex)
 {
-    applyBankTransition (bankState.selectScreenBank (bankIndex, numBanks(), bankStride()));
-}
-
-void ConsoleView::applyBankTransition (const BankTransition& transition)
-{
-    if (transition.publishActiveBank)
-        sessionRef.activeBank.store (transition.hardwareBank, std::memory_order_relaxed);
-    if (transition.publishSurfaceBank)
-        sessionRef.mcu.bank.store (transition.hardwareBank, std::memory_order_release);
-    if (transition.pageMoved)
-        applyBankChange();
+    controller.submit ({ console::Command::Kind::selectPage, bankIndex });
 }
 
 void ConsoleView::applyBankChange()
@@ -167,32 +179,13 @@ void ConsoleView::applyBankChange()
         parent->resized();
 }
 
-void ConsoleView::timerCallback()
-{
-    // The MCU Bank Left/Right buttons write session.mcu.bank on the audio
-    // thread. This tick is the only place that reads it, and - together with an
-    // explicit page press - the only place that writes it, so a surface press
-    // always gets seen before any screen-derived move goes out. A press landing
-    // between the load and the exchange wins it: the exchange fails, the
-    // surface keeps its position, and the next tick follows it.
-    const int mcuBank = sessionRef.mcu.bank.load (std::memory_order_acquire);
-    applyBankTransition (bankState.pollTick (
-        mcuBank, numBanks(), bankStride(),
-        [this] (int expected, int desired)
-        {
-            return sessionRef.mcu.bank.compare_exchange_strong (expected, desired,
-                                                                std::memory_order_release,
-                                                                std::memory_order_relaxed);
-        }));
-}
-
 void ConsoleView::updateBankVisibility()
 {
     const int stride = bankStride();
     for (int i = 0; i < Session::kNumTracks; ++i)
     {
         const int bank = (stride > 0) ? (i / stride) : 0;
-        strips[(size_t) i]->setVisible (showingAllTracks || bank == bankState.screenBank);
+        strips[(size_t) i]->setVisible (model.showsAllTracks() || bank == model.page());
     }
 }
 
@@ -209,7 +202,8 @@ void ConsoleView::resized()
     // strip at kMinChannelWidth alongside the always-anchored bus +
     // master column. Below this we fall back to dynamic banking - bank
     // stride = channelsThatFit().
-    showingAllTracks = (getWidth() >= allTracksContentWidth());
+    model.setWidth (getWidth());
+    const bool showingAllTracks = model.showsAllTracks();
 
     const auto channelFit = consolelayout::channelFitForWidth (getWidth());
     const int stride = channelFit.channels;
@@ -228,7 +222,7 @@ void ConsoleView::resized()
     {
         // Sparse last bank gets only the remainder; non-final banks get
         // the full stride.
-        const int firstIdx = bankState.screenBank * stride;
+        const int firstIdx = model.page() * stride;
         visibleChannels = std::min (stride, Session::kNumTracks - firstIdx);
     }
 
@@ -262,7 +256,7 @@ void ConsoleView::resized()
     {
         const int trackIdx = showingAllTracks
                               ? i
-                              : (bankState.screenBank * stride + i);
+                              : (model.page() * stride + i);
         if (trackIdx >= Session::kNumTracks) break;
         strips[(size_t) trackIdx]->setBounds (x, y, channelW, h);
         x += channelW + (i + 1 < visibleChannels ? geometry.stripGap : 0);
@@ -286,25 +280,24 @@ void ConsoleView::resized()
     // children is an internal detail of ChannelStripComponent.
     const bool wantAutoCompact = (h < kAutoCompactStripHeight)
                               || (channelW < kAutoCompactChannelWidth);
-    if (autoCompact != wantAutoCompact)
+    if (model.autoCompact != wantAutoCompact)
     {
-        autoCompact = wantAutoCompact;
+        model.autoCompact = wantAutoCompact;
         applyCompactState();
     }
 }
 
 void ConsoleView::setStripsCompactMode (bool compact)
 {
-    userWantsCompact = compact;
-    applyCompactState();
+    controller.submit ({ console::Command::Kind::setUserCompact, 0, compact });
 }
 
 void ConsoleView::applyCompactState()
 {
-    const bool compact = userWantsCompact || autoCompact;
+    const bool compact = model.compact();
     for (auto& strip : strips)
         if (strip != nullptr)
-            strip->setCompactMode (compact, userWantsCompact);
+            strip->setCompactMode (compact, model.userCompact);
     // Bus + master strips collapse their EQ + COMP sections AND shrink
     // their VU meters when the tape TIMELINE consumes vertical room, so
     // the whole console reads as a single compact-state grammar across
@@ -336,10 +329,7 @@ void ConsoleView::visibilityChanged()
 
 void ConsoleView::setStripsMixingMode (bool mixing)
 {
-    stripsMixing = mixing;
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->setMixingMode (mixing);
+    controller.submit ({ console::Command::Kind::setMixing, 0, mixing });
 }
 
 void ConsoleView::setOnStripFocusRequested (std::function<void (int)> cb)
@@ -355,27 +345,17 @@ void ConsoleView::setOnStripFocusRequested (std::function<void (int)> cb)
 
 void ConsoleView::focusStrip (int track, bool select)
 {
-    if (track < 0 || track >= Session::kNumTracks) return;
-    focusedStrip = track;
-
-    // Bring the focused strip's bank into view when banking is active.
-    if (! showingAllTracks)
-    {
-        const int stride = bankStride();
-        if (stride > 0) setBank (screenBankForTrack (track, stride, numBanks()));
-    }
-    repaint();
-    if (select && stripFocusCb) stripFocusCb (track);
+    controller.submit ({ console::Command::Kind::focusStrip, track, select });
 }
 
 void ConsoleView::moveFocus (int delta)
 {
-    const int start = focusedStrip >= 0 ? focusedStrip : 0;
-    focusStrip (std::clamp (start + delta, 0, Session::kNumTracks - 1));
+    controller.submit ({ console::Command::Kind::moveFocus, delta });
 }
 
 void ConsoleView::paintOverChildren (juce::Graphics& g)
 {
+    const int focusedStrip = model.focusedStrip();
     if (focusedStrip < 0 || focusedStrip >= Session::kNumTracks) return;
     auto* strip = strips[(size_t) focusedStrip].get();
     if (strip == nullptr || ! strip->isVisible()) return;

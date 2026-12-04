@@ -227,6 +227,7 @@ add_executable(dusk-studio-tests
     session_mcu_roundtrip.cpp
     console_bank_mapping.cpp
     console_comp_face_palette.cpp
+    console_model.cpp
     track_meter_source.cpp
     repaint_gate.cpp
     level_meter_draw.cpp
@@ -310,6 +311,8 @@ add_executable(dusk-studio-tests
     appconfig_store.cpp
     filebrowser_choice.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/FileBrowserChoice.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleController.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleModel.cpp
     save_target_checks.cpp
     dropped_files_filter.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/AppConfig.cpp

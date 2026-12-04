@@ -2,7 +2,10 @@
 
 #include "../CompressorNeedle.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <optional>
 
 // The compressor faces' colours and geometry, shared by the JUCE strips and the
 // native console so the two draw the same face while both exist.
@@ -75,4 +78,25 @@ constexpr int compactCompFaceHeight (int width) noexcept
 inline constexpr int kCompNeedleSteps = 1024;
 // kSubPixelRepaint (RepaintGate.h) of needle tip travel on the widest meter.
 inline constexpr int kCompNeedleRepaintSteps = 4;
+
+// The full face's needle, in kCompNeedleSteps steps, from the session's signed
+// gain reduction or, when the plug-in reports one, its own needle reading. A
+// bypassed FET rests its needle hard left, as the hardware does.
+inline int compNeedleStep (CompressorFace face, bool bypassed, float signedDb,
+                           std::optional<float> needleDb = std::nullopt) noexcept
+{
+    const bool vintage = face == CompressorFace::opto || face == CompressorFace::fet;
+    const float fallback = bypassed ? 0.0f : face == CompressorFace::bus ? -signedDb : signedDb;
+    const float db = needleDb.value_or (fallback);
+    const float reading = bypassed && face == CompressorFace::fet ? -120.0f
+                        : vintage ? std::min (db, 0.0f) : db;
+    return static_cast<int> (std::lround (kCompNeedleSteps * compressorNeedlePosition (face, reading)));
+}
+
+// The compact pill's digital readout, in tenths of a dB of reduction.
+inline int compReductionTenths (bool bypassed, float signedDb) noexcept
+{
+    if (bypassed || ! std::isfinite (signedDb)) return 0;
+    return static_cast<int> (std::lround (10.0f * std::clamp (-signedDb, 0.0f, 60.0f)));
+}
 } // namespace duskstudio::console

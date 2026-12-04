@@ -1,0 +1,121 @@
+#pragma once
+
+#include "../BankMapping.h"
+#include "../CompressorNeedle.h"
+#include "../LevelMeterDraw.h"
+#include "VuNeedle.h"
+#include "../../session/Session.h"
+
+#include <array>
+#include <chrono>
+#include <functional>
+#include <optional>
+
+// What the console shows, held apart from any toolkit: the page and focus the
+// user is on, the console's modes, and every strip's display state as the
+// controller last sampled it from the session. Message thread only.
+namespace duskstudio::console
+{
+using Clock = std::chrono::steady_clock;
+
+struct ChannelDisplay
+{
+    LevelBallistics meterL, meterR;
+    bool meterStereo = false;
+    bool meterShowsInput = false;
+    bool clipLit = false;
+    Clock::time_point clipUntil {};
+    PeakReadout peakReadout;
+
+    bool midiActivity = false;
+
+    CompressorFace compFace = CompressorFace::opto;
+    bool compBypassed = true;
+    float grDb = 0.0f;
+    int grTenths = 0;
+    int needleStep = 0;
+
+    // The values the audio thread runs, which automation, MIDI and a control
+    // surface move as well as the user.
+    float faderDb = 0.0f;
+    float pan = 0.0f;
+    std::array<float, ChannelStripParams::kNumAuxSends> auxSendDb {};
+    bool mute = false;
+    bool solo = false;
+};
+
+// A bus or the master.
+struct OutputDisplay
+{
+    LevelBallistics meterL, meterR;
+    PeakReadout peakReadout;
+    VuNeedle vuL, vuR;
+    float vuDbL = kVuMinDb, vuDbR = kVuMinDb;
+
+    bool compBypassed = true;
+    float grDb = 0.0f;
+    int grTenths = 0;
+    int needleStep = 0;
+
+    float faderDb = 0.0f;
+    float pan = 0.0f;
+    bool mute = false;
+};
+
+// A compressor plug-in's own needle reading, where one is running; empty to
+// fall back on the session's gain reduction.
+struct NeedleReadings
+{
+    std::function<std::optional<float> (int track, CompressorFace face)> channel;
+    std::function<std::optional<float> (int bus)> bus;
+    std::function<std::optional<float>()> master;
+};
+
+class ConsoleModel
+{
+public:
+    // A console VU reads 0 VU at this level of RMS, in dBFS.
+    static constexpr float kVuReferenceDbFs = -18.0f;
+
+    // The width the console lays its strips out across, in interface units.
+    void setWidth (int componentWidth) noexcept { width = componentWidth; }
+    int getWidth() const noexcept { return width; }
+    int pageCount() const noexcept;
+    int pageStride() const noexcept;
+    bool showsAllTracks() const noexcept;
+    int page() const noexcept { return bank.screenBank; }
+    ConsoleBankState& bankState() noexcept { return bank; }
+    const ConsoleBankState& bankState() const noexcept { return bank; }
+
+    int focusedStrip() const noexcept { return focused; }
+    void setFocusedStrip (int track) noexcept { focused = track; }
+
+    bool userCompact = false;
+    bool autoCompact = false;
+    bool compact() const noexcept { return userCompact || autoCompact; }
+    bool mixing = false;
+    bool timelineShown = false;
+
+    // One controller tick: steps every strip's ballistics `dtSeconds` on from the
+    // session's meters and live values. MIDI activity is not sampled here; the
+    // controller clears it on read.
+    void sample (const Session& session, Clock::time_point now, float dtSeconds,
+                 const NeedleReadings& readings = {});
+
+    ChannelDisplay& channel (int track) noexcept { return channels[(size_t) track]; }
+    const ChannelDisplay& channel (int track) const noexcept { return channels[(size_t) track]; }
+    const OutputDisplay& bus (int index) const noexcept { return buses[(size_t) index]; }
+    const OutputDisplay& master() const noexcept { return masterDisplay; }
+
+private:
+    void sampleChannel (int track, const Track& source, Clock::time_point now, const NeedleReadings& readings);
+
+    int width = 0;
+    ConsoleBankState bank;
+    int focused = -1;
+
+    std::array<ChannelDisplay, SessionLayout::kNumTracks> channels;
+    std::array<OutputDisplay, SessionLayout::kNumBuses> buses;
+    OutputDisplay masterDisplay;
+};
+} // namespace duskstudio::console
