@@ -233,6 +233,7 @@ add_executable(dusk-studio-tests
     console_strip_layout.cpp
     console_value_text.cpp
     console_semantics.cpp
+    console_menu_model.cpp
     console_automation_capture.cpp
     track_meter_source.cpp
     repaint_gate.cpp
@@ -340,6 +341,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/session/SessionSerializer.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/MidiSyncReceiver.cpp
     ${CMAKE_SOURCE_DIR}/src/session/MidiBindingsPreset.cpp
+    ${CMAKE_SOURCE_DIR}/src/session/MidiLearnMenu.cpp
     ${CMAKE_SOURCE_DIR}/src/session/UnreferencedAudio.cpp
     ${CMAKE_SOURCE_DIR}/src/session/TakeComp.cpp
     region_join.cpp

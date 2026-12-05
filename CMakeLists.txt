@@ -1037,6 +1037,7 @@ target_sources(DuskStudio PRIVATE
     src/session/TakeComp.cpp
     src/dsp/ChordAnalyzer.cpp
     src/session/MidiBindings.cpp
+    src/session/MidiLearnMenu.cpp
     src/session/MidiBindingsPreset.cpp
     src/session/CompMigration.cpp
     src/session/CompParams.cpp

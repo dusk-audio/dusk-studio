@@ -8,26 +8,7 @@ namespace duskstudio
 {
 juce::String describeBindingSource (const MidiBinding& b)
 {
-    // MMC is sysex (no channel); render in the same shape as
-    // midilearn::describeBinding so the bindings panel + readout
-    // stay consistent.
-    if (b.trigger == MidiBindingTrigger::MmcCommand)
-    {
-        static constexpr const char* names[] = {
-            "?", "Stop", "Play", "DefPlay", "FFwd", "Rew",
-            "RecStart", "RecStop", "?", "Pause"
-        };
-        const int cmd = b.dataNumber;
-        const char* name = (cmd >= 1 && cmd <= 9) ? names[cmd] : "?";
-        return juce::String ("MMC ") + name;
-    }
-    const auto chStr = b.channel == 0 ? juce::String ("Ch -")
-                                       : "Ch " + juce::String (b.channel);
-    if (b.trigger == MidiBindingTrigger::PitchBend)
-        return chStr + " PitchBend";
-    const auto kindStr = b.trigger == MidiBindingTrigger::CC
-                            ? juce::String ("CC ") : juce::String ("Note ");
-    return chStr + " " + kindStr + juce::String (b.dataNumber);
+    return bindingSourceText (b);
 }
 
 juce::String describeBindingTarget (const MidiBinding& b,
@@ -195,67 +176,6 @@ juce::String describeBindingTarget (const MidiBinding& b,
     return "(unknown target)";
 }
 
-const char* nameForTarget (MidiBindingTarget t) noexcept
-{
-    switch (t)
-    {
-        case MidiBindingTarget::None:            return "(none)";
-        case MidiBindingTarget::TransportPlay:   return "Play";
-        case MidiBindingTarget::TransportStop:   return "Stop";
-        case MidiBindingTarget::TransportRecord: return "Record";
-        case MidiBindingTarget::TransportToggle: return "Play/Stop toggle";
-        case MidiBindingTarget::TrackFader:      return "Track fader";
-        case MidiBindingTarget::TrackPan:        return "Track pan";
-        case MidiBindingTarget::TrackMute:       return "Track mute";
-        case MidiBindingTarget::TrackSolo:       return "Track solo";
-        case MidiBindingTarget::TrackArm:        return "Track arm";
-        case MidiBindingTarget::TrackAuxSend:    return "AUX send";
-        case MidiBindingTarget::TrackHpfFreq:    return "HPF cutoff";
-        case MidiBindingTarget::TrackEqGain:     return "EQ band gain";
-        case MidiBindingTarget::TrackEqFreq:     return "EQ band frequency";
-        case MidiBindingTarget::TrackEqQ:        return "EQ band Q";
-        case MidiBindingTarget::TrackCompThresh: return "Comp threshold";
-        case MidiBindingTarget::TrackCompMakeup: return "Comp makeup";
-        case MidiBindingTarget::TrackPluginParam: return "Plugin parameter";
-        case MidiBindingTarget::TrackFaderBank:       return "Track fader (banked)";
-        case MidiBindingTarget::TrackPanBank:         return "Track pan (banked)";
-        case MidiBindingTarget::TrackMuteBank:        return "Track mute (banked)";
-        case MidiBindingTarget::TrackSoloBank:        return "Track solo (banked)";
-        case MidiBindingTarget::TrackArmBank:         return "Track arm (banked)";
-        case MidiBindingTarget::TrackAuxSendBank:     return "AUX send (banked)";
-        case MidiBindingTarget::TrackHpfFreqBank:     return "HPF cutoff (banked)";
-        case MidiBindingTarget::TrackEqGainBank:      return "EQ band gain (banked)";
-        case MidiBindingTarget::TrackEqFreqBank:      return "EQ band frequency (banked)";
-        case MidiBindingTarget::TrackEqQBank:         return "EQ band Q (banked)";
-        case MidiBindingTarget::TrackCompThreshBank:  return "Comp threshold (banked)";
-        case MidiBindingTarget::TrackCompMakeupBank:  return "Comp makeup (banked)";
-        case MidiBindingTarget::TrackPluginParamBank: return "Plugin parameter (banked)";
-        case MidiBindingTarget::BusFader:        return "Bus fader";
-        case MidiBindingTarget::BusPan:          return "Bus pan";
-        case MidiBindingTarget::BusMute:         return "Bus mute";
-        case MidiBindingTarget::BusSolo:         return "Bus solo";
-        case MidiBindingTarget::BusHpfFreq:      return "Bus HPF cutoff";
-        case MidiBindingTarget::AuxLaneFader:    return "AUX return";
-        case MidiBindingTarget::AuxLaneMute:     return "AUX mute";
-        case MidiBindingTarget::AuxPluginParam:  return "AUX plugin parameter";
-        case MidiBindingTarget::MasterFader:     return "Master fader";
-
-        // Short category names for the bindings-panel section headers
-        // + the right-click menu.
-        case MidiBindingTarget::TrackEqEnabled:     return "Track EQ on/off";
-        case MidiBindingTarget::TrackCompEnabled:   return "Track comp on/off";
-        case MidiBindingTarget::TrackInsertBypass:  return "Track insert bypass";
-        case MidiBindingTarget::TrackAuxSendPrePost: return "AUX send pre/post";
-        case MidiBindingTarget::BusEqGain:          return "Bus EQ gain";
-        case MidiBindingTarget::MasterEqLfBoost:    return "Master EQ low boost";
-        case MidiBindingTarget::MasterEqHfBoost:    return "Master EQ high boost";
-        case MidiBindingTarget::MasterCompThresh:   return "Master comp threshold";
-        case MidiBindingTarget::MasterCompMakeup:   return "Master comp makeup";
-        case MidiBindingTarget::MasterCompRatio:    return "Master comp ratio";
-    }
-    return "?";
-}
-
 namespace midilearn
 {
 namespace
@@ -268,233 +188,38 @@ LearnMenuShowFn& learnMenuShowHook()
     return hook;
 }
 
-juce::String describeBinding (const MidiBinding& b)
+// The learn menu has no colour swatches, so none are carried over.
+juce::PopupMenu popupMenuFor (const std::vector<dusk::MenuItem>& items)
 {
-    if (b.trigger == MidiBindingTrigger::MmcCommand)
+    juce::PopupMenu menu;
+    for (const auto& item : items)
     {
-        static constexpr const char* names[] = {
-            "?", "Stop", "Play", "DefPlay", "FFwd", "Rew",
-            "RecStart", "RecStop", "?", "Pause"
-        };
-        const int cmd = b.dataNumber;
-        const char* name = (cmd >= 1 && cmd <= 9) ? names[cmd] : "?";
-        return juce::String ("MMC ") + name;
+        switch (item.kind)
+        {
+            case dusk::MenuItem::Kind::header:    menu.addSectionHeader (item.text); break;
+            case dusk::MenuItem::Kind::separator: menu.addSeparator(); break;
+            case dusk::MenuItem::Kind::submenu:   menu.addSubMenu (item.text, popupMenuFor (item.submenu), item.enabled); break;
+            case dusk::MenuItem::Kind::item:
+                menu.addItem (item.text, item.enabled, item.ticked, item.action ? item.action : [] {});
+                break;
+        }
     }
-    auto chStr = b.channel == 0 ? juce::String ("Ch -")
-                                : "Ch " + juce::String (b.channel);
-    if (b.trigger == MidiBindingTrigger::PitchBend)
-        return chStr + " PitchBend";
-    auto kindStr = b.trigger == MidiBindingTrigger::CC ? "CC " : "Note ";
-    return chStr + " " + kindStr + juce::String (b.dataNumber);
+    return menu;
 }
 } // namespace
-
-// Resolves an absolute per-track binding (kind, index) to its bank-relative
-// equivalent (target + position-encoded index). Returns false for targets
-// that don't have a banked variant (Bus / Aux-lane / Master / Transport).
-// Position-in-bank = trackIndex % kBankSize so the same physical
-// controller slot drives whichever of the 8 tracks is bank-active.
-static bool tryGetBankedVariant (MidiBindingTarget kind, int absIndex,
-                                  MidiBindingTarget& outTarget, int& outIndex) noexcept
-{
-    auto pos = [] (int trk) { return trk % Session::kBankSize; };
-    switch (kind)
-    {
-        case MidiBindingTarget::TrackFader:       outTarget = MidiBindingTarget::TrackFaderBank;      outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackPan:         outTarget = MidiBindingTarget::TrackPanBank;        outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackMute:        outTarget = MidiBindingTarget::TrackMuteBank;       outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackSolo:        outTarget = MidiBindingTarget::TrackSoloBank;       outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackArm:         outTarget = MidiBindingTarget::TrackArmBank;        outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackHpfFreq:     outTarget = MidiBindingTarget::TrackHpfFreqBank;    outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackCompThresh:  outTarget = MidiBindingTarget::TrackCompThreshBank; outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackCompMakeup:  outTarget = MidiBindingTarget::TrackCompMakeupBank; outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackPluginParam: outTarget = MidiBindingTarget::TrackPluginParamBank;outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackAuxSend:
-        {
-            const int trk = unpackTrackAuxTrack (absIndex);
-            const int aux = unpackTrackAuxLane  (absIndex);
-            outTarget = MidiBindingTarget::TrackAuxSendBank;
-            outIndex  = packTrackAux (pos (trk), aux);
-            return true;
-        }
-        case MidiBindingTarget::TrackEqGain:
-        case MidiBindingTarget::TrackEqFreq:
-        case MidiBindingTarget::TrackEqQ:
-        {
-            const int trk  = unpackTrackEqTrack (absIndex);
-            const int band = unpackTrackEqBand  (absIndex);
-            outTarget = kind == MidiBindingTarget::TrackEqGain ? MidiBindingTarget::TrackEqGainBank
-                      : kind == MidiBindingTarget::TrackEqFreq ? MidiBindingTarget::TrackEqFreqBank
-                                                               : MidiBindingTarget::TrackEqQBank;
-            outIndex  = packTrackEqBand (pos (trk), band);
-            return true;
-        }
-        default: return false;
-    }
-}
-
-// Discrete (toggle) targets - those that show "Button mode" in the
-// learn menu so the user can switch a latching D-type controller from
-// the default rising-edge fire to fire-on-every-message.
-static bool isToggleTarget (MidiBindingTarget t) noexcept
-{
-    switch (t)
-    {
-        case MidiBindingTarget::TrackMute:
-        case MidiBindingTarget::TrackSolo:
-        case MidiBindingTarget::TrackArm:
-        case MidiBindingTarget::TrackMuteBank:
-        case MidiBindingTarget::TrackSoloBank:
-        case MidiBindingTarget::TrackArmBank:
-        case MidiBindingTarget::BusMute:
-        case MidiBindingTarget::BusSolo:
-        case MidiBindingTarget::AuxLaneMute:
-        // Discrete on/off targets - latch-friendly, so the learn menu
-        // offers Press/Toggle button modes for them.
-        case MidiBindingTarget::TrackEqEnabled:
-        case MidiBindingTarget::TrackCompEnabled:
-        case MidiBindingTarget::TrackInsertBypass:
-        case MidiBindingTarget::TrackAuxSendPrePost:
-        // One-shot transport actions are idempotent (Play while
-        // already playing is a no-op; same for Stop / Record), so
-        // exposing Press/Toggle lets latching CC buttons on cheap
-        // controllers fire each physical press. TransportToggle is
-        // deliberately excluded: its "play if stopped, stop if
-        // rolling" semantics would flip twice per click in Toggle
-        // mode (127 then 0), netting a no-op.
-        case MidiBindingTarget::TransportPlay:
-        case MidiBindingTarget::TransportStop:
-        case MidiBindingTarget::TransportRecord:
-            return true;
-        default:
-            return false;
-    }
-}
 
 void showLearnMenu (juce::Component& target,
                     Session& session,
                     MidiBindingTarget kind,
                     int index)
 {
-    // Resolve the bank-relative equivalent of this (kind, index) for the
-    // optional banked MIDI Learn item. Empty / false when the target
-    // isn't per-track (no banking for transport / bus / master).
-    MidiBindingTarget bankedKind  = MidiBindingTarget::None;
-    int               bankedIndex = -1;
-    const bool        hasBanked   = tryGetBankedVariant (kind, index,
-                                                            bankedKind, bankedIndex);
-
-    // Find existing bindings - absolute first, then banked. Both can
-    // coexist (user could bind two different controllers, one each).
-    const MidiBinding* existingAbsolute = nullptr;
-    const MidiBinding* existingBanked   = nullptr;
-    for (const auto& b : session.midiBindings.current())
-    {
-        if (existingAbsolute == nullptr && b.target == kind && b.targetIndex == index)
-            existingAbsolute = &b;
-        if (hasBanked && existingBanked == nullptr
-            && b.target == bankedKind && b.targetIndex == bankedIndex)
-            existingBanked = &b;
-        if (existingAbsolute != nullptr && (! hasBanked || existingBanked != nullptr))
-            break;
-    }
-    const MidiBinding* existing = existingAbsolute != nullptr ? existingAbsolute
-                                                              : existingBanked;
-
-    juce::PopupMenu m;
-    m.addSectionHeader (nameForTarget (kind));
-    m.addItem ("MIDI Learn (this track)...", true, false,
-        [&session, kind, index]
-        {
-            session.midiLearnPending.store (packLearnTarget (kind, index),
-                                              std::memory_order_relaxed);
-            session.midiLearnCapture.store (0, std::memory_order_relaxed);
-        });
-    if (hasBanked)
-    {
-        const int posDisplay =
-            (bankedKind == MidiBindingTarget::TrackAuxSendBank)
-                ? (bankedIndex / kPackedAuxLanes) + 1
-            : (bankedKind == MidiBindingTarget::TrackEqGainBank
-               || bankedKind == MidiBindingTarget::TrackEqFreqBank
-               || bankedKind == MidiBindingTarget::TrackEqQBank)
-                ? (bankedIndex / kPackedEqBands) + 1
-                : bankedIndex + 1;
-        const auto banklabel = "MIDI Learn (follow bank, position "
-                              + juce::String (posDisplay) + ")...";
-        m.addItem (banklabel, true, false,
-            [&session, bankedKind, bankedIndex]
-            {
-                session.midiLearnPending.store (packLearnTarget (bankedKind, bankedIndex),
-                                                  std::memory_order_relaxed);
-                session.midiLearnCapture.store (0, std::memory_order_relaxed);
-            });
-    }
-    auto addExistingControls = [&] (const MidiBinding* eb,
-                                      MidiBindingTarget ek,
-                                      int eidx,
-                                      juce::String labelSuffix)
-    {
-        if (eb == nullptr) return;
-        const auto boundLabel = "Bound" + labelSuffix + ": " + describeBinding (*eb);
-        m.addItem (boundLabel, false, false, []{});
-
-        // Button-mode submenu for discrete (toggle) targets. Lets the
-        // user flip a binding from rising-edge (default - fires once on
-        // press 127, releases on 0) to fire-on-every-message for
-        // latching controllers whose physical press alternates 127/0
-        // each click (e.g. Panorama T6 in some modes).
-        if (isToggleTarget (ek))
-        {
-            const auto mode = eb->buttonMode;
-            juce::PopupMenu modeMenu;
-            modeMenu.addItem (juce::CharPointer_UTF8 ("Press (momentary 127 \xe2\x86\x92 0)"),
-                                true, mode == MidiButtonMode::Press,
-                [&session, ek, eidx]
-                {
-                    session.midiBindings.mutate ([ek, eidx] (std::vector<MidiBinding>& binds)
-                    {
-                        for (auto& x : binds)
-                            if (x.target == ek && x.targetIndex == eidx)
-                                x.buttonMode = MidiButtonMode::Press;
-                    });
-                });
-            modeMenu.addItem (juce::CharPointer_UTF8 ("Toggle (latching 127 \xe2\x86\x94 0)"),
-                                true, mode == MidiButtonMode::Toggle,
-                [&session, ek, eidx]
-                {
-                    session.midiBindings.mutate ([ek, eidx] (std::vector<MidiBinding>& binds)
-                    {
-                        for (auto& x : binds)
-                            if (x.target == ek && x.targetIndex == eidx)
-                                x.buttonMode = MidiButtonMode::Toggle;
-                    });
-                });
-            m.addSubMenu ("Button mode" + labelSuffix, modeMenu);
-        }
-
-        m.addItem ("Forget binding" + labelSuffix, true, false,
-            [&session, ek, eidx]
-            {
-                session.midiBindings.mutate ([ek, eidx] (std::vector<MidiBinding>& binds)
-                {
-                    binds.erase (std::remove_if (binds.begin(), binds.end(),
-                        [ek, eidx] (const MidiBinding& x)
-                        {
-                            return x.target == ek && x.targetIndex == eidx;
-                        }), binds.end());
-                });
-            });
-    };
-    addExistingControls (existingAbsolute, kind,       index,       " (this track)");
-    addExistingControls (existingBanked,   bankedKind, bankedIndex, " (banked)");
-    (void) existing;   // kept for symmetry / future "any binding?" callers
+    const auto menu = popupMenuFor (buildLearnMenu (session, kind, index).items());
 
     // The UI installs the in-window renderer at startup; a native popup must
     // never ship (Wayland policy), so a missing hook is a programming error.
     if (auto& hook = learnMenuShowHook())
     {
-        hook (m, target);
+        hook (menu, target);
     }
     else
     {

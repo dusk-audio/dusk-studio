@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 
 #include "SessionLayout.h"
+#include "../foundation/MenuModel.h"
 
 #include <optional>
 #include <string>
@@ -417,6 +418,8 @@ juce::String describeBindingTarget (const MidiBinding& b,
 
 // "Ch - CC 23", "Ch 1 Note 60", etc.
 juce::String describeBindingSource (const MidiBinding& b);
+// The same text, "Ch 3 CC 7", "Ch - Note 60" or "MMC Play", without JUCE.
+std::string bindingSourceText (const MidiBinding& b);
 
 // Preset .json: top-level object with `format_version` + `midi_bindings`
 // array (matches the embedded session form). std::nullopt = malformed /
@@ -425,6 +428,21 @@ std::string serializeBindingsPreset (const std::vector<MidiBinding>& binds);
 std::optional<std::vector<MidiBinding>> deserializeBindingsPreset (const std::string& json);
 
 class Session;
+
+namespace midilearn
+{
+// Result ids of the learn menu's items.
+inline constexpr int kLearnMenuLearn = 1;
+inline constexpr int kLearnMenuLearnBanked = 2;
+inline constexpr int kLearnMenuPressMode = 10;        // then Toggle mode, then Forget
+inline constexpr int kLearnMenuBankedPressMode = 20;  // the same three for the banked binding
+
+// The right-click learn menu for (kind, index): "MIDI Learn" sets the
+// learn-pending atom, a per-track control also offers the bank-following
+// learn, a bound control names its source, and a binding can be forgotten or,
+// on a switch, set to fire on every message. Each item's action does its work.
+dusk::MenuModel buildLearnMenu (Session& session, MidiBindingTarget kind, int index = 0);
+} // namespace midilearn
 } // namespace duskstudio
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -434,10 +452,8 @@ namespace duskstudio
 {
 namespace midilearn
 {
-// Right-click menu on `target` for (kind, index): "MIDI Learn" sets the
-// learn-pending atom; "MIDI: Ch X CC/Note Y" is informational; "Forget
-// binding" removes it. Centralised so TransportBar / ChannelStripComponent
-// / MasterStripComponent all read identically.
+// buildLearnMenu's menu on `target`, so TransportBar and the JUCE strips
+// read identically.
 void showLearnMenu (juce::Component& target,
                     Session& session,
                     MidiBindingTarget kind,
