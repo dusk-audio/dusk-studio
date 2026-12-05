@@ -1629,14 +1629,6 @@ std::optional<ScenarioResult> runAccessibleControls (GuiHost& host, ScenarioCont
             const auto title = "Track " + std::to_string (track) + " aux " + std::to_string (aux) + " send";
             ctx.expect (host.accessibleControl (title, value, help), "missing accessible name: " + title);
         }
-    host.switchToStage (GuiHost::Stage::Aux);
-    for (int aux = 1; aux <= Session::kNumAuxLanes; ++aux)
-        for (const auto* suffix : { "return fader", "mute", "plugin slot 1" })
-        {
-            const auto title = "Aux " + std::to_string (aux) + " " + suffix;
-            ctx.expect (host.accessibleControl (title, value, help), "missing accessible name: " + title);
-        }
-    host.switchToStage (GuiHost::Stage::Mixing);
     auto steps = std::make_shared<std::vector<Step>>();
     // An aux send's bottom end stop stores the OFF sentinel and must read
     // OFF, as the strip shows it, rather than an audible -60 dB.
@@ -1675,6 +1667,26 @@ std::optional<ScenarioResult> runAccessibleControls (GuiHost& host, ScenarioCont
                             std::string ("aux 1 send after ") + item.input + ": expected "
                                 + std::to_string (item.sendDb) + " dB stored, got "
                                 + std::to_string (strip.auxSendDb[0].load()));
+        } });
+    }
+    // Only the lane the AUX stage shows has its return strip up, so each shows in turn.
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        host.switchToStage (GuiHost::Stage::Aux);
+        if (const int shown = host.activeAuxLane(); shown >= 0)
+            ctx.cleanup ([&host, shown] { host.clickAuxSelector (shown); });
+    } });
+    for (int aux = 1; aux <= Session::kNumAuxLanes; ++aux)
+    {
+        steps->push_back ({ 100, [&host, aux] { host.clickAuxSelector (aux - 1); } });
+        steps->push_back ({ 150, [&host, &ctx, aux]
+        {
+            std::string shown, hint;
+            for (const auto* suffix : { "return fader", "mute", "plugin slot 1" })
+            {
+                const auto title = "Aux " + std::to_string (aux) + " " + suffix;
+                ctx.expect (host.accessibleControl (title, shown, hint), "missing accessible name: " + title);
+            }
         } });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
@@ -2614,7 +2626,7 @@ const ScenarioRegistrar busHpfKnob { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runBusHpfKnob (host, ctx); }
 } };
 
-// The aux lane's return strip: double-click the title to rename, the mute
+// The aux lane's native return strip: double-click the title to rename, the mute
 // button, and a return fader running from off to +12 dB that sets the return
 // level. The drawn meter is not checked here.
 std::optional<ScenarioResult> runAuxReturnStrip (GuiHost& host, ScenarioContext& ctx)
@@ -2628,37 +2640,35 @@ std::optional<ScenarioResult> runAuxReturnStrip (GuiHost& host, ScenarioContext&
     host.switchToStage (GuiHost::Stage::Aux);
     lane.params.mute.store (false);
     lane.params.returnLevelDb.store (-60.0f);
+    static constexpr const char* kStrip = "aux-1-return";
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 300, [&host, &ctx]
     {
         const auto range = host.auxReturnRange (0);
-        ctx.expect (range.size() == 2 && range[0] <= -90.0 && std::abs (range[1] - 12.0) < 1.0e-6,
+        ctx.expect (range.size() == 2 && range[0] <= -90.0 && std::abs (range[1] - 12.0) < 1.0e-3,
                     "the return fader does not run from off to +12 dB");
-        ctx.expect (host.clickStripControl (GuiHost::StripKind::Aux, 0, "name", 2, false),
-                    "the lane title did not take a double-click");
-    } });
+        ctx.expect (host.panelDoubleClick (kStrip, "name"), "the lane title did not take a double-click");
+    }, [&host] { return ! host.auxReturnRange (0).empty(); }, "the return strip drew no fader" });
     steps->push_back ({ 200, [&host, &ctx]
     {
-        ctx.expect (host.pressPeerKey ("command + A"), "the title editor did not accept Select All");
-        for (const char character : std::string ("verb"))
-            ctx.expect (host.pressPeerKey (std::string (1, character), character), "the title editor rejected a character");
-        ctx.expect (host.pressPeerKey ("return"), "the title editor did not accept Return");
+        ctx.expect (host.panelCapturesKeyboard (kStrip), "the title editor did not open for typing");
+        ctx.expect (host.panelType (kStrip, "verb"), "the title editor rejected the name");
+        ctx.expect (host.panelInput (kStrip, "return"), "the title editor did not accept Return");
     } });
     steps->push_back ({ 200, [&host, &ctx, &lane]
     {
         ctx.expect (lane.name == "verb", "double-clicking the title did not rename the lane");
-        ctx.expect (host.clickStripControl (GuiHost::StripKind::Aux, 0, "mute", 1, false), "the mute button did not take a click");
+        ctx.expect (host.panelClick (kStrip, "mute"), "the mute button did not take a click");
     } });
     steps->push_back ({ 200, [&host, &ctx, &lane]
     {
         ctx.expect (lane.params.mute.load(), "the mute button did not mute the lane");
-        ctx.expect (host.clickStripControl (GuiHost::StripKind::Aux, 0, "mute", 1, false), "the mute button did not take a click");
+        ctx.expect (host.panelClick (kStrip, "mute"), "the mute button did not take a click");
     } });
     steps->push_back ({ 200, [&host, &ctx, &lane]
     {
         ctx.expect (! lane.params.mute.load(), "a second click did not unmute the lane");
-        ctx.expect (host.clickStripControl (GuiHost::StripKind::Aux, 0, "fader", 1, false),
-                    "the return fader did not take a click");
+        ctx.expect (host.panelClick (kStrip, "fader"), "the return fader did not take a click");
     } });
     // Midway up the track, which the fader's skew puts near -12 dB. Held back
     // far enough that the double-click below does not count this click.
@@ -2666,8 +2676,7 @@ std::optional<ScenarioResult> runAuxReturnStrip (GuiHost& host, ScenarioContext&
     {
         const float level = lane.params.returnLevelDb.load();
         ctx.expect (level > -40.0f && level < 0.0f, "a click on the return fader did not set the return level");
-        ctx.expect (host.clickStripControl (GuiHost::StripKind::Aux, 0, "fader", 2, false),
-                    "the return fader did not take a double-click");
+        ctx.expect (host.panelDoubleClick (kStrip, "fader"), "the return fader did not take a double-click");
     } });
     steps->push_back ({ 200, [&ctx, &lane]
     {

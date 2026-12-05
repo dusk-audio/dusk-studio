@@ -10,6 +10,8 @@
 #include <DearImGui/imgui_internal.h>
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -36,6 +38,7 @@ struct DroppedMenu
 {
     dusk::MenuModel menu;
     int x = 0, top = 0, bottom = 0;
+    std::function<void (int)> closed;
 };
 
 class Headless
@@ -191,11 +194,15 @@ struct ReturnRig
         lane.muteClicked = [this] (bool muted) { muteClicks.push_back (muted); };
         lane.outputs = [] { return fourOutputs(); };
         controller = auxlane::ReturnController::create (*session, kLane, lane);
-        host.showMenu = [this] (dusk::MenuModel menu, int x, int top, int bottom)
+        host.showMenu = [this] (dusk::MenuModel menu, int x, int top, int bottom, std::function<void (int)> closed)
         {
-            menus.push_back ({ std::move (menu), x, top, bottom });
+            menus.push_back ({ std::move (menu), x, top, bottom, std::move (closed) });
         };
-        host.tooltip = [this] (const std::string& text, int, int) { tooltips.push_back (text); };
+        host.closeMenu = [this]
+        {
+            ++menuCloses;
+            if (! menus.empty() && menus.back().closed) std::exchange (menus.back().closed, {}) (0);
+        };
         auto shown = std::make_unique<AuxReturnView> (controller, host);
         view = shown.get();
         headless.view = std::move (shown);
@@ -213,7 +220,7 @@ struct ReturnRig
     std::vector<std::string> renames;
     std::vector<bool> muteClicks;
     std::vector<DroppedMenu> menus;
-    std::vector<std::string> tooltips;
+    int menuCloses = 0;
     AuxReturnView* view = nullptr;
     Headless headless;
 };
@@ -262,10 +269,13 @@ TEST_CASE ("Aux return view: M mutes, and right-click offers MIDI learn", "[cons
 
     rig.headless.click ("mute", ImGuiMouseButton_Right);
     REQUIRE (rig.menus.size() == 1);
-    CHECK_FALSE (rig.menus.back().menu.empty());
+    const auto& menu = rig.menus.back().menu;
+    CHECK (texts (menu) == std::vector<std::string> { "MIDI Learn (this track)..." });
     const auto at = rig.headless.point ("mute");
     CHECK (rig.menus.back().x == (int) std::lround (at.x));
     CHECK_FALSE (rig.params().mute.load());
+    CHECK (menu.trigger (midilearn::kLearnMenuLearn));
+    CHECK (rig.session->midiLearnPending.load() == packLearnTarget (MidiBindingTarget::AuxLaneMute, kLane));
 }
 
 TEST_CASE ("Aux return view: the fader rides the return level", "[console][imgui][aux]")
@@ -299,11 +309,33 @@ TEST_CASE ("Aux return view: the fader rides the return level", "[console][imgui
         CHECK_FALSE (rig.view->capturesKeyboard());
         CHECK_FALSE (rig.params().faderTouched.load());
     }
+    SECTION ("the strip going keeps a typed level and lets go of a held fader")
+    {
+        rig.headless.click ("fader.value");
+        REQUIRE (rig.view->capturesKeyboard());
+        rig.headless.frames (2);
+        ImGui::GetIO().AddInputCharactersUTF8 ("-9");
+        rig.headless.frame();
+        rig.view->commitEdits();
+        CHECK_THAT (rig.params().returnLevelDb.load(), WithinAbs (-9.0, 1.0e-4));
+
+        rig.headless.move (rig.headless.point ("fader", 0.5f));
+        rig.headless.button (true);
+        REQUIRE (rig.params().faderTouched.load());
+        rig.view->commitEdits();
+        CHECK_FALSE (rig.params().faderTouched.load());
+        rig.headless.button (false);
+    }
     SECTION ("right-click offers MIDI learn")
     {
         rig.headless.click ("fader", ImGuiMouseButton_Right);
         REQUIRE (rig.menus.size() == 1);
         CHECK_THAT (rig.params().returnLevelDb.load(), WithinAbs (0.0, 1.0e-6));
+        const auto& menu = rig.menus.back().menu;
+        CHECK (texts (menu) == std::vector<std::string> { "MIDI Learn (this track)..." });
+        CHECK (menu.trigger (midilearn::kLearnMenuLearn));
+        CHECK (rig.session->midiLearnPending.load()
+               == packLearnTarget (MidiBindingTarget::AuxLaneFader, kLane));
     }
     SECTION ("READ locks the fader, the readout and M, but not learn")
     {
@@ -345,7 +377,7 @@ TEST_CASE ("Aux return view: the automation mode and the output drop their menus
         CHECK (texts (menu) == std::vector<std::string> { "Off", "Read", "Write", "Touch" });
         CHECK (menu.trigger (menu.findText ("Touch")->id));
         CHECK (rig.params().automationMode.load() == (int) AutomationMode::Touch);
-        CHECK (auxlane::automationLabel (rig.controller->automationMode()) == std::string ("T"));
+        CHECK (auxlane::automationLabel (rig.controller->automationMode()) == std::string ("TOUCH"));
     }
     SECTION ("output")
     {
@@ -357,14 +389,76 @@ TEST_CASE ("Aux return view: the automation mode and the output drop their menus
         CHECK (rig.params().outputPair.load() == outputpair::encodePair (0, 1));
         CHECK (rig.controller->outputLabel() == "Out 1-2");
     }
-    SECTION ("a hover long enough shows the control's help, and leaving hides it")
+    SECTION ("a press on the button of the open list closes it rather than dropping it again")
+    {
+        for (const char* control : { "automation", "output" })
+        {
+            INFO (control);
+            const auto dropped = rig.menus.size();
+            rig.headless.click (control);
+            REQUIRE (rig.menus.size() == dropped + 1);
+            rig.headless.click (control);
+            CHECK (rig.menus.size() == dropped + 1);
+            CHECK (rig.menuCloses == 1);
+            rig.headless.click (control);
+            REQUIRE (rig.menus.size() == dropped + 2);
+            const auto at = rig.headless.point (control);
+            rig.headless.move (at);
+            rig.headless.button (true);
+            std::exchange (rig.menus.back().closed, {}) (0);
+            rig.headless.button (false);
+            rig.headless.frames (2);
+            CHECK (rig.menus.size() == dropped + 2);
+            rig.headless.click (control);
+            CHECK (rig.menus.size() == dropped + 3);
+            std::exchange (rig.menus.back().closed, {}) (0);
+            rig.menuCloses = 0;
+        }
+    }
+    SECTION ("a pick from the list leaves the next press to drop it again")
+    {
+        rig.headless.click ("automation");
+        REQUIRE (rig.menus.size() == 1);
+        const auto& menu = rig.menus.back().menu;
+        const int id = menu.findText ("Read")->id;
+        CHECK (menu.trigger (id));
+        std::exchange (rig.menus.back().closed, {}) (id);
+        rig.headless.click ("automation");
+        CHECK (rig.menus.size() == 2);
+    }
+    SECTION ("a release over the output box that began elsewhere drops nothing")
+    {
+        rig.headless.move ({ 2.0f, kHeight - 2.0f });
+        rig.headless.button (true);
+        rig.headless.move (rig.headless.point ("output"));
+        rig.headless.button (false);
+        rig.headless.frames (2);
+        CHECK (rig.menus.empty());
+    }
+    SECTION ("a hover long enough shows the control's help under it, and leaving hides it")
     {
         rig.headless.move (rig.headless.point ("output"));
+        CHECK_FALSE (rig.view->liveStamp().has_value());
         rig.headless.frames (90);
-        REQUIRE_FALSE (rig.tooltips.empty());
-        CHECK (rig.tooltips.back().find ("hardware output pair") != std::string::npos);
+        REQUIRE (rig.view->shownHelpForScenario() != nullptr);
+        CHECK (std::string (rig.view->shownHelpForScenario()).find ("hardware output pair") != std::string::npos);
+        const auto box = rig.view->shownHelpBoxForScenario();
+        const auto output = rig.controller->layout().output;
+        CHECK (box.y >= output.bottom());
+        CHECK (box.x >= 0);
+        CHECK (box.right() <= auxlane::kReturnWidth);
+        CHECK (rig.view->liveStamp().has_value());
         rig.headless.move ({ 2.0f, kHeight - 2.0f });
-        CHECK (rig.tooltips.back().empty());
+        CHECK (rig.view->shownHelpForScenario() == nullptr);
+    }
+    SECTION ("a pointer resting on a control while Tab rings another asks for no frames")
+    {
+        rig.headless.move (rig.headless.point ("output"));
+        rig.headless.key (ImGuiKey_Tab);
+        REQUIRE (rig.view->focused() == Control::name);
+        rig.headless.frames (90);
+        CHECK (rig.view->shownHelpForScenario() == nullptr);
+        CHECK (rig.view->liveStamp().has_value());
     }
 }
 
@@ -395,9 +489,39 @@ TEST_CASE ("Aux return view: a double-click on the name renames the lane", "[con
     {
         rig.view->startRename();
         CHECK (rig.view->capturesKeyboard());
+        rig.headless.frames (2);
+        ImGui::GetIO().AddInputCharactersUTF8 ("Hall");
+        rig.headless.frame();
         rig.view->sessionReplaced();
         CHECK_FALSE (rig.view->capturesKeyboard());
+        rig.headless.frames (2);
+        CHECK (rig.renames.empty());
     }
+    SECTION ("the strip going keeps what was typed")
+    {
+        rig.view->startRename();
+        rig.headless.frames (2);
+        ImGui::GetIO().AddInputCharactersUTF8 ("Hall");
+        rig.headless.frame();
+        rig.view->commitEdits();
+        CHECK_FALSE (rig.view->capturesKeyboard());
+        CHECK (rig.renames == std::vector<std::string> { "Hall" });
+    }
+}
+
+TEST_CASE ("Aux return view: after presses on M, five Tabs ring the fader and Up raises it",
+           "[console][imgui][aux]")
+{
+    ReturnRig rig;
+    rig.headless.click ("mute");
+    rig.headless.click ("mute");
+    REQUIRE_FALSE (rig.params().mute.load());
+    rig.headless.key (ImGuiKey_Tab);
+    CHECK (rig.view->focused() == Control::name);
+    for (int i = 0; i < 4; ++i) rig.headless.key (ImGuiKey_Tab);
+    REQUIRE (rig.view->focused() == Control::fader);
+    rig.headless.key (ImGuiKey_UpArrow);
+    CHECK (rig.params().returnLevelDb.load() > 0.0f);
 }
 
 TEST_CASE ("Aux return view: Tab rings each control, and the keys press the ringed one", "[console][imgui][aux]")
@@ -546,9 +670,26 @@ struct SourcesRig
 };
 } // namespace
 
-TEST_CASE ("Aux Sources view draws every channel's row as the JUCE panel did", "[console][imgui][aux]")
+namespace
+{
+// The colour of the last frame's vertex at `at`, the corner of a filled rectangle.
+std::optional<ImU32> drawnColourAt (ImVec2 at)
+{
+    std::optional<ImU32> found;
+    const auto* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list)
+        for (const auto& vertex : data->CmdLists[list]->VtxBuffer)
+            if (std::abs (vertex.pos.x - at.x) < 0.01f && std::abs (vertex.pos.y - at.y) < 0.01f) found = vertex.col;
+    return found;
+}
+} // namespace
+
+TEST_CASE ("Aux Sources view draws every channel's row, the ones not sending dimmed", "[console][imgui][aux]")
 {
     SourcesRig rig;
+    rig.session->track (0).colour = 0x40336699u;
+    rig.session->track (1).colour = 0xff336699u;
+    rig.view->liveStamp();
     rig.view->captureRowsForScenario (true);
     rig.headless.frame();
     const auto& rows = rig.view->drawnRowsForScenario();
@@ -562,6 +703,16 @@ TEST_CASE ("Aux Sources view draws every channel's row as the JUCE panel did", "
     }
 
     const auto laid = auxlane::sourcesLayout (auxlane::kSourcesWidth, (int) kHeight);
+    for (int track = 0; track < 2; ++track)
+    {
+        INFO ("track " << track + 1);
+        const auto swatch = laid.rows[(std::size_t) track].swatch.reduced (2, 4);
+        const auto colour = drawnColourAt ({ (float) swatch.x, (float) swatch.y });
+        REQUIRE (colour.has_value());
+        CHECK ((*colour & ~IM_COL32_A_MASK) == IM_COL32 (0x33, 0x66, 0x99, 0));
+        CHECK ((*colour >> IM_COL32_A_SHIFT) == (track == 0 ? 230u : 89u));
+    }
+
     ImVec2 min, max;
     REQUIRE (rig.view->controlRectForScenario ("row.24.meter", min, max));
     CHECK_THAT (min.x, WithinAbs (laid.rows[23].meter.x, 1.0e-4));

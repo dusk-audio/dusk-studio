@@ -258,7 +258,7 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 | 3   | Mute / Return fader | Mute the entire lane; fader sets return-into-master level.                          |
 | 4   | Insert slot         | One plugin or one hardware insert per lane.                                         |
 | 5   | Output meter        | Pre-master return level.                                                            |
-| 6   | Sources panel       | Every channel currently sending to this aux, with its send level and a small meter. |
+| 6   | Sources panel       | Every channel's send to this aux, with its level and a small meter; ones not sending dim. |
 
 ## The MASTERING view
 
@@ -1099,11 +1099,13 @@ Each lane is divided into three columns:
 
 ### Return strip (left column)
 
-- **Name** label. Double-click the lane's top title to rename.
+- **Name** label. Double-click the lane's top title to rename, type the new name (up to 12 characters) and press Return; Escape keeps the old one.
 - **Mute** button.
-- **Return fader**: −∞ to +12 dB. This is the level of the aux's processed output into the master.
+- **Return fader**: −∞ to +12 dB. This is the level of the aux's processed output into the master. Double-click it to return to 0 dB. Click the readout under it to type a level, then press Return.
 - **Output meter**: pre-master return level.
-- **Automation mode**: the same OFF / READ / WRITE / TOUCH menu as the channel faders.
+- **Automation mode**: the same OFF / READ / WRITE / TOUCH button and menu as the channel faders. READ locks the return fader and Mute to the lane's automation.
+- Right-click the return fader or Mute for **MIDI Learn**.
+- **Keyboard**: Tab moves between the name, Mute, the automation mode, Output and the return fader, and Return or Space presses the control ringed. On the return fader, Up and Down move it by 0.5 dB, 0.1 dB with Shift, and Space still starts and stops playback.
 - **Output**: where this aux lane's processed mix is sent. **Master only** (default) folds it into the main mix as usual. Pick a hardware pair (Out 1-2, Out 3-4, …) to also send the lane to that physical output — a headphone / cue feed. The hardware tap is taken *before* the return fader and Mute, so those still govern only the fold into the master while the cue keeps playing. Build the cue from each channel's **pre-fader** aux send (right-click a send knob to flip it pre-fader) so riding the main mix doesn't change what the performer hears. Enable the extra outputs first in **Audio settings** (the Output menu lists whatever output pairs the device currently has open).
 
 ### Plugin chain (centre column)
@@ -1123,7 +1125,7 @@ Common uses:
 
 ### Sources panel (right column)
 
-Lists every channel that is sending to this aux, with its send level and a small meter. Useful for debugging "where is that signal coming from?" and for adjusting cue mixes in one place.
+Lists all 24 channels with their send to this aux. A channel that sends shows its send level and a small meter of its input; a channel whose send is off dims and reads **-inf**. Useful for debugging "where is that signal coming from?" and for adjusting cue mixes in one place.
 
 \newpage
 
@@ -2894,8 +2896,8 @@ Dusk Studio targets functional accessibility for screen reader users. The 24-cha
 - Channel faders, pan, HPF/LPF, mute, solo, record arm, input monitor, insert slots and aux sends have track-specific accessible names. Several continuous controls report formatted values such as `-4.2 dB`, `L42`, `OFF` and `4:1`. Channel faders report `-INF dB` throughout the hard-mute range, at or below −90 dB. An aux send turned fully down reports `OFF`, and its text-value action accepts `OFF` or a level in dB. A screen reader's text-value action can send `-INF` or `-INF dB` to set the fader to its muted minimum; the fader has no editable text box.
 - Aux return faders, aux mute buttons and aux plugin slots have lane-specific names. Transport buttons are named Play, Stop, Record, Rewind and Fast forward. Standard sliders and buttons expose their tooltip text as accessible help.
 - The popup menu exposes its active option and an activation action. Keyboard navigation updates the active-option announcement; this is not a separately navigable accessible item for every painted row.
-- macOS and Windows have platform accessibility support for the existing component controls. Coverage and focus behavior still need hands-on screen-reader verification. Native panels need the accessibility bridge that is currently being developed.
-- Linux screen-reader support through AT-SPI, including Orca, is not yet implemented. The existing control names and values do not by themselves make the Linux application accessible.
+- macOS and Windows have platform accessibility support for the existing component controls. The native panels, among them the console and the AUX stage's return strip and Sources panel, publish their controls to the platform's accessibility API through AccessKit in builds made with it. Coverage and focus behavior still need hands-on screen-reader verification.
+- On Linux, the native panels reach AT-SPI screen readers such as Orca through the same bridge. The remaining component controls do not, so the Linux application is not yet accessible as a whole.
 
 ## What's still rough
 

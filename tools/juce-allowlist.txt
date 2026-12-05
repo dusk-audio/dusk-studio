@@ -49,8 +49,8 @@ src/session/SessionSerializer.cpp	70
 src/session/SessionSerializer.h	13
 src/ui/AnalogVuMeter.cpp	111
 src/ui/AnalogVuMeter.h	7
-src/ui/AuxLaneComponent.cpp	148
-src/ui/AuxLaneComponent.h	28
+src/ui/AuxLaneComponent.cpp	77
+src/ui/AuxLaneComponent.h	22
 src/ui/AuxView.cpp	60
 src/ui/AuxView.h	5
 src/ui/BounceDialog.cpp	44

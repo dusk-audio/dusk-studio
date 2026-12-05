@@ -367,19 +367,10 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
             s2->refreshInsertButtonForCapture();
     }
 
-    // AUX stage
-    switchToStage (AudioEngine::Stage::Aux);
-    resized();
-    if (auxView != nullptr)
-        for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
-            if (auto* component = auxView->getLaneComponent (lane))
-                component->refreshMetersForCapture();
-    settle (300);
-    snapshotComponent (auxView.get(), outDir, "np-07-aux-view.png");
-
-    // np-08 / mm-02 are the mastering stage, whose module panels are framework
-    // children: that figure is taken in captureNativePanels below, from the running
-    // message loop, because a child cannot draw while settle() holds the loop.
+    // np-07 is the AUX stage and np-08 / mm-02 the mastering stage, whose columns and
+    // module panels are framework children: those figures are taken in
+    // captureNativePanels below, from the running message loop, because a child cannot
+    // draw while settle() holds the loop.
 
     // Back to a normal stage before modal shots.
     switchToStage (AudioEngine::Stage::Mixing);
@@ -639,6 +630,62 @@ void MainComponent::captureNativePanels (std::string outDir)
     const juce::File dir { juce::String (outDir) };
 
     auto steps = std::make_shared<std::vector<Step>>();
+
+    // The AUX stage's return strip and Sources panel are framework children, pasted
+    // into the snapshot of the stage as the mastering page's are below.
+    auto auxCaptures = std::make_shared<std::vector<AuxLaneComponent::ColumnCapture>>();
+    const auto shownLane = [] (MainComponent& self)
+    {
+        return self.auxView != nullptr ? self.auxView->getLaneComponent (self.auxView->getActiveLane()) : nullptr;
+    };
+    steps->push_back ({ 0, [] (MainComponent& self)
+    {
+        self.switchToStage (AudioEngine::Stage::Aux);
+        self.resized();
+        if (self.auxView != nullptr)
+            for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
+                if (auto* component = self.auxView->getLaneComponent (lane))
+                    component->refreshMetersForCapture();
+    } });
+    steps->push_back ({ 900, [auxCaptures, awaited, outDir, shownLane] (MainComponent& self)
+    {
+        if (auto* lane = shownLane (self))
+            *auxCaptures = lane->captureColumnsForCapture (std::filesystem::u8path (outDir));
+        for (const auto& capture : *auxCaptures)
+        {
+            std::error_code ignored;
+            std::filesystem::remove (capture.file, ignored);
+            awaitFrame (*awaited, "np-07-aux-view", capture.file.u8string());
+        }
+    }, [shownLane] (MainComponent& self)
+    {
+        auto* lane = shownLane (self);
+        return lane == nullptr || lane->columnsOpenForCapture();
+    } });
+    steps->push_back ({ 1500, [auxCaptures, dir, shownLane] (MainComponent& self)
+    {
+        auto* lane = shownLane (self);
+        if (lane == nullptr || self.auxView->getLocalBounds().isEmpty())
+            return;
+        auto image = self.auxView->createComponentSnapshot (self.auxView->getLocalBounds(), true);
+        bool complete = auxCaptures->size() == 2;
+        {
+            shell::Graphics graphics (image);
+            for (const auto& capture : *auxCaptures)
+            {
+                const auto& b = capture.bounds;
+                const auto frame = readPpm (capture.file);
+                if (frame)
+                    pastePpm (graphics, *frame, mastering::Rect { lane->getX() + b[0], lane->getY() + b[1], b[2], b[3] });
+                complete = frame.has_value() && complete;
+            }
+        }
+        if (complete)
+            writePng (image, dir.getChildFile ("np-07-aux-view.png"));
+        else
+            std::fprintf (stderr, "[Dusk Studio/capture] np-07-aux-view: an aux column's frame is missing, "
+                                  "so the figure was not written\n");
+    } });
 
     // The mastering page and its modules are framework children, so its figure is each
     // child's own frame pasted into the snapshot of the place the page takes.

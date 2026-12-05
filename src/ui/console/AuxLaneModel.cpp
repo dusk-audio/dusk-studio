@@ -37,7 +37,7 @@ std::uint32_t meterColour (float fraction) noexcept
 
 const char* automationLabel (int mode) noexcept
 {
-    static constexpr const char* kLabels[] { "Off", "R", "W", "T" };
+    static constexpr const char* kLabels[] { "OFF", "READ", "WRITE", "TOUCH" };
     return kLabels[std::clamp (mode, 0, 3)];
 }
 
@@ -74,6 +74,18 @@ std::string sourceName (const std::string& name, int track)
     const auto number = std::to_string (track + 1);
     const auto trimmed = dusk::text::trim (name);
     return trimmed.empty() || trimmed == number ? "Trk " + number : trimmed;
+}
+
+Rect helpBox (const ReturnLayout& layout, const Rect& control, int width, int height)
+{
+    static constexpr int kInset = 4, kGap = 2;
+    const auto& plate = layout.plate;
+    const int w = std::min (width, plate.w - 2 * kInset);
+    const int x = std::clamp (control.x, plate.x + kInset, std::max (plate.x + kInset, plate.right() - kInset - w));
+    int y = control.bottom() + kGap;
+    if (y + height > plate.bottom() - kInset) y = control.y - kGap - height;
+    y = std::max (y, plate.y + kInset);
+    return { x, y, w, height };
 }
 
 ReturnLayout returnLayout (int width, int height)
@@ -173,6 +185,13 @@ void ReturnController::sample()
     meterL = meterFraction (p.meterPostL.load (kRelaxed));
     meterR = meterFraction (p.meterPostR.load (kRelaxed));
     refreshOutput();
+}
+
+void ReturnController::sessionReplaced()
+{
+    endFader();
+    fader.shown = params().returnLevelDb.load (kRelaxed);
+    fader.lastLive = params().liveReturnLevelDb.load (kRelaxed);
 }
 
 void ReturnController::refreshOutput()

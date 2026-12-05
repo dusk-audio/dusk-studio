@@ -37,7 +37,6 @@ constexpr ImU32 kLaneFill = IM_COL32 (0x18, 0x18, 0x20, 0xff);
 constexpr ImU32 kPlateFill = IM_COL32 (0x14, 0x14, 0x18, 0xff);
 constexpr ImU32 kPlateEdge = IM_COL32 (0x2a, 0x2a, 0x2e, 0xff);
 constexpr ImU32 kName = IM_COL32 (0xff, 0xff, 0xff, 0xff);
-constexpr ImU32 kAutomationText = IM_COL32 (0x90, 0x90, 0x94, 0xff);
 constexpr ImU32 kBox = IM_COL32 (0x20, 0x20, 0x24, 0xff);
 constexpr ImU32 kBoxHover = IM_COL32 (0x2a, 0x2a, 0x30, 0xff);
 constexpr ImU32 kBoxEdge = IM_COL32 (0x40, 0x40, 0x48, 0xff);
@@ -54,6 +53,9 @@ constexpr ImU32 kLockedVeil = IM_COL32 (0x14, 0x14, 0x18, 0x80);
 constexpr float kKeyStepDb = 0.5f;
 constexpr float kFineKeyStepDb = 0.1f;
 
+constexpr ImU32 kHelpFill = IM_COL32 (0x20, 0x20, 0x28, 0xff);
+constexpr ImU32 kHelpEdge = IM_COL32 (0x8e, 0x98, 0x9b, 0xff);
+constexpr ImU32 kHelpText = IM_COL32 (0xe0, 0xe0, 0xe0, 0xff);
 constexpr const char* kMuteHelp = "Mute this AUX return lane";
 constexpr const char* kAutomationHelp = "Automation mode: Off / Read / Write / Touch";
 constexpr const char* kOutputHelp = "Send this AUX lane to a hardware output pair for a headphone / cue mix. "
@@ -196,6 +198,22 @@ void AuxReturnView::focusLost()
     controller->endFader();
 }
 
+void AuxReturnView::commitEdits()
+{
+    if (renaming)
+    {
+        renaming = false;
+        controller->rename (sends::auxName (nameBuffer.data()));
+    }
+    if (entry.editing != 0)
+    {
+        float db = 0.0f;
+        if (! controller->readLocked() && parseFader (entry.text, db, nullptr)) controller->setFaderDb (db);
+        entry = {};
+    }
+    focusLost();
+}
+
 void AuxReturnView::sessionReplaced()
 {
     renaming = false;
@@ -215,6 +233,8 @@ std::optional<std::uint64_t> AuxReturnView::liveStamp()
         .add (renaming).add (typing).add (faderHeld).add (entry.editing)
         .add (reportedFocus.has_value()).add (static_cast<int> (reportedFocus.value_or (Control::meter)))
         .add (hoveredHelp);
+    // The help waits for the pointer to rest, which takes frames the stamp would not ask for.
+    if (awaitingHelp) return std::nullopt;
     return hash.value;
 }
 
@@ -228,6 +248,7 @@ void AuxReturnView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
     ctx.entry = &entry;
     typing = false;
     hoveredHelp = nullptr;
+    awaitingHelp = false;
 
     auto& dl = *ctx.dl;
     dl.AddRectFilled (origin, { origin.x + size.x, origin.y + size.y }, kLaneFill);
@@ -243,18 +264,25 @@ void AuxReturnView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
     reportFocus();
     ImGui::PopStyleColor();
     ImGui::PopID();
+    drawHelp (ctx);
+}
 
-    if (hoveredHelp != shownHelp)
-    {
-        shownHelp = hoveredHelp;
-        if (host.tooltip)
-        {
-            const auto mouse = ImGui::GetIO().MousePos;
-            host.tooltip (shownHelp != nullptr ? shownHelp : "",
-                          static_cast<int> (std::lround ((mouse.x - drawnOrigin.x) / drawnScale)),
-                          static_cast<int> (std::lround ((mouse.y - drawnOrigin.y) / drawnScale)) + 18);
-        }
-    }
+void AuxReturnView::drawHelp (dw::Context& ctx)
+{
+    if (hoveredHelp == nullptr) return;
+    ImFont* const font = ctx.fonts->label != nullptr ? ctx.fonts->label : ImGui::GetFont();
+    const float px = ctx.s (11.0f), pad = ctx.s (5.0f);
+    const float wrap = std::max (ctx.s (40.0f), ctx.s (static_cast<float> (laid.plate.w - 12)) - 2.0f * pad);
+    const auto text = font->CalcTextSizeA (px, wrap, wrap, hoveredHelp);
+    const auto box = auxlane::helpBox (laid, hoveredRect, static_cast<int> (std::ceil ((text.x + 2.0f * pad) / drawnScale)),
+                                       static_cast<int> (std::ceil ((text.y + 2.0f * pad) / drawnScale)));
+    const auto tl = topLeft (box), br = bottomRight (box);
+    ctx.dl->AddRectFilled (tl, br, kHelpFill, ctx.s (3.0f));
+    ctx.dl->AddRect ({ tl.x + 0.5f, tl.y + 0.5f }, { br.x - 0.5f, br.y - 0.5f }, kHelpEdge, ctx.s (3.0f), 0,
+                     ctx.s (1.0f));
+    ctx.dl->AddText (font, px, { std::round (tl.x + pad), std::round (tl.y + pad) }, kHelpText, hoveredHelp, nullptr,
+                     wrap);
+    shownHelpBox = box;
 }
 
 bool AuxReturnView::stop (Control control, const Rect& r)
@@ -283,14 +311,52 @@ void AuxReturnView::reportFocus()
 
 void AuxReturnView::hover (const char* help, const Rect& r)
 {
-    if (ImGui::IsMouseHoveringRect (topLeft (r), bottomRight (r))
-        && ImGui::IsItemHovered (ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+    if (! ImGui::IsMouseHoveringRect (topLeft (r), bottomRight (r))) return;
+    if (ImGui::IsItemHovered (ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+    {
         hoveredHelp = help;
+        hoveredRect = r;
+    }
+    else if (! ImGui::IsAnyMouseDown() && ! GImGui->NavCursorVisible)
+    {
+        awaitingHelp = true;
+    }
 }
 
-void AuxReturnView::showMenu (dusk::MenuModel menu, const Rect& r)
+void AuxReturnView::pressList (Control control)
 {
-    if (host.showMenu && ! menu.empty()) host.showMenu (std::move (menu), r.x, r.y, r.bottom());
+    // The view hears of a press a little after the menu's watch for presses outside
+    // it has, so the list can have closed just before the press that closed it.
+    static constexpr auto kSeenLate = std::chrono::milliseconds (250);
+    const auto at = std::exchange (pressedAt, std::nullopt);
+    auto wasOpen = lists->open;
+    if (wasOpen.has_value())
+    {
+        lists->open.reset();
+        if (host.closeMenu) host.closeMenu();
+    }
+    else if (at.has_value() && lists->dismissed.has_value() && lists->dismissedAt + kSeenLate >= *at)
+    {
+        wasOpen = lists->dismissed;
+    }
+    lists->dismissed.reset();
+    if (wasOpen == control || ! host.showMenu) return;
+    auto menu = control == Control::automation ? controller->automationMenu() : controller->outputMenu();
+    if (menu.empty()) return;
+    const auto& r = control == Control::automation ? laid.automation : laid.output;
+    lists->open = control;
+    host.showMenu (std::move (menu), r.x, r.y, r.bottom(), [weak = std::weak_ptr<Lists> (lists), control] (int id)
+    {
+        const auto watched = weak.lock();
+        if (watched == nullptr || watched->open != control) return;
+        if (id != 0)
+        {
+            watched->open.reset();
+            return;
+        }
+        watched->dismissed = std::exchange (watched->open, std::nullopt);
+        watched->dismissedAt = std::chrono::steady_clock::now();
+    });
 }
 
 void AuxReturnView::showMenuAtPointer (dusk::MenuModel menu)
@@ -298,7 +364,7 @@ void AuxReturnView::showMenuAtPointer (dusk::MenuModel menu)
     const auto mouse = ImGui::GetIO().MousePos;
     const int x = static_cast<int> (std::lround ((mouse.x - drawnOrigin.x) / drawnScale));
     const int y = static_cast<int> (std::lround ((mouse.y - drawnOrigin.y) / drawnScale));
-    if (host.showMenu && ! menu.empty()) host.showMenu (std::move (menu), x, y, y);
+    if (host.showMenu && ! menu.empty()) host.showMenu (std::move (menu), x, y, y, {});
 }
 
 void AuxReturnView::drawName (dw::Context& ctx)
@@ -363,15 +429,13 @@ void AuxReturnView::drawSwitches (dw::Context& ctx)
     if (! laid.automation.isEmpty())
     {
         const bool keyed = stop (Control::automation, laid.automation);
-        dw::ButtonStyle style;
-        style.offFill = IM_COL32 (0, 0, 0, 0);
-        style.offText = kAutomationText;
-        style.fontSize = 10.0f;
-        style.border = false;
+        const int mode = controller->automationMode();
         const auto r = dw::textButton (ctx, "##automation", topLeft (laid.automation), bottomRight (laid.automation),
-                                       auxlane::automationLabel (controller->automationMode()), false, style);
+                                       auxlane::automationLabel (mode), false, imgui::automationModeStyle (mode));
+        if (ImGui::IsItemActivated()) pressedAt = std::chrono::steady_clock::now();
         hover (kAutomationHelp, laid.automation);
-        if (r.clicked || r.rightClicked || keyed) showMenu (controller->automationMenu(), laid.automation);
+        if (keyed) pressedAt.reset();
+        if (r.clicked || r.rightClicked || keyed) pressList (Control::automation);
         ring (Control::automation, laid.automation);
     }
 
@@ -380,7 +444,8 @@ void AuxReturnView::drawSwitches (dw::Context& ctx)
         const auto tl = topLeft (laid.output), br = bottomRight (laid.output);
         const bool keyed = stop (Control::output, laid.output);
         const bool over = dw::hitArea (ctx, "##output", tl, br);
-        const bool clicked = over && ImGui::IsMouseReleased (ImGuiMouseButton_Left);
+        if (ImGui::IsItemActivated()) pressedAt = std::chrono::steady_clock::now();
+        const bool clicked = over && ImGui::IsItemDeactivated();
         hover (kOutputHelp, laid.output);
         auto& dl = *ctx.dl;
         dl.AddRectFilled (tl, br, over ? kBoxHover : kBox, ctx.s (3.0f));
@@ -397,7 +462,8 @@ void AuxReturnView::drawSwitches (dw::Context& ctx)
         const auto shown = imgui::panelText (controller->outputLabel(), font, px, room, "...");
         dl.AddText (font, px, { std::round (tl.x + ctx.s (5.0f)), std::round ((tl.y + br.y - px) * 0.5f) }, kBoxText,
                     shown.c_str());
-        if (clicked || keyed) showMenu (controller->outputMenu(), laid.output);
+        if (keyed) pressedAt.reset();
+        if (clicked || keyed) pressList (Control::output);
         ring (Control::output, laid.output);
     }
 }
@@ -434,6 +500,7 @@ void AuxReturnView::drawFader (dw::Context& ctx)
         style.gutterLeft = tl.x + ctx.s (2.0f);
         if (locked) ImGui::BeginDisabled();
         const auto r = dw::fader (ctx, "##fader", tl, br, shown, faderRange(), 0.0f, style);
+        drawnFaderRange = std::array<float, 2> { faderRange().fromNorm (0.0f), faderRange().fromNorm (1.0f) };
         if (locked) ImGui::EndDisabled();
         if (! locked)
         {
@@ -613,7 +680,7 @@ a11y::ActionResult performAuxReturnAction (auxlane::ReturnController& c, const A
     const auto laid = c.layout();
     const auto menuAt = [&host] (dusk::MenuModel menu, const Rect& r)
     {
-        if (host.showMenu && ! menu.empty()) host.showMenu (std::move (menu), r.x, r.y, r.bottom());
+        if (host.showMenu && ! menu.empty()) host.showMenu (std::move (menu), r.x, r.y, r.bottom(), {});
     };
     if (*control == Control::name)
     {
@@ -661,9 +728,14 @@ void attachAuxReturnAccessibility (a11y::AccessibilityBridge& bridge,
                                    std::shared_ptr<auxlane::ReturnController> controller, AuxReturnViewHost host)
 {
     std::weak_ptr<auxlane::ReturnController> weak = controller;
-    bridge.setRefresh ([weak, &bridge]
+    bridge.setRefresh ([weak, &bridge, published = std::make_shared<std::vector<a11y::Node>>()]
     {
-        if (auto self = weak.lock()) bridge.setTree (auxReturnNodes (*self), 1);
+        const auto self = weak.lock();
+        if (self == nullptr) return;
+        auto nodes = auxReturnNodes (*self);
+        if (! published->empty() && a11y::sameTree (nodes, *published)) return;
+        *published = nodes;
+        bridge.setTree (std::move (nodes), 1);
     });
     bridge.setActionHandler ([weak, host] (const std::string& id, std::uint64_t, a11y::Action action, double value,
                                            const std::string& text)

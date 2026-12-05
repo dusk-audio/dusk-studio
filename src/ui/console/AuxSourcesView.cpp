@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace duskstudio::console
 {
@@ -25,9 +26,10 @@ constexpr ImU32 kNameOff = IM_COL32 (0x60, 0x60, 0x68, 0xff);
 constexpr ImU32 kValueOff = IM_COL32 (0x50, 0x50, 0x58, 0xff);
 constexpr ImU32 kMeterWell = IM_COL32 (0x18, 0x18, 0x20, 0xff);
 
+// The colour at `alpha`, whatever alpha it carried.
 ImU32 fromArgb (std::uint32_t c, float alpha)
 {
-    const auto a = static_cast<int> (std::lround (static_cast<float> (c >> 24) * std::clamp (alpha, 0.0f, 1.0f)));
+    const auto a = static_cast<int> (std::lround (255.0f * std::clamp (alpha, 0.0f, 1.0f)));
     return IM_COL32 ((c >> 16) & 255, (c >> 8) & 255, c & 255, a);
 }
 
@@ -162,9 +164,7 @@ void AuxSourcesView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
                                       fromArgb (auxlane::meterColour (shown.level), 0.85f));
             }
         }
-        if (capturing)
-            drawnRows.push_back (number + "\t" + displayName + "\t" + shown.value
-                                 + (row.meter.isEmpty() ? "\tno meter" : "\tmeter"));
+        if (capturing) drawnRows.push_back (auxSourceRowText (*model, (int) track));
     }
 }
 
@@ -197,6 +197,14 @@ bool AuxSourcesView::controlPointForScenario (const std::string& control, ImVec2
     return true;
 }
 
+std::string auxSourceRowText (const auxlane::SourcesModel& model, int track)
+{
+    const auto laid = model.layout();
+    const auto& shown = model.row (track);
+    const bool meter = track < (int) laid.rows.size() && ! laid.rows[(std::size_t) track].meter.isEmpty();
+    return trackNumber (track) + "\t" + shown.shownName + "\t" + shown.value + (meter ? "\tmeter" : "\tno meter");
+}
+
 std::vector<a11y::Node> auxSourcesNodes (const auxlane::SourcesModel& model)
 {
     const auto laid = model.layout();
@@ -227,9 +235,14 @@ std::vector<a11y::Node> auxSourcesNodes (const auxlane::SourcesModel& model)
 void attachAuxSourcesAccessibility (a11y::AccessibilityBridge& bridge, std::shared_ptr<auxlane::SourcesModel> model)
 {
     std::weak_ptr<auxlane::SourcesModel> weak = model;
-    bridge.setRefresh ([weak, &bridge]
+    bridge.setRefresh ([weak, &bridge, published = std::make_shared<std::vector<a11y::Node>>()]
     {
-        if (auto self = weak.lock()) bridge.setTree (auxSourcesNodes (*self), 1);
+        const auto self = weak.lock();
+        if (self == nullptr) return;
+        auto nodes = auxSourcesNodes (*self);
+        if (! published->empty() && a11y::sameTree (nodes, *published)) return;
+        *published = nodes;
+        bridge.setTree (std::move (nodes), 1);
     });
     bridge.setActionHandler ([] (const std::string&, std::uint64_t, a11y::Action, double, const std::string&)
     {

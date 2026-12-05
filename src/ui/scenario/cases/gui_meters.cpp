@@ -195,6 +195,7 @@ std::optional<ScenarioResult> runIdleMetersStayStill (GuiHost& host, ScenarioCon
     auto idleStart = std::make_shared<std::uint64_t> (0);
     auto auxLeg = std::make_shared<bool> (false);
     auto auxLoaded = std::make_shared<bool> (false);
+    auto auxDrawn = std::make_shared<std::array<int, 2>> (std::array<int, 2> { -1, -1 });
     auto steps = std::make_shared<std::vector<Step>>();
     // The console's meters rest while it is hidden, and what follows must hold
     // for meters that started again.
@@ -226,7 +227,7 @@ std::optional<ScenarioResult> runIdleMetersStayStill (GuiHost& host, ScenarioCon
         host.switchToStage (GuiHost::Stage::Aux);
     }, quietFor (host, ctx, kSettleMs, "whether the channel meters came to rest after Stop"),
        "the channel meters never came to rest after Stop", {}, kSettleMs });
-    steps->push_back ({ 300, [&host, &ctx, &engine, &track, playTone, auxLeg, auxLoaded]
+    steps->push_back ({ 300, [&host, &ctx, &session, &track, playTone, auxDrawn]
     {
         const int originalLane = host.activeAuxLane();
         if (originalLane >= 0 && originalLane != kAuxLane)
@@ -238,21 +239,22 @@ std::optional<ScenarioResult> runIdleMetersStayStill (GuiHost& host, ScenarioCon
         if (! ctx.expect (lane != nullptr && host.activeAuxLane() == kAuxLane,
                           "the aux stage does not show the first lane"))
             return;
+        auto& laneParams = session.auxLane (kAuxLane).params;
+        ctx.keep (laneParams.mute);
+        ctx.keep (laneParams.returnLevelDb);
+        laneParams.mute.store (false);
+        laneParams.returnLevelDb.store (0.0f);
         track.strip.auxSendDb[(size_t) kAuxLane].store (0.0f);
-
-        // A paint that read the meters again would draw the silence stored
-        // after the sample, not the sample.
-        std::array<int, 2> drawn { -1, -1 };
-        for (int attempt = 0; attempt < 3 && (drawn[0] != 1 || drawn[1] != 1); ++attempt)
-        {
-            const auto now = lane->metersDrawSample (0, -6.0f);
-            drawn[0] = std::max (drawn[0], now[0]);
-            drawn[1] = std::max (drawn[1], now[1]);
-        }
-        ctx.expect (drawn[0] == 1, drawn[0] < 0 ? "the aux strip meter is not laid out to check"
-                                                : "the aux strip meter did not draw the level it sampled");
-        ctx.expect (drawn[1] == 1, drawn[1] < 0 ? "the first Sources row is not laid out to check"
-                                                : "the first Sources row did not draw the level it sampled");
+        *auxDrawn = { 0, 0 };
+        playTone();
+    } });
+    // What the lane's frames drew while the tone ran through it, read back from the
+    // views rather than from the levels they sample.
+    steps->push_back ({ 0, [&host, &ctx, &engine, playTone, auxLeg, auxLoaded, auxDrawn]
+    {
+        engine.stop();
+        auto* lane = host.auxLane (kAuxLane);
+        if (lane == nullptr || (*auxDrawn)[0] < 0) return;
 
         const auto& laneStrip = engine.getAuxLaneStrip (kAuxLane);
         if (laneStrip.insertMode[(size_t) kAuxSlot].load() != AuxLaneStrip::kInsertEmpty
@@ -274,7 +276,19 @@ std::optional<ScenarioResult> runIdleMetersStayStill (GuiHost& host, ScenarioCon
         });
         *auxLeg = true;
         playTone();
-    } });
+    }, [&host, auxDrawn]
+    {
+        auto* lane = host.auxLane (kAuxLane);
+        if (lane == nullptr || (*auxDrawn)[0] < 0)
+        {
+            *auxDrawn = { -1, -1 };
+            return true;
+        }
+        const auto now = lane->metersDrawn (0);
+        for (std::size_t i = 0; i < now.size(); ++i)
+            (*auxDrawn)[i] = std::max ((*auxDrawn)[i], now[i]);
+        return (*auxDrawn)[0] > 0 && (*auxDrawn)[1] > 0;
+    }, "the aux strip meter or the first Sources row drew no level while a tone played through the lane" });
     steps->push_back ({ 1500, [&engine] { engine.stop(); } });
     auto auxQuiet = quietFor (host, ctx, kTailMs, "whether the aux meter came to rest after Stop");
     steps->push_back ({ 0, [&host, &ctx, auxLeg, auxLoaded]
@@ -338,14 +352,24 @@ std::optional<ScenarioResult> runHiddenViewsShowCurrentState (GuiHost& host, Sce
         expectNoneAsked ("the aux lane");
         host.switchToStage (GuiHost::Stage::Aux);
         auto* lane = host.auxLane (kAuxLane);
-        const auto rows = lane != nullptr ? lane->drawnSourceRows() : std::vector<std::string>();
+        ctx.expect (lane != nullptr && lane->captureSources (true), "the first aux Sources panel is not showing");
+        ctx.cleanup ([&host] { if (auto* l = host.auxLane (kAuxLane)) l->captureSources (false); });
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        auto* lane = host.auxLane (kAuxLane);
+        const auto rows = lane != nullptr ? lane->sourceRows() : std::vector<std::string>();
         const auto row = std::find_if (rows.begin(), rows.end(),
                                        [] (const std::string& drawn) { return drawn.rfind ("1\t", 0) == 0; });
-        if (ctx.expect (row != rows.end(), "the lane's first paint after it showed drew no first Sources row"))
+        if (ctx.expect (row != rows.end(), "the lane's first frame after it showed drew no first Sources row"))
             ctx.expect (row->find ("\t-7.5 dB\t") != std::string::npos,
-                        "the lane's first paint after it showed drew the first Sources row as \"" + *row
+                        "the lane's first frame after it showed drew the first Sources row as \"" + *row
                             + "\", not at the -7.5 dB it was set to while hidden");
-    } });
+    }, [&host]
+    {
+        auto* lane = host.auxLane (kAuxLane);
+        return lane == nullptr || ! lane->sourceRows().empty();
+    }, "the lane's Sources panel drew no frame after it showed" });
     steps->push_back ({ kHiddenMs, [&host, &track, asked]
     {
         *asked = host.meterRepaintRequests();

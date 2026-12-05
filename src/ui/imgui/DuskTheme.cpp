@@ -129,4 +129,23 @@ const ConsolePalette& consolePalette()
     static const ConsolePalette palette = buildPalette();
     return palette;
 }
+
+DuskWidgets::ButtonStyle automationModeStyle (int mode)
+{
+    const auto& palette = consolePalette();
+    DuskWidgets::ButtonStyle style;
+    style.fontSize = 9.0f;
+    switch (mode)
+    {
+        case 1: style.offFill = palette.autoReadOn; style.offText = palette.autoReadText; break;
+        case 2: style.offFill = IM_COL32 (0x80, 0x30, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xd0, 0xc8, 0xff); break;
+        case 3: style.offFill = IM_COL32 (0x80, 0x60, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xe0, 0xc0, 0xff); break;
+        default:
+            style.offFill = IM_COL32 (0, 0, 0, 0);
+            style.offText = IM_COL32 (0x70, 0x70, 0x74, 0xff);
+            style.border = false;
+            break;
+    }
+    return style;
+}
 } // namespace duskstudio::imgui

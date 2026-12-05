@@ -33,7 +33,7 @@ int meterZone (float fraction) noexcept;
 // The zone's colour, 0xAARRGGBB.
 std::uint32_t meterColour (float fraction) noexcept;
 
-// "Off", "R", "W" or "T", what the mode button reads.
+// "OFF", "READ", "WRITE" or "TOUCH", what the mode button reads, as on every strip.
 const char* automationLabel (int mode) noexcept;
 // "Off", "Read", "Write" or "Touch".
 const char* automationName (int mode) noexcept;
@@ -73,6 +73,9 @@ struct ReturnLayout
     Rect plate, name, mute, automation, output, fader, faderValue, meter;
 };
 ReturnLayout returnLayout (int width, int height);
+// Where a control's help of this size sits: under the control, or over it where the
+// strip has no room below, and inside the strip either way.
+Rect helpBox (const ReturnLayout& layout, const Rect& control, int width, int height);
 
 // One Sources row: the track's swatch and number, its name, its input meter and
 // its send level.
@@ -128,6 +131,10 @@ public:
     // return level, the output meter and the output routing. Between frames, never
     // from inside a draw.
     void sample();
+    // A load stored the lane's levels, which a stopped engine never carries to the
+    // live level the fader follows: the fader takes the stored level, and any hold
+    // on it ends.
+    void sessionReplaced();
 
     bool readLocked() const noexcept;
     int automationMode() const noexcept;

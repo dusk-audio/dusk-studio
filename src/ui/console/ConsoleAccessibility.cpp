@@ -91,28 +91,6 @@ bool moved (Number a, Number b) noexcept
 {
     return std::memcmp (&a, &b, sizeof (Number)) != 0;
 }
-
-// Meters move with the audio; their readings go out with the next change of
-// anything else and never make a change of their own.
-bool sameTree (const std::vector<a11y::Node>& a, const std::vector<a11y::Node>& b)
-{
-    if (a.size() != b.size()) return false;
-    for (std::size_t i = 0; i < a.size(); ++i)
-    {
-        const auto& x = a[i];
-        const auto& y = b[i];
-        const bool meter = x.role == a11y::Role::meter;
-        if (x.id != y.id || x.parent != y.parent || x.role != y.role || x.label != y.label || x.help != y.help
-            || x.enabled != y.enabled || x.checked != y.checked || x.focused != y.focused || x.actions != y.actions
-            || x.clipsChildren != y.clipsChildren || moved (x.minimum, y.minimum) || moved (x.maximum, y.maximum)
-            || moved (x.step, y.step) || moved (x.bounds.x, y.bounds.x) || moved (x.bounds.y, y.bounds.y)
-            || moved (x.bounds.width, y.bounds.width) || moved (x.bounds.height, y.bounds.height))
-            return false;
-        if (! meter && (moved (x.value, y.value) || x.valueText != y.valueText))
-            return false;
-    }
-    return true;
-}
 } // namespace
 
 ConsoleAccessibility::ConsoleAccessibility (Session& s, const ConsoleModel& m, ConsoleController& c,
@@ -227,7 +205,7 @@ void ConsoleAccessibility::refresh (bool force)
     pending = false;
     boundsChanged = false;
     auto nodes = accessibleNodes();
-    if (! published.empty() && sameTree (nodes, published)) return;
+    if (! published.empty() && a11y::sameTree (nodes, published)) return;
     published = nodes;
     bridge->setTree (std::move (nodes), producer.generation());
 }

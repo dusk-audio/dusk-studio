@@ -109,11 +109,11 @@ TEST_CASE ("Aux lane model: a default track name reads Trk N in the Sources", "[
     CHECK (auxlane::sourceName ("  ", 2) == "Trk 3");
     CHECK (auxlane::sourceName (" Lead voice ", 0) == "Lead voice");
     CHECK (auxlane::sourceName ("4", 2) == "4");
-    CHECK (auxlane::automationLabel ((int) AutomationMode::Touch) == std::string ("T"));
+    CHECK (auxlane::automationLabel ((int) AutomationMode::Touch) == std::string ("TOUCH"));
     CHECK (auxlane::automationName ((int) AutomationMode::Read) == std::string ("Read"));
 }
 
-TEST_CASE ("Aux lane model: the return strip lays out as the JUCE column did", "[console][aux]")
+TEST_CASE ("Aux lane model: the return strip and the Sources panel lay out their controls", "[console][aux]")
 {
     const auto l = auxlane::returnLayout (auxlane::kReturnWidth, 600);
     CHECK (l.plate == Rect { 0, 0, 150, 600 });
@@ -136,6 +136,17 @@ TEST_CASE ("Aux lane model: the return strip lays out as the JUCE column did", "
     CHECK (auxlane::sourcesLayout (auxlane::kSourcesWidth, 200).rows.size() < (std::size_t) SessionLayout::kNumTracks);
 }
 
+TEST_CASE ("Aux lane model: a control's help sits under it, or over it near the foot, inside the strip", "[console][aux]")
+{
+    const auto l = auxlane::returnLayout (auxlane::kReturnWidth, 600);
+    CHECK (auxlane::helpBox (l, l.output, 120, 40) == Rect { 6, 54, 120, 40 });
+    CHECK (auxlane::helpBox (l, l.mute, 120, 40) == Rect { 26, 36, 120, 40 });
+    CHECK (auxlane::helpBox (l, l.faderValue, 120, 40) == Rect { 6, 534, 120, 40 });
+    CHECK (auxlane::helpBox (l, l.output, 400, 40).w == 142);
+    const auto squeezed = auxlane::helpBox (auxlane::returnLayout (auxlane::kReturnWidth, 80), l.output, 120, 70);
+    CHECK (squeezed.y == 4);
+}
+
 TEST_CASE ("Aux lane model: the fader follows the live level only when it moves", "[console][aux]")
 {
     auxlane::FaderFollow fader;
@@ -151,6 +162,25 @@ TEST_CASE ("Aux lane model: the fader follows the live level only when it moves"
     CHECK_THAT (fader.shown, WithinAbs (-3.0, 1.0e-6));
     fader.follow (-20.0f, false);
     CHECK_THAT (fader.shown, WithinAbs (-3.0, 1.0e-6));
+}
+
+TEST_CASE ("Aux return controller: a load moves the fader to the stored level with the engine stopped",
+           "[console][aux]")
+{
+    Rig rig;
+    rig.controller->beginFader();
+    rig.params().returnLevelDb.store (-20.0f);
+    rig.controller->sample();
+    REQUIRE_THAT (rig.controller->faderDb(), WithinAbs (0.0, 1.0e-6));
+
+    rig.controller->sessionReplaced();
+    CHECK_THAT (rig.controller->faderDb(), WithinAbs (-20.0, 1.0e-6));
+    CHECK_FALSE (rig.params().faderTouched.load());
+    rig.controller->sample();
+    CHECK_THAT (rig.controller->faderDb(), WithinAbs (-20.0, 1.0e-6));
+    rig.params().liveReturnLevelDb.store (-5.0f);
+    rig.controller->sample();
+    CHECK_THAT (rig.controller->faderDb(), WithinAbs (-5.0, 1.0e-6));
 }
 
 TEST_CASE ("Aux return controller: mute and fader write the lane, READ locks them", "[console][aux]")

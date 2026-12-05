@@ -1,5 +1,4 @@
 #include "AuxLaneComponent.h"
-#include "DuskLabelEditor.h"
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
   #include "ClapPluginEditorComponent.h"   // Linux-only native CLAP editor
 #endif
@@ -24,10 +23,12 @@
  #include "imgui/BuiltinLaneView.h"
  #include "imgui/DuskPanelWindow.h"
  #include "imgui/HardwareInsertView.h"
+ #include "console/AuxReturnView.h"
+ #include "console/AuxSourcesView.h"
 #endif
+#include "console/AuxLaneModel.h"
 #include "../foundation/Text.h"
 #include "../dsp/AuxLaneStrip.h"
-#include "../dsp/OutputPairRouting.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/PluginSlot.h"
 #include "../engine/Transport.h"
@@ -40,7 +41,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
+#include <cstdlib>
 #include <string>
 #include <utility>
 
@@ -72,24 +73,6 @@ bool attachNativePluginEditor (Editor& editor,
         });
 }
 
-constexpr float kMeterMinDb = -60.0f;
-constexpr float kMeterMaxDb =   6.0f;
-
-float dbToMeterFrac (float db) noexcept
-{
-    if (db <= kMeterMinDb) return 0.0f;
-    if (db >= kMeterMaxDb) return 1.0f;
-    return (db - kMeterMinDb) / (kMeterMaxDb - kMeterMinDb);
-}
-
-juce::Colour meterColourForFrac (float frac) noexcept
-{
-    // Green up to 0 dB (frac ~0.91), yellow into +3, red into clipping.
-    if (frac >= 0.97f) return juce::Colour (0xffd04040);
-    if (frac >= 0.91f) return juce::Colour (0xffd0a040);
-    return juce::Colour (0xff60c060);
-}
-
 #if DUSKSTUDIO_HAS_NATIVE_UI
 // A hardware insert owns the editor area even while a unit is still loaded behind it.
 bool showsBuiltinView (const AuxLaneStrip& strip, int slotIdx)
@@ -113,321 +96,238 @@ imgui::DuskPanelWindow::Geometry builtinViewGeometry (const AuxLaneComponent& la
 #endif
 } // namespace
 
-class AuxLaneComponent::StripMeter final : public juce::Component
+std::string AuxLaneComponent::returnPanelTag() const { return "aux-" + std::to_string (laneIndex + 1) + "-return"; }
+std::string AuxLaneComponent::sourcesPanelTag() const { return "aux-" + std::to_string (laneIndex + 1) + "-sources"; }
+
+void AuxLaneComponent::attachColumns()
 {
-public:
-    explicit StripMeter (const AuxLaneParams& p) : params (p) { levelsMoved(); }
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    // A body whose child is not up - built while the lane was hidden, or closed by a
+    // graphics failure - is built again rather than reopened.
+    if (returnBody != nullptr && returnBody->nativeWindow() != nullptr
+        && sourcesBody != nullptr && sourcesBody->nativeWindow() != nullptr)
+        return;
+    detachColumns();
 
-    // Samples the levels paint() draws, and reports whether what it draws moved.
-    // The atoms are raw per-block peaks, so paint() must not read them again.
-    bool levelsMoved()
+    console::AuxReturnViewHost host;
+    // A view asks from inside its frame, and a list shows once the frame has ended.
+    host.showMenu = [this, guard = std::weak_ptr<bool> (alive)] (dusk::MenuModel menu, int x, int top, int bottom,
+                                                                std::function<void (int)> closed)
     {
-        resampleAtPaint = false;
-        shownL = dbToMeterFrac (params.meterPostL.load (std::memory_order_relaxed));
-        shownR = dbToMeterFrac (params.meterPostR.load (std::memory_order_relaxed));
-        const float h = (float) getHeight();
-        auto column = [h] (float frac)
+        dusk::callAsync ([this, guard, menu = std::move (menu), x, top, bottom, closed = std::move (closed)]
         {
-            const float fillH = h * frac;
-            return drawnAbove (fillH, 0.0f, fillH);
-        };
-        auto zone = [] (float frac) { return (frac >= 0.97f ? 1 : 0) + (frac >= 0.91f ? 1 : 0); };
-        const bool l = paintedL.changed (column (shownL).key(), kSubPixelRepaint);
-        const bool r = paintedR.changed (column (shownR).key(), kSubPixelRepaint);
-        const bool looked = paintedLook.changed ((float) (zone (shownL) + 3 * zone (shownR)), 0.0f);
-        return l || r || looked;
-    }
-
-    // 1 when the left column is drawn lit two thirds of the way down, 0 when
-    // it is not, -1 when the meter is too small to tell.
-    int leftColumnLitForScenario()
-    {
-        if (getWidth() < 6 || getHeight() < 30) return -1;
-        const auto image = createComponentSnapshot (getLocalBounds());
-        const auto pixel = image.getPixelAt (1 + (getWidth() - 2) / 4, getHeight() * 7 / 10);
-        const int high = std::max ({ pixel.getRed(), pixel.getGreen(), pixel.getBlue() });
-        const int low  = std::min ({ pixel.getRed(), pixel.getGreen(), pixel.getBlue() });
-        return high - low > 24 ? 1 : 0;
-    }
-
-    // The timer leaves a hidden meter unsampled, so its first paint samples.
-    void resampleAtNextPaint() noexcept { resampleAtPaint = true; }
-
-    void paint (juce::Graphics& g) override
-    {
-        if (resampleAtPaint)
-            levelsMoved();
-        auto r = getLocalBounds().toFloat();
-        g.setColour (juce::Colour (0xff1c1c22));
-        g.fillRoundedRectangle (r, 2.0f);
-        g.setColour (juce::Colour (0xff34343c));
-        g.drawRoundedRectangle (r.reduced (0.5f), 2.0f, 1.0f);
-
-        const float lFrac = shownL;
-        const float rFrac = shownR;
-
-        const float w = r.getWidth();
-        const float h = r.getHeight();
-        const float colW = (w - 2.0f) / 2.0f;
-
-        auto drawCol = [&] (float x, float frac)
-        {
-            const float fillH = h * frac;
-            juce::Rectangle<float> bar (x, h - fillH, colW, fillH);
-            g.setColour (meterColourForFrac (frac));
-            g.fillRect (bar);
-        };
-
-        drawCol (1.0f,          lFrac);
-        drawCol (1.0f + colW,   rFrac);
-
-        // Zero-dB tick + -20 dB tick.
-        const float zeroY = h * (1.0f - dbToMeterFrac (0.0f));
-        g.setColour (juce::Colour (0xc0d04040));
-        g.drawLine (0.0f, zeroY, w, zeroY, 1.0f);
-        const float minus20Y = h * (1.0f - dbToMeterFrac (-20.0f));
-        g.setColour (juce::Colour (0x60ffffff));
-        g.drawLine (0.0f, minus20Y, w, minus20Y, 1.0f);
-
-        // L / R glyphs at the bottom so the user can see the bar exists
-        // even with no audio coming through.
-        g.setColour (juce::Colour (0xff70707a));
-        g.setFont (juce::Font (juce::FontOptions (9.0f)));
-        g.drawText ("L", juce::Rectangle<float> (1.0f, h - 12.0f, colW, 10.0f),
-                    juce::Justification::centred, false);
-        g.drawText ("R", juce::Rectangle<float> (1.0f + colW, h - 12.0f, colW, 10.0f),
-                    juce::Justification::centred, false);
-    }
-
-private:
-    const AuxLaneParams& params;
-    float shownL = 0.0f, shownR = 0.0f;
-    PaintedValue paintedL, paintedR, paintedLook;
-    bool resampleAtPaint = false;
-};
-
-class AuxLaneComponent::SendSourcePanel final : public juce::Component
-{
-public:
-    SendSourcePanel (Session& s, int laneIdx) : session (s), laneIndex (laneIdx) { rowsChanged(); }
-
-    bool captureRows = false;
-    std::vector<std::string> paintedRows;
-
-    // The timer leaves hidden rows unsampled, so their first paint samples.
-    void resampleAtNextPaint() noexcept { resampleAtPaint = true; }
-
-    void paint (juce::Graphics& g) override
-    {
-        if (resampleAtPaint)
-            rowsChanged();
-        if (captureRows) paintedRows.clear();
-        auto bounds = getLocalBounds().toFloat();
-        g.setColour (juce::Colour (0xff141418));
-        g.fillRoundedRectangle (bounds, 4.0f);
-        g.setColour (juce::Colour (0xff2a2a2e));
-        g.drawRoundedRectangle (bounds, 4.0f, 1.0f);
-
-        auto inner = getLocalBounds().reduced (8);
-        g.setColour (juce::Colour (0xffb0b0b8));
-        g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-        auto header = inner.removeFromTop (16);
-        g.drawText ("SEND SOURCES", header, juce::Justification::centredLeft, false);
-        inner.removeFromTop (4);
-
-        const int rowH = std::max (14, inner.getHeight() / Session::kNumTracks);
-        g.setFont (juce::Font (juce::FontOptions (11.0f)));
-
-        for (int i = 0; i < Session::kNumTracks; ++i)
-        {
-            auto row = inner.removeFromTop (rowH);
-            if (row.getHeight() <= 0) break;
-
-            const auto& shown = rows[(size_t) i];
-            const bool sendOn = shown.sendOn;
-
-            // Track index + colour swatch.
-            auto idxArea = row.removeFromLeft (22);
-            g.setColour (juce::Colour (shown.colour).withAlpha (sendOn ? 0.9f : 0.35f));
-            g.fillRect (idxArea.reduced (2, 4));
-            g.setColour (sendOn ? juce::Colours::white : juce::Colour (0xff707078));
-            g.drawText (std::to_string (i + 1), idxArea, juce::Justification::centred, false);
-
-            // Track name. Default Dusk Studio sessions name tracks "1".."16" -
-            // the colour swatch on the left already shows the index, so
-            // promote those defaults to "Trk N" to avoid printing the same
-            // digit twice. User-renamed tracks pass through verbatim.
-            auto nameArea = row.removeFromLeft (std::max (60, row.getWidth() / 2));
-            g.setColour (sendOn ? juce::Colour (0xffe0e0e4) : juce::Colour (0xff606068));
-            const auto number = std::to_string (i + 1);
-            const auto rawName = dusk::text::trim (shown.name);
-            const auto displayName = rawName.empty() || rawName == number ? "Trk " + number
-                                                                           : rawName;
-            g.drawText (displayName, nameArea.reduced (4, 0),
-                        juce::Justification::centredLeft, true);
-
-            // dB readout on the right.
-            auto dbArea = row.removeFromRight (52);
-            g.setColour (sendOn ? juce::Colour (0xffe0e0e4) : juce::Colour (0xff505058));
-            const std::string dbText (shown.dbText);
-            g.drawText (dbText, dbArea, juce::Justification::centredRight, false);
-
-            // Meter bar between name and dB.
-            auto meterArea = row.reduced (2, 3);
-            meterWidth = meterArea.getWidth();
-            meterRows[(size_t) i] = { meterArea.getX(), meterArea.getY(),
-                                      meterArea.getWidth(), meterArea.getHeight() };
-            if (captureRows && getLocalBounds().contains (dbArea))
-                paintedRows.push_back (number + "\t" + displayName + "\t" + dbText
-                                       + (meterArea.isEmpty() ? "\tno meter" : "\tmeter"));
-            if (! meterArea.isEmpty())
-            {
-                g.setColour (juce::Colour (0xff181820));
-                g.fillRect (meterArea);
-                if (sendOn)
-                {
-                    const float inFrac = shown.inFrac;
-                    juce::Rectangle<int> fill = meterArea;
-                    fill.setWidth (static_cast<int> (
-                        std::lround (static_cast<float> (meterArea.getWidth()) * inFrac)));
-                    g.setColour (meterColourForFrac (inFrac).withAlpha (0.85f));
-                    g.fillRect (fill);
-                }
-            }
-        }
-    }
-
-    // Samples every row paint() draws, and reports whether what it draws moved.
-    // paint() reads only these samples: the input meters are raw per-block
-    // peaks, and a second read would draw a level the change test never saw.
-    bool rowsChanged()
-    {
-        resampleAtPaint = false;
-        bool changed = false;
-        for (int i = 0; i < Session::kNumTracks; ++i)
-        {
-            const auto& tr = session.track (i);
-            const float liveDb = tr.strip.liveAuxSendDb[(size_t) laneIndex].load (std::memory_order_relaxed);
-            const float setDb  = tr.strip.auxSendDb[(size_t) laneIndex].load (std::memory_order_relaxed);
-            const float sendDb = liveDb <= ChannelStripParams::kAuxSendOffDb ? setDb : liveDb;
-            RowSample now;
-            now.sendOn = sendDb > ChannelStripParams::kAuxSendOffDb;
-            now.inFrac = dbToMeterFrac (tr.meterInputDb.load (std::memory_order_relaxed));
-            if (now.sendOn)
-                std::snprintf (now.dbText, sizeof now.dbText, "%.1f dB", static_cast<double> (sendDb));
-            now.colour = tr.colour;
-            auto& was = rows[(size_t) i];
-            if (was.sampled && was.sendOn == now.sendOn
-                && std::strcmp (was.dbText, now.dbText) == 0
-                && fillOf (was) == fillOf (now) && zoneOf (was) == zoneOf (now)
-                && was.colour == now.colour && was.name == tr.name)
-                continue;
-            now.name = tr.name;
-            now.sampled = true;
-            was = now;
-            changed = true;
-        }
-        return changed;
-    }
-
-    // 1 when a row's meter is drawn lit a third of the way across, 0 when it
-    // is not, -1 when the row is not laid out wide enough to tell.
-    int rowMeterLitForScenario (int row)
-    {
-        if (row < 0 || row >= Session::kNumTracks) return -1;
-        const auto area = meterRows[(size_t) row];
-        if (area[2] < 6 || area[3] < 2) return -1;
-        const auto image = createComponentSnapshot (getLocalBounds());
-        const auto pixel = image.getPixelAt (area[0] + area[2] * 3 / 10, area[1] + area[3] / 2);
-        const int high = std::max ({ pixel.getRed(), pixel.getGreen(), pixel.getBlue() });
-        const int low  = std::min ({ pixel.getRed(), pixel.getGreen(), pixel.getBlue() });
-        return high - low > 24 ? 1 : 0;
-    }
-
-private:
-    struct RowSample
-    {
-        bool sampled = false, sendOn = false;
-        float inFrac = 0.0f;
-        char dbText[24] = "-inf";
-        std::uint32_t colour = 0;
-        std::string name;
+            if (! guard.expired() && returnBody != nullptr)
+                returnBody->dropList (menu, x, top, bottom, closed);
+            else if (closed)
+                closed (0);
+        });
     };
-
-    // The fill paint() draws for a row, at the meter width it last laid out.
-    long fillOf (const RowSample& row) const noexcept
+    host.closeMenu = [] { dismissContextMenu(); };
+    const auto bodyFor = [] (std::string tag, std::string title)
     {
-        return row.sendOn ? std::lround (static_cast<float> (meterWidth) * row.inFrac) : -1;
-    }
-    static int zoneOf (const RowSample& row) noexcept
-    {
-        return row.sendOn ? (row.inFrac >= 0.97f ? 2 : row.inFrac >= 0.91f ? 1 : 0) : -1;
-    }
+        NativeDialogBody::Spec spec;
+        spec.className = "dusk-studio-" + tag;
+        spec.logTag = std::move (tag);
+        spec.title = std::move (title);
+        spec.inlinePanel = true;
+        return spec;
+    };
+    const auto an = "Aux " + std::to_string (laneIndex + 1);
+    auto returnShown = std::make_unique<console::AuxReturnView> (returnController, host);
+    returnView = returnShown.get();
+    returnBody = std::make_unique<NativeDialogBody> (bodyFor (returnPanelTag(), an + " return"), std::move (returnShown));
+    console::attachAuxReturnAccessibility (returnBody->accessibility(), returnController, std::move (host));
 
-    Session& session;
-    int laneIndex;
-    int meterWidth = 0;
-    bool resampleAtPaint = false;
-    std::array<RowSample, Session::kNumTracks> rows {};
-    std::array<std::array<int, 4>, Session::kNumTracks> meterRows {};
-};
+    auto sourcesShown = std::make_unique<console::AuxSourcesView> (sourcesModel);
+    sourcesView = sourcesShown.get();
+    sourcesBody = std::make_unique<NativeDialogBody> (bodyFor (sourcesPanelTag(), an + " send sources"),
+                                                      std::move (sourcesShown));
+    console::attachAuxSourcesAccessibility (sourcesBody->accessibility(), sourcesModel);
+
+    addAndMakeVisible (*returnBody);
+    addAndMakeVisible (*sourcesBody);
+    returnBody->setBounds (getStripArea());
+    sourcesBody->setBounds (getSendPanelArea());
+    returnBody->presentSoon();
+    sourcesBody->presentSoon();
+   #endif
+}
+
+void AuxLaneComponent::detachColumns()
+{
+    returnController->endFader();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (returnView != nullptr) returnView->commitEdits();
+    returnView = nullptr;
+    sourcesView = nullptr;
+    for (auto* body : { &returnBody, &sourcesBody })
+    {
+        if (*body == nullptr) continue;
+        removeChildComponent (body->get());
+        body->reset();
+    }
+   #endif
+}
+
+std::vector<int> AuxLaneComponent::returnPointForScenario (const std::string& control) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    auto* top = getTopLevelComponent();
+    if (top == nullptr || returnBody == nullptr || ! returnBody->isShowing() || returnBody->nativeWindow() == nullptr)
+        return {};
+    const auto split = control.find ('@');
+    const auto name = control.substr (0, split);
+    const double along = split == std::string::npos ? 0.5 : std::clamp (std::atof (control.c_str() + split + 1), 0.0, 1.0);
+    const auto laid = returnController->layout();
+    const console::Rect* r = name == "name" ? &laid.name
+                           : name == "mute" ? &laid.mute
+                           : name == "automation" ? &laid.automation
+                           : name == "output" ? &laid.output
+                           : name == "fader" ? &laid.fader
+                           : name == "fader.value" ? &laid.faderValue : nullptr;
+    if (r == nullptr || r->isEmpty()) return {};
+    const bool upward = r == &laid.fader;
+    const int x = upward ? r->x + r->w / 2 : r->x + (int) std::lround (r->w * along);
+    const int y = upward ? r->bottom() - (int) std::lround (r->h * along) : r->y + r->h / 2;
+    const auto at = top->getLocalPoint (returnBody.get(), returnBody->getLocalBounds().getTopLeft().translated (x, y));
+    return { at.x, at.y };
+   #else
+    (void) control;
+    return {};
+   #endif
+}
+
+std::string AuxLaneComponent::autoModeLabelForScenario() const
+{
+    return console::auxlane::automationLabel (returnController->automationMode());
+}
+
+bool AuxLaneComponent::faderEnabledForScenario() const { return ! returnController->readLocked(); }
+
+std::vector<double> AuxLaneComponent::returnRangeForScenario() const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (returnView != nullptr)
+        if (const auto drawn = returnView->drawnFaderRangeForScenario())
+            return { (*drawn)[0], (*drawn)[1] };
+   #endif
+    return {};
+}
 
 void AuxLaneComponent::refreshMetersForCapture()
 {
-    if (stripMeter != nullptr) stripMeter->levelsMoved();
-    if (sendPanel != nullptr) sendPanel->rowsChanged();
+    returnController->sample();
+    sourcesModel->sample();
 }
 
-std::array<int, 2> AuxLaneComponent::metersDrawSampleForScenario (int track, float db)
+std::vector<AuxLaneComponent::ColumnCapture> AuxLaneComponent::captureColumnsForCapture (const std::filesystem::path& dir)
 {
-    if (stripMeter == nullptr || sendPanel == nullptr || ! isShowing()
-        || track < 0 || track >= Session::kNumTracks)
+    std::vector<ColumnCapture> captures;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    const auto ask = [&] (NativeDialogBody* body, const std::string& name)
+    {
+        if (body == nullptr) return;
+        const auto file = dir / name;
+        if (auto* window = body->nativeWindow()) window->captureNextFrameTo (file.u8string());
+        captures.push_back ({ { body->getX(), body->getY(), body->getWidth(), body->getHeight() }, file });
+    };
+    ask (returnBody.get(), "_" + returnPanelTag() + ".ppm");
+    ask (sourcesBody.get(), "_" + sourcesPanelTag() + ".ppm");
+   #else
+    (void) dir;
+   #endif
+    return captures;
+}
+
+bool AuxLaneComponent::columnsOpenForCapture() const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return returnBody != nullptr && returnBody->nativeWindow() != nullptr
+        && sourcesBody != nullptr && sourcesBody->nativeWindow() != nullptr;
+   #else
+    return true;
+   #endif
+}
+
+std::array<int, 2> AuxLaneComponent::metersDrawnForScenario (int track) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (returnView == nullptr || sourcesView == nullptr || returnBody->nativeWindow() == nullptr
+        || sourcesBody->nativeWindow() == nullptr)
         return { -1, -1 };
-    auto& meters = lane.params;
-    auto& source = engine.getSession().track (track);
-    meters.meterPostL.store (db, std::memory_order_relaxed);
-    meters.meterPostR.store (db, std::memory_order_relaxed);
-    source.meterInputDb.store (db, std::memory_order_relaxed);
-    refreshMetersForCapture();
-    meters.meterPostL.store (-100.0f, std::memory_order_relaxed);
-    meters.meterPostR.store (-100.0f, std::memory_order_relaxed);
-    source.meterInputDb.store (-100.0f, std::memory_order_relaxed);
-    return { stripMeter->leftColumnLitForScenario(), sendPanel->rowMeterLitForScenario (track) };
+    const auto meter = returnController->layout().meter;
+    const auto drawn = returnView->drawnMeterForScenario();
+    const float row = sourcesView->drawnLevelForScenario (track);
+    return { meter.w < 6 || meter.h < 30 ? -1 : std::max (drawn[0], drawn[1]) > 0.0f ? 1 : 0,
+             row < 0.0f ? -1 : row > 0.0f ? 1 : 0 };
+   #else
+    (void) track;
+    return { -1, -1 };
+   #endif
 }
 
 std::array<int, 4> AuxLaneComponent::stripMeterBoundsForScenario() const
 {
-    if (stripMeter == nullptr) return {};
+    const auto meter = returnController->layout().meter;
+    const auto column = getStripArea();
+    const auto inLane = column.withPosition (column.getX() + meter.x, column.getY() + meter.y).withSize (meter.w, meter.h);
     const auto* top = getTopLevelComponent();
-    const auto r = top != nullptr ? top->getLocalArea (stripMeter.get(), stripMeter->getLocalBounds())
-                                  : stripMeter->getBounds();
+    const auto r = top != nullptr ? top->getLocalArea (this, inLane) : inLane;
     return { r.getX(), r.getY(), r.getWidth(), r.getHeight() };
 }
 
 bool AuxLaneComponent::captureSourcesForScenario (bool enabled)
 {
-    if (sendPanel == nullptr) return false;
-    sendPanel->rowsChanged();
-    sendPanel->captureRows = enabled;
-    sendPanel->paintedRows.clear();
-    sendPanel->repaint();
-    return sendPanel->isShowing();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (sourcesView == nullptr) return false;
+    sourcesView->captureRowsForScenario (enabled);
+    return sourcesBody->isShowing();
+   #else
+    (void) enabled;
+    return false;
+   #endif
 }
 
 std::vector<std::string> AuxLaneComponent::sourceRowsForScenario() const
 {
-    return sendPanel != nullptr ? sendPanel->paintedRows : std::vector<std::string>();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (sourcesView != nullptr) return sourcesView->drawnRowsForScenario();
+   #endif
+    return {};
 }
 
-std::vector<std::string> AuxLaneComponent::drawnSourceRowsForScenario()
+std::optional<std::string> AuxLaneComponent::accessibleControlForScenario (const std::string& title,
+                                                                         std::string& help) const
 {
-    if (sendPanel == nullptr || sendPanel->getLocalBounds().isEmpty()) return {};
-    const bool capturing = std::exchange (sendPanel->captureRows, true);
-    (void) sendPanel->createComponentSnapshot (sendPanel->getLocalBounds());
-    sendPanel->captureRows = capturing;
-    return sendPanel->paintedRows;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (returnView != nullptr)
+        for (auto& node : console::auxReturnNodes (*returnController))
+            if (node.label == title)
+            {
+                help = node.help;
+                return node.valueText;
+            }
+   #else
+    (void) title;
+    (void) help;
+   #endif
+    return std::nullopt;
 }
 
+bool AuxLaneComponent::setAccessibleValueForScenario (const std::string& title, const std::string& value)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (returnView != nullptr)
+        for (const auto& node : console::auxReturnNodes (*returnController))
+            if (node.label == title)
+                return console::performAuxReturnAction (*returnController, {}, node.id, a11y::Action::setValueText,
+                                                        0.0, value) == a11y::ActionResult::done;
+   #else
+    (void) title;
+    (void) value;
+   #endif
+    return false;
+}
 AuxLaneComponent::AuxLaneComponent (AuxLane& l, AuxLaneStrip& s, int idx,
                                        AudioEngine& e)
     : lane (l), strip (s), engine (e), laneIndex (idx)
@@ -437,33 +337,11 @@ AuxLaneComponent::AuxLaneComponent (AuxLane& l, AuxLaneStrip& s, int idx,
     setTitle ("Aux " + std::to_string (idx + 1));
     setDescription ("Aux send/return lane " + std::to_string (idx + 1));
 
-    nameLabel.setText (lane.name, juce::dontSendNotification);
-    nameLabel.setJustificationType (juce::Justification::centredLeft);
-    nameLabel.setColour (juce::Label::textColourId, juce::Colours::white);
-    nameLabel.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
-    nameLabel.setEditable (false, true, false);
-    disableLabelEditorPopup (nameLabel);
-    nameLabel.setColour (juce::Label::backgroundWhenEditingColourId, juce::Colour (0xff202024));
-    nameLabel.setColour (juce::Label::textWhenEditingColourId,       juce::Colours::white);
-    nameLabel.onTextChange = [this]
+    console::auxlane::ReturnHost laneHost;
+    // The controller can outlive the lane in a menu or a view the window retires late.
+    laneHost.rename = [this, guard = std::weak_ptr<bool> (alive)] (const std::string& name)
     {
-        auto txt = nameLabel.getText().trim();
-        if (txt.isEmpty())
-        {
-            nameLabel.setText (lane.name, juce::dontSendNotification);
-            return;
-        }
-        // Cap aux name length - channel strips render this same name above
-        // their AUX1-4 send knobs in a narrow column; keeping the cap here
-        // ensures the channel-strip displays stay readable.
-        constexpr int kAuxNameMaxChars = 12;
-        if (txt.length() > kAuxNameMaxChars)
-        {
-            txt = txt.substring (0, kAuxNameMaxChars);
-            nameLabel.setText (txt, juce::dontSendNotification);
-        }
-        const auto name = txt.toStdString();
-        if (name == lane.name) return;
+        if (guard.expired()) return;
         const auto oldName = lane.name;
         auto& um = engine.getUndoManager();
         um.beginNewTransaction ("Aux name");
@@ -471,82 +349,26 @@ AuxLaneComponent::AuxLaneComponent (AuxLane& l, AuxLaneStrip& s, int idx,
             [&l = lane, name]    { l.name = name; },
             [&l = lane, oldName] { l.name = oldName; }));
     };
-    addAndMakeVisible (nameLabel);
-
-    returnFader.setRange (ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1);
-    returnFader.setSkewFactorFromMidPoint (-12.0);
-    returnFader.setValue (lane.params.returnLevelDb.load (std::memory_order_relaxed),
-                            juce::dontSendNotification);
-    returnFader.setDoubleClickReturnValue (true, 0.0);
-    returnFader.setTextValueSuffix (" dB");
-    returnFader.onValueChange = [this]
+    // The timer records mute in WRITE too; recording the click as well lands the
+    // change where it was made, not up to a tick later.
+    laneHost.muteClicked = [this, guard = std::weak_ptr<bool> (alive)] (bool muted)
     {
-        lane.params.returnLevelDb.store ((float) returnFader.getValue(),
-                                           std::memory_order_relaxed);
-    };
-    // Touch latch: faderTouched gates the audio-thread routing in
-    // Touch mode (manual wins while grabbed, lane wins when released).
-    // Also handles same-slot Write capture if the user grabs the
-    // fader and rides it while in Write mode.
-    returnFader.onDragStart = [this]
-    {
-        lane.params.faderTouched.store (true, std::memory_order_release);
-    };
-    returnFader.onDragEnd = [this]
-    {
-        lane.params.faderTouched.store (false, std::memory_order_release);
-    };
-    // Right-click on fader or mute -> MIDI Learn menu (mouseDown handler
-    // checks eventComponent).
-    returnFader.addMouseListener (this, false);
-    addAndMakeVisible (returnFader);
-
-    muteButton.setClickingTogglesState (true);
-    muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colours::orangered);
-    muteButton.setToggleState (lane.params.mute.load (std::memory_order_relaxed),
-                                juce::dontSendNotification);
-    muteButton.setTooltip ("Mute this AUX return lane");
-    muteButton.onClick = [this]
-    {
-        const bool newState = muteButton.getToggleState();
-        lane.params.mute.store (newState, std::memory_order_relaxed);
-        // The timer records mute in WRITE too; recording the click as well
-        // lands the change where it was made, not up to a tick later.
-        if (engine.getTransport().isPlaying()
+        if (! guard.expired() && engine.getTransport().isPlaying()
             && lane.params.automationMode.load (std::memory_order_relaxed) == (int) AutomationMode::Write)
-            recordAutomation (AutomationParam::Mute, true, newState ? 1.0f : 0.0f);
+            recordAutomation (AutomationParam::Mute, true, muted ? 1.0f : 0.0f);
     };
-    muteButton.addMouseListener (this, false);
-    addAndMakeVisible (muteButton);
-
-    // Automation mode button: cycles Off / R / W / T via popup menu.
-    // Sits below the mute button on the strip.
-    autoModeButton.setTooltip ("Automation mode: Off / Read / Write / Touch");
-    autoModeButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-    autoModeButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff909094));
-    autoModeButton.onClick = [this] { showAutoModeMenu(); };
-    applyAutoMode (lane.params.automationMode.load (std::memory_order_relaxed));
-    addAndMakeVisible (autoModeButton);
-
-    // Cue/headphone output routing. "Master only" = no hardware tap; any other
-    // pair sends this aux's processed mix (pre return-fader/mute) to that
-    // device output pair. Enable extra outputs in Audio settings first.
-    outputPairCombo.setTooltip ("Send this AUX lane to a hardware output pair "
-                                  "for a headphone / cue mix. Enable extra outputs "
-                                  "in Audio settings first.");
-    outputPairCombo.onChange = [this]
+    laneHost.outputs = [&devices = engine.getDeviceManager()]
     {
-        const int id = outputPairCombo.getSelectedId();
-        lane.params.outputPair.store (id <= 1 ? -1 : id, std::memory_order_relaxed);
+        console::auxlane::OutputChannels outputs;
+        if (auto* device = devices.getCurrentDevice())
+        {
+            outputs.active = device->getActiveOutputChannels();
+            outputs.total = (int) device->getOutputChannelNames().size();
+        }
+        return outputs;
     };
-    populateOutputPairCombo();
-    addAndMakeVisible (outputPairCombo);
-
-    stripMeter = std::make_unique<StripMeter> (lane.params);
-    addAndMakeVisible (stripMeter.get());
-
-    sendPanel = std::make_unique<SendSourcePanel> (engine.getSession(), laneIndex);
-    addAndMakeVisible (sendPanel.get());
+    returnController = console::auxlane::ReturnController::create (engine.getSession(), laneIndex, std::move (laneHost));
+    sourcesModel = std::make_shared<console::auxlane::SourcesModel> (engine.getSession(), laneIndex);
 
     for (int i = 0; i < AuxLaneParams::kMaxLanePlugins; ++i)
     {
@@ -637,10 +459,7 @@ AuxLaneComponent::AuxLaneComponent (AuxLane& l, AuxLaneStrip& s, int idx,
         refreshSlotControls (i);
     rebuildSlots();
 
-    // Deeper a11y - name every user-driven control on the lane.
     const auto an = std::to_string (laneIndex + 1);
-    returnFader .setTitle ("Aux " + an + " return fader");
-    muteButton  .setTitle ("Aux " + an + " mute");
     for (int i = 0; i < AuxLaneParams::kMaxLanePlugins; ++i)
         slots[(size_t) i].openOrAddButton.setTitle (
             "Aux " + an + " plugin slot " + std::to_string (i + 1));
@@ -655,6 +474,10 @@ AuxLaneComponent::~AuxLaneComponent()
     // eventually, but base-class destruction runs AFTER member
     // destruction - leaving a window for a UAF.
     stopTimer();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (returnView != nullptr) returnView->sessionReplaced();
+   #endif
+    detachColumns();
     for (int p = 0; p < kNumAutomationParams; ++p)
         recordAutomation ((AutomationParam) p, false, 0.0f);
     for (auto& s : slots)
@@ -686,20 +509,11 @@ void AuxLaneComponent::timerCallback()
     }
 
     if (shownInLayout (*this))
-    {
         syncShownView();
-    }
-    else
-    {
-        if (stripMeter != nullptr) stripMeter->resampleAtNextPaint();
-        if (sendPanel != nullptr) sendPanel->resampleAtNextPaint();
-    }
 
-    // The automation mode's control lock and Write/Touch capture run whether or
-    // not the lane shows: MIDI, a control surface or the lane can move a hidden
-    // return.
+    // Write/Touch capture runs whether or not the lane shows: MIDI, a control
+    // surface or the lane can move a hidden return.
     const int amode = lane.params.automationMode.load (std::memory_order_relaxed);
-    applyAutoMode (amode);
     const bool isWrite = amode == (int) AutomationMode::Write;
     const bool isTouch = amode == (int) AutomationMode::Touch;
     const bool playing = engine.getTransport().isPlaying();
@@ -712,158 +526,8 @@ void AuxLaneComponent::timerCallback()
 
 void AuxLaneComponent::syncShownView()
 {
-    if (! nameLabel.isBeingEdited() && nameLabel.getText (false).toStdString() != lane.name)
-        nameLabel.setText (lane.name, juce::dontSendNotification);
-
     for (int i = 0; i < AuxLaneParams::kMaxLanePlugins; ++i)
         refreshSlotControls (i);
-
-    if (stripMeter != nullptr)
-    {
-        if (! shownInLayout (*stripMeter))
-            stripMeter->resampleAtNextPaint();
-        else if (stripMeter->levelsMoved())
-        {
-            countGatedRepaint();
-            stripMeter->repaint();
-        }
-    }
-    if (sendPanel != nullptr)
-    {
-        if (! shownInLayout (*sendPanel))
-            sendPanel->resampleAtNextPaint();
-        else if (sendPanel->rowsChanged())
-        {
-            countGatedRepaint();
-            sendPanel->repaint();
-        }
-    }
-
-    // Motor-fader animate, mirroring the per-channel pattern in
-    // ChannelStripComponent. Animate is mode-agnostic - gated only on the
-    // user not dragging - so a MIDI-bound aux return moves the on-screen
-    // fader in Off mode too.
-    const int amode = lane.params.automationMode.load (std::memory_order_relaxed);
-
-    {
-        const float live    = lane.params.liveReturnLevelDb.load (std::memory_order_relaxed);
-        const bool  touched = lane.params.faderTouched.load (std::memory_order_relaxed);
-        if (! touched && std::abs (live - displayedLiveReturnLevelDb) > 0.05f)
-        {
-            displayedLiveReturnLevelDb = live;
-            returnFader.setValue (live, juce::dontSendNotification);
-        }
-        else if (touched)
-        {
-            displayedLiveReturnLevelDb = live;
-        }
-    }
-
-    // Mute visual sync - read the manual atom in Off / Write so we
-    // don't race against AudioEngine's 1-block-stale liveMute (which
-    // used to re-toggle the button right after the user clicked,
-    // making mute look stuck). Read / Touch still read the live atom
-    // since the engine drives mute from the automation lane there.
-    // Mirrors the track-strip fix in ChannelStripComponent.
-    {
-        const bool laneDrives =
-               amode == (int) AutomationMode::Read
-            || amode == (int) AutomationMode::Touch;
-        const bool effective = laneDrives
-            ? lane.params.liveMute.load (std::memory_order_relaxed)
-            : lane.params.mute    .load (std::memory_order_relaxed);
-        if (muteButton.getToggleState() != effective)
-            muteButton.setToggleState (effective, juce::dontSendNotification);
-    }
-
-    // Rebuild the output-pair menu when the device's ACTIVE output set changes
-    // (e.g. the user enabled/swapped outputs in Audio settings - the physical
-    // name count wouldn't move, only the active mask).
-    if (auto* dev = engine.getDeviceManager().getCurrentDevice())
-        if (dev->getActiveOutputChannels() != lastOutputChannelMask
-            || (int) dev->getOutputChannelNames().size() != lastOutputChannelCount)
-            populateOutputPairCombo();
-}
-
-void AuxLaneComponent::populateOutputPairCombo()
-{
-    outputPairCombo.clear (juce::dontSendNotification);
-    outputPairCombo.addItem ("Master only", 1);
-
-    device::ChannelSet activeMask;
-    if (auto* device = engine.getDeviceManager().getCurrentDevice())
-    {
-        // Only list pairs the engine can write to - both channels must be in the
-        // device's active-output set. Offering inactive physical outputs would
-        // route a cue to a dead pair (no sound). activeMask is cached so the
-        // timer re-populates when the user toggles outputs in Audio settings
-        // (getOutputChannelNames().size() wouldn't change there).
-        const auto active = device->getActiveOutputChannels();
-        const int total = (int) device->getOutputChannelNames().size();
-        for (int i = 0; i + 1 < total; i += 2)
-            if (active[i] && active[i + 1])
-                outputPairCombo.addItem (dusk::text::format ("Out %d-%d", i + 1, i + 2),
-                                           outputpair::encodePair (i, i + 1));
-        activeMask = active;
-        lastOutputChannelCount = total;
-    }
-    else
-    {
-        lastOutputChannelCount = -1;
-    }
-    lastOutputChannelMask = activeMask;
-
-    // Preselect the stored routing; fall back to "Master only" if that pair is
-    // no longer present (device changed). dontSendNotification so this doesn't
-    // overwrite the param via onChange.
-    const int stored = lane.params.outputPair.load (std::memory_order_relaxed);
-    int wantId = 1;
-    if (stored > 0)
-        for (int i = 0; i < outputPairCombo.getNumItems(); ++i)
-            if (outputPairCombo.getItemId (i) == stored) { wantId = stored; break; }
-    outputPairCombo.setSelectedId (wantId, juce::dontSendNotification);
-}
-
-void AuxLaneComponent::showAutoModeMenu()
-{
-    juce::PopupMenu m;
-    const int cur = lane.params.automationMode.load (std::memory_order_relaxed);
-    auto add = [&] (int v, const char* label)
-    {
-        m.addItem (v + 1, label, true, cur == v);
-    };
-    add ((int) AutomationMode::Off,   "Off");
-    add ((int) AutomationMode::Read,  "Read");
-    add ((int) AutomationMode::Write, "Write");
-    add ((int) AutomationMode::Touch, "Touch");
-    juce::Component::SafePointer<AuxLaneComponent> safe (this);
-    showContextMenu (m, autoModeButton,
-                       [safe] (int picked)
-    {
-        auto* self = safe.getComponent();
-        if (self == nullptr || picked <= 0) return;
-        self->setAutoMode ((AutomationMode) (picked - 1));
-    });
-}
-
-void AuxLaneComponent::setAutoMode (AutomationMode m)
-{
-    // A pass this mode change ends is spliced on the next timer tick.
-    lane.params.automationMode.store ((int) m, std::memory_order_release);
-    applyAutoMode ((int) m);
-}
-
-void AuxLaneComponent::applyAutoMode (int mode)
-{
-    const bool interactive = mode != (int) AutomationMode::Read;
-    returnFader.setEnabled (interactive);
-    muteButton .setEnabled (interactive);
-    if (mode == appliedAutoMode) return;
-    appliedAutoMode = mode;
-    autoModeButton.setButtonText (mode == (int) AutomationMode::Off   ? "Off"
-                                   : mode == (int) AutomationMode::Read  ? "R"
-                                   : mode == (int) AutomationMode::Write ? "W"
-                                                                         : "T");
 }
 
 void AuxLaneComponent::recordAutomation (AutomationParam param, bool recording, float value)
@@ -2122,6 +1786,12 @@ void AuxLaneComponent::syncNativeEditorOwnersForSlot (int slotIdx)
 
 void AuxLaneComponent::dropAllNativeEditors (NativeEditorTeardown teardown)
 {
+    // A session load and the exit both come through here, and a name or level still
+    // open for typing belongs to the session that is going.
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (returnView != nullptr) returnView->sessionReplaced();
+   #endif
+    returnController->sessionReplaced();
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     for (int i = 0; i < AuxLaneParams::kMaxLanePlugins; ++i)
     {
@@ -2643,9 +2313,15 @@ void AuxLaneComponent::visibilityChanged()
 void AuxLaneComponent::refreshEditorsForShowState()
 {
     if (isShowing())
+    {
+        attachColumns();
         rebuildSlots();
+    }
     else
+    {
+        detachColumns();
         hideEditorsKeepingAlive();
+    }
     if (shownInLayout (*this))
         syncShownView();
 }
@@ -2681,6 +2357,7 @@ void AuxLaneComponent::parentHierarchyChanged()
             detachAuEditorForSlot (i);
             detachHardwareInsertForSlot (i);
         }
+        detachColumns();
         lastSeenPeer = peer;
     }
 
@@ -2697,16 +2374,6 @@ void AuxLaneComponent::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xff2a2a2e));
     g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.5f), 4.0f, 1.0f);
 
-    // Left-strip backplate.
-    auto stripCol = getStripArea();
-    if (! stripCol.isEmpty())
-    {
-        g.setColour (juce::Colour (0xff141418));
-        g.fillRoundedRectangle (stripCol.toFloat(), 4.0f);
-        g.setColour (juce::Colour (0xff2a2a2e));
-        g.drawRoundedRectangle (stripCol.toFloat(), 4.0f, 1.0f);
-    }
-
    #if DUSKSTUDIO_HAS_NATIVE_UI
     // The view's framework child could not open on this display, so its area says why
     // instead of standing empty.
@@ -2722,29 +2389,10 @@ void AuxLaneComponent::paint (juce::Graphics& g)
 
 void AuxLaneComponent::resized()
 {
-    // Left column: header row (name + M) + auto-mode row + vertical
-    // return fader + meter.
-    auto stripCol = getStripArea().reduced (6);
-    stripCol.removeFromTop (6);
-    {
-        auto headerRow = stripCol.removeFromTop (22);
-        muteButton.setBounds (headerRow.removeFromRight (28));
-        headerRow.removeFromRight (4);
-        nameLabel.setBounds (headerRow);
-    }
-    {
-        auto autoRow = stripCol.removeFromTop (18);
-        autoModeButton.setBounds (autoRow.removeFromRight (44));
-        autoRow.removeFromRight (4);
-        outputPairCombo.setBounds (autoRow);
-    }
-    stripCol.removeFromTop (6);
-
-    // Fader on the left of the column body, meter on the right.
-    auto faderArea = stripCol.removeFromLeft (stripCol.getWidth() - 22);
-    stripCol.removeFromLeft (4);
-    returnFader.setBounds (faderArea);
-    if (stripMeter != nullptr) stripMeter->setBounds (stripCol);
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (returnBody != nullptr) returnBody->setBounds (getStripArea());
+    if (sourcesBody != nullptr) sourcesBody->setBounds (getSendPanelArea());
+   #endif
 
     // Center column: plugin slot header + editor-host rect underneath.
     // resized() only lays out slots[0]; extra slots would need their own
@@ -2785,9 +2433,6 @@ void AuxLaneComponent::resized()
     {
         ui.openOrAddButton.setBounds (center);
     }
-
-    // Right column: send-source panel fills.
-    if (sendPanel != nullptr) sendPanel->setBounds (getSendPanelArea());
 
     // Inline plugin editor - sits below the slot header in the center
     // column, centered horizontally and vertically inside the remaining
@@ -2841,23 +2486,6 @@ void AuxLaneComponent::mouseDown (const juce::MouseEvent& e)
 {
     if (! e.mods.isPopupMenu()) return;
     auto& session = engine.getSession();
-    // Per-control MIDI Learn routes. The strip is registered as a mouse
-    // listener on its return fader + mute toggle (see ctor); eventComponent
-    // resolves to whichever was right-clicked. Anything else (background
-    // pixels, plugin-slot column) is ignored - the strip has no other
-    // context menu.
-    if (e.eventComponent == &returnFader)
-    {
-        midilearn::showLearnMenu (returnFader, session,
-                                    MidiBindingTarget::AuxLaneFader, laneIndex);
-        return;
-    }
-    if (e.eventComponent == &muteButton)
-    {
-        midilearn::showLearnMenu (muteButton, session,
-                                    MidiBindingTarget::AuxLaneMute, laneIndex);
-        return;
-    }
     // Slot name button -> learn the plugin parameter the user last moved in the
     // slot's editor. Only offered while some host has a plugin loaded (the
     // resolve site reads that host's last-touched tracker when the MIDI source

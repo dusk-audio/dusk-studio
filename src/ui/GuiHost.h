@@ -122,6 +122,11 @@ public:
     // GuiHost::hardwareInsertPoint reads one.
     virtual void openHardwareInsert (int slot) = 0;
     virtual std::vector<int> hardwareInsertPoint (int slot, const std::string& control) const = 0;
+    // A control of the lane's native return strip in the main window's pixels:
+    // "name", "mute", "automation", "output", "fader" or "fader.value", with
+    // "@0.3" for a place along it, up the fader from its foot. Empty until the
+    // strip's window is up.
+    virtual std::vector<int> returnPoint (const std::string& control) const = 0;
 
     // The lane embeds a native editor from its slot row rather than from a
     // modal, so rebuilding the row is what tries the attach.
@@ -130,17 +135,14 @@ public:
     // Repaint one slot row, and the text its header button then carries.
     virtual void refreshSlot (int slot) = 0;
     virtual std::string slotLabel (int slot) const = 0;
+    // On, the Sources panel keeps the rows each frame draws, which sourceRows reads
+    // back; false while the panel is not showing.
     virtual bool captureSources (bool enabled) = 0;
     virtual std::vector<std::string> sourceRows() const = 0;
-    // The Sources rows as the lane's next paint draws them, taken without
-    // sampling the session first.
-    virtual std::vector<std::string> drawnSourceRows() = 0;
-    // Samples the lane's meters and a track's input meter at `db`, drops them
-    // to silence without a meter tick, and reports whether the lane's strip
-    // meter and that track's Sources row still draw the sample: 1 drawn, 0
-    // not, -1 when either is not laid out to tell. The audio thread can write
-    // a meter between the store and the sample, so retry a miss.
-    virtual std::array<int, 2> metersDrawSample (int track, float db) = 0;
+    // Whether the last frame drew a level on the lane's strip meter and on that
+    // track's Sources row: 1 lit, 0 dark, -1 when either window is not up or the
+    // meter not laid out to tell.
+    virtual std::array<int, 2> metersDrawn (int track) const = 0;
 };
 
 class GuiHost
@@ -352,6 +354,8 @@ public:
     virtual bool panelClick (const std::string& logTag, const std::string& control) = 0;
     // The same with the right button, pressed and released there.
     virtual bool panelRightClick (const std::string& logTag, const std::string& control) = 0;
+    // Two left clicks there, close enough together to count as a double-click.
+    virtual bool panelDoubleClick (const std::string& logTag, const std::string& control) = 0;
     // A left press or release at `position` down that control, the window focused
     // first as a press there does; a press while one is held moves the pointer.
     virtual bool panelPointer (const std::string& logTag, const std::string& control, float position,
@@ -363,6 +367,8 @@ public:
     virtual int panelShown (const std::string& logTag) const = 0;
     // Whether that panel's native window holds the keyboard.
     virtual bool panelHasKeyboard (const std::string& logTag) const = 0;
+    // Whether a field in that panel is open for typing.
+    virtual bool panelCapturesKeyboard (const std::string& logTag) const = 0;
     // The accessibility fixture (src/ui/a11y/AccessibilityFixture.h) centred over
     // the main window, writing into `directory`, under the panel tag "a11y-fixture".
     // False where the native UI or AccessKit is off or no native child can open.
@@ -417,13 +423,14 @@ public:
     enum class StripKind { Channel, Bus, Master, Aux };
     virtual bool automationView (StripKind kind, int index,
                                  std::string& label, bool& faderEnabled) = 0;
-    // A named control on a strip: "name" on a channel strip or an aux lane,
+    // A named control on a strip: "name" on a channel strip,
     // "print" (PRINT / FREEZE, shown outside MIXING) on a channel strip,
-    // "mute", "fader" (its return fader) or "insert" (the slot's header
-    // button) on an aux lane, "eq" (the EQ header's label) on a bus strip,
+    // "insert" (the slot's header button) on an aux lane, "eq" (the EQ header's label) on a bus strip,
     // "comp" (the COMP header's label) on a bus strip or the master.
     virtual bool clickStripControl (StripKind kind, int index, const std::string& control,
                                     int clicks, bool right) = 0;
+    // The lane's return fader's foot and top in dB, as its last frame drew it; empty
+    // before one.
     virtual std::vector<double> auxReturnRange (int lane) const = 0;
     virtual std::uint32_t tapeRegionColour (int track, int region) const = 0;
     // True when the tape strip is up and lays that audio region out on its

@@ -58,4 +58,8 @@ struct ConsolePalette
 };
 
 const ConsolePalette& consolePalette();
+
+// A strip's automation mode switch, the same on every strip: OFF reads as a plain
+// label, so the foot of the strip stays uncrowded, and the other modes fill.
+DuskWidgets::ButtonStyle automationModeStyle (int mode);
 } // namespace duskstudio::imgui

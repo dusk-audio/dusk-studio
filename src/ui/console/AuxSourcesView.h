@@ -32,8 +32,7 @@ public:
     bool controlRectForScenario (const std::string& control, ImVec2& min, ImVec2& max) const override;
     bool controlPointForScenario (const std::string& control, ImVec2& point, float position) const override;
 
-    // While on, each frame keeps its rows as it drew them: "N", the name, the send
-    // level and "meter" or "no meter", tab separated.
+    // While on, each frame keeps its rows as it drew them, as auxSourceRowText reads.
     void captureRowsForScenario (bool enabled);
     const std::vector<std::string>& drawnRowsForScenario() const noexcept { return drawnRows; }
     // The meter fill the last frame drew on a track's row, 0 to 1; -1 where it drew
@@ -52,6 +51,9 @@ private:
     std::vector<float> drawnLevels;
 };
 
+// A row as the panel draws it, "N", the name, the send level and "meter" or "no
+// meter", tab separated.
+std::string auxSourceRowText (const auxlane::SourcesModel& model, int track);
 // The panel for assistive technology: a group over one text node per row, which
 // reads the row's name and its send level.
 std::vector<a11y::Node> auxSourcesNodes (const auxlane::SourcesModel& model);

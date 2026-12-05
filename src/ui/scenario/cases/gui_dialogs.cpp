@@ -475,10 +475,128 @@ std::optional<ScenarioResult> runFreezeRealPicks (GuiHost& host, ScenarioContext
    #endif
 }
 
+// The AUX stage's native return strip worked with real pointer and keyboard input:
+// presses on M mute and unmute the lane, five Tabs ring the fader and Up raises it,
+// the automation button's list picks READ and OFF, a drag up the return fader raises
+// the return and a double-click puts it back to 0 dB, a double-click on the name
+// opens it for typing and Return keeps the typed name, and the Output list opens and
+// Escape closes it. Runs only with a driver sending the input, which
+// DUSKSTUDIO_REAL_INPUT_DRIVER names.
+std::optional<ScenarioResult> runAuxReturnRealInput (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    auto& transport = ctx.engine().getTransport();
+    if (! host.modalStackEmpty() || transport.isPlaying() || transport.isRecording())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+
+    auto& lane = ctx.session().auxLane (0);
+    ctx.keep (lane.params.mute);
+    ctx.keep (lane.params.returnLevelDb);
+    ctx.keep (lane.params.automationMode);
+    keepStage (host, ctx);
+    ctx.cleanup ([&host, &lane, size, name = lane.name]
+    {
+        drainModals (host);
+        lane.name = name;
+        if (host.fullScreen()) host.pressKey ("F11");
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    lane.params.mute.store (false);
+    lane.params.returnLevelDb.store (-60.0f);
+    lane.params.automationMode.store ((int) AutomationMode::Off);
+    host.switchToStage (GuiHost::Stage::Recording);
+    if (! host.fullScreen()) host.pressKey ("F11");
+
+    static constexpr int kBoundMs = 30000;
+    static constexpr const char* kStrip = "aux-1-return";
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto input = [&ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
+                                      std::string what, std::function<bool()> done)
+    { pushRealInput (ctx, *steps, kind, std::move (where), what, std::move (done), kBoundMs); };
+    const auto strip = [&host] (std::string control)
+    {
+        return [&host, control]
+        {
+            auto* aux = host.auxLane (0);
+            return aux != nullptr ? aux->returnPoint (control) : std::vector<int> {};
+        };
+    };
+    const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
+    const auto listUp = [&host] (std::string first)
+    {
+        return [&host, first]
+        {
+            const auto items = host.contextMenuItems();
+            return host.contextMenuNative() && ! items.empty() && items.front() == first;
+        };
+    };
+    const auto mode = [&lane] (AutomationMode m)
+    {
+        return [&lane, m] { return lane.params.automationMode.load() == (int) m; };
+    };
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen(); }, "the window did not go full screen", {}, kBoundMs });
+    // Under native Wayland the shell window never sees the pointer over a native
+    // surface, so the driver lines up on the transport row before the AUX stage shows.
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    }, kBoundMs);
+    steps->push_back ({ 300, [&host, &ctx]
+    {
+        host.switchToStage (GuiHost::Stage::Aux);
+        const int originalLane = host.activeAuxLane();
+        if (originalLane > 0)
+        {
+            ctx.cleanup ([&host, originalLane] { host.clickAuxSelector (originalLane); });
+            host.clickAuxSelector (0);
+        }
+    } });
+    steps->push_back ({ 0, [] {}, [&host, strip] { return host.activeAuxLane() == 0 && ! strip ("mute")().empty(); },
+                        "the return strip of aux lane 1 did not come up", {}, kBoundMs });
+    input ("click", strip ("mute"), "press M", [&lane] { return lane.params.mute.load(); });
+    input ("click", strip ("mute"), "press M again", [&lane] { return ! lane.params.mute.load(); });
+    for (int stop = 0; stop < 5; ++stop)
+        input ("key", {}, "Tab", [] { return true; });
+    input ("key", {}, "Up", [&lane] { return lane.params.returnLevelDb.load() > -59.9f; });
+    input ("click", strip ("automation"), "open the automation list", listUp ("Off"));
+    input ("click", row ("Read"), "pick Read", mode (AutomationMode::Read));
+    input ("click", strip ("automation"), "open the automation list again", listUp ("Off"));
+    input ("click", row ("Off"), "pick Off", mode (AutomationMode::Off));
+    input ("down", strip ("fader@0.2"), "press the return fader", [] { return true; });
+    input ("up", strip ("fader@0.8"), "drag the return fader up", [&lane] { return lane.params.returnLevelDb.load() > -12.0f; });
+    input ("dclick", strip ("fader@0.5"), "double-click the return fader",
+           [&lane] { return std::abs (lane.params.returnLevelDb.load()) < 1.0e-3f; });
+    input ("dclick", strip ("name"), "double-click the lane name", [&host] { return host.panelCapturesKeyboard (kStrip); });
+    input ("type", {}, "verb", [] { return true; });
+    input ("key", {}, "Return", [&lane, &host] { return lane.name == "verb" && ! host.panelCapturesKeyboard (kStrip); });
+    input ("click", strip ("output"), "open the Output list", listUp ("Master only"));
+    input ("key", {}, "Escape", [&host] { return host.contextMenuItems().empty() && host.modalStackEmpty(); });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 const ScenarioRegistrar freezeRealPicks { Scenario {
     "gui.freeze_real_picks", { "gui", "mixer", "keyboard" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runFreezeRealPicks (host, ctx); }
+} };
+
+const ScenarioRegistrar auxReturnRealInput { Scenario {
+    "gui.aux_return_real_input", { "gui", "aux", "keyboard" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runAuxReturnRealInput (host, ctx); }
 } };
 
 const ScenarioRegistrar hardwareInsertRealPicks { Scenario {

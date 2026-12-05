@@ -5,6 +5,7 @@
 #include "../imgui/DuskPanelWindow.h"
 
 #include <array>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -19,11 +20,11 @@ struct AuxReturnViewHost
 {
     // Drops a menu from a control: `x` and the control's `top` and `bottom` are in
     // design pixels from the strip's top-left, and each item does its own work.
-    // Called from inside a frame, so the host shows it after the frame ends.
-    std::function<void (dusk::MenuModel menu, int x, int top, int bottom)> showMenu;
-    // A control's help beside the pointer, at x, y in design pixels from the strip's
-    // top-left; empty hides it.
-    std::function<void (const std::string& text, int x, int y)> tooltip;
+    // Called from inside a frame, so the host shows it after the frame ends. `closed`,
+    // when given, runs once the list has gone, with the picked row's id or 0.
+    std::function<void (dusk::MenuModel menu, int x, int top, int bottom, std::function<void (int)> closed)> showMenu;
+    // Closes the list the strip dropped, as a press outside it does.
+    std::function<void()> closeMenu;
 };
 
 // The AUX stage's return strip, drawn natively in the lane's left column: the
@@ -70,8 +71,16 @@ public:
     std::optional<Control> focused() const noexcept { return reportedFocus; }
     // The meter's fill the last frame drew, left and right, 0 to 1.
     std::array<float, 2> drawnMeterForScenario() const noexcept { return drawnMeter; }
+    // The fader's foot and top in dB as the last frame drew it; empty before one.
+    std::optional<std::array<float, 2>> drawnFaderRangeForScenario() const noexcept { return drawnFaderRange; }
+    // The help the last frame drew over the strip, and where; null when none.
+    const char* shownHelpForScenario() const noexcept { return hoveredHelp; }
+    Rect shownHelpBoxForScenario() const noexcept { return hoveredHelp != nullptr ? shownHelpBox : Rect {}; }
     // Opens the name for typing, as a double-click on it does.
     void startRename();
+    // The strip is going while the name or the readout is open for typing: what was
+    // typed is kept, as a field that loses the keyboard keeps it.
+    void commitEdits();
 
 private:
     ImVec2 at (int x, int y) const noexcept;
@@ -81,6 +90,7 @@ private:
     void drawSwitches (DuskWidgets::Context& ctx);
     void drawFader (DuskWidgets::Context& ctx);
     void drawMeter (DuskWidgets::Context& ctx);
+    void drawHelp (DuskWidgets::Context& ctx);
     // A Tab stop over a control: true when Return or Space pressed it.
     bool stop (Control control, const Rect& r);
     void ring (Control control, const Rect& r);
@@ -88,7 +98,9 @@ private:
     // The ring is on a control that Return or Space presses.
     bool pressesOnKey() const noexcept;
     void hover (const char* help, const Rect& r);
-    void showMenu (dusk::MenuModel menu, const Rect& r);
+    // Drops the control's list, or closes it where the press is on the control whose
+    // list is open, or whose list that press has just closed.
+    void pressList (Control control);
     void showMenuAtPointer (dusk::MenuModel menu);
 
     std::shared_ptr<auxlane::ReturnController> controller;
@@ -105,10 +117,20 @@ private:
     float valueTextDb = 1.0e9f;
     std::string valueText;
     std::array<float, 2> drawnMeter {};
+    std::optional<std::array<float, 2>> drawnFaderRange;
 
     std::optional<Control> reportedFocus;
+    struct Lists
+    {
+        std::optional<Control> open, dismissed;
+        std::chrono::steady_clock::time_point dismissedAt;
+    };
+    std::shared_ptr<Lists> lists = std::make_shared<Lists>();
+    std::optional<std::chrono::steady_clock::time_point> pressedAt;
     const char* hoveredHelp = nullptr;
-    const char* shownHelp = nullptr;
+    Rect hoveredRect, shownHelpBox;
+    // The pointer rests on a control whose help has not shown yet.
+    bool awaitingHelp = false;
 };
 
 std::string auxReturnNodeId (int lane, AuxReturnView::Control control);

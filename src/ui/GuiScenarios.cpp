@@ -506,6 +506,12 @@ struct MainComponent::ScenarioAuxLaneHandle final : scenario::AuxLaneHandle
                                     : std::vector<int> {};
     }
 
+    std::vector<int> returnPoint (const std::string& control) const override
+    {
+        auto* component = laneComponent();
+        return component != nullptr ? component->returnPointForScenario (control) : std::vector<int> {};
+    }
+
     void rebuildSlots() override
     {
         if (auto* component = laneComponent()) component->rebuildSlotsForScenario();
@@ -540,17 +546,10 @@ struct MainComponent::ScenarioAuxLaneHandle final : scenario::AuxLaneHandle
         return component != nullptr ? component->sourceRowsForScenario() : std::vector<std::string>();
     }
 
-    std::vector<std::string> drawnSourceRows() override
+    std::array<int, 2> metersDrawn (int track) const override
     {
         auto* component = laneComponent();
-        return component != nullptr ? component->drawnSourceRowsForScenario() : std::vector<std::string>();
-    }
-
-    std::array<int, 2> metersDrawSample (int track, float db) override
-    {
-        auto* component = laneComponent();
-        return component != nullptr ? component->metersDrawSampleForScenario (track, db)
-                                    : std::array<int, 2> { -1, -1 };
+        return component != nullptr ? component->metersDrawnForScenario (track) : std::array<int, 2> { -1, -1 };
     }
 
     AuxLaneComponent* laneComponent() const
@@ -1243,6 +1242,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) logTag; (void) control; return false;
        #endif
     }
+    bool panelDoubleClick (const std::string& logTag, const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->doubleClickControlForScenario (control);
+       #else
+        (void) logTag; (void) control; return false;
+       #endif
+    }
     bool panelRightClick (const std::string& logTag, const std::string& control) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -1281,6 +1289,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return window == nullptr ? -1 : window->isShown() ? 1 : 0;
        #else
         (void) logTag; return -1;
+       #endif
+    }
+    bool panelCapturesKeyboard (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->capturesKeyboardForScenario();
+       #else
+        (void) logTag; return false;
        #endif
     }
     bool panelHasKeyboard (const std::string& logTag) const override
@@ -3312,8 +3329,22 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return nullptr;
     }
 
+    AuxLaneComponent* auxLaneShowing()
+    {
+        for (int lane = 0; owner.auxView != nullptr && lane < Session::kNumAuxLanes; ++lane)
+            if (auto* component = owner.auxView->getLaneComponent (lane); component != nullptr && component->isShowing())
+                return component;
+        return nullptr;
+    }
+
     bool accessibleControl (const std::string& title, std::string& value, std::string& help) override
     {
+        if (auto* lane = auxLaneShowing())
+            if (const auto shown = lane->accessibleControlForScenario (title, help))
+            {
+                value = *shown;
+                return true;
+            }
         auto* control = findTitledControl (owner, title);
         auto* handler = control != nullptr ? control->getAccessibilityHandler() : nullptr;
         if (handler == nullptr || handler->getTitle().toStdString() != title) return false;
@@ -3325,6 +3356,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool setAccessibleValue (const std::string& title, const std::string& value) override
     {
+        if (auto* lane = auxLaneShowing(); lane != nullptr && lane->setAccessibleValueForScenario (title, value))
+            return true;
         // From the window, as valueBoxText does: an embedded modal's controls
         // hang off it rather than off the main component.
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
@@ -3468,11 +3501,10 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             }
             return point && click (strip, *point);
         }
-        if (kind == StripKind::Aux && (control == "name" || control == "mute" || control == "fader"
-                                       || control == "insert"))
+        if (kind == StripKind::Aux && control == "insert")
         {
             auto* lane = owner.auxView != nullptr ? owner.auxView->getLaneComponent (index) : nullptr;
-            return lane != nullptr && click (lane, lane->controlPointForScenario (control));
+            return lane != nullptr && click (lane, lane->insertPointForScenario());
         }
         if (kind == StripKind::Bus && (control == "eq" || control == "comp"))
         {
