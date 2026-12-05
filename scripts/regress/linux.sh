@@ -246,6 +246,23 @@ leg_native_console_editors() {
     native_session_run scripts/regress/native-console-editors.sh "$APP_BIN"
 }
 
+# The same console real-input cases on a bare X server with no Wayland compositor,
+# every press, drag, wheel turn and key made through XTest: the X11-only machine.
+leg_native_console_input() {
+    local -a needs=()
+    local tool
+    for tool in Xvfb gcc; do
+        command -v "$tool" >/dev/null 2>&1 || needs+=("$tool")
+    done
+    printf '#include <X11/extensions/XTest.h>\n' | gcc -E -x c - >/dev/null 2>&1 \
+        || needs+=("the libXtst headers")
+    if ((${#needs[@]})); then
+        REGRESS_SKIP_REASON="needs ${needs[*]}"
+        return 77
+    fi
+    native_session_run scripts/regress/native-console-input.sh "$APP_BIN"
+}
+
 # The strip dialogs opened, picked from and closed with the compositor's own
 # pointer and keyboard, under native Wayland and under X11 through Xwayland.
 leg_native_dialogs() {
@@ -762,6 +779,7 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_skip "native-context-menu" "source-only native Wayland opt-in"
                 regress_skip "native-alerts" "source-only native Wayland opt-in"
                 regress_skip "native-console-editors" "source-only native Wayland opt-in"
+                regress_skip "native-console-input" "source-only native console opt-in"
                 regress_skip "native-dialogs" "source-only native Wayland opt-in"
                 regress_skip "a11y-probe" "source-only native Wayland opt-in"
             else
@@ -772,6 +790,7 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_leg "native-context-menu" leg_native_context_menu
                 regress_leg "native-alerts" leg_native_alerts
                 regress_leg "native-console-editors" leg_native_console_editors
+                regress_leg "native-console-input" leg_native_console_input
                 regress_leg "native-dialogs" leg_native_dialogs
                 regress_leg "a11y-probe" leg_a11y_probe
             fi
@@ -808,7 +827,7 @@ else
     if ((RUN_SCENARIOS)); then
         missing_legs+=("${SCENARIO_LEG_NAMES[@]}")
         if ((GUI_SCENARIOS)); then
-            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts native-console-editors native-dialogs a11y-probe scenarios-gui gui-plugin-picker gui-settings-defaults)
+            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts native-console-editors native-console-input native-dialogs a11y-probe scenarios-gui gui-plugin-picker gui-settings-defaults)
             ((PACKAGE_MODE)) || missing_legs+=(windows-gui-catalog)
         fi
         missing_legs+=(bb-idle-wakeups)

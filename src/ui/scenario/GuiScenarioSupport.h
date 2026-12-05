@@ -193,9 +193,13 @@ std::string joinedLines (const std::vector<std::string>& lines);
 
 // What the regress runner's driver does with the window system's own pointer and
 // keyboard, at x, y in the main window's pixels: "click" and "rclick" press the left
-// and right buttons, "key" taps a key by its X keysym name, "clip" puts the rest of
-// the line on the clipboard. A line on stderr is the whole protocol, as in
-// gui.mastering_real_list_picks.
+// and right buttons, "dclick" presses the left one twice, "down" presses it and "up"
+// glides there and lets go, "wheel" turns the wheel by the count that follows x, y,
+// "key" taps a key by its X keysym name, "type" taps the rest of the line a character
+// at a time, "clip" puts the rest of the line on the clipboard. A pointer kind may
+// carry held modifiers, "shift+down" or "alt+click"; a down's are let go with its up.
+// A line on stderr is the whole protocol, as in gui.mastering_real_list_picks;
+// scripts/regress/native_real_input.py answers it.
 void requestRealInput (const std::string& kind, const std::vector<int>& at, const std::string& what);
 
 // Waits for the window and `aim` to hold still, says where the window is on screen,

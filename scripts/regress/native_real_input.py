@@ -1,4 +1,4 @@
-"""Run in-app cases that ask for the compositor's own pointer and keyboard.
+"""Run in-app cases that ask for the window system's own pointer and keyboard.
 
 A case such as gui.context_menu_real_picks or gui.alert_real_picks says what to do on
 stderr, in the main window's pixels: "[real-input] click <x> <y> <what>" and "rclick"
@@ -7,12 +7,18 @@ quickly, "down" presses the left button there and "up" glides the held pointer t
 in small steps and lets go, "wheel <x> <y> <steps>" turns the wheel there, up for a
 negative count, "[real-input] key <name>" taps a key by its keysym name,
 with "ctrl+" for the Control key held, "type <text>" taps one key for each letter,
-digit or space, "clip <text>" puts the text on the session's clipboard from
-outside the app, and "window" / "move" / "shift" line the pointer up with the window as
-in native_mastering_lists.py. This driver makes each through the private GNOME
-session's RemoteDesktop, so a press and a key reach the app the way the user's do:
-under native Wayland, and under X11 through Xwayland, one app run each. An argument
-NAME=VALUE before the cases is set in the app's environment.
+digit, space, minus or full stop, Shift held for a capital, "clip <text>" puts the
+text on the session's clipboard from outside the app, and "window" / "move" / "shift"
+line the pointer up with the window as in native_mastering_lists.py. A pointer kind
+may name modifiers held while it acts, "shift+down" or "alt+click"; those of a "down"
+are let go after its "up".
+
+"drive" makes each input through the private GNOME session's RemoteDesktop, so a
+press and a key reach the app the way the user's do: under native Wayland, and under
+X11 through Xwayland, one app run each. "xtest" makes them through the XTest
+extension of the X server DISPLAY names, with no Wayland compositor at all, the
+machine that has only X11; x11_real_input.c is its client. An argument NAME=VALUE
+before the cases is set in the app's environment.
 """
 
 import os
@@ -24,37 +30,135 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gnome_file_drop import Desktop, Failure
 
-KEYSYMS = {"Escape": 0xff1b, "Up": 0xff52, "Down": 0xff54, "Return": 0xff0d, "Tab": 0xff09, "space": 0x20}
-SHIFT_L = 0xffe1
-CONTROL_L = 0xffe3
-BUTTONS = {"click": 272, "rclick": 273}
+KEYSYMS = {"Escape": 0xff1b, "Up": 0xff52, "Down": 0xff54, "Left": 0xff51, "Right": 0xff53, "Return": 0xff0d,
+           "Tab": 0xff09, "space": 0x20, "minus": 0x2d, "period": 0x2e}
+CHARACTERS = {" ": "space", "-": "minus", ".": "period"}
+MODIFIERS = {"shift": 0xffe1, "ctrl": 0xffe3, "alt": 0xffe9}
+SHIFT_L = MODIFIERS["shift"]
+POINTER_KINDS = ("click", "rclick", "dclick", "down", "wheel")
 
 
-def press(desktop, x, y, button):
-    desktop.at(x, y)
-    desktop.notify("NotifyPointerButton", "(ib)", button, True)
+class RemoteDesktopInput:
+    """The private GNOME session's RemoteDesktop, as an evdev device would send it."""
+
+    BUTTONS = {"left": 272, "right": 273}
+
+    def __init__(self):
+        self.desktop = Desktop()
+        # The session's fresh virtual keyboard drops its first key.
+        self.desktop.tap(SHIFT_L)
+
+    def at(self, x, y):
+        self.desktop.at(x, y)
+
+    def move(self, dx, dy):
+        self.desktop.move(dx, dy)
+
+    def button(self, which, pressed):
+        self.desktop.notify("NotifyPointerButton", "(ib)", self.BUTTONS[which], pressed)
+
+    def wheel(self, steps):
+        self.desktop.notify("NotifyPointerAxisDiscrete", "(ui)", 0, steps)
+
+    def key(self, keysym, pressed):
+        self.desktop.key(keysym, pressed)
+
+    def clip(self, text):
+        subprocess.run(["wl-copy", "--", text], check=True, timeout=10)
+
+    def close(self):
+        subprocess.run(["wl-copy", "--clear"], check=False, timeout=10)
+
+
+class XTestInput:
+    """The X server's XTest extension, through the x11_real_input client."""
+
+    BUTTONS = {"left": 1, "right": 3}
+
+    def __init__(self, client):
+        self.client = subprocess.Popen([client], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.position = (0, 0)
+        self.held = set()
+
+    def send(self, request):
+        if self.client.poll() is not None:
+            raise Failure("the XTest client exited with status " + str(self.client.returncode))
+        self.client.stdin.write(request + "\n")
+        self.client.stdin.flush()
+        reply = self.client.stdout.readline().strip()
+        if reply != "ok":
+            raise Failure(f"the X server refused '{request}': {reply or 'no answer'}")
+
+    def at(self, x, y):
+        self.position = (x, y)
+        self.send(f"motion {x} {y}")
+        time.sleep(0.1)
+
+    def move(self, dx, dy):
+        self.position = (self.position[0] + dx, self.position[1] + dy)
+        self.send(f"motion {self.position[0]} {self.position[1]}")
+
+    def button(self, which, pressed):
+        self.send(f"button {self.BUTTONS[which]} {int(pressed)}")
+
+    # X11 has no wheel axis: a notch is a press and release of button 4 (up) or 5.
+    def wheel(self, steps):
+        number = 4 if steps < 0 else 5
+        for _ in range(abs(steps)):
+            self.send(f"button {number} 1")
+            self.send(f"button {number} 0")
+            time.sleep(0.05)
+
+    def key(self, keysym, pressed):
+        self.send(f"key {keysym} {int(pressed)}")
+        if pressed:
+            self.held.add(keysym)
+        else:
+            self.held.discard(keysym)
+
+    def clip(self, text):
+        raise Failure("the X11-only driver has no clipboard to put '" + text + "' on")
+
+    def close(self):
+        try:
+            for keysym in list(self.held):
+                self.key(keysym, False)
+            for which in self.BUTTONS:
+                self.button(which, False)
+        except (Failure, OSError):
+            pass
+        if self.client.poll() is None:
+            self.client.stdin.close()
+            try:
+                self.client.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.client.kill()
+                self.client.wait()
+
+
+def press(device, which):
+    device.button(which, True)
     time.sleep(0.05)
-    desktop.notify("NotifyPointerButton", "(ib)", button, False)
+    device.button(which, False)
     time.sleep(0.3)
 
 
-def glide(desktop, start, end):
+def glide(device, start, end):
     steps = max(1, max(abs(end[0] - start[0]), abs(end[1] - start[1])) // 4)
     done = (0, 0)
     for step in range(1, steps + 1):
         target = ((end[0] - start[0]) * step // steps, (end[1] - start[1]) * step // steps)
-        desktop.move(target[0] - done[0], target[1] - done[1])
+        device.move(target[0] - done[0], target[1] - done[1])
         done = target
         time.sleep(0.02)
     time.sleep(0.2)
 
 
-def double_click(desktop, x, y):
-    desktop.at(x, y)
+def double_click(device):
     for _ in range(2):
-        desktop.notify("NotifyPointerButton", "(ib)", BUTTONS["click"], True)
+        device.button("left", True)
         time.sleep(0.04)
-        desktop.notify("NotifyPointerButton", "(ib)", BUTTONS["click"], False)
+        device.button("left", False)
         time.sleep(0.06)
     time.sleep(0.3)
 
@@ -67,18 +171,45 @@ def keysym(name):
     raise Failure("no keysym for " + repr(name))
 
 
-def tap(desktop, name):
-    if name.startswith("ctrl+"):
-        desktop.tap(keysym(name[len("ctrl+"):]), CONTROL_L)
-    else:
-        desktop.tap(keysym(name))
+def tap(device, name, modifiers=()):
+    *named, name = name.split("+") if len(name) > 1 else [name]
+    if any(modifier not in MODIFIERS for modifier in named):
+        raise Failure("no modifier in " + repr("+".join(named)))
+    held = [MODIFIERS[modifier] for modifier in (*modifiers, *named)]
+    code = keysym(name)
+    for modifier in held:
+        device.key(modifier, True)
+    device.key(code, True)
+    time.sleep(0.03)
+    device.key(code, False)
+    for modifier in reversed(held):
+        device.key(modifier, False)
+    time.sleep(0.5)
 
 
-def clip(text):
-    subprocess.run(["wl-copy", "--", text], check=True, timeout=10)
+def type_text(device, text):
+    for character in text:
+        if "A" <= character <= "Z":
+            tap(device, character.lower(), ("shift",))
+        else:
+            tap(device, CHARACTERS.get(character, character))
 
 
-def run_backend(desktop, binary, work, backend, cases, extra_env):
+def pointer_kind(word):
+    *modifiers, kind = word.split("+")
+    if kind not in POINTER_KINDS or any(modifier not in MODIFIERS for modifier in modifiers):
+        return None, ()
+    return kind, tuple(MODIFIERS[modifier] for modifier in modifiers)
+
+
+def hold(device, modifiers, pressed):
+    for modifier in (modifiers if pressed else reversed(modifiers)):
+        device.key(modifier, pressed)
+    if modifiers:
+        time.sleep(0.05)
+
+
+def run_backend(device, binary, work, backend, cases, extra_env):
     root = Path(__file__).resolve().parents[2]
     base = work / backend
     config, music = base / "config", base / "music"
@@ -94,19 +225,22 @@ def run_backend(desktop, binary, work, backend, cases, extra_env):
     else:
         env.pop("DUSKSTUDIO_NATIVE_WAYLAND", None)
         if not env.get("DISPLAY"):
-            raise Failure("the session has no Xwayland display")
+            raise Failure(backend + ": no X display to run the app on")
+    if backend == "xtest":
+        env.pop("WAYLAND_DISPLAY", None)
     out_path, err_path = base / "app.out", base / "app.err"
     origin = (0, 0)
     inputs = 0
     held = None
+    held_modifiers = ()
     with out_path.open("w") as output, err_path.open("w") as errors:
         app = subprocess.Popen([binary], env=env, stdout=output, stderr=errors)
-        deadline = time.monotonic() + 240
+        deadline = time.monotonic() + max(240, 60 + 120 * len(cases))
         offset = 0
         try:
             while app.poll() is None:
                 if time.monotonic() > deadline:
-                    raise Failure(backend + ": the app did not finish the case in time")
+                    raise Failure(backend + ": the app did not finish the cases in time")
                 with err_path.open("rb") as stream:
                     stream.seek(offset)
                     chunk = stream.read()
@@ -116,62 +250,75 @@ def run_backend(desktop, binary, work, backend, cases, extra_env):
                     if not line.startswith("[real-input] "):
                         continue
                     words = line.split()
+                    kind, modifiers = pointer_kind(words[1])
                     if words[1] == "window":
-                        origin = (int(words[2]), int(words[3])) if backend == "x11" else (0, 0)
+                        origin = (int(words[2]), int(words[3])) if backend != "wayland" else (0, 0)
                     elif words[1] == "move":
-                        desktop.at(origin[0] + int(words[2]), origin[1] + int(words[3]))
+                        device.at(origin[0] + int(words[2]), origin[1] + int(words[3]))
                     elif words[1] == "shift":
                         origin = (origin[0] - int(words[2]), origin[1] - int(words[3]))
-                    elif words[1] in BUTTONS:
+                    elif kind in ("click", "rclick"):
                         x, y = origin[0] + int(words[2]), origin[1] + int(words[3])
                         print(f"{backend}: {words[1]} {x},{y} to {' '.join(words[4:])}", flush=True)
-                        press(desktop, x, y, BUTTONS[words[1]])
+                        device.at(x, y)
+                        hold(device, modifiers, True)
+                        press(device, "left" if kind == "click" else "right")
+                        hold(device, modifiers, False)
                         inputs += 1
-                    elif words[1] == "down":
+                    elif kind == "down":
                         held = (origin[0] + int(words[2]), origin[1] + int(words[3]))
-                        print(f"{backend}: down {held[0]},{held[1]} on {' '.join(words[4:])}", flush=True)
-                        desktop.at(*held)
-                        desktop.button(True)
+                        print(f"{backend}: {words[1]} {held[0]},{held[1]} on {' '.join(words[4:])}", flush=True)
+                        device.at(*held)
+                        held_modifiers = modifiers
+                        hold(device, held_modifiers, True)
+                        device.button("left", True)
                         time.sleep(0.2)
                     elif words[1] == "up":
                         if held is None:
                             raise Failure(backend + ": the case let go of a button it never pressed")
                         x, y = origin[0] + int(words[2]), origin[1] + int(words[3])
                         print(f"{backend}: up {x},{y} {' '.join(words[4:])}", flush=True)
-                        glide(desktop, held, (x, y))
-                        desktop.button(False)
-                        held = None
+                        glide(device, held, (x, y))
+                        device.button("left", False)
+                        hold(device, held_modifiers, False)
+                        held, held_modifiers = None, ()
+                        inputs += 1
                         time.sleep(0.3)
-                    elif words[1] == "wheel":
+                    elif kind == "wheel":
                         x, y = origin[0] + int(words[2]), origin[1] + int(words[3])
-                        print(f"{backend}: wheel {words[4]} at {x},{y} on {' '.join(words[5:])}", flush=True)
-                        desktop.at(x, y)
-                        desktop.notify("NotifyPointerAxisDiscrete", "(ui)", 0, int(words[4]))
+                        print(f"{backend}: {words[1]} {words[4]} at {x},{y} on {' '.join(words[5:])}", flush=True)
+                        device.at(x, y)
+                        hold(device, modifiers, True)
+                        device.wheel(int(words[4]))
+                        hold(device, modifiers, False)
                         time.sleep(0.3)
                         inputs += 1
-                    elif words[1] == "dclick":
+                    elif kind == "dclick":
                         x, y = origin[0] + int(words[2]), origin[1] + int(words[3])
-                        print(f"{backend}: dclick {x},{y} to {' '.join(words[4:])}", flush=True)
-                        double_click(desktop, x, y)
+                        print(f"{backend}: {words[1]} {x},{y} to {' '.join(words[4:])}", flush=True)
+                        device.at(x, y)
+                        hold(device, modifiers, True)
+                        double_click(device)
+                        hold(device, modifiers, False)
                         inputs += 1
                     elif words[1] == "key":
                         print(f"{backend}: key {words[2]}", flush=True)
-                        tap(desktop, words[2])
+                        tap(device, words[2])
                         inputs += 1
                     elif words[1] == "type":
                         text = line.split(" ", 2)[2]
                         print(f"{backend}: type {text}", flush=True)
-                        for character in text:
-                            tap(desktop, "space" if character == " " else character)
+                        type_text(device, text)
                         inputs += 1
                     elif words[1] == "clip":
                         text = line.split(" ", 2)[2]
                         print(f"{backend}: clip {text}", flush=True)
-                        clip(text)
+                        device.clip(text)
                 time.sleep(0.05)
         finally:
             if held is not None:
-                desktop.button(False)
+                device.button("left", False)
+                hold(device, held_modifiers, False)
             if app.poll() is None:
                 app.kill()
                 app.wait()
@@ -189,31 +336,52 @@ def run_backend(desktop, binary, work, backend, cases, extra_env):
         raise Failure(f"{backend}: {', '.join(failed)} did not pass after {inputs} real inputs")
 
 
-def drive(binary, work, args):
+def split_arguments(args):
     extra_env = dict(arg.split("=", 1) for arg in args if "=" in arg)
     cases = [arg for arg in args if "=" not in arg]
     if not cases:
         raise Failure("no case to run")
-    desktop = Desktop()
-    # The session's fresh virtual keyboard drops its first key.
-    desktop.tap(SHIFT_L)
+    return extra_env, cases
+
+
+def drive(binary, work, args):
+    extra_env, cases = split_arguments(args)
+    device = RemoteDesktopInput()
     failures = []
-    for backend in ("wayland", "x11"):
-        try:
-            run_backend(desktop, binary, work, backend, cases, extra_env)
-        except Failure as error:
-            failures.append(str(error))
-    subprocess.run(["wl-copy", "--clear"], check=False, timeout=10)
+    try:
+        for backend in ("wayland", "x11"):
+            try:
+                run_backend(device, binary, work, backend, cases, extra_env)
+            except Failure as error:
+                failures.append(str(error))
+    finally:
+        device.close()
     if failures:
         raise Failure("; ".join(failures))
     print("Real input passed " + ", ".join(cases) + " under native Wayland and X11", flush=True)
 
 
+def drive_xtest(binary, client, work, args):
+    extra_env, cases = split_arguments(args)
+    if os.environ.get("WAYLAND_DISPLAY"):
+        raise Failure("WAYLAND_DISPLAY is set; the X11-only run must have no Wayland compositor")
+    device = XTestInput(client)
+    try:
+        run_backend(device, binary, work, "xtest", cases, extra_env)
+    finally:
+        device.close()
+    print("Real input passed " + ", ".join(cases) + " under X11 alone, through XTest", flush=True)
+
+
 if __name__ == "__main__":
     try:
-        if len(sys.argv) < 5 or sys.argv[1] != "drive":
-            raise Failure("usage: native_real_input.py drive <app> <work> [NAME=VALUE]... <case>...")
-        drive(sys.argv[2], Path(sys.argv[3]), sys.argv[4:])
+        if len(sys.argv) >= 5 and sys.argv[1] == "drive":
+            drive(sys.argv[2], Path(sys.argv[3]), sys.argv[4:])
+        elif len(sys.argv) >= 6 and sys.argv[1] == "xtest":
+            drive_xtest(sys.argv[2], sys.argv[3], Path(sys.argv[4]), sys.argv[5:])
+        else:
+            raise Failure("usage: native_real_input.py drive <app> <work> [NAME=VALUE]... <case>...\n"
+                          "       native_real_input.py xtest <app> <x11_real_input> <work> [NAME=VALUE]... <case>...")
     except (Failure, OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
         print("FAIL native real input: " + str(error), flush=True)
         sys.exit(1)
