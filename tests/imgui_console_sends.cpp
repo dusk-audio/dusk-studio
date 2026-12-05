@@ -4,6 +4,7 @@
 #include "engine/Transport.h"
 #include "foundation/MenuModel.h"
 #include "session/Session.h"
+#include "ui/AuxSendText.h"
 #include "ui/console/ChannelStripView.h"
 #include "ui/console/ConsoleController.h"
 #include "ui/console/ConsoleMenus.h"
@@ -15,6 +16,7 @@
 
 #include <DuskWidgets.hpp>
 
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -604,4 +606,42 @@ TEST_CASE ("AUX sends panel: four sends under their names, driven through the co
         REQUIRE (rig.renames.size() == 1);
         CHECK (rig.renames.front() == std::make_pair (2, std::string ("Plate")));
     }
+}
+
+namespace
+{
+std::vector<std::uint32_t> codePointsOf (const std::string& text)
+{
+    std::vector<std::uint32_t> points;
+    for (std::size_t i = 0; i < text.size();)
+    {
+        const std::uint32_t lead = static_cast<unsigned char> (text[i]);
+        const std::size_t length = lead < 0x80u ? 1 : lead < 0xe0u ? 2 : lead < 0xf0u ? 3 : 4;
+        std::uint32_t point = length == 1 ? lead : lead & (0x3fu >> (length - 1));
+        for (std::size_t k = 1; k < length && i + k < text.size(); ++k)
+            point = (point << 6) | (static_cast<unsigned char> (text[i + k]) & 0x3fu);
+        points.push_back (point);
+        i += length;
+    }
+    return points;
+}
+} // namespace
+
+// A mark the console faces do not bake draws as a question mark.
+TEST_CASE ("The console faces bake every mark a send caption draws", "[console][sends]")
+{
+    const auto baked = [] (std::uint32_t point)
+    {
+        for (const ImWchar* range = dw::consoleGlyphRanges(); range[0] != 0; range += 2)
+            if (point >= static_cast<std::uint32_t> (range[0]) && point <= static_cast<std::uint32_t> (range[1]))
+                return true;
+        return false;
+    };
+    for (const auto& caption : { auxSendCaption (kAuxSendKnobOffDb, false), auxSendCaption (kAuxSendKnobOffDb, true),
+                                 auxSendCaption (-6.5, false), auxSendCaption (-24.0, true) })
+        for (const auto point : codePointsOf (caption))
+        {
+            INFO (caption << " holds U+" << std::hex << point);
+            CHECK (baked (point));
+        }
 }
