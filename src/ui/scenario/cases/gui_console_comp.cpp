@@ -315,11 +315,10 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
     auto& track = session.track (0).strip;
     auto& loopSource = session.track (2).strip;
     auto& bus = session.bus (0).strip;
-    constexpr int kNone = ChannelStripParams::kNoKeySource;
     for (auto* source : { &track.compKeySource, &loopSource.compKeySource, &bus.compKeySource })
     {
         ctx.keep (*source);
-        source->store (kNone);
+        source->store (ChannelStripParams::kNoKeySource);
     }
     ctx.keep (track.compKeyListen);
     track.compKeyListen.store (false);
