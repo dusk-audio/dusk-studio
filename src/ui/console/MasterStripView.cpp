@@ -97,24 +97,15 @@ bool learnTarget (int control, MidiBindingTarget& target)
     return true;
 }
 
-int nearestStep (const float* steps, int count, float hz)
-{
-    int best = 0;
-    for (int i = 1; i < count; ++i)
-        if (std::abs (steps[i] - hz) < std::abs (steps[best] - hz)) best = i;
-    return best;
-}
-
 float defaultKnob (int control)
 {
     static const MasterBusParams defaults;
-    int count = 0;
-    const float* steps = masterEqSteps ((MasterEqControl) control, count);
     const std::atomic<float>* atoms[] { &defaults.eqLfBoost, &defaults.eqLfAtten, &defaults.eqLfFreq,
                                         &defaults.eqHfBoost, &defaults.eqHfBoostFreq, &defaults.eqHfAtten,
                                         &defaults.eqHfAttenFreq };
     const float stored = atoms[std::clamp (control, 0, (int) MasterEqControl::count - 1)]->load (kRelaxed);
-    return steps != nullptr ? static_cast<float> (nearestStep (steps, count, stored)) : stored;
+    return mastereq::stepped (control) ? static_cast<float> (masterEqNearestStep ((MasterEqControl) control, stored))
+                                       : stored;
 }
 
 ImU32 peakColour (float db)
@@ -127,13 +118,6 @@ ImU32 peakColour (float db)
 
 namespace mastereq
 {
-const char* name (int control) noexcept
-{
-    static constexpr const char* kNames[] { "lfBoost", "lfAtten", "lfFreq", "hfBoost", "hfBoostFreq", "hfAtten",
-                                            "hfAttenFreq" };
-    return kNames[std::clamp (control, 0, (int) MasterEqControl::count - 1)];
-}
-
 const char* caption (int control) noexcept
 {
     static constexpr const char* kCaptions[] { "LF BOOST", "LF ATTEN", "LF FREQ", "HF BST", "+ FREQ", "HF CUT",
@@ -170,9 +154,7 @@ const dw::Range& range (int control)
 float knobValue (const Session& session, int control)
 {
     const float stored = readParameter (session, { Parameter::Kind::masterEqControl, 0, control });
-    int count = 0;
-    const float* steps = masterEqSteps ((MasterEqControl) control, count);
-    return steps != nullptr ? static_cast<float> (nearestStep (steps, count, stored)) : stored;
+    return stepped (control) ? static_cast<float> (masterEqNearestStep ((MasterEqControl) control, stored)) : stored;
 }
 
 float sessionValue (int control, float knob)
@@ -186,8 +168,7 @@ float sessionValue (int control, float knob)
 std::string text (int control, float knob)
 {
     if (! stepped (control)) return dusk::text::format ("%.1f", (double) knob);
-    const int hz = static_cast<int> (std::lround (sessionValue (control, knob)));
-    return hz >= 1000 ? std::to_string (hz / 1000) + "k" : std::to_string (hz) + " Hz";
+    return valuetext::masterEqFrequency (sessionValue (control, knob));
 }
 
 bool parse (int control, const std::string& typed, float& knob)
@@ -198,9 +179,7 @@ bool parse (int control, const std::string& typed, float& knob)
         if (trimmed.empty() || std::strtod (trimmed.c_str(), nullptr) <= 0.0) return false;
         const double hz = valuetext::frequencyFromText (trimmed, 0.0);
         if (! std::isfinite (hz) || hz <= 0.0) return false;
-        int count = 0;
-        const float* steps = masterEqSteps ((MasterEqControl) control, count);
-        knob = static_cast<float> (nearestStep (steps, count, static_cast<float> (hz)));
+        knob = static_cast<float> (masterEqNearestStep ((MasterEqControl) control, static_cast<float> (hz)));
         return true;
     }
     const char* start = trimmed.c_str() + (! trimmed.empty() && trimmed.front() == '+' ? 1 : 0);
@@ -211,20 +190,6 @@ bool parse (int control, const std::string& typed, float& knob)
     return true;
 }
 } // namespace mastereq
-
-namespace menus
-{
-dusk::MenuModel masterEqMenu (std::function<void()> reset, std::function<void()> openEditor)
-{
-    dusk::MenuModel menu;
-    const bool canReset = static_cast<bool> (reset);
-    const bool canOpen = static_cast<bool> (openEditor);
-    menu.addItem (kMasterSectionReset, "Reset EQ", canReset, false, std::move (reset));
-    menu.addSeparator();
-    menu.addItem (kMasterSectionEditor, "Open editor...", canOpen, false, std::move (openEditor));
-    return menu;
-}
-} // namespace menus
 
 ImVec2 MasterContext::topLeft (const Rect& r) const noexcept
 {
@@ -395,7 +360,7 @@ void MasterStripView::drawEqKnob (MasterContext& master, int control)
     if (cell.knob.isEmpty()) return;
     auto& ctx = master.ctx();
     const bool live = master.frame.interactive;
-    const auto name = std::string ("eq.") + mastereq::name (control);
+    const auto name = std::string ("eq.") + masterEqName ((MasterEqControl) control);
 
     if (! cell.label.isEmpty())
     {
@@ -625,13 +590,7 @@ void MasterStripView::drawMeter (MasterContext& master)
 
 void MasterStripView::openEqMenu (MasterContext& master)
 {
-    auto& controller = master.frame.controller;
-    std::function<void()> openEditor;
-    if (const auto toggle = master.frame.services.toggleEditor)
-        openEditor = [toggle] { toggle ({ EditorKind::masterEq, 0 }); };
-    master.showMenu (menus::masterEqMenu ([&controller]
-    { controller.submit (Command::setParameterOf ({ Parameter::Kind::masterEqReset, 0, 0 }, 1.0f)); },
-                                         std::move (openEditor)));
+    master.showMenu (menus::masterEqSectionMenu (master.frame.controller, master.frame.services));
 }
 
 void MasterStripView::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model,

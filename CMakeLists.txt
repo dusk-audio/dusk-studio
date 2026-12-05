@@ -1120,6 +1120,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_comp_faces.cpp
     src/ui/scenario/cases/gui_console_bus.cpp
     src/ui/scenario/cases/gui_console_editors.cpp
+    src/ui/scenario/cases/gui_console_master.cpp
     src/ui/scenario/cases/gui_console_native.cpp
     src/ui/scenario/cases/gui_console_sends.cpp
     src/ui/scenario/cases/gui_dialogs.cpp

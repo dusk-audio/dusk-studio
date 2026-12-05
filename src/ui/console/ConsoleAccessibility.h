@@ -34,6 +34,8 @@ public:
 
     // Opens a track's or a bus's name for typing, as a double-click does.
     void setRename (std::function<void (Strip strip, int index)> rename) { renameStrip = std::move (rename); }
+    // Shows or hides the master's tape controls, as the TAPE header's "+" does.
+    void setExpandTape (std::function<void()> expand) { expandTape = std::move (expand); }
 
     // What a frame drew: each control's rectangle by its ConsoleSemantics id, and
     // the frames of the strips, buses and master, in console design pixels; then
@@ -58,6 +60,7 @@ private:
     bool showMenu (const std::string& id);
     dusk::MenuModel trackMenu (int track, const std::string& name, float x, float y);
     dusk::MenuModel busMenu (int bus, const std::string& name);
+    dusk::MenuModel masterMenu (const std::string& name);
     std::string focusedNode() const;
     void block();
 
@@ -70,6 +73,7 @@ private:
     a11y::AccessibilityBridge* bridge = nullptr;
     std::function<void()> frameRequest;
     std::function<void (Strip strip, int index)> renameStrip;
+    std::function<void()> expandTape;
 
     std::unordered_map<std::string, Rect> bounds;
     float originX = 0.0f, originY = 0.0f, scale = 1.0f;

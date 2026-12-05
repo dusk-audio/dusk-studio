@@ -84,8 +84,7 @@ float masterEqStored (MasterEqControl control, float amount) noexcept
     int count = 0;
     const float* steps = masterEqSteps (control, count);
     if (steps == nullptr) return std::clamp (amount, 0.0f, 10.0f);
-    return *std::min_element (steps, steps + count,
-                              [amount] (float a, float b) { return std::abs (a - amount) < std::abs (b - amount); });
+    return steps[masterEqNearestStep (control, amount)];
 }
 
 void resetMasterEq (MasterBusParams& master) noexcept
@@ -181,6 +180,23 @@ const float* masterEqSteps (MasterEqControl control, int& count) noexcept
     return nullptr;
 }
 
+int masterEqNearestStep (MasterEqControl control, float hz) noexcept
+{
+    int count = 0;
+    const float* steps = masterEqSteps (control, count);
+    int best = 0;
+    for (int i = 1; i < count; ++i)
+        if (std::abs (steps[i] - hz) < std::abs (steps[best] - hz)) best = i;
+    return best;
+}
+
+const char* masterEqName (MasterEqControl control) noexcept
+{
+    static constexpr const char* kNames[] { "lfBoost", "lfAtten", "lfFreq", "hfBoost", "hfBoostFreq", "hfAtten",
+                                            "hfAttenFreq" };
+    return kNames[std::clamp ((int) control, 0, (int) MasterEqControl::count - 1)];
+}
+
 const builtin::DafParamDesc* TapeBinding::param (int index) const noexcept
 {
     return index >= 0 && index < (int) params.size() ? &params[(std::size_t) index] : nullptr;
@@ -192,6 +208,45 @@ bool TapeBinding::complete() const noexcept
     const auto& choices = params[(std::size_t) speed];
     return params[(std::size_t) machine].enumValues.size() == 2 && ! choices.enumValues.empty()
         && choices.enumLabels.size() == choices.enumValues.size();
+}
+
+bool TapeBinding::american (float value) const noexcept
+{
+    const auto* p = param (machine);
+    return p != nullptr && p->enumValues.size() == 2 && std::abs (value - p->enumValues[1]) < 0.01f;
+}
+
+int TapeBinding::speedChoice (float stored) const noexcept
+{
+    const auto* p = param (speed);
+    if (p == nullptr) return -1;
+    for (std::size_t i = 0; i < p->enumValues.size(); ++i)
+        if (std::abs (p->enumValues[i] - stored) < 0.01f) return (int) i;
+    return -1;
+}
+
+int TapeBinding::defaultSpeedChoice() const noexcept
+{
+    const auto* p = param (speed);
+    if (p == nullptr) return -1;
+    for (std::size_t i = 0; i < p->enumLabels.size(); ++i)
+        if (p->enumLabels[i] == "15 IPS") return (int) i;
+    return -1;
+}
+
+bool TapeBinding::slowSpeed (int choice) const noexcept
+{
+    const auto* p = param (speed);
+    return p != nullptr && choice >= 0 && choice < (int) p->enumLabels.size()
+        && p->enumLabels[(std::size_t) choice] == "3.75 IPS";
+}
+
+std::string TapeBinding::speedLabel (int choice) const
+{
+    const auto* p = param (speed);
+    if (p == nullptr || choice < 0 || choice >= (int) p->enumLabels.size()) return {};
+    const auto& label = p->enumLabels[(std::size_t) choice];
+    return label.substr (0, label.find (" IPS"));
 }
 
 TapeBinding bindTape (std::vector<builtin::DafParamDesc> params)

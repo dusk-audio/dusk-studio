@@ -445,11 +445,11 @@ TEST_CASE ("Native bus strip: the tone EQ's knobs, readouts and header", "[conso
         REQUIRE (rig.menus.size() == 1);
         const auto& menu = rig.menus.front().menu;
         CHECK (texts (menu.items()) == std::vector<std::string> { "Reset EQ", "Open editor..." });
-        CHECK (menu.trigger (menus::kBusSectionReset));
+        CHECK (menu.trigger (menus::kEqHeaderReset));
         CHECK_FALSE (rig.strip().hpfEnabled.load());
         CHECK_THAT (rig.strip().eqLfGainDb.load(), WithinAbs (0.0f, 1.0e-6));
         CHECK (rig.strip().eqEnabled.load());
-        CHECK (menu.trigger (menus::kBusSectionEditor));
+        CHECK (menu.trigger (menus::kEqHeaderEditor));
         CHECK (rig.editors == std::vector<EditorRef> { { EditorKind::busEq, kBus } });
     }
     SECTION ("a band's right-click is its MIDI learn")

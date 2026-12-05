@@ -64,10 +64,11 @@ struct StripControl
     std::string name;
 };
 
-// "track.3.fader" is track 3's "fader", "bus.1.eq.lf" bus 1's "eq.lf"; nullopt for
-// anything not on a track or a bus.
+// "track.3.fader" is track 3's "fader", "bus.1.eq.lf" bus 1's "eq.lf", "master.tape.speed"
+// the master's "tape.speed"; nullopt for anything on no strip.
 std::optional<StripControl> stripControl (const std::string& id)
 {
+    if (id.rfind ("master.", 0) == 0) return StripControl { Strip::master, 0, id.substr (7) };
     const auto parse = [&id] (const std::string& prefix, Strip strip, int count) -> std::optional<StripControl>
     {
         if (id.rfind (prefix, 0) != 0) return std::nullopt;
@@ -270,6 +271,19 @@ bool ConsoleAccessibility::press (const std::string& id)
         if (name == "comp.editor") return toggle (EditorKind::busComp);
         return false;
     }
+    if (control->strip == Strip::master)
+    {
+        if (name == "eq.editor") return toggle (EditorKind::masterEq);
+        if (name == "comp.editor") return toggle (EditorKind::masterComp);
+        if (name == "tape.editor") return toggle (EditorKind::masterTape);
+        if (name == "tape.speed") return showMenu (id);
+        if (name == "tape.expand" && expandTape)
+        {
+            expandTape();
+            return true;
+        }
+        return false;
+    }
     if (name == "aux.editor") return toggle (EditorKind::channelSends);
     if (! strips.press) return false;
     if (name == "arm") return strips.press (index, StripPress::arm);
@@ -296,6 +310,7 @@ bool ConsoleAccessibility::showMenu (const std::string& id)
         return true;
     };
     if (control->strip == Strip::bus) return open (busMenu (control->index, control->name));
+    if (control->strip == Strip::master) return open (masterMenu (control->name));
     return open (trackMenu (control->index, control->name, x, y));
 }
 
@@ -320,6 +335,26 @@ dusk::MenuModel ConsoleAccessibility::busMenu (int bus, const std::string& name)
     if (name == "eq.lf") return menus::busEqLearnMenu (session, bus, 0);
     if (name == "eq.mid") return menus::busEqLearnMenu (session, bus, 1);
     if (name == "eq.hf") return menus::busEqLearnMenu (session, bus, 2);
+    return {};
+}
+
+dusk::MenuModel ConsoleAccessibility::masterMenu (const std::string& name)
+{
+    if (name == "eq") return menus::masterEqSectionMenu (controller, strips);
+    if (name == "tape") return menus::tapeSectionMenu (strips);
+    if (name == "tape.speed") return menus::tapeSpeedMenu (session, controller);
+    if (name == "automation")
+    {
+        const int mode = std::clamp (session.master().automationMode.load (std::memory_order_relaxed), 0, 3);
+        return menus::automationMenu (mode, [&c = controller] (int picked)
+        {
+            c.submit (Command::setParameterOf ({ Parameter::Kind::masterAutomationMode, 0, 0 }, (float) picked));
+        });
+    }
+    const auto learn = [&] (MidiBindingTarget target) { return menus::learnMenu (session, target, 0); };
+    if (name == "fader") return learn (MidiBindingTarget::MasterFader);
+    if (name == "eq.lfBoost") return learn (MidiBindingTarget::MasterEqLfBoost);
+    if (name == "eq.hfBoost") return learn (MidiBindingTarget::MasterEqHfBoost);
     return {};
 }
 

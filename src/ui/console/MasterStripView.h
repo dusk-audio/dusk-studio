@@ -3,7 +3,6 @@
 #include "ChannelStripView.h"
 
 #include <array>
-#include <functional>
 #include <memory>
 #include <string>
 
@@ -89,19 +88,8 @@ private:
     bool faderHeld = false;
 };
 
-namespace menus
-{
-inline constexpr int kMasterSectionReset = 10;
-inline constexpr int kMasterSectionEditor = 11;
-
-// The EQ header's menu: Reset EQ, then Open editor...
-dusk::MenuModel masterEqMenu (std::function<void()> reset, std::function<void()> openEditor);
-} // namespace menus
-
 namespace mastereq
 {
-// "lfBoost", "hfAttenFreq": the control's id under master.eq.
-const char* name (int control) noexcept;
 // The JUCE strip's captions: "LF BOOST", "+ FREQ".
 const char* caption (int control) noexcept;
 bool stepped (int control) noexcept;

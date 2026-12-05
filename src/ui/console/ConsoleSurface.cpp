@@ -2,6 +2,7 @@
 
 #include "EqSection.h"
 #include "SendsSection.h"
+#include "TapeModule.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,8 +14,6 @@ namespace duskstudio::console
 namespace
 {
 constexpr std::uint32_t kConsoleFill = 0xff121214;
-constexpr std::uint32_t kStripFill = 0xff1a1a1c;
-constexpr std::uint32_t kStripEdge = 0xff2a2a2e;
 constexpr std::uint32_t kFocusRing = 0xffd0a050;
 
 ImU32 rgba (std::uint32_t c, float alpha = 1.0f)
@@ -44,11 +43,19 @@ ConsoleSurface::ConsoleSurface (Session& se, const ConsoleModel& m, ConsoleContr
     busStrips.reserve (SessionLayout::kNumBuses);
     for (int b = 0; b < SessionLayout::kNumBuses; ++b)
         busStrips.emplace_back (b);
+    auto tape = std::make_unique<TapeModule>();
+    tapeModule = tape.get();
+    masterStrip.setSection (MasterSlot::tape, std::move (tape));
+}
+
+void ConsoleSurface::toggleTapeControls()
+{
+    tapeModule->toggleExpanded();
 }
 
 bool ConsoleSurface::capturesKeyboard() const
 {
-    if (entry.editing != 0)
+    if (entry.editing != 0 || masterStrip.capturesKeyboard())
         return true;
     if (std::any_of (busStrips.begin(), busStrips.end(), [] (const BusStripView& bus) { return bus.capturesKeyboard(); }))
         return true;
@@ -63,6 +70,7 @@ void ConsoleSurface::sessionReplaced()
         strip.sessionReplaced();
     for (auto& bus : busStrips)
         bus.sessionReplaced();
+    masterStrip.sessionReplaced();
 }
 
 ImVec2 ConsoleSurface::preferredSize() const
@@ -97,6 +105,7 @@ std::optional<std::uint64_t> ConsoleSurface::liveStamp()
         }
     for (const auto& bus : busStrips)
         bus.stamp (hash, session, model);
+    masterStrip.stamp (hash, session, model, controller);
     return hash.value;
 }
 
@@ -123,17 +132,6 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     auto* dl = ctx.dl;
     dl->AddRectFilled (at, { at.x + bounds.x, at.y + bounds.y }, rgba (kConsoleFill));
 
-    const auto plate = [&] (const Rect& r)
-    {
-        const auto min = toWindow (static_cast<float> (r.x), static_cast<float> (r.y));
-        const auto max = toWindow (static_cast<float> (r.right()), static_cast<float> (r.bottom()));
-        dl->AddRectFilled (min, max, rgba (kStripFill), ctx.s (4.0f));
-        const float inset = ctx.s (1.5f);
-        dl->AddRect ({ min.x + inset, min.y + inset }, { max.x - inset, max.y - inset }, rgba (kStripEdge),
-                     ctx.s (4.0f), 0, ctx.s (1.0f));
-    };
-    plate (frames.master);
-
     drawn.clear();
     const float dim = coverDim();
     ctx.entry = &entry;
@@ -148,6 +146,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
             channelStrips[(size_t) t].draw (frame, frames.channel[(size_t) t]);
     for (int b = 0; b < SessionLayout::kNumBuses; ++b)
         busStrips[(size_t) b].draw (frame, frames.bus[(size_t) b]);
+    masterStrip.draw (frame, frames.master);
     DuskWidgets::drawDragBubble (ctx);
     // Dear ImGui sees the press a frame or more after the window reported it, and
     // its release after that.
@@ -299,6 +298,10 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
             if (surface == nullptr) return;
             if (strip == Strip::bus) surface->bus (index).startRename (session);
             else surface->strip (index).startRename (session);
+        });
+        accessibility->setExpandTape ([this]
+        {
+            if (surface != nullptr) surface->toggleTapeControls();
         });
     }
     accessibility->attach (window->accessibility(), [w = window.get()] { w->wake(); });

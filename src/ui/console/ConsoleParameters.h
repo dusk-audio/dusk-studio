@@ -71,6 +71,10 @@ enum class MasterEqControl
 
 // The steps a frequency control offers, rising; null for a gain.
 const float* masterEqSteps (MasterEqControl control, int& count) noexcept;
+// The index of the step nearest hz; 0 for a gain.
+int masterEqNearestStep (MasterEqControl control, float hz) noexcept;
+// "lfBoost", "hfAttenFreq": the control's id under master.eq.
+const char* masterEqName (MasterEqControl control) noexcept;
 
 // The master tape's strip controls, by Tape Machine 2's own parameter indices.
 // Only the engine's MasterTape knows the session value behind an index, so the
@@ -90,6 +94,17 @@ struct TapeBinding
     // has its label: what the strip needs to show the controls at all.
     bool complete() const noexcept;
     const builtin::DafParamDesc* param (int index) const noexcept;
+
+    // The machine's second choice is the American deck.
+    bool american (float machine) const noexcept;
+    // The speed list's entry a stored value picks; -1 for none.
+    int speedChoice (float stored) const noexcept;
+    // 15 IPS, which the Swiss deck runs a stored 3.75 at; -1 when the list has none.
+    int defaultSpeedChoice() const noexcept;
+    // 3.75 IPS, which only the American deck runs.
+    bool slowSpeed (int choice) const noexcept;
+    // The entry's label, " IPS" dropped; empty for none.
+    std::string speedLabel (int choice) const;
 };
 
 // Finds the strip's controls among the plug-in's parameters by their symbols.

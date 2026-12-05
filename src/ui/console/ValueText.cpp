@@ -1,5 +1,6 @@
 #include "ValueText.h"
 
+#include "ConsoleParameters.h"
 #include "../AuxSendText.h"
 #include "../../foundation/Text.h"
 #include "../../session/Session.h"
@@ -119,6 +120,12 @@ double frequencyFromText (const std::string& text, double offHz)
     return dusk::text::getDoubleValue (t) * (khz ? 1000.0 : 1.0);
 }
 
+std::string masterEqFrequency (double hz)
+{
+    const int whole = (int) std::lround (hz);
+    return whole >= 1000 ? std::to_string (whole / 1000) + "k" : std::to_string (whole) + " Hz";
+}
+
 std::string bandGain (double db)
 {
     const double rounded = std::round (db);
@@ -186,5 +193,46 @@ std::optional<float> compFromText (const CompText& source, CompStage stage, Comp
     double number = 0.0;
     if (source.parse || ! parseNumber (withoutLeadingPlus (text), number)) return std::nullopt;
     return (float) number;
+}
+
+std::string tapeDial (const TapeBinding& tape, int index, bool automaticBias, float value)
+{
+    const auto* param = tape.param (index);
+    if (param == nullptr) return {};
+    if (index == tape.bias)
+    {
+        if (automaticBias) return "AUTO";
+        const int offset = (int) std::lround (value - param->defaultValue);
+        return (offset > 0 ? "+" : "") + std::to_string (offset) + "%";
+    }
+    if (tape.text)
+    {
+        auto text = tape.text (index, value);
+        if (! text.empty()) return text;
+    }
+    return dusk::text::format ("%.1f %s", (double) value, param->unit.c_str());
+}
+
+std::optional<float> tapeDialFromText (const TapeBinding& tape, int index, const std::string& text)
+{
+    const auto* param = tape.param (index);
+    if (param == nullptr) return std::nullopt;
+    const bool bias = index == tape.bias;
+    float parsed = 0.0f;
+    if (! bias && tape.parse && tape.parse (index, text, parsed) && std::isfinite (parsed))
+        return std::clamp (parsed, param->minValue, param->maxValue);
+    const auto trimmed = dusk::text::trim (text);
+    char* end = nullptr;
+    const double number = std::strtod (trimmed.c_str(), &end);
+    if (end == trimmed.c_str() || ! std::isfinite (number)) return std::nullopt;
+    return std::clamp ((float) number + (bias ? param->defaultValue : 0.0f), param->minValue, param->maxValue);
+}
+
+std::string tapeSpeed (const TapeBinding& tape, float stored, bool american)
+{
+    const int choice = tape.speedChoice (stored);
+    const int fallback = tape.defaultSpeedChoice();
+    if (! american && tape.slowSpeed (choice) && fallback >= 0) return tape.speedLabel (fallback) + "*";
+    return tape.speedLabel (choice);
 }
 } // namespace duskstudio::console::valuetext

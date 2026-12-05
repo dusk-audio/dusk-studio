@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "ui/console/ConsoleSemantics.h"
+#include "TestConsoleTape.h"
 
 #include <memory>
 #include <set>
@@ -245,4 +246,92 @@ TEST_CASE ("Console semantics: presses, menus and focus reach the view and the c
     rig.semantics.setFrameBounds ({ { "track.11.pan", Rect { 10, 20, 30, 40 } } });
     CHECK (rig.node ("Track 12 pan").bounds == Rect { 10, 20, 30, 40 });
     CHECK (rig.node ("Track 13 pan").bounds.isEmpty());
+}
+
+TEST_CASE ("Console semantics: the master's mute, Tube EQ and tape write as its strip does",
+           "[console][semantics][master]")
+{
+    using namespace duskstudio::console::testing;
+    Rig rig;
+    FakeTape tape;
+    ConsoleHooks hooks;
+    hooks.tape = tape.binding;
+    rig.controller.setHooks (std::move (hooks));
+    auto& master = rig.session->master();
+
+    SECTION ("M mutes the master in READ too, where the fader is locked")
+    {
+        master.automationMode.store ((int) AutomationMode::Read);
+        REQUIRE (rig.act ("Master mute", Action::toggle) == ActionResult::done);
+        CHECK (master.mute.load());
+        CHECK (rig.node ("Master mute").checked == true);
+        CHECK_FALSE (rig.node ("Master fader").enabled);
+    }
+    SECTION ("the Tube EQ's gains, and its frequencies one step at a time")
+    {
+        REQUIRE (rig.setText ("Master EQ low boost", "+4.5") == ActionResult::done);
+        CHECK_THAT (master.eqLfBoost.load(), WithinAbs (4.5, 1.0e-5));
+        CHECK (master.eqEnabled.load());
+        CHECK (rig.node ("Master EQ low boost").valueText == "4.5");
+
+        master.eqHfBoostFreq.store (8000.0f);
+        const auto freq = rig.node ("Master EQ high boost frequency");
+        CHECK (freq.id == "master.eq.hfBoostFreq");
+        CHECK (freq.valueText == "8k");
+        CHECK_THAT (freq.value, WithinAbs (3.0, 1.0e-9));
+        CHECK_THAT (freq.maximum, WithinAbs (6.0, 1.0e-9));
+        REQUIRE (rig.act ("Master EQ high boost frequency", Action::increment) == ActionResult::done);
+        CHECK_THAT (master.eqHfBoostFreq.load(), WithinAbs (10000.0, 1.0e-3));
+        REQUIRE (rig.setText ("Master EQ low frequency", "55 Hz") == ActionResult::done);
+        CHECK_THAT (master.eqLfFreq.load(), WithinAbs (60.0, 1.0e-3));
+        CHECK (rig.setText ("Master EQ low frequency", "off") == ActionResult::badValue);
+
+        CHECK (rig.act ("Master EQ high boost", Action::showMenu) == ActionResult::done);
+        CHECK (rig.act ("Master EQ low attenuation", Action::showMenu) == ActionResult::unsupported);
+        CHECK (rig.menus == std::vector<std::string> { "master.eq.hfBoost" });
+    }
+    SECTION ("the tape's controls by Tape Machine 2's own indices")
+    {
+        tape[kAutoComp] = 0.0f;
+        REQUIRE (rig.setText ("Tape input gain", "3") == ActionResult::done);
+        CHECK_THAT (tape[kInput], WithinAbs (3.0, 1.0e-5));
+        CHECK (master.tapeEnabled.load());
+        CHECK (rig.node ("Tape input gain").valueText == "3.0 dB");
+
+        CHECK (rig.node ("Tape bias").valueText == "AUTO");
+        CHECK (rig.setText ("Tape bias", "+12") == ActionResult::disabled);
+        REQUIRE (rig.act ("Tape automatic bias", Action::toggle) == ActionResult::done);
+        CHECK_THAT (tape[kAutoCal], WithinAbs (0.0, 1.0e-6));
+        REQUIRE (rig.setText ("Tape bias", "+12") == ActionResult::done);
+        CHECK_THAT (tape[kBias], WithinAbs (62.0, 1.0e-4));
+        CHECK (rig.node ("Tape bias").valueText == "+12%");
+
+        REQUIRE (rig.act ("American tape machine", Action::press) == ActionResult::done);
+        CHECK_THAT (tape[kMachine], WithinAbs (1.0, 1.0e-6));
+        CHECK (rig.node ("American tape machine").checked == true);
+        CHECK (rig.node ("Swiss tape machine").checked == false);
+        tape[kSpeed] = 3.0f;
+        CHECK (rig.node ("Tape speed in inches per second").valueText == "3.75");
+        REQUIRE (rig.act ("Swiss tape machine", Action::press) == ActionResult::done);
+        CHECK (rig.node ("Tape speed in inches per second").valueText == "15*");
+
+        REQUIRE (rig.act ("Tape gain link", Action::toggle) == ActionResult::done);
+        CHECK_THAT (tape[kAutoComp], WithinAbs (1.0, 1.0e-6));
+        REQUIRE (rig.setText ("Tape output gain", "4") == ActionResult::done);
+        CHECK_THAT (tape[kInput], WithinAbs (-4.0, 1.0e-5));
+
+        CHECK (rig.act ("Tape speed in inches per second", Action::showMenu) == ActionResult::done);
+        CHECK (rig.act ("Show tape controls", Action::press) == ActionResult::done);
+        CHECK (rig.pressed == std::vector<std::string> { "master.tape.expand" });
+    }
+    SECTION ("without Tape Machine 2 the module keeps its switch and editor")
+    {
+        rig.controller.setHooks ({});
+        CHECK_FALSE (rig.semantics.findByTitle ("Tape input gain").has_value());
+        CHECK_FALSE (rig.semantics.find ("master.tape.speed").has_value());
+        CHECK (rig.semantics.find ("master.tape.enabled").has_value());
+        CHECK (rig.semantics.find ("master.tape.editor").has_value());
+        REQUIRE (rig.act ("TAPE enabled", Action::toggle) == ActionResult::done);
+        CHECK (master.tapeEnabled.load());
+    }
 }

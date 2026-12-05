@@ -39,7 +39,10 @@ struct ConsoleSemantics::Binding
         comp,
         busGain,
         busHpf,
-        automationMode
+        automationMode,
+        masterEqGain,
+        masterEqStep,    // a Tube EQ frequency by its step's index
+        tapeDial
     };
 
     Write write = Write::none;
@@ -535,7 +538,86 @@ void busStrip (Builder& b, const Session& session, const ConsoleModel& model, in
     b.meter (p + ".gr", p, bn + " gain reduction", "The compressor's gain reduction", shown.grDb, dbText (shown.grDb));
 }
 
-void masterStrip (Builder& b, const Session& session, const ConsoleModel& model)
+void masterEq (Builder& b, const Session& session, const std::string& p)
+{
+    static constexpr const char* kTitles[] { "Master EQ low boost", "Master EQ low attenuation",
+                                             "Master EQ low frequency", "Master EQ high boost",
+                                             "Master EQ high boost frequency", "Master EQ high attenuation",
+                                             "Master EQ high attenuation frequency" };
+    static constexpr const char* kHelp[] {
+        "Tube EQ low shelf boost, 0 to 10. Right-click for MIDI Learn.",
+        "Tube EQ low shelf attenuation, 0 to 10.",
+        "Tube EQ low frequency: 20, 30, 60 or 100 Hz.",
+        "Tube EQ high boost, 0 to 10. Right-click for MIDI Learn.",
+        "Tube EQ high boost frequency, 3k to 16k.",
+        "Tube EQ high attenuation, 0 to 10.",
+        "Tube EQ high attenuation frequency: 5k, 10k or 20k."
+    };
+    for (int control = 0; control < (int) MasterEqControl::count; ++control)
+    {
+        const auto which = (MasterEqControl) control;
+        const Parameter parameter { Kind::masterEqControl, 0, control };
+        const float stored = readParameter (session, parameter);
+        const auto id = p + ".eq." + masterEqName (which);
+        const bool learn = which == MasterEqControl::lfBoost || which == MasterEqControl::hfBoost;
+        const std::string group = p + ".eq";
+        int steps = 0;
+        if (masterEqSteps (which, steps) != nullptr)
+            b.slider (id, group, kTitles[control], kHelp[control], parameterBinding (parameter, Codec::masterEqStep),
+                      masterEqNearestStep (which, stored), 0.0, steps - 1, 1.0, vt::masterEqFrequency (stored), learn);
+        else
+            b.slider (id, group, kTitles[control], kHelp[control], parameterBinding (parameter, Codec::masterEqGain),
+                      stored, 0.0, 10.0, 0.1, dusk::text::format ("%.1f", (double) stored), learn);
+    }
+}
+
+void masterTape (Builder& b, const Session& session, const std::string& p, const TapeBinding& tape)
+{
+    const std::string g = p + ".tape";
+    b.module (g, p, "TAPE module", "TAPE", { Kind::masterTapeEnabled },
+              session.master().tapeEnabled.load (kRelaxed));
+    b.button (g + ".expand", g, "Show tape controls", "Show or hide the tape controls on the strip");
+    if (! tape.complete()) return;
+
+    const auto read = [&] (int index) { return readParameter (session, { Kind::masterTapeParam, 0, index }, &tape); };
+    const bool automaticBias = read (tape.autoBias) >= 0.5f;
+    const bool american = tape.american (read (tape.machine));
+    const auto machine = [&] (const char* name, const char* title, bool wantAmerican)
+    {
+        auto binding = parameterBinding ({ Kind::masterTapeParam, 0, tape.machine });
+        binding.write = Write::radio;
+        binding.radioValue = tape.params[(std::size_t) tape.machine].enumValues[wantAmerican ? 1u : 0u];
+        auto& node = b.add (g + "." + name, g, Role::radio, title, "Pick the deck Tape Machine 2 models", binding,
+                            Action::press | Action::focus);
+        node.checked = american == wantAmerican;
+    };
+    machine ("swiss", "Swiss tape machine", false);
+    machine ("american", "American tape machine", true);
+
+    const auto dial = [&] (const char* name, const char* title, const char* help, int index)
+    {
+        const auto& param = tape.params[(std::size_t) index];
+        const float value = read (index);
+        auto binding = parameterBinding ({ Kind::masterTapeParam, 0, index }, Codec::tapeDial);
+        return &b.slider (g + "." + name, g, title, help, binding, value, param.minValue, param.maxValue, 0.1,
+                          vt::tapeDial (tape, index, automaticBias, value), false);
+    };
+    dial ("input", "Tape input gain", "Drive into the tape.", tape.input);
+    dial ("bias", "Tape bias", "Bias as an offset from the tape's default; held while AUTO BIAS is on.", tape.bias)
+        ->enabled = ! automaticBias;
+    dial ("output", "Tape output gain", "Level off the tape; with the gains linked it moves the input the other way.",
+          tape.output);
+
+    b.button (g + ".speed", g, "Tape speed in inches per second",
+              "15* means the Swiss deck is running at 15 IPS while 3.75 IPS is stored.", true).valueText
+        = vt::tapeSpeed (tape, read (tape.speed), american);
+    b.switchNode (g + ".link", g, "Tape gain link", "Link input and output gain in opposite directions.",
+                  switchBinding ({ Kind::masterTapeParam, 0, tape.link }), read (tape.link) >= 0.5f);
+    b.switchNode (g + ".autoBias", g, "Tape automatic bias", "Set bias automatically from the tape type and speed.",
+                  switchBinding ({ Kind::masterTapeParam, 0, tape.autoBias }), automaticBias);
+}
+
+void masterStrip (Builder& b, const Session& session, const ConsoleModel& model, const TapeBinding& tape)
 {
     const auto& params = session.master();
     const std::string p = "master";
@@ -543,16 +625,17 @@ void masterStrip (Builder& b, const Session& session, const ConsoleModel& model)
     const bool readLocked = mode == (int) AutomationMode::Read;
     b.group (p, {}, "Master", "Master strip");
     b.module (p + ".eq", p, "EQ module", "EQ", { Kind::masterEqEnabled }, params.eqEnabled.load (kRelaxed));
+    masterEq (b, session, p);
     outputComp (b, p, "Master", { Kind::masterCompEnabled }, params.compEnabled.load (kRelaxed), Kind::masterCompParam,
                 0, CompStage::Bus, params.comp);
+    masterTape (b, session, p, tape);
     const float fader = shownLevel (mode, params.faderTouched, params.faderDb, params.liveFaderDb);
     b.slider (p + ".fader", p, "Master fader", "Master level in decibels; double-click to reset to 0 dB.",
               automatedBinding (Strip::master, 0, AutomationParam::FaderDb, Codec::fader), fader,
               ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1, vt::fader (fader)).enabled
         = ! readLocked;
-    b.switchNode (p + ".mute", p, "Master mute", "Mute the master output",
-                  automatedBinding (Strip::master, 0, AutomationParam::Mute), params.mute.load (kRelaxed)).enabled
-        = ! readLocked;
+    b.switchNode (p + ".mute", p, "Master mute", "Mute the master output", switchBinding ({ Kind::masterMute }),
+                  params.mute.load (kRelaxed));
     const bool mono = params.monoSum.load (kRelaxed);
     b.switchNode (p + ".mono", p, "Master mono", "Fold the master to mono", switchBinding ({ Kind::masterMono }), mono,
                   mono ? "MONO" : "STEREO");
@@ -581,7 +664,8 @@ void auxLane (Builder& b, const Session& session, int lane)
 }
 
 // Text typed or spoken for a control, as the value its codec reads.
-std::optional<double> parse (const Binding& binding, const vt::CompText& compText, const std::string& text)
+std::optional<double> parse (const Binding& binding, const vt::CompText& compText, const TapeBinding& tape,
+                             const std::string& text)
 {
     switch (binding.codec)
     {
@@ -591,9 +675,19 @@ std::optional<double> parse (const Binding& binding, const vt::CompText& compTex
         case Codec::filter:
         case Codec::busHpf: return vt::frequencyFromText (text, binding.offValue);
         case Codec::frequency: return vt::frequencyFromText (text, 0.0);
+        case Codec::masterEqStep:
+        {
+            const double hz = vt::frequencyFromText (text, 0.0);
+            if (! std::isfinite (hz) || hz <= 0.0) return std::nullopt;
+            return (double) masterEqNearestStep ((MasterEqControl) binding.parameter.sub, (float) hz);
+        }
+        case Codec::tapeDial:
+            if (const auto v = vt::tapeDialFromText (tape, binding.parameter.sub, text)) return (double) *v;
+            return std::nullopt;
         case Codec::bandGain:
         case Codec::q:
         case Codec::busGain:
+        case Codec::masterEqGain:
         {
             const auto trimmed = dusk::text::trim (text);
             const char* start = trimmed.c_str() + (! trimmed.empty() && trimmed.front() == '+' ? 1 : 0);
@@ -630,7 +724,7 @@ std::vector<ConsoleSemantics::Entry> ConsoleSemantics::build() const
         channelStrip (b, session, model, track);
     for (int bus = 0; bus < SessionLayout::kNumBuses; ++bus)
         busStrip (b, session, model, bus);
-    masterStrip (b, session, model);
+    masterStrip (b, session, model, controller.tape());
     for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
         auxLane (b, session, lane);
     return entries;
@@ -667,6 +761,13 @@ ActionResult ConsoleSemantics::write (const Entry& entry, double value)
     auto amount = (float) value;
     // The send's bottom stop is OFF, stored as the strip stores it.
     if (binding.codec == Codec::send && auxSendIsOff (value)) amount = ChannelStripParams::kAuxSendOffDb;
+    if (binding.codec == Codec::masterEqStep)
+    {
+        int count = 0;
+        const float* steps = masterEqSteps ((MasterEqControl) binding.parameter.sub, count);
+        if (steps == nullptr) return ActionResult::badValue;
+        amount = steps[std::clamp ((int) std::lround (value), 0, count - 1)];
+    }
     switch (binding.write)
     {
         case Write::automated:
@@ -712,7 +813,7 @@ ActionResult ConsoleSemantics::perform (const std::string& id, std::uint64_t gen
             return write (entry, value);
         case Action::setValueText:
         {
-            const auto parsed = parse (binding, hooks.compText, text);
+            const auto parsed = parse (binding, hooks.compText, controller.tape(), text);
             if (! parsed) return ActionResult::badValue;
             return write (entry, *parsed);
         }

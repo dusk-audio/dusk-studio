@@ -6,6 +6,8 @@
 
 #include "../../session/CompParams.h"
 
+namespace duskstudio::console { struct TapeBinding; }
+
 // What the console's controls read as text, and what typed text sets them to.
 // The display strings are the JUCE console's, so a screen reader, a scenario or
 // a value typed into a readout reads and writes the same either way.
@@ -30,6 +32,9 @@ std::string filter (bool enabled, double knobHz, double heldHz, double minHz, do
 // "8k", "8 kHz", "250 Hz" or "250"; OFF is offHz.
 double frequencyFromText (const std::string& text, double offHz);
 
+// A master Tube EQ step: "60 Hz", "8k".
+std::string masterEqFrequency (double hz);
+
 // "+3", "0", "-2", or "-1.5" between whole dB.
 std::string bandGain (double db);
 
@@ -52,4 +57,15 @@ struct CompText
 
 std::string comp (const CompText& source, CompStage stage, CompParamId id, float value);
 std::optional<float> compFromText (const CompText& source, CompStage stage, CompParamId id, const std::string& text);
+
+// A master tape dial: the plug-in's own text, and the bias as its offset from the
+// plug-in's default, "AUTO" while AUTO BIAS is on. Empty for an index the binding
+// does not hold.
+std::string tapeDial (const TapeBinding& tape, int index, bool automaticBias, float value);
+// The plug-in's reading of typed text, or the number, a bias as an offset; clamped
+// to the dial's range. Nullopt when the text holds no value.
+std::optional<float> tapeDialFromText (const TapeBinding& tape, int index, const std::string& text);
+// The speed list's label; the Swiss deck runs a stored 3.75 at its default speed
+// and reads "15*".
+std::string tapeSpeed (const TapeBinding& tape, float stored, bool american);
 } // namespace duskstudio::console::valuetext

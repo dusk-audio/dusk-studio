@@ -13,6 +13,7 @@ namespace duskstudio::console
 {
 class ConsoleController;
 class ConsoleModel;
+struct TapeBinding;
 } // namespace duskstudio::console
 
 // The console's menus as data. Each item carries its action, so whatever shows
@@ -120,12 +121,23 @@ dusk::MenuModel busEqLearnMenu (Session& session, int bus, int band);
 dusk::MenuModel busColourMenu (std::function<void (std::uint32_t argb)> pick);
 dusk::MenuModel busNameMenu (const StripServices& services, int bus);
 
-inline constexpr int kBusSectionReset = 10;
-inline constexpr int kBusSectionEditor = 11;
+inline constexpr int kEqHeaderReset = 10;
+inline constexpr int kEqHeaderEditor = 11;
 
-// The bus EQ header's menu: Reset EQ, then Open editor...
-dusk::MenuModel busEqMenu (std::function<void()> reset, std::function<void()> openEditor);
+// A bus or master EQ header's menu: Reset EQ, then Open editor...
+dusk::MenuModel eqHeaderMenu (std::function<void()> reset, std::function<void()> openEditor);
 dusk::MenuModel busEqSectionMenu (ConsoleController& controller, const StripServices& services, int bus);
+dusk::MenuModel masterEqSectionMenu (ConsoleController& controller, const StripServices& services);
+
+inline constexpr int kTapeEditor = 11;
+
+// The TAPE pill's menu: Open editor...
+dusk::MenuModel tapeMenu (std::function<void()> openEditor);
+dusk::MenuModel tapeSectionMenu (const StripServices& services);
+// Tape Machine 2's speeds, the stored one ticked; 3.75 only on the American deck.
+dusk::MenuModel tapeSpeedMenu (const TapeBinding& tape, float stored, bool american,
+                               std::function<void (float value)> pick);
+dusk::MenuModel tapeSpeedMenu (const Session& session, ConsoleController& controller);
 
 // One aux send knob's items.
 inline constexpr int kSendPrePost = 1;

@@ -1,14 +1,12 @@
 #include "TapeModule.h"
 
+#include "ConsoleMenus.h"
 #include "ConsoleParameters.h"
-#include "../../foundation/Text.h"
+#include "ValueText.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
-#include <cstdlib>
-#include <utility>
 
 namespace duskstudio::console
 {
@@ -22,8 +20,6 @@ constexpr ImU32 kRail = IM_COL32 (0x24, 0x25, 0x28, 0xff);
 constexpr int kHeaderHeight = 24;
 constexpr int kDeckRowHeight = 18;
 constexpr int kDialValueHeight = 11;
-constexpr const char* kSlowSpeed = "3.75 IPS";
-constexpr const char* kDefaultSpeed = "15 IPS";
 
 ImU32 accent (bool american)
 {
@@ -46,123 +42,11 @@ Rect rightPart (const Rect& r, float fraction)
     return { r.x + left.w, r.y, r.w - left.w, r.h };
 }
 
-int choiceOf (const builtin::DafParamDesc& param, float value)
-{
-    for (std::size_t i = 0; i < param.enumValues.size(); ++i)
-        if (std::abs (param.enumValues[i] - value) < 0.01f) return static_cast<int> (i);
-    return -1;
-}
-
-int labelled (const builtin::DafParamDesc& param, const char* label)
-{
-    for (std::size_t i = 0; i < param.enumLabels.size(); ++i)
-        if (param.enumLabels[i] == label) return static_cast<int> (i);
-    return -1;
-}
-
-std::string withoutUnit (const std::string& label)
-{
-    return label.substr (0, label.find (" IPS"));
-}
-
 float read (const Session& session, const TapeBinding& binding, int index)
 {
     return readParameter (session, { Parameter::Kind::masterTapeParam, 0, index }, &binding);
 }
-
-bool parseDialEntry (const char* text, float& value, void* user)
-{
-    return text != nullptr && tape::parseDial (*static_cast<const TapeModule::Dial*> (user), text, value);
-}
 } // namespace
-
-namespace tape
-{
-std::string dialText (const TapeModule::Dial& dial, float value)
-{
-    const auto* param = dial.tape != nullptr ? dial.tape->param (dial.index) : nullptr;
-    if (param == nullptr) return {};
-    if (dial.index == dial.tape->bias)
-    {
-        if (dial.automaticBias) return "AUTO";
-        const int offset = static_cast<int> (std::lround (value - param->defaultValue));
-        return (offset > 0 ? "+" : "") + std::to_string (offset) + "%";
-    }
-    if (dial.tape->text)
-    {
-        auto text = dial.tape->text (dial.index, value);
-        if (! text.empty()) return text;
-    }
-    return dusk::text::format ("%.1f %s", (double) value, param->unit.c_str());
-}
-
-bool parseDial (const TapeModule::Dial& dial, const std::string& text, float& value)
-{
-    const auto* param = dial.tape != nullptr ? dial.tape->param (dial.index) : nullptr;
-    if (param == nullptr) return false;
-    const bool bias = dial.index == dial.tape->bias;
-    float parsed = 0.0f;
-    if (! bias && dial.tape->parse && dial.tape->parse (dial.index, text, parsed) && std::isfinite (parsed))
-    {
-        value = std::clamp (parsed, param->minValue, param->maxValue);
-        return true;
-    }
-    const auto trimmed = dusk::text::trim (text);
-    char* end = nullptr;
-    const double number = std::strtod (trimmed.c_str(), &end);
-    if (end == trimmed.c_str() || ! std::isfinite (number)) return false;
-    value = std::clamp (static_cast<float> (number) + (bias ? param->defaultValue : 0.0f), param->minValue,
-                        param->maxValue);
-    return true;
-}
-
-bool american (const TapeBinding& binding, float machine)
-{
-    const auto* param = binding.param (binding.machine);
-    return param != nullptr && param->enumValues.size() == 2 && std::abs (machine - param->enumValues[1]) < 0.01f;
-}
-
-std::string speedText (const TapeBinding& binding, float stored, bool isAmerican)
-{
-    const auto* param = binding.param (binding.speed);
-    if (param == nullptr) return {};
-    const int choice = choiceOf (*param, stored);
-    if (choice < 0 || choice >= (int) param->enumLabels.size()) return {};
-    const int fallback = labelled (*param, kDefaultSpeed);
-    if (! isAmerican && param->enumLabels[(std::size_t) choice] == kSlowSpeed && fallback >= 0)
-        return withoutUnit (param->enumLabels[(std::size_t) fallback]) + "*";
-    return withoutUnit (param->enumLabels[(std::size_t) choice]);
-}
-} // namespace tape
-
-namespace menus
-{
-dusk::MenuModel tapeMenu (std::function<void()> openEditor)
-{
-    dusk::MenuModel menu;
-    const bool canOpen = static_cast<bool> (openEditor);
-    menu.addItem (kTapeEditor, "Open editor...", canOpen, false, std::move (openEditor));
-    return menu;
-}
-
-dusk::MenuModel tapeSpeedMenu (const TapeBinding& binding, float stored, bool isAmerican,
-                               std::function<void (float value)> pick)
-{
-    dusk::MenuModel menu;
-    const auto* param = binding.param (binding.speed);
-    if (param == nullptr) return menu;
-    const int current = choiceOf (*param, stored);
-    for (std::size_t i = 0; i < param->enumValues.size() && i < param->enumLabels.size(); ++i)
-    {
-        const bool slow = param->enumLabels[i] == kSlowSpeed;
-        std::function<void()> action;
-        if (pick) action = [pick, value = param->enumValues[i]] { pick (value); };
-        menu.addItem (static_cast<int> (i) + 1, withoutUnit (param->enumLabels[i]), isAmerican || ! slow,
-                      current == static_cast<int> (i), std::move (action));
-    }
-    return menu;
-}
-} // namespace menus
 
 void TapeModule::layoutInput (MasterLayoutInput& input, const ConsoleController& controller) const
 {
@@ -233,7 +117,7 @@ void TapeModule::drawHeader (MasterContext& master)
                 Command::setParameterOf ({ Parameter::Kind::masterTapeEnabled, 0, 0 }, on ? 0.0f : 1.0f));
         if (r.labelClicked && master.frame.services.toggleEditor)
             master.frame.services.toggleEditor ({ EditorKind::masterTape, 0 });
-        if (r.rightClicked) openMenu (master);
+        if (r.rightClicked) master.showMenu (menus::tapeSectionMenu (master.frame.services));
     }
     master.note ("tape", compact ? pill : layout.tapeArea);
     master.note ("tape.enabled", leftPart (pill, 0.2f));
@@ -261,7 +145,7 @@ void TapeModule::drawControls (MasterContext& master)
     const auto& session = master.frame.session;
     const auto& controls = layout.tapeControls;
     const bool live = master.frame.interactive;
-    const bool isAmerican = tape::american (binding, read (session, binding, binding.machine));
+    const bool isAmerican = binding.american (read (session, binding, binding.machine));
     const ImU32 deck = accent (isAmerican);
 
     const auto machine = [&] (const Rect& local, bool wantAmerican, const char* control, const char* label)
@@ -301,11 +185,10 @@ void TapeModule::drawControls (MasterContext& master)
     vu (layout.tapeVuR, shown.recordR, "tape.recordR");
 
     const bool automaticBias = read (session, binding, binding.autoBias) >= 0.5f;
-    dials = { Dial { &binding, binding.input, automaticBias }, Dial { &binding, binding.bias, automaticBias },
-              Dial { &binding, binding.output, automaticBias } };
-    drawDial (master, layout.tapeInput, binding.input, "tape.input", "INPUT", 0);
-    drawDial (master, layout.tapeBias, binding.bias, "tape.bias", "BIAS", 1);
-    drawDial (master, layout.tapeOutput, binding.output, "tape.output", "OUTPUT", 2);
+    dials = { Dial { &binding, binding.input }, Dial { &binding, binding.bias }, Dial { &binding, binding.output } };
+    drawDial (master, layout.tapeInput, binding.input, "tape.input", "INPUT", 0, automaticBias);
+    drawDial (master, layout.tapeBias, binding.bias, "tape.bias", "BIAS", 1, automaticBias);
+    drawDial (master, layout.tapeOutput, binding.output, "tape.output", "OUTPUT", 2, automaticBias);
 
     drawSpeed (master, within (controls, layout.tapeSpeed.label), within (controls, layout.tapeSpeed.knob));
     drawLink (master, within (controls, layout.tapeLink));
@@ -323,7 +206,7 @@ void TapeModule::drawControls (MasterContext& master)
 }
 
 void TapeModule::drawDial (MasterContext& master, const KnobCell& local, int index, const char* control,
-                           const char* caption, int slot)
+                           const char* caption, int slot, bool automaticBias)
 {
     auto& ctx = master.ctx();
     const auto& binding = master.frame.controller.tape();
@@ -332,9 +215,9 @@ void TapeModule::drawDial (MasterContext& master, const KnobCell& local, int ind
     const KnobCell cell { within (controls, local.knob), within (controls, local.label) };
     if (param == nullptr || cell.knob.isEmpty()) return;
     auto& dial = dials[(size_t) slot];
-    const bool locked = index == binding.bias && dial.automaticBias;
+    const bool locked = index == binding.bias && automaticBias;
     const bool live = master.frame.interactive && ! locked;
-    const bool isAmerican = tape::american (binding, read (master.frame.session, binding, binding.machine));
+    const bool isAmerican = binding.american (read (master.frame.session, binding, binding.machine));
 
     if (! cell.label.isEmpty())
     {
@@ -364,7 +247,7 @@ void TapeModule::drawDial (MasterContext& master, const KnobCell& local, int ind
         if (live && r.changed) send (master, index, r.value);
         if (r.dragging && ctx.drag != nullptr)
         {
-            const auto dragged = tape::dialText (dial, r.value);
+            const auto dragged = valuetext::tapeDial (binding, index, automaticBias, r.value);
             std::snprintf (ctx.drag->bubbleText, sizeof (ctx.drag->bubbleText), "%s", dragged.c_str());
             ctx.drag->bubbleAt = { br.x, centre.y };
         }
@@ -372,7 +255,7 @@ void TapeModule::drawDial (MasterContext& master, const KnobCell& local, int ind
     master.note (control, dome);
 
     const Rect valueCell { cell.knob.x, cell.knob.bottom() - kDialValueHeight, cell.knob.w, kDialValueHeight };
-    const auto readout = tape::dialText (dial, value);
+    const auto readout = valuetext::tapeDial (binding, index, automaticBias, value);
     dw::ValueCodec codec;
     codec.parse = parseDialEntry;
     codec.user = &dial;
@@ -397,7 +280,7 @@ void TapeModule::drawSpeed (MasterContext& master, const Rect& label, const Rect
     const auto& binding = master.frame.controller.tape();
     const auto& session = master.frame.session;
     const float stored = read (session, binding, binding.speed);
-    const bool isAmerican = tape::american (binding, read (session, binding, binding.machine));
+    const bool isAmerican = binding.american (read (session, binding, binding.machine));
 
     if (! label.isEmpty())
     {
@@ -412,19 +295,12 @@ void TapeModule::drawSpeed (MasterContext& master, const Rect& label, const Rect
     const float arrow = ctx.s (3.0f);
     const ImVec2 tip { br.x - ctx.s (7.0f), (tl.y + br.y) * 0.5f + arrow * 0.5f };
     ctx.dl->AddTriangleFilled ({ tip.x - arrow, tip.y - arrow }, { tip.x + arrow, tip.y - arrow }, tip, kInk);
-    const auto text = tape::speedText (binding, stored, isAmerican);
+    const auto text = valuetext::tapeSpeed (binding, stored, isAmerican);
     dw::text (ctx, ctx.fonts->label, ctx.s (9.5f), { tl.x, (tl.y + br.y) * 0.5f - ctx.s (5.0f) },
               br.x - tl.x - ctx.s (10.0f), kInk, text.c_str());
     if (master.frame.interactive && (ImGui::IsItemClicked (ImGuiMouseButton_Left)
                                      || (hovered && ImGui::IsMouseReleased (ImGuiMouseButton_Right))))
-    {
-        auto& controller = master.frame.controller;
-        const int index = binding.speed;
-        master.showMenu (menus::tapeSpeedMenu (binding, stored, isAmerican, [&controller, index] (float value)
-        {
-            controller.submit (Command::setParameterOf ({ Parameter::Kind::masterTapeParam, 0, index }, value));
-        }));
-    }
+        master.showMenu (menus::tapeSpeedMenu (session, master.frame.controller));
     master.note ("tape.speed", box);
 }
 
@@ -435,7 +311,7 @@ void TapeModule::drawLink (MasterContext& master, const Rect& r)
     const auto& binding = master.frame.controller.tape();
     const auto& session = master.frame.session;
     const bool linked = read (session, binding, binding.link) >= 0.5f;
-    const ImU32 deck = accent (tape::american (binding, read (session, binding, binding.machine)));
+    const ImU32 deck = accent (binding.american (read (session, binding, binding.machine)));
     const auto tl = master.topLeft (r.reduced (1)), br = master.bottomRight (r.reduced (1));
     const bool hovered = dw::hitArea (ctx, "##tapeLink", tl, br);
     const bool down = hovered && ImGui::IsItemActive();
@@ -461,12 +337,13 @@ void TapeModule::drawLink (MasterContext& master, const Rect& r)
     master.note ("tape.link", r);
 }
 
-void TapeModule::openMenu (MasterContext& master)
+bool TapeModule::parseDialEntry (const char* text, float& value, void* user)
 {
-    std::function<void()> openEditor;
-    if (const auto toggle = master.frame.services.toggleEditor)
-        openEditor = [toggle] { toggle ({ EditorKind::masterTape, 0 }); };
-    master.showMenu (menus::tapeMenu (std::move (openEditor)));
+    const auto* dial = static_cast<const Dial*> (user);
+    if (text == nullptr || dial == nullptr || dial->tape == nullptr) return false;
+    const auto parsed = valuetext::tapeDialFromText (*dial->tape, dial->index, text);
+    if (parsed) value = *parsed;
+    return parsed.has_value();
 }
 
 void TapeModule::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model,

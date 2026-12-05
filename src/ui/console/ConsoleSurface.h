@@ -5,6 +5,7 @@
 #include "ConsoleAccessibility.h"
 #include "ConsoleController.h"
 #include "ConsoleModel.h"
+#include "MasterStripView.h"
 #include "ShellServices.h"
 #include "StripLayout.h"
 #include "StripServices.h"
@@ -20,6 +21,8 @@
 
 namespace duskstudio::console
 {
+class TapeModule;
+
 // The native console's one view, inline in the window it fills: the strips the
 // model's page shows, the buses and the master, and the focus ring.
 class ConsoleSurface final : public imgui::DuskPanelView
@@ -42,6 +45,8 @@ public:
 
     ChannelStripView& strip (int track) { return channelStrips[(size_t) track]; }
     BusStripView& bus (int index) { return busStrips[(size_t) index]; }
+    // As the TAPE header's "+" does.
+    void toggleTapeControls();
 
     // The window took a press. One made while something covers the console, or the
     // one the shell's dim has just taken, only dismisses what covers it: the console
@@ -75,6 +80,8 @@ private:
     ConsoleFrames frames;
     std::vector<ChannelStripView> channelStrips;
     std::vector<BusStripView> busStrips;
+    MasterStripView masterStrip;
+    TapeModule* tapeModule = nullptr;
     ControlBounds drawn;
     DuskWidgets::EntryState entry;
     ConsoleAccessibility* accessibility = nullptr;

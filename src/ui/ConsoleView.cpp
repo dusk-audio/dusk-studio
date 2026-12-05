@@ -6,6 +6,8 @@
 #include "NativeEditorEmbedScale.h"
 #include "console/ConsoleMenus.h"
 #include "console/StripLayout.h"
+#include "../dsp/MasterTape.h"
+#include "../engine/builtin/DafPlugin.h"
 #include "../session/ParamEditAction.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "console/ConsoleSurface.h"
@@ -90,6 +92,33 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
         if (auto& strip = strips[(size_t) track]; strip != nullptr)
             strip->refreshPluginSlotButton();
     };
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    hooks.tape = console::bindTape (engine.getMasterBus().getTape().plugin().params());
+    hooks.tape.read = [this] (const MasterBusParams& master, int index)
+    {
+        return engineRef.getMasterBus().getTape().sessionValue (master, index);
+    };
+    hooks.tape.write = [this] (MasterBusParams& master, int index, float value)
+    {
+        engineRef.getMasterBus().getTape().setSessionValue (master, index, value);
+    };
+    hooks.tape.text = [this] (int index, float value)
+    {
+        const auto& plugin = engineRef.getMasterBus().getTape().plugin();
+        char text[64] {};
+        if (! plugin.getParameterValueText ((std::uint32_t) index, value, text, sizeof text)) return std::string();
+        return std::string (text);
+    };
+    hooks.tape.parse = [this] (int index, const std::string& text, float& value)
+    {
+        const auto& plugin = engineRef.getMasterBus().getTape().plugin();
+        return plugin.getParameterValueFromText ((std::uint32_t) index, text.c_str(), value);
+    };
+    hooks.needles.tapeRecord = [this]
+    {
+        return builtin::tapeMachineInputVu (engineRef.getMasterBus().getTape().plugin());
+    };
+   #endif
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (nativeSurface)
     {

@@ -15,6 +15,7 @@
 #include "ui/console/ConsoleAccessibility.h"
 #include "ui/console/ConsoleMenus.h"
 #include "session/MidiBindings.h"
+#include "TestConsoleTape.h"
 
 #if DUSKSTUDIO_HAS_ACCESSKIT
 #include "ui/a11y/AccessKitAdapter.h"
@@ -270,9 +271,9 @@ TEST_CASE ("Console accessibility opens a bus's menus as a right-click does", "[
 
     rig.session->bus (2).strip.eqLfGainDb.store (4.0f);
     REQUIRE (rig.act ("bus.2.eq", a11y::Action::showMenu) == a11y::ActionResult::done);
-    REQUIRE (rig.lastMenu.trigger (menus::kBusSectionReset));
+    REQUIRE (rig.lastMenu.trigger (menus::kEqHeaderReset));
     CHECK_THAT (rig.session->bus (2).strip.eqLfGainDb.load(), WithinAbs (0.0, 1.0e-6));
-    REQUIRE (rig.lastMenu.trigger (menus::kBusSectionEditor));
+    REQUIRE (rig.lastMenu.trigger (menus::kEqHeaderEditor));
     REQUIRE (rig.editors.size() == 1);
     CHECK (rig.editors[0] == EditorRef { EditorKind::busEq, 2 });
 
@@ -338,3 +339,51 @@ TEST_CASE ("Console accessibility takes a screen reader's request through the br
     CHECK (post (indexOf ("track.1.fader"), ACCESSKIT_ACTION_SET_VALUE, -3.0) == a11y::ActionResult::disabled);
 }
 #endif
+
+TEST_CASE ("Console accessibility presses the master's editors and opens its menus as a pointer does",
+           "[a11y][console][master]")
+{
+    using namespace duskstudio::console::testing;
+    Rig rig;
+    FakeTape tape;
+    ConsoleHooks hooks;
+    hooks.tape = tape.binding;
+    rig.controller.setHooks (std::move (hooks));
+    int expanded = 0;
+    rig.accessibility->setExpandTape ([&expanded] { ++expanded; });
+
+    CHECK (rig.act ("master.eq.editor", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.act ("master.comp.editor", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.act ("master.tape.editor", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.editors == std::vector<EditorRef> { { EditorKind::masterEq, 0 }, { EditorKind::masterComp, 0 },
+                                                   { EditorKind::masterTape, 0 } });
+    CHECK (rig.act ("master.tape.expand", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (expanded == 1);
+
+    auto& master = rig.session->master();
+    master.eqLfBoost.store (5.0f);
+    REQUIRE (rig.act ("master.eq", a11y::Action::showMenu) == a11y::ActionResult::done);
+    REQUIRE (rig.lastMenu.trigger (menus::kEqHeaderReset));
+    CHECK_THAT (master.eqLfBoost.load(), WithinAbs (0.0, 1.0e-6));
+
+    REQUIRE (rig.act ("master.tape", a11y::Action::showMenu) == a11y::ActionResult::done);
+    REQUIRE (rig.lastMenu.trigger (menus::kTapeEditor));
+    CHECK (rig.editors.back() == EditorRef { EditorKind::masterTape, 0 });
+
+    REQUIRE (rig.act ("master.tape.speed", a11y::Action::press) == a11y::ActionResult::done);
+    REQUIRE (rig.lastMenu.trigger (3));
+    CHECK_THAT (tape[kSpeed], WithinAbs (2.0, 1.0e-6));
+    CHECK (master.tapeEnabled.load());
+
+    const int before = rig.menusShown;
+    for (const char* control : { "master.fader", "master.eq.lfBoost", "master.eq.hfBoost" })
+    {
+        INFO (control);
+        CHECK (rig.act (control, a11y::Action::showMenu) == a11y::ActionResult::done);
+    }
+    CHECK (rig.menusShown == before + 3);
+
+    REQUIRE (rig.act ("master.automation", a11y::Action::press) == a11y::ActionResult::done);
+    REQUIRE (rig.lastMenu.trigger (2));
+    CHECK (master.automationMode.load() == (int) AutomationMode::Read);
+}

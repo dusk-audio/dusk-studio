@@ -282,14 +282,14 @@ dusk::MenuModel busNameMenu (const StripServices& services, int bus)
     return busColourMenu (std::move (pick));
 }
 
-dusk::MenuModel busEqMenu (std::function<void()> reset, std::function<void()> openEditor)
+dusk::MenuModel eqHeaderMenu (std::function<void()> reset, std::function<void()> openEditor)
 {
     dusk::MenuModel menu;
     const bool canReset = static_cast<bool> (reset);
     const bool canOpen = static_cast<bool> (openEditor);
-    menu.addItem (kBusSectionReset, "Reset EQ", canReset, false, std::move (reset));
+    menu.addItem (kEqHeaderReset, "Reset EQ", canReset, false, std::move (reset));
     menu.addSeparator();
-    menu.addItem (kBusSectionEditor, "Open editor...", canOpen, false, std::move (openEditor));
+    menu.addItem (kEqHeaderEditor, "Open editor...", canOpen, false, std::move (openEditor));
     return menu;
 }
 
@@ -298,9 +298,66 @@ dusk::MenuModel busEqSectionMenu (ConsoleController& controller, const StripServ
     std::function<void()> openEditor;
     if (const auto toggle = services.toggleEditor)
         openEditor = [toggle, bus] { toggle ({ EditorKind::busEq, bus }); };
-    return busEqMenu ([&controller, bus]
+    return eqHeaderMenu ([&controller, bus]
     { controller.submit (Command::setParameterOf ({ Parameter::Kind::busEqReset, bus, 0 }, 1.0f)); },
-                      std::move (openEditor));
+                         std::move (openEditor));
+}
+
+dusk::MenuModel masterEqSectionMenu (ConsoleController& controller, const StripServices& services)
+{
+    std::function<void()> openEditor;
+    if (const auto toggle = services.toggleEditor)
+        openEditor = [toggle] { toggle ({ EditorKind::masterEq, 0 }); };
+    return eqHeaderMenu ([&controller]
+    { controller.submit (Command::setParameterOf ({ Parameter::Kind::masterEqReset, 0, 0 }, 1.0f)); },
+                         std::move (openEditor));
+}
+
+dusk::MenuModel tapeMenu (std::function<void()> openEditor)
+{
+    dusk::MenuModel menu;
+    const bool canOpen = static_cast<bool> (openEditor);
+    menu.addItem (kTapeEditor, "Open editor...", canOpen, false, std::move (openEditor));
+    return menu;
+}
+
+dusk::MenuModel tapeSectionMenu (const StripServices& services)
+{
+    std::function<void()> openEditor;
+    if (const auto toggle = services.toggleEditor)
+        openEditor = [toggle] { toggle ({ EditorKind::masterTape, 0 }); };
+    return tapeMenu (std::move (openEditor));
+}
+
+dusk::MenuModel tapeSpeedMenu (const TapeBinding& tape, float stored, bool american,
+                               std::function<void (float value)> pick)
+{
+    dusk::MenuModel menu;
+    const auto* param = tape.param (tape.speed);
+    if (param == nullptr) return menu;
+    const int current = tape.speedChoice (stored);
+    for (std::size_t i = 0; i < param->enumValues.size() && i < param->enumLabels.size(); ++i)
+    {
+        const int choice = static_cast<int> (i);
+        std::function<void()> action;
+        if (pick) action = [pick, value = param->enumValues[i]] { pick (value); };
+        menu.addItem (choice + 1, tape.speedLabel (choice), american || ! tape.slowSpeed (choice), current == choice,
+                      std::move (action));
+    }
+    return menu;
+}
+
+dusk::MenuModel tapeSpeedMenu (const Session& session, ConsoleController& controller)
+{
+    const auto& tape = controller.tape();
+    const auto read = [&] (int index)
+    { return readParameter (session, { Parameter::Kind::masterTapeParam, 0, index }, &tape); };
+    const int index = tape.speed;
+    const auto pick = [&controller, index] (float value)
+    {
+        controller.submit (Command::setParameterOf ({ Parameter::Kind::masterTapeParam, 0, index }, value));
+    };
+    return tapeSpeedMenu (tape, read (tape.speed), tape.american (read (tape.machine)), pick);
 }
 
 dusk::MenuModel sendMenu (int track, int send, bool preFader, const SendMenuActions& actions)

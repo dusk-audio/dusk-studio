@@ -1047,6 +1047,8 @@ Tape saturation is the right tool to glue a mix together. A light application th
 
 The program EQ uses the Multi-Q 2 Tube core. The regular master strip groups the low-frequency controls in the top row and the high-frequency controls in the row below. **HF BST** is paired with **+ FREQ** for high boost, and **HF CUT** is paired with **- FREQ** for high attenuation. Compact mode shows the EQ header. Click its status light to bypass or engage the EQ. Click **EQ** to open Multi-Q 2's Tube editor with the Program and Midrange modules, **HF Bandwidth**, and **Output** trim. Click **SHOW GRAPH** to open the response graph, which starts hidden each time the editor opens. The editor uses the same Program EQ settings as the strip.
 
+Right-click the EQ header for **Reset EQ** and **Open editor…**. **Reset EQ** leaves the status light as it is. In the experimental native console (`DUSKSTUDIO_NATIVE_CONSOLE=1`), **Reset EQ** and a double-click on a knob put the boost and cut amounts at 0 and the frequencies at 60 Hz, 8k and 10k, and **Reset EQ** also returns the Midrange module and **Output** to their defaults. There a right-click on **LF BOOST** or **HF BST** offers MIDI Learn, as it does on the fader.
+
 - **LF Boost** and **LF Atten**: a low shelf with separately controllable boost and cut. The classic boost-and-cut trick — boosting and cutting at the same low frequency — creates a notch above the boost band and a slight bass lift.
 - **LF Boost Freq**: 20, 30, 60, or 100 Hz.
 - **HF Boost**: a peaking boost band, 0–10 scale.

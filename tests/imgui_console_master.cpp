@@ -12,6 +12,8 @@
 #include "ui/console/MasterStripView.h"
 #include "ui/console/StripLayout.h"
 #include "ui/console/TapeModule.h"
+#include "ui/console/ValueText.h"
+#include "TestConsoleTape.h"
 #include "ui/imgui/DuskTheme.h"
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
@@ -40,86 +42,12 @@
 namespace dw = DuskWidgets;
 using namespace duskstudio;
 using namespace duskstudio::console;
+using namespace duskstudio::console::testing;
 using Catch::Matchers::WithinAbs;
 
 namespace
 {
 using Kind = Parameter::Kind;
-
-// Tape Machine 2's strip parameters as the plug-in declares them, in an order of
-// their own, with a bypass and a meter among them.
-enum TapeIndex
-{
-    kBypass,
-    kMachine,
-    kSpeed,
-    kInput,
-    kBias,
-    kAutoCal,
-    kOutput,
-    kAutoComp,
-    kVuL,
-    kTapeCount
-};
-
-std::vector<builtin::DafParamDesc> tapeParams()
-{
-    const auto param = [] (const char* symbol, float lo, float hi, float def, const char* unit = "")
-    {
-        builtin::DafParamDesc d;
-        d.symbol = symbol;
-        d.minValue = lo;
-        d.maxValue = hi;
-        d.defaultValue = def;
-        d.unit = unit;
-        return d;
-    };
-    std::vector<builtin::DafParamDesc> params (kTapeCount);
-    params[kBypass] = param ("daf_bypass", 0.0f, 1.0f, 0.0f);
-    params[kMachine] = param ("tapeMachine", 0.0f, 1.0f, 0.0f);
-    params[kMachine].enumValues = { 0.0f, 1.0f };
-    params[kMachine].enumLabels = { "Swiss", "American" };
-    params[kSpeed] = param ("tapeSpeed", 0.0f, 3.0f, 1.0f);
-    params[kSpeed].enumValues = { 0.0f, 1.0f, 2.0f, 3.0f };
-    params[kSpeed].enumLabels = { "7.5 IPS", "15 IPS", "30 IPS", "3.75 IPS" };
-    params[kInput] = param ("inputGain", -12.0f, 12.0f, 0.0f, "dB");
-    params[kBias] = param ("bias", 0.0f, 100.0f, 50.0f, "%");
-    params[kAutoCal] = param ("autoCal", 0.0f, 1.0f, 1.0f);
-    params[kOutput] = param ("outputGain", -12.0f, 12.0f, 0.0f, "dB");
-    params[kAutoComp] = param ("autoComp", 0.0f, 1.0f, 1.0f);
-    params[kVuL] = param ("vuL", 0.0f, 1.0f, 0.0f);
-    params[kVuL].isOutput = true;
-    return params;
-}
-
-// A binding over a plain store, standing in for the engine's MasterTape.
-struct FakeTape
-{
-    std::shared_ptr<std::array<float, kTapeCount>> values = std::make_shared<std::array<float, kTapeCount>>();
-    TapeBinding binding = bindTape (tapeParams());
-
-    FakeTape()
-    {
-        for (int i = 0; i < kTapeCount; ++i)
-            (*values)[(size_t) i] = binding.params[(size_t) i].defaultValue;
-        binding.read = [v = values] (const MasterBusParams&, int index) { return (*v)[(size_t) index]; };
-        binding.write = [v = values] (MasterBusParams&, int index, float value) { (*v)[(size_t) index] = value; };
-        binding.text = [] (int, float value)
-        {
-            char out[32];
-            std::snprintf (out, sizeof out, "%.1f dB", (double) value);
-            return std::string (out);
-        };
-        binding.parse = [] (int, const std::string& text, float& value)
-        {
-            char* end = nullptr;
-            value = std::strtof (text.c_str(), &end);
-            return end != text.c_str();
-        };
-    }
-
-    float& operator[] (int index) { return (*values)[(size_t) index]; }
-};
 
 struct ShownMenu
 {
@@ -534,7 +462,7 @@ TEST_CASE ("Native master strip: every control is in the registry where the layo
         CHECK (rig.bound ("peak") == placed (layout.peakReadout));
         for (int control = 0; control < (int) MasterEqControl::count; ++control)
         {
-            const std::string name = std::string ("eq.") + mastereq::name (control);
+            const std::string name = std::string ("eq.") + masterEqName ((MasterEqControl) control);
             INFO (name);
             for (const auto& id : { name, name + ".value" })
             {
@@ -718,11 +646,11 @@ TEST_CASE ("Native master strip: the Tube EQ's knobs, readouts and header", "[co
         REQUIRE (rig.menus.size() == 1);
         const auto& menu = rig.menus.front().menu;
         CHECK (texts (menu.items()) == std::vector<std::string> { "Reset EQ", "Open editor..." });
-        CHECK (menu.trigger (menus::kMasterSectionReset));
+        CHECK (menu.trigger (menus::kEqHeaderReset));
         CHECK_THAT (rig.master().eqLfBoost.load(), WithinAbs (0.0f, 1.0e-6));
         CHECK_THAT (rig.master().eqMidDip.load(), WithinAbs (0.0f, 1.0e-6));
         CHECK (rig.master().eqEnabled.load());
-        CHECK (menu.trigger (menus::kMasterSectionEditor));
+        CHECK (menu.trigger (menus::kEqHeaderEditor));
         CHECK (rig.editors == std::vector<EditorRef> { { EditorKind::masterEq, 0 } });
     }
     SECTION ("LF BOOST and HF BST take MIDI learn; the knobs no binding reaches open nothing")
@@ -853,16 +781,14 @@ TEST_CASE ("Native master strip: the tape controls", "[console][imgui][master][t
         rig.setTape (kAutoCal, 1.0f);
         rig.drag (rig.centreOf ("tape.bias"), 40.0f);
         CHECK_THAT (rig.tapeValue (kBias), WithinAbs (50.0f, 1.0e-6));
-        const TapeModule::Dial automatic { &rig.controller->tape(), kBias, true };
-        CHECK (tape::dialText (automatic, 50.0f) == "AUTO");
+        CHECK (valuetext::tapeDial (rig.controller->tape(), kBias, true, 50.0f) == "AUTO");
         rig.click (rig.centreOf ("tape.autoBias"));
         CHECK_THAT (rig.tapeValue (kAutoCal), WithinAbs (0.0f, 1.0e-6));
         rig.click (rig.centreOf ("tape.bias.value"));
         rig.type ("+12");
         CHECK_THAT (rig.tapeValue (kBias), WithinAbs (62.0f, 1.0e-4));
-        const TapeModule::Dial manual { &rig.controller->tape(), kBias, false };
-        CHECK (tape::dialText (manual, 62.0f) == "+12%");
-        CHECK (tape::dialText (manual, 41.0f) == "-9%");
+        CHECK (valuetext::tapeDial (rig.controller->tape(), kBias, false, 62.0f) == "+12%");
+        CHECK (valuetext::tapeDial (rig.controller->tape(), kBias, false, 41.0f) == "-9%");
     }
     SECTION ("the speed list: 3.75 only on the American deck, and the Swiss deck's 15*")
     {
@@ -877,9 +803,9 @@ TEST_CASE ("Native master strip: the tape controls", "[console][imgui][master][t
         CHECK (rig.master().tapeEnabled.load());
 
         const auto& binding = rig.controller->tape();
-        CHECK (tape::speedText (binding, 3.0f, false) == "15*");
-        CHECK (tape::speedText (binding, 3.0f, true) == "3.75");
-        CHECK (tape::speedText (binding, 0.0f, false) == "7.5");
+        CHECK (valuetext::tapeSpeed (binding, 3.0f, false) == "15*");
+        CHECK (valuetext::tapeSpeed (binding, 3.0f, true) == "3.75");
+        CHECK (valuetext::tapeSpeed (binding, 0.0f, false) == "7.5");
         CHECK (menus::tapeSpeedMenu (binding, 3.0f, true, {}).find (4)->enabled);
     }
     SECTION ("the dials take no input while the console is covered")
