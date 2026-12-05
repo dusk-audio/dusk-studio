@@ -18,6 +18,7 @@
 #include <string>
 #include <system_error>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace duskstudio::scenario::gui
@@ -85,52 +86,60 @@ struct FrameWindow
     Clock::time_point at {};
 };
 
-// An interruption resets the phase analyzer, which redraws as it warms up again.
-// Only the mastering panels need uninterrupted audio for a no-change observation.
+// The phase analysis starts over, and PHASE redraws as it warms up again, after an
+// interruption or after the page falls so far behind the audio that the analysis
+// feed overflows. Only the mastering panels need uninterrupted audio for a
+// no-change observation. `atStart` runs as each window opens.
 std::function<bool()> idleWindow (GuiHost& host, ScenarioContext& ctx, Panels panels,
                                   std::shared_ptr<FrameWindow> start, bool safetyFrame,
-                                  const AudioEngine* audio)
+                                  const AudioEngine* audio, std::function<void()> atStart = {})
 {
-    return [&host, &ctx, panels, start, safetyFrame, audio, quiet = framesQuiet (host, panels),
-            gated = std::optional<std::int64_t> {}]() mutable
+    return [&host, &ctx, panels, start, safetyFrame, audio, atStart, quiet = framesQuiet (host, panels),
+            gated = std::optional<std::int64_t> {}, analysed = std::optional<std::uint64_t> {}]() mutable
     {
+        const bool phaseOn = audio != nullptr && audio->getCurrentSampleRate() > 0.0
+                          && ctx.session().mastering().phase.enabled.load();
+        const auto* report = phaseOn ? host.masteringPhaseReport() : nullptr;
         if (audio != nullptr)
         {
             const auto count = audio->getGatedBlockCount();
-            if (gated && count != *gated)
+            const bool interrupted = gated && count != *gated;
+            const bool restarted = analysed && report != nullptr && (report->warming || report->frames < *analysed);
+            if (interrupted || restarted)
             {
                 if (start->at != Clock::time_point {})
                 {
-                    ctx.note ("audio was interrupted during the idle frame measurement; starting a new window");
+                    ctx.note (interrupted ? "audio was interrupted during the idle frame measurement; starting a new window"
+                                          : "the phase analysis started over during the idle frame measurement; "
+                                            "starting a new window");
                     if (safetyFrame) host.panelFramesOnDemand (true, false);
                 }
                 start->at = {};
                 quiet = framesQuiet (host, panels);
             }
             gated = count;
+            analysed = report != nullptr && ! report->warming ? std::optional<std::uint64_t> (report->frames) : std::nullopt;
         }
         if (start->at == Clock::time_point {})
         {
-            if (audio != nullptr && audio->getCurrentSampleRate() > 0.0
-                && ctx.session().mastering().phase.enabled.load())
-            {
-                const auto* report = host.masteringPhaseReport();
-                if (report == nullptr || report->warming) return false;
-            }
+            if (phaseOn && (report == nullptr || report->warming)) return false;
             if (! quiet()) return false;
             if (safetyFrame) host.panelFramesOnDemand (true, true);
             start->frames.clear();
             for (const auto& tag : panels)
                 start->frames.push_back (host.observePanelFrames (tag));
             start->at = Clock::now();
+            if (atStart) atStart();
         }
         return Clock::now() - start->at >= std::chrono::milliseconds (safetyFrame ? kFloorWindowMs : kHoldMs);
     };
 }
 
-// With the safety frame off, panels at rest draw nothing at all for kHoldMs.
+// With the safety frame off, panels at rest draw nothing at all for kHoldMs, from
+// the moment `atStart` runs when it is given.
 void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
-                     const Panels& panels, const std::string& what, const AudioEngine* audio = nullptr)
+                     const Panels& panels, const std::string& what, const AudioEngine* audio = nullptr,
+                     std::function<void()> atStart = {})
 {
     auto start = std::make_shared<FrameWindow>();
     steps.push_back ({ 0, [&host, &ctx, panels, start, what]
@@ -150,7 +159,7 @@ void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& ste
         }
         ctx.expect (drawn == 0, what + " drew " + std::to_string (drawn) + " frames in "
                                     + std::to_string (kHoldMs) + " ms with nothing changing" + by);
-    }, idleWindow (host, ctx, panels, start, false, audio),
+    }, idleWindow (host, ctx, panels, start, false, audio, std::move (atStart)),
     what + " never provided a full idle observation window", {}, kDrawBoundMs + kHoldMs });
 }
 
@@ -499,6 +508,14 @@ std::optional<ScenarioResult> runMasteringPanelsOnDemand (GuiHost& host, Scenari
     auto steps = std::make_shared<std::vector<Step>>();
     pushOpened (host, *steps, all, [&host] { return host.masteringPanelsOpen() == host.masteringPanelsExpected(); }, "the mastering panels");
     pushStaysStill (host, ctx, *steps, all, "the idle mastering panels", &engine);
+    // The window losing the keyboard closes the panels' lists, and with none open
+    // that leaves nothing to redraw.
+    pushStaysStill (host, ctx, *steps, all, "the mastering panels told to close lists none had open", &engine,
+                    [&host, &ctx]
+                    {
+                        ctx.expect (host.closeMasteringPanelLists(),
+                                    "the mastering page could not close its panels' lists");
+                    });
     pushDrawsOn (host, ctx, *steps, { "mastering-eq" }, "an EQ band's gain changing", [&mastering]
     {
         mastering.eqBandGainDb[2].store (mastering.eqBandGainDb[2].load() + 3.0f);

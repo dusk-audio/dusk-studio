@@ -122,6 +122,9 @@ public:
     // The narrowest window, in the top-level window's width, that shows every module
     // side by side rather than one at a time.
     int sideBySideWindowWidthForScenario() const;
+    // What a press on the page outside the panels, or the window losing the
+    // keyboard, does to them. False while the page is hidden.
+    bool closePanelListsForScenario();
     // A key the shell received, for whichever native panel captures the keyboard.
     bool offerPanelKey (const std::string& description, std::uint32_t character);
     // A key as the display server would hand it to whichever native panel holds

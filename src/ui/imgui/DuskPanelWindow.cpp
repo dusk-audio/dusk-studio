@@ -1714,8 +1714,9 @@ void DuskPanelWindow::wake()
 void DuskPanelWindow::closeLists()
 {
     if (! isOpen() || impl->view == nullptr) return;
+    // A list left open keeps the panel drawing (frameWanted) and the next of those
+    // frames closes it; a wake here would draw a panel with none open for kInputHold.
     impl->view->closeLists();
-    wake();
 }
 void DuskPanelWindow::sessionReplaced()
 {

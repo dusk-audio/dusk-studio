@@ -614,6 +614,13 @@ int MasteringView::sideBySideWindowWidthForScenario() const
     return around + 2 * kPageInset + kSideBySideMin;
 }
 
+bool MasteringView::closePanelListsForScenario()
+{
+    if (! isShowing()) return false;
+    closePanelLists();
+    return true;
+}
+
 bool MasteringView::onNativePanel (int x, int y) const
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI

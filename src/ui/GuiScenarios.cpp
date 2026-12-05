@@ -2953,6 +2953,10 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return MasteringView::nativePanelsExpectedForScenario();
     }
+    bool closeMasteringPanelLists() override
+    {
+        return owner.masteringView != nullptr && owner.masteringView->closePanelListsForScenario();
+    }
     int masteringSideBySideWidth() const override
     {
         return owner.masteringView != nullptr ? owner.masteringView->sideBySideWindowWidthForScenario() : 0;

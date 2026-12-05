@@ -289,7 +289,8 @@ public:
 
     // The user turned away from this child: a press in the host window outside it,
     // which the child never hears of, or the host window losing the keyboard. A
-    // list or menu the view has open closes on its next frame.
+    // list or menu the view has open closes on its next frame; a view with none
+    // open draws nothing for it.
     void closeLists();
 
     // Another session replaced the one the view shows. The view drops what it

@@ -590,6 +590,10 @@ public:
     // How many the stage shows side by side in this build: four, three in a build
     // without the Dusk DSP, -1 in one without native panels.
     virtual int masteringPanelsExpected() const = 0;
+    // What the mastering stage does to its native panels on a press outside them
+    // or the window losing the keyboard: each closes a list left open. False while
+    // the stage is not up.
+    virtual bool closeMasteringPanelLists() = 0;
     // The narrowest main window width at which the stage shows every module side by
     // side rather than one at a time; 0 before the stage is built.
     virtual int masteringSideBySideWidth() const = 0;
