@@ -372,6 +372,63 @@ TEST_CASE ("Comp stage: a master whose stage is off plays as one with no stage",
     CHECK (same);
 }
 
+TEST_CASE ("Comp stage: after a pause the master's held compressor samples go silent behind the tape's delay alone", "[comp-stage][master]")
+{
+    // The master EQ's delay, which is never 0, sits ahead of the compressor
+    // stage. After a pause the output plays what the tape's delay held, then
+    // the stage's held samples as silence, then what the EQ's delay held: the
+    // silence does not end where the master's whole latency does.
+    MasterBusParams params;
+    quietTape (params);
+    params.compEnabled.store (true);
+    MasterBus master;
+    master.bind (params);
+    CompStageClock clock;
+    master.setCompStage (&clock.block());
+    master.prepare (kSr, kBlock, 1);
+    const int latency = master.getCompressor().latencySamples();
+    const int eqDelay = master.getOversamplingLatencySamples();
+    const int tapeDelay = master.getTapeLatencySamples();
+    REQUIRE (latency > 0);
+    REQUIRE (eqDelay > 0);
+    REQUIRE (tapeDelay > 0);
+    clock.prepare (kSr, latency);
+    clock.snap (true);
+
+    int at = 0;
+    std::vector<float> L ((std::size_t) kBlock), R (L), out;
+    const auto play = [&] (int blocks, bool keep)
+    {
+        for (int b = 0; b < blocks; ++b)
+        {
+            clock.advance (true, false, kBlock);
+            for (int i = 0; i < kBlock; ++i, ++at)
+                L[(std::size_t) i] = R[(std::size_t) i] = 0.25f * (float) std::sin (0.13 * (double) at);
+            master.processInPlace (L.data(), R.data(), kBlock);
+            if (keep) out.insert (out.end(), L.begin(), L.end());
+        }
+    };
+    play (40, false);
+    // A callback the engine gated: the mixer skipped it.
+    clock.markPause();
+    play (4, true);
+    REQUIRE ((int) out.size() > tapeDelay + latency + eqDelay);
+
+    const auto peak = [&out] (int from, int to)
+    {
+        float p = 0.0f;
+        for (int i = from; i < to; ++i) p = std::max (p, std::abs (out[(std::size_t) i]));
+        return p;
+    };
+    const auto sounding = [] (float v) { return std::abs (v) > 0.0f; };
+    const auto silentFrom = std::find_if_not (out.begin(), out.end(), sounding) - out.begin();
+    const auto heldEnd = std::find_if (out.begin() + silentFrom, out.end(), sounding) - out.begin();
+    CHECK (silentFrom == tapeDelay);
+    CHECK (heldEnd - silentFrom == latency);
+    CHECK (peak (0, tapeDelay) > 0.05f);
+    CHECK (peak (tapeDelay + latency, tapeDelay + latency + eqDelay) > 0.05f);
+}
+
 namespace
 {
 int paramIndex (duskstudio::MultiCompStage& stage, const char* symbol)

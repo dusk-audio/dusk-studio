@@ -163,12 +163,23 @@ ScenarioResult clickFollowsBusAlignment (ScenarioContext& ctx)
         constexpr int kLeadIn = 100;
         transport.setPlayhead (kSecond / 2 - kLeadIn);
         engine.play();
-        ctx.pump (1);
         // The sine click is zero at its first sample and audible at the next.
+        // The master EQ and tape delay the mix at every factor, which can
+        // carry the click past the first block.
+        std::array<std::vector<float>, 2> heard;
+        while ((int) heard[0].size() <= kLeadIn + 1 + engine.getMixLatencySamples())
+        {
+            ctx.pump (1);
+            for (int channel = 0; channel < 2; ++channel)
+            {
+                const auto& block = ctx.lastBlock (channel);
+                heard[(std::size_t) channel].insert (heard[(std::size_t) channel].end(), block.begin(), block.end());
+            }
+        }
         const int expected = kLeadIn + 1 + engine.getMixLatencySamples();
         for (int channel = 0; channel < 2; ++channel)
         {
-            const auto& block = ctx.lastBlock (channel);
+            const auto& block = heard[(std::size_t) channel];
             const auto first = std::find_if (block.begin(), block.end(),
                                             [] (float v) { return std::abs (v) > 1.0e-5f; });
             const int onset = first == block.end() ? -1 : (int) (first - block.begin());
