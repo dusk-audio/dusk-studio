@@ -209,8 +209,8 @@ std::optional<ScenarioResult> runNativeConsoleBusComp (GuiHost& host, ScenarioCo
     steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.panelClick ("console", "bus.0.comp.ratio"), "the console has no ratio keys on bus 1");
-    }, [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; },
-       "the native console never opened and drew" });
+    }, [&host] { return ! host.consoleControlPoint ("bus.0.comp.ratio").empty(); },
+       "the native console never drew the bus 1 ratio keys" });
 
     steps->push_back ({ 0, [&host, &ctx]
     {
@@ -272,8 +272,8 @@ std::optional<ScenarioResult> runNativeConsoleMasterComp (GuiHost& host, Scenari
     {
         ctx.expect (host.panelPointer ("console", "master.gr", 0.2f, true), "the console has no GR column on the master");
         ctx.expect (host.panelPointer ("console", "master.gr", 0.2f, false), "the GR column took no release");
-    }, [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; },
-       "the native console never opened and drew" });
+    }, [&host] { return ! host.consoleControlPoint ("master.gr").empty(); },
+       "the native console never drew the master GR column" });
 
     steps->push_back ({ 0, [&host, &ctx]
     {
