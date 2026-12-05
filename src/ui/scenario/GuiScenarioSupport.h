@@ -194,9 +194,9 @@ std::string joinedLines (const std::vector<std::string>& lines);
 // gui.mastering_real_list_picks.
 void requestRealInput (const std::string& kind, const std::vector<int>& at, const std::string& what);
 
-// Says where the window is on screen, then moves the driver's pointer onto `aim`;
-// where the window saw it land lines the driver's later presses up with the window,
-// wherever the compositor put it.
+// Waits for the window and `aim` to hold still, says where the window is on screen,
+// then moves the driver's pointer onto `aim`; where the window saw it land lines the
+// driver's later presses up with the window, wherever the compositor put it.
 void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                                std::function<std::vector<int>()> aim, int boundMs);
 

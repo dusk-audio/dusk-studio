@@ -524,6 +524,28 @@ void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<
     auto landing = std::make_shared<std::pair<std::vector<int>, std::vector<int>>>();
     auto since = std::make_shared<std::chrono::steady_clock::time_point>();
     auto ready = std::make_shared<bool> (false);
+    // The window says it is full screen as soon as it asks the window manager, and
+    // under load the new geometry can land after that, moving everything aimed at.
+    struct Held
+    {
+        std::vector<int> bounds, aim;
+        std::chrono::steady_clock::time_point since;
+    };
+    auto held = std::make_shared<Held>();
+    steps.push_back ({ 0, [] {}, [&host, aimAt, held]
+    {
+        static constexpr auto kStill = std::chrono::milliseconds (1000);
+        const auto bounds = host.mainWindowBounds();
+        const auto at = aimAt();
+        const auto now = std::chrono::steady_clock::now();
+        if (bounds.size() < 4 || at.size() < 2) return false;
+        if (bounds != held->bounds || at != held->aim)
+        {
+            *held = { bounds, at, now };
+            return false;
+        }
+        return now - held->since >= kStill;
+    }, "the window never held still to aim at", {}, boundMs });
     steps.push_back ({ 300, [&host, &ctx, aimAt, aim, landing, ready]
     {
         const auto bounds = host.mainWindowBounds();
