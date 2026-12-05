@@ -377,6 +377,14 @@ public:
     bool focusForScenario();
     bool hasKeyboardForScenario() const noexcept;
     std::uint64_t completedFramesForScenario() const noexcept;
+    // The message thread's CPU time in the window's frames so far: whole frames, the
+    // view's draw and the GL calls that render it, and the view's draw alone. Zero
+    // where the platform keeps no thread clock.
+    struct FrameCpu
+    {
+        std::chrono::nanoseconds frames {}, views {};
+    };
+    FrameCpu frameCpuForScenario() const noexcept;
     std::uint64_t observeFramesForScenario() noexcept;
     std::string frameCausesForScenario() const;
     void pauseFramesForScenario (bool paused) noexcept;

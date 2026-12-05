@@ -7,6 +7,7 @@
 #include "../../session/MidiBindings.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -95,6 +96,55 @@ void thinFaderScale (dw::FaderStyle& style, FaderScaleTicks& ticks, int faderHei
     style.tickCount = count;
 }
 
+void ChannelControlBounds::beginFrame() noexcept
+{
+    for (auto& track : tracks)
+        track.used = 0;
+}
+
+void ChannelControlBounds::record (int track, std::string_view control, Rect rect)
+{
+    auto& strip = tracks[static_cast<std::size_t> (track)];
+    if (strip.used == strip.entries.size())
+        strip.entries.emplace_back();
+    auto& entry = strip.entries[strip.used];
+    entry.control.assign (control);
+    entry.rect = rect;
+    ++strip.used;
+}
+
+std::optional<Rect> ChannelControlBounds::find (std::string_view id) const noexcept
+{
+    if (id.rfind ("track.", 0) != 0) return std::nullopt;
+    id.remove_prefix (6);
+    const auto* end = id.data() + id.size();
+    std::size_t track = 0;
+    const auto index = std::from_chars (id.data(), end, track);
+    if (index.ec != std::errc {} || index.ptr == end || *index.ptr != '.' || track >= tracks.size())
+        return std::nullopt;
+    if (id.front() == '0' && index.ptr != id.data() + 1) return std::nullopt;
+
+    const auto control = id.substr (static_cast<std::size_t> (index.ptr - id.data()) + 1);
+    const auto& strip = tracks[track];
+    // A section can note the same control again at its final rectangle.
+    for (auto i = strip.used; i > 0; --i)
+        if (strip.entries[i - 1].control == control)
+            return strip.entries[i - 1].rect;
+    return std::nullopt;
+}
+
+void ChannelControlBounds::appendTo (ControlBounds& bounds) const
+{
+    for (std::size_t track = 0; track < tracks.size(); ++track)
+    {
+        const auto& strip = tracks[track];
+        if (strip.used == 0) continue;
+        const auto prefix = "track." + std::to_string (track) + ".";
+        for (std::size_t i = 0; i < strip.used; ++i)
+            bounds[prefix + strip.entries[i].control] = strip.entries[i].rect;
+    }
+}
+
 ImVec2 ConsoleFrame::pointer() const
 {
     const auto at = ImGui::GetIO().MousePos;
@@ -111,14 +161,17 @@ ImVec2 StripContext::bottomRight (const Rect& r) const noexcept
     return frame.toWindow (static_cast<float> (area.x + r.right()), static_cast<float> (area.y + r.bottom()));
 }
 
-std::string StripContext::id (const std::string& control) const
+void StripContext::note (std::string_view control, const Rect& r) const
 {
-    return "track." + std::to_string (track) + "." + control;
-}
-
-void StripContext::note (const std::string& control, const Rect& r) const
-{
-    if (! r.isEmpty()) frame.bounds[id (control)] = inConsole (r);
+    if (r.isEmpty()) return;
+    if (frame.channelBounds != nullptr)
+        frame.channelBounds->record (track, control, inConsole (r));
+    else
+    {
+        auto id = "track." + std::to_string (track) + ".";
+        id.append (control);
+        frame.bounds[std::move (id)] = inConsole (r);
+    }
 }
 
 void StripContext::showMenu (dusk::MenuModel menu) const

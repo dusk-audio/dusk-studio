@@ -1,6 +1,7 @@
 #include "GuiScenarioSupport.h"
 #include "../WheelScroll.h"
 #include "../../foundation/Fs.h"
+#include "../../foundation/Json.h"
 #include "../../engine/audiofile/FileWriter.h"
 #include "../../session/SessionSerializer.h"
 #include "../../session/TakeComp.h"
@@ -433,6 +434,26 @@ bool writeRampFixture (const std::filesystem::path& path, double sampleRate, std
         ramp[i] = -0.5f + static_cast<float> (i) / static_cast<float> (ramp.size());
     const float* channels[] { ramp.data() };
     return writer->write (channels, 1, frames) && writer->flush();
+}
+
+std::optional<AudioRegion> loadMonoFixtureRegion (ScenarioContext& ctx,
+                                                  const std::filesystem::path& audio,
+                                                  std::int64_t frames)
+{
+    using dusk::json::Json;
+    const Json region { { "file", audio.u8string() }, { "length", frames }, { "num_channels", 1 } };
+    const Json track { { "regions", Json::array ({ region }) } };
+    const Json fixture { { "tracks", Json::array ({ track }) } };
+    const auto path = ctx.tempDir() / "audio-region.json";
+    if (! ctx.expect (dusk::fs::writeStringToFile (path, fixture.dump()), "could not write the audio region fixture"))
+        return std::nullopt;
+
+    auto session = std::make_unique<Session>();
+    auto& regions = session->track (0).regions;
+    if (! ctx.expect (SessionSerializer::load (*session, path) && regions.size() == 1
+                      && regions.front().lengthInSamples == frames && regions.front().filePath() == audio,
+                      "could not load the audio region fixture")) return std::nullopt;
+    return std::move (regions.front());
 }
 
 std::optional<ScenarioResult> seedTapeRegion (GuiHost& host, ScenarioContext& ctx, AudioRegion& region)

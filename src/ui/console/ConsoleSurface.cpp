@@ -218,6 +218,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     auto* dl = ctx.dl;
     dl->AddRectFilled (at, { at.x + bounds.x, at.y + bounds.y }, rgba (kConsoleFill));
 
+    channelBounds.beginFrame();
     drawn.clear();
     const float dim = coverDim();
     ctx.entry = &entry;
@@ -226,7 +227,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
                          [this, guard = std::weak_ptr<char> (alive)] (int track)
                          {
                              if (! guard.expired()) channelStrips[(size_t) track].startRename (session);
-                         } };
+                         }, &channelBounds };
     for (int t = 0; t < SessionLayout::kNumTracks; ++t)
         if (frames.shown[(size_t) t])
             channelStrips[(size_t) t].draw (frame, frames.channel[(size_t) t]);
@@ -245,7 +246,11 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     }
     if (pressEnded) pressOpen = pressCovered = false;
     if (accessibility != nullptr)
+    {
+        if (accessibility->isActive())
+            channelBounds.appendTo (drawn);
         accessibility->frameDrawn (drawn, frames, origin.x, origin.y, scale);
+    }
 
     const int focused = model.focusedStrip();
     if (focused >= 0 && focused < SessionLayout::kNumTracks && frames.shown[(size_t) focused])
@@ -274,6 +279,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
 
 std::optional<Rect> ConsoleSurface::frameFor (const std::string& control) const
 {
+    if (const auto found = channelBounds.find (control)) return found;
     try
     {
         if (const auto found = drawn.find (control); found != drawn.end()) return found->second;

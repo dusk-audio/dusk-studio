@@ -24,6 +24,8 @@ source "${REPO_ROOT}/scripts/regress/capture.sh"
 source "${REPO_ROOT}/scripts/regress/idle-wakeups.sh"
 # shellcheck source=scripts/regress/perf-ratchet.sh
 source "${REPO_ROOT}/scripts/regress/perf-ratchet.sh"
+# shellcheck source=scripts/regress/console-budget.sh
+source "${REPO_ROOT}/scripts/regress/console-budget.sh"
 # shellcheck source=scripts/regress/rtsan.sh
 source "${REPO_ROOT}/scripts/regress/rtsan.sh"
 
@@ -741,7 +743,7 @@ fi
 
 if [[ -x "$APP_BIN" ]]; then
     if ((SCENARIOS_ONLY)); then
-        for leg in selftest-xvfb ipc-selftest ipc-host-test perf-suite; do
+        for leg in selftest-xvfb ipc-selftest ipc-host-test perf-suite console-budget; do
             regress_skip "$leg" "not run (--scenarios-only)"
         done
     else
@@ -764,8 +766,10 @@ if [[ -x "$APP_BIN" ]]; then
 
         if ((RUN_PERF)); then
             regress_leg "perf-suite" leg_perf
+            regress_leg "console-budget" leg_console_budget
         else
             regress_skip "perf-suite" "not requested (--perf)"
+            regress_skip "console-budget" "not requested (--perf)"
         fi
     fi
 
@@ -823,7 +827,7 @@ if [[ -x "$APP_BIN" ]]; then
     fi
 else
     regress_record "app-binary" FAIL 0 "app binary missing: ${APP_BIN:-no package}"
-    missing_legs=(selftest-xvfb ipc-selftest ipc-host-test perf-suite)
+    missing_legs=(selftest-xvfb ipc-selftest ipc-host-test perf-suite console-budget)
     if ((RUN_SCENARIOS)); then
         missing_legs+=("${SCENARIO_LEG_NAMES[@]}")
         if ((GUI_SCENARIOS)); then

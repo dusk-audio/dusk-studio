@@ -4,7 +4,7 @@
 #include "ShellServices.h"
 #include "StripLayout.h"
 #include "StripServices.h"
-#include "../a11y/AccessibleTree.h"
+#include "../a11y/AccessibilityBridge.h"
 
 #include <chrono>
 #include <cstdint>
@@ -12,8 +12,6 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-namespace duskstudio::a11y { class AccessibilityBridge; }
 
 // The console's ConsoleSemantics as assistive technology reads it, through the
 // accessibility bridge of the console's native window: every strip from the
@@ -31,6 +29,7 @@ public:
     // A new native window: requests read from an earlier one are refused.
     // `requestFrame` asks the window to draw, so the bounds follow an activation.
     void attach (a11y::AccessibilityBridge& bridge, std::function<void()> requestFrame);
+    bool isActive() const noexcept { return bridge != nullptr && bridge->isActive(); }
 
     // Opens a track's or a bus's name for typing, as a double-click does.
     void setRename (std::function<void (Strip strip, int index)> rename) { renameStrip = std::move (rename); }

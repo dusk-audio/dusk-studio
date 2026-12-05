@@ -7,8 +7,10 @@
 #
 # The app opens the minimal session on a private Xvfb display and the private
 # null PipeWire graph (null-audio.sh), with a sandboxed profile (sandbox_env in
-# scenarios.sh), and is left alone with the transport stopped. Once the device
-# is open, the session loaded and the startup scan declined, the app has
+# scenarios.sh), and is left alone with the transport stopped. It does so
+# twice, once with DUSKSTUDIO_NATIVE_CONSOLE=1 and once without, and both runs
+# are held to the same budget. Once the device is open, the session loaded and
+# the startup scan declined, the app has
 # settled when it starts no thread for DUSK_IDLE_SETTLE seconds (default 3): a
 # thread born inside the window would bring its startup into the count. Then
 # each thread's voluntary context switches are read from /proc/<pid>/task twice,
@@ -27,8 +29,9 @@
 # per second, so everything the audio clock does not drive. A thread that ends
 # inside the window is judged by its name too: an unlisted one fails. --update lowers ceilings to this run plus headroom and
 # drops names that did not run, and leaves the budget alone (status 3) when a
-# thread ended inside the window. It never raises a ceiling or adds a name;
-# that is a hand edit.
+# thread ended inside the window. It lowers no ceiling below what the native
+# console's run needs, and keeps the names that run only there. It never raises
+# a ceiling or adds a name; that is a hand edit.
 
 IDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "${IDLE_DIR}/../.." && pwd)}"
@@ -91,10 +94,12 @@ idle_wakeups_now() {
 }
 
 # idle_wakeups_judge <budget> <first> <second> <seconds> <rate> <quantum>
-#                    <cpu ticks> <ticks per second> <check|update> [tsv]
+#                    <cpu ticks> <ticks per second> <check|update> [tsv] [floor tsv]
 # Prints the table and checks it against the budget, rewriting the budget in
-# update mode. Returns 0 within budget, 1 over it, 2 for a budget that does not
-# parse, 3 when update mode will not rewrite from this sample.
+# update mode, where no ceiling goes below what the table in [floor tsv], one
+# another run wrote as [tsv], needs. Returns 0 within budget, 1 over it, 2 for
+# a budget that does not parse, 3 when update mode will not rewrite from this
+# sample.
 idle_wakeups_judge() {
     python3 -I - "$@" <<'PY'
 import math
@@ -105,6 +110,7 @@ from pathlib import Path
 (budget_path, first_path, second_path, seconds, rate, quantum,
  cpu_ticks, ticks_per_second, mode) = sys.argv[1:10]
 tsv_path = sys.argv[10] if len(sys.argv) > 10 else ""
+floor_path = sys.argv[11] if len(sys.argv) > 11 else ""
 seconds, rate, quantum = float(seconds), int(rate), int(quantum)
 cpu_seconds = int(cpu_ticks) / int(ticks_per_second)
 if seconds <= 0 or rate <= 0 or quantum <= 0:
@@ -251,6 +257,24 @@ if tsv_path:
         for name, count, woke, per_second, per_block, ceiling_text, verdict in rows:
             out.write(f"{name}\t{count}\t{woke}\t{per_second:.3f}\t{per_block:.4f}\t{ceiling_text}\t{verdict}\n")
 
+# What the other run needs: its wake-ups a second by name, and its non-device total.
+floor = {}
+if floor_path:
+    for line in Path(floor_path).read_text(encoding="utf-8").splitlines():
+        if line.startswith("#non_device_per_second\t"):
+            floor[TOTAL] = float(line.split("\t")[1])
+        elif line and not line.startswith("#") and not line.startswith("thread\t"):
+            fields = line.split("\t")
+            floor[fields[0]] = float(fields[3])
+for name in list(lowered):
+    if name in floor:
+        needed = proposal(floor[name], budget[name][1])
+        if needed >= budget[name][0]:
+            del lowered[name]
+        else:
+            lowered[name] = max(lowered[name], needed)
+idle = [name for name in idle if name not in floor]
+
 refused = mode == "update" and bool(gone)
 if refused:
     print("update: not rewriting the budget: a thread ended inside the window, so this sample "
@@ -279,14 +303,20 @@ sys.exit(1 if failed else 3 if refused else 0)
 PY
 }
 
+# idle_wakeups_body <console|juce> <floor tsv>: one measured run, the native
+# console on or off. The native console's run writes its table to <floor tsv>,
+# and the other run's update keeps to it.
 idle_wakeups_body() {
+    local variant="$1" floor="${2:-}"
     local session pid line rate quantum settle window
     local first="$BB_SDIR/first.tsv" second="$BB_SDIR/second.tsv"
+    local -a console=()
+    if [[ "$variant" == console ]]; then console=(DUSKSTUDIO_NATIVE_CONSOLE=1); fi
     settle="${DUSK_IDLE_SETTLE:-3}"
     window="${DUSK_IDLE_WINDOW:-10}"
     session="$(bb_session idle)" || return 1
 
-    bb_spawn A "DUSKSTUDIO_LOAD_SESSION=$session" -- || return 1
+    bb_spawn A "DUSKSTUDIO_LOAD_SESSION=$session" ${console[@]+"${console[@]}"} -- || return 1
     bb_wait_marker A "[Dusk Studio/PipeWire] opened " 60 || return 1
     bb_wait_marker A "[Dusk Studio/Load] session.json" 60 || return 1
     bb_wait_marker A "[Dusk Studio] startup plugin scan: toggle=off - skipped" 30 || return 1
@@ -317,11 +347,12 @@ idle_wakeups_body() {
     cpu1="$(idle_wakeups_cpu_ticks "$pid")" || { bb_fail "the app exited inside the window"; return 1; }
     idle_wakeups_snapshot "$pid" "$second" || return 1
 
-    local verdict=0 mode=check seconds
-    if ((IDLE_UPDATE)); then mode=update; fi
+    local verdict=0 mode=check seconds table="$IDLE_TSV"
+    if ((IDLE_UPDATE)) && [[ "$variant" != console ]]; then mode=update; fi
+    if [[ "$variant" == console ]]; then table="$floor"; floor=""; fi
     seconds="$(awk -v a="$start" -v b="$end" 'BEGIN { printf "%.3f", b - a }')"
     idle_wakeups_judge "$IDLE_BUDGET" "$first" "$second" "$seconds" "$rate" "$quantum" \
-        "$((cpu1 - cpu0))" "$ticks" "$mode" ${IDLE_TSV:+"$IDLE_TSV"} || verdict=$?
+        "$((cpu1 - cpu0))" "$ticks" "$mode" "$table" "$floor" || verdict=$?
 
     # SIGTERM takes the quit path a desktop logout does; an unchanged session
     # has nothing to prompt for.
@@ -354,13 +385,24 @@ leg_bb_idle_wakeups() {
         xvfb_session_start || rc=1
         own_display=1
     fi
+    # The native console's run goes first, so its table can hold up the other
+    # run's update.
+    local variant floor=""
     if ((rc == 0)); then
-        bb_begin bb-idle-wakeups 120 || rc=1
+        floor="$(mktemp "${TMPDIR:-/tmp}/duskstudio-idle-console.XXXXXX")" || rc=1
     fi
-    if ((rc == 0)); then
-        idle_wakeups_body || rc=$?
+    for variant in console juce; do
+        ((rc == 0)) || break
+        if [[ "$variant" == console ]]; then
+            printf '    with DUSKSTUDIO_NATIVE_CONSOLE=1\n'
+        else
+            printf '    with the JUCE console\n'
+        fi
+        bb_begin bb-idle-wakeups 120 || { rc=1; break; }
+        idle_wakeups_body "$variant" "$floor" || rc=$?
         bb_end "$rc" || rc=$?
-    fi
+    done
+    if [[ -n "$floor" ]]; then rm -f "$floor"; fi
     if ((own_display)); then xvfb_session_stop; fi
     if ((own_audio)); then null_audio_stop; fi
     trap regress_run_exit_hooks EXIT

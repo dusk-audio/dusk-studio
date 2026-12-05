@@ -4,6 +4,8 @@
 # and a trailing number in a name is an index, written as *. A ceiling is
 # wake-ups per second, or <n>/block for a thread the audio clock drives: n
 # wake-ups per audio block at the rate and quantum the device opened with.
+# The leg runs the app twice, with DUSKSTUDIO_NATIVE_CONSOLE=1 and without,
+# and both runs answer to these ceilings.
 # Re-record after a fix with: bash scripts/regress/idle-wakeups.sh --update
 # It only lowers ceilings and drops names that no longer run. Raising a ceiling
 # or adding a name is a hand edit, and the change has to say why.

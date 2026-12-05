@@ -838,6 +838,7 @@ PipeWire.
 | `ipc-selftest` | `DUSKSTUDIO_RUN_IPC_SELFTEST=1`: the shm + futex round-trip against the `dusk-studio-plugin-host` stub. |
 | `ipc-host-test` | `DUSKSTUDIO_IPC_HOST_TEST=<plugin>`: a real plugin loaded out-of-process, 1000 stereo blocks, signal asserted modified. Uses `--vst3`, else the first `~/.vst3/*.vst3`; `SKIP` when there is none. |
 | `perf-suite` | `DUSKSTUDIO_RUN_PERF_TEST=1` across the (rate, buffer, load) matrix, three runs, each row's lowest median held to `tools/perf-ratchet.tsv`. Fails on a row more than 10% and more than 5 us over its recorded value that stays there through up to two more runs, or on one the ratchet does not list. On a host other than the one the ratchet names, the suite runs once and the leg is `SKIP`. Off unless `--perf`; not in CI. See "The perf ratchet" below. |
+| `console-budget` | `scripts/regress/console-budget.sh`: `gui.native_console_bench` with `DUSKSTUDIO_NATIVE_CONSOLE=1` on a 5200 x 1400 private Xvfb and the private null PipeWire graph, two launches, every track playing a tone whose level keeps moving. Each state, the full console at 5120 x 1200, one bank of eight at 1920 x 1200 and the full console with a fader dragged, is held to `tools/console-budget.tsv`, its lowest figure over the runs. Fails on a state over its ceiling, one the budget does not list, or one a run left out. Off unless `--perf`; not in CI. See "The console budget" below. |
 | `rtsan-build`, `rtsan-selftest`, `rtsan-scenarios` | the app built with Clang's RealtimeSanitizer in `build-rtsan/`, then the self-test and `DUSKSTUDIO_RUN_SCENARIOS=all` on it, on the private null PipeWire graph when it starts. Each run leg passes as its plain twin does and adds a failing `rtsan-selftest:reports` or `rtsan-scenarios:reports` row, with the reports printed, when RTSan reported anything `tools/rtsan-suppressions.txt` does not hide. Off unless `--rtsan`; source mode only. See "The RTSan legs" below. |
 | `scenario-fixtures` | every logical fixture the scenarios name resolves under `DUSKSTUDIO_FIXTURE_DIR`; `SKIP` naming the ones that do not. |
 | `scenarios-headless` | `DUSKSTUDIO_RUN_SCENARIOS=all`: the in-app scenario suite. Passes only on exit 0, no `[FAIL]` line, and the terminal `=== scenarios: ` summary - a crash after the last case must not pass on a lucky exit code. Skipped cases go into the leg's note. |
@@ -846,7 +847,7 @@ PipeWire.
 | `bb-gnome-file-drop` | real file drags from a GTK app onto the tape strip in a private headless GNOME session, through Mutter's XWayland relay as on a GNOME desktop: a WAV, a MIDI file and three WAVs at once, each imported through its picker and read back from the autosave. Linux only; `SKIP` without Mutter, XWayland, `dbus-run-session`, xdotool, ImageMagick's `import`, `fusermount3`, or python3 with GTK 4, NumPy and Pillow. See "Scenario legs" below. |
 | `window-activation:launch`, `:covered`, `:minimized`, `:handoff` | the Linux cases of [tests/window_activation_smoke_test.md](../tests/window_activation_smoke_test.md), in a private headless GNOME session as `bb-gnome-file-drop` runs: the app started, then three second launches handing it a session, with a GTK window maximized in front of it, with its window minimized, and over an unsaved edit, where the save prompt must hold the session back until Don't Save. Each passes when Mutter's active window and the X input focus are the app's one window, shown, and the GTK window lost the keyboard and no longer gets the pointer at the app window's centre. Linux only; `SKIP` without Mutter, XWayland, `dbus-run-session`, xdotool, xprop, ImageMagick's `import`, `fusermount3`, or python3 with GTK 4, NumPy and Pillow. A case with no result line fails with the reason the run gave, and a run whose cases all pass but whose session does not end cleanly adds a failed `window-activation:session` row. See "Scenario legs" below. |
 | `bb-x11-drop-input` | XDND drags and a late pointer device against the app on a private bare Xvfb: a drop whose source sends XdndLeave before it answers for the data, a source that never answers, a uri-list holding a comment, a web link and two local WAVs, a link-only drag, and a click from a pointer added after launch, judged from the autosave. Linux only; `SKIP` without Xvfb, xdotool, ImageMagick's `import`, gcc with the libX11, libXi and libXtst headers, or python3 with NumPy and Pillow. See "Scenario legs" below. |
-| `bb-idle-wakeups` | how many times a second each thread of an idle app wakes up, against the ceilings in `tools/idle-wakeup-budget.tsv`: the minimal session on a private Xvfb and the private null PipeWire graph, transport stopped, each thread's voluntary context switches read from `/proc` twice, 10 seconds apart. Fails on a thread name the budget does not list or one over its ceiling. Source mode only, after the scenario legs; `SKIP` without the private null graph. See "Scenario legs" below. |
+| `bb-idle-wakeups` | how many times a second each thread of an idle app wakes up, against the ceilings in `tools/idle-wakeup-budget.tsv`: the minimal session on a private Xvfb and the private null PipeWire graph, transport stopped, each thread's voluntary context switches read from `/proc` twice, 10 seconds apart, once with `DUSKSTUDIO_NATIVE_CONSOLE=1` and once without, both against the same ceilings. Fails on a thread name the budget does not list or one over its ceiling. Source mode only, after the scenario legs; `SKIP` without the private null graph. See "Scenario legs" below. |
 | `scenarios-gui` | `DUSKSTUDIO_RUN_SCENARIOS=gui:<cases>`: the scenarios that need a window, split across several app instances that run at once, each in its own sandbox on its own Xvfb display (half the cores, at most four; `DUSK_REGRESS_GUI_SHARDS=N` overrides, `1` runs them in one instance). Cases are dealt longest first by the times the last run recorded in `~/.cache/dusk-regress/gui-case-ms.tsv`. The leg passes only if every instance reaches its summary line and every case dealt out reports. Enabled by default for `prepush` and package runs; standalone Linux runs need `--gui-scenarios`. |
 | `native-mastering-lists` | `scripts/regress/native-mastering-lists.sh`: every MASTERING list picked from with the compositor's own pointer, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.mastering_real_list_picks` names each click and checks it took: a multiband preset, a limiter Mode, a Phase display, a loudness Target and an Export master preset, a panel list closed by a press on the page, by a press on another panel and, under X11, by a GTK window taking the keyboard (the headless Mutter gives that window no keyboard over a native Wayland client), the Target menu closed by a second press on its picker and by a press on a module dimmed under it, and under X11, where a window out of full screen still says where it is, a compact module picked at a spot over a module, before and after the window is widened under the menu. The scenario suite's own clicks go straight into a panel's widget and never meet the window system, which is what this leg is for. Linux source runs with GUI scenarios; `SKIP` without the shared Wayland embedding APIs, Mutter, XWayland, `dbus-run-session`, or python3 with GTK 4; a failed run keeps its `duskstudio-native-mastering-lists.*` folder. |
 | `native-context-menu` | `scripts/regress/native-context-menu.sh`: the track name menu opened with the compositor's own right button, its Color submenu opened and picked from, the menu closed with Escape, walked with Up, Return and Down to a second colour, and closed with a press outside it, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.context_menu_real_picks` names each press and key and checks it took. Under X11 the window behind the menu gets a copy of every press, and the keys reach whichever of the menu and the window holds the keyboard; the scenario suite's own input goes straight into the menu's widget and meets neither. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`; a failed run keeps its `duskstudio-native-context-menu.*` folder. |
@@ -926,6 +927,42 @@ row: that is a hand edit, and the change says why. `--app <binary>` measures
 another build, `--runs <n>` sets the run count, `--ratchet <file>` judges
 against another file, and `--save <file>` writes this run's values in the
 ratchet's format, for comparing two builds or for the hand edit.
+
+#### The console budget
+
+`console-budget` runs `scripts/regress/console-budget.sh`, which launches the
+app `DUSK_CONSOLE_BUDGET_RUNS` times (default 2) with
+`DUSKSTUDIO_RUN_SCENARIOS=gui:gui.native_console_bench` and
+`DUSKSTUDIO_NATIVE_CONSOLE=1`, in a `sandbox_env` profile on an Xvfb screen of
+5200 x 1400 (`XVFB_SCREEN`) and the private null PipeWire graph. The case, a
+`helper` that only this leg runs, gives every track a region of a tone whose
+level sweeps 30 dB a little more than once a second, routes six tracks to each
+bus, and lets the console draw on demand as it does outside a run. It measures
+three states for six seconds each after a settle: `full`, every strip, bus and
+the master at 5120 x 1200; `bank`, one bank of eight at 1920 x 1200; and
+`interact`, the full console with track 1's fader dragged up and down, a move
+every 16 ms. For each it prints a `CONSOLE-BENCH` line: the frames a second the
+console drew, `frame_ms`, the message thread's CPU time in each frame, the view's
+draw and the GL calls that render it, `view_ms`, the draw alone, `frames_cpu`,
+that thread's share spent in frames, and every thread's CPU time in percent of
+one core read from `/proc/self/task` (`[main]`, `llvmpipe-*`, the DSP pool and
+the rest), with `render` the message thread and llvmpipe together. A state that
+draws two frames a second or fewer fails the case: its meters or its input did
+not move it.
+
+`tools/console-budget.tsv` holds one `state<TAB>ceiling<TAB>rate` record per
+line, the ceilings of decision D9 in `docs/dejuce/g3-console.md` in percent of
+one core and the rate in frames a second: 8 at 30 for `full`, 5 at 30 for
+`bank`, 12 at 60 for `interact`. A state's figure is the message thread's time
+outside the console's frames plus `view_ms` at that rate. The renderer is left
+out: the budgets are a GPU's, and llvmpipe on Xvfb rasterises a 5120-wide frame
+in a few hundred milliseconds of CPU across its threads, so the console draws
+there at five or six frames a second; the table shows `frame_ms`, the frame
+rate and llvmpipe's share beside the figure. The lowest figure over the runs
+counts, since load only adds time. A state over its ceiling fails, as does a
+state the budget does not list or one a run left out. The ceilings are the
+spec's, so the file changes only with it. The figure on a GPU, the console's
+own frames at their real rate, is Marc's bench before the cutover.
 
 A fixture that does not resolve is reported, never passed over.
 `scenario-fixtures` reads the logical fixture table from
@@ -1195,7 +1232,13 @@ the message thread shown as `[main]`, apart from the threads that keep the
 program's name (JUCE's timer thread, Mesa's helpers), with the thread count
 and wake-ups per second, then the total and the CPU time the
 process used over the window. After the window the app gets SIGTERM and must
-quit through the shutdown phases with status 0.
+quit through the shutdown phases with status 0. The leg does all of this twice,
+first with `DUSKSTUDIO_NATIVE_CONSOLE=1`, where the native console shows in
+the Recording stage the app opens on, then with the JUCE console, and both
+runs answer to the same budget. The native console at rest draws only its
+safety frame, every two seconds (`DuskPanelView::frameFloor()`): on Xvfb each
+frame wakes every llvmpipe thread, about 23 wake-ups, and a frame a second took
+the run past the `llvmpipe-*` ceiling.
 
 `tools/idle-wakeup-budget.tsv` holds one `thread-name<TAB>ceiling` record per
 line, the idiom of `tools/juce-allowlist.txt`. A ceiling is wake-ups per second,
@@ -1212,7 +1255,9 @@ drives; the table shows it as the `non-device` row, and `--update` lowers it
 like any other ceiling. `bash scripts/regress/idle-wakeups.sh --update` lowers each
 ceiling to the run plus headroom and drops names that did not run, and exits
 3 without touching the budget when a thread ended inside the window, since
-that sample cannot say whether its name still runs; it never raises a ceiling
+that sample cannot say whether its name still runs. It updates from the JUCE
+console's run, lowers no ceiling below what the native console's run needs,
+and keeps a name only that run had; it never raises a ceiling
 or adds a name, so that is a hand edit, seen in review like an
 allowlist addition. `--app <binary>` measures another build, and `--tsv <file>`
 writes the rows for comparing runs. Wake-ups are counts, not times, so a

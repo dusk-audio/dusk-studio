@@ -13,8 +13,11 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <vector>
 
 // One channel strip of the native console: its body, its name and the controls
 // every strip carries, with three slots the EQ, COMP and AUX sections fill. The
@@ -24,6 +27,30 @@ namespace duskstudio::console
 // Where the last frame drew each control, by its ConsoleSemantics id, in console
 // design pixels.
 using ControlBounds = std::unordered_map<std::string, Rect>;
+
+// Channel strips report the same controls on most frames. Retain their storage
+// across frames and build full node IDs only for the accessibility bridge.
+class ChannelControlBounds
+{
+public:
+    void beginFrame() noexcept;
+    void record (int track, std::string_view control, Rect rect);
+    std::optional<Rect> find (std::string_view id) const noexcept;
+    void appendTo (ControlBounds& bounds) const;
+
+private:
+    struct Entry
+    {
+        std::string control;
+        Rect rect;
+    };
+    struct TrackBounds
+    {
+        std::vector<Entry> entries;
+        std::size_t used = 0;
+    };
+    std::array<TrackBounds, SessionLayout::kNumTracks> tracks;
+};
 
 using FaderScaleTicks = std::array<DuskWidgets::FaderTick, kFaderScaleDb.size()>;
 
@@ -49,6 +76,7 @@ struct ConsoleFrame
     bool interactive = true; // false while a surface covers the console
     // Opens a strip's name for typing from a menu, which can outlive the frame.
     std::function<void (int track)> rename;
+    ChannelControlBounds* channelBounds = nullptr;
 
     ImVec2 toWindow (float x, float y) const noexcept { return { origin.x + x * scale, origin.y + y * scale }; }
     // The pointer, in console design pixels.
@@ -75,8 +103,7 @@ struct StripContext
     ImVec2 topLeft (const Rect& r) const noexcept;
     ImVec2 bottomRight (const Rect& r) const noexcept;
     // Records where the control went, for scenarios and accessibility.
-    void note (const std::string& control, const Rect& r) const;
-    std::string id (const std::string& control) const;
+    void note (std::string_view control, const Rect& r) const;
     void showMenu (dusk::MenuModel menu) const;
 };
 

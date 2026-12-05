@@ -38,8 +38,10 @@ public:
     // Every key goes on to the shell whole, the console's own bindings included.
     bool claimsShortcut (imgui::ShellShortcut) const override { return true; }
     std::optional<std::uint64_t> liveStamp() override;
-    // The stamp folds in everything the console draws.
-    std::chrono::milliseconds frameFloor() const override { return std::chrono::milliseconds (1000); }
+    // The stamp folds in everything the console draws. Under llvmpipe each frame wakes
+    // every raster thread, about 23 wake-ups, so a 1 s floor took the idle app past
+    // its llvmpipe ceiling in tools/idle-wakeup-budget.tsv.
+    std::chrono::milliseconds frameFloor() const override { return std::chrono::milliseconds (2000); }
     void draw (DuskWidgets::Context& ctx, ImVec2 origin, ImVec2 size) override;
     bool capturesKeyboard() const override;
     void sessionReplaced() override;
@@ -98,6 +100,7 @@ private:
     MasterStripView masterStrip;
     TapeModule* tapeModule = nullptr;
     ControlBounds drawn;
+    ChannelControlBounds channelBounds;
     DuskWidgets::EntryState entry;
     ConsoleAccessibility* accessibility = nullptr;
     bool pressOpen = false, pressDown = false, pressCovered = false;

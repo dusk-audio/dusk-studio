@@ -28,11 +28,27 @@
 #include <utility>
 #include <vector>
 
+#if ! defined (_WIN32)
+ #include <time.h>
+#endif
+
 namespace duskstudio::imgui
 {
 namespace
 {
 namespace dw = DuskWidgets;
+
+// The calling thread's CPU time; zero where the platform has no such clock.
+std::chrono::nanoseconds threadCpuTime() noexcept
+{
+   #if defined (_WIN32)
+    return {};
+   #else
+    timespec now {};
+    if (clock_gettime (CLOCK_THREAD_CPUTIME_ID, &now) != 0) return {};
+    return std::chrono::seconds (now.tv_sec) + std::chrono::nanoseconds (now.tv_nsec);
+   #endif
+}
 
 // EmbeddedModal's Backdrop, in the framework's colour order. A ported panel has to
 // land in the same plate the JUCE modals draw, or the family stops reading as one.
@@ -899,7 +915,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                     Drawing() { ++panelFramesDrawing; }
                     ~Drawing() { --panelFramesDrawing; }
                 } drawing;
+                const auto cpuBefore = threadCpuTime();
                 DGL::ImGuiTopLevelWidget::onDisplay();
+                owner.frameCpu += threadCpuTime() - cpuBefore;
             }
             drawnAt = std::chrono::steady_clock::now();
             framesOwed = std::max (0, framesOwed - 1);
@@ -1212,7 +1230,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                            std::max (1.0f, height - margin * 2.0f));
 
         const ScopedPanelFontFallback fallback (view->marksMissingGlyphs() ? &fontFallback : nullptr);
+        const auto cpuBefore = threadCpuTime();
         view->draw (ctx, bodyTl, body);
+        viewCpu += threadCpuTime() - cpuBefore;
         dw::drawDragBubble (ctx);
         if (const float dim = coverDim(); dim > 0.0f)
             ImGui::GetForegroundDrawList()->AddRectFilled (ImVec2 (0.0f, 0.0f), ImVec2 (width, height),
@@ -1365,6 +1385,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         return view != nullptr ? std::max (kFrameFloor, view->frameFloor()) : kFrameFloor;
     }
     std::uint64_t completedFrames = 0;
+    std::chrono::nanoseconds frameCpu {}, viewCpu {};
     bool framesPausedForScenario = false;
     bool paced = true;
     std::string logTag;
@@ -1700,6 +1721,10 @@ bool DuskPanelWindow::hasKeyboardForScenario() const noexcept
 std::uint64_t DuskPanelWindow::completedFramesForScenario() const noexcept
 {
     return impl->completedFrames;
+}
+DuskPanelWindow::FrameCpu DuskPanelWindow::frameCpuForScenario() const noexcept
+{
+    return { impl->frameCpu, impl->viewCpu };
 }
 std::uint64_t DuskPanelWindow::observeFramesForScenario() noexcept
 {
