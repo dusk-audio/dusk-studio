@@ -257,6 +257,35 @@ TEST_CASE ("Console accessibility presses a bus's name, editors and automation a
     CHECK (rig.act ("bus.4.name", a11y::Action::press) == a11y::ActionResult::unknownNode);
 }
 
+TEST_CASE ("Console accessibility reaches every compressor's editor and COMP menu", "[a11y][console][comp]")
+{
+    Rig rig;
+    REQUIRE (rig.act ("track.3.comp.editor", a11y::Action::press) == a11y::ActionResult::done);
+    REQUIRE (rig.editors.size() == 1);
+    CHECK (rig.editors[0] == EditorRef { EditorKind::channelComp, 3 });
+
+    REQUIRE (rig.act ("track.3.comp", a11y::Action::showMenu) == a11y::ActionResult::done);
+    const auto* vca = rig.lastMenu.findText ("VCA - clean, predictable");
+    REQUIRE (vca != nullptr);
+    REQUIRE (rig.lastMenu.trigger (vca->id));
+    CHECK (rig.session->track (3).strip.compMode.load() == 2);
+
+    REQUIRE (rig.act ("track.3.comp.vcaThreshold", a11y::Action::showMenu) == a11y::ActionResult::done);
+    CHECK (rig.lastMenu.findText ("MIDI Learn (this track)...") != nullptr);
+    REQUIRE (rig.act ("track.3.gr", a11y::Action::showMenu) == a11y::ActionResult::done);
+    REQUIRE (rig.lastMenu.trigger (midilearn::kLearnMenuLearn));
+    CHECK (rig.session->midiLearnPending.load() == packLearnTarget (MidiBindingTarget::TrackCompThresh, 3));
+
+    for (const char* id : { "bus.2.comp", "master.comp" })
+    {
+        INFO (id);
+        REQUIRE (rig.act (id, a11y::Action::showMenu) == a11y::ActionResult::done);
+        CHECK (rig.lastMenu.findText ("Reset comp") != nullptr);
+        CHECK (rig.lastMenu.findText ("Open editor...") != nullptr);
+        CHECK (rig.lastMenu.findText ("VCA - clean, predictable") == nullptr);
+    }
+}
+
 TEST_CASE ("Console accessibility opens a bus's menus as a right-click does", "[a11y][console]")
 {
     Rig rig;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ConsoleEditors.h"
+#include "ValueText.h"
 
 #include <cstdint>
 #include <functional>
@@ -72,5 +73,7 @@ struct StripServices
     std::function<bool (EditorRef editor)> editorOpen;
     // The rate the strip EQs run at: the device's rate times Effect Oversampling.
     std::function<double()> eqRate;
+    // The compressor plug-in's own text for a value, and its reading of typed text.
+    valuetext::CompText compText;
 };
 } // namespace duskstudio::console

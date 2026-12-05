@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "engine/CompModeMap.h"
 #include "ui/BankMapping.h"
 #include "ui/ConsoleLayout.h"
 #include "ui/console/CompFacePalette.h"
@@ -11,7 +12,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -237,6 +240,93 @@ TEST_CASE ("Console model: the compressor needle follows the face, the bypass an
     CHECK (compNeedleStep (CompressorFace::fet, true, -12.0f, -12.0f) == 0);
     CHECK (compNeedleStep (CompressorFace::bus, false, -4.0f)
            == (int) std::lround (kCompNeedleSteps * compressorNeedlePosition (CompressorFace::bus, 4.0f)));
+}
+
+TEST_CASE ("Console model: the gain reduction column's ballistics, gate and rest", "[console][model][comp]")
+{
+    GrColumn column;
+    column.step (-10.0f, -6.0f, true);
+    CHECK_THAT (column.inputDb, WithinAbs (-10.0, 1.0e-6));
+    CHECK_THAT (column.grDb, WithinAbs (-6.0, 1.0e-6));
+
+    SECTION ("a falling input releases at 0.15 a step, a falling reduction at 0.18")
+    {
+        column.step (-30.0f, 0.0f, true);
+        CHECK_THAT (column.inputDb, WithinAbs (-13.0, 1.0e-5));
+        CHECK_THAT (column.grDb, WithinAbs (-4.92, 1.0e-5));
+        column.step (-30.0f, -9.0f, true);
+        CHECK_THAT (column.grDb, WithinAbs (-9.0, 1.0e-6));
+    }
+    SECTION ("an input that has released below -50 dB, or a bypass, rests the column")
+    {
+        GrColumn quiet;
+        quiet.step (-60.0f, -6.0f, true);
+        CHECK_THAT (quiet.grDb, WithinAbs (0.0, 1.0e-9));
+        column.step (-10.0f, -6.0f, false);
+        CHECK_THAT (column.grDb, WithinAbs (0.0, 1.0e-9));
+    }
+    SECTION ("a reduction released past -0.05 dB snaps to rest")
+    {
+        GrColumn resting;
+        resting.step (-10.0f, -0.06f, true);
+        CHECK_THAT (resting.grDb, WithinAbs (-0.06, 1.0e-6));
+        resting.step (-10.0f, 0.0f, true);
+        CHECK_THAT (resting.grDb, WithinAbs (0.0, 1.0e-9));
+    }
+    SECTION ("a non-finite input reads as -100 dB, a non-finite reduction as none")
+    {
+        column.step (std::numeric_limits<float>::infinity(), -6.0f, true);
+        CHECK_THAT (column.inputDb, WithinAbs (-23.5, 1.0e-5));
+        column.step (-10.0f, std::numeric_limits<float>::quiet_NaN(), true);
+        CHECK_THAT (column.grDb, WithinAbs (0.0, 1.0e-9));
+    }
+}
+
+TEST_CASE ("Console model: the VCA jewels read the plug-in's input against the threshold while the VCA is in",
+           "[console][model][comp]")
+{
+    Rig rig;
+    auto& strip = rig.session->track (1).strip;
+    strip.compMode.store (comp::kVcaMode);
+    strip.compEnabled.store (true);
+    strip.comp.set (CompParamId::VcaThreshold, -27.0f);
+    std::optional<float> input;
+    const auto& shown = rig.model.channel (1);
+
+    rig.tick();
+    CHECK_FALSE (shown.vcaAboveThreshold.has_value());
+
+    ConsoleHooks hooks;
+    hooks.needles.vcaInput = [&input] (int track) { return track == 1 ? input : std::nullopt; };
+    rig.controller.setHooks (std::move (hooks));
+    rig.tick();
+    CHECK_FALSE (shown.vcaAboveThreshold.has_value());
+
+    input = -20.0f;
+    rig.tick();
+    REQUIRE (shown.vcaAboveThreshold.has_value());
+    CHECK (*shown.vcaAboveThreshold);
+    input = -27.0f;
+    rig.tick();
+    CHECK (shown.vcaAboveThreshold.value_or (false));
+    input = -30.0f;
+    rig.tick();
+    REQUIRE (shown.vcaAboveThreshold.has_value());
+    CHECK_FALSE (*shown.vcaAboveThreshold);
+
+    input = std::numeric_limits<float>::quiet_NaN();
+    rig.tick();
+    CHECK_FALSE (shown.vcaAboveThreshold.has_value());
+
+    input = -20.0f;
+    strip.compEnabled.store (false);
+    rig.tick();
+    CHECK_FALSE (shown.vcaAboveThreshold.has_value());
+
+    strip.compEnabled.store (true);
+    strip.compMode.store (comp::kFetMode);
+    rig.tick();
+    CHECK_FALSE (shown.vcaAboveThreshold.has_value());
 }
 
 TEST_CASE ("Console model: a bus VU rises on the IEC law and settles on its reading", "[console][model]")

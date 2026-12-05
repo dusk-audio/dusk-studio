@@ -1,5 +1,7 @@
 #include "ConsoleParameters.h"
 
+#include "../../engine/CompModeMap.h"
+
 #if DUSKSTUDIO_HAS_DUSK_DSP
  #include "../../session/ChannelDigitalControls.h"
 #endif
@@ -46,6 +48,18 @@ auto busBandGain (Bus& bus, int band) noexcept -> decltype (&bus.eqLfGainDb)
 bool validCompParam (int sub) noexcept
 {
     return sub >= 0 && sub < (int) kCompParamCount;
+}
+
+bool resetComp (CompParams& comp, CompStage stage, int sub) noexcept
+{
+    if (sub == -1)
+    {
+        comp.resetToDefaults (stage);
+        return true;
+    }
+    if (! validCompParam (sub)) return false;
+    comp.set ((CompParamId) sub, compParamSpec ((CompParamId) sub).hostDefault);
+    return true;
 }
 
 bool channelBell (const ChannelStripParams& strip, bool high) noexcept
@@ -339,6 +353,17 @@ bool applyParameter (Session& session, const Parameter& p, float amount, const T
             if (id != CompParamId::OptoLimit || on) strip.armComp();
             return true;
         }
+        case Kind::compMode:
+        {
+            const int mode = (int) std::lround (amount);
+            if (! track || mode < comp::kOptoMode || mode > comp::kVcaMode) return false;
+            auto& strip = session.track (p.index).strip;
+            strip.compMode.store (mode, kRelaxed);
+            strip.compModePicked.store (true, kRelaxed);
+            return true;
+        }
+        case Kind::compReset:
+            return track && resetComp (session.track (p.index).strip.comp, CompStage::Strip, p.sub);
         case Kind::inputMonitor:
             if (! track) return false;
             session.track (p.index).inputMonitor.store (on, kRelaxed);
@@ -396,6 +421,8 @@ bool applyParameter (Session& session, const Parameter& p, float amount, const T
                 strip.compEnabled.store (true, std::memory_order_release);
             return true;
         }
+        case Kind::busCompReset:
+            return bus && resetComp (session.bus (p.index).strip.comp, CompStage::Bus, p.sub);
         case Kind::busEqReset:
         {
             if (! bus) return false;
@@ -428,6 +455,8 @@ bool applyParameter (Session& session, const Parameter& p, float amount, const T
             if ((CompParamId) p.sub == CompParamId::BusThreshold)
                 session.master().compEnabled.store (true, kRelaxed);
             return true;
+        case Kind::masterCompReset:
+            return resetComp (session.master().comp, CompStage::Bus, p.sub);
         case Kind::masterEqEnabled:
             session.master().eqEnabled.store (on, kRelaxed);
             return true;
@@ -505,6 +534,8 @@ float readParameter (const Session& session, const Parameter& p, const TapeBindi
         case Kind::eqReset: return 0.0f;
         case Kind::compEnabled: return flag (s.track (p.index).strip.compEnabled.load (kRelaxed));
         case Kind::compParam: return validCompParam (p.sub) ? s.track (p.index).strip.comp.get ((CompParamId) p.sub) : 0.0f;
+        case Kind::compMode: return (float) comp::compModeOf (s.track (p.index).strip);
+        case Kind::compReset: return 0.0f;
         case Kind::inputMonitor: return flag (s.track (p.index).inputMonitor.load (kRelaxed));
         case Kind::printEffects: return flag (s.track (p.index).printEffects.load (kRelaxed));
         case Kind::phaseInvert: return flag (s.track (p.index).strip.phaseInvert.load (kRelaxed));
@@ -527,11 +558,13 @@ float readParameter (const Session& session, const Parameter& p, const TapeBindi
         case Kind::busEqEnabled: return flag (s.bus (p.index).strip.eqEnabled.load (kRelaxed));
         case Kind::busCompEnabled: return flag (s.bus (p.index).strip.compEnabled.load (kRelaxed));
         case Kind::busCompParam: return validCompParam (p.sub) ? s.bus (p.index).strip.comp.get ((CompParamId) p.sub) : 0.0f;
+        case Kind::busCompReset: return 0.0f;
         case Kind::busEqReset: return 0.0f;
         case Kind::busSolo: return flag (s.bus (p.index).strip.solo.load (kRelaxed));
         case Kind::busAutomationMode: return (float) s.bus (p.index).strip.automationMode.load (kRelaxed);
         case Kind::masterCompEnabled: return flag (s.master().compEnabled.load (kRelaxed));
         case Kind::masterCompParam: return validCompParam (p.sub) ? s.master().comp.get ((CompParamId) p.sub) : 0.0f;
+        case Kind::masterCompReset: return 0.0f;
         case Kind::masterEqEnabled: return flag (s.master().eqEnabled.load (kRelaxed));
         case Kind::masterMono: return flag (s.master().monoSum.load (kRelaxed));
         case Kind::masterAutomationMode: return (float) s.master().automationMode.load (kRelaxed);

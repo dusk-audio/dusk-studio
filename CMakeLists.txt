@@ -1123,6 +1123,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_console_bus.cpp
     src/ui/scenario/cases/gui_console_editors.cpp
     src/ui/scenario/cases/gui_console_master.cpp
+    src/ui/scenario/cases/gui_console_comp.cpp
     src/ui/scenario/cases/gui_console_native.cpp
     src/ui/scenario/cases/gui_console_real_input.cpp
     src/ui/scenario/cases/gui_console_sends.cpp
@@ -1191,6 +1192,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/console/ConsoleAccessibility.cpp
         src/ui/console/ChannelStripView.cpp
         src/ui/console/SendsSection.cpp
+        src/ui/console/CompSection.cpp
         src/ui/console/EqSection.cpp
         src/ui/console/BusStripView.cpp
         src/ui/console/AuxReturnView.cpp

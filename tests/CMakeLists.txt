@@ -539,6 +539,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         imgui_console_sends.cpp
         imgui_mastering_page.cpp
         imgui_render_progress.cpp
+        imgui_console_comp.cpp
         imgui_console_eq.cpp
         imgui_console_bus.cpp
         imgui_aux_columns.cpp
@@ -564,6 +565,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         ${CMAKE_SOURCE_DIR}/src/ui/console/AuxReturnView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/AuxSourcesView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelMeasure.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/CompSection.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/EqSection.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/DuskTheme.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelControls.cpp

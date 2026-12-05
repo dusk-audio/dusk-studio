@@ -100,6 +100,7 @@ ConsoleAccessibility::ConsoleAccessibility (Session& s, const ConsoleModel& m, C
     SemanticsHooks hooks;
     hooks.press = [this] (const std::string& id) { return press (id); };
     hooks.showMenu = [this] (const std::string& id) { return showMenu (id); };
+    hooks.compText = st.compText;
     producer.setHooks (std::move (hooks));
 }
 
@@ -263,6 +264,7 @@ bool ConsoleAccessibility::press (const std::string& id)
         return false;
     }
     if (name == "aux.editor") return toggle (EditorKind::channelSends);
+    if (name == "comp.editor") return toggle (EditorKind::channelComp);
     if (! strips.press) return false;
     if (name == "arm") return strips.press (index, StripPress::arm);
     if (name == "io") return strips.press (index, StripPress::io);
@@ -297,6 +299,7 @@ dusk::MenuModel ConsoleAccessibility::busMenu (int bus, const std::string& name)
     const auto learn = [&] (MidiBindingTarget target) { return menus::learnMenu (session, target, bus); };
     if (name == "name") return menus::busNameMenu (strips, bus);
     if (name == "eq") return menus::busEqSectionMenu (controller, strips, bus);
+    if (name == "comp") return menus::busCompMenu (controller, strips, bus);
     if (name == "automation")
     {
         const int mode = std::clamp (session.bus (bus).strip.automationMode.load (std::memory_order_relaxed), 0, 3);
@@ -319,6 +322,7 @@ dusk::MenuModel ConsoleAccessibility::busMenu (int bus, const std::string& name)
 dusk::MenuModel ConsoleAccessibility::masterMenu (const std::string& name)
 {
     if (name == "eq") return menus::masterEqSectionMenu (controller, strips);
+    if (name == "comp") return menus::masterCompMenu (controller, strips);
     if (name == "tape") return menus::tapeSectionMenu (strips);
     if (name == "tape.speed") return menus::tapeSpeedMenu (session, controller);
     if (name == "automation")
@@ -372,6 +376,11 @@ dusk::MenuModel ConsoleAccessibility::trackMenu (int track, const std::string& n
     if (name == "solo") return learn (MidiBindingTarget::TrackSolo);
     if (name == "arm") return learn (MidiBindingTarget::TrackArm);
     if (name == "eq.hpf") return learn (MidiBindingTarget::TrackHpfFreq);
+    if (name == "comp") return menus::channelCompMenu (session, controller, strips, track);
+    if (name == "comp.peakReduction" || name == "comp.fetInput" || name == "comp.vcaThreshold" || name == "gr")
+        return learn (MidiBindingTarget::TrackCompThresh);
+    if (name == "comp.optoGain" || name == "comp.fetOutput" || name == "comp.vcaOutput")
+        return learn (MidiBindingTarget::TrackCompMakeup);
     if (name.rfind ("aux.send", 0) == 0)
     {
         const int send = std::atoi (name.c_str() + 8) - 1;

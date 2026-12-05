@@ -58,13 +58,6 @@ Rect compHeaderBounds (const Rect& plate) noexcept
     return plate.reduced (kCompHeaderInsetX, kCompHeaderInsetY).withHeight (kCompHeaderHeight);
 }
 
-Rect compMeterGlassBounds (const Rect& plate) noexcept
-{
-    const auto slot = plate.reduced (kCompMeterInsetX, 0).withY (plate.y + kCompMeterSlotTop).withHeight (kCompMeterSlotHeight);
-    const int width = std::min (slot.w, kCompMeterWidth);
-    return slot.withSizeKeepingCentre (width, compMeterHeightForWidth (width));
-}
-
 Rect compControlCell (const Rect& plate, int column, int columns) noexcept
 {
     const auto row = plate.reduced (kCompControlInsetX, 0).withY (plate.y + kCompControlRowTop).withHeight (kCompControlRowHeight);
@@ -73,9 +66,12 @@ Rect compControlCell (const Rect& plate, int column, int columns) noexcept
     return { row.x + start, row.y, end - start, row.h };
 }
 
-Rect compFooter (const Rect& plate) noexcept
+constexpr int kCompKeyWidth = 14;
+
+Rect compKeyBounds (const Rect& plate) noexcept
 {
-    return plate.reduced (kCompFooterInsetX, 0).withY (plate.y + kCompFooterTop).withHeight (kCompFooterHeight);
+    auto row = compFooterBounds (plate);
+    return row.removeFromRight (std::min (kCompKeyWidth, row.w));
 }
 
 // Every face knob but the ratio bank has a 10 px value box under its dial.
@@ -89,7 +85,7 @@ KnobCell compKnob (Rect cell, int captionHeight = kCompCaptionHeight) noexcept
 
 KnobCell compRatio (const Rect& plate) noexcept
 {
-    auto row = compFooter (plate);
+    auto row = compFooterBounds (plate);
     KnobCell out;
     out.label = row.removeFromLeft (kCompRatioLabelWidth);
     out.knob = row;
@@ -236,6 +232,7 @@ void layoutChannelComp (const ChannelLayoutInput& in, ChannelLayout& out)
 {
     const auto& plate = out.compArea;
     out.compHeader = compHeaderBounds (plate);
+    out.compKey = compKeyBounds (plate);
     out.narrowCaptions = plate.w < 132;
     if (in.compMode == 0)
     {
@@ -397,6 +394,18 @@ void layoutChannelFader (Rect area, const ChannelLayoutInput& in, ChannelLayout&
 }
 } // namespace
 
+Rect compMeterGlassBounds (const Rect& plate) noexcept
+{
+    const auto slot = plate.reduced (kCompMeterInsetX, 0).withY (plate.y + kCompMeterSlotTop).withHeight (kCompMeterSlotHeight);
+    const int width = std::min (slot.w, kCompMeterWidth);
+    return slot.withSizeKeepingCentre (width, compMeterHeightForWidth (width));
+}
+
+Rect compFooterBounds (const Rect& plate) noexcept
+{
+    return plate.reduced (kCompFooterInsetX, 0).withY (plate.y + kCompFooterTop).withHeight (kCompFooterHeight);
+}
+
 ChannelLayout layoutChannel (const ChannelLayoutInput& in)
 {
     ChannelLayout out;
@@ -497,6 +506,7 @@ BusLayout layoutBus (const BusLayoutInput& in)
 
         out.compArea = area.removeFromTop (kCompFaceHeight);
         layoutOutputComp (out.compArea, out.compHeader, out.threshold, out.attack, out.release, out.makeup, out.ratio);
+        out.compKey = compKeyBounds (out.compArea);
         area.removeFromTop (3);
     }
 
@@ -657,6 +667,7 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
 
         out.compArea = area.removeFromTop (kCompFaceHeight);
         layoutOutputComp (out.compArea, out.compHeader, out.threshold, out.attack, out.release, out.makeup, out.ratio);
+        out.compKey = compKeyBounds (out.compArea);
         area.removeFromTop (6);
     }
 

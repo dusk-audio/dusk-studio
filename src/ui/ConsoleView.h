@@ -204,6 +204,9 @@ private:
     // A click on the insert slot opens the built-in unit's editor, not the hosted
     // plug-in's.
     bool insertOpensUnit (int track) const;
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    void* channelCompressor (int track);
+   #endif
     // Runs after the console's frame, unless the console has gone by then.
     void later (std::function<void()> work);
     void syncSurface();

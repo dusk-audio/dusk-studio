@@ -44,8 +44,29 @@ void sampleOutput (OutputDisplay& out, float peakL, float peakR, const std::atom
     out.grDb = grDb;
     out.grTenths = compReductionTenths (out.compBypassed, grDb);
     out.needleStep = compNeedleStep (CompressorFace::bus, out.compBypassed, grDb, needleDb);
+    out.grColumn.step (std::max (peakL, peakR), grDb, compEnabled);
 }
 } // namespace
+
+void GrColumn::step (float input, float reduction, bool engaged) noexcept
+{
+    static constexpr float kSilenceDb = -50.0f;
+    static constexpr float kInputRelease = 0.15f;
+    static constexpr float kReductionRelease = 0.18f;
+    static constexpr float kRestDb = -0.05f;
+
+    if (! std::isfinite (input)) input = -100.0f;
+    if (input > inputDb) inputDb = input;
+    else inputDb += (input - inputDb) * kInputRelease;
+
+    if (! engaged || inputDb < kSilenceDb || ! std::isfinite (reduction))
+        grDb = 0.0f;
+    else if (reduction < grDb)
+        grDb = reduction;
+    else
+        grDb += (reduction - grDb) * kReductionRelease;
+    if (grDb > kRestDb) grDb = 0.0f;
+}
 
 int ConsoleModel::pageCount() const noexcept
 {
@@ -105,6 +126,11 @@ void ConsoleModel::sampleChannel (int track, const Track& source, Clock::time_po
     shown.grTenths = compReductionTenths (shown.compBypassed, shown.grDb);
     const auto needleDb = readings.channel ? readings.channel (track, shown.compFace) : std::nullopt;
     shown.needleStep = compNeedleStep (shown.compFace, shown.compBypassed, shown.grDb, needleDb);
+    shown.grColumn.step (source.meterInputDb.load (kRelaxed), shown.grDb, ! shown.compBypassed);
+    shown.vcaAboveThreshold.reset();
+    if (! shown.compBypassed && shown.compFace == CompressorFace::vca && readings.vcaInput)
+        if (const auto input = readings.vcaInput (track); input && std::isfinite (*input))
+            shown.vcaAboveThreshold = *input >= strip.comp.get (CompParamId::VcaThreshold);
 
     shown.faderDb = strip.liveFaderDb.load (kRelaxed);
     shown.pan = strip.livePan.load (kRelaxed);

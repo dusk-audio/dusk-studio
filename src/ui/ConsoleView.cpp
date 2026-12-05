@@ -6,6 +6,7 @@
 #include "NativeEditorEmbedScale.h"
 #include "console/ConsoleMenus.h"
 #include "console/StripLayout.h"
+#include "CompressorNeedle.h"
 #include "../dsp/MasterTape.h"
 #include "../engine/builtin/DafPlugin.h"
 #include "../session/ParamEditAction.h"
@@ -34,8 +35,24 @@ public:
 #include <string>
 #include <utility>
 
+#if DUSKSTUDIO_HAS_DUSK_DSP
+DUSK_ACCESS_DECL (float, multiCompGetInputLevel);
+#endif
+
 namespace duskstudio
 {
+#if DUSKSTUDIO_HAS_DUSK_DSP
+// The Multi-Comp 2 a track's face reads: the one its strip last ran, or before it
+// has run, the one the track's width calls for.
+void* ConsoleView::channelCompressor (int track)
+{
+    const auto& source = sessionRef.track (track);
+    const bool stereo = source.mode.load (std::memory_order_relaxed) != (int) Track::Mode::Mono
+                     || source.frozen.load (std::memory_order_relaxed);
+    return builtin::multiComp2Instance (engineRef.getChannelStrip (track).getEditorCompressor (stereo).plugin());
+}
+#endif
+
 void ConsoleView::dropAllPluginEditors (NativeEditorTeardown teardown)
 {
     for (auto& strip : strips)
@@ -122,6 +139,28 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
     hooks.needles.tapeRecord = [this]
     {
         return builtin::tapeMachineInputVu (engineRef.getMasterBus().getTape().plugin());
+    };
+    hooks.needles.channel = [this] (int track, CompressorFace face)
+    {
+        return readCompressorNeedle (face, channelCompressor (track));
+    };
+    hooks.needles.bus = [this] (int bus)
+    {
+        return readCompressorNeedle (CompressorFace::bus,
+                                     builtin::multiComp2Instance (engineRef.getBusStrip (bus).getCompressor().plugin()));
+    };
+    hooks.needles.master = [this]
+    {
+        return readCompressorNeedle (CompressorFace::bus,
+                                     builtin::multiComp2Instance (engineRef.getMasterBus().getCompressor().plugin()));
+    };
+    hooks.needles.vcaInput = [this] (int track) -> std::optional<float>
+    {
+        auto* instance = channelCompressor (track);
+        if (instance == nullptr || multiCompGetInputLevel == nullptr
+            || engineRef.getChannelStrip (track).compressorRunWidth() == 0)
+            return std::nullopt;
+        return multiCompGetInputLevel (instance);
     };
    #endif
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -289,6 +328,14 @@ console::StripServices ConsoleView::makeStripServices()
     services.eqRate = [this]
     {
         return engineRef.getTimelineSampleRate() * sessionRef.oversamplingFactor.load (std::memory_order_relaxed);
+    };
+    services.compText.text = [this] (CompStage stage, CompParamId id, float value)
+    {
+        return engineRef.compValueText (stage, id, value);
+    };
+    services.compText.parse = [this] (CompStage stage, CompParamId id, const std::string& text, float& value)
+    {
+        return engineRef.compValueFromText (stage, id, text, value);
     };
     return services;
 }

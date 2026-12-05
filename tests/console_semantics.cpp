@@ -103,6 +103,60 @@ TEST_CASE ("Console semantics: every strip on every page has its controls, by st
     CHECK (titles.count ("Open EQ editor") > 0);
 }
 
+TEST_CASE ("Console semantics: each compressor face has its own controls, by stable id", "[console][semantics][comp]")
+{
+    Rig rig;
+    const auto ids = [&rig]
+    {
+        std::set<std::string> out;
+        for (const auto& node : rig.semantics.nodes())
+            if (node.id.rfind ("track.0.comp.", 0) == 0) out.insert (node.id);
+        return out;
+    };
+    const std::set<std::string> header { "track.0.comp.enabled", "track.0.comp.editor" };
+    const auto with = [&header] (std::set<std::string> controls)
+    {
+        controls.insert (header.begin(), header.end());
+        return controls;
+    };
+    auto& strip = rig.session->track (0).strip;
+    strip.compMode.store (0);
+    CHECK (ids() == with ({ "track.0.comp.peakReduction", "track.0.comp.optoGain", "track.0.comp.limit" }));
+    strip.compMode.store (1);
+    CHECK (ids() == with ({ "track.0.comp.fetInput", "track.0.comp.fetAttack", "track.0.comp.fetRelease",
+                            "track.0.comp.fetOutput", "track.0.comp.fetRatio" }));
+    strip.compMode.store (2);
+    CHECK (ids() == with ({ "track.0.comp.vcaThreshold", "track.0.comp.vcaCompression", "track.0.comp.vcaOutput" }));
+    CHECK (rig.node ("Track 1 VCA threshold").id == "track.0.comp.vcaThreshold");
+    CHECK (rig.node ("Bus 1 compressor threshold").id == "bus.0.comp.threshold");
+    CHECK (rig.node ("Master compressor threshold").id == "master.comp.threshold");
+    CHECK (rig.node ("Master gain reduction").id == "master.gr");
+
+    // A menu is offered where a right-click opens one: MIDI learn on the controls
+    // that learn the threshold or the makeup, and on a channel's gain reduction.
+    const auto menuOffered = [&rig] (int mode, const std::string& id)
+    {
+        rig.session->track (0).strip.compMode.store (mode);
+        for (const auto& node : rig.semantics.nodes())
+            if (node.id == id) return (node.actions & (unsigned) Action::showMenu) != 0;
+        FAIL ("no node " << id);
+        return false;
+    };
+    for (const char* id : { "peakReduction", "optoGain" })
+        CHECK (menuOffered (0, std::string ("track.0.comp.") + id));
+    for (const char* id : { "fetInput", "fetOutput" })
+        CHECK (menuOffered (1, std::string ("track.0.comp.") + id));
+    for (const char* id : { "fetAttack", "fetRelease", "fetRatio" })
+        CHECK_FALSE (menuOffered (1, std::string ("track.0.comp.") + id));
+    for (const char* id : { "vcaThreshold", "vcaOutput" })
+        CHECK (menuOffered (2, std::string ("track.0.comp.") + id));
+    CHECK_FALSE (menuOffered (2, "track.0.comp.vcaCompression"));
+    CHECK (menuOffered (2, "track.0.gr"));
+    for (const char* id : { "bus.0.comp.threshold", "bus.0.comp.attack", "bus.0.comp.release", "bus.0.comp.makeup",
+                            "master.comp.threshold", "master.comp.makeup", "bus.0.gr", "master.gr" })
+        CHECK_FALSE (menuOffered (0, id));
+}
+
 TEST_CASE ("Console semantics: values read as the strip shows them", "[console][semantics]")
 {
     Rig rig;

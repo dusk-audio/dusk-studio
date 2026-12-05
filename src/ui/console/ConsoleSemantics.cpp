@@ -208,9 +208,11 @@ public:
                     actions);
     }
 
-    void meter (std::string id, std::string parent, std::string title, std::string help, double value, std::string text)
+    void meter (std::string id, std::string parent, std::string title, std::string help, double value, std::string text,
+                bool menu = false)
     {
-        auto& node = add (std::move (id), std::move (parent), Role::meter, std::move (title), std::move (help));
+        auto& node = add (std::move (id), std::move (parent), Role::meter, std::move (title), std::move (help), {},
+                          menu ? (unsigned) Action::showMenu : 0u);
         node.value = value;
         node.valueText = std::move (text);
     }
@@ -243,7 +245,7 @@ public:
 
     void compKnob (const std::string& id, const std::string& parent, const std::string& title,
                    const std::string& help, Parameter parameter, CompStage stage, CompParamId compId,
-                   const CompParams& comp)
+                   const CompParams& comp, bool menu)
     {
         const auto& spec = compParamSpec (compId);
         const float value = comp.get (compId);
@@ -251,7 +253,7 @@ public:
         binding.stage = stage;
         binding.compId = compId;
         slider (id, parent, title, help, binding, value, spec.hostMin, spec.hostMax, spec.integer ? 1.0 : 0.0,
-                vt::comp (compText, stage, compId, value));
+                vt::comp (compText, stage, compId, value), menu);
     }
 
 private:
@@ -340,18 +342,18 @@ void channelComp (Builder& b, const Session& session, const std::string& p, cons
     static constexpr const char* kModuleLabels[] { "COMP - OPTO", "COMP - FET", "COMP - VCA" };
     b.module (p + ".comp", p, std::string (kModuleLabels[mode]) + " module", kModuleLabels[mode],
               { Kind::compEnabled, track }, strip.compEnabled.load (kRelaxed));
-    const auto knob = [&] (const char* name, const char* title, const char* help, CompParamId id)
+    const auto knob = [&] (const char* name, const char* title, const char* help, CompParamId id, bool learn)
     {
         b.compKnob (p + ".comp." + name, p + ".comp", tn + " " + title, help, { Kind::compParam, track, (int) id },
-                    CompStage::Strip, id, strip.comp);
+                    CompStage::Strip, id, strip.comp, learn);
     };
     if (mode == comp::kOptoMode)
     {
         knob ("peakReduction", "peak reduction",
               "Peak reduction of the optical compressor. Double-click returns to the default.",
-              CompParamId::OptoPeakReduction);
+              CompParamId::OptoPeakReduction, true);
         knob ("optoGain", "opto gain", "Gain after the optical cell. Double-click returns to unity.",
-              CompParamId::OptoGain);
+              CompParamId::OptoGain, true);
         const bool limit = strip.comp.get (CompParamId::OptoLimit) > 0.5f;
         b.switchNode (p + ".comp.limit", p + ".comp", tn + " compress / limit", "Switch between Compress and Limit",
                       switchBinding ({ Kind::compParam, track, (int) CompParamId::OptoLimit }), limit,
@@ -360,21 +362,21 @@ void channelComp (Builder& b, const Session& session, const std::string& p, cons
     else if (mode == comp::kFetMode)
     {
         knob ("fetInput", "FET input", "Input drive into the FET compressor. Double-click returns to the default.",
-              CompParamId::FetInput);
-        knob ("fetAttack", "FET attack", "Attack; higher is faster.", CompParamId::FetAttack);
-        knob ("fetRelease", "FET release", "Release; higher is faster.", CompParamId::FetRelease);
-        knob ("fetOutput", "FET output", "Output gain (dB)", CompParamId::FetOutput);
+              CompParamId::FetInput, true);
+        knob ("fetAttack", "FET attack", "Attack; higher is faster.", CompParamId::FetAttack, false);
+        knob ("fetRelease", "FET release", "Release; higher is faster.", CompParamId::FetRelease, false);
+        knob ("fetOutput", "FET output", "Output gain (dB)", CompParamId::FetOutput, true);
         knob ("fetRatio", "FET ratio",
               "FET compressor ratio: 4 to 1, 8 to 1, 12 to 1, 20 to 1, or All-buttons-in mode.",
-              CompParamId::FetRatio);
+              CompParamId::FetRatio, false);
     }
     else
     {
         knob ("vcaThreshold", "VCA threshold", "VCA compressor threshold. Double-click returns to the default.",
-              CompParamId::VcaThreshold);
+              CompParamId::VcaThreshold, true);
         knob ("vcaCompression", "VCA compression", "Compression, read as the ratio it sets.",
-              CompParamId::VcaCompression);
-        knob ("vcaOutput", "VCA output", "Output gain (dB)", CompParamId::VcaOutput);
+              CompParamId::VcaCompression, false);
+        knob ("vcaOutput", "VCA output", "Output gain (dB)", CompParamId::VcaOutput, true);
     }
 }
 
@@ -459,7 +461,8 @@ void channelStrip (Builder& b, const Session& session, const ConsoleModel& model
     const auto& shown = model.channel (track);
     b.meter (p + ".meter", p, tn + " level", "The strip's level meter and its peak hold", shown.meterL.peak,
              shown.peakReadout.text);
-    b.meter (p + ".gr", p, tn + " gain reduction", "The compressor's gain reduction", shown.grDb, dbText (shown.grDb));
+    b.meter (p + ".gr", p, tn + " gain reduction", "The compressor's gain reduction", shown.grDb, dbText (shown.grDb),
+             true);
 }
 
 void outputComp (Builder& b, const std::string& p, const std::string& who, Parameter enabled, bool on,
@@ -469,7 +472,7 @@ void outputComp (Builder& b, const std::string& p, const std::string& who, Param
     const auto knob = [&] (const char* name, const char* title, const char* help, CompParamId id)
     {
         b.compKnob (p + ".comp." + name, p + ".comp", who + " compressor " + title, help, { param, index, (int) id },
-                    stage, id, comp);
+                    stage, id, comp, false);
     };
     knob ("threshold", "threshold", "Compressor threshold. Double-click returns to the default.",
           CompParamId::BusThreshold);

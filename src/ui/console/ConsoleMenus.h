@@ -129,6 +129,27 @@ dusk::MenuModel eqHeaderMenu (std::function<void()> reset, std::function<void()>
 dusk::MenuModel busEqSectionMenu (ConsoleController& controller, const StripServices& services, int bus);
 dusk::MenuModel masterEqSectionMenu (ConsoleController& controller, const StripServices& services);
 
+inline constexpr int kCompOpto = 2;
+inline constexpr int kCompFet = 3;
+inline constexpr int kCompVca = 4;
+inline constexpr int kCompReset = 10;
+inline constexpr int kCompEditor = 11;
+
+struct CompMenuActions
+{
+    std::function<void (int mode)> mode; // 0 Opto, 1 FET, 2 VCA; empty on a bus or the master
+    std::function<void()> reset;
+    std::function<void()> editor;
+};
+
+// A channel's three modes, `mode` ticked, then Reset comp and Open editor...; a bus
+// or the master, without mode actions, only the last two.
+dusk::MenuModel compMenu (int mode, const CompMenuActions& actions);
+dusk::MenuModel channelCompMenu (const Session& session, ConsoleController& controller, const StripServices& services,
+                                 int track);
+dusk::MenuModel busCompMenu (ConsoleController& controller, const StripServices& services, int bus);
+dusk::MenuModel masterCompMenu (ConsoleController& controller, const StripServices& services);
+
 inline constexpr int kTapeEditor = 11;
 
 // The TAPE pill's menu: Open editor...

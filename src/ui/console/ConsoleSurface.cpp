@@ -1,5 +1,6 @@
 #include "ConsoleSurface.h"
 
+#include "CompSection.h"
 #include "EqSection.h"
 #include "SendsSection.h"
 #include "TapeModule.h"
@@ -42,11 +43,16 @@ ConsoleSurface::ConsoleSurface (Session& se, const ConsoleModel& m, ConsoleContr
     {
         channelStrips.emplace_back (t);
         channelStrips.back().setSection (StripSlot::eq, std::make_unique<EqSection>());
+        channelStrips.back().setSection (StripSlot::comp, std::make_unique<CompSection>());
         channelStrips.back().setSection (StripSlot::sends, std::make_unique<SendsSection>());
     }
     busStrips.reserve (SessionLayout::kNumBuses);
     for (int b = 0; b < SessionLayout::kNumBuses; ++b)
+    {
         busStrips.emplace_back (b);
+        busStrips.back().setCompSection (std::make_unique<BusCompSection>());
+    }
+    masterStrip.setSection (MasterSlot::comp, std::make_unique<MasterCompSection>());
     auto tape = std::make_unique<TapeModule>();
     tapeModule = tape.get();
     masterStrip.setSection (MasterSlot::tape, std::move (tape));

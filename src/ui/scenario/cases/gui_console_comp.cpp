@@ -1,0 +1,316 @@
+#include "../GuiScenarioSupport.h"
+#include "../../console/ShellServices.h"
+#include "../../../engine/CompModeMap.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace duskstudio::scenario::gui
+{
+namespace
+{
+bool menuHas (const GuiHost& host, const std::string& text)
+{
+    const auto items = host.contextMenuItems();
+    return std::find (items.begin(), items.end(), text) != items.end();
+}
+
+void keepComp (ScenarioContext& ctx, CompParams& comp, std::atomic<bool>& enabled)
+{
+    for (std::size_t i = 0; i < kCompParamCount; ++i)
+        ctx.keep (comp.atom (static_cast<CompParamId> (i)));
+    ctx.keep (enabled);
+}
+
+void keepChannelComp (ScenarioContext& ctx, ChannelStripParams& strip)
+{
+    keepComp (ctx, strip.comp, strip.compEnabled);
+    ctx.keep (strip.compMode);
+    ctx.keep (strip.compModePicked);
+}
+
+std::optional<std::filesystem::path> captureDirectory (ScenarioContext& ctx)
+{
+   #if defined (__linux__)
+    const auto* destination = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR");
+    if (destination == nullptr || *destination == '\0') return std::nullopt;
+    const auto directory = std::filesystem::u8path (destination);
+    std::error_code error;
+    std::filesystem::create_directories (directory, error);
+    if (! ctx.expect (! error, "could not create the scenario capture directory: " + error.message())) return std::nullopt;
+    return directory;
+   #else
+    (void) ctx;
+    return std::nullopt;
+   #endif
+}
+
+// With DUSKSTUDIO_SCENARIO_CAPTURE_DIR set, every channel face, in and out, full
+// and compact, at 1x, 1.5x and 2x, with the Bus face on bus 1 and the master in
+// the same state: the native console's own window, or the main window with the
+// JUCE console, for a reviewer to set the two side by side.
+void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::filesystem::path& directory,
+                      bool native)
+{
+    auto& session = ctx.session();
+    auto& strip = session.track (0).strip;
+    auto& bus = session.bus (0).strip;
+    auto& master = session.master();
+    keepChannelComp (ctx, strip);
+    keepComp (ctx, bus.comp, bus.compEnabled);
+    keepComp (ctx, master.comp, master.compEnabled);
+
+    const auto originalScale = static_cast<float> (host.uiScale());
+    // The window keeps its size in interface units at every scale, so a scale that
+    // would leave the strips short of their full face does not compact them.
+    const auto size = host.mainWindowSize();
+    auto timeline = std::make_shared<std::optional<bool>>();
+    ctx.cleanup ([&host, originalScale, timeline, size]
+    {
+        host.restoreUiScale (originalScale);
+        if (size.size() >= 2) host.resizeMainWindow (size[0], size[1]);
+        if (*timeline) host.setTimelineShown (**timeline);
+    });
+    auto frames = std::make_shared<std::uint64_t> (0);
+    const auto drawn = [&host, frames, native]
+    {
+        return ! native || host.panelFrames ("console").value_or (0) > *frames + 2;
+    };
+    const auto mark = [&host, frames] { *frames = host.panelFrames ("console").value_or (0); };
+
+    static constexpr const char* kModes[] { "opto", "fet", "vca" };
+    static constexpr float kFactors[] { 1.0f, 1.5f, 2.0f };
+    const std::string prefix = native ? "native" : "juce";
+    for (const bool compact : { false, true })
+        for (const float factor : kFactors)
+            for (int mode = 0; mode < 3; ++mode)
+                for (const bool engaged : { true, false })
+                {
+                    steps.push_back ({ 0, [&host, &strip, &bus, &master, timeline, compact, factor, originalScale, mode,
+                                           engaged, mark, size]
+                    {
+                        const auto shown = host.setTimelineShown (compact);
+                        if (! *timeline) *timeline = shown;
+                        host.restoreUiScale (originalScale * factor);
+                        if (size.size() >= 2) host.resizeMainWindow (std::min (size[0], 1300), std::min (size[1], 1120));
+                        strip.compMode.store (mode, std::memory_order_relaxed);
+                        for (auto* enabled : { &strip.compEnabled, &bus.compEnabled, &master.compEnabled })
+                            enabled->store (engaged, std::memory_order_release);
+                        mark();
+                    } });
+                    const auto name = prefix + "-" + kModes[mode] + (engaged ? "-in-" : "-out-")
+                                    + (compact ? "compact-" : "full-")
+                                    + std::to_string (static_cast<int> (factor * 100.0f)) + ".ppm";
+                    steps.push_back ({ 500, [&host, &ctx, directory, name, native]
+                    {
+                        ctx.expect (host.capturePanel (native ? "console" : "main", directory / name),
+                                    "could not capture " + name);
+                    }, drawn, "the console did not draw the face for " + name });
+                }
+}
+
+std::optional<ScenarioResult> runNativeConsoleComp (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    const bool native = console::nativeConsoleRequested();
+    const auto directory = captureDirectory (ctx);
+    if (! native && ! directory)
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+
+    auto& strip = ctx.session().track (0).strip;
+    keepChannelComp (ctx, strip);
+    strip.compMode.store (comp::kOptoMode);
+    strip.compEnabled.store (false);
+    strip.comp.set (CompParamId::OptoLimit, 0.0f);
+    ctx.cleanup ([&host, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    {
+        drainModals (host);
+        host.restoreTrackFocus (tapeTrack, focused);
+    });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    if (native)
+    {
+        steps->push_back ({ 0, [&host, &ctx]
+        {
+            ctx.expect (host.panelClick ("console", "track.0.comp.limit"), "the console has no LIMIT switch on track 1");
+        }, [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; },
+           "the native console never opened and drew" });
+
+        steps->push_back ({ 0, [&host, &ctx]
+        {
+            ctx.expect (host.panelRightClick ("console", "track.0.comp.editor"), "the console has no COMP header on track 1");
+        }, [&strip]
+        {
+            return strip.comp.get (CompParamId::OptoLimit) > 0.5f && strip.compEnabled.load (std::memory_order_relaxed);
+        }, "a click on COMPRESS / LIMIT did not switch to LIMIT and engage the compressor" });
+
+        steps->push_back ({ 0, [&host, &ctx]
+        {
+            ctx.expect (host.contextMenuNative(), "the COMP menu was not drawn natively");
+            ctx.expect (host.clickContextMenuItem ("FET - fast attack, gritty under load"), "the COMP menu has no FET item");
+        }, [&host] { return menuHas (host, "Reset comp"); }, "a right-click on the COMP header opened no COMP menu" });
+
+        steps->push_back ({ 300, [&host, &ctx]
+        {
+            ctx.expect (host.panelClick ("console", "track.0.comp.enabled"), "the console has no COMP light on track 1");
+        }, [&host, &strip]
+        {
+            return comp::compModeOf (strip) == comp::kFetMode && host.contextMenuItems().empty()
+                && host.panelFrames ("console").value_or (0) > 0;
+        }, "picking FET in the COMP menu did not switch the face" });
+
+        steps->push_back ({ 0, [] {}, [&strip] { return ! strip.compEnabled.load (std::memory_order_relaxed); },
+                            "a click on the COMP light did not take the compressor out" });
+    }
+    if (directory) addFaceCaptures (host, ctx, *steps, *directory, native);
+
+    runSteps (ctx, steps, [&ctx, native]
+    {
+        ctx.complete (native ? ctx.verdict() : ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1"));
+    });
+    return std::nullopt;
+   #endif
+}
+
+std::optional<ScenarioResult> runNativeConsoleBusComp (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+
+    auto& bus = ctx.session().bus (0).strip;
+    keepComp (ctx, bus.comp, bus.compEnabled);
+    bus.compEnabled.store (false);
+    bus.comp.set (CompParamId::BusRatio, 0.0f);
+    bus.comp.set (CompParamId::BusThreshold, -12.0f);
+    ctx.cleanup ([&host] { drainModals (host); });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelClick ("console", "bus.0.comp.ratio"), "the console has no ratio keys on bus 1");
+    }, [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; },
+       "the native console never opened and drew" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelClick ("console", "bus.0.comp.enabled"), "the console has no COMP light on bus 1");
+    }, [&bus]
+    {
+        return std::lround (bus.comp.get (CompParamId::BusRatio)) == 1 && ! bus.compEnabled.load (std::memory_order_relaxed);
+    }, "a click on the middle ratio key did not pick 4:1, or engaged the compressor" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelRightClick ("console", "bus.0.comp.editor"), "the console has no COMP header on bus 1");
+    }, [&bus] { return bus.compEnabled.load (std::memory_order_relaxed); },
+       "a click on the COMP light did not engage the bus compressor" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (! menuHas (host, "VCA - clean, predictable"), "the bus COMP menu offers the channel modes");
+        ctx.expect (host.clickContextMenuItem ("Reset comp"), "the bus COMP menu has no Reset comp");
+    }, [&host] { return menuHas (host, "Open editor..."); }, "a right-click on the bus COMP header opened no menu" });
+
+    steps->push_back ({ 0, [] {}, [&host, &bus]
+    {
+        const auto& spec = compParamSpec (CompParamId::BusThreshold);
+        return std::abs (bus.comp.get (CompParamId::BusThreshold) - spec.hostDefault) < 1.0e-4f
+            && bus.compEnabled.load (std::memory_order_relaxed) && host.contextMenuItems().empty();
+    }, "Reset comp did not return the bus threshold to its default with the compressor still in" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+std::optional<ScenarioResult> runNativeConsoleMasterComp (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+
+    auto& master = ctx.session().master();
+    keepComp (ctx, master.comp, master.compEnabled);
+    master.compEnabled.store (false);
+    master.comp.set (CompParamId::BusThreshold, -20.0f);
+    const console::EditorRef editor { console::EditorKind::masterComp, 0 };
+    ctx.cleanup ([&host, editor]
+    {
+        drainModals (host);
+        if (host.consoleEditorOpen (editor)) host.toggleConsoleEditor (editor);
+    });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelPointer ("console", "master.gr", 0.2f, true), "the console has no GR column on the master");
+        ctx.expect (host.panelPointer ("console", "master.gr", 0.2f, false), "the GR column took no release");
+    }, [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; },
+       "the native console never opened and drew" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelClick ("console", "master.comp.editor"), "the console has no COMP header on the master");
+    }, [&master]
+    {
+        return master.comp.get (CompParamId::BusThreshold) > -20.0f && master.compEnabled.load (std::memory_order_relaxed);
+    }, "a press high on the master's GR column did not raise the threshold and engage the compressor" });
+
+    steps->push_back ({ 0, [&host, editor] { host.toggleConsoleEditor (editor); },
+                        [&host, editor] { return host.consoleEditorOpen (editor); },
+                        "a click on the master COMP label did not open its editor" });
+
+    steps->push_back ({ 0, [] {}, [&host, editor] { return ! host.consoleEditorOpen (editor); },
+                        "the master COMP editor did not close" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar nativeConsoleComp { Scenario {
+    "gui.native_console_comp", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleComp (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleBusComp { Scenario {
+    "gui.native_console_bus_comp", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleBusComp (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleMasterComp { Scenario {
+    "gui.native_console_master_comp", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleMasterComp (host, ctx); }
+} };
+} // namespace
+} // namespace duskstudio::scenario::gui

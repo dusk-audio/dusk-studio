@@ -512,6 +512,26 @@ narrowed, as far as 70 per cent, before it is set smaller, as JUCE's fitted
 text is, so SHELF stands as tall as BELL. `tests/imgui_console_eq.cpp` is its
 test, and `gui.native_console_eq` drives it in the app.
 
+`console/CompSection` (V3) fills the comp slot of every channel strip, and
+`BusCompSection` and `MasterCompSection` in the same files fill the bus's and the
+master's. They draw the Opto, FET, VCA and Bus faces from `CompFacePalette.h`,
+the colours and geometry the JUCE faces use, with the needle meter, the VCA's
+BELOW and ABOVE jewels, the compact pill's readout and the gain reduction column
+beside the fader, whose handle sets the threshold. Writes go through
+`Parameter::Kind::compParam` and its bus and master kinds, so each control engages
+the compressor as the JUCE strip does; a reset that must leave the status light as
+it is uses `compReset`, `busCompReset` or `masterCompReset`, and the channel's
+mode is `compMode`. The value under a knob is the plug-in's own text through
+`StripServices::compText`, and typed text goes back through the plug-in's reading.
+`compKey` in each layout keeps the end of the face's footer for K3's key-source
+indicator, which nothing draws yet. `tests/imgui_console_comp.cpp` is its test, and
+`gui.native_console_comp`, `gui.native_console_bus_comp` and
+`gui.native_console_master_comp` drive it in the app; with
+`DUSKSTUDIO_SCENARIO_CAPTURE_DIR` set the first keeps every face, in and out, full
+and compact, at three scales, and does the same on the JUCE console without the
+flag. DAF's console fonts have one weight, so the face's captions draw regular
+where JUCE's are bold.
+
 The native console lays its frames out as the JUCE console does at every width
 where a page's channel strips keep their full face (`kFullFaceChannelWidth`,
 the width below which the JUCE console turns compact). A narrower view, which

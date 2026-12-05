@@ -68,6 +68,7 @@ struct ChannelLayout
     float peakReductionScale = 1.0f;      // horizontal scale of the caption font
     KnobCell fetAttack, fetRelease, fetOutput, fetRatio;
     KnobCell vcaRatio, vcaOutput;
+    Rect compKey; // the key-source indicator's place, at the end of the face's footer
 
     // Sends, or in compact mode one pill.
     Rect auxCompactPill, auxRow;
@@ -92,7 +93,7 @@ struct BusLayout
     Rect name, vu;
     Rect eqCompactPill, eqArea, eqHeader;
     KnobCell eqHpf, eqLf, eqMid, eqHf;
-    Rect compCompactPill, compArea, compHeader;
+    Rect compCompactPill, compArea, compHeader, compKey;
     KnobCell threshold, attack, release, makeup, ratio;
     Rect mute, solo, autoMode;
     Rect peakReadout, meter, panLabel, panKnob, fader, faderValue, compMeter;
@@ -113,7 +114,7 @@ struct MasterLayout
     Rect name, mute, autoMode, monoStereo, vu;
     Rect eqCompactPill, eqArea, eqHeader;
     KnobCell lfBoost, lfAtten, lfFreq, hfBoost, hfBoostFreq, hfAtten, hfAttenFreq;
-    Rect compCompactPill, compArea, compHeader;
+    Rect compCompactPill, compArea, compHeader, compKey;
     KnobCell threshold, attack, release, makeup, ratio;
 
     // TAPE: one pill in compact mode, otherwise a header whose "+" opens the
@@ -131,6 +132,10 @@ struct MasterLayout
 };
 
 MasterLayout layoutMaster (const MasterLayoutInput& input);
+
+// A full comp face's needle meter glass and its footer row, from the face's plate.
+Rect compMeterGlassBounds (const Rect& plate) noexcept;
+Rect compFooterBounds (const Rect& plate) noexcept;
 
 // The levels the faders' scale is printed at, top to bottom, as DAF's fader prints
 // it; the last is the floor, printed as the infinity mark.

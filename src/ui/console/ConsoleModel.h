@@ -18,6 +18,18 @@ namespace duskstudio::console
 {
 using Clock = std::chrono::steady_clock;
 
+// The gain-reduction column beside a strip's meter, with the JUCE column's
+// ballistics: a deeper reduction shows at once and a lighter one eases back. It
+// reads 0 while the compressor is out, or once its input has gone quiet, since the
+// plug-in holds its last reduction when no samples come.
+struct GrColumn
+{
+    float inputDb = -100.0f;
+    float grDb = 0.0f;
+
+    void step (float input, float reduction, bool engaged) noexcept;
+};
+
 struct ChannelDisplay
 {
     LevelBallistics meterL, meterR;
@@ -34,6 +46,10 @@ struct ChannelDisplay
     float grDb = 0.0f;
     int grTenths = 0;
     int needleStep = 0;
+    GrColumn grColumn;
+    // The VCA face's BELOW and ABOVE jewels: whether its input is over the
+    // threshold, while the plug-in reports one and the compressor is in.
+    std::optional<bool> vcaAboveThreshold;
 
     // The values the audio thread runs, which automation, MIDI and a control
     // surface move as well as the user.
@@ -59,6 +75,7 @@ struct OutputDisplay
     float grDb = 0.0f;
     int grTenths = 0;
     int needleStep = 0;
+    GrColumn grColumn;
 
     float faderDb = 0.0f;
     float pan = 0.0f;
@@ -72,6 +89,8 @@ struct NeedleReadings
     std::function<std::optional<float> (int track, CompressorFace face)> channel;
     std::function<std::optional<float> (int bus)> bus;
     std::function<std::optional<float>()> master;
+    // A strip's VCA input level in dB, while its plug-in runs.
+    std::function<std::optional<float> (int track)> vcaInput;
     // The master tape's record levels after its input gain, linear.
     std::function<std::array<float, 2>()> tapeRecord;
 };

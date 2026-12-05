@@ -26,6 +26,10 @@ struct Parameter
         eqReset,             // every EQ control to its default; the EQ stays engaged or not
         compEnabled,
         compParam,           // sub = CompParamId; a move engages the compressor
+        compMode,            // 0 Opto, 1 FET, 2 VCA
+        // Back to the plug-in's default: sub = CompParamId for one control, -1 for
+        // every control of the stage. The compressor stays engaged or not as it was.
+        compReset,
         inputMonitor, printEffects, phaseInvert,
         busAssign,           // sub = bus
         auxSendsEnabled,
@@ -35,12 +39,14 @@ struct Parameter
         // Bus, index = bus. Bands sub 0 LF, 1 mid, 2 HF.
         busEqGain, busHpf, busEqEnabled, busCompEnabled,
         busCompParam,        // sub = CompParamId; the threshold engages the compressor
+        busCompReset,        // as compReset
         busEqReset,          // the highpass OFF and the bands flat; the EQ stays engaged or not
         busSolo, busAutomationMode,
 
         // Master.
         masterCompEnabled,
         masterCompParam,     // sub = CompParamId; the threshold engages the compressor
+        masterCompReset,     // as compReset
         masterEqEnabled, masterMono, masterAutomationMode,
         masterMute,
         masterEqControl,     // sub = MasterEqControl; a move engages the EQ
