@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <chrono>
 #include <functional>
 
 namespace duskstudio
@@ -33,6 +34,9 @@ public:
     void setNativeChildArea (juce::Rectangle<int> area);
 
     std::function<void()> onClick;
+
+    // When any overlay last took a press as a click outside what it dims.
+    static std::chrono::steady_clock::time_point lastPressAt() noexcept;
 
     // The darkness it paints; zero for a transparent click catcher.
     float alpha() const noexcept { return fillAlpha; }

@@ -519,11 +519,15 @@ void busStrip (Builder& b, const Session& session, const ConsoleModel& model, in
               automatedBinding (Strip::bus, bus, AutomationParam::FaderDb, Codec::fader), fader,
               ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1, vt::fader (fader)).enabled
         = ! readLocked;
-    b.switchNode (p + ".mute", p, bn + " mute", "Mute this bus",
-                  automatedBinding (Strip::bus, bus, AutomationParam::Mute),
-                  readLocked ? strip.liveMute.load (kRelaxed) : strip.mute.load (kRelaxed)).enabled = ! readLocked;
-    b.switchNode (p + ".solo", p, bn + " solo", "Solo this bus", switchBinding ({ Kind::busSolo, bus }),
-                  strip.solo.load (kRelaxed));
+    // M and S open MIDI learn on a right-click.
+    auto& mute = b.switchNode (p + ".mute", p, bn + " mute", "Mute this bus",
+                               automatedBinding (Strip::bus, bus, AutomationParam::Mute),
+                               readLocked ? strip.liveMute.load (kRelaxed) : strip.mute.load (kRelaxed));
+    mute.enabled = ! readLocked;
+    mute.actions = mute.actions | Action::showMenu;
+    auto& solo = b.switchNode (p + ".solo", p, bn + " solo", "Solo this bus", switchBinding ({ Kind::busSolo, bus }),
+                               strip.solo.load (kRelaxed));
+    solo.actions = solo.actions | Action::showMenu;
     b.automationMode (p + ".automation", p, bn + " automation mode", { Kind::busAutomationMode, bus }, mode);
     const auto& shown = model.bus (bus);
     b.meter (p + ".meter", p, bn + " level", "The bus's output meter and its peak hold",

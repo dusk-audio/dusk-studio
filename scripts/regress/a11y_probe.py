@@ -4,7 +4,8 @@ Two in-app cases hold a native window open while this driver works on it, each
 writing "ready" into DUSKSTUDIO_A11Y_PROBE_DIR and waiting for "done" there:
 gui.a11y_fixture, a panel whose tree goes out through AccessKit, and
 gui.a11y_console, the native console (DUSKSTUDIO_NATIVE_CONSOLE=1) paged so most
-strips are off the page. The driver finds the window on the private session's
+strips are off the page, whose bus 2 the driver solos and whose automation menu it
+opens with a click. The driver finds the window on the private session's
 accessibility bus and checks the roles, names, values (number and text), Showing
 and focus it reports, then clicks, sets values and moves the focus through AT-SPI
 and reads the results back, under native Wayland and under X11 through Xwayland,
@@ -248,6 +249,22 @@ def probe_console(window, backend, report):
              lambda: value_text(offpage) == "-3.0 dB")
 
     control(5, "fader").grab_focus()
+    pump(1.0)
+
+    if "Bus 2" not in strips:
+        raise Failure(f"{backend}: the console tree has no 'Bus 2'")
+    bus = named_children(strips["Bus 2"])
+    for title in ("name", "fader", "pan", "mute", "solo", "automation mode"):
+        if f"Bus 2 {title}" not in bus:
+            raise Failure(f"{backend}: there is no 'Bus 2 {title}'")
+    solo = bus["Bus 2 solo"]
+    check(solo.get_role() == Atspi.Role.TOGGLE_BUTTON, "Bus 2 solo is not a toggle button", failures)
+    solo.do_action(0)
+    wait_for(f"{backend}: Bus 2 solo did not turn on after a click", lambda: has(solo, Atspi.StateType.PRESSED))
+    # The click opens the menu, as a pointer's does; the case reads it.
+    automation = bus["Bus 2 automation mode"]
+    check(value_text(automation) == "Off", f"Bus 2 automation mode reads {value_text(automation)!r}", failures)
+    check(automation.do_action(0), "Bus 2 automation mode refused a click", failures)
     pump(1.0)
 
     if failures:

@@ -57,17 +57,31 @@ a11y::ActionResult resultFor (ActionResult result)
     return a11y::ActionResult::unsupported;
 }
 
-// "track.3.fader" is track 3 and "fader"; nullopt for anything not on a track.
-std::optional<std::pair<int, std::string>> trackControl (const std::string& id)
+struct StripControl
 {
-    if (id.rfind ("track.", 0) != 0) return std::nullopt;
-    const auto dot = id.find ('.', 6);
-    const auto digits = id.substr (6, dot == std::string::npos ? std::string::npos : dot - 6);
-    if (digits.empty() || ! std::all_of (digits.begin(), digits.end(), [] (char c) { return c >= '0' && c <= '9'; }))
-        return std::nullopt;
-    const int track = std::atoi (digits.c_str());
-    if (track < 0 || track >= SessionLayout::kNumTracks) return std::nullopt;
-    return std::make_pair (track, dot == std::string::npos ? std::string() : id.substr (dot + 1));
+    Strip strip = Strip::channel;
+    int index = 0;
+    std::string name;
+};
+
+// "track.3.fader" is track 3's "fader", "bus.1.eq.lf" bus 1's "eq.lf"; nullopt for
+// anything not on a track or a bus.
+std::optional<StripControl> stripControl (const std::string& id)
+{
+    const auto parse = [&id] (const std::string& prefix, Strip strip, int count) -> std::optional<StripControl>
+    {
+        if (id.rfind (prefix, 0) != 0) return std::nullopt;
+        const auto start = prefix.size();
+        const auto dot = id.find ('.', start);
+        const auto digits = id.substr (start, dot == std::string::npos ? std::string::npos : dot - start);
+        if (digits.empty() || ! std::all_of (digits.begin(), digits.end(), [] (char c) { return c >= '0' && c <= '9'; }))
+            return std::nullopt;
+        const int index = std::atoi (digits.c_str());
+        if (index < 0 || index >= count) return std::nullopt;
+        return StripControl { strip, index, dot == std::string::npos ? std::string() : id.substr (dot + 1) };
+    };
+    if (auto track = parse ("track.", Strip::channel, SessionLayout::kNumTracks)) return track;
+    return parse ("bus.", Strip::bus, SessionLayout::kNumBuses);
 }
 
 // Bit for bit, so a value that did not move is never sent again.
@@ -163,7 +177,8 @@ void ConsoleAccessibility::block()
 std::string ConsoleAccessibility::focusedNode() const
 {
     const int strip = model.focusedStrip();
-    if (const auto control = trackControl (focusedControl); control && control->first == strip)
+    if (const auto control = stripControl (focusedControl);
+        control && control->strip == Strip::channel && control->index == strip)
         return focusedControl;
     return strip >= 0 && strip < SessionLayout::kNumTracks ? "track." + std::to_string (strip) : std::string();
 }
@@ -231,99 +246,133 @@ a11y::ActionResult ConsoleAccessibility::perform (const std::string& id, std::ui
 
 bool ConsoleAccessibility::press (const std::string& id)
 {
-    const auto control = trackControl (id);
+    const auto control = stripControl (id);
     if (! control) return false;
-    const auto [track, name] = *control;
+    const auto& name = control->name;
+    const int index = control->index;
     // The automation label opens its menu on a click.
     if (name == "automation") return showMenu (id);
-    if (name == "aux.editor")
-    {
-        if (! strips.toggleEditor) return false;
-        strips.toggleEditor ({ EditorKind::channelSends, track });
-        return true;
-    }
     if (name == "name")
     {
         if (! renameStrip) return false;
-        renameStrip (track);
+        renameStrip (control->strip, index);
         return true;
     }
+    const auto toggle = [this, index] (EditorKind kind)
+    {
+        if (! strips.toggleEditor) return false;
+        strips.toggleEditor ({ kind, index });
+        return true;
+    };
+    if (control->strip == Strip::bus)
+    {
+        if (name == "eq.editor") return toggle (EditorKind::busEq);
+        if (name == "comp.editor") return toggle (EditorKind::busComp);
+        return false;
+    }
+    if (name == "aux.editor") return toggle (EditorKind::channelSends);
     if (! strips.press) return false;
-    if (name == "arm") return strips.press (track, StripPress::arm);
-    if (name == "io") return strips.press (track, StripPress::io);
-    if (name == "insert") return strips.press (track, StripPress::insert);
-    if (name == "print") return strips.press (track, StripPress::print);
+    if (name == "arm") return strips.press (index, StripPress::arm);
+    if (name == "io") return strips.press (index, StripPress::io);
+    if (name == "insert") return strips.press (index, StripPress::insert);
+    if (name == "print") return strips.press (index, StripPress::print);
     return false;
 }
 
 bool ConsoleAccessibility::showMenu (const std::string& id)
 {
-    const auto control = trackControl (id);
+    const auto control = stripControl (id);
     if (! control || ! shell.showMenu) return false;
-    const auto [track, name] = *control;
     float x = 0.0f, y = 0.0f;
     if (const auto found = bounds.find (id); found != bounds.end())
     {
         x = (float) found->second.centreX();
         y = (float) found->second.centreY();
     }
-    const auto residue = strips.residue ? strips.residue (track) : StripResidue {};
     const auto open = [&] (dusk::MenuModel menu)
     {
         if (menu.empty()) return false;
         shell.showMenu (std::move (menu), x, y);
         return true;
     };
-    const auto learn = [&] (MidiBindingTarget target, int index)
+    if (control->strip == Strip::bus) return open (busMenu (control->index, control->name));
+    return open (trackMenu (control->index, control->name, x, y));
+}
+
+dusk::MenuModel ConsoleAccessibility::busMenu (int bus, const std::string& name)
+{
+    const auto learn = [&] (MidiBindingTarget target) { return menus::learnMenu (session, target, bus); };
+    if (name == "name") return menus::busNameMenu (strips, bus);
+    if (name == "eq") return menus::busEqSectionMenu (controller, strips, bus);
+    if (name == "automation")
     {
-        return open (menus::learnMenu (session, target, index));
-    };
+        const int mode = std::clamp (session.bus (bus).strip.automationMode.load (std::memory_order_relaxed), 0, 3);
+        return menus::automationMenu (mode, [&c = controller, bus] (int picked)
+        {
+            c.submit (Command::setParameterOf ({ Parameter::Kind::busAutomationMode, bus, 0 }, (float) picked));
+        });
+    }
+    if (name == "fader") return learn (MidiBindingTarget::BusFader);
+    if (name == "pan") return learn (MidiBindingTarget::BusPan);
+    if (name == "mute") return learn (MidiBindingTarget::BusMute);
+    if (name == "solo") return learn (MidiBindingTarget::BusSolo);
+    if (name == "eq.hpf") return menus::busEqLearnMenu (session, bus, -1);
+    if (name == "eq.lf") return menus::busEqLearnMenu (session, bus, 0);
+    if (name == "eq.mid") return menus::busEqLearnMenu (session, bus, 1);
+    if (name == "eq.hf") return menus::busEqLearnMenu (session, bus, 2);
+    return {};
+}
+
+dusk::MenuModel ConsoleAccessibility::trackMenu (int track, const std::string& name, float x, float y)
+{
+    const auto residue = strips.residue ? strips.residue (track) : StripResidue {};
+    const auto learn = [&] (MidiBindingTarget target) { return menus::learnMenu (session, target, track); };
 
     if (name == "name" || name == "insert")
     {
         menus::StripMenuActions actions;
         if (strips.insertItem)
             actions.insert = [track, run = strips.insertItem] (int item) { run (track, item); };
-        if (name == "insert") return open (menus::insertMenu (residue.insertMenu, actions));
+        if (name == "insert") return menus::insertMenu (residue.insertMenu, actions);
         if (strips.colour)
             actions.colour = [track, run = strips.colour] (std::uint32_t argb) { run (track, argb); };
-        if (renameStrip) actions.rename = [track, run = renameStrip] { run (track); };
+        if (renameStrip) actions.rename = [track, run = renameStrip] { run (Strip::channel, track); };
         if (strips.clone)
             actions.cloneTo = [track, run = strips.clone] (int destination) { run (track, destination); };
         actions.group = [track, &s = session] (int group)
         {
             s.track (track).strip.faderGroupId.store (group, std::memory_order_relaxed);
         };
-        return open (menus::stripMenu (session, track, residue.insertMenu, actions));
+        return menus::stripMenu (session, track, residue.insertMenu, actions);
     }
     if (name == "automation")
     {
         const int mode = std::clamp (session.track (track).automationMode.load (std::memory_order_relaxed), 0, 3);
-        return open (menus::automationMenu (mode, [&c = controller, track] (int picked)
+        return menus::automationMenu (mode, [&c = controller, track] (int picked)
         {
             c.submit (Command::setParameterOf ({ Parameter::Kind::automationMode, track, 0 }, (float) picked));
-        }));
+        });
     }
-    if (name == "fader") return learn (MidiBindingTarget::TrackFader, track);
-    if (name == "pan") return learn (MidiBindingTarget::TrackPan, track);
-    if (name == "mute") return learn (MidiBindingTarget::TrackMute, track);
-    if (name == "solo") return learn (MidiBindingTarget::TrackSolo, track);
-    if (name == "arm") return learn (MidiBindingTarget::TrackArm, track);
-    if (name == "eq.hpf") return learn (MidiBindingTarget::TrackHpfFreq, track);
+    if (name == "fader") return learn (MidiBindingTarget::TrackFader);
+    if (name == "pan") return learn (MidiBindingTarget::TrackPan);
+    if (name == "mute") return learn (MidiBindingTarget::TrackMute);
+    if (name == "solo") return learn (MidiBindingTarget::TrackSolo);
+    if (name == "arm") return learn (MidiBindingTarget::TrackArm);
+    if (name == "eq.hpf") return learn (MidiBindingTarget::TrackHpfFreq);
     if (name.rfind ("aux.send", 0) == 0)
     {
         const int send = std::atoi (name.c_str() + 8) - 1;
-        if (send < 0 || send >= ChannelStripParams::kNumAuxSends) return false;
-        return open (menus::sendMenu (session, model, controller, track, send,
-                                      [show = shell.showMenu, x, y] (dusk::MenuModel menu) { show (std::move (menu), x, y); }));
+        if (send < 0 || send >= ChannelStripParams::kNumAuxSends) return {};
+        return menus::sendMenu (session, model, controller, track, send,
+                                [show = shell.showMenu, x, y] (dusk::MenuModel menu) { show (std::move (menu), x, y); });
     }
     if (name == "aux")
     {
         std::function<void()> openEditor;
         if (strips.toggleEditor)
             openEditor = [toggle = strips.toggleEditor, track] { toggle ({ EditorKind::channelSends, track }); };
-        return open (menus::sendsMenu (session, model, controller, track, std::move (openEditor)));
+        return menus::sendsMenu (session, model, controller, track, std::move (openEditor));
     }
-    return false;
+    return {};
 }
 } // namespace duskstudio::console

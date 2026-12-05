@@ -112,6 +112,21 @@ dusk::MenuModel eqMenu (const EqMenuState& state, const EqMenuActions& actions);
 // MIDI learn for one of a strip's controls; see midilearn::buildLearnMenu.
 dusk::MenuModel learnMenu (Session& session, MidiBindingTarget target, int index);
 
+// MIDI learn for a bus tone EQ knob: band 0 to 2 the LF, MID and HF gains, -1 the
+// highpass corner.
+dusk::MenuModel busEqLearnMenu (Session& session, int bus, int band);
+
+// The bus name's right-click menu: "Bus colour" over the colour presets.
+dusk::MenuModel busColourMenu (std::function<void (std::uint32_t argb)> pick);
+dusk::MenuModel busNameMenu (const StripServices& services, int bus);
+
+inline constexpr int kBusSectionReset = 10;
+inline constexpr int kBusSectionEditor = 11;
+
+// The bus EQ header's menu: Reset EQ, then Open editor...
+dusk::MenuModel busEqMenu (std::function<void()> reset, std::function<void()> openEditor);
+dusk::MenuModel busEqSectionMenu (ConsoleController& controller, const StripServices& services, int bus);
+
 // One aux send knob's items.
 inline constexpr int kSendPrePost = 1;
 inline constexpr int kSendReset = 2;

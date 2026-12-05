@@ -2,7 +2,6 @@
 
 #include "EqSection.h"
 #include "SendsSection.h"
-#include "../../foundation/MessageThread.h"
 
 #include <algorithm>
 #include <cmath>
@@ -101,6 +100,13 @@ std::optional<std::uint64_t> ConsoleSurface::liveStamp()
     return hash.value;
 }
 
+void ConsoleSurface::pressed()
+{
+    pressOpen = true;
+    pressDown = false;
+    pressCovered = coverDim() > 0.0f || (shell.coverJustPressed && shell.coverJustPressed());
+}
+
 ImVec2 ConsoleSurface::toWindow (float x, float y) const
 {
     return { origin.x + x * scale, origin.y + y * scale };
@@ -131,7 +137,8 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     drawn.clear();
     const float dim = coverDim();
     ctx.entry = &entry;
-    ConsoleFrame frame { ctx, session, model, controller, stripServices, shell.showMenu, drawn, at, scale, dim <= 0.0f,
+    ConsoleFrame frame { ctx, session, model, controller, stripServices, shell.showMenu, drawn, at, scale,
+                         dim <= 0.0f && ! pressCovered,
                          [this, guard = std::weak_ptr<char> (alive)] (int track)
                          {
                              if (! guard.expired()) channelStrips[(size_t) track].startRename (session);
@@ -142,6 +149,15 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     for (int b = 0; b < SessionLayout::kNumBuses; ++b)
         busStrips[(size_t) b].draw (frame, frames.bus[(size_t) b]);
     DuskWidgets::drawDragBubble (ctx);
+    // Dear ImGui sees the press a frame or more after the window reported it, and
+    // its release after that.
+    bool pressEnded = false;
+    if (pressOpen)
+    {
+        if (ImGui::IsAnyMouseDown()) pressDown = true;
+        else if (pressDown) pressEnded = true;
+    }
+    if (pressEnded) pressOpen = pressCovered = false;
     if (accessibility != nullptr)
         accessibility->frameDrawn (drawn, frames, at.x, at.y, scale);
 
@@ -158,12 +174,14 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
         dl->AddRectFilled (at, { at.x + bounds.x, at.y + bounds.y }, rgba (0xff000000, dim));
 
     // Keys typed into a field are the field's, the one that commits it included.
-    if (shell.forwardKey && ! typing && ! capturesKeyboard())
+    const bool capturing = capturesKeyboard();
+    if (shell.forwardKey && ! typing && ! capturing)
         for (const auto& description : imgui::pressedShellKeys())
             shell.forwardKey (description);
-    // A field that closed this frame hands the keyboard back, as a press that leaves
-    // none open does.
-    if (typing && ! capturesKeyboard() && shell.returnFocus)
+    // The keyboard follows the fields, decided here in the frame: the window takes it
+    // when one opens, and the shell gets it back when one closes, or when a press
+    // ends with none open.
+    if (! capturing && (typing || pressEnded) && shell.returnFocus)
         shell.returnFocus();
 }
 
@@ -236,6 +254,14 @@ void ConsoleSurfaceHost::sync()
     open (parent, live);
 }
 
+bool ConsoleSurfaceHost::accessibleActionForScenario (const std::string& id, const std::string& action)
+{
+    if (accessibility == nullptr || surface == nullptr) return false;
+    const auto kind = action == "showMenu" ? a11y::Action::showMenu : a11y::Action::press;
+    return accessibility->perform (id, accessibility->semantics().generation(), kind, 0.0, {})
+        == a11y::ActionResult::done;
+}
+
 void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbeddedParent& live)
 {
     window = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-console", "console", "Console");
@@ -257,14 +283,8 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
     };
     callbacks.pressed = [this]
     {
+        if (surface != nullptr) surface->pressed();
         if (shell.pressed) shell.pressed();
-        // Decided later than the press: a double-click on a name opens its field in
-        // the frame that draws the press, and the field keeps the keyboard.
-        dusk::callAsync ([this, alive = std::weak_ptr<char> (alive)]
-        {
-            if (alive.expired() || surface == nullptr || ! shell.returnFocus) return;
-            if (! surface->capturesKeyboard()) shell.returnFocus();
-        });
     };
     const auto geometry = callbacks.geometry();
     window->setCallbacks (std::move (callbacks));
@@ -274,9 +294,11 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
     if (accessibility == nullptr)
     {
         accessibility = std::make_unique<ConsoleAccessibility> (session, model, controller, strips, shell);
-        accessibility->setRename ([this] (int track)
+        accessibility->setRename ([this] (Strip strip, int index)
         {
-            if (surface != nullptr) surface->strip (track).startRename (session);
+            if (surface == nullptr) return;
+            if (strip == Strip::bus) surface->bus (index).startRename (session);
+            else surface->strip (index).startRename (session);
         });
     }
     accessibility->attach (window->accessibility(), [w = window.get()] { w->wake(); });

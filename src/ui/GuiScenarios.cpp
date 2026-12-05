@@ -2473,6 +2473,19 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return owner.consoleView != nullptr ? owner.consoleView->panelControlPointForScenario (control) : std::vector<int> {};
     }
+    bool consoleAccessibleAction (const std::string& id, const std::string& action) override
+    {
+        return owner.consoleView != nullptr && owner.consoleView->accessibleActionForScenario (id, action);
+    }
+    bool consoleCapturesKeyboard() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+        return window != nullptr && window->capturesKeyboardForScenario();
+       #else
+        return false;
+       #endif
+    }
     bool openCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return false;

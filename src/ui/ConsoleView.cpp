@@ -24,6 +24,7 @@ public:
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace duskstudio
@@ -131,6 +132,11 @@ console::ShellServices ConsoleView::makeShellServices()
     };
     shell.wanted = [this] { return isShowing() && ! getLocalBounds().isEmpty() && surfaceProxy.isVisible(); };
     shell.coverDim = [this] { return consoleDim(); };
+    shell.coverJustPressed = []
+    {
+        static constexpr auto kSamePress = std::chrono::milliseconds (300);
+        return std::chrono::steady_clock::now() - DimOverlay::lastPressAt() < kSamePress;
+    };
     shell.forwardKey = [this] (const std::string& description) { forwardKeyToShell (description); };
     shell.returnFocus = [this] { returnFocusToShell(); };
     shell.tooltip = [this] (const std::string& text, float x, float y) { showShellTooltip (text, x, y); };
@@ -460,6 +466,17 @@ std::vector<int> ConsoleView::panelControlPointForScenario (const std::string& c
    #else
     (void) control;
     return {};
+   #endif
+}
+
+bool ConsoleView::accessibleActionForScenario (const std::string& id, const std::string& action)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return surfaceHost != nullptr && surfaceHost->accessibleActionForScenario (id, action);
+   #else
+    (void) id;
+    (void) action;
+    return false;
    #endif
 }
 

@@ -93,18 +93,6 @@ private:
     bool faderHeld = false, panHeld = false;
 };
 
-namespace menus
-{
-// The bus name's right-click menu: "Bus colour" over the colour presets.
-dusk::MenuModel busColourMenu (std::function<void (std::uint32_t argb)> pick);
-
-inline constexpr int kBusSectionReset = 10;
-inline constexpr int kBusSectionEditor = 11;
-
-// The EQ header's menu: Reset EQ, then Open editor...
-dusk::MenuModel busEqMenu (std::function<void()> reset, std::function<void()> openEditor);
-} // namespace menus
-
 namespace buseq
 {
 // The tone EQ's knobs in the order the strip and the panel show them.

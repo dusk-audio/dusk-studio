@@ -92,17 +92,6 @@ const KnobCell& eqCell (const BusLayout& layout, int knob)
     }
 }
 
-int learnTargetFor (int bus, int knob, int& index)
-{
-    if (knob == buseq::hpf)
-    {
-        index = bus;
-        return (int) MidiBindingTarget::BusHpfFreq;
-    }
-    index = packBusEqBand (bus, knob - buseq::lf);
-    return (int) MidiBindingTarget::BusEqGain;
-}
-
 ImU32 peakColour (float db)
 {
     return db >= -3.0f ? IM_COL32 (0xff, 0x50, 0x50, 0xff)
@@ -137,6 +126,7 @@ Parameter parameterFor (int bus, int knob) noexcept
     if (knob == hpf) return { Parameter::Kind::busHpf, bus, 0 };
     return { Parameter::Kind::busEqGain, bus, knob - lf };
 }
+
 
 float value (const Session& session, int bus, int knob)
 {
@@ -174,35 +164,6 @@ bool parse (int knob, const std::string& typed, float& v)
     return true;
 }
 } // namespace buseq
-
-namespace menus
-{
-dusk::MenuModel busColourMenu (std::function<void (std::uint32_t argb)> pick)
-{
-    dusk::MenuModel menu;
-    menu.addHeader ("Bus colour");
-    int count = 0;
-    const auto* colours = trackColours (count);
-    for (int i = 0; i < count; ++i)
-    {
-        std::function<void()> action;
-        if (pick) action = [pick, argb = colours[i].argb] { pick (argb); };
-        menu.addColourItem (kColourFirst + i, colours[i].name, colours[i].argb, false, std::move (action));
-    }
-    return menu;
-}
-
-dusk::MenuModel busEqMenu (std::function<void()> reset, std::function<void()> openEditor)
-{
-    dusk::MenuModel menu;
-    const bool canReset = static_cast<bool> (reset);
-    const bool canOpen = static_cast<bool> (openEditor);
-    menu.addItem (kBusSectionReset, "Reset EQ", canReset, false, std::move (reset));
-    menu.addSeparator();
-    menu.addItem (kBusSectionEditor, "Open editor...", canOpen, false, std::move (openEditor));
-    return menu;
-}
-} // namespace menus
 
 ImVec2 BusContext::topLeft (const Rect& r) const noexcept
 {
@@ -438,9 +399,7 @@ void BusStripView::drawEqKnob (BusContext& bus, int knob)
     if (live && r.changed) sendParameter (bus, parameter.kind, parameter.sub, r.value);
     if (live && r.rightClicked)
     {
-        int learnIndex = 0;
-        const int target = learnTargetFor (index, knob, learnIndex);
-        openLearnMenu (bus, target, learnIndex);
+        bus.showMenu (menus::busEqLearnMenu (bus.frame.session, index, knob - buseq::lf));
     }
     if (r.dragging && ctx.drag != nullptr)
     {
@@ -695,22 +654,12 @@ void BusStripView::drawMeter (BusContext& bus)
 
 void BusStripView::openColourMenu (BusContext& bus)
 {
-    std::function<void (std::uint32_t)> pick;
-    if (bus.frame.services.busColour)
-        pick = [b = index, run = bus.frame.services.busColour] (std::uint32_t argb) { run (b, argb); };
-    bus.showMenu (menus::busColourMenu (std::move (pick)));
+    bus.showMenu (menus::busNameMenu (bus.frame.services, index));
 }
 
 void BusStripView::openEqMenu (BusContext& bus)
 {
-    auto& controller = bus.frame.controller;
-    const int b = index;
-    std::function<void()> openEditor;
-    if (const auto toggle = bus.frame.services.toggleEditor)
-        openEditor = [toggle, b] { toggle ({ EditorKind::busEq, b }); };
-    bus.showMenu (menus::busEqMenu ([&controller, b]
-    { controller.submit (Command::setParameterOf ({ Parameter::Kind::busEqReset, b, 0 }, 1.0f)); },
-                                    std::move (openEditor)));
+    bus.showMenu (menus::busEqSectionMenu (bus.frame.controller, bus.frame.services, index));
 }
 
 void BusStripView::openLearnMenu (BusContext& bus, int target, int learnIndex)

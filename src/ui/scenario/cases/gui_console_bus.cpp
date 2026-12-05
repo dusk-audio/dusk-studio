@@ -276,6 +276,21 @@ std::optional<ScenarioResult> runNativeConsoleBusEq (GuiHost& host, ScenarioCont
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (host.consoleCover() < 1.0e-3f, "the console kept its dim after the panel closed"); } });
 
+    // A press on the dimmed console closes the panel and nothing else, even when the
+    // button comes up on the insert slot after the dim has gone.
+    pushClick (host, ctx, *steps, "console", control ("eq.editor"), [&host, panel]
+    { return host.consoleEditorOpen (panel) && host.panelFrames ("bus-eq").value_or (0) > 0; },
+               "the EQ header's label did not open the bus EQ panel again");
+    steps->push_back ({ 100, [&host, &ctx]
+    { ctx.expect (host.panelPointer ("console", "track.0.insert", 0.5f, true), "the console has no track.0.insert"); } });
+    steps->push_back ({ 0, [] {}, [&host, panel]
+    { return ! host.consoleEditorOpen (panel) && host.consoleCover() < 1.0e-3f; },
+                        "a press on the dimmed console did not close the bus EQ panel" });
+    steps->push_back ({ 300, [&host, &ctx]
+    { ctx.expect (host.panelPointer ("console", "track.0.insert", 0.5f, false), "the press on the console did not let go"); } });
+    steps->push_back ({ 500, [&host, &ctx]
+    { ctx.expect (host.modalStackEmpty(), "the press that closed the panel also pressed the insert slot under it"); } });
+
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif
@@ -389,6 +404,87 @@ std::optional<ScenarioResult> runNativeConsoleBusRealInput (GuiHost& host, Scena
    #endif
 }
 
+// A name opened for typing by something other than a press on it, the strip
+// menu's Rename track... and a screen reader's press on a bus name, then real keys:
+// Escape keeps the name and Return commits what was typed. Runs only with a driver
+// sending the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names.
+std::optional<ScenarioResult> runNativeConsoleRenameKeysRealInput (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    if (auto early = beginBusCase (host, ctx)) return early;
+    auto& session = ctx.session();
+    ctx.cleanup ([&session, track = session.track (0).name, bus = session.bus (kBus).name]
+    {
+        session.track (0).name = track;
+        session.bus (kBus).name = bus;
+    });
+    session.track (0).name = "Kick";
+    session.bus (kBus).name = "Drums";
+    // Drawn as outside a run, so a field that waits for a frame to take the keyboard
+    // waits here too.
+    ctx.cleanup ([&host] { host.panelFramesOnDemand (false, true); });
+    host.panelFramesOnDemand (true, true);
+
+    const auto at = [&host] (std::string name) { return [&host, name] { return host.consoleControlPoint (name); }; };
+    const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
+    const auto typing = [&host] { return host.consoleCapturesKeyboard(); };
+    const auto named = [&host] (std::function<const std::string&()> name, std::string expected)
+    {
+        return [&host, name, expected] { return ! host.consoleCapturesKeyboard() && name() == expected; };
+    };
+    const auto trackName = [&session]() -> const std::string& { return session.track (0).name; };
+    const auto busName = [&session]() -> const std::string& { return session.bus (kBus).name; };
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [] {}, busShown (host, "track.0.name"), "the console never showed track 1's name", {},
+                        kBoundMs });
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    }, kBoundMs);
+
+    const auto fromMenu = [&]
+    {
+        pushRealInput (ctx, *steps, "rclick", at ("track.0.name"), "open track 1's strip menu",
+                       [&host] { return host.contextMenuNative() && menuHas (host, "Rename track..."); }, kBoundMs);
+        pushRealInput (ctx, *steps, "click", row ("Rename track..."), "pick Rename track...", typing, kBoundMs);
+    };
+    fromMenu();
+    pushRealInput (ctx, *steps, "type", {}, "snare", typing, kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "Escape", named (trackName, "Kick"), kBoundMs);
+    fromMenu();
+    pushRealInput (ctx, *steps, "type", {}, "snare", typing, kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "Return", named (trackName, "snare"), kBoundMs);
+
+    const auto readerRename = [&]
+    {
+        steps->push_back ({ 300, [&host, &ctx]
+        {
+            ctx.expect (host.consoleAccessibleAction (control ("name"), "press"),
+                        "the console refused a screen reader's press on bus 2's name");
+        } });
+        steps->push_back ({ 0, [] {}, typing, "a screen reader's press did not open bus 2's name", {}, kBoundMs });
+    };
+    readerRename();
+    pushRealInput (ctx, *steps, "type", {}, "room", typing, kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "Escape", named (busName, "Drums"), kBoundMs);
+    readerRename();
+    pushRealInput (ctx, *steps, "type", {}, "room", typing, kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "Return", named (busName, "room"), kBoundMs);
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 const ScenarioRegistrar nativeConsoleBus { Scenario {
     "gui.native_console_bus", { "gui", "console", "bus" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
@@ -411,6 +507,12 @@ const ScenarioRegistrar nativeConsoleBusRealInput { Scenario {
     "gui.native_console_bus_real_input", { "gui", "console", "bus" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleBusRealInput (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleRenameKeysRealInput { Scenario {
+    "gui.native_console_rename_keys_real_input", { "gui", "console", "bus" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleRenameKeysRealInput (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

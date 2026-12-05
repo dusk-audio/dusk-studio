@@ -43,6 +43,13 @@ public:
     ChannelStripView& strip (int track) { return channelStrips[(size_t) track]; }
     BusStripView& bus (int index) { return busStrips[(size_t) index]; }
 
+    // The window took a press. One made while something covers the console, or the
+    // one the shell's dim has just taken, only dismisses what covers it: the console
+    // takes no pointer input until that button is let go, even if the cover is gone
+    // before the press reaches a control. A press that ends with no field open hands
+    // the keyboard back to the shell.
+    void pressed();
+
     // Gets each frame's bounds; null while nothing reads them.
     void setAccessibility (ConsoleAccessibility* target) noexcept { accessibility = target; }
 
@@ -71,6 +78,7 @@ private:
     ControlBounds drawn;
     DuskWidgets::EntryState entry;
     ConsoleAccessibility* accessibility = nullptr;
+    bool pressOpen = false, pressDown = false, pressCovered = false;
     std::shared_ptr<char> alive = std::make_shared<char>();
 };
 
@@ -90,6 +98,10 @@ public:
 
     void sync();
 
+    // A request as assistive technology makes it, "press" or "showMenu"; false when
+    // the console refused it or has no window.
+    bool accessibleActionForScenario (const std::string& id, const std::string& action);
+
 private:
     void open (std::uintptr_t parent, const platform::NativeEmbeddedParent& live);
 
@@ -101,7 +113,6 @@ private:
     platform::EmbeddedChildLatch latch;
     bool closing = false;
     ConsoleSurface* surface = nullptr;
-    std::shared_ptr<char> alive = std::make_shared<char>();
     std::unique_ptr<ConsoleAccessibility> accessibility;
     // Last, so it goes first: its callbacks reach the members above.
     std::unique_ptr<imgui::DuskPanelWindow> window;

@@ -4,6 +4,16 @@
 
 namespace duskstudio
 {
+namespace
+{
+std::chrono::steady_clock::time_point lastPress {};
+} // namespace
+
+std::chrono::steady_clock::time_point DimOverlay::lastPressAt() noexcept
+{
+    return lastPress;
+}
+
 DimOverlay::DimOverlay (float alpha)
     : fillAlpha (alpha > 0.0f ? std::clamp (alpha, kEditorDimAlpha, 1.0f) : 0.0f)
 {
@@ -21,6 +31,7 @@ void DimOverlay::mouseDown (const juce::MouseEvent& e)
 {
     if (nativeChildArea.contains (e.getPosition()))
         return;
+    lastPress = std::chrono::steady_clock::now();
 
     // Local copy BEFORE invoking - the handler may destroy this overlay
     // (and with it the member std::function) mid-call. Same idiom as

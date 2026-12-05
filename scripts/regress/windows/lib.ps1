@@ -300,7 +300,7 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # The ordinary GUI scenarios every build registers. Only a package run reaches
 # the phase that checks it, so the Linux windows-gui-catalog leg compares it
 # with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 392 }
+function Get-RegressWindowsGuiCatalogCount { return 393 }
 
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
@@ -330,6 +330,7 @@ function Get-RegressWindowsGuiSkips {
         'gui.native_console_editors' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_eq' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_rename_real_input' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
+        'gui.native_console_rename_keys_real_input' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_sends' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_sends_real_input' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_skeleton' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'

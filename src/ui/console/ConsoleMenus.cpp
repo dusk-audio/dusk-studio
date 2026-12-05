@@ -253,6 +253,56 @@ dusk::MenuModel learnMenu (Session& session, MidiBindingTarget target, int index
     return midilearn::buildLearnMenu (session, target, index);
 }
 
+dusk::MenuModel busEqLearnMenu (Session& session, int bus, int band)
+{
+    if (band < 0) return learnMenu (session, MidiBindingTarget::BusHpfFreq, bus);
+    return learnMenu (session, MidiBindingTarget::BusEqGain, packBusEqBand (bus, band));
+}
+
+dusk::MenuModel busColourMenu (std::function<void (std::uint32_t argb)> pick)
+{
+    dusk::MenuModel menu;
+    menu.addHeader ("Bus colour");
+    int count = 0;
+    const auto* colours = trackColours (count);
+    for (int i = 0; i < count; ++i)
+    {
+        std::function<void()> action;
+        if (pick) action = [pick, argb = colours[i].argb] { pick (argb); };
+        menu.addColourItem (kColourFirst + i, colours[i].name, colours[i].argb, false, std::move (action));
+    }
+    return menu;
+}
+
+dusk::MenuModel busNameMenu (const StripServices& services, int bus)
+{
+    std::function<void (std::uint32_t)> pick;
+    if (services.busColour)
+        pick = [bus, run = services.busColour] (std::uint32_t argb) { run (bus, argb); };
+    return busColourMenu (std::move (pick));
+}
+
+dusk::MenuModel busEqMenu (std::function<void()> reset, std::function<void()> openEditor)
+{
+    dusk::MenuModel menu;
+    const bool canReset = static_cast<bool> (reset);
+    const bool canOpen = static_cast<bool> (openEditor);
+    menu.addItem (kBusSectionReset, "Reset EQ", canReset, false, std::move (reset));
+    menu.addSeparator();
+    menu.addItem (kBusSectionEditor, "Open editor...", canOpen, false, std::move (openEditor));
+    return menu;
+}
+
+dusk::MenuModel busEqSectionMenu (ConsoleController& controller, const StripServices& services, int bus)
+{
+    std::function<void()> openEditor;
+    if (const auto toggle = services.toggleEditor)
+        openEditor = [toggle, bus] { toggle ({ EditorKind::busEq, bus }); };
+    return busEqMenu ([&controller, bus]
+    { controller.submit (Command::setParameterOf ({ Parameter::Kind::busEqReset, bus, 0 }, 1.0f)); },
+                      std::move (openEditor));
+}
+
 dusk::MenuModel sendMenu (int track, int send, bool preFader, const SendMenuActions& actions)
 {
     dusk::MenuModel menu;

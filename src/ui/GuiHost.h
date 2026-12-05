@@ -570,6 +570,11 @@ public:
     // The same for a control on the panel the console has up ("hpf" on the bus
     // EQ, "send2" on the AUX sends).
     virtual std::vector<int> consolePanelControlPoint (const std::string& control) const = 0;
+    // A request to the native console's tree as a screen reader makes it, "press"
+    // or "showMenu" on a ConsoleSemantics id; false when the console refused it.
+    virtual bool consoleAccessibleAction (const std::string& id, const std::string& action) = 0;
+    // Whether a field of the native console holds the keyboard.
+    virtual bool consoleCapturesKeyboard() const = 0;
     // The COMP header's label on a channel strip, as the strip shows it.
     virtual std::string stripCompLabel (int track) const = 0;
     // A compressor control on the face of a channel strip, a bus or the master,

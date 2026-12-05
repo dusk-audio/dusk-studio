@@ -13,6 +13,8 @@
 #include "ui/a11y/AccessibilityBridge.h"
 #include "ui/a11y/AccessibilityRegistry.h"
 #include "ui/console/ConsoleAccessibility.h"
+#include "ui/console/ConsoleMenus.h"
+#include "session/MidiBindings.h"
 
 #if DUSKSTUDIO_HAS_ACCESSKIT
 #include "ui/a11y/AccessKitAdapter.h"
@@ -41,6 +43,10 @@ struct Rig
     StripServices strips;
     ShellServices shell;
     std::vector<std::pair<int, StripPress>> pressed;
+    std::vector<EditorRef> editors;
+    std::vector<std::pair<Strip, int>> renames;
+    std::vector<std::pair<int, std::uint32_t>> busColours;
+    dusk::MenuModel lastMenu;
     int menusShown = 0, framesRequested = 0;
     float cover = 0.0f;
     std::unique_ptr<ConsoleAccessibility> accessibility;
@@ -49,9 +55,17 @@ struct Rig
     Rig()
     {
         strips.press = [this] (int track, StripPress press) { pressed.emplace_back (track, press); return true; };
-        shell.showMenu = [this] (dusk::MenuModel menu, float, float) { if (! menu.empty()) ++menusShown; };
+        strips.toggleEditor = [this] (EditorRef editor) { editors.push_back (editor); };
+        strips.busColour = [this] (int bus, std::uint32_t argb) { busColours.emplace_back (bus, argb); };
+        shell.showMenu = [this] (dusk::MenuModel menu, float, float)
+        {
+            if (menu.empty()) return;
+            ++menusShown;
+            lastMenu = std::move (menu);
+        };
         shell.coverDim = [this] { return cover; };
         accessibility = std::make_unique<ConsoleAccessibility> (*session, model, controller, strips, shell);
+        accessibility->setRename ([this] (Strip strip, int index) { renames.emplace_back (strip, index); });
         attach (bridge);
     }
 
@@ -213,6 +227,72 @@ TEST_CASE ("Console accessibility hands presses, menus and focus to the strip, t
     rig.controller.submit ({ Command::Kind::focusStrip, 6, false });
     CHECK (rig.node ("track.6").focused);
     CHECK_FALSE (rig.node ("track.4.fader").focused);
+}
+
+TEST_CASE ("Console accessibility presses a bus's name, editors and automation as a pointer does", "[a11y][console]")
+{
+    Rig rig;
+    REQUIRE (rig.act ("bus.1.name", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.renames == std::vector<std::pair<Strip, int>> { { Strip::bus, 1 } });
+
+    REQUIRE (rig.act ("bus.1.eq.editor", a11y::Action::press) == a11y::ActionResult::done);
+    REQUIRE (rig.act ("bus.3.comp.editor", a11y::Action::press) == a11y::ActionResult::done);
+    REQUIRE (rig.editors.size() == 2);
+    CHECK (rig.editors[0] == EditorRef { EditorKind::busEq, 1 });
+    CHECK (rig.editors[1] == EditorRef { EditorKind::busComp, 3 });
+
+    REQUIRE (rig.act ("bus.2.automation", a11y::Action::press) == a11y::ActionResult::done);
+    REQUIRE (rig.menusShown == 1);
+    const auto* write = rig.lastMenu.findText ("Write");
+    REQUIRE (write != nullptr);
+    REQUIRE (rig.lastMenu.trigger (write->id));
+    CHECK (rig.session->bus (2).strip.automationMode.load() == (int) AutomationMode::Write);
+
+    const bool eqWasOn = rig.session->bus (1).strip.eqEnabled.load();
+    REQUIRE (rig.act ("bus.1.eq.enabled", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.session->bus (1).strip.eqEnabled.load() != eqWasOn);
+    REQUIRE (rig.act ("bus.0.solo", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.session->anyBusSoloed());
+    CHECK (rig.act ("bus.4.name", a11y::Action::press) == a11y::ActionResult::unknownNode);
+}
+
+TEST_CASE ("Console accessibility opens a bus's menus as a right-click does", "[a11y][console]")
+{
+    Rig rig;
+    REQUIRE (rig.act ("bus.2.name", a11y::Action::showMenu) == a11y::ActionResult::done);
+    CHECK (rig.lastMenu.findText ("Bus colour") != nullptr);
+    const auto* cyan = rig.lastMenu.findText ("Cyan");
+    REQUIRE (cyan != nullptr);
+    REQUIRE (rig.lastMenu.trigger (cyan->id));
+    REQUIRE (rig.busColours.size() == 1);
+    CHECK (rig.busColours[0].first == 2);
+    CHECK (rig.busColours[0].second == cyan->colour);
+
+    rig.session->bus (2).strip.eqLfGainDb.store (4.0f);
+    REQUIRE (rig.act ("bus.2.eq", a11y::Action::showMenu) == a11y::ActionResult::done);
+    REQUIRE (rig.lastMenu.trigger (menus::kBusSectionReset));
+    CHECK_THAT (rig.session->bus (2).strip.eqLfGainDb.load(), WithinAbs (0.0, 1.0e-6));
+    REQUIRE (rig.lastMenu.trigger (menus::kBusSectionEditor));
+    REQUIRE (rig.editors.size() == 1);
+    CHECK (rig.editors[0] == EditorRef { EditorKind::busEq, 2 });
+
+    const std::pair<const char*, int> learned[] = {
+        { "fader", packLearnTarget (MidiBindingTarget::BusFader, 2) },
+        { "pan", packLearnTarget (MidiBindingTarget::BusPan, 2) },
+        { "mute", packLearnTarget (MidiBindingTarget::BusMute, 2) },
+        { "solo", packLearnTarget (MidiBindingTarget::BusSolo, 2) },
+        { "eq.hpf", packLearnTarget (MidiBindingTarget::BusHpfFreq, 2) },
+        { "eq.lf", packLearnTarget (MidiBindingTarget::BusEqGain, packBusEqBand (2, 0)) },
+        { "eq.hf", packLearnTarget (MidiBindingTarget::BusEqGain, packBusEqBand (2, 2)) },
+    };
+    for (const auto& [control, pending] : learned)
+    {
+        INFO (control);
+        REQUIRE (rig.act (std::string ("bus.2.") + control, a11y::Action::showMenu) == a11y::ActionResult::done);
+        REQUIRE (rig.lastMenu.trigger (midilearn::kLearnMenuLearn));
+        CHECK (rig.session->midiLearnPending.load() == pending);
+    }
+    CHECK (rig.act ("bus.2.comp.threshold", a11y::Action::showMenu) == a11y::ActionResult::unsupported);
 }
 
 #if DUSKSTUDIO_HAS_ACCESSKIT

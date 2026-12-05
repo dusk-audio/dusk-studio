@@ -63,7 +63,7 @@ std::optional<ScenarioResult> runAccessibilityFixture (GuiHost& host, ScenarioCo
 // The native console's tree, read and driven by the probe as the fixture's is:
 // the case pages the console so most strips are off the page, tells the probe,
 // and once it is done checks that what it set reached the session, on the page
-// and off it.
+// and off it, and that its click on bus 2's automation mode opened the menu.
 std::optional<ScenarioResult> runAccessibleConsole (GuiHost& host, ScenarioContext& ctx)
 {
     const char* directory = std::getenv ("DUSKSTUDIO_A11Y_PROBE_DIR");
@@ -85,6 +85,10 @@ std::optional<ScenarioResult> runAccessibleConsole (GuiHost& host, ScenarioConte
         strip.pan.store (0.0f);
         strip.mute.store (false);
     }
+    ctx.keep (session.bus (1).strip.automationMode);
+    session.bus (1).strip.automationMode.store ((int) AutomationMode::Off);
+    ctx.cleanup ([&session, soloed = session.bus (1).strip.solo.load()] { session.setBusSoloed (1, soloed); });
+    session.setBusSoloed (1, false);
     // Cleanups run last first: the window takes its size back before the page
     // is chosen again, since the strips a page holds depend on the width.
     ctx.cleanup (host.preserveKeyboardFocus());
@@ -115,6 +119,14 @@ std::optional<ScenarioResult> runAccessibleConsole (GuiHost& host, ScenarioConte
                     "the probe could not set track 20, off the page, to -3 dB");
         ctx.expect (! session.track (2).strip.faderTouched.load(), "track 3's fader was left held");
         ctx.expect (host.consoleFocusedStrip() == 4, "the probe's focus on track 5 did not focus its strip");
+        ctx.expect (session.bus (1).strip.solo.load() && session.anyBusSoloed(),
+                    "the probe's click did not solo bus 2");
+        const auto items = host.contextMenuItems();
+        ctx.expect (host.contextMenuNative() && std::find (items.begin(), items.end(), "Touch") != items.end(),
+                    "the probe's click on bus 2's automation mode did not open its menu");
+        ctx.expect (session.bus (1).strip.automationMode.load() == (int) AutomationMode::Off,
+                    "opening bus 2's automation menu changed its mode");
+        drainModals (host);
     }, [probe]
     {
         std::error_code ignored;

@@ -51,11 +51,15 @@ struct ShellServices
     // when nothing covers it. A framework child is opaque, so the shell's own dim
     // cannot reach over it.
     std::function<float()> coverDim;
+    // A press on the shell's dim has just closed what covered the console. Under X11
+    // the console gets its own copy of that press, which may arrive after the cover
+    // has gone.
+    std::function<bool()> coverJustPressed;
     // A key the console does not keep, described as JUCE's KeyPress describes one.
     // Posted to the shell, so it runs after the console's frame.
     std::function<void (const std::string& description)> forwardKey;
-    // Hands the keyboard back to the shell after a press that left no field or menu
-    // open. Posted, like forwardKey.
+    // Hands the keyboard back to the shell when a field closes, and after a press
+    // that ends with none open. Posted, like forwardKey.
     std::function<void()> returnFocus;
     // Text to show beside the pointer at a point in design pixels from the console's
     // top-left; empty hides it.

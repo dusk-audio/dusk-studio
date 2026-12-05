@@ -559,6 +559,20 @@ TEST_CASE ("Native bus strip: renaming holds the keyboard and commits through th
         CHECK_FALSE (rig.view.capturesKeyboard());
         CHECK (rig.renames.empty());
     }
+    SECTION ("a rename opened without a press takes Escape and Return")
+    {
+        rig.view.startRename (*rig.session);
+        rig.frames (4);
+        REQUIRE (rig.view.capturesKeyboard());
+        rig.tap (ImGuiKey_Escape);
+        CHECK_FALSE (rig.view.capturesKeyboard());
+        CHECK (rig.renames.empty());
+
+        rig.view.startRename (*rig.session);
+        rig.type ("Room");
+        CHECK_FALSE (rig.view.capturesKeyboard());
+        CHECK (rig.renames == std::vector<std::pair<int, std::string>> { { kBus, "Room" } });
+    }
     SECTION ("a new session drops the field")
     {
         rig.view.startRename (*rig.session);

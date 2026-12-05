@@ -32,8 +32,8 @@ public:
     // `requestFrame` asks the window to draw, so the bounds follow an activation.
     void attach (a11y::AccessibilityBridge& bridge, std::function<void()> requestFrame);
 
-    // Opens a strip's name for typing, as a double-click does.
-    void setRename (std::function<void (int track)> rename) { renameStrip = std::move (rename); }
+    // Opens a track's or a bus's name for typing, as a double-click does.
+    void setRename (std::function<void (Strip strip, int index)> rename) { renameStrip = std::move (rename); }
 
     // What a frame drew: each control's rectangle by its ConsoleSemantics id, and
     // the frames of the strips, buses and master, in console design pixels; then
@@ -56,6 +56,8 @@ public:
 private:
     bool press (const std::string& id);
     bool showMenu (const std::string& id);
+    dusk::MenuModel trackMenu (int track, const std::string& name, float x, float y);
+    dusk::MenuModel busMenu (int bus, const std::string& name);
     std::string focusedNode() const;
     void block();
 
@@ -67,7 +69,7 @@ private:
     ConsoleSemantics producer;
     a11y::AccessibilityBridge* bridge = nullptr;
     std::function<void()> frameRequest;
-    std::function<void (int track)> renameStrip;
+    std::function<void (Strip strip, int index)> renameStrip;
 
     std::unordered_map<std::string, Rect> bounds;
     float originX = 0.0f, originY = 0.0f, scale = 1.0f;

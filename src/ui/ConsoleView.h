@@ -148,6 +148,8 @@ public:
     float consoleCoverForScenario() const { return consoleDim(); }
     // Where the console's panel drew a control, in the top-level window: x, y.
     std::vector<int> panelControlPointForScenario (const std::string& control) const;
+    // A request to the native console as assistive technology makes it.
+    bool accessibleActionForScenario (const std::string& id, const std::string& action);
 
 private:
     Session& sessionRef;
