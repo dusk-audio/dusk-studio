@@ -463,6 +463,22 @@ The contract a section keeps:
   native context menu at the pointer and keeps the strip-body menu from also
   opening. Learn entries come from `menus::learnMenu`. No section draws a popup
   of its own.
+- **Editors.** A section opens its module's editor with
+  `strip.frame.services.toggleEditor({ EditorKind::channelEq, strip.track })`
+  (`channelComp` for COMP), as a click on the module's label does, and reads
+  whether it is up from `services.editorOpen` with the same `EditorRef`. The
+  call is posted, so it runs after the frame. The bus and master views (V5, V6)
+  make the same two calls with `busComp`, `busEq`, `masterEq`, `masterComp` and
+  `masterTape`, index the bus or 0. Behind them `console/ConsoleEditors.h`, which
+  is JUCE-free, keeps one editor up at a time, closes the top one on Escape,
+  closes them all before a modal or a new session, and closes those over the
+  strips a track move takes to another slot; a page flip leaves an editor up.
+  While a native editor is up the console stays shown, draws itself at that
+  editor's dim (never under 0.82) and takes no input, and a press on it closes
+  the editor. The bus EQ is still a JUCE panel, so the console steps aside for
+  it until V5 brings the native one. The editors themselves are still opened by
+  the hidden JUCE strips, through `ConsoleView`; R1 moves them behind the same
+  calls.
 - **Borrowed features.** A section that needs something still on the JUCE
   strip (an editor, a picker, a value text from the engine) adds a field to
   `StripServices`, which the host fills; the view never calls into JUCE.

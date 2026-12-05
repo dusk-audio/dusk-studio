@@ -11,6 +11,7 @@
 #include "MasterStripComponent.h"
 #include "MiniTimelineStrip.h"
 #include "console/ConsoleController.h"
+#include "console/ConsoleEditors.h"
 #include "console/ConsoleModel.h"
 #include "console/ShellServices.h"
 #include "console/StripServices.h"
@@ -134,6 +135,14 @@ public:
     void closeTrackEditors (const TrackMovePlan& plan);
     bool followTrackMove (const TrackMovePlan& plan);
 
+    // The module editors over the console, the JUCE one's included: Escape closes
+    // the top one, and a modal or a new session closes them all.
+    bool toggleEditor (console::EditorRef editor) { return editors.toggle (editor); }
+    bool editorOpen (console::EditorRef editor) const { return editors.isOpen (editor); }
+    bool closeTopEditor() { return editors.closeTopEditor(); }
+    void closeAllEditors() { editors.closeAll(); }
+    float consoleCoverForScenario() const { return consoleDim(); }
+
 private:
     Session& sessionRef;
     AudioEngine& engineRef;
@@ -167,16 +176,23 @@ private:
 
     console::ShellServices makeShellServices();
     console::StripServices makeStripServices();
+    console::EditorBackend makeEditorBackend();
+    // A click on the insert slot opens the built-in unit's editor, not the hosted
+    // plug-in's.
+    bool insertOpensUnit (int track) const;
     // Runs after the console's frame, unless the console has gone by then.
     void later (std::function<void()> work);
     void syncSurface();
     float coverOverConsole() const;
+    // How dark the native console draws itself under what covers it.
+    float consoleDim() const;
     void showJuceStrips();
 
     // Declared after the strips so the controller, whose hooks reach them, goes first.
     console::ConsoleModel model;
     console::ConsoleController controller { sessionRef, model, engineRef.getTransport(),
                                             [this] { return engineRef.getCurrentSampleRate(); } };
+    console::ConsoleEditors editors { makeEditorBackend() };
 
     // The native console. The proxy carries the plug-in editor tag, so a covering
     // surface that hides editors takes the console down with them.

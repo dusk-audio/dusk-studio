@@ -62,6 +62,8 @@ public:
 
     void openEqEditorForCapture();
     void captureEqEditor (const std::string& capturePath);
+    // Opening toggles, as the EQ label does.
+    void openEqEditorPopup();
     bool isEqEditorOpen() const noexcept;
     void closeEqEditor();
 
@@ -646,6 +648,8 @@ public:
 
     // Same reason again: the built-in unit editor is another native child, and
     // the shell has to be able to close it and to ask whether it is open.
+    // Opening toggles, as the insert slot does.
+    void openBuiltinEditorPopup();
     void closeBuiltinEditorPopup();
     bool isBuiltinEditorOpen() const noexcept;
     void openSfzLibrary();
@@ -726,9 +730,7 @@ private:
     std::unique_ptr<DimOverlay> sfzLibraryDim;
     PluginEditorHider sfzLibraryHider;
    #endif
-    void openEqEditorPopup();
     void shutDownEqEditor();
-    void openBuiltinEditorPopup();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     imgui::DafEditorHost::Geometry compEditorGeometry();
     void finishCompEditorClose();

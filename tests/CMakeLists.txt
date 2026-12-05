@@ -234,6 +234,7 @@ add_executable(dusk-studio-tests
     console_value_text.cpp
     console_semantics.cpp
     console_menu_model.cpp
+    console_editors.cpp
     console_automation_capture.cpp
     track_meter_source.cpp
     repaint_gate.cpp
@@ -326,6 +327,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleSemantics.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ValueText.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleMenus.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleEditors.cpp
     console_accessibility.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleAccessibility.cpp
     ${CMAKE_SOURCE_DIR}/src/session/AutomationRecorder.cpp

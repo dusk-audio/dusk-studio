@@ -4,6 +4,7 @@
 #include "DuskComboBox.h"
 #include "DuskContextMenu.h"
 #include "NativeEditorEmbedScale.h"
+#include "console/ConsoleMenus.h"
 #include "console/StripLayout.h"
 #include "../session/ParamEditAction.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -89,6 +90,7 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
     if (nativeSurface)
     {
         addAndMakeVisible (surfaceProxy);
+        surfaceProxy.getProperties().set (kConsoleSurfaceTag, true);
         surfaceProxy.onVisibilityChanged = [this] { syncSurface(); };
         surfaceHost = std::make_unique<console::ConsoleSurfaceHost> (session, model, controller, makeStripServices(),
                                                                      makeShellServices());
@@ -125,18 +127,22 @@ console::ShellServices ConsoleView::makeShellServices()
         return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
     };
     shell.wanted = [this] { return isShowing() && ! getLocalBounds().isEmpty() && surfaceProxy.isVisible(); };
-    shell.coverDim = [this] { return coverAlpha; };
+    shell.coverDim = [this] { return consoleDim(); };
     shell.forwardKey = [this] (const std::string& description) { forwardKeyToShell (description); };
     shell.returnFocus = [this] { returnFocusToShell(); };
     shell.tooltip = [this] (const std::string& text, float x, float y) { showShellTooltip (text, x, y); };
     // Closing the list puts back the surfaces it hid, which must not happen inside the console's frame.
-    shell.pressed = []
+    // A press on the console while an editor covers it is a press outside that editor. Under X11
+    // the editor's dim may get its own copy of the press, so only the editor up at the press closes.
+    shell.pressed = [this]
     {
         dusk::callAsync ([]
         {
             DuskComboBox::dismissOpenListForOutsidePress();
             dismissContextMenu();
         });
+        if (const auto covering = editors.top())
+            later ([this, editor = *covering] { editors.close (editor); });
     };
     shell.showMenu = [this] (dusk::MenuModel menu, float x, float y)
     {
@@ -155,12 +161,26 @@ console::StripServices ConsoleView::makeStripServices()
     services.residue = [this] (int track) { return strips[(size_t) track]->residueForConsole(); };
     services.press = [this] (int track, console::StripPress press)
     {
-        later ([this, track, press] { strips[(size_t) track]->pressForConsole (press); });
+        later ([this, track, press]
+        {
+            if (press == console::StripPress::insert && insertOpensUnit (track))
+                editors.toggle ({ console::EditorKind::channelUnit, track });
+            else
+                strips[(size_t) track]->pressForConsole (press);
+        });
         return true;
     };
     services.insertItem = [this] (int track, int item)
     {
-        later ([this, track, item] { strips[(size_t) track]->runInsertItem (item); });
+        later ([this, track, item]
+        {
+            if (item == console::menus::kInsertEditor && insertOpensUnit (track))
+                editors.toggle ({ console::EditorKind::channelUnit, track });
+            else if (item == console::menus::kInsertSfzManager)
+                editors.open ({ console::EditorKind::sfzLibrary, track });
+            else
+                strips[(size_t) track]->runInsertItem (item);
+        });
     };
     services.rename = [this] (int track, const std::string& name)
     {
@@ -182,7 +202,90 @@ console::StripServices ConsoleView::makeStripServices()
     {
         later ([this, source, destination] { strips[(size_t) source]->cloneTo (destination); });
     };
+    services.toggleEditor = [this] (console::EditorRef editor) { later ([this, editor] { editors.toggle (editor); }); };
+    services.editorOpen = [this] (console::EditorRef editor) { return editors.isOpen (editor); };
     return services;
+}
+
+bool ConsoleView::insertOpensUnit (int track) const
+{
+    const auto& strip = engineRef.getChannelStrip (track);
+    return strip.isBuiltinLoaded() && ! strip.getPluginSlot().isLoaded() && ! strip.isNativeClapLoaded()
+        && ! strip.isNativeLv2Loaded() && ! strip.isNativeVst3Loaded() && ! strip.isNativeAuLoaded()
+        && ! strip.isNativeMultisampleLoaded();
+}
+
+// The JUCE strips still own the editors and the dim each draws over the shell.
+console::EditorBackend ConsoleView::makeEditorBackend()
+{
+    using console::EditorKind;
+    const auto channel = [this] (const console::EditorRef& e)
+    {
+        return e.index >= 0 && e.index < Session::kNumTracks ? strips[(size_t) e.index].get() : nullptr;
+    };
+    const auto bus = [this] (const console::EditorRef& e)
+    {
+        return e.index >= 0 && e.index < Session::kNumBuses ? busStrips[(size_t) e.index].get() : nullptr;
+    };
+    console::EditorBackend backend;
+    backend.isOpen = [this, channel, bus] (console::EditorRef e)
+    {
+        if (console::isChannelEditor (e.kind))
+        {
+            const auto* strip = channel (e);
+            if (strip == nullptr) return false;
+            return e.kind == EditorKind::channelEq   ? strip->isEqEditorOpen()
+                 : e.kind == EditorKind::channelComp ? strip->isCompEditorOpen()
+                 : e.kind == EditorKind::channelUnit ? strip->isBuiltinEditorOpen()
+                                                     : strip->isSfzLibraryOpen();
+        }
+        if (e.kind == EditorKind::busComp || e.kind == EditorKind::busEq)
+        {
+            const auto* b = bus (e);
+            return b != nullptr && (e.kind == EditorKind::busComp ? b->isCompEditorOpen() : b->isEqEditorOpen());
+        }
+        const auto* master = masterStrip.get();
+        if (master == nullptr) return false;
+        return e.kind == EditorKind::masterEq   ? master->isEqEditorOpen()
+             : e.kind == EditorKind::masterComp ? master->isCompEditorOpen()
+                                                : master->isTapeEditorOpen();
+    };
+    backend.open = [this, channel, bus, isOpen = backend.isOpen] (console::EditorRef e)
+    {
+        auto* strip = channel (e);
+        auto* b = bus (e);
+        switch (e.kind)
+        {
+            case EditorKind::channelEq:   if (strip != nullptr) strip->openEqEditorPopup(); break;
+            case EditorKind::channelComp: if (strip != nullptr) strip->openCompEditorPopup(); break;
+            case EditorKind::channelUnit: if (strip != nullptr) strip->openBuiltinEditorPopup(); break;
+            case EditorKind::sfzLibrary:  if (strip != nullptr) strip->openSfzLibrary(); break;
+            case EditorKind::busComp:     if (b != nullptr) b->openCompEditorPopup(); break;
+            case EditorKind::busEq:       if (b != nullptr) b->openEqEditorPopup(); break;
+            case EditorKind::masterEq:    if (masterStrip != nullptr) masterStrip->openEqEditorPopup(); break;
+            case EditorKind::masterComp:  if (masterStrip != nullptr) masterStrip->openCompEditorPopup(); break;
+            case EditorKind::masterTape:  if (masterStrip != nullptr) masterStrip->openTapeEditor(); break;
+        }
+        return isOpen (e);
+    };
+    backend.close = [this, channel, bus] (console::EditorRef e)
+    {
+        auto* strip = channel (e);
+        auto* b = bus (e);
+        switch (e.kind)
+        {
+            case EditorKind::channelEq:   if (strip != nullptr) strip->closeEqEditor(); break;
+            case EditorKind::channelComp: if (strip != nullptr) strip->closeCompEditorPopup(); break;
+            case EditorKind::channelUnit: if (strip != nullptr) strip->closeBuiltinEditorPopup(); break;
+            case EditorKind::sfzLibrary:  if (strip != nullptr) strip->closeSfzLibrary(); break;
+            case EditorKind::busComp:     if (b != nullptr) b->closeCompEditorPopup(); break;
+            case EditorKind::busEq:       if (b != nullptr) b->closeEqEditor(); break;
+            case EditorKind::masterEq:    if (masterStrip != nullptr) masterStrip->closeEqEditor(); break;
+            case EditorKind::masterComp:  if (masterStrip != nullptr) masterStrip->closeCompEditorPopup(); break;
+            case EditorKind::masterTape:  if (masterStrip != nullptr) masterStrip->closeTapeEditor(); break;
+        }
+    };
+    return backend;
 }
 
 void ConsoleView::later (std::function<void()> work)
@@ -216,6 +319,13 @@ float ConsoleView::coverOverConsole() const
     return alpha;
 }
 
+// An editor's own dim reaches the console on the next tick; the console takes no
+// input from the moment the editor is up.
+float ConsoleView::consoleDim() const
+{
+    return editors.top() ? std::max (coverAlpha, kEditorDimAlpha) : coverAlpha;
+}
+
 // The native console could not open, or failed on a parent that is still there.
 // The JUCE strips take over for the rest of the run.
 void ConsoleView::showJuceStrips()
@@ -234,6 +344,7 @@ void ConsoleView::showJuceStrips()
 void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
 {
     controller.finishPassesBeforeTrackMove (plan);
+    editors.closeForTrackMove (plan);
     for (int t = 0; t < Session::kNumTracks; ++t)
         if (auto& strip = strips[(size_t) t]; strip != nullptr && plan.newToOld[(size_t) t] != t)
             strip->closeEditorsForTrackMove();

@@ -234,6 +234,14 @@ leg_native_alerts() {
     native_session_run scripts/regress/native-alerts.sh "$APP_BIN"
 }
 
+# A module editor opened by a click on the native console and dismissed by a press on
+# the console beside it, with the compositor's own pointer, under native Wayland and
+# under X11 through Xwayland: the console stays up and dimmed under the editor.
+leg_native_console_editors() {
+    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
+    native_session_run scripts/regress/native-console-editors.sh "$APP_BIN"
+}
+
 # The accessibility fixture read and driven through AT-SPI, the way a screen
 # reader reaches the app, under native Wayland and under X11 through Xwayland.
 leg_a11y_probe() {
@@ -742,6 +750,7 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_skip "native-mastering-lists" "source-only native Wayland opt-in"
                 regress_skip "native-context-menu" "source-only native Wayland opt-in"
                 regress_skip "native-alerts" "source-only native Wayland opt-in"
+                regress_skip "native-console-editors" "source-only native Wayland opt-in"
                 regress_skip "a11y-probe" "source-only native Wayland opt-in"
             else
                 regress_leg "native-wayland-embedding" leg_native_wayland_embedding
@@ -750,6 +759,7 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_leg "native-mastering-lists" leg_native_mastering_lists
                 regress_leg "native-context-menu" leg_native_context_menu
                 regress_leg "native-alerts" leg_native_alerts
+                regress_leg "native-console-editors" leg_native_console_editors
                 regress_leg "a11y-probe" leg_a11y_probe
             fi
             regress_scenarios_run "$APP_BIN" --gui
@@ -785,7 +795,7 @@ else
     if ((RUN_SCENARIOS)); then
         missing_legs+=("${SCENARIO_LEG_NAMES[@]}")
         if ((GUI_SCENARIOS)); then
-            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts a11y-probe scenarios-gui gui-plugin-picker gui-settings-defaults)
+            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts native-console-editors a11y-probe scenarios-gui gui-plugin-picker gui-settings-defaults)
             ((PACKAGE_MODE)) || missing_legs+=(windows-gui-catalog)
         fi
         missing_legs+=(bb-idle-wakeups)

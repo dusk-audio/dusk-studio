@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ConsoleEditors.h"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -59,5 +61,9 @@ struct StripServices
     std::function<void (int track, std::uint32_t argb)> colour;
     // Refused with an alert while the transport runs or either track is frozen.
     std::function<void (int source, int destination)> clone;
+    // A module editor, as a click on the module's label opens it: up, or closed
+    // when it is the one up. Posted, so it runs after the console's frame.
+    std::function<void (EditorRef editor)> toggleEditor;
+    std::function<bool (EditorRef editor)> editorOpen;
 };
 } // namespace duskstudio::console

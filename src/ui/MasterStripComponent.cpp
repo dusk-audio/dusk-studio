@@ -1833,7 +1833,7 @@ void MasterStripComponent::openTapeEditor()
     tapeEditorDim->setBounds (topLevel->getLocalBounds());
     tapeEditorDim->onClick = [this] { closeTapeEditor(); };
     topLevel->addAndMakeVisible (tapeEditorDim.get());
-    tapeEditorHider.hideUnder (*topLevel, { tapeEditorDim.get() });
+    tapeEditorHider.hideUnder (*topLevel, { tapeEditorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
 
     const auto geometry = tapeEditorGeometry();
     if (geometry.width >= 2 && geometry.height >= 2
@@ -1993,7 +1993,7 @@ void MasterStripComponent::openEqEditorPopup()
     eqEditorDim->setBounds (topLevel->getLocalBounds());
     eqEditorDim->onClick = [this] { closeEqEditor(); };
     topLevel->addAndMakeVisible (eqEditorDim.get());
-    eqEditorHider.hideUnder (*topLevel, { eqEditorDim.get() });
+    eqEditorHider.hideUnder (*topLevel, { eqEditorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
     if (eqEditor->open (parent, eqEditorGeometry()))
         return;
 
@@ -2122,7 +2122,7 @@ void MasterStripComponent::openCompEditorPopup()
     compEditorDim->setBounds (topLevel->getLocalBounds());
     compEditorDim->onClick = [this] { closeCompEditorPopup(); };
     topLevel->addAndMakeVisible (compEditorDim.get());
-    compEditorHider.hideUnder (*topLevel, { compEditorDim.get() });
+    compEditorHider.hideUnder (*topLevel, { compEditorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
 
     const auto geometry = compEditorGeometry();
     if (geometry.width >= 2 && geometry.height >= 2 && compEditor->open (parentHandle, geometry))

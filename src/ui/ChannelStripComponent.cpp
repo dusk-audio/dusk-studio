@@ -4404,7 +4404,7 @@ void ChannelStripComponent::openEqEditorPopup()
     eqEditorDim->setBounds (topLevel->getLocalBounds());
     eqEditorDim->onClick = [this] { closeEqEditor(); };
     topLevel->addAndMakeVisible (eqEditorDim.get());
-    eqEditorHider.hideUnder (*topLevel, { eqEditorDim.get() });
+    eqEditorHider.hideUnder (*topLevel, { eqEditorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
 
     if (eqEditor->open (parent, eqEditorGeometry()))
         return;
@@ -4831,7 +4831,7 @@ void ChannelStripComponent::openSfzLibrary()
     sfzLibraryDim->setNativeChildArea (bounds.expanded (1));
     sfzLibraryDim->onClick = [this] { closeSfzLibrary(); };
     topLevel->addAndMakeVisible (sfzLibraryDim.get());
-    sfzLibraryHider.hideUnder (*topLevel, { sfzLibraryDim.get() });
+    sfzLibraryHider.hideUnder (*topLevel, { sfzLibraryDim.get() }, PluginEditorHider::EveryEditorButConsole {});
     const auto geometry = embedscale::childGeometryFor (*topLevel, bounds);
     if (! sfzLibraryWindow->open (parentHandle,
         { geometry.x, geometry.y, geometry.width, geometry.height, geometry.scale }))
@@ -4941,7 +4941,7 @@ void ChannelStripComponent::openBuiltinPluginEditor (std::uintptr_t parentHandle
     builtinEditorDim->setBounds (topLevel->getLocalBounds());
     builtinEditorDim->onClick = [this] { closeBuiltinEditorPopup(); };
     topLevel->addAndMakeVisible (builtinEditorDim.get());
-    builtinEditorHider.hideUnder (*topLevel, { builtinEditorDim.get() });
+    builtinEditorHider.hideUnder (*topLevel, { builtinEditorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
 
     const auto geometry = builtinPluginEditorGeometry();
     if (geometry.width >= 2 && geometry.height >= 2
@@ -5162,7 +5162,7 @@ void ChannelStripComponent::openBuiltinEditorPopup()
     builtinEditorDim->setNativeChildArea (logical.expanded (1));
     builtinEditorDim->onClick = [this] { closeBuiltinEditorPopup(); };
     topLevel->addAndMakeVisible (builtinEditorDim.get());
-    builtinEditorHider.hideUnder (*topLevel, { builtinEditorDim.get() });
+    builtinEditorHider.hideUnder (*topLevel, { builtinEditorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
 
     const auto geometry = embedscale::childGeometryFor (*topLevel, logical);
     if (! builtinEditorWindow->open (parentHandle,
@@ -5275,7 +5275,7 @@ void ChannelStripComponent::openCompEditorPopup()
     topLevel->addAndMakeVisible (compEditorDim.get());
     // Native plugin editors paint above any framework child regardless of z-order,
     // so they hide for the editor's lifetime exactly as under an embedded modal.
-    compEditorHider.hideUnder (*topLevel, { compEditorDim.get() });
+    compEditorHider.hideUnder (*topLevel, { compEditorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
 
     const auto geometry = compEditorGeometry();
     if (geometry.width >= 2 && geometry.height >= 2 && compEditor->open (parentHandle, geometry))

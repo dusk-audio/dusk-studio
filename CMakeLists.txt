@@ -1111,6 +1111,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_audio_takes.cpp
     src/ui/scenario/cases/gui_comp_editors.cpp
     src/ui/scenario/cases/gui_comp_faces.cpp
+    src/ui/scenario/cases/gui_console_editors.cpp
     src/ui/scenario/cases/gui_console_native.cpp
     src/ui/scenario/cases/gui_editor_frames.cpp
     src/ui/scenario/cases/gui_idle_window.cpp
@@ -1163,7 +1164,8 @@ set(DUSK_CONSOLE_SOURCES
     src/ui/console/ConsoleParameters.cpp
     src/ui/console/ConsoleSemantics.cpp
     src/ui/console/ValueText.cpp
-    src/ui/console/ConsoleMenus.cpp)
+    src/ui/console/ConsoleMenus.cpp
+    src/ui/console/ConsoleEditors.cpp)
 if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     list(APPEND DUSK_CONSOLE_SOURCES
         src/ui/console/ConsoleSurface.cpp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DspReadout.h"
+#include "console/ConsoleEditors.h"
 #include "../dsp/PhaseAnalyzer.h"
 
 #include <cstdint>
@@ -551,6 +552,15 @@ public:
     virtual bool clickCompEditorDim() = 0;
     // Whether any editor's or panel's dim is up over the window.
     virtual bool windowDimmed() const = 0;
+    // A module editor through the call the native console's sections make, which
+    // toggles as the module's label does; false with no editor up afterwards.
+    virtual bool toggleConsoleEditor (console::EditorRef editor) = 0;
+    virtual bool consoleEditorOpen (console::EditorRef editor) const = 0;
+    // How dark the native console draws itself under what covers it.
+    virtual float consoleCover() const = 0;
+    // Where the native console's last frame drew a control ("track.0.insert",
+    // "bus:0"), in the main window's pixels: x, y; empty while it drew none.
+    virtual std::vector<int> consoleControlPoint (const std::string& control) const = 0;
     // The COMP header's label on a channel strip, as the strip shows it.
     virtual std::string stripCompLabel (int track) const = 0;
     // A compressor control on the face of a channel strip, a bus or the master,

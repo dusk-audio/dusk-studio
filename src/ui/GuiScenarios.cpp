@@ -2425,6 +2425,33 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return nullptr;
     }
    #endif
+    bool toggleConsoleEditor (console::EditorRef editor) override
+    {
+        return owner.consoleView != nullptr && owner.consoleView->toggleEditor (editor);
+    }
+    bool consoleEditorOpen (console::EditorRef editor) const override
+    {
+        return owner.consoleView != nullptr && owner.consoleView->editorOpen (editor);
+    }
+    float consoleCover() const override
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->consoleCoverForScenario() : 0.0f;
+    }
+    std::vector<int> consoleControlPoint (const std::string& control) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+        auto* top = owner.getTopLevelComponent();
+        if (window == nullptr || top == nullptr || owner.consoleView == nullptr) return {};
+        const auto at = window->controlAtForScenario (control);
+        if (! at) return {};
+        const auto origin = top->getLocalArea (owner.consoleView.get(), owner.consoleView->getLocalBounds()).getTopLeft();
+        return { origin.x + (int) std::lround (at->x), origin.y + (int) std::lround (at->y) };
+       #else
+        (void) control;
+        return {};
+       #endif
+    }
     bool openCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return false;

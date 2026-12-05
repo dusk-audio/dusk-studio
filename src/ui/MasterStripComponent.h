@@ -85,6 +85,8 @@ public:
     }
     bool tapeEditorDrawnForScenario() const noexcept;
 
+    // The Tube EQ's editor. Opening toggles, as the EQ label does.
+    void openEqEditorPopup();
     void closeEqEditor();
     bool isEqEditorOpen() const noexcept;
 
@@ -227,7 +229,6 @@ private:
     juce::Rectangle<int> tapeArea;
     SplitModuleButton eqCompactButton  { "EQ"   };
     SplitModuleButton compCompactButton { "COMP" };
-    void openEqEditorPopup();
     // Unified section context menus (right-click on a header or compact pill):
     // whole-section reset (where a per-knob reset precedent exists) + open
     // editor. Master sections are fixed-topology, so no character items.

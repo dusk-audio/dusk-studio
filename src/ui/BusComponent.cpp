@@ -1517,7 +1517,7 @@ void BusComponent::openCompEditorPopup()
     compEditorDim->setBounds (topLevel->getLocalBounds());
     compEditorDim->onClick = [this] { closeCompEditorPopup(); };
     topLevel->addAndMakeVisible (compEditorDim.get());
-    compEditorHider.hideUnder (*topLevel, { compEditorDim.get() });
+    compEditorHider.hideUnder (*topLevel, { compEditorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
 
     const auto geometry = compEditorGeometry();
     if (geometry.width >= 2 && geometry.height >= 2 && compEditor->open (parentHandle, geometry))

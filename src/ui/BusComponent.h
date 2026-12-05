@@ -91,6 +91,10 @@ public:
    #if DUSKSTUDIO_HAS_NATIVE_UI
     imgui::CompEditorHost* compEditorForScenario() noexcept { return compEditor.get(); }
    #endif
+    // The EQ label's popup. Opening toggles, as the label does.
+    void openEqEditorPopup();
+    void closeEqEditor() { eqEditorModal.close(); }
+    bool isEqEditorOpen() const noexcept { return eqEditorModal.isOpen(); }
 
 private:
     bool compactVu = false;
@@ -179,7 +183,6 @@ private:
     SplitModuleButton compCompactButton { "COMP" };
     // The EQ label's popup, a mini-editor mirroring the bus's EQ knobs.
     EmbeddedModal eqEditorModal { EmbeddedModal::SafeAcrossTrackMove {} };
-    void openEqEditorPopup();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     imgui::DafEditorHost::Geometry compEditorGeometry();
     void finishCompEditorClose();

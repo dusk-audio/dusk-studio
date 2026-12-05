@@ -76,6 +76,11 @@ struct ModalKeyClaimant
 // of JUCE z-order, burying dialogs. Every editor wrapper must carry this tag.
 inline constexpr const char* kPluginEditorTag = "dusk_pluginEditor";
 
+// Also on the native console's proxy, which stays up under the console's own
+// module editors: the console dims itself beneath them and takes a press on it
+// as a press outside the editor.
+inline constexpr const char* kConsoleSurfaceTag = "dusk_consoleSurface";
+
 // Hides the plugin editors under a component tree for as long as a covering
 // surface needs the window to itself, then puts them back. Used by
 // EmbeddedModal and by the session notepad's native child - both sit above
@@ -101,6 +106,16 @@ public:
     {
         template <typename Editor>
         bool operator() (const Editor&) const noexcept { return true; }
+    };
+
+    // The filter for the console's own module editors.
+    struct EveryEditorButConsole
+    {
+        template <typename Editor>
+        bool operator() (const Editor& editor) const
+        {
+            return ! (bool) editor.getProperties().getWithDefault (kConsoleSurfaceTag, false);
+        }
     };
 
     // skip: components belonging to the covering surface itself. A borrowed

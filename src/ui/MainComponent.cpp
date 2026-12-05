@@ -1527,52 +1527,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             closeAudioEditor();
             return true;
         }
-        if (consoleView != nullptr)
-        {
-            if (auto* const master = consoleView->getMasterStripComponent();
-                master != nullptr && master->isEqEditorOpen())
-            {
-                master->closeEqEditor();
-                return true;
-            }
-            if (auto* const master = consoleView->getMasterStripComponent();
-                master != nullptr && master->isTapeEditorOpen())
-            {
-                master->closeTapeEditor();
-                return true;
-            }
-            if (auto* const master = consoleView->getMasterStripComponent();
-                master != nullptr && master->isCompEditorOpen())
-            {
-                master->closeCompEditorPopup();
-                return true;
-            }
-            for (int b = 0; b < Session::kNumBuses; ++b)
-                if (auto* const bus = consoleView->getBusComponent (b); bus != nullptr && bus->isCompEditorOpen())
-                {
-                    bus->closeCompEditorPopup();
-                    return true;
-                }
-            for (int t = 0; t < Session::kNumTracks; ++t)
-            {
-                auto* const strip = consoleView->getStripComponent (t);
-                if (strip != nullptr && strip->isEqEditorOpen())
-                {
-                    strip->closeEqEditor();
-                    return true;
-                }
-                if (strip != nullptr && strip->isBuiltinEditorOpen())
-                {
-                    strip->closeBuiltinEditorPopup();
-                    return true;
-                }
-                if (strip != nullptr && strip->isCompEditorOpen())
-                {
-                    strip->closeCompEditorPopup();
-                    return true;
-                }
-            }
-        }
+        if (consoleView != nullptr && consoleView->closeTopEditor())
+            return true;
     }
    #endif
 
@@ -5036,6 +4992,7 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     // A key held on the piano roll's keyboard ends with the session it was
     // played in: its note-off is queued now, not sent into the next session.
     engine.releaseAuditions();
+    if (consoleView != nullptr) consoleView->closeAllEditors();
 
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
 
@@ -6703,6 +6660,7 @@ void MainComponent::menuItemSelected (int menuItemID, int /*topLevelMenuIndex*/)
                     "those changes are discarded when the template is applied.",
                     [this, tmpl]
                 {
+                    if (consoleView != nullptr) consoleView->closeAllEditors();
                     applyTemplate (session, tmpl);
                     // Rebuild the console view so the new track names / colours
                     // / modes propagate into existing strip components - the
@@ -6857,22 +6815,7 @@ void MainComponent::closeNativePanelsForModal (bool keepPianoRoll)
 
 void MainComponent::closeConsoleEditors()
 {
-    if (consoleView == nullptr) return;
-    for (int t = 0; t < Session::kNumTracks; ++t)
-        if (auto* strip = consoleView->getStripComponent (t))
-        {
-            strip->closeEqEditor();
-            strip->closeCompEditorPopup();
-            strip->closeBuiltinEditorPopup();
-        }
-    for (int b = 0; b < Session::kNumBuses; ++b)
-        if (auto* bus = consoleView->getBusComponent (b)) bus->closeCompEditorPopup();
-    if (auto* master = consoleView->getMasterStripComponent())
-    {
-        master->closeEqEditor();
-        master->closeTapeEditor();
-        master->closeCompEditorPopup();
-    }
+    if (consoleView != nullptr) consoleView->closeAllEditors();
 }
 #endif
 

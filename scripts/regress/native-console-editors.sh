@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# A module editor opened by a click on the native console and dismissed by a press on
+# the console beside it, with the compositor's own pointer, under native Wayland and
+# under X11 through Xwayland, in a private headless GNOME session.
+set -uo pipefail
+
+APP="${1:?usage: native-console-editors.sh <DuskStudio binary>}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
+# shellcheck source=scripts/regress/gnome-session.sh
+source "$HERE/gnome-session.sh"
+gnome_session_setup native-console-editors
+rc=0
+gnome_session_run 600 "$HERE/native_real_input.py" "$APP" "$GNOME_WORK/app" \
+    DUSKSTUDIO_NATIVE_CONSOLE=1 gui.native_console_editor_real_input || rc=$?
+((rc == 0)) || GNOME_KEEP=1
+exit "$rc"

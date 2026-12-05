@@ -8,7 +8,8 @@ letter, digit or space, "clip <text>" puts the text on the session's clipboard f
 outside the app, and "window" / "move" / "shift" line the pointer up with the window as
 in native_mastering_lists.py. This driver makes each through the private GNOME
 session's RemoteDesktop, so a press and a key reach the app the way the user's do:
-under native Wayland, and under X11 through Xwayland, one app run each.
+under native Wayland, and under X11 through Xwayland, one app run each. An argument
+NAME=VALUE before the cases is set in the app's environment.
 """
 
 import os
@@ -53,7 +54,7 @@ def clip(text):
     subprocess.run(["wl-copy", "--", text], check=True, timeout=10)
 
 
-def run_backend(desktop, binary, work, backend, cases):
+def run_backend(desktop, binary, work, backend, cases, extra_env):
     root = Path(__file__).resolve().parents[2]
     base = work / backend
     config, music = base / "config", base / "music"
@@ -63,6 +64,7 @@ def run_backend(desktop, binary, work, backend, cases):
     env = dict(os.environ, DUSKSTUDIO_CONFIG_DIR=str(config), DUSKSTUDIO_MUSIC_DIR=str(music),
                DUSKSTUDIO_REAL_INPUT_DRIVER=backend, DUSKSTUDIO_RUN_SCENARIOS="gui:" + ",".join(cases),
                DUSKSTUDIO_FIXTURE_DIR=str(root / "build-tests") + ":" + str(root / "tests/fixtures"))
+    env.update(extra_env)
     if backend == "wayland":
         env["DUSKSTUDIO_NATIVE_WAYLAND"] = "1"
     else:
@@ -133,14 +135,18 @@ def run_backend(desktop, binary, work, backend, cases):
         raise Failure(f"{backend}: {', '.join(failed)} did not pass after {inputs} real inputs")
 
 
-def drive(binary, work, cases):
+def drive(binary, work, args):
+    extra_env = dict(arg.split("=", 1) for arg in args if "=" in arg)
+    cases = [arg for arg in args if "=" not in arg]
+    if not cases:
+        raise Failure("no case to run")
     desktop = Desktop()
     # The session's fresh virtual keyboard drops its first key.
     desktop.tap(SHIFT_L)
     failures = []
     for backend in ("wayland", "x11"):
         try:
-            run_backend(desktop, binary, work, backend, cases)
+            run_backend(desktop, binary, work, backend, cases, extra_env)
         except Failure as error:
             failures.append(str(error))
     subprocess.run(["wl-copy", "--clear"], check=False, timeout=10)
@@ -152,7 +158,7 @@ def drive(binary, work, cases):
 if __name__ == "__main__":
     try:
         if len(sys.argv) < 5 or sys.argv[1] != "drive":
-            raise Failure("usage: native_real_input.py drive <app> <work> <case>...")
+            raise Failure("usage: native_real_input.py drive <app> <work> [NAME=VALUE]... <case>...")
         drive(sys.argv[2], Path(sys.argv[3]), sys.argv[4:])
     except (Failure, OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
         print("FAIL native real input: " + str(error), flush=True)
