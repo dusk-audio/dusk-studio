@@ -73,21 +73,21 @@ std::optional<double> panFromText (const std::string& text)
 {
     auto t = lower (text);
     if (t == "c" || t == "centre" || t == "center") return 0.0;
-    double sign = 0.0;
+    int sign = 0;
     if (! t.empty() && (t.front() == 'l' || t.front() == 'r'))
     {
-        sign = t.front() == 'l' ? -1.0 : 1.0;
+        sign = t.front() == 'l' ? -1 : 1;
         t = dusk::text::trim (t.substr (1));
     }
     else if (! t.empty() && (t.back() == 'l' || t.back() == 'r'))
     {
-        sign = t.back() == 'l' ? -1.0 : 1.0;
+        sign = t.back() == 'l' ? -1 : 1;
         t = dusk::text::trim (t.substr (0, t.size() - 1));
     }
     double number = 0.0;
     if (! parseNumber (t, number)) return std::nullopt;
     // L and R count percent; a bare number is pan's own -1..1.
-    const double value = sign != 0.0 ? sign * std::abs (number) / 100.0 : number;
+    const double value = sign != 0 ? sign * std::abs (number) / 100.0 : number;
     return std::clamp (value, -1.0, 1.0);
 }
 
