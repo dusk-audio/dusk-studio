@@ -231,6 +231,7 @@ add_executable(dusk-studio-tests
     console_comp_face_palette.cpp
     console_model.cpp
     console_strip_layout.cpp
+    mastering_page_model.cpp
     console_value_text.cpp
     console_semantics.cpp
     console_menu_model.cpp
@@ -323,6 +324,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleController.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleModel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/StripLayout.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/mastering/MasteringPageModel.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleParameters.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleSemantics.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ValueText.cpp
