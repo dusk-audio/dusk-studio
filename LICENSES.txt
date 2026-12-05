@@ -476,6 +476,14 @@ AccessKit (screen-reader bridge: AT-SPI, NSAccessibility, UI Automation)
              this build never runs, so nothing LGPL is linked. None of the
              crates ships an Apache-2.0 NOTICE file, so section 4(d) adds
              nothing to the license copies reproduced.
+             Three of the crates are modified: cmake/accesskit-consumer.patch,
+             cmake/accesskit-atspi-common.patch and cmake/accesskit-unix.patch
+             change accesskit_consumer 0.39.2, accesskit_atspi_common 0.21.1
+             and accesskit_unix 0.24.1 so AT-SPI reads a value's text and
+             keeps scrolled-out controls in the tree. Configure applies them
+             to fresh copies of the published crates, and every changed file
+             says that it was modified, as Apache-2.0 section 4(b) asks. The
+             licenses and the notice files are those of the unmodified crates.
 
 Catch2 (test framework — TEST BUILDS ONLY, not bundled in Dusk Studio)
   Version  : v3.5.4

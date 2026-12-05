@@ -1,0 +1,220 @@
+diff --git a/src/filters.rs b/src/filters.rs
+index 0acdc92..adca58d 100644
+--- a/src/filters.rs
++++ b/src/filters.rs
+@@ -2,6 +2,9 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: adds common_filter_keeping_clipped and
++// is_clipped_out, with their tests.
+ 
+ use accesskit::{Rect, Role};
+ 
+@@ -98,6 +101,48 @@ pub fn common_filter_with_root_exception(node: &NodeRef) -> FilterResult {
+     common_filter(node)
+ }
+ 
++/// Like [`common_filter`], but a child that a clipping ancestor has scrolled
++/// out of view stays in the tree. [`is_clipped_out`] says whether it can be
++/// seen, which a platform reports as a state instead of dropping the node.
++pub fn common_filter_keeping_clipped(node: &NodeRef) -> FilterResult {
++    if let Some(result) = common_filter_base(node) {
++        return result;
++    }
++
++    if let Some(parent) = node.parent() {
++        if common_filter_keeping_clipped(&parent) == FilterResult::ExcludeSubtree {
++            return FilterResult::ExcludeSubtree;
++        }
++    }
++
++    FilterResult::Include
++}
++
++/// Whether none of the node can be seen: its bounding box is empty, or
++/// nothing of it is left once every ancestor that clips its children has
++/// clipped it. A node without bounds is not clipped out.
++pub fn is_clipped_out(node: &NodeRef) -> bool {
++    let Some(mut visible) = node.bounding_box() else {
++        return false;
++    };
++    if visible.is_empty() {
++        return true;
++    }
++    let mut ancestor = node.parent();
++    while let Some(current) = ancestor {
++        if current.clips_children() {
++            if let Some(clip) = current.bounding_box() {
++                visible = visible.intersect(clip);
++                if visible.is_empty() {
++                    return true;
++                }
++            }
++        }
++        ancestor = current.parent();
++    }
++    false
++}
++
+ #[cfg(test)]
+ mod tests {
+     use accesskit::{Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate};
+@@ -105,7 +150,8 @@ mod tests {
+ 
+     use super::{
+         FilterResult::{self, *},
+-        common_filter, common_filter_with_root_exception,
++        common_filter, common_filter_keeping_clipped, common_filter_with_root_exception,
++        is_clipped_out,
+     };
+     use crate::tests::nid;
+ 
+@@ -418,4 +464,120 @@ mod tests {
+         let tree = crate::Tree::new(update, false);
+         assert_filter_result(ExcludeNode, &tree, NodeId(1));
+     }
++
++    fn scrolled_strip(child_x: f64, child_width: f64) -> crate::Tree {
++        let update = TreeUpdate {
++            nodes: vec![
++                (NodeId(0), {
++                    let mut node = Node::new(Role::Window);
++                    node.set_bounds(Rect::new(0.0, 0.0, 300.0, 200.0));
++                    node.set_children(vec![NodeId(1)]);
++                    node
++                }),
++                (NodeId(1), {
++                    let mut node = Node::new(Role::ScrollView);
++                    node.set_bounds(Rect::new(0.0, 0.0, 100.0, 100.0));
++                    node.set_clips_children();
++                    node.set_children(vec![NodeId(2), NodeId(3)]);
++                    node
++                }),
++                (NodeId(2), {
++                    let mut node = Node::new(Role::Group);
++                    node.set_bounds(Rect::new(child_x, 0.0, child_x + child_width, 50.0));
++                    node.set_children(vec![NodeId(4)]);
++                    node
++                }),
++                (NodeId(3), {
++                    let mut node = Node::new(Role::Button);
++                    node.set_bounds(Rect::new(child_x + 400.0, 0.0, child_x + 450.0, 50.0));
++                    node
++                }),
++                (NodeId(4), {
++                    let mut node = Node::new(Role::Slider);
++                    node.set_bounds(Rect::new(child_x, 10.0, child_x + child_width, 40.0));
++                    node
++                }),
++            ],
++            tree: Some(TreeInfo::new(NodeId(0))),
++            tree_id: TreeId::ROOT,
++            focus: NodeId(0),
++        };
++        crate::Tree::new(update, false)
++    }
++
++    #[test]
++    fn keeping_clipped_keeps_children_scrolled_out_of_view() {
++        let tree = scrolled_strip(200.0, 50.0);
++        let state = tree.state();
++        for id in [NodeId(2), NodeId(3), NodeId(4)] {
++            let node = state.node_by_id(nid(id)).unwrap();
++            assert_eq!(ExcludeSubtree, common_filter(&node));
++            assert_eq!(Include, common_filter_keeping_clipped(&node));
++            assert!(is_clipped_out(&node));
++        }
++    }
++
++    #[test]
++    fn keeping_clipped_still_drops_hidden_subtrees() {
++        let update = TreeUpdate {
++            nodes: vec![
++                (NodeId(0), {
++                    let mut node = Node::new(Role::Window);
++                    node.set_children(vec![NodeId(1)]);
++                    node
++                }),
++                (NodeId(1), {
++                    let mut node = Node::new(Role::Group);
++                    node.set_hidden();
++                    node.set_children(vec![NodeId(2)]);
++                    node
++                }),
++                (NodeId(2), Node::new(Role::Button)),
++            ],
++            tree: Some(TreeInfo::new(NodeId(0))),
++            tree_id: TreeId::ROOT,
++            focus: NodeId(0),
++        };
++        let tree = crate::Tree::new(update, false);
++        let state = tree.state();
++        assert_eq!(
++            ExcludeSubtree,
++            common_filter_keeping_clipped(&state.node_by_id(nid(NodeId(2))).unwrap())
++        );
++    }
++
++    #[test]
++    fn clipped_out_follows_the_scroll_position() {
++        let partly = scrolled_strip(80.0, 50.0);
++        let state = partly.state();
++        assert!(!is_clipped_out(&state.node_by_id(nid(NodeId(2))).unwrap()));
++        assert!(!is_clipped_out(&state.node_by_id(nid(NodeId(4))).unwrap()));
++        assert!(is_clipped_out(&state.node_by_id(nid(NodeId(3))).unwrap()));
++    }
++
++    #[test]
++    fn empty_bounds_are_clipped_out_and_no_bounds_are_not() {
++        let update = TreeUpdate {
++            nodes: vec![
++                (NodeId(0), {
++                    let mut node = Node::new(Role::Window);
++                    node.set_children(vec![NodeId(1), NodeId(2)]);
++                    node
++                }),
++                (NodeId(1), {
++                    let mut node = Node::new(Role::Button);
++                    node.set_bounds(Rect::new(10.0, 10.0, 10.0, 10.0));
++                    node
++                }),
++                (NodeId(2), Node::new(Role::Button)),
++            ],
++            tree: Some(TreeInfo::new(NodeId(0))),
++            tree_id: TreeId::ROOT,
++            focus: NodeId(0),
++        };
++        let tree = crate::Tree::new(update, false);
++        let state = tree.state();
++        assert!(is_clipped_out(&state.node_by_id(nid(NodeId(1))).unwrap()));
++        assert!(!is_clipped_out(&state.node_by_id(nid(NodeId(2))).unwrap()));
++    }
+ }
+diff --git a/src/lib.rs b/src/lib.rs
+index a1cb913..a2f4add 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2,6 +2,9 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: exports common_filter_keeping_clipped and
++// is_clipped_out.
+ 
+ #![no_std]
+ 
+@@ -14,7 +17,10 @@ pub(crate) mod node;
+ pub use node::{FullNodeId, NodeRef};
+ 
+ pub(crate) mod filters;
+-pub use filters::{FilterResult, common_filter, common_filter_with_root_exception};
++pub use filters::{
++    FilterResult, common_filter, common_filter_keeping_clipped, common_filter_with_root_exception,
++    is_clipped_out,
++};
+ 
+ pub(crate) mod iterators;
+ 

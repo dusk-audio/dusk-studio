@@ -348,6 +348,17 @@ public:
     virtual int panelShown (const std::string& logTag) const = 0;
     // Whether that panel's native window holds the keyboard.
     virtual bool panelHasKeyboard (const std::string& logTag) const = 0;
+    // The accessibility fixture (src/ui/a11y/AccessibilityFixture.h) centred over
+    // the main window, writing into `directory`, under the panel tag "a11y-fixture".
+    // False where the native UI or AccessKit is off or no native child can open.
+    virtual bool openAccessibilityFixture (const std::filesystem::path& directory) = 0;
+    virtual void closeAccessibilityFixture() = 0;
+    // Its tree is up for assistive technology to read.
+    virtual bool accessibilityFixtureReady() const = 0;
+    // The probe outside the process wrote "done" into the directory.
+    virtual bool accessibilityProbeFinished() const = 0;
+    // What it acted on, "id<TAB>action<TAB>value" each.
+    virtual std::vector<std::string> accessibilityFixtureActions() const = 0;
     virtual bool clickTimeFormat() = 0;
     // The menu bar's DSP segment, and a double-click on it.
     virtual std::string dspReadout() const = 0;

@@ -234,6 +234,18 @@ leg_native_alerts() {
     native_session_run scripts/regress/native-alerts.sh "$APP_BIN"
 }
 
+# The accessibility fixture read and driven through AT-SPI, the way a screen
+# reader reaches the app, under native Wayland and under X11 through Xwayland.
+leg_a11y_probe() {
+    native_leg_preflight "$NATIVE_SESSION_PATH" 'import gi; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi, GLib' \
+        mutter dbus-run-session Xwayland gdbus || return $?
+    if ! grep -qx 'DUSKSTUDIO_WITH_ACCESSKIT:BOOL=ON' build/CMakeCache.txt; then
+        REGRESS_SKIP_REASON="the app was built without AccessKit"
+        return 77
+    fi
+    native_session_run scripts/regress/a11y-probe.sh "$APP_BIN"
+}
+
 # The Windows runner refuses a GUI catalog of any size but the one lib.ps1
 # names, and only a package run reaches that phase, so a source run holds the
 # number to the registry this build lists.
@@ -730,6 +742,7 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_skip "native-mastering-lists" "source-only native Wayland opt-in"
                 regress_skip "native-context-menu" "source-only native Wayland opt-in"
                 regress_skip "native-alerts" "source-only native Wayland opt-in"
+                regress_skip "a11y-probe" "source-only native Wayland opt-in"
             else
                 regress_leg "native-wayland-embedding" leg_native_wayland_embedding
                 regress_leg "native-window-activation" leg_native_window_activation
@@ -737,6 +750,7 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_leg "native-mastering-lists" leg_native_mastering_lists
                 regress_leg "native-context-menu" leg_native_context_menu
                 regress_leg "native-alerts" leg_native_alerts
+                regress_leg "a11y-probe" leg_a11y_probe
             fi
             regress_scenarios_run "$APP_BIN" --gui
             if ((!PACKAGE_MODE)); then
@@ -771,7 +785,7 @@ else
     if ((RUN_SCENARIOS)); then
         missing_legs+=("${SCENARIO_LEG_NAMES[@]}")
         if ((GUI_SCENARIOS)); then
-            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts scenarios-gui gui-plugin-picker gui-settings-defaults)
+            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts a11y-probe scenarios-gui gui-plugin-picker gui-settings-defaults)
             ((PACKAGE_MODE)) || missing_legs+=(windows-gui-catalog)
         fi
         missing_legs+=(bb-idle-wakeups)

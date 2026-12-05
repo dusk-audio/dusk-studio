@@ -5,6 +5,7 @@
  #include "imgui/PianoRollView.h"
  #include "imgui/DuskPanelWindow.h"
  #include "imgui/StartupView.h"
+ #include "a11y/AccessibilityFixture.h"
 #endif
 #if defined (_WIN32) && DUSKSTUDIO_HAS_NATIVE_UI
  #include "NativeWindowVisibilityProbe.h"
@@ -1249,6 +1250,64 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #else
         (void) logTag; return false;
        #endif
+    }
+    bool openAccessibilityFixture (const std::filesystem::path& directory) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_ACCESSKIT
+        closeAccessibilityFixture();
+        auto* const topLevel = owner.getTopLevelComponent();
+        const auto parentHandle = topLevel != nullptr ? embedscale::nativeParentHandle (*topLevel) : 0;
+        if (parentHandle == 0)
+            return false;
+        auto fixture = std::make_unique<a11y::AccessibilityFixture> (directory);
+        const auto geometryNow = [this, fixtureAt = fixture.get()]
+        {
+            auto* const top = owner.getTopLevelComponent();
+            if (top == nullptr)
+                return imgui::DuskPanelWindow::Geometry {};
+            const auto plate = fixtureAt->plateSize();
+            const auto g = embedscale::childGeometryFor (
+                *top, embedscale::centredChildBounds (*top, plate.width, plate.height));
+            return imgui::DuskPanelWindow::Geometry { g.x, g.y, g.width, g.height, g.scale };
+        };
+        if (! fixture->open (parentHandle, geometryNow(), geometryNow))
+            return false;
+        accessibilityFixture = std::move (fixture);
+        return true;
+       #else
+        (void) directory;
+        return false;
+       #endif
+    }
+    void closeAccessibilityFixture() override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        accessibilityFixture.reset();
+       #endif
+    }
+    bool accessibilityFixtureReady() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return accessibilityFixture != nullptr && accessibilityFixture->attached();
+       #else
+        return false;
+       #endif
+    }
+    bool accessibilityProbeFinished() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return accessibilityFixture != nullptr && accessibilityFixture->probeFinished();
+       #else
+        return false;
+       #endif
+    }
+    std::vector<std::string> accessibilityFixtureActions() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (accessibilityFixture != nullptr)
+            return accessibilityFixture->actions();
+       #endif
+        return {};
     }
     void refreshMasteringSource() override
     {
@@ -4148,6 +4207,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (heldTapePress) releaseTapeTrackName (-1);
         faceButtonHeld = false;
         closeStartupDialog();
+        closeAccessibilityFixture();
         owner.closeVirtualKeyboard();
         owner.closeTuner();
         closeMasterTape();
@@ -4282,6 +4342,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::array<std::unique_ptr<ScenarioAuxLaneHandle>, Session::kNumAuxLanes> lanes;
     std::array<std::shared_ptr<std::vector<std::string>>, Session::kNumTracks> sfzSources;
     EmbeddedModal scrollingPickerModal;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    std::unique_ptr<a11y::AccessibilityFixture> accessibilityFixture;
+   #endif
 };
 
 namespace scenario

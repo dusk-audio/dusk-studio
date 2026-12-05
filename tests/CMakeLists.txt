@@ -1321,9 +1321,18 @@ if(DUSKSTUDIO_HAS_LAME)
     target_link_libraries(dusk-studio-tests PRIVATE dusk_lame)
 endif()
 
+target_sources(dusk-studio-tests PRIVATE accessibility_bridge.cpp)
+target_link_libraries(dusk-studio-tests PRIVATE dusk_a11y)
+
 if(DUSKSTUDIO_WITH_ACCESSKIT)
     target_sources(dusk-studio-tests PRIVATE accesskit_link.cpp)
     target_link_libraries(dusk-studio-tests PRIVATE dusk_accesskit)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # The tests the AT-SPI patches add to the crates they change
+        # (cmake/accesskit-*.patch); the first run compiles those crates.
+        add_test(NAME accesskit-patched-crates COMMAND ${DUSKSTUDIO_ACCESSKIT_CRATE_TESTS})
+        set_tests_properties(accesskit-patched-crates PROPERTIES TIMEOUT 900)
+    endif()
 endif()
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)

@@ -220,6 +220,89 @@ if(NOT _dusk_ak_extracted STREQUAL DUSKSTUDIO_ACCESSKIT_COMMIT)
     file(WRITE "${_dusk_ak_source_stamp}" "${DUSKSTUDIO_ACCESSKIT_COMMIT}")
 endif()
 
+# Dusk's changes to three of the crates AccessKit locks, for AT-SPI: the Value
+# interface's Text, a value event when only that text changes, and controls a
+# clipping parent scrolled out of view that stay in the tree without Showing.
+# Each crate is downloaded at the version and checksum upstream's Cargo.lock
+# names, and the build uses a workspace beside the pristine source that points
+# [patch.crates-io] at patched copies, with the lock file checked in here, so
+# --locked holds. The workspace is made again from the pristine archives on
+# every configure, and every file in it is touched: a copy keeps the archive's
+# old timestamps, and cargo would then keep a build of the previous patch.
+set(_dusk_ak_patched_crates
+    "accesskit_consumer|0.39.2|f3da8f27636015191b2264ee1df681503170a632cafd832fdc1edfdd4e3a2fd3|accesskit-consumer.patch"
+    "accesskit_atspi_common|0.21.1|24f5baf62e34a4a6c30e3d697e4782f821a7337049c44c3b40576a27dfbb580d|accesskit-atspi-common.patch"
+    "accesskit_unix|0.24.1|30d5192871228c54f1b0fb4a85cef000e11a3804f25d2165f14afa0daa67f3f6|accesskit-unix.patch")
+set(_dusk_ak_patched_lock "${CMAKE_CURRENT_LIST_DIR}/accesskit-Cargo.lock")
+set(_dusk_ak_ws "${_dusk_ak_dir}/patched")
+find_package(Git QUIET)
+if(NOT GIT_EXECUTABLE)
+    message(FATAL_ERROR "AccessKit's patches are applied with git, which was not found.")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_dusk_ak_patched_lock}")
+file(REMOVE_RECURSE "${_dusk_ak_ws}")
+file(MAKE_DIRECTORY "${_dusk_ak_ws}/accesskit-c")
+file(COPY "${_dusk_ak_src}/Cargo.toml" "${_dusk_ak_src}/src" DESTINATION "${_dusk_ak_ws}/accesskit-c")
+configure_file("${_dusk_ak_patched_lock}" "${_dusk_ak_ws}/accesskit-c/Cargo.lock" COPYONLY)
+set(_dusk_ak_patch_section "\n[patch.crates-io]\n")
+set(_dusk_ak_patch_hashes "")
+foreach(_dusk_ak_crate IN LISTS _dusk_ak_patched_crates)
+    string(REPLACE "|" ";" _dusk_ak_crate "${_dusk_ak_crate}")
+    list(GET _dusk_ak_crate 0 _dusk_ak_name)
+    list(GET _dusk_ak_crate 1 _dusk_ak_ver)
+    list(GET _dusk_ak_crate 2 _dusk_ak_sum)
+    list(GET _dusk_ak_crate 3 _dusk_ak_patch)
+    set(_dusk_ak_patch "${CMAKE_CURRENT_LIST_DIR}/${_dusk_ak_patch}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_dusk_ak_patch}")
+    set(_dusk_ak_crate_file "${_dusk_ak_dir}/crates/${_dusk_ak_name}-${_dusk_ak_ver}.crate")
+    set(_dusk_ak_crate_hash "")
+    if(EXISTS "${_dusk_ak_crate_file}")
+        file(SHA256 "${_dusk_ak_crate_file}" _dusk_ak_crate_hash)
+    endif()
+    if(NOT _dusk_ak_crate_hash STREQUAL _dusk_ak_sum)
+        file(DOWNLOAD
+            "https://static.crates.io/crates/${_dusk_ak_name}/${_dusk_ak_name}-${_dusk_ak_ver}.crate"
+            "${_dusk_ak_crate_file}"
+            EXPECTED_HASH SHA256=${_dusk_ak_sum}
+            TLS_VERIFY ON
+            STATUS _dusk_ak_download)
+        list(GET _dusk_ak_download 0 _dusk_ak_download_code)
+        if(NOT _dusk_ak_download_code EQUAL 0)
+            file(REMOVE "${_dusk_ak_crate_file}")
+            message(FATAL_ERROR
+                "Could not download ${_dusk_ak_name} ${_dusk_ak_ver}: ${_dusk_ak_download}. "
+                "Reconfigure with network access to static.crates.io, or pass "
+                "-DDUSKSTUDIO_WITH_ACCESSKIT=OFF.")
+        endif()
+    endif()
+    file(ARCHIVE_EXTRACT INPUT "${_dusk_ak_crate_file}" DESTINATION "${_dusk_ak_ws}/extract")
+    file(RENAME "${_dusk_ak_ws}/extract/${_dusk_ak_name}-${_dusk_ak_ver}" "${_dusk_ak_ws}/${_dusk_ak_name}")
+    # A repository of its own, so git applies the patch inside the copy and
+    # not relative to a checkout the build folder happens to sit in.
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" init -q
+        WORKING_DIRECTORY "${_dusk_ak_ws}/${_dusk_ak_name}"
+        OUTPUT_QUIET)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${_dusk_ak_patch}"
+        WORKING_DIRECTORY "${_dusk_ak_ws}/${_dusk_ak_name}"
+        RESULT_VARIABLE _dusk_ak_apply
+        ERROR_VARIABLE _dusk_ak_apply_error)
+    if(NOT _dusk_ak_apply EQUAL 0)
+        message(FATAL_ERROR "Could not apply ${_dusk_ak_patch} to ${_dusk_ak_name} ${_dusk_ak_ver}:\n${_dusk_ak_apply_error}")
+    endif()
+    file(REMOVE_RECURSE "${_dusk_ak_ws}/${_dusk_ak_name}/.git")
+    string(APPEND _dusk_ak_patch_section "${_dusk_ak_name} = { path = \"../${_dusk_ak_name}\" }\n")
+    file(SHA256 "${_dusk_ak_patch}" _dusk_ak_hash)
+    string(APPEND _dusk_ak_patch_hashes "${_dusk_ak_hash}\n")
+endforeach()
+file(REMOVE_RECURSE "${_dusk_ak_ws}/extract")
+file(APPEND "${_dusk_ak_ws}/accesskit-c/Cargo.toml" "${_dusk_ak_patch_section}")
+file(GLOB_RECURSE _dusk_ak_ws_files "${_dusk_ak_ws}/*")
+file(TOUCH ${_dusk_ak_ws_files})
+file(SHA256 "${_dusk_ak_patched_lock}" _dusk_ak_hash)
+string(APPEND _dusk_ak_patch_hashes "${_dusk_ak_hash}\n")
+
 # Every variable that reaches the build is named here. RUSTC keeps cargo on the
 # rustc probed above, not one found on PATH. RUSTFLAGS overrides any rustflags
 # from cargo configuration, and the encoded form, which would override
@@ -241,7 +324,7 @@ set(_dusk_ak_env
     "RUSTC=${DUSKSTUDIO_RUSTC}"
     RUSTUP_AUTO_INSTALL=0
     ${DUSKSTUDIO_ACCESSKIT_RUST_ENV})
-set(_dusk_ak_manifest "${_dusk_ak_src}/Cargo.toml")
+set(_dusk_ak_manifest "${_dusk_ak_ws}/accesskit-c/Cargo.toml")
 
 execute_process(
     COMMAND ${_dusk_ak_env} "${DUSKSTUDIO_CARGO}" fetch --locked --offline --quiet
@@ -276,7 +359,8 @@ endif()
 set(_dusk_ak_build_stamp "${_dusk_ak_dir}/build-inputs")
 set(_dusk_ak_build_inputs
     "${DUSKSTUDIO_ACCESSKIT_COMMIT}\n${DUSKSTUDIO_ACCESSKIT_RUST_VERSION}\n${DUSKSTUDIO_RUSTC}\n"
-    "${DUSKSTUDIO_ACCESSKIT_RUST_TARGET}\n${_dusk_ak_rustflags}\n${_dusk_ak_target_env}\n")
+    "${DUSKSTUDIO_ACCESSKIT_RUST_TARGET}\n${_dusk_ak_rustflags}\n${_dusk_ak_target_env}\n"
+    "${_dusk_ak_patch_hashes}")
 string(CONCAT _dusk_ak_build_inputs ${_dusk_ak_build_inputs})
 set(_dusk_ak_old_inputs "")
 if(EXISTS "${_dusk_ak_build_stamp}")
@@ -308,6 +392,17 @@ add_custom_command(
     COMMENT "Building AccessKit C ${DUSKSTUDIO_ACCESSKIT_VERSION} with Rust ${DUSKSTUDIO_ACCESSKIT_RUST_VERSION}"
     VERBATIM)
 add_custom_target(dusk_accesskit_build DEPENDS "${_dusk_ak_lib}")
+
+# The patched crates' own tests, run from the suite on Linux, where the patches
+# change what the adapter reports. Debug builds of those crates, in a target
+# folder of their own.
+set(DUSKSTUDIO_ACCESSKIT_CRATE_TESTS
+    ${_dusk_ak_env}
+    "CARGO_BUILD_JOBS=${DUSKSTUDIO_ACCESSKIT_JOBS}"
+    "${DUSKSTUDIO_CARGO}" test --locked --offline --quiet
+    -p accesskit_consumer -p accesskit_atspi_common
+    --manifest-path "${_dusk_ak_manifest}"
+    --target-dir "${_dusk_ak_dir}/test-target")
 
 add_library(dusk_accesskit STATIC IMPORTED GLOBAL)
 set_target_properties(dusk_accesskit PROPERTIES

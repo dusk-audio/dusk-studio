@@ -16,6 +16,11 @@
 #include <type_traits>
 #include <vector>
 
+namespace duskstudio::a11y
+{
+class AccessibilityBridge;
+}
+
 namespace duskstudio::imgui
 {
 // A key and the modifiers held with it.
@@ -292,6 +297,11 @@ public:
     void sessionReplaced();
 
     void close();
+
+    // The window's bridge to assistive technology; the first call turns it on.
+    // It attaches to each native child the window opens and lets go of it as
+    // the child goes. The caller feeds it a tree and handles its requests.
+    a11y::AccessibilityBridge& accessibility();
     bool isOpen() const noexcept;
 
     // Closes a window whose panel is already gone for the user and deletes it once the

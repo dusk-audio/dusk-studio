@@ -1,0 +1,246 @@
+diff --git a/src/adapter.rs b/src/adapter.rs
+index 58255cf..37d5962 100644
+--- a/src/adapter.rs
++++ b/src/adapter.rs
+@@ -2,6 +2,8 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: tests for value text events and clipped nodes.
+ 
+ // Derived from Chromium's accessibility abstraction.
+ // Copyright 2017 The Chromium Authors. All rights reserved.
+@@ -821,4 +823,152 @@ mod tests {
+         assert_eq!(ops.len(), 1);
+         assert!(matches!(ops[0], CacheOp::Removed(_)));
+     }
++
++    #[derive(Debug, PartialEq)]
++    enum Seen {
++        Value(f64),
++        Showing(bool),
++        Added,
++        Removed,
++    }
++
++    struct EventCallback {
++        seen: Arc<Mutex<Vec<Seen>>>,
++    }
++
++    impl AdapterCallback for EventCallback {
++        fn register_interfaces(&self, _: &Adapter, _: FullNodeId, _: InterfaceSet) {}
++        fn unregister_interfaces(&self, _: &Adapter, _: FullNodeId, _: InterfaceSet) {}
++        fn emit_event(&self, _: &Adapter, event: Event) {
++            let mut seen = self.seen.lock().unwrap();
++            match event {
++                Event::Object {
++                    event: crate::ObjectEvent::PropertyChanged(crate::Property::Value(value)),
++                    ..
++                } => seen.push(Seen::Value(value)),
++                Event::Object {
++                    event: crate::ObjectEvent::StateChanged(atspi_common::State::Showing, on),
++                    ..
++                } => seen.push(Seen::Showing(on)),
++                Event::Cache(CacheEvent::Added(_)) => seen.push(Seen::Added),
++                Event::Cache(CacheEvent::Removed(_)) => seen.push(Seen::Removed),
++                _ => {}
++            }
++        }
++    }
++
++    fn watch(initial: TreeUpdate) -> (Adapter, Arc<Mutex<Vec<Seen>>>) {
++        let seen = Arc::new(Mutex::new(Vec::new()));
++        let app_context = AppContext::new(None);
++        let adapter = Adapter::new(
++            &app_context,
++            EventCallback { seen: seen.clone() },
++            initial,
++            false,
++            WindowBounds::default(),
++            NoOpActionHandler,
++        );
++        (adapter, seen)
++    }
++
++    fn fader(value: f64, text: &str) -> Node {
++        let mut node = Node::new(Role::Slider);
++        node.set_numeric_value(value);
++        node.set_min_numeric_value(-100.0);
++        node.set_max_numeric_value(12.0);
++        node.set_value(text);
++        node
++    }
++
++    fn fader_tree(value: f64, text: &str) -> TreeUpdate {
++        TreeUpdate {
++            nodes: vec![
++                (NodeId(0), with_children(Role::Window, &[NodeId(1)])),
++                (NodeId(1), fader(value, text)),
++            ],
++            tree: Some(TreeInfo::new(NodeId(0))),
++            tree_id: TreeId::ROOT,
++            focus: NodeId(0),
++        }
++    }
++
++    #[test]
++    fn value_text_reads_back() {
++        let (adapter, _) = watch(fader_tree(-4.2, "-4.2 dB"));
++        let tree = adapter.context.read_tree();
++        let state = tree.state();
++        let fader = state.root().children().next().unwrap();
++        assert_eq!(
++            crate::node::NodeWrapper(&fader).value_text().as_deref(),
++            Some("-4.2 dB")
++        );
++    }
++
++    #[test]
++    fn value_text_change_alone_emits_a_value_event() {
++        let (mut adapter, seen) = watch(fader_tree(-90.0, "-90.0 dB"));
++        adapter.update(update(vec![(NodeId(1), fader(-90.0, "-INF dB"))]));
++        assert_eq!(*seen.lock().unwrap(), vec![Seen::Value(-90.0)]);
++    }
++
++    #[test]
++    fn unchanged_value_emits_no_value_event() {
++        let (mut adapter, seen) = watch(fader_tree(-4.2, "-4.2 dB"));
++        adapter.update(update(vec![(NodeId(1), fader(-4.2, "-4.2 dB"))]));
++        assert!(seen.lock().unwrap().is_empty());
++    }
++
++    fn strip(x: f64) -> Node {
++        let mut node = Node::new(Role::Button);
++        node.set_bounds(accesskit::Rect::new(x, 0.0, x + 50.0, 50.0));
++        node
++    }
++
++    fn scroller_tree(x: f64) -> TreeUpdate {
++        let mut window = with_children(Role::Window, &[NodeId(1)]);
++        window.set_bounds(accesskit::Rect::new(0.0, 0.0, 300.0, 200.0));
++        let mut scroller = with_children(Role::ScrollView, &[NodeId(2)]);
++        scroller.set_bounds(accesskit::Rect::new(0.0, 0.0, 100.0, 100.0));
++        scroller.set_clips_children();
++        TreeUpdate {
++            nodes: vec![(NodeId(0), window), (NodeId(1), scroller), (NodeId(2), strip(x))],
++            tree: Some(TreeInfo::new(NodeId(0))),
++            tree_id: TreeId::ROOT,
++            focus: NodeId(0),
++        }
++    }
++
++    fn showing(adapter: &Adapter) -> bool {
++        let tree = adapter.context.read_tree();
++        let state = tree.state();
++        let scroller = state.root().children().next().unwrap();
++        let strip = scroller.children().next().unwrap();
++        crate::node::NodeWrapper(&strip)
++            .state(true)
++            .contains(atspi_common::State::Showing)
++    }
++
++    #[test]
++    fn a_child_scrolled_out_of_view_stays_without_showing() {
++        let (mut adapter, seen) = watch(scroller_tree(10.0));
++        assert!(showing(&adapter));
++        adapter.update(update(vec![(NodeId(2), strip(200.0))]));
++        assert!(!showing(&adapter));
++        assert_eq!(*seen.lock().unwrap(), vec![Seen::Showing(false)]);
++        seen.lock().unwrap().clear();
++        adapter.update(update(vec![(NodeId(2), strip(20.0))]));
++        assert!(showing(&adapter));
++        assert_eq!(*seen.lock().unwrap(), vec![Seen::Showing(true)]);
++    }
++
++    #[test]
++    fn a_child_out_of_view_from_the_start_is_in_the_tree() {
++        let (adapter, seen) = watch(scroller_tree(400.0));
++        assert!(!showing(&adapter));
++        assert!(!seen.lock().unwrap().contains(&Seen::Removed));
++        let tree = adapter.context.read_tree();
++        let state = tree.state();
++        let scroller = state.root().children().next().unwrap();
++        assert_eq!(scroller.filtered_children(&crate::filters::filter).count(), 1);
++    }
+ }
+diff --git a/src/filters.rs b/src/filters.rs
+index 2802d57..f192211 100644
+--- a/src/filters.rs
++++ b/src/filters.rs
+@@ -2,5 +2,8 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: a child a clipping parent scrolled out of view
++// stays in the tree.
+ 
+-pub(crate) use accesskit_consumer::common_filter as filter;
++pub(crate) use accesskit_consumer::common_filter_keeping_clipped as filter;
+diff --git a/src/node.rs b/src/node.rs
+index cfcc46a..6707852 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -2,6 +2,9 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: Showing leaves out a node clipped out of view,
++// the value text is readable, and a change of it alone is announced.
+ 
+ // Derived from Chromium's accessibility abstraction.
+ // Copyright 2017 The Chromium Authors. All rights reserved.
+@@ -12,7 +15,7 @@ use accesskit::{
+     Action, ActionData, ActionRequest, Affine, Live, NodeId, Orientation, Point, Rect, Role,
+     Toggled, TreeId,
+ };
+-use accesskit_consumer::{FilterResult, FullNodeId, NodeRef, Tree, TreeState};
++use accesskit_consumer::{FilterResult, FullNodeId, NodeRef, Tree, TreeState, is_clipped_out};
+ use atspi_common::{
+     CoordType, Granularity, Interface, InterfaceSet, Layer, Politeness, RelationType,
+     Role as AtspiRole, ScrollType, State, StateSet,
+@@ -318,7 +321,10 @@ impl NodeWrapper<'_> {
+         }
+         let filter_result = filter(self.0);
+         if filter_result == FilterResult::Include {
+-            atspi_state.insert(State::Visible | State::Showing);
++            atspi_state.insert(State::Visible);
++            if !is_clipped_out(self.0) {
++                atspi_state.insert(State::Showing);
++            }
+         }
+         if state.is_required() {
+             atspi_state.insert(State::Required);
+@@ -590,6 +596,10 @@ impl NodeWrapper<'_> {
+         self.0.numeric_value()
+     }
+ 
++    pub(crate) fn value_text(&self) -> Option<String> {
++        self.0.value()
++    }
++
+     pub(crate) fn notify_changes(
+         &self,
+         window_bounds: &WindowBounds,
+@@ -661,7 +671,7 @@ impl NodeWrapper<'_> {
+             );
+         }
+         if let Some(value) = self.current_value() {
+-            if Some(value) != old.current_value() {
++            if Some(value) != old.current_value() || self.value_text() != old.value_text() {
+                 adapter.emit_object_event(
+                     self.id(),
+                     ObjectEvent::PropertyChanged(Property::Value(value)),
+@@ -1776,6 +1786,10 @@ impl PlatformNode {
+         })
+     }
+ 
++    pub fn value_text(&self) -> Result<String> {
++        self.resolve(|node| Ok(NodeWrapper(&node).value_text().unwrap_or_default()))
++    }
++
+     pub fn set_current_value(&self, value: f64) -> Result<()> {
+         self.do_action_internal(self.id, |_, _, target_node, target_tree| ActionRequest {
+             action: Action::SetValue,

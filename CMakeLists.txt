@@ -168,6 +168,29 @@ endif()
 
 include(cmake/DuskAccessKit.cmake)
 
+# What a native window offers assistive technology (src/ui/a11y). Without
+# AccessKit the bridge builds as a stub that publishes nothing.
+add_library(dusk_a11y STATIC
+    src/ui/a11y/AccessibilityRegistry.cpp
+    src/ui/a11y/AccessibilityBridge.cpp)
+target_compile_features(dusk_a11y PUBLIC cxx_std_17)
+target_compile_options(dusk_a11y PRIVATE
+    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wall;-Wextra;-Wshadow;-Wfloat-equal>)
+if(DUSKSTUDIO_WITH_ACCESSKIT)
+    target_sources(dusk_a11y PRIVATE src/ui/a11y/AccessKitTree.cpp)
+    if(APPLE)
+        target_sources(dusk_a11y PRIVATE src/ui/a11y/AccessKitAdapterMac.cpp)
+    elseif(WIN32)
+        target_sources(dusk_a11y PRIVATE src/ui/a11y/AccessKitAdapterWindows.cpp)
+        target_link_libraries(dusk_a11y PRIVATE comctl32)
+        target_compile_definitions(dusk_a11y PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    else()
+        target_sources(dusk_a11y PRIVATE src/ui/a11y/AccessKitAdapterUnix.cpp)
+        target_link_libraries(dusk_a11y PRIVATE xcb)
+    endif()
+    target_link_libraries(dusk_a11y PUBLIC dusk_accesskit)
+endif()
+
 # Emit compile_commands.json so clangd / editor tooling resolves JUCE +
 # donor include paths. Symlink it to the repo root once (see
 # scripts/dev.sh) and clangd picks it up automatically.
@@ -758,6 +781,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/SharedWaylandApplication.cpp
         src/ui/imgui/DuskTheme.cpp
         src/ui/imgui/DuskPanelWindow.cpp
+        src/ui/a11y/AccessibilityFixture.cpp
         src/ui/imgui/PanelText.cpp
         src/ui/imgui/PanelFontFallback.cpp
         src/ui/NotepadDocument.cpp
@@ -776,7 +800,8 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         dgl-opengl3-definitions
         dgl-system-libs-definitions
         daf-widgets-imgui
-        daf-widgets-dusk)
+        daf-widgets-dusk
+        dusk_a11y)
     target_compile_features(dusk_native_ui PUBLIC cxx_std_17)
     target_compile_definitions(dusk_native_ui PUBLIC
         $<$<BOOL:${DUSKSTUDIO_HAS_SHARED_WAYLAND}>:DUSKSTUDIO_HAS_SHARED_WAYLAND=1>)
@@ -1080,6 +1105,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/GuiScenarios.cpp
     src/ui/scenario/GuiScenarioSupport.cpp
     src/ui/scenario/cases/gui_alerts.cpp
+    src/ui/scenario/cases/gui_accessibility.cpp
     src/ui/scenario/cases/gui_audio_editor.cpp
     src/ui/scenario/cases/gui_audio_editor_keys.cpp
     src/ui/scenario/cases/gui_audio_takes.cpp

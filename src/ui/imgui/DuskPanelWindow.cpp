@@ -5,6 +5,7 @@
 #include "PanelFontFallback.h"
 #include "../../foundation/AppConfigDir.h"
 #include "../../foundation/MessageThread.h"
+#include "../a11y/AccessibilityBridge.h"
 
 #include <DearImGui.hpp>
 #include <DearImGui/imgui_internal.h>
@@ -516,6 +517,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         ~PanelWidget() override
         {
+            owner.releaseAccessibility();
             if (quietFrames < kSettledFrames)
                 --panelsWithUnseenScenarioInput;
         }
@@ -686,6 +688,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     protected:
         void idleCallback() override
         {
+            owner.pumpAccessibility (getWindow());
             const auto now = std::chrono::steady_clock::now();
             if (frameWanted (now))
             {
@@ -741,6 +744,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         {
             noteActivity ("a focus change");
             keyboardFocused = event.focus;
+            if (owner.accessibility != nullptr)
+                owner.accessibility->setWindowFocused (event.focus);
             DGL::ImGuiTopLevelWidget::onFocusChanged (event);
             // A grab crossing lends the focus to a grab and gets it back; it does
             // not mean the user has left the window.
@@ -1271,6 +1276,41 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     // Declared last so the host - whose teardown reaches back through the callbacks
     // below - is destroyed before the state those callbacks touch.
     Callbacks callbacks;
+    std::unique_ptr<a11y::AccessibilityBridge> accessibility;
+    bool accessibilityAttachTried = false;
+
+    void pumpAccessibility (DGL::Window& window)
+    {
+        if (accessibility == nullptr)
+            return;
+        // The native handle is first certain once the window pumps.
+        if (! accessibilityAttachTried)
+        {
+            accessibilityAttachTried = true;
+            a11y::NativeWindow native;
+            native.handle = window.getNativeWindowHandle();
+           #if defined(_WIN32)
+            native.system = a11y::NativeWindow::System::win32;
+           #elif defined(__APPLE__)
+            native.system = a11y::NativeWindow::System::cocoa;
+           #else
+            native.system = window.getApp().getWindowSystem() == DGL::Application::kWindowSystemWayland
+                                ? a11y::NativeWindow::System::wayland
+                                : a11y::NativeWindow::System::x11;
+           #endif
+            accessibility->attach (native);
+            accessibility->setHidden (! shown);
+        }
+        accessibility->pump();
+    }
+
+    void releaseAccessibility()
+    {
+        accessibilityAttachTried = false;
+        if (accessibility != nullptr)
+            accessibility->detach();
+    }
+
     std::unique_ptr<DuskPanelView> view;
     PanelWidget* panelWidget = nullptr;
     bool wasCapturing = false;
@@ -1458,7 +1498,17 @@ void DuskPanelWindow::setGeometry (Geometry geometry)
 
 void DuskPanelWindow::close()
 {
+    // The host may finish closing later; nothing asked of the old child acts.
+    if (impl->accessibility != nullptr)
+        impl->accessibility->invalidate();
     impl->host.close();
+}
+
+a11y::AccessibilityBridge& DuskPanelWindow::accessibility()
+{
+    if (impl->accessibility == nullptr)
+        impl->accessibility = std::make_unique<a11y::AccessibilityBridge>();
+    return *impl->accessibility;
 }
 
 bool DuskPanelWindow::isOpen() const noexcept
@@ -1483,6 +1533,8 @@ bool DuskPanelWindow::setShown (bool shown)
     if (! impl->host.setShown (shown))
         return false;
     impl->shown = shown;
+    if (impl->accessibility != nullptr)
+        impl->accessibility->setHidden (! shown);
     impl->pace (shown);
     if (shown) wake();
     return true;
