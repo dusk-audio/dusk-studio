@@ -15,6 +15,8 @@ struct Options
     Mode         mode = Mode::Open;
     bool         selectDirectories     = false; // false = files only
     bool         saveAnswerIsFolder    = false; // Save mode: the name is a folder to create or reuse
+    std::filesystem::path initialPath {};
+    std::function<void (const std::filesystem::path&)> pathResult {};
 };
 
 // In-window Dusk-native file browser. Hosts juce::FileBrowserComponent
