@@ -228,6 +228,7 @@ add_executable(dusk-studio-tests
     console_bank_mapping.cpp
     console_comp_face_palette.cpp
     console_model.cpp
+    console_automation_capture.cpp
     track_meter_source.cpp
     repaint_gate.cpp
     level_meter_draw.cpp
@@ -313,6 +314,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/FileBrowserChoice.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleController.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/session/AutomationRecorder.cpp
     save_target_checks.cpp
     dropped_files_filter.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/AppConfig.cpp

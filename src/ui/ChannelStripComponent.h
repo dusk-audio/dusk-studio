@@ -20,7 +20,6 @@
 #include "LevelMeterDraw.h"
 #include "ChannelEqResponse.h"
 #include "RepaintGate.h"
-#include "../session/AutomationRecorder.h"
 #include "../session/Session.h"
 #include "../foundation/MessageThread.h"
 
@@ -30,17 +29,25 @@ class AudioEngine;
 
 namespace imgui { class DuskPanelWindow; }
 namespace builtin { struct ChannelEqEditorView; }
-namespace console { class ConsoleModel; }
+namespace console
+{
+class ConsoleModel;
+class ConsoleController;
+enum class Gesture;
+}
 
 class ChannelStripComponent final : public juce::Component,
                                        private dusk::Timer
 {
 public:
     using StripSafePointer = juce::Component::SafePointer<ChannelStripComponent>;
-    // The console's controller samples what the strip shows into consoleModel.
+    // The console's controller samples what the strip shows into consoleModel,
+    // and stores and records what the strip's fader, pan, sends, mute and solo
+    // change.
     ChannelStripComponent (int trackIndex, Track& trackRef, Session& sessionRef,
                             class PluginSlot& slotRef, AudioEngine& engineRef,
-                            const console::ConsoleModel& consoleModel);
+                            const console::ConsoleModel& consoleModel,
+                            console::ConsoleController& consoleController);
     ~ChannelStripComponent() override;
 
     // Screenshot-harness only: re-read the insert slot's state into its button
@@ -193,15 +200,6 @@ public:
     // even when no region was clicked.
     std::function<void (int trackIndex)> onTrackFocusRequested;
 
-    // Fader-group drag. Captured at onDragStart for every track in this
-    // group, then on each onValueChange the delta against this strip's
-    // anchor is added to each peer's anchor and stored in faderDb.
-    // Cleared at onDragEnd. Peers' 30 Hz timer pushes faderDb back to
-    // their slider.
-    float                            faderDragAnchorDb = 0.0f;
-    std::array<float, Session::kNumTracks> peerAnchorsDb {};
-    std::array<bool,  Session::kNumTracks> peerActive    {};
-
     // Hides inline EQ + COMP, swaps in popup-launcher buttons. Used
     // when TIMELINE expands so fader / bus / meters / M-S-Ø stay
     // visible.
@@ -267,6 +265,8 @@ private:
     class PluginSlot& pluginSlot;
     AudioEngine& engine;
     const console::ConsoleModel& consoleModel;
+    console::ConsoleController& consoleController;
+    void submitControl (AutomationParam control, console::Gesture gesture, float amount = 0.0f);
     std::array<std::uint32_t, ChannelStripParams::kNumBuses> lastBusColours {};
     // The input meter draws only what the timer sampled into these, so its
     // repaint gate keys on exactly what paint() shows.
@@ -417,10 +417,6 @@ private:
     void applyAutoMode (int mode);
     int appliedAutoMode = -1;
     void refreshAutoModeButton();
-    // Feeds param's WRITE / TOUCH pass while recording is true; the first
-    // call with it false splices the pass into the lane.
-    void recordAutomation (AutomationParam param, bool recording, float value);
-    AutomationPassRecorders passRecorders = makeAutomationPassRecorders();
     // Gated by small delta so the timer doesn't churn setValue when
     // manual mode just mirrors the user's setpoint.
     float displayedLiveFaderDb = 0.0f;

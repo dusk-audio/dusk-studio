@@ -1,4 +1,5 @@
 #include "MasterStripComponent.h"
+#include "console/ConsoleController.h"
 #include "DuskContextMenu.h"
 #include "DuskComboBox.h"
 #include "../engine/AudioEngine.h"
@@ -284,8 +285,9 @@ void editMasterTube (MasterBusParams& params, int index, float value)
 
 MasterStripComponent::MasterStripComponent (MasterBusParams& p,
                                               Session& s,
-                                              AudioEngine& e)
-    : params (p), session (s), engine (e)
+                                              AudioEngine& e,
+                                              console::ConsoleController& controller)
+    : params (p), session (s), engine (e), consoleController (controller)
 {
     nameLabel.setText ("MASTER", juce::dontSendNotification);
     nameLabel.setJustificationType (juce::Justification::centred);
@@ -623,17 +625,11 @@ MasterStripComponent::MasterStripComponent (MasterBusParams& p,
     faderSlider.onValueChange = [this, formatFaderDb]
     {
         const float v = (float) faderSlider.getValue();
-        params.faderDb.store (v, std::memory_order_relaxed);
+        submitFader (console::Gesture::value, v);
         faderValueLabel.setText (formatFaderDb (v), juce::dontSendNotification);
     };
-    faderSlider.onDragStart = [this]
-    {
-        params.faderTouched.store (true, std::memory_order_release);
-    };
-    faderSlider.onDragEnd = [this]
-    {
-        params.faderTouched.store (false, std::memory_order_release);
-    };
+    faderSlider.onDragStart = [this] { submitFader (console::Gesture::begin); };
+    faderSlider.onDragEnd = [this] { submitFader (console::Gesture::end); };
     faderSlider.addMouseListener (this, false);
     addAndMakeVisible (faderSlider);
 
@@ -709,7 +705,6 @@ MasterStripComponent::~MasterStripComponent()
     // before any modal / member teardown so the timer thread can't
     // fire on objects we're about to clean up.
     stopTimer();
-    recordFader (false, 0.0f);
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (eqEditor != nullptr)
         eqEditor->shutdown();
@@ -1053,16 +1048,10 @@ void MasterStripComponent::timerCallback()
         meterGateR.forget();
     }
 
-    // The automation mode's control lock and Write/Touch capture run whether or
-    // not the strip shows: MIDI, a control surface or the lane can move a
-    // hidden master fader.
-    const int amode = params.automationMode.load (std::memory_order_relaxed);
-    applyAutoMode (amode);
-    const bool isWrite = amode == (int) AutomationMode::Write;
-    const bool isTouch = amode == (int) AutomationMode::Touch;
-    recordFader (engine.getTransport().isPlaying()
-                     && (isWrite || (isTouch && params.faderTouched.load (std::memory_order_relaxed))),
-                 params.faderDb.load (std::memory_order_relaxed));
+    // The automation mode's control lock runs whether or not the strip shows,
+    // as the console controller's capture does: MIDI, a control surface or the
+    // lane can move a hidden master fader.
+    applyAutoMode (params.automationMode.load (std::memory_order_relaxed));
 }
 
 void MasterStripComponent::visibilityChanged()
@@ -1283,24 +1272,10 @@ void MasterStripComponent::applyAutoMode (int mode)
                                                                          : "T");
 }
 
-void MasterStripComponent::recordFader (bool recording, float db)
+void MasterStripComponent::submitFader (console::Gesture gesture, float db)
 {
-    auto& lane = params.automationLanes[(size_t) AutomationParam::FaderDb];
-    if (recording)
-    {
-        const auto position = engine.getTransport().getAutomationPosition();
-        const bool touch = params.automationMode.load (std::memory_order_relaxed) == (int) AutomationMode::Touch;
-        faderRecorder.record (lane, position.samples, db,
-                              session.tempoBpm.load (std::memory_order_relaxed),
-                              position.locateSerial,
-                              touch ? (std::int64_t) (engine.getCurrentSampleRate()
-                                                      * AutomationPassRecorder::kTouchReturnSeconds)
-                                    : 0);
-    }
-    else
-    {
-        faderRecorder.finish (lane);
-    }
+    consoleController.submit (
+        console::Command::setControlOf (console::Strip::master, 0, AutomationParam::FaderDb, gesture, db));
 }
 
 void MasterStripComponent::paint (juce::Graphics& g)

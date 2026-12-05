@@ -5,7 +5,6 @@
 #include <memory>
 #include <string>
 #include <utility>
-#include "../session/AutomationRecorder.h"
 #include "../session/Session.h"
 #include "AnalogVuMeter.h"
 #include "CompMeterStrip.h"
@@ -18,12 +17,20 @@
 namespace duskstudio
 {
 class AudioEngine;
+namespace console
+{
+class ConsoleController;
+enum class Gesture;
+}
 
 class BusComponent final : public juce::Component, private dusk::Timer
 {
 public:
+    // The console's controller stores and records what the bus's fader, pan
+    // and mute change.
     BusComponent (Bus& busRef, class Session& sessionRef,
-                  class AudioEngine& engineRef, int busIndex);
+                  class AudioEngine& engineRef, int busIndex,
+                  console::ConsoleController& consoleController);
     ~BusComponent() override;
 
     void paint (juce::Graphics&) override;
@@ -103,6 +110,8 @@ private:
     Session& sessionRef;
     AudioEngine& engine;
     int busIndex;
+    console::ConsoleController& consoleController;
+    void submitControl (AutomationParam control, console::Gesture gesture, float amount = 0.0f);
     juce::Label nameLabel;
 
     // Tone EQ: highpass corner + LF / MID / HF gains at fixed frequencies.
@@ -146,10 +155,6 @@ private:
     void applyAutoMode (int mode);
     int appliedAutoMode = -1;
     void refreshAutoModeButton();
-    // Feeds param's WRITE / TOUCH pass while recording is true; the first
-    // call with it false splices the pass into the lane.
-    void recordAutomation (AutomationParam param, bool recording, float value);
-    AutomationPassRecorders passRecorders = makeAutomationPassRecorders();
     // Last-displayed live values so the motor-fader/pan timer only calls
     // setValue when the automated value actually moved.
     float displayedLiveFaderDb = 0.0f;

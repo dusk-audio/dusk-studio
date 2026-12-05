@@ -27,8 +27,9 @@ constexpr int kNarrowWidth = 1000;
 struct Rig
 {
     std::unique_ptr<Session> session = std::make_unique<Session>();
+    Transport transport;
     ConsoleModel model;
-    ConsoleController controller { *session, model };
+    ConsoleController controller { *session, model, transport, [] { return 48000.0; } };
     std::vector<std::string> log;
     Clock::time_point now = Clock::now();
 

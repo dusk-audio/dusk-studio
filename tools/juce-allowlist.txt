@@ -59,7 +59,7 @@ src/ui/BounceDialog.cpp	45
 src/ui/BounceDialog.h	12
 src/ui/BusComponent.cpp	224
 src/ui/BusComponent.h	43
-src/ui/ChannelStripComponent.cpp	575
+src/ui/ChannelStripComponent.cpp	570
 src/ui/ChannelStripComponent.h	90
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8
@@ -100,7 +100,7 @@ src/ui/Lv2PluginEditorComponent.cpp	3
 src/ui/Lv2PluginEditorComponent.h	4
 src/ui/MainComponent.cpp	403
 src/ui/MainComponent.h	54
-src/ui/MasterStripComponent.cpp	265
+src/ui/MasterStripComponent.cpp	170
 src/ui/MasterStripComponent.h	55
 src/ui/MasteringView.cpp	126
 src/ui/MasteringView.h	24

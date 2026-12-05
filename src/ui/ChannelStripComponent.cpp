@@ -1,5 +1,5 @@
 #include "ChannelStripComponent.h"
-#include "console/ConsoleModel.h"
+#include "console/ConsoleController.h"
 #include "CompBypassLed.h"
 #include "DuskContextMenu.h"
 #include "DuskFileBrowser.h"
@@ -229,8 +229,10 @@ inline std::string formatBandGain (double db)
 
 ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
                                                 PluginSlot& slot, AudioEngine& eng,
-                                                const console::ConsoleModel& model)
-    : trackIndex (idx), track (t), session (s), pluginSlot (slot), engine (eng), consoleModel (model)
+                                                const console::ConsoleModel& model,
+                                                console::ConsoleController& controller)
+    : trackIndex (idx), track (t), session (s), pluginSlot (slot), engine (eng), consoleModel (model),
+      consoleController (controller)
 {
     // Accessibility floor: screen readers announce the strip as
     // "Track N" instead of the default "Component". Description
@@ -705,17 +707,9 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     panKnob.setValue (track.strip.pan.load (std::memory_order_relaxed), juce::dontSendNotification);
     panKnob.updateText();   // force "C" / "L<pct>" / "R<pct>" via textFromValueFunction at init
     panKnob.onValueChange = [this]
-    {
-        track.strip.pan.store ((float) panKnob.getValue(), std::memory_order_relaxed);
-    };
-    panKnob.onDragStart = [this]
-    {
-        track.strip.panTouched.store (true, std::memory_order_release);
-    };
-    panKnob.onDragEnd = [this]
-    {
-        track.strip.panTouched.store (false, std::memory_order_release);
-    };
+    { submitControl (AutomationParam::Pan, console::Gesture::value, (float) panKnob.getValue()); };
+    panKnob.onDragStart = [this] { submitControl (AutomationParam::Pan, console::Gesture::begin); };
+    panKnob.onDragEnd = [this] { submitControl (AutomationParam::Pan, console::Gesture::end); };
     addAndMakeVisible (panKnob);
 
     faderSlider.setRange (ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1);
@@ -753,67 +747,14 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     faderSlider.setColour (juce::Slider::textBoxOutlineColourId,    juce::Colours::transparentBlack);
     faderSlider.setColour (juce::Slider::textBoxTextColourId,       juce::Colour (0xffd8d8d8));
     faderSlider.setTooltip ("Channel fader (dB) - double-click to reset to 0 dB");
+    // The controller moves the rest of the fader's group with it, from where
+    // each stood when the drag began, and in TOUCH records the fader while it
+    // is held, splicing the pass in when it is let go.
     faderSlider.onValueChange = [this]
-    {
-        const auto newDb = (float) faderSlider.getValue();
-        track.strip.faderDb.store (newDb, std::memory_order_relaxed);
-
-        // Fader-group propagation. While dragging, write the same
-        // relative-dB delta to every peer in this strip's group.
-        // peerActive[] was built at onDragStart so the inner walk is
-        // a single pass; we don't re-query session.tracks every value
-        // change. Peer ChannelStrips' own 30 Hz timers pull faderDb back
-        // to their slider widgets so the visual sync is automatic.
-        const int gid = track.strip.faderGroupId.load (std::memory_order_relaxed);
-        if (gid != 0)
-        {
-            const float delta = newDb - faderDragAnchorDb;
-            for (int t = 0; t < Session::kNumTracks; ++t)
-            {
-                if (t == trackIndex || ! peerActive[(size_t) t]) continue;
-                const float target = jlimit (
-                    ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb,
-                    peerAnchorsDb[(size_t) t] + delta);
-                session.track (t).strip.faderDb.store (target,
-                                                          std::memory_order_relaxed);
-            }
-        }
-    };
-    // Touch-mode hooks: while the user has the fader grabbed, set the
-    // strip's faderTouched flag so the timer records the fader. On release
-    // the recorder splices the pass in with a short glide back to the
-    // earlier ride.
+    { submitControl (AutomationParam::FaderDb, console::Gesture::value, (float) faderSlider.getValue()); };
     faderSlider.onDragStart = [this]
-    {
-        track.strip.faderTouched.store (true, std::memory_order_release);
-
-        // Snapshot anchors for fader-group propagation. Capture this
-        // strip's current dB AND every peer's so the relative offset
-        // between members is preserved across the drag (no "smash to
-        // unison" if the user grabs a fader at +3 in a group where
-        // others sit at -10).
-        faderDragAnchorDb = (float) faderSlider.getValue();
-        peerActive.fill (false);
-        const int gid = track.strip.faderGroupId.load (std::memory_order_relaxed);
-        if (gid != 0)
-        {
-            for (int t = 0; t < Session::kNumTracks; ++t)
-            {
-                if (t == trackIndex) continue;
-                if (session.track (t).strip.faderGroupId.load (std::memory_order_relaxed) == gid)
-                {
-                    peerActive[(size_t) t]    = true;
-                    peerAnchorsDb[(size_t) t] = session.track (t).strip.faderDb.load (
-                        std::memory_order_relaxed);
-                }
-            }
-        }
-    };
-    faderSlider.onDragEnd = [this]
-    {
-        track.strip.faderTouched.store (false, std::memory_order_release);
-        peerActive.fill (false);
-    };
+    { submitControl (AutomationParam::FaderDb, console::Gesture::begin, (float) faderSlider.getValue()); };
+    faderSlider.onDragEnd = [this] { submitControl (AutomationParam::FaderDb, console::Gesture::end); };
     faderSlider.addMouseListener (this, false);
     addAndMakeVisible (faderSlider);
 
@@ -885,15 +826,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     muteButton.setToggleState (track.strip.mute.load (std::memory_order_relaxed), juce::dontSendNotification);
     muteButton.setTooltip ("Mute (M) - silences this channel at the master");
     muteButton.onClick = [this]
-    {
-        const bool newState = muteButton.getToggleState();
-        track.strip.mute.store (newState, std::memory_order_relaxed);
-        // The timer records mute in WRITE too; recording the click as well
-        // lands the change where it was made, not up to a tick later.
-        if (engine.getTransport().isPlaying()
-            && track.automationMode.load (std::memory_order_relaxed) == (int) AutomationMode::Write)
-            recordAutomation (AutomationParam::Mute, true, newState ? 1.0f : 0.0f);
-    };
+    { submitControl (AutomationParam::Mute, console::Gesture::value, muteButton.getToggleState() ? 1.0f : 0.0f); };
     muteButton.addMouseListener (this, false);
     addAndMakeVisible (muteButton);
 
@@ -902,16 +835,7 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     soloButton.setToggleState (track.strip.solo.load (std::memory_order_relaxed), juce::dontSendNotification);
     soloButton.setTooltip ("Solo (S) - when any channel is soloed, only soloed channels are heard");
     soloButton.onClick = [this]
-    {
-        // Route through the session-level setter so the counter-backed
-        // path stays current. Note that anyTrackSoloed() now scans
-        // liveSolo so it works with automation-overridden solos too,
-        // but the counter is still updated for consistency.
-        session.setTrackSoloed (trackIndex, soloButton.getToggleState());
-        if (engine.getTransport().isPlaying()
-            && track.automationMode.load (std::memory_order_relaxed) == (int) AutomationMode::Write)
-            recordAutomation (AutomationParam::Solo, true, soloButton.getToggleState() ? 1.0f : 0.0f);
-    };
+    { submitControl (AutomationParam::Solo, console::Gesture::value, soloButton.getToggleState() ? 1.0f : 0.0f); };
     soloButton.addMouseListener (this, false);
     addAndMakeVisible (soloButton);
 
@@ -1309,25 +1233,20 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
 
         auto* knobPtr = knob.get();
         const int idx = i;
-        knob->onValueChange = [this, knobPtr, idx]
+        const auto sendParam = (AutomationParam) ((int) AutomationParam::AuxSend1 + i);
+        knob->onValueChange = [this, knobPtr, idx, sendParam]
         {
             const float v = (float) knobPtr->getValue();
             const float stored = (v <= ChannelStripParams::kAuxSendMinDb + 0.01f)
                                     ? ChannelStripParams::kAuxSendOffDb : v;
-            track.strip.auxSendDb[idx].store (stored, std::memory_order_relaxed);
+            submitControl (sendParam, console::Gesture::value, stored);
             const bool preFader = track.strip.auxSendPreFader[(size_t) idx]
                                        .load (std::memory_order_relaxed);
             auxKnobLabels[(size_t) idx].setText (duskstudio::auxSendCaption (stored, preFader),
                                                     juce::dontSendNotification);
         };
-        knob->onDragStart = [this, idx]
-        {
-            track.strip.auxSendTouched[(size_t) idx].store (true, std::memory_order_release);
-        };
-        knob->onDragEnd = [this, idx]
-        {
-            track.strip.auxSendTouched[(size_t) idx].store (false, std::memory_order_release);
-        };
+        knob->onDragStart = [this, sendParam] { submitControl (sendParam, console::Gesture::begin); };
+        knob->onDragEnd = [this, sendParam] { submitControl (sendParam, console::Gesture::end); };
         // Route right-clicks on the aux knob through the strip's mouseDown
         // so MIDI Learn picks up `e.eventComponent == auxKnobs[i].get()`.
         knob->addMouseListener (this, false);
@@ -1481,8 +1400,6 @@ ChannelStripComponent::~ChannelStripComponent()
 {
     stopTimer();   // before derived members destruct (base Timer::~Timer is too late)
     engine.removeChangeCallback (this);
-    for (int p = 0; p < kNumAutomationParams; ++p)
-        recordAutomation ((AutomationParam) p, false, 0.0f);
 
     // If a popup editor is still open when the strip dies, destroy its body
     // NOW (synchronously) rather than via close()'s deferred callAsync: on the
@@ -5333,7 +5250,10 @@ namespace
 class AuxSendsCompactPanel : public juce::Component, private dusk::Timer
 {
 public:
-    AuxSendsCompactPanel (Track& t, Session& s) : track (t), sessionRef (s)
+    using Submit = std::function<void (AutomationParam send, console::Gesture gesture, float amount)>;
+
+    AuxSendsCompactPanel (Track& t, Session& s, Submit submitSend)
+        : track (t), sessionRef (s), submit (std::move (submitSend))
     {
         startTimerHz (15);   // poll the session aux names so an edit here
                               // syncs with renames elsewhere on the strip.
@@ -5384,25 +5304,20 @@ public:
                             ? ChannelStripParams::kAuxSendOffDb : initial,
                           juce::dontSendNotification);
 
-            k.onValueChange = [this, i]
+            const auto send = (AutomationParam) ((int) AutomationParam::AuxSend1 + i);
+            k.onValueChange = [this, i, send]
             {
                 const float v = (float) knobs[(size_t) i].getValue();
                 const float stored = (v <= ChannelStripParams::kAuxSendMinDb + 0.01f)
                                             ? ChannelStripParams::kAuxSendOffDb : v;
-                track.strip.auxSendDb[(size_t) i].store (stored, std::memory_order_relaxed);
+                submit (send, console::Gesture::value, stored);
                 const bool preFader = track.strip.auxSendPreFader[(size_t) i]
                                           .load (std::memory_order_relaxed);
                 valueLabels[(size_t) i].setText (duskstudio::auxSendCaption (stored, preFader),
                                                     juce::dontSendNotification);
             };
-            k.onDragStart = [this, i]
-            {
-                track.strip.auxSendTouched[(size_t) i].store (true, std::memory_order_release);
-            };
-            k.onDragEnd = [this, i]
-            {
-                track.strip.auxSendTouched[(size_t) i].store (false, std::memory_order_release);
-            };
+            k.onDragStart = [this, send] { submit (send, console::Gesture::begin, 0.0f); };
+            k.onDragEnd = [this, send] { submit (send, console::Gesture::end, 0.0f); };
             addAndMakeVisible (k);
 
             auto& il = indexLabels[(size_t) i];
@@ -5529,6 +5444,7 @@ private:
 
     Track&   track;
     Session& sessionRef;
+    Submit   submit;
     juce::Label titleLabel;
     std::array<juce::Slider, ChannelStripParams::kNumAuxSends> knobs;
     std::array<juce::Label,  ChannelStripParams::kNumAuxSends> indexLabels;
@@ -5544,7 +5460,10 @@ void ChannelStripComponent::openAuxEditorPopup()
     closeCompEditorPopup();
 
     // AuxSendsCompactPanel sizes itself in its ctor.
-    auto panel = std::make_unique<AuxSendsCompactPanel> (track, session);
+    auto panel = std::make_unique<AuxSendsCompactPanel> (
+        track, session,
+        [this] (AutomationParam send, console::Gesture gesture, float amount)
+        { submitControl (send, gesture, amount); });
 
     auto* topLevel = getTopLevelComponent();
     if (topLevel == nullptr) topLevel = this;
@@ -5649,32 +5568,10 @@ void ChannelStripComponent::timerCallback()
     else
         forgetPaintedMeter();
 
-    // The automation mode's control lock and Write/Touch capture run whether or
-    // not the strip shows: a hidden bank's fader can still be moved by MIDI, a
-    // control surface or the lane itself.
-    {
-        const int amode = track.automationMode.load (std::memory_order_relaxed);
-        applyAutoMode (amode);
-        const bool isWrite = amode == (int) AutomationMode::Write;
-        const bool isTouch = amode == (int) AutomationMode::Touch;
-        const bool playing = engine.getTransport().isPlaying();
-        const auto& sp = track.strip;
-        recordAutomation (AutomationParam::FaderDb,
-                          playing && (isWrite || (isTouch && sp.faderTouched.load (std::memory_order_relaxed))),
-                          sp.faderDb.load (std::memory_order_relaxed));
-        recordAutomation (AutomationParam::Pan,
-                          playing && (isWrite || (isTouch && sp.panTouched.load (std::memory_order_relaxed))),
-                          sp.pan.load (std::memory_order_relaxed));
-        // Mute and solo are discrete, so they record in WRITE only.
-        recordAutomation (AutomationParam::Mute, playing && isWrite,
-                          sp.mute.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
-        recordAutomation (AutomationParam::Solo, playing && isWrite,
-                          sp.solo.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
-        for (int i = 0; i < ChannelStripParams::kNumAuxSends; ++i)
-            recordAutomation ((AutomationParam) ((int) AutomationParam::AuxSend1 + i),
-                              playing && (isWrite || (isTouch && sp.auxSendTouched[(size_t) i].load (std::memory_order_relaxed))),
-                              sp.auxSendDb[(size_t) i].load (std::memory_order_relaxed));
-    }
+    // The automation mode's control lock runs whether or not the strip shows,
+    // as the console controller's capture does: a hidden bank's fader can still
+    // be moved by MIDI, a control surface or the lane itself.
+    applyAutoMode (track.automationMode.load (std::memory_order_relaxed));
     if (faderTextEditEnding && ! faderValueLabel.isBeingEdited())
     {
         faderTextEditEnding = false;
@@ -5925,25 +5822,10 @@ void ChannelStripComponent::syncShownView()
     }
 }
 
-void ChannelStripComponent::recordAutomation (AutomationParam param, bool recording, float value)
+void ChannelStripComponent::submitControl (AutomationParam control, console::Gesture gesture, float amount)
 {
-    auto& recorder = passRecorders[(size_t) param];
-    auto& lane = track.automationLanes[(size_t) param];
-    if (recording)
-    {
-        const auto position = engine.getTransport().getAutomationPosition();
-        const bool touch = track.automationMode.load (std::memory_order_relaxed) == (int) AutomationMode::Touch;
-        recorder.record (lane, position.samples, value,
-                         session.tempoBpm.load (std::memory_order_relaxed),
-                         position.locateSerial,
-                         touch ? (std::int64_t) (engine.getCurrentSampleRate()
-                                                 * AutomationPassRecorder::kTouchReturnSeconds)
-                               : 0);
-    }
-    else
-    {
-        recorder.finish (lane);
-    }
+    consoleController.submit (
+        console::Command::setControlOf (console::Strip::channel, trackIndex, control, gesture, amount));
 }
 
 void ChannelStripComponent::showAutoModeMenu()

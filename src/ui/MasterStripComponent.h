@@ -5,7 +5,6 @@
 #include <memory>
 #include <string>
 #include <utility>
-#include "../session/AutomationRecorder.h"
 #include "../session/Session.h"
 #include "AnalogVuMeter.h"
 #include "CompMeterStrip.h"
@@ -20,13 +19,21 @@
 namespace duskstudio
 {
 class AudioEngine;
+namespace console
+{
+class ConsoleController;
+enum class Gesture;
+}
+
 class MasterStripComponent final : public juce::Component,
                                      private dusk::Timer
 {
 public:
+    // The console's controller stores and records what the master fader changes.
     explicit MasterStripComponent (MasterBusParams& paramsRef,
                                    class Session& sessionRef,
-                                   AudioEngine& engineRef);
+                                   AudioEngine& engineRef,
+                                   console::ConsoleController& consoleController);
     ~MasterStripComponent() override;
 
     void paint (juce::Graphics&) override;
@@ -109,6 +116,8 @@ private:
     MasterBusParams& params;
     class Session& session;
     AudioEngine& engine;
+    console::ConsoleController& consoleController;
+    void submitFader (console::Gesture gesture, float db = 0.0f);
 
     juce::Label nameLabel;
 
@@ -209,10 +218,6 @@ private:
     // too, so a mode set anywhere else (a session load) shows up here.
     void applyAutoMode (int mode);
     int appliedAutoMode = -1;
-    // Feeds the fader's WRITE / TOUCH pass while recording is true; the
-    // first call with it false splices the pass into the lane.
-    void recordFader (bool recording, float db);
-    AutomationPassRecorder faderRecorder { AutomationParam::FaderDb };
 
     std::unique_ptr<AnalogVuMeter> vuMeter;
 

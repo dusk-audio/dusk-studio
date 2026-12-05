@@ -116,10 +116,12 @@ public:
     // in a quiet window rather than racing Mutter's teardown.
     void dropAllPluginEditors (NativeEditorTeardown teardown);
 
-    // Around a track move. Before: every editor over a strip whose track moves
-    // closes. After: those strips are built again against the strips and
-    // inserts the engine now runs in their slots, and the focus ring follows
-    // its track. True when the keyboard focus was in a strip that went.
+    // Around a track move. Before: every open automation pass on a track that
+    // moves is spliced into its own lane, and every editor over a strip whose
+    // track moves closes. After: those strips are built again against the
+    // strips and inserts the engine now runs in their slots, fader-group drags
+    // follow their members, and the focus ring follows its track. True when the
+    // keyboard focus was in a strip that went.
     void closeTrackEditors (const TrackMovePlan& plan);
     bool followTrackMove (const TrackMovePlan& plan);
 
@@ -156,6 +158,7 @@ private:
 
     // Declared after the strips so the controller, whose hooks reach them, goes first.
     console::ConsoleModel model;
-    console::ConsoleController controller { sessionRef, model };
+    console::ConsoleController controller { sessionRef, model, engineRef.getTransport(),
+                                            [this] { return engineRef.getCurrentSampleRate(); } };
 };
 } // namespace duskstudio

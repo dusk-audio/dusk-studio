@@ -1,4 +1,5 @@
 #include "BusComponent.h"
+#include "console/ConsoleController.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/CompModeMap.h"
 #include "../engine/builtin/DafPlugin.h"
@@ -280,8 +281,9 @@ private:
 
 } // namespace
 
-BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
-    : bus (b), sessionRef (s), engine (e), busIndex (idx)
+BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx,
+                            console::ConsoleController& controller)
+    : bus (b), sessionRef (s), engine (e), busIndex (idx), consoleController (controller)
 {
     nameLabel.setText (bus.name, juce::dontSendNotification);
     nameLabel.setJustificationType (juce::Justification::centred);
@@ -511,9 +513,10 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     };
     panKnob.updateText();
     panKnob.setTooltip ("Bus pan (L100..C..R100). Double-click for centre; Shift-drag for fine.");
-    panKnob.onValueChange = [this] { bus.strip.pan.store ((float) panKnob.getValue(), std::memory_order_relaxed); };
-    panKnob.onDragStart   = [this] { bus.strip.panTouched.store (true,  std::memory_order_release); };
-    panKnob.onDragEnd     = [this] { bus.strip.panTouched.store (false, std::memory_order_release); };
+    panKnob.onValueChange = [this]
+    { submitControl (AutomationParam::Pan, console::Gesture::value, (float) panKnob.getValue()); };
+    panKnob.onDragStart = [this] { submitControl (AutomationParam::Pan, console::Gesture::begin); };
+    panKnob.onDragEnd   = [this] { submitControl (AutomationParam::Pan, console::Gesture::end); };
     addAndMakeVisible (panKnob);
     // Match the channel-strip PAN label (10.5 pt bold) instead of the
     // smaller 8.5 pt used by the bus's L/M/H knob captions - PAN sits
@@ -543,11 +546,11 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     faderSlider.onValueChange = [this, formatFaderDb]
     {
         const float v = (float) faderSlider.getValue();
-        bus.strip.faderDb.store (v, std::memory_order_relaxed);
+        submitControl (AutomationParam::FaderDb, console::Gesture::value, v);
         faderValueLabel.setText (formatFaderDb (v), juce::dontSendNotification);
     };
-    faderSlider.onDragStart = [this] { bus.strip.faderTouched.store (true,  std::memory_order_release); };
-    faderSlider.onDragEnd   = [this] { bus.strip.faderTouched.store (false, std::memory_order_release); };
+    faderSlider.onDragStart = [this] { submitControl (AutomationParam::FaderDb, console::Gesture::begin); };
+    faderSlider.onDragEnd   = [this] { submitControl (AutomationParam::FaderDb, console::Gesture::end); };
     addAndMakeVisible (faderSlider);
 
     // Standalone fader-value readout below the slider (matches channel
@@ -565,15 +568,7 @@ BusComponent::BusComponent (Bus& b, Session& s, AudioEngine& e, int idx)
     muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colours::orangered);
     muteButton.setToggleState (bus.strip.mute.load (std::memory_order_relaxed), juce::dontSendNotification);
     muteButton.onClick = [this]
-    {
-        const bool newState = muteButton.getToggleState();
-        bus.strip.mute.store (newState, std::memory_order_release);
-        // The timer records mute in WRITE too; recording the click as well
-        // lands the change where it was made, not up to a tick later.
-        if (engine.getTransport().isPlaying()
-            && bus.strip.automationMode.load (std::memory_order_relaxed) == (int) AutomationMode::Write)
-            recordAutomation (AutomationParam::Mute, true, newState ? 1.0f : 0.0f);
-    };
+    { submitControl (AutomationParam::Mute, console::Gesture::value, muteButton.getToggleState() ? 1.0f : 0.0f); };
     addAndMakeVisible (muteButton);
 
     soloButton.setClickingTogglesState (true);
@@ -663,8 +658,6 @@ BusComponent::~BusComponent()
     // own destructor calls stopTimer too but that's the BASE-class
     // destructor - it runs AFTER derived-class members destruct.
     stopTimer();
-    for (int p = 0; p < kNumAutomationParams; ++p)
-        recordAutomation ((AutomationParam) p, false, 0.0f);
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (compEditor != nullptr)
         compEditor->shutdown();
@@ -672,25 +665,10 @@ BusComponent::~BusComponent()
    #endif
 }
 
-void BusComponent::recordAutomation (AutomationParam param, bool recording, float value)
+void BusComponent::submitControl (AutomationParam control, console::Gesture gesture, float amount)
 {
-    auto& recorder = passRecorders[(size_t) param];
-    auto& lane = bus.strip.automationLanes[(size_t) param];
-    if (recording)
-    {
-        const auto position = engine.getTransport().getAutomationPosition();
-        const bool touch = bus.strip.automationMode.load (std::memory_order_relaxed) == (int) AutomationMode::Touch;
-        recorder.record (lane, position.samples, value,
-                         sessionRef.tempoBpm.load (std::memory_order_relaxed),
-                         position.locateSerial,
-                         touch ? (std::int64_t) (engine.getCurrentSampleRate()
-                                                 * AutomationPassRecorder::kTouchReturnSeconds)
-                               : 0);
-    }
-    else
-    {
-        recorder.finish (lane);
-    }
+    consoleController.submit (
+        console::Command::setControlOf (console::Strip::bus, busIndex, control, gesture, amount));
 }
 
 void BusComponent::showAutoModeMenu()
@@ -787,22 +765,10 @@ void BusComponent::timerCallback()
         meterGateR.forget();
     }
 
-    // The automation mode's control lock and Write/Touch capture run whether or
-    // not the strip shows: MIDI, a control surface or the lane can move a
-    // hidden bus.
-    const int  amode   = bus.strip.automationMode.load (std::memory_order_relaxed);
-    applyAutoMode (amode);
-    const bool isWrite  = amode == (int) AutomationMode::Write;
-    const bool isTouch  = amode == (int) AutomationMode::Touch;
-    const bool playing  = engine.getTransport().isPlaying();
-    recordAutomation (AutomationParam::FaderDb,
-                      playing && (isWrite || (isTouch && bus.strip.faderTouched.load (std::memory_order_relaxed))),
-                      bus.strip.faderDb.load (std::memory_order_relaxed));
-    recordAutomation (AutomationParam::Pan,
-                      playing && (isWrite || (isTouch && bus.strip.panTouched.load (std::memory_order_relaxed))),
-                      bus.strip.pan.load (std::memory_order_relaxed));
-    recordAutomation (AutomationParam::Mute, playing && isWrite,
-                      bus.strip.mute.load (std::memory_order_relaxed) ? 1.0f : 0.0f);
+    // The automation mode's control lock runs whether or not the strip shows,
+    // as the console controller's capture does: MIDI, a control surface or the
+    // lane can move a hidden bus.
+    applyAutoMode (bus.strip.automationMode.load (std::memory_order_relaxed));
 }
 
 void BusComponent::visibilityChanged()

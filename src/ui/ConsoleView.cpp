@@ -15,7 +15,7 @@ std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
 {
     return std::make_unique<ChannelStripComponent> (track, sessionRef.track (track), sessionRef,
                                                      engineRef.getStrip (track).getPluginSlot(), engineRef,
-                                                     model);
+                                                     model, controller);
 }
 
 ConsoleView::ConsoleView (Session& session, AudioEngine& engine) : sessionRef (session), engineRef (engine)
@@ -28,13 +28,14 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine) : sessionRef (s
     for (int i = 0; i < Session::kNumBuses; ++i)
     {
         busStrips[(size_t) i] = std::make_unique<BusComponent> (
-            session.bus (i), session, engine, i);
+            session.bus (i), session, engine, i, controller);
         addAndMakeVisible (busStrips[(size_t) i].get());
     }
     masterStrip = std::make_unique<MasterStripComponent> (
         session.master(),
         session,
-        engine);
+        engine,
+        controller);
     addAndMakeVisible (masterStrip.get());
 
     // The BANK A/B controls live in MainComponent (under the stage selector) so
@@ -67,6 +68,7 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine) : sessionRef (s
 
 void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
 {
+    controller.finishPassesBeforeTrackMove (plan);
     for (int t = 0; t < Session::kNumTracks; ++t)
         if (auto& strip = strips[(size_t) t]; strip != nullptr && plan.newToOld[(size_t) t] != t)
             strip->closeEditorsForTrackMove();
@@ -75,6 +77,7 @@ void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
 bool ConsoleView::followTrackMove (const TrackMovePlan& plan)
 {
     const bool focusLost = rebuildTrackStrips (plan);
+    controller.followTrackMove (plan);
     if (const int focused = model.focusedStrip(); focused >= 0 && focused < Session::kNumTracks)
         model.setFocusedStrip (plan.oldToNew[(size_t) focused]);
     repaint();
