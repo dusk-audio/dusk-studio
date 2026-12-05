@@ -535,10 +535,19 @@ sleep 5
     shutil.copyfile(repo / "scripts/regress/common.sh", runners / "common.sh")
     (root / "DONOR_REV").write_text("0" * 40 + "\n")
     (root / "DAF_REV").write_text("2" * 40 + "\n")
+    (root / "RUST_TOOLCHAIN").write_text("1.87.0\n")
     mocks = root / "bin"
     mocks.mkdir()
     remote_home = root / "remote"
     remote_home.mkdir()
+
+    def stub_rustup(home):
+        rustup = home / ".cargo/bin/rustup"
+        rustup.parent.mkdir(parents=True)
+        rustup.write_text("#!/bin/sh\necho 'rustc 1.87.0 (17067e9ac 2025-05-09)'\n")
+        rustup.chmod(0o755)
+
+    stub_rustup(remote_home)
     mock_scripts = {
         "git": "#!/bin/bash\nprintf '0123456789abcdef\\n'\n",
         "ssh": "#!/usr/bin/python3\nimport subprocess, sys, time\n"
@@ -999,6 +1008,7 @@ claim_unlock() {
     assert not run_folders(remote_home), run_folders(remote_home)
 
     short_home = Path(tempfile.mkdtemp(prefix="d", dir="/tmp"))
+    stub_rustup(short_home)
     try:
         result, calls = configured_run({"HOME": str(short_home)})
         assert result.returncode == 0, (result.stdout, result.stderr)
@@ -1011,6 +1021,12 @@ claim_unlock() {
         assert result.returncode != 0 and "a warm run needs 999999 GB" in result.stderr, (result.stdout, result.stderr)
         assert not any(call["command"] == "cmake" for call in calls), calls
         assert not run_folders(short_home), "a refused run left its folder"
+        shutil.rmtree(short_home / ".cargo")
+        result, calls = configured_run({"HOME": str(short_home)})
+        assert result.returncode != 0 and "Rust 1.87.0 is not installed on the node" in result.stderr, \
+            (result.stdout, result.stderr)
+        assert not any(call["command"] == "cmake" for call in calls), calls
+        assert not run_folders(short_home), "a run refused for Rust left its folder"
     finally:
         shutil.rmtree(short_home)
 

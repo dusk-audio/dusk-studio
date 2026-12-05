@@ -121,6 +121,9 @@ jobs:
               echo "ERROR: NEON SIMDNativeOps<long long> alias still missing after patch (awk anchor no longer matches the mirror header)." >&2; exit 1; }
           fi
 
+      - name: Install the pinned Rust toolchain
+        uses: ./.github/actions/rust-toolchain
+
       - name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
 
@@ -135,6 +138,8 @@ jobs:
             -DDUSKSTUDIO_REQUIRE_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_PIPEWIRE=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RUNNER_TEMP}/accesskit-c" \
             -DJUCE_PATH="${RUNNER_TEMP}/JUCE-wayland" \
             -DDUSK_PLUGINS_PATH="${RUNNER_TEMP}/plugins" \
             -DDAF_PATH="${RUNNER_TEMP}/DAF"
@@ -165,6 +170,8 @@ jobs:
             -DDUSKSTUDIO_REQUIRE_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_PIPEWIRE=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RUNNER_TEMP}/accesskit-c" \
             -DJUCE_PATH="${RUNNER_TEMP}/JUCE-wayland" \
             -DDUSK_PLUGINS_PATH="${RUNNER_TEMP}/plugins" \
             -DDAF_PATH="${RUNNER_TEMP}/DAF"

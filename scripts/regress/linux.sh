@@ -275,6 +275,14 @@ check_configure() {
             rc=1
             continue
         fi
+        # CI builds AccessKit in every tree; a tree that dropped it for want
+        # of Rust would pass here and fail there.
+        if ! grep -q '^DUSKSTUDIO_WITH_ACCESSKIT:BOOL=ON$' "${REPO_ROOT}/${dir}/CMakeCache.txt"; then
+            echo "error: ${dir} builds without AccessKit. Install the Rust release in RUST_TOOLCHAIN" >&2
+            echo "       (docs/BUILDING-LINUX.md), then: cmake -S . -B ${dir} -DDUSKSTUDIO_WITH_ACCESSKIT=ON" >&2
+            rc=1
+            continue
+        fi
         head="$(git -C "${REPO_ROOT}/${dir}/_deps/dusk-plugins" rev-parse HEAD 2>/dev/null || true)"
         if [[ "$head" != "$want" ]]; then
             echo "error: ${dir}/_deps/dusk-plugins is at '${head:-nothing}', DONOR_REV is ${want}." >&2

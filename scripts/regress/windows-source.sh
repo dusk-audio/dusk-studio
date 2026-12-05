@@ -142,7 +142,8 @@ check_guest_clock() {
 leg_preflight() {
     check_guest_clock || return 1
     local command
-    command="$(remote_ps "${SOURCE_DIR}/preflight.ps1" coldGb="$FREE_COLD_GB" warmGb="$FREE_WARM_GB")" || return 1
+    command="$(remote_ps "${SOURCE_DIR}/preflight.ps1" coldGb="$FREE_COLD_GB" warmGb="$FREE_WARM_GB" \
+        rustToolchain="$(tr -d '[:space:]' < "${REPO_ROOT}/RUST_TOOLCHAIN")")" || return 1
     win_run 600 "$command" || return 1
     mkdir "${RUN_DIR}/stage"
     local file

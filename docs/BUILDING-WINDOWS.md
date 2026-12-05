@@ -22,6 +22,14 @@ This document is aimed at a developer with a Windows machine who has been handed
    It does not add OpenSSL. Their installed notices are under
    `vcpkg_installed/x64-windows-static/share/{curl,libarchive,utf8proc,zlib}/copyright`.
 4. **Steinberg ASIO SDK** — required for every Windows configuration. Dusk Studio does not support ASIO-less Windows builds. Download from https://www.steinberg.net/asiosdk, accept the EULA, unzip somewhere stable, then pass `-DASIOSDK_PATH=C:/path/to/asiosdk` (its `common/` must contain `iasiodrv.h`). CMake fails closed when the SDK is absent.
+5. **Rust**, for AccessKit, the bridge that exposes the console to screen readers through UI Automation. Configure builds it from pinned source with cargo into a static library linked into the app, against the static C runtime the rest of the build uses. Install rustup with `rustup-init.exe` from https://rustup.rs (its default MSVC host is the one to keep), then the release named in `RUST_TOOLCHAIN` at the checkout root:
+
+   ```cmd
+   set /p RUST_TOOLCHAIN=<RUST_TOOLCHAIN
+   rustup toolchain install %RUST_TOOLCHAIN% --profile minimal
+   ```
+
+   Configure finds `%USERPROFILE%\.cargo\bin` without a `PATH` change. Without Rust, AccessKit drops out with one configure line; pass `-DDUSKSTUDIO_WITH_ACCESSKIT=ON`, as CI and the release build do, to make that a configure error.
 
 ## Repository layout
 

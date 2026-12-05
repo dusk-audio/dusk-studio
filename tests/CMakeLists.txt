@@ -1314,6 +1314,11 @@ if(DUSKSTUDIO_HAS_LAME)
     target_link_libraries(dusk-studio-tests PRIVATE dusk_lame)
 endif()
 
+if(DUSKSTUDIO_WITH_ACCESSKIT)
+    target_sources(dusk-studio-tests PRIVATE accesskit_link.cpp)
+    target_link_libraries(dusk-studio-tests PRIVATE dusk_accesskit)
+endif()
+
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 include(Catch)
 if(TARGET dusk-alsa-output-tests)

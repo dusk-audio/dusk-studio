@@ -166,6 +166,8 @@ if(MSVC)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
 endif()
 
+include(cmake/DuskAccessKit.cmake)
+
 # Emit compile_commands.json so clangd / editor tooling resolves JUCE +
 # donor include paths. Symlink it to the repo root once (see
 # scripts/dev.sh) and clangd picks it up automatically.
@@ -2605,6 +2607,10 @@ if(WIN32)
     # and token checks used by the single-instance named pipe; bcrypt:
     # BCryptGenRandom for the unguessable IPC pipe name.
     target_link_libraries(DuskStudio PRIVATE shell32 ole32 advapi32 bcrypt)
+endif()
+
+if(DUSKSTUDIO_WITH_ACCESSKIT)
+    target_link_libraries(DuskStudio PRIVATE dusk_accesskit)
 endif()
 
 # LTO is on by default for release builds (5-10% smaller binary, slight perf

@@ -1,0 +1,30 @@
+name: Install the pinned Rust toolchain
+description: >-
+  The Rust release in RUST_TOOLCHAIN, minimal profile, for the runner's own
+  target, which is the one cmake/DuskAccessKit.cmake builds AccessKit for.
+  rustup comes with the GitHub-hosted images; it is installed when missing.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Rust toolchain
+      shell: bash
+      run: |
+        set -euo pipefail
+        toolchain="$(tr -d '[:space:]' < "${GITHUB_WORKSPACE}/RUST_TOOLCHAIN")"
+        [[ "${toolchain}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+          echo "ERROR: RUST_TOOLCHAIN must hold one Rust release (got '${toolchain}')" >&2; exit 1; }
+        if ! command -v rustup >/dev/null 2>&1; then
+          if [[ -x "${HOME}/.cargo/bin/rustup" ]]; then
+            echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+            export PATH="${HOME}/.cargo/bin:${PATH}"
+          else
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+            echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+            export PATH="${HOME}/.cargo/bin:${PATH}"
+          fi
+        fi
+        rustup toolchain install "${toolchain}" --profile minimal --no-self-update
+        rustup run "${toolchain}" rustc --version --verbose
+        rustup run "${toolchain}" cargo --version

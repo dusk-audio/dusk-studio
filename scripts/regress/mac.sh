@@ -236,15 +236,17 @@ DONOR_REV="$(tr -d '[:space:]' < DONOR_REV)"
 [[ "$DONOR_REV" =~ ^[0-9a-f]{40}$ ]] || regress_die "DONOR_REV does not hold a valid commit"
 MAC_DAF_REV="$(tr -d '[:space:]' < DAF_REV)"
 [[ "$MAC_DAF_REV" =~ ^[0-9a-f]{40}$ ]] || regress_die "DAF_REV does not hold a valid commit"
+MAC_RUST="$(tr -d '[:space:]' < RUST_TOOLCHAIN)"
+[[ "$MAC_RUST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || regress_die "RUST_TOOLCHAIN does not hold a Rust release"
 
 # mac_run <deadline seconds> <<'REMOTE' ... REMOTE
 mac_run() {
     [[ ! -f "$MAC_RUN_BLOCKED" ]] || return 75
     local deadline="$1" command status=0
-    printf -v command 'exec env REGRESS_SOURCE=%q REGRESS_DAF=%q REGRESS_CONFIGURE=%q REGRESS_BUILD=%q REGRESS_TEST_BUILD=%q REGRESS_DAF_REV=%q REGRESS_DEDICATED=%q REGRESS_JOBS=%q REGRESS_COMMIT=%q REGRESS_DONOR=%q REGRESS_BRANCH=%q REGRESS_HOST=%q REGRESS_FREE_COLD_GB=%q REGRESS_FREE_WARM_GB=%q REGRESS_CLAIMED=%q bash -c %q dusk-regress %q' \
+    printf -v command 'exec env REGRESS_SOURCE=%q REGRESS_DAF=%q REGRESS_CONFIGURE=%q REGRESS_BUILD=%q REGRESS_TEST_BUILD=%q REGRESS_DAF_REV=%q REGRESS_DEDICATED=%q REGRESS_JOBS=%q REGRESS_COMMIT=%q REGRESS_DONOR=%q REGRESS_BRANCH=%q REGRESS_HOST=%q REGRESS_FREE_COLD_GB=%q REGRESS_FREE_WARM_GB=%q REGRESS_CLAIMED=%q REGRESS_RUST=%q bash -c %q dusk-regress %q' \
         "$MAC_REPO" "$MAC_DAF" "$MAC_CONFIGURE" "$MAC_BUILD_DIR" "$MAC_TEST_BUILD_DIR" \
         "$MAC_DAF_REV" "$MAC_DEDICATED" "$JOBS" "$HEAD_SHA" "$DONOR_REV" "$REMOTE_BRANCH" \
-        "$MAC_HOST" "$FREE_COLD_GB" "$FREE_WARM_GB" "$MAC_CLAIMED" "$MAC_SUPERVISOR" "$MAC_RUN_TOKEN"
+        "$MAC_HOST" "$FREE_COLD_GB" "$FREE_WARM_GB" "$MAC_CLAIMED" "$MAC_RUST" "$MAC_SUPERVISOR" "$MAC_RUN_TOKEN"
     printf '%s\n' "$MAC_RUN_TOKEN" >"$MAC_RUN_STATE"
     timeout --foreground "$deadline" ssh "${SSH_OPTS[@]}" "$MAC_HOST" "$command" || status=$?
     # 76: the supervisor found the claim gone before it started anything.
@@ -460,6 +462,13 @@ if ((free_kb < want * 1048576)); then
     exit 1
 fi
 echo "$HOME has $free_gb GB free; a $kind run needs $want GB"
+# AccessKit is built with the Rust release in RUST_TOOLCHAIN, through rustup.
+rustup="$HOME/.cargo/bin/rustup"
+if ! rust="$(RUSTUP_AUTO_INSTALL=0 "$rustup" run "$REGRESS_RUST" rustc --version 2>/dev/null)"; then
+    echo "error: Rust $REGRESS_RUST is not installed on the node; run: $rustup toolchain install $REGRESS_RUST --profile minimal" >&2
+    exit 1
+fi
+echo "$rust"
 echo "tests write to ${TMPDIR:-the default TMPDIR of the node}"
 echo "regress:source $(pwd -P)"
 echo "regress:branch $(git rev-parse --abbrev-ref HEAD)"
@@ -533,14 +542,14 @@ REMOTE
 leg_configure_app() {
     mac_run 900 <<'REMOTE'
 set -euo pipefail
-"$REGRESS_CONFIGURE" "$REGRESS_BUILD" "-DDAF_PATH=$REGRESS_DAF" -UDUSK_PLUGINS_PATH
+"$REGRESS_CONFIGURE" "$REGRESS_BUILD" "-DDAF_PATH=$REGRESS_DAF" -UDUSK_PLUGINS_PATH -DDUSKSTUDIO_WITH_ACCESSKIT=ON
 REMOTE
 }
 
 leg_configure_tests() {
     mac_run 900 <<'REMOTE'
 set -euo pipefail
-"$REGRESS_CONFIGURE" "$REGRESS_TEST_BUILD" "-DDAF_PATH=$REGRESS_DAF" -UDUSK_PLUGINS_PATH -DDUSKSTUDIO_BUILD_TESTS=ON
+"$REGRESS_CONFIGURE" "$REGRESS_TEST_BUILD" "-DDAF_PATH=$REGRESS_DAF" -UDUSK_PLUGINS_PATH -DDUSKSTUDIO_BUILD_TESTS=ON -DDUSKSTUDIO_WITH_ACCESSKIT=ON
 REMOTE
 }
 

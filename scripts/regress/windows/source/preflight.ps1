@@ -1,5 +1,6 @@
-# Sent inline by windows-source.sh with $root, $coldGb and $warmGb in front,
-# then inline-lib.ps1, so it runs before the scripts folder is replaced.
+# Sent inline by windows-source.sh with $root, $coldGb, $warmGb and
+# $rustToolchain in front, then inline-lib.ps1, so it runs before the scripts
+# folder is replaced.
 $ErrorActionPreference = 'Stop'
 $rgMarker = Join-Path $root '.dusk-regress-tree'
 $os = Get-CimInstance Win32_OperatingSystem
@@ -96,6 +97,23 @@ try {
 } catch {
   "note: could not keep Windows Search out of ${root}: $_"
 }
+# AccessKit is built with the Rust release in RUST_TOOLCHAIN, through rustup.
+$rustup = "$env:USERPROFILE\.cargo\bin\rustup.exe"
+$env:RUSTUP_AUTO_INSTALL = '0'
+$rust = $null
+if (Test-Path -LiteralPath $rustup) {
+  # Under Stop, Windows PowerShell turns a native command's stderr into a
+  # terminating error; rustup's own message is replaced by the one below.
+  $ErrorActionPreference = 'Continue'
+  $rust = & $rustup run $rustToolchain rustc --version 2>$null
+  if ($LASTEXITCODE -ne 0) { $rust = $null }
+  $ErrorActionPreference = 'Stop'
+}
+if (-not $rust) {
+  "error: Rust $rustToolchain is not installed in the guest; run: $rustup toolchain install $rustToolchain --profile minimal"
+  exit 1
+}
+$rust
 $cold = -not (Test-Path -LiteralPath (Join-Path $root 'src\build-tests\CMakeCache.txt'))
 $kind = $(if ($cold) { 'cold' } else { 'warm' })
 $wantGb = $(if ($cold) { $coldGb } else { $warmGb })

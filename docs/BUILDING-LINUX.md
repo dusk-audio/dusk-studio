@@ -56,6 +56,28 @@ read it, or pass `-DDUSKSTUDIO_REQUIRE_PIPEWIRE=ON`,
 `-DDUSKSTUDIO_REQUIRE_NATIVE_LV2=ON` and `-DDUSKSTUDIO_REQUIRE_LAME=ON`, as CI
 and the release builds do, to make each miss a configure error.
 
+### Rust (AccessKit)
+
+AccessKit, the bridge that exposes the console to screen readers over AT-SPI,
+is written in Rust. Configure downloads its pinned source and the crates its
+`Cargo.lock` names into the build tree, and the build compiles it with cargo
+into a static library linked into the app. It needs the Rust release named in
+`RUST_TOOLCHAIN`; distribution packages are usually older, so install it with
+rustup, as your user:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+  | sh -s -- -y --profile minimal --default-toolchain none
+~/.cargo/bin/rustup toolchain install "$(cat RUST_TOOLCHAIN)" --profile minimal
+```
+
+Configure looks in `~/.cargo/bin` before `PATH` and selects that release
+through rustup; a cargo and rustc of that release or newer without rustup also
+do. Cargo runs with its own `CARGO_HOME` inside the build tree and never
+touches `~/.cargo`. Without a usable toolchain AccessKit drops out with one
+configure line; pass `-DDUSKSTUDIO_WITH_ACCESSKIT=ON`, as CI and the release
+builds do, to make that a configure error.
+
 ## Repository layout
 
 Dusk Studio expects two sibling repositories alongside its own checkout:

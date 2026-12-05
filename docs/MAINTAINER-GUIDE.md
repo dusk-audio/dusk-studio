@@ -315,6 +315,29 @@ CMake auto-detects three external repos at configure time, on top of four git su
   libsodium target. Keep the package notices in LICENSES.txt synchronized;
   DEB/RPM runtime requirements come from ELF dependency discovery, while the
   portable Linux tarball needs its linked system libraries on the host.
+- **AccessKit and Rust** (the screen-reader bridge):
+  [cmake/DuskAccessKit.cmake](../cmake/DuskAccessKit.cmake) downloads the
+  accesskit-c archive it pins by version, commit and SHA-256 into
+  `<build>/_deps/accesskit-c`, fetches the crates its `Cargo.lock` names with
+  `cargo fetch --locked`, and builds one static library with
+  `cargo rustc --locked --offline --release --crate-type staticlib`, which
+  links into the app on all three platforms as the `dusk_accesskit` target
+  (`DUSKSTUDIO_HAS_ACCESSKIT=1`). Cargo's `CARGO_HOME` and target folder are in
+  that folder, so it neither reads nor changes `~/.cargo`. The toolchain is the
+  Rust release in `RUST_TOOLCHAIN`, the one file CI reads too: configure finds
+  cargo and rustc in `$CARGO_HOME/bin`, `~/.cargo/bin` or `PATH`, selects that
+  release through rustup (`RUSTUP_TOOLCHAIN`, with auto-install off), and
+  accepts a plain cargo and rustc of that release or newer when rustup is not
+  there. Cargo runs with `RUSTC` set to the rustc it probed, so a different
+  rustc on `PATH` never builds the library. On Windows the library is built with `+crt-static` to match the app's
+  `/MT`; on macOS cargo gets `MACOSX_DEPLOYMENT_TARGET` from
+  `CMAKE_OSX_DEPLOYMENT_TARGET`. `DUSKSTUDIO_WITH_ACCESSKIT` defaults to whether
+  that toolchain was found; CI, the release and the regression runner pass
+  `ON`, which makes a missing toolchain a configure error naming the rustup
+  commands. Upstream's prebuilt Linux library needs GLIBC 2.39, newer than the
+  Ubuntu 22.04 floor, which is why it is built from source.
+  `DUSKSTUDIO_ACCESSKIT_DIR` moves that folder; CI points a job's app and test
+  trees at one, so the library is compiled once per job.
 - **DAF and its in-tree widgets** (the native UI): `-DDAF_PATH=…` wins, then
   `../DAF`, then `external/DAF`. Without DAF and `widgets/imgui/DearImGui.hpp`,
   `DUSKSTUDIO_ENABLE_NATIVE_UI` defaults OFF and every native view is unavailable.
@@ -387,6 +410,36 @@ To move them:
    plug-in's list in the root `CMakeLists.txt`; one that added a parameter
    fails the test that pins the plug-in's parameter table.
 4. `scripts/check-pins.sh` must end with both pins current.
+
+#### Moving the AccessKit and Rust pins
+
+AccessKit moves when a newer accesskit-c release is wanted, and Rust moves when
+that release raises its `rust-version` (1.87 for 0.23.2); `RUST_TOOLCHAIN` is
+kept at that minimum, the release accesskit-c's own CI tests its lock file
+with. To move either:
+
+1. In [cmake/DuskAccessKit.cmake](../cmake/DuskAccessKit.cmake), set
+   `DUSKSTUDIO_ACCESSKIT_VERSION`, `DUSKSTUDIO_ACCESSKIT_COMMIT` (the release
+   commit) and `DUSKSTUDIO_ACCESSKIT_SHA256` (of
+   `https://github.com/AccessKit/accesskit-c/archive/<commit>.tar.gz`); put a
+   new Rust release in `RUST_TOOLCHAIN`.
+2. Install that Rust with its `rust-src` component on this box, and on the Mac
+   node and the `win11` guest with `rustup toolchain install <release>
+   --profile minimal` (see Part 9b).
+3. Reconfigure, build, and run the suite; the `accesskit_link.cpp` cases check
+   the C API and that the platform adapter links.
+4. Regenerate the notices: run
+   `tools/accesskit-notices.py --source build-tests/_deps/accesskit-c/src
+   --toolchain "$(rustup run <release> rustc --print sysroot)"
+   --cargo-home <scratch folder>` and put its output in place of the block
+   between the AccessKit header and "End of the AccessKit notices." in
+   LICENSES.txt, then update the version, commit, hash and Rust release in
+   the AccessKit entry. `release-mechanics-contract` fails while LICENSES.txt
+   names other pins. The script needs network access, reads the standard
+   library's workspace with `RUSTC_BOOTSTRAP=1` because its manifest uses
+   unstable cargo features, and fetches the license files of crates published
+   without them from the commit their `.cargo_vcs_info.json` names (set
+   `GITHUB_TOKEN` if the GitHub API rate limit bites).
 
 `DUSKSTUDIO_ENABLE_NATIVE_UI` is a cached `option()`, which makes the OFF sticky in a nasty way: configure a build dir before the checkouts exist, add them later, and re-running CMake in that same dir leaves the notepad off — and the STATUS line above no longer prints, because its guard also requires the deps to be missing. Use a fresh build dir after cloning, or pass `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` to overwrite the cache entry.
 
@@ -776,7 +829,7 @@ PipeWire.
 
 | Leg | What it proves |
 |---|---|
-| `configure-check` | both build dirs build the donor from `DONOR_REV`: no `DUSK_PLUGINS_PATH` override, and `_deps/dusk-plugins` checked out at that commit. Any other donor changes the DSP under test, and the failure then reads as a Dusk Studio regression. A mismatch aborts the run before anything is built. |
+| `configure-check` | both build dirs build the donor from `DONOR_REV`: no `DUSK_PLUGINS_PATH` override, and `_deps/dusk-plugins` checked out at that commit. Any other donor changes the DSP under test, and the failure then reads as a Dusk Studio regression. Both also build AccessKit (`DUSKSTUDIO_WITH_ACCESSKIT=ON` in the cache), as every CI tree does. A mismatch aborts the run before anything is built. |
 | `build-app` / `build-tests` | both targets compile at `-j6`. |
 | `ctest` | the Catch2 suite in `build-tests/`, `--parallel` at the build's job count; the `[ipc]` and `[alsa]` cases still run one at a time. |
 | `ctest-runner-limits` | the same suite again with `ulimit -r 0` and `ulimit -l 64`, the hosted Ubuntu runners' realtime-priority and memlock limits. A test that needs either and does not skip cleanly without it (an all-skipped Catch2 run exits 4 unless its tag is discovered with `--allow-running-no-tests`) fails here instead of in CI. |
@@ -1312,8 +1365,12 @@ deadlines are a poll loop over a completion marker.
 
 Prerequisites: an ssh key on the node, a clean `~/src/dusk-studio` working tree
 (submodule pointers may drift; tracked files may not), `~/mac-configure.sh`
-(takes the build dir as `$1` and passes `-DDAF_PATH`, no donor flag), and a
-`~/src/DAF` clone of DAF. The donor needs no checkout of its own: configure
+(takes the build dir as `$1` and passes `-DDAF_PATH`, no donor flag), a
+`~/src/DAF` clone of DAF, and rustup in `~/.cargo` and `~/.rustup` with the
+Rust release in `RUST_TOOLCHAIN` installed (`rustup toolchain install
+<release> --profile minimal`, no sudo); its host target, `aarch64-apple-darwin`,
+is the only one the build needs. `mac-preflight` fails without that release,
+and both configure legs pass `-DDUSKSTUDIO_WITH_ACCESSKIT=ON`. The donor needs no checkout of its own: configure
 fetches `DONOR_REV` into each build tree's `_deps`.
 
 The commit under test never goes through GitHub: it is pushed straight over ssh
@@ -1325,7 +1382,7 @@ stays in `.git/modules`.
 
 | Leg | What it proves |
 |---|---|
-| `mac-preflight` | node reachable; tracked checkout and submodule worktrees clean; previous branch and commits recorded; the free space floor met (see "What a run leaves on the hosts"), the `TMPDIR` the tests get named; and the node's checkout claimed for this run (see "One source run per checkout" below). Refused, before anything is pushed or checked out, while another run holds the checkout's claim, or while a run of an older runner (which writes no claim) has a call in flight on the node. The error names that run's folder. |
+| `mac-preflight` | node reachable; tracked checkout and submodule worktrees clean; the Rust release in `RUST_TOOLCHAIN` installed through `~/.cargo/bin/rustup`; previous branch and commits recorded; the free space floor met (see "What a run leaves on the hosts"), the `TMPDIR` the tests get named; and the node's checkout claimed for this run (see "One source run per checkout" below). Refused, before anything is pushed or checked out, while another run holds the checkout's claim, or while a run of an older runner (which writes no claim) has a call in flight on the node. The error names that run's folder. |
 | `push-head` / `mac-checkout` | the node builds this exact commit. `WARN` when a submodule cannot be synced to the recorded pin. |
 | `daf-revision` | `~/src/DAF` checked out at `DAF_REV`, the commit CI builds against, fetching it from GitHub when the clone lacks it. A clone that cannot reach that commit fails the leg. DAF is left there, not put back. |
 | `configure-app` / `configure-tests` | both trees configure through `~/mac-configure.sh`. |
@@ -1722,7 +1779,7 @@ check the guest before the next run, since the preflight refuses a busy tree.
 
 | Leg | What it proves |
 |---|---|
-| `vm-preflight` | the guest answers over ssh, its clock is within 60 s of this box's (see "Guest clock" below), nothing is already running in the tree, the tree is the runner's (its `.dusk-regress-tree` marker, written when the run creates the tree or adopts one an older runner made), `<tree>\tmp` and the last run's `regress\` (with its bundle) removed, then its drive has the free space floor for a cold or a warm run, and the scripts are copied. A failure ends the run. Build outputs stamped more than 2 s (FAT's write time granularity) after the guest's now remove `src\build-tests` so the run builds from nothing, and so does a folder in or above it that the scan could not list; sources and dependencies stamped in the future are stamped back to now; any of these makes the row a `WARN`. The scan reaches paths past MAX_PATH through the `\\?\` prefix. It runs only in the guest and is checked by hand there on a scratch tree; the contract test holds only the script text to it. |
+| `vm-preflight` | the guest answers over ssh, its clock is within 60 s of this box's (see "Guest clock" below), rustup in the account's `.cargo\bin` runs the Rust release in `RUST_TOOLCHAIN`, nothing is already running in the tree, the tree is the runner's (its `.dusk-regress-tree` marker, written when the run creates the tree or adopts one an older runner made), `<tree>\tmp` and the last run's `regress\` (with its bundle) removed, then its drive has the free space floor for a cold or a warm run, and the scripts are copied. A failure ends the run. Build outputs stamped more than 2 s (FAT's write time granularity) after the guest's now remove `src\build-tests` so the run builds from nothing, and so does a folder in or above it that the scan could not list; sources and dependencies stamped in the future are stamped back to now; any of these makes the row a `WARN`. The scan reaches paths past MAX_PATH through the `\\?\` prefix. It runs only in the guest and is checked by hand there on a scratch tree; the contract test holds only the script text to it. |
 | `update` | the tree is at HEAD: the merge base with `origin/main` (and any other commit the local ones stand on) fetched from GitHub by hash, the local commits sent as a git bundle, submodules synced, the donor at `DONOR_REV`, DAF at `DAF_REV`. Mesa and Python are reinstalled when `scripts/fetch-windows-software-opengl.ps1` changed, the vcpkg packages when `vcpkg.json` did. |
 | `snapshot-check` | CI's "Check regression profile snapshots" step: its script is read from the `windows-tests.yml` at HEAD, copied to `<tree>\regress\snapshot.ps1` and run from there with `-File` (so the cancel and the busy check find it by the tree on its command line), in the guest's checkout under Windows PowerShell, with `$ErrorActionPreference` at `Stop` and the step's exit code, as the step runs, but with `TEMP` and `TMP` in the tree's `tmp\` instead of the shared account's, and `-ExecutionPolicy Bypass` (the guest's is `Restricted`, where CI's runners let a script run). An error comes back as text, not as the CLIXML a redirected error stream would carry. A workflow whose step is gone, is no longer `shell: powershell` or no longer runs `tests\windows_regress_snapshot.ps1` fails the leg rather than checking nothing. |
 | `build` | `DuskStudio`, `dusk-studio-tests` and `dusk-windows-software-opengl-probe` at `-j4`, as CI builds them, reconfiguring first when the configure script changed. A failure's note counts the compile and link errors and names the first. A build in which ninja did work records the commit in `stamps\built-commit` in the same remote call. One in which it printed `no work to do` at a commit other than the recorded one goes through `built-check.ps1` in that call: the leg fails, and the legs that would test that build are skipped, when a file that changed between the two is one the build reads by ninja's own record: `build.ninja` for sources and generated inputs, its deps log for headers, in both the absolute form and the form relative to the build folder that MSVC's deps keep. A submodule counts by the files that changed inside it. When ninja re-ran CMake first, the configure inputs on the `RERUN_CMAKE` edge compared correctly and do not count, but every other edge still does; an input-less `phony` edge, which only lets a path go missing, never counts. A change to documents, to CMake inputs alone, or to sources this platform does not compile passes and is recorded. When the old commit or a submodule's commits are not in the guest's clones, or ninja's deps log cannot be read, or nothing is recorded yet, the row is a `WARN` and nothing is recorded, so the doubt stays until a build does work. `built-check.ps1` runs only in the guest; the contract test drives the leg around it through a stand-in, and its own cases are checked by hand on the guest: a docs-only change, a CMake-only change after ninja re-ran CMake, a compiled source change, a header-only change, each against a recorded commit. |
