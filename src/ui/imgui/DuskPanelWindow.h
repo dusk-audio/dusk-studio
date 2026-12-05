@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace duskstudio::imgui
 {
@@ -371,6 +372,8 @@ public:
     std::optional<float> takeClockAfterRestForScenario();
     // The open panel with this log tag; null when none is open.
     static DuskPanelWindow* openForScenario (const std::string& logTag) noexcept;
+    // The log tags of the panels still being torn down after a close.
+    static std::vector<std::string> closingForScenario();
 
 private:
     struct Impl;

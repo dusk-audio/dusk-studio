@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace duskstudio::imgui
 {
@@ -126,6 +127,8 @@ public:
 
     // The host with this log tag whose editor is open; null when none is.
     static const DafEditorHost* openForScenario (const std::string& logTag) noexcept;
+    // The log tags of the hosts whose editor is still being torn down after a close.
+    static std::vector<std::string> closingForScenario();
 
     // The value the open editor was last handed, or taken from it, for that
     // parameter. Empty while no editor is open or before its first push.

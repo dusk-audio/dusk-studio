@@ -610,6 +610,15 @@ const DafEditorHost* DafEditorHost::openForScenario (const std::string& logTag) 
     return nullptr;
 }
 
+std::vector<std::string> DafEditorHost::closingForScenario()
+{
+    std::vector<std::string> tags;
+    for (const auto* host : liveHosts())
+        if (host->impl->closeRequested)
+            tags.push_back (host->impl->logTag);
+    return tags;
+}
+
 std::optional<float> DafEditorHost::shownValueForScenario (int index) const
 {
     const auto& pushed = impl->pushedValues;

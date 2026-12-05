@@ -360,11 +360,43 @@ void SuiteRunner::sweepWindow (std::string attribution, std::function<void()> ne
 
     guiResetForScenario (*guiHost);
 
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (kPanelCloseMs);
     std::weak_ptr<char> guard = aliveToken;
-    dusk::callAsync ([guard, next = std::move (next)]
+    dusk::callAsync ([this, guard, deadline, attribution = std::move (attribution),
+                      next = std::move (next)]() mutable
     {
         if (guard.expired()) return;
+        awaitPanelsClosed (deadline, std::move (attribution), std::move (next));
+    });
+}
+
+void SuiteRunner::awaitPanelsClosed (std::chrono::steady_clock::time_point deadline,
+                                     std::string attribution, std::function<void()> next)
+{
+    // A closing panel keeps its dim over the window until its pump ticks finish
+    // the teardown, and swallows the next case's first click into it.
+    const auto closing = guiNativePanelsClosing (*guiHost);
+    if (closing.empty())
+    {
         next();
+        return;
+    }
+    if (std::chrono::steady_clock::now() >= deadline)
+    {
+        for (const auto& tag : closing)
+            std::fprintf (stdout, "[DIRTY] %s: the %s panel was still closing after %d ms\n",
+                          attribution.c_str(), tag.c_str(), kPanelCloseMs);
+        std::fflush (stdout);
+        next();
+        return;
+    }
+    std::weak_ptr<char> guard = aliveToken;
+    dusk::Timer::callAfterDelay (kPanelClosePollMs,
+                                 [this, guard, deadline, attribution = std::move (attribution),
+                                  next = std::move (next)]() mutable
+    {
+        if (guard.expired()) return;
+        awaitPanelsClosed (deadline, std::move (attribution), std::move (next));
     });
 }
 

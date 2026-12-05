@@ -107,6 +107,8 @@ public:
     // True from a successful open() until the closed callback has run, so a toggle
     // during that deferred teardown cannot restart the window underneath it.
     bool isOpen() const noexcept;
+    // True between close() and the closed callback.
+    bool isClosing() const noexcept;
 
     // Null once the window is gone. For the things only the caller knows to ask for:
     // focus, the cursor, the portal parent handle.

@@ -862,6 +862,11 @@ public:
     // is left alone; launchStateDiff() names those instead.
     virtual void resetForScenario() = 0;
 
+    // The log tags of the native panels and DAF editors whose close is still in
+    // progress. Each keeps whatever it put over the window until its closed
+    // callback, so the runner waits for this to empty before the next case.
+    virtual std::vector<std::string> nativePanelsClosing() const = 0;
+
     // What an autosave tick does to the session before it writes, under the
     // same guard.
     virtual void publishAsAutosave() = 0;

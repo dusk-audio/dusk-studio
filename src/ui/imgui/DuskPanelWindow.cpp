@@ -1619,4 +1619,12 @@ DuskPanelWindow* DuskPanelWindow::openForScenario (const std::string& logTag) no
             return window;
     return nullptr;
 }
+std::vector<std::string> DuskPanelWindow::closingForScenario()
+{
+    std::vector<std::string> tags;
+    for (const auto* window : liveWindows())
+        if (window->impl->host.isClosing())
+            tags.push_back (window->impl->logTag);
+    return tags;
+}
 } // namespace duskstudio::imgui

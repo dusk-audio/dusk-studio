@@ -642,6 +642,11 @@ bool DuskImGuiHost::isOpen() const noexcept
     return impl->isOpen();
 }
 
+bool DuskImGuiHost::isClosing() const noexcept
+{
+    return impl->closeRequested;
+}
+
 DGL::Window* DuskImGuiHost::window() const noexcept
 {
     return impl->window.get();

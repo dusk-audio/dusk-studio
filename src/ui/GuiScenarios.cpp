@@ -1148,6 +1148,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #endif
         return std::nullopt;
     }
+    std::vector<std::string> nativePanelsClosing() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto tags = imgui::DuskPanelWindow::closingForScenario();
+        for (auto& tag : imgui::DafEditorHost::closingForScenario())
+            tags.push_back (std::move (tag));
+        return tags;
+       #else
+        return {};
+       #endif
+    }
     std::optional<std::uint64_t> dafEditorFrames (const std::string& logTag) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -4205,6 +4216,7 @@ namespace scenario
 {
 std::vector<std::string> guiLaunchStateDiff (GuiHost& host) { return host.launchStateDiff(); }
 void guiResetForScenario (GuiHost& host) { host.resetForScenario(); }
+std::vector<std::string> guiNativePanelsClosing (GuiHost& host) { return host.nativePanelsClosing(); }
 void guiPublishAsAutosave (GuiHost& host) { host.publishAsAutosave(); }
 } // namespace scenario
 
