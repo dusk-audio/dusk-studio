@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "DimOverlay.h"
+#include "MiniTimelineStrip.h"
 #include "NativeEmbeddedParent.h"
 #include "PlatformWindowing.h"
 #include "RenderInProgress.h"
@@ -260,38 +261,6 @@ private:
     }
 };
 
-// A component that hosts a native child, with the bridges that carry what the child
-// receives back to the shell window it sits in, the component's parent: the keys
-// the child does not keep, the keyboard after a press, and the child's tooltips.
-class NativeChildHost : public juce::Component
-{
-public:
-    NativeChildHost();
-    ~NativeChildHost() override;
-
-    // Whether native children cover the whole component, so that a press anywhere on
-    // it lands in one of them.
-    virtual bool nativeChildrenFill() const { return false; }
-
-protected:
-    // Posts a key the child received, described as the shell's key handler reads
-    // one, to the shell. Dropped while a covering surface is up.
-    void forwardKeyToShell (const std::string& description);
-    // Posts the keyboard's return to the shell: a press on a child moves the
-    // system's focus into it, and the shell's shortcuts stop until it comes back.
-    void returnFocusToShell();
-    // Shows text beside the child at a point in this component's coordinates,
-    // moved above or below the component when it would cover it; empty hides it.
-    void showShellTooltip (const std::string& text, float x, float y);
-    void hideShellTooltip();
-
-private:
-    struct Tooltip;
-    std::unique_ptr<Tooltip> tooltip;
-    std::string shownTooltip;
-    std::shared_ptr<char> alive = std::make_shared<char>();
-};
-
 #if DUSKSTUDIO_HAS_NATIVE_UI
 // The stand-in an EmbeddedModal holds for a native dialog. A native child over it draws
 // the dialog and takes its input, while the stand-in keeps what the modal stack gives
@@ -349,10 +318,9 @@ public:
     // being forwarded to the shell. Claim implies consume.
     bool claimsKeyCode (int keyCode) const override;
 
-    bool keyPressed (const juce::KeyPress& key) override
+    bool offerKey (const std::string& description, std::uint32_t character, int keyCode)
     {
-        return takeKey (key.getTextDescription().toStdString(), static_cast<std::uint32_t> (key.getTextCharacter()))
-            || claimsKeyCode (key.getKeyCode());
+        return takeKey (description, character) || claimsKeyCode (keyCode);
     }
 
 private:
@@ -916,6 +884,14 @@ public:
     // Escape for the topmost open modal, by the rule its own key handler
     // applies. For the focus-restore target, which takes the keyboard when a
     // modal's body loses it. False when no modal is open.
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    static NativeDialogBody* topNativeDialog()
+    {
+        const auto& stack = activeModalStack();
+        return stack.empty() ? nullptr : dynamic_cast<NativeDialogBody*> (stack.back()->getBody());
+    }
+   #endif
+
     static bool escapeTopModal()
     {
         auto& stack = activeModalStack();
@@ -1135,7 +1111,12 @@ private:
 
     bool keyPressed (const juce::KeyPress& k, juce::Component*) override
     {
-        if (k == juce::KeyPress::escapeKey)
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const bool nativeBody = dynamic_cast<NativeDialogBody*> (getBody()) != nullptr;
+       #else
+        const bool nativeBody = false;
+       #endif
+        if (! nativeBody && k == juce::KeyPress::escapeKey)
         {
             // Returning false hands Escape to the claiming body, which consumes it.
             if (auto* claimant = dynamic_cast<ModalKeyClaimant*> (getBody());
@@ -1153,7 +1134,8 @@ private:
         // handles its title-bar shortcuts. Edit/destructive keys are excluded
         // (see isModalForwardableShortcut). TextEditor children consume their
         // keys before this fires, so typing isn't affected.
-        if (forwardShortcuts_ && isModalForwardableShortcut (k))
+        // Native dialogs take shell keys before the shell acts on them.
+        if (nativeBody || (forwardShortcuts_ && isModalForwardableShortcut (k)))
         {
             // Returning false hands the key to the body's own keyPressed - and,
             // if the body declines it, on up every ancestor to MainComponent,
@@ -1161,7 +1143,7 @@ private:
             // key stays suppressed ONLY because the body consumes every code it
             // claims: claim implies consume.
             auto* claimant = dynamic_cast<ModalKeyClaimant*> (getBody());
-            if (claimant != nullptr && claimant->claimsKeyCode (k.getKeyCode()))
+            if (! nativeBody && claimant != nullptr && claimant->claimsKeyCode (k.getKeyCode()))
                 return false;
 
             if (auto* mc = focusRestoreTarget().getComponent())

@@ -28,6 +28,7 @@
 #include "SelfTestPanel.h"
 #include "UpdateChecker.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "AuxLaneComponent.h"
  #include "imgui/AudioEditorView.h"
  #include "imgui/PianoRollView.h"
  #include "imgui/AudioSettingsView.h"
@@ -1521,7 +1522,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
     auto& um = engine.getUndoManager();
     const auto mods    = key.getModifiers();
-    int        code    = key.getKeyCode();
+    const int keyCode  = key.getKeyCode();
+    int        code    = keyCode;
     // On this Linux/X11 (JUCE-wayland) build getKeyCode() returns the actual
     // XLookupString glyph, so unmodified letters arrive lowercase ('m', not
     // 'M') and every uppercase comparison below would silently miss. Normalise
@@ -1537,6 +1539,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (escape && tapeStrip != nullptr && tapeStrip->cancelTrackMoveDrag())
         return true;
 
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    const auto description = key.getTextDescription().toStdString();
+    const auto character = static_cast<std::uint32_t> (key.getTextCharacter());
+    auto* const nativeDialog = EmbeddedModal::topNativeDialog();
+    if (nativeDialog != nullptr && nativeDialog->offerKey (description, character, keyCode))
+        return true;
+   #endif
+
     // Should an open modal's body lose the keyboard to this canvas, Escape
     // still closes it, taken bare as the modal's own handler takes it.
     if (escape && ! mods.isAnyModifierKeyDown() && EmbeddedModal::escapeTopModal())
@@ -1547,8 +1557,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // its child does not have the keyboard, and on macOS for every command chord,
     // which reaches the window before the child.
     if (virtualKeyboardWindow != nullptr
-        && virtualKeyboardWindow->takeKeptKey (key.getTextDescription().toStdString(),
-                                               static_cast<std::uint32_t> (key.getTextCharacter())))
+        && virtualKeyboardWindow->takeKeptKey (description, character))
         return true;
    #endif
 
@@ -1565,24 +1574,24 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
    #endif
     const bool modalUp = ! EmbeddedModal::activeModalStack().empty();
    #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (! modalUp && auxView != nullptr && engine.getStage() == AudioEngine::Stage::Aux)
+        if (auto* lane = auxView->getLaneComponent (auxView->getActiveLane());
+            lane != nullptr && lane->offerPanelKey (description, character, keyCode))
+            return true;
     if (! modalUp && audioSettingsWindow != nullptr
-        && audioSettingsWindow->offerShellKey (key.getTextDescription().toStdString(),
-            static_cast<std::uint32_t> (key.getTextCharacter())))
+        && audioSettingsWindow->offerShellKey (description, character))
         return true;
     if (! modalUp && masteringView != nullptr && masteringPageShowing()
-        && masteringView->offerPanelKey (key.getTextDescription().toStdString(),
-                                        static_cast<std::uint32_t> (key.getTextCharacter())))
+        && masteringView->offerPanelKey (description, character))
         return true;
     if (! modalUp && consoleView != nullptr
-        && consoleView->offerKey (key.getTextDescription().toStdString(),
-                                  static_cast<std::uint32_t> (key.getTextCharacter())))
+        && consoleView->offerKey (description, character))
         return true;
     if (! modalUp && consoleView != nullptr)
         for (int track = 0; track < Session::kNumTracks; ++track)
             if (auto* strip = consoleView->getStripComponent (track);
                 strip != nullptr && strip->isSfzLibraryOpen()
-                    && strip->offerSfzLibraryKey (key.getTextDescription().toStdString(),
-                    static_cast<std::uint32_t> (key.getTextCharacter())))
+                    && strip->offerSfzLibraryKey (description, character))
                 return true;
    #endif
     // The tuner and the virtual keyboard cover the window as a dialog does and keep
@@ -1604,8 +1613,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         && ! modalUp && (panelKeys == imgui::PanelShellKeys::all
             || (virtualKeyboardWindow != nullptr && virtualKeyboardWindow->isOpen())))
     {
-        const auto description = key.getTextDescription().toStdString();
-        if (pianoRollWindow->offerShellKey (description, static_cast<std::uint32_t> (key.getTextCharacter())))
+        if (pianoRollWindow->offerShellKey (description, character))
             return true;
         const auto now = std::chrono::steady_clock::now();
         const bool repeat = description == editorKeyHeld && now - editorKeyHeldAt < std::chrono::seconds (1);
@@ -1642,8 +1650,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // nothing.
     if (audioEditorShowing() && audioEditorView != nullptr)
     {
-        const auto description = key.getTextDescription().toStdString();
-        if (audioEditorWindow->offerShellKey (description, static_cast<std::uint32_t> (key.getTextCharacter())))
+        if (audioEditorWindow->offerShellKey (description, character))
             return true;
         // A lost release costs at most a second of presses read as repeats.
         const auto now = std::chrono::steady_clock::now();

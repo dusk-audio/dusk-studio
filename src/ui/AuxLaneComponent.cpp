@@ -99,6 +99,23 @@ imgui::DuskPanelWindow::Geometry builtinViewGeometry (const AuxLaneComponent& la
 std::string AuxLaneComponent::returnPanelTag() const { return "aux-" + std::to_string (laneIndex + 1) + "-return"; }
 std::string AuxLaneComponent::sourcesPanelTag() const { return "aux-" + std::to_string (laneIndex + 1) + "-sources"; }
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+bool AuxLaneComponent::offerPanelKey (const std::string& description, std::uint32_t character, int keyCode)
+{
+    const auto offer = [&] (NativeDialogBody* body)
+    {
+        auto* window = body != nullptr ? body->nativeWindow() : nullptr;
+        return window != nullptr && window->isShown() && body->offerKey (description, character, keyCode);
+    };
+    if (offer (returnBody.get()) || offer (sourcesBody.get()))
+        return true;
+    for (const auto& slot : slots)
+        if (offer (slot.hwInsertBody.get()))
+            return true;
+    return false;
+}
+#endif
+
 void AuxLaneComponent::attachColumns()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI

@@ -6,7 +6,6 @@
 #include "GuiHost.h"
 #include "RepaintGate.h"
 #include "NativeEmbeddedParent.h"
-#include "EmbeddedModal.h"
 
 #include <cstdint>
 #include <functional>
@@ -19,6 +18,38 @@ namespace duskstudio
 class Session;
 class AudioEngine;
 namespace imgui { class DuskPanelWindow; class MiniTimelineView; }
+
+// A component that hosts a native child, with the bridges that carry what the child
+// receives back to the shell window it sits in, the component's parent: the keys
+// the child does not keep, the keyboard after a press, and the child's tooltips.
+class NativeChildHost : public juce::Component
+{
+public:
+    NativeChildHost();
+    ~NativeChildHost() override;
+
+    // Whether native children cover the whole component, so that a press anywhere on
+    // it lands in one of them.
+    virtual bool nativeChildrenFill() const { return false; }
+
+protected:
+    // Posts a key the child received, described as the shell's key handler reads
+    // one, to the shell. Dropped while a covering surface is up.
+    void forwardKeyToShell (const std::string& description);
+    // Posts the keyboard's return to the shell: a press on a child moves the
+    // system's focus into it, and the shell's shortcuts stop until it comes back.
+    void returnFocusToShell();
+    // Shows text beside the child at a point in this component's coordinates,
+    // moved above or below the component when it would cover it; empty hides it.
+    void showShellTooltip (const std::string& text, float x, float y);
+    void hideShellTooltip();
+
+private:
+    struct Tooltip;
+    std::unique_ptr<Tooltip> tooltip;
+    std::string shownTooltip;
+    std::shared_ptr<char> alive = std::make_shared<char>();
+};
 
 class MiniTimelineStrip final : public NativeChildHost, private dusk::Timer
 {

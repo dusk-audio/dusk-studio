@@ -64,6 +64,9 @@ public:
     // change here so the active lane (re)builds its inline editors on first
     // show and hides them when the stage goes away.
     void refreshEditorsForShowState();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    bool offerPanelKey (const std::string& description, std::uint32_t character, int keyCode);
+   #endif
 
     // Scenario-harness only: rebuild the lane's slot row, unload a slot the way
     // its remove button does, embed a loaded slot's editor, and load a native
