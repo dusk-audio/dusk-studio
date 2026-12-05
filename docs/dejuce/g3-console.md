@@ -507,8 +507,10 @@ not up; `StripServices::eqRate` gives the graph the rate the strip EQs run at.
 Reset EQ is `Parameter::Kind::eqReset`.
 The LF and HF SHELF/BELL switches are the `eq.lf.shape` and `eq.hf.shape`
 toggle nodes, so the keyboard and screen readers reach them through
-`ConsoleSemantics`. `tests/imgui_console_eq.cpp` is its test, and
-`gui.native_console_eq` drives it in the app.
+`ConsoleSemantics`. On a narrow strip a label too wide for its switch is
+narrowed, as far as 70 per cent, before it is set smaller, as JUCE's fitted
+text is, so SHELF stands as tall as BELL. `tests/imgui_console_eq.cpp` is its
+test, and `gui.native_console_eq` drives it in the app.
 
 The native console lays its frames out as the JUCE console does at every width
 where a page's channel strips keep their full face (`kFullFaceChannelWidth`,
@@ -522,6 +524,12 @@ pointer is, less the scroll. `tests/console_strip_layout.cpp` holds the frames
 at 1x, 1.5x and 2x over several window widths, and
 `gui.native_console_scroll_real_input` drags the bar and turns the wheel with
 the compositor's own pointer.
+
+The channel and bus faders print DAF's scale, and a short fader leaves off the
+labels it has no room for: 0 dB first, then the two ends, then the rest from
+mid travel outwards, each only where its text clears the ones already placed
+(`faderScaleLabels`). `tests/console_strip_layout.cpp` checks that no two
+labels it keeps overlap on any fader the layouts give, at 1x, 1.5x and 2x.
 
 ## 5. Session names and colours (D6)
 

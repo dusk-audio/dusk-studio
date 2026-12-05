@@ -148,6 +148,24 @@ const char* shapeText (int shape, bool high)
     return shape == 1 ? "BELL" : "SHELF";
 }
 
+// The legend DAF's toggle plate sets, narrowed about the plate's centre by `squash`:
+// a label too wide for its plate is narrowed before it is shrunk, as JUCE's fitted
+// text does, so it keeps the height of its neighbours.
+void plateLegend (const dw::Context& ctx, ImVec2 plateMin, ImVec2 plateMax, const char* label, bool on, float fontSize,
+                  float squash)
+{
+    const float px = ctx.s (1.0f);
+    const float size = ctx.s (fontSize);
+    const float top = plateMin.y + px * 2.0f;
+    const float bottom = plateMax.y - px * (on ? 2.0f : 4.0f);
+    const int first = ctx.dl->VtxBuffer.Size;
+    dw::text (ctx, ctx.fonts->pill, size, { plateMin.x, (top + bottom - size) * 0.5f + (on ? px : 0.0f) },
+              plateMax.x - plateMin.x, on ? ctx.theme->textOn : ctx.theme->textValue, label);
+    const float centre = (plateMin.x + plateMax.x) * 0.5f;
+    for (int i = first; i < ctx.dl->VtxBuffer.Size; ++i)
+        ctx.dl->VtxBuffer[i].pos.x = centre + (ctx.dl->VtxBuffer[i].pos.x - centre) * squash;
+}
+
 Rect leftPart (const Rect& r, float fraction)
 {
     return { r.x, r.y, static_cast<int> (std::lround (static_cast<float> (r.w) * fraction)), r.h };
@@ -549,13 +567,16 @@ void EqSection::drawBands (StripContext& strip)
         const auto face = cell.withSizeKeepingCentre (std::min (width, cell.w), std::min (kToggleHeight, cell.h));
         const std::string id = "##" + prefix + ".shape";
         static constexpr float kPlateFont = 8.5f;
+        static constexpr float kMinSquash = 0.7f;
         const char* const label = shapeText (shape, high);
         const float labelWidth = ctx.fonts->pill->CalcTextSizeA (kPlateFont, FLT_MAX, 0.0f, label).x;
         const float room = static_cast<float> (face.w) - 4.0f;
-        dw::TogglePlateStyle plate;
-        plate.fontSize = labelWidth > room && room > 0.0f ? kPlateFont * room / labelWidth : kPlateFont;
-        const auto r = dw::togglePlate (ctx, id.c_str(), strip.topLeft (face), strip.bottomRight (face), label,
-                                        shape == 1, plate);
+        const float fit = labelWidth > room && room > 0.0f ? room / labelWidth : 1.0f;
+        const float squash = std::max (kMinSquash, fit);
+        const bool on = shape == 1;
+        const auto plateMin = strip.topLeft (face), plateMax = strip.bottomRight (face);
+        const auto r = dw::togglePlate (ctx, id.c_str(), plateMin, plateMax, "", on);
+        plateLegend (ctx, plateMin, plateMax, label, on, kPlateFont * fit / squash, squash);
         // The whole cell switches, as the JUCE strip's does, not just the cap.
         const std::string cellId = id + ".cell";
         dw::hitArea (ctx, cellId.c_str(), strip.topLeft (cell), strip.bottomRight (cell));

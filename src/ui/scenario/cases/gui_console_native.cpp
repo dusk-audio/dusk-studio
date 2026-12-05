@@ -364,18 +364,21 @@ std::optional<ScenarioResult> runNativeConsoleScrollRealInput (GuiHost& host, Sc
 
     static constexpr int kBoundMs = 30000;
     auto steps = std::make_shared<std::vector<Step>>();
+    // A case before this one can leave full screen as it ends, and a native Wayland
+    // compositor answers that with the window's old size after this case has asked
+    // for its own.
     steps->push_back ({ 0, [&host, &ctx, size]
     {
         ctx.expect (host.setMainWindowMinimumWidth (kWidth - 100) && host.resizeMainWindow (kWidth, size[1]),
                     "the main window did not take a width of " + std::to_string (kWidth));
         host.restoreTrackFocus (host.tapeSelectedTrack(), 0);
-    } });
+    }, [&host] { return ! host.fullScreen(); }, "the window did not leave full screen", {}, kBoundMs });
     steps->push_back ({ 0, [] {}, [&host, inView]
     {
         return host.panelShown ("console") == 1 && inView ("strip:0") && ! inView ("master")
             && ! host.consoleControlPoint ("scroll").empty();
     }, "the narrow console did not draw its first strip with the master past its right edge and a scroll bar",
-       {}, kBoundMs });
+       [&host, size] { host.resizeMainWindow (kWidth, size[1]); }, kBoundMs });
     pushRealPointerAlignment (host, ctx, *steps, [&host]
     {
         const auto bounds = host.mainWindowBounds();

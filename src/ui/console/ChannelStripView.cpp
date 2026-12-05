@@ -81,6 +81,20 @@ bool inside (const ImVec2& p, const Rect& r)
 const char* const kAutoLabels[] = { "OFF", "READ", "WRITE", "TOUCH" };
 } // namespace
 
+void thinFaderScale (dw::FaderStyle& style, FaderScaleTicks& ticks, int faderHeight, float scale)
+{
+    int count = 0;
+    const auto* printed = dw::decibelFaderTicks (count);
+    if (count != static_cast<int> (ticks.size())) return;
+    for (std::size_t i = 0; i < ticks.size(); ++i)
+        if (std::abs (printed[i].value - kFaderScaleDb[i]) > 0.01f) return;
+    const auto kept = faderScaleLabels (faderHeight, scale);
+    for (std::size_t i = 0; i < ticks.size(); ++i)
+        ticks[i] = { printed[i].value, kept[i] ? printed[i].label : nullptr };
+    style.ticks = ticks.data();
+    style.tickCount = count;
+}
+
 ImVec2 ConsoleFrame::pointer() const
 {
     const auto at = ImGui::GetIO().MousePos;
@@ -586,6 +600,8 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
         const auto text = valuetext::fader (shown.faderDb);
         dw::FaderStyle style;
         style.valueText = text.c_str();
+        FaderScaleTicks ticks;
+        thinFaderScale (style, ticks, layout.fader.h, ctx.scale);
         if (! layout.busColumn.isEmpty())
             style.gutterLeft = strip.topLeft (layout.busColumn).x + ctx.s (static_cast<float> (layout.busColumn.w) + 2.0f);
         const auto r = dw::fader (ctx, "##fader", strip.topLeft (layout.fader), strip.bottomRight (layout.fader),

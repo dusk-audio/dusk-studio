@@ -341,3 +341,54 @@ TEST_CASE ("Strip layout: the console's scroll stays inside its content and brin
     CHECK_THAT (consoleScrollToShow (0.0f, kView, master), WithinAbs (1378.0f - kView, 1.0e-4));
     CHECK_THAT (consoleScrollToShow (0.0f, 100.0f, master), WithinAbs (1194.0f, 1.0e-4));
 }
+
+TEST_CASE ("Strip layout: a short fader's scale keeps 0 dB and its ends first and leaves off labels that would overlap",
+           "[console][layout]")
+{
+    static constexpr std::size_t kZero = 2, kTop = 0, kFloor = kFaderScaleDb.size() - 1;
+    REQUIRE_THAT (kFaderScaleDb[kZero], Catch::Matchers::WithinAbs (0.0, 1.0e-6));
+
+    std::vector<int> heights;
+    for (int height = 300; height <= 1400; ++height)
+        for (const bool compact : { false, true })
+        {
+            for (const bool mixing : { false, true })
+            {
+                ChannelLayoutInput channel;
+                channel.width = 116;
+                channel.height = height;
+                channel.compact = compact;
+                channel.mixing = mixing;
+                heights.push_back (layoutChannel (channel).fader.h);
+            }
+            heights.push_back (layoutBus ({ 172, height, compact }).fader.h);
+        }
+    std::sort (heights.begin(), heights.end());
+    heights.erase (std::unique (heights.begin(), heights.end()), heights.end());
+    heights.erase (heights.begin(), std::upper_bound (heights.begin(), heights.end(), 0));
+
+    for (const float scale : { 1.0f, 1.5f, 2.0f })
+        for (const int height : heights)
+        {
+            INFO (height << " px fader at " << scale << "x");
+            const auto kept = faderScaleLabels (height, scale);
+            CHECK (kept[kZero]);
+            if (height >= 130)
+            {
+                CHECK (kept[kTop]);
+                CHECK (kept[kFloor]);
+            }
+            float lastBottom = -1.0e9f;
+            for (std::size_t tick = 0; tick < kept.size(); ++tick)
+            {
+                if (! kept[tick]) continue;
+                const auto span = faderScaleLabelSpan (tick, height, scale);
+                INFO ("label " << kFaderScaleDb[tick] << " dB");
+                CHECK (span.top >= lastBottom + scale);
+                lastBottom = span.bottom;
+            }
+        }
+
+    const auto tall = faderScaleLabels (heights.back(), 1.0f);
+    CHECK (std::all_of (tall.begin(), tall.end(), [] (bool keep) { return keep; }));
+}

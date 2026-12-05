@@ -751,6 +751,39 @@ ConsoleFrames layoutConsoleFrames (const ConsoleFramesInput& input)
     return frames;
 }
 
+// DAF's fader sets the numbers at 10.5 px and the floor's infinity mark at 16, each
+// raised from its tick by part of its size.
+LabelSpan faderScaleLabelSpan (std::size_t tick, int faderHeight, float scale) noexcept
+{
+    const bool isFloor = tick + 1 == kFaderScaleDb.size();
+    const float pad = static_cast<float> (kFaderTrackPad) * scale;
+    const float track = std::max (1.0f, static_cast<float> (faderHeight) * scale - pad * 2.0f);
+    const float y = pad + track * (1.0f - static_cast<float> (faderProportion (kFaderScaleDb[tick])));
+    const float size = (isFloor ? 16.0f : 10.5f) * scale;
+    const float top = y - size * (isFloor ? 0.75f : 0.55f);
+    return { top, top + size };
+}
+
+FaderScaleLabels faderScaleLabels (int faderHeight, float scale) noexcept
+{
+    // Indices into kFaderScaleDb: 0 dB, +6, the floor, then mid travel outwards.
+    static constexpr std::array<std::size_t, kFaderScaleDb.size()> kPriority { 2, 0, 8, 5, 6, 4, 7, 1, 3 };
+    FaderScaleLabels kept {};
+    for (const auto tick : kPriority)
+    {
+        const auto span = faderScaleLabelSpan (tick, faderHeight, scale);
+        bool clear = true;
+        for (std::size_t other = 0; other < kept.size() && clear; ++other)
+            if (kept[other])
+            {
+                const auto placed = faderScaleLabelSpan (other, faderHeight, scale);
+                clear = span.bottom + scale <= placed.top || placed.bottom + scale <= span.top;
+            }
+        kept[tick] = clear;
+    }
+    return kept;
+}
+
 int consoleContentWidth (int viewWidth) noexcept
 {
     namespace cl = consolelayout;

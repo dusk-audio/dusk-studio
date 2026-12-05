@@ -14,6 +14,7 @@
 
 #include <DuskWidgets.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -392,6 +393,27 @@ TEST_CASE ("Native channel strip: a double-click on the name opens it for typing
     rig.frame();
     CHECK_FALSE (rig.view.capturesKeyboard());
     CHECK (named == std::vector<std::string> { "Snare" });
+}
+
+TEST_CASE ("Native strip: a fader prints DAF's scale less the labels a short fader has no room for",
+           "[console][imgui]")
+{
+    for (const float scale : { 1.0f, 1.5f, 2.0f })
+    {
+        INFO (scale);
+        dw::FaderStyle style;
+        FaderScaleTicks ticks;
+        thinFaderScale (style, ticks, 120, scale);
+        REQUIRE (style.ticks == ticks.data());
+        REQUIRE (style.tickCount == static_cast<int> (ticks.size()));
+        const auto kept = faderScaleLabels (120, scale);
+        CHECK (std::count (kept.begin(), kept.end(), false) > 0);
+        for (std::size_t i = 0; i < ticks.size(); ++i)
+        {
+            CHECK_THAT (ticks[i].value, WithinAbs (kFaderScaleDb[i], 1.0e-6));
+            CHECK ((ticks[i].label != nullptr) == kept[i]);
+        }
+    }
 }
 
 TEST_CASE ("Console menus: the strip menu", "[console][menu]")

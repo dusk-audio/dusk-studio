@@ -583,6 +583,8 @@ void BusStripView::drawPanAndFader (BusContext& bus)
         const auto text = valuetext::fader (shown.faderDb);
         dw::FaderStyle style;
         style.valueText = text.c_str();
+        FaderScaleTicks ticks;
+        thinFaderScale (style, ticks, layout.fader.h, ctx.scale);
         style.gutterLeft = bus.topLeft ({ 8, 0, 0, 0 }).x;
         const auto r = dw::fader (ctx, "##fader", bus.topLeft (layout.fader), bus.bottomRight (layout.fader),
                                   shown.faderDb, faderRange(), 0.0f, style);

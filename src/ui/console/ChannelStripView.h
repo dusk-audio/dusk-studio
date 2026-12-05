@@ -25,6 +25,13 @@ namespace duskstudio::console
 // design pixels.
 using ControlBounds = std::unordered_map<std::string, Rect>;
 
+using FaderScaleTicks = std::array<DuskWidgets::FaderTick, kFaderScaleDb.size()>;
+
+// Points a strip fader's style at DAF's printed scale with the labels a fader
+// `faderHeight` design pixels tall has no room for left off. `ticks` holds that
+// scale while the fader draws. A DAF scale this console does not know is left whole.
+void thinFaderScale (DuskWidgets::FaderStyle& style, FaderScaleTicks& ticks, int faderHeight, float scale);
+
 // What one frame of the console draws every strip with.
 struct ConsoleFrame
 {

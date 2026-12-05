@@ -4,6 +4,7 @@
 #include "../../session/SessionLayout.h"
 
 #include <array>
+#include <cstddef>
 
 // Where every control of a channel strip, a bus strip and the master strip sits,
 // in design pixels relative to the strip's own top-left. The geometry is the
@@ -130,6 +131,25 @@ struct MasterLayout
 };
 
 MasterLayout layoutMaster (const MasterLayoutInput& input);
+
+// The levels the faders' scale is printed at, top to bottom, as DAF's fader prints
+// it; the last is the floor, printed as the infinity mark.
+inline constexpr std::array<float, 9> kFaderScaleDb { 6.0f, 3.0f, 0.0f, -3.0f, -6.0f, -12.0f, -24.0f, -40.0f, -90.0f };
+using FaderScaleLabels = std::array<bool, kFaderScaleDb.size()>;
+
+struct LabelSpan
+{
+    float top = 0.0f, bottom = 0.0f;
+};
+
+// Where a scale label's text sits on a fader `faderHeight` design pixels tall drawn
+// at `scale`, in window pixels down from the fader's top.
+LabelSpan faderScaleLabelSpan (std::size_t tick, int faderHeight, float scale) noexcept;
+
+// The scale labels a fader that tall has room for: 0 dB, then the two ends, then the
+// others in order of priority, each only where its text clears every label kept
+// before it.
+FaderScaleLabels faderScaleLabels (int faderHeight, float scale) noexcept;
 
 // Where each strip sits in the console, in design pixels from its top-left.
 struct ConsoleFramesInput

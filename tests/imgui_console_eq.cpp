@@ -522,6 +522,29 @@ TEST_CASE ("Native EQ section: on the narrowest full-face strip the shelf/bell l
     }
 }
 
+TEST_CASE ("Native EQ section: on a narrow strip SHELF stands as tall as BELL", "[console][imgui][eq]")
+{
+    for (const int width : { duskstudio::consolelayout::kFullFaceChannelWidth, 114 })
+        for (const float scale : { 1.0f, 1.5f, 2.0f })
+        {
+            INFO (width << " px strip at " << scale << "x");
+            EqRig rig (scale);
+            rig.area.w = width;
+            rig.strip().eqLfBell.store (false);
+            rig.strip().eqHfBell.store (true);
+            rig.frame();
+            const auto height = [&rig] (const char* control)
+            {
+                const auto face = rig.boundsOf (control);
+                const Rect local { face.x - rig.area.x, face.y - rig.area.y, face.w, face.h };
+                const auto [lo, hi] = rig.glyphExtent (local);
+                REQUIRE (hi.y > lo.y);
+                return hi.y - lo.y;
+            };
+            CHECK (height ("eq.lf.shape") >= height ("eq.hf.shape") * 0.95f);
+        }
+}
+
 TEST_CASE ("Console parameters: Reset EQ flattens every control and leaves the engage switch",
            "[console][eq]")
 {
