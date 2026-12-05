@@ -561,7 +561,11 @@ void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<
                                std::function<std::vector<int>()> aimAt, int boundMs)
 {
     auto aim = std::make_shared<std::vector<int>>();
-    auto landing = std::make_shared<std::pair<std::vector<int>, std::vector<int>>>();
+    struct Landing
+    {
+        std::vector<int> before, probe, after;
+    };
+    auto landing = std::make_shared<Landing>();
     auto since = std::make_shared<std::chrono::steady_clock::time_point>();
     auto ready = std::make_shared<bool> (false);
     // The window says it is full screen as soon as it asks the window manager, and
@@ -593,25 +597,29 @@ void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<
         *ready = bounds.size() >= 4 && aim->size() >= 2;
         if (! ctx.expect (*ready, "the window or the place to aim at has no place"))
             return;
-        landing->first = host.pointerInMainWindow();
-        landing->second.clear();
+        landing->before = host.pointerInMainWindow();
+        landing->probe = *aim;
+        landing->after.clear();
+        // A previous case can leave the pointer exactly where this one aims.
+        if (landing->probe == landing->before)
+            landing->probe[0] += (*aim)[0] < bounds[2] / 2 ? 8 : -8;
         std::fprintf (stderr, "[real-input] window %d %d %d %d\n[real-input] move %d %d\n", bounds[0], bounds[1],
-                      bounds[2], bounds[3], (*aim)[0], (*aim)[1]);
+                      bounds[2], bounds[3], landing->probe[0], landing->probe[1]);
         std::fflush (stderr);
     } });
     steps.push_back ({ 0, [aim, landing]
     {
-        std::fprintf (stderr, "[real-input] shift %d %d\n[real-input] move %d %d\n", landing->second[0] - (*aim)[0],
-                      landing->second[1] - (*aim)[1], (*aim)[0], (*aim)[1]);
+        std::fprintf (stderr, "[real-input] shift %d %d\n[real-input] move %d %d\n", landing->after[0] - landing->probe[0],
+                      landing->after[1] - landing->probe[1], (*aim)[0], (*aim)[1]);
         std::fflush (stderr);
     }, [&host, landing, since, ready]
     {
         const auto seen = host.pointerInMainWindow();
         const auto now = std::chrono::steady_clock::now();
-        if (! *ready || seen.size() < 2 || (landing->second.empty() && seen == landing->first)) return false;
-        if (seen != landing->second)
+        if (! *ready || seen.size() < 2 || (landing->after.empty() && seen == landing->before)) return false;
+        if (seen != landing->after)
         {
-            landing->second = seen;
+            landing->after = seen;
             *since = now;
             return false;
         }
