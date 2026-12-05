@@ -1,0 +1,239 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "ui/console/StripLayout.h"
+
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace duskstudio::console;
+
+// The golden rectangles are what the JUCE strips' resized() laid out, dumped
+// once from a running build over every density, stage, compact and timeline
+// state, compressor mode, EQ band and graph state, and the master's tape, at UI
+// scale 1 and 2 (the rectangles are in design pixels and came out the same at
+// both). Only the controls each state lays out are recorded.
+namespace
+{
+struct ChannelGolden
+{
+    ChannelLayoutInput input;
+    bool eqHeaderShown, eqPanelShown, eqToggleShown;
+    bool narrowKnown, narrow;
+    int typeLabels;
+    bool opto, wraps;
+    float primaryScale;
+    const char* rects;
+};
+
+struct BusGolden
+{
+    BusLayoutInput input;
+    const char* rects;
+};
+
+struct MasterGolden
+{
+    MasterLayoutInput input;
+    bool expandShown, expandEnabled, controlsShown;
+    const char* rects;
+};
+
+#include "console_strip_layout_golden.inc"
+
+std::map<std::string, Rect> parse (const char* text)
+{
+    std::map<std::string, Rect> out;
+    std::stringstream all (text);
+    std::string entry;
+    while (std::getline (all, entry, ';'))
+    {
+        std::stringstream fields (entry);
+        std::string name;
+        Rect r;
+        fields >> name >> r.x >> r.y >> r.w >> r.h;
+        out[name] = r;
+    }
+    return out;
+}
+
+std::string str (const Rect& r)
+{
+    return std::to_string (r.x) + "," + std::to_string (r.y) + " " + std::to_string (r.w) + "x" + std::to_string (r.h);
+}
+
+void addCell (std::map<std::string, Rect>& out, const std::string& name, const KnobCell& cell)
+{
+    out[name + "Knob"] = cell.knob;
+    out[name + "Label"] = cell.label;
+}
+
+std::map<std::string, Rect> named (const ChannelLayout& l)
+{
+    std::map<std::string, Rect> out {
+        { "groupChip", l.groupChip }, { "name", l.name }, { "io", l.ioConfig }, { "monitor", l.monitor },
+        { "arm", l.arm }, { "print", l.print }, { "insert", l.insertSlot }, { "insertLed", l.insertBypassLed },
+        { "eqArea", l.eqArea }, { "eqCompact", l.eqCompactPill }, { "eqHeader", l.eqHeader }, { "eqToggle", l.eqToggle },
+        { "eqMode", l.eqTypeRow }, { "eqDigital", l.eqDigital }, { "eqE", l.eqEType }, { "eqG", l.eqGType },
+        { "eqGraph", l.eqGraph }, { "eqBand", l.eqBandArea }, { "eqFilter", l.eqFilterArea },
+        { "hpfKnob", l.hpfKnob }, { "hpfSwitch", l.hpfSwitch }, { "lpfKnob", l.lpfKnob }, { "lpfSwitch", l.lpfSwitch },
+        { "compCompact", l.compCompactPill }, { "compArea", l.compArea }, { "compHeader", l.compHeader },
+        { "optoLimit", l.optoLimit }, { "auxCompact", l.auxCompactPill }, { "auxRow", l.auxRow },
+        { "mute", l.mute }, { "solo", l.solo }, { "phase", l.phase }, { "autoMode", l.autoMode },
+        { "peak", l.peakReadout }, { "inputMeter", l.inputMeter }, { "panLabel", l.panLabel }, { "panKnob", l.panKnob },
+        { "fader", l.fader }, { "faderValue", l.faderValue }, { "compMeter", l.compMeter },
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto n = std::to_string (i);
+        const auto b = (size_t) i;
+        out["rowLabel" + n] = l.eqBandLabel[b];
+        out["freq" + n] = l.eqFreq[b];
+        out["gain" + n] = l.eqGain[b];
+        out["q" + n] = l.eqQ[b];
+        out["shape" + n] = l.eqShape[b];
+        out["auxIndex" + n] = l.auxIndex[b];
+        out["auxKnob" + n] = l.auxKnob[b];
+        out["auxValue" + n] = l.auxValue[b];
+        out["bus" + n] = l.busAssign[b];
+    }
+    for (int i = 0; i < 3; ++i)
+        out["legend" + std::to_string (i)] = l.eqLegend[(size_t) i];
+    addCell (out, "primary", l.compPrimary);
+    addCell (out, "optoGain", l.optoGain);
+    addCell (out, "fetAttack", l.fetAttack);
+    addCell (out, "fetRelease", l.fetRelease);
+    addCell (out, "fetOutput", l.fetOutput);
+    addCell (out, "fetRatio", l.fetRatio);
+    addCell (out, "vcaRatio", l.vcaRatio);
+    addCell (out, "vcaOutput", l.vcaOutput);
+    return out;
+}
+
+std::map<std::string, Rect> named (const BusLayout& l)
+{
+    std::map<std::string, Rect> out {
+        { "name", l.name }, { "vu", l.vu }, { "eqCompact", l.eqCompactPill }, { "eqArea", l.eqArea },
+        { "eqHeader", l.eqHeader }, { "eqHpf", l.eqHpf.knob }, { "eqHpfLabel", l.eqHpf.label },
+        { "eqLf", l.eqLf.knob }, { "eqLfLabel", l.eqLf.label }, { "eqMid", l.eqMid.knob },
+        { "eqMidLabel", l.eqMid.label }, { "eqHf", l.eqHf.knob }, { "eqHfLabel", l.eqHf.label },
+        { "compCompact", l.compCompactPill }, { "compArea", l.compArea }, { "compHeader", l.compHeader },
+        { "mute", l.mute }, { "solo", l.solo }, { "autoMode", l.autoMode }, { "peak", l.peakReadout },
+        { "meter", l.meter }, { "panLabel", l.panLabel }, { "panKnob", l.panKnob }, { "fader", l.fader },
+        { "faderValue", l.faderValue }, { "compMeter", l.compMeter },
+    };
+    addCell (out, "threshold", l.threshold);
+    addCell (out, "attack", l.attack);
+    addCell (out, "release", l.release);
+    addCell (out, "makeup", l.makeup);
+    addCell (out, "ratio", l.ratio);
+    return out;
+}
+
+std::map<std::string, Rect> named (const MasterLayout& l)
+{
+    std::map<std::string, Rect> out {
+        { "name", l.name }, { "mute", l.mute }, { "autoMode", l.autoMode }, { "monoStereo", l.monoStereo },
+        { "vu", l.vu }, { "eqCompact", l.eqCompactPill }, { "eqArea", l.eqArea }, { "eqHeader", l.eqHeader },
+        { "lfBoost", l.lfBoost.knob }, { "lfBoostLabel", l.lfBoost.label }, { "lfAtten", l.lfAtten.knob },
+        { "lfAttenLabel", l.lfAtten.label }, { "lfFreq", l.lfFreq.knob }, { "lfFreqLabel", l.lfFreq.label },
+        { "hfBoost", l.hfBoost.knob }, { "hfBoostLabel", l.hfBoost.label }, { "hfBoostFreq", l.hfBoostFreq.knob },
+        { "hfBoostFreqLabel", l.hfBoostFreq.label }, { "hfAtten", l.hfAtten.knob }, { "hfAttenLabel", l.hfAtten.label },
+        { "hfAttenFreq", l.hfAttenFreq.knob }, { "hfAttenFreqLabel", l.hfAttenFreq.label },
+        { "compCompact", l.compCompactPill }, { "compArea", l.compArea }, { "compHeader", l.compHeader },
+        { "tapeButton", l.tapeCompactPill }, { "tapeArea", l.tapeArea }, { "tapeHeader", l.tapeHeader },
+        { "tapeExpand", l.tapeExpand }, { "tapeControls", l.tapeControls }, { "tapeSwiss", l.tapeSwiss },
+        { "tapeAmerican", l.tapeAmerican }, { "tapeVuL", l.tapeVuL }, { "tapeVuR", l.tapeVuR },
+        { "tapeInput", l.tapeInput.knob }, { "tapeInputLabel", l.tapeInput.label }, { "tapeBias", l.tapeBias.knob },
+        { "tapeBiasLabel", l.tapeBias.label }, { "tapeOutput", l.tapeOutput.knob },
+        { "tapeOutputLabel", l.tapeOutput.label }, { "tapeSpeed", l.tapeSpeed.knob },
+        { "tapeSpeedLabel", l.tapeSpeed.label }, { "tapeLink", l.tapeLink }, { "tapeAutoBias", l.tapeAutoBias },
+        { "peak", l.peakReadout }, { "meter", l.meter }, { "fader", l.fader }, { "faderValue", l.faderValue },
+        { "compMeter", l.compMeter },
+    };
+    addCell (out, "threshold", l.threshold);
+    addCell (out, "attack", l.attack);
+    addCell (out, "release", l.release);
+    addCell (out, "makeup", l.makeup);
+    addCell (out, "ratio", l.ratio);
+    return out;
+}
+
+// Every rectangle the JUCE strip laid out in this state is where the layout puts it.
+template <typename Layout>
+void expectRects (const Layout& layout, const char* golden)
+{
+    const auto got = named (layout);
+    const auto expected = parse (golden);
+    REQUIRE_FALSE (expected.empty());
+    for (const auto& [name, rect] : expected)
+    {
+        const auto it = got.find (name);
+        INFO (name << ": expected " << str (rect) << ", laid out " << (it == got.end() ? "nothing" : str (it->second)));
+        CHECK ((it != got.end() && it->second == rect));
+    }
+}
+
+std::string describe (const ChannelLayoutInput& in)
+{
+    std::ostringstream s;
+    s << in.width << "x" << in.height << (in.mixing ? " mixing" : " recording") << (in.compact ? " compact" : "")
+      << (in.timelineShown ? " timeline" : "") << (in.eqControlsExpanded ? " eq-expanded" : "")
+      << (in.eqGraphShown ? " graph" : "") << " band " << in.compactEqBand << " comp " << in.compMode
+      << (in.stereo ? " stereo" : "") << (in.grouped ? " grouped" : "");
+    return s.str();
+}
+} // namespace
+
+TEST_CASE ("Strip layout: a channel strip lays out where the JUCE strip did", "[console][layout]")
+{
+    REQUIRE (kChannelGolden.size() >= 30);
+    for (const auto& golden : kChannelGolden)
+    {
+        INFO (describe (golden.input));
+        const auto layout = layoutChannel (golden.input);
+        CHECK (layout.eqHeaderShown == golden.eqHeaderShown);
+        CHECK (layout.eqPanelShown == golden.eqPanelShown);
+        CHECK (layout.eqToggleShown == golden.eqToggleShown);
+        CHECK ((int) layout.eqTypeLabels == golden.typeLabels);
+        if (golden.narrowKnown)
+            CHECK (layout.narrowCaptions == golden.narrow);
+        if (golden.opto)
+        {
+            CHECK (layout.peakReductionWraps == golden.wraps);
+            CHECK_THAT (layout.peakReductionScale, Catch::Matchers::WithinAbs (golden.primaryScale, 1.0e-3));
+        }
+        expectRects (layout, golden.rects);
+    }
+}
+
+TEST_CASE ("Strip layout: a bus strip lays out where the JUCE strip did", "[console][layout]")
+{
+    REQUIRE (kBusGolden.size() >= 6);
+    for (const auto& golden : kBusGolden)
+    {
+        INFO (golden.input.width << "x" << golden.input.height << (golden.input.compact ? " compact" : ""));
+        expectRects (layoutBus (golden.input), golden.rects);
+    }
+}
+
+TEST_CASE ("Strip layout: the master strip and its tape module lay out where the JUCE strip did",
+           "[console][layout]")
+{
+    REQUIRE (kMasterGolden.size() >= 6);
+    bool sawTapeControls = false;
+    for (const auto& golden : kMasterGolden)
+    {
+        INFO (golden.input.width << "x" << golden.input.height << (golden.input.compact ? " compact" : "")
+                                 << (golden.input.tapeExpanded ? " tape expanded" : ""));
+        const auto layout = layoutMaster (golden.input);
+        CHECK (layout.tapeExpandShown == golden.expandShown);
+        CHECK (layout.tapeExpandEnabled == golden.expandEnabled);
+        CHECK (layout.tapeControlsShown == golden.controlsShown);
+        sawTapeControls = sawTapeControls || golden.controlsShown;
+        expectRects (layout, golden.rects);
+    }
+    CHECK (sawTapeControls);
+}

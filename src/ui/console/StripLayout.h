@@ -1,0 +1,132 @@
+#pragma once
+
+#include "Rect.h"
+
+#include <array>
+
+// Where every control of a channel strip, a bus strip and the master strip sits,
+// in design pixels relative to the strip's own top-left. The geometry is the
+// JUCE console's, so the native console draws its strips on the same pixels.
+namespace duskstudio::console
+{
+// The face's knob and its caption above it.
+struct KnobCell
+{
+    Rect knob, label;
+};
+
+struct ChannelLayoutInput
+{
+    int width = 0, height = 0;
+    bool grouped = false;          // a fader group chip shows at the end of the name row
+    bool mixing = false;           // the Mixing stage drops the I/O block
+    bool compact = false;
+    bool timelineShown = false;    // with compact: the timeline above takes the height
+    bool eqControlsExpanded = false; // the user opened the EQ controls under the timeline
+    bool eqGraphShown = false;
+    int compactEqBand = 3;         // 0 HF, 1 HM, 2 LM, 3 LF: the band compact mode shows
+    int compMode = 0;              // 0 Opto, 1 FET, 2 VCA
+    bool stereo = false;           // two meter bars rather than one
+
+    // The Opto face's PEAK REDUCTION caption wraps when its cell holds less than
+    // three quarters of it on one line. Its widths in the caption font, which
+    // only the drawing side can measure.
+    float peakReductionWidth = 0.0f;
+    float reductionWidth = 0.0f;
+};
+
+enum class EqTypeLabels { full, shortForm, letter };
+
+struct ChannelLayout
+{
+    Rect groupChip, name;
+    Rect ioConfig, monitor, arm, print; // empty in Mixing
+    Rect insertSlot, insertBypassLed;
+
+    // EQ. Without a header the section is one pill and the type row.
+    bool eqHeaderShown = false, eqPanelShown = false, eqToggleShown = false;
+    Rect eqArea, eqCompactPill, eqHeader, eqToggle;
+    int eqHeaderLabelOffset = 0;
+    Rect eqTypeRow, eqDigital, eqEType, eqGType;
+    EqTypeLabels eqTypeLabels = EqTypeLabels::full;
+    Rect eqGraph, eqBandArea, eqFilterArea;
+    // Per band, indexed as compactEqBand. A shelf band has a shape cell where a
+    // bell band has its Q knob; compact mode lays out only its one band.
+    std::array<Rect, 4> eqBandLabel, eqFreq, eqQ, eqGain, eqShape;
+    std::array<Rect, 3> eqLegend;
+    Rect hpfKnob, hpfSwitch, lpfKnob, lpfSwitch;
+
+    // COMP. The full face, or in compact mode one pill.
+    Rect compCompactPill, compArea, compHeader;
+    bool narrowCaptions = false;
+    KnobCell compPrimary;                 // Opto peak reduction, FET input, VCA threshold
+    KnobCell optoGain;
+    Rect optoLimit;
+    bool peakReductionWraps = false;
+    float peakReductionScale = 1.0f;      // horizontal scale of the caption font
+    KnobCell fetAttack, fetRelease, fetOutput, fetRatio;
+    KnobCell vcaRatio, vcaOutput;
+
+    // Sends, or in compact mode one pill.
+    Rect auxCompactPill, auxRow;
+    std::array<Rect, 4> auxIndex, auxKnob, auxValue;
+
+    Rect mute, solo, phase, autoMode;
+    Rect busColumn, meterColumn, grColumn;
+    std::array<Rect, 4> busAssign;
+    Rect peakReadout, inputMeter, panLabel, panKnob, fader, faderValue, compMeter;
+};
+
+ChannelLayout layoutChannel (const ChannelLayoutInput& input);
+
+struct BusLayoutInput
+{
+    int width = 0, height = 0;
+    bool compact = false;
+};
+
+struct BusLayout
+{
+    Rect name, vu;
+    Rect eqCompactPill, eqArea, eqHeader;
+    KnobCell eqHpf, eqLf, eqMid, eqHf;
+    Rect compCompactPill, compArea, compHeader;
+    KnobCell threshold, attack, release, makeup, ratio;
+    Rect mute, solo, autoMode;
+    Rect peakReadout, meter, panLabel, panKnob, fader, faderValue, compMeter;
+};
+
+BusLayout layoutBus (const BusLayoutInput& input);
+
+struct MasterLayoutInput
+{
+    int width = 0, height = 0;
+    bool compact = false;
+    bool tapeExpanded = false;   // the user asked for the tape controls
+    bool hasTapeControls = true; // false in a build without Tape Machine 2
+};
+
+struct MasterLayout
+{
+    Rect name, mute, autoMode, monoStereo, vu;
+    Rect eqCompactPill, eqArea, eqHeader;
+    KnobCell lfBoost, lfAtten, lfFreq, hfBoost, hfBoostFreq, hfAtten, hfAttenFreq;
+    Rect compCompactPill, compArea, compHeader;
+    KnobCell threshold, attack, release, makeup, ratio;
+
+    // TAPE: one pill in compact mode, otherwise a header whose "+" opens the
+    // controls when the strip is tall enough to keep the fader usable.
+    Rect tapeCompactPill, tapeArea, tapeHeader, tapeExpand;
+    bool tapeExpandShown = false, tapeExpandEnabled = false, tapeControlsShown = false;
+    int tapeHeaderLabelOffset = 0;
+    Rect tapeControls;
+    // Relative to tapeControls.
+    Rect tapeSwiss, tapeAmerican, tapeVuL, tapeVuR;
+    KnobCell tapeInput, tapeBias, tapeOutput, tapeSpeed;
+    Rect tapeLink, tapeAutoBias;
+
+    Rect peakReadout, meter, fader, faderValue, compMeter;
+};
+
+MasterLayout layoutMaster (const MasterLayoutInput& input);
+} // namespace duskstudio::console
