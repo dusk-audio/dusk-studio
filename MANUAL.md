@@ -2903,6 +2903,7 @@ Dusk Studio targets functional accessibility for screen reader users. The 24-cha
 - Aux return faders, aux mute buttons and aux plugin slots have lane-specific names. Transport buttons are named Play, Stop, Record, Rewind and Fast forward. Standard sliders and buttons expose their tooltip text as accessible help.
 - The popup menu exposes its active option and an activation action. Keyboard navigation updates the active-option announcement; this is not a separately navigable accessible item for every painted row.
 - macOS and Windows have platform accessibility support for the existing component controls. The native panels, among them the console and the AUX stage's return strip and Sources panel, publish their controls to the platform's accessibility API through AccessKit in builds made with it. Coverage and focus behavior still need hands-on screen-reader verification.
+- In the native console, screen readers can adjust the **Console horizontal scrollbar** when the console is wider than the view.
 - On Linux, the native panels reach AT-SPI screen readers such as Orca through the same bridge. The remaining component controls do not, so the Linux application is not yet accessible as a whole.
 
 ## What's still rough

@@ -36,6 +36,7 @@ accesskit_role roleFor (Role role)
         case Role::radio:  return ACCESSKIT_ROLE_RADIO_BUTTON;
         case Role::text:   return ACCESSKIT_ROLE_LABEL;
         case Role::meter:  return ACCESSKIT_ROLE_METER;
+        case Role::horizontalScrollBar: return ACCESSKIT_ROLE_SCROLL_BAR;
     }
     return ACCESSKIT_ROLE_GROUP;
 }
@@ -44,6 +45,8 @@ accesskit_role roleFor (Role role)
 accesskit_node* buildNode (const Node& node, bool showing)
 {
     auto* built = accesskit_node_new (roleFor (node.role));
+    if (node.role == Role::horizontalScrollBar)
+        accesskit_node_set_orientation (built, ACCESSKIT_ORIENTATION_HORIZONTAL);
     // Static text carries what it reads as its value, which every platform
     // adapter takes as the text's name; a label beside it would win on macOS.
     const auto& value = node.role == Role::text && node.valueText.empty() ? node.label : node.valueText;

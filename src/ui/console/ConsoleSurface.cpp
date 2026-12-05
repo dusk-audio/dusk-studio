@@ -160,7 +160,11 @@ void ConsoleSurface::drawScrollBar (DuskWidgets::Context& ctx, ImVec2 at, ImVec2
 {
     scrollThumb = {};
     const float viewWidth = bounds.x / scale;
-    if (contentWidth <= viewWidth) return;
+    if (contentWidth <= viewWidth)
+    {
+        if (accessibility != nullptr && accessibility->isActive()) accessibility->hideScrollBar();
+        return;
+    }
 
     const float band = ctx.s (static_cast<float> (consolelayout::kComponentInset));
     const ImVec2 trackMin { at.x + band, at.y + bounds.y - band };
@@ -200,6 +204,18 @@ void ConsoleSurface::drawScrollBar (DuskWidgets::Context& ctx, ImVec2 at, ImVec2
     const int top = static_cast<int> (std::lround ((trackMin.y - origin.y) / scale));
     scrollThumb = { toDesign (thumbX), top, toDesign (thumbX + thumbWidth) - toDesign (thumbX),
                     consolelayout::kComponentInset };
+    if (accessibility != nullptr && accessibility->isActive())
+    {
+        if (! accessibility->hasScrollHandler())
+            accessibility->setScrollHandler ([this, guard = std::weak_ptr<char> (alive)] (float offset)
+            {
+                if (guard.expired()) return false;
+                scroll = offset;
+                return true;
+            });
+        accessibility->scrollBarDrawn ({ trackMin.x, trackMin.y, trackMax.x - trackMin.x, trackMax.y - trackMin.y },
+                                       scroll, maxScroll, kScrollPerNotch);
+    }
 }
 
 void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
@@ -418,7 +434,8 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
             if (surface != nullptr) surface->toggleTapeControls();
         });
     }
-    accessibility->attach (window->accessibility(), [w = window.get()] { w->wake(); });
+    accessibility->attach (window->accessibility(), [w = window.get()] { w->wake(); },
+                           [w = window.get()] { return w->isShown(); });
     view->setAccessibility (accessibility.get());
     window->setView (std::move (view));
     latch.opening (live);

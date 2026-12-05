@@ -768,6 +768,7 @@ Troubleshooting > Audio device in use, or won't open at startup	nothing opens: t
 Troubleshooting > Audio device in use, or won't open at startup	with nothing open, imported files are converted to the rate the timeline is timed at, and a Mackie surface's timecode counts at it	auto	scenario:gui.import_without_device;scenario:gui.mcu_timecode_without_device		the device is detached and a rate other than 48 kHz stood in for the one it last ran at
 
 Accessibility > Current support	controls carry track-specific accessible names and formatted values	auto	scenario:gui.accessible_controls		actual control accessibility handlers, all track/aux names, transport names, formatted values, -INF text actions and an aux send's OFF end stop
+Accessibility > Current support	the native console exposes an adjustable horizontal scrollbar when wider than the view	auto	test:Console accessibility places what the frame drew, and leaves the rest of the strips empty		checks the AccessKit role, orientation, bounds and scroll actions, and that the node disappears when the view fits
 Accessibility > Current support	screen-reader behaviour on macOS and Windows	manual			needs a screen reader on a console session
 Accessibility > What's still rough	arrow keys move a focus ring across strips; A S X act on it	auto	test:Bank mapping: focused tracks cross three-strip page boundaries;test:Bank mapping: EightUp focus crosses hardware-bank boundaries;scenario:gui.console_real_input_record
 Accessibility > What's still rough	known gaps	n/a			describes what is not yet supported

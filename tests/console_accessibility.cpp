@@ -19,9 +19,11 @@
 
 #if DUSKSTUDIO_HAS_ACCESSKIT
 #include "ui/a11y/AccessKitAdapter.h"
+#include "ui/a11y/AccessKitTree.h"
 #endif
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +52,7 @@ struct Rig
     dusk::MenuModel lastMenu;
     int menusShown = 0, framesRequested = 0;
     float cover = 0.0f;
+    bool windowShown = true;
     std::unique_ptr<ConsoleAccessibility> accessibility;
     a11y::AccessibilityBridge bridge;
 
@@ -72,7 +75,7 @@ struct Rig
 
     void attach (a11y::AccessibilityBridge& target)
     {
-        accessibility->attach (target, [this] { ++framesRequested; });
+        accessibility->attach (target, [this] { ++framesRequested; }, [this] { return windowShown; });
     }
 
     // What an adapter does when a screen reader first reads the window.
@@ -179,6 +182,66 @@ TEST_CASE ("Console accessibility places what the frame drew, and leaves the res
     CHECK (rig.node ("track.0.eq.hf.gain").bounds.isEmpty());
     CHECK (rig.node ("track.23").bounds.isEmpty());
     CHECK (rig.node ("track.23.fader").bounds.isEmpty());
+
+    SECTION ("the horizontal scrollbar stays in the viewport and moves the console")
+    {
+        using a11y::Action;
+        using a11y::ActionResult;
+        CHECK (rig.act ("scroll", Action::setValue, 0.0) == ActionResult::unknownNode);
+        float offset = 48.0f;
+        rig.accessibility->setScrollHandler ([&offset] (float value) { offset = value; return true; });
+        rig.accessibility->scrollBarDrawn ({ 8.0, 540.0, 620.0, 10.0 }, offset, 400.0, 48.0);
+        const auto bar = rig.node ("scroll");
+        CHECK (bar.role == a11y::Role::horizontalScrollBar);
+        CHECK (bar.label == "Console horizontal scrollbar");
+        CHECK (bar.parent.empty());
+        CHECK_THAT (bar.bounds.x, WithinAbs (8.0, 1.0e-9));
+        CHECK_THAT (bar.bounds.y, WithinAbs (540.0, 1.0e-9));
+        CHECK_THAT (bar.bounds.width, WithinAbs (620.0, 1.0e-9));
+        CHECK_THAT (bar.bounds.height, WithinAbs (10.0, 1.0e-9));
+        CHECK_THAT (bar.value, WithinAbs (48.0, 1.0e-9));
+        CHECK_THAT (bar.minimum, WithinAbs (0.0, 1.0e-9));
+        CHECK_THAT (bar.maximum, WithinAbs (400.0, 1.0e-9));
+       #if DUSKSTUDIO_HAS_ACCESSKIT
+        const std::unique_ptr<accesskit_node, decltype (&accesskit_node_free)> built (a11y::buildNode (bar),
+                                                                                    accesskit_node_free);
+        CHECK (accesskit_node_role (built.get()) == ACCESSKIT_ROLE_SCROLL_BAR);
+        const auto orientation = accesskit_node_orientation (built.get());
+        REQUIRE (orientation.has_value);
+        CHECK (orientation.value == ACCESSKIT_ORIENTATION_HORIZONTAL);
+        CHECK (accesskit_node_supports_action (built.get(), ACCESSKIT_ACTION_SET_VALUE));
+        CHECK (accesskit_node_supports_action (built.get(), ACCESSKIT_ACTION_INCREMENT));
+        CHECK (accesskit_node_supports_action (built.get(), ACCESSKIT_ACTION_DECREMENT));
+       #endif
+
+        const auto requested = rig.framesRequested;
+        REQUIRE (rig.act ("scroll", Action::setValue, 200.0) == ActionResult::done);
+        CHECK (rig.framesRequested == requested + 1);
+        CHECK_THAT (offset, WithinAbs (200.0, 1.0e-9));
+        REQUIRE (rig.act ("scroll", Action::increment) == ActionResult::done);
+        CHECK_THAT (offset, WithinAbs (248.0, 1.0e-9));
+        REQUIRE (rig.act ("scroll", Action::decrement) == ActionResult::done);
+        CHECK_THAT (offset, WithinAbs (200.0, 1.0e-9));
+        REQUIRE (rig.act ("scroll", Action::setValue, 600.0) == ActionResult::done);
+        CHECK_THAT (offset, WithinAbs (400.0, 1.0e-9));
+
+        const auto generation = rig.accessibility->semantics().generation();
+        CHECK (rig.accessibility->perform ("scroll", generation - 1, Action::increment, 0.0, {})
+               == ActionResult::staleGeneration);
+        CHECK (rig.act ("scroll", Action::setValue, std::numeric_limits<double>::infinity()) == ActionResult::badValue);
+        rig.cover = 0.5f;
+        CHECK (rig.act ("scroll", Action::decrement) == ActionResult::blocked);
+        CHECK_THAT (offset, WithinAbs (400.0, 1.0e-9));
+        rig.cover = 0.0f;
+        rig.windowShown = false;
+        CHECK (rig.act ("scroll", Action::decrement) == ActionResult::blocked);
+        CHECK_THAT (offset, WithinAbs (400.0, 1.0e-9));
+        rig.windowShown = true;
+        rig.accessibility->hideScrollBar();
+        const auto nodes = rig.accessibility->accessibleNodes();
+        CHECK (std::none_of (nodes.begin(), nodes.end(), [] (const a11y::Node& node) { return node.id == "scroll"; }));
+        CHECK (rig.act ("scroll", Action::setValue, 0.0) == ActionResult::unknownNode);
+    }
 }
 
 TEST_CASE ("Console accessibility runs requests through the semantics and refuses stale, covered and locked ones",

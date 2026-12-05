@@ -5,6 +5,7 @@
 #include "../../session/MidiBindings.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -16,6 +17,8 @@ namespace
 {
 constexpr auto kRebuildInterval = std::chrono::milliseconds (100);
 constexpr const char* kTitle = "Console";
+constexpr const char* kScrollBarId = "scroll";
+constexpr unsigned kScrollBarActions = a11y::Action::setValue | a11y::Action::increment | a11y::Action::decrement;
 
 static_assert ((unsigned) a11y::Action::press == (unsigned) Action::press
                && (unsigned) a11y::Action::toggle == (unsigned) Action::toggle
@@ -104,13 +107,17 @@ ConsoleAccessibility::ConsoleAccessibility (Session& s, const ConsoleModel& m, C
     producer.setHooks (std::move (hooks));
 }
 
-void ConsoleAccessibility::attach (a11y::AccessibilityBridge& target, std::function<void()> requestFrame)
+void ConsoleAccessibility::attach (a11y::AccessibilityBridge& target, std::function<void()> requestFrame,
+                                   std::function<bool()> shown)
 {
     bridge = &target;
     frameRequest = std::move (requestFrame);
+    windowShown = std::move (shown);
     producer.newWindow();
     published.clear();
     bounds.clear();
+    hideScrollBar();
+    scrollTo = {};
     focusedControl.clear();
     wasActive = false;
     pending = true;
@@ -129,6 +136,7 @@ void ConsoleAccessibility::frameDrawn (const std::unordered_map<std::string, Rec
 {
     if (bridge == nullptr || ! bridge->isActive())
     {
+        if (wasActive) hideScrollBar();
         wasActive = false;
         return;
     }
@@ -149,9 +157,39 @@ void ConsoleAccessibility::frameDrawn (const std::unordered_map<std::string, Rec
     }
 }
 
-void ConsoleAccessibility::block()
+void ConsoleAccessibility::scrollBarDrawn (a11y::Bounds windowBounds, double value, double maximum, double step)
 {
-    producer.setBlocked (shell.coverDim && shell.coverDim() > 0.0f);
+    if (windowBounds.isEmpty() || maximum <= 0.0)
+    {
+        hideScrollBar();
+        return;
+    }
+    if (scrollBar.id.empty())
+    {
+        scrollBar.id = kScrollBarId;
+        scrollBar.label = "Console horizontal scrollbar";
+        scrollBar.role = a11y::Role::horizontalScrollBar;
+        scrollBar.actions = kScrollBarActions;
+        boundsChanged = true;
+    }
+    scrollBar.bounds = windowBounds;
+    scrollBar.value = value;
+    scrollBar.maximum = maximum;
+    scrollBar.step = step;
+}
+
+void ConsoleAccessibility::hideScrollBar()
+{
+    if (scrollBar.id.empty()) return;
+    scrollBar = {};
+    boundsChanged = true;
+}
+
+bool ConsoleAccessibility::block()
+{
+    const bool covered = shell.coverDim && shell.coverDim() > 0.0f;
+    producer.setBlocked (covered);
+    return covered;
 }
 
 std::string ConsoleAccessibility::focusedNode() const
@@ -191,6 +229,8 @@ std::vector<a11y::Node> ConsoleAccessibility::accessibleNodes()
                          node.bounds.w * scale, node.bounds.h * scale };
         out.push_back (std::move (n));
     }
+    if (! scrollBar.id.empty())
+        out.push_back (scrollBar);
     return out;
 }
 
@@ -214,7 +254,24 @@ void ConsoleAccessibility::refresh (bool force)
 a11y::ActionResult ConsoleAccessibility::perform (const std::string& id, std::uint64_t generation,
                                                   a11y::Action action, double value, const std::string& text)
 {
-    block();
+    const bool covered = block();
+    if (id == kScrollBarId)
+    {
+        if (generation != producer.generation()) return a11y::ActionResult::staleGeneration;
+        if (scrollBar.id.empty() || ! scrollTo) return a11y::ActionResult::unknownNode;
+        if (covered || (windowShown && ! windowShown())) return a11y::ActionResult::blocked;
+        if (! a11y::offers (scrollBar.actions, action)) return a11y::ActionResult::unsupported;
+        if (action == a11y::Action::increment) value = scrollBar.value + scrollBar.step;
+        if (action == a11y::Action::decrement) value = scrollBar.value - scrollBar.step;
+        if (! std::isfinite (value)) return a11y::ActionResult::badValue;
+
+        const auto offset = static_cast<float> (std::clamp (value, scrollBar.minimum, scrollBar.maximum));
+        if (! scrollTo (offset)) return a11y::ActionResult::unknownNode;
+        scrollBar.value = offset;
+        pending = true;
+        if (frameRequest) frameRequest();
+        return a11y::ActionResult::done;
+    }
     const auto result = producer.perform (id, generation, (Action) (unsigned) action, value, text);
     if (result == ActionResult::done)
     {

@@ -19,7 +19,8 @@ enum class Role
     toggle,
     radio,
     text,
-    meter
+    meter,
+    horizontalScrollBar
 };
 
 enum class Action : unsigned
