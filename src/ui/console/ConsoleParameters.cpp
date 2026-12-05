@@ -214,9 +214,20 @@ bool applyParameter (Session& session, const Parameter& p, float amount)
                 strip.compEnabled.store (true, std::memory_order_release);
             return true;
         }
+        case Kind::busEqReset:
+        {
+            if (! bus) return false;
+            auto& strip = session.bus (p.index).strip;
+            strip.hpfEnabled.store (false, kRelaxed);
+            strip.hpfFreq.store (BusParams::kHpfOffHz, kRelaxed);
+            strip.eqLfGainDb.store (0.0f, kRelaxed);
+            strip.eqMidGainDb.store (0.0f, kRelaxed);
+            strip.eqHfGainDb.store (0.0f, kRelaxed);
+            return true;
+        }
         case Kind::busSolo:
             if (! bus) return false;
-            session.bus (p.index).strip.solo.store (on, kRelaxed);
+            session.setBusSoloed (p.index, on);
             return true;
         case Kind::busAutomationMode:
         {
@@ -315,6 +326,7 @@ float readParameter (const Session& session, const Parameter& p)
         case Kind::busEqEnabled: return flag (s.bus (p.index).strip.eqEnabled.load (kRelaxed));
         case Kind::busCompEnabled: return flag (s.bus (p.index).strip.compEnabled.load (kRelaxed));
         case Kind::busCompParam: return validCompParam (p.sub) ? s.bus (p.index).strip.comp.get ((CompParamId) p.sub) : 0.0f;
+        case Kind::busEqReset: return 0.0f;
         case Kind::busSolo: return flag (s.bus (p.index).strip.solo.load (kRelaxed));
         case Kind::busAutomationMode: return (float) s.bus (p.index).strip.automationMode.load (kRelaxed);
         case Kind::masterCompEnabled: return flag (s.master().compEnabled.load (kRelaxed));

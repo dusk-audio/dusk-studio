@@ -31,11 +31,6 @@ const std::vector<EditorRef>& everyEditor()
     }();
     return editors;
 }
-
-bool escapeCloses (EditorKind kind) noexcept
-{
-    return kind != EditorKind::busEq && kind != EditorKind::sfzLibrary;
-}
 } // namespace
 
 bool isChannelEditor (EditorKind kind) noexcept
@@ -45,6 +40,16 @@ bool isChannelEditor (EditorKind kind) noexcept
 }
 
 ConsoleEditors::ConsoleEditors (EditorBackend b) : backend (std::move (b)) {}
+
+bool ConsoleEditors::modalOwns (EditorKind kind) const
+{
+    return kind == EditorKind::busEq && ! (backend.busEqNative && backend.busEqNative());
+}
+
+bool ConsoleEditors::escapeCloses (EditorKind kind) const
+{
+    return kind != EditorKind::sfzLibrary && ! modalOwns (kind);
+}
 
 bool ConsoleEditors::shown (EditorRef editor) const
 {
@@ -120,7 +125,7 @@ void ConsoleEditors::closeAll()
 {
     opened.clear();
     for (const auto& editor : everyEditor())
-        if (editor.kind != EditorKind::busEq && shown (editor))
+        if (! modalOwns (editor.kind) && shown (editor))
             close (editor);
 }
 

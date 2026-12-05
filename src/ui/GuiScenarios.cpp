@@ -2469,6 +2469,10 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return {};
        #endif
     }
+    std::vector<int> consolePanelControlPoint (const std::string& control) const override
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->panelControlPointForScenario (control) : std::vector<int> {};
+    }
     bool openCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return false;

@@ -42,12 +42,18 @@ ConsoleSurface::ConsoleSurface (Session& se, const ConsoleModel& m, ConsoleContr
         channelStrips.back().setSection (StripSlot::eq, std::make_unique<EqSection>());
         channelStrips.back().setSection (StripSlot::sends, std::make_unique<SendsSection>());
     }
+    busStrips.reserve (SessionLayout::kNumBuses);
+    for (int b = 0; b < SessionLayout::kNumBuses; ++b)
+        busStrips.emplace_back (b);
 }
 
 bool ConsoleSurface::capturesKeyboard() const
 {
-    return entry.editing != 0
-        || std::any_of (channelStrips.begin(), channelStrips.end(),
+    if (entry.editing != 0)
+        return true;
+    if (std::any_of (busStrips.begin(), busStrips.end(), [] (const BusStripView& bus) { return bus.capturesKeyboard(); }))
+        return true;
+    return std::any_of (channelStrips.begin(), channelStrips.end(),
                         [] (const ChannelStripView& strip) { return strip.capturesKeyboard(); });
 }
 
@@ -56,6 +62,8 @@ void ConsoleSurface::sessionReplaced()
     entry = {};
     for (auto& strip : channelStrips)
         strip.sessionReplaced();
+    for (auto& bus : busStrips)
+        bus.sessionReplaced();
 }
 
 ImVec2 ConsoleSurface::preferredSize() const
@@ -88,6 +96,8 @@ std::optional<std::uint64_t> ConsoleSurface::liveStamp()
             hash.add (t);
             channelStrips[(size_t) t].stamp (hash, session, model, residue);
         }
+    for (const auto& bus : busStrips)
+        bus.stamp (hash, session, model);
     return hash.value;
 }
 
@@ -116,8 +126,6 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
         dl->AddRect ({ min.x + inset, min.y + inset }, { max.x - inset, max.y - inset }, rgba (kStripEdge),
                      ctx.s (4.0f), 0, ctx.s (1.0f));
     };
-    for (const auto& bus : frames.bus)
-        plate (bus);
     plate (frames.master);
 
     drawn.clear();
@@ -131,6 +139,8 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     for (int t = 0; t < SessionLayout::kNumTracks; ++t)
         if (frames.shown[(size_t) t])
             channelStrips[(size_t) t].draw (frame, frames.channel[(size_t) t]);
+    for (int b = 0; b < SessionLayout::kNumBuses; ++b)
+        busStrips[(size_t) b].draw (frame, frames.bus[(size_t) b]);
     DuskWidgets::drawDragBubble (ctx);
     if (accessibility != nullptr)
         accessibility->frameDrawn (drawn, frames, at.x, at.y, scale);

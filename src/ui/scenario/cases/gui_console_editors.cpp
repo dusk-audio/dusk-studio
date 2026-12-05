@@ -115,7 +115,8 @@ std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioCo
     steps->push_back ({ 0, [] {}, [&host] { return consoleUp (host); }, "the native console never opened and drew" });
 
     const std::vector<EditorRef> byEscape { { EditorKind::channelEq, kStripIndex }, { EditorKind::channelComp, kStripIndex },
-                                            { EditorKind::busComp, kBus }, { EditorKind::masterEq, 0 },
+                                            { EditorKind::busComp, kBus }, { EditorKind::busEq, kBus },
+                                            { EditorKind::masterEq, 0 },
                                             { EditorKind::masterComp, 0 }, { EditorKind::masterTape, 0 } };
     for (const auto editor : byEscape)
     {
@@ -128,16 +129,6 @@ std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioCo
         }, open (editor), named (editor) + " did not open from the console" });
         steps->push_back ({ 0, [] {}, closed (editor), "Escape did not close " + named (editor) });
     }
-
-    // The bus EQ is still a JUCE panel, which the console steps aside for.
-    const EditorRef busEq { EditorKind::busEq, kBus };
-    steps->push_back ({ 100, [&host, busEq] { host.toggleConsoleEditor (busEq); } });
-    steps->push_back ({ 100, [&host, &ctx]
-    {
-        ctx.expect (host.panelShown ("console") == 0, "the console stayed up over the bus EQ panel");
-        ctx.expect (host.pressPeerKey ("escape"), "the window did not handle Escape");
-    }, open (busEq), "the bus EQ did not open from the console" });
-    steps->push_back ({ 0, [] {}, closed (busEq), "Escape did not close the bus EQ or the console did not come back" });
 
     // The insert slot's own click, and a press on the console beside the editor.
     const EditorRef unit { EditorKind::channelUnit, kStripIndex };

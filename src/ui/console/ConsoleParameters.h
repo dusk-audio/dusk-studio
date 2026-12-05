@@ -30,6 +30,7 @@ struct Parameter
         // Bus, index = bus. Bands sub 0 LF, 1 mid, 2 HF.
         busEqGain, busHpf, busEqEnabled, busCompEnabled,
         busCompParam,        // sub = CompParamId; the threshold engages the compressor
+        busEqReset,          // the highpass OFF and the bands flat; the EQ stays engaged or not
         busSolo, busAutomationMode,
 
         // Master.

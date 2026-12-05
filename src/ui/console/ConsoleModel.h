@@ -51,6 +51,9 @@ struct OutputDisplay
     PeakReadout peakReadout;
     VuNeedle vuL, vuR;
     float vuDbL = kVuMinDb, vuDbR = kVuMinDb;
+    // The VU face's PEAK lamp: lit for a hold time after either side reads +4 VU.
+    bool vuPeakLit = false;
+    Clock::time_point vuPeakUntil {};
 
     bool compBypassed = true;
     float grDb = 0.0f;

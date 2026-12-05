@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BusStripView.h"
 #include "ChannelStripView.h"
 #include "ConsoleAccessibility.h"
 #include "ConsoleController.h"
@@ -40,6 +41,7 @@ public:
     void sessionReplaced() override;
 
     ChannelStripView& strip (int track) { return channelStrips[(size_t) track]; }
+    BusStripView& bus (int index) { return busStrips[(size_t) index]; }
 
     // Gets each frame's bounds; null while nothing reads them.
     void setAccessibility (ConsoleAccessibility* target) noexcept { accessibility = target; }
@@ -65,6 +67,7 @@ private:
     float scale = 1.0f;
     ConsoleFrames frames;
     std::vector<ChannelStripView> channelStrips;
+    std::vector<BusStripView> busStrips;
     ControlBounds drawn;
     DuskWidgets::EntryState entry;
     ConsoleAccessibility* accessibility = nullptr;

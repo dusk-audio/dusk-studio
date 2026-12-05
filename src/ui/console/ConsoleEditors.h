@@ -46,6 +46,9 @@ struct EditorBackend
     // The editor's own word: one closes itself on a press on its dim, on its own
     // Escape, or when its unit goes.
     std::function<bool (EditorRef)> isOpen;
+    // True while the bus EQ is the native panel, which Escape and a modal close
+    // as they do the AUX sends panel. Unset, it is the JUCE modal, left alone.
+    std::function<bool()> busEqNative;
 };
 
 // Opens, covers and closes the console's module editors. One is up at a time,
@@ -68,11 +71,11 @@ public:
     // The editor a press outside dismisses: the one opened last that is still up,
     // then any other in the order Escape takes them.
     std::optional<EditorRef> top() const;
-    // Escape. The bus EQ and the SFZ Manager are left alone: each takes its own
-    // Escape, before the shell sees the key.
+    // Escape. The JUCE bus EQ and the SFZ Manager are left alone: each takes its
+    // own Escape, before the shell sees the key.
     bool closeTopEditor();
-    // A modal is about to show, or the session is being replaced. The bus EQ is
-    // a modal itself, so it is left to the modal stack.
+    // A modal is about to show, or the session is being replaced. The JUCE bus EQ
+    // is a modal itself, so it is left to the modal stack.
     void closeAll();
     // Before a track move: the editors over every strip whose track changes slot.
     void closeForTrackMove (const TrackMovePlan& plan);
@@ -81,6 +84,8 @@ public:
 
 private:
     bool shown (EditorRef editor) const;
+    bool escapeCloses (EditorKind kind) const;
+    bool modalOwns (EditorKind kind) const;
     void forget (EditorRef editor);
 
     EditorBackend backend;

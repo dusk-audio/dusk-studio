@@ -24,8 +24,11 @@ float vuDb (const std::atomic<float>& rms) noexcept
 
 void sampleOutput (OutputDisplay& out, float peakL, float peakR, const std::atomic<float>& rmsL,
                    const std::atomic<float>& rmsR, bool compEnabled, float grDb,
-                   std::optional<float> needleDb, float dtSeconds)
+                   std::optional<float> needleDb, Clock::time_point now, float dtSeconds)
 {
+    static constexpr float kVuPeakTriggerVuDb = 4.0f;
+    static constexpr auto kVuPeakHold = std::chrono::milliseconds (600);
+
     out.meterL.step (peakL);
     out.meterR.step (peakR);
     out.peakReadout.update (std::max (out.meterL.peak, out.meterR.peak));
@@ -34,6 +37,8 @@ void sampleOutput (OutputDisplay& out, float peakL, float peakR, const std::atom
     out.vuDbR = vuDb (rmsR);
     out.vuL.step (vuDbToAngleFrac (out.vuDbL), dtSeconds);
     out.vuR.step (vuDbToAngleFrac (out.vuDbR), dtSeconds);
+    if (std::max (out.vuDbL, out.vuDbR) >= kVuPeakTriggerVuDb) out.vuPeakUntil = now + kVuPeakHold;
+    out.vuPeakLit = now < out.vuPeakUntil;
 
     out.compBypassed = ! compEnabled;
     out.grDb = grDb;
@@ -122,7 +127,7 @@ void ConsoleModel::sample (const Session& session, Clock::time_point now, float 
         sampleOutput (shown, params.meterPostBusLDb.load (kRelaxed), params.meterPostBusRDb.load (kRelaxed),
                       params.meterPostBusRmsL, params.meterPostBusRmsR, params.compEnabled.load (kRelaxed),
                       params.meterGrDb.load (kRelaxed), readings.bus ? readings.bus (b) : std::nullopt,
-                      dtSeconds);
+                      now, dtSeconds);
         shown.faderDb = params.liveFaderDb.load (kRelaxed);
         shown.pan = params.livePan.load (kRelaxed);
         shown.mute = params.liveMute.load (kRelaxed);
@@ -132,7 +137,7 @@ void ConsoleModel::sample (const Session& session, Clock::time_point now, float 
     sampleOutput (masterDisplay, master.meterPostMasterLDb.load (kRelaxed),
                   master.meterPostMasterRDb.load (kRelaxed), master.meterPostMasterRmsL,
                   master.meterPostMasterRmsR, master.compEnabled.load (kRelaxed), master.meterGrDb.load (kRelaxed),
-                  readings.master ? readings.master() : std::nullopt, dtSeconds);
+                  readings.master ? readings.master() : std::nullopt, now, dtSeconds);
     masterDisplay.faderDb = master.liveFaderDb.load (kRelaxed);
     masterDisplay.mute = master.mute.load (kRelaxed);
 }

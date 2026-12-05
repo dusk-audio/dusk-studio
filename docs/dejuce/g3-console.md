@@ -475,10 +475,12 @@ The contract a section keeps:
   strips a track move takes to another slot; a page flip leaves an editor up.
   While a native editor is up the console stays shown, draws itself at that
   editor's dim (never under 0.82) and takes no input, and a press on it closes
-  the editor. The bus EQ is still a JUCE panel, so the console steps aside for
-  it until V5 brings the native one. The editors themselves are still opened by
-  the hidden JUCE strips, through `ConsoleView`; R1 moves them behind the same
-  calls.
+  the editor. The bus EQ is the console's own panel (`imgui/BusEqView`), which
+  `ConsoleView` hosts as it does the AUX sends panel, so Escape, a modal and a
+  new session close it like the other native editors; the JUCE bus EQ, which
+  only the JUCE strips open, still takes its own Escape. The other editors are
+  still opened by the hidden JUCE strips, through `ConsoleView`; R1 moves them
+  behind the same calls.
 - **Borrowed features.** A section that needs something still on the JUCE
   strip (an editor, a picker, a value text from the engine) adds a field to
   `StripServices`, which the host fills; the view never calls into JUCE.

@@ -3,6 +3,9 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 #include "BankMapping.h"
 #include "ConsoleLayout.h"
 #include "BusComponent.h"
@@ -143,6 +146,8 @@ public:
     bool closeTopEditor() { return editors.closeTopEditor(); }
     void closeAllEditors() { editors.closeAll(); }
     float consoleCoverForScenario() const { return consoleDim(); }
+    // Where the console's panel drew a control, in the top-level window: x, y.
+    std::vector<int> panelControlPointForScenario (const std::string& control) const;
 
 private:
     Session& sessionRef;
@@ -178,11 +183,12 @@ private:
     console::ShellServices makeShellServices();
     console::StripServices makeStripServices();
     console::EditorBackend makeEditorBackend();
-    // The AUX sends panel the native console's compact AUX pill opens.
-    bool openSendsPanel (int track);
-    void closeSendsPanel();
-    bool sendsPanelOpen (int track) const;
-    void dropSendsCover();
+    // The native console's own panel: the AUX sends its compact AUX pill opens,
+    // or a bus's tone EQ. One is up at a time, as ConsoleEditors has it.
+    bool openPanel (console::EditorRef editor);
+    void closePanel();
+    bool panelOpen (console::EditorRef editor) const;
+    void dropPanelCover();
     // A click on the insert slot opens the built-in unit's editor, not the hosted
     // plug-in's.
     bool insertOpensUnit (int track) const;
@@ -201,10 +207,10 @@ private:
     console::ConsoleEditors editors { makeEditorBackend() };
 
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    std::unique_ptr<imgui::DuskPanelWindow> sendsWindow;
-    std::unique_ptr<DimOverlay> sendsDim;
-    PluginEditorHider sendsHider;
-    int sendsTrack = -1;
+    std::unique_ptr<imgui::DuskPanelWindow> panelWindow;
+    std::unique_ptr<DimOverlay> panelDim;
+    PluginEditorHider panelHider;
+    std::optional<console::EditorRef> panelEditor;
    #endif
 
     // The native console. The proxy carries the plug-in editor tag, so a covering

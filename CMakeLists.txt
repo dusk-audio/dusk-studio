@@ -849,6 +849,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/CompEditorHost.cpp
         src/ui/imgui/AlertView.cpp
         src/ui/imgui/AuxSendsView.cpp
+        src/ui/imgui/BusEqView.cpp
         src/ui/imgui/ContextMenuView.cpp
         src/ui/imgui/IoConfigView.cpp
         src/ui/imgui/PanelMeasure.cpp
@@ -1116,6 +1117,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_audio_takes.cpp
     src/ui/scenario/cases/gui_comp_editors.cpp
     src/ui/scenario/cases/gui_comp_faces.cpp
+    src/ui/scenario/cases/gui_console_bus.cpp
     src/ui/scenario/cases/gui_console_editors.cpp
     src/ui/scenario/cases/gui_console_native.cpp
     src/ui/scenario/cases/gui_console_sends.cpp
@@ -1181,7 +1183,8 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/console/ConsoleAccessibility.cpp
         src/ui/console/ChannelStripView.cpp
         src/ui/console/SendsSection.cpp
-        src/ui/console/EqSection.cpp)
+        src/ui/console/EqSection.cpp
+        src/ui/console/BusStripView.cpp)
 endif()
 target_sources(DuskStudio PRIVATE ${DUSK_CONSOLE_SOURCES})
 

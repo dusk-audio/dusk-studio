@@ -567,6 +567,9 @@ public:
     // Where the native console's last frame drew a control ("track.0.insert",
     // "bus:0"), in the main window's pixels: x, y; empty while it drew none.
     virtual std::vector<int> consoleControlPoint (const std::string& control) const = 0;
+    // The same for a control on the panel the console has up ("hpf" on the bus
+    // EQ, "send2" on the AUX sends).
+    virtual std::vector<int> consolePanelControlPoint (const std::string& control) const = 0;
     // The COMP header's label on a channel strip, as the strip shows it.
     virtual std::string stripCompLabel (int track) const = 0;
     // A compressor control on the face of a channel strip, a bus or the master,
