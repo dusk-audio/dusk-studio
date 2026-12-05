@@ -228,10 +228,10 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
            #endif
 
             placeInStack();
-            if (shown)
-                window->focus();
-            else
+            if (! shown)
                 showChild (false);
+            else if (takesKeyboardOnOpen)
+                window->focus();
             appliedScaleFactor = window->getScaleFactor();
             probe.arm (renderer);
             armedMarker = true;
