@@ -29,6 +29,7 @@ public:
     ImVec2 preferredSize() const override { return { 260.0f, 150.0f }; }
     void draw (DuskWidgets::Context& ctx, ImVec2 origin, ImVec2 size) override;
     float dimAlpha() const override { return 0.82f; }
+    bool drawsBoldCaptions() const override { return true; }
     bool escapeDismisses() const override { return ! capturesKeyboard(); }
     bool capturesKeyboard() const override { return renaming >= 0 || entry.editing != 0; }
     void sessionReplaced() override;

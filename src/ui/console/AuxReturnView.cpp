@@ -391,13 +391,20 @@ void AuxReturnView::drawName (dw::Context& ctx)
         return;
     }
 
-    ImFont* const font = imgui::nameFace (*ctx.fonts);
-    if (font != nullptr)
+    static constexpr const char* kEllipsis = "\xe2\x80\xa6";
+    const auto& name = controller->auxLane().name;
+    const float size = ctx.s (14.0f), width = br.x - tl.x;
+    auto* font = ctx.fonts->titleBold;
+    auto shown = imgui::panelText (name, font, size, width, kEllipsis);
+    imgui::GlyphTally glyphs;
+    glyphs.add (font, shown);
+    if (glyphs.missing > 0)
     {
-        const float px = ctx.s (14.0f);
-        const auto shown = imgui::panelText (controller->auxLane().name, font, px, br.x - tl.x, "...");
-        ctx.dl->AddText (font, px, { std::round (tl.x), std::round ((tl.y + br.y - px) * 0.5f) }, kName, shown.c_str());
+        font = imgui::nameFace (*ctx.fonts);
+        shown = imgui::panelText (name, font, size, width, kEllipsis);
     }
+    if (font != nullptr)
+        ctx.dl->AddText (font, size, { std::round (tl.x), std::round ((tl.y + br.y - size) * 0.5f) }, kName, shown.c_str());
     const bool keyed = stop (Control::name, r);
     dw::hitArea (ctx, "##name", tl, br);
     if (keyed || (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked (ImGuiMouseButton_Left))) startRename();

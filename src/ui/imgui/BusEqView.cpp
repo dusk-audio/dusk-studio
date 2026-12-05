@@ -1,6 +1,7 @@
 #include "BusEqView.h"
 
 #include "DuskTheme.h"
+#include "PanelText.h"
 #include "../console/BusStripView.h"
 
 #include <algorithm>
@@ -53,8 +54,21 @@ void BusEqView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
     };
 
     const float right = width - kPad;
-    dw::text (ctx, ctx.fonts->title, ctx.s (12.0f), at (kPad + kSwitchWidth, kPad + (kHeaderHeight - 12.0f) * 0.5f),
-              (right - kPad - 2.0f * kSwitchWidth) * scale, kTitleColour, session.bus (busIndex).name.c_str());
+    static constexpr const char* kEllipsis = "\xe2\x80\xa6";
+    const auto& name = session.bus (busIndex).name;
+    const float titleSize = ctx.s (12.0f);
+    const float titleWidth = (right - kPad - 2.0f * kSwitchWidth) * scale;
+    auto* font = ctx.fonts->titleBold;
+    auto shown = panelText (name, font, titleSize, titleWidth, kEllipsis);
+    GlyphTally glyphs;
+    glyphs.add (font, shown);
+    if (glyphs.missing > 0)
+    {
+        font = nameFace (*ctx.fonts);
+        shown = panelText (name, font, titleSize, titleWidth, kEllipsis);
+    }
+    dw::text (ctx, font, titleSize, at (kPad + kSwitchWidth, kPad + (kHeaderHeight - 12.0f) * 0.5f),
+              titleWidth, kTitleColour, shown.c_str());
 
     const bool on = strip.eqEnabled.load (kRelaxed);
     enableTl = at (right - kSwitchWidth, kPad);
@@ -76,7 +90,7 @@ void BusEqView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
     {
         const float x = kPad + columnWidth * (float) knob;
         const ImU32 accent = knob == buseq::hpf ? palette.filterWhite : kEqGreen;
-        dw::text (ctx, ctx.fonts->title, ctx.s (16.0f), at (x, labelTop), columnWidth * scale, dw::brighter (accent, 0.2f),
+        dw::text (ctx, ctx.fonts->titleBold, ctx.s (16.0f), at (x, labelTop), columnWidth * scale, dw::brighter (accent, 0.2f),
                   kLabels[knob]);
 
         auto& column = columns[(size_t) knob];

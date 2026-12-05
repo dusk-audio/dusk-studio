@@ -108,6 +108,7 @@ void TapeModule::drawHeader (MasterContext& master)
 
     dw::PillStyle style;
     style.framed = compact;
+    style.font = ctx.fonts->pillBold;
     const auto r = dw::modulePill (ctx, "##tapePill", master.topLeft (pill), master.bottomRight (pill), "TAPE", on, 0,
                                    style);
     if (live)
@@ -177,6 +178,7 @@ void TapeModule::drawControls (MasterContext& master)
         if (r.isEmpty()) return;
         auto style = dw::tapeMachineVuStyle();
         style.labelMinWidth = 88.0f;
+        style.font = ctx.fonts->captionBold;
         dw::needleMeter (ctx, master.topLeft (r), master.bottomRight (r), (needle.position + 1.0f) * 0.5f,
                          dw::tapeMachineVuScale(), style);
         master.note (control, r);
@@ -222,7 +224,7 @@ void TapeModule::drawDial (MasterContext& master, const KnobCell& local, int ind
     if (! cell.label.isEmpty())
     {
         const auto tl = master.topLeft (cell.label), br = master.bottomRight (cell.label);
-        dw::text (ctx, ctx.fonts->caption, ctx.s (8.5f), tl, br.x - tl.x, kInk, caption);
+        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br.x - tl.x, kInk, caption);
     }
 
     const float value = read (master.frame.session, binding, index);
@@ -285,7 +287,7 @@ void TapeModule::drawSpeed (MasterContext& master, const Rect& label, const Rect
     if (! label.isEmpty())
     {
         const auto tl = master.topLeft (label), br = master.bottomRight (label);
-        dw::text (ctx, ctx.fonts->caption, ctx.s (8.5f), tl, br.x - tl.x, kInk, "SPEED (IPS)");
+        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br.x - tl.x, kInk, "SPEED (IPS)");
     }
     const auto tl = master.topLeft (box), br = master.bottomRight (box);
     const bool hovered = dw::hitArea (ctx, "##tapeSpeed", tl, br);

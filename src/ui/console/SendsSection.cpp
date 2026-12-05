@@ -4,6 +4,7 @@
 #include "ValueText.h"
 #include "../AuxSendText.h"
 #include "../imgui/DuskTheme.h"
+#include "../imgui/PanelText.h"
 #include "../../foundation/Text.h"
 
 #include <algorithm>
@@ -117,10 +118,20 @@ std::string auxName (const std::string& typed)
 
 void fittedText (const dw::Context& ctx, ImFont* font, float size, ImVec2 tl, ImVec2 br, ImU32 ink, const char* text)
 {
-    if (font == nullptr || text == nullptr || *text == 0) return;
     const float width = br.x - tl.x;
+    if (font == nullptr || text == nullptr || *text == 0 || width <= 0.0f) return;
     const float natural = font->CalcTextSizeA (size, FLT_MAX, 0.0f, text).x;
-    if (natural > width && natural > 0.0f) size *= std::max (0.5f, width / natural);
+    std::string clipped;
+    if (natural > width)
+    {
+        const float fit = width / natural;
+        size *= std::max (0.5f, fit);
+        if (fit < 0.5f)
+        {
+            clipped = imgui::panelText (text, font, size, width, "\xe2\x80\xa6");
+            text = clipped.c_str();
+        }
+    }
     dw::text (ctx, font, size, { tl.x, tl.y + (br.y - tl.y - size) * 0.5f }, width, ink, text);
 }
 } // namespace sends
@@ -196,7 +207,7 @@ void SendsSection::drawName (StripContext& strip, int send)
     }
     else
     {
-        sends::fittedText (ctx, ctx.fonts->caption, ctx.s (8.5f), tl, br, sends::captionColour (send),
+        sends::fittedText (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br, sends::captionColour (send),
                            session.auxLane (send).name.c_str());
         if (strip.frame.interactive)
         {
@@ -263,8 +274,9 @@ void SendsSection::drawSend (StripContext& strip, int send)
     dw::ValueCodec codec;
     codec.parse = sends::parseTyped;
     dw::ValueEntryStyle entryStyle;
-    entryStyle.font = ctx.fonts->label;
+    entryStyle.font = ctx.fonts->labelBold;
     entryStyle.fontSize = 9.0f;
+    entryStyle.minFit = 0.5f;
     entryStyle.colour = sends::captionColour (send);
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;
@@ -283,6 +295,7 @@ void SendsSection::drawPill (StripContext& strip)
     const int track = strip.track;
     const bool on = ! strip.frame.session.track (track).strip.auxSendsBypassed.load (kRelaxed);
     dw::PillStyle style;
+    style.font = ctx.fonts->pillBold;
     const auto r = dw::modulePill (ctx, "##auxPill", strip.topLeft (pill), strip.bottomRight (pill), "AUX", on, 0, style);
     if (strip.frame.interactive)
     {

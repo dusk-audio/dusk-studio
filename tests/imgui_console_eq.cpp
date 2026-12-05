@@ -64,6 +64,7 @@ public:
         ImFont* const font = io.Fonts->Fonts.front();
         fonts.caption = fonts.label = fonts.pill = fonts.band = font;
         fonts.title = fonts.value = fonts.valueLarge = fonts.textEntry = font;
+        fonts.captionBold = fonts.labelBold = fonts.pillBold = fonts.titleBold = fonts.valueBold = font;
 
         controller.emplace (*session, model, transport, [] { return 48000.0; });
         services.toggleEditor = [this] (EditorRef editor)

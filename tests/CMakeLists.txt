@@ -581,7 +581,8 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui_draw.cpp
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui_tables.cpp
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui_widgets.cpp
-        ${DUSKSTUDIO_DAF_SOURCE_DIR}/dgl/src/Resources.cpp)
+        ${DUSKSTUDIO_DAF_SOURCE_DIR}/dgl/src/Resources.cpp
+        ${DUSKSTUDIO_DAF_SOURCE_DIR}/dgl/src/ResourcesBold.cpp)
     target_include_directories(dusk-studio-tests SYSTEM PRIVATE
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/dusk

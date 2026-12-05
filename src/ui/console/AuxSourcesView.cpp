@@ -112,7 +112,8 @@ void AuxSourcesView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
     dl.AddRectFilled (plateTl, plateBr, kPlateFill, ctx.s (4.0f));
     dl.AddRect (plateTl, plateBr, kPlateEdge, ctx.s (4.0f), 0, ctx.s (1.0f));
 
-    ImFont* const title = ctx.fonts->title != nullptr ? ctx.fonts->title : ImGui::GetFont();
+    ImFont* const title = ctx.fonts->titleBold != nullptr ? ctx.fonts->titleBold
+                        : (ctx.fonts->title != nullptr ? ctx.fonts->title : ImGui::GetFont());
     const float titlePx = ctx.s (12.0f);
     const auto headerTl = at (laid.header.x, laid.header.y);
     dl.AddText (title, titlePx,

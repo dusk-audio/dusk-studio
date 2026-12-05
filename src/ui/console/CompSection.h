@@ -26,9 +26,6 @@ public:
     void stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model, int track) const override;
 
 private:
-    // The Opto face's PEAK REDUCTION caption, on one line and its second word
-    // alone, in design pixels; measured by the first frame that draws it.
-    float peakReductionWidth = 0.0f, reductionWidth = 0.0f;
     ColumnGesture columnGesture;
 };
 

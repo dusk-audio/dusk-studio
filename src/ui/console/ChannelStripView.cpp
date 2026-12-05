@@ -4,6 +4,7 @@
 #include "ConsoleParameters.h"
 #include "ValueText.h"
 #include "../imgui/DuskTheme.h"
+#include "../imgui/PanelText.h"
 #include "../../session/MidiBindings.h"
 
 #include <algorithm>
@@ -317,7 +318,7 @@ void ChannelStripView::drawName (StripContext& strip)
             ctx.dl->AddRect (tl, br, fromArgb (colour), ctx.s (3.0f), 0, ctx.s (1.0f));
         }
         const auto label = "G" + std::to_string (group);
-        dw::text (ctx, ctx.fonts->caption, ctx.s (9.0f), { tl.x, (tl.y + br.y) * 0.5f - ctx.s (5.0f) }, br.x - tl.x,
+        dw::text (ctx, ctx.fonts->captionBold, ctx.s (9.0f), { tl.x, (tl.y + br.y) * 0.5f - ctx.s (5.0f) }, br.x - tl.x,
                   master ? IM_COL32 (0, 0, 0, 217) : fromArgb (colour), label.c_str());
         strip.note ("group", layout.groupChip);
     }
@@ -338,8 +339,20 @@ void ChannelStripView::drawName (StripContext& strip)
     }
     else
     {
-        dw::text (ctx, ctx.fonts->title, ctx.s (13.0f), { tl.x, (tl.y + br.y) * 0.5f - ctx.s (7.0f) }, br.x - tl.x,
-                  IM_COL32 (255, 255, 255, 255), session.track (track).name.c_str());
+        static constexpr const char* kEllipsis = "\xe2\x80\xa6";
+        const auto& name = session.track (track).name;
+        const float size = ctx.s (13.0f), width = br.x - tl.x;
+        auto* font = ctx.fonts->titleBold;
+        auto shown = imgui::panelText (name, font, size, width, kEllipsis);
+        imgui::GlyphTally glyphs;
+        glyphs.add (font, shown);
+        if (glyphs.missing > 0)
+        {
+            font = imgui::nameFace (*ctx.fonts);
+            shown = imgui::panelText (name, font, size, width, kEllipsis);
+        }
+        dw::text (ctx, font, size, { tl.x, (tl.y + br.y) * 0.5f - ctx.s (7.0f) }, width,
+                  IM_COL32 (255, 255, 255, 255), shown.c_str());
         if (strip.frame.interactive)
         {
             dw::hitArea (ctx, "##name", tl, br);
@@ -513,7 +526,8 @@ void ChannelStripView::drawSlot (StripContext& strip, StripSlot slot)
     const auto tl = strip.topLeft (area), br = strip.bottomRight (area);
     ctx.dl->AddRectFilled (tl, br, fill, ctx.s (3.0f));
     ctx.dl->AddRect (tl, br, dw::withAlpha (accent, 0.4f), ctx.s (3.0f), 0, ctx.s (0.8f));
-    dw::text (ctx, ctx.fonts->pill, ctx.s (10.5f), { tl.x, tl.y + ctx.s (2.0f) }, br.x - tl.x, dw::withAlpha (accent, 0.7f), label);
+    dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), { tl.x, tl.y + ctx.s (2.0f) }, br.x - tl.x,
+              dw::withAlpha (accent, 0.7f), label);
 }
 
 void ChannelStripView::drawSwitches (StripContext& strip)
@@ -603,7 +617,7 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
         if (! layout.panLabel.isEmpty())
         {
             const auto tl = strip.topLeft (layout.panLabel), br = strip.bottomRight (layout.panLabel);
-            dw::text (ctx, ctx.fonts->caption, ctx.s (8.0f), tl, br.x - tl.x, ctx.theme->textDim, "PAN");
+            dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.0f), tl, br.x - tl.x, ctx.theme->textDim, "PAN");
         }
         const auto tl = strip.topLeft (layout.panKnob), br = strip.bottomRight (layout.panKnob);
         const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
@@ -676,8 +690,11 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
         codec.parse = parseFader;
         auto readoutCtx = ctx;
         if (! live) readoutCtx.entry = nullptr;
+        dw::ValueEntryStyle style;
+        style.font = ctx.fonts->valueBold;
+        style.minFit = 0.4f;
         const auto r = dw::valueEntry (readoutCtx, "##faderValue", strip.topLeft (layout.faderValue),
-                                       strip.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec);
+                                       strip.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec, style);
         if (live && r.committed)
         {
             const float db = std::clamp (r.value, -100.0f, 12.0f);
@@ -702,6 +719,11 @@ void ChannelStripView::drawMeter (StripContext& strip)
             const float half = (br.x - tl.x - ctx.s (1.0f)) * 0.5f;
             dw::meter (ctx, tl, { tl.x + half, br.y }, shown.meterL.displayed, shown.meterL.peak);
             dw::meter (ctx, { br.x - half, tl.y }, br, shown.meterR.displayed, shown.meterR.peak);
+            const float captionY = tl.y - ctx.s (8.0f);
+            const float captionSize = ctx.s (7.5f);
+            static constexpr ImU32 kCaptionInk = IM_COL32 (0xa0, 0xa0, 0xa8, 0xff);
+            dw::text (ctx, ctx.fonts->captionBold, captionSize, { tl.x, captionY }, half, kCaptionInk, "L");
+            dw::text (ctx, ctx.fonts->captionBold, captionSize, { br.x - half, captionY }, half, kCaptionInk, "R");
         }
         else
         {
@@ -715,7 +737,7 @@ void ChannelStripView::drawMeter (StripContext& strip)
     if (! layout.peakReadout.isEmpty())
     {
         const auto tl = strip.topLeft (layout.peakReadout), br = strip.bottomRight (layout.peakReadout);
-        dw::text (ctx, ctx.fonts->value, ctx.s (9.0f), tl, br.x - tl.x, ctx.theme->textValue, shown.peakReadout.text);
+        dw::text (ctx, ctx.fonts->valueBold, ctx.s (9.0f), tl, br.x - tl.x, ctx.theme->textValue, shown.peakReadout.text);
         strip.note ("peak", layout.peakReadout);
     }
 }

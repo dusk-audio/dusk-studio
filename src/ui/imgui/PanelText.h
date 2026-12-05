@@ -11,8 +11,11 @@ namespace duskstudio::imgui
 // presentation forms panelText joins letters with. With `replacementMark` it bakes
 // U+FFFD too, which Dear ImGui then draws for a character the face lacks in place of
 // '?'. A view showing text from outside the app asks for it; other panels keep '?'.
+// With bold data the bold roles get faces of their own; without, they are the regular
+// faces.
 DuskWidgets::Fonts buildPanelFonts (ImFontAtlas& atlas, const void* ttfData, int ttfDataSize,
-                                    float scale, bool replacementMark);
+                                    float scale, bool replacementMark,
+                                    const void* boldTtfData = nullptr, int boldTtfDataSize = 0);
 
 // The face for a name a user typed or a device reported: track, region, take, session
 // and device names. The console faces bake Latin-1 alone; the text entry face bakes the

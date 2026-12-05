@@ -298,7 +298,7 @@ void MasterStripView::drawBody (MasterContext& master)
 
     const auto& r = master.layout.name;
     const auto ntl = master.topLeft (r), nbr = master.bottomRight (r);
-    dw::text (ctx, ctx.fonts->title, ctx.s (13.0f), { ntl.x, (ntl.y + nbr.y) * 0.5f - ctx.s (7.0f) }, nbr.x - ntl.x,
+    dw::text (ctx, ctx.fonts->titleBold, ctx.s (13.0f), { ntl.x, (ntl.y + nbr.y) * 0.5f - ctx.s (7.0f) }, nbr.x - ntl.x,
               IM_COL32 (255, 255, 255, 255), "MASTER");
 }
 
@@ -312,8 +312,11 @@ void MasterStripView::drawVu (MasterContext& master)
     reading.second = (shown.vuR.position + 1.0f) * 0.5f;
     reading.hasSecond = true;
     reading.peak = shown.vuPeakLit;
-    dw::needleMeter (master.ctx(), master.topLeft (r), master.bottomRight (r), reading, dw::consoleVuScale(),
-                     dw::consoleVuStyle());
+    // The scale's numbers are bold and its legend is not, as on the JUCE meter.
+    auto style = dw::consoleVuStyle();
+    style.font = master.ctx().fonts->captionBold;
+    style.legendFont = master.ctx().fonts->caption;
+    dw::needleMeter (master.ctx(), master.topLeft (r), master.bottomRight (r), reading, dw::consoleVuScale(), style);
     master.note ("vu", r);
 }
 
@@ -337,6 +340,7 @@ void MasterStripView::drawEq (MasterContext& master)
 
     dw::PillStyle style;
     style.framed = compact;
+    style.font = ctx.fonts->pillBold;
     const auto r = dw::modulePill (ctx, "##eqPill", master.topLeft (pill), master.bottomRight (pill), "EQ", on, 0, style);
     if (master.frame.interactive)
     {
@@ -365,7 +369,7 @@ void MasterStripView::drawEqKnob (MasterContext& master, int control)
     if (! cell.label.isEmpty())
     {
         const auto tl = master.topLeft (cell.label), br = master.bottomRight (cell.label);
-        dw::text (ctx, ctx.fonts->caption, ctx.s (8.5f), tl, br.x - tl.x, kCream, mastereq::caption (control));
+        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br.x - tl.x, kCream, mastereq::caption (control));
     }
 
     const float value = mastereq::knobValue (master.frame.session, control);
@@ -429,7 +433,7 @@ void MasterStripView::drawPlaceholder (MasterContext& master, MasterSlot slot)
     ctx.dl->AddRect (tl, br, dw::withAlpha (ink, 0.4f), ctx.s (3.0f), 0, ctx.s (0.8f));
     const auto& header = compact ? area : (comp ? layout.compHeader : layout.tapeHeader);
     const auto htl = master.topLeft (header), hbr = master.bottomRight (header);
-    dw::text (ctx, ctx.fonts->pill, ctx.s (10.5f), { htl.x, htl.y + ctx.s (2.0f) }, hbr.x - htl.x,
+    dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), { htl.x, htl.y + ctx.s (2.0f) }, hbr.x - htl.x,
               dw::withAlpha (ink, 0.7f), comp ? "COMP" : "TAPE");
     const char* group = comp ? "comp" : "tape";
     if (master.frame.interactive)
@@ -552,8 +556,13 @@ void MasterStripView::drawFader (MasterContext& master)
         codec.parse = parseFader;
         auto readoutCtx = ctx;
         if (! live) readoutCtx.entry = nullptr;
+        // The JUCE readout squeezes a long value to three quarters; this one sets it smaller.
+        dw::ValueEntryStyle style;
+        style.font = ctx.fonts->valueBold;
+        style.minFit = 0.75f;
         const auto r = dw::valueEntry (readoutCtx, "##faderValue", master.topLeft (layout.faderValue),
-                                       master.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec);
+                                       master.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec,
+                                       style);
         typing = typing || r.editing;
         if (live && r.committed)
         {
@@ -583,7 +592,7 @@ void MasterStripView::drawMeter (MasterContext& master)
     {
         const auto tl = master.topLeft (layout.peakReadout), br = master.bottomRight (layout.peakReadout);
         const float hold = std::max (shown.meterL.peak, shown.meterR.peak);
-        dw::text (ctx, ctx.fonts->value, ctx.s (9.0f), tl, br.x - tl.x, peakColour (hold), shown.peakReadout.text);
+        dw::text (ctx, ctx.fonts->valueBold, ctx.s (9.0f), tl, br.x - tl.x, peakColour (hold), shown.peakReadout.text);
         master.note ("peak", layout.peakReadout);
     }
 }

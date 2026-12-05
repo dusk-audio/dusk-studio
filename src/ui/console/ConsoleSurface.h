@@ -34,6 +34,7 @@ public:
 
     ImVec2 preferredSize() const override;
     bool wantsPlate() const override { return false; }
+    bool drawsBoldCaptions() const override { return true; }
     bool escapeDismisses() const override { return false; }
     // Every key goes on to the shell whole, the console's own bindings included.
     bool claimsShortcut (imgui::ShellShortcut) const override { return true; }

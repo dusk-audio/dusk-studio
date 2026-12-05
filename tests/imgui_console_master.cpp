@@ -73,6 +73,7 @@ public:
         ImFont* const font = io.Fonts->Fonts.front();
         fonts.caption = fonts.label = fonts.pill = fonts.band = font;
         fonts.title = fonts.value = fonts.valueLarge = fonts.textEntry = font;
+        fonts.captionBold = fonts.labelBold = fonts.pillBold = fonts.titleBold = fonts.valueBold = font;
     }
     virtual ~ImGuiRig() { ImGui::DestroyContext (context); }
 

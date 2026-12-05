@@ -1167,9 +1167,12 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
        #ifndef DGL_NO_SHARED_RESOURCES
         auto& io = ImGui::GetIO();
         io.Fonts->Clear();
+        const bool bold = view != nullptr && view->drawsBoldCaptions();
         fonts = buildPanelFonts (*io.Fonts, daf_resources::dejavusans_ttf,
                                  static_cast<int> (daf_resources::dejavusans_ttf_size), scale,
-                                 view != nullptr && view->marksMissingGlyphs());
+                                 view != nullptr && view->marksMissingGlyphs(),
+                                 bold ? daf_resources::dejavusans_bold_ttf : nullptr,
+                                 bold ? static_cast<int> (daf_resources::dejavusans_bold_ttf_size) : 0);
         fontFallback.reserve (*io.Fonts);
         // Reserved before the pack and filled in after, so a knob costs three quads
         // rather than the thousand vertices a drawn dome does.

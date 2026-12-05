@@ -11,8 +11,11 @@
 #include "ui/console/ConsoleModel.h"
 #include "ui/console/StripLayout.h"
 #include "ui/imgui/DuskTheme.h"
+#include "ui/imgui/PanelMeasure.h"
+#include "ui/imgui/PanelText.h"
 
 #include <DuskWidgets.hpp>
+#include <src/Resources.hpp>
 
 #include <algorithm>
 #include <memory>
@@ -60,6 +63,7 @@ public:
         ImFont* const font = io.Fonts->Fonts.front();
         fonts.caption = fonts.label = fonts.pill = fonts.band = font;
         fonts.title = fonts.value = fonts.valueLarge = fonts.textEntry = font;
+        fonts.captionBold = fonts.labelBold = fonts.pillBold = fonts.titleBold = fonts.valueBold = font;
 
         controller.emplace (*session, model, transport, [] { return 48000.0; });
         session->track (kTrack).strip.faderDb.store (kStartDb);
@@ -319,8 +323,8 @@ TEST_CASE ("Native channel strip: right clicks ask for one menu each", "[console
         CHECK (rig.insertItems == std::vector<std::pair<int, int>> { { kTrack, menus::kInsertRemove } });
         CHECK (first.menu.trigger (menus::kInsertLearnLastTouched));
         REQUIRE (rig.menus.size() == 2);
-        CHECK (rig.menus.back().x == first.x);
-        CHECK (rig.menus.back().y == first.y);
+        CHECK_THAT (rig.menus.back().x, WithinAbs (first.x, 1.0e-6));
+        CHECK_THAT (rig.menus.back().y, WithinAbs (first.y, 1.0e-6));
         CHECK (rig.insertItems.size() == 1);
     }
 }
@@ -393,6 +397,87 @@ TEST_CASE ("Native channel strip: a double-click on the name opens it for typing
     rig.frame();
     CHECK_FALSE (rig.view.capturesKeyboard());
     CHECK (named == std::vector<std::string> { "Snare" });
+}
+
+TEST_CASE ("Native channel strip: the name and the fader readout are set bold, as the JUCE strip sets them",
+           "[console][imgui]")
+{
+    StripRig rig;
+    auto& io = ImGui::GetIO();
+    io.Fonts->Clear();
+    rig.fonts = imgui::buildPanelFonts (*io.Fonts, daf_resources::dejavusans_ttf,
+                                        static_cast<int> (daf_resources::dejavusans_ttf_size), 1.0f, false,
+                                        daf_resources::dejavusans_bold_ttf,
+                                        static_cast<int> (daf_resources::dejavusans_bold_ttf_size));
+    REQUIRE (io.Fonts->Build());
+    io.Fonts->SetTexID (static_cast<ImTextureID> (1));
+    REQUIRE (rig.fonts.titleBold != rig.fonts.title);
+    CHECK (imgui::measuredBoldTextWidth ("BACKING VOCALS", 13.0f)
+           > imgui::measuredTextWidth ("BACKING VOCALS", 13.0f));
+    // A quad's first vertex identifies its glyph in the atlas.
+    const auto quad = [] (ImFont* face, ImWchar c) -> std::optional<std::pair<ImVec2, ImVec2>>
+    {
+        const auto* glyph = face->FindGlyphNoFallback (c);
+        REQUIRE (glyph != nullptr);
+        const auto* data = ImGui::GetDrawData();
+        const auto u0 = WithinAbs (glyph->U0, 1.0e-6);
+        const auto v0 = WithinAbs (glyph->V0, 1.0e-6);
+        for (int list = 0; list < data->CmdListsCount; ++list)
+        {
+            const auto& vertices = data->CmdLists[list]->VtxBuffer;
+            for (int i = 0; i + 3 < vertices.Size; ++i)
+                if (u0.match (vertices[i].uv.x) && v0.match (vertices[i].uv.y))
+                    return std::pair { vertices[i].pos, vertices[i + 2].pos };
+        }
+        return std::nullopt;
+    };
+
+    SECTION ("a short name and its fader level draw in the bold roles")
+    {
+        rig.session->track (kTrack).name = "KICK";
+        rig.frame();
+        CHECK (quad (rig.fonts.titleBold, 'K').has_value());
+        CHECK_FALSE (quad (rig.fonts.title, 'K').has_value());
+        CHECK (quad (rig.fonts.valueBold, '6').has_value());
+        CHECK_FALSE (quad (rig.fonts.value, '6').has_value());
+    }
+
+    SECTION ("a grouped stereo strip has room for its name, fader and meter labels")
+    {
+        rig.area.w = 120;
+        auto& track = rig.session->track (kTrack);
+        track.name = "Backing Vocals";
+        track.strip.faderGroupId.store (2);
+        auto& shown = rig.model.channel (kTrack);
+        shown.meterStereo = true;
+        shown.faderDb = -89.9f;
+        rig.frame();
+
+        const auto& name = rig.bounds.at ("track.2.name");
+        const auto ellipsis = quad (rig.fonts.titleBold, 0x2026);
+        REQUIRE (ellipsis.has_value());
+        CHECK (ellipsis->second.x <= static_cast<float> (name.right()));
+
+        const auto& value = rig.bounds.at ("track.2.fader.value");
+        REQUIRE (value.w <= 26);
+        const auto sign = quad (rig.fonts.valueBold, '-');
+        const auto unit = quad (rig.fonts.valueBold, 'B');
+        REQUIRE (sign.has_value());
+        REQUIRE (unit.has_value());
+        // Centring the text rounds its origin to the nearest pixel.
+        CHECK (sign->first.x >= static_cast<float> (value.x) - 0.5f);
+        CHECK (unit->second.x <= static_cast<float> (value.right()) + 0.5f);
+
+        CHECK (quad (rig.fonts.captionBold, 'L').has_value());
+        CHECK (quad (rig.fonts.captionBold, 'R').has_value());
+    }
+
+    SECTION ("a name outside the bold atlas uses the text entry face")
+    {
+        rig.session->track (kTrack).name = "\xd0\x96\xd1\x83\xd0\xba";
+        rig.frame();
+        CHECK (quad (rig.fonts.textEntry, 0x0416).has_value());
+    }
 }
 
 TEST_CASE ("Native strip: a fader prints DAF's scale less the labels a short fader has no room for",

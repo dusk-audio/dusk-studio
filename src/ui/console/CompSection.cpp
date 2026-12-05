@@ -3,6 +3,7 @@
 #include "CompFacePalette.h"
 #include "ConsoleMenus.h"
 #include "ValueText.h"
+#include "../imgui/PanelMeasure.h"
 #include "../../engine/CompModeMap.h"
 #include "../../session/MidiBindings.h"
 
@@ -64,7 +65,8 @@ void shade (ImDrawList* dl, int first, bool vertical, float start, float end, Im
 void fitted (const dw::Context& ctx, ImFont* font, float size, ImVec2 tl, ImVec2 br, ImU32 colour, const char* str,
              float minSquash, dw::Align align = dw::Align::centre)
 {
-    const float room = std::max (0.0f, br.x - tl.x);
+    const float room = br.x - tl.x;
+    if (font == nullptr || room <= 0.0f) return;
     const float width = font->CalcTextSizeA (size, FLT_MAX, 0.0f, str).x;
     float squash = 1.0f;
     if (width > room && width > 0.0f)
@@ -264,7 +266,7 @@ void paintNeedleMeter (const Pen& pen, const Box& bezel, CompressorFace face, bo
         const float length = caption != nullptr ? 3.1f : 1.7f;
         pen.line (p.x, p.y, p.x, p.y - length, scaleColour, 0.7f);
         if (caption != nullptr)
-            pen.text (pen.ctx.fonts->pill, tickFont, { p.x - 5.5f, p.y - 10.0f, 11.0f, 7.0f }, scaleColour, caption,
+            pen.text (pen.ctx.fonts->pillBold, tickFont, { p.x - 5.5f, p.y - 10.0f, 11.0f, 7.0f }, scaleColour, caption,
                       kDefaultSquash);
     };
     if (face == CompressorFace::bus)
@@ -282,7 +284,7 @@ void paintNeedleMeter (const Pen& pen, const Box& bezel, CompressorFace face, bo
         tick (0, "0"); tick (1, nullptr); tick (3, "+3");
     }
 
-    pen.text (pen.ctx.fonts->pill, 7.0f, { glass.x, pivot.y - 9.5f, glass.w, 7.0f }, rgba (colours.scale, 0.82f), "GR",
+    pen.text (pen.ctx.fonts->pillBold, 7.0f, { glass.x, pivot.y - 9.5f, glass.w, 7.0f }, rgba (colours.scale, 0.82f), "GR",
               kDefaultSquash);
 
     const auto needle = point (static_cast<float> (needleStep) / kCompNeedleSteps, 0.93f);
@@ -296,7 +298,7 @@ void paintJewels (const Pen& pen, const Box& plate, const Box& meter, const Box&
     const auto jewel = [&] (Box cell, const char* mark, bool active, std::uint32_t on, std::uint32_t off)
     {
         cell = cell.withSizeKeepingCentre (cell.w, 18.0f);
-        pen.text (pen.ctx.fonts->pill, 7.0f, cell.removeFromTop (8.0f), ink, mark, 0.55f);
+        pen.text (pen.ctx.fonts->pillBold, 7.0f, cell.removeFromTop (8.0f), ink, mark, 0.55f);
         const float cx = cell.centreX(), cy = cell.centreY();
         pen.disc (cx, cy, 2.85f + 0.65f, rgba (0xff191b17));
         pen.disc (cx, cy, 2.85f, rgba (active ? on : off));
@@ -325,7 +327,7 @@ void paintDigitalMeter (const Pen& pen, const Box& meter, bool bypassed, int ten
     auto inside = meter.reduced (2.0f, 2.0f);
     auto digits = inside.removeFromTop (inside.h - 3.0f);
     const auto colour = rgba (bypassed ? 0xffa5ada2 : 0xfff6f3e5);
-    auto* font = pen.ctx.fonts->pill;
+    auto* font = pen.ctx.fonts->pillBold;
     if (digits.w >= 38.0f)
         pen.text (font, 8.0f, digits.removeFromLeft (12.0f), colour, "GR", kDefaultSquash, dw::Align::left);
     char reading[24];
@@ -505,7 +507,7 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
     // Centred on the whole header, kept inside the label half.
     const float shift = bounds.centreX() - labelSpace.centreX();
     const Box label = Box { labelSpace.x + shift, labelSpace.y, labelSpace.w, labelSpace.h }.reduced (std::abs (shift), 0.0f);
-    pen.text (ctx.fonts->pill, stacked && r.w < 40 ? 8.0f : 10.5f, label, rgba (colours.ink), colours.title,
+    pen.text (ctx.fonts->pillBold, stacked && r.w < 40 ? 8.0f : 10.5f, label, rgba (colours.ink), colours.title,
               stacked ? 0.55f : kDefaultSquash);
 
     strip.note ("comp.enabled", Rect { r.x, r.y, static_cast<int> (indicatorWidth), r.h });
@@ -533,7 +535,7 @@ void drawCaption (Strip& strip, const Face& face, const Control& control)
 {
     const auto pen = penFor (strip);
     const auto ink = rgba (compFaceColours (face.face).ink);
-    auto* font = strip.ctx().fonts->pill;
+    auto* font = strip.ctx().fonts->pillBold;
     const auto label = Box (control.cell->label).reduced (1.0f, 0.0f);
     if (control.param != CompParamId::OptoPeakReduction)
     {
@@ -544,12 +546,16 @@ void drawCaption (Strip& strip, const Face& face, const Control& control)
     const auto squashed = [&] (const Box& b, const char* str)
     {
         const auto tl = pen.tl (b), br = pen.br (b);
+        const float room = br.x - tl.x;
+        if (font == nullptr || room <= 0.0f) return;
         const float size = pen.s (face.captionSize);
+        const float width = font->CalcTextSizeA (size, FLT_MAX, 0.0f, str).x;
+        const float squash = width > room ? std::min (face.wrapSquash, room / width) : face.wrapSquash;
         const float centre = (tl.x + br.x) * 0.5f;
         const int first = strip.ctx().dl->VtxBuffer.Size;
         dw::text (strip.ctx(), font, size, { tl.x, (tl.y + br.y - size) * 0.5f }, br.x - tl.x, ink, str);
         for (int i = first; i < strip.ctx().dl->VtxBuffer.Size; ++i)
-            strip.ctx().dl->VtxBuffer[i].pos.x = centre + (strip.ctx().dl->VtxBuffer[i].pos.x - centre) * face.wrapSquash;
+            strip.ctx().dl->VtxBuffer[i].pos.x = centre + (strip.ctx().dl->VtxBuffer[i].pos.x - centre) * squash;
     };
     if (! face.wraps)
     {
@@ -626,7 +632,7 @@ void drawRatio (Strip& strip, const Face& face, const char* name)
     auto& ctx = strip.ctx();
     const auto pen = penFor (strip);
     const auto colours = compFaceColours (face.face);
-    pen.text (ctx.fonts->pill, face.captionSize, Box (face.ratio->label).reduced (1.0f, 0.0f), rgba (colours.ink),
+    pen.text (ctx.fonts->pillBold, face.captionSize, Box (face.ratio->label).reduced (1.0f, 0.0f), rgba (colours.ink),
               face.ratioCaption, 0.55f, dw::Align::left);
 
     static constexpr const char* kFet[] { "4:1", "8:1", "12:1", "20:1", "ALL" };
@@ -644,7 +650,7 @@ void drawRatio (Strip& strip, const Face& face, const char* name)
         const auto keycap = Box { bank.x + static_cast<float> (i) * cellWidth, bank.y, cellWidth, bank.h }.reduced (0.6f, 0.5f);
         pen.fill (keycap, rgba (on ? 0xffe7dfc4 : 0xff353b34), 0.8f);
         const char* caption = count == 3 ? kBus[i] : cellWidth < 20.0f ? kFetCompact[i] : kFet[i];
-        pen.text (ctx.fonts->pill, 8.5f, keycap, rgba (on ? 0xff242720 : 0xfff0ecde), caption, 0.55f);
+        pen.text (ctx.fonts->pillBold, 8.5f, keycap, rgba (on ? 0xff242720 : 0xfff0ecde), caption, 0.55f);
     }
 
     const std::string id = std::string ("##comp.") + name;
@@ -689,7 +695,7 @@ void drawLimit (Strip& strip, const Face& face)
     const float slotLeft = std::round (slot.x), slotRight = std::round (slot.right());
     const auto legend = [&] (const char* str, const Box& area, bool selectedSide)
     {
-        pen.text (ctx.fonts->pill, 8.5f, area.reduced (2.0f, 0.0f), rgba (selectedSide ? 0xff20231e : 0xff464a44), str, 0.6f);
+        pen.text (ctx.fonts->pillBold, 8.5f, area.reduced (2.0f, 0.0f), rgba (selectedSide ? 0xff20231e : 0xff464a44), str, 0.6f);
     };
     legend ("COMPRESS", { bounds.x, bounds.y, slotLeft - bounds.x, bounds.h }, ! limit);
     legend ("LIMIT", { slotRight, bounds.y, bounds.right() - slotRight, bounds.h }, limit);
@@ -719,7 +725,7 @@ void drawColumn (Strip& strip, const Face& face, ColumnGesture& gesture)
     if (captioned && bar.w > 4.0f)
     {
         const float captionWidth = std::max (bar.w + 2.0f, 16.0f);
-        pen.text (ctx.fonts->pill, 8.0f, { bar.centreX() - captionWidth * 0.5f, meter.y, captionWidth, 9.0f },
+        pen.text (ctx.fonts->pillBold, 8.0f, { bar.centreX() - captionWidth * 0.5f, meter.y, captionWidth, 9.0f },
                   rgba (kGrCaption), "GR", kDefaultSquash);
     }
 
@@ -895,6 +901,8 @@ void outputControls (Face& face, const Layout& layout)
 
 void CompSection::layoutInput (ChannelLayoutInput& input) const
 {
+    static const float peakReductionWidth = imgui::measuredBoldTextWidth ("PEAK REDUCTION", 9.0f);
+    static const float reductionWidth = imgui::measuredBoldTextWidth ("REDUCTION", 9.0f);
     input.peakReductionWidth = peakReductionWidth;
     input.reductionWidth = reductionWidth;
 }
@@ -904,9 +912,6 @@ void CompSection::draw (StripContext& strip)
     const auto& layout = strip.layout;
     const auto& source = strip.frame.session.track (strip.track).strip;
     const auto& shown = strip.frame.model.channel (strip.track);
-    auto* font = strip.ctx().fonts->pill;
-    peakReductionWidth = font->CalcTextSizeA (9.0f, FLT_MAX, 0.0f, "PEAK REDUCTION").x;
-    reductionWidth = font->CalcTextSizeA (9.0f, FLT_MAX, 0.0f, "REDUCTION").x;
 
     Face face;
     face.face = shown.compFace;
@@ -977,7 +982,6 @@ void CompSection::stamp (imgui::StampHash& hash, const Session& session, const C
     foldDisplay (hash, model.compact(), shown.compBypassed, shown.grTenths, shown.needleStep, shown.grColumn);
     if (! model.compact())
         hash.add (shown.vcaAboveThreshold.has_value()).add (shown.vcaAboveThreshold.value_or (false));
-    hash.add (peakReductionWidth).add (reductionWidth);
 }
 
 void BusCompSection::draw (BusContext& bus)

@@ -25,6 +25,7 @@ public:
     void draw (DuskWidgets::Context& ctx, ImVec2 origin, ImVec2 size) override;
     bool wantsPlate() const override { return false; }
     bool marksMissingGlyphs() const override { return true; }
+    bool drawsBoldCaptions() const override { return true; }
     bool escapeDismisses() const override { return false; }
     std::optional<std::uint64_t> liveStamp() override;
 

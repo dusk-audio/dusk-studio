@@ -18,8 +18,10 @@
 #include "ui/console/MasterStripView.h"
 #include "ui/console/StripLayout.h"
 #include "ui/imgui/DuskTheme.h"
+#include "ui/imgui/PanelText.h"
 
 #include <DuskWidgets.hpp>
+#include <src/Resources.hpp>
 
 #include <cmath>
 #include <cstdio>
@@ -63,6 +65,7 @@ public:
         ImFont* const font = io.Fonts->Fonts.front();
         fonts.caption = fonts.label = fonts.pill = fonts.band = font;
         fonts.title = fonts.value = fonts.valueLarge = fonts.textEntry = font;
+        fonts.captionBold = fonts.labelBold = fonts.pillBold = fonts.titleBold = fonts.valueBold = font;
 
         model.userCompact = compact;
         controller.emplace (*session, model, transport, [] { return 48000.0; });
@@ -309,6 +312,51 @@ TEST_CASE ("Native COMP faces: every control drawn is a console semantics node, 
     REQUIRE (key.has_value());
     CHECK (key->valueText == "Track 1");
     CHECK (offers (key->actions, Action::showMenu));
+}
+
+TEST_CASE ("Native COMP faces: ratio keys and GR captions use the bold face", "[console][imgui][comp]")
+{
+    CompRig rig;
+    auto& io = ImGui::GetIO();
+    io.Fonts->Clear();
+    rig.fonts = imgui::buildPanelFonts (*io.Fonts, daf_resources::dejavusans_ttf,
+                                        static_cast<int> (daf_resources::dejavusans_ttf_size), 1.0f, false,
+                                        daf_resources::dejavusans_bold_ttf,
+                                        static_cast<int> (daf_resources::dejavusans_bold_ttf_size));
+    REQUIRE (io.Fonts->Build());
+    io.Fonts->SetTexID (static_cast<ImTextureID> (1));
+    rig.strip().compMode.store (comp::kFetMode);
+    rig.frame();
+
+    const auto drewIn = [] (ImFont* font, ImWchar code, const Rect& bounds)
+    {
+        const auto* glyph = font->FindGlyphNoFallback (code);
+        REQUIRE (glyph != nullptr);
+        const auto u0 = WithinAbs (glyph->U0, 1.0e-6);
+        const auto v0 = WithinAbs (glyph->V0, 1.0e-6);
+        const auto* data = ImGui::GetDrawData();
+        for (int list = 0; list < data->CmdListsCount; ++list)
+            for (const auto& vertex : data->CmdLists[list]->VtxBuffer)
+                if (u0.match (vertex.uv.x) && v0.match (vertex.uv.y)
+                    && vertex.pos.x >= static_cast<float> (bounds.x)
+                    && vertex.pos.x < static_cast<float> (bounds.right())
+                    && vertex.pos.y >= static_cast<float> (bounds.y)
+                    && vertex.pos.y < static_cast<float> (bounds.bottom()))
+                    return true;
+        return false;
+    };
+
+    for (const auto& prefix : { kTrackPrefix, kBusPrefix, std::string ("master.") })
+    {
+        INFO (prefix);
+        const auto ratio = rig.boundsOf (prefix + (prefix == kTrackPrefix ? "comp.fetRatio" : "comp.ratio"));
+        CHECK (drewIn (rig.fonts.pillBold, '4', ratio));
+        CHECK_FALSE (drewIn (rig.fonts.pill, '4', ratio));
+        const auto gr = rig.boundsOf (prefix + "gr").withHeight (9).expanded (4, 0);
+        CHECK (drewIn (rig.fonts.pillBold, 'G', gr));
+        CHECK (drewIn (rig.fonts.pillBold, 'R', gr));
+        CHECK_FALSE (drewIn (rig.fonts.pill, 'G', gr));
+    }
 }
 
 TEST_CASE ("Native COMP faces: a knob engages the channel compressor, the threshold's reset does not",

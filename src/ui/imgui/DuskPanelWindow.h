@@ -128,6 +128,11 @@ public:
     // atlas is built.
     virtual bool marksMissingGlyphs() const { return false; }
 
+    // True for a view that sets captions in the bold roles, which then get faces of
+    // their own. Read when the atlas is built; any other view's bold roles are its
+    // regular faces, so its atlas does not carry five faces it never draws.
+    virtual bool drawsBoldCaptions() const { return false; }
+
     // The names the last whole frame drew: track, region, take and session names.
     virtual GlyphTally nameGlyphsForScenario() const { return {}; }
 

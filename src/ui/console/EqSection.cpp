@@ -253,6 +253,7 @@ void EqSection::drawHeader (StripContext& strip)
     {
         dw::PillStyle style;
         style.framed = pill;
+        style.font = ctx.fonts->pillBold;
         const bool on = source.eqEnabled.load (kRelaxed);
         const auto r = dw::modulePill (ctx, "##eqHeader", strip.topLeft (header), strip.bottomRight (header), "EQ", on, 0,
                                        style);
@@ -341,7 +342,7 @@ void EqSection::drawTypeRow (StripContext& strip)
                           : layout.eqTypeLabels == EqTypeLabels::shortForm ? button.shortForm : button.letter;
         const bool stacked = cell.w < 17;
         const float size = ctx.s (stacked ? 8.5f : 10.0f);
-        const auto extent = ctx.fonts->pill->CalcTextSizeA (size, FLT_MAX, 0.0f, label);
+        const auto extent = ctx.fonts->pillBold->CalcTextSizeA (size, FLT_MAX, 0.0f, label);
         const float lampSpan = stacked ? 0.0f : ctx.s (9.0f);
         const float width = std::min (br.x - tl.x - ctx.s (2.0f), extent.x + lampSpan + ctx.s (3.0f));
         const float left = (tl.x + br.x - width) * 0.5f;
@@ -353,9 +354,9 @@ void EqSection::drawTypeRow (StripContext& strip)
         else ctx.dl->AddCircle (lamp, ctx.s (2.5f), lampColour, 12, ctx.s (0.8f));
         const ImU32 ink = rgba (selected ? 0xfff3f5e9 : 0xffadb7a9);
         if (stacked)
-            fittedText (ctx, ctx.fonts->pill, size, { tl.x, tl.y + ctx.s (6.0f) }, br, ink, label);
+            fittedText (ctx, ctx.fonts->pillBold, size, { tl.x, tl.y + ctx.s (6.0f) }, br, ink, label);
         else
-            dw::text (ctx, ctx.fonts->pill, size, { left + lampSpan, middle - size * 0.5f }, width - lampSpan, ink,
+            dw::text (ctx, ctx.fonts->pillBold, size, { left + lampSpan, middle - size * 0.5f }, width - lampSpan, ink,
                       label, dw::Align::left);
         strip.note (button.control, cell);
     }
@@ -493,7 +494,7 @@ void EqSection::drawBands (StripContext& strip)
             dw::hitArea (ctx, id.c_str(), tl, br);
             if (live && ImGui::IsItemClicked (ImGuiMouseButton_Left)) selectBand (i);
         }
-        fittedText (ctx, ctx.fonts->pill, ctx.s (10.0f), tl, br, dw::brighter (colour, 0.2f), kBandNames[i]);
+        fittedText (ctx, ctx.fonts->pillBold, ctx.s (10.0f), tl, br, dw::brighter (colour, 0.2f), kBandNames[i]);
     }
 
     for (std::size_t axis = 0; axis < layout.eqLegend.size(); ++axis)

@@ -4,6 +4,7 @@
 #include "ConsoleParameters.h"
 #include "ValueText.h"
 #include "../imgui/DuskTheme.h"
+#include "../imgui/PanelText.h"
 #include "../../foundation/Text.h"
 #include "../../session/MidiBindings.h"
 
@@ -304,8 +305,20 @@ void BusStripView::drawName (BusContext& bus)
     }
     else
     {
-        dw::text (ctx, ctx.fonts->title, ctx.s (12.0f), { tl.x, (tl.y + br.y) * 0.5f - ctx.s (6.5f) }, br.x - tl.x,
-                  IM_COL32 (255, 255, 255, 255), session.bus (index).name.c_str());
+        static constexpr const char* kEllipsis = "\xe2\x80\xa6";
+        const auto& name = session.bus (index).name;
+        const float size = ctx.s (12.0f), width = br.x - tl.x;
+        auto* font = ctx.fonts->titleBold;
+        auto shown = imgui::panelText (name, font, size, width, kEllipsis);
+        imgui::GlyphTally glyphs;
+        glyphs.add (font, shown);
+        if (glyphs.missing > 0)
+        {
+            font = imgui::nameFace (*ctx.fonts);
+            shown = imgui::panelText (name, font, size, width, kEllipsis);
+        }
+        dw::text (ctx, font, size, { tl.x, (tl.y + br.y) * 0.5f - ctx.s (6.5f) }, width,
+                  IM_COL32 (255, 255, 255, 255), shown.c_str());
         if (bus.frame.interactive)
         {
             dw::hitArea (ctx, "##name", tl, br);
@@ -328,7 +341,11 @@ void BusStripView::drawVu (BusContext& bus)
     reading.second = (shown.vuR.position + 1.0f) * 0.5f;
     reading.hasSecond = true;
     reading.peak = shown.vuPeakLit;
-    dw::needleMeter (bus.ctx(), bus.topLeft (r), bus.bottomRight (r), reading, dw::consoleVuScale(), dw::consoleVuStyle());
+    // The scale's numbers are bold and its legend is not, as on the JUCE meter.
+    auto style = dw::consoleVuStyle();
+    style.font = bus.ctx().fonts->captionBold;
+    style.legendFont = bus.ctx().fonts->caption;
+    dw::needleMeter (bus.ctx(), bus.topLeft (r), bus.bottomRight (r), reading, dw::consoleVuScale(), style);
     bus.note ("vu", r);
 }
 
@@ -353,6 +370,7 @@ void BusStripView::drawEq (BusContext& bus)
 
     dw::PillStyle style;
     style.framed = compact;
+    style.font = ctx.fonts->pillBold;
     const auto r = dw::modulePill (ctx, "##eqPill", bus.topLeft (pill), bus.bottomRight (pill), "EQ", on, 0, style);
     if (bus.frame.interactive)
     {
@@ -382,7 +400,7 @@ void BusStripView::drawEqKnob (BusContext& bus, int knob)
     if (! cell.label.isEmpty())
     {
         const auto tl = bus.topLeft (cell.label), br = bus.bottomRight (cell.label);
-        dw::text (ctx, ctx.fonts->caption, ctx.s (8.5f), { tl.x, tl.y }, br.x - tl.x, colour, kKnobCaptions[knob]);
+        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), { tl.x, tl.y }, br.x - tl.x, colour, kKnobCaptions[knob]);
     }
 
     const auto& range = knob == buseq::hpf ? buseq::hpfRange() : buseq::gainRange();
@@ -449,7 +467,7 @@ void BusStripView::drawComp (BusContext& bus)
     ctx.dl->AddRect (tl, br, dw::withAlpha (palette.compGold, 0.4f), ctx.s (3.0f), 0, ctx.s (0.8f));
     const auto& header = compact ? area : layout.compHeader;
     const auto htl = bus.topLeft (header), hbr = bus.bottomRight (header);
-    dw::text (ctx, ctx.fonts->pill, ctx.s (10.5f), { htl.x, htl.y + ctx.s (2.0f) }, hbr.x - htl.x,
+    dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), { htl.x, htl.y + ctx.s (2.0f) }, hbr.x - htl.x,
               dw::withAlpha (palette.compGold, 0.7f), "COMP");
     if (bus.frame.interactive)
     {
@@ -530,7 +548,7 @@ void BusStripView::drawPanAndFader (BusContext& bus)
     if (! layout.panLabel.isEmpty())
     {
         const auto tl = bus.topLeft (layout.panLabel), br = bus.bottomRight (layout.panLabel);
-        dw::text (ctx, ctx.fonts->pill, ctx.s (10.5f), tl, br.x - tl.x, palette.panRed, "PAN");
+        dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), tl, br.x - tl.x, palette.panRed, "PAN");
     }
     if (! layout.panKnob.isEmpty())
     {
@@ -606,8 +624,11 @@ void BusStripView::drawPanAndFader (BusContext& bus)
         codec.parse = parseFader;
         auto readoutCtx = ctx;
         if (! live) readoutCtx.entry = nullptr;
+        dw::ValueEntryStyle style;
+        style.font = ctx.fonts->valueBold;
+        style.minFit = 0.4f;
         const auto r = dw::valueEntry (readoutCtx, "##faderValue", bus.topLeft (layout.faderValue),
-                                       bus.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec);
+                                       bus.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec, style);
         typing = typing || r.editing;
         if (live && r.committed)
         {
@@ -637,7 +658,7 @@ void BusStripView::drawMeter (BusContext& bus)
     {
         const auto tl = bus.topLeft (layout.peakReadout), br = bus.bottomRight (layout.peakReadout);
         const float hold = std::max (shown.meterL.peak, shown.meterR.peak);
-        dw::text (ctx, ctx.fonts->value, ctx.s (9.0f), tl, br.x - tl.x, peakColour (hold), shown.peakReadout.text);
+        dw::text (ctx, ctx.fonts->valueBold, ctx.s (9.0f), tl, br.x - tl.x, peakColour (hold), shown.peakReadout.text);
         bus.note ("peak", layout.peakReadout);
     }
 }

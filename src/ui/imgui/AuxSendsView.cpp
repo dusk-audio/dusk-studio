@@ -74,7 +74,7 @@ void AuxSendsView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
     const auto at = [origin, scale] (float x, float y) { return ImVec2 { origin.x + x * scale, origin.y + y * scale }; };
     const float width = size.x / scale, height = size.y / scale;
 
-    sends::fittedText (ctx, ctx.fonts->title, ctx.s (12.0f), at (kInset, kInset), at (width - kInset, kInset + kTitleHeight),
+    sends::fittedText (ctx, ctx.fonts->titleBold, ctx.s (12.0f), at (kInset, kInset), at (width - kInset, kInset + kTitleHeight),
                        kTitleColour, session.track (trackIndex).name.c_str());
 
     const float top = kInset + kTitleHeight + kTitleGap;
@@ -129,7 +129,7 @@ void AuxSendsView::drawColumn (dw::Context& ctx, int send, const Column& column)
     }
     else
     {
-        sends::fittedText (ctx, ctx.fonts->label, ctx.s (11.0f), column.nameTl, column.nameBr,
+        sends::fittedText (ctx, ctx.fonts->labelBold, ctx.s (11.0f), column.nameTl, column.nameBr,
                            sends::captionColour (send), session.auxLane (send).name.c_str());
         dw::hitArea (ctx, "##name", column.nameTl, column.nameBr);
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked (ImGuiMouseButton_Left)) startRename (send);
@@ -173,7 +173,8 @@ void AuxSendsView::drawColumn (dw::Context& ctx, int send, const Column& column)
     dw::ValueCodec codec;
     codec.parse = sends::parseTyped;
     dw::ValueEntryStyle entryStyle;
-    entryStyle.font = ctx.fonts->label;
+    entryStyle.font = ctx.fonts->labelBold;
+    entryStyle.minFit = 0.5f;
     entryStyle.colour = IM_COL32 (0xd8, 0xd8, 0xd8, 0xff);
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;

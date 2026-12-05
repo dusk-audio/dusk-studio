@@ -13,9 +13,12 @@
 #include "ui/console/StripLayout.h"
 #include "ui/imgui/AuxSendsView.h"
 #include "ui/imgui/DuskTheme.h"
+#include "ui/imgui/PanelText.h"
 
 #include <DuskWidgets.hpp>
+#include <src/Resources.hpp>
 
+#include <cfloat>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -65,6 +68,7 @@ public:
         ImFont* const font = io.Fonts->Fonts.front();
         fonts.caption = fonts.label = fonts.pill = fonts.band = font;
         fonts.title = fonts.value = fonts.valueLarge = fonts.textEntry = font;
+        fonts.captionBold = fonts.labelBold = fonts.pillBold = fonts.titleBold = fonts.valueBold = font;
     }
     virtual ~ImGuiRig() { ImGui::DestroyContext (context); }
 
@@ -278,6 +282,68 @@ TEST_CASE ("Native sends: the row's controls are in the registry, the knobs stag
         CHECK (rig.has ("aux.enabled"));
         CHECK (rig.has ("aux.editor"));
         CHECK_FALSE (rig.has ("aux.send1"));
+    }
+    SECTION ("names and PRE values fit their narrow send cells")
+    {
+        SendsRig narrow;
+        narrow.area.w = 146;
+        auto& io = ImGui::GetIO();
+        io.Fonts->Clear();
+        narrow.fonts = imgui::buildPanelFonts (*io.Fonts, daf_resources::dejavusans_ttf,
+                                               static_cast<int> (daf_resources::dejavusans_ttf_size), 1.0f, false,
+                                               daf_resources::dejavusans_bold_ttf,
+                                               static_cast<int> (daf_resources::dejavusans_bold_ttf_size));
+        REQUIRE (io.Fonts->Build());
+        io.Fonts->SetTexID (static_cast<ImTextureID> (1));
+        auto& strip = narrow.session->track (kTrack).strip;
+        for (std::size_t send = 0; send < P::kNumAuxSends; ++send)
+        {
+            strip.auxSendDb[send].store (-9.9f);
+            strip.auxSendPreFader[send].store (true);
+        }
+        auto& name = narrow.session->auxLane (0).name;
+        name.assign (sends::kAuxNameMaxChars, 'W');
+        narrow.frame();
+
+        auto* const font = narrow.fonts.labelBold;
+        const auto extentOf = [] (ImFont* face, ImWchar c, ImU32 colour) -> std::optional<std::pair<float, float>>
+        {
+            const auto* glyph = face->FindGlyphNoFallback (c);
+            REQUIRE (glyph != nullptr);
+            const auto u0 = WithinAbs (glyph->U0, 1.0e-6);
+            const auto v0 = WithinAbs (glyph->V0, 1.0e-6);
+            const auto* data = ImGui::GetDrawData();
+            for (int list = 0; list < data->CmdListsCount; ++list)
+            {
+                const auto& vertices = data->CmdLists[list]->VtxBuffer;
+                for (int i = 0; i + 3 < vertices.Size; ++i)
+                    if (vertices[i].col == colour && u0.match (vertices[i].uv.x) && v0.match (vertices[i].uv.y))
+                        return std::pair { vertices[i].pos.x, vertices[i + 2].pos.x };
+            }
+            return std::nullopt;
+        };
+        for (int send = 0; send < P::kNumAuxSends; ++send)
+        {
+            INFO (send);
+            const auto cell = narrow.bound ("aux.send" + std::to_string (send + 1) + ".value");
+            REQUIRE (font->CalcTextSizeA (9.0f, FLT_MAX, 0.0f, "-9.9 PRE").x > static_cast<float> (cell.w));
+            const auto start = extentOf (font, '-', sends::captionColour (send));
+            const auto end = extentOf (font, 'E', sends::captionColour (send));
+            REQUIRE (start.has_value());
+            REQUIRE (end.has_value());
+            CHECK (start->first >= static_cast<float> (cell.x) - 0.5f);
+            CHECK (end->second <= static_cast<float> (cell.right()) + 0.5f);
+        }
+
+        const auto nameCell = narrow.bound ("aux.send1.name");
+        auto* const caption = narrow.fonts.captionBold;
+        REQUIRE (caption->CalcTextSizeA (4.25f, FLT_MAX, 0.0f, name.c_str()).x > static_cast<float> (nameCell.w));
+        const auto firstLetter = extentOf (caption, 'W', sends::captionColour (0));
+        const auto ellipsis = extentOf (caption, 0x2026, sends::captionColour (0));
+        REQUIRE (firstLetter.has_value());
+        REQUIRE (ellipsis.has_value());
+        CHECK (firstLetter->first >= static_cast<float> (nameCell.x) - 0.5f);
+        CHECK (ellipsis->second <= static_cast<float> (nameCell.right()) + 0.5f);
     }
 }
 

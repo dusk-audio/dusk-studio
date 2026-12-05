@@ -23,6 +23,7 @@ public:
     BusEqView (const Session& session, int bus, BusEqActions actions);
 
     ImVec2 preferredSize() const override { return { 380.0f, 154.0f }; }
+    bool drawsBoldCaptions() const override { return true; }
     void draw (DuskWidgets::Context& ctx, ImVec2 origin, ImVec2 size) override;
     float dimAlpha() const override { return 0.82f; }
     std::optional<std::uint64_t> liveStamp() override;

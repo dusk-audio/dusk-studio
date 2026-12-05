@@ -13,10 +13,13 @@
 #include "ui/console/StripLayout.h"
 #include "ui/imgui/BusEqView.h"
 #include "ui/imgui/DuskTheme.h"
+#include "ui/imgui/PanelText.h"
 
 #include <DuskWidgets.hpp>
+#include <src/Resources.hpp>
 
 #include <algorithm>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <memory>
@@ -63,6 +66,7 @@ public:
         ImFont* const font = io.Fonts->Fonts.front();
         fonts.caption = fonts.label = fonts.pill = fonts.band = font;
         fonts.title = fonts.value = fonts.valueLarge = fonts.textEntry = font;
+        fonts.captionBold = fonts.labelBold = fonts.pillBold = fonts.titleBold = fonts.valueBold = font;
     }
     virtual ~ImGuiRig() { ImGui::DestroyContext (context); }
 
@@ -715,6 +719,49 @@ TEST_CASE ("Bus EQ panel: the switch and four knobs write the bus's tone EQ", "[
         CHECK (rig.session->bus (kBus).strip.eqEnabled.load());
         rig.click (rig.centreOf ("enable"));
         CHECK_FALSE (rig.session->bus (kBus).strip.eqEnabled.load());
+    }
+    SECTION ("a wide bus name fits between the reserved header areas")
+    {
+        auto& atlas = *ImGui::GetIO().Fonts;
+        atlas.Clear();
+        rig.fonts = imgui::buildPanelFonts (atlas, daf_resources::dejavusans_ttf,
+                                           static_cast<int> (daf_resources::dejavusans_ttf_size), 1.0f, false,
+                                           daf_resources::dejavusans_bold_ttf,
+                                           static_cast<int> (daf_resources::dejavusans_bold_ttf_size));
+        REQUIRE (atlas.Build());
+        atlas.SetTexID (static_cast<ImTextureID> (1));
+        auto& name = rig.session->bus (kBus).name;
+        name.assign (22, 'W');
+        rig.frame();
+
+        REQUIRE (rig.view->controlRectForScenario ("enable", min, max));
+        static constexpr float kPanelX = 20.0f;
+        const float right = min.x;
+        const float left = 2.0f * kPanelX + rig.view->preferredSize().x - right;
+        REQUIRE (rig.fonts.title->CalcTextSizeA (12.0f, FLT_MAX, 0.0f, name.c_str()).x < right - left);
+        REQUIRE (rig.fonts.titleBold->CalcTextSizeA (12.0f, FLT_MAX, 0.0f, name.c_str()).x > right - left);
+
+        for (ImWchar code : { static_cast<ImWchar> ('W'), static_cast<ImWchar> (0x2026) })
+        {
+            const auto* glyph = rig.fonts.titleBold->FindGlyphNoFallback (code);
+            REQUIRE (glyph != nullptr);
+            const auto u0 = WithinAbs (glyph->U0, 1.0e-6);
+            const auto v0 = WithinAbs (glyph->V0, 1.0e-6);
+            bool seen = false;
+            const auto* data = ImGui::GetDrawData();
+            for (int list = 0; list < data->CmdListsCount; ++list)
+            {
+                const auto& vertices = data->CmdLists[list]->VtxBuffer;
+                for (int i = 0; i + 3 < vertices.Size; ++i)
+                {
+                    if (! u0.match (vertices[i].uv.x) || ! v0.match (vertices[i].uv.y)) continue;
+                    seen = true;
+                    CHECK (vertices[i].pos.x >= left - 0.5f);
+                    CHECK (vertices[i + 2].pos.x <= right + 0.5f);
+                }
+            }
+            CHECK (seen);
+        }
     }
     SECTION ("the stamp follows a rename and a band")
     {

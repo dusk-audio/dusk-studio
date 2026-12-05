@@ -363,6 +363,10 @@ DAF / DGL and widgets (Dusk Audio Framework graphics layer — backs the native 
                                dgl/src/resources/LICENSE-DejaVuSans.ttf.txt.
                                The .ttf is embedded verbatim as a byte array by
                                dgl/src/Resources.cpp, so it ships in the binary.
+               - DejaVu Sans Bold  the same licence, same DejaVu 2.34 release;
+                               dgl/src/resources/LICENSE-DejaVuSans-Bold.ttf.txt.
+                               Embedded verbatim by dgl/src/ResourcesBold.cpp,
+                               so it ships in the binary.
                - Khronos GL headers  MIT  dgl/src/khronos/ (glext.h,
                                khrplatform.h — The Khronos Group Inc.,
                                2013-2026 and 2008-2018 respectively; on the
@@ -4588,9 +4592,11 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 --------------------------------------------------------------------------------
-DejaVu Sans — Bitstream Vera Fonts License and Arev Fonts License
-dgl/src/resources/LICENSE-DejaVuSans.ttf.txt at dusk-audio/DAF rev
-@DAF_REV@
+DejaVu Sans and DejaVu Sans Bold — Bitstream Vera Fonts License and Arev
+Fonts License
+dgl/src/resources/LICENSE-DejaVuSans.ttf.txt and
+dgl/src/resources/LICENSE-DejaVuSans-Bold.ttf.txt (the same text) at
+dusk-audio/DAF rev @DAF_REV@
 --------------------------------------------------------------------------------
 
 Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.

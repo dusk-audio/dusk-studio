@@ -8,6 +8,7 @@
 #include <src/Resources.hpp>
 
 #include <string>
+#include <utility>
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -160,6 +161,51 @@ TEST_CASE ("The name face bakes every Arabic form names are joined with", "[imgu
             CHECK ((nameFace (fonts)->FindGlyphNoFallback (0xfffd) != nullptr) == replacementMark);
             CHECK (atlas.TexWidth * atlas.TexHeight <= unjoined.TexWidth * unjoined.TexHeight * 2);
         }
+}
+
+TEST_CASE ("Panel bold roles get DejaVu Sans Bold faces only when the bold data is given", "[imgui][console]")
+{
+    for (const float scale : { 1.0f, 2.0f })
+    {
+        CAPTURE (scale);
+        ImFontAtlas regularAtlas, boldAtlas;
+        const auto regular = bakePanelFonts (regularAtlas, scale, true);
+        CHECK (regular.captionBold == regular.caption);
+        CHECK (regular.labelBold == regular.label);
+        CHECK (regular.pillBold == regular.pill);
+        CHECK (regular.titleBold == regular.title);
+        CHECK (regular.valueBold == regular.value);
+
+        const auto fonts = buildPanelFonts (boldAtlas, daf_resources::dejavusans_ttf,
+                                            static_cast<int> (daf_resources::dejavusans_ttf_size), scale, true,
+                                            daf_resources::dejavusans_bold_ttf,
+                                            static_cast<int> (daf_resources::dejavusans_bold_ttf_size));
+        REQUIRE (boldAtlas.Build());
+        CHECK (boldAtlas.Fonts.Size == regularAtlas.Fonts.Size + 5);
+
+        const std::pair<ImFont*, ImFont*> roles[] { { fonts.caption, fonts.captionBold }, { fonts.label, fonts.labelBold },
+                                                    { fonts.pill, fonts.pillBold }, { fonts.title, fonts.titleBold },
+                                                    { fonts.value, fonts.valueBold } };
+        for (const auto& [plain, bold] : roles)
+        {
+            REQUIRE (bold != nullptr);
+            CHECK (bold != plain);
+            CHECK_THAT (bold->FontSize, Catch::Matchers::WithinAbs (plain->FontSize, 1.0e-4));
+            const auto width = [] (ImFont* face, const char* text)
+            {
+                return face->CalcTextSizeA (face->FontSize, FLT_MAX, 0.0f, text).x;
+            };
+            CHECK (width (bold, "MASTER") > width (plain, "MASTER") * 1.05f);
+            CHECK (width (bold, "-12.5") > width (plain, "-12.5"));
+            CHECK (glyphPixels (boldAtlas, *bold, 'M') != glyphPixels (boldAtlas, *plain, 'M'));
+            CHECK (bold->FindGlyphNoFallback (0x221e) != nullptr);
+        }
+
+        // The Arabic forms still join the name face: it is the last face before the merge.
+        for (const auto c : dusk::text::arabicPresentationForms())
+            CHECK (nameFace (fonts)->FindGlyphNoFallback (static_cast<ImWchar> (c)) != nullptr);
+        CHECK (nameFace (fonts)->FindGlyphNoFallback (0xfffd) != nullptr);
+    }
 }
 
 TEST_CASE ("Search text keeps typing order while panels draw it reordered", "[imgui][bidi]")
