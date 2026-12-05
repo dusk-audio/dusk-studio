@@ -124,6 +124,8 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
         if (frames.shown[(size_t) t])
             channelStrips[(size_t) t].draw (frame, frames.channel[(size_t) t]);
     DuskWidgets::drawDragBubble (ctx);
+    if (accessibility != nullptr)
+        accessibility->frameDrawn (drawn, frames, at.x, at.y, scale);
 
     const int focused = model.focusedStrip();
     if (focused >= 0 && focused < SessionLayout::kNumTracks && frames.shown[(size_t) focused])
@@ -247,6 +249,16 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
 
     auto view = std::make_unique<ConsoleSurface> (session, model, controller, strips, shell);
     surface = view.get();
+    if (accessibility == nullptr)
+    {
+        accessibility = std::make_unique<ConsoleAccessibility> (session, model, controller, strips, shell);
+        accessibility->setRename ([this] (int track)
+        {
+            if (surface != nullptr) surface->strip (track).startRename (session);
+        });
+    }
+    accessibility->attach (window->accessibility(), [w = window.get()] { w->wake(); });
+    view->setAccessibility (accessibility.get());
     window->setView (std::move (view));
     latch.opening (live);
     if (! window->open (parent, geometry))

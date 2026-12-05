@@ -437,6 +437,19 @@ The contract a section keeps:
 - **Registry.** Every control drawn is recorded with `strip.note(control, r)`,
   where `control` is the `ConsoleSemantics` id without its `track.N.` prefix.
   Scenarios and accessibility find controls there and nowhere else.
+- **Accessibility bounds.** The registry is also where assistive technology
+  learns where a control is. `ConsoleSurface` hands each frame's registry to
+  `ConsoleAccessibility`, which adds the strip, bus and master frames
+  (`track.N`, `bus.N`, `master`) and passes them to
+  `ConsoleSemantics::setFrameBounds`. A node is Showing exactly when the last
+  frame noted it with a non-empty rectangle, so a section owes nothing beyond
+  its `note` calls: it notes every control it draws, under the id
+  `ConsoleSemantics` gives it, and the group rectangle of a module it draws
+  (`eq`, `comp`, `aux`) as well. A control a section does not draw, a section
+  not built yet, and every strip off the page stay in the tree with empty
+  bounds, which reads as offscreen. The bus and master views (V5, V6) write
+  their controls into the same registry, `frame.bounds["bus.N.<control>"]`
+  and `frame.bounds["master.<control>"]`, in console design pixels.
 - **Input.** Writes go through `strip.frame.controller.submit`: automated
   controls (the aux sends) as `Command::setControlOf` bracketed by
   `Gesture::begin` and `Gesture::end`, so Touch, `faderTouched` and group
@@ -488,9 +501,12 @@ types now rather than in G6.
   through the bridge.
 - macOS and Windows expose today's titles through JUCE's NSAccessibility and UI
   Automation handlers. Those go with the JUCE components.
-- The bridge is unbuilt. A private AccessKit-C probe on Linux showed AT-SPI
-  roles, actions, numeric values, focus and Showing working across two child
-  generations, with Rust 1.85 pinned and a glibc 2.34 floor.
+- The bridge is built (A1, A2) and the native console publishes through it
+  (A3): `console/ConsoleAccessibility` turns `ConsoleSemantics` into the
+  bridge's nodes, rebuilt from the session and the model at most ten times a
+  second and only while assistive technology reads the window, and runs every
+  request through `ConsoleSemantics::perform`. Status and limits are in
+  [accessibility-plan.md](accessibility-plan.md).
 - D1: AccessKit on all three platforms, linked statically, with Rust on the
   macOS and Windows build hosts and in CI.
 

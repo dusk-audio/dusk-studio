@@ -326,6 +326,8 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleSemantics.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ValueText.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleMenus.cpp
+    console_accessibility.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleAccessibility.cpp
     ${CMAKE_SOURCE_DIR}/src/session/AutomationRecorder.cpp
     save_target_checks.cpp
     dropped_files_filter.cpp

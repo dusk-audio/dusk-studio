@@ -1,0 +1,52 @@
+diff --git a/src/adapter.rs b/src/adapter.rs
+index 86b4b00..ad57b50 100644
+--- a/src/adapter.rs
++++ b/src/adapter.rs
+@@ -2,11 +2,14 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: hit tests with the filter that skips what cannot be
++// seen.
+ 
+ use crate::{
+     context::{ActionHandlerNoMut, ActionHandlerWrapper, Context},
+     event::{EventGenerator, QueuedEvents, focus_event},
+-    filters::filter,
++    filters::{filter, hit_test_filter},
+     node::can_be_focused,
+     util::*,
+ };
+@@ -289,7 +292,7 @@ impl Adapter {
+         let state = tree.state();
+         let root = state.root();
+         let point = from_ns_point(&view, &root, point);
+-        let node = root.node_at_point(point, &filter).unwrap_or(root);
++        let node = root.node_at_point(point, &hit_test_filter).unwrap_or(root);
+         Id::autorelease_return(context.get_or_create_platform_node(node.id())) as *mut _
+     }
+ }
+diff --git a/src/filters.rs b/src/filters.rs
+index 2802d57..a7478ad 100644
+--- a/src/filters.rs
++++ b/src/filters.rs
+@@ -2,5 +2,17 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: a child scrolled out of view stays in the tree, and
++// hit testing skips what cannot be seen.
+ 
+-pub(crate) use accesskit_consumer::common_filter as filter;
++use accesskit_consumer::{FilterResult, NodeRef, is_clipped_out};
++
++pub(crate) use accesskit_consumer::common_filter_keeping_clipped as filter;
++
++pub(crate) fn hit_test_filter(node: &NodeRef) -> FilterResult {
++    if is_clipped_out(node) {
++        return FilterResult::ExcludeNode;
++    }
++    filter(node)
++}

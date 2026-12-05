@@ -103,6 +103,7 @@ struct AccessibilityBridge::Impl
     NodeIds ids;
     std::unordered_map<std::string, std::size_t> indexById;
     ActionHandler handler;
+    std::function<void()> refresh;
 
     std::uint64_t token = 0;
     std::unique_ptr<PlatformAdapter> adapter;
@@ -209,6 +210,11 @@ void AccessibilityBridge::setActionHandler (ActionHandler handler)
     impl->handler = std::move (handler);
 }
 
+void AccessibilityBridge::setRefresh (std::function<void()> refresh)
+{
+    impl->refresh = std::move (refresh);
+}
+
 bool AccessibilityBridge::attach (const NativeWindow& window)
 {
     detach();
@@ -242,6 +248,11 @@ bool AccessibilityBridge::isAttached() const noexcept
     return impl->adapter != nullptr;
 }
 
+bool AccessibilityBridge::isActive() const noexcept
+{
+    return impl->activated && impl->token != 0;
+}
+
 void AccessibilityBridge::setWindowFocused (bool focused)
 {
     if (impl->adapter != nullptr && impl->token != 0)
@@ -263,7 +274,8 @@ void AccessibilityBridge::pump()
     if (token == 0)
         return;
 
-    registry.takeDeactivation (token);
+    if (registry.takeDeactivation (token))
+        impl->activated = false;
     const auto now = std::chrono::steady_clock::now();
     if (registry.takeActivationRequest (token))
     {
@@ -277,6 +289,13 @@ void AccessibilityBridge::pump()
     {
         impl->adapter->refreshScreenBounds();
         impl->boundsAt = now;
+    }
+
+    if (impl->activated && impl->refresh)
+    {
+        impl->refresh();
+        if (impl->token != token)
+            return;
     }
 
     if (impl->dirty)
@@ -335,10 +354,12 @@ void AccessibilityBridge::setTitle (std::string) {}
 void AccessibilityBridge::setScaleFactor (double) {}
 void AccessibilityBridge::setTree (std::vector<Node>, std::uint64_t) {}
 void AccessibilityBridge::setActionHandler (ActionHandler) {}
+void AccessibilityBridge::setRefresh (std::function<void()>) {}
 bool AccessibilityBridge::attach (const NativeWindow&) { return false; }
 void AccessibilityBridge::invalidate() {}
 void AccessibilityBridge::detach() {}
 bool AccessibilityBridge::isAttached() const noexcept { return false; }
+bool AccessibilityBridge::isActive() const noexcept { return false; }
 void AccessibilityBridge::setWindowFocused (bool) {}
 void AccessibilityBridge::setHidden (bool) {}
 void AccessibilityBridge::pump() {}

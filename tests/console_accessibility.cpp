@@ -1,0 +1,260 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#if defined(_WIN32)
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+#endif
+
+#include "ui/a11y/AccessibilityBridge.h"
+#include "ui/a11y/AccessibilityRegistry.h"
+#include "ui/console/ConsoleAccessibility.h"
+
+#if DUSKSTUDIO_HAS_ACCESSKIT
+#include "ui/a11y/AccessKitAdapter.h"
+#endif
+
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace duskstudio;
+using namespace duskstudio::console;
+using Catch::Matchers::WithinAbs;
+namespace a11y = duskstudio::a11y;
+
+namespace
+{
+struct Rig
+{
+    std::unique_ptr<Session> session = std::make_unique<Session>();
+    Transport transport;
+    ConsoleModel model;
+    ConsoleController controller { *session, model, transport, [] { return 48000.0; } };
+    StripServices strips;
+    ShellServices shell;
+    std::vector<std::pair<int, StripPress>> pressed;
+    int menusShown = 0, framesRequested = 0;
+    float cover = 0.0f;
+    std::unique_ptr<ConsoleAccessibility> accessibility;
+    a11y::AccessibilityBridge bridge;
+
+    Rig()
+    {
+        strips.press = [this] (int track, StripPress press) { pressed.emplace_back (track, press); return true; };
+        shell.showMenu = [this] (dusk::MenuModel menu, float, float) { if (! menu.empty()) ++menusShown; };
+        shell.coverDim = [this] { return cover; };
+        accessibility = std::make_unique<ConsoleAccessibility> (*session, model, controller, strips, shell);
+        attach (bridge);
+    }
+
+    void attach (a11y::AccessibilityBridge& target)
+    {
+        accessibility->attach (target, [this] { ++framesRequested; });
+    }
+
+    // What an adapter does when a screen reader first reads the window.
+    void activate()
+    {
+        REQUIRE (bridge.enrollWithoutAdapterForTest());
+        REQUIRE (a11y::AccessibilityRegistry::process().requestActivation (bridge.tokenForTest()));
+        bridge.pump();
+        REQUIRE (bridge.isActive());
+    }
+
+    a11y::Node node (const std::string& id)
+    {
+        const auto nodes = accessibility->accessibleNodes();
+        const auto found = std::find_if (nodes.begin(), nodes.end(), [&id] (const a11y::Node& n) { return n.id == id; });
+        INFO (id);
+        REQUIRE (found != nodes.end());
+        return *found;
+    }
+
+    a11y::ActionResult act (const std::string& id, a11y::Action action, double value = 0.0)
+    {
+        return accessibility->perform (id, accessibility->semantics().generation(), action, value, {});
+    }
+};
+} // namespace
+
+TEST_CASE ("Console accessibility builds its tree only once assistive technology reads the window",
+           "[a11y][console]")
+{
+    Rig rig;
+    REQUIRE (rig.bridge.enrollWithoutAdapterForTest());
+    rig.bridge.pump();
+    CHECK_FALSE (rig.bridge.isActive());
+    CHECK (rig.framesRequested == 0);
+
+    REQUIRE (a11y::AccessibilityRegistry::process().requestActivation (rig.bridge.tokenForTest()));
+    rig.bridge.pump();
+    CHECK (rig.bridge.isActive());
+    CHECK (rig.framesRequested == 1);
+    rig.bridge.pump();
+    CHECK (rig.framesRequested == 1);
+
+    REQUIRE (a11y::AccessibilityRegistry::process().requestDeactivation (rig.bridge.tokenForTest()));
+    rig.bridge.pump();
+    CHECK_FALSE (rig.bridge.isActive());
+}
+
+TEST_CASE ("Console accessibility gives every strip its titles, values and roles", "[a11y][console]")
+{
+    Rig rig;
+    const auto nodes = rig.accessibility->accessibleNodes();
+    for (int t = 0; t < SessionLayout::kNumTracks; ++t)
+    {
+        const auto id = "track." + std::to_string (t);
+        const auto strip = std::find_if (nodes.begin(), nodes.end(), [&id] (const a11y::Node& n) { return n.id == id; });
+        INFO (id);
+        REQUIRE (strip != nodes.end());
+        CHECK (strip->label == "Track " + std::to_string (t + 1));
+        CHECK (strip->role == a11y::Role::group);
+        CHECK (strip->parent.empty());
+    }
+
+    rig.session->track (2).strip.faderDb.store (-95.0f);
+    rig.session->track (2).strip.pan.store (-0.42f);
+    rig.session->track (2).strip.mute.store (true);
+    const auto fader = rig.node ("track.2.fader");
+    CHECK (fader.label == "Track 3 fader");
+    CHECK (fader.parent == "track.2");
+    CHECK (fader.role == a11y::Role::slider);
+    CHECK (fader.valueText == "-INF dB");
+    CHECK_THAT (fader.minimum, WithinAbs (ChannelStripParams::kFaderMinDb, 1.0e-6));
+    CHECK (a11y::offers (fader.actions, a11y::Action::setValue));
+    CHECK (a11y::offers (fader.actions, a11y::Action::showMenu));
+    CHECK (rig.node ("track.2.pan").valueText == "L42");
+    const auto mute = rig.node ("track.2.mute");
+    CHECK (mute.label == "Track 3 mute");
+    CHECK (mute.role == a11y::Role::toggle);
+    CHECK (mute.checked == std::optional<bool> (true));
+    CHECK (rig.node ("track.2.meter").role == a11y::Role::meter);
+    CHECK (rig.node ("aux.0.return").label == "Aux 1 return fader");
+}
+
+TEST_CASE ("Console accessibility places what the frame drew, and leaves the rest of the strips empty",
+           "[a11y][console]")
+{
+    Rig rig;
+    rig.activate();
+
+    ConsoleFrames frames;
+    frames.shown[0] = true;
+    frames.channel[0] = { 0, 0, 100, 500 };
+    frames.bus[1] = { 900, 0, 120, 500 };
+    rig.accessibility->frameDrawn ({ { "track.0.fader", Rect { 10, 20, 30, 40 } } }, frames, 5.0f, 7.0f, 2.0f);
+
+    const auto fader = rig.node ("track.0.fader");
+    CHECK_THAT (fader.bounds.x, WithinAbs (25.0, 1.0e-9));
+    CHECK_THAT (fader.bounds.y, WithinAbs (47.0, 1.0e-9));
+    CHECK_THAT (fader.bounds.width, WithinAbs (60.0, 1.0e-9));
+    CHECK_THAT (fader.bounds.height, WithinAbs (80.0, 1.0e-9));
+    CHECK_THAT (rig.node ("track.0").bounds.width, WithinAbs (200.0, 1.0e-9));
+    CHECK_THAT (rig.node ("bus.1").bounds.x, WithinAbs (1805.0, 1.0e-9));
+    // Drawn controls only: a section not drawn yet, and every strip off the page.
+    CHECK (rig.node ("track.0.eq.hf.gain").bounds.isEmpty());
+    CHECK (rig.node ("track.23").bounds.isEmpty());
+    CHECK (rig.node ("track.23.fader").bounds.isEmpty());
+}
+
+TEST_CASE ("Console accessibility runs requests through the semantics and refuses stale, covered and locked ones",
+           "[a11y][console]")
+{
+    Rig rig;
+    REQUIRE (rig.act ("track.2.fader", a11y::Action::setValue, -6.0) == a11y::ActionResult::done);
+    CHECK_THAT (rig.session->track (2).strip.faderDb.load(), WithinAbs (-6.0, 1.0e-5));
+    CHECK_FALSE (rig.session->track (2).strip.faderTouched.load());
+    REQUIRE (rig.act ("track.0.mute", a11y::Action::toggle) == a11y::ActionResult::done);
+    CHECK (rig.session->track (0).strip.mute.load());
+
+    const auto oldGeneration = rig.accessibility->semantics().generation();
+    a11y::AccessibilityBridge next;
+    rig.attach (next);
+    CHECK (rig.accessibility->perform ("track.2.fader", oldGeneration, a11y::Action::setValue, -3.0, {})
+           == a11y::ActionResult::staleGeneration);
+    CHECK_THAT (rig.session->track (2).strip.faderDb.load(), WithinAbs (-6.0, 1.0e-5));
+
+    rig.cover = 0.5f;
+    CHECK (rig.act ("track.2.fader", a11y::Action::setValue, -3.0) == a11y::ActionResult::blocked);
+    rig.cover = 0.0f;
+
+    rig.session->track (2).automationMode.store ((int) AutomationMode::Read);
+    CHECK_FALSE (rig.node ("track.2.fader").enabled);
+    CHECK (rig.act ("track.2.fader", a11y::Action::setValue, -3.0) == a11y::ActionResult::disabled);
+    CHECK (rig.act ("track.2.nothing", a11y::Action::press) == a11y::ActionResult::unknownNode);
+}
+
+TEST_CASE ("Console accessibility hands presses, menus and focus to the strip, the shell and the model",
+           "[a11y][console]")
+{
+    Rig rig;
+    REQUIRE (rig.act ("track.2.arm", a11y::Action::press) == a11y::ActionResult::done);
+    REQUIRE (rig.pressed.size() == 1);
+    CHECK (rig.pressed[0] == std::make_pair (2, StripPress::arm));
+
+    REQUIRE (rig.act ("track.0.fader", a11y::Action::showMenu) == a11y::ActionResult::done);
+    REQUIRE (rig.act ("track.0.name", a11y::Action::showMenu) == a11y::ActionResult::done);
+    REQUIRE (rig.act ("track.0.automation", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.menusShown == 3);
+
+    REQUIRE (rig.act ("track.4.fader", a11y::Action::focus) == a11y::ActionResult::done);
+    CHECK (rig.model.focusedStrip() == 4);
+    CHECK (rig.node ("track.4.fader").focused);
+    CHECK_FALSE (rig.node ("track.4").focused);
+    rig.controller.submit ({ Command::Kind::focusStrip, 6, false });
+    CHECK (rig.node ("track.6").focused);
+    CHECK_FALSE (rig.node ("track.4.fader").focused);
+}
+
+#if DUSKSTUDIO_HAS_ACCESSKIT
+TEST_CASE ("Console accessibility takes a screen reader's request through the bridge to the session",
+           "[a11y][console]")
+{
+    Rig rig;
+    rig.activate();
+    const auto nodes = rig.accessibility->accessibleNodes();
+    const auto indexOf = [&nodes] (const std::string& id)
+    {
+        const auto found = std::find_if (nodes.begin(), nodes.end(), [&id] (const a11y::Node& n) { return n.id == id; });
+        REQUIRE (found != nodes.end());
+        // Node ids follow the first tree's order, after the window's own.
+        return static_cast<accesskit_node_id> (2 + (found - nodes.begin()));
+    };
+    const auto post = [&rig] (accesskit_node_id target, accesskit_action action, std::optional<double> value = {})
+    {
+        accesskit_action_request request {};
+        request.action = action;
+        request.target_node = target;
+        if (value)
+        {
+            request.data.has_value = true;
+            request.data.value.tag = ACCESSKIT_ACTION_DATA_NUMERIC_VALUE;
+            request.data.value.numeric_value = *value;
+        }
+        REQUIRE (a11y::postRequest (rig.bridge.tokenForTest(), request));
+        rig.bridge.pump();
+        const auto outcomes = rig.bridge.takeOutcomes();
+        REQUIRE (outcomes.size() == 1);
+        return outcomes[0].result;
+    };
+
+    CHECK (post (indexOf ("track.2.fader"), ACCESSKIT_ACTION_SET_VALUE, -12.0) == a11y::ActionResult::done);
+    CHECK_THAT (rig.session->track (2).strip.faderDb.load(), WithinAbs (-12.0, 1.0e-5));
+    CHECK (post (indexOf ("track.5.mute"), ACCESSKIT_ACTION_CLICK) == a11y::ActionResult::done);
+    CHECK (rig.session->track (5).strip.mute.load());
+    rig.session->track (1).automationMode.store ((int) AutomationMode::Read);
+    rig.bridge.pump();
+    rig.accessibility->refresh (true);
+    rig.bridge.pump();
+    CHECK (post (indexOf ("track.1.fader"), ACCESSKIT_ACTION_SET_VALUE, -3.0) == a11y::ActionResult::disabled);
+}
+#endif

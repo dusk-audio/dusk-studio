@@ -1,0 +1,81 @@
+#pragma once
+
+#include "ConsoleSemantics.h"
+#include "ShellServices.h"
+#include "StripLayout.h"
+#include "StripServices.h"
+#include "../a11y/AccessibleTree.h"
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace duskstudio::a11y { class AccessibilityBridge; }
+
+// The console's ConsoleSemantics as assistive technology reads it, through the
+// accessibility bridge of the console's native window: every strip from the
+// session and the model, bounds where the last frame drew a control, and every
+// request run through the semantics, so it takes the path a pointer's does.
+// The tree is built only while assistive technology listens. Message thread only.
+namespace duskstudio::console
+{
+class ConsoleAccessibility final
+{
+public:
+    ConsoleAccessibility (Session& session, const ConsoleModel& model, ConsoleController& controller,
+                          const StripServices& strips, const ShellServices& shell);
+
+    // A new native window: requests read from an earlier one are refused.
+    // `requestFrame` asks the window to draw, so the bounds follow an activation.
+    void attach (a11y::AccessibilityBridge& bridge, std::function<void()> requestFrame);
+
+    // Opens a strip's name for typing, as a double-click does.
+    void setRename (std::function<void (int track)> rename) { renameStrip = std::move (rename); }
+
+    // What a frame drew: each control's rectangle by its ConsoleSemantics id, and
+    // the frames of the strips, buses and master, in console design pixels; then
+    // where design pixel (0, 0) sits in the window and the window pixels per
+    // design pixel.
+    void frameDrawn (const std::unordered_map<std::string, Rect>& drawn, const ConsoleFrames& frames,
+                     float originX, float originY, float scale);
+
+    // Builds the tree and hands it to the bridge when it differs from the last.
+    void refresh (bool force);
+
+    // The tree as the bridge gets it.
+    std::vector<a11y::Node> accessibleNodes();
+
+    a11y::ActionResult perform (const std::string& id, std::uint64_t generation, a11y::Action action,
+                                double value, const std::string& text);
+
+    ConsoleSemantics& semantics() noexcept { return producer; }
+
+private:
+    bool press (const std::string& id);
+    bool showMenu (const std::string& id);
+    std::string focusedNode() const;
+    void block();
+
+    Session& session;
+    const ConsoleModel& model;
+    ConsoleController& controller;
+    const StripServices& strips;
+    const ShellServices& shell;
+    ConsoleSemantics producer;
+    a11y::AccessibilityBridge* bridge = nullptr;
+    std::function<void()> frameRequest;
+    std::function<void (int track)> renameStrip;
+
+    std::unordered_map<std::string, Rect> bounds;
+    float originX = 0.0f, originY = 0.0f, scale = 1.0f;
+    bool boundsChanged = true;
+    bool wasActive = false;
+    bool pending = true;
+    std::string focusedControl;
+    std::vector<a11y::Node> published;
+    std::chrono::steady_clock::time_point builtAt {};
+};
+} // namespace duskstudio::console

@@ -300,10 +300,11 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # The ordinary GUI scenarios every build registers. Only a package run reaches
 # the phase that checks it, so the Linux windows-gui-catalog leg compares it
 # with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 380 }
+function Get-RegressWindowsGuiCatalogCount { return 381 }
 
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
+        'gui.a11y_console' = 'runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR'
         'gui.a11y_fixture' = 'runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR'
         'gui.alert_real_picks' = 'requires a driver sending real pointer input'
         'gui.clap_no_window_message' = 'only the Linux host looks for a plug-in window in the container'

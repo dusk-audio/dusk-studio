@@ -46,6 +46,10 @@ public:
     // again; a request made against another generation is refused.
     void setTree (std::vector<Node> nodes, std::uint64_t generation);
     void setActionHandler (ActionHandler handler);
+    // Called at the top of every pump() while assistive technology is listening,
+    // the one that serves its activation included, so a producer that builds its
+    // tree from a model sends it only when someone reads it.
+    void setRefresh (std::function<void()> refresh);
 
     // False when the platform or the build has no adapter for the window.
     bool attach (const NativeWindow& window);
@@ -55,6 +59,8 @@ public:
     // Frees the adapter. Before the native child is destroyed.
     void detach();
     bool isAttached() const noexcept;
+    // Assistive technology activated the adapter and has not let it go.
+    bool isActive() const noexcept;
 
     void setWindowFocused (bool focused);
     // A hidden native child shows nothing, though its tree stays.

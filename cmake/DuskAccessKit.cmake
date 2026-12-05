@@ -220,9 +220,12 @@ if(NOT _dusk_ak_extracted STREQUAL DUSKSTUDIO_ACCESSKIT_COMMIT)
     file(WRITE "${_dusk_ak_source_stamp}" "${DUSKSTUDIO_ACCESSKIT_COMMIT}")
 endif()
 
-# Dusk's changes to three of the crates AccessKit locks, for AT-SPI: the Value
+# Dusk's changes to five of the crates AccessKit locks. For AT-SPI: the Value
 # interface's Text, a value event when only that text changes, and controls a
 # clipping parent scrolled out of view that stay in the tree without Showing.
+# For UI Automation and NSAccessibility: the same controls stay in the tree,
+# UI Automation reads them, and anything with empty bounds, as offscreen, and
+# neither hit test finds what cannot be seen.
 # Each crate is downloaded at the version and checksum upstream's Cargo.lock
 # names, and the build uses a workspace beside the pristine source that points
 # [patch.crates-io] at patched copies, with the lock file checked in here, so
@@ -232,7 +235,9 @@ endif()
 set(_dusk_ak_patched_crates
     "accesskit_consumer|0.39.2|f3da8f27636015191b2264ee1df681503170a632cafd832fdc1edfdd4e3a2fd3|accesskit-consumer.patch"
     "accesskit_atspi_common|0.21.1|24f5baf62e34a4a6c30e3d697e4782f821a7337049c44c3b40576a27dfbb580d|accesskit-atspi-common.patch"
-    "accesskit_unix|0.24.1|30d5192871228c54f1b0fb4a85cef000e11a3804f25d2165f14afa0daa67f3f6|accesskit-unix.patch")
+    "accesskit_unix|0.24.1|30d5192871228c54f1b0fb4a85cef000e11a3804f25d2165f14afa0daa67f3f6|accesskit-unix.patch"
+    "accesskit_windows|0.35.2|498668b90da9995302a0055aaecad4756932333da2ddef6baee1c00844c430fc|accesskit-windows.patch"
+    "accesskit_macos|0.27.2|123828ceeec755b05255e3976cb0852993202de98a0626c97dd8d34246991f84|accesskit-macos.patch")
 set(_dusk_ak_patched_lock "${CMAKE_CURRENT_LIST_DIR}/accesskit-Cargo.lock")
 set(_dusk_ak_ws "${_dusk_ak_dir}/patched")
 find_package(Git QUIET)

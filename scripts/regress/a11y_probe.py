@@ -1,12 +1,14 @@
-"""Read and drive the accessibility fixture through AT-SPI, as a screen reader does.
+"""Read and drive the app's native accessibility trees through AT-SPI, as a screen reader does.
 
-The in-app case gui.a11y_fixture opens a native panel whose tree goes out through
-AccessKit, writes "ready" into DUSKSTUDIO_A11Y_PROBE_DIR, and holds the panel open
-until this driver writes "done" there. In between the driver finds the panel on the
-private session's accessibility bus and checks the roles, names, values (number and
-text), Showing and focus it reports, then clicks, sets a value and moves the focus
-through AT-SPI and reads the results back, under native Wayland and under X11
-through Xwayland, one app run each.
+Two in-app cases hold a native window open while this driver works on it, each
+writing "ready" into DUSKSTUDIO_A11Y_PROBE_DIR and waiting for "done" there:
+gui.a11y_fixture, a panel whose tree goes out through AccessKit, and
+gui.a11y_console, the native console (DUSKSTUDIO_NATIVE_CONSOLE=1) paged so most
+strips are off the page. The driver finds the window on the private session's
+accessibility bus and checks the roles, names, values (number and text), Showing
+and focus it reports, then clicks, sets values and moves the focus through AT-SPI
+and reads the results back, under native Wayland and under X11 through Xwayland,
+one app run per case and backend.
 """
 
 import os
@@ -20,8 +22,10 @@ import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib  # noqa: E402
 
-CASE = "gui.a11y_fixture"
-TITLE = "Dusk Studio accessibility fixture"
+FIXTURE_CASE = "gui.a11y_fixture"
+FIXTURE_TITLE = "Dusk Studio accessibility fixture"
+CONSOLE_CASE = "gui.a11y_console"
+CONSOLE_TITLE = "Console"
 
 
 class Failure(Exception):
@@ -69,7 +73,7 @@ def enable_accessibility():
     return subprocess.Popen([registry], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def find_window(deadline):
+def find_window(title, deadline):
     desktop = Atspi.get_desktop(0)
     while time.monotonic() < deadline:
         pump(0.1)
@@ -79,10 +83,10 @@ def find_window(deadline):
                 continue
             for j in range(app.get_child_count()):
                 window = app.get_child_at_index(j)
-                if window is not None and window.get_name() == TITLE:
+                if window is not None and window.get_name() == title:
                     app.set_cache_mask(Atspi.Cache.NONE)
                     return window
-    raise Failure("no window named '" + TITLE + "' on the accessibility bus")
+    raise Failure("no window named '" + title + "' on the accessibility bus")
 
 
 def children(node):
@@ -109,7 +113,7 @@ def check(condition, what, failures):
         failures.append(what)
 
 
-def probe(window, backend, report):
+def probe_fixture(window, backend, report):
     failures = []
     nodes = children(window)
     by_name = {node.get_name(): node for node in nodes}
@@ -188,16 +192,90 @@ def probe(window, backend, report):
     report(f"{backend}: roles, names, values, Showing and actions read back as the fixture set them")
 
 
-def run_backend(binary, work, backend):
+def named_children(node):
+    return {child.get_name(): child for child in children(node)}
+
+
+def probe_console(window, backend, report):
+    failures = []
+    strips = named_children(window)
+    tracks = [f"Track {n}" for n in range(1, 25)]
+    missing = [name for name in tracks if name not in strips]
+    if missing:
+        raise Failure(f"{backend}: the console tree has no " + ", ".join(missing))
+    report(f"{backend}: the console holds {len(strips)} strips and lanes, all 24 tracks among them")
+
+    def control(track, title):
+        found = named_children(strips[f"Track {track}"]).get(f"Track {track} {title}")
+        if found is None:
+            raise Failure(f"{backend}: there is no 'Track {track} {title}'")
+        return found
+
+    first, last = strips["Track 1"], strips["Track 24"]
+    check(has(first, Atspi.StateType.SHOWING), "Track 1, on the page, is not showing", failures)
+    check(not has(last, Atspi.StateType.SHOWING), "Track 24, off the page, reports showing", failures)
+    shown = [name for name in tracks if has(strips[name], Atspi.StateType.SHOWING)]
+    report(f"{backend}: the strips showing are " + ", ".join(shown))
+    check(0 < len(shown) < 24, f"{len(shown)} strips show, not one page of them", failures)
+
+    fader = control(3, "fader")
+    check(fader.get_role() == Atspi.Role.SLIDER, "Track 3 fader is not a slider", failures)
+    check(has(fader, Atspi.StateType.SHOWING), "Track 3 fader is not showing", failures)
+    check(value_text(fader) == "0.0 dB", f"Track 3 fader reads {value_text(fader)!r}", failures)
+    hidden = control(24, "fader")
+    check(not has(hidden, Atspi.StateType.SHOWING), "Track 24 fader, off the page, reports showing", failures)
+    for title in ("pan", "mute", "solo", "record arm", "input monitor", "phase invert", "bus 1 assign",
+                  "automation mode", "insert slot"):
+        control(3, title)
+
+    mute = control(1, "mute")
+    check(mute.get_role() == Atspi.Role.TOGGLE_BUTTON, "Track 1 mute is not a toggle button", failures)
+    mute.do_action(0)
+    wait_for(f"{backend}: Track 1 mute did not turn on after a click", lambda: has(mute, Atspi.StateType.PRESSED))
+
+    fader.set_current_value(-6.0)
+    wait_for(f"{backend}: Track 3 fader did not read -6.0 dB", lambda: value_text(fader) == "-6.0 dB")
+    floor = control(2, "fader")
+    floor.set_current_value(floor.get_minimum_value())
+    wait_for(f"{backend}: Track 2 fader did not read -INF dB", lambda: value_text(floor) == "-INF dB")
+    pan = control(2, "pan")
+    pan.set_current_value(-0.42)
+    wait_for(f"{backend}: Track 2 pan did not read L42", lambda: value_text(pan) == "L42")
+    offpage = control(20, "fader")
+    check(not has(offpage, Atspi.StateType.SHOWING), "Track 20 fader, off the page, reports showing", failures)
+    offpage.set_current_value(-3.0)
+    wait_for(f"{backend}: Track 20 fader, off the page, did not read -3.0 dB",
+             lambda: value_text(offpage) == "-3.0 dB")
+
+    control(5, "fader").grab_focus()
+    pump(1.0)
+
+    if failures:
+        raise Failure(f"{backend}: " + "; ".join(failures))
+    report(f"{backend}: the console's titles, values, Showing and actions read back as the session holds them")
+
+
+CASES = {
+    "fixture": (FIXTURE_CASE, FIXTURE_TITLE, probe_fixture),
+    "console": (CONSOLE_CASE, CONSOLE_TITLE, probe_console),
+}
+
+
+def run_backend(binary, work, backend, case):
+    scenario, title, probe = CASES[case]
     root = Path(__file__).resolve().parents[2]
-    base = work / backend
+    base = work / f"{backend}-{case}"
     config, music, probe_dir = base / "config", base / "music", base / "probe"
     for folder in (config, music, probe_dir):
         folder.mkdir(parents=True)
     (config / "app-config.properties").write_text("scan_plugins_on_startup=0\n")
     env = dict(os.environ, DUSKSTUDIO_CONFIG_DIR=str(config), DUSKSTUDIO_MUSIC_DIR=str(music),
-               DUSKSTUDIO_RUN_SCENARIOS="gui:" + CASE, DUSKSTUDIO_A11Y_PROBE_DIR=str(probe_dir),
+               DUSKSTUDIO_RUN_SCENARIOS="gui:" + scenario, DUSKSTUDIO_A11Y_PROBE_DIR=str(probe_dir),
                DUSKSTUDIO_FIXTURE_DIR=str(root / "build-tests") + ":" + str(root / "tests/fixtures"))
+    if case == "console":
+        env["DUSKSTUDIO_NATIVE_CONSOLE"] = "1"
+    else:
+        env.pop("DUSKSTUDIO_NATIVE_CONSOLE", None)
     if backend == "wayland":
         env["DUSKSTUDIO_NATIVE_WAYLAND"] = "1"
     else:
@@ -220,7 +298,7 @@ def run_backend(binary, work, backend):
                     raise Failure(f"{backend}: the fixture never wrote ready")
                 time.sleep(0.1)
             try:
-                probe(find_window(time.monotonic() + 30), backend, report)
+                probe(find_window(title, time.monotonic() + 30), backend, report)
             finally:
                 (probe_dir / "done").write_text("done\n")
             app.wait(timeout=120)
@@ -230,14 +308,14 @@ def run_backend(binary, work, backend):
                 app.wait()
     output = out_path.read_text(errors="replace")
     for line in output.splitlines():
-        if CASE in line or line.startswith("       "):
+        if scenario in line or line.startswith("       "):
             print(f"{backend}: {line}", flush=True)
     if app.returncode != 0:
         raise Failure(f"{backend}: the app exited with status {app.returncode}")
     if backend == "wayland" and "using the native Wayland display" not in err_path.read_text(errors="replace"):
         raise Failure("the app did not use native Wayland")
-    if "[PASS] " + CASE not in output:
-        raise Failure(f"{backend}: {CASE} did not pass")
+    if "[PASS] " + scenario not in output:
+        raise Failure(f"{backend}: {scenario} did not pass")
 
 
 def drive(binary, work):
@@ -247,16 +325,17 @@ def drive(binary, work):
         time.sleep(1)
         Atspi.init()
         for backend in ("wayland", "x11"):
-            try:
-                run_backend(binary, work, backend)
-            except Failure as error:
-                failures.append(str(error))
+            for case in CASES:
+                try:
+                    run_backend(binary, work, backend, case)
+                except Failure as error:
+                    failures.append(str(error))
     finally:
         registry.terminate()
         registry.wait(timeout=10)
     if failures:
         raise Failure("; ".join(failures))
-    print("AT-SPI read and drove the fixture under native Wayland and X11", flush=True)
+    print("AT-SPI read and drove the fixture and the console under native Wayland and X11", flush=True)
 
 
 if __name__ == "__main__":

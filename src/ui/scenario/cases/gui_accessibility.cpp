@@ -1,8 +1,11 @@
 #include "../GuiScenarioSupport.h"
+#include "../../console/ShellServices.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -56,6 +59,77 @@ std::optional<ScenarioResult> runAccessibilityFixture (GuiHost& host, ScenarioCo
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
+
+// The native console's tree, read and driven by the probe as the fixture's is:
+// the case pages the console so most strips are off the page, tells the probe,
+// and once it is done checks that what it set reached the session, on the page
+// and off it.
+std::optional<ScenarioResult> runAccessibleConsole (GuiHost& host, ScenarioContext& ctx)
+{
+    const char* directory = std::getenv ("DUSKSTUDIO_A11Y_PROBE_DIR");
+    if (directory == nullptr || *directory == '\0')
+        return ScenarioResult::skip ("runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR");
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+
+    auto& session = ctx.session();
+    for (const int t : { 0, 1, 2, 19 })
+    {
+        auto& strip = session.track (t).strip;
+        ctx.keep (strip.faderDb);
+        ctx.keep (strip.pan);
+        ctx.keep (strip.mute);
+        strip.faderDb.store (0.0f);
+        strip.pan.store (0.0f);
+        strip.mute.store (false);
+    }
+    // Cleanups run last first: the window takes its size back before the page
+    // is chosen again, since the strips a page holds depend on the width.
+    ctx.cleanup (host.preserveKeyboardFocus());
+    if (const auto size = host.mainWindowSize(); size.size() >= 2)
+        ctx.cleanup ([&host, size] { host.resizeMainWindow (size[0], size[1]); });
+    const std::filesystem::path probe (directory);
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.resizeMainWindow (1280, 860), "the main window did not take 1280 x 860");
+        host.restoreTrackFocus (host.tapeSelectedTrack(), 0);
+    } });
+    steps->push_back ({ 0, [probe] { std::ofstream (probe / "ready") << "ready\n"; }, [&host]
+    {
+        return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0
+            && host.consolePageCount() > 2 && host.consoleBank() == 0;
+    }, "the native console never showed the first of several pages" });
+    steps->push_back ({ 0, [&host, &ctx, &session]
+    {
+        const auto within = [] (float a, float b) { return std::abs (a - b) < 1.0e-3f; };
+        ctx.expect (session.track (0).strip.mute.load(), "the probe's click did not mute track 1");
+        ctx.expect (session.track (1).strip.faderDb.load() <= ChannelStripParams::kFaderMinDb + 1.0e-3f,
+                    "the probe did not take track 2's fader to -INF");
+        ctx.expect (within (session.track (1).strip.pan.load(), -0.42f), "the probe did not pan track 2 to L42");
+        ctx.expect (within (session.track (2).strip.faderDb.load(), -6.0f), "the probe did not set track 3 to -6 dB");
+        ctx.expect (within (session.track (19).strip.faderDb.load(), -3.0f),
+                    "the probe could not set track 20, off the page, to -3 dB");
+        ctx.expect (! session.track (2).strip.faderTouched.load(), "track 3's fader was left held");
+        ctx.expect (host.consoleFocusedStrip() == 4, "the probe's focus on track 5 did not focus its strip");
+    }, [probe]
+    {
+        std::error_code ignored;
+        return std::filesystem::exists (probe / "done", ignored);
+    }, "the probe never wrote done", {}, kProbeBoundMs });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar accessibleConsole { Scenario {
+    "gui.a11y_console", { "gui", "a11y", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 180000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runAccessibleConsole (host, ctx); }
+} };
 
 const ScenarioRegistrar accessibilityFixture { Scenario {
     "gui.a11y_fixture", { "gui", "a11y" }, Needs::Engine | Needs::Gui,

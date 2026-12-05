@@ -1167,6 +1167,7 @@ set(DUSK_CONSOLE_SOURCES
 if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     list(APPEND DUSK_CONSOLE_SOURCES
         src/ui/console/ConsoleSurface.cpp
+        src/ui/console/ConsoleAccessibility.cpp
         src/ui/console/ChannelStripView.cpp)
 endif()
 target_sources(DuskStudio PRIVATE ${DUSK_CONSOLE_SOURCES})

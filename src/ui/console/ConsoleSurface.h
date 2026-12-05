@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ChannelStripView.h"
+#include "ConsoleAccessibility.h"
 #include "ConsoleController.h"
 #include "ConsoleModel.h"
 #include "ShellServices.h"
@@ -40,6 +41,9 @@ public:
 
     ChannelStripView& strip (int track) { return channelStrips[(size_t) track]; }
 
+    // Gets each frame's bounds; null while nothing reads them.
+    void setAccessibility (ConsoleAccessibility* target) noexcept { accessibility = target; }
+
     // "strip:<track>", "bus:<index>" or "master", while the console shows it, or
     // a control by its ConsoleSemantics id ("track.3.fader") where the last frame
     // drew it.
@@ -63,6 +67,7 @@ private:
     std::vector<ChannelStripView> channelStrips;
     ControlBounds drawn;
     DuskWidgets::EntryState entry;
+    ConsoleAccessibility* accessibility = nullptr;
     std::shared_ptr<char> alive = std::make_shared<char>();
 };
 
@@ -94,6 +99,7 @@ private:
     bool closing = false;
     ConsoleSurface* surface = nullptr;
     std::shared_ptr<char> alive = std::make_shared<char>();
+    std::unique_ptr<ConsoleAccessibility> accessibility;
     // Last, so it goes first: its callbacks reach the members above.
     std::unique_ptr<imgui::DuskPanelWindow> window;
 };
