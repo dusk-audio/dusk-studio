@@ -299,6 +299,102 @@ std::optional<ScenarioResult> runNativeConsoleMasterComp (GuiHost& host, Scenari
    #endif
 }
 
+std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+
+    auto& session = ctx.session();
+    auto& track = session.track (0).strip;
+    auto& loopSource = session.track (2).strip;
+    auto& bus = session.bus (0).strip;
+    constexpr int kNone = ChannelStripParams::kNoKeySource;
+    for (auto* source : { &track.compKeySource, &loopSource.compKeySource, &bus.compKeySource })
+    {
+        ctx.keep (*source);
+        source->store (kNone);
+    }
+    ctx.keep (track.compKeyListen);
+    track.compKeyListen.store (false);
+    if (! ctx.expect (session.setTrackKeySource (2, 0), "could not set up a potential key loop"))
+        return ctx.verdict();
+    ctx.cleanup ([&host, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    {
+        drainModals (host);
+        host.restoreTrackFocus (tapeTrack, focused);
+    });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto drawn = [&host] (const char* panel, const char* item)
+    {
+        return [&host, panel, item] { return menuHas (host, item) && host.panelFrames (panel).value_or (0) > 0; };
+    };
+    const auto open = [&] (const std::string& header)
+    {
+        steps->push_back ({ 0, [&host, &ctx, header]
+        {
+            ctx.expect (host.panelRightClick ("console", header), "could not open " + header);
+        }, [&host, header] { return host.contextMenuItems().empty() && ! host.consoleControlPoint (header).empty(); },
+           "the console did not draw " + header });
+        steps->push_back ({ 0, [&host, &ctx]
+        {
+            ctx.expect (host.clickContextMenuItem ("Key source"), "could not open Key source");
+        }, drawn ("context-menu", "Key source"), "the COMP menu has no Key source" });
+    };
+
+    open ("track.0.comp.editor");
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (! host.contextMenuItemEnabled ("Track 1"), "the channel offered itself as a key source");
+        ctx.expect (! host.contextMenuItemEnabled ("Track 3"), "the channel offered a key loop");
+        ctx.expect (host.clickContextMenuItem ("Track 2"), "could not pick Track 2");
+    }, drawn ("context-submenu", "Track 2"), "the key source list did not open" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.consoleAccessibleAction ("track.0.comp.key", "showMenu"), "the badge has no accessible COMP menu");
+    }, [&host, &track]
+    {
+        return track.compKeySource.load() == 1 && host.contextMenuItems().empty()
+            && ! host.consoleControlPoint ("track.0.comp.key").empty();
+    }, "the channel did not draw its Track 2 key badge" });
+    steps->push_back ({ 0, [] {}, [&host]
+    {
+        return menuHas (host, "SC Listen") && host.clickContextMenuItem ("SC Listen");
+    }, "the accessible SC Listen row never became clickable" });
+    steps->push_back ({ 0, [] {}, [&track] { return track.compKeyListen.load(); },
+                        "the channel did not switch on SC Listen" });
+
+    open ("track.0.comp.editor");
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickContextMenuItem ("None"), "could not clear the channel's key source");
+    }, drawn ("context-submenu", "None"), "the key source list has no None option" });
+    steps->push_back ({ 0, [] {}, [&track]
+    {
+        return track.compKeySource.load() == ChannelStripParams::kNoKeySource && track.compKeyListen.load();
+    }, "clearing the key source did not keep SC Listen on" });
+
+    open ("bus.0.comp.editor");
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickContextMenuItem ("Track 1"), "could not key bus 1 from Track 1");
+    }, drawn ("context-submenu", "Track 1"), "the bus key source list did not open" });
+    steps->push_back ({ 0, [] {}, [&host, &bus]
+    {
+        return bus.compKeySource.load() == 0 && ! host.consoleControlPoint ("bus.0.comp.key").empty();
+    }, "the bus did not draw its Track 1 key badge" });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 const ScenarioRegistrar nativeConsoleComp { Scenario {
     "gui.native_console_comp", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
@@ -315,6 +411,12 @@ const ScenarioRegistrar nativeConsoleMasterComp { Scenario {
     "gui.native_console_master_comp", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleMasterComp (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleCompKey { Scenario {
+    "gui.native_console_comp_key", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleCompKey (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

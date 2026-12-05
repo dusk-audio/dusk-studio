@@ -1,6 +1,7 @@
 #include "../GuiScenarioSupport.h"
 #include "../../console/ConsoleMenus.h"
 #include "../../console/ShellServices.h"
+#include "../../../engine/CompModeMap.h"
 #include "../../../session/MidiBindings.h"
 
 #include <algorithm>
@@ -187,6 +188,16 @@ std::optional<ScenarioResult> runConsoleRealInputStrip (GuiHost& host, ScenarioC
     const auto hpfFreq = strip.hpfFreq.load();
     auto coarse = std::make_shared<float> (0.0f);
     const auto typing = [&host] { return host.consoleCapturesKeyboard(); };
+    auto& threshold = strip.comp.atom (CompParamId::VcaThreshold);
+    ctx.keep (threshold);
+    ctx.keep (strip.compMode);
+    ctx.keep (strip.compModePicked);
+    ctx.keep (strip.compEnabled);
+    threshold.store (-27.0f);
+    strip.compMode.store (comp::kVcaMode);
+    strip.compModePicked.store (true);
+    strip.compEnabled.store (false);
+    auto pressedThreshold = std::make_shared<float> (0.0f);
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [] {}, [&host]
@@ -224,6 +235,12 @@ std::optional<ScenarioResult> runConsoleRealInputStrip (GuiHost& host, ScenarioC
                    [hf] { return closeTo (hf(), 0.0f); }, kBoundMs);
     pushRealInput (ctx, *steps, "wheel", at (host, "track.0.eq.hf.gain"), "-3 track 1's HF gain knob",
                    [hf] { return hf() > 0.5f; }, kBoundMs);
+
+    pushRealInput (ctx, *steps, "down", at (host, "track.0.gr"), "track 1's compressor threshold handle",
+                   [&strip] { return strip.compEnabled.load(); }, kBoundMs);
+    steps->push_back ({ 0, [&threshold, pressedThreshold] { *pressedThreshold = threshold.load(); } });
+    pushRealInput (ctx, *steps, "up", above (host, "track.0.gr", kDragPixels), "drag the threshold handle up",
+                   [&threshold, pressedThreshold] { return threshold.load() > *pressedThreshold + 2.0f; }, kBoundMs);
 
     pushRealInput (ctx, *steps, "down", at (host, "track.0.fader"), "track 1's fader",
                    [&strip] { return strip.faderTouched.load(); }, kBoundMs);

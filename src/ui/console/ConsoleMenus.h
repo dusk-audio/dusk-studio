@@ -134,6 +134,9 @@ inline constexpr int kCompFet = 3;
 inline constexpr int kCompVca = 4;
 inline constexpr int kCompReset = 10;
 inline constexpr int kCompEditor = 11;
+inline constexpr int kCompKeyNone = 20;
+inline constexpr int kCompKeyTrack = 21;
+inline constexpr int kCompKeyListen = kCompKeyTrack + SessionLayout::kNumTracks;
 
 struct CompMenuActions
 {
@@ -147,7 +150,7 @@ struct CompMenuActions
 dusk::MenuModel compMenu (int mode, const CompMenuActions& actions);
 dusk::MenuModel channelCompMenu (const Session& session, ConsoleController& controller, const StripServices& services,
                                  int track);
-dusk::MenuModel busCompMenu (ConsoleController& controller, const StripServices& services, int bus);
+dusk::MenuModel busCompMenu (const Session& session, ConsoleController& controller, const StripServices& services, int bus);
 dusk::MenuModel masterCompMenu (ConsoleController& controller, const StripServices& services);
 
 inline constexpr int kTapeEditor = 11;

@@ -299,7 +299,7 @@ dusk::MenuModel ConsoleAccessibility::busMenu (int bus, const std::string& name)
     const auto learn = [&] (MidiBindingTarget target) { return menus::learnMenu (session, target, bus); };
     if (name == "name") return menus::busNameMenu (strips, bus);
     if (name == "eq") return menus::busEqSectionMenu (controller, strips, bus);
-    if (name == "comp") return menus::busCompMenu (controller, strips, bus);
+    if (name == "comp" || name == "comp.key") return menus::busCompMenu (session, controller, strips, bus);
     if (name == "automation")
     {
         const int mode = std::clamp (session.bus (bus).strip.automationMode.load (std::memory_order_relaxed), 0, 3);
@@ -376,7 +376,7 @@ dusk::MenuModel ConsoleAccessibility::trackMenu (int track, const std::string& n
     if (name == "solo") return learn (MidiBindingTarget::TrackSolo);
     if (name == "arm") return learn (MidiBindingTarget::TrackArm);
     if (name == "eq.hpf") return learn (MidiBindingTarget::TrackHpfFreq);
-    if (name == "comp") return menus::channelCompMenu (session, controller, strips, track);
+    if (name == "comp" || name == "comp.key") return menus::channelCompMenu (session, controller, strips, track);
     if (name == "comp.peakReduction" || name == "comp.fetInput" || name == "comp.vcaThreshold" || name == "gr")
         return learn (MidiBindingTarget::TrackCompThresh);
     if (name == "comp.optoGain" || name == "comp.fetOutput" || name == "comp.vcaOutput")

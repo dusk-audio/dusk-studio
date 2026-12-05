@@ -335,6 +335,15 @@ void channelEq (Builder& b, const Session& session, const std::string& p, const 
     filter (true);
 }
 
+void compKey (Builder& b, const std::string& strip, const std::string& name, int source, bool listen)
+{
+    if (source == ChannelStripParams::kNoKeySource && ! listen) return;
+    const auto module = strip + ".comp";
+    auto& key = b.add (module + ".key", module, Role::text, name + " compressor key source",
+                       listen ? "SC Listen on" : "SC Listen off", {}, static_cast<unsigned> (Action::showMenu));
+    key.valueText = source == ChannelStripParams::kNoKeySource ? "None" : "Track " + std::to_string (source + 1);
+}
+
 void channelComp (Builder& b, const Session& session, const std::string& p, const std::string& tn, int track)
 {
     const auto& strip = session.track (track).strip;
@@ -342,6 +351,7 @@ void channelComp (Builder& b, const Session& session, const std::string& p, cons
     static constexpr const char* kModuleLabels[] { "COMP - OPTO", "COMP - FET", "COMP - VCA" };
     b.module (p + ".comp", p, std::string (kModuleLabels[mode]) + " module", kModuleLabels[mode],
               { Kind::compEnabled, track }, strip.compEnabled.load (kRelaxed));
+    compKey (b, p, tn, strip.compKeySource.load (kRelaxed), strip.compKeyListen.load (kRelaxed));
     const auto knob = [&] (const char* name, const char* title, const char* help, CompParamId id, bool learn)
     {
         b.compKnob (p + ".comp." + name, p + ".comp", tn + " " + title, help, { Kind::compParam, track, (int) id },
@@ -515,6 +525,7 @@ void busStrip (Builder& b, const Session& session, const ConsoleModel& model, in
 
     outputComp (b, p, bn, { Kind::busCompEnabled, bus }, strip.compEnabled.load (kRelaxed), Kind::busCompParam, bus,
                 CompStage::Bus, strip.comp);
+    compKey (b, p, bn, strip.compKeySource.load (kRelaxed), strip.compKeyListen.load (kRelaxed));
 
     const float pan = shownLevel (mode, strip.panTouched, strip.pan, strip.livePan);
     b.slider (p + ".pan", p, bn + " pan", "Bus pan; L100 to R100, C is centre.",

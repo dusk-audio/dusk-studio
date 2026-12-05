@@ -338,6 +338,39 @@ dusk::MenuModel compMenu (int mode, const CompMenuActions& actions)
     return menu;
 }
 
+namespace
+{
+void addCompKeyControls (dusk::MenuModel& menu, const Session& session, ConsoleController& controller,
+                         Strip strip, int index)
+{
+    using Kind = Parameter::Kind;
+    const bool channel = strip == Strip::channel;
+    const Parameter source { channel ? Kind::compKeySource : Kind::busCompKeySource, index };
+    const Parameter listen { channel ? Kind::compKeyListen : Kind::busCompKeyListen, index };
+    const int selected = static_cast<int> (readParameter (session, source));
+    const auto pick = [&controller, source] (int track)
+    {
+        controller.submit (Command::setParameterOf (source, static_cast<float> (track)));
+    };
+    static constexpr int kNone = ChannelStripParams::kNoKeySource;
+    dusk::MenuModel sources;
+    sources.addItem (kCompKeyNone, "None", true, selected == kNone, [pick] { pick (kNone); });
+    for (int track = 0; track < SessionLayout::kNumTracks; ++track)
+        sources.addItem (kCompKeyTrack + track, "Track " + std::to_string (track + 1),
+                         ! channel || session.canKeyTrackFrom (index, track), selected == track,
+                         [pick, track] { pick (track); });
+
+    menu.addSeparator();
+    menu.addSubMenu ("Key source", std::move (sources));
+    menu.addItem (kCompKeyListen, "SC Listen", true, readParameter (session, listen) >= 0.5f,
+                  [&controller, &session, listen]
+    {
+        const bool listening = readParameter (session, listen) >= 0.5f;
+        controller.submit (Command::setParameterOf (listen, listening ? 0.0f : 1.0f));
+    });
+}
+}
+
 dusk::MenuModel channelCompMenu (const Session& session, ConsoleController& controller, const StripServices& services,
                                  int track)
 {
@@ -356,10 +389,12 @@ dusk::MenuModel channelCompMenu (const Session& session, ConsoleController& cont
             const EditorRef editor { EditorKind::channelComp, track };
             if (! isOpen || ! isOpen (editor)) toggle (editor);
         };
-    return compMenu (comp::compModeOf (session.track (track).strip), actions);
+    auto menu = compMenu (comp::compModeOf (session.track (track).strip), actions);
+    addCompKeyControls (menu, session, controller, Strip::channel, track);
+    return menu;
 }
 
-dusk::MenuModel busCompMenu (ConsoleController& controller, const StripServices& services, int bus)
+dusk::MenuModel busCompMenu (const Session& session, ConsoleController& controller, const StripServices& services, int bus)
 {
     CompMenuActions actions;
     actions.reset = [&controller, bus]
@@ -372,7 +407,9 @@ dusk::MenuModel busCompMenu (ConsoleController& controller, const StripServices&
             const EditorRef editor { EditorKind::busComp, bus };
             if (! isOpen || ! isOpen (editor)) toggle (editor);
         };
-    return compMenu (-1, actions);
+    auto menu = compMenu (-1, actions);
+    addCompKeyControls (menu, session, controller, Strip::bus, bus);
+    return menu;
 }
 
 dusk::MenuModel masterCompMenu (ConsoleController& controller, const StripServices& services)

@@ -293,6 +293,22 @@ TEST_CASE ("Native COMP faces: every control drawn is a console semantics node, 
             CHECK (r.right() <= rig.channelArea.right());
         }
     }
+
+    CompRig rig;
+    rig.strip().compMode.store (comp::kFetMode);
+    REQUIRE (rig.session->setTrackKeySource (kTrack, 0));
+    REQUIRE (rig.session->setBusKeySource (kBus, 0));
+    rig.frame();
+    rig.frame();
+    ConsoleSemantics semantics { *rig.session, rig.model, *rig.controller };
+    CHECK (compIds (rig.bounds, kTrackPrefix) == semanticIds (semantics, kTrackPrefix));
+    CHECK (compIds (rig.bounds, kBusPrefix) == semanticIds (semantics, kBusPrefix));
+    CHECK (rig.boundsOf (kTrackPrefix + "comp.fetRatio").right() <= rig.boundsOf (kTrackPrefix + "comp.key").x);
+    CHECK (rig.boundsOf (kBusPrefix + "comp.ratio").right() <= rig.boundsOf (kBusPrefix + "comp.key").x);
+    const auto key = semantics.find (kTrackPrefix + "comp.key");
+    REQUIRE (key.has_value());
+    CHECK (key->valueText == "Track 1");
+    CHECK (offers (key->actions, Action::showMenu));
 }
 
 TEST_CASE ("Native COMP faces: a knob engages the channel compressor, the threshold's reset does not",

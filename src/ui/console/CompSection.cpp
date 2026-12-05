@@ -375,7 +375,9 @@ struct Face
     float columnGrDb = 0.0f;
     std::optional<bool> vcaAbove;
 
-    Rect pill, area, header, meter;
+    Rect pill, area, header, meter, keyArea;
+    int keySource = ChannelStripParams::kNoKeySource;
+    bool keyListen = false;
     std::array<Control, 4> controls {};
     int controlCount = 0;
     const KnobCell* ratio = nullptr;
@@ -387,6 +389,8 @@ struct Face
     // The Opto face's PEAK REDUCTION caption on two lines, and how far it narrows.
     bool wraps = false;
     float wrapSquash = 1.0f;
+
+    bool showsKey() const noexcept { return keySource != ChannelStripParams::kNoKeySource || keyListen; }
 };
 
 template <typename Strip>
@@ -395,13 +399,27 @@ dusk::MenuModel compMenuFor (Strip& strip, const Face& face)
     auto& frame = strip.frame;
     if (face.channel) return menus::channelCompMenu (frame.session, frame.controller, frame.services, face.index);
     if (face.editor == EditorKind::masterComp) return menus::masterCompMenu (frame.controller, frame.services);
-    return menus::busCompMenu (frame.controller, frame.services, face.index);
+    return menus::busCompMenu (frame.session, frame.controller, frame.services, face.index);
 }
 
 template <typename Strip>
 void send (Strip& strip, Kind kind, int index, int sub, float amount)
 {
     strip.frame.controller.submit (Command::setParameterOf ({ kind, index, sub }, amount));
+}
+
+template <typename Strip>
+void drawKeyBadge (Strip& strip, const Face& face, const Box& badge)
+{
+    const auto pen = penFor (strip);
+    const auto text = face.keySource == ChannelStripParams::kNoKeySource
+        ? std::string ("SC") : "K" + std::to_string (face.keySource + 1);
+    const auto bg = face.keyListen ? strip.ctx().theme->lampOn : rgba (0xff353b34);
+    pen.fill (badge, bg, 1.0f);
+    pen.text (strip.ctx().fonts->pill, 7.0f, badge.reduced (0.5f, 0.0f),
+              rgba (face.keyListen ? 0xff242720 : 0xfff0ecde), text.c_str(), 0.45f);
+    strip.note ("comp.key", { static_cast<int> (std::lround (badge.x)), static_cast<int> (std::lround (badge.y)),
+                             static_cast<int> (std::lround (badge.w)), static_cast<int> (std::lround (badge.h)) });
 }
 
 // The header's two halves: the status light, which switches the compressor in or
@@ -477,6 +495,11 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
         const float meterWidth = std::clamp (bounds.w * 0.295f, 25.0f, 47.0f);
         paintDigitalMeter (pen, labelSpace.removeFromRight (meterWidth).reduced (0.0f, 2.0f), face.bypassed, face.grTenths);
         labelSpace.removeFromRight (3.0f);
+    }
+    if (pill && face.showsKey())
+    {
+        const auto badge = labelSpace.removeFromRight (std::min (14.0f, labelSpace.w * 0.42f));
+        drawKeyBadge (strip, face, badge.withSizeKeepingCentre (badge.w, 10.0f));
     }
 
     // Centred on the whole header, kept inside the label half.
@@ -609,7 +632,9 @@ void drawRatio (Strip& strip, const Face& face, const char* name)
     static constexpr const char* kFet[] { "4:1", "8:1", "12:1", "20:1", "ALL" };
     static constexpr const char* kFetCompact[] { "4", "8", "12", "20", "ALL" };
     static constexpr const char* kBus[] { "2:1", "4:1", "10:1" };
-    const auto bank = Box (face.ratio->knob).reduced (2.0f, 1.0f);
+    auto ratioBounds = face.ratio->knob;
+    if (face.showsKey()) ratioBounds.removeFromRight (face.keyArea.w);
+    const auto bank = Box (ratioBounds).reduced (2.0f, 1.0f);
     const int count = face.ratioCount;
     const float cellWidth = bank.w / static_cast<float> (count);
     const int selected = static_cast<int> (std::lround (face.params->get (face.ratioParam)));
@@ -635,7 +660,7 @@ void drawRatio (Strip& strip, const Face& face, const char* name)
         }
         if (ImGui::IsItemHovered() && ImGui::IsMouseReleased (ImGuiMouseButton_Right)) strip.menuShown = true;
     }
-    strip.note (std::string ("comp.") + name, face.ratio->knob);
+    strip.note (std::string ("comp.") + name, ratioBounds);
 }
 
 template <typename Strip>
@@ -805,6 +830,8 @@ void drawFace (Strip& strip, const Face& face, ColumnGesture& gesture)
             drawControl (strip, face, face.controls[(std::size_t) i]);
         drawRatio (strip, face, face.channel ? "fetRatio" : "ratio");
         drawLimit (strip, face);
+        if (face.showsKey() && ! face.keyArea.isEmpty())
+            drawKeyBadge (strip, face, Box (face.keyArea).reduced (0.5f, 1.0f));
         strip.note ("comp", face.area);
     }
     drawColumn (strip, face, gesture);
@@ -856,6 +883,7 @@ void outputControls (Face& face, const Layout& layout)
     face.area = layout.compArea;
     face.header = layout.compHeader;
     face.meter = layout.compMeter;
+    face.keyArea = layout.compKey;
     face.controls[0] = { &layout.threshold, "threshold", CompParamId::BusThreshold, "THRESH", true };
     face.controls[1] = { &layout.attack, "attack", CompParamId::BusAttack, "ATK" };
     face.controls[2] = { &layout.release, "release", CompParamId::BusRelease, "REL" };
@@ -897,11 +925,14 @@ void CompSection::draw (StripContext& strip)
     face.needleStep = shown.needleStep;
     face.columnGrDb = shown.grColumn.grDb;
     face.vcaAbove = shown.vcaAboveThreshold;
+    face.keySource = source.compKeySource.load (kRelaxed);
+    face.keyListen = source.compKeyListen.load (kRelaxed);
     face.pill = layout.compCompactPill;
     face.area = layout.compArea;
     face.header = layout.compHeader;
     face.meter = layout.compMeter;
     face.captionSize = 9.0f;
+    face.keyArea = layout.compKey;
     face.wraps = layout.peakReductionWraps;
     face.wrapSquash = layout.peakReductionScale;
 
@@ -942,6 +973,7 @@ void CompSection::stamp (imgui::StampHash& hash, const Session& session, const C
     const auto& source = session.track (track).strip;
     const auto& shown = model.channel (track);
     foldFace (hash, source.comp, channelMode (shown.compFace), source.compEnabled.load (kRelaxed));
+    hash.add (source.compKeySource.load (kRelaxed)).add (source.compKeyListen.load (kRelaxed));
     foldDisplay (hash, model.compact(), shown.compBypassed, shown.grTenths, shown.needleStep, shown.grColumn);
     if (! model.compact())
         hash.add (shown.vcaAboveThreshold.has_value()).add (shown.vcaAboveThreshold.value_or (false));
@@ -952,6 +984,8 @@ void BusCompSection::draw (BusContext& bus)
 {
     const auto& strip = bus.frame.session.bus (bus.bus).strip;
     auto face = outputFace (strip.comp, strip.compEnabled.load (kRelaxed), bus.frame.model.bus (bus.bus), bus.bus);
+    face.keySource = strip.compKeySource.load (kRelaxed);
+    face.keyListen = strip.compKeyListen.load (kRelaxed);
     outputControls (face, bus.layout);
     drawFace (bus, face, columnGesture);
 }
@@ -961,6 +995,7 @@ void BusCompSection::stamp (imgui::StampHash& hash, const Session& session, cons
     const auto& strip = session.bus (bus).strip;
     const auto& shown = model.bus (bus);
     foldFace (hash, strip.comp, comp::kBusMode, strip.compEnabled.load (kRelaxed));
+    hash.add (strip.compKeySource.load (kRelaxed)).add (strip.compKeyListen.load (kRelaxed));
     foldDisplay (hash, model.compact(), shown.compBypassed, shown.grTenths, shown.needleStep, shown.grColumn);
 }
 

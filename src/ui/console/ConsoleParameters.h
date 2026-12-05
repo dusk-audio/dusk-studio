@@ -30,6 +30,8 @@ struct Parameter
         // Back to the plug-in's default: sub = CompParamId for one control, -1 for
         // every control of the stage. The compressor stays engaged or not as it was.
         compReset,
+        compKeySource,       // -1 for the strip input, otherwise a source track index
+        compKeyListen,
         inputMonitor, printEffects, phaseInvert,
         busAssign,           // sub = bus
         auxSendsEnabled,
@@ -40,6 +42,7 @@ struct Parameter
         busEqGain, busHpf, busEqEnabled, busCompEnabled,
         busCompParam,        // sub = CompParamId; the threshold engages the compressor
         busCompReset,        // as compReset
+        busCompKeySource, busCompKeyListen,
         busEqReset,          // the highpass OFF and the bands flat; the EQ stays engaged or not
         busSolo, busAutomationMode,
 

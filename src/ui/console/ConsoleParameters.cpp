@@ -364,6 +364,13 @@ bool applyParameter (Session& session, const Parameter& p, float amount, const T
         }
         case Kind::compReset:
             return track && resetComp (session.track (p.index).strip.comp, CompStage::Strip, p.sub);
+        case Kind::compKeySource:
+            return track && amount >= ChannelStripParams::kNoKeySource && amount < SessionLayout::kNumTracks
+                && session.setTrackKeySource (p.index, static_cast<int> (std::lround (amount)));
+        case Kind::compKeyListen:
+            if (! track) return false;
+            session.track (p.index).strip.compKeyListen.store (on, kRelaxed);
+            return true;
         case Kind::inputMonitor:
             if (! track) return false;
             session.track (p.index).inputMonitor.store (on, kRelaxed);
@@ -423,6 +430,13 @@ bool applyParameter (Session& session, const Parameter& p, float amount, const T
         }
         case Kind::busCompReset:
             return bus && resetComp (session.bus (p.index).strip.comp, CompStage::Bus, p.sub);
+        case Kind::busCompKeySource:
+            return bus && amount >= ChannelStripParams::kNoKeySource && amount < SessionLayout::kNumTracks
+                && session.setBusKeySource (p.index, static_cast<int> (std::lround (amount)));
+        case Kind::busCompKeyListen:
+            if (! bus) return false;
+            session.bus (p.index).strip.compKeyListen.store (on, kRelaxed);
+            return true;
         case Kind::busEqReset:
         {
             if (! bus) return false;
@@ -536,6 +550,8 @@ float readParameter (const Session& session, const Parameter& p, const TapeBindi
         case Kind::compParam: return validCompParam (p.sub) ? s.track (p.index).strip.comp.get ((CompParamId) p.sub) : 0.0f;
         case Kind::compMode: return (float) comp::compModeOf (s.track (p.index).strip);
         case Kind::compReset: return 0.0f;
+        case Kind::compKeySource: return static_cast<float> (s.track (p.index).strip.compKeySource.load (kRelaxed));
+        case Kind::compKeyListen: return flag (s.track (p.index).strip.compKeyListen.load (kRelaxed));
         case Kind::inputMonitor: return flag (s.track (p.index).inputMonitor.load (kRelaxed));
         case Kind::printEffects: return flag (s.track (p.index).printEffects.load (kRelaxed));
         case Kind::phaseInvert: return flag (s.track (p.index).strip.phaseInvert.load (kRelaxed));
@@ -559,6 +575,8 @@ float readParameter (const Session& session, const Parameter& p, const TapeBindi
         case Kind::busCompEnabled: return flag (s.bus (p.index).strip.compEnabled.load (kRelaxed));
         case Kind::busCompParam: return validCompParam (p.sub) ? s.bus (p.index).strip.comp.get ((CompParamId) p.sub) : 0.0f;
         case Kind::busCompReset: return 0.0f;
+        case Kind::busCompKeySource: return static_cast<float> (s.bus (p.index).strip.compKeySource.load (kRelaxed));
+        case Kind::busCompKeyListen: return flag (s.bus (p.index).strip.compKeyListen.load (kRelaxed));
         case Kind::busEqReset: return 0.0f;
         case Kind::busSolo: return flag (s.bus (p.index).strip.solo.load (kRelaxed));
         case Kind::busAutomationMode: return (float) s.bus (p.index).strip.automationMode.load (kRelaxed);
