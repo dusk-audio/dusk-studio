@@ -21,7 +21,6 @@
  #include "imgui/DuskPanelWindow.h"
 #endif
 #include "MidiBindingsPanel.h"
-#include "HardwareInsertEditor.h"
 #include "PluginPickerPanel.h"
 #include "../engine/builtin/BuiltinScanRows.h"
 #include "multisample/SfzLibraryPanel.h"
@@ -402,10 +401,6 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
     {
         MidiBindingsPanel p (session, engine, [] {});
         modalShot (p, MidiBindingsPanel::kPanelW, MidiBindingsPanel::kPanelH, "sync-01-mcu-bindings.png", 300);
-    }
-    {
-        HardwareInsertEditor p (session.track (0).hardwareInsert, engine.getDeviceManager(), [] {}, true);
-        modalShot (p, 480, 520, "pl-04-hw-insert.png", 300);
     }
     // qg-01-startup and qg-02-audio-settings are native panels now, captured with
     // the other framework children in captureNativePanels below.
@@ -902,6 +897,20 @@ void MainComponent::captureNativePanels (std::string outDir)
             }
         } });
     }
+    // The hardware insert panel, over strip 1 without putting its slot in hardware mode.
+    steps->push_back ({ 400, [outDir, awaited] (MainComponent& self)
+    {
+        auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
+        if (strip0 == nullptr || ! strip0->openHardwareInsertForCapture())
+            return;
+        requestFrame (*awaited, outDir, "pl-04-hw-insert", "the hardware insert panel",
+                      [strip0] (const std::string& path) { return strip0->captureHardwareInsert (path); });
+    } });
+    steps->push_back ({ 1000, [] (MainComponent& self)
+    {
+        if (auto* strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr)
+            strip0->closeHardwareInsertForCapture();
+    } });
     steps->push_back ({ 400, [outDir, awaited] (MainComponent& self)
     {
         requestFrame (*awaited, outDir, "qg-02-audio-settings", "the audio settings panel",

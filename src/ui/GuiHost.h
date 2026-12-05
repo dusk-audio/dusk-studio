@@ -86,6 +86,9 @@ public:
     virtual bool midiActivityLit() const = 0;
     virtual bool inputSettingsOpen() const = 0;
     virtual bool openInputSettings (int mode) = 0;
+    // The insert's hardware panel, opened as the slot's menu opens it.
+    virtual bool openHardwareInsert() = 0;
+    virtual bool hardwareInsertOpen() const = 0;
     virtual void loadBuiltin (const std::string& id) = 0;
     virtual void clickMonitor() = 0;
     virtual void clickAutomationMode() = 0;
@@ -114,6 +117,11 @@ public:
     // slot's inline editor is currently built for (empty when none is up).
     virtual bool loadBuiltin (int slot, const std::string& unitId) = 0;
     virtual std::string builtinEditorUnit (int slot) const = 0;
+
+    // The slot made a hardware insert, and a control of its inline panel as
+    // GuiHost::hardwareInsertPoint reads one.
+    virtual void openHardwareInsert (int slot) = 0;
+    virtual std::vector<int> hardwareInsertPoint (int slot, const std::string& control) const = 0;
 
     // The lane embeds a native editor from its slot row rather than from a
     // modal, so rebuilding the row is what tries the attach.
@@ -738,6 +746,9 @@ public:
     // "input_r", "midi_port", "channel", "midi_out"), x then y in the main window's
     // pixels; empty when it is not showing.
     virtual std::vector<int> ioControlPoint (int index, const std::string& control) const = 0;
+    // A control of the strip's open hardware insert panel, by hwinsert::controlName or
+    // "title", with "@<fraction>" for a point at that fraction across it; as ioControlPoint.
+    virtual std::vector<int> hardwareInsertPoint (int index, const std::string& control) const = 0;
 
     virtual bool groupChipView (int index, std::string& text, int& master, bool& filled) = 0;
 

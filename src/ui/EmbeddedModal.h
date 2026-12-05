@@ -305,6 +305,9 @@ public:
         std::string className, logTag, title;
         // Escape in the child, or the child closing under the dialog.
         std::function<void()> dismissed;
+        // A panel laid inline in a page rather than over it: it leaves the shell's
+        // shortcuts alone and takes the keyboard only for a field that wants it.
+        bool inlinePanel = false;
     };
 
     NativeDialogBody (Spec shown, std::unique_ptr<imgui::DuskPanelView> view);
@@ -318,6 +321,10 @@ public:
     // Opens the child over the body once the modal has put it in place. False, with
     // openFailure() saying why, where no child can open.
     bool present();
+    // present() on a later tick, for a host laid out from inside a teardown, which is
+    // no place to build a graphics context. Does nothing once the body has gone, or
+    // while it is not showing.
+    void presentSoon();
     std::string openFailure() const;
 
     // Takes the size the view asks for. True when it changed.

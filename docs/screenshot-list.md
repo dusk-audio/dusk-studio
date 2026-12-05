@@ -104,7 +104,7 @@ the other sections are reached through the tabs along the top.
 | `ms-02-sfz-library.png`         | -      | ✅   | Local SFZ folders listing a fixture tree of soundfonts. |
 | `ms-03-sfz-installed.png`       | -      | ✅   | SFZ Manager Installed tab with the fixture pack, programs and protected used version. |
 | `ms-04-sfz-online.png`          | -      | ✅   | SFZ Manager Online tab with four fixture repositories and a selected licensed pack. |
-| `pl-04-hw-insert.png`           | L1943  | ✅   | Hardware insert editor with I/O pickers and Ping button.  |
+| `pl-04-hw-insert.png`           | L1943  | ✅   | Hardware insert panel with I/O pickers and Ping button, drawn by a native child over strip 1 and read back from its frame, as the input settings are. |
 | `sync-01-mcu-bindings.png`      | L2060  | ✅   | MIDI Bindings panel populated with a few learned bindings.|
 | `bnc-01-bounce-dialog.png`      | L2196  | ✅   | Bounce dialog (file picker + progress). (No format options — see note.) |
 | `ts-02-plugin-offline.png`      | L2476  | ✅   | A plugin slot in the `⚠ (offline)` state (the harness stages a synthetic one). |

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 
@@ -128,7 +129,10 @@ NativeDialogBody::NativeDialogBody (Spec shown, std::unique_ptr<imgui::DuskPanel
     };
     addAndMakeVisible (proxy);
 
-    window->setShellKeys (imgui::PanelShellKeys::dialog);
+    if (spec.inlinePanel)
+        window->setTakesKeyboardOnOpen (false);
+    else
+        window->setShellKeys (imgui::PanelShellKeys::dialog);
     window->accessibility().setTitle (spec.title);
     const auto alivePanel = alive;
     const auto dismiss = [this, alivePanel]
@@ -180,6 +184,16 @@ bool NativeDialogBody::present()
     // The scenario step after the one that opened the dialog waits for its first frames.
     window->expectInputForScenario();
     return true;
+}
+
+void NativeDialogBody::presentSoon()
+{
+    dusk::callAsync ([this, guard = std::weak_ptr<bool> (alive)]
+    {
+        const auto live = guard.lock();
+        if (live != nullptr && *live && isShowing() && window != nullptr && ! window->isOpen() && ! present())
+            std::fprintf (stderr, "[%s] %s\n", spec.logTag.c_str(), openFailure().c_str());
+    });
 }
 
 std::string NativeDialogBody::openFailure() const

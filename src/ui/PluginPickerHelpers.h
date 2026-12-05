@@ -44,7 +44,7 @@ enum class PluginKind { Effects, Instruments };
 // `onPickHardwareInsert`, when set, adds a top-of-menu "External
 // Hardware Insert..." item. Selection invokes the callback - the caller
 // is expected to flip the strip's insertMode to Hardware and open the
-// HardwareInsertEditor modal. Empty/null callback hides the menu entry
+// hardware insert panel. Empty/null callback hides the menu entry
 // (preserves the existing menu shape for surfaces that don't support
 // hardware inserts).
 // `onPickNativeClap`, when set, MERGES native-CLAP plugins (PluginManager's CLAP

@@ -57,7 +57,7 @@ src/ui/BounceDialog.cpp	44
 src/ui/BounceDialog.h	10
 src/ui/BusComponent.cpp	224
 src/ui/BusComponent.h	43
-src/ui/ChannelStripComponent.cpp	481
+src/ui/ChannelStripComponent.cpp	480
 src/ui/ChannelStripComponent.h	87
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8
@@ -90,8 +90,6 @@ src/ui/EmbeddedModal.h	66
 src/ui/FadeCurve.h	10
 src/ui/FreezeDialog.cpp	36
 src/ui/FreezeDialog.h	9
-src/ui/HardwareInsertEditor.cpp	86
-src/ui/HardwareInsertEditor.h	23
 src/ui/ImportTargetPicker.cpp	93
 src/ui/ImportTargetPicker.h	11
 src/ui/Lv2PluginEditorComponent.cpp	3

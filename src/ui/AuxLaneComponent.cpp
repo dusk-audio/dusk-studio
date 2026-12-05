@@ -15,7 +15,7 @@
 #include "DuskAlerts.h"
 #include "DuskContextMenu.h"
 #include "EmbeddedModal.h"   // kPluginEditorTag
-#include "HardwareInsertEditor.h"
+#include "HardwareInsertModel.h"
 #include "PlatformWindowing.h"
 #include "PluginPickerHelpers.h"
 #include "RepaintGate.h"
@@ -23,6 +23,7 @@
  #include "NativeEditorEmbedScale.h"
  #include "imgui/BuiltinLaneView.h"
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/HardwareInsertView.h"
 #endif
 #include "../foundation/Text.h"
 #include "../dsp/AuxLaneStrip.h"
@@ -665,7 +666,10 @@ AuxLaneComponent::~AuxLaneComponent()
         s.builtinWindow.reset();
        #endif
         s.editor.reset();
-        s.hwInsertEditor.reset();
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        s.hwInsertPanel.reset();
+        s.hwInsertBody.reset();
+       #endif
     }
 }
 
@@ -2174,6 +2178,8 @@ void AuxLaneComponent::hideEditorsKeepingAlive()
     {
         auto& ui = slots[(size_t) i];
         ui.editorModal.close();
+        // A native child does not hide with the lane; the panel is cheap to build again.
+        detachHardwareInsertForSlot (i);
         if (ui.editor == nullptr) continue;
         // If the slot's live instance no longer matches this editor (the plugin
         // was unloaded or swapped while the lane was hidden - e.g. a session
@@ -2190,24 +2196,86 @@ void AuxLaneComponent::hideEditorsKeepingAlive()
 
 void AuxLaneComponent::attachHardwareInsertForSlot (int slotIdx)
 {
+   #if DUSKSTUDIO_HAS_NATIVE_UI
     auto& ui = slots[(size_t) slotIdx];
-    if (ui.hwInsertEditor != nullptr) return;
+    // A body whose child is not up - built while the lane was hidden, or closed by a
+    // graphics failure - is built again rather than reopened.
+    if (ui.hwInsertBody != nullptr && ui.hwInsertBody->nativeWindow() != nullptr) return;
+    detachHardwareInsertForSlot (slotIdx);
 
-    ui.hwInsertEditor = std::make_unique<HardwareInsertEditor> (
-        lane.hardwareInserts[(size_t) slotIdx],
-        engine.getDeviceManager(),
-        /*onDone*/ [] {},
-        /*embedded*/ true);
-    addAndMakeVisible (*ui.hwInsertEditor);
+    auto& devices = engine.getDeviceManager();
+    auto controller = std::make_shared<hwinsert::Controller> (
+        lane.hardwareInserts[(size_t) slotIdx], [&devices] { return hwinsert::channelsOf (devices); }, false);
+    controller->follow (devices);
+    // The lane owns the only strong reference to the panel, so the panel calls these
+    // only while the lane is whole.
+    imgui::HardwareInsertPanel::Host host;
+    host.dropList = [this, slotIdx] (dusk::MenuModel menu, int x, int boxTop, int boxBottom,
+                                     std::function<void (int)> picked)
+    {
+        if (auto* body = slots[(size_t) slotIdx].hwInsertBody.get())
+            body->dropList (std::move (menu), x, boxTop, boxBottom, std::move (picked));
+    };
+    host.closeList = [] { dismissContextMenu(); };
+    ui.hwInsertPanel = imgui::HardwareInsertPanel::create (std::move (controller), false, std::move (host));
+
+    NativeDialogBody::Spec spec;
+    spec.className = "dusk-studio-aux-hardware-insert";
+    spec.logTag = "aux-hardware-insert";
+    spec.title = "Hardware insert";
+    spec.inlinePanel = true;
+    ui.hwInsertBody = std::make_unique<NativeDialogBody> (std::move (spec), ui.hwInsertPanel->makeView());
+    ui.hwInsertPanel->attachAccessibility (ui.hwInsertBody->accessibility());
+    addAndMakeVisible (*ui.hwInsertBody);
     layoutEditorForSlot (slotIdx);
+    ui.hwInsertBody->presentSoon();
+   #else
+    (void) slotIdx;
+   #endif
+}
+
+std::vector<int> AuxLaneComponent::hardwareInsertPointForScenario (int slotIdx, const std::string& control) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (slotIdx < 0 || slotIdx >= AuxLaneParams::kMaxLanePlugins)
+        return {};
+    const auto& ui = slots[(size_t) slotIdx];
+    auto* top = getTopLevelComponent();
+    auto* body = ui.hwInsertBody.get();
+    if (top == nullptr || ui.hwInsertPanel == nullptr || body == nullptr || ! body->isShowing()
+        || body->nativeWindow() == nullptr)
+        return {};
+    const auto split = control.find ('@');
+    const double across = split == std::string::npos ? 0.5 : std::clamp (std::atof (control.c_str() + split + 1), 0.0, 1.0);
+    const auto laid = ui.hwInsertPanel->layout();
+    const auto named = hwinsert::controlNamed (control.substr (0, split));
+    const auto target = named.has_value() ? laid.area (*named) : std::nullopt;
+    if (! target.has_value())
+        return {};
+    const auto at = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
+                                                  .translated (target->x + (int) std::lround (target->width * across),
+                                                               target->y + target->height / 2));
+    return { at.x, at.y };
+   #else
+    (void) slotIdx;
+    (void) control;
+    return {};
+   #endif
 }
 
 void AuxLaneComponent::detachHardwareInsertForSlot (int slotIdx)
 {
+   #if DUSKSTUDIO_HAS_NATIVE_UI
     auto& ui = slots[(size_t) slotIdx];
-    if (ui.hwInsertEditor == nullptr) return;
-    removeChildComponent (ui.hwInsertEditor.get());
-    ui.hwInsertEditor.reset();
+    if (ui.hwInsertPanel != nullptr && ui.hwInsertPanel->listOpen().has_value())
+        dismissContextMenu();
+    ui.hwInsertPanel.reset();
+    if (ui.hwInsertBody == nullptr) return;
+    removeChildComponent (ui.hwInsertBody.get());
+    ui.hwInsertBody.reset();
+   #else
+    (void) slotIdx;
+   #endif
 }
 
 void AuxLaneComponent::layoutEditorForSlot (int slotIdx)
@@ -2251,8 +2319,10 @@ void AuxLaneComponent::layoutEditorForSlot (int slotIdx)
     else if (ui.auEditor != nullptr && ui.auEditor->getParentComponent() == this)
         body = ui.auEditor.get();
 #endif
-    else if (ui.hwInsertEditor != nullptr && ui.hwInsertEditor->getParentComponent() == this)
-        body = ui.hwInsertEditor.get();
+#if DUSKSTUDIO_HAS_NATIVE_UI
+    else if (ui.hwInsertBody != nullptr && ui.hwInsertBody->getParentComponent() == this)
+        body = ui.hwInsertBody.get();
+#endif
     if (body == nullptr) return;
 
     auto center = getCenterArea();
@@ -2373,11 +2443,11 @@ void AuxLaneComponent::rebuildSlots (int requestedEditor)
             // HW mode wins - drop any plugin editor that was attached
             // before the mode flip.
             if (ui.editor != nullptr) detachEditorForSlot (i);
-            if (ui.hwInsertEditor == nullptr) attachHardwareInsertForSlot (i);
+            attachHardwareInsertForSlot (i);
         }
         else
         {
-            if (ui.hwInsertEditor != nullptr) detachHardwareInsertForSlot (i);
+            detachHardwareInsertForSlot (i);
 
             // Native CLAP slot owns the center editor area when loaded. The editor
             // embeds only when actually shown (ClapPluginEditorComponent gates on
@@ -2609,6 +2679,7 @@ void AuxLaneComponent::parentHierarchyChanged()
             detachLv2EditorForSlot (i);
             detachVst3EditorForSlot (i);
             detachAuEditorForSlot (i);
+            detachHardwareInsertForSlot (i);
         }
         lastSeenPeer = peer;
     }
@@ -2730,15 +2801,12 @@ void AuxLaneComponent::childBoundsChanged (juce::Component* child)
 {
     // Plugin editors (especially LV2 / OOP) self-resize after their
     // first X11 idle pumps. Re-center inside the editor area when the
-    // hosted editor reports a new size. Same path applies to the
-    // hardware-insert editor (it has a fixed size, but resized() may
-    // run early before bounds settle).
+    // hosted editor reports a new size.
     for (int i = 0; i < AuxLaneParams::kMaxLanePlugins; ++i)
     {
         auto& ui = slots[(size_t) i];
         juce::Component* body = nullptr;
         if (ui.editor.get() == child) body = ui.editor.get();
-        else if (ui.hwInsertEditor.get() == child) body = ui.hwInsertEditor.get();
         if (body != nullptr)
         {
             // Only re-center if the editor is sized within the area -

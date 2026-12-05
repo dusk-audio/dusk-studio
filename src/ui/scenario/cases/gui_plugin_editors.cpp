@@ -5,7 +5,7 @@
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../session/ParamEditAction.h"
 #include "../../../session/SessionSerializer.h"
-#include "../../HardwareInsertEditor.h"
+#include "../../HardwareInsertModel.h"
 
 #include <array>
 #include <chrono>
@@ -1599,9 +1599,14 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
     button ("Hardware Insert");
     steps->push_back ({ 300, [&ctx, &strip]
     { ctx.expect (strip.insertMode.load() == ChannelStrip::kInsertHardware, "Hardware Insert did not change the insert mode"); } });
-    button ("Done");
+    const auto hardwareDone = [&host, &ctx, steps]
+    {
+        steps->push_back ({ 300, [&host, &ctx]
+        { ctx.expect (host.panelClick ("hardware-insert", "done"), "hardware insert panel has no Done"); } });
+    };
+    hardwareDone();
     menu ("Edit hardware insert...");
-    button ("Done");
+    hardwareDone();
     menu ("Replace insert...");
     button ("Cancel");
     steps->push_back ({ 200, [&ctx, &strip]
@@ -2287,41 +2292,39 @@ std::optional<ScenarioResult> runPluginEditorTabLeftAlone (GuiHost& host, Scenar
    #endif
 }
 
+// A hardware insert's panel opened again shows the patch it was left with, in every
+// format, and an edit that publishes the routing keeps those channels.
 ScenarioResult hardwareRoutingSurvivesReopen (GuiHost&, ScenarioContext& ctx)
 {
     auto& devices = ctx.engine().getDeviceManager();
-    auto* device = devices.getCurrentDevice();
-    if (device == nullptr || device->getOutputChannelNames().size() < 2
-                          || device->getInputChannelNames().size() < 2)
+    const auto channels = hwinsert::channelsOf (devices);
+    if (channels.outputs.size() < 2 || channels.inputs.size() < 2)
         return ScenarioResult::skip ("requires at least two input and output channels");
 
-    for (const int format : { 0, 1, 2 })
+    for (const int format : { hwinsert::kStereo, hwinsert::kMidSide, hwinsert::kMono })
     {
         HardwareInsertParams params;
         auto routing = std::make_unique<HardwareInsertRouting>();
         routing->format = format;
-        routing->outputChL = format == 2 ? 1 : 0;
-        routing->outputChR = format == 2 ? -1 : 1;
+        routing->outputChL = format == hwinsert::kMono ? 1 : 0;
+        routing->outputChR = format == hwinsert::kMono ? -1 : 1;
         routing->inputChL = 0;
-        routing->inputChR = format == 2 ? -1 : 1;
+        routing->inputChR = format == hwinsert::kMono ? -1 : 1;
         routing->latencySamples = 321;
         const auto expected = *routing;
         params.routing.publish (std::move (routing));
 
         for (int reopen = 0; reopen != 2; ++reopen)
         {
-            HardwareInsertEditor editor (params, devices, {}, false, true);
-            std::vector<DuskComboBox*> combos;
-            for (auto* child : editor.getChildren())
-                if (auto* combo = dynamic_cast<DuskComboBox*> (child))
-                    combos.push_back (combo);
-            if (! ctx.expect (combos.size() == 2, "hardware editor lost its routing controls"))
-                return ctx.verdict();
-            for (auto* combo : combos)
-                ctx.expect (combo->getSelectedId() > 1,
-                            "reopening the hardware editor displayed an unrouted channel");
+            hwinsert::Controller panel (params, [&devices] { return hwinsert::channelsOf (devices); }, true);
+            const auto mono = format == hwinsert::kMono;
+            const auto outputs = hwinsert::choices (channels.outputs, mono);
+            const auto inputs = hwinsert::choices (channels.inputs, mono);
+            ctx.expect (panel.outputText() == outputs[mono ? 2 : 1].text && panel.inputText() == inputs[1].text,
+                        "reopening the hardware panel showed " + panel.outputText() + " and " + panel.inputText());
 
-            combos.front()->onChange();
+            panel.setLatency (expected.latencySamples + 1);
+            panel.setLatency (expected.latencySamples);
             const auto actual = params.routing.current();
             ctx.expect (actual.format == expected.format
                         && actual.outputChL == expected.outputChL
@@ -2329,7 +2332,7 @@ ScenarioResult hardwareRoutingSurvivesReopen (GuiHost&, ScenarioContext& ctx)
                         && actual.inputChL == expected.inputChL
                         && actual.inputChR == expected.inputChR
                         && actual.latencySamples == expected.latencySamples,
-                        "publishing the reopened hardware editor changed its saved routing");
+                        "publishing from the reopened hardware panel changed its saved routing");
         }
     }
     return ctx.verdict();

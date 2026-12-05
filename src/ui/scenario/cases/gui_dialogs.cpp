@@ -1,4 +1,7 @@
 #include "../GuiScenarioSupport.h"
+#include "../../HardwareInsertModel.h"
+#include "../../../dsp/AuxLaneStrip.h"
+#include "../../../dsp/ChannelStrip.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -121,6 +124,193 @@ std::optional<ScenarioResult> runDialogRealPicks (GuiHost& host, ScenarioContext
     return std::nullopt;
    #endif
 }
+
+// A hardware insert's panel, worked with real pointer and keyboard input as a strip's
+// dialog and inline in an aux lane. On the strip, a mono track: a drag sets the output
+// volume, the Output box's list picks the first pair, Mono turns the patch into single
+// channels, the Input box's list picks the first input, a press on the title closes an
+// open list and a press on the box whose list is open closes it for good, Ping sends
+// its chirp, a drag sets the dry/wet, and Done keeps it all; opened again, Stereo and
+// then Cancel leaves the patch as it was, and Escape closes it. In aux lane 1, the
+// inline panel's Output list picks the first pair. Runs only with a driver sending the
+// input, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+std::optional<ScenarioResult> runHardwareInsertRealPicks (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    auto& transport = ctx.engine().getTransport();
+    if (! host.modalStackEmpty() || transport.isPlaying() || transport.isRecording())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    const auto channels = hwinsert::channelsOf (ctx.engine().getDeviceManager());
+    if (channels.outputs.size() < 2 || channels.inputs.size() < 2)
+        return ScenarioResult::skip ("requires at least two input and output channels");
+    auto* strip = host.strip (0);
+    if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+
+    auto& track = ctx.session().track (0);
+    if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
+    auto& insert = track.hardwareInsert;
+    auto& laneInsert = ctx.session().auxLane (0).hardwareInserts[0];
+    ctx.keep (ctx.engine().getChannelStrip (0).insertMode);
+    ctx.keep (ctx.engine().getAuxLaneStrip (0).insertMode[0]);
+    for (auto* params : { &insert, &laneInsert })
+    {
+        ctx.keep (params->enabled);
+        ctx.keep (params->outputGainDb);
+        ctx.keep (params->inputGainDb);
+        ctx.keep (params->dryWet);
+        ctx.keep (params->pingResult);
+        ctx.keep (params->pingPending);
+    }
+    keepStage (host, ctx);
+    ctx.cleanup ([&host, strip, size, mode = track.mode.load(), &insert, &laneInsert,
+                  routing = insert.routing.current(), laneRouting = laneInsert.routing.current()]
+    {
+        drainModals (host);
+        if (auto* lane = host.auxLane (0)) lane->unloadSlot (0);
+        insert.routing.publish (std::make_unique<HardwareInsertRouting> (routing));
+        laneInsert.routing.publish (std::make_unique<HardwareInsertRouting> (laneRouting));
+        strip->restoreTrackMode (mode);
+        if (host.fullScreen()) host.pressKey ("F11");
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    strip->restoreTrackMode ((int) Track::Mode::Mono);
+    for (auto* params : { &insert, &laneInsert })
+    {
+        params->routing.publish (std::make_unique<HardwareInsertRouting>());
+        params->outputGainDb.store (0.0f);
+        params->dryWet.store (1.0f);
+    }
+    host.switchToStage (GuiHost::Stage::Recording);
+    if (! host.fullScreen()) host.pressKey ("F11");
+
+    static constexpr int kBoundMs = 30000;
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto input = [&ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
+                                      std::string what, std::function<bool()> done)
+    { pushRealInput (ctx, *steps, kind, std::move (where), what, std::move (done), kBoundMs); };
+    const auto hw = [&host] (std::string control) { return [&host, control] { return host.hardwareInsertPoint (0, control); }; };
+    const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
+    const auto panelUp = [&host, strip] { return strip->hardwareInsertOpen() && ! host.hardwareInsertPoint (0, "title").empty(); };
+    const auto act = [steps] (std::function<void()> run, std::function<bool()> until, std::string timeout)
+    {
+        steps->push_back ({ 300, std::move (run) });
+        steps->push_back ({ 0, [] {}, std::move (until), std::move (timeout), {}, kBoundMs });
+    };
+    const auto listUp = [&host] (int modals)
+    {
+        return [&host, modals]
+        {
+            const auto items = host.contextMenuItems();
+            return host.contextMenuNative() && host.modalCount() == modals && ! items.empty() && items.front() == "(none)";
+        };
+    };
+    const auto listClosed = [&host, panelUp] { return host.modalCount() == 1 && panelUp(); };
+    const auto pair = hwinsert::choices (channels.outputs, false)[1].text;
+    const auto single = hwinsert::choices (channels.inputs, true)[1].text;
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen(); }, "the window did not go full screen", {}, kBoundMs });
+    // Under native Wayland the shell window never sees the pointer over the panel's own
+    // surface, so the driver lines up on the transport row before the panel opens.
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    }, kBoundMs);
+    act ([&ctx, strip] { ctx.expect (strip->openHardwareInsert(), "the hardware insert panel did not open"); },
+         panelUp, "the hardware insert panel did not come up");
+
+    input ("down", hw ("output-volume@0.5"), "press the Output Volume slider", [] { return true; });
+    input ("up", hw ("output-volume@0.75"), "drag the Output Volume slider right",
+           [&insert] { return insert.outputGainDb.load() > 0.5f && insert.outputGainDb.load() < 6.0f; });
+    input ("click", hw ("output"), "open the Output list", listUp (2));
+    input ("click", row (pair), "pick the first output pair", [&insert, listClosed]
+    {
+        const auto r = insert.routing.current();
+        return r.outputChL == 0 && r.outputChR == 1 && listClosed();
+    });
+    input ("click", hw ("mono"), "pick Mono", [&insert]
+    {
+        const auto r = insert.routing.current();
+        return r.format == hwinsert::kMono && r.outputChL == 0 && r.outputChR == -1;
+    });
+    input ("click", hw ("input"), "open the Input list", listUp (2));
+    input ("click", row (single), "pick the first input", [&insert, listClosed]
+    {
+        const auto r = insert.routing.current();
+        return r.inputChL == 0 && r.inputChR == -1 && listClosed();
+    });
+    input ("click", hw ("input"), "open the Input list again", listUp (2));
+    input ("click", hw ("title"), "press the panel's title", listClosed);
+    input ("click", hw ("input"), "open the Input list once more", listUp (2));
+    input ("click", hw ("input"), "press the Input box under its open list", listClosed);
+    steps->push_back ({ 500, [&ctx, &host, &insert]
+    {
+        ctx.expect (host.modalCount() == 1, "a press on the Input box opened its list again");
+        ctx.expect (insert.routing.current().inputChL == 0, "closing the Input list changed the input");
+        insert.pingResult.store (-99);
+    } });
+    input ("click", hw ("ping"), "press Ping", [&insert] { return insert.pingResult.load() != -99; });
+    input ("down", hw ("dry-wet@0.5"), "press the Dry/Wet slider", [] { return true; });
+    input ("up", hw ("dry-wet@0.0"), "drag the Dry/Wet slider to the left end",
+           [&insert] { return insert.dryWet.load() < 0.05f; });
+    input ("click", hw ("done"), "press Done", [&host, strip] { return host.modalStackEmpty() && ! strip->hardwareInsertOpen(); });
+    act ([&ctx, &insert, strip]
+    {
+        const auto r = insert.routing.current();
+        ctx.expect (r.format == hwinsert::kMono && r.outputChL == 0 && r.inputChL == 0,
+                    "Done did not keep the patch");
+        ctx.expect (insert.outputGainDb.load() > 0.5f, "Done did not keep the output volume");
+        ctx.expect (strip->openHardwareInsert(), "the hardware insert panel did not open again");
+    }, panelUp, "the hardware insert panel did not come up again");
+    input ("click", hw ("stereo"), "pick Stereo", [&insert] { return insert.routing.current().format == hwinsert::kStereo; });
+    input ("click", hw ("cancel"), "press Cancel", [&host, &insert]
+    {
+        const auto r = insert.routing.current();
+        return host.modalStackEmpty() && r.format == hwinsert::kMono && r.outputChL == 0;
+    });
+    act ([&ctx, strip] { ctx.expect (strip->openHardwareInsert(), "the hardware insert panel did not open a third time"); },
+         panelUp, "the hardware insert panel did not come up a third time");
+    input ("key", {}, "Escape", [&host] { return host.modalStackEmpty(); });
+
+    const auto aux = [&host] (std::string control)
+    {
+        return [&host, control]
+        {
+            auto* lane = host.auxLane (0);
+            return lane != nullptr ? lane->hardwareInsertPoint (0, control) : std::vector<int> {};
+        };
+    };
+    act ([&host] { host.switchToStage (GuiHost::Stage::Aux); },
+         [&host] { return host.auxLane (0) != nullptr; }, "aux lane 1 did not come up");
+    act ([&host] { if (auto* lane = host.auxLane (0)) lane->openHardwareInsert (0); },
+         [aux] { return ! aux ("output")().empty(); }, "aux lane 1's hardware insert panel did not come up");
+    input ("click", aux ("output"), "open the aux panel's Output list", listUp (1));
+    input ("click", row (pair), "pick the first output pair for the aux insert", [&host, &laneInsert]
+    {
+        const auto r = laneInsert.routing.current();
+        return r.outputChL == 0 && r.outputChR == 1 && host.modalStackEmpty();
+    });
+    act ([&host] { if (auto* lane = host.auxLane (0)) lane->unloadSlot (0); },
+         [aux] { return aux ("output")().empty(); }, "aux lane 1's hardware insert panel did not go");
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar hardwareInsertRealPicks { Scenario {
+    "gui.hardware_insert_real_picks", { "gui", "mixer", "hardware", "keyboard" }, Needs::Engine | Needs::Gui,
+    {}, {}, 180000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runHardwareInsertRealPicks (host, ctx); }
+} };
 
 const ScenarioRegistrar dialogRealPicks { Scenario {
     "gui.dialog_real_picks", { "gui", "mixer", "keyboard" }, Needs::Engine | Needs::Gui,

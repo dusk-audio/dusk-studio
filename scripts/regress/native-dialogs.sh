@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The strip dialogs worked with the compositor's own pointer and keyboard, under
-# native Wayland and under X11 through Xwayland, in a private headless GNOME session.
+# The strip dialogs, and the hardware insert panel inline in an aux lane, worked with
+# the compositor's own pointer and keyboard, under native Wayland and under X11 through
+# Xwayland, in a private headless GNOME session.
 set -uo pipefail
 
 APP="${1:?usage: native-dialogs.sh <DuskStudio binary>}"
@@ -10,6 +11,6 @@ APP="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
 source "$HERE/gnome-session.sh"
 gnome_session_setup native-dialogs
 rc=0
-gnome_session_run 600 "$HERE/native_real_input.py" "$APP" "$GNOME_WORK/app" gui.dialog_real_picks || rc=$?
+gnome_session_run 900 "$HERE/native_real_input.py" "$APP" "$GNOME_WORK/app" gui.dialog_real_picks gui.hardware_insert_real_picks || rc=$?
 ((rc == 0)) || GNOME_KEEP=1
 exit "$rc"

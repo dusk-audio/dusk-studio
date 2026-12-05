@@ -392,6 +392,18 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
         return component != nullptr && component->openIoConfigPopupForCapture (mode);
     }
 
+    bool openHardwareInsert() override
+    {
+        auto* component = strip();
+        return component != nullptr && component->openHardwareInsertForScenario();
+    }
+
+    bool hardwareInsertOpen() const override
+    {
+        auto* component = strip();
+        return component != nullptr && component->hardwareInsertOpenForScenario();
+    }
+
     void loadBuiltin (const std::string& id) override
     {
         if (auto* component = strip()) component->loadBuiltinForScenario (id);
@@ -479,6 +491,19 @@ struct MainComponent::ScenarioAuxLaneHandle final : scenario::AuxLaneHandle
         auto* component = laneComponent();
         return component != nullptr ? component->builtinEditorUnitForScenario (slot)
                                     : std::string();
+    }
+
+    void openHardwareInsert (int slot) override
+    {
+        if (slot < 0 || slot >= AuxLaneParams::kMaxLanePlugins) return;
+        if (auto* component = laneComponent()) component->openHardwareInsertForScenario (slot);
+    }
+
+    std::vector<int> hardwareInsertPoint (int slot, const std::string& control) const override
+    {
+        auto* component = laneComponent();
+        return component != nullptr ? component->hardwareInsertPointForScenario (slot, control)
+                                    : std::vector<int> {};
     }
 
     void rebuildSlots() override
@@ -2762,6 +2787,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
         if (strip == nullptr) return {};
         return strip->ioPointForScenario (control);
+    }
+    std::vector<int> hardwareInsertPoint (int index, const std::string& control) const override
+    {
+        auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
+        return strip != nullptr ? strip->hardwareInsertPointForScenario (control) : std::vector<int> {};
     }
 
     bool meterClip (int index) override

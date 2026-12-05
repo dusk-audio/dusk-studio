@@ -851,6 +851,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/AuxSendsView.cpp
         src/ui/imgui/BusEqView.cpp
         src/ui/imgui/ContextMenuView.cpp
+        src/ui/imgui/HardwareInsertView.cpp
         src/ui/imgui/IoConfigView.cpp
         src/ui/imgui/PanelMeasure.cpp
         src/ui/imgui/MasteringCompView.cpp
@@ -1105,7 +1106,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/AudioPipelineSelfTest.cpp
     src/ui/ConsoleView.cpp
     src/ui/DimOverlay.cpp
-    src/ui/HardwareInsertEditor.cpp
+    src/ui/HardwareInsertModel.cpp
     src/ui/ImportTargetPicker.cpp
     src/ui/IoConfigModel.cpp
     src/ui/GuiScenarios.cpp

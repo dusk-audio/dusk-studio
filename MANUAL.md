@@ -2175,7 +2175,7 @@ If a soundfont can't be loaded — a corrupt file, or an `.sfz` whose `sample=` 
 
 # Hardware inserts
 
-![Hardware insert editor with input/output pickers and the Ping button.](docs/images/pl-04-hw-insert.png)
+![Hardware insert panel with the input and output pickers, the Ping button, and Cancel and Done.](docs/images/pl-04-hw-insert.png)
 
 A hardware insert routes a channel or aux's signal out through one of your audio interface's outputs, into an external piece of gear (a compressor, EQ, tape echo, guitar pedalboard, anything), and back in through one of the interface's inputs. The returned signal continues through the channel's chain as if the hardware were a plugin.
 
@@ -2183,15 +2183,18 @@ A hardware insert routes a channel or aux's signal out through one of your audio
 
 Right-click any insert slot (channel or aux) → **Configure as hardware insert**, or click **Hardware insert** in the plugin picker.
 
-The configuration panel has seven controls:
+On a channel the panel opens as a dialog over the window, with **Cancel**, which puts back everything you changed since it opened, and **Done**. Escape and a click outside the dialog close it as **Done** does. On an aux lane the panel sits in the lane's slot area instead, with no **Cancel** or **Done**: the slot's remove button takes the insert out. Every control acts as you move it. The panel's controls:
 
-- **Output channel**: which audio device output the channel's pre-insert signal is sent to. Stereo and Mid/Side send to an output pair; Mono sends to a single output (see **Format** below).
-- **Output volume**: a level trim on the send side, 0.0 to 1.0 (linear).
-- **Input channel**: which audio device input the returned signal is read from.
-- **Input volume**: a level trim on the return side, 0.0 to 1.0.
-- **Latency samples**: the round-trip delay through the external gear, in samples. Determines the dry-path delay applied to the rest of the mix so the hardware insert remains time-aligned.
-- **Dry/Wet**: 0.0 plays only the dry signal (insert bypassed), 1.0 plays only the returned wet signal. Useful for parallel processing.
-- **Format**: **Stereo** or **Mid/Side**. Mid/Side encodes the signal so that the hardware EQ processes the mid and side components independently. On a **mono track** a third option, **Mono**, patches a single output and a single return — the natural hookup for one-channel outboard like a mono compressor or a pedal — and the channel dropdowns list individual channels instead of pairs.
+- **Output Volume**: a level trim on the send side, -24 to +12 dB in 0.1 dB steps. Double-click it to return to 0 dB.
+- **Output**: which audio device output the channel's pre-insert signal is sent to. Stereo and Mid/Side send to an output pair; Mono sends to a single output (see **Format** below).
+- **Input**: which audio device input the returned signal is read from.
+- **Input Volume**: a level trim on the return side, -24 to +12 dB. Double-click it to return to 0 dB.
+- **Latency Detection**: the **Ping** button and the line that reports its result (see [Auto-measuring latency](#auto-measuring-latency)).
+- **Latency Offset**: the round-trip delay through the external gear, 0 to 16384 samples. Determines the dry-path delay applied to the rest of the mix so the hardware insert remains time-aligned. Double-click it to return to 0.
+- **Dry/Wet**: 0 % plays only the dry signal (insert bypassed), 100 % plays only the returned wet signal. Useful for parallel processing.
+- **Format**: **Stereo** or **Mid/Side**. Mid/Side encodes the signal so that the hardware EQ processes the mid and side components independently. On a **mono track** a third option, **Mono**, patches a single output and a single return — the natural hookup for one-channel outboard like a mono compressor or a pedal — and the channel lists offer individual channels instead of pairs. Switching format keeps a patch the new format can use and clears one it cannot.
+
+A click on **Output** or **Input** drops its list, with a dot on the current patch; a click on the box again closes it. Ctrl-click a slider to type its value. Tab moves through the levels, the two boxes and the format buttons: on a level it selects the value for you to type over, and on a box Return or Space opens its list. A box whose patch the current audio device does not have reads, for example, `3-4  (not on this device)`, and keeps that patch until you pick another; with no audio device open both boxes read `(no audio device)`.
 
 ## Auto-measuring latency
 

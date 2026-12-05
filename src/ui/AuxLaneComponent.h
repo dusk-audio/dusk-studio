@@ -20,11 +20,10 @@
 
 namespace duskstudio
 {
-namespace imgui { class DuskPanelWindow; }
+namespace imgui { class DuskPanelWindow; class HardwareInsertPanel; }
 
 class AuxLaneStrip;
 class AudioEngine;
-class HardwareInsertEditor;
 class ClapPluginEditorComponent;
 
 // AUX return lane. Three-column layout: aux-return strip (name, mute,
@@ -103,6 +102,10 @@ public:
     // lane is showing and for what.
     bool loadBuiltinForSlotForScenario (int slotIdx, const std::string& unitId);
     std::string builtinEditorUnitForScenario (int slotIdx) const;
+    // The slot made a hardware insert, as its menu does, and a control of its inline
+    // panel as ChannelStripComponent::hardwareInsertPointForScenario reads one.
+    void openHardwareInsertForScenario (int slotIdx) { openHardwareInsertEditor (slotIdx); }
+    std::vector<int> hardwareInsertPointForScenario (int slotIdx, const std::string& control) const;
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     bool loadNativeClapForSlotForScenario (int slotIdx,
                                            const std::filesystem::path& clapFile,
@@ -249,9 +252,12 @@ private:
         // Exactly one of these is attached at a time, gated by
         // strip.insertMode[i]:
         //   kInsertPlugin   -> `editor` (plugin's AudioProcessorEditor)
-        //   kInsertHardware -> `hwInsertEditor` (HardwareInsertEditor panel)
+        //   kInsertHardware -> `hwInsertBody`, the hardware insert panel's native child
         std::unique_ptr<juce::AudioProcessorEditor> editor;
-        std::unique_ptr<HardwareInsertEditor>       hwInsertEditor;
+#if DUSKSTUDIO_HAS_NATIVE_UI
+        std::unique_ptr<NativeDialogBody> hwInsertBody;
+        std::shared_ptr<imgui::HardwareInsertPanel> hwInsertPanel;
+#endif
         // Native CLAP editor (when strip.isNativeClapLoaded(i)); shares the lane's
         // NativeClapSlot instance. Mutually exclusive with `editor` above. Linux-only.
 #if DUSKSTUDIO_HAS_NATIVE_CLAP

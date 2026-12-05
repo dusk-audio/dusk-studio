@@ -29,7 +29,7 @@ namespace duskstudio
 {
 class AudioEngine;
 
-namespace imgui { class DuskPanelWindow; }
+namespace imgui { class DuskPanelWindow; class HardwareInsertPanel; }
 namespace builtin { struct ChannelEqEditorView; }
 namespace console
 {
@@ -170,6 +170,15 @@ public:
     // I/O button, "title" the open input settings' title at its left end, clear of a
     // list, and a row's control name the middle of its box. Empty when not showing.
     std::vector<int> ioPointForScenario (const std::string& control) const;
+    // The hardware insert panel, opened as the slot's menu opens it, and a control in
+    // it ("title" or a hwinsert::controlName) in the main window's coordinates.
+    bool openHardwareInsertForScenario();
+    bool hardwareInsertOpenForScenario() const { return hardwareInsertModal.isOpen(); }
+    std::vector<int> hardwareInsertPointForScenario (const std::string& control) const;
+    // The panel over the strip for a figure, without putting the slot in hardware mode.
+    bool openHardwareInsertForCapture();
+    bool captureHardwareInsert (const std::string& capturePath);
+    void closeHardwareInsertForCapture();
     void clickAutoModeForScenario() { autoModeButton.triggerClick(); }
     bool faderEnabledForScenario() const { return faderSlider.isEnabled(); }
     auto insertPointForScenario() const { return pluginSlotButton.getBounds().getCentre(); }
@@ -542,10 +551,14 @@ private:
     void unloadPluginSlot();
     void removeHardwareInsert();
 
-    // Flips insertMode to Hardware and shows HardwareInsertEditor in
-    // an EmbeddedModal owned by this strip.
+    // Flips insertMode to Hardware and shows the hardware insert panel.
     void openHardwareInsertEditor();
+    void showHardwareInsertPanel();
+    void closeHardwareInsertPanel();
     EmbeddedModal hardwareInsertModal { EmbeddedModal::SafeAcrossTrackMove {} };
+    std::shared_ptr<imgui::HardwareInsertPanel> hardwareInsertPanel;
+    // What the slot's insert flag held before a figure opened the panel over it.
+    std::optional<bool> hardwareInsertEnabledBeforeCapture;
     // Async freeze progress (FreezeDialog) hosted as an EmbeddedModal.
     EmbeddedModal freezeModal;
     void showPluginSlotMenu();

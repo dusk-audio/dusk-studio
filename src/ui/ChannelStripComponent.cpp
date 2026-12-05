@@ -12,12 +12,13 @@
  #include "a11y/AccessibilityBridge.h"
  #include "MiniTimelineStrip.h"
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/HardwareInsertView.h"
  #include "imgui/IoConfigView.h"
  #include "imgui/SfzRepositoryView.h"
 #endif
 #include "DimOverlay.h"
 #include "EmbeddedModal.h"
-#include "HardwareInsertEditor.h"
+#include "HardwareInsertModel.h"
 #include "PluginPickerHelpers.h"
 #include "TrackMeterSource.h"
 #include "../engine/CompModeMap.h"
@@ -1276,6 +1277,11 @@ ChannelStripComponent::~ChannelStripComponent()
     // FreezeDialog's destructor cancels a BounceEngine render against the
     // engine and the HW-insert editor talks to the strip - both must run
     // now, not on a deferred message-loop tick after members are gone.
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (hardwareInsertPanel != nullptr && hardwareInsertPanel->listOpen().has_value())
+        dismissContextMenu();
+   #endif
+    hardwareInsertPanel.reset();
     hardwareInsertModal.closeAndDeleteBodyNow();
     freezeModal.closeAndDeleteBodyNow();
     // Drop the cached editor BEFORE the strip's PluginSlot destructs,
@@ -1788,28 +1794,7 @@ void ChannelStripComponent::openHardwareInsertEditor()
         .insertMode.store (ChannelStrip::kInsertHardware,
                             std::memory_order_release);
     refreshPluginSlotButton();
-
-    juce::Component::SafePointer<ChannelStripComponent> safe (this);
-    auto editor = std::make_unique<HardwareInsertEditor> (
-        track.hardwareInsert,
-        engine.getDeviceManager(),
-        [safe]
-        {
-            if (auto* self = safe.getComponent())
-            {
-                self->hardwareInsertModal.close();
-                self->refreshPluginSlotButton();
-            }
-        },
-        /*embedded*/ false,
-        /*allowMono*/ track.mode.load (std::memory_order_relaxed)
-                          == (int) Track::Mode::Mono);
-
-    // Top-level host like every sibling modal - hosting on the immediate
-    // parent (ConsoleView) leaves the transport and menu clickable outside
-    // the dim, and a stage switch hides the modal with the view.
-    auto* parent = getTopLevelComponent();
-    hardwareInsertModal.show (*parent, std::move (editor));
+    showHardwareInsertPanel();
 }
 
 void ChannelStripComponent::removeHardwareInsert()
@@ -3093,6 +3078,11 @@ void ChannelStripComponent::closeEditorsForTrackMove()
     if (ioListOpen.has_value())
         dismissContextMenu();
     ioConfigModal.closeAndDeleteBodyNow();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (hardwareInsertPanel != nullptr && hardwareInsertPanel->listOpen().has_value())
+        dismissContextMenu();
+   #endif
+    hardwareInsertPanel.reset();
     hardwareInsertModal.closeAndDeleteBodyNow();
     closeCompEditorPopup();
     closeBuiltinEditorPopup();
@@ -4054,6 +4044,139 @@ std::vector<int> ChannelStripComponent::ioPointForScenario (const std::string& c
    #else
     return {};
    #endif
+}
+
+void ChannelStripComponent::showHardwareInsertPanel()
+{
+    auto* topLevel = getTopLevelComponent();
+    if (topLevel == nullptr)
+        return;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    closeHardwareInsertPanel();
+    auto& devices = engine.getDeviceManager();
+    auto controller = std::make_shared<hwinsert::Controller> (
+        track.hardwareInsert, [&devices] { return hwinsert::channelsOf (devices); },
+        track.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Mono);
+    controller->follow (devices);
+
+    StripSafePointer safe (this);
+    const auto close = [safe] { if (auto* self = safe.getComponent()) self->closeHardwareInsertPanel(); };
+    imgui::HardwareInsertPanel::Host host;
+    host.dropList = [safe] (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> picked)
+    {
+        auto* self = safe.getComponent();
+        if (auto* body = self != nullptr ? nativeDialogOf (self->hardwareInsertModal) : nullptr)
+            body->dropList (std::move (menu), x, boxTop, boxBottom, std::move (picked));
+    };
+    host.closeList = [] { dismissContextMenu(); };
+    host.finished = close;
+    hardwareInsertPanel = imgui::HardwareInsertPanel::create (std::move (controller), true, std::move (host));
+
+    NativeDialogBody::Spec spec;
+    spec.className = "dusk-studio-hardware-insert";
+    spec.logTag = "hardware-insert";
+    spec.title = "Hardware insert";
+    spec.dismissed = close;
+    auto body = std::make_unique<NativeDialogBody> (std::move (spec), hardwareInsertPanel->makeView());
+    auto* shown = body.get();
+    hardwareInsertPanel->attachAccessibility (shown->accessibility());
+    hardwareInsertModal.show (*topLevel, std::move (body), close,
+                              /*dismissOnClickOutside*/ true, /*dismissOnEscape*/ true, kEditorDimAlpha);
+    if (! shown->present())
+    {
+        const auto why = shown->openFailure();
+        closeHardwareInsertPanel();
+        showDuskAlert (*topLevel, "Hardware insert",
+                       why.empty() ? "The hardware insert panel cannot open: the main window is not ready." : why);
+    }
+   #else
+    showDuskAlert (*topLevel, "Hardware insert", "This build leaves out the native UI the hardware insert panel draws in.");
+   #endif
+}
+
+void ChannelStripComponent::closeHardwareInsertPanel()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (hardwareInsertPanel != nullptr && hardwareInsertPanel->listOpen().has_value())
+        dismissContextMenu();
+   #endif
+    hardwareInsertPanel.reset();
+    hardwareInsertModal.close();
+    refreshPluginSlotButton();
+}
+
+bool ChannelStripComponent::openHardwareInsertForScenario()
+{
+    openHardwareInsertEditor();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return nativeDialogOf (hardwareInsertModal) != nullptr && nativeDialogOf (hardwareInsertModal)->nativeWindow() != nullptr;
+   #else
+    return false;
+   #endif
+}
+
+std::vector<int> ChannelStripComponent::hardwareInsertPointForScenario (const std::string& control) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    auto* top = getTopLevelComponent();
+    auto* body = nativeDialogOf (hardwareInsertModal);
+    if (top == nullptr || hardwareInsertPanel == nullptr || body == nullptr || ! body->isShowing()
+        || body->nativeWindow() == nullptr)
+        return {};
+    // "name@fraction" is a point at that fraction across the control, for a slider.
+    const auto split = control.find ('@');
+    const auto name = control.substr (0, split);
+    const double across = split == std::string::npos ? 0.5 : std::clamp (std::atof (control.c_str() + split + 1), 0.0, 1.0);
+    const auto laid = hardwareInsertPanel->layout();
+    std::optional<hwinsert::Rect> target;
+    if (name == "title")
+        target = hwinsert::Rect { laid.title.x, laid.title.y, std::min (20, laid.title.width), laid.title.height };
+    else if (const auto named = hwinsert::controlNamed (name))
+        target = laid.area (*named);
+    if (! target.has_value())
+        return {};
+    const auto at = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
+                                                  .translated (target->x + (int) std::lround (target->width * across),
+                                                               target->y + target->height / 2));
+    return { at.x, at.y };
+   #else
+    (void) control;
+    return {};
+   #endif
+}
+
+bool ChannelStripComponent::openHardwareInsertForCapture()
+{
+    if (! hardwareInsertEnabledBeforeCapture.has_value())
+        hardwareInsertEnabledBeforeCapture = track.hardwareInsert.enabled.load (std::memory_order_relaxed);
+    showHardwareInsertPanel();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return nativeDialogOf (hardwareInsertModal) != nullptr && nativeDialogOf (hardwareInsertModal)->nativeWindow() != nullptr;
+   #else
+    return false;
+   #endif
+}
+
+bool ChannelStripComponent::captureHardwareInsert (const std::string& capturePath)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (auto* body = nativeDialogOf (hardwareInsertModal))
+        if (auto* window = body->nativeWindow())
+        {
+            window->captureNextFrameTo (capturePath);
+            return true;
+        }
+   #else
+    (void) capturePath;
+   #endif
+    return false;
+}
+
+void ChannelStripComponent::closeHardwareInsertForCapture()
+{
+    closeHardwareInsertPanel();
+    if (const auto before = std::exchange (hardwareInsertEnabledBeforeCapture, std::nullopt))
+        track.hardwareInsert.enabled.store (*before, std::memory_order_relaxed);
 }
 
 void ChannelStripComponent::refreshAuxSendLabel (int auxIdx)
