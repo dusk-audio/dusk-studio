@@ -340,6 +340,8 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/HardwareInsertModel.cpp
     freeze_model.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/FreezeModel.cpp
+    plugin_picker_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/PluginPickerModel.cpp
     ${CMAKE_SOURCE_DIR}/src/session/AutomationRecorder.cpp
     save_target_checks.cpp
     dropped_files_filter.cpp
@@ -532,6 +534,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         imgui_io_config_view.cpp
         imgui_hardware_insert_view.cpp
         imgui_freeze_view.cpp
+        imgui_plugin_picker_view.cpp
         imgui_console_strip.cpp
         imgui_console_sends.cpp
         imgui_mastering_page.cpp
@@ -552,6 +555,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/RenderProgressView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/HardwareInsertView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/FreezeView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/PluginPickerView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/ChannelStripView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/SendsSection.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/AuxSendsView.cpp

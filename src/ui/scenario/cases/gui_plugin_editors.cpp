@@ -1552,7 +1552,8 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
     };
     menu ("Add insert...");
     button ("Plugin (VST3 / CLAP / LV2 / AU)");
-    button ("Browse file...");
+    steps->push_back ({ 200, [&host, &ctx]
+    { ctx.expect (host.panelClick ("plugin-picker", "browse"), "the picker has no Browse file..."); } });
     steps->push_back ({ 200, [&host, &ctx, fixture]
     {
         ctx.expect (host.focusFileName(), "insert file browser did not open");

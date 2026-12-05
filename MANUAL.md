@@ -1850,13 +1850,13 @@ A few rules:
 
 # Plugins
 
-![Plugin picker mid-scan.](docs/images/pl-01-plugin-picker.png)
+![The plugin picker on an effect slot, with the built-in units on top.](docs/images/pl-01-plugin-picker.png)
 
 ## Plugin formats
 
 Dusk Studio scans and hosts:
 
-- **VST3** on Linux, macOS, and Windows. Effects AND instruments load through Dusk Studio's own native VST3 host (rows tagged **VST3-Native**) on all three. VST3 never loads through the standard plugin host: a session that saved a VST3 there reopens it in the native host, and **Browse file…** loads a `.vst3` through the native host too.
+- **VST3** on Linux, macOS, and Windows. Effects AND instruments load through Dusk Studio's own native VST3 host (rows tagged **VST3-Native**) on all three. VST3 never loads through the standard plugin host: a session that saved a VST3 there reopens it in the native host, and **Browse file...** loads a `.vst3` through the native host too.
 - **LV2** on Linux, macOS, and Windows. On Linux and macOS, effects and instruments load through Dusk Studio's own native LV2 host (rows tagged **LV2-Native**). On Windows there is no native LV2 host, so LV2 plugins load through the standard plugin host as rows tagged **LV2**. If a plugin update adds new instruments, run **Scan plugins** for them to appear.
 - **CLAP** on Linux, macOS, and Windows, through the native host — effects and instruments.
 - **AU** on macOS only, through Dusk Studio's native Audio Unit host — effects and instruments.
@@ -1888,6 +1888,8 @@ In the **plugin picker** modal:
 - The list is grouped under manufacturer headings. Click **Group: Maker** to switch to grouping by plugin type; click **Group: Type** to return to manufacturer grouping. The **Built-In** section stays at the top.
 - Each row shows the plugin name and its format (VST3 / LV2 / AudioUnit / CLAP / LV2-Native / VST3-Native / Built-In).
 - Click a row to load it. The picker closes and the loaded plugin or built-in unit opens its editor straight away, whatever its format, so there is no second click. On an aux lane the editor is the one under the slot header. A plugin that has no editor still loads.
+- Scroll the list with the mouse wheel or a trackpad.
+- Press **Esc**, click outside the picker or click **Close** to close it without loading anything. While you are typing in the filter, **Esc** leaves the filter and keeps what you typed; a second **Esc** closes the picker. **Tab** moves between the filter and the buttons, and **Return** or **Space** presses the button with the focus ring.
 
 Both the effect and instrument pickers list VST3 plugins as **VST3-Native** rows on every OS, and LV2 plugins as **LV2-Native** rows on Linux and macOS — the same plugins, hosted by Dusk Studio's native hosts instead of the standard one. On macOS, Audio Units appear once as native **AudioUnit** rows. There are no duplicate standard-host rows for these formats. On Windows, LV2 plugins appear as standard-host **LV2** rows.
 
@@ -1899,9 +1901,9 @@ A **Built-In** section sits at the top of the list, above the manufacturer group
 
 The insert chooser and the bottom of the picker also provide these actions where applicable:
 
-- **Hardware insert**: configure the slot as an external hardware insert instead of a plugin.
+- **Hardware Insert**: configure the slot as an external hardware insert instead of a plugin.
 - **SFZ Manager...**: browse downloaded instruments, online repositories and local soundfont files. Loading an instrument on an audio track converts the track to MIDI; see *Multi-sample instruments*.
-- **Browse file…**: load a plugin by file path (useful for plugins not yet in the scan cache). A `.vst3` loads through the native VST3 host: the first effect in it on an effect slot, the first instrument on an instrument slot.
+- **Browse file...**: load a plugin by file path (useful for plugins not yet in the scan cache). A `.vst3` loads through the native VST3 host: the first effect in it on an effect slot, the first instrument on an instrument slot.
 - **Scan plugins**: re-scan.
 
 ## Built-in insert units
@@ -2185,7 +2187,7 @@ A hardware insert routes a channel or aux's signal out through one of your audio
 
 ## Configuring an insert
 
-Right-click any insert slot (channel or aux) → **Configure as hardware insert**, or click **Hardware insert** in the plugin picker.
+Right-click any insert slot (channel or aux) → **Configure as hardware insert**, or click **Hardware Insert** in the plugin picker.
 
 On a channel the panel opens as a dialog over the window, with **Cancel**, which puts back everything you changed since it opened, and **Done**. **Escape** is **Cancel**; a click outside the dialog closes it as **Done** does. On an aux lane the panel sits in the lane's slot area instead, with no **Cancel** or **Done**, and Escape leaves it alone: the slot's remove button takes the insert out. Every control acts as you move it. The panel's controls:
 

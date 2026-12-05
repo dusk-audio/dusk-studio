@@ -184,7 +184,7 @@ the follow-ups are known before the schedule is committed.
 
 | Item | Issue | Est | Touches |
 |---|---|---|---|
-| Built-in plugin suite: slot type, picker category, serialization | 75 | 16-24 | `src/engine/PluginSlot.*`, `src/ui/PluginPickerPanel.*`, `src/session/` |
+| Built-in plugin suite: slot type, picker category, serialization | 75 | 16-24 | `src/engine/PluginSlot.*`, `src/ui/PluginPickerModel.*`, `src/ui/imgui/PluginPickerView.*`, `src/session/` |
 | Built-in plugin suite: the units and their editors | 75 | 16-24 | `src/dsp/`, `src/ui/`, donor cores |
 | Local SFZ and SF2 browser; repository library | 535, 804 | complete | `src/ui/multisample/`, `src/engine/sfz/`, `src/session/` |
 | CloneTrackAction coverage | 500 | 3-4 | `tests/`, self-test leg |

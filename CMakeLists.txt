@@ -854,6 +854,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/FreezeView.cpp
         src/ui/imgui/HardwareInsertView.cpp
         src/ui/imgui/IoConfigView.cpp
+        src/ui/imgui/PluginPickerView.cpp
         src/ui/imgui/PanelMeasure.cpp
         src/ui/imgui/MasteringCompView.cpp
         src/ui/imgui/MasteringEqView.cpp
@@ -1161,7 +1162,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/MidiBindingsPanel.cpp
     src/ui/PianoRollEdit.cpp
     src/ui/PluginPickerHelpers.cpp
-    src/ui/PluginPickerPanel.cpp
+    src/ui/PluginPickerModel.cpp
     src/ui/PluginScanModal.cpp
     src/ui/SystemStatusBar.cpp
     src/ui/EditModeToolbar.cpp

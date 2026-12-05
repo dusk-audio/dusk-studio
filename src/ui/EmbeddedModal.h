@@ -343,8 +343,10 @@ public:
     // above it; the body stays up and undimmed behind it.
     void dropList (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> onResult);
 
-    // A shell shortcut the open view claims, Space on a focused button say, stays with the
-    // dialog rather than being forwarded to the shell; claim implies consume.
+    // While a field in the child types, every key is the field's: Escape only leaves
+    // it, and a transport letter is a character. Otherwise a shell shortcut the open
+    // view claims, Space on a focused button say, stays with the dialog rather than
+    // being forwarded to the shell. Claim implies consume.
     bool claimsKeyCode (int keyCode) const override;
 
     bool keyPressed (const juce::KeyPress& key) override
@@ -1135,6 +1137,10 @@ private:
     {
         if (k == juce::KeyPress::escapeKey)
         {
+            // Returning false hands Escape to the claiming body, which consumes it.
+            if (auto* claimant = dynamic_cast<ModalKeyClaimant*> (getBody());
+                claimant != nullptr && claimant->claimsKeyCode (k.getKeyCode()))
+                return false;
             dismissOnEscape();
             return true;
         }

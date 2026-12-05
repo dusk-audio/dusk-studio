@@ -117,3 +117,39 @@ TEST_CASE ("full double parsing keeps sample rounding precision and finite doubl
         CHECK_THAT (value, Catch::Matchers::WithinAbs (19.25, 1.0e-12));
     }
 }
+
+TEST_CASE ("dusk::text folds case over Latin-1 Supplement and Latin Extended-A", "[foundation][text]")
+{
+    REQUIRE (text::toLowerCaseLatin ("\xC3\x9C" "ber Delay") == "\xC3\xBC" "ber delay");
+    REQUIRE (text::toUpperCaseLatin ("\xC3\xA9" "lan") == "\xC3\x89" "LAN");
+    REQUIRE (text::toLowerCaseLatin ("\xC5\x81\xC3\x93" "D\xC5\xB9") == "\xC5\x82\xC3\xB3" "d\xC5\xBA");
+    REQUIRE (text::toUpperCaseLatin ("\xC3\xBF") == "\xC5\xB8");
+    REQUIRE (text::toLowerCaseLatin ("\xC4\xB0") == "i");
+    REQUIRE (text::toUpperCaseLatin ("\xC4\xB1") == "I");
+
+    // No single capital, no case, another script, three-byte and malformed text.
+    for (const std::string kept : { "\xC3\x9F", "\xC3\x97\xC3\xB7", "\xCE\xA9", "\xE2\x82\xAC", "\xC3", "\xC3(",
+                                    "\xC1\x81" })
+    {
+        CAPTURE (kept);
+        REQUIRE (text::toLowerCaseLatin (kept) == kept);
+        REQUIRE (text::toUpperCaseLatin (kept) == kept);
+    }
+
+    // Every cased letter in the two blocks has its partner, and folds back to itself.
+    int pairs = 0;
+    for (char32_t c = 0xC0; c <= 0x17F; ++c)
+    {
+        CAPTURE (static_cast<unsigned> (c));
+        const auto lower = text::lowerLatin (c);
+        const auto upper = text::upperLatin (c);
+        if (lower != c && c != 0x130)
+        {
+            REQUIRE (text::upperLatin (lower) == c);
+            ++pairs;
+        }
+        if (upper != c && c != 0x131 && c != 0x17F)
+            REQUIRE (text::lowerLatin (upper) == c);
+    }
+    REQUIRE (pairs == 30 + 62);
+}

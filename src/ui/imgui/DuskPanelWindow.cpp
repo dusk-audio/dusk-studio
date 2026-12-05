@@ -1585,7 +1585,7 @@ bool DuskPanelWindow::isShown() const noexcept
 
 bool DuskPanelWindow::offerShellKey (const std::string& description, std::uint32_t character)
 {
-    if (! isOpen() || impl->view == nullptr || impl->panelWidget == nullptr || ! impl->view->capturesKeyboard())
+    if (! capturesKeyboard())
         return false;
    #if ! defined (__APPLE__)
     if (impl->panelWidget->hasKeyboard()) return true;
@@ -1721,6 +1721,10 @@ std::string DuskPanelWindow::frameCausesForScenario() const
 void DuskPanelWindow::pauseFramesForScenario (bool paused) noexcept
 {
     impl->framesPausedForScenario = paused;
+}
+bool DuskPanelWindow::capturesKeyboard() const noexcept
+{
+    return isOpen() && impl->view != nullptr && impl->panelWidget != nullptr && impl->view->capturesKeyboard();
 }
 bool DuskPanelWindow::capturesKeyboardForScenario() const noexcept
 {

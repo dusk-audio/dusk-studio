@@ -85,7 +85,7 @@ H4 does not change which host processes audio or which native rung wins.
   finishes probing. The parent's `KnownPluginList::CustomScanner` converts
   parsed rows back only to satisfy that private JUCE callback. Native
   `--scan-native` produces Dusk rows directly.
-- `PluginPickerPanel` and `PluginPickerHelpers` carry
+- `PluginPickerModel` and `PluginPickerHelpers` carry
   `std::vector<PluginDescriptor>` through callbacks and entries. Preserve the
   exact grouping, filtering, labels, ordering, scan/reopen flow, kind guard,
   and modal lifetime behavior. Native selection routes by

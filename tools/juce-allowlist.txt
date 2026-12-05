@@ -107,10 +107,8 @@ src/ui/PlatformWindowing.h	14
 src/ui/PlatformWindowing_Linux.cpp	17
 src/ui/PlatformWindowing_Mac.mm	19
 src/ui/PlatformWindowing_Windows.cpp	7
-src/ui/PluginPickerHelpers.cpp	130
+src/ui/PluginPickerHelpers.cpp	128
 src/ui/PluginPickerHelpers.h	23
-src/ui/PluginPickerPanel.cpp	70
-src/ui/PluginPickerPanel.h	13
 src/ui/PluginScanModal.cpp	32
 src/ui/PluginScanModal.h	11
 src/ui/ScreenshotCapture.cpp	29

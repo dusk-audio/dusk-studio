@@ -15,7 +15,7 @@
 #include "DimOverlay.h"
 #include "AuxView.h"
 #include "PianoRollEdit.h"
-#include "PluginPickerPanel.h"
+#include "PluginPickerHelpers.h"
 #include "TapeStrip.h"
 #include "BusComponent.h"
 #include "ChannelStripComponent.h"
@@ -1470,6 +1470,26 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 }
         return false;
     }
+    // The newest modal's showing, enabled button reading `label`, or null.
+    auto* modalButtonLabelled (const std::string& label) const
+    {
+        decltype (owner.recordingStageBtn)* found = nullptr;
+        const auto& stack = EmbeddedModal::activeModalStack();
+        if (stack.empty() || stack.back()->getBody() == nullptr) return found;
+        for (auto* child : stack.back()->getBody()->getChildren())
+            if (auto* button = dynamic_cast<decltype (found)> (child);
+                button != nullptr && button->isShowing() && button->isEnabled()
+                && button->getButtonText().toStdString() == label)
+                return button;
+        return found;
+    }
+    std::vector<int> modalButtonPoint (const std::string& label) const override
+    {
+        auto* button = modalButtonLabelled (label);
+        if (button == nullptr) return {};
+        const auto point = owner.getTopLevelComponent()->getLocalPoint (button, button->getLocalBounds().getCentre());
+        return { point.x, point.y };
+    }
     bool clickModalButton (const std::string& label) override
     {
         if (clickAlertButtonForScenario (label)) return true;
@@ -1478,16 +1498,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (auto* render = dynamic_cast<BounceDialog*> (stack.back()->getBody()))
             if (const auto clicked = render->clickNativeButtonForScenario (label))
                 return *clicked;
-        for (auto* child : stack.back()->getBody()->getChildren())
-            if (auto* button = dynamic_cast<decltype (owner.recordingStageBtn)*> (child);
-                button != nullptr && button->isShowing() && button->isEnabled()
-                && button->getButtonText().toStdString() == label)
-            {
-                const auto point = owner.getTopLevelComponent()->getLocalPoint (
-                    button, button->getLocalBounds().getCentre()).toFloat();
-                return pointerAt (point.x, point.y, true) && pointerAt (point.x, point.y, false);
-            }
-        return false;
+        auto* button = modalButtonLabelled (label);
+        if (button == nullptr) return false;
+        const auto point = owner.getTopLevelComponent()->getLocalPoint (
+            button, button->getLocalBounds().getCentre()).toFloat();
+        return pointerAt (point.x, point.y, true) && pointerAt (point.x, point.y, false);
     }
     std::vector<std::string> multiImportRows() const override
     {
@@ -2690,27 +2705,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::vector<std::string> pickerRows (bool headers) const override
     {
         std::vector<std::string> rows;
-        const auto& stack = EmbeddedModal::activeModalStack();
-        for (const auto* modal : stack)
-            if (const auto* picker = dynamic_cast<PluginPickerPanel*> (modal->getBody()))
-                for (const auto& row : picker->rowsForScenario())
-                    if (row.header == headers) rows.push_back (row.text);
+        if (const auto* picker = pluginpicker::shownPickerForScenario())
+            for (const auto& placed : picker->whole())
+                if (const auto& entry = picker->shown()[placed.index]; entry.header == headers)
+                    rows.push_back (entry.text);
         return rows;
     }
     bool clickPickerRow (const std::string& text) override
     {
-        const auto& stack = EmbeddedModal::activeModalStack();
-        if (stack.empty()) return false;
-        if (auto* picker = dynamic_cast<PluginPickerPanel*> (stack.back()->getBody()))
-            for (const auto& row : picker->rowsForScenario())
-                if (! row.header && row.text == text)
-                {
-                    auto local = picker->getLocalBounds().getCentre();
-                    local.setXY (row.x, row.y);
-                    const auto point = owner.getTopLevelComponent()->getLocalPoint (picker, local).toFloat();
-                    return clickAt (point.x, point.y, 1);
-                }
-        return false;
+        return pluginpicker::shownPickerForScenario() != nullptr && panelClick ("plugin-picker", "row:" + text);
     }
     bool openScrollingPicker (int rows) override
     {
@@ -2725,37 +2728,39 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             row.backend = PluginBackend::Native;
             descriptions.push_back (std::move (row));
         }
-        scrollingPickerModal.show (owner, std::make_unique<PluginPickerPanel> (std::move (descriptions),
-                                       PluginPickerPanel::Kind::Effects, PluginPickerPanel::Callbacks {}),
-                                   [this] { scrollingPickerModal.close(); });
-        return true;
+        return pluginpicker::openStandInPicker (std::move (descriptions));
     }
     std::array<int, 2> pickerScroll() const override
     {
-        const auto& stack = EmbeddedModal::activeModalStack();
-        if (stack.empty()) return {};
-        const auto* picker = dynamic_cast<const PluginPickerPanel*> (stack.back()->getBody());
-        if (picker == nullptr) return {};
-        const auto scroll = picker->scrollForScenario();
-        return { scroll[0], scroll[1] };
+        const auto* picker = pluginpicker::shownPickerForScenario();
+        return picker != nullptr ? std::array<int, 2> { picker->scroll(), picker->maxScroll() } : std::array<int, 2> {};
     }
-    bool wheelPicker (float delta, bool smooth) override
+    bool wheelPicker (float units) override
     {
-        const auto& stack = EmbeddedModal::activeModalStack();
-        auto* peer = owner.getPeer();
-        if (stack.empty() || peer == nullptr) return false;
-        const auto* picker = dynamic_cast<const PluginPickerPanel*> (stack.back()->getBody());
-        if (picker == nullptr || ! picker->isShowing()) return false;
-        const auto scroll = picker->scrollForScenario();
-        auto local = picker->getLocalBounds().getCentre();
-        local.setXY (scroll[2], scroll[3]);
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (picker, local).toFloat();
-        using Peer = std::remove_pointer_t<decltype (peer)>;
-        const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
-            std::chrono::system_clock::now().time_since_epoch()).count();
-        dispatchMouseWheel (*peer, &Peer::handleMouseEvent, &Peer::handleMouseWheel,
-                            point.x, point.y, delta, false, false, smooth, time);
-        return true;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        // The window scrolls at its centre, which is over the list.
+        auto* window = imgui::DuskPanelWindow::openForScenario ("plugin-picker");
+        return pluginpicker::shownPickerForScenario() != nullptr && window != nullptr
+            && window->scrollForScenario (units);
+       #else
+        (void) units; return false;
+       #endif
+    }
+    std::vector<int> pickerPoint (const std::string& control) const override
+    {
+        return pluginpicker::pickerPointForScenario (control);
+    }
+    std::string pickerGrouping() const override
+    {
+        const auto* picker = pluginpicker::shownPickerForScenario();
+        return picker != nullptr ? picker->groupingText() : std::string {};
+    }
+    std::vector<int> insertPoint (int track) const override
+    {
+        auto* strip = owner.consoleView->getStripComponent (track);
+        if (strip == nullptr || ! strip->isShowing()) return {};
+        const auto point = owner.getTopLevelComponent()->getLocalPoint (strip, strip->insertPointForScenario());
+        return { point.x, point.y };
     }
     bool focusFileName() override
     {
@@ -4483,7 +4488,6 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::array<std::unique_ptr<ScenarioStripHandle>, Session::kNumTracks> strips;
     std::array<std::unique_ptr<ScenarioAuxLaneHandle>, Session::kNumAuxLanes> lanes;
     std::array<std::shared_ptr<std::vector<std::string>>, Session::kNumTracks> sfzSources;
-    EmbeddedModal scrollingPickerModal;
    #if DUSKSTUDIO_HAS_NATIVE_UI
     std::unique_ptr<a11y::AccessibilityFixture> accessibilityFixture;
    #endif

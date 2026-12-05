@@ -21,7 +21,7 @@
  #include "imgui/DuskPanelWindow.h"
 #endif
 #include "MidiBindingsPanel.h"
-#include "PluginPickerPanel.h"
+#include "PluginPickerHelpers.h"
 #include "../engine/builtin/BuiltinScanRows.h"
 #include "multisample/SfzLibraryPanel.h"
 #include "BounceDialog.h"
@@ -397,31 +397,6 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
     }
     // qg-01-startup and qg-02-audio-settings are native panels now, captured with
     // the other framework children in captureNativePanels below.
-    {
-        // Plugin picker with a synthetic effect list (no real scan in capture mode).
-        auto mk = [] (const char* n, const char* mfr, const char* cat)
-        {
-            PluginDescriptor d;
-            d.name = n; d.manufacturer = mfr; d.category = cat;
-            d.formatName = "VST3"; d.version = "1.0";
-            return d;
-        };
-        std::vector<PluginDescriptor> descs {
-            mk ("Ambience",        "Smartelectronix", "Reverb"),
-            mk ("TAL-Chorus-LX",   "TAL",             "Modulation"),
-            mk ("Dragonfly Hall",  "Michael Willis",  "Reverb"),
-            mk ("Calf Vintage Delay", "Calf",         "Delay"),
-            mk ("ZamComp",         "Zam Audio",       "Dynamics"),
-            mk ("x42 Convolver",   "Robin Gareus",    "Reverb")
-        };
-        auto builtinRows = builtin::descriptorRows (/*instruments*/ false);
-        descs.insert (descs.end(),
-                      std::make_move_iterator (builtinRows.begin()),
-                      std::make_move_iterator (builtinRows.end()));
-        PluginPickerPanel::Callbacks cb;   // all null - display only
-        PluginPickerPanel pp (descs, PluginPickerPanel::Kind::Effects, cb);
-        modalShot (pp, 480, 560, "pl-01-plugin-picker.png", 300);
-    }
     {
         // Soundfont library. Scans a fixture tree rather than the machine's
         // own roots so the figure is the same everywhere it is regenerated.
@@ -1036,6 +1011,32 @@ void MainComponent::captureNativePanels (std::string outDir)
         if (auto* strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr)
             strip0->closeHardwareInsertForCapture();
     } });
+    // The plug-in picker on a made-up effect list, capture mode scanning nothing.
+    steps->push_back ({ 400, [outDir, awaited] (MainComponent&)
+    {
+        const auto row = [] (const char* name, const char* maker, const char* category)
+        {
+            PluginDescriptor d;
+            d.name = name; d.manufacturer = maker; d.category = category;
+            d.formatName = "VST3"; d.version = "1.0";
+            return d;
+        };
+        std::vector<PluginDescriptor> rows {
+            row ("Ambience",           "Smartelectronix", "Reverb"),
+            row ("TAL-Chorus-LX",      "TAL",             "Modulation"),
+            row ("Dragonfly Hall",     "Michael Willis",  "Reverb"),
+            row ("Calf Vintage Delay", "Calf",            "Delay"),
+            row ("ZamComp",            "Zam Audio",       "Dynamics"),
+            row ("x42 Convolver",      "Robin Gareus",    "Reverb")
+        };
+        auto builtinRows = builtin::descriptorRows (/*instruments*/ false);
+        rows.insert (rows.end(), std::make_move_iterator (builtinRows.begin()), std::make_move_iterator (builtinRows.end()));
+        if (! pluginpicker::openStandInPicker (std::move (rows)))
+            return;
+        requestFrame (*awaited, outDir, "pl-01-plugin-picker", "the plugin picker",
+                      [] (const std::string& path) { return pluginpicker::capturePickerFrame (path); });
+    } });
+    steps->push_back ({ 1000, [] (MainComponent&) { pluginpicker::closePicker(); } });
     steps->push_back ({ 400, [outDir, awaited] (MainComponent& self)
     {
         requestFrame (*awaited, outDir, "qg-02-audio-settings", "the audio settings panel",

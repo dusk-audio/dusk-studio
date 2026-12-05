@@ -300,7 +300,7 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # The ordinary GUI scenarios every build registers. Only a package run reaches
 # the phase that checks it, so the Linux windows-gui-catalog leg compares it
 # with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 408 }
+function Get-RegressWindowsGuiCatalogCount { return 409 }
 
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
@@ -359,6 +359,7 @@ function Get-RegressWindowsGuiSkips {
         'gui.piano_roll_shows_each_take' = 'reads the window back through the X server'
         'gui.plugin_editor_tab_left_alone' = 'needs the Linux CLAP fixture'
         'gui.plugin_edits_prompt_lv2' = 'missing fixture: state_probe.lv2'
+        'gui.plugin_picker_real_picks' = 'requires a driver sending real pointer input'
         'gui.settings_rescan_devices' = 'requires native settings and ALSA sequencer'
         'gui.slot_health_labels' = 'the sandbox stub children are driven on POSIX only'
         'gui.unreadable_session_alert' = 'file permissions do not stop a read on Windows'

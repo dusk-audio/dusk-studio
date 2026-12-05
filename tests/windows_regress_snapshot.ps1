@@ -98,7 +98,7 @@ try {
             "The snapshot passed over a folder it could not list: $refused"
     }
     $allowed = Get-RegressWindowsGuiSkips
-    Assert-Snapshot ($allowed.Count -eq 58) 'The Windows skip policy must name exactly 58 unsupported paths'
+    Assert-Snapshot ($allowed.Count -eq 59) 'The Windows skip policy must name exactly 59 unsupported paths'
     $skips = $allowed.Count
     $supported = (Get-RegressWindowsGuiCatalogCount) - $skips
     function Format-SuiteFooter([int]$pass, [int]$fail, [int]$skip) { return "=== scenarios: $pass pass, $fail fail, $skip skip ===" }

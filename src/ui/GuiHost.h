@@ -609,8 +609,16 @@ public:
     // The insert picker list's scroll offset and the most it can scroll; zeros
     // when no picker is up.
     virtual std::array<int, 2> pickerScroll() const = 0;
-    // A raw wheel delta over the picker list, precise when smooth.
-    virtual bool wheelPicker (float delta, bool smooth) = 0;
+    // A wheel over the picker list in the units its window hands the view: one a
+    // notch on every platform, a twentieth for each point of a macOS trackpad.
+    virtual bool wheelPicker (float units) = 0;
+    // A control of the picker, as PluginPickerModel's controlArea names it, in the main
+    // window's pixels; empty while no picker shows it.
+    virtual std::vector<int> pickerPoint (const std::string& control) const = 0;
+    // What the picker's grouping button reads; empty while no picker is up.
+    virtual std::string pickerGrouping() const = 0;
+    // A strip's insert button in the main window's pixels; empty while it is not on screen.
+    virtual std::vector<int> insertPoint (int track) const = 0;
     virtual bool clickMasteringButton (const std::string& label) = 0;
     virtual bool clickMasteringTarget() = 0;
     virtual bool masteringPhasePointer (const std::string& control, float position, bool pressed, int modifiers = 0) = 0;
@@ -777,6 +785,8 @@ public:
     virtual int modalCount() const = 0;
     virtual std::string modalText() const = 0;
     virtual bool clickModalButton (const std::string& label) = 0;
+    // That button of the top modal in the main window's pixels; empty while there is none.
+    virtual std::vector<int> modalButtonPoint (const std::string& label) const = 0;
     virtual void openAbout() = 0;
     virtual bool shortcutsOpen() const = 0;
     // The open Keyboard Shortcuts panel's width and height, the row height it drew

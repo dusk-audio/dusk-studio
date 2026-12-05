@@ -2,18 +2,22 @@
 #include "DuskFileBrowser.h"
 #include "EmbeddedModal.h"
 #include "PluginScanModal.h"
-#include "PluginPickerPanel.h"
 #include "../engine/PluginManager.h"
 #include "../engine/PluginScanMessage.h"
 #include "../engine/PluginSlot.h"
 #include "../engine/builtin/BuiltinScanRows.h"
 #include "../foundation/Fs.h"
+#include "../foundation/MessageThread.h"
 #include <algorithm>
+#include <memory>
 #if DUSKSTUDIO_HAS_MULTISAMPLE
  #include "../engine/multisample/AriaBank.h"
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
  #include "../engine/NativeScanRows.h"
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "imgui/PluginPickerView.h"
 #endif
 
 namespace duskstudio::pluginpicker
@@ -180,6 +184,7 @@ void closeForShutdown()
 {
     ++pluginScanGeneration();
     pluginScanModal().closeAndDeleteBodyNow();
+    closePicker();
 }
 
 void runScanModal (PluginManager& manager, juce::Component* parent,
@@ -438,6 +443,159 @@ static void openSoundfontFileChooser (std::function<void (const juce::File&)> on
 }
 #endif
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+namespace
+{
+struct PickerActions
+{
+    std::function<void (const PluginDescriptor&)> pick;
+    std::function<void()> hardwareInsert, loadSoundfont, browse, scan;
+};
+
+struct ShownPicker
+{
+    std::shared_ptr<Model> model;
+    PickerActions actions;
+};
+
+std::shared_ptr<ShownPicker>& shownPicker()
+{
+    static std::shared_ptr<ShownPicker> shown;
+    return shown;
+}
+
+NativeDialogBody* pickerBody()
+{
+    auto& modal = sharedPickerModal();
+    return modal.isOpen() ? dynamic_cast<NativeDialogBody*> (modal.getBody()) : nullptr;
+}
+
+// Closes the picker shown now, when it is still the one up.
+std::function<void()> closesShownPicker()
+{
+    return [weak = std::weak_ptr<ShownPicker> (shownPicker())] { if (weak.lock() == shownPicker()) closePicker(); };
+}
+
+// Runs on the message thread after the frame that asked for it, and only while the
+// picker that asked is still the one up. Whatever it does comes after the picker closes.
+void runForPicker (const std::weak_ptr<ShownPicker>& weak, std::function<void (ShownPicker&)> run)
+{
+    dusk::callAsync ([weak, run = std::move (run)]
+    {
+        auto shown = weak.lock();
+        if (shown == nullptr || shown != shownPicker() || pickerBody() == nullptr)
+            return;
+        closePicker();
+        run (*shown);
+    });
+}
+
+// The picker shown, and its body for the caller to put in sharedPickerModal().
+std::unique_ptr<NativeDialogBody> pickerBodyFor (std::vector<PluginDescriptor> rows, PluginKind kind,
+                                                 PickerActions actions)
+{
+    closePicker();
+    auto shown = std::make_shared<ShownPicker>();
+    shown->model = std::make_shared<Model> (std::move (rows), kind, static_cast<bool> (actions.hardwareInsert),
+                                            static_cast<bool> (actions.loadSoundfont));
+    shown->actions = std::move (actions);
+    shownPicker() = shown;
+
+    const std::weak_ptr<ShownPicker> weak = shown;
+    imgui::PluginPickerViewHost host;
+    host.picked = [weak] (std::size_t row)
+    {
+        runForPicker (weak, [row] (ShownPicker& picker)
+        {
+            if (picker.actions.pick)
+                picker.actions.pick (picker.model->rows()[row]);
+        });
+    };
+    host.pressed = [weak] (Action action)
+    {
+        runForPicker (weak, [action] (ShownPicker& picker)
+        {
+            const auto& a = picker.actions;
+            const auto& run = action == Action::hardwareInsert ? a.hardwareInsert
+                            : action == Action::loadSoundfont  ? a.loadSoundfont
+                            : action == Action::browse         ? a.browse
+                            : action == Action::scan           ? a.scan
+                                                               : std::function<void()> {};
+            if (run)
+                run();
+        });
+    };
+
+    NativeDialogBody::Spec spec;
+    spec.className = "dusk-studio-plugin-picker";
+    spec.logTag = "plugin-picker";
+    spec.title = shown->model->title();
+    spec.dismissed = closesShownPicker();
+    auto body = std::make_unique<NativeDialogBody> (std::move (spec), imgui::makePluginPickerView (shown->model, host));
+    imgui::attachPluginPickerAccessibility (body->accessibility(), shown->model, host);
+    return body;
+}
+} // namespace
+
+void closePicker()
+{
+    sharedPickerModal().close();
+    shownPicker().reset();
+}
+
+const Model* shownPickerForScenario()
+{
+    const auto& shown = shownPicker();
+    return shown != nullptr && pickerBody() != nullptr ? shown->model.get() : nullptr;
+}
+
+std::vector<int> pickerPointForScenario (const std::string& control)
+{
+    auto* body = pickerBody();
+    auto* top = body != nullptr ? body->getTopLevelComponent() : nullptr;
+    const auto& shown = shownPicker();
+    if (top == nullptr || shown == nullptr || ! body->isShowing() || body->nativeWindow() == nullptr)
+        return {};
+    const auto area = shown->model->controlArea (control);
+    if (! area.has_value())
+        return {};
+    const auto point = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
+                                                    .translated (area->x + area->width / 2, area->y + area->height / 2));
+    return { point.x, point.y };
+}
+
+bool openStandInPicker (std::vector<PluginDescriptor> rows)
+{
+    auto* shell = EmbeddedModal::focusRestoreTarget().getComponent();
+    auto* top = shell != nullptr ? shell->getTopLevelComponent() : nullptr;
+    if (top == nullptr)
+        return false;
+    auto body = pickerBodyFor (std::move (rows), PluginKind::Effects, {});
+    auto* placed = body.get();
+    sharedPickerModal().show (*top, std::move (body), closesShownPicker());
+    if (placed->present())
+        return true;
+    closePicker();
+    return false;
+}
+
+bool capturePickerFrame (const std::string& path)
+{
+    auto* body = pickerBody();
+    auto* window = body != nullptr ? body->nativeWindow() : nullptr;
+    if (window == nullptr)
+        return false;
+    window->captureNextFrameTo (path);
+    return true;
+}
+#else
+void closePicker() { sharedPickerModal().close(); }
+const Model* shownPickerForScenario() { return nullptr; }
+std::vector<int> pickerPointForScenario (const std::string&) { return {}; }
+bool openStandInPicker (std::vector<PluginDescriptor>) { return false; }
+bool capturePickerFrame (const std::string&) { return false; }
+#endif
+
 void openPickerMenu (PluginSlot& slot,
                       juce::Component& target,
                       std::function<void()> onChange,
@@ -452,155 +610,70 @@ void openPickerMenu (PluginSlot& slot,
                       std::function<void (const juce::String&)> onPickNativeAu,
                       std::function<void (const std::string&)> onPickBuiltin)
 {
-    auto& manager = slot.getManagerForUi();
-
-    auto descriptions = (kind == PluginKind::Instruments)
-                          ? manager.getInstrumentDescriptions()
-                          : manager.getEffectDescriptions();
-
-    // Merge native-CLAP plugins into the unified list when the caller can host them.
-    if (onPickNativeClap)
-    {
-        auto native = kind == PluginKind::Effects
-                        ? manager.getClapEffectDescriptions()
-                        : manager.getClapInstrumentDescriptions();
-        descriptions.insert (descriptions.end(),
-                             std::make_move_iterator (native.begin()),
-                             std::make_move_iterator (native.end()));
-    }
-
-    // Native-LV2 rows replace the JUCE-hosted LV2 rows for both kinds (same
-    // plugins, better host) so each plugin appears once. JUCE LV2 stays the
-    // fallback when unset.
-    if (onPickNativeLv2)
-    {
-        descriptions.erase (
-            std::remove_if (descriptions.begin(), descriptions.end(),
-                [] (const PluginDescriptor& descriptor)
-                {
-                    return descriptor.backend == PluginBackend::JuceLegacy
-                        && descriptor.formatName == "LV2";
-                }),
-            descriptions.end());
-        auto native = kind == PluginKind::Effects
-                        ? manager.getLv2EffectDescriptions()
-                        : manager.getLv2InstrumentDescriptions();
-        descriptions.insert (descriptions.end(),
-                             std::make_move_iterator (native.begin()),
-                             std::make_move_iterator (native.end()));
-    }
-
-    // Native-VST3 rows replace the JUCE-hosted VST3 rows for both kinds.
-    if (onPickNativeVst3)
-    {
-        descriptions.erase (
-            std::remove_if (descriptions.begin(), descriptions.end(),
-                [] (const PluginDescriptor& descriptor)
-                {
-                    return descriptor.backend == PluginBackend::JuceLegacy
-                        && descriptor.formatName == "VST3";
-                }),
-            descriptions.end());
-        auto native = kind == PluginKind::Effects
-                        ? manager.getVst3NativeEffectDescriptions()
-                        : manager.getVst3NativeInstrumentDescriptions();
-        descriptions.insert (descriptions.end(),
-                             std::make_move_iterator (native.begin()),
-                             std::make_move_iterator (native.end()));
-    }
-
-    // Native AU rows replace JUCE's AU rows one-for-one. Both use the same
-    // component registry, but only the native rows enter the H5b host.
-    if (onPickNativeAu)
-    {
-        descriptions.erase (
-            std::remove_if (descriptions.begin(), descriptions.end(),
-                [] (const PluginDescriptor& descriptor)
-                {
-                    return descriptor.backend == PluginBackend::JuceLegacy
-                        && descriptor.formatName == "AudioUnit";
-                }),
-            descriptions.end());
-        auto native = kind == PluginKind::Effects
-                        ? manager.getAuEffectDescriptions()
-                        : manager.getAuInstrumentDescriptions();
-        descriptions.insert (descriptions.end(),
-                             std::make_move_iterator (native.begin()),
-                             std::make_move_iterator (native.end()));
-    }
-
-    // The built-in suite needs no scan and is never absent, so its rows go in
-    // whenever the surface can host them.
-    if (onPickBuiltin)
-    {
-        auto rows = builtin::descriptorRows (kind == PluginKind::Instruments);
-        descriptions.insert (descriptions.end(),
-                             std::make_move_iterator (rows.begin()),
-                             std::make_move_iterator (rows.end()));
-    }
-
     auto* parent = target.getTopLevelComponent();
     if (parent == nullptr) parent = &target;
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) slot; (void) onChange; (void) kind; (void) onPickHardwareInsert; (void) suppressSecondaryButtons;
+    (void) onPickNativeClap; (void) onPickNativeLv2; (void) onPickNativeVst3; (void) onPickSoundfont;
+    (void) onPickNativeAu; (void) onPickBuiltin;
+    showDuskAlert (*parent, "Plugin picker", "This build leaves out the native UI the plugin picker draws in.");
+   #else
+    auto& manager = slot.getManagerForUi();
+    const bool instruments = kind == PluginKind::Instruments;
+    RowSources sources;
+    sources.hosted = instruments ? manager.getInstrumentDescriptions() : manager.getEffectDescriptions();
+    if (onPickNativeClap)
+        sources.clap = instruments ? manager.getClapInstrumentDescriptions() : manager.getClapEffectDescriptions();
+    if (onPickNativeLv2)
+        sources.lv2 = instruments ? manager.getLv2InstrumentDescriptions() : manager.getLv2EffectDescriptions();
+    if (onPickNativeVst3)
+        sources.vst3 = instruments ? manager.getVst3NativeInstrumentDescriptions()
+                                   : manager.getVst3NativeEffectDescriptions();
+    if (onPickNativeAu)
+        sources.audioUnit = instruments ? manager.getAuInstrumentDescriptions() : manager.getAuEffectDescriptions();
+    // The built-in suite needs no scan and is never absent, so its rows go in whenever
+    // the surface can host them.
+    if (onPickBuiltin)
+        sources.builtin = builtin::descriptorRows (instruments);
 
     juce::Component::SafePointer<juce::Component> safeTarget (&target);
     juce::Component::SafePointer<juce::Component> safeParent  (parent);
     auto* slotPtr = &slot;
 
-    // Shared closure helpers - all callbacks close the modal first so
-    // the picker disappears immediately, then run the action.
-    auto closeModal = []
-    {
-        sharedPickerModal().close();
-    };
-
-    PluginPickerPanel::Callbacks cb;
-
-    // Native rows route to the native hosts, not the JUCE loader. The native
-    // handlers do their own success refresh + failure alert (loadNativeXxxFor*),
-    // so DON'T also fire the generic onChange here - on a failed load it would
-    // refresh state as if the slot loaded (the JUCE path only refreshes on a
-    // successful async load).
+    // Native rows go to the native hosts, which refresh on success and alert on failure
+    // themselves, so the generic onChange is not fired for them: on a failed load it
+    // would refresh as if the slot had loaded.
     auto routeNativeRow = [onPickNativeClap, onPickNativeLv2, onPickNativeVst3,
-                           onPickNativeAu, onPickBuiltin] (const PluginDescriptor& desc)
+                           onPickNativeAu, onPickBuiltin, kind] (const PluginDescriptor& desc)
     {
-        // AU first: its location is a component identifier, not a path, so
-        // building a juce::File from it would trip the absolute-path assert
-        // and resolve against the working directory.
-        if (desc.formatName == "AudioUnit")
+        // An AU row's location is a component identifier and a built-in row's a registry
+        // id, neither of them a path a file can be made from.
+        const auto route = routeFor (desc, kind);
+        if (route == Route::audioUnit)
         {
             if (onPickNativeAu) onPickNativeAu (juce::String (desc.location));
             return;
         }
-        // Built-in rows carry a registry id, not a path, for the same reason.
-        if (desc.formatName == builtin::kFormatName)
+        if (route == Route::builtin)
         {
             if (onPickBuiltin) onPickBuiltin (desc.location);
             return;
         }
         const juce::File bundle (desc.location);
         const juce::String pluginId (desc.pluginId);
-        if (desc.formatName == "CLAP")
-        { if (onPickNativeClap) onPickNativeClap (bundle, pluginId); }
-        else if (desc.formatName == "LV2")
-        { if (onPickNativeLv2)  onPickNativeLv2  (bundle, pluginId); }
-        else if (desc.formatName == "VST3")
-        { if (onPickNativeVst3) onPickNativeVst3 (bundle, pluginId); }
+        if (route == Route::clap && onPickNativeClap) onPickNativeClap (bundle, pluginId);
+        else if (route == Route::lv2 && onPickNativeLv2) onPickNativeLv2 (bundle, pluginId);
+        else if (route == Route::vst3 && onPickNativeVst3) onPickNativeVst3 (bundle, pluginId);
     };
 
-    cb.onCancel = closeModal;
-
-    cb.onScan = [closeModal, slotPtr, safeTarget, safeParent, onChange, kind,
-                  onPickHardwareInsert, onPickNativeClap, onPickNativeLv2,
-                  onPickNativeVst3, onPickNativeAu, onPickSoundfont,
-                  onPickBuiltin]() mutable
+    PickerActions actions;
+    actions.scan = [slotPtr, safeTarget, safeParent, onChange, kind,
+                    onPickHardwareInsert, onPickNativeClap, onPickNativeLv2,
+                    onPickNativeVst3, onPickNativeAu, onPickSoundfont,
+                    onPickBuiltin]() mutable
     {
-        closeModal();
-
-        // Capture for the post-alert reopen. Run scan, then schedule
-        // picker reopen ONLY after the user dismisses the completion
-        // alert - otherwise the picker stacks back over the alert (alert
-        // was added before the picker, so JUCE z-order puts the picker
-        // on top), making the result message invisible.
+        // The picker reopens only once the completion alert is dismissed, or it would
+        // stack over the alert and hide what the scan found.
         auto reopenPicker = [slotPtr, safeTarget, onChange, kind, onPickHardwareInsert,
                               onPickNativeClap, onPickNativeLv2, onPickNativeVst3,
                               onPickNativeAu, onPickSoundfont, onPickBuiltin]() mutable
@@ -621,70 +694,51 @@ void openPickerMenu (PluginSlot& slot,
 
     std::function<void (const PluginDescriptor&)> browsedVst3;
     if (onPickNativeVst3) browsedVst3 = routeNativeRow;
-    cb.onBrowseFile = [closeModal, slotPtr, safeTarget, onChange, kind, browsedVst3]() mutable
+    actions.browse = [slotPtr, safeTarget, onChange, kind, browsedVst3]() mutable
     {
-        closeModal();
         if (safeTarget.getComponent() == nullptr) return;
         openFileChooser (*slotPtr, std::move (onChange), safeTarget, kind, std::move (browsedVst3));
     };
 
-    // Hardware-insert + soundfont bottom-row buttons are SUPPRESSED when
-    // this picker was reached via the two-step InsertChooser (those
-    // options are already on the chooser's top-level buttons). Other
-    // entry points - Replace plugin..., Scan rescan-reopen - keep them
-    // for ergonomic in-place switching.
+    // Reached through the insert chooser, the picker leaves out Hardware Insert and the
+    // soundfont, which the chooser offers itself; Replace and a rescan's reopen keep them.
     if (onPickHardwareInsert && ! suppressSecondaryButtons)
-    {
-        cb.onHardwareInsert = [closeModal, hw = onPickHardwareInsert]() mutable
-        {
-            closeModal();
-            if (hw) hw();
-        };
-    }
+        actions.hardwareInsert = onPickHardwareInsert;
 
    #if DUSKSTUDIO_HAS_MULTISAMPLE
-    if (onPickSoundfont && kind == PluginKind::Instruments && ! suppressSecondaryButtons)
+    if (onPickSoundfont && instruments && ! suppressSecondaryButtons)
     {
-        cb.onLoadSoundfont = [closeModal, safeTarget, onPickSoundfont]() mutable
+        actions.loadSoundfont = [safeTarget, onPickSoundfont]() mutable
         {
-            closeModal();
             if (safeTarget.getComponent() == nullptr) return;
             openSoundfontFileChooser (std::move (onPickSoundfont), safeTarget);
         };
     }
    #else
-    juce::ignoreUnused (onPickSoundfont);
+    (void) onPickSoundfont;
    #endif
 
-    cb.onPickPlugin = [closeModal, slotPtr, safeTarget, safeParent, onChange, kind, routeNativeRow]
+    actions.pick = [slotPtr, safeTarget, safeParent, onChange, kind, routeNativeRow]
                         (const PluginDescriptor& desc) mutable
     {
-        closeModal();
         if (safeTarget.getComponent() == nullptr) return;
 
-        if (desc.backend == PluginBackend::Native)
-        {
-            routeNativeRow (desc);
-            return;
-        }
-
-        // Defence-in-depth: getInstrument/EffectDescriptions already
-        // filtered by kind, but a stale cache entry could slip
-        // through (plugin reclassified by vendor since last scan).
-        const bool descMatches = (kind == PluginKind::Instruments)
-                                   ? desc.isInstrument
-                                   : ! desc.isInstrument;
-        if (! descMatches)
+        const auto route = routeFor (desc, kind);
+        if (route == Route::wrongKind)
         {
             rejectMismatchedKind (*slotPtr, kind);
             if (onChange) onChange();
             return;
         }
+        if (route != Route::hosted)
+        {
+            routeNativeRow (desc);
+            return;
+        }
 
-        // Load off-thread so a slow sample decode (soundfonts!) doesn't freeze
-        // the UI. The completion runs on the message thread, and only if the
-        // slot is still alive (PluginSlot's internal guard), so slotPtr is safe
-        // to deref here.
+        // Loaded off the message thread so a slow sample decode does not freeze the UI.
+        // The completion runs on the message thread, and only while the slot lives
+        // (PluginSlot's own guard), so slotPtr is safe there.
         slotPtr->loadFromDescriptorAsync (desc,
             [slotPtr, safeParent, onChange, kind] (bool ok, juce::String error) mutable
         {
@@ -698,9 +752,7 @@ void openPickerMenu (PluginSlot& slot,
                     showLoadFailureAlertFallback (error);
                 return;
             }
-            // Post-load sanity check: rare for the loaded plugin's self-reported
-            // flag to differ from its scanned description, but it has been seen
-            // (plugin reports differently when hosted vs scanned).
+            // A plug-in can report itself differently hosted than it did scanned.
             if (! loadedKindMatches (*slotPtr, kind))
             {
                 rejectMismatchedKind (*slotPtr, kind);
@@ -711,14 +763,17 @@ void openPickerMenu (PluginSlot& slot,
         });
     };
 
-    auto panel = std::make_unique<PluginPickerPanel> (
-        std::move (descriptions),
-        kind == PluginKind::Instruments ? PluginPickerPanel::Kind::Instruments
-                                          : PluginPickerPanel::Kind::Effects,
-        std::move (cb));
-
-    sharedPickerModal().show (*parent, std::move (panel),
-                                /*onDismiss*/ [] { sharedPickerModal().close(); });
+    auto body = pickerBodyFor (mergeRows (std::move (sources)), kind, std::move (actions));
+    auto* placed = body.get();
+    sharedPickerModal().show (*parent, std::move (body), closesShownPicker());
+    if (! placed->present())
+    {
+        const auto why = placed->openFailure();
+        closePicker();
+        showDuskAlert (*parent, "Plugin picker",
+                       why.empty() ? "The plugin picker cannot open: the main window is not ready." : why);
+    }
+   #endif
 }
 
 // InsertChooserPanel - three big buttons in a stack

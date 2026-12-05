@@ -329,6 +329,8 @@ public:
     // before the native first responder, so claimed keys always need replay there.
     // Other platforms replay only while the child does not hold the keyboard.
     bool offerShellKey (const std::string& description, std::uint32_t character);
+    // The open view takes the keyboard (capturesKeyboard), so offerShellKey keeps every key.
+    bool capturesKeyboard() const noexcept;
 
     // A key the shell received that the view keeps (keepsKey), replayed into the child.
     // True when the shell must not act on it. A command chord is replayed even into a

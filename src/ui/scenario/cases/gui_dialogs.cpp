@@ -2,6 +2,8 @@
 #include "../../HardwareInsertModel.h"
 #include "../../../dsp/AuxLaneStrip.h"
 #include "../../../dsp/ChannelStrip.h"
+#include "../../../engine/builtin/BuiltinRegistry.h"
+#include "../../PluginPickerModel.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -587,6 +589,156 @@ std::optional<ScenarioResult> runAuxReturnRealInput (GuiHost& host, ScenarioCont
    #endif
 }
 
+// The plug-in picker worked with real pointer and keyboard input. A stand-in list long
+// enough to scroll moves down at least a row for each wheel notch over it, and Escape
+// closes it. Then a press on the empty first insert opens the insert chooser, whose
+// Plugin button opens the picker; the grouping button switches to Type, a press on the
+// filter and typed letters narrow the list to Utility, and a press on its row loads it
+// and opens its editor, the typing having started nothing and left the loop as it was.
+// With the insert emptied, the picker opened the same way closes on Escape, on a press
+// outside it and on Close. Runs only with a driver sending the input, which
+// DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+std::optional<ScenarioResult> runPluginPickerRealPicks (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    static constexpr const char* kUnit = "dusk.builtin.utility";
+    static const std::string kRow = "Utility  (Built-In)";
+    static const std::string kPluginButton = "Plugin (VST3 / CLAP / LV2 / AU)";
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    if (builtin::findUnit (kUnit) == nullptr) return ScenarioResult::skip ("built without Utility");
+    auto& engine = ctx.engine();
+    auto& transport = engine.getTransport();
+    if (! host.modalStackEmpty() || transport.isPlaying() || transport.isRecording())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    auto& dsp = engine.getChannelStrip (0);
+    if (dsp.getPluginSlot().isLoaded() || dsp.isBuiltinLoaded() || dsp.isNativeClapLoaded()
+        || dsp.isNativeLv2Loaded() || dsp.isNativeVst3Loaded() || dsp.isNativeAuLoaded()
+        || dsp.isNativeMultisampleLoaded() || dsp.nativeInsertRestoreFailed()
+        || dsp.insertMode.load() == ChannelStrip::kInsertHardware)
+        return ScenarioResult::skip ("requires an empty first insert");
+    auto* strip = host.strip (0);
+    if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    auto& track = ctx.session().track (0);
+    if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
+
+    const bool loopWas = transport.isLoopEnabled();
+
+    keepStage (host, ctx);
+    keepCarriedInsert (ctx, track);
+    ctx.keep (dsp.insertMode);
+    ctx.cleanup ([&host, &engine, &dsp, strip, size, mode = track.mode.load()]
+    {
+        drainModals (host);
+        host.closeBuiltin (0);
+        engine.suspendProcessing();
+        dsp.unloadBuiltin();
+        engine.resumeProcessing();
+        strip->restoreTrackMode (mode);
+        strip->refreshInsertButton();
+        if (host.fullScreen()) host.pressKey ("F11");
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    strip->restoreTrackMode ((int) Track::Mode::Mono);
+    host.switchToStage (GuiHost::Stage::Mixing);
+    if (! host.fullScreen()) host.pressKey ("F11");
+
+    static constexpr int kBoundMs = 30000;
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto input = [&ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
+                                      std::string what, std::function<bool()> done)
+    { pushRealInput (ctx, *steps, kind, std::move (where), what, std::move (done), kBoundMs); };
+    const auto act = [steps] (std::function<void()> run, std::function<bool()> until, std::string timeout)
+    {
+        steps->push_back ({ 300, std::move (run) });
+        steps->push_back ({ 0, [] {}, std::move (until), std::move (timeout), {}, kBoundMs });
+    };
+    const auto picker = [&host] (std::string control) { return [&host, control] { return host.pickerPoint (control); }; };
+    const auto pickerUp = [&host] { return ! host.pickerPoint ("filter").empty() && ! host.pickerRows (true).empty(); };
+    const auto insert = [&host] { return host.insertPoint (0); };
+    const auto chooserPlugin = [&host] { return host.modalButtonPoint (kPluginButton); };
+    const auto chooserUp = [chooserPlugin] { return ! chooserPlugin().empty(); };
+    const auto openPicker = [&] (std::string why)
+    {
+        input ("click", insert, "press the empty insert " + why, chooserUp);
+        input ("click", chooserPlugin, "press the chooser's Plugin button " + why, pickerUp);
+    };
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && ! host.insertPoint (0).empty(); },
+                        "the window did not go full screen with the first insert on screen", {}, kBoundMs });
+    // Under native Wayland the shell window never sees the pointer over the panel's own
+    // surface, so the driver lines up on the transport row before the panel opens.
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    }, kBoundMs);
+
+    act ([&ctx, &host] { ctx.expect (host.openScrollingPicker (60), "the stand-in picker did not open"); },
+         [&host, pickerUp] { return pickerUp() && ! host.pickerPoint ("list").empty(); },
+         "the stand-in picker did not come up");
+    input ("wheel", picker ("list"), "3 scroll the list down three notches",
+           [&host] { return host.pickerScroll()[0] >= 3 * pluginpicker::kRowHeight; });
+    input ("key", {}, "Escape", [&host] { return host.modalStackEmpty(); });
+
+    openPicker ("to pick from");
+    input ("click", picker ("group"), "press Group: Maker", [&host] { return host.pickerGrouping() == "Group: Type"; });
+    input ("click", picker ("filter"), "press the filter", [&host] { return host.panelCapturesKeyboard ("plugin-picker"); });
+    input ("type", {}, "utility", [&host]
+    {
+        return host.pickerRows (false) == std::vector<std::string> { kRow };
+    });
+    steps->push_back ({ 300, [&ctx, &transport, loopWas]
+    {
+        ctx.expect (! transport.isPlaying() && ! transport.isRecording(), "typing in the filter reached the transport");
+        ctx.expect (transport.isLoopEnabled() == loopWas, "typing L in the filter toggled the loop");
+    } });
+    input ("click", picker ("row:" + kRow), "press the Utility row", [&host, &dsp, strip]
+    {
+        return host.modalStackEmpty() && dsp.isBuiltinLoaded() && dsp.getBuiltinSlot().getPluginId() == kUnit
+            && strip->hasOpenBuiltinEditor();
+    });
+
+    act ([&host, &engine, &dsp, strip]
+    {
+        host.closeBuiltin (0);
+        engine.suspendProcessing();
+        dsp.unloadBuiltin();
+        engine.resumeProcessing();
+        strip->refreshInsertButton();
+    }, [&host, &dsp, strip]
+    {
+        return ! dsp.isBuiltinLoaded() && ! strip->hasOpenBuiltinEditor() && strip->insertLabel() == "Insert"
+            && host.modalStackEmpty();
+    }, "the insert did not empty");
+    openPicker ("again");
+    input ("key", {}, "Escape", [&host] { return host.modalStackEmpty() && host.pickerRows (true).empty(); });
+    openPicker ("a third time");
+    input ("click", [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { 40, bounds[3] / 2 } : std::vector<int> {};
+    }, "press outside the picker", [&host, &dsp]
+    {
+        return host.modalStackEmpty() && host.pickerRows (true).empty() && ! dsp.isBuiltinLoaded();
+    });
+    openPicker ("a fourth time");
+    input ("click", picker ("close"), "press Close", [&host, &dsp]
+    {
+        return host.modalStackEmpty() && host.pickerRows (true).empty() && ! dsp.isBuiltinLoaded();
+    });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 const ScenarioRegistrar freezeRealPicks { Scenario {
     "gui.freeze_real_picks", { "gui", "mixer", "keyboard" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
@@ -597,6 +749,12 @@ const ScenarioRegistrar auxReturnRealInput { Scenario {
     "gui.aux_return_real_input", { "gui", "aux", "keyboard" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runAuxReturnRealInput (host, ctx); }
+} };
+
+const ScenarioRegistrar pluginPickerRealPicks { Scenario {
+    "gui.plugin_picker_real_picks", { "gui", "plugins", "keyboard" }, Needs::Engine | Needs::Gui,
+    {}, {}, 180000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runPluginPickerRealPicks (host, ctx); }
 } };
 
 const ScenarioRegistrar hardwareInsertRealPicks { Scenario {
