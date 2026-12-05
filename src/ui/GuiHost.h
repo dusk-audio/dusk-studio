@@ -620,11 +620,14 @@ public:
     virtual bool masteringPanelPointer (const std::string& panel, const std::string& control, float position,
                                         bool pressed, int modifiers = 0) = 0;
     virtual bool masteringPanelCapturesKeyboard (const std::string& panel) const = 0;
-    // Where clickMasteringTarget (true) or clickMasteringModulePicker (false) presses,
-    // in modalLayout's coordinates: x, y; empty while that picker is not shown.
-    virtual std::vector<int> masteringPickerPoint (bool target) const = 0;
+    // Where a press on a control of the MASTERING page lands, in modalLayout's
+    // coordinates: x, y; empty while the page does not show it. The controls are
+    // "load", "load-latest", "export", "rewind", "play", "stop", "reset-loudness",
+    // "target", "compact-picker" and "waveform".
+    virtual std::vector<int> masteringPagePoint (const std::string& control) const = 0;
     // Where that panel sits, shown or not, in modalLayout's coordinates: x, y,
     // width, height; empty for an unknown panel or a build without them.
+    // "mastering-page" is the page the panels sit on.
     virtual std::vector<int> masteringPanelArea (const std::string& panel) const = 0;
     // The multiband preset the picker shows: 0 for "Select preset...", n for the
     // n-th preset.
@@ -808,6 +811,10 @@ public:
     // panel has no window up, -2 when the platform cannot say. "piano-roll",
     // "virtual-keyboard" or the log tag of any other open native panel.
     virtual int panelTopmostAtCentre (const std::string& panel) const = 0;
+    // The dim the last frame of the open native panel with this log tag drew over
+    // itself for a surface its owner put over it: 0 for none, -1 when no such panel
+    // is open.
+    virtual float panelCoverDim (const std::string& panel) const = 0;
     virtual bool doubleClickAudioRegion (int track, int region) = 0;
     // Modifiers as pianoNotePointer takes them: 1 Shift, 2 Cmd/Ctrl.
     virtual bool clickAudioRegion (int track, int region, bool right = false, int modifiers = 0) = 0;

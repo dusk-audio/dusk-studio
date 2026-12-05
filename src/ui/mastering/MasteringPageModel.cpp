@@ -101,6 +101,19 @@ PageLayout layoutPage (int width, int height)
     return page;
 }
 
+Rect tooltipBox (const PageLayout& layout, const Rect& control, int width, int height, int pageWidth,
+                 int pageHeight)
+{
+    static constexpr int kGap = 4;
+    const auto& modules = layout.modules[0];
+    const int floor = modules.isEmpty() ? pageHeight : std::min (pageHeight, modules.y);
+    const int x = std::clamp (control.x, 0, std::max (0, pageWidth - width));
+    int y = control.bottom() + kGap;
+    if (y + height > floor && control.y - kGap - height >= 0)
+        y = control.y - kGap - height;
+    return { x, y, width, height };
+}
+
 int clampTarget (int index) noexcept
 {
     return std::clamp (index, 0, kNumTargets - 1);

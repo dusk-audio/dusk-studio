@@ -18,12 +18,14 @@
 
 #include <OpenGL.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace duskstudio::imgui
 {
@@ -77,6 +79,8 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
     ~Impl() override
     {
         stopTimer();
+        auto& onTop = keptOnTop();
+        onTop.erase (std::remove (onTop.begin(), onTop.end(), this), onTop.end());
         // The host is a member of the view whose state these callbacks reach into,
         // so anything declared after it has already been destroyed by the time this
         // runs. Drop them before the teardown below, which would otherwise call
@@ -271,14 +275,24 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
     }
 
     // A child the caller keeps at the bottom goes under its siblings; any other goes
-    // over them, which Win32 does not do for a new child by itself.
+    // over them, which Win32 does not do for a new child by itself, and then under
+    // every child kept on top.
     void placeInStack()
     {
         if (window == nullptr)
             return;
+        if (keepOnTop)
+        {
+            raiseToTop();
+            return;
+        }
         if (! keepAtBottom)
         {
             raiseAboveSiblings (window->getNativeWindowHandle());
+            for (auto* other : keptOnTop())
+                if (other != this && other->window != nullptr && ! other->closeRequested && other->shown
+                    && other->embeddedParent.handle == embeddedParent.handle)
+                    other->raiseToTop();
             return;
         }
         if (! window->setEmbeddedStacking (DGL::Window::kEmbeddedStackingBottom))
@@ -287,6 +301,23 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
         if (sharedApplication != nullptr)
             sharedApplication->commitParent (embeddedParent);
        #endif
+    }
+
+    void raiseToTop()
+    {
+        if (! window->setEmbeddedStacking (DGL::Window::kEmbeddedStackingTop))
+            owner.log ("could not put the child over its siblings");
+       #if DUSKSTUDIO_HAS_SHARED_WAYLAND
+        if (sharedApplication != nullptr)
+            sharedApplication->commitParent (embeddedParent);
+       #endif
+    }
+
+    // Every host whose child stays over its siblings, on the message thread.
+    static std::vector<Impl*>& keptOnTop()
+    {
+        static std::vector<Impl*> hosts;
+        return hosts;
     }
 
     bool showChild (bool visible)
@@ -573,6 +604,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
     bool closeWasPumped = false;
     bool takesKeyboardOnOpen = true;
     bool keepAtBottom = false;
+    bool keepOnTop = false;
     // Kept across the rebuild a scale change forces; a caller's open() shows the child.
     bool shown = true;
     int pumpIntervalMs = kPumpIntervalMs;
@@ -599,6 +631,15 @@ void DuskImGuiHost::setTakesKeyboardOnOpen (bool takes) noexcept
 void DuskImGuiHost::setKeepAtBottom (bool keep) noexcept
 {
     impl->keepAtBottom = keep;
+}
+
+void DuskImGuiHost::setKeepOnTop (bool keep)
+{
+    impl->keepOnTop = keep;
+    auto& onTop = Impl::keptOnTop();
+    onTop.erase (std::remove (onTop.begin(), onTop.end(), impl.get()), onTop.end());
+    if (keep)
+        onTop.push_back (impl.get());
 }
 
 bool DuskImGuiHost::setShown (bool shown)

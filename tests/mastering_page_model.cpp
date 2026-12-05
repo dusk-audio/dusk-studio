@@ -84,6 +84,30 @@ TEST_CASE ("The mastering page lays out its top bar, waveform and modules", "[ma
     }
 }
 
+// The modules' windows draw over the page, so a tooltip that reached them would be
+// hidden under them.
+TEST_CASE ("The mastering page puts a tooltip at its control, clear of the modules", "[mastering][layout]")
+{
+    SECTION ("under the control where it fits above the modules")
+    {
+        const auto page = layoutPage (1600, 900);
+        CHECK (same (tooltipBox (page, page.target.bounds, 312, 90, 1600, 900), 1288, 88, 312, 90));
+        CHECK (same (tooltipBox (page, page.resetLoudness.bounds, 200, 30, 1600, 900), 1236, 88, 200, 30));
+    }
+
+    SECTION ("over the compact picker, whose module sits right under it")
+    {
+        const auto page = layoutPage (1000, 700);
+        CHECK (same (tooltipBox (page, page.compactPicker, 300, 30, 1000, 700), 12, 154, 300, 30));
+    }
+
+    SECTION ("under the control when over it would leave the page")
+    {
+        const auto page = layoutPage (1000, 700);
+        CHECK (same (tooltipBox (page, page.load, 300, 200, 1000, 700), 12, 44, 300, 200));
+    }
+}
+
 TEST_CASE ("The mastering page's readouts and loudness cells", "[mastering]")
 {
     CHECK (clockText (48000 * 61 + 24000, 48000.0) == "01:01.500");

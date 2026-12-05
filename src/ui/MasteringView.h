@@ -49,8 +49,6 @@ struct MasteringShell
     // A key the page does not keep, described as parseKeyDescription reads one.
     std::function<void (const std::string& description)> forwardKey;
     std::function<void (imgui::ShellShortcut)> shortcut;
-    // Empty text hides it.
-    std::function<void (const std::string& text, float x, float y)> tooltip;
     std::function<void (dusk::MenuModel menu, float x, float y)> showMenu;
     // The pointer went down on the page or in a module: the shell closes the lists
     // and menus it has open.
@@ -190,6 +188,7 @@ private:
     void wakePage();
     bool queuePageInput (std::function<bool()> input);
     void flushPageInput();
+    void dropPageInput();
     // Runs after the frame that asked for it, unless the page has gone by then.
     void later (std::function<void()> work);
 

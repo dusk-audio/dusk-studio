@@ -55,13 +55,11 @@ struct MasteringPageServices
     std::function<void (int target)> setTarget;
     std::function<void (int module)> setCompactModule;
     std::function<void (dusk::MenuModel menu, float x, float y)> showMenu;
-    // Empty text hides it.
-    std::function<void (const std::string& text, float x, float y)> tooltip;
     // Called inside every frame: the page keeps no key, so the host passes on to the
     // shell whatever was pressed in it (pressedShellKeys).
     std::function<void()> passKeysOn;
-    // How dark a surface over the page asks it to draw itself; the page takes no
-    // input while one is there.
+    // How dark a surface over the page makes it; the page takes no input while one
+    // is there, and its window draws the dim.
     std::function<float()> coverDim;
 };
 
@@ -136,6 +134,7 @@ private:
     void drawPicker (const DuskWidgets::Context& ctx, Control control, const std::string& label);
     void drawReadouts (const DuskWidgets::Context& ctx);
     void drawWaveform (const DuskWidgets::Context& ctx);
+    void drawTooltip (const DuskWidgets::Context& ctx);
     const Columns& columnsFor (const std::shared_ptr<const dusk::audio::WaveformPeaks>& peaks, int width);
     ImVec2 toWindow (float x, float y) const;
     ImVec2 toWindow (const mastering::Rect& r, bool bottomRight) const;
@@ -149,6 +148,7 @@ private:
     int armed = -1;
     double hoverSince = 0.0;
     std::string shownTooltip;
+    int tooltipControl = -1;
     Columns columns;
     GlyphTally glyphs;
 };

@@ -94,6 +94,10 @@ void reopenSavedSession (GuiHost& host, const std::filesystem::path& sessionJson
 
 std::string fileBytes (const std::filesystem::path& path);
 
+// Descriptors this process holds on `file`; 0 where they can't be counted
+// (only Linux lists them), so callers pair it with a rename check.
+int openHandlesInProcess (const std::filesystem::path& file);
+
 std::string commandChord (char letter);
 
 // Replaces whatever the focused text field holds, a key at a time.

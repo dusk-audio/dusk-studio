@@ -2,6 +2,7 @@
 #include "../../LargestUniformRect.h"
 #include "../../../foundation/Json.h"
 #include "../../../session/SessionSerializer.h"
+#include "../../mastering/MasteringPageModel.h"
 
 #include <algorithm>
 #include <array>
@@ -329,8 +330,8 @@ const char* panelTag (int module)
 }
 
 // A dropdown on the MASTERING page: one a module's panel holds (its list opens
-// inside that panel), or one of the page's own pickers (its list is a modal of
-// the window and may lie over the panels).
+// inside that panel), or one of the page's own pickers (its list is a menu window
+// of its own and may lie over the panels).
 struct Dropdown
 {
     std::string name;
@@ -368,15 +369,6 @@ bool intersects (const std::vector<int>& a, const std::vector<int>& b)
         && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
 }
 
-// What an open page list takes over: its body and the backdrop framing it
-// (EmbeddedModal's kBackdropMargin), which hides a module it overlaps too.
-std::vector<int> listCover (const std::vector<int>& list)
-{
-    static constexpr int kFrame = 6;
-    if (list.size() < 4) return {};
-    return { list[0] - kFrame, list[1] - kFrame, list[2] + 2 * kFrame, list[3] + 2 * kFrame };
-}
-
 std::vector<std::string> shownPanels (GuiHost& host)
 {
     std::vector<std::string> shown;
@@ -392,29 +384,37 @@ struct DropdownRun
     int wanted = -1;
 };
 
-// While the dropdown's list is open: a native panel paints above any list, so a
-// module a page list overlaps at all must be hidden, and every module it does not
-// overlap, or that a panel's own list sits in, must still be drawn.
+// Whether every module shown before a page list opened draws dimmed under it.
+bool modulesDimmed (GuiHost& host, const std::vector<std::string>& shown)
+{
+    for (const auto& panel : shown)
+        if (host.panelCoverDim (panel) <= 0.0f) return false;
+    return ! shown.empty();
+}
+
+// While the dropdown's list is open every module stays drawn. A page list is a menu
+// window of its own, stacked over every module, which dims with the page under it;
+// the display server says which window a press at the menu's centre reaches.
 void expectModulesBesideList (GuiHost& host, ScenarioContext& ctx, const Dropdown& dropdown,
                               const std::vector<std::string>& shown, const std::string& where)
 {
     const bool page = dropdown.owner.empty();
-    const auto cover = page ? listCover (host.modalLayout()) : std::vector<int> {};
+    const auto list = page ? host.modalLayout() : std::vector<int> {};
     for (const auto& panel : shown)
     {
-        const auto area = host.masteringPanelArea (panel);
-        const bool up = host.panelFrames (panel).has_value();
-        if (page && intersects (cover, area))
-        {
-            char text[200];
-            std::snprintf (text, sizeof text, "%s in %s lies over %s (%d x %d), which is %s", dropdown.name.c_str(),
-                           where.c_str(), panel.c_str(), area[2], area[3], up ? "still drawn above it" : "hidden");
-            ctx.note (text);
-            ctx.expect (! up, std::string ("the open list is buried: ") + text);
-            continue;
-        }
-        ctx.expect (up, panel + " was hidden while " + dropdown.name + " was open in " + where
-                            + ", though its list does not lie over it");
+        ctx.expect (host.panelFrames (panel).has_value(),
+                    panel + " was hidden while " + dropdown.name + " was open in " + where);
+        if (! page) continue;
+        ctx.expect (host.panelCoverDim (panel) > 0.0f, panel + " did not dim under " + dropdown.name + " in " + where);
+        if (intersects (list, host.masteringPanelArea (panel)))
+            ctx.note (dropdown.name + " in " + where + " lies over " + panel);
+    }
+    if (page)
+    {
+        const int topmost = host.panelTopmostAtCentre ("context-menu");
+        ctx.expect (topmost == 1 || topmost == -2, "the open list is buried: " + dropdown.name + " in " + where
+                                                       + " is not the topmost window at its centre ("
+                                                       + std::to_string (topmost) + ")");
     }
 }
 
@@ -425,9 +425,9 @@ void pushDropdownSteps (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& 
 {
     auto run = std::make_shared<DropdownRun>();
     const bool page = dropdown.owner.empty();
-    const auto open = [&host, dropdown, page]
+    const auto open = [&host, dropdown, page, run]
     {
-        return page ? ! host.modalStackEmpty() && host.modalHasKeyboardFocus()
+        return page ? host.contextMenuNative() && modulesDimmed (host, run->shown)
                     : host.masteringPanelCapturesKeyboard (dropdown.owner);
     };
     steps.push_back ({ 100, [&host, &ctx, dropdown, run, where, page]
@@ -477,20 +477,27 @@ void pushDropdownSteps (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& 
                 std::filesystem::remove (ppm, ignored);
             }
         }
-        // A panel's own list is picked with the pointer; the page's lists from the
-        // keyboard, from the top.
-        if (page)
-        {
-            ctx.expect (host.pressPeerKey ("home", 0), dropdown.name + " took no Home");
-            for (int i = 0; i < run->wanted; ++i)
-                ctx.expect (host.pressPeerKey ("cursor down", 0), dropdown.name + " took no Down");
-            ctx.expect (host.pressPeerKey ("return", '\r'), dropdown.name + " took no Return");
-        }
-        else
+        // A panel's own list is picked with the pointer; the page's menus from the
+        // keyboard below, one key a step, as a key's release reaches the menu a frame
+        // after its press.
+        if (! page)
             ctx.expect (host.masteringPanelPointer (dropdown.owner, "list:" + std::to_string (run->wanted), 0.5f, true),
                         dropdown.name + " shows no entry " + std::to_string (run->wanted) + " in " + where);
-    }, open, dropdown.name + " did not open its list in " + where });
-    if (! page)
+    }, open, dropdown.name + " did not open its list" + std::string (page ? " over dimmed modules" : "") + " in "
+                 + where });
+    if (page)
+    {
+        // Down from no highlight reaches the first entry.
+        for (int i = 0; i < dropdown.choices; ++i)
+            steps.push_back ({ 100, [&host, &ctx, dropdown, run, i, where]
+            {
+                if (i <= run->wanted)
+                    ctx.expect (host.contextMenuKey ("cursor down"), dropdown.name + " took no Down in " + where);
+            } });
+        steps.push_back ({ 100, [&host, &ctx, dropdown, where]
+        { ctx.expect (host.contextMenuKey ("return"), dropdown.name + " took no Return in " + where); } });
+    }
+    else
         steps.push_back ({ 60, [&host, &ctx, dropdown, run, where]
         {
             ctx.expect (host.masteringPanelPointer (dropdown.owner, "list:" + std::to_string (run->wanted), 0.5f, false),
@@ -505,18 +512,18 @@ void pushDropdownSteps (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& 
     {
         if (open() || (page && ! host.modalStackEmpty()) || dropdown.choice (host, ctx) != run->wanted) return false;
         const auto now = shownPanels (host);
+        for (const auto& panel : now)
+            if (host.panelCoverDim (panel) > 0.0f) return false;
         if (dropdown.name == "the compact module picker")
             return now == std::vector<std::string> { panelTag (run->wanted) };
         return ! now.empty() && now == run->shown;
-    }, dropdown.name + " did not close with every panel drawn again in " + where });
+    }, dropdown.name + " did not close with every panel drawn again, undimmed, in " + where });
 }
 
-// A page picker opened, then pressed again where the first press was. A list that
-// opens over its picker puts the current choice there, so that press picks it again:
-// the list closes and the choice holds. A list that opens clear of its picker is
-// closed with Escape.
+// A page picker opened, then pressed again where the first press was: the press
+// lands on the dimmed page, which only closes the menu, so the choice holds.
 void pushSecondPressSteps (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const Dropdown& dropdown,
-                           bool target, const std::string& where)
+                           const std::string& where)
 {
     auto run = std::make_shared<DropdownRun>();
     steps.push_back ({ 100, [&host, &ctx, dropdown, run, where]
@@ -526,38 +533,37 @@ void pushSecondPressSteps (GuiHost& host, ScenarioContext& ctx, std::vector<Step
         ctx.expect (dropdown.openPage (host), dropdown.name + " is not on screen in " + where);
     }, [&host] { return host.modalStackEmpty() && host.masteringPanelsOpen() > 0; },
        "the mastering panels did not settle before " + dropdown.name + " opened in " + where });
-    steps.push_back ({ 300, [&host, &ctx, dropdown, run, target, where]
+    steps.push_back ({ 300, [&host, &ctx, dropdown, run, where]
     {
         expectModulesBesideList (host, ctx, dropdown, run->shown, where);
-        const auto list = host.modalLayout();
-        const auto at = host.masteringPickerPoint (target);
-        const bool over = list.size() >= 4 && at.size() >= 2 && at[0] >= list[0] && at[0] < list[0] + list[2]
-                       && at[1] >= list[1] && at[1] < list[1] + list[3];
-        ctx.note (dropdown.name + " showing choice " + std::to_string (run->before) + " in " + where
-                  + (over ? " opened over its picker" : " opened clear of its picker"));
-        if (over)
-            ctx.expect (dropdown.openPage (host), dropdown.name + " could not be pressed again in " + where);
-        else
-            ctx.expect (host.pressPeerKey ("escape"), dropdown.name + " took no Escape in " + where);
-    }, [&host] { return ! host.modalStackEmpty() && host.modalHasKeyboardFocus(); },
-       dropdown.name + " did not open its list in " + where });
+        ctx.expect (dropdown.openPage (host), dropdown.name + " could not be pressed again in " + where);
+    }, [&host, run] { return host.contextMenuNative() && modulesDimmed (host, run->shown); },
+       dropdown.name + " did not open its list over dimmed modules in " + where });
     steps.push_back ({ 300, [&host, &ctx, dropdown, run, where]
     {
         ctx.expect (dropdown.choice (host, ctx) == run->before,
                     dropdown.name + " pressed again in " + where + " changed choice " + std::to_string (run->before)
                         + " to " + std::to_string (dropdown.choice (host, ctx)));
-    }, [&host, run] { return host.modalStackEmpty() && shownPanels (host) == run->shown; },
-       dropdown.name + " pressed again did not close with every panel drawn again in " + where });
+    }, [&host, run]
+    {
+        if (! host.modalStackEmpty() || shownPanels (host) != run->shown) return false;
+        for (const auto& panel : run->shown)
+            if (host.panelCoverDim (panel) > 0.0f) return false;
+        return true;
+    }, dropdown.name + " pressed again did not close with every panel drawn again, undimmed, in " + where });
 }
 
 // Every dropdown on the MASTERING page, opened through the pointer: while its list
-// is up the module that holds it stays drawn and full, no module a page list lies
-// over is left drawn above it, none it does not lie over is hidden, and once an
-// entry is picked it has taken and every panel is drawn again. The loudness Target
-// list, opened with each of its choices showing, and the compact picker's, pressed
-// again where they were opened, close and keep their choice. In a 1424 x 1120 window, and in the smallest window, where one
-// module shows at a time, with the multiband, the limiter and Phase each picked.
-// Panels are read back only where the display server allows it.
+// is up every module stays drawn, the one that holds a panel's list full, and a page
+// list's menu is the topmost window at its centre with the modules dimmed under it.
+// Once an entry is picked it has taken and every panel is drawn again, undimmed. The
+// loudness Target menu, opened with each of its choices showing, and the compact
+// picker's, pressed again where they were opened, close and keep their choice. In a
+// 1424 x 1120 window, in the narrowest window that shows the modules side by side,
+// and in the smallest window, where one module shows at a time, with the multiband,
+// the limiter and Phase each picked. A window widened under the compact picker's
+// menu reopens the other modules under it. Panels are read back only where the
+// display server allows it.
 std::optional<ScenarioResult> runMasteringDropdownsKeepModules (GuiHost& host, ScenarioContext& ctx)
 {
     if (auto skip = requireMasteringPanels (host, ctx)) return skip;
@@ -614,7 +620,7 @@ std::optional<ScenarioResult> runMasteringDropdownsKeepModules (GuiHost& host, S
         steps->push_back ({ 0, [] {}, [&ctx, choice]
         { return ctx.session().mastering().targetPresetIndex.load() == choice; },
            "the loudness Target did not take choice " + std::to_string (choice) });
-        pushSecondPressSteps (host, ctx, *steps, all[3], true, where);
+        pushSecondPressSteps (host, ctx, *steps, all[3], where);
     };
 
     const std::string wide = "a 1424 x 1120 window";
@@ -623,6 +629,14 @@ std::optional<ScenarioResult> runMasteringDropdownsKeepModules (GuiHost& host, S
         pushDropdownSteps (host, ctx, *steps, all[(std::size_t) d], wide, shot);
     for (int choice = 0; choice < all[3].choices; ++choice)
         pressTwice (choice, wide);
+    const int narrowest = host.masteringSideBySideWidth();
+    if (narrowest > 0)
+    {
+        const std::string where = "the narrowest side-by-side window";
+        settle (narrowest, std::max (size[3], 900), 1, where, true);
+        for (int d = 0; d < 4; ++d)
+            pushDropdownSteps (host, ctx, *steps, all[(std::size_t) d], where, shot);
+    }
     for (const int module : { 1, 2, 3 })
     {
         const std::string where = "the smallest window with " + std::string (panelTag (module)) + " picked";
@@ -637,15 +651,42 @@ std::optional<ScenarioResult> runMasteringDropdownsKeepModules (GuiHost& host, S
         settle (size[2], size[3], module, where, false);
         pushDropdownSteps (host, ctx, *steps, all[4], where, shot);
         settle (size[2], size[3], module, where, false);
-        pushSecondPressSteps (host, ctx, *steps, all[4], false, where);
+        pushSecondPressSteps (host, ctx, *steps, all[4], where);
     }
+
+    // The modules the wide window reopens open under the menu, never over it.
+    auto widened = std::make_shared<DropdownRun>();
+    settle (size[2], size[3], 1, "the smallest window before widening", false);
+    steps->push_back ({ 100, [&host, &ctx, widened]
+    {
+        widened->shown = shownPanels (host);
+        ctx.expect (host.clickMasteringModulePicker(), "the compact module picker is not on screen");
+    } });
+    steps->push_back ({ 300, [&host, &ctx]
+    { ctx.expect (host.resizeMainWindow (1424, 1120), "could not widen the window under the menu"); },
+       [&host, widened] { return host.contextMenuNative() && modulesDimmed (host, widened->shown); },
+       "the compact module picker's menu did not open over its dimmed module" });
+    steps->push_back ({ 300, [&host, &ctx, all]
+    {
+        expectModulesBesideList (host, ctx, all[4], shownPanels (host), "a window widened under the menu");
+        ctx.expect (host.contextMenuKey ("escape"), "the menu took no Escape after the widening");
+    }, [&host]
+    {
+        const auto shown = shownPanels (host);
+        if ((int) shown.size() != host.masteringPanelsExpected() || ! host.contextMenuNative()) return false;
+        for (const auto& panel : shown)
+            if (host.panelFrames (panel).value_or (0) <= 1) return false;
+        return modulesDimmed (host, shown);
+    }, "widening under the menu did not reopen every module, dimmed, with the menu still up" });
+    steps->push_back ({ 300, [] {}, [&host] { return host.modalStackEmpty(); },
+                       "Escape did not close the menu after the widening" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
 
 const ScenarioRegistrar masteringDropdownsKeepModules { Scenario {
     "gui.mastering_dropdowns_keep_modules", { "gui", "mastering" }, Needs::Engine | Needs::Gui,
-    {}, {}, 120000,
+    {}, {}, 180000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringDropdownsKeepModules (host, ctx); }
 } };
 
@@ -829,24 +870,14 @@ const ScenarioRegistrar masteringListsCloseOutside { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringListsCloseOutside (host, ctx); }
 } };
 
-// A click the regress runner's driver makes with the window system's own pointer,
-// at x, y in the main window's pixels; the case only says where and waits for what
-// the click should do. A line on stderr is the whole protocol (see
-// scripts/regress/native_mastering_lists.py).
-void requestClick (int x, int y, const std::string& what)
-{
-    std::fprintf (stderr, "[real-input] click %d %d %s\n", x, y, what.c_str());
-    std::fflush (stderr);
-}
-
 // Where a control of a mastering panel lies in the main window; empty while the
 // panel does not draw it whole.
-std::optional<std::array<int, 2>> panelPoint (GuiHost& host, const std::string& panel, const std::string& control)
+std::vector<int> panelPoint (GuiHost& host, const std::string& panel, const std::string& control)
 {
     const auto area = host.masteringPanelArea (panel);
     const auto at = host.masteringControl (panel, control);
-    if (area.size() < 4 || ! at) return std::nullopt;
-    return std::array<int, 2> { area[0] + (int) std::lround ((*at)[0]), area[1] + (int) std::lround ((*at)[1]) };
+    if (area.size() < 4 || ! at) return {};
+    return { area[0] + (int) std::lround ((*at)[0]), area[1] + (int) std::lround ((*at)[1]) };
 }
 
 int phaseDisplay (GuiHost& host)
@@ -855,15 +886,34 @@ int phaseDisplay (GuiHost& host)
          : host.masteringControl ("mastering-phase", "phase_display:1") ? 1 : -1;
 }
 
+bool inside (const std::vector<int>& point, const std::vector<int>& area)
+{
+    return point.size() >= 2 && area.size() >= 4 && point[0] >= area[0] && point[0] < area[0] + area[2]
+        && point[1] >= area[1] && point[1] < area[1] + area[3];
+}
+
+// The shown module whose panel lies under this point of the window, or empty.
+std::string moduleUnder (GuiHost& host, const std::vector<int>& point)
+{
+    for (int m = 0; m < 4; ++m)
+        if (host.panelFrames (panelTag (m)) && inside (point, host.masteringPanelArea (panelTag (m))))
+            return panelTag (m);
+    return {};
+}
+
 // Every list on the MASTERING page, opened and picked from with the window system's
 // own pointer, which reaches a native panel the way the user's does rather than
 // straight into its widget: the multiband presets, the limiter's Mode and the Phase
-// display in their panels, and the loudness Target list. Each pick takes. A list in
-// a panel closes, picking nothing, at a press on the page or on another panel, and,
-// under X11, when another window takes the keyboard. The Target list closes at a
-// press on a panel, picking nothing. Under X11 the compact module picker is picked
-// from too. Runs only with a driver sending the clicks, which
-// DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+// display in their panels, the loudness Target menu and the Export master menu, and
+// under X11 the compact module picker's menu, which a pick reaches where it lies over
+// a module. Each pick takes. A list in a panel closes, picking nothing, at a press on
+// the page or on another panel, and, under X11, when another window takes the
+// keyboard. The Target menu closes, and stays closed, at a press on its picker, and
+// closes at a press on a dimmed panel, picking nothing there or in it. Under X11 a
+// window widened under the compact picker's menu reopens the other modules under it,
+// and a pick at a spot over one of them still reaches the menu. Runs only with a
+// driver sending the clicks, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or
+// "wayland".
 std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, ScenarioContext& ctx)
 {
     const char* driver = std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER");
@@ -872,6 +922,7 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     if (auto skip = requireMasteringPanels (host, ctx)) return skip;
     if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
     auto& mastering = ctx.session().mastering();
+    auto& player = ctx.engine().getMasteringPlayer();
     for (std::size_t i = 0; i < kCompParamCount; ++i)
         ctx.keep (mastering.comp.atom ((CompParamId) i));
     ctx.keep (mastering.limiterMode);
@@ -882,104 +933,73 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     const int preset = host.masteringCompPreset();
     const auto size = host.mainWindowSize();
     if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
-    ctx.cleanup ([&host, module, preset, size]
+    if (player.isLoaded()) return ScenarioResult::skip ("the fixture already has a mastering file");
+    const auto mix = ctx.tempDir() / "mix.wav";
+    if (! writeRampFixture (mix, 48000.0, 48000)) return ScenarioResult::fail ("could not write the mix");
+    ctx.cleanup ([&host, &mastering, &player, module, preset, size, source = mastering.sourceFile]
     {
         drainModals (host);
         if (host.fullScreen()) host.pressKey ("F11");
         host.restoreMasteringModule (module);
         host.restoreMasteringCompPreset (preset);
         host.resizeMainWindow (size[0], size[1]);
+        player.unloadFile();
+        mastering.sourceFile = source;
+        host.refreshMasteringSource();
     });
     host.switchToStage (GuiHost::Stage::Mastering);
     if (host.masteringPanelsOpen() < 0) return ScenarioResult::skip ("this build has no native mastering panels");
-    // Full screen puts the window's corner on the screen's, which is the only place
-    // a native Wayland client can say it is.
+    if (! host.loadMasteringFile (mix)) return ScenarioResult::fail ("could not load the mix");
     if (! host.fullScreen()) host.pressKey ("F11");
 
     struct State
     {
         int before = -1, wanted = -1;
+        float eqGain = 0.0f;
     };
     auto state = std::make_shared<State>();
     auto steps = std::make_shared<std::vector<Step>>();
     static constexpr int kBoundMs = 30000;
-    // Where the window is on screen, as the window system says, then a pointer move
-    // to the page between the waveform and the panels: where the window saw it is
-    // what lines the driver's clicks up, wherever the compositor put the window.
-    auto aim = std::make_shared<std::array<int, 2>>();
-    // The first move's landing: the pointer as the window saw it before the move,
-    // then where it rests once it has left there. The driver goes by way of the
-    // screen's corner, so a reading that has changed is not yet where it stops.
-    struct Landing
+    // The window's own pixels just above the page: the page and the panels are
+    // windows of their own, and only a pointer over the window itself says where the
+    // window saw it.
+    const auto aim = [&host]
     {
-        std::vector<int> before, seen;
-        bool moved = false;
-        std::chrono::steady_clock::time_point since;
-    };
-    auto landing = std::make_shared<Landing>();
-    const auto announce = [&host, &ctx, steps, aim, landing]
-    {
-        steps->push_back ({ 300, [&host, &ctx, aim, landing]
-        {
-            const auto bounds = host.mainWindowBounds();
-            const auto eq = host.masteringPanelArea ("mastering-eq");
-            if (! ctx.expect (bounds.size() >= 4 && eq.size() >= 4, "the window or the EQ panel has no place")) return;
-            *aim = { eq[0] + 40, eq[1] - 3 };
-            *landing = {};
-            landing->before = host.pointerInMainWindow();
-            std::fprintf (stderr, "[real-input] window %d %d %d %d\n[real-input] move %d %d\n", bounds[0], bounds[1],
-                          bounds[2], bounds[3], (*aim)[0], (*aim)[1]);
-            std::fflush (stderr);
-        } });
-        steps->push_back ({ 0, [aim, landing]
-        {
-            const auto& seen = landing->seen;
-            std::fprintf (stderr, "[real-input] shift %d %d\n[real-input] move %d %d\n", seen[0] - (*aim)[0],
-                          seen[1] - (*aim)[1], (*aim)[0], (*aim)[1]);
-            std::fflush (stderr);
-        }, [&host, landing]
-        {
-            static constexpr auto kRest = std::chrono::milliseconds (300);
-            const auto seen = host.pointerInMainWindow();
-            const auto now = std::chrono::steady_clock::now();
-            if (seen.size() < 2) return false;
-            if (! landing->moved && seen == landing->before) return false;
-            if (! landing->moved || seen != landing->seen)
-            {
-                landing->moved = true;
-                landing->seen = seen;
-                landing->since = now;
-                return false;
-            }
-            return now - landing->since >= kRest;
-        }, "the driver's first move never reached the window", {}, kBoundMs });
-        steps->push_back ({ 300, [] {}, [&host, aim]
-        {
-            const auto seen = host.pointerInMainWindow();
-            return seen.size() >= 2 && std::abs (seen[0] - (*aim)[0]) <= 1 && std::abs (seen[1] - (*aim)[1]) <= 1;
-        }, "the driver's pointer could not be lined up with the window", {}, kBoundMs });
+        const auto page = host.masteringPanelArea ("mastering-page");
+        return page.size() >= 4 && page[1] >= 4 ? std::vector<int> { page[0] + 40, page[1] - 4 } : std::vector<int> {};
     };
     // Clicks `control` of `panel` and waits until `done` holds.
     const auto clickPanel = [&host, &ctx, steps] (std::string panel, std::string control, std::string what,
                                                     std::function<bool()> done)
     {
-        steps->push_back ({ 300, [&host, &ctx, panel, control, what]
-        {
-            const auto at = panelPoint (host, panel, control);
-            if (ctx.expect (at.has_value(), panel + " does not show " + control + " to " + what))
-                requestClick ((*at)[0], (*at)[1], what);
-        }, [&host, panel, control] { return panelPoint (host, panel, control).has_value(); },
-           panel + " never drew " + control });
-        steps->push_back ({ 0, [] {}, done, "the real click to " + what + " did not take", {}, kBoundMs });
+        steps->push_back ({ 0, [] {}, [&host, panel, control] { return panelPoint (host, panel, control).size() >= 2; },
+                            panel + " never drew " + control });
+        pushRealInput (ctx, *steps, "click", [&host, panel, control] { return panelPoint (host, panel, control); },
+                       what, std::move (done), kBoundMs);
     };
     const auto capturing = [&host] (const char* panel) { return host.masteringPanelCapturesKeyboard (panel); };
+    // Opens a page menu with a real click at `control` and waits for it. Under X11 it
+    // waits for the menu to hold the keyboard too: a menu gives up its window when the
+    // keyboard leaves, which the window manager handing it back after the cover does.
+    const auto openMenu = [&host, &ctx, steps, x11] (std::string control, std::string what)
+    {
+        steps->push_back ({ 300, [] {}, [&host, control] { return host.masteringPagePoint (control).size() >= 2; },
+                            "the page does not show " + control + " to " + what, {}, kBoundMs });
+        pushRealInput (ctx, *steps, "click", [&host, control] { return host.masteringPagePoint (control); }, what,
+                       [&host, x11]
+                       {
+                           return host.contextMenuNative() && ! host.contextMenuItems().empty()
+                               && (! x11 || host.modalHasKeyboardFocus());
+                       }, kBoundMs);
+    };
 
     steps->push_back ({ 0, [] {}, [&host]
     {
         return host.fullScreen() && host.masteringPanelsOpen() == host.masteringPanelsExpected()
-            && panelPoint (host, "mastering-comp", "comp_preset") && panelPoint (host, "mastering-phase", "phase_display");
+            && panelPoint (host, "mastering-comp", "comp_preset").size() >= 2
+            && panelPoint (host, "mastering-phase", "phase_display").size() >= 2;
     }, "the window did not go full screen with every mastering panel up", {}, kBoundMs });
-    announce();
+    pushRealPointerAlignment (host, ctx, *steps, aim, kBoundMs);
 
     // The multiband presets: Pop, which switches High-Mid off.
     clickPanel ("mastering-comp", "comp_preset", "open the multiband PRESET list",
@@ -1001,15 +1021,12 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     clickPanel ("mastering-limiter", "limiter_mode", "open the limiter Mode list",
                 [&host, state] { return host.masteringPanelCapturesKeyboard ("mastering-limiter")
                                      && host.masteringControl ("mastering-limiter", "list:" + std::to_string (state->wanted)); });
-    steps->push_back ({ 300, [&host, &ctx, state]
-    {
-        const auto at = panelPoint (host, "mastering-limiter", "list:" + std::to_string (state->wanted));
-        if (ctx.expect (at.has_value(), "the limiter Mode list does not show entry " + std::to_string (state->wanted)))
-            requestClick ((*at)[0], (*at)[1], "pick a limiter Mode");
-    } });
-    steps->push_back ({ 0, [] {}, [&mastering, state, capturing]
-    { return ! capturing ("mastering-limiter") && mastering.limiterMode.load() == state->wanted; },
-       "the real click to pick a limiter Mode did not take", {}, kBoundMs });
+    pushRealInput (ctx, *steps, "click",
+                   [&host, state] { return panelPoint (host, "mastering-limiter", "list:" + std::to_string (state->wanted)); },
+                   "pick a limiter Mode",
+                   [&mastering, state, capturing]
+                   { return ! capturing ("mastering-limiter") && mastering.limiterMode.load() == state->wanted; },
+                   kBoundMs);
 
     // The Phase display.
     steps->push_back ({ 0, [&host, state]
@@ -1020,32 +1037,30 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     clickPanel ("mastering-phase", "phase_display", "open the PHASE display list",
                 [&host, state] { return host.masteringPanelCapturesKeyboard ("mastering-phase")
                                      && host.masteringControl ("mastering-phase", "list:" + std::to_string (state->wanted)); });
-    steps->push_back ({ 300, [&host, &ctx, state]
-    {
-        const auto at = panelPoint (host, "mastering-phase", "list:" + std::to_string (state->wanted));
-        if (ctx.expect (at.has_value(), "the PHASE display list does not show entry " + std::to_string (state->wanted)))
-            requestClick ((*at)[0], (*at)[1], "pick a PHASE display");
-    } });
-    steps->push_back ({ 0, [] {}, [&host, state, capturing]
-    { return ! capturing ("mastering-phase") && phaseDisplay (host) == state->wanted; },
-       "the real click to pick a PHASE display did not take", {}, kBoundMs });
+    pushRealInput (ctx, *steps, "click",
+                   [&host, state] { return panelPoint (host, "mastering-phase", "list:" + std::to_string (state->wanted)); },
+                   "pick a PHASE display",
+                   [&host, state, capturing] { return ! capturing ("mastering-phase") && phaseDisplay (host) == state->wanted; },
+                   kBoundMs);
 
     // A press on the page, between the waveform and the panels, closes an open list
     // and picks nothing.
     clickPanel ("mastering-comp", "comp_preset", "open the PRESET list again",
                 [&host, capturing] { return capturing ("mastering-comp") && host.masteringControl ("mastering-comp", "list:0"); });
-    steps->push_back ({ 300, [&host, &ctx]
-    {
-        const auto area = host.masteringPanelArea ("mastering-eq");
-        if (ctx.expect (area.size() >= 4, "the EQ panel has no place on the page"))
-            requestClick (area[0] + 40, area[1] - 3, "press the page outside the panels");
-    } });
-    steps->push_back ({ 0, [&host, &ctx, &mastering, capturing]
+    pushRealInput (ctx, *steps, "click",
+                   [&host]
+                   {
+                       const auto area = host.masteringPanelArea ("mastering-eq");
+                       return area.size() >= 4 ? std::vector<int> { area[0] + 40, area[1] - 3 } : std::vector<int> {};
+                   },
+                   "press the page outside the panels",
+                   [&host, capturing] { return ! capturing ("mastering-comp") && ! host.masteringControl ("mastering-comp", "list:0"); },
+                   kBoundMs);
+    steps->push_back ({ 0, [&host, &ctx, &mastering]
     {
         ctx.expect (host.masteringCompPreset() == 2 && mastering.comp.get (compBandParam (2, CompBandField::Enabled)) < 0.5f,
                     "the press on the page picked from the PRESET list");
-    }, [&host, capturing] { return ! capturing ("mastering-comp") && ! host.masteringControl ("mastering-comp", "list:0"); },
-       "a real press on the page left the PRESET list open", {}, kBoundMs });
+    } });
 
     // A press on another panel does too.
     steps->push_back ({ 0, [&mastering, state] { state->before = mastering.limiterMode.load(); } });
@@ -1065,83 +1080,129 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     {
         clickPanel ("mastering-comp", "comp_preset", "open the PRESET list a third time",
                     [&host, capturing] { return capturing ("mastering-comp") && host.masteringControl ("mastering-comp", "list:0"); });
-        steps->push_back ({ 300, []
-        {
-            std::fprintf (stderr, "[real-input] cover\n");
-            std::fflush (stderr);
-        } });
+        steps->push_back ({ 300, [] { requestRealInput ("cover", {}, ""); } });
         steps->push_back ({ 0, [&host, &ctx, &mastering]
         {
             ctx.expect (host.masteringCompPreset() == 2 && mastering.comp.get (compBandParam (2, CompBandField::Enabled)) < 0.5f,
                         "another window taking the keyboard picked from the PRESET list");
-            std::fprintf (stderr, "[real-input] uncover\n");
-            std::fflush (stderr);
+            requestRealInput ("uncover", {}, "");
         }, [&host, capturing] { return ! capturing ("mastering-comp") && ! host.masteringControl ("mastering-comp", "list:0"); },
            "another window taking the keyboard left the PRESET list open", {}, kBoundMs });
+        steps->push_back ({ 1000, [] {} });
     }
 
-    // The loudness Target, a list of the window's own.
-    steps->push_back ({ 300, [&host, &ctx, &mastering, state]
+    // The loudness Target, a menu window of its own.
+    steps->push_back ({ 0, [&mastering, state]
     {
         state->before = mastering.targetPresetIndex.load();
-        state->wanted = (state->before + 1) % 4;
-        const auto at = host.masteringPickerPoint (true);
-        if (ctx.expect (at.size() >= 2, "the Target picker is not on screen"))
-            requestClick (at[0], at[1], "open the Target list");
+        state->wanted = (state->before + 1) % mastering::kNumTargets;
     } });
-    steps->push_back ({ 300, [&host, &ctx, state]
-    {
-        const auto list = host.modalLayout();
-        if (ctx.expect (list.size() >= 4, "the Target list has no place"))
-            requestClick (list[0] + list[2] / 2, list[1] + 4 + 26 * state->wanted + 13, "pick a Target");
-    }, [&host] { return ! host.modalStackEmpty() && host.modalHasKeyboardFocus(); },
-       "the real click did not open the Target list", {}, kBoundMs });
-    steps->push_back ({ 0, [] {}, [&host, &mastering, state]
-    { return host.modalStackEmpty() && mastering.targetPresetIndex.load() == state->wanted; },
-       "the real click to pick a Target did not take", {}, kBoundMs });
+    openMenu ("target", "open the Target menu");
+    pushRealInput (ctx, *steps, "click",
+                   [&host, state] { return host.contextMenuItemPoint (mastering::targetLabel (state->wanted)); },
+                   "pick a Target",
+                   [&host, &mastering, state]
+                   { return host.modalStackEmpty() && mastering.targetPresetIndex.load() == state->wanted; },
+                   kBoundMs);
 
-    // A press on a panel closes it, picking nothing, though no display server but
-    // X11 tells the window of a press in a panel's child.
-    steps->push_back ({ 300, [&host, &ctx]
+    // The picker pressed again closes its menu and leaves it closed.
+    openMenu ("target", "open the Target menu again");
+    pushRealInput (ctx, *steps, "click", [&host] { return host.masteringPagePoint ("target"); },
+                   "press the Target picker again", [&host] { return host.modalStackEmpty(); }, kBoundMs);
+    steps->push_back ({ 500, [&host, &ctx, &mastering, state]
     {
-        const auto at = host.masteringPickerPoint (true);
-        if (ctx.expect (at.size() >= 2, "the Target picker is not on screen"))
-            requestClick (at[0], at[1], "open the Target list again");
+        ctx.expect (host.modalStackEmpty() && ! host.contextMenuNative(),
+                    "the press that closed the Target menu opened it again");
+        ctx.expect (mastering.targetPresetIndex.load() == state->wanted, "pressing the Target picker again picked a Target");
     } });
-    steps->push_back ({ 0, [] {}, [&host] { return ! host.modalStackEmpty() && host.modalHasKeyboardFocus(); },
-       "the real click did not open the Target list again", {}, kBoundMs });
-    clickPanel ("mastering-eq", "eq_band_2_gain_db", "press the EQ panel with the Target list open",
-                [&host, &mastering, state]
-                { return host.modalStackEmpty() && mastering.targetPresetIndex.load() == state->wanted; });
 
-    // The compact module picker, under X11, where a window out of full screen still
-    // says where it is.
+    // A press on a panel dimmed under it closes it, picking nothing there or in it.
+    openMenu ("target", "open the Target menu a third time");
+    steps->push_back ({ 0, [&mastering, state] { state->eqGain = mastering.eqBandGainDb[2].load(); },
+                        [&host] { return host.panelCoverDim ("mastering-eq") > 0.0f; },
+                        "the EQ panel did not dim under the Target menu", {}, kBoundMs });
+    pushRealInput (ctx, *steps, "click", [&host] { return panelPoint (host, "mastering-eq", "eq_band_2_gain_db"); },
+                   "press the EQ panel dimmed under the Target menu",
+                   [&host, &mastering, state]
+                   { return host.modalStackEmpty() && mastering.targetPresetIndex.load() == state->wanted; },
+                   kBoundMs);
+    steps->push_back ({ 300, [&ctx, &mastering, state]
+    {
+        ctx.expect (std::abs (mastering.eqBandGainDb[2].load() - state->eqGain) < 1.0e-6f,
+                    "the press that closed the Target menu moved the EQ band under it");
+    } });
+
+    // The Export master menu: its first preset opens the file browser.
+    openMenu ("export", "open the Export master menu");
+    pushRealInput (ctx, *steps, "click",
+                   [&host] { return host.contextMenuItemPoint ("WAV 24-bit \xe2\x80\x94 session rate"); },
+                   "pick the archive WAV from the Export master menu",
+                   [&host] { return ! host.contextMenuNative() && ! host.modalStackEmpty(); }, kBoundMs);
+    steps->push_back ({ 300, [&host] { drainModals (host); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty(); },
+                        "the export file browser did not close", {}, kBoundMs });
+
+    // The compact module picker, under X11 only: out of full screen a native
+    // Wayland window does not say where it is, so the driver cannot aim into it.
     if (x11)
     {
         steps->push_back ({ 0, [&host] { host.pressKey ("F11"); } });
-        steps->push_back ({ 0, [&host] { host.resizeMainWindow (1162, 750); },
-                            [&host] { return ! host.fullScreen(); }, "the window did not leave full screen", {}, kBoundMs });
-        steps->push_back ({ 0, [] {}, [&host] { return host.masteringModulePickerShown() && host.masteringPanelsOpen() == 1; },
-                            "the page did not go compact", {}, kBoundMs });
-        announce();
-        steps->push_back ({ 300, [&host, &ctx, state]
+        steps->push_back ({ 0, [&host] { host.resizeMainWindow (1162, 750); }, [&host] { return ! host.fullScreen(); },
+                            "the window did not leave full screen", {}, kBoundMs });
+        // A compositor can put back the size from before full screen after the window
+        // has left it, so the resize is asked for again until the page is compact.
+        steps->push_back ({ 300, [&host] { host.resizeMainWindow (1162, 750); },
+                            [&host] { return host.masteringModulePickerShown() && host.masteringPanelsOpen() == 1; },
+                            "the page did not go compact", [&host] { host.resizeMainWindow (1162, 750); }, kBoundMs });
+        const auto wantedModule = [&host, state]
+        {
+            return host.contextMenuItemPoint (mastering::kModuleNames[static_cast<std::size_t> (state->wanted)]);
+        };
+        pushRealPointerAlignment (host, ctx, *steps, aim, kBoundMs);
+        steps->push_back ({ 0, [&host, state]
         {
             state->before = host.masteringModuleIndex();
             state->wanted = (state->before + 1) % 4;
-            const auto at = host.masteringPickerPoint (false);
-            if (ctx.expect (at.size() >= 2, "the compact picker is not on screen"))
-                requestClick (at[0], at[1], "open the compact module list");
         } });
-        steps->push_back ({ 300, [&host, &ctx, state]
+        openMenu ("compact-picker", "open the compact module menu");
+        steps->push_back ({ 0, [&host, &ctx, wantedModule]
         {
-            const auto list = host.modalLayout();
-            if (ctx.expect (list.size() >= 4, "the compact module list has no place"))
-                requestClick (list[0] + list[2] / 2, list[1] + 4 + 26 * state->wanted + 13, "pick a module");
-        }, [&host] { return ! host.modalStackEmpty() && host.modalHasKeyboardFocus(); },
-           "the real click did not open the compact module list", {}, kBoundMs });
-        steps->push_back ({ 0, [] {}, [&host, state]
-        { return host.modalStackEmpty() && host.masteringModuleIndex() == state->wanted; },
-           "the real click to pick a module did not take", {}, kBoundMs });
+            const auto at = wantedModule();
+            ctx.expect (! moduleUnder (host, at).empty(), "the compact module menu's entry lies over no module");
+        } });
+        pushRealInput (ctx, *steps, "click", wantedModule, "pick a module where its menu lies over the module shown",
+                       [&host, state] { return host.modalStackEmpty() && host.masteringModuleIndex() == state->wanted; },
+                       kBoundMs);
+
+        // Widened under the menu, the modules that come back open under it.
+        steps->push_back ({ 0, [&host, state]
+        {
+            state->before = host.masteringModuleIndex();
+            state->wanted = (state->before + 1) % 4;
+        } });
+        openMenu ("compact-picker", "open the compact module menu again");
+        steps->push_back ({ 0, [&host, &ctx]
+        {
+            ctx.expect (host.resizeMainWindow (std::max (1162, host.masteringSideBySideWidth() + 40), 750),
+                        "could not widen the window under the menu");
+        } });
+        steps->push_back ({ 0, [] {}, [&host]
+        {
+            return host.contextMenuNative() && host.masteringPanelsOpen() == host.masteringPanelsExpected()
+                && ! host.masteringModulePickerShown();
+        }, "widening under the menu did not bring every module back with the menu still up", {}, kBoundMs });
+        pushRealPointerAlignment (host, ctx, *steps, aim, kBoundMs);
+        steps->push_back ({ 0, [&host, &ctx, wantedModule]
+        {
+            const auto at = wantedModule();
+            const auto under = moduleUnder (host, at);
+            ctx.note ("the widened window's menu entry lies over " + (under.empty() ? std::string ("no module") : under));
+            ctx.expect (! under.empty(), "the menu entry picked after the widening lies over no module");
+        } });
+        pushRealInput (ctx, *steps, "click", wantedModule,
+                       "pick a module from the menu over a module the widening reopened",
+                       [&host, state] { return host.modalStackEmpty() && host.masteringModuleIndex() == state->wanted; },
+                       kBoundMs);
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

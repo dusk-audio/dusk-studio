@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <charconv>
 #include <chrono>
 #include <cstdio>
@@ -46,6 +47,7 @@ constexpr unsigned int kPlateBorder = 0x3a3a42ffu;
 constexpr int kSettledFrames = 2;
 constexpr float kFrameSeconds = 1.0f / 60.0f;
 int panelsWithUnseenScenarioInput = 0;
+int scenarioInputHeldBack = 0;
 int panelFramesDrawing = 0;
 
 // A panel draws only when a frame is wanted: for kInputHold after input and at least
@@ -75,6 +77,13 @@ bool harnessDrawsContinuously()
     static const bool continuous = std::getenv ("DUSKSTUDIO_RUN_SCENARIOS") != nullptr
                                 || std::getenv ("DUSKSTUDIO_CAPTURE_DIR") != nullptr;
     return continuous && ! scenarioFramesOnDemand;
+}
+
+// A cover's darkness in steps the eye cannot tell apart, so a fade does not ask
+// for a frame per tick.
+int coverStep (float alpha) noexcept
+{
+    return static_cast<int> (std::lround (alpha * 64.0f));
 }
 
 // A scenario run can hold the panels to the frame rate of a loaded software
@@ -721,6 +730,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             noteActivity ("a mouse button");
             if (event.press && owner.callbacks.pressed)
                 owner.callbacks.pressed();
+            if (event.press && owner.coverDim() > 0.0f)
+                return true;
             return DGL::ImGuiTopLevelWidget::onMouse (event);
         }
 
@@ -733,6 +744,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         bool onScroll (const ScrollEvent& event) override
         {
             noteActivity ("a scroll");
+            if (owner.coverDim() > 0.0f)
+                return true;
             return DGL::ImGuiTopLevelWidget::onScroll (event);
         }
 
@@ -876,6 +889,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 lastFrameAt = std::chrono::steady_clock::now();
             }
             drawnStamp = owner.view != nullptr ? owner.view->liveStamp() : std::nullopt;
+            drawnCoverStep = coverStep (owner.coverDim());
             drawnWidth = getWidth();
             drawnHeight = getHeight();
             drawnScale = getWindow().getScaleFactor();
@@ -934,6 +948,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 return wanted ("a fallback font loading");
             const auto stamp = owner.view->liveStamp();
             if (! stamp) return wanted ("a view with no stamp");
+            if (coverStep (owner.coverDim()) != drawnCoverStep) return wanted ("a cover changing");
             return stamp != drawnStamp && wanted ("what the view shows changing");
         }
 
@@ -1029,6 +1044,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         std::optional<float> clockAfterGap;
         // Frames this widget has drawn since it opened.
         std::uint64_t framesShown = 0;
+        int drawnCoverStep = 0;
     };
 
     Impl (std::string className, std::string logTagToUse, std::string displayName)
@@ -1039,6 +1055,11 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     }
 
     ~Impl() override { stopTimer(); }
+
+    float coverDim() const
+    {
+        return callbacks.coverDim ? std::clamp (callbacks.coverDim(), 0.0f, 1.0f) : 0.0f;
+    }
 
     void startGeometryPolling() { startTimer (paced ? kActivePumpMs : kIdlePumpMs); }
     void stopGeometryPolling() { stopTimer(); }
@@ -1193,6 +1214,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         const ScopedPanelFontFallback fallback (view->marksMissingGlyphs() ? &fontFallback : nullptr);
         view->draw (ctx, bodyTl, body);
         dw::drawDragBubble (ctx);
+        if (const float dim = coverDim(); dim > 0.0f)
+            ImGui::GetForegroundDrawList()->AddRectFilled (ImVec2 (0.0f, 0.0f), ImVec2 (width, height),
+                                                           ImGui::GetColorU32 (ImVec4 (0.0f, 0.0f, 0.0f, dim)));
 
         // A field or menu that opens asks for the keyboard, which a child the click
         // did not focus (Windows) might then get and keep for itself. Asked even when
@@ -1475,6 +1499,11 @@ void DuskPanelWindow::setKeepAtBottom (bool keep) noexcept
     impl->host.setKeepAtBottom (keep);
 }
 
+void DuskPanelWindow::setKeepOnTop (bool keep)
+{
+    impl->host.setKeepOnTop (keep);
+}
+
 bool DuskPanelWindow::open (std::uintptr_t nativeParent, Geometry geometry)
 {
     impl->lastGeometry = geometry;
@@ -1688,6 +1717,11 @@ bool DuskPanelWindow::capturesKeyboardForScenario() const noexcept
 {
     return isOpen() && impl->view != nullptr && impl->view->capturesKeyboard();
 }
+float DuskPanelWindow::coverDimDrawnForScenario() const noexcept
+{
+    return impl->panelWidget != nullptr ? static_cast<float> (impl->panelWidget->drawnCoverStep) / 64.0f : 0.0f;
+}
+
 int DuskPanelWindow::keyboardRequestsForScenario() const noexcept
 {
     return impl->keyboardRequests;
@@ -1733,9 +1767,13 @@ void DuskPanelWindow::sessionReplaced()
     impl->view->sessionReplaced();
     wake();
 }
+void DuskPanelWindow::holdInputForScenario (int count) noexcept
+{
+    scenarioInputHeldBack = std::max (0, scenarioInputHeldBack + count);
+}
 bool DuskPanelWindow::inputSeenForScenario() noexcept
 {
-    return panelsWithUnseenScenarioInput == 0;
+    return panelsWithUnseenScenarioInput == 0 && scenarioInputHeldBack == 0;
 }
 bool DuskPanelWindow::drawingForScenario() noexcept
 {

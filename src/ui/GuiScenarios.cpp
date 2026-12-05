@@ -3016,12 +3016,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return owner.masteringView != nullptr && owner.masteringView->panelCapturesKeyboardForScenario (panel);
     }
-    std::vector<int> masteringPickerPoint (bool target) const override
+    std::vector<int> masteringPagePoint (const std::string& control) const override
     {
         auto* view = owner.masteringView.get();
-        if (view == nullptr || ! owner.masteringPageShowing() || (! target && ! view->compactModuleShownForScenario()))
-            return {};
-        const auto point = view->pageControlForScenario (target ? "target" : "compact-picker");
+        if (view == nullptr || ! owner.masteringPageShowing()) return {};
+        const auto point = view->pageControlForScenario (control);
         if (! point) return {};
         const auto page = owner.masteringPageArea();
         return { page[0] + (int) std::lround ((*point)[0]), page[1] + (int) std::lround ((*point)[1]) };
@@ -4016,6 +4015,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #else
         (void) panel;
         return -1;
+       #endif
+    }
+    float panelCoverDim (const std::string& panel) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario (panel);
+        return window != nullptr ? window->coverDimDrawnForScenario() : -1.0f;
+       #else
+        (void) panel;
+        return -1.0f;
        #endif
     }
     bool pianoNativeWindowOpen() const override

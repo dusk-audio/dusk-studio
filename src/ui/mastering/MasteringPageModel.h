@@ -53,6 +53,12 @@ struct PageLayout
 
 PageLayout layoutPage (int width, int height);
 
+// Where a control's tooltip of this size sits on a page this wide and tall: under
+// the control, or over it where under would reach the modules, whose windows draw
+// above the page; kept inside the page either way.
+Rect tooltipBox (const PageLayout& layout, const Rect& control, int width, int height, int pageWidth,
+                 int pageHeight);
+
 // The narrowest window that shows the modules side by side, given how much wider
 // the window is than the page.
 constexpr int sideBySideWindowWidth (int aroundPage) noexcept

@@ -508,6 +508,25 @@ std::string joinedLines (const std::vector<std::string>& lines)
 
 namespace duskstudio::scenario::gui
 {
+int openHandlesInProcess (const std::filesystem::path& file)
+{
+    int handles = 0;
+   #if defined (__linux__)
+    std::error_code ec;
+    const auto target = std::filesystem::weakly_canonical (file, ec);
+    if (ec) return 0;
+    for (const auto& entry : std::filesystem::directory_iterator ("/proc/self/fd", ec))
+    {
+        std::error_code linkEc;
+        if (std::filesystem::read_symlink (entry.path(), linkEc) == target && ! linkEc)
+            ++handles;
+    }
+   #else
+    (void) file;
+   #endif
+    return handles;
+}
+
 void requestRealInput (const std::string& kind, const std::vector<int>& at, const std::string& what)
 {
     if (at.size() >= 2)

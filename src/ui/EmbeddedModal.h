@@ -268,6 +268,10 @@ public:
     NativeChildHost();
     ~NativeChildHost() override;
 
+    // Whether native children cover the whole component, so that a press anywhere on
+    // it lands in one of them.
+    virtual bool nativeChildrenFill() const { return false; }
+
 protected:
     // Posts a key the child received, described as the shell's key handler reads
     // one, to the shell. Dropped while a covering surface is up.
@@ -874,6 +878,13 @@ public:
     }
 
     bool isOpen() const noexcept { return body_ != nullptr || borrowedBody_ != nullptr; }
+
+    // A press on the dim inside this area, in the parent's coordinates, is one on a
+    // native child kept over it, which handles it.
+    void leaveNativeChildArea (int x, int y, int width, int height)
+    {
+        if (dim_ != nullptr) dim_->setNativeChildArea ({ x, y, width, height });
+    }
 
     bool hasSeparatePeer() const noexcept
     {

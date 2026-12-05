@@ -22,6 +22,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <system_error>
 #include <utility>
 
@@ -105,6 +106,7 @@ MasteringView::~MasteringView()
 {
     stopTimer();
     alive.reset();
+    dropPageInput();
     // The windows reach back into this view through their callbacks and views, so they
     // go down while it is still whole.
     for (auto& module : modules)
@@ -227,6 +229,8 @@ void MasteringView::sync()
             closePanelLists (window);
             if (shell.pressed) shell.pressed();
         };
+        // A page menu dims the modules with the page, and a press on one only closes it.
+        callbacks.coverDim = [this] { return shell.coverDim ? shell.coverDim() : 0.0f; };
         callbacks.geometry = [this, which = module.which]
         {
             const auto now = currentLayout();
@@ -328,6 +332,9 @@ void MasteringView::openPage (std::uintptr_t parent)
         closePanelLists();
         if (shell.pressed) shell.pressed();
     };
+    // The press that closes a page menu must not reach the page, or the picker under
+    // it opens the menu again once the cover has gone.
+    callbacks.coverDim = [this] { return shell.coverDim ? shell.coverDim() : 0.0f; };
     page->setCallbacks (std::move (callbacks));
 
     imgui::MasteringPageServices services;
@@ -378,10 +385,6 @@ void MasteringView::openPage (std::uintptr_t parent)
         {
             if (shell.showMenu) shell.showMenu (menu, x, y);
         });
-    };
-    services.tooltip = [this] (const std::string& text, float x, float y)
-    {
-        if (shell.tooltip) shell.tooltip (text, x, y);
     };
     services.passKeysOn = [this]
     {
@@ -632,6 +635,11 @@ bool MasteringView::panelPointerForScenario (const std::string& panel, const std
 
 std::vector<int> MasteringView::panelAreaForScenario (const std::string& panel) const
 {
+    if (panel == "mastering-page")
+    {
+        const auto size = shell.size ? shell.size() : std::array<int, 2> {};
+        return { 0, 0, size[0], size[1] };
+    }
     const auto layout = currentLayout();
     for (std::size_t i = 0; i < kModuleTags.size(); ++i)
         if (panel == kModuleTags[i])
@@ -740,6 +748,9 @@ bool MasteringView::queuePageInput (std::function<bool()> input)
 {
     if (! shown() || ! uncovered()) return false;
     pendingPageInput.push_back (std::move (input));
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    imgui::DuskPanelWindow::holdInputForScenario (1);
+   #endif
     flushPageInput();
     return true;
 }
@@ -749,15 +760,26 @@ void MasteringView::flushPageInput()
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (! shown() || ! uncovered())
     {
-        pendingPageInput.clear();
+        dropPageInput();
         return;
     }
     while (! pendingPageInput.empty() && pageOpenForScenario() && page->takesPointerForScenario()
            && pendingPageInput.front()())
+    {
         pendingPageInput.erase (pendingPageInput.begin());
+        imgui::DuskPanelWindow::holdInputForScenario (-1);
+    }
    #else
     pendingPageInput.clear();
    #endif
+}
+
+void MasteringView::dropPageInput()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    imgui::DuskPanelWindow::holdInputForScenario (-static_cast<int> (pendingPageInput.size()));
+   #endif
+    pendingPageInput.clear();
 }
 
 std::optional<std::array<float, 2>> MasteringView::pageControlForScenario (const std::string& control,
@@ -887,9 +909,11 @@ void MasteringView::updatePhaseAnalysis()
     const auto settings = session.mastering().phase.snapshot();
     const auto configure = [&] (double rate)
     {
+        // Exact compares: any change at all re-prepares the analyzer.
         const auto& report = phaseAnalyzer.report();
-        if (report.sampleRate != rate || report.settings.bands != settings.bands
-            || report.settings.q != settings.q || report.settings.averagingMs != settings.averagingMs)
+        if (! std::equal_to<double>() (report.sampleRate, rate) || report.settings.bands != settings.bands
+            || ! std::equal_to<float>() (report.settings.q, settings.q)
+            || ! std::equal_to<float>() (report.settings.averagingMs, settings.averagingMs))
             phaseAnalyzer.prepare (rate, settings);
     };
     int pending = feed.pendingSamples();

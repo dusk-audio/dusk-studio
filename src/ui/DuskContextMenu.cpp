@@ -143,6 +143,7 @@ public:
         window = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-menu",
                                                             submenu ? "context-submenu" : "context-menu", "Menu");
         window->setShellKeys (imgui::PanelShellKeys::dialog);
+        window->setKeepOnTop (true);
         const auto alivePanel = alive;
         imgui::DuskPanelWindow::Callbacks callbacks;
         callbacks.dismissed = [this, alivePanel]
@@ -473,6 +474,14 @@ void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y
         *bottomAbove += owner.getScreenY();
     showContextMenuAt (menu, *host, owner.getScreenX() + x, owner.getScreenY() + y, std::move (onResult), true,
                        bottomAbove);
+    // The press that opened the menu, and every later one on the children, reaches
+    // the dim too under X11; a child closes the menu itself and must not see it
+    // closed before its own press arrives.
+    if (owner.nativeChildrenFill() && sharedContextModal().isOpen())
+    {
+        const auto area = host->getLocalArea (&owner, owner.getLocalBounds());
+        sharedContextModal().leaveNativeChildArea (area.getX(), area.getY(), area.getWidth(), area.getHeight());
+    }
 }
 
 bool dismissContextMenu()

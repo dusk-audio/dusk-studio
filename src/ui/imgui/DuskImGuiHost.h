@@ -79,6 +79,11 @@ public:
     // open().
     void setKeepAtBottom (bool keep) noexcept;
 
+    // Keeps the child over every other child of the host window: a sibling that opens
+    // or shows again later goes under it, so a menu stays above a panel its owner
+    // reopens while the menu is up. Set before open().
+    void setKeepOnTop (bool keep);
+
     // Hides or shows the open child without closing it: its graphics context, its fonts
     // and the view keep their state, so it comes back at once. False when no child is
     // open or the platform refused.

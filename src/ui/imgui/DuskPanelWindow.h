@@ -234,6 +234,11 @@ public:
         // resized underneath it follows without every caller having to listen for
         // one; leaving it empty pins the child to the geometry open() was given.
         std::function<Geometry()> geometry;
+
+        // How dark a surface its owner put over the panel makes it, 0 for none. The
+        // panel draws that dim over itself and its controls ignore presses and the
+        // wheel, as the owner's own do under that surface.
+        std::function<float()> coverDim;
     };
 
     // `logTag` prefixes this window's diagnostics and names its first-frame marker,
@@ -274,6 +279,8 @@ public:
 
     // See DuskImGuiHost::setKeepAtBottom.
     void setKeepAtBottom (bool keep) noexcept;
+    // See DuskImGuiHost::setKeepOnTop.
+    void setKeepOnTop (bool keep);
 
     bool open (std::uintptr_t nativeParent, Geometry geometry);
 
@@ -370,6 +377,8 @@ public:
     bool capturesKeyboardForScenario() const noexcept;
     // How often a field or menu opening has asked the system to focus the child.
     int keyboardRequestsForScenario() const noexcept;
+    // The cover dim the last frame drew over the panel, 0 for none.
+    float coverDimDrawnForScenario() const noexcept;
     std::uintptr_t nativeWindowHandleForScenario() const noexcept;
     // Empty while no view is set.
     std::optional<GlyphTally> nameGlyphsForScenario() const;
@@ -378,6 +387,9 @@ public:
     // Counts input that reached the panel by another road, a key the shell passed
     // on, as input still to be drawn.
     void expectInputForScenario();
+    // Input an owner keeps back until its panel can take it counts as input still to
+    // be drawn: +1 for each queued, -1 for each handed on or dropped.
+    static void holdInputForScenario (int count) noexcept;
     // Whether every open panel has drawn the input its ...ForScenario calls queued.
     static bool inputSeenForScenario() noexcept;
     // Whether any panel is inside its own frame now.

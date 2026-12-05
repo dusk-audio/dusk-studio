@@ -628,7 +628,9 @@ public:
     }
 
     using NativeChildHost::forwardKeyToShell;
-    using NativeChildHost::showShellTooltip;
+
+    // The page window fills it, and the modules sit over the page.
+    bool nativeChildrenFill() const override { return true; }
 
     void resized() override
     {
@@ -705,7 +707,6 @@ MasteringShell MainComponent::makeMasteringShell()
     };
     shell.forwardKey = [host] (const std::string& description) { host->forwardKeyToShell (description); };
     shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
-    shell.tooltip = [host] (const std::string& text, float x, float y) { host->showShellTooltip (text, x, y); };
     shell.showMenu = [host] (dusk::MenuModel menu, float x, float y)
     {
         showContextMenu (std::move (menu), *host, static_cast<int> (std::lround (x)), static_cast<int> (std::lround (y)));

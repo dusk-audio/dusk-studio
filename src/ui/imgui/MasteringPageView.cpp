@@ -40,6 +40,8 @@ constexpr std::uint32_t kRulerTick = 0xff34343e;
 constexpr std::uint32_t kRulerText = 0xff707078;
 constexpr std::uint32_t kPlayhead = 0xffff5555;
 constexpr std::uint32_t kPlayheadFlag = 0xffff7777;
+constexpr std::uint32_t kTipFill = 0xff202028;
+constexpr std::uint32_t kTipText = 0xffe0e0e0;
 constexpr double kTooltipDelay = 0.6;
 
 constexpr const char* kResetTip = "Reset integrated LUFS history";
@@ -294,11 +296,8 @@ void MasteringPageView::takePointer()
     if (hovered >= 0 && ! ImGui::IsMouseDown (ImGuiMouseButton_Left)
         && ImGui::GetTime() - hoverSince >= kTooltipDelay)
         tip = tooltipFor (static_cast<Control> (hovered)).value_or (std::string());
-    if (tip != shownTooltip)
-    {
-        shownTooltip = tip;
-        if (services.tooltip) services.tooltip (tip, x, y);
-    }
+    shownTooltip = tip;
+    tooltipControl = tip.empty() ? -1 : hovered;
 }
 
 void MasteringPageView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
@@ -341,9 +340,7 @@ void MasteringPageView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
         drawPicker (ctx, Control::compactPicker,
                     ms::kModuleNames[static_cast<std::size_t> (std::clamp (state.compactModule, 0, ms::kNumModules - 1))]);
     drawWaveform (ctx);
-
-    if (const float dim = coverDim(); dim > 0.0f)
-        dl->AddRectFilled (at, { at.x + bounds.x, at.y + bounds.y }, rgba (0xff000000, dim));
+    drawTooltip (ctx);
 
     if (services.passKeysOn)
         services.passKeysOn();
@@ -392,6 +389,33 @@ void MasteringPageView::drawPicker (const dw::Context& ctx, Control control, con
     dl->AddText (font, textSize, { std::round (tl.x + inset), std::round (midY - textSize * 0.5f) },
                  rgba (kButtonText), shown.c_str());
     glyphs.add (font, shown);
+}
+
+// At the control, in the page's own window: a tooltip of the shell's would sit under
+// this window.
+void MasteringPageView::drawTooltip (const dw::Context& ctx)
+{
+    if (shownTooltip.empty() || tooltipControl < 0) return;
+    const auto r = rectFor (static_cast<Control> (tooltipControl));
+    if (! r) return;
+    ImFont* const font = face (ctx.fonts->title);
+    const float textSize = ctx.s (13.0f);
+    const float pad = ctx.s (6.0f);
+    const float wrap = ctx.s (300.0f);
+    const auto text = font->CalcTextSizeA (textSize, wrap, wrap, shownTooltip.c_str());
+    const auto box = ms::tooltipBox (layout, *r, static_cast<int> (std::ceil ((text.x + 2.0f * pad) / scale)),
+                                     static_cast<int> (std::ceil ((text.y + 2.0f * pad) / scale)),
+                                     static_cast<int> (std::floor (size.x / scale)),
+                                     static_cast<int> (std::floor (size.y / scale)));
+    const auto tl = toWindow (box, false);
+    const auto br = toWindow (box, true);
+    auto* dl = ctx.dl;
+    dl->AddRectFilled (tl, br, rgba (kTipFill), ctx.s (3.0f));
+    dl->AddRect ({ tl.x + 0.5f, tl.y + 0.5f }, { br.x - 0.5f, br.y - 0.5f }, rgba (kEdge), ctx.s (3.0f), 0,
+                 ctx.s (1.0f));
+    dl->AddText (font, textSize, { std::round (tl.x + pad), std::round (tl.y + pad) }, rgba (kTipText),
+                 shownTooltip.c_str(), nullptr, wrap);
+    glyphs.add (font, shownTooltip);
 }
 
 void MasteringPageView::drawReadouts (const dw::Context& ctx)
