@@ -242,8 +242,8 @@ TEST_CASE ("Strip layout: the master strip and its tape module lay out where the
 TEST_CASE ("Strip layout: the console's frames page the channels and anchor the buses and master",
            "[console][layout]")
 {
-    constexpr int kTracks = duskstudio::SessionLayout::kNumTracks;
-    constexpr int kHeight = 900;
+    static constexpr int kTracks = duskstudio::SessionLayout::kNumTracks;
+    static constexpr int kHeight = 900;
     const int width = duskstudio::consolelayout::allTracksContentWidth() - 200;
     const auto fit = duskstudio::consolelayout::channelFitForWidth (width);
     REQUIRE (fit.channels < kTracks);
