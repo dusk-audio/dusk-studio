@@ -21,6 +21,8 @@ class ConsoleSurfaceHost
 {
 public:
     void sync() {}
+    void tracksMoving (const TrackMovePlan&) {}
+    bool offerKey (const std::string&, std::uint32_t) { return false; }
 };
 } // namespace duskstudio::console
 #endif
@@ -28,6 +30,9 @@ public:
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <string>
+#include <utility>
 
 namespace duskstudio
 {
@@ -122,6 +127,8 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (nativeSurface)
     {
+        for (const auto* modal : EmbeddedModal::activeModalStack())
+            builtUnder.emplace_back (modal, modal->showGeneration());
         addAndMakeVisible (surfaceProxy);
         surfaceProxy.getProperties().set (kConsoleSurfaceTag, true);
         surfaceProxy.onVisibilityChanged = [this] { syncSurface(); };
@@ -159,7 +166,10 @@ console::ShellServices ConsoleView::makeShellServices()
         auto* top = getTopLevelComponent();
         return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
     };
-    shell.wanted = [this] { return isShowing() && ! getLocalBounds().isEmpty() && surfaceProxy.isVisible(); };
+    shell.wanted = [this]
+    {
+        return isShowing() && ! getLocalBounds().isEmpty() && surfaceProxy.isVisible() && ! coveredSinceBuilt();
+    };
     shell.coverDim = [this] { return consoleDim(); };
     shell.coverJustPressed = []
     {
@@ -186,7 +196,12 @@ console::ShellServices ConsoleView::makeShellServices()
     {
         later ([this, menu = std::move (menu), x, y]
         {
-            showContextMenu (menu, *this, static_cast<int> (std::lround (x)), static_cast<int> (std::lround (y)));
+            menuOpen = true;
+            showContextMenu (menu, *this, static_cast<int> (std::lround (x)), static_cast<int> (std::lround (y)),
+                             [this, guard = std::weak_ptr<char> (alive)] (int)
+                             {
+                                 if (! guard.expired()) menuOpen = false;
+                             });
         });
     };
     shell.unavailable = [this] { showJuceStrips(); };
@@ -559,6 +574,37 @@ float ConsoleView::consoleDim() const
     return editors.top() ? std::max (coverAlpha, kEditorDimAlpha) : coverAlpha;
 }
 
+void ConsoleView::closeForSessionReplace()
+{
+    editors.closeAll();
+    dismissMenu();
+}
+
+void ConsoleView::dismissMenu()
+{
+    if (std::exchange (menuOpen, false))
+        dismissContextMenu();
+}
+
+bool ConsoleView::coveredSinceBuilt() const
+{
+    const auto& stack = EmbeddedModal::activeModalStack();
+    return std::any_of (builtUnder.begin(), builtUnder.end(), [&stack] (const auto& built)
+    {
+        return std::find (stack.begin(), stack.end(), built.first) != stack.end()
+            && built.first->showGeneration() == built.second;
+    });
+}
+
+bool ConsoleView::offerKey (const std::string& description, std::uint32_t character)
+{
+    if (! nativeSurface || ! isShowing()) return false;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (panelWindow != nullptr && panelWindow->offerShellKey (description, character)) return true;
+   #endif
+    return surfaceHost != nullptr && surfaceHost->offerKey (description, character);
+}
+
 // The native console could not open, or failed on a parent that is still there.
 // The JUCE strips take over for the rest of the run.
 void ConsoleView::showJuceStrips()
@@ -578,6 +624,9 @@ void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
 {
     controller.finishPassesBeforeTrackMove (plan);
     editors.closeForTrackMove (plan);
+    dismissMenu();
+    if (nativeSurface && surfaceHost != nullptr)
+        surfaceHost->tracksMoving (plan);
     for (int t = 0; t < Session::kNumTracks; ++t)
         if (auto& strip = strips[(size_t) t]; strip != nullptr && plan.newToOld[(size_t) t] != t)
             strip->closeEditorsForTrackMove();
@@ -776,6 +825,7 @@ void ConsoleView::applyCompactState()
 
 void ConsoleView::visibilityChanged()
 {
+    syncSurface();
     for (auto& strip : strips)
         if (strip != nullptr)
             strip->refreshForShowState();

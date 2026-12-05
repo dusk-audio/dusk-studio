@@ -3,9 +3,11 @@
 #include "../../../session/SessionSerializer.h"
 #include "../../../session/TrackMove.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -251,6 +253,138 @@ std::optional<ScenarioResult> runNativeConsoleEditorRealInput (GuiHost& host, Sc
    #endif
 }
 
+bool menuShows (const GuiHost& host, const std::string& text)
+{
+    const auto items = host.contextMenuItems();
+    return std::find (items.begin(), items.end(), text) != items.end();
+}
+
+// A session load builds the console again: the menu the old one had up goes with
+// it, and the new one stays stepped aside under an alert that was up before it
+// existed until the alert goes.
+std::optional<ScenarioResult> runNativeConsoleSessionReplace (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.canEmbedPluginEditors() || ! host.modalStackEmpty() || host.startupDialogOpen()
+        || ! ctx.engine().getTransport().isStopped())
+        return ScenarioResult::skip ("requires an embeddable window with no modal and the transport stopped");
+    auto& session = ctx.session();
+    const auto originalDir = currentSessionDirectory (session);
+    const auto restore = ctx.tempDir() / "restore.json";
+    if (! SessionSerializer::save (session, restore)) return ScenarioResult::fail ("could not save the session");
+    ctx.cleanup ([&host, &session, originalDir]
+    {
+        drainModals (host);
+        applySessionDirectory (session, originalDir);
+    });
+    ctx.cleanup ([&engine = ctx.engine()] { engine.getUndoManager().clearUndoHistory(); });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelRightClick ("console", "track.0.name"), "the console has no name on track 1");
+    }, [&host] { return consoleUp (host); }, "the native console never opened and drew" });
+
+    steps->push_back ({ 0, [&host, &ctx, restore]
+    {
+        reopenSavedSession (host, restore);
+        ctx.expect (host.contextMenuItems().empty(), "opening a session left the old console's menu up");
+    }, [&host] { return menuShows (host, "Rename track..."); }, "a right-click on track 1's name opened no menu" });
+
+    steps->push_back ({ 0, [&host] { host.raiseAlert ("Audio device lost", "The audio device went away."); },
+                        [&host] { return consoleUp (host); }, "the console did not come back after the session opened" });
+
+    steps->push_back ({ 100, [&host, &ctx, restore]
+    {
+        ctx.expect (host.panelShown ("console") != 1, "the console stayed up under the alert");
+        reopenSavedSession (host, restore);
+    }, [&host] { return host.modalText().rfind ("Audio device lost", 0) == 0; }, "the alert did not open" });
+
+    steps->push_back ({ 400, [&host, &ctx]
+    {
+        ctx.expect (host.modalText().rfind ("Audio device lost", 0) == 0, "opening the session closed the alert");
+        ctx.expect (host.panelShown ("console") != 1, "the console built under the alert drew over it");
+        dismissAlert (host);
+    } });
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty() && consoleUp (host); },
+                        "the console did not come back once the alert closed" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// A track move closes the name being typed on a strip whose track moves, so it
+// cannot land on the track that takes the slot, and the menu the console has up,
+// whose items act on a track by its slot; the shell gets the keyboard back.
+std::optional<ScenarioResult> runNativeConsoleTrackMove (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen() || ! ctx.engine().getTransport().isStopped())
+        return ScenarioResult::skip ("requires a window with no modal and the transport stopped");
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    ctx.cleanup ([&host, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    {
+        drainModals (host);
+        if (host.consoleCapturesKeyboard()) host.panelInput ("console", "escape");
+        host.restoreTrackFocus (tapeTrack, focused);
+    });
+    const auto names = std::make_shared<std::array<std::string, 2>> (
+        std::array<std::string, 2> { session.track (0).name, session.track (1).name });
+    const auto namesKept = [&session, names]
+    { return session.track (0).name == (*names)[0] && session.track (1).name == (*names)[1]; };
+    // Both moves run in one step, so the case never ends with the tracks swapped.
+    const auto swapAndBack = [&ctx, &engine, namesKept] (const std::string& what, std::function<bool()> closed)
+    {
+        ctx.expect (swapFirstTracks (engine), "tracks 1 and 2 did not swap");
+        ctx.expect (closed(), "the move left " + what + " up");
+        ctx.expect (swapFirstTracks (engine), "tracks 1 and 2 did not swap back");
+        ctx.expect (namesKept(), "the move changed the tracks' names");
+    };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.consoleAccessibleAction ("track.0.name", "press"), "the console refused a press on track 1's name");
+    }, [&host] { return consoleUp (host); }, "the native console never opened and drew" });
+
+    steps->push_back ({ 100, [&host, swapAndBack]
+    {
+        swapAndBack ("the name being typed on track 1", [&host] { return ! host.consoleCapturesKeyboard(); });
+    }, [&host] { return host.consoleCapturesKeyboard(); }, "a press on track 1's name did not open it for typing" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelRightClick ("console", "track.0.name"), "the console has no name on track 1");
+    }, [&host] { return ! host.panelHasKeyboard ("console"); }, "the console kept the keyboard after the move" });
+
+    steps->push_back ({ 0, [&host, swapAndBack]
+    {
+        swapAndBack ("the console's strip menu", [&host] { return host.contextMenuItems().empty(); });
+    }, [&host] { return menuShows (host, "Rename track..."); }, "a right-click on track 1's name opened no menu" });
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty() && consoleUp (host); },
+                        "the console did not come back after its menu closed" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 const ScenarioRegistrar nativeConsoleEditors { Scenario {
     "gui.native_console_editors", { "gui", "console", "editors" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
@@ -261,6 +395,18 @@ const ScenarioRegistrar nativeConsoleEditorRealInput { Scenario {
     "gui.native_console_editor_real_input", { "gui", "console", "editors" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleEditorRealInput (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleSessionReplace { Scenario {
+    "gui.native_console_session_replace", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleSessionReplace (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleTrackMove { Scenario {
+    "gui.native_console_track_move", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleTrackMove (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

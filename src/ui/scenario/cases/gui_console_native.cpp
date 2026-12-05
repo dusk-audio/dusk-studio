@@ -2,6 +2,7 @@
 #include "../../console/ShellServices.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace duskstudio::scenario::gui
@@ -401,6 +403,160 @@ std::optional<ScenarioResult> runNativeConsoleScrollRealInput (GuiHost& host, Sc
    #endif
 }
 
+// A field of the native console that types keeps every key the shell is handed
+// while it does, which on Windows is every key and under X11 any the child was not
+// focused to take: none of them plays, drops a marker, toggles the click or the
+// timeline, opens the shortcuts, pages or moves the focus. Once the field closes
+// the shell has its keys again.
+std::optional<ScenarioResult> runNativeConsoleFieldKeys (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen() || ! ctx.engine().getTransport().isStopped())
+        return ScenarioResult::skip ("requires a window with no modal and the transport stopped");
+
+    auto& session = ctx.session();
+    ctx.keep (session.metronomeEnabled);
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Recording);
+    ctx.cleanup ([&host, &session, name = session.track (0).name, tapeTrack = host.tapeSelectedTrack(),
+                  strip = host.consoleFocusedStrip()]
+    {
+        drainModals (host);
+        if (host.consoleCapturesKeyboard()) host.panelInput ("console", "escape");
+        session.track (0).name = name;
+        host.restoreTrackFocus (tapeTrack, strip);
+    });
+
+    struct Before
+    {
+        std::size_t markers = 0;
+        bool metronome = false;
+        bool timeline = false;
+        int bank = 0;
+        int focused = 0;
+        std::string name;
+    };
+    auto before = std::make_shared<Before>();
+    const auto typing = [&host] { return host.consoleCapturesKeyboard(); };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.consoleAccessibleAction ("track.0.name", "press"), "the console refused a press on track 1's name");
+    }, [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; },
+       "the native console never opened and drew" });
+
+    steps->push_back ({ 100, [&host, &ctx, &session, before]
+    {
+        before->markers = session.getMarkers().size();
+        before->metronome = session.metronomeEnabled.load (std::memory_order_relaxed);
+        before->timeline = host.timelineViewMatches (true);
+        before->bank = host.consoleBank();
+        before->focused = host.consoleFocusedStrip();
+        before->name = session.track (0).name;
+        static constexpr std::array<std::pair<const char*, char>, 7> kShellKeys { {
+            { "spacebar", ' ' }, { "M", 'm' }, { "C", 'c' }, { "T", 't' }, { "shift + /", '?' }, { "2", '2' },
+            { "cursor right", 0 } } };
+        for (const auto& [description, text] : kShellKeys)
+            ctx.expect (host.pressKey (description, text),
+                        std::string ("the shell did not hand ") + description + " to the console's field");
+    }, typing, "a press on track 1's name did not open it for typing" });
+
+    steps->push_back ({ 300, [&host, &ctx, &session, before]
+    {
+        ctx.expect (session.getMarkers().size() == before->markers, "M dropped a marker under the typing field");
+        ctx.expect (ctx.engine().getTransport().isStopped(), "Space started playback under the typing field");
+        ctx.expect (session.metronomeEnabled.load (std::memory_order_relaxed) == before->metronome,
+                    "C toggled the click under the typing field");
+        ctx.expect (host.timelineViewMatches (before->timeline), "T toggled the timeline under the typing field");
+        ctx.expect (! host.shortcutsOpen(), "? opened the shortcuts under the typing field");
+        ctx.expect (host.consoleBank() == before->bank, "a digit paged the console under the typing field");
+        ctx.expect (host.consoleFocusedStrip() == before->focused, "Right moved the focus under the typing field");
+        ctx.expect (host.consoleCapturesKeyboard(), "the shell's keys closed the console's field");
+        ctx.expect (host.panelInput ("console", "escape"), "the console did not take Escape");
+    } });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.pressKey ("C", 'c'), "the shell did not take C once the field closed");
+    }, [&host, &session, before] { return ! host.consoleCapturesKeyboard() && session.track (0).name == before->name; },
+       "Escape did not close track 1's name unchanged" });
+
+    steps->push_back ({ 0, [] {}, [&session, before]
+    {
+        return session.metronomeEnabled.load (std::memory_order_relaxed) != before->metronome;
+    }, "C did not toggle the click once the field had closed" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// A stage switch takes the console's window down with the console at once, closes
+// the editor over it as the JUCE console's switch does, and the console comes back
+// under its siblings.
+std::optional<ScenarioResult> runNativeConsoleStageSwitch (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.canEmbedPluginEditors() || ! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires an embeddable window with no modal");
+
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Recording);
+    ctx.cleanup ([&host] { host.closeStripModuleEditors (kStripIndex); });
+    const console::EditorRef eq { console::EditorKind::channelEq, kStripIndex };
+    const auto consoleUp = [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, eq] { host.toggleConsoleEditor (eq); }, consoleUp,
+                        "the native console never opened and drew" });
+
+    for (const auto stage : { GuiHost::Stage::Mastering, GuiHost::Stage::Aux })
+    {
+        const std::string named = stage == GuiHost::Stage::Mastering ? "MASTERING" : "AUX";
+        steps->push_back ({ 100, [&host, &ctx, stage, named]
+        {
+            host.switchToStage (stage);
+            ctx.expect (host.panelShown ("console") != 1, "the console stayed up over the " + named + " stage");
+        }, [&host, eq] { return host.consoleEditorOpen (eq); }, "the channel EQ did not open from the console" });
+        steps->push_back ({ 300, [&host, &ctx]
+        {
+            host.switchToStage (GuiHost::Stage::Recording);
+            ctx.expect (host.panelShown ("console") == 1, "the console did not come back with the RECORDING stage");
+        }, [&host, eq, stage] { return host.stageViewMatches (stage) && ! host.consoleEditorOpen (eq); },
+           "the " + named + " stage did not come up without the channel EQ" });
+        steps->push_back ({ 300, [&host, &ctx, eq, named]
+        {
+            ctx.expect (topmostOrUnknown (host, "console"), "the console came back from " + named + " under another window");
+            host.toggleConsoleEditor (eq);
+        }, consoleUp, "the console did not draw again after " + named });
+    }
+
+    steps->push_back ({ 100, [&host, &ctx]
+    {
+        host.switchToStage (GuiHost::Stage::Mixing);
+        ctx.expect (host.panelShown ("console") == 1, "the console went down for the MIXING stage");
+    }, [&host, eq] { return host.consoleEditorOpen (eq); }, "the channel EQ did not open again from the console" });
+    steps->push_back ({ 0, [] {}, [&host, eq] { return ! host.consoleEditorOpen (eq) && host.panelShown ("console") == 1; },
+                        "the channel EQ stayed up across the switch to MIXING" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 const ScenarioRegistrar nativeConsoleSkeleton { Scenario {
     "gui.native_console_skeleton", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
@@ -429,6 +585,17 @@ const ScenarioRegistrar nativeConsoleScrollRealInput { Scenario {
     "gui.native_console_scroll_real_input", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleScrollRealInput (host, ctx); }
+} };
+const ScenarioRegistrar nativeConsoleFieldKeys { Scenario {
+    "gui.native_console_field_keys", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleFieldKeys (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleStageSwitch { Scenario {
+    "gui.native_console_stage_switch", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleStageSwitch (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

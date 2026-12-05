@@ -1,10 +1,12 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "BankMapping.h"
 #include "ConsoleLayout.h"
@@ -145,6 +147,14 @@ public:
     bool editorOpen (console::EditorRef editor) const { return editors.isOpen (editor); }
     bool closeTopEditor() { return editors.closeTopEditor(); }
     void closeAllEditors() { editors.closeAll(); }
+    // Before a session load or a template apply builds this view again: the editors
+    // close, and so does the menu the native console has up, whose actions reach
+    // this view's strips.
+    void closeForSessionReplace();
+    // A key the shell got while a field of the native console or of its panel types,
+    // which on Windows is every key and elsewhere one the child was not focused to take:
+    // the field's.
+    bool offerKey (const std::string& description, std::uint32_t character);
     float consoleCoverForScenario() const { return consoleDim(); }
     // Where the console's panel drew a control, in the top-level window: x, y.
     std::vector<int> panelControlPointForScenario (const std::string& control) const;
@@ -201,6 +211,8 @@ private:
     // How dark the native console draws itself under what covers it.
     float consoleDim() const;
     void showJuceStrips();
+    void dismissMenu();
+    bool coveredSinceBuilt() const;
 
     // Declared after the strips so the controller, whose hooks reach them, goes first.
     console::ConsoleModel model;
@@ -218,7 +230,12 @@ private:
     // The native console. The proxy carries the plug-in editor tag, so a covering
     // surface that hides editors takes the console down with them.
     bool nativeSurface = false;
+    bool menuOpen = false;
     float coverAlpha = 0.0f;
+    // The modals already up when this view was built, as for a session loaded under
+    // an alert. Each hid the editors before the proxy existed, so the console steps
+    // aside for them itself.
+    std::vector<std::pair<const EmbeddedModal*, unsigned long long>> builtUnder;
     NativePanelProxy surfaceProxy;
     std::unique_ptr<console::ConsoleSurfaceHost> surfaceHost;
     std::shared_ptr<char> alive = std::make_shared<char>();

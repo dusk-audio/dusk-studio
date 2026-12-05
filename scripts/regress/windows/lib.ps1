@@ -300,7 +300,7 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # The ordinary GUI scenarios every build registers. Only a package run reaches
 # the phase that checks it, so the Linux windows-gui-catalog leg compares it
 # with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 400 }
+function Get-RegressWindowsGuiCatalogCount { return 404 }
 
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
@@ -331,6 +331,7 @@ function Get-RegressWindowsGuiSkips {
         'gui.native_console_editor_real_input' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_editors' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_eq' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
+        'gui.native_console_field_keys' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_master' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_master_real_input' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_master_tape' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
@@ -339,8 +340,11 @@ function Get-RegressWindowsGuiSkips {
         'gui.native_console_scroll_real_input' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_sends' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_sends_real_input' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
+        'gui.native_console_session_replace' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_skeleton' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
+        'gui.native_console_stage_switch' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_console_strip_menu' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
+        'gui.native_console_track_move' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_wayland_foreign_editors' = 'requires a native Wayland main window'
         'gui.oop_editor_closes_before_child' = 'Windows tracks the child by handle, not by pid'
         'gui.oop_editor_failure_no_strand' = 'the sandbox stub children are driven on POSIX only'

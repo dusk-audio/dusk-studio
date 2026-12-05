@@ -1573,6 +1573,10 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         && masteringView->offerPanelKey (key.getTextDescription().toStdString(),
                                         static_cast<std::uint32_t> (key.getTextCharacter())))
         return true;
+    if (! modalUp && consoleView != nullptr
+        && consoleView->offerKey (key.getTextDescription().toStdString(),
+                                  static_cast<std::uint32_t> (key.getTextCharacter())))
+        return true;
     if (! modalUp && consoleView != nullptr)
         for (int track = 0; track < Session::kNumTracks; ++track)
             if (auto* strip = consoleView->getStripComponent (track);
@@ -5145,7 +5149,7 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     // A key held on the piano roll's keyboard ends with the session it was
     // played in: its note-off is queued now, not sent into the next session.
     engine.releaseAuditions();
-    if (consoleView != nullptr) consoleView->closeAllEditors();
+    if (consoleView != nullptr) consoleView->closeForSessionReplace();
 
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
 
@@ -6813,7 +6817,7 @@ void MainComponent::menuItemSelected (int menuItemID, int /*topLevelMenuIndex*/)
                     "those changes are discarded when the template is applied.",
                     [this, tmpl]
                 {
-                    if (consoleView != nullptr) consoleView->closeAllEditors();
+                    if (consoleView != nullptr) consoleView->closeForSessionReplace();
                     applyTemplate (session, tmpl);
                     // Rebuild the console view so the new track names / colours
                     // / modes propagate into existing strip components - the

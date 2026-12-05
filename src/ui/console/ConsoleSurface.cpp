@@ -77,6 +77,18 @@ void ConsoleSurface::sessionReplaced()
     masterStrip.sessionReplaced();
 }
 
+void ConsoleSurface::tracksMoving (const TrackMovePlan& plan)
+{
+    bool moved = false;
+    for (int t = 0; t < SessionLayout::kNumTracks; ++t)
+        if (plan.oldToNew[(size_t) t] != t)
+        {
+            channelStrips[(size_t) t].sessionReplaced();
+            moved = true;
+        }
+    if (moved) entry = {};
+}
+
 ImVec2 ConsoleSurface::preferredSize() const
 {
     return { size.x / scale, size.y / scale };
@@ -188,7 +200,8 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
 {
     size = bounds;
     scale = std::max (0.01f, ctx.scale);
-    const bool typing = capturesKeyboard();
+    // A field a session replace or a track move closed between frames still had the keyboard.
+    const bool typing = capturesKeyboard() || capturedLastFrame;
     const auto input = framesInput();
     frames = layoutConsoleFrames (input);
     const auto contentWidth = static_cast<float> (input.width);
@@ -250,6 +263,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     // ends with none open.
     if (! capturing && (typing || pressEnded) && shell.returnFocus)
         shell.returnFocus();
+    capturedLastFrame = capturing;
 }
 
 std::optional<Rect> ConsoleSurface::frameFor (const std::string& control) const
@@ -327,6 +341,18 @@ void ConsoleSurfaceHost::sync()
     }
     if (! wanted || closing || latch.blocks (live)) return;
     open (parent, live);
+}
+
+void ConsoleSurfaceHost::tracksMoving (const TrackMovePlan& plan)
+{
+    if (surface == nullptr) return;
+    surface->tracksMoving (plan);
+    window->wake();
+}
+
+bool ConsoleSurfaceHost::offerKey (const std::string& description, std::uint32_t character)
+{
+    return window != nullptr && window->isShown() && window->offerShellKey (description, character);
 }
 
 bool ConsoleSurfaceHost::accessibleActionForScenario (const std::string& id, const std::string& action)

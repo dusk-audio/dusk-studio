@@ -43,6 +43,10 @@ public:
     void draw (DuskWidgets::Context& ctx, ImVec2 origin, ImVec2 size) override;
     bool capturesKeyboard() const override;
     void sessionReplaced() override;
+    // Before a track move: what the strips of moving tracks had open goes, as it
+    // would with the session replaced, so nothing typed for one track lands on
+    // another. The one value entry the console shares goes with them.
+    void tracksMoving (const TrackMovePlan& plan);
 
     ChannelStripView& strip (int track) { return channelStrips[(size_t) track]; }
     BusStripView& bus (int index) { return busStrips[(size_t) index]; }
@@ -97,6 +101,7 @@ private:
     DuskWidgets::EntryState entry;
     ConsoleAccessibility* accessibility = nullptr;
     bool pressOpen = false, pressDown = false, pressCovered = false;
+    bool capturedLastFrame = false;
     std::shared_ptr<char> alive = std::make_shared<char>();
 };
 
@@ -115,6 +120,11 @@ public:
     ConsoleSurfaceHost& operator= (const ConsoleSurfaceHost&) = delete;
 
     void sync();
+
+    void tracksMoving (const TrackMovePlan& plan);
+    // A key the shell got while a field of the console types: the field's. False
+    // while none types or the console is not shown.
+    bool offerKey (const std::string& description, std::uint32_t character);
 
     // A request as assistive technology makes it, "press" or "showMenu"; false when
     // the console refused it or has no window.
