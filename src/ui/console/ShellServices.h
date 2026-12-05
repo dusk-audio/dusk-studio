@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../foundation/MenuModel.h"
+
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -58,8 +60,13 @@ struct ShellServices
     // Text to show beside the pointer at a point in design pixels from the console's
     // top-left; empty hides it.
     std::function<void (const std::string& text, float x, float y)> tooltip;
-    // The pointer went down in the console: the shell closes any list it has open.
+    // The pointer went down in the console: the shell closes any list or menu it
+    // has open.
     std::function<void()> pressed;
+    // Opens a menu at a point in design pixels from the console's top-left, through
+    // the shell's native menus, keeping the console up behind it. Posted, so it runs
+    // after the console's frame.
+    std::function<void (dusk::MenuModel menu, float x, float y)> showMenu;
     // The console's window could not open, or closed by itself on a parent that is
     // still there. The shell shows what it showed before the native console.
     std::function<void()> unavailable;

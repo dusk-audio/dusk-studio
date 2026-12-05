@@ -1,0 +1,711 @@
+#include "ChannelStripView.h"
+
+#include "ConsoleMenus.h"
+#include "ConsoleParameters.h"
+#include "ValueText.h"
+#include "../imgui/DuskTheme.h"
+#include "../../session/MidiBindings.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <utility>
+
+namespace duskstudio::console
+{
+namespace
+{
+namespace dw = DuskWidgets;
+constexpr auto kRelaxed = std::memory_order_relaxed;
+
+ImU32 fromArgb (std::uint32_t c, float alpha = 1.0f)
+{
+    const auto a = static_cast<int> (std::lround (static_cast<float> (c >> 24) * std::clamp (alpha, 0.0f, 1.0f)));
+    return IM_COL32 ((c >> 16) & 255, (c >> 8) & 255, c & 255, a);
+}
+
+// A fader group's colour: eight hues round the wheel.
+std::uint32_t groupColour (int group)
+{
+    const float h = static_cast<float> ((group - 1) % 8) / 8.0f * 6.0f;
+    const float s = 0.65f, v = 0.95f;
+    const int sector = static_cast<int> (h) % 6;
+    const float f = h - std::floor (h);
+    const float p = v * (1.0f - s), q = v * (1.0f - s * f), t = v * (1.0f - s * (1.0f - f));
+    float r = v, g = t, b = p;
+    switch (sector)
+    {
+        case 1: r = q; g = v; b = p; break;
+        case 2: r = p; g = v; b = t; break;
+        case 3: r = p; g = q; b = v; break;
+        case 4: r = t; g = p; b = v; break;
+        case 5: r = v; g = p; b = q; break;
+        default: break;
+    }
+    const auto byte = [] (float x) { return static_cast<std::uint32_t> (std::lround (std::clamp (x, 0.0f, 1.0f) * 255.0f)); };
+    return 0xff000000u | (byte (r) << 16) | (byte (g) << 8) | byte (b);
+}
+
+// The lowest-numbered track of the group, whose chip is filled.
+int groupMaster (const Session& session, int group)
+{
+    for (int t = 0; t < SessionLayout::kNumTracks; ++t)
+        if (session.track (t).strip.faderGroupId.load (kRelaxed) == group) return t;
+    return -1;
+}
+
+const dw::Range& faderRange()
+{
+    static const auto range = dw::Range::withMidPoint (-100.0f, 12.0f, -12.0f);
+    return range;
+}
+
+bool parseFader (const char* text, float& value, void*)
+{
+    value = static_cast<float> (valuetext::faderFromText (text));
+    return std::isfinite (value);
+}
+
+bool rightReleasedOverItem()
+{
+    return ImGui::IsItemHovered() && ImGui::IsMouseReleased (ImGuiMouseButton_Right);
+}
+
+bool inside (const ImVec2& p, const Rect& r)
+{
+    return p.x >= static_cast<float> (r.x) && p.y >= static_cast<float> (r.y)
+        && p.x < static_cast<float> (r.right()) && p.y < static_cast<float> (r.bottom());
+}
+
+const char* const kAutoLabels[] = { "OFF", "READ", "WRITE", "TOUCH" };
+} // namespace
+
+ImVec2 ConsoleFrame::pointer() const
+{
+    const auto at = ImGui::GetIO().MousePos;
+    return { (at.x - origin.x) / scale, (at.y - origin.y) / scale };
+}
+
+ImVec2 StripContext::topLeft (const Rect& r) const noexcept
+{
+    return frame.toWindow (static_cast<float> (area.x + r.x), static_cast<float> (area.y + r.y));
+}
+
+ImVec2 StripContext::bottomRight (const Rect& r) const noexcept
+{
+    return frame.toWindow (static_cast<float> (area.x + r.right()), static_cast<float> (area.y + r.bottom()));
+}
+
+std::string StripContext::id (const std::string& control) const
+{
+    return "track." + std::to_string (track) + "." + control;
+}
+
+void StripContext::note (const std::string& control, const Rect& r) const
+{
+    if (! r.isEmpty()) frame.bounds[id (control)] = inConsole (r);
+}
+
+void StripContext::showMenu (dusk::MenuModel menu) const
+{
+    if (! frame.showMenu || menu.empty()) return;
+    menuShown = true;
+    const auto at = frame.pointer();
+    frame.showMenu (std::move (menu), at.x, at.y);
+}
+
+ChannelStripView::ChannelStripView (int t) : track (t) {}
+
+void ChannelStripView::setSection (StripSlot slot, std::unique_ptr<StripSection> section)
+{
+    sections[(size_t) slot] = std::move (section);
+}
+
+StripSection* ChannelStripView::section (StripSlot slot) const noexcept
+{
+    return sections[(size_t) slot].get();
+}
+
+ChannelLayout ChannelStripView::layoutFor (const Session& session, const ConsoleModel& model, const Rect& area) const
+{
+    const auto& shown = model.channel (track);
+    ChannelLayoutInput input;
+    input.width = area.w;
+    input.height = area.h;
+    input.grouped = session.track (track).strip.faderGroupId.load (kRelaxed) != 0;
+    input.mixing = model.mixing;
+    input.compact = model.compact();
+    // The timeline's own compact mode is the one the user asked for.
+    input.timelineShown = model.userCompact;
+    input.compMode = shown.compFace == CompressorFace::fet ? 1 : shown.compFace == CompressorFace::vca ? 2 : 0;
+    input.stereo = shown.meterStereo;
+    for (const auto& section : sections)
+        if (section != nullptr) section->layoutInput (input);
+    return layoutChannel (input);
+}
+
+void ChannelStripView::startRename (const Session& session)
+{
+    const auto& name = session.track (track).name;
+    const auto length = std::min (name.size(), nameBuffer.size() - 1);
+    std::memcpy (nameBuffer.data(), name.data(), length);
+    nameBuffer[length] = '\0';
+    renaming = true;
+    renameFocus = true;
+}
+
+bool ChannelStripView::capturesKeyboard() const noexcept
+{
+    if (renaming) return true;
+    for (const auto& section : sections)
+        if (section != nullptr && section->capturesKeyboard()) return true;
+    return false;
+}
+
+void ChannelStripView::sessionReplaced()
+{
+    renaming = false;
+    faderHeld = panHeld = false;
+    for (const auto& section : sections)
+        if (section != nullptr) section->sessionReplaced();
+}
+
+void ChannelStripView::sendControl (StripContext& strip, AutomationParam control, Gesture gesture, float amount) const
+{
+    strip.frame.controller.submit (Command::setControlOf (Strip::channel, track, control, gesture, amount));
+}
+
+void ChannelStripView::sendParameter (StripContext& strip, Parameter::Kind kind, int sub, float amount) const
+{
+    strip.frame.controller.submit (Command::setParameterOf ({ kind, track, sub }, amount));
+}
+
+void ChannelStripView::draw (ConsoleFrame& frame, const Rect& area)
+{
+    const auto layout = layoutFor (frame.session, frame.model, area);
+    const auto residue = frame.services.residue ? frame.services.residue (track) : StripResidue {};
+    StripContext strip { frame, track, area, layout, residue };
+    strip.readLocked = frame.session.track (track).automationMode.load (kRelaxed) == (int) AutomationMode::Read;
+
+    ImGui::PushID (track);
+    // Any press on the strip focuses it, the right button's too: the menu it
+    // opens then acts on the strip the keyboard follows.
+    if (frame.interactive && (ImGui::IsMouseClicked (ImGuiMouseButton_Left) || ImGui::IsMouseClicked (ImGuiMouseButton_Right))
+        && inside (frame.pointer(), area))
+        frame.controller.submit ({ Command::Kind::focusStrip, track, true });
+
+    drawBody (strip);
+    drawName (strip);
+    drawRecordControls (strip);
+    drawInsert (strip);
+    for (const auto slot : { StripSlot::eq, StripSlot::comp, StripSlot::sends })
+        drawSlot (strip, slot);
+    drawSwitches (strip);
+    drawPanAndFader (strip);
+    drawMeter (strip);
+
+    // Last, so every control above takes the pointer before the body does. A
+    // right release still reaches the body under a control, hence menuShown.
+    if (frame.interactive)
+    {
+        dw::hitArea (frame.ctx, "##body", strip.topLeft ({ 0, 0, area.w, area.h }),
+                     strip.bottomRight ({ 0, 0, area.w, area.h }));
+        if (rightReleasedOverItem() && ! strip.menuShown) openStripMenu (strip);
+    }
+    ImGui::PopID();
+}
+
+void ChannelStripView::drawBody (StripContext& strip)
+{
+    const auto& palette = imgui::consolePalette();
+    auto* dl = strip.ctx().dl;
+    const auto& ctx = strip.ctx();
+    const Rect whole { 0, 0, strip.area.w, strip.area.h };
+    const auto tl = strip.topLeft (whole), br = strip.bottomRight (whole);
+    const float inset = ctx.s (1.5f);
+    dl->AddRectFilled ({ tl.x + inset, tl.y + inset }, { br.x - inset, br.y - inset }, palette.stripFill, ctx.s (4.0f));
+    dl->AddRectFilled ({ tl.x + inset, tl.y + inset }, { br.x - inset, tl.y + inset + ctx.s (4.0f) },
+                       fromArgb (strip.frame.session.track (track).colour, 0.85f), ctx.s (2.0f));
+    dl->AddRect ({ tl.x + inset, tl.y + inset }, { br.x - inset, br.y - inset }, palette.stripBorder, ctx.s (4.0f), 0,
+                 ctx.s (1.0f));
+}
+
+void ChannelStripView::drawName (StripContext& strip)
+{
+    auto& ctx = strip.ctx();
+    const auto& session = strip.frame.session;
+    const auto& layout = strip.layout;
+
+    if (const int group = session.track (track).strip.faderGroupId.load (kRelaxed); group != 0 && ! layout.groupChip.isEmpty())
+    {
+        const auto colour = groupColour (group);
+        const bool master = groupMaster (session, group) == track;
+        const auto tl = strip.topLeft (layout.groupChip), br = strip.bottomRight (layout.groupChip);
+        if (master)
+            ctx.dl->AddRectFilled (tl, br, fromArgb (colour), ctx.s (3.0f));
+        else
+        {
+            ctx.dl->AddRectFilled (tl, br, fromArgb (colour, 0.18f), ctx.s (3.0f));
+            ctx.dl->AddRect (tl, br, fromArgb (colour), ctx.s (3.0f), 0, ctx.s (1.0f));
+        }
+        const auto label = "G" + std::to_string (group);
+        dw::text (ctx, ctx.fonts->caption, 9.0f, { tl.x, (tl.y + br.y) * 0.5f - ctx.s (5.0f) }, br.x - tl.x,
+                  master ? IM_COL32 (0, 0, 0, 217) : fromArgb (colour), label.c_str());
+        strip.note ("group", layout.groupChip);
+    }
+
+    const auto tl = strip.topLeft (layout.name), br = strip.bottomRight (layout.name);
+    if (renaming)
+    {
+        const auto result = dw::textField (ctx, "##rename", tl, br, nameBuffer.data(), nameBuffer.size(), renameFocus);
+        renameFocus = false;
+        if (result.committed)
+        {
+            renaming = false;
+            if (strip.frame.services.rename && session.track (track).name != nameBuffer.data())
+                strip.frame.services.rename (track, nameBuffer.data());
+        }
+        else if (result.cancelled)
+            renaming = false;
+    }
+    else
+    {
+        dw::text (ctx, ctx.fonts->title, 13.0f, { tl.x, (tl.y + br.y) * 0.5f - ctx.s (7.0f) }, br.x - tl.x,
+                  IM_COL32 (255, 255, 255, 255), session.track (track).name.c_str());
+        if (strip.frame.interactive)
+        {
+            dw::hitArea (ctx, "##name", tl, br);
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked (ImGuiMouseButton_Left))
+                startRename (session);
+            else if (rightReleasedOverItem())
+                openStripMenu (strip);
+        }
+    }
+    strip.note ("name", layout.name);
+}
+
+void ChannelStripView::drawRecordControls (StripContext& strip)
+{
+    const auto& palette = imgui::consolePalette();
+    auto& ctx = strip.ctx();
+    const auto& layout = strip.layout;
+    const auto& residue = strip.residue;
+    const auto& source = strip.frame.session.track (track);
+    const auto press = [&] (StripPress what)
+    {
+        if (strip.frame.services.press) strip.frame.services.press (track, what);
+    };
+
+    if (! layout.ioConfig.isEmpty())
+    {
+        dw::ButtonStyle style;
+        style.offFill = IM_COL32 (0x22, 0x22, 0x26, 0xff);
+        style.offText = palette.ioText;
+        style.fontSize = 9.0f;
+        const auto r = dw::textButton (ctx, "##io", strip.topLeft (layout.ioConfig), strip.bottomRight (layout.ioConfig),
+                                       residue.io.c_str(), false, style);
+        if (r.clicked && strip.frame.interactive) press (StripPress::io);
+        strip.note ("io", layout.ioConfig);
+    }
+
+    dw::ButtonStyle lit;
+    lit.offFill = IM_COL32 (0x20, 0x20, 0x24, 0xff);
+    lit.offText = IM_COL32 (0x8a, 0x8a, 0x92, 0xff);
+    lit.onFill = IM_COL32 (0x60, 0xd0, 0x60, 0xff);
+    lit.onText = IM_COL32 (0x12, 0x12, 0x14, 0xff);
+
+    if (! layout.monitor.isEmpty())
+    {
+        const bool on = source.inputMonitor.load (kRelaxed);
+        const auto r = dw::textButton (ctx, "##monitor", strip.topLeft (layout.monitor),
+                                       strip.bottomRight (layout.monitor), "IN", on, lit);
+        if (r.clicked && strip.frame.interactive) sendParameter (strip, Parameter::Kind::inputMonitor, 0, on ? 0.0f : 1.0f);
+        strip.note ("monitor", layout.monitor);
+    }
+    if (! layout.arm.isEmpty())
+    {
+        auto style = lit;
+        style.onFill = palette.armOn;
+        style.onText = IM_COL32 (255, 255, 255, 255);
+        const auto r = dw::textButton (ctx, "##arm", strip.topLeft (layout.arm), strip.bottomRight (layout.arm), "ARM",
+                                       source.recordArmed.load (kRelaxed), style);
+        if (r.clicked && strip.frame.interactive) press (StripPress::arm);
+        if (r.rightClicked && strip.frame.interactive) openLearnMenu (strip, (int) MidiBindingTarget::TrackArm);
+        strip.note ("arm", layout.arm);
+    }
+    if (! layout.print.isEmpty())
+    {
+        auto style = lit;
+        if (residue.frozen)
+        {
+            style.offFill = IM_COL32 (0x2a, 0x5a, 0x78, 0xff);
+            style.offText = IM_COL32 (0xbf, 0xe4, 0xff, 0xff);
+        }
+        const bool on = ! residue.freezeMode && residue.printLit;
+        const auto r = dw::textButton (ctx, "##print", strip.topLeft (layout.print), strip.bottomRight (layout.print),
+                                       residue.print.c_str(), on, style);
+        if (r.clicked && strip.frame.interactive)
+        {
+            if (residue.freezeMode) press (StripPress::print);
+            else sendParameter (strip, Parameter::Kind::printEffects, 0, on ? 0.0f : 1.0f);
+        }
+        strip.note ("print", layout.print);
+    }
+}
+
+void ChannelStripView::drawInsert (StripContext& strip)
+{
+    const auto& palette = imgui::consolePalette();
+    auto& ctx = strip.ctx();
+    const auto& layout = strip.layout;
+    if (layout.insertSlot.isEmpty()) return;
+
+    dw::ButtonStyle style;
+    style.offFill = IM_COL32 (0x20, 0x20, 0x24, 0xff);
+    style.offText = palette.insertText;
+    style.fontSize = 9.0f;
+    const auto r = dw::textButton (ctx, "##insert", strip.topLeft (layout.insertSlot),
+                                   strip.bottomRight (layout.insertSlot), strip.residue.insert.c_str(), false, style);
+    if (strip.frame.interactive)
+    {
+        if (r.clicked && strip.frame.services.press) strip.frame.services.press (track, StripPress::insert);
+        if (r.rightClicked)
+        {
+            const int t = track;
+            const auto& services = strip.frame.services;
+            const auto showMenu = strip.frame.showMenu;
+            const auto at = strip.frame.pointer();
+            auto& session = strip.frame.session;
+            menus::StripMenuActions actions;
+            if (services.insertItem)
+                actions.insert = [t, run = services.insertItem, showMenu, at, &session] (int item)
+                {
+                    if (item == menus::kInsertLearnLastTouched)
+                    {
+                        if (showMenu) showMenu (menus::learnMenu (session, MidiBindingTarget::TrackPluginParam, t), at.x, at.y);
+                        return;
+                    }
+                    run (t, item);
+                };
+            strip.showMenu (menus::insertMenu (strip.residue.insertMenu, actions));
+        }
+    }
+    strip.note ("insert", layout.insertSlot);
+
+    if (! layout.insertBypassLed.isEmpty())
+    {
+        const auto tl = strip.topLeft (layout.insertBypassLed), br = strip.bottomRight (layout.insertBypassLed);
+        const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
+        const float radius = std::max (1.0f, std::min (br.x - tl.x, br.y - tl.y) * 0.5f - ctx.s (1.0f));
+        ctx.dl->AddCircleFilled (centre, radius + ctx.s (1.0f), ctx.theme->ledRing);
+        ctx.dl->AddCircleFilled (centre, radius, strip.residue.insertLed ? ctx.theme->lampOn : ctx.theme->ledOff);
+        if (strip.frame.interactive && strip.residue.insertOccupied)
+        {
+            dw::hitArea (ctx, "##insertLed", tl, br);
+            if (ImGui::IsItemClicked (ImGuiMouseButton_Left) && strip.frame.services.press)
+                strip.frame.services.press (track, StripPress::insertLed);
+        }
+        strip.note ("insert.led", layout.insertBypassLed);
+    }
+}
+
+void ChannelStripView::drawSlot (StripContext& strip, StripSlot slot)
+{
+    if (auto* section = sections[(size_t) slot].get())
+    {
+        section->draw (strip);
+        return;
+    }
+
+    // An empty slot shows where its section goes, and nothing else.
+    const auto& layout = strip.layout;
+    const auto& palette = imgui::consolePalette();
+    Rect area;
+    const char* label = "";
+    std::uint32_t fill = 0, accent = 0;
+    switch (slot)
+    {
+        case StripSlot::eq:
+            area = layout.eqArea.isEmpty() ? layout.eqCompactPill : layout.eqArea;
+            label = "EQ"; fill = palette.eqFill; accent = palette.eqAccent;
+            break;
+        case StripSlot::comp:
+            area = layout.compArea.isEmpty() ? layout.compCompactPill : layout.compArea;
+            label = "COMP"; fill = palette.compFill; accent = palette.compGold;
+            break;
+        case StripSlot::sends:
+            area = layout.auxRow.isEmpty() ? layout.auxCompactPill : layout.auxRow;
+            label = "AUX"; fill = palette.sendFill; accent = palette.sendPurple;
+            break;
+        case StripSlot::count:
+            return;
+    }
+    if (area.isEmpty()) return;
+    auto& ctx = strip.ctx();
+    const auto tl = strip.topLeft (area), br = strip.bottomRight (area);
+    ctx.dl->AddRectFilled (tl, br, fill, ctx.s (3.0f));
+    ctx.dl->AddRect (tl, br, dw::withAlpha (accent, 0.4f), ctx.s (3.0f), 0, ctx.s (0.8f));
+    dw::text (ctx, ctx.fonts->pill, 10.5f, { tl.x, tl.y + ctx.s (2.0f) }, br.x - tl.x, dw::withAlpha (accent, 0.7f), label);
+}
+
+void ChannelStripView::drawSwitches (StripContext& strip)
+{
+    const auto& palette = imgui::consolePalette();
+    auto& ctx = strip.ctx();
+    const auto& layout = strip.layout;
+    const auto& source = strip.frame.session.track (track);
+    const auto& shown = strip.frame.model.channel (track);
+    const bool live = strip.frame.interactive;
+
+    const auto toggle = [&] (const char* id, const Rect& r, const char* label, bool on, ImU32 onFill)
+    {
+        dw::ButtonStyle style;
+        style.onFill = onFill;
+        style.fontSize = 10.0f;
+        return dw::textButton (ctx, id, strip.topLeft (r), strip.bottomRight (r), label, on, style);
+    };
+
+    if (! layout.mute.isEmpty())
+    {
+        const auto r = toggle ("##mute", layout.mute, "M", shown.mute, palette.muteOn);
+        if (live && ! strip.readLocked && r.clicked) sendControl (strip, AutomationParam::Mute, Gesture::value, shown.mute ? 0.0f : 1.0f);
+        if (live && r.rightClicked) openLearnMenu (strip, (int) MidiBindingTarget::TrackMute);
+        strip.note ("mute", layout.mute);
+    }
+    if (! layout.solo.isEmpty())
+    {
+        const auto r = toggle ("##solo", layout.solo, "S", shown.solo, palette.soloOn);
+        if (live && ! strip.readLocked && r.clicked) sendControl (strip, AutomationParam::Solo, Gesture::value, shown.solo ? 0.0f : 1.0f);
+        if (live && r.rightClicked) openLearnMenu (strip, (int) MidiBindingTarget::TrackSolo);
+        strip.note ("solo", layout.solo);
+    }
+    if (! layout.phase.isEmpty())
+    {
+        const bool on = source.strip.phaseInvert.load (kRelaxed);
+        const auto r = toggle ("##phase", layout.phase, "\xc3\x98", on, palette.phaseOn);
+        if (live && r.clicked) sendParameter (strip, Parameter::Kind::phaseInvert, 0, on ? 0.0f : 1.0f);
+        strip.note ("phase", layout.phase);
+    }
+
+    for (int bus = 0; bus < SessionLayout::kNumBuses; ++bus)
+    {
+        const auto& r = layout.busAssign[(size_t) bus];
+        if (r.isEmpty()) continue;
+        const auto colour = strip.frame.session.bus (bus).colour;
+        const bool on = source.strip.busAssign[(size_t) bus].load (kRelaxed);
+        dw::ButtonStyle style;
+        style.onFill = fromArgb (colour);
+        style.offText = dw::brighter (fromArgb (colour), 0.15f);
+        style.fontSize = 9.0f;
+        const auto label = std::to_string (bus + 1);
+        const auto id = "##bus" + label;
+        const auto result = dw::textButton (ctx, id.c_str(), strip.topLeft (r), strip.bottomRight (r), label.c_str(), on, style);
+        if (live && result.clicked) sendParameter (strip, Parameter::Kind::busAssign, bus, on ? 0.0f : 1.0f);
+        strip.note ("bus" + label, r);
+    }
+
+    if (! layout.autoMode.isEmpty())
+    {
+        const int mode = std::clamp (source.automationMode.load (kRelaxed), 0, 3);
+        dw::ButtonStyle style;
+        style.fontSize = 9.0f;
+        switch (mode)
+        {
+            case 1: style.offFill = palette.autoReadOn; style.offText = palette.autoReadText; break;
+            case 2: style.offFill = IM_COL32 (0x80, 0x30, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xd0, 0xc8, 0xff); break;
+            case 3: style.offFill = IM_COL32 (0x80, 0x60, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xe0, 0xc0, 0xff); break;
+            default:
+                // OFF reads as a plain label, so the foot of the strip stays uncrowded.
+                style.offFill = IM_COL32 (0, 0, 0, 0);
+                style.offText = IM_COL32 (0x70, 0x70, 0x74, 0xff);
+                style.border = false;
+                break;
+        }
+        const auto r = dw::textButton (ctx, "##automation", strip.topLeft (layout.autoMode),
+                                       strip.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
+        if (live && (r.clicked || r.rightClicked))
+        {
+            auto& controller = strip.frame.controller;
+            const int t = track;
+            strip.showMenu (menus::automationMenu (mode, [&controller, t] (int picked)
+            {
+                controller.submit (Command::setParameterOf ({ Parameter::Kind::automationMode, t, 0 }, (float) picked));
+            }));
+        }
+        strip.note ("automation", layout.autoMode);
+    }
+}
+
+void ChannelStripView::drawPanAndFader (StripContext& strip)
+{
+    auto& ctx = strip.ctx();
+    const auto& layout = strip.layout;
+    const auto& shown = strip.frame.model.channel (track);
+    const bool live = strip.frame.interactive && ! strip.readLocked;
+
+    if (! layout.panKnob.isEmpty())
+    {
+        if (! layout.panLabel.isEmpty())
+        {
+            const auto tl = strip.topLeft (layout.panLabel), br = strip.bottomRight (layout.panLabel);
+            dw::text (ctx, ctx.fonts->caption, 8.0f, tl, br.x - tl.x, ctx.theme->textDim, "PAN");
+        }
+        const auto tl = strip.topLeft (layout.panKnob), br = strip.bottomRight (layout.panKnob);
+        const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
+        const float radius = std::min (br.x - tl.x, br.y - tl.y) * 0.5f - ctx.s (2.0f);
+        const auto text = valuetext::pan (shown.pan);
+        dw::KnobStyle style;
+        style.value = text.c_str();
+        style.fill = imgui::consolePalette().panCyan;
+        const auto r = dw::knob (ctx, "##pan", centre, std::max (radius, 4.0f), shown.pan, dw::Range (-1.0f, 1.0f), 0.0f, style);
+        if (live)
+        {
+            if (r.dragging && ! panHeld)
+            {
+                panHeld = true;
+                sendControl (strip, AutomationParam::Pan, Gesture::begin, shown.pan);
+            }
+            if (r.changed)
+            {
+                if (! panHeld) sendControl (strip, AutomationParam::Pan, Gesture::begin, shown.pan);
+                sendControl (strip, AutomationParam::Pan, Gesture::value, r.value);
+                if (! panHeld) sendControl (strip, AutomationParam::Pan, Gesture::end, 0.0f);
+            }
+        }
+        if (panHeld && ! r.dragging)
+        {
+            panHeld = false;
+            sendControl (strip, AutomationParam::Pan, Gesture::end, 0.0f);
+        }
+        strip.note ("pan", layout.panKnob);
+    }
+
+    if (! layout.fader.isEmpty())
+    {
+        const auto text = valuetext::fader (shown.faderDb);
+        dw::FaderStyle style;
+        style.valueText = text.c_str();
+        if (! layout.busColumn.isEmpty())
+            style.gutterLeft = strip.topLeft (layout.busColumn).x + ctx.s (static_cast<float> (layout.busColumn.w) + 2.0f);
+        const auto r = dw::fader (ctx, "##fader", strip.topLeft (layout.fader), strip.bottomRight (layout.fader),
+                                  shown.faderDb, faderRange(), 0.0f, style);
+        if (live)
+        {
+            if (r.dragging && ! faderHeld)
+            {
+                faderHeld = true;
+                sendControl (strip, AutomationParam::FaderDb, Gesture::begin, shown.faderDb);
+            }
+            if (r.changed)
+            {
+                if (! faderHeld) sendControl (strip, AutomationParam::FaderDb, Gesture::begin, shown.faderDb);
+                sendControl (strip, AutomationParam::FaderDb, Gesture::value, r.value);
+                if (! faderHeld) sendControl (strip, AutomationParam::FaderDb, Gesture::end, 0.0f);
+            }
+            if (r.rightClicked) openLearnMenu (strip, (int) MidiBindingTarget::TrackFader);
+        }
+        if (faderHeld && ! r.dragging)
+        {
+            faderHeld = false;
+            sendControl (strip, AutomationParam::FaderDb, Gesture::end, 0.0f);
+        }
+        strip.note ("fader", layout.fader);
+    }
+
+    if (! layout.faderValue.isEmpty())
+    {
+        const auto text = valuetext::fader (shown.faderDb);
+        dw::ValueCodec codec;
+        codec.parse = parseFader;
+        auto readoutCtx = ctx;
+        if (! live) readoutCtx.entry = nullptr;
+        const auto r = dw::valueEntry (readoutCtx, "##faderValue", strip.topLeft (layout.faderValue),
+                                       strip.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec);
+        if (live && r.committed)
+        {
+            const float db = std::clamp (r.value, -100.0f, 12.0f);
+            sendControl (strip, AutomationParam::FaderDb, Gesture::begin, shown.faderDb);
+            sendControl (strip, AutomationParam::FaderDb, Gesture::value, db);
+            sendControl (strip, AutomationParam::FaderDb, Gesture::end, 0.0f);
+        }
+        strip.note ("fader.value", layout.faderValue);
+    }
+}
+
+void ChannelStripView::drawMeter (StripContext& strip)
+{
+    auto& ctx = strip.ctx();
+    const auto& layout = strip.layout;
+    const auto& shown = strip.frame.model.channel (track);
+    if (! layout.inputMeter.isEmpty())
+    {
+        const auto tl = strip.topLeft (layout.inputMeter), br = strip.bottomRight (layout.inputMeter);
+        if (shown.meterStereo)
+        {
+            const float half = (br.x - tl.x - ctx.s (1.0f)) * 0.5f;
+            dw::meter (ctx, tl, { tl.x + half, br.y }, shown.meterL.displayed, shown.meterL.peak);
+            dw::meter (ctx, { br.x - half, tl.y }, br, shown.meterR.displayed, shown.meterR.peak);
+        }
+        else
+        {
+            dw::meter (ctx, tl, br, shown.meterL.displayed, shown.meterL.peak);
+        }
+        if (shown.clipLit)
+            ctx.dl->AddRectFilled ({ tl.x + ctx.s (1.0f), tl.y }, { br.x - ctx.s (1.0f), tl.y + ctx.s (4.0f) },
+                                   IM_COL32 (0xff, 0x20, 0x20, 0xff));
+        strip.note ("meter", layout.inputMeter);
+    }
+    if (! layout.peakReadout.isEmpty())
+    {
+        const auto tl = strip.topLeft (layout.peakReadout), br = strip.bottomRight (layout.peakReadout);
+        dw::text (ctx, ctx.fonts->value, 9.0f, tl, br.x - tl.x, ctx.theme->textValue, shown.peakReadout.text);
+        strip.note ("peak", layout.peakReadout);
+    }
+}
+
+void ChannelStripView::openStripMenu (StripContext& strip)
+{
+    const int t = track;
+    const auto& services = strip.frame.services;
+    auto& session = strip.frame.session;
+    menus::StripMenuActions actions;
+    if (services.colour) actions.colour = [t, run = services.colour] (std::uint32_t argb) { run (t, argb); };
+    if (strip.frame.rename) actions.rename = [t, run = strip.frame.rename] { run (t); };
+    if (services.clone) actions.cloneTo = [t, run = services.clone] (int destination) { run (t, destination); };
+    actions.group = [t, &session] (int group) { session.track (t).strip.faderGroupId.store (group, kRelaxed); };
+    if (services.insertItem) actions.insert = [t, run = services.insertItem] (int item) { run (t, item); };
+    strip.showMenu (menus::stripMenu (session, track, strip.residue.insertMenu, actions));
+}
+
+void ChannelStripView::openLearnMenu (StripContext& strip, int target)
+{
+    strip.showMenu (menus::learnMenu (strip.frame.session, static_cast<MidiBindingTarget> (target), track));
+}
+
+void ChannelStripView::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model,
+                              const StripResidue& residue) const
+{
+    const auto& source = session.track (track);
+    const auto& shown = model.channel (track);
+    const auto meterStep = [] (float db) { return static_cast<int> (std::lround (std::max (db, -100.0f) * 2.0f)); };
+    hash.add (source.name).add (source.colour)
+        .add (source.strip.faderGroupId.load (kRelaxed))
+        .add (source.automationMode.load (kRelaxed))
+        .add (source.inputMonitor.load (kRelaxed)).add (source.recordArmed.load (kRelaxed))
+        .add (source.strip.phaseInvert.load (kRelaxed));
+    for (const auto& assign : source.strip.busAssign)
+        hash.add (assign.load (kRelaxed));
+    for (int bus = 0; bus < SessionLayout::kNumBuses; ++bus)
+        hash.add (session.bus (bus).colour);
+    hash.add (residue.io).add (residue.print).add (residue.printLit).add (residue.frozen)
+        .add (residue.insert).add (residue.insertLed);
+    hash.add (meterStep (shown.meterL.displayed)).add (meterStep (shown.meterL.peak))
+        .add (meterStep (shown.meterR.displayed)).add (meterStep (shown.meterR.peak))
+        .add (shown.meterStereo).add (shown.clipLit).add (std::string (shown.peakReadout.text))
+        .add (shown.faderDb).add (shown.pan).add (shown.mute).add (shown.solo).add (shown.compFace)
+        .add (renaming).add (faderHeld).add (panHeld);
+    for (const auto& section : sections)
+        if (section != nullptr) section->stamp (hash, session, model, track);
+}
+} // namespace duskstudio::console

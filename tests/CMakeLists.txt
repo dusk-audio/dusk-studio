@@ -325,6 +325,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleParameters.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleSemantics.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ValueText.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleMenus.cpp
     ${CMAKE_SOURCE_DIR}/src/session/AutomationRecorder.cpp
     save_target_checks.cpp
     dropped_files_filter.cpp
@@ -513,11 +514,13 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
     target_sources(dusk-studio-tests PRIVATE
         imgui_widget_kit.cpp
         imgui_context_menu.cpp
+        imgui_console_strip.cpp
         imgui_panel_controls.cpp
         imgui_panel_text.cpp
         imgui_panel_text_items.cpp
         startup_recent_dates.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/ContextMenuView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/ChannelStripView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/DuskTheme.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelControls.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelText.cpp

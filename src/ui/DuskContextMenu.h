@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "../foundation/MenuModel.h"
 #include <functional>
 #include <string>
 #include <vector>
@@ -37,6 +38,17 @@ void showContextMenu (const juce::PopupMenu& menu,
                        juce::Component& hostParent,
                        juce::Point<int> screenPos,
                        std::function<void (int)> onResult);
+
+class NativeChildHost;
+
+// A menu built as data, for a native child the window hosts (the console): opened at
+// a point in `owner`'s own coordinates. The child stays up behind the menu and dims
+// itself, where every other menu hides the native surfaces under it.
+void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y,
+                      std::function<void (int)> onResult = {});
+
+// Closes the open menu, as a click outside it does. False when none is open.
+bool dismissContextMenu();
 
 // The open menu's rows in order, the submenu's while one is open: separators as
 // "-", headers by their text.

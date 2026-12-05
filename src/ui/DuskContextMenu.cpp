@@ -1,6 +1,7 @@
 #include "DuskContextMenu.h"
 #include "ContextMenuLayout.h"
 #include "EmbeddedModal.h"
+#include "MiniTimelineStrip.h"
 #include "../foundation/MessageThread.h"
 #include "../foundation/Text.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -60,6 +61,8 @@ struct OpenMenu
 {
     std::function<void (int)> onResult;
     bool reported = false;
+    // Opened from a native child, which must stay up behind every level.
+    bool keepsNativeChildren = false;
 
     void pick (const std::function<void()>& action, int id)
     {
@@ -334,6 +337,8 @@ public:
         sharedSubmenuModal().close();
     }
 
+    void dismissAll() { dismissMenu (menu); }
+
     const std::vector<dusk::MenuItem>& rows() const noexcept { return items; }
     bool drawnNatively() const noexcept { return native; }
 
@@ -367,7 +372,7 @@ private:
         auto* shown = panel.get();
         const auto parentRow = openSubmenuRow;
         sharedSubmenuModal().show (*host, std::move (panel), [parentRow] { closeSubmenu (parentRow); },
-                                   true, true, 0.0f);
+                                   true, true, 0.0f, ! menu->keepsNativeChildren);
         sharedSubmenuModal().repositionBody ({ x, y });
         shown->present (byKeyboard);
     }
@@ -395,12 +400,13 @@ private:
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };
 
-void showContextMenuAt (const juce::PopupMenu& source,
+void showContextMenuAt (const dusk::MenuModel& model,
                         juce::Component& host,
-                        juce::Point<int> screenAnchor,
-                        std::function<void (int)> onResult)
+                        int screenX,
+                        int screenY,
+                        std::function<void (int)> onResult,
+                        bool keepsNativeChildren)
 {
-    const auto model = modelOf (source);
     if (model.empty())
     {
         if (onResult) onResult (0);
@@ -409,15 +415,15 @@ void showContextMenuAt (const juce::PopupMenu& source,
 
     auto menu = std::make_shared<OpenMenu>();
     menu->onResult = std::move (onResult);
+    menu->keepsNativeChildren = keepsNativeChildren;
     auto panel = std::make_unique<DuskContextMenuPanel> (model.items(), menu, false);
     const int w = panel->getWidth();
     const int h = panel->getHeight();
 
     // Below and right of the anchor; above it where the window ends, and pulled in
     // from the right edge, so the whole menu stays inside the window.
-    const auto anchor = host.getLocalPoint (nullptr, screenAnchor);
-    int x = anchor.x;
-    int y = anchor.y;
+    int x = screenX - host.getScreenX();
+    int y = screenY - host.getScreenY();
     if (y + h > host.getHeight() - 8)
         y = y - h;
     if (x + w > host.getWidth() - 8)
@@ -426,7 +432,8 @@ void showContextMenuAt (const juce::PopupMenu& source,
     y = std::max (8, y);
 
     auto* shown = panel.get();
-    sharedContextModal().show (host, std::move (panel), [menu] { dismissMenu (menu); });
+    sharedContextModal().show (host, std::move (panel), [menu] { dismissMenu (menu); }, true, true,
+                               kEditorDimAlpha, ! keepsNativeChildren);
     sharedContextModal().repositionBody ({ x, y });
     shown->present (false);
 }
@@ -451,7 +458,7 @@ void showContextMenu (const juce::PopupMenu& menu,
         const auto tb = target.getScreenBounds();
         anchor = { tb.getX(), tb.getBottom() + 2 };
     }
-    showContextMenuAt (menu, *host, anchor, std::move (onResult));
+    showContextMenuAt (modelOf (menu), *host, anchor.x, anchor.y, std::move (onResult), false);
 }
 
 void showContextMenu (const juce::PopupMenu& menu,
@@ -461,7 +468,26 @@ void showContextMenu (const juce::PopupMenu& menu,
 {
     auto* host = hostParent.getTopLevelComponent();
     if (host == nullptr) host = &hostParent;
-    showContextMenuAt (menu, *host, screenPos, std::move (onResult));
+    showContextMenuAt (modelOf (menu), *host, screenPos.x, screenPos.y, std::move (onResult), false);
+}
+
+void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y, std::function<void (int)> onResult)
+{
+    auto* host = owner.getTopLevelComponent();
+    if (host == nullptr || ! owner.isShowing())
+    {
+        if (onResult) onResult (0);
+        return;
+    }
+    showContextMenuAt (menu, *host, owner.getScreenX() + x, owner.getScreenY() + y, std::move (onResult), true);
+}
+
+bool dismissContextMenu()
+{
+    auto* panel = openMenuForScenario();
+    if (panel == nullptr) return false;
+    panel->dismissAll();
+    return true;
 }
 
 std::vector<std::string> contextMenuItemsForScenario()

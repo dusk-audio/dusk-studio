@@ -2258,39 +2258,88 @@ void ChannelStripComponent::showPluginSlotMenu()
     showContextMenu (menu, pluginSlotButton,
         [safe] (int result)
         {
-            auto* self = safe.getComponent();
-            if (self == nullptr || result <= 0) return;
-            switch (result)
-            {
-                case 2001:
-                    if (self->engine.getChannelStrip (self->trackIndex).isBuiltinLoaded())
-                        self->openBuiltinEditorPopup();
-                    else
-                        self->togglePluginEditor();
-                    break;
-                case 2002: self->openPluginPicker(); break;
-                case 2003: self->unloadPluginSlot();               break;
-                case 2006: self->openHardwareInsertEditor();       break;
-                case 2007: self->removeHardwareInsert();           break;
-                case 2004: self->pluginSlot.clearAutoBypass();     break;
-                case 2005:
-                    // Fire the MIDI Learn workflow targeting THIS
-                    // track's plugin slot. The pending state stores
-                    // only the track; the resolve site (TransportBar's
-                    // timer) reads the slot's last-touched param at
-                    // the moment a MIDI source arrives so the param
-                    // index reflects what the user moved between
-                    // clicking Learn and triggering the controller.
-                    midilearn::showLearnMenu (
-                        self->pluginSlotButton, self->session,
-                        MidiBindingTarget::TrackPluginParam,
-                        self->trackIndex);
-                    break;
-                case 2010: self->openPluginPicker(); break;
-                case 2011: self->openSfzLibrary(); break;
-                default: break;
-            }
+            if (auto* self = safe.getComponent(); self != nullptr && result > 0)
+                self->runInsertItem (result);
         });
+}
+
+void ChannelStripComponent::runInsertItem (int item)
+{
+    switch (item)
+    {
+        case 2001:
+            if (engine.getChannelStrip (trackIndex).isBuiltinLoaded())
+                openBuiltinEditorPopup();
+            else
+                togglePluginEditor();
+            break;
+        case 2002: openPluginPicker(); break;
+        case 2003: unloadPluginSlot();               break;
+        case 2006: openHardwareInsertEditor();       break;
+        case 2007: removeHardwareInsert();           break;
+        case 2004: pluginSlot.clearAutoBypass();     break;
+        case 2005:
+            // Fire the MIDI Learn workflow targeting THIS
+            // track's plugin slot. The pending state stores
+            // only the track; the resolve site (TransportBar's
+            // timer) reads the slot's last-touched param at
+            // the moment a MIDI source arrives so the param
+            // index reflects what the user moved between
+            // clicking Learn and triggering the controller.
+            midilearn::showLearnMenu (pluginSlotButton, session, MidiBindingTarget::TrackPluginParam, trackIndex);
+            break;
+        case 2010: openPluginPicker(); break;
+        case 2011: openSfzLibrary(); break;
+        default: break;
+    }
+}
+
+console::StripResidue ChannelStripComponent::residueForConsole() const
+{
+    auto& st = engine.getChannelStrip (trackIndex);
+    const bool native = st.isNativeClapLoaded() || st.isNativeLv2Loaded() || st.isNativeVst3Loaded()
+                     || st.isNativeAuLoaded() || st.isNativeMultisampleLoaded() || st.isBuiltinLoaded();
+    console::StripResidue residue;
+    residue.io = ioConfigButton.getButtonText().toStdString();
+    residue.print = printButton.getButtonText().toStdString();
+    residue.printLit = printButton.getToggleState();
+    residue.freezeMode = ! printButton.getClickingTogglesState();
+    residue.frozen = track.frozen.load (std::memory_order_relaxed);
+    residue.insert = pluginSlotButton.getButtonText().toStdString();
+    residue.insertOccupied = insertSlotOccupied();
+    residue.insertLed = residue.insertOccupied && ! hardwareInsertUnrouted()
+                     && ! track.strip.insertBypassed.load (std::memory_order_relaxed);
+
+    auto& menu = residue.insertMenu;
+    menu.native = native;
+    menu.loaded = pluginSlot.isLoaded() || native;
+    menu.editorOpen = st.isBuiltinLoaded() ? isBuiltinEditorOpen() : isPluginEditorOpen();
+    menu.crashed = pluginSlot.wasCrashed();
+    menu.autoBypassed = pluginSlot.wasAutoBypassed();
+    menu.restoreFailed = st.nativeInsertRestoreFailed();
+    menu.hardware = st.insertMode.load (std::memory_order_acquire) == ChannelStrip::kInsertHardware;
+    menu.lastTouched = st.insertLastTouchedParamIndex() >= 0;
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    menu.multisample = true;
+   #endif
+    return residue;
+}
+
+bool ChannelStripComponent::pressForConsole (console::StripPress press)
+{
+    switch (press)
+    {
+        case console::StripPress::io:     ioConfigButton.triggerClick(); return true;
+        case console::StripPress::arm:    armButton.triggerClick(); return true;
+        case console::StripPress::print:  printButton.triggerClick(); return true;
+        case console::StripPress::insert: pluginSlotButton.triggerClick(); return true;
+        case console::StripPress::insertLed:
+            if (! insertSlotOccupied() || hardwareInsertUnrouted()) return false;
+            track.strip.insertBypassed.store (! track.strip.insertBypassed.load (std::memory_order_relaxed),
+                                              std::memory_order_release);
+            return true;
+    }
+    return false;
 }
 
 void ChannelStripComponent::refreshInsertButtonForCapture()
@@ -6140,6 +6189,23 @@ void ChannelStripComponent::applyTrackColour (std::uint32_t c)
     repaint();
 }
 
+void ChannelStripComponent::cloneTo (int dest)
+{
+    const auto refusal = CloneTrackAction::refusalFor (session, engine, trackIndex, dest);
+    if (refusal != CloneTrackAction::Refusal::None)
+    {
+        auto* topLevel = getTopLevelComponent();
+        showDuskAlert (topLevel != nullptr ? *topLevel : *this, "Can't clone track",
+                       refusal == CloneTrackAction::Refusal::Frozen
+                           ? "Unfreeze the track, then clone it again. A frozen track can't be cloned or cloned onto."
+                           : "Stop playback, then clone the track again.");
+        return;
+    }
+    auto& um = engine.getUndoManager();
+    um.beginNewTransaction ("Clone track");
+    um.perform (new CloneTrackAction (session, engine, trackIndex, dest));
+}
+
 void ChannelStripComponent::showColourMenu()
 {
     const std::pair<const char*, std::uint32_t> presets[] = {
@@ -6247,22 +6313,7 @@ void ChannelStripComponent::showColourMenu()
             if (result == 1012) { self->pluginSlot.clearAutoBypass(); return; }
             if (result >= 2000 && result < 2000 + Session::kNumTracks)
             {
-                const int dest = result - 2000;
-                const auto refusal = CloneTrackAction::refusalFor (self->session, self->engine,
-                                                                   self->trackIndex, dest);
-                if (refusal != CloneTrackAction::Refusal::None)
-                {
-                    auto* topLevel = self->getTopLevelComponent();
-                    showDuskAlert (topLevel != nullptr ? *topLevel : *self, "Can't clone track",
-                                   refusal == CloneTrackAction::Refusal::Frozen
-                                       ? "Unfreeze the track, then clone it again. A frozen track can't be cloned or cloned onto."
-                                       : "Stop playback, then clone the track again.");
-                    return;
-                }
-                auto& um = self->engine.getUndoManager();
-                um.beginNewTransaction ("Clone track");
-                um.perform (new CloneTrackAction (self->session, self->engine,
-                                                    self->trackIndex, dest));
+                self->cloneTo (result - 2000);
                 return;
             }
             if (result >= 2100 && result <= 2108)

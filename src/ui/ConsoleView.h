@@ -13,6 +13,7 @@
 #include "console/ConsoleController.h"
 #include "console/ConsoleModel.h"
 #include "console/ShellServices.h"
+#include "console/StripServices.h"
 #include "../session/Session.h"
 #include "../session/TrackMove.h"
 #include "../engine/AudioEngine.h"
@@ -165,6 +166,9 @@ private:
     std::unique_ptr<ChannelStripComponent> makeStrip (int track);
 
     console::ShellServices makeShellServices();
+    console::StripServices makeStripServices();
+    // Runs after the console's frame, unless the console has gone by then.
+    void later (std::function<void()> work);
     void syncSurface();
     float coverOverConsole() const;
     void showJuceStrips();
@@ -180,5 +184,6 @@ private:
     float coverAlpha = 0.0f;
     NativePanelProxy surfaceProxy;
     std::unique_ptr<console::ConsoleSurfaceHost> surfaceHost;
+    std::shared_ptr<char> alive = std::make_shared<char>();
 };
 } // namespace duskstudio

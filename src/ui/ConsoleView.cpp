@@ -2,8 +2,10 @@
 
 #include "DimOverlay.h"
 #include "DuskComboBox.h"
+#include "DuskContextMenu.h"
 #include "NativeEditorEmbedScale.h"
 #include "console/StripLayout.h"
+#include "../session/ParamEditAction.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "console/ConsoleSurface.h"
 #else
@@ -18,6 +20,7 @@ public:
 #endif
 
 #include <algorithm>
+#include <cmath>
 
 namespace duskstudio
 {
@@ -87,7 +90,8 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
     {
         addAndMakeVisible (surfaceProxy);
         surfaceProxy.onVisibilityChanged = [this] { syncSurface(); };
-        surfaceHost = std::make_unique<console::ConsoleSurfaceHost> (model, makeShellServices());
+        surfaceHost = std::make_unique<console::ConsoleSurfaceHost> (session, model, controller, makeStripServices(),
+                                                                     makeShellServices());
         hooks.ticked = [this]
         {
             coverAlpha = coverOverConsole();
@@ -126,9 +130,67 @@ console::ShellServices ConsoleView::makeShellServices()
     shell.returnFocus = [this] { returnFocusToShell(); };
     shell.tooltip = [this] (const std::string& text, float x, float y) { showShellTooltip (text, x, y); };
     // Closing the list puts back the surfaces it hid, which must not happen inside the console's frame.
-    shell.pressed = [] { dusk::callAsync ([] { DuskComboBox::dismissOpenListForOutsidePress(); }); };
+    shell.pressed = []
+    {
+        dusk::callAsync ([]
+        {
+            DuskComboBox::dismissOpenListForOutsidePress();
+            dismissContextMenu();
+        });
+    };
+    shell.showMenu = [this] (dusk::MenuModel menu, float x, float y)
+    {
+        later ([this, menu = std::move (menu), x, y]
+        {
+            showContextMenu (menu, *this, static_cast<int> (std::lround (x)), static_cast<int> (std::lround (y)));
+        });
+    };
     shell.unavailable = [this] { showJuceStrips(); };
     return shell;
+}
+
+console::StripServices ConsoleView::makeStripServices()
+{
+    console::StripServices services;
+    services.residue = [this] (int track) { return strips[(size_t) track]->residueForConsole(); };
+    services.press = [this] (int track, console::StripPress press)
+    {
+        later ([this, track, press] { strips[(size_t) track]->pressForConsole (press); });
+        return true;
+    };
+    services.insertItem = [this] (int track, int item)
+    {
+        later ([this, track, item] { strips[(size_t) track]->runInsertItem (item); });
+    };
+    services.rename = [this] (int track, const std::string& name)
+    {
+        later ([this, track, name]
+        {
+            const auto previous = sessionRef.track (track).name;
+            if (name == previous) return;
+            auto& undo = engineRef.getUndoManager();
+            undo.beginNewTransaction ("Track name");
+            undo.perform (new ParamEditAction ([&s = sessionRef, track, name] { s.track (track).name = name; },
+                                               [&s = sessionRef, track, previous] { s.track (track).name = previous; }));
+        });
+    };
+    services.colour = [this] (int track, std::uint32_t argb)
+    {
+        later ([this, track, argb] { strips[(size_t) track]->applyTrackColour (argb); });
+    };
+    services.clone = [this] (int source, int destination)
+    {
+        later ([this, source, destination] { strips[(size_t) source]->cloneTo (destination); });
+    };
+    return services;
+}
+
+void ConsoleView::later (std::function<void()> work)
+{
+    dusk::callAsync ([guard = std::weak_ptr<char> (alive), work = std::move (work)]
+    {
+        if (! guard.expired()) work();
+    });
 }
 
 void ConsoleView::syncSurface()

@@ -336,6 +336,8 @@ public:
     // names it, after focusing its window as a press there does. False when no
     // such panel is open or it reports no such control.
     virtual bool panelClick (const std::string& logTag, const std::string& control) = 0;
+    // The same with the right button, pressed and released there.
+    virtual bool panelRightClick (const std::string& logTag, const std::string& control) = 0;
     // 1 while that panel's window is open and shown, 0 while it is open and hidden,
     // -1 while none is open.
     virtual int panelShown (const std::string& logTag) const = 0;

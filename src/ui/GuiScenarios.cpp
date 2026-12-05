@@ -1218,6 +1218,18 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) logTag; (void) control; return false;
        #endif
     }
+    bool panelRightClick (const std::string& logTag, const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        using Window = imgui::DuskPanelWindow;
+        auto* window = Window::openForScenario (logTag);
+        return window != nullptr && window->focusForScenario()
+            && window->pointerControlForScenario (control, 0.5f, true, Window::scenarioRightButton)
+            && window->pointerControlForScenario (control, 0.5f, false, Window::scenarioRightButton);
+       #else
+        (void) logTag; (void) control; return false;
+       #endif
+    }
     int panelShown (const std::string& logTag) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI

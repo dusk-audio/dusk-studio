@@ -405,6 +405,65 @@ App-side `DuskPanelWindow` extensions (H1): `frameFloor()`, `setShown()` through
 `setEmbeddedVisible`, keep-at-bottom, a semantics and rectangle hook for
 scenarios, and capture of a rectangle of the next frame.
 
+### 4.5 Strip sections (V1)
+
+`console/ChannelStripView` draws what every channel strip carries: the body,
+the name and group chip, I/O, IN, ARM, PRINT, the insert slot and its LED, M,
+S, phase, the bus assigns, the automation label, pan, the fader and its
+readout, the meter and the peak readout, and the strip-body menu. It leaves
+three slots, which V2 to V4 fill with a `StripSection`:
+
+| Slot | Chunk | The section owns these `ChannelLayout` rectangles |
+|---|---|---|
+| `StripSlot::eq` | V2 | `eqArea` or `eqCompactPill`, and every `eq*`, `hpf*` and `lpf*` rectangle |
+| `StripSlot::comp` | V3 | `compArea` or `compCompactPill`, `compMeter` and `grColumn` |
+| `StripSlot::sends` | V4 | `auxRow` or `auxCompactPill`, `auxIndex`, `auxKnob` and `auxValue` |
+
+An empty slot draws a labelled placeholder in its section's colours and takes
+no input. A chunk installs its section in the `ConsoleSurface` constructor
+through `strip(track).setSection(slot, ...)`.
+
+The contract a section keeps:
+
+- **Layout.** The strip calls `layoutChannel` once a frame. A section with view
+  state that changes the layout (the EQ's graph and expanded flags, the compact
+  band) writes it in `layoutInput`; the strip fills the rest from the session
+  and the model.
+- **Drawing.** `draw(StripContext&)` draws only inside the section's own
+  rectangles. Layout rectangles are strip-local design pixels;
+  `strip.topLeft()` and `strip.bottomRight()` turn them into window pixels and
+  `strip.ctx().s()` scales a size. ImGui ids are already under the track's
+  `PushID`, so they need to be unique only within the strip.
+- **Registry.** Every control drawn is recorded with `strip.note(control, r)`,
+  where `control` is the `ConsoleSemantics` id without its `track.N.` prefix.
+  Scenarios and accessibility find controls there and nowhere else.
+- **Input.** Writes go through `strip.frame.controller.submit`: automated
+  controls (the aux sends) as `Command::setControlOf` bracketed by
+  `Gesture::begin` and `Gesture::end`, so Touch, `faderTouched` and group
+  anchors behave as for the JUCE strip; everything else as
+  `Command::setParameterOf`. A section takes no input while
+  `strip.frame.interactive` is false, and an automated control takes none while
+  `strip.readLocked` is set. Nothing in a section writes a session atomic
+  directly.
+- **Menus.** A section builds a `dusk::MenuModel` whose items carry their
+  actions and hands it to `strip.showMenu()`, which opens it through P1's
+  native context menu at the pointer and keeps the strip-body menu from also
+  opening. Learn entries come from `menus::learnMenu`. No section draws a popup
+  of its own.
+- **Borrowed features.** A section that needs something still on the JUCE
+  strip (an editor, a picker, a value text from the engine) adds a field to
+  `StripServices`, which the host fills; the view never calls into JUCE.
+- **Stamp.** `stamp()` folds in everything the section shows that the strip's
+  own stamp does not. It runs between frames, so it reads the session and the
+  model only.
+- **Keyboard and session.** A section with a text field returns true from
+  `capturesKeyboard()` while it is being typed into, so the console forwards no
+  shortcuts. `sessionReplaced()` drops any value being typed and any held drag.
+
+`tests/imgui_console_strip.cpp` draws one strip headlessly and checks the
+registry, the controller writes, READ, the covered state, the menus and a
+filled slot; a section's own test follows it.
+
 ## 5. Session names and colours (D6)
 
 The native views read the session without JUCE, so names and colours leave JUCE
@@ -616,7 +675,7 @@ docs. Everything stays behind `DUSKSTUDIO_NATIVE_CONSOLE` until cutover.
 
 | Chunk | Scope |
 |---|---|
-| V1 | `console/ChannelStripView.{h,cpp}`; `console/ConsoleMenus.{h,cpp}` (popup renderer; strip, colour, clone, group, insert, automation and learn menus); `tests/imgui_console_strip.cpp` (headless draw list plus registry, as `imgui_mastering_views.cpp` does) |
+| V1 | `console/ChannelStripView.{h,cpp}`; `console/ConsoleMenus.{h,cpp}` (strip, colour, clone, group, insert, automation and learn menus as `dusk::MenuModel`, shown through P1's native context menu); the section slots of 4.5; `tests/imgui_console_strip.cpp` (headless draw list plus registry, as `imgui_mastering_views.cpp` does) |
 | V2 | `console/EqSection.{h,cpp}` with a test, replacing the legend rasters |
 | V3 | `console/CompSection.{h,cpp}` with a test; the Opto, FET, VCA and Bus faces (#1060); the mockup capture set |
 | V4 | `console/SendsSection.{h,cpp}`, `imgui/AuxSendsView.{h,cpp}` |

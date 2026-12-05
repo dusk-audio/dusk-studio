@@ -20,6 +20,7 @@
 #include "LevelMeterDraw.h"
 #include "ChannelEqResponse.h"
 #include "RepaintGate.h"
+#include "console/StripServices.h"
 #include "../session/Session.h"
 #include "../foundation/MessageThread.h"
 
@@ -488,7 +489,6 @@ private:
     void showTrackMode (int mode);
     void refreshInputSelectorVisibility();
     void showColourMenu();
-    void applyTrackColour (std::uint32_t argb);
     void setCompMode (int modeIndex);
     // Cheap: button text + illumination. Called every tick + after any
     // compMode / compEnabled mutation.
@@ -667,6 +667,17 @@ public:
     // and a plug-in editor's own window can stay open while its strip is on
     // another page or behind another stage.
     void refreshPluginSlotButton();
+
+    // The native console shows these controls and runs them through this strip
+    // until they have native panels of their own: what they read now, a press on
+    // one of them, and an insert menu item by its ConsoleMenus id.
+    console::StripResidue residueForConsole() const;
+    bool pressForConsole (console::StripPress press);
+    void runInsertItem (int item);
+    // Undoable as "Track colour" and "Clone track"; a refused clone raises its alert.
+    void applyTrackColour (std::uint32_t argb);
+    void cloneTo (int destination);
+
     // False when no panel took the request: the unit opened its own plug-in editor,
     // which captureBuiltinPluginEditor reads back, or nothing opened.
     bool openBuiltinEditorForCapture (const std::string& capturePath);

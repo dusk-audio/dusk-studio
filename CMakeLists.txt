@@ -1132,10 +1132,12 @@ set(DUSK_CONSOLE_SOURCES
     src/ui/console/StripLayout.cpp
     src/ui/console/ConsoleParameters.cpp
     src/ui/console/ConsoleSemantics.cpp
-    src/ui/console/ValueText.cpp)
+    src/ui/console/ValueText.cpp
+    src/ui/console/ConsoleMenus.cpp)
 if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     list(APPEND DUSK_CONSOLE_SOURCES
-        src/ui/console/ConsoleSurface.cpp)
+        src/ui/console/ConsoleSurface.cpp
+        src/ui/console/ChannelStripView.cpp)
 endif()
 target_sources(DuskStudio PRIVATE ${DUSK_CONSOLE_SOURCES})
 

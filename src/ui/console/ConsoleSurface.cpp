@@ -1,5 +1,7 @@
 #include "ConsoleSurface.h"
 
+#include "../../foundation/MessageThread.h"
+
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -27,7 +29,26 @@ int coverStep (float alpha) noexcept
 }
 } // namespace
 
-ConsoleSurface::ConsoleSurface (const ConsoleModel& m, const ShellServices& s) : model (m), shell (s) {}
+ConsoleSurface::ConsoleSurface (Session& se, const ConsoleModel& m, ConsoleController& c, const StripServices& st,
+                                const ShellServices& sh)
+    : session (se), model (m), controller (c), stripServices (st), shell (sh)
+{
+    channelStrips.reserve (SessionLayout::kNumTracks);
+    for (int t = 0; t < SessionLayout::kNumTracks; ++t)
+        channelStrips.emplace_back (t);
+}
+
+bool ConsoleSurface::capturesKeyboard() const
+{
+    return std::any_of (channelStrips.begin(), channelStrips.end(),
+                        [] (const ChannelStripView& strip) { return strip.capturesKeyboard(); });
+}
+
+void ConsoleSurface::sessionReplaced()
+{
+    for (auto& strip : channelStrips)
+        strip.sessionReplaced();
+}
 
 ImVec2 ConsoleSurface::preferredSize() const
 {
@@ -49,7 +70,16 @@ std::optional<std::uint64_t> ConsoleSurface::liveStamp()
     const auto input = framesInput();
     imgui::StampHash hash;
     hash.add (input.width).add (input.height).add (input.page).add (input.showAll)
-        .add (model.focusedStrip()).add (model.compact()).add (model.mixing).add (coverStep (coverDim()));
+        .add (model.focusedStrip()).add (model.compact()).add (model.userCompact).add (model.mixing)
+        .add (coverStep (coverDim()));
+    const auto shownFrames = layoutConsoleFrames (input);
+    for (int t = 0; t < SessionLayout::kNumTracks; ++t)
+        if (shownFrames.shown[(size_t) t])
+        {
+            const auto residue = stripServices.residue ? stripServices.residue (t) : StripResidue {};
+            hash.add (t);
+            channelStrips[(size_t) t].stamp (hash, session, model, residue);
+        }
     return hash.value;
 }
 
@@ -63,6 +93,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     origin = at;
     size = bounds;
     scale = std::max (0.01f, ctx.scale);
+    const bool typing = capturesKeyboard();
     frames = layoutConsoleFrames (framesInput());
 
     auto* dl = ctx.dl;
@@ -77,12 +108,22 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
         dl->AddRect ({ min.x + inset, min.y + inset }, { max.x - inset, max.y - inset }, rgba (kStripEdge),
                      ctx.s (4.0f), 0, ctx.s (1.0f));
     };
-    for (int t = 0; t < SessionLayout::kNumTracks; ++t)
-        if (frames.shown[(size_t) t])
-            plate (frames.channel[(size_t) t]);
     for (const auto& bus : frames.bus)
         plate (bus);
     plate (frames.master);
+
+    drawn.clear();
+    const float dim = coverDim();
+    ctx.entry = &entry;
+    ConsoleFrame frame { ctx, session, model, controller, stripServices, shell.showMenu, drawn, at, scale, dim <= 0.0f,
+                         [this, guard = std::weak_ptr<char> (alive)] (int track)
+                         {
+                             if (! guard.expired()) channelStrips[(size_t) track].startRename (session);
+                         } };
+    for (int t = 0; t < SessionLayout::kNumTracks; ++t)
+        if (frames.shown[(size_t) t])
+            channelStrips[(size_t) t].draw (frame, frames.channel[(size_t) t]);
+    DuskWidgets::drawDragBubble (ctx);
 
     const int focused = model.focusedStrip();
     if (focused >= 0 && focused < SessionLayout::kNumTracks && frames.shown[(size_t) focused])
@@ -93,10 +134,11 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
         dl->AddRect (min, max, rgba (kFocusRing), ctx.s (4.0f), 0, ctx.s (2.0f));
     }
 
-    if (const float dim = coverDim(); dim > 0.0f)
+    if (dim > 0.0f)
         dl->AddRectFilled (at, { at.x + bounds.x, at.y + bounds.y }, rgba (0xff000000, dim));
 
-    if (shell.forwardKey)
+    // Keys typed into a field are the field's, the one that commits it included.
+    if (shell.forwardKey && ! typing && ! capturesKeyboard())
         for (const auto& description : imgui::pressedShellKeys())
             shell.forwardKey (description);
 }
@@ -105,6 +147,7 @@ std::optional<Rect> ConsoleSurface::frameFor (const std::string& control) const
 {
     try
     {
+        if (const auto found = drawn.find (control); found != drawn.end()) return found->second;
         if (control == "master") return frames.master;
         if (control.rfind ("bus:", 0) == 0)
         {
@@ -139,7 +182,11 @@ bool ConsoleSurface::controlRectForScenario (const std::string& control, ImVec2&
     return true;
 }
 
-ConsoleSurfaceHost::ConsoleSurfaceHost (const ConsoleModel& m, ShellServices s) : model (m), shell (std::move (s)) {}
+ConsoleSurfaceHost::ConsoleSurfaceHost (Session& se, const ConsoleModel& m, ConsoleController& c, StripServices st,
+                                        ShellServices sh)
+    : session (se), model (m), controller (c), strips (std::move (st)), shell (std::move (sh))
+{
+}
 
 ConsoleSurfaceHost::~ConsoleSurfaceHost() = default;
 
@@ -187,13 +234,18 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
     callbacks.pressed = [this]
     {
         if (shell.pressed) shell.pressed();
-        if (shell.returnFocus && (surface == nullptr || ! surface->capturesKeyboard()))
-            shell.returnFocus();
+        // Decided later than the press: a double-click on a name opens its field in
+        // the frame that draws the press, and the field keeps the keyboard.
+        dusk::callAsync ([this, alive = std::weak_ptr<char> (alive)]
+        {
+            if (alive.expired() || surface == nullptr || ! shell.returnFocus) return;
+            if (! surface->capturesKeyboard()) shell.returnFocus();
+        });
     };
     const auto geometry = callbacks.geometry();
     window->setCallbacks (std::move (callbacks));
 
-    auto view = std::make_unique<ConsoleSurface> (model, shell);
+    auto view = std::make_unique<ConsoleSurface> (session, model, controller, strips, shell);
     surface = view.get();
     window->setView (std::move (view));
     latch.opening (live);

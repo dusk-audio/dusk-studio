@@ -1,6 +1,7 @@
 #include "../GuiScenarioSupport.h"
 #include "../../console/ShellServices.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -85,10 +86,75 @@ std::optional<ScenarioResult> runNativeConsoleSkeleton (GuiHost& host, ScenarioC
    #endif
 }
 
+bool menuHas (const GuiHost& host, const std::string& text)
+{
+    const auto items = host.contextMenuItems();
+    return std::find (items.begin(), items.end(), text) != items.end();
+}
+
+std::optional<ScenarioResult> runNativeConsoleStripMenu (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+
+    auto& group = ctx.session().track (0).strip.faderGroupId;
+    ctx.keep (group);
+    group.store (0);
+    ctx.cleanup ([&host, tapeTrack = host.tapeSelectedTrack(), strip = host.consoleFocusedStrip()]
+    {
+        drainModals (host);
+        host.restoreTrackFocus (tapeTrack, strip);
+    });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelRightClick ("console", "track.0.name"), "the console has no name on track 1");
+    }, [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; },
+       "the native console never opened and drew" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.contextMenuNative(), "the strip menu was not drawn natively");
+        ctx.expect (host.panelShown ("console") == 1, "the console stepped aside for its own menu");
+        ctx.expect (menuHas (host, "Clone to track..."), "the strip menu has no Clone to track...");
+        ctx.expect (host.clickContextMenuItem ("Fader group..."), "the strip menu has no Fader group...");
+    }, [&host] { return menuHas (host, "Rename track..."); },
+       "a right-click on the strip name opened no strip menu" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickContextMenuItem ("Group 2"), "Group 2 could not be picked");
+    }, [&host] { return menuHas (host, "Group 2"); },
+       "the Fader group submenu did not open" });
+
+    steps->push_back ({ 0, [] {}, [&host, &group]
+    {
+        return group.load (std::memory_order_relaxed) == 2 && host.contextMenuItems().empty();
+    }, "picking Group 2 did not put track 1 in fader group 2 and close the menu" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 const ScenarioRegistrar nativeConsoleSkeleton { Scenario {
     "gui.native_console_skeleton", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleSkeleton (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleStripMenu { Scenario {
+    "gui.native_console_strip_menu", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleStripMenu (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

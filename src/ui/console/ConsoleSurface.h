@@ -1,8 +1,11 @@
 #pragma once
 
+#include "ChannelStripView.h"
+#include "ConsoleController.h"
 #include "ConsoleModel.h"
 #include "ShellServices.h"
 #include "StripLayout.h"
+#include "StripServices.h"
 #include "../NativeEmbeddedParent.h"
 #include "../imgui/DuskPanelWindow.h"
 
@@ -11,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace duskstudio::console
 {
@@ -19,7 +23,8 @@ namespace duskstudio::console
 class ConsoleSurface final : public imgui::DuskPanelView
 {
 public:
-    ConsoleSurface (const ConsoleModel& model, const ShellServices& shell);
+    ConsoleSurface (Session& session, const ConsoleModel& model, ConsoleController& controller,
+                    const StripServices& strips, const ShellServices& shell);
 
     ImVec2 preferredSize() const override;
     bool wantsPlate() const override { return false; }
@@ -30,8 +35,14 @@ public:
     // The stamp folds in everything the console draws.
     std::chrono::milliseconds frameFloor() const override { return std::chrono::milliseconds (1000); }
     void draw (DuskWidgets::Context& ctx, ImVec2 origin, ImVec2 size) override;
+    bool capturesKeyboard() const override;
+    void sessionReplaced() override;
 
-    // "strip:<track>", "bus:<index>" or "master", while the console shows it.
+    ChannelStripView& strip (int track) { return channelStrips[(size_t) track]; }
+
+    // "strip:<track>", "bus:<index>" or "master", while the console shows it, or
+    // a control by its ConsoleSemantics id ("track.3.fader") where the last frame
+    // drew it.
     bool controlPointForScenario (const std::string& control, ImVec2& point, float position) const override;
     bool controlRectForScenario (const std::string& control, ImVec2& min, ImVec2& max) const override;
 
@@ -41,11 +52,18 @@ private:
     ImVec2 toWindow (float x, float y) const;
     float coverDim() const;
 
+    Session& session;
     const ConsoleModel& model;
+    ConsoleController& controller;
+    const StripServices& stripServices;
     const ShellServices& shell;
     ImVec2 origin {}, size {};
     float scale = 1.0f;
     ConsoleFrames frames;
+    std::vector<ChannelStripView> channelStrips;
+    ControlBounds drawn;
+    DuskWidgets::EntryState entry;
+    std::shared_ptr<char> alive = std::make_shared<char>();
 };
 
 // Keeps the console's window open on the shell's native parent for as long as it
@@ -55,7 +73,8 @@ private:
 class ConsoleSurfaceHost final
 {
 public:
-    ConsoleSurfaceHost (const ConsoleModel& model, ShellServices shell);
+    ConsoleSurfaceHost (Session& session, const ConsoleModel& model, ConsoleController& controller,
+                        StripServices strips, ShellServices shell);
     ~ConsoleSurfaceHost();
 
     ConsoleSurfaceHost (const ConsoleSurfaceHost&) = delete;
@@ -66,11 +85,15 @@ public:
 private:
     void open (std::uintptr_t parent, const platform::NativeEmbeddedParent& live);
 
+    Session& session;
     const ConsoleModel& model;
+    ConsoleController& controller;
+    StripServices strips;
     ShellServices shell;
     platform::EmbeddedChildLatch latch;
     bool closing = false;
     ConsoleSurface* surface = nullptr;
+    std::shared_ptr<char> alive = std::make_shared<char>();
     // Last, so it goes first: its callbacks reach the members above.
     std::unique_ptr<imgui::DuskPanelWindow> window;
 };

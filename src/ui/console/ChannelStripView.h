@@ -1,0 +1,153 @@
+#pragma once
+
+#include "ConsoleController.h"
+#include "ConsoleModel.h"
+#include "StripLayout.h"
+#include "StripServices.h"
+#include "../imgui/DuskPanelWindow.h"
+#include "../../foundation/MenuModel.h"
+
+#include <DuskWidgets.hpp>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+
+// One channel strip of the native console: its body, its name and the controls
+// every strip carries, with three slots the EQ, COMP and AUX sections fill. The
+// slot contract is in docs/dejuce/g3-console.md, section 4.5.
+namespace duskstudio::console
+{
+// Where the last frame drew each control, by its ConsoleSemantics id, in console
+// design pixels.
+using ControlBounds = std::unordered_map<std::string, Rect>;
+
+// What one frame of the console draws every strip with.
+struct ConsoleFrame
+{
+    DuskWidgets::Context& ctx;
+    Session& session;
+    const ConsoleModel& model;
+    ConsoleController& controller;
+    const StripServices& services;
+    // Opens a menu at a point in console design pixels. Called from inside the
+    // frame, so it must defer opening the window.
+    std::function<void (dusk::MenuModel menu, float x, float y)> showMenu;
+    ControlBounds& bounds;
+    ImVec2 origin {};   // where console design pixel (0, 0) sits, in window pixels
+    float scale = 1.0f; // window pixels per design pixel
+    bool interactive = true; // false while a surface covers the console
+    // Opens a strip's name for typing from a menu, which can outlive the frame.
+    std::function<void (int track)> rename;
+
+    ImVec2 toWindow (float x, float y) const noexcept { return { origin.x + x * scale, origin.y + y * scale }; }
+    // The pointer, in console design pixels.
+    ImVec2 pointer() const;
+};
+
+// One strip being drawn: the frame, the strip's place in the console, and its
+// layout, which a section reads its own rectangles from.
+struct StripContext
+{
+    ConsoleFrame& frame;
+    int track = 0;
+    Rect area;              // the strip, in console design pixels
+    const ChannelLayout& layout;
+    const StripResidue& residue;
+    // READ plays the lanes, so the controls they drive do not take input.
+    bool readLocked = false;
+    // A control asked for its menu this frame, so the body's must not follow.
+    mutable bool menuShown = false;
+
+    DuskWidgets::Context& ctx() const noexcept { return frame.ctx; }
+    // A rectangle of the layout, which is strip-local, in console design pixels.
+    Rect inConsole (const Rect& r) const noexcept { return { area.x + r.x, area.y + r.y, r.w, r.h }; }
+    ImVec2 topLeft (const Rect& r) const noexcept;
+    ImVec2 bottomRight (const Rect& r) const noexcept;
+    // Records where the control went, for scenarios and accessibility.
+    void note (const std::string& control, const Rect& r) const;
+    std::string id (const std::string& control) const;
+    void showMenu (dusk::MenuModel menu) const;
+};
+
+enum class StripSlot
+{
+    eq,    // eqArea or eqCompactPill, and every eq*, hpf* and lpf* rectangle
+    comp,  // compArea or compCompactPill, compMeter and grColumn
+    sends, // auxRow or auxCompactPill, auxIndex, auxKnob and auxValue
+    count
+};
+
+// What fills a slot. A section draws only inside its own rectangles, takes its
+// input through the console controller, and keeps whatever view state it has
+// (an open graph, the compact band) itself.
+class StripSection
+{
+public:
+    virtual ~StripSection() = default;
+
+    // The layout inputs the section owns: the EQ's graph and expanded flags and
+    // its compact band.
+    virtual void layoutInput (ChannelLayoutInput&) const {}
+
+    virtual void draw (StripContext& strip) = 0;
+
+    // Everything draw() shows that the strip's own stamp does not fold in. Read
+    // between frames, so from the session and the model alone.
+    virtual void stamp (imgui::StampHash&, const Session&, const ConsoleModel&, int /*track*/) const {}
+
+    // A text field of the section is being typed into.
+    virtual bool capturesKeyboard() const { return false; }
+
+    // Another session replaced the one shown: drop a value being typed.
+    virtual void sessionReplaced() {}
+};
+
+class ChannelStripView
+{
+public:
+    explicit ChannelStripView (int track);
+
+    void setSection (StripSlot slot, std::unique_ptr<StripSection> section);
+    StripSection* section (StripSlot slot) const noexcept;
+
+    // The strip in `area`, console design pixels.
+    void draw (ConsoleFrame& frame, const Rect& area);
+
+    // Folds in everything draw() shows.
+    void stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model,
+                const StripResidue& residue) const;
+
+    // Opens the name for typing, as a double-click on it does.
+    void startRename (const Session& session);
+    bool capturesKeyboard() const noexcept;
+    void sessionReplaced();
+
+    ChannelLayout layoutFor (const Session& session, const ConsoleModel& model, const Rect& area) const;
+
+private:
+    void drawBody (StripContext& strip);
+    void drawName (StripContext& strip);
+    void drawRecordControls (StripContext& strip);
+    void drawInsert (StripContext& strip);
+    void drawSwitches (StripContext& strip);
+    void drawPanAndFader (StripContext& strip);
+    void drawMeter (StripContext& strip);
+    void drawSlot (StripContext& strip, StripSlot slot);
+    void openStripMenu (StripContext& strip);
+    void openLearnMenu (StripContext& strip, int target);
+    void sendControl (StripContext& strip, AutomationParam control, Gesture gesture, float amount) const;
+    void sendParameter (StripContext& strip, Parameter::Kind kind, int sub, float amount) const;
+
+    int track = 0;
+    std::array<std::unique_ptr<StripSection>, (size_t) StripSlot::count> sections;
+
+    bool renaming = false, renameFocus = false;
+    std::array<char, 256> nameBuffer {};
+
+    bool faderHeld = false, panHeld = false;
+};
+} // namespace duskstudio::console
