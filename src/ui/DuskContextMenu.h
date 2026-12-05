@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../foundation/MenuModel.h"
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,9 +44,11 @@ class NativeChildHost;
 
 // A menu built as data, for a native child the window hosts (the console): opened at
 // a point in `owner`'s own coordinates. The child stays up behind the menu and dims
-// itself, where every other menu hides the native surfaces under it.
+// itself, where every other menu hides the native surfaces under it. Where the menu
+// does not fit below the point it opens above it, its bottom at `bottomAbove` when
+// given, so a list dropped from a box opens above the whole box rather than over it.
 void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y,
-                      std::function<void (int)> onResult = {});
+                      std::function<void (int)> onResult = {}, std::optional<int> bottomAbove = std::nullopt);
 
 // Closes the open menu, as a click outside it does. False when none is open.
 bool dismissContextMenu();

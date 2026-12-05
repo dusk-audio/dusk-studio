@@ -6,6 +6,8 @@
 #include "NativeEditorEmbedScale.h"
 #include "PlatformWindowing.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "DuskContextMenu.h"
+ #include "a11y/AccessibilityBridge.h"
  #include "imgui/MiniTimelineView.h"
 #endif
 
@@ -95,6 +97,130 @@ void NativeChildHost::showShellTooltip (const std::string& text, float x, float 
     tooltip->toFront (false);
     tooltip->repaint();
 }
+
+#if DUSKSTUDIO_HAS_NATIVE_UI
+namespace
+{
+// Where a dialog's child goes, which also sets the scale its accessibility tree reports
+// bounds at.
+imgui::DuskPanelWindow::Geometry childGeometry (const NativeDialogBody& body, imgui::DuskPanelWindow& window)
+{
+    auto* top = body.getTopLevelComponent();
+    if (top == nullptr || ! body.isShowing())
+        return {};
+    const auto child = embedscale::childGeometryFor (*top, top->getLocalArea (&body, body.getLocalBounds()));
+    window.accessibility().setScaleFactor (child.scale);
+    return { child.x, child.y, child.width, child.height, child.scale };
+}
+} // namespace
+#endif
+
+#if DUSKSTUDIO_HAS_NATIVE_UI
+NativeDialogBody::NativeDialogBody (Spec shown, std::unique_ptr<imgui::DuskPanelView> view)
+    : spec (std::move (shown)),
+      window (std::make_unique<imgui::DuskPanelWindow> (spec.className, spec.logTag, spec.title))
+{
+    setWantsKeyboardFocus (true);
+    proxy.onVisibilityChanged = [this]
+    {
+        if (window != nullptr)
+            window->setShown (proxy.isVisible());
+    };
+    addAndMakeVisible (proxy);
+
+    window->setShellKeys (imgui::PanelShellKeys::dialog);
+    window->accessibility().setTitle (spec.title);
+    const auto alivePanel = alive;
+    const auto dismiss = [this, alivePanel]
+    {
+        dusk::callAsync ([this, alivePanel]
+        {
+            if (*alivePanel && spec.dismissed)
+                spec.dismissed();
+        });
+    };
+    imgui::DuskPanelWindow::Callbacks callbacks;
+    callbacks.dismissed = dismiss;
+    callbacks.closed = dismiss;
+    callbacks.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
+    callbacks.geometry = [this]
+    {
+        return window != nullptr ? childGeometry (*this, *window) : imgui::DuskPanelWindow::Geometry {};
+    };
+    window->setCallbacks (std::move (callbacks));
+    window->setView (std::move (view));
+    followView();
+}
+
+NativeDialogBody::~NativeDialogBody()
+{
+    *alive = false;
+    imgui::DuskPanelWindow::retire (std::move (window));
+}
+
+void NativeDialogBody::parentHierarchyChanged()
+{
+    if (getParentComponent() == nullptr && window != nullptr)
+    {
+        *alive = false;
+        imgui::DuskPanelWindow::retire (std::move (window));
+    }
+}
+
+void NativeDialogBody::resized() { proxy.setBounds (getLocalBounds()); }
+
+bool NativeDialogBody::present()
+{
+    auto* top = getTopLevelComponent();
+    const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : 0;
+    if (parent == 0 || window == nullptr)
+        return false;
+    if (! window->open (parent, childGeometry (*this, *window)))
+        return false;
+    // The scenario step after the one that opened the dialog waits for its first frames.
+    window->expectInputForScenario();
+    return true;
+}
+
+std::string NativeDialogBody::openFailure() const
+{
+    return window != nullptr ? window->lastOpenFailure() : std::string {};
+}
+
+bool NativeDialogBody::followView()
+{
+    if (window == nullptr)
+        return false;
+    const auto plate = window->plateSize();
+    if (plate.width == getWidth() && plate.height == getHeight())
+        return false;
+    setSize (plate.width, plate.height);
+    return true;
+}
+
+imgui::DuskPanelWindow* NativeDialogBody::nativeWindow() const noexcept
+{
+    return window != nullptr && window->isOpen() ? window.get() : nullptr;
+}
+
+a11y::AccessibilityBridge& NativeDialogBody::accessibility() { return window->accessibility(); }
+
+void NativeDialogBody::dropList (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> onResult)
+{
+    showContextMenu (std::move (menu), *this, x, boxBottom + 2, std::move (onResult), boxTop - 2);
+}
+
+bool NativeDialogBody::takeKey (const std::string& description, std::uint32_t character)
+{
+    auto* open = nativeWindow();
+    if (open == nullptr)
+        return false;
+    if (! open->offerShellKey (description, character) && ! open->takeKeptKey (description, character))
+        return false;
+    open->expectInputForScenario();
+    return true;
+}
+#endif
 
 MiniTimelineStrip::MiniTimelineStrip (Session& s, AudioEngine& e) : session (s), engine (e)
 {

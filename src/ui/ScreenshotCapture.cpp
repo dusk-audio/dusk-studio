@@ -384,27 +384,6 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
     resized();
     settle (200);
 
-    // I/O config popup (three mode variants). The popup borrows a strip's
-    // live combos, so drive it through a real strip and snapshot the modal
-    // body. Restored to mono afterwards.
-    if (consoleView != nullptr)
-    {
-        if (auto* s0 = consoleView->getStripComponent (0))
-        {
-            const char* ioNames[3] = { "io-01-input-config-mono.png",
-                                       "io-02-input-config-stereo.png",
-                                       "io-03-input-config-midi.png" };
-            for (int m = 0; m < 3; ++m)
-            {
-                if (auto* body = s0->openIoConfigPopupForCapture (m))
-                    snapshotComponent (body, outDir, ioNames[m], 200);
-                s0->closeIoConfigPopupForCapture();
-            }
-            s0->openIoConfigPopupForCapture (0);
-            s0->closeIoConfigPopupForCapture();
-        }
-    }
-
     // Modal panels (standalone, snapshot directly)
     auto modalShot = [&] (juce::Component& m, int w, int h, const juce::String& name, int settleMs)
     {
@@ -903,6 +882,31 @@ void MainComponent::captureNativePanels (std::string outDir)
                       [&self] (const std::string& path) { return self.openVirtualKeyboardForCapture (path); });
     } });
     steps->push_back ({ 1500, [] (MainComponent& self) { self.closeVirtualKeyboard(); } });
+    // The input settings in each mode, drawn by a native child of strip 1, which is
+    // put back to mono afterwards.
+    static constexpr const char* kIoFigures[] { "io-01-input-config-mono", "io-02-input-config-stereo",
+                                                "io-03-input-config-midi" };
+    for (int mode = 0; mode < 3; ++mode)
+    {
+        const std::string figure = kIoFigures[mode];
+        steps->push_back ({ 400, [outDir, awaited, mode, figure] (MainComponent& self)
+        {
+            auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
+            if (strip0 == nullptr || ! strip0->openIoConfigPopupForCapture (mode))
+                return;
+            requestFrame (*awaited, outDir, figure, "the input settings",
+                          [strip0] (const std::string& path) { return strip0->captureIoConfigPopup (path); });
+        } });
+        steps->push_back ({ 1000, [mode] (MainComponent& self)
+        {
+            if (auto* strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr)
+            {
+                strip0->closeIoConfigPopupForCapture();
+                if (mode == 2)
+                    strip0->chooseTrackModeForScenario (0);
+            }
+        } });
+    }
     steps->push_back ({ 400, [outDir, awaited] (MainComponent& self)
     {
         requestFrame (*awaited, outDir, "qg-02-audio-settings", "the audio settings panel",

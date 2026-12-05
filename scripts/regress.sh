@@ -400,7 +400,7 @@ if [[ "$TARGET" == prepush ]]; then
         -o -name 'duskstudio-gnome-drop.*' -o -name 'duskstudio-native-activation.*' \
         -o -name 'duskstudio-native-gui.*' -o -name 'duskstudio-gnome-native-embed.*' \
         -o -name 'duskstudio-native-mastering-lists.*' -o -name 'duskstudio-native-context-menu.*' -o -name 'duskstudio-native-alerts.*' \
-        -o -name 'duskstudio-native-console-editors.*' \
+        -o -name 'duskstudio-native-console-editors.*' -o -name 'duskstudio-native-dialogs.*' \
         -o -name 'duskstudio-a11y-probe.*' \) \
         -user "$(id -u)" -mmin +$((7 * 24 * 60)) -print0 \
         | while IFS= read -r -d '' stale; do

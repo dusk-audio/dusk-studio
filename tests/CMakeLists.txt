@@ -330,6 +330,8 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleEditors.cpp
     console_accessibility.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleAccessibility.cpp
+    io_config_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/IoConfigModel.cpp
     ${CMAKE_SOURCE_DIR}/src/session/AutomationRecorder.cpp
     save_target_checks.cpp
     dropped_files_filter.cpp
@@ -519,6 +521,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         imgui_widget_kit.cpp
         imgui_alert_view.cpp
         imgui_context_menu.cpp
+        imgui_io_config_view.cpp
         imgui_console_strip.cpp
         imgui_console_sends.cpp
         imgui_panel_controls.cpp
@@ -528,6 +531,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         ${CMAKE_SOURCE_DIR}/src/ui/AlertLayout.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/AlertView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/ContextMenuView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/IoConfigView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/ChannelStripView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/SendsSection.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/AuxSendsView.cpp

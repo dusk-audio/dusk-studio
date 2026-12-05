@@ -139,9 +139,9 @@ The harness renders the track I/O config popup in all three modes. No
 
 | Filename                        | Manual | Auto | What to capture                                           |
 | ------------------------------- | ------ | ---- | --------------------------------------------------------- |
-| `io-01-input-config-mono.png`   | —      | ✅   | I/O popup, Mono mode: title + Mode / Input captions.      |
-| `io-02-input-config-stereo.png` | —      | ✅   | I/O popup, Stereo mode: Input L / Input R rows.           |
-| `io-03-input-config-midi.png`   | —      | ✅   | I/O popup, MIDI mode: port / channel / out + activity LED.|
+| `io-01-input-config-mono.png`   | —      | ✅   | Input settings, Mono mode: title + Mode / Input rows.      |
+| `io-02-input-config-stereo.png` | —      | ✅   | Input settings, Stereo mode: Input L / Input R rows.      |
+| `io-03-input-config-midi.png`   | —      | ✅   | Input settings, MIDI mode: port / channel / out + Activity lamp.|
 
 ---
 

@@ -11,11 +11,12 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 #include "CompMeterStrip.h"
 #include "SplitModuleButton.h"
 #include "EmbeddedModal.h"
 #include "imgui/CompEditorHost.h"
-#include "DuskComboBox.h"
+#include "IoConfigModel.h"
 #include "NativeEditorOwner.h"
 #include "LevelMeterDraw.h"
 #include "ChannelEqResponse.h"
@@ -74,10 +75,13 @@ public:
     void captureCompEditor (const std::string& capturePath);
     void closeCompEditorForCapture();
 
-    // Screenshot-harness only: force the track into the given mode (0=mono,
-    // 1=stereo, 2=MIDI), open the I/O config popup, and return its body for
-    // snapshotting. Pair with closeIoConfigPopupForCapture().
-    juce::Component* openIoConfigPopupForCapture (int mode);
+    // Screenshot and scenario harness only: put the track in the given mode (0=mono,
+    // 1=stereo, 2=MIDI) as a pick from the dialog would, then open the input
+    // settings. False when the native dialog is not up. Pair with
+    // closeIoConfigPopupForCapture().
+    bool openIoConfigPopupForCapture (int mode);
+    // Writes the open dialog's next frame to a PPM. False when it is not open.
+    bool captureIoConfigPopup (const std::string& capturePath);
     void closeIoConfigPopupForCapture();
 
     // Scenario-harness only: drive the insert's plugin editor without a mouse.
@@ -101,27 +105,27 @@ public:
         return true;
     }
     bool armLitForScenario() const { return armButton.getToggleState(); }
-    bool midiActivityVisibleForScenario() const { return midiActivityLed.isShowing(); }
-    bool midiActivityLitForScenario() const { return midiActivityLed.lit; }
+    // The lamp the input settings draw in MIDI mode, and whether it is lit.
+    bool midiActivityVisibleForScenario() const;
+    bool midiActivityLitForScenario() const { return midiActivityFired; }
     bool meterTimerRunningForScenario() const { return compMeter != nullptr && compMeter->timerRunningForScenario(); }
     bool inputSettingsOpenForScenario() const { return ioConfigModal.isOpen(); }
     void loadBuiltinForScenario (const std::string& id) { loadBuiltinForChannel (id); }
     void clickMonitorForScenario() { monitorButton.triggerClick(); }
     bool instrumentControlsMatchForScenario (int input, bool monitor) const
     {
-        return modeSelector.getSelectedId() == (int) Track::Mode::Midi + 1
-            && midiInputSelector.getSelectedId() == input + 2
+        return shownTrackMode == (int) Track::Mode::Midi
+            && track.midiInputIndex.load (std::memory_order_relaxed) == input
+            && ioConfigButton.getButtonText().toStdString() == ioSummary()
             && monitorButton.getToggleState() == monitor;
     }
     bool modeControlsMatchForScenario (int mode) const
     {
-        const bool tracking = ! mixingMode;
-        const bool midi = mode == (int) Track::Mode::Midi;
-        return modeSelector.getSelectedId() == mode + 1
-            && inputSelector.isVisible() == (tracking && ! midi)
-            && inputSelectorR.isVisible() == (tracking && mode == (int) Track::Mode::Stereo)
-            && midiInputSelector.isVisible() == (tracking && midi);
+        return shownTrackMode == mode && ioConfigButton.isVisible() == ! mixingMode
+            && ioConfigButton.getButtonText().toStdString() == ioSummary();
     }
+    // Sets the mode as a pick from the input settings does, refusals included.
+    void chooseTrackModeForScenario (int mode) { chooseTrackMode (mode); }
     // Scenario-harness only: the mode label and whether the fader takes input.
     std::string autoModeLabelForScenario() const { return autoModeButton.getButtonText().toStdString(); }
     auto faderPointForScenario (bool readout) const { return (readout ? faderValueLabel.getBounds() : faderSlider.getBounds()).getCentre(); }
@@ -159,8 +163,13 @@ public:
     std::string filterTextForScenario (bool highPass);
     // The input meter's bounds in the top-level window, as x, y, width, height.
     std::array<int, 4> inputMeterBoundsForScenario() const;
-    auto* midiSelectorForScenario (int kind)
-    { return kind == 0 ? &midiInputSelector : kind == 1 ? &midiChannelSelector : &midiOutputSelector; }
+    // A press on a row of the open input settings, through the native view.
+    bool clickIoFieldForScenario (ioconfig::Field field);
+    std::string ioFieldTextForScenario (ioconfig::Field field) const { return ioFieldText (field); }
+    // Where a press lands, x then y in the top-level window's pixels: "button" is the
+    // I/O button, "title" the open input settings' title at its left end, clear of a
+    // list, and a row's control name the middle of its box. Empty when not showing.
+    std::vector<int> ioPointForScenario (const std::string& control) const;
     void clickAutoModeForScenario() { autoModeButton.triggerClick(); }
     bool faderEnabledForScenario() const { return faderSlider.isEnabled(); }
     auto insertPointForScenario() const { return pluginSlotButton.getBounds().getCentre(); }
@@ -178,7 +187,7 @@ public:
             ? std::optional { bounds.getCentre() } : std::nullopt;
     }
     std::string insertLabelForScenario() const { return pluginSlotButton.getButtonText().toStdString(); }
-    std::string inputTextForScenario() const { return inputSelector.getText().toStdString(); }
+    std::string inputTextForScenario() const { return ioFieldText (ioconfig::Field::input); }
     const class PluginSlot* pluginSlotForScenario() const noexcept { return &pluginSlot; }
     bool builtinPointerForScenario (const std::string& control, float position, bool pressed);
     void closeBuiltinForScenario() { closeBuiltinEditorPopup(); }
@@ -239,7 +248,7 @@ public:
     bool stageControlsMatchForScenario (bool mixing) const
     {
         if (! isShowing() || mixingMode != mixing) return false;
-        if (ioConfigButton.isShowing() != ! mixing || modeSelector.isShowing() != ! mixing
+        if (ioConfigButton.isShowing() != ! mixing
             || monitorButton.isShowing() != ! mixing || armButton.isShowing() != ! mixing
             || printButton.isShowing() != ! mixing) return false;
         if (compactMode) return auxCompactButton.isShowing();
@@ -254,8 +263,9 @@ private:
     void syncShownView();
     void refreshShownView();
     void forgetPaintedMeter();
-    void rebuildMidiInputDropdown();
-    void rebuildMidiOutputDropdown();
+    // Re-finds each MIDI port the track names by identifier in the engine's current
+    // lists, after a hot-plug or a session load.
+    void resolveMidiPorts();
 
     // Lowest track index sharing this strip's fader group (the group
     // "master" per DP-24 - it gets the filled chip), or -1 if ungrouped.
@@ -432,21 +442,27 @@ private:
     juce::TextButton armButton     { "ARM" };
     juce::TextButton monitorButton { "IN"  };
     juce::TextButton printButton   { "PRINT" };
-    DuskComboBox   modeSelector;          // Mono / Stereo / MIDI
-    DuskComboBox   inputSelector;
-    DuskComboBox   inputSelectorR;
-    DuskComboBox   midiInputSelector;
-    DuskComboBox   midiChannelSelector;
-    DuskComboBox   midiOutputSelector;
 
-    // Compact summary button replacing the inline mode/input/midi rows
-    // (~60 px saved). Opens InputConfigPanel popup; the 6 dropdowns
-    // above live as members so the popup re-parents them on open
-    // without losing wiring / state.
+    // Reads the track's mode and inputs, and opens the input settings dialog.
     juce::TextButton ioConfigButton;
     void openIoConfigPopup();
-    void refreshInputAvailability();
+    void closeIoConfigPopup();
     void refreshIoConfigButton();
+    std::string ioTitle() const;
+    std::string ioFieldText (ioconfig::Field field) const;
+    std::string ioSummary() const;
+    // A click on a row comes with when its button went down, a key or an assistive
+    // technology press without.
+    void pressIoField (std::optional<ioconfig::Field> field,
+                       std::optional<std::chrono::steady_clock::time_point> downAt);
+    void openIoList (ioconfig::Field field);
+    void chooseIoValue (ioconfig::Field field, int id);
+    std::optional<ioconfig::Field> ioListOpen;
+    // The list that last closed without a pick, and when: on X11 the window's watch for
+    // presses outside a menu closes the list before the click on its row reaches the
+    // dialog, which must not open it again.
+    std::optional<ioconfig::Field> ioListDismissed;
+    std::chrono::steady_clock::time_point ioListDismissedAt;
     // PRINT only commits post-effects audio. MIDI tracks render audio
     // at playback time, not at capture, so PRINT is a no-op. Grey out
     // the button + swap the tooltip in MIDI mode. Called from the ctor
@@ -461,16 +477,10 @@ private:
     // pre-fader bool from the session atoms and pushes the formatted
     // text into auxKnobLabels[auxIdx].
     void refreshAuxSendLabel (int auxIdx);
-    // I/O config popup (mode + input routing) hosted as a centred EmbeddedModal.
+    // The input settings dialog (mode and input routing), a native view over a centred
+    // EmbeddedModal stand-in.
     EmbeddedModal ioConfigModal { EmbeddedModal::SafeAcrossTrackMove {} };
-    // Repainted by the 30 Hz timer when engine sets track.midiActivity
-    // (clear-on-read).
-    struct MidiActivityLed : juce::Component
-    {
-        bool lit = false;
-        void paint (juce::Graphics& g) override;
-    };
-    MidiActivityLed midiActivityLed;
+    // What the dialog's MIDI activity lamp shows, from the 30 Hz timer.
     bool midiActivityFired = false;
 
     // PRE/POST toggle per channel-per-aux is auxSendPreFader[i].
@@ -484,12 +494,12 @@ private:
 
     void onHpfKnobChanged();
     void onLpfKnobChanged();
-    void onInputSelectorChanged();
-    void onTrackModeChanged();
-    // The selector, the input rows and everything else that reads the mode, set to
-    // mode without storing it.
+    // A mode picked in the input settings: refused while recording or frozen, and a
+    // plug-in of the other kind unloads.
+    void chooseTrackMode (int mode);
+    // The I/O button, the dialog and everything else that reads the mode, set to mode
+    // without storing it.
     void showTrackMode (int mode);
-    void refreshInputSelectorVisibility();
     void showColourMenu();
     void setCompMode (int modeIndex);
     // Cheap: button text + illumination. Called every tick + after any

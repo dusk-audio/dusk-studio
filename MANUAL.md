@@ -106,7 +106,7 @@ To punch in over a specific section of an already-recorded track, set the punch 
 
 ## Mix
 
-Switch to **MIXING** stage. The input block on each strip collapses into a small `I/O` button, and the aux send knobs replace it. Now you have full visibility of:
+Switch to **MIXING** stage. Each strip's `I/O` button gives way to its aux send knobs. Now you have full visibility of:
 
 - Insert slot (one plugin or one hardware insert per channel).
 - HPF / LPF.
@@ -213,10 +213,9 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 
 | #   | Name             | Description                                                                                                   |
 | --- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| 1   | Mode             | **Mono**, **Stereo**, or **MIDI**.                                                                            |
-| 2   | Input picker     | Audio device input (mono / stereo), or MIDI port (MIDI). `−2: follow track index` matches input N to track N. |
-| 3   | ARM / IN / PRINT&nbsp;·&nbsp;FREEZE | ARM marks for record. IN enables input monitoring. PRINT (empty audio track) commits EQ + comp + insert to the recorded file; once a track has a take — and on MIDI tracks — the button is FREEZE: render to audio + bypass the DSP to save CPU. |
-| 4   | Activity LED     | Blinks green when MIDI arrives on the chosen channel (MIDI mode only).                                        |
+| 1   | I/O button       | The track's mode and inputs. Click it for the input settings: **Mode** (**Mono**, **Stereo** or **MIDI**), then the audio inputs, or the MIDI port, channel and output. **In N (follow)** matches input N to track N. |
+| 2   | ARM / IN / PRINT&nbsp;·&nbsp;FREEZE | ARM marks for record. IN enables input monitoring. PRINT (empty audio track) commits EQ + comp + insert to the recorded file; once a track has a take — and on MIDI tracks — the button is FREEZE: render to audio + bypass the DSP to save CPU. |
+| 3   | Activity lamp    | In a MIDI track's input settings: blinks green when MIDI arrives on the chosen channel.                       |
 
 ## The bus strip
 
@@ -764,15 +763,19 @@ A clone waits for the transport to stop, and a frozen track cannot be cloned or 
 
 ## Input block (RECORDING stage)
 
-This block is visible in the RECORDING stage, alongside a small **I/O** button that opens the same controls as a popup titled with the track name. In the MIXING stage the block and the button give way to the four AUX send knobs — switch back to RECORDING to change a track's inputs. Each row carries an on-screen caption (**Mode**, **Input**, **MIDI port**, **Channel**, **MIDI out**).
+In the RECORDING stage each strip shows a small **I/O** button that reads the track's mode and inputs, for example `Mono In 1 (follow)`, `Stereo In 1 (follow) / In 2 (follow)` or `MIDI Keystation · Ch 3`. Click it to open the track's input settings, a dialog titled with the track name and **Input**, such as **Vox — Input**. It has a row for each setting the mode uses, each with its caption: **Mode**, then **Input** in Mono mode, **Input L** and **Input R** in Stereo mode, or **MIDI port**, **Channel** and **MIDI out** in MIDI mode. The dialog grows or shrinks to the rows the mode you pick uses.
+
+Click a row to open its list, click a choice to pick it, and click the row again to close the list; the current choice has a green dot. Tab moves between the rows, and Return, Up or Down opens the list of the row Tab moved to, or of **Mode** before you press Tab, where Up, Down and Return pick as in any menu. A click elsewhere in the dialog closes an open list. Escape, or a click outside the dialog, closes it. A list taller than the window takes the window's height and scrolls with the mouse wheel or the arrow keys.
+
+In the MIXING stage the button gives way to the four AUX send knobs. Switch back to RECORDING to change a track's inputs.
 
 - **Mode**: **Mono**, **Stereo**, or **MIDI**. Determines whether the track records one audio channel, two audio channels, or MIDI events.
-- **Input** (Mono mode): the audio device input to record from. The default, shown as **In N (follow)** (e.g. `In 1 (follow)` on track 1), means track 1 reads device input 1, track 2 reads device input 2, and so on. Choose a specific input to override, or **None** for no input.
-- **Input L / Input R** (Stereo mode): the left and right device inputs.
+- **Input** (Mono mode): the audio device input to record from. The default, shown as **In N (follow)** (e.g. `In 1 (follow)` on track 1), means track 1 reads device input 1, track 2 reads device input 2, and so on. Choose a specific input, shown as **In N (fixed)**, to override, or **None** for no input. An input the audio device does not have stays in the list, greyed, so a session made on a bigger interface still shows what it was set to.
+- **Input L / Input R** (Stereo mode): the left and right device inputs. **Input R**'s follow choice reads the input after the one **Input L** resolves to.
 - **MIDI port** (MIDI mode): which MIDI input to record from, or **None**.
 - **Channel** (MIDI mode): **Omni** (all 16 channels) or a single channel filter.
 - **MIDI out** (MIDI mode): optional external MIDI output to drive a hardware synth as you play, or **None**.
-- **Activity LED**: blinks green when MIDI arrives on the chosen channel.
+- **Activity** lamp (MIDI mode): at the dialog's top right, blinks green when MIDI arrives on the chosen channel.
 
 A note you are holding ends when the track stops listening to it: choosing another **MIDI port**, setting **Channel** to one the note is not on, turning **IN** off while the transport rolls, or disarming a track that plays the on-screen keyboard sends the track's instrument all notes off. Notes the timeline is holding sound again at once. Opening the channel up to **Omni** leaves held notes alone. The same goes for a plug-in that stops getting the track's MIDI at all: switched to **Mono** or **Stereo** with the plug-in still loaded, it gets all notes off the first time it runs as an effect, or when the track goes back to MIDI if it never ran, and a frozen track's plug-in gets it when you unfreeze. With **IN** on, a loop wrap, a seek or scrub while the transport rolls, and pressing **Play** leave a note you hold, and your sustain pedal, alone, unless a region plays the same key or holds the pedal on the same channel, or more than 48 of the regions' notes and pedals have to end at once (see **Loop recording**); **Stop** ends them. With **IN** off the track stops listening to its input once the transport rolls, so pressing **Play** ends a held note as turning **IN** off does.
 
@@ -1257,11 +1260,11 @@ The recording workflow in Dusk Studio is intentionally simple. There are five st
 
 ## Setting the input
 
-For an audio track, the **Input** dropdown lists every input channel on your audio device, plus the special default `−2: follow track index`. The default makes track 1 read input 1, track 2 read input 2, and so on — useful when you're tracking a band live and you have wired the patch bay one-for-one.
+For an audio track, the **Input** list in the input settings holds **In N (follow)**, **None**, and **In 1 (fixed)** to **In 24 (fixed)**; inputs your audio device does not have are greyed. The default, **In N (follow)**, makes track 1 read input 1, track 2 read input 2, and so on — useful when you're tracking a band live and you have wired the patch bay one-for-one.
 
 For a stereo track, you select two inputs (left and right) independently.
 
-For a MIDI track, you select a MIDI input port and a channel filter. The activity LED next to the input blinks each time a MIDI message arrives, so you can confirm your controller is talking to the right track.
+For a MIDI track, you select a MIDI input port and a channel filter. The activity lamp at the input settings' top right blinks each time a MIDI message arrives, so you can confirm your controller is talking to the right track.
 
 ### MIDI hot-plug
 

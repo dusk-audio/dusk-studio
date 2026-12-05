@@ -29,6 +29,8 @@ constexpr unsigned int kTextDisabled = 0x707080ff;
 constexpr unsigned int kTick = 0x60d060ff;
 constexpr unsigned int kArrow = 0xa0a0a8ff;
 constexpr unsigned int kSwatchEdge = 0x00000099;
+constexpr unsigned int kThumb = 0x4a4a54ff;
+constexpr float kWheelRows = 3.0f;
 
 ImU32 rgba (unsigned int hex)
 {
@@ -46,8 +48,11 @@ public:
     explicit ContextMenuViewImpl (ContextMenuLevel levelToShow)
         : level (std::move (levelToShow)), size (contextMenuSize (level.items))
     {
+        shownHeight = size.y;
         if (level.openSubmenuRow == nullptr)
             level.openSubmenuRow = std::make_shared<int> (-1);
+        if (level.scrolled == nullptr)
+            level.scrolled = std::make_shared<float> (0.0f);
         if (level.highlightFirst)
             highlighted = cm::step (level.items, -1, 1);
     }
@@ -72,7 +77,7 @@ public:
 
     std::optional<std::uint64_t> liveStamp() override
     {
-        return StampHash {}.add (highlighted).add (*level.openSubmenuRow).add (dismissRequested).value;
+        return StampHash {}.add (highlighted).add (*level.openSubmenuRow).add (dismissRequested).add (scroll()).value;
     }
 
     // A row by its text, or "at:<x>,<y>" for fractions of the body.
@@ -89,18 +94,45 @@ public:
         const int row = cm::find (level.items, control);
         if (row < 0 || drawnScale <= 0.0f)
             return false;
+        // A row scrolled out of sight comes into it, so the press lands on it.
+        reveal (row);
         const auto& item = level.items[static_cast<std::size_t> (row)];
         point = ImVec2 (drawnOrigin.x + size.x * 0.5f * drawnScale,
-                        drawnOrigin.y + (static_cast<float> (cm::rowTop (level.items, row))
+                        drawnOrigin.y + (static_cast<float> (cm::rowTop (level.items, row)) - scroll()
                                          + static_cast<float> (cm::rowHeight (item)) * 0.5f) * drawnScale);
+        return true;
+    }
+
+    // A row by its text where it is drawn now, scrolled out of sight or not, or
+    // "thumb" for the scroll thumb, drawn only while the menu scrolls.
+    bool controlRectForScenario (const std::string& control, ImVec2& min, ImVec2& max) const override
+    {
+        if (drawnScale <= 0.0f)
+            return false;
+        if (control == "thumb")
+            return thumbRect (drawnOrigin, drawnBody, drawnScale, min, max);
+        const int row = cm::find (level.items, control);
+        if (row < 0)
+            return false;
+        const float top = static_cast<float> (cm::rowTop (level.items, row)) - scroll();
+        min = ImVec2 (drawnOrigin.x, drawnOrigin.y + top * drawnScale);
+        max = ImVec2 (drawnOrigin.x + drawnBody.x,
+                      min.y + static_cast<float> (cm::rowHeight (item (row))) * drawnScale);
         return true;
     }
 
     void draw (dw::Context& ctx, ImVec2 origin, ImVec2 body) override
     {
         drawnOrigin = origin;
+        drawnBody = body;
         drawnScale = ctx.scale;
+        shownHeight = body.y / ctx.scale;
+        scroll() = std::clamp (scroll(), 0.0f, maxScroll());
+        const int before = highlighted;
         takeKeys();
+        if (highlighted != before && highlighted >= 0)
+            reveal (highlighted);
+        takeWheel (origin, body);
         takePointer (origin, body, ctx.scale);
         paint (ctx, origin, body);
     }
@@ -137,14 +169,58 @@ private:
             dismissRequested = true;
     }
 
+    float& scroll() const noexcept { return *level.scrolled; }
+
+    bool thumbRect (ImVec2 origin, ImVec2 body, float scale, ImVec2& min, ImVec2& max) const
+    {
+        if (maxScroll() <= 0.0f)
+            return false;
+        const float track = body.y - 8.0f * scale;
+        const float thumb = std::max (20.0f * scale, track * shownHeight / size.y);
+        const float y = origin.y + 4.0f * scale + (track - thumb) * scroll() / maxScroll();
+        min = ImVec2 (origin.x + body.x - 6.0f * scale, y);
+        max = ImVec2 (origin.x + body.x - 3.0f * scale, y + thumb);
+        return true;
+    }
+
+    // A menu taller than the window it opens in gets the window's height and scrolls.
+    float maxScroll() const noexcept
+    {
+        return std::max (0.0f, size.y - shownHeight);
+    }
+
+    void reveal (int row) const
+    {
+        const float top = static_cast<float> (cm::rowTop (level.items, row));
+        const float bottom = top + static_cast<float> (cm::rowHeight (item (row)));
+        if (top - static_cast<float> (cm::kPad) < scroll())
+            scroll() = top - static_cast<float> (cm::kPad);
+        else if (bottom + static_cast<float> (cm::kPad) > scroll() + shownHeight)
+            scroll() = bottom + static_cast<float> (cm::kPad) - shownHeight;
+        scroll() = std::clamp (scroll(), 0.0f, maxScroll());
+    }
+
+    static bool inside (ImVec2 point, ImVec2 origin, ImVec2 body)
+    {
+        return ImGui::IsMousePosValid (&point)
+            && point.x >= origin.x && point.x < origin.x + body.x
+            && point.y >= origin.y && point.y < origin.y + body.y;
+    }
+
+    void takeWheel (ImVec2 origin, ImVec2 body)
+    {
+        const float wheel = ImGui::GetIO().MouseWheel;
+        if (std::abs (wheel) < 1.0e-4f || maxScroll() <= 0.0f || ! inside (ImGui::GetIO().MousePos, origin, body))
+            return;
+        scroll() = std::clamp (scroll() - wheel * kWheelRows * static_cast<float> (cm::kRowHeight), 0.0f, maxScroll());
+    }
+
     void takePointer (ImVec2 origin, ImVec2 body, float scale)
     {
         const ImVec2 mouse = ImGui::GetIO().MousePos;
-        const bool inside = ImGui::IsMousePosValid (&mouse)
-                         && mouse.x >= origin.x && mouse.x < origin.x + body.x
-                         && mouse.y >= origin.y && mouse.y < origin.y + body.y;
-        const int under = inside ? cm::rowAt (level.items, static_cast<int> (std::floor ((mouse.y - origin.y) / scale)))
-                                 : -1;
+        const int under = inside (mouse, origin, body)
+                        ? cm::rowAt (level.items, static_cast<int> (std::floor ((mouse.y - origin.y) / scale + scroll())))
+                        : -1;
         const int hover = under >= 0 && cm::choosable (item (under)) ? under : -1;
 
         // The keyboard keeps the highlight until the pointer moves again.
@@ -154,8 +230,16 @@ private:
             highlighted = hover;
         }
 
-        if (hover >= 0 && (ImGui::IsMouseClicked (ImGuiMouseButton_Left)
-                           || ImGui::IsMouseClicked (ImGuiMouseButton_Right)))
+        // A row is chosen when the button comes up on it, not when it goes down: closing
+        // the menu while the button is held hands the rest of the click to whatever lies
+        // under the menu, and on X11 the window takes that as a press of its own, which
+        // a dialog behind the menu reads as a press outside it. The press has to land in
+        // the menu, so the release of the click that opened the menu chooses nothing.
+        const bool down = ImGui::IsMouseClicked (ImGuiMouseButton_Left) || ImGui::IsMouseClicked (ImGuiMouseButton_Right);
+        const bool up = ImGui::IsMouseReleased (ImGuiMouseButton_Left) || ImGui::IsMouseReleased (ImGuiMouseButton_Right);
+        if (down)
+            pressedInMenu = under >= 0;
+        if (up && std::exchange (pressedInMenu, false) && hover >= 0)
             choose (hover, false);
     }
 
@@ -173,10 +257,11 @@ private:
         const float textX = origin.x + ctx.s (static_cast<float> (cm::textX (level.items)));
         const float textRoom = end.x - ctx.s (22.0f) - textX;
 
+        dl.PushClipRect (origin, end, true);
         for (int row = 0; row < static_cast<int> (level.items.size()); ++row)
         {
             const auto& entry = item (row);
-            const float top = origin.y + ctx.s (static_cast<float> (cm::rowTop (level.items, row)));
+            const float top = origin.y + ctx.s (static_cast<float> (cm::rowTop (level.items, row)) - scroll());
             const float rowH = ctx.s (static_cast<float> (cm::rowHeight (entry)));
             const float middle = top + rowH * 0.5f;
 
@@ -224,14 +309,21 @@ private:
                                       rgba (entry.enabled ? kArrow : kTextDisabled));
             }
         }
+        ImVec2 thumbMin, thumbMax;
+        if (thumbRect (origin, body, ctx.scale, thumbMin, thumbMax))
+            dl.AddRectFilled (thumbMin, thumbMax, rgba (kThumb), ctx.s (1.5f));
+        dl.PopClipRect();
     }
 
     ContextMenuLevel level;
     ImVec2 size;
     int highlighted = -1;
+    bool pressedInMenu = false;
     bool dismissRequested = false;
+    float shownHeight = 0.0f;
     ImVec2 lastPointer { -FLT_MAX, -FLT_MAX };
     ImVec2 drawnOrigin { 0.0f, 0.0f };
+    ImVec2 drawnBody { 0.0f, 0.0f };
     float drawnScale = 0.0f;
 };
 } // namespace

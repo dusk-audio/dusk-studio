@@ -30,6 +30,10 @@ struct ContextMenuLevel
     // The row whose submenu the host has open beside this level, which stays lit;
     // -1 for none. Shared so the host can clear it when the submenu closes.
     std::shared_ptr<int> openSubmenuRow;
+
+    // How far the level has scrolled, in design pixels, when it is taller than its
+    // window. Shared so the host opens a submenu beside the row where it is drawn.
+    std::shared_ptr<float> scrolled;
 };
 
 std::unique_ptr<DuskPanelView> makeContextMenuView (ContextMenuLevel level);

@@ -59,8 +59,8 @@ src/ui/BounceDialog.cpp	45
 src/ui/BounceDialog.h	12
 src/ui/BusComponent.cpp	224
 src/ui/BusComponent.h	43
-src/ui/ChannelStripComponent.cpp	570
-src/ui/ChannelStripComponent.h	90
+src/ui/ChannelStripComponent.cpp	481
+src/ui/ChannelStripComponent.h	87
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8
 src/ui/CompBypassLed.h	10
@@ -88,7 +88,7 @@ src/ui/EditCursors.cpp	38
 src/ui/EditCursors.h	6
 src/ui/EditModeToolbar.cpp	48
 src/ui/EditModeToolbar.h	10
-src/ui/EmbeddedModal.h	64
+src/ui/EmbeddedModal.h	66
 src/ui/FadeCurve.h	10
 src/ui/FreezeDialog.cpp	36
 src/ui/FreezeDialog.h	9
@@ -107,7 +107,7 @@ src/ui/MasteringView.h	24
 src/ui/MidiBindingsPanel.cpp	46
 src/ui/MidiBindingsPanel.h	15
 src/ui/MiniTimelineStrip.cpp	9
-src/ui/MiniTimelineStrip.h	3
+src/ui/MiniTimelineStrip.h	2
 src/ui/MultiImportTargetPicker.cpp	72
 src/ui/MultiImportTargetPicker.h	11
 src/ui/NativeEditorEmbedScale.h	14

@@ -722,6 +722,11 @@ public:
     virtual bool openMidiIo (int index) = 0;
     virtual bool clickMidiSelector (int index, int kind) = 0;
     virtual std::string midiSelectorText (int index, int kind) const = 0;
+    // The middle of the strip's I/O button ("button"), the left end of its open input
+    // settings' title ("title"), or a row's box by control name ("mode", "input",
+    // "input_r", "midi_port", "channel", "midi_out"), x then y in the main window's
+    // pixels; empty when it is not showing.
+    virtual std::vector<int> ioControlPoint (int index, const std::string& control) const = 0;
 
     virtual bool groupChipView (int index, std::string& text, int& master, bool& filled) = 0;
 

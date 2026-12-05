@@ -242,6 +242,13 @@ leg_native_console_editors() {
     native_session_run scripts/regress/native-console-editors.sh "$APP_BIN"
 }
 
+# The strip dialogs opened, picked from and closed with the compositor's own
+# pointer and keyboard, under native Wayland and under X11 through Xwayland.
+leg_native_dialogs() {
+    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
+    native_session_run scripts/regress/native-dialogs.sh "$APP_BIN"
+}
+
 # The accessibility fixture read and driven through AT-SPI, the way a screen
 # reader reaches the app, under native Wayland and under X11 through Xwayland.
 leg_a11y_probe() {
@@ -751,6 +758,7 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_skip "native-context-menu" "source-only native Wayland opt-in"
                 regress_skip "native-alerts" "source-only native Wayland opt-in"
                 regress_skip "native-console-editors" "source-only native Wayland opt-in"
+                regress_skip "native-dialogs" "source-only native Wayland opt-in"
                 regress_skip "a11y-probe" "source-only native Wayland opt-in"
             else
                 regress_leg "native-wayland-embedding" leg_native_wayland_embedding
@@ -760,6 +768,7 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_leg "native-context-menu" leg_native_context_menu
                 regress_leg "native-alerts" leg_native_alerts
                 regress_leg "native-console-editors" leg_native_console_editors
+                regress_leg "native-dialogs" leg_native_dialogs
                 regress_leg "a11y-probe" leg_a11y_probe
             fi
             regress_scenarios_run "$APP_BIN" --gui
@@ -795,7 +804,7 @@ else
     if ((RUN_SCENARIOS)); then
         missing_legs+=("${SCENARIO_LEG_NAMES[@]}")
         if ((GUI_SCENARIOS)); then
-            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts native-console-editors a11y-probe scenarios-gui gui-plugin-picker gui-settings-defaults)
+            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts native-console-editors native-dialogs a11y-probe scenarios-gui gui-plugin-picker gui-settings-defaults)
             ((PACKAGE_MODE)) || missing_legs+=(windows-gui-catalog)
         fi
         missing_legs+=(bb-idle-wakeups)

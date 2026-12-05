@@ -3,6 +3,8 @@
 #include "../foundation/MenuModel.h"
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,6 +55,41 @@ inline int rowTop (const Items& items, int index) noexcept
     for (int i = 0; i < index && i < static_cast<int> (items.size()); ++i)
         y += rowHeight (items[static_cast<std::size_t> (i)]);
     return y;
+}
+
+struct Placement
+{
+    int y = 0;
+    int height = 0;
+};
+
+// Where a menu `height` tall goes, top to bottom, in a window `windowHeight` tall: below
+// `top` where it fits, otherwise above. A menu opened at a point goes above the point,
+// sliding down to the window's top edge where it must. A list dropped from a box
+// (`bottomAbove` given, the box's top) goes above the box, and where it fits neither
+// way it takes the roomier side, shortened to it, and scrolls, so it never covers the
+// box it came from.
+inline Placement place (int top, std::optional<int> bottomAbove, int height, int windowHeight) noexcept
+{
+    static constexpr int margin = 8;
+    const int roomBelow = windowHeight - margin - top;
+    if (height <= roomBelow)
+        return { std::max (margin, top), height };
+    if (! bottomAbove.has_value())
+        return { std::max (margin, top - height), height };
+    const int roomAbove = *bottomAbove - margin;
+    if (height <= roomAbove)
+        return { *bottomAbove - height, height };
+    if (roomBelow >= roomAbove)
+        return { top, std::max (kMinHeight, roomBelow) };
+    const int shortened = std::max (kMinHeight, roomAbove);
+    return { std::max (margin, *bottomAbove - shortened), shortened };
+}
+
+// Where a row's top is drawn in a level scrolled by `scrolled` design pixels.
+inline int shownRowTop (const Items& items, int index, float scrolled) noexcept
+{
+    return rowTop (items, index) - static_cast<int> (std::lround (scrolled));
 }
 
 // -1 above the first row, below the last and in the padding.

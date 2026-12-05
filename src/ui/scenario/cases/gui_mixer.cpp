@@ -1057,18 +1057,14 @@ std::optional<ScenarioResult> runMidiSelectors (GuiHost& host, ScenarioContext& 
     if (sourcePort < 0) return ScenarioResult::fail ("could not create the late MIDI source");
     ctx.cleanup ([seq, sourcePort] { snd_seq_delete_simple_port (seq.get(), sourcePort); });
     host.switchToStage (GuiHost::Stage::Recording);
-    const auto select = [&host, &engine] (int row)
+    const auto select = [&host] (int row)
     {
-        const int maxRows = std::max ({ 17, (int) engine.getMidiInputDevices().size() + 1,
-                                      (int) engine.getMidiOutputDevices().size() + 1 });
-        for (int i = 0; i < maxRows; ++i) host.pressPeerKey ("cursor up");
-        for (int i = 0; i < row; ++i) host.pressPeerKey ("cursor down");
-        host.pressPeerKey ("Return");
+        const auto items = host.contextMenuItems();
+        if (row >= 0 && row < (int) items.size()) host.clickContextMenuItem (items[(std::size_t) row]);
     };
-    // Each picker opens a message-loop turn after its click and hands its
-    // choice to the track through an asynchronous change notification, so
-    // every pick waits for the picker to be up and then for the track to take
-    // the value. The popup that holds the pickers is the one modal under them.
+    // Each list opens a message-loop turn after the press on its row, so every
+    // pick waits for the list to be up and then for the track to take the value.
+    // The input settings that hold the rows are the one modal under the list.
     auto popupDepth = std::make_shared<int> (0);
     const auto pick = [&host, &ctx, select, popupDepth]
                       (std::vector<Step>& into, int kind, std::function<int()> row, std::function<bool()> taken, std::string what)

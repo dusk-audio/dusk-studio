@@ -389,7 +389,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
     bool openInputSettings (int mode) override
     {
         auto* component = strip();
-        return component != nullptr && component->openIoConfigPopupForCapture (mode) != nullptr;
+        return component != nullptr && component->openIoConfigPopupForCapture (mode);
     }
 
     void loadBuiltin (const std::string& id) override
@@ -414,10 +414,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
     void restoreTrackMode (int mode) override
     {
         if (auto* component = strip())
-        {
-            component->openIoConfigPopupForCapture (mode);
-            component->closeIoConfigPopupForCapture();
-        }
+            component->chooseTrackModeForScenario (mode);
     }
 
     bool instrumentControlsMatch (int input, bool monitor) const override
@@ -2725,24 +2722,28 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool openMidiIo (int index) override
     {
         auto* strip = owner.consoleView->getStripComponent (index);
-        return strip != nullptr
-            && strip->openIoConfigPopupForCapture ((int) Track::Mode::Midi) != nullptr;
+        return strip != nullptr && strip->openIoConfigPopupForCapture ((int) Track::Mode::Midi);
+    }
+    static ioconfig::Field midiField (int kind)
+    {
+        return kind == 0 ? ioconfig::Field::midiInput : kind == 1 ? ioconfig::Field::midiChannel
+                                                                  : ioconfig::Field::midiOutput;
     }
     bool clickMidiSelector (int index, int kind) override
     {
         auto* strip = owner.consoleView->getStripComponent (index);
-        if (strip == nullptr) return false;
-        auto* combo = strip->midiSelectorForScenario (kind);
-        if (combo == nullptr || ! combo->isShowing()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (combo, combo->getLocalBounds().getCentre()).toFloat();
-        return clickAt (point.x, point.y, 1);
+        return strip != nullptr && strip->clickIoFieldForScenario (midiField (kind));
     }
     std::string midiSelectorText (int index, int kind) const override
     {
         auto* strip = owner.consoleView->getStripComponent (index);
+        return strip != nullptr ? strip->ioFieldTextForScenario (midiField (kind)) : std::string {};
+    }
+    std::vector<int> ioControlPoint (int index, const std::string& control) const override
+    {
+        auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
         if (strip == nullptr) return {};
-        auto* combo = strip->midiSelectorForScenario (kind);
-        return combo != nullptr ? combo->getText().toStdString() : std::string {};
+        return strip->ioPointForScenario (control);
     }
 
     bool meterClip (int index) override

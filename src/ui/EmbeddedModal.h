@@ -7,14 +7,21 @@
 #include "imgui/ShellShortcut.h"
 #include "../foundation/MessageThread.h"
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <string>
 #include <vector>
 #include <algorithm>
 
+namespace dusk { class MenuModel; }
+
 namespace duskstudio
 {
+namespace imgui { class DuskPanelView; class DuskPanelWindow; }
+namespace a11y { class AccessibilityBridge; }
+
 // Global shortcuts that stay live while a modal / popup holds keyboard
 // focus, forwarded to the registered MainComponent. Deliberately limited to
 // transport + loop/punch + playhead navigation + window fullscreen: edit /
@@ -251,6 +258,88 @@ private:
             onVisibilityChanged();
     }
 };
+
+// A component that hosts a native child, with the bridges that carry what the child
+// receives back to the shell window it sits in, the component's parent: the keys
+// the child does not keep, the keyboard after a press, and the child's tooltips.
+class NativeChildHost : public juce::Component
+{
+public:
+    NativeChildHost();
+    ~NativeChildHost() override;
+
+protected:
+    // Posts a key the child received, described as the shell's key handler reads
+    // one, to the shell. Dropped while a covering surface is up.
+    void forwardKeyToShell (const std::string& description);
+    // Posts the keyboard's return to the shell: a press on a child moves the
+    // system's focus into it, and the shell's shortcuts stop until it comes back.
+    void returnFocusToShell();
+    // Shows text beside the child at a point in this component's coordinates,
+    // moved above or below the component when it would cover it; empty hides it.
+    void showShellTooltip (const std::string& text, float x, float y);
+    void hideShellTooltip();
+
+private:
+    struct Tooltip;
+    std::unique_ptr<Tooltip> tooltip;
+    std::string shownTooltip;
+    std::shared_ptr<char> alive = std::make_shared<char>();
+};
+
+#if DUSKSTUDIO_HAS_NATIVE_UI
+// The stand-in an EmbeddedModal holds for a native dialog. A native child over it draws
+// the dialog and takes its input, while the stand-in keeps what the modal stack gives
+// it: the dim, Escape and outside presses, focus, and the editors it covers. Its proxy
+// carries the plug-in editor tag, so a modal opened over the dialog hides the child
+// until it goes, and the modal's backdrop shows meanwhile.
+class NativeDialogBody final : public NativeChildHost
+{
+public:
+    struct Spec
+    {
+        std::string className, logTag, title;
+        // Escape in the child, or the child closing under the dialog.
+        std::function<void()> dismissed;
+    };
+
+    NativeDialogBody (Spec shown, std::unique_ptr<imgui::DuskPanelView> view);
+    ~NativeDialogBody() override;
+
+    // The modal takes the body out of the window when it closes and destroys it a tick
+    // later; the native child goes with the first.
+    void parentHierarchyChanged() override;
+    void resized() override;
+
+    // Opens the child over the body once the modal has put it in place. False, with
+    // openFailure() saying why, where no child can open.
+    bool present();
+    std::string openFailure() const;
+
+    // Takes the size the view asks for. True when it changed.
+    bool followView();
+
+    imgui::DuskPanelWindow* nativeWindow() const noexcept;
+    a11y::AccessibilityBridge& accessibility();
+
+    // A list dropped from a box in the body, below it or, where it does not fit,
+    // above it; the body stays up and undimmed behind it.
+    void dropList (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> onResult);
+
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        return takeKey (key.getTextDescription().toStdString(), static_cast<std::uint32_t> (key.getTextCharacter()));
+    }
+
+private:
+    bool takeKey (const std::string& description, std::uint32_t character);
+
+    Spec spec;
+    NativePanelProxy proxy;
+    std::unique_ptr<imgui::DuskPanelWindow> window;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+};
+#endif
 
 // Wraps the "DimOverlay + centred panel" pattern used by piano roll,
 // tuner, audio settings, mixdown, bounce, plugin editor.

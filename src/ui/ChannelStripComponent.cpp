@@ -9,7 +9,10 @@
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "NativeEditorEmbedScale.h"
  #include "imgui/BuiltinUnitView.h"
+ #include "a11y/AccessibilityBridge.h"
+ #include "MiniTimelineStrip.h"
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/IoConfigView.h"
  #include "imgui/SfzRepositoryView.h"
 #endif
 #include "DimOverlay.h"
@@ -244,8 +247,8 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // refresh) so the dropdown stays in sync with the live device list.
     engine.addChangeCallback (this, [this]
     {
-        rebuildMidiInputDropdown();
-        rebuildMidiOutputDropdown();
+        resolveMidiPorts();
+        refreshIoConfigButton();
     });
 
     nameLabel.setText (track.name, juce::dontSendNotification);
@@ -985,169 +988,15 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s,
     // mode flip toggles the disabled state.
     refreshPrintButtonForMode();
 
-    // Input selector
-    // -2 = follow track index; -1 = none; 0..N = explicit input. One fixed item
-    // per track number, so the input a moved track kept from its old slot can
-    // be shown and picked again. The device may have fewer inputs at runtime
-    // and we'll just route silence in that case.
-    inputSelector.addItem ("In " + juce::String (trackIndex + 1) + " (follow)", 1);   // ID 1 = follow (-2)
-    inputSelector.addItem ("None",                                  2); // ID 2 = -1
-    for (int i = 0; i < Session::kNumTracks; ++i)
-        inputSelector.addItem ("In " + juce::String (i + 1) + " (fixed)", 100 + i);  // ID 100+i = explicit
-
-    const int currentSrc = track.inputSource.load (std::memory_order_relaxed);
-    if      (currentSrc == -2) inputSelector.setSelectedId (1, juce::dontSendNotification);
-    else if (currentSrc == -1) inputSelector.setSelectedId (2, juce::dontSendNotification);
-    else                       inputSelector.setSelectedId (100 + currentSrc, juce::dontSendNotification);
-
-    auto styleCombo = [] (juce::ComboBox& c)
-    {
-        c.setColour (juce::ComboBox::backgroundColourId, kControlBackground);
-        c.setColour (juce::ComboBox::textColourId,       juce::Colour (0xffd0d0d0));
-        c.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xff404048));
-    };
-    styleCombo (inputSelector);
-    inputSelector.onChange = [this] { onInputSelectorChanged(); };
-    addChildComponent (inputSelector);   // hidden inline; lives in the I/O popup
-
-    // Mode selector (Mono / Stereo / MIDI)
-    modeSelector.addItem ("Mono",   1);   // ID 1 = Mode::Mono
-    modeSelector.addItem ("Stereo", 2);   // ID 2 = Mode::Stereo
-    modeSelector.addItem ("MIDI",   3);   // ID 3 = Mode::Midi
     shownTrackMode = jlimit (0, 2, track.mode.load (std::memory_order_relaxed));
-    modeSelector.setSelectedId (shownTrackMode + 1, juce::dontSendNotification);
-    modeSelector.setTooltip ("Track signal mode. Mono = 1 audio input. "
-                              "Stereo = 2 audio inputs (L + R) recorded as a "
-                              "stereo WAV. MIDI = capture from a MIDI port "
-                              "and feed the strip's hosted plugin.");
-    styleCombo (modeSelector);
-    modeSelector.onChange = [this] { onTrackModeChanged(); };
-    addChildComponent (modeSelector);   // hidden inline; lives in the I/O popup
+    resolveMidiPorts();
 
-    // Stereo R-channel input (mirrors the L selector's options)
-    inputSelectorR.addItem ("In " + juce::String (trackIndex + 2) + " (follow)", 1);   // ID 1 = follow (-2 -> L+1)
-    inputSelectorR.addItem ("None", 2);                                   // ID 2 = -1
-    for (int i = 0; i < Session::kNumTracks; ++i)
-        inputSelectorR.addItem ("In " + juce::String (i + 1) + " (fixed)", 100 + i);
-    {
-        const int rSrc = track.inputSourceR.load (std::memory_order_relaxed);
-        if      (rSrc == -2) inputSelectorR.setSelectedId (1, juce::dontSendNotification);
-        else if (rSrc == -1) inputSelectorR.setSelectedId (2, juce::dontSendNotification);
-        else                 inputSelectorR.setSelectedId (100 + rSrc, juce::dontSendNotification);
-    }
-    styleCombo (inputSelectorR);
-    inputSelectorR.onChange = [this]
-    {
-        const int id = inputSelectorR.getSelectedId();
-        int v = -2;
-        if      (id == 1)              v = -2;
-        else if (id == 2)              v = -1;
-        else if (id >= 100 && id < 200) v = id - 100;
-        track.inputSourceR.store (v, std::memory_order_relaxed);
-        refreshIoConfigButton();
-    };
-    addChildComponent (inputSelectorR);   // visibility toggled by refreshInputSelectorVisibility
-
-    // MIDI input selector - populated from the engine's current MIDI
-    // input bank. Re-populated whenever AudioEngine signals a refresh
-    // (USB hot-plug etc.) via the engine change-callback wiring in the
-    // constructor / dtor. Item ID 1 = "None" (maps to
-    // track.midiInputIndex = -1). Subsequent IDs are 2 + deviceIndex.
-    rebuildMidiInputDropdown();
-    midiInputSelector.onChange = [this]
-    {
-        const int id = midiInputSelector.getSelectedId();
-        const int idx = id <= 1 ? -1 : (id - 2);
-        track.midiInputIndex.store (idx, std::memory_order_relaxed);
-        refreshIoConfigButton();
-        // Capture the stable identifier alongside the index so a later
-        // session save records WHICH device this was, not just where it
-        // happened to sit in the list. Re-querying inside the change
-        // handler is fine - it's a message-thread-only operation that
-        // runs at most once per user click.
-        if (idx >= 0)
-        {
-            const auto& inputs = engine.getMidiInputDevices();
-            track.midiInputIdentifier = (idx < (int) inputs.size())
-                                          ? juce::String (inputs[idx].identifier)
-                                          : juce::String();
-        }
-        else
-        {
-            track.midiInputIdentifier = juce::String();
-        }
-    };
-    styleCombo (midiInputSelector);
-    addChildComponent (midiInputSelector);
-
-    // MIDI channel filter (Omni / 1..16)
-    // ID 1 = Omni (atom = 0), IDs 2..17 = channels 1..16 (atom = 1..16).
-    midiChannelSelector.addItem ("Omni", 1);
-    for (int ch = 1; ch <= 16; ++ch)
-        midiChannelSelector.addItem ("Ch " + juce::String (ch), 1 + ch);
-    {
-        const int chSaved = track.midiChannel.load (std::memory_order_relaxed);
-        midiChannelSelector.setSelectedId (chSaved == 0 ? 1 : (1 + chSaved),
-                                            juce::dontSendNotification);
-    }
-    midiChannelSelector.onChange = [this]
-    {
-        const int id = midiChannelSelector.getSelectedId();
-        track.midiChannel.store (id <= 1 ? 0 : (id - 1), std::memory_order_relaxed);
-        refreshIoConfigButton();
-    };
-    styleCombo (midiChannelSelector);
-    addChildComponent (midiChannelSelector);
-
-    // MIDI OUTPUT selector. Routes this track's per-block MIDI buffer
-    // to a hardware synth port in addition to (or instead of) the
-    // loaded instrument plugin. Visible in MIDI mode only.
-    rebuildMidiOutputDropdown();
-    midiOutputSelector.onChange = [this]
-    {
-        const int id = midiOutputSelector.getSelectedId();
-        const int idx = id <= 1 ? -1 : (id - 2);
-        track.midiOutputIndex.store (idx, std::memory_order_relaxed);
-        if (idx >= 0)
-        {
-            const auto& outs = engine.getMidiOutputDevices();
-            track.midiOutputIdentifier = (idx < (int) outs.size())
-                                           ? juce::String (outs[idx].identifier)
-                                           : juce::String();
-            // Eagerly open the port so the first audio-thread emission
-            // doesn't race a synchronous ALSA snd_seq_connect.
-            engine.ensureMidiOutputOpen (idx);
-        }
-        else
-        {
-            track.midiOutputIdentifier = juce::String();
-        }
-    };
-    styleCombo (midiOutputSelector);
-    addChildComponent (midiOutputSelector);
-
-    // MIDI activity LED. Tiny custom paint inside a juce::Component child;
-    // intercepts no clicks. Blink state is owned by ChannelStripComponent -
-    // timerCallback flips midiActivityLit from track.midiActivity (clear-
-    // on-read) and triggers a repaint.
-    midiActivityLed.setInterceptsMouseClicks (false, false);
-    midiActivityLed.setOpaque (false);
-    midiActivityLed.setPaintingIsUnclipped (true);
-    addChildComponent (midiActivityLed);
-
-    refreshInputSelectorVisibility();
-
-    // I/O config button. Replaces the inline mode/input/midi rows; opens a
-    // modal populated with those widgets when clicked. Saves ~60 px
-    // vertical per strip without losing access to any setting.
+    // I/O button: a summary of the mode and inputs, which opens the input settings.
     ioConfigButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xff222226));
     ioConfigButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffa0a8b8));
     ioConfigButton.setTooltip ("Click to configure track type, audio inputs, MIDI port and channel.");
     ioConfigButton.onClick = [this] { openIoConfigPopup(); };
     addAndMakeVisible (ioConfigButton);
-    // Strips are rebuilt after a session loads, so this is where a saved left
-    // input first renames R's follow item before the summary reads it.
-    refreshInputAvailability();
     refreshIoConfigButton();
 
     // Aux send knobs
@@ -1405,10 +1254,9 @@ ChannelStripComponent::~ChannelStripComponent()
     // NOW (synchronously) rather than via close()'s deferred callAsync: on the
     // app-quit path the message loop has already exited, so a deferred body
     // teardown never runs (leak) or fires during MessageManager shutdown after
-    // members are gone. The I/O popup additionally re-parents this strip's live
-    // modeSelector / midiActivityLed children, so its body must be gone while
-    // those members are still alive - closeAndDeleteBodyNow() runs here, before
-    // any member destructs. Same variant MainComponent uses for shutdown.
+    // members are gone. The input settings read this strip's members every frame, so
+    // their body goes here, before any member destructs. Same variant MainComponent
+    // uses for shutdown.
     shutDownEqEditor();
     auxEditorModal.closeAndDeleteBodyNow();
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -1422,6 +1270,8 @@ ChannelStripComponent::~ChannelStripComponent()
     sfzLibraryDim.reset();
     sfzLibraryHider.restore();
    #endif
+    if (ioListOpen.has_value())
+        dismissContextMenu();
     ioConfigModal.closeAndDeleteBodyNow();
     // FreezeDialog's destructor cancels a BounceEngine render against the
     // engine and the HW-insert editor talks to the strip - both must run
@@ -1434,67 +1284,23 @@ ChannelStripComponent::~ChannelStripComponent()
     dropPluginEditor (NativeEditorTeardown::Destroy);
 }
 
-void ChannelStripComponent::rebuildMidiInputDropdown()
+void ChannelStripComponent::resolveMidiPorts()
 {
-    midiInputSelector.clear (juce::dontSendNotification);
-    midiInputSelector.addItem ("None", 1);
-    const auto& inputs = engine.getMidiInputDevices();
-    for (int i = 0; i < (int) inputs.size(); ++i)
-        midiInputSelector.addItem (juce::String (inputs[i].name), 2 + i);
-
-    // Prefer identifier-based selection when we have one - it survives
-    // device-list reordering. Fall back to the raw index for older
-    // sessions / never-touched tracks.
-    int idx = -1;
-    if (track.midiInputIdentifier.isNotEmpty())
+    const auto identifiers = [] (const std::vector<midi::MidiDeviceInfo>& devices)
     {
-        for (int i = 0; i < (int) inputs.size(); ++i)
-        {
-            if (track.midiInputIdentifier == juce::String (inputs[i].identifier))
-            {
-                idx = i; break;
-            }
-        }
-    }
-    else
-    {
-        idx = track.midiInputIndex.load (std::memory_order_relaxed);
-        if (idx >= (int) inputs.size()) idx = -1;
-    }
-    track.midiInputIndex.store (idx, std::memory_order_relaxed);
-    midiInputSelector.setSelectedId (idx >= 0 ? (2 + idx) : 1,
-                                      juce::dontSendNotification);
-}
-
-void ChannelStripComponent::rebuildMidiOutputDropdown()
-{
-    // Mirror of rebuildMidiInputDropdown for the output side. ID 1 =
-    // "None" (= idx -1, no external output); 2..N = device index.
-    midiOutputSelector.clear (juce::dontSendNotification);
-    midiOutputSelector.addItem ("None", 1);
-    const auto& outs = engine.getMidiOutputDevices();
-    for (int i = 0; i < (int) outs.size(); ++i)
-        midiOutputSelector.addItem (juce::String (outs[i].name), 2 + i);
-
-    int idx = -1;
-    if (track.midiOutputIdentifier.isNotEmpty())
-    {
-        for (int i = 0; i < (int) outs.size(); ++i)
-        {
-            if (track.midiOutputIdentifier == juce::String (outs[i].identifier))
-            {
-                idx = i; break;
-            }
-        }
-    }
-    else
-    {
-        idx = track.midiOutputIndex.load (std::memory_order_relaxed);
-        if (idx >= (int) outs.size()) idx = -1;
-    }
-    track.midiOutputIndex.store (idx, std::memory_order_relaxed);
-    midiOutputSelector.setSelectedId (idx >= 0 ? (2 + idx) : 1,
-                                        juce::dontSendNotification);
+        std::vector<std::string> ids;
+        for (const auto& device : devices)
+            ids.push_back (device.identifier);
+        return ids;
+    };
+    track.midiInputIndex.store (ioconfig::resolvePort (track.midiInputIdentifier.toStdString(),
+                                                       track.midiInputIndex.load (std::memory_order_relaxed),
+                                                       identifiers (engine.getMidiInputDevices())),
+                                std::memory_order_relaxed);
+    track.midiOutputIndex.store (ioconfig::resolvePort (track.midiOutputIdentifier.toStdString(),
+                                                        track.midiOutputIndex.load (std::memory_order_relaxed),
+                                                        identifiers (engine.getMidiOutputDevices())),
+                                 std::memory_order_relaxed);
 }
 
 void ChannelStripComponent::layoutEqSection (decltype (eqArea)& stripArea)
@@ -1717,23 +1523,15 @@ void ChannelStripComponent::setMixingMode (bool mixing)
     if (mixingMode == mixing) return;
     mixingMode = mixing;
 
-    // The mode/input/IN/ARM/PRINT block is hidden in Mixing - those controls
+    // The I/O, IN, ARM and PRINT block is hidden in Mixing - those controls
     // are tracking-stage only. The aux send knobs take that real estate.
     // ioConfigButton must hide too: resized() only re-lays-out the I/O region
     // when !mixingMode, so left visible it keeps its stale recording-mode
     // bounds and bleeds out behind the Insert button (still clickable).
     ioConfigButton     .setVisible (! mixing);
-    modeSelector       .setVisible (! mixing);
     monitorButton      .setVisible (! mixing);
     armButton          .setVisible (! mixing);
     printButton        .setVisible (! mixing);
-    // The 6 input / MIDI selectors are also mode-dependent (a mono track has
-    // no R-input selector, an audio track no MIDI selectors). Don't force them
-    // all visible here - refreshInputSelectorVisibility() is the single source
-    // of truth, gating on BOTH mixingMode and track mode, so it's correct
-    // entering AND leaving Mixing. (A plain setVisible(!mixing) here left
-    // phantom rows when leaving Mixing onto a mono / MIDI strip.)
-    refreshInputSelectorVisibility();
 
     if (compactMode)
     {
@@ -3292,6 +3090,8 @@ void ChannelStripComponent::closeEditorsForTrackMove()
 {
     shutDownEqEditor();
     auxEditorModal.closeAndDeleteBodyNow();
+    if (ioListOpen.has_value())
+        dismissContextMenu();
     ioConfigModal.closeAndDeleteBodyNow();
     hardwareInsertModal.closeAndDeleteBodyNow();
     closeCompEditorPopup();
@@ -3378,19 +3178,17 @@ void ChannelStripComponent::dropPluginEditor (NativeEditorTeardown teardown)
 void ChannelStripComponent::adoptInstrumentTrackDefaults()
 {
     if (track.mode.load (std::memory_order_relaxed) != (int) Track::Mode::Midi)
-        modeSelector.setSelectedId ((int) Track::Mode::Midi + 1,
-                                    juce::sendNotificationSync);
+        chooseTrackMode ((int) Track::Mode::Midi);
 
     // No MIDI input bound yet? Route the Virtual Keyboard so the user can
     // immediately audition the freshly loaded instrument without hunting
-    // through the input dropdown. ID convention (see rebuildMidiInputDropdown):
-    // 1 = (none), 2 + deviceIndex = real input N.
+    // through the input list.
     if (track.midiInputIndex.load (std::memory_order_relaxed) < 0)
     {
         const int vkbIdx = engine.getVirtualKeyboardInputIndex();
         if (vkbIdx >= 0)
         {
-            midiInputSelector.setSelectedId (2 + vkbIdx, juce::sendNotificationSync);
+            chooseIoValue (ioconfig::Field::midiInput, 2 + vkbIdx);
             // IN defaults off so a live audio input cannot feed back through the
             // master. A MIDI track's live input cannot, and without IN the
             // keyboard just bound here plays nothing.
@@ -3909,226 +3707,353 @@ bool ChannelStripComponent::loadNativeMultisampleForChannel (const std::filesyst
 }
 #endif // DUSKSTUDIO_HAS_MULTISAMPLE
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
 namespace
 {
-constexpr int kIoPopupW    = 290;
-constexpr int kIoInset     = 8;
-constexpr int kIoRowH      = 24;
-constexpr int kIoRowGap    = 6;
-constexpr int kIoTitleH    = 20;
-constexpr int kIoTitleGap  = 8;
-constexpr int kIoGutterW   = 90;   // right-justified caption column
-constexpr int kIoGutterGap = 6;
-
-int ioConfigRows (int mode) { return mode == 2 ? 4 : mode == 1 ? 3 : 2; }
-
-int ioConfigBodyHeight (int mode)
+NativeDialogBody* nativeDialogOf (const EmbeddedModal& modal)
 {
-    const int rows = ioConfigRows (mode);
-    return kIoInset + kIoTitleH + kIoTitleGap
-         + rows * kIoRowH + (rows - 1) * kIoRowGap + kIoInset;
+    return modal.isOpen() ? dynamic_cast<NativeDialogBody*> (modal.getBody()) : nullptr;
+}
+} // namespace
+#endif
+
+std::string ChannelStripComponent::ioTitle() const
+{
+    const std::string name = track.name;
+    return (name.empty() ? "Track " + std::to_string (trackIndex + 1) : name) + " \xe2\x80\x94 Input";
 }
 
-// Popup body for the I/O config button. Re-parents the 6 inline ComboBoxes
-// (+ MIDI activity LED) into a labelled column. When the popup closes the
-// widgets become orphans; ChannelStripComponent retains ownership and
-// state lives on Track atoms, so reopening the popup just re-parents. The
-// title + caption labels are owned by the popup and die with it.
-class IoConfigPopup : public juce::Component
+std::string ChannelStripComponent::ioFieldText (ioconfig::Field field) const
 {
-public:
-    IoConfigPopup (const juce::String& trackName, int trackIndex,
-                    juce::ComboBox& mode, juce::ComboBox& in, juce::ComboBox& inR,
-                    juce::ComboBox& mIn, juce::ComboBox& mCh, juce::ComboBox& mOut,
-                    juce::Component& led)
-        : modeSelector (mode), inputSelector (in), inputSelectorR (inR),
-          midiInputSelector (mIn), midiChannelSelector (mCh),
-          midiOutputSelector (mOut), activityLed (led)
+    const auto names = [] (const std::vector<midi::MidiDeviceInfo>& devices)
     {
-        addAndMakeVisible (modeSelector);
-        addAndMakeVisible (inputSelector);
-        addAndMakeVisible (inputSelectorR);
-        addAndMakeVisible (midiInputSelector);
-        addAndMakeVisible (midiChannelSelector);
-        addAndMakeVisible (midiOutputSelector);
-        addAndMakeVisible (activityLed);
-
-        const auto title = trackName.isNotEmpty() ? trackName
-                                                   : "Track " + juce::String (trackIndex + 1);
-        titleLabel.setText (title + " \xe2\x80\x94 Input", juce::dontSendNotification);
-        titleLabel.setJustificationType (juce::Justification::centredLeft);
-        titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe0e0e6));
-        titleLabel.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
-        addAndMakeVisible (titleLabel);
-
-        auto styleCaption = [this] (juce::Label& l, const juce::String& text, float pt)
-        {
-            l.setText (text, juce::dontSendNotification);
-            l.setJustificationType (juce::Justification::centredRight);
-            l.setColour (juce::Label::textColourId, juce::Colour (0xff909094));
-            l.setFont (juce::Font (juce::FontOptions (pt)));
-            addAndMakeVisible (l);
-        };
-        styleCaption (modeCaption,     "Mode",      11.0f);
-        styleCaption (inputCaption,    "Input",     11.0f);
-        styleCaption (inputRCaption,   "Input R",   11.0f);
-        styleCaption (midiPortCaption, "MIDI port", 11.0f);
-        styleCaption (channelCaption,  "Channel",   11.0f);
-        styleCaption (midiOutCaption,  "MIDI out",  11.0f);
-        styleCaption (activityCaption, "activity",  10.0f);
-
-        setSize (kIoPopupW, ioConfigBodyHeight (jlimit (0, 2, modeSelector.getSelectedId() - 1)));
-    }
-
-    void resized() override
+        std::vector<std::string> shown;
+        for (const auto& device : devices)
+            shown.push_back (device.name);
+        return shown;
+    };
+    const int source = track.inputSource.load (std::memory_order_relaxed);
+    switch (field)
     {
-        const int mode = jlimit (0, 2, modeSelector.getSelectedId() - 1);
-
-        inputSelector      .setVisible (mode == 0 || mode == 1);
-        inputSelectorR     .setVisible (mode == 1);
-        midiInputSelector  .setVisible (mode == 2);
-        midiChannelSelector.setVisible (mode == 2);
-        midiOutputSelector .setVisible (mode == 2);
-        activityLed        .setVisible (mode == 2);
-
-        inputCaption   .setVisible (mode == 0 || mode == 1);
-        inputRCaption  .setVisible (mode == 1);
-        midiPortCaption.setVisible (mode == 2);
-        channelCaption .setVisible (mode == 2);
-        midiOutCaption .setVisible (mode == 2);
-        activityCaption.setVisible (mode == 2);
-        inputCaption.setText (mode == 1 ? "Input L" : "Input", juce::dontSendNotification);
-
-        auto area = getLocalBounds().reduced (kIoInset);
-
-        // Title row. In MIDI mode the activity LED + its caption ride the row's
-        // right edge so every combo below stays equal width.
-        auto titleRow = area.removeFromTop (kIoTitleH);
-        if (mode == 2)
-        {
-            activityLed.setBounds (titleRow.removeFromRight (kIoTitleH).withSizeKeepingCentre (12, 12));
-            titleRow.removeFromRight (4);
-            activityCaption.setBounds (titleRow.removeFromRight (50));
-        }
-        titleLabel.setBounds (titleRow);
-        area.removeFromTop (kIoTitleGap);
-
-        auto layoutRow = [&] (juce::Label& cap, juce::Component& combo)
-        {
-            auto row = area.removeFromTop (kIoRowH);
-            cap.setBounds (row.removeFromLeft (kIoGutterW));
-            row.removeFromLeft (kIoGutterGap);
-            combo.setBounds (row);
-            area.removeFromTop (kIoRowGap);
-        };
-
-        layoutRow (modeCaption, modeSelector);
-
-        if (mode == 0)
-        {
-            layoutRow (inputCaption, inputSelector);
-        }
-        else if (mode == 1)
-        {
-            layoutRow (inputCaption,  inputSelector);
-            layoutRow (inputRCaption, inputSelectorR);
-        }
-        else
-        {
-            layoutRow (midiPortCaption, midiInputSelector);
-            layoutRow (channelCaption,  midiChannelSelector);
-            layoutRow (midiOutCaption,  midiOutputSelector);
-        }
+        case ioconfig::Field::mode:
+            return ioconfig::modeText (shownTrackMode);
+        case ioconfig::Field::input:
+            return ioconfig::inputText (source, trackIndex);
+        case ioconfig::Field::inputR:
+            return ioconfig::inputRText (track.inputSourceR.load (std::memory_order_relaxed),
+                                         ioconfig::resolvedLeft (source, trackIndex));
+        case ioconfig::Field::midiInput:
+            return ioconfig::portText (names (engine.getMidiInputDevices()),
+                                       track.midiInputIndex.load (std::memory_order_relaxed));
+        case ioconfig::Field::midiChannel:
+            return ioconfig::channelText (track.midiChannel.load (std::memory_order_relaxed));
+        case ioconfig::Field::midiOutput:
+            return ioconfig::portText (names (engine.getMidiOutputDevices()),
+                                       track.midiOutputIndex.load (std::memory_order_relaxed));
     }
+    return {};
+}
 
-private:
-    juce::Label titleLabel;
-    juce::Label modeCaption, inputCaption, inputRCaption;
-    juce::Label midiPortCaption, channelCaption, midiOutCaption, activityCaption;
-
-    juce::ComboBox& modeSelector;
-    juce::ComboBox& inputSelector;
-    juce::ComboBox& inputSelectorR;
-    juce::ComboBox& midiInputSelector;
-    juce::ComboBox& midiChannelSelector;
-    juce::ComboBox& midiOutputSelector;
-    juce::Component& activityLed;
-};
-} // namespace
-
-// Inputs the open device does not offer stay listed, greyed, so a session made
-// on a bigger interface still shows what it was set to. R's follow item pairs
-// with wherever L resolves, as Session::resolveInputRForTrack does.
-void ChannelStripComponent::refreshInputAvailability()
+std::string ChannelStripComponent::ioSummary() const
 {
-    const int width = session.deviceCaptureChannels.load (std::memory_order_relaxed);
-    const auto offered = [width] (int channel)
-        { return width == Session::kCaptureWidthUnknown || (channel >= 0 && channel < width); };
-    const int leftSource = track.inputSource.load (std::memory_order_relaxed);
-    const int resolvedLeft = leftSource == -2 ? trackIndex : leftSource;
-    inputSelector.setItemEnabled (1, offered (trackIndex));
-    inputSelectorR.setItemEnabled (1, resolvedLeft >= 0 && offered (resolvedLeft + 1));
-    // The item was named at construction, from the track's own index; the input
-    // it stands for moves with L, and the strip header reads this text back.
-    const std::string followR = resolvedLeft >= 0
-        ? "In " + std::to_string (resolvedLeft + 2) + " (follow)"
-        : std::string ("(follow)");
-    // Read before the rename: getSelectedId() reports nothing once the item's
-    // text and the box's own text differ, and the reselect is what repaints it.
-    const bool followShown = inputSelectorR.getSelectedId() == 1;
-    inputSelectorR.changeItemText (1, followR);
-    if (followShown)
-        inputSelectorR.setSelectedId (1, juce::dontSendNotification);
-    for (int i = 0; i < Session::kNumTracks; ++i)
-    {
-        inputSelector.setItemEnabled (100 + i, offered (i));
-        inputSelectorR.setItemEnabled (100 + i, offered (i));
-    }
+    return ioconfig::summary (track.mode.load (std::memory_order_relaxed),
+                              ioFieldText (ioconfig::Field::input), ioFieldText (ioconfig::Field::inputR),
+                              ioFieldText (ioconfig::Field::midiInput), ioFieldText (ioconfig::Field::midiChannel));
 }
 
 void ChannelStripComponent::openIoConfigPopup()
 {
-    if (ioConfigModal.isOpen()) { ioConfigModal.close(); return; }
-
-    refreshInputAvailability();
-
-    auto panel = std::make_unique<IoConfigPopup> (track.name, trackIndex,
-                                                   modeSelector, inputSelector, inputSelectorR,
-                                                   midiInputSelector, midiChannelSelector,
-                                                   midiOutputSelector, midiActivityLed);
-    const int mode = jlimit (0, 2, modeSelector.getSelectedId() - 1);
-    panel->setSize (kIoPopupW, ioConfigBodyHeight (mode));
+    if (ioConfigModal.isOpen()) { closeIoConfigPopup(); return; }
 
     auto* topLevel = getTopLevelComponent();
     if (topLevel == nullptr) topLevel = this;
-
-    // The panel borrows this strip's live combo children; owning show() re-parents
-    // them into the panel. On close the panel is destroyed and the combos are left
-    // parentless (still owned as strip members, so they survive) - invisible until
-    // the next open re-parents them, which is what we want: compact mode shows the
-    // ioConfigButton, never the bare combos. The DuskComboBox dropdowns render as
-    // nested in-window modals, so no CallOutBox-style "sticky while a native popup
-    // is up" guard is needed.
-    ioConfigModal.show (*topLevel, std::move (panel),
-                        /*onDismiss*/ {}, /*dismissOnClickOutside*/ true,
-                        /*dismissOnEscape*/ true, kEditorDimAlpha);
-    // show() parks focus on the body; move it to the mode combo so keyboard
-    // users land on the first control.
-    modeSelector.grabKeyboardFocus();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    StripSafePointer safe (this);
+    imgui::IoConfigContent content;
+    content.state = [safe]
+    {
+        imgui::IoConfigState state;
+        auto* self = safe.getComponent();
+        if (self == nullptr)
+            return state;
+        state.title = self->ioTitle();
+        state.mode = self->shownTrackMode;
+        for (const auto field : ioconfig::kAllFields)
+            state.values[(std::size_t) field] = self->ioFieldText (field);
+        state.activityLit = self->midiActivityFired;
+        state.listOpen = self->ioListOpen;
+        return state;
+    };
+    content.pressed = [safe] (std::optional<ioconfig::Field> field,
+                              std::optional<std::chrono::steady_clock::time_point> downAt)
+    {
+        dusk::callAsync ([safe, field, downAt]
+        {
+            if (auto* self = safe.getComponent()) self->pressIoField (field, downAt);
+        });
+    };
+    NativeDialogBody::Spec spec;
+    spec.className = "dusk-studio-io-config";
+    spec.logTag = "io-config";
+    spec.title = "Input settings";
+    spec.dismissed = [safe] { if (auto* self = safe.getComponent()) self->closeIoConfigPopup(); };
+    auto body = std::make_unique<NativeDialogBody> (std::move (spec), imgui::makeIoConfigView (std::move (content)));
+    auto* shown = body.get();
+    shown->accessibility().setActionHandler ([safe] (const std::string& id, std::uint64_t, a11y::Action action,
+                                                     double, const std::string&)
+    {
+        const auto field = imgui::ioConfigFieldForNode (id);
+        if (! field.has_value())
+            return a11y::ActionResult::unknownNode;
+        if (action != a11y::Action::press && action != a11y::Action::showMenu)
+            return a11y::ActionResult::unsupported;
+        dusk::callAsync ([safe, field]
+        {
+            if (auto* self = safe.getComponent()) self->pressIoField (field, std::nullopt);
+        });
+        return a11y::ActionResult::done;
+    });
+    ioConfigModal.show (*topLevel, std::move (body), [safe] { if (auto* self = safe.getComponent()) self->closeIoConfigPopup(); },
+                        /*dismissOnClickOutside*/ true, /*dismissOnEscape*/ true, kEditorDimAlpha);
+    if (! shown->present())
+    {
+        const auto why = shown->openFailure();
+        ioConfigModal.close();
+        showDuskAlert (*topLevel, "Input settings",
+                       why.empty() ? "The input settings cannot open: the main window is not ready." : why);
+        return;
+    }
+    refreshIoConfigButton();
+   #else
+    showDuskAlert (*topLevel, "Input settings", "This build leaves out the native UI the input settings draw in.");
+   #endif
 }
 
-juce::Component* ChannelStripComponent::openIoConfigPopupForCapture (int mode)
+void ChannelStripComponent::closeIoConfigPopup()
 {
-    if (ioConfigModal.isOpen()) ioConfigModal.close();
-    showTrackMode (jlimit (0, 2, track.mode.load (std::memory_order_relaxed)));
-    modeSelector.setSelectedId (jlimit (0, 2, mode) + 1, juce::sendNotificationSync);
+    if (ioListOpen.has_value())
+        dismissContextMenu();
+    ioConfigModal.close();
+}
+
+void ChannelStripComponent::pressIoField (std::optional<ioconfig::Field> field,
+                                          std::optional<std::chrono::steady_clock::time_point> downAt)
+{
+    // The dialog sees a press a little after the window's watch for presses outside the
+    // menu has, so the list can have closed just before the press that closed it.
+    static constexpr auto kSeenLate = std::chrono::milliseconds (250);
+    auto open = ioListOpen;
+    if (open.has_value())
+        dismissContextMenu();
+    else if (downAt.has_value() && ioListDismissed.has_value() && ioListDismissedAt + kSeenLate >= *downAt)
+        open = ioListDismissed;
+    ioListDismissed.reset();
+    if (field.has_value() && field != open)
+        openIoList (*field);
+}
+
+void ChannelStripComponent::openIoList (ioconfig::Field field)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    auto* body = nativeDialogOf (ioConfigModal);
+    const auto laid = ioconfig::layout (shownTrackMode);
+    const auto* row = laid.row (field);
+    if (body == nullptr || row == nullptr)
+        return;
+
+    const int source = track.inputSource.load (std::memory_order_relaxed);
+    const int captureWidth = session.deviceCaptureChannels.load (std::memory_order_relaxed);
+    const auto names = [] (const std::vector<midi::MidiDeviceInfo>& devices)
+    {
+        std::vector<std::string> shown;
+        for (const auto& device : devices)
+            shown.push_back (device.name);
+        return shown;
+    };
+    dusk::MenuModel menu;
+    switch (field)
+    {
+        case ioconfig::Field::mode:
+            menu = ioconfig::modeMenu (shownTrackMode);
+            break;
+        case ioconfig::Field::input:
+            menu = ioconfig::inputMenu (source, trackIndex, Session::kNumTracks, captureWidth);
+            break;
+        case ioconfig::Field::inputR:
+            menu = ioconfig::inputRMenu (track.inputSourceR.load (std::memory_order_relaxed),
+                                         ioconfig::resolvedLeft (source, trackIndex), Session::kNumTracks, captureWidth);
+            break;
+        case ioconfig::Field::midiInput:
+            menu = ioconfig::portMenu (names (engine.getMidiInputDevices()),
+                                       track.midiInputIndex.load (std::memory_order_relaxed));
+            break;
+        case ioconfig::Field::midiChannel:
+            menu = ioconfig::channelMenu (track.midiChannel.load (std::memory_order_relaxed));
+            break;
+        case ioconfig::Field::midiOutput:
+            menu = ioconfig::portMenu (names (engine.getMidiOutputDevices()),
+                                       track.midiOutputIndex.load (std::memory_order_relaxed));
+            break;
+    }
+
+    ioListOpen = field;
+    StripSafePointer safe (this);
+    body->dropList (std::move (menu), row->box.x, row->box.y, row->box.y + row->box.height, [safe, field] (int id)
+    {
+        auto* self = safe.getComponent();
+        if (self == nullptr)
+            return;
+        self->ioListOpen.reset();
+        if (id != 0)
+        {
+            self->chooseIoValue (field, id);
+            return;
+        }
+        self->ioListDismissed = field;
+        self->ioListDismissedAt = std::chrono::steady_clock::now();
+    });
+   #else
+    (void) field;
+   #endif
+}
+
+void ChannelStripComponent::chooseIoValue (ioconfig::Field field, int id)
+{
+    switch (field)
+    {
+        case ioconfig::Field::mode:
+            chooseTrackMode (ioconfig::modeFor (id));
+            break;
+        case ioconfig::Field::input:
+            track.inputSource.store (ioconfig::sourceFor (id), std::memory_order_relaxed);
+            break;
+        case ioconfig::Field::inputR:
+            track.inputSourceR.store (ioconfig::sourceFor (id), std::memory_order_relaxed);
+            break;
+        case ioconfig::Field::midiInput:
+        {
+            // The identifier goes with the index, so a saved session records which
+            // device this was rather than where it sat in the list.
+            const int index = ioconfig::portFor (id);
+            const auto& inputs = engine.getMidiInputDevices();
+            track.midiInputIndex.store (index, std::memory_order_relaxed);
+            if (index >= 0 && index < (int) inputs.size())
+                track.midiInputIdentifier = inputs[(std::size_t) index].identifier;
+            else
+                track.midiInputIdentifier.clear();
+            break;
+        }
+        case ioconfig::Field::midiChannel:
+            track.midiChannel.store (ioconfig::channelFor (id), std::memory_order_relaxed);
+            break;
+        case ioconfig::Field::midiOutput:
+        {
+            const int index = ioconfig::portFor (id);
+            const auto& outputs = engine.getMidiOutputDevices();
+            track.midiOutputIndex.store (index, std::memory_order_relaxed);
+            if (index >= 0 && index < (int) outputs.size())
+            {
+                track.midiOutputIdentifier = outputs[(std::size_t) index].identifier;
+                // Opened now, so the first audio-thread emission does not race a
+                // synchronous ALSA snd_seq_connect.
+                engine.ensureMidiOutputOpen (index);
+            }
+            else
+            {
+                track.midiOutputIdentifier.clear();
+            }
+            break;
+        }
+    }
+    refreshIoConfigButton();
+}
+
+bool ChannelStripComponent::openIoConfigPopupForCapture (int mode)
+{
+    closeIoConfigPopup();
+    chooseTrackMode (std::clamp (mode, 0, 2));
     openIoConfigPopup();
-    return ioConfigModal.getBody();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return nativeDialogOf (ioConfigModal) != nullptr && nativeDialogOf (ioConfigModal)->nativeWindow() != nullptr;
+   #else
+    return false;
+   #endif
+}
+
+bool ChannelStripComponent::captureIoConfigPopup (const std::string& capturePath)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (auto* body = nativeDialogOf (ioConfigModal))
+        if (auto* window = body->nativeWindow())
+        {
+            window->captureNextFrameTo (capturePath);
+            return true;
+        }
+   #else
+    (void) capturePath;
+   #endif
+    return false;
 }
 
 void ChannelStripComponent::closeIoConfigPopupForCapture()
 {
-    if (ioConfigModal.isOpen()) ioConfigModal.close();
+    closeIoConfigPopup();
+}
+
+bool ChannelStripComponent::midiActivityVisibleForScenario() const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (auto* body = nativeDialogOf (ioConfigModal))
+        if (auto* window = body->nativeWindow(); window != nullptr && window->isShown())
+            return window->controlRectForScenario ("activity").has_value();
+   #endif
+    return false;
+}
+
+bool ChannelStripComponent::clickIoFieldForScenario (ioconfig::Field field)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (auto* body = nativeDialogOf (ioConfigModal))
+        if (auto* window = body->nativeWindow())
+            return window->clickControlForScenario (ioconfig::controlName (field));
+   #else
+    (void) field;
+   #endif
+    return false;
+}
+
+std::vector<int> ChannelStripComponent::ioPointForScenario (const std::string& control) const
+{
+    auto* top = getTopLevelComponent();
+    if (top == nullptr)
+        return {};
+    if (control == "button")
+    {
+        if (! ioConfigButton.isShowing())
+            return {};
+        const auto at = top->getLocalPoint (&ioConfigButton, ioConfigButton.getLocalBounds().getCentre());
+        return { at.x, at.y };
+    }
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    auto* body = nativeDialogOf (ioConfigModal);
+    if (body == nullptr || ! body->isShowing() || body->nativeWindow() == nullptr)
+        return {};
+    const auto laid = ioconfig::layout (shownTrackMode);
+    std::optional<ioconfig::Rect> target;
+    if (control == "title")
+        target = ioconfig::Rect { laid.title.x, laid.title.y, std::min (20, laid.title.width), laid.title.height };
+    for (const auto& row : laid.rows)
+        if (ioconfig::controlName (row.field) == control)
+            target = row.box;
+    if (! target.has_value())
+        return {};
+    const auto at = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
+                                                  .translated (target->x + target->width / 2,
+                                                               target->y + target->height / 2));
+    return { at.x, at.y };
+   #else
+    return {};
+   #endif
 }
 
 void ChannelStripComponent::refreshAuxSendLabel (int auxIdx)
@@ -4270,34 +4195,19 @@ void ChannelStripComponent::handleFreezeClick()
 
 void ChannelStripComponent::refreshIoConfigButton()
 {
-    const int mode = jlimit (0, 2, track.mode.load (std::memory_order_relaxed));
-    juce::String text;
-    if (mode == 0)        // Mono
-    {
-        text = "Mono ";
-        const auto in = inputSelector.getText();
-        text += in.isEmpty() ? "None" : in;
-    }
-    else if (mode == 1)   // Stereo
-    {
-        const auto inL = inputSelector .getText();
-        const auto inR = inputSelectorR.getText();
-        text = "Stereo " + (inL.isEmpty() ? juce::String ("?") : inL)
-                + " / " + (inR.isEmpty() ? juce::String ("?") : inR);
-    }
-    else                  // MIDI
-    {
-        auto port = midiInputSelector.getText();
-        const auto ch = midiChannelSelector.getText();
-        if (port.isEmpty()) port = "None";
-        // U+00B7 middle dot via CharPointer_UTF8 - juce::String's char*
-        // ctor uses the system locale which mangles UTF-8 on Linux.
-        const juce::String midDot (juce::CharPointer_UTF8 ("\xc2\xb7"));
-        text = "MIDI " + port + " " + midDot + " "
-                + (ch.isEmpty() ? juce::String ("Omni") : ch);
-    }
-    if (ioConfigButton.getButtonText() != text)
+    const auto text = ioSummary();
+    if (ioConfigButton.getButtonText().toStdString() != text)
         ioConfigButton.setButtonText (text);
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (auto* body = nativeDialogOf (ioConfigModal))
+    {
+        imgui::IoConfigState state;
+        state.mode = shownTrackMode;
+        for (const auto field : ioconfig::kAllFields)
+            state.values[(std::size_t) field] = ioFieldText (field);
+        body->accessibility().setTree (imgui::ioConfigNodes (state), 1);
+    }
+   #endif
 }
 
 void ChannelStripComponent::openEqEditorPopup()
@@ -5553,10 +5463,6 @@ void ChannelStripComponent::timerCallback()
         closePluginEditor();
    #endif
 
-    // A device that goes while the popup is open takes its inputs with it.
-    if (ioConfigModal.isOpen())
-        refreshInputAvailability();
-
     // A native editor that was covered during peer recreation must stay behind
     // that cover. Reopen only after every modal has gone, and consume the request
     // before attempting so a failed attach cannot retry forever.
@@ -5685,12 +5591,6 @@ void ChannelStripComponent::syncShownView()
         const auto& laneName = session.auxLane (i).name;
         if (! lbl.isBeingEdited() && lbl.getText (false).toStdString() != laneName)
             lbl.setText (laneName, juce::dontSendNotification);
-    }
-
-    if (midiActivityLed.lit != midiActivityFired)
-    {
-        midiActivityLed.lit = midiActivityFired;
-        midiActivityLed.repaint();
     }
 
     // The knob-visibility filter fires only when compMode changed since the
@@ -6330,24 +6230,10 @@ void ChannelStripComponent::showColourMenu()
         });
 }
 
-void ChannelStripComponent::onInputSelectorChanged()
+void ChannelStripComponent::chooseTrackMode (int chosen)
 {
-    const int id = inputSelector.getSelectedId();
-    int src = -2;  // follow track index
-    if      (id == 1)            src = -2;
-    else if (id == 2)            src = -1;
-    else if (id >= 100)          src = id - 100;
-    track.inputSource.store (src, std::memory_order_relaxed);
-    refreshInputAvailability();
-    refreshIoConfigButton();
-}
-
-void ChannelStripComponent::onTrackModeChanged()
-{
-    // ComboBox IDs: 1 = Mono, 2 = Stereo, 3 = MIDI. Stored as int on the
-    // Track so the audio thread can read it lock-free.
-    const int id = modeSelector.getSelectedId();
-    const int mode = jlimit (0, 2, id - 1);  // 0..2 = Track::Mode
+    // Stored as an int on the Track so the audio thread can read it lock-free.
+    const int mode = jlimit (0, 2, chosen);
 
     const int currentMode = track.mode.load (std::memory_order_relaxed);
     if (engine.getTransport().isRecording() && mode != currentMode)
@@ -6359,8 +6245,7 @@ void ChannelStripComponent::onTrackModeChanged()
     }
 
     // A frozen track is locked to its current mode - its baked WAV + bypassed
-    // DSP assume it. Block ANY change (restoring the selector to the track's
-    // real mode) until the user unfreezes. Audio tracks freeze too now, so this
+    // DSP assume it. Block ANY change until the user unfreezes. Audio tracks freeze too now, so this
     // must restore Mono/Stereo, not hardcode MIDI.
     if (track.frozen.load (std::memory_order_relaxed) && mode != currentMode)
     {
@@ -6410,64 +6295,23 @@ void ChannelStripComponent::showTrackMode (int mode)
     // The meter column is laid out for the new mode below, so its bars switch
     // with it rather than on the next tick.
     meterStereo = mode == (int) Track::Mode::Stereo;
-    modeSelector.setSelectedId (mode + 1, juce::dontSendNotification);
-    refreshInputSelectorVisibility();
     refreshPluginSlotButton();
     refreshIoConfigButton();
     refreshPrintButtonForMode();
-    // If the I/O popup is open it needs to grow / shrink (rows differ per mode:
-    // 2 mono, 3 stereo, 4 MIDI), then re-centre - EmbeddedModal centres only at
-    // show() time, so a plain setSize would leave the resized panel anchored
-    // off-centre with its extra rows clipped. resized() runs after setSize so
-    // the inner layout tracks the new mode even when the height is unchanged.
-    if (ioConfigModal.isOpen())
+    // The open input settings grow or shrink with the rows the mode shows, then
+    // re-centre: EmbeddedModal centres only at show() time. A list open for a row
+    // the new mode may not have closes.
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (auto* body = nativeDialogOf (ioConfigModal))
     {
-        if (auto* body = ioConfigModal.getBody())
-        {
-            body->setSize (kIoPopupW, ioConfigBodyHeight (mode));
-            body->resized();
+        if (ioListOpen.has_value())
+            dismissContextMenu();
+        if (body->followView())
             ioConfigModal.recenterBody();
-        }
     }
-    // Resize so the layout reflects the new mode (extra dropdown for stereo,
-    // hidden audio dropdown for MIDI).
+   #endif
     resized();
     repaint();
-}
-
-void ChannelStripComponent::MidiActivityLed::paint (juce::Graphics& g)
-{
-    auto area = getLocalBounds().toFloat().reduced (1.5f);
-    if (area.isEmpty()) return;
-    // Rim + body. Lit = bright green; dim = dark green so the LED is always
-    // visible (the user knows the LED exists even when no MIDI is flowing).
-    const juce::Colour rim  (0xff202024);
-    const juce::Colour off  (0xff2a4a30);
-    const juce::Colour onG  (0xff7afb8a);
-    g.setColour (rim);
-    g.drawEllipse (area, 1.0f);
-    g.setColour (lit ? onG : off);
-    g.fillEllipse (area.reduced (1.5f));
-}
-
-void ChannelStripComponent::refreshInputSelectorVisibility()
-{
-    const int mode = jlimit (0, 2, track.mode.load (std::memory_order_relaxed));
-    const bool isMono   = (mode == 0);
-    const bool isStereo = (mode == 1);
-    const bool isMidi   = (mode == 2);
-
-    // Tracking-stage selectors hide entirely when the strip is in
-    // Mixing mode - without this gate, post-setMixingMode calls (track
-    // mode change, plugin load triggering a re-layout) flip them back
-    // on and leave stale rows above the EQ on MIDI / stereo strips.
-    const bool trackingVisible = ! mixingMode;
-    inputSelector      .setVisible (trackingVisible && (isMono || isStereo));
-    inputSelectorR     .setVisible (trackingVisible && isStereo);
-    midiInputSelector  .setVisible (trackingVisible && isMidi);
-    midiChannelSelector.setVisible (trackingVisible && isMidi);
-    midiActivityLed    .setVisible (trackingVisible && isMidi);
-    midiOutputSelector .setVisible (trackingVisible && isMidi);
 }
 
 void ChannelStripComponent::onHpfKnobChanged()

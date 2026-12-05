@@ -19,6 +19,7 @@ namespace cm = duskstudio::contextmenu;
 namespace dw = DuskWidgets;
 using duskstudio::imgui::ContextMenuLevel;
 using duskstudio::imgui::DuskPanelView;
+using Catch::Matchers::WithinAbs;
 
 namespace
 {
@@ -41,7 +42,9 @@ dusk::MenuModel sample()
 class HeadlessMenu
 {
 public:
-    explicit HeadlessMenu (ContextMenuLevel level)
+    // `shown` is the height the window grants the menu, its own height by default.
+    explicit HeadlessMenu (ContextMenuLevel level, float shown = 0.0f)
+        : shownHeight (shown)
     {
         context = ImGui::CreateContext();
         ImGui::SetCurrentContext (context);
@@ -86,7 +89,8 @@ public:
         ctx.fonts = &fonts;
         ctx.drag = &drag;
         ctx.scale = 1.0f;
-        view->draw (ctx, ImVec2 (0.0f, 0.0f), view->preferredSize());
+        const auto wanted = view->preferredSize();
+        view->draw (ctx, ImVec2 (0.0f, 0.0f), ImVec2 (wanted.x, shownHeight > 0.0f ? shownHeight : wanted.y));
         ImGui::End();
         ImGui::Render();
     }
@@ -97,6 +101,23 @@ public:
         frame();
         ImGui::GetIO().AddKeyEvent (key, false);
         frame();
+    }
+
+    void wheel (ImVec2 point, float amount)
+    {
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent (point.x, point.y);
+        frame();
+        io.AddMouseWheelEvent (0.0f, amount);
+        frame();
+    }
+
+    // A row's drawn top and bottom, scroll included.
+    std::pair<float, float> rowSpan (const std::string& row) const
+    {
+        ImVec2 min, max;
+        REQUIRE (view->controlRectForScenario (row, min, max));
+        return { min.y, max.y };
     }
 
     void clickAt (ImVec2 point)
@@ -124,6 +145,7 @@ public:
     bool lastByKeyboard = false;
 
 private:
+    float shownHeight = 0.0f;
     ImGuiContext* context = nullptr;
     dw::Fonts fonts;
     dw::DragState drag;
@@ -288,4 +310,178 @@ TEST_CASE ("the pointer takes the highlight back from the keyboard")
     headless.frame();
     headless.key (ImGuiKey_Enter);
     REQUIRE (headless.chosen == std::vector<int> { 6 });
+}
+
+namespace
+{
+constexpr float kShown = 200.0f;
+
+dusk::MenuModel tall()
+{
+    dusk::MenuModel colours;
+    colours.addColourItem (90, "Red", 0xffd04040u);
+    dusk::MenuModel menu;
+    for (int i = 0; i < 26; ++i)
+        menu.addItem (i + 1, "Row " + std::to_string (i + 1));
+    menu.addSubMenu ("Colour", colours);
+    return menu;
+}
+
+bool inSight (const std::pair<float, float>& span)
+{
+    return span.first >= 0.0f && span.second <= kShown;
+}
+} // namespace
+
+TEST_CASE ("a context menu taller than its window keeps the row the keyboard lights in sight")
+{
+    const auto menu = tall();
+    REQUIRE (duskstudio::imgui::contextMenuSize (menu.items()).y > kShown);
+    HeadlessMenu headless (levelOf (menu), kShown);
+    REQUIRE_FALSE (inSight (headless.rowSpan ("Colour")));
+    for (int i = 0; i < 27; ++i)
+        headless.key (ImGuiKey_DownArrow);
+    REQUIRE (inSight (headless.rowSpan ("Colour")));
+    REQUIRE_THAT (headless.rowSpan ("Colour").second, WithinAbs (kShown - cm::kPad, 1.0e-3));
+    REQUIRE_FALSE (inSight (headless.rowSpan ("Row 1")));
+    headless.key (ImGuiKey_Enter);
+    REQUIRE (headless.chosen == std::vector<int> { 26 });
+}
+
+TEST_CASE ("a context menu's wheel scrolls it and stops at either end")
+{
+    const auto menu = tall();
+    HeadlessMenu headless (levelOf (menu), kShown);
+    const ImVec2 over (50.0f, 100.0f);
+    const auto top = headless.rowSpan ("Row 1");
+    REQUIRE_THAT (top.first, WithinAbs (cm::kPad, 1.0e-3));
+
+    headless.wheel (over, 1.0f);
+    REQUIRE_THAT (headless.rowSpan ("Row 1").first, WithinAbs (top.first, 1.0e-3));
+
+    headless.wheel (over, -1.0f);
+    REQUIRE_THAT (headless.rowSpan ("Row 1").first, WithinAbs (top.first - 3.0f * cm::kRowHeight, 1.0e-3));
+
+    for (int i = 0; i < 20; ++i)
+        headless.wheel (over, -1.0f);
+    REQUIRE_THAT (headless.rowSpan ("Colour").second, WithinAbs (kShown - cm::kPad, 1.0e-3));
+
+    for (int i = 0; i < 20; ++i)
+        headless.wheel (over, 1.0f);
+    REQUIRE_THAT (headless.rowSpan ("Row 1").first, WithinAbs (top.first, 1.0e-3));
+
+    SECTION ("and a wheel beside the menu leaves it")
+    {
+        headless.wheel (ImVec2 (500.0f, 500.0f), -1.0f);
+        REQUIRE_THAT (headless.rowSpan ("Row 1").first, WithinAbs (top.first, 1.0e-3));
+    }
+}
+
+TEST_CASE ("a press on a scrolled context menu picks the row drawn under it")
+{
+    const auto menu = tall();
+    HeadlessMenu headless (levelOf (menu), kShown);
+    const ImVec2 firstRow (50.0f, static_cast<float> (cm::kPad + cm::kRowHeight / 2));
+    headless.wheel (firstRow, -1.0f);
+    headless.clickAt (firstRow);
+    REQUIRE (headless.chosen == std::vector<int> { 3 });
+
+    SECTION ("and a row out of sight is brought in before a press lands on it")
+    {
+        REQUIRE_FALSE (inSight (headless.rowSpan ("Row 20")));
+        REQUIRE (headless.click ("Row 20"));
+        REQUIRE (inSight (headless.rowSpan ("Row 20")));
+        REQUIRE (headless.chosen == std::vector<int> { 3, 19 });
+    }
+}
+
+TEST_CASE ("a context menu draws its scroll thumb only while it scrolls")
+{
+    ImVec2 min, max;
+    HeadlessMenu fits (levelOf (sample()));
+    REQUIRE_FALSE (fits.view->controlRectForScenario ("thumb", min, max));
+
+    HeadlessMenu scrolls (levelOf (tall()), kShown);
+    REQUIRE (scrolls.view->controlRectForScenario ("thumb", min, max));
+    const float atTop = min.y;
+    REQUIRE (max.y - min.y < kShown);
+    scrolls.wheel (ImVec2 (50.0f, 100.0f), -1.0f);
+    REQUIRE (scrolls.view->controlRectForScenario ("thumb", min, max));
+    REQUIRE (min.y > atTop);
+}
+
+TEST_CASE ("a scrolled context menu shares how far it scrolled, so a submenu opens beside its row")
+{
+    const auto menu = tall();
+    auto level = levelOf (menu);
+    level.scrolled = std::make_shared<float> (0.0f);
+    const auto scrolled = level.scrolled;
+    HeadlessMenu headless (std::move (level), kShown);
+    REQUIRE (headless.click ("Colour"));
+    REQUIRE (*scrolled > 0.0f);
+    const int row = cm::find (menu.items(), "Colour");
+    REQUIRE_THAT (headless.rowSpan ("Colour").first,
+                  WithinAbs (static_cast<float> (cm::shownRowTop (menu.items(), row, *scrolled)), 0.5));
+    REQUIRE (cm::shownRowTop (menu.items(), row, *scrolled) < cm::rowTop (menu.items(), row));
+}
+
+TEST_CASE ("a context menu row is chosen when the button comes up on it, after a press inside the menu")
+{
+    const auto menu = sample();
+    HeadlessMenu headless (levelOf (menu));
+    const float x = headless.view->preferredSize().x * 0.5f;
+    const ImVec2 mute (x, static_cast<float> (cm::rowTop (menu.items(), 4) + 4));
+    auto& io = ImGui::GetIO();
+
+    io.AddMousePosEvent (mute.x, mute.y);
+    headless.frame();
+    io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
+    headless.frame();
+    REQUIRE (headless.chosen.empty());
+    io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+    headless.frame();
+    REQUIRE (headless.chosen == std::vector<int> { 4 });
+
+    SECTION ("and a release with no press in the menu chooses nothing")
+    {
+        io.AddMousePosEvent (500.0f, 500.0f);
+        headless.frame();
+        io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
+        headless.frame();
+        io.AddMousePosEvent (mute.x, mute.y);
+        headless.frame();
+        io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+        headless.frame();
+        REQUIRE (headless.chosen == std::vector<int> { 4 });
+    }
+}
+
+TEST_CASE ("a menu opens below its anchor, above it where the window ends, and a dropped list never covers its box")
+{
+    SECTION ("a menu that fits below opens there")
+    {
+        const auto placed = cm::place (100, std::nullopt, 200, 600);
+        REQUIRE (placed.y == 100);
+        REQUIRE (placed.height == 200);
+    }
+    SECTION ("a menu at a point opens above it, sliding to the window's top")
+    {
+        REQUIRE (cm::place (500, std::nullopt, 200, 600).y == 300);
+        REQUIRE (cm::place (300, std::nullopt, 400, 600).y == 8);
+    }
+    SECTION ("a dropped list opens above its box when it does not fit below")
+    {
+        const auto placed = cm::place (500, 470, 200, 600);
+        REQUIRE (placed.y + placed.height == 470);
+        REQUIRE (placed.height == 200);
+    }
+    SECTION ("a dropped list that fits neither way takes the roomier side, shortened")
+    {
+        const auto below = cm::place (250, 220, 500, 600);
+        REQUIRE (below.y == 250);
+        REQUIRE (below.height == 600 - 8 - 250);
+        const auto above = cm::place (350, 320, 500, 600);
+        REQUIRE (above.y + above.height == 320);
+        REQUIRE (above.height == 320 - 8);
+    }
 }
