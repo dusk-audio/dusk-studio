@@ -68,14 +68,18 @@ void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& st
     keepComp (ctx, master.comp, master.compEnabled);
 
     const auto originalScale = static_cast<float> (host.uiScale());
-    // The window keeps its size in interface units at every scale, so a scale that
-    // would leave the strips short of their full face does not compact them.
-    const auto size = host.mainWindowSize();
+    const auto originalBounds = host.mainWindowBounds();
+    if (! ctx.expect (originalBounds.size() == 5, "could not read the capture window bounds"))
+        return;
+    // X11 window readback requires the whole window to be within the screen.
+    // Keep its top left fixed and size it in interface units at each zoom.
+    const std::vector<int> captureBounds { 0, 0, std::min (originalBounds[2], 1300),
+                                               std::min (originalBounds[3], 1120), 0 };
     auto timeline = std::make_shared<std::optional<bool>>();
-    ctx.cleanup ([&host, originalScale, timeline, size]
+    ctx.cleanup ([&host, originalScale, timeline, originalBounds]
     {
         host.restoreUiScale (originalScale);
-        if (size.size() >= 2) host.resizeMainWindow (size[0], size[1]);
+        host.restoreMainWindowBounds (originalBounds);
         if (*timeline) host.setTimelineShown (**timeline);
     });
     auto frames = std::make_shared<std::uint64_t> (0);
@@ -94,12 +98,12 @@ void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& st
                 for (const bool engaged : { true, false })
                 {
                     steps.push_back ({ 0, [&host, &strip, &bus, &master, timeline, compact, factor, originalScale, mode,
-                                           engaged, mark, size]
+                                           engaged, mark, captureBounds]
                     {
                         const auto shown = host.setTimelineShown (compact);
                         if (! *timeline) *timeline = shown;
                         host.restoreUiScale (originalScale * factor);
-                        if (size.size() >= 2) host.resizeMainWindow (std::min (size[0], 1300), std::min (size[1], 1120));
+                        host.restoreMainWindowBounds (captureBounds);
                         strip.compMode.store (mode, std::memory_order_relaxed);
                         for (auto* enabled : { &strip.compEnabled, &bus.compEnabled, &master.compEnabled })
                             enabled->store (engaged, std::memory_order_release);
