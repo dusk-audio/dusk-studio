@@ -21,7 +21,16 @@ Dusk Studio is being re-platformed to remove **all** JUCE by 1.0, incrementally,
 - A listed file that carries **more** occurrences than its recorded count **fails the build**. Most feature work lands in already-coupled files (AudioEngine, Session, `src/ui/*`), which is where new JUCE actually accumulates — the count is what stops it. Use the seam instead.
 - A listed file that is now JUCE-free must be deleted from the list. Files leave and never rejoin.
 
-`tools/juce-gate.sh --update` re-records the list after migration work. It refuses to add a path or raise a count. The token count is a backstop. The no-new-JUCE rule also applies to changes that pass the gate by using aliases or removing other occurrences. The allowlist must hold exactly one `path<TAB>count` record per file, with decimal counts and no leading zeros.
+`tools/juce-gate.sh --update` re-records the list after migration work. It refuses to add a path or raise a count. The allowlist must hold exactly one `path<TAB>count` record per file, with decimal counts and no leading zeros.
+
+**Hiding JUCE is not removing it.** The token count is a backstop. A passing gate does not prove that a change adds no JUCE. A JUCE type or call written under another spelling is still JUCE, and a count that drops because of it is a false report. In `src/`, `tools/` and `packaging/`, never:
+- alias a JUCE type, namespace or function (`using X = juce::Y`, `typedef`, `namespace j = juce`, `using namespace juce`), or spell one through a macro or token paste;
+- let `decltype`, `auto` or a template parameter stand in for a JUCE type so that it never has to be written;
+- pass a JUCE object around as `void*`, `std::any` or another type-erased handle;
+- move JUCE code into a file the gate does not scan, or into another already-coupled file, to keep a count down;
+- offset new JUCE by deleting occurrences elsewhere.
+
+The aliases already in the tree are migration surface to delete, not a pattern to copy. Write "replaced", "removed" or "de-JUCE'd" in a commit message, summary, PR or allowlist update only when the JUCE types and calls are gone from that code path. Check the diff for the JUCE class names (`Graphics`, `Component`, `Font`, `Colour`, `String`, `File` and the rest), not only for the namespace token. Run `--update` only after such a removal. If a task cannot be done without adding JUCE, because the surface it changes is still a JUCE component with no DAF counterpart, stop and ask Marc before writing it. Every report on a change to a JUCE-coupled file names the JUCE types and calls the change adds, keeps or removes.
 
 Two things the gate still can't catch — you must:
 - **Never write the literal `juce::` token in a comment** — the gate greps text, so `// mirrors juce::Foo` trips it. Write "JUCE's Foo" by name instead.
@@ -234,6 +243,7 @@ When the manual and the code disagree, decide which one is wrong and fix that on
 
 Use the following checks when the diff touches these areas. Validate findings against the implementation and relevant tests, and identify any platform or path you could not verify.
 
+- **De-JUCE, on every diff.** Look for JUCE added under another spelling, as listed in "Hiding JUCE is not removing it": aliases, typedefs, using-directives, `decltype` or `auto` standing in for a JUCE type, JUCE objects passed as `void*`, and code moved where the gate does not scan. Check that every lowered allowlist count matches JUCE types and calls that were deleted, and that a commit message or summary claiming JUCE was replaced matches the code.
 - **Native editors.** Follow the source selection in `CMakeLists.txt` for each affected format. An unconditional header method needs a definition on every supported platform, including the Windows CLAP and VST3 implementations. Carry native handles as `std::uintptr_t`. Check embedding and resizing at non-unit zoom in both directions: X11 takes physical pixels, Cocoa takes logical points, and the superview's `isFlipped` determines its coordinate origin. Keep X11 geometry diagnostics Linux-gated.
 - **Plug-in loading and teardown.** On macOS, resolve bundle executable URLs against their base, check the conversion result, and release the URL on every path. When a foreign editor is deliberately kept alive on close, trace the callbacks and controller pointers it can still reach before releasing their owners. For hosting switches, trace which loader consumes the setting. For example, `DUSKSTUDIO_USE_OOP_PLUGINS` is read at startup and applies to the standard host path. Native format rows run in-process.
 - **Feature gates.** Check that uses, declarations, definitions and build sources are present under the same conditions. For an optional format, derive the default from dependency availability and preserve the configure error when the user explicitly requests a missing dependency.
