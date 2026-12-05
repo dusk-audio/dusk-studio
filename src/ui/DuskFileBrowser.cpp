@@ -1,4 +1,5 @@
 #include "DuskFileBrowser.h"
+#include "FileBrowser.h"
 #include "DuskAlerts.h"
 #include "EmbeddedModal.h"
 #include "../foundation/Fs.h"
@@ -587,18 +588,10 @@ private:
     {
         if (browser == nullptr) return;
         const auto name = juce::File::createLegalFileName (newFolderName.getText().trim());
-        if (name.isEmpty())
-        {
-            // Same feedback as a failed create - a silent return reads as a
-            // dead Create button when the name was all whitespace.
-            newFolderName.setColour (juce::TextEditor::outlineColourId,
-                                      juce::Colour (0xffcc4444));
-            newFolderName.repaint();
-            return;
-        }
-
         const auto dir = browser->getRoot().getChildFile (name);
-        if (! dir.isDirectory() && ! dir.createDirectory())
+        // A name that is all whitespace fails as a create does: a silent return
+        // reads as a dead Create button.
+        if (name.isEmpty() || (! dir.isDirectory() && ! dir.createDirectory()))
         {
             newFolderName.setColour (juce::TextEditor::outlineColourId,
                                       juce::Colour (0xffcc4444));
@@ -747,5 +740,22 @@ void openMulti (juce::Component& host, Options opts,
     auto* const shown = panel.get();
     sharedFileBrowserModal().show (*parent, std::move (panel),
         [shown] { shown->dismissCancelled(); });
+}
+
+bool choose (Request request, std::function<void (const std::filesystem::path&)> onResult)
+{
+    auto* const host = EmbeddedModal::focusRestoreTarget().getComponent();
+    if (host == nullptr) return false;
+    Options opts;
+    opts.title = request.title;
+    opts.initialFileOrDirectory = juce::File (request.initial.u8string());
+    opts.filePatternsAllowed = request.patterns;
+    opts.mode = request.mode;
+    opts.selectDirectories = request.selectDirectories;
+    open (*host, std::move (opts), [done = std::move (onResult)] (juce::File chosen)
+    {
+        if (done) done (std::filesystem::u8path (chosen.getFullPathName().toStdString()));
+    });
+    return true;
 }
 } // namespace duskstudio::filebrowser
