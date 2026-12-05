@@ -526,6 +526,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         imgui_io_config_view.cpp
         imgui_console_strip.cpp
         imgui_console_sends.cpp
+        imgui_mastering_page.cpp
         imgui_panel_controls.cpp
         imgui_panel_text.cpp
         imgui_panel_text_items.cpp
@@ -534,6 +535,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/AlertView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/ContextMenuView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/IoConfigView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/MasteringPageView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/ChannelStripView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/SendsSection.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/AuxSendsView.cpp
