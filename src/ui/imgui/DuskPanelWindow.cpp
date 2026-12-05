@@ -673,7 +673,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             else
             {
                 afterGap = true;
-                if ((! scenarioFramesOnDemand || scenarioFrameFloor) && now - drawnAt >= kFrameFloor)
+                if (owner.shown && (! scenarioFramesOnDemand || scenarioFrameFloor) && now - drawnAt >= owner.frameFloor())
                 {
                     noteFrameRequest ("the periodic frame");
                     DGL::ImGuiTopLevelWidget::idleCallback();
@@ -871,6 +871,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         bool frameWanted (std::chrono::steady_clock::time_point now)
         {
             const auto wanted = [this] (const char* why) { wantedFor = why; return true; };
+            if (! owner.shown) return false;
             if (harnessDrawsContinuously()) return wanted ("the harness draws every frame");
             if (! owner.capturePath.empty()) return wanted ("a capture");
             if (owner.view == nullptr || imguiContext == nullptr) return wanted ("no view yet");
@@ -998,12 +999,30 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
     // Frame 30 rather than the first: the meter ballistics and any smoother have
     // settled by then, so two runs of the same panel produce the same picture.
-    void captureFrameIfAsked (int width, int height)
+    void captureFrameIfAsked (int frameWidth, int frameHeight)
     {
-        if (capturePath.empty() || width < 1 || height < 1)
+        if (capturePath.empty() || frameWidth < 1 || frameHeight < 1)
             return;
-        if (++framesDrawn < 30)
+        if (++framesDrawn < (captureRegion ? 1 : 30))
             return;
+
+        // GL counts rows from the bottom.
+        int x = 0, y = 0, width = frameWidth, height = frameHeight;
+        if (captureRegion)
+        {
+            x = std::clamp (captureRegion->x, 0, frameWidth);
+            const int top = std::clamp (captureRegion->y, 0, frameHeight);
+            width = std::clamp (captureRegion->x + captureRegion->width, x, frameWidth) - x;
+            height = std::clamp (captureRegion->y + captureRegion->height, top, frameHeight) - top;
+            y = frameHeight - top - height;
+            captureRegion.reset();
+            if (width < 1 || height < 1)
+            {
+                host.log ("the capture rectangle lies outside the frame; nothing written to %s", capturePath.c_str());
+                capturePath.clear();
+                return;
+            }
+        }
 
         std::vector<unsigned char> rgb (static_cast<std::size_t> (width)
                                         * static_cast<std::size_t> (height) * 3u);
@@ -1014,7 +1033,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         GLint previousAlignment = 4;
         glGetIntegerv (GL_PACK_ALIGNMENT, &previousAlignment);
         glPixelStorei (GL_PACK_ALIGNMENT, 1);
-        glReadPixels (0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+        glReadPixels (x, y, width, height, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
         glPixelStorei (GL_PACK_ALIGNMENT, previousAlignment);
 
         // GL reads bottom-up.
@@ -1203,7 +1222,15 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     Geometry lastGeometry;
     PanelShellKeys shellKeys = PanelShellKeys::all;
     std::string capturePath;
+    struct CaptureRegion { int x, y, width, height; };
+    std::optional<CaptureRegion> captureRegion;
     int framesDrawn = 0;
+    bool shown = true;
+
+    std::chrono::milliseconds frameFloor() const
+    {
+        return view != nullptr ? std::max (kFrameFloor, view->frameFloor()) : kFrameFloor;
+    }
     std::uint64_t completedFrames = 0;
     bool framesPausedForScenario = false;
     bool paced = true;
@@ -1322,13 +1349,28 @@ float DuskPanelWindow::dimAlpha() const
 void DuskPanelWindow::captureNextFrameTo (std::string path)
 {
     impl->capturePath = std::move (path);
+    impl->captureRegion.reset();
     impl->framesDrawn = 0;
+}
+
+void DuskPanelWindow::captureNextFrameRegionTo (std::string path, int x, int y, int width, int height)
+{
+    impl->capturePath = std::move (path);
+    impl->captureRegion = Impl::CaptureRegion { x, y, width, height };
+    impl->framesDrawn = 0;
+    wake();
+}
+
+void DuskPanelWindow::setKeepAtBottom (bool keep) noexcept
+{
+    impl->host.setKeepAtBottom (keep);
 }
 
 bool DuskPanelWindow::open (std::uintptr_t nativeParent, Geometry geometry)
 {
     impl->lastGeometry = geometry;
     impl->framesDrawn = 0;
+    impl->shown = true;
     if (! impl->host.open (nativeParent, { geometry.x, geometry.y, geometry.width,
                                            geometry.height, geometry.scaleFactor }))
         return false;
@@ -1356,6 +1398,21 @@ void DuskPanelWindow::close()
 bool DuskPanelWindow::isOpen() const noexcept
 {
     return impl->host.isOpen();
+}
+
+bool DuskPanelWindow::setShown (bool shown)
+{
+    if (! impl->host.setShown (shown))
+        return false;
+    impl->shown = shown;
+    impl->pace (shown);
+    if (shown) wake();
+    return true;
+}
+
+bool DuskPanelWindow::isShown() const noexcept
+{
+    return impl->host.isShown();
 }
 
 bool DuskPanelWindow::offerShellKey (const std::string& description, std::uint32_t character)
@@ -1395,6 +1452,14 @@ bool DuskPanelWindow::clickControlForScenario (const std::string& control)
     impl->panelWidget->clickForScenario (point);
     return true;
 }
+std::optional<ImVec4> DuskPanelWindow::controlRectForScenario (const std::string& control) const
+{
+    ImVec2 min, max;
+    if (! isOpen() || impl->view == nullptr || ! impl->view->controlRectForScenario (control, min, max))
+        return std::nullopt;
+    return ImVec4 (min.x, min.y, max.x, max.y);
+}
+
 std::optional<ImVec2> DuskPanelWindow::controlAtForScenario (const std::string& control, float position) const
 {
     ImVec2 point;

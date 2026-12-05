@@ -6,6 +6,7 @@
 
 #include <DuskWidgets.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -54,6 +55,8 @@ class DuskPanelView
 public:
     virtual ~DuskPanelView() = default;
     virtual bool controlPointForScenario (const std::string&, ImVec2&, float = 0.5f) const { return false; }
+    // Where the last frame drew the control, in the window's pixels.
+    virtual bool controlRectForScenario (const std::string&, ImVec2& /*min*/, ImVec2& /*max*/) const { return false; }
     virtual bool inputSettledForScenario() const { return true; }
 
     // The body's size in design pixels, before the window's scale. Read every frame,
@@ -140,6 +143,11 @@ public:
     // frame whenever the window can draw one: what a view that cannot say gets,
     // and what one in the middle of an animation returns.
     virtual std::optional<std::uint64_t> liveStamp() { return std::nullopt; }
+
+    // The slowest the window draws whatever else happens, so a change the stamp
+    // misses is late rather than lost. A view whose stamp folds in everything it
+    // draws can rest longer, sparing an idle desktop the wake-ups.
+    virtual std::chrono::milliseconds frameFloor() const { return std::chrono::milliseconds (250); }
 };
 
 // Folds values into a liveStamp.
@@ -250,6 +258,12 @@ public:
     // native panel reaches the manual's figures: the JUCE screenshot harness cannot
     // snapshot a framework child, so the application reads its own frame back.
     void captureNextFrameTo (std::string path);
+    // A rectangle of the very next frame, in the window's pixels from its top-left, to
+    // `path` as a PPM, once. Asks for that frame.
+    void captureNextFrameRegionTo (std::string path, int x, int y, int width, int height);
+
+    // See DuskImGuiHost::setKeepAtBottom.
+    void setKeepAtBottom (bool keep) noexcept;
 
     bool open (std::uintptr_t nativeParent, Geometry geometry);
 
@@ -274,6 +288,12 @@ public:
 
     void close();
     bool isOpen() const noexcept;
+
+    // Hides or shows the open window without closing it, as a stage switch or a JUCE
+    // modal over it wants: its graphics, fonts and view keep their state, and showing
+    // it draws a frame at once. A hidden window draws nothing.
+    bool setShown (bool shown);
+    bool isShown() const noexcept;
 
     // A key the shell received, as JUCE's KeyPress describes it, with the character it
     // types (0 for none). True when the view captures the keyboard (capturesKeyboard),
@@ -303,6 +323,9 @@ public:
     // Where the view's last frame put the control, in the window's pixels; empty
     // where the view reports none.
     std::optional<ImVec2> controlAtForScenario (const std::string& control, float position = 0.5f) const;
+    // The control's drawn rectangle as min x, min y, max x, max y in the window's
+    // pixels; empty where the view reports none.
+    std::optional<ImVec4> controlRectForScenario (const std::string& control) const;
     // Two clicks the view reads as a double-click at any frame rate.
     bool doubleClickControlForScenario (const std::string& control);
     // "scroll-down", "focus-out", "hover" or "shift + hover" (the pointer moving over the

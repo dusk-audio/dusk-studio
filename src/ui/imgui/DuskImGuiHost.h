@@ -73,6 +73,18 @@ public:
     // whatever held the keyboard gets it back.
     void setTakesKeyboardOnOpen (bool takes) noexcept;
 
+    // Keeps the child under every other child of the host window, set again after each
+    // open and after the rebuild a scale change forces, so a panel opened later always
+    // shows over it. False (the default) puts a new child over its siblings. Set before
+    // open().
+    void setKeepAtBottom (bool keep) noexcept;
+
+    // Hides or shows the open child without closing it: its graphics context, its fonts
+    // and the view keep their state, so it comes back at once. False when no child is
+    // open or the platform refused.
+    bool setShown (bool shown);
+    bool isShown() const noexcept;
+
     // False when the embedded native child could not be created - no usable GL context,
     // a display backend that cannot embed a foreign surface, or a previous run that
     // never came back from its first frame. The host owns nothing afterwards.

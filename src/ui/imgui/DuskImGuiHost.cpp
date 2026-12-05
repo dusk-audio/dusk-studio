@@ -223,8 +223,11 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
             window->setSize (geometry.width, geometry.height);
            #endif
 
-            raiseAboveSiblings (window->getNativeWindowHandle());
-            window->focus();
+            placeInStack();
+            if (shown)
+                window->focus();
+            else
+                showChild (false);
             appliedScaleFactor = window->getScaleFactor();
             probe.arm (renderer);
             armedMarker = true;
@@ -264,6 +267,51 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
         }
 
         startTimer (pumpIntervalMs);
+        return true;
+    }
+
+    // A child the caller keeps at the bottom goes under its siblings; any other goes
+    // over them, which Win32 does not do for a new child by itself.
+    void placeInStack()
+    {
+        if (window == nullptr)
+            return;
+        if (! keepAtBottom)
+        {
+            raiseAboveSiblings (window->getNativeWindowHandle());
+            return;
+        }
+        if (! window->setEmbeddedStacking (DGL::Window::kEmbeddedStackingBottom))
+            owner.log ("could not put the child under its siblings");
+       #if DUSKSTUDIO_HAS_SHARED_WAYLAND
+        if (sharedApplication != nullptr)
+            sharedApplication->commitParent (embeddedParent);
+       #endif
+    }
+
+    bool showChild (bool visible)
+    {
+        if (window == nullptr)
+            return false;
+        bool done = window->setEmbeddedVisible (visible);
+       #if DUSKSTUDIO_HAS_SHARED_WAYLAND
+        if (sharedApplication != nullptr)
+            done = sharedApplication->commitParent (embeddedParent) && done;
+       #endif
+        return done;
+    }
+
+    bool setShown (bool visible)
+    {
+        if (window == nullptr || closeRequested)
+            return false;
+        if (visible == shown)
+            return true;
+        if (! showChild (visible))
+            return false;
+        shown = visible;
+        if (shown)
+            placeInStack();
         return true;
     }
 
@@ -524,6 +572,9 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
     bool closeRequested = false;
     bool closeWasPumped = false;
     bool takesKeyboardOnOpen = true;
+    bool keepAtBottom = false;
+    // Kept across the rebuild a scale change forces; a caller's open() shows the child.
+    bool shown = true;
     int pumpIntervalMs = kPumpIntervalMs;
     std::chrono::steady_clock::time_point nextPumpAt {};
 };
@@ -545,8 +596,24 @@ void DuskImGuiHost::setTakesKeyboardOnOpen (bool takes) noexcept
     impl->takesKeyboardOnOpen = takes;
 }
 
+void DuskImGuiHost::setKeepAtBottom (bool keep) noexcept
+{
+    impl->keepAtBottom = keep;
+}
+
+bool DuskImGuiHost::setShown (bool shown)
+{
+    return impl->setShown (shown);
+}
+
+bool DuskImGuiHost::isShown() const noexcept
+{
+    return impl->window != nullptr && impl->shown;
+}
+
 bool DuskImGuiHost::open (std::uintptr_t nativeParent, Geometry geometry)
 {
+    impl->shown = true;
     return impl->open (platform::describeEmbeddedParent (nativeParent), geometry);
 }
 
