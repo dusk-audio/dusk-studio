@@ -72,6 +72,14 @@ struct NeedleReadings
     std::function<std::optional<float> (int track, CompressorFace face)> channel;
     std::function<std::optional<float> (int bus)> bus;
     std::function<std::optional<float>()> master;
+    // The master tape's record levels after its input gain, linear.
+    std::function<std::array<float, 2>()> tapeRecord;
+};
+
+// The master tape's record VUs. Their needles rest while the tape is out.
+struct TapeDisplay
+{
+    VuNeedle recordL, recordR;
 };
 
 class ConsoleModel
@@ -79,6 +87,8 @@ class ConsoleModel
 public:
     // A console VU reads 0 VU at this level of RMS, in dBFS.
     static constexpr float kVuReferenceDbFs = -18.0f;
+    // Tape Machine 2 meters a rectified envelope: a -12 dBFS sine reads 0 VU.
+    static constexpr float kTapeVuReferenceDbFs = -15.92f;
 
     // The width the console lays its strips out across, in interface units.
     void setWidth (int componentWidth) noexcept { width = componentWidth; }
@@ -109,6 +119,7 @@ public:
     const ChannelDisplay& channel (int track) const noexcept { return channels[(size_t) track]; }
     const OutputDisplay& bus (int index) const noexcept { return buses[(size_t) index]; }
     const OutputDisplay& master() const noexcept { return masterDisplay; }
+    const TapeDisplay& tape() const noexcept { return tapeDisplay; }
 
 private:
     void sampleChannel (int track, const Track& source, Clock::time_point now, const NeedleReadings& readings);
@@ -120,5 +131,6 @@ private:
     std::array<ChannelDisplay, SessionLayout::kNumTracks> channels;
     std::array<OutputDisplay, SessionLayout::kNumBuses> buses;
     OutputDisplay masterDisplay;
+    TapeDisplay tapeDisplay;
 };
 } // namespace duskstudio::console

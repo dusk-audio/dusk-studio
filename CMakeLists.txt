@@ -1181,6 +1181,8 @@ set(DUSK_CONSOLE_SOURCES
 if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     list(APPEND DUSK_CONSOLE_SOURCES
         src/ui/console/ConsoleSurface.cpp
+        src/ui/console/MasterStripView.cpp
+        src/ui/console/TapeModule.cpp
         src/ui/console/ConsoleAccessibility.cpp
         src/ui/console/ChannelStripView.cpp
         src/ui/console/SendsSection.cpp

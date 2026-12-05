@@ -1,6 +1,11 @@
 #pragma once
 
+#include "../../engine/builtin/DafPlugin.h"
 #include "../../session/Session.h"
+
+#include <functional>
+#include <string>
+#include <vector>
 
 // The console's controls automation does not record: EQ, filters, the
 // compressor, the routing and the switches. Each write does what the JUCE strip
@@ -37,6 +42,11 @@ struct Parameter
         masterCompEnabled,
         masterCompParam,     // sub = CompParamId; the threshold engages the compressor
         masterEqEnabled, masterMono, masterAutomationMode,
+        masterMute,
+        masterEqControl,     // sub = MasterEqControl; a move engages the EQ
+        masterEqReset,       // the Tube EQ, midrange included, to its defaults; engaged or not as it was
+        masterTapeEnabled,
+        masterTapeParam,     // sub = Tape Machine 2's parameter index; a move engages the tape
 
         // Aux lane, index = lane.
         auxReturnLevel, auxMute
@@ -50,8 +60,43 @@ struct Parameter
 // Where a mid band's Q knob returns on a double-click or a reset.
 inline constexpr float kEqBandQDefault = 0.7f;
 
-// False when the index or sub names nothing.
-bool applyParameter (Session& session, const Parameter& parameter, float amount);
+// The Tube EQ controls the master strip shows, as the sub of masterEqControl. A
+// gain runs 0 to 10; a frequency is in hertz and lands on the nearest step.
+enum class MasterEqControl
+{
+    lfBoost, lfAtten, lfFreq,
+    hfBoost, hfBoostFreq, hfAtten, hfAttenFreq,
+    count
+};
+
+// The steps a frequency control offers, rising; null for a gain.
+const float* masterEqSteps (MasterEqControl control, int& count) noexcept;
+
+// The master tape's strip controls, by Tape Machine 2's own parameter indices.
+// Only the engine's MasterTape knows the session value behind an index, so the
+// host fills read and write from it; without them a tape write does nothing.
+struct TapeBinding
+{
+    std::vector<builtin::DafParamDesc> params;
+    int input = -1, output = -1, bias = -1, autoBias = -1, link = -1, machine = -1, speed = -1;
+
+    std::function<float (const MasterBusParams& master, int index)> read;
+    std::function<void (MasterBusParams& master, int index, float value)> write;
+    // The plug-in's own text for a value, and typed text back to a value.
+    std::function<std::string (int index, float value)> text;
+    std::function<bool (int index, const std::string& text, float& value)> parse;
+
+    // Every strip control is there, the machine is a choice of two and each speed
+    // has its label: what the strip needs to show the controls at all.
+    bool complete() const noexcept;
+    const builtin::DafParamDesc* param (int index) const noexcept;
+};
+
+// Finds the strip's controls among the plug-in's parameters by their symbols.
+TapeBinding bindTape (std::vector<builtin::DafParamDesc> params);
+
+// False when the index or sub names nothing. A tape parameter needs `tape`.
+bool applyParameter (Session& session, const Parameter& parameter, float amount, const TapeBinding* tape = nullptr);
 // What applyParameter last stored, as the control shows it.
-float readParameter (const Session& session, const Parameter& parameter);
+float readParameter (const Session& session, const Parameter& parameter, const TapeBinding* tape = nullptr);
 } // namespace duskstudio::console

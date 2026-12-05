@@ -140,5 +140,13 @@ void ConsoleModel::sample (const Session& session, Clock::time_point now, float 
                   readings.master ? readings.master() : std::nullopt, now, dtSeconds);
     masterDisplay.faderDb = master.liveFaderDb.load (kRelaxed);
     masterDisplay.mute = master.mute.load (kRelaxed);
+
+    const auto record = master.tapeEnabled.load (kRelaxed) && readings.tapeRecord ? readings.tapeRecord()
+                                                                                  : std::array<float, 2> {};
+    const int stepHz = dtSeconds > 0.0f ? std::max (1, (int) std::lround (1.0f / dtSeconds)) : 30;
+    const auto tapeVu = [] (float level)
+    { return tapeVuDbToAngleFrac (20.0f * std::log10 (std::max (1.0e-4f, level)) - kTapeVuReferenceDbFs); };
+    tapeDisplay.recordL.stepTape (tapeVu (record[0]), stepHz);
+    tapeDisplay.recordR.stepTape (tapeVu (record[1]), stepHz);
 }
 } // namespace duskstudio::console

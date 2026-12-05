@@ -536,6 +536,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         imgui_panel_controls.cpp
         imgui_panel_text.cpp
         imgui_panel_text_items.cpp
+        imgui_console_master.cpp
         startup_recent_dates.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/AlertLayout.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/AlertView.cpp
@@ -557,6 +558,8 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelFontFallback.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelTextItems.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/StartupView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/MasterStripView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/TapeModule.cpp
         ${CMAKE_SOURCE_DIR}/tools/gui-spike/ChannelStripView.cpp
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/dusk/DuskWidgets.cpp
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.cpp

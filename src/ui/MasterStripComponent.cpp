@@ -723,32 +723,29 @@ void MasterStripComponent::initTapeControls()
    #if DUSKSTUDIO_HAS_DUSK_DSP
     auto& plugin = engine.getMasterBus().getTape().plugin();
     const auto& descriptors = plugin.params();
-    const auto find = [&descriptors] (const char* symbol, bool output = false)
+    const auto findMeter = [&descriptors] (const char* symbol)
     {
         const auto it = std::find_if (descriptors.begin(), descriptors.end(), [=] (const auto& p)
         {
-            return p.symbol == symbol && p.isOutput == output && ! p.isHidden;
+            return p.symbol == symbol && p.isOutput && ! p.isHidden;
         });
         return it == descriptors.end() ? -1 : static_cast<int> (it - descriptors.begin());
     };
-    tapeInputParam   = find ("inputGain");
-    tapeOutputParam  = find ("outputGain");
-    tapeMachineParam = find ("tapeMachine");
-    tapeLinkParam    = find ("autoComp");
-    tapeEditorVuL    = find ("vuL", true);
-    tapeEditorVuR    = find ("vuR", true);
-    tapeSpeedParam   = find ("tapeSpeed");
-    tapeBiasParam    = find ("bias");
-    tapeAutoBiasParam = find ("autoCal");
-    if (std::min ({ tapeInputParam, tapeOutputParam, tapeMachineParam, tapeLinkParam,
-                   tapeSpeedParam, tapeBiasParam, tapeAutoBiasParam }) < 0)
+    const auto bound = console::bindTape (descriptors);
+    tapeInputParam   = bound.input;
+    tapeOutputParam  = bound.output;
+    tapeMachineParam = bound.machine;
+    tapeLinkParam    = bound.link;
+    tapeEditorVuL    = findMeter ("vuL");
+    tapeEditorVuR    = findMeter ("vuR");
+    tapeSpeedParam   = bound.speed;
+    tapeBiasParam    = bound.bias;
+    tapeAutoBiasParam = bound.autoBias;
+    if (! bound.complete())
         return;
 
     const auto& machine = descriptors[static_cast<std::size_t> (tapeMachineParam)];
-    if (machine.enumValues.size() != 2) return;
     const auto& speed = descriptors[static_cast<std::size_t> (tapeSpeedParam)];
-    if (speed.enumValues.empty() || speed.enumLabels.size() != speed.enumValues.size())
-        return;
 
     const TapeColour ink (0xff282824);
     const auto bindDial = [&] (auto& slider, auto& label, int index, const char* caption,

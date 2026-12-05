@@ -4,7 +4,9 @@
  #include "../../session/ChannelDigitalControls.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace duskstudio::console
 {
@@ -55,6 +57,78 @@ bool channelBell (const ChannelStripParams& strip, bool high) noexcept
     return (high ? strip.eqHfBell : strip.eqLfBell).load (kRelaxed);
 }
 
+// The JUCE strip's detents, which the Tube EQ snaps to as well.
+constexpr float kLfFreqSteps[] { 20.0f, 30.0f, 60.0f, 100.0f };
+constexpr float kHfBoostFreqSteps[] { 3000.0f, 4000.0f, 5000.0f, 8000.0f, 10000.0f, 12000.0f, 16000.0f };
+constexpr float kHfAttenFreqSteps[] { 5000.0f, 10000.0f, 20000.0f };
+
+template <typename Master>
+auto masterEqAtom (Master& master, int control) noexcept -> decltype (&master.eqLfBoost)
+{
+    switch ((MasterEqControl) control)
+    {
+        case MasterEqControl::lfBoost: return &master.eqLfBoost;
+        case MasterEqControl::lfAtten: return &master.eqLfAtten;
+        case MasterEqControl::lfFreq: return &master.eqLfFreq;
+        case MasterEqControl::hfBoost: return &master.eqHfBoost;
+        case MasterEqControl::hfBoostFreq: return &master.eqHfBoostFreq;
+        case MasterEqControl::hfAtten: return &master.eqHfAtten;
+        case MasterEqControl::hfAttenFreq: return &master.eqHfAttenFreq;
+        case MasterEqControl::count: break;
+    }
+    return nullptr;
+}
+
+float masterEqStored (MasterEqControl control, float amount) noexcept
+{
+    int count = 0;
+    const float* steps = masterEqSteps (control, count);
+    if (steps == nullptr) return std::clamp (amount, 0.0f, 10.0f);
+    return *std::min_element (steps, steps + count,
+                              [amount] (float a, float b) { return std::abs (a - amount) < std::abs (b - amount); });
+}
+
+void resetMasterEq (MasterBusParams& master) noexcept
+{
+    static const MasterBusParams defaults;
+    for (auto member : { &MasterBusParams::eqLfBoost, &MasterBusParams::eqLfAtten, &MasterBusParams::eqLfFreq,
+                         &MasterBusParams::eqHfBoost, &MasterBusParams::eqHfBoostFreq,
+                         &MasterBusParams::eqHfBoostBandwidth, &MasterBusParams::eqHfAtten,
+                         &MasterBusParams::eqHfAttenFreq, &MasterBusParams::eqOutputGainDb,
+                         &MasterBusParams::eqMidLowFreq, &MasterBusParams::eqMidLowPeak,
+                         &MasterBusParams::eqMidDipFreq, &MasterBusParams::eqMidDip,
+                         &MasterBusParams::eqMidHighFreq, &MasterBusParams::eqMidHighPeak })
+        (master.*member).store ((defaults.*member).load (kRelaxed), kRelaxed);
+    master.eqMidEnabled.store (defaults.eqMidEnabled.load (kRelaxed), kRelaxed);
+    master.eqMidIn.store (defaults.eqMidIn.load (kRelaxed), kRelaxed);
+}
+
+bool tapeLinked (const MasterBusParams& master, const TapeBinding& tape)
+{
+    return tape.link >= 0 && tape.read (master, tape.link) >= 0.5f;
+}
+
+// As the JUCE strip edits the tape: a hand-set bias waits for AUTO BIAS to be off,
+// and with the gains linked OUTPUT moves INPUT the other way.
+bool writeTape (MasterBusParams& master, const TapeBinding& tape, int index, float value)
+{
+    if (! tape.read || ! tape.write || tape.param (index) == nullptr) return false;
+    if (index == tape.bias && tape.autoBias >= 0 && tape.read (master, tape.autoBias) >= 0.5f) return false;
+    if (index == tape.output && tapeLinked (master, tape))
+        tape.write (master, tape.input, -value);
+    else
+        tape.write (master, index, value);
+    master.tapeEnabled.store (true, kRelaxed);
+    return true;
+}
+
+float readTape (const MasterBusParams& master, const TapeBinding& tape, int index)
+{
+    if (! tape.read || tape.param (index) == nullptr) return 0.0f;
+    if (index == tape.output && tapeLinked (master, tape)) return -tape.read (master, tape.input);
+    return tape.read (master, index);
+}
+
 void setChannelBell (ChannelStripParams& strip, bool high, bool bell) noexcept
 {
     // The shelf/bell switch is the British one in every type: a Digital shape a
@@ -90,7 +164,60 @@ void resetChannelEq (ChannelStripParams& strip) noexcept
 }
 } // namespace
 
-bool applyParameter (Session& session, const Parameter& p, float amount)
+const float* masterEqSteps (MasterEqControl control, int& count) noexcept
+{
+    switch (control)
+    {
+        case MasterEqControl::lfFreq: count = (int) std::size (kLfFreqSteps); return kLfFreqSteps;
+        case MasterEqControl::hfBoostFreq: count = (int) std::size (kHfBoostFreqSteps); return kHfBoostFreqSteps;
+        case MasterEqControl::hfAttenFreq: count = (int) std::size (kHfAttenFreqSteps); return kHfAttenFreqSteps;
+        case MasterEqControl::lfBoost:
+        case MasterEqControl::lfAtten:
+        case MasterEqControl::hfBoost:
+        case MasterEqControl::hfAtten:
+        case MasterEqControl::count: break;
+    }
+    count = 0;
+    return nullptr;
+}
+
+const builtin::DafParamDesc* TapeBinding::param (int index) const noexcept
+{
+    return index >= 0 && index < (int) params.size() ? &params[(std::size_t) index] : nullptr;
+}
+
+bool TapeBinding::complete() const noexcept
+{
+    if (std::min ({ input, output, bias, autoBias, link, machine, speed }) < 0) return false;
+    const auto& choices = params[(std::size_t) speed];
+    return params[(std::size_t) machine].enumValues.size() == 2 && ! choices.enumValues.empty()
+        && choices.enumLabels.size() == choices.enumValues.size();
+}
+
+TapeBinding bindTape (std::vector<builtin::DafParamDesc> params)
+{
+    TapeBinding tape;
+    tape.params = std::move (params);
+    const auto find = [&tape] (const char* symbol)
+    {
+        for (std::size_t i = 0; i < tape.params.size(); ++i)
+        {
+            const auto& p = tape.params[i];
+            if (p.symbol == symbol && ! p.isOutput && ! p.isHidden) return (int) i;
+        }
+        return -1;
+    };
+    tape.input = find ("inputGain");
+    tape.output = find ("outputGain");
+    tape.bias = find ("bias");
+    tape.autoBias = find ("autoCal");
+    tape.link = find ("autoComp");
+    tape.machine = find ("tapeMachine");
+    tape.speed = find ("tapeSpeed");
+    return tape;
+}
+
+bool applyParameter (Session& session, const Parameter& p, float amount, const TapeBinding* tape)
 {
     if (! std::isfinite (amount)) return false;
     const bool on = amount >= 0.5f;
@@ -259,6 +386,25 @@ bool applyParameter (Session& session, const Parameter& p, float amount)
             session.master().automationMode.store (mode, kRelaxed);
             return true;
         }
+        case Kind::masterMute:
+            session.master().mute.store (on, std::memory_order_release);
+            return true;
+        case Kind::masterEqControl:
+        {
+            auto* atom = masterEqAtom (session.master(), p.sub);
+            if (atom == nullptr) return false;
+            atom->store (masterEqStored ((MasterEqControl) p.sub, amount), kRelaxed);
+            session.master().eqEnabled.store (true, std::memory_order_release);
+            return true;
+        }
+        case Kind::masterEqReset:
+            resetMasterEq (session.master());
+            return true;
+        case Kind::masterTapeEnabled:
+            session.master().tapeEnabled.store (on, kRelaxed);
+            return true;
+        case Kind::masterTapeParam:
+            return tape != nullptr && writeTape (session.master(), *tape, p.sub, amount);
 
         case Kind::auxReturnLevel:
             if (p.index < 0 || p.index >= Session::kNumAuxLanes) return false;
@@ -272,7 +418,7 @@ bool applyParameter (Session& session, const Parameter& p, float amount)
     return false;
 }
 
-float readParameter (const Session& session, const Parameter& p)
+float readParameter (const Session& session, const Parameter& p, const TapeBinding* tape)
 {
     const bool track = p.index >= 0 && p.index < SessionLayout::kNumTracks;
     const bool bus = p.index >= 0 && p.index < SessionLayout::kNumBuses;
@@ -334,6 +480,15 @@ float readParameter (const Session& session, const Parameter& p)
         case Kind::masterEqEnabled: return flag (s.master().eqEnabled.load (kRelaxed));
         case Kind::masterMono: return flag (s.master().monoSum.load (kRelaxed));
         case Kind::masterAutomationMode: return (float) s.master().automationMode.load (kRelaxed);
+        case Kind::masterMute: return flag (s.master().mute.load (kRelaxed));
+        case Kind::masterEqControl:
+        {
+            const auto* atom = masterEqAtom (s.master(), p.sub);
+            return atom != nullptr ? atom->load (kRelaxed) : 0.0f;
+        }
+        case Kind::masterEqReset: return 0.0f;
+        case Kind::masterTapeEnabled: return flag (s.master().tapeEnabled.load (kRelaxed));
+        case Kind::masterTapeParam: return tape != nullptr ? readTape (s.master(), *tape, p.sub) : 0.0f;
         case Kind::auxReturnLevel:
             return p.index >= 0 && p.index < Session::kNumAuxLanes
                 ? s.auxLane (p.index).params.returnLevelDb.load (kRelaxed) : 0.0f;

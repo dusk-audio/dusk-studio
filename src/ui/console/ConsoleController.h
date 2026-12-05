@@ -96,6 +96,8 @@ struct ConsoleHooks
     // Runs at the end of every tick, after the model has its new sample.
     std::function<void()> ticked;
     NeedleReadings needles;
+    // The master tape's controls, which the engine resolves.
+    TapeBinding tape;
 };
 
 // Runs the console's jobs at 30 Hz on the message thread whether or not the
@@ -117,6 +119,7 @@ public:
     ~ConsoleController() override;
 
     void setHooks (ConsoleHooks newHooks) { hooks = std::move (newHooks); }
+    const TapeBinding& tape() const noexcept { return hooks.tape; }
 
     void start();
     void stop();
