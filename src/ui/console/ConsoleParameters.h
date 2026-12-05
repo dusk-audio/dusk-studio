@@ -23,6 +23,7 @@ struct Parameter
         inputMonitor, printEffects, phaseInvert,
         busAssign,           // sub = bus
         auxSendsEnabled,
+        auxSendPreFader,     // sub = send; 1 taps before the fader
         automationMode,      // AutomationMode
 
         // Bus, index = bus. Bands sub 0 LF, 1 mid, 2 HF.

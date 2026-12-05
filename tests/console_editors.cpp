@@ -179,7 +179,7 @@ TEST_CASE ("Console editors: a strip that goes takes its editors with it", "[con
 {
     Rig rig;
     rig.up = { { EditorKind::channelEq, 4 }, { EditorKind::sfzLibrary, 4 }, { EditorKind::channelUnit, 4 },
-               { EditorKind::channelComp, 6 }, kBusComp };
+               { EditorKind::channelSends, 4 }, { EditorKind::channelComp, 6 }, kBusComp };
     rig.editors.closeTrack (4);
     CHECK (rig.up == std::vector<EditorRef> { { EditorKind::channelComp, 6 }, kBusComp });
 }

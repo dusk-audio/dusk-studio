@@ -63,9 +63,10 @@ bool consoleUp (GuiHost& host)
 
 std::string named (EditorRef editor)
 {
-    static const std::array<const char*, 9> names { "the channel EQ", "the channel COMP", "the unit editor",
-                                                    "the SFZ Manager", "the bus COMP", "the bus EQ",
-                                                    "the master Tube EQ", "the master COMP", "the master TAPE" };
+    static const std::array<const char*, 10> names { "the channel EQ", "the channel COMP", "the unit editor",
+                                                     "the SFZ Manager", "the bus COMP", "the bus EQ",
+                                                     "the master Tube EQ", "the master COMP", "the master TAPE",
+                                                     "the AUX sends panel" };
     return names[(size_t) editor.kind];
 }
 

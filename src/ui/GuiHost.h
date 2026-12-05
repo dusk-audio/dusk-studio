@@ -344,6 +344,12 @@ public:
     virtual bool panelClick (const std::string& logTag, const std::string& control) = 0;
     // The same with the right button, pressed and released there.
     virtual bool panelRightClick (const std::string& logTag, const std::string& control) = 0;
+    // A left press or release at `position` down that control, the window focused
+    // first as a press there does; a press while one is held moves the pointer.
+    virtual bool panelPointer (const std::string& logTag, const std::string& control, float position,
+                               bool pressed) = 0;
+    // Characters typed into whatever field of that panel holds the keyboard.
+    virtual bool panelType (const std::string& logTag, const std::string& text) = 0;
     // 1 while that panel's window is open and shown, 0 while it is open and hidden,
     // -1 while none is open.
     virtual int panelShown (const std::string& logTag) const = 0;

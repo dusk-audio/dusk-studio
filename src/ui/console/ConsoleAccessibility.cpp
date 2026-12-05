@@ -236,6 +236,12 @@ bool ConsoleAccessibility::press (const std::string& id)
     const auto [track, name] = *control;
     // The automation label opens its menu on a click.
     if (name == "automation") return showMenu (id);
+    if (name == "aux.editor")
+    {
+        if (! strips.toggleEditor) return false;
+        strips.toggleEditor ({ EditorKind::channelSends, track });
+        return true;
+    }
     if (name == "name")
     {
         if (! renameStrip) return false;
@@ -308,7 +314,15 @@ bool ConsoleAccessibility::showMenu (const std::string& id)
     {
         const int send = std::atoi (name.c_str() + 8) - 1;
         if (send < 0 || send >= ChannelStripParams::kNumAuxSends) return false;
-        return learn (MidiBindingTarget::TrackAuxSend, track * ChannelStripParams::kNumAuxSends + send);
+        return open (menus::sendMenu (session, model, controller, track, send,
+                                      [show = shell.showMenu, x, y] (dusk::MenuModel menu) { show (std::move (menu), x, y); }));
+    }
+    if (name == "aux")
+    {
+        std::function<void()> openEditor;
+        if (strips.toggleEditor)
+            openEditor = [toggle = strips.toggleEditor, track] { toggle ({ EditorKind::channelSends, track }); };
+        return open (menus::sendsMenu (session, model, controller, track, std::move (openEditor)));
     }
     return false;
 }

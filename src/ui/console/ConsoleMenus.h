@@ -4,10 +4,16 @@
 #include "../../foundation/MenuModel.h"
 #include "../../session/Session.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 
 namespace duskstudio { enum class MidiBindingTarget : int; }
+namespace duskstudio::console
+{
+class ConsoleController;
+class ConsoleModel;
+} // namespace duskstudio::console
 
 // The console's menus as data. Each item carries its action, so whatever shows
 // the menu only has to run the pick. The texts and the order are the JUCE
@@ -74,4 +80,46 @@ dusk::MenuModel automationMenu (int currentMode, std::function<void (int mode)> 
 
 // MIDI learn for one of a strip's controls; see midilearn::buildLearnMenu.
 dusk::MenuModel learnMenu (Session& session, MidiBindingTarget target, int index);
+
+// One aux send knob's items.
+inline constexpr int kSendPrePost = 1;
+inline constexpr int kSendReset = 2;
+inline constexpr int kSendLearnLevel = 3;
+inline constexpr int kSendLearnPrePost = 4;
+
+struct SendMenuActions
+{
+    std::function<void()> togglePreFader;
+    std::function<void()> reset;
+    std::function<void()> learnLevel;
+    std::function<void()> learnPreFader;
+};
+
+// "Track N AUX K send": the PRE/POST switch named for what a pick does, Reset to
+// off, and MIDI learn for the level and for the tap.
+dusk::MenuModel sendMenu (int track, int send, bool preFader, const SendMenuActions& actions);
+
+// The compact AUX pill's items.
+inline constexpr int kSendsTapFirst = 10; // + send
+inline constexpr int kSendsReset = 20;
+inline constexpr int kSendsEditor = 21;
+
+struct SendsMenuActions
+{
+    std::function<void (int send)> togglePreFader;
+    std::function<void()> reset;
+    std::function<void()> editor;
+};
+
+// "Track N AUX sends": each send's tap, ticked when pre-fader, then Reset sends
+// and Open AUX editor.
+dusk::MenuModel sendsMenu (int track, const std::array<bool, 4>& preFader, const SendsMenuActions& actions);
+
+// The two menus run through the console: the tap through the controller, read
+// when the pick runs; a reset as one gesture per send, which READ refuses; learn
+// as a menu of its own through showLearn; the editor through openEditor.
+dusk::MenuModel sendMenu (Session& session, const ConsoleModel& model, ConsoleController& controller, int track,
+                          int send, std::function<void (dusk::MenuModel learn)> showLearn);
+dusk::MenuModel sendsMenu (Session& session, const ConsoleModel& model, ConsoleController& controller, int track,
+                           std::function<void()> openEditor);
 } // namespace duskstudio::console::menus

@@ -59,6 +59,8 @@ struct StripServices
     // Undoable edits, as "Track name" and "Track colour".
     std::function<void (int track, const std::string& name)> rename;
     std::function<void (int track, std::uint32_t argb)> colour;
+    // An aux lane's name, which every strip's send shows.
+    std::function<void (int lane, const std::string& name)> renameAux;
     // Refused with an alert while the transport runs or either track is frozen.
     std::function<void (int source, int destination)> clone;
     // A module editor, as a click on the module's label opens it: up, or closed

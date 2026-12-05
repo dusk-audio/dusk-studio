@@ -19,7 +19,8 @@ enum class EditorKind
     busEq,
     masterEq,    // the Tube EQ
     masterComp,
-    masterTape
+    masterTape,
+    channelSends // the AUX sends panel compact mode opens from the strip's AUX pill
 };
 
 // One editor: a channel kind's index is its track, a bus kind's its bus, and the

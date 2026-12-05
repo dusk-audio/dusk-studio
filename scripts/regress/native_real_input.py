@@ -2,7 +2,8 @@
 
 A case such as gui.context_menu_real_picks or gui.alert_real_picks says what to do on
 stderr, in the main window's pixels: "[real-input] click <x> <y> <what>" and "rclick"
-press the left and the right button there, "[real-input] key <name>" taps a key by its
+press the left and the right button there, "down" presses the left button there and
+"up" glides the held pointer there in small steps and lets go, "[real-input] key <name>" taps a key by its
 keysym name, with "ctrl+" for the Control key held, "type <text>" taps one key for each
 letter, digit or space, "clip <text>" puts the text on the session's clipboard from
 outside the app, and "window" / "move" / "shift" line the pointer up with the window as
@@ -33,6 +34,17 @@ def press(desktop, x, y, button):
     time.sleep(0.05)
     desktop.notify("NotifyPointerButton", "(ib)", button, False)
     time.sleep(0.3)
+
+
+def glide(desktop, start, end):
+    steps = max(1, max(abs(end[0] - start[0]), abs(end[1] - start[1])) // 4)
+    done = (0, 0)
+    for step in range(1, steps + 1):
+        target = ((end[0] - start[0]) * step // steps, (end[1] - start[1]) * step // steps)
+        desktop.move(target[0] - done[0], target[1] - done[1])
+        done = target
+        time.sleep(0.02)
+    time.sleep(0.2)
 
 
 def keysym(name):
@@ -74,6 +86,7 @@ def run_backend(desktop, binary, work, backend, cases, extra_env):
     out_path, err_path = base / "app.out", base / "app.err"
     origin = (0, 0)
     inputs = 0
+    held = None
     with out_path.open("w") as output, err_path.open("w") as errors:
         app = subprocess.Popen([binary], env=env, stdout=output, stderr=errors)
         deadline = time.monotonic() + 240
@@ -102,6 +115,22 @@ def run_backend(desktop, binary, work, backend, cases, extra_env):
                         print(f"{backend}: {words[1]} {x},{y} to {' '.join(words[4:])}", flush=True)
                         press(desktop, x, y, BUTTONS[words[1]])
                         inputs += 1
+                    elif words[1] == "down":
+                        held = (origin[0] + int(words[2]), origin[1] + int(words[3]))
+                        print(f"{backend}: down {held[0]},{held[1]} on {' '.join(words[4:])}", flush=True)
+                        desktop.at(*held)
+                        desktop.button(True)
+                        time.sleep(0.2)
+                    elif words[1] == "up":
+                        if held is None:
+                            raise Failure(backend + ": the case let go of a button it never pressed")
+                        x, y = origin[0] + int(words[2]), origin[1] + int(words[3])
+                        print(f"{backend}: up {x},{y} {' '.join(words[4:])}", flush=True)
+                        glide(desktop, held, (x, y))
+                        desktop.button(False)
+                        held = None
+                        time.sleep(0.3)
+                        inputs += 1
                     elif words[1] == "key":
                         print(f"{backend}: key {words[2]}", flush=True)
                         tap(desktop, words[2])
@@ -118,6 +147,8 @@ def run_backend(desktop, binary, work, backend, cases, extra_env):
                         clip(text)
                 time.sleep(0.05)
         finally:
+            if held is not None:
+                desktop.button(False)
             if app.poll() is None:
                 app.kill()
                 app.wait()

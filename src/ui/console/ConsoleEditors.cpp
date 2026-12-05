@@ -20,7 +20,8 @@ const std::vector<EditorRef>& everyEditor()
         for (int b = 0; b < SessionLayout::kNumBuses; ++b)
             all.push_back ({ EditorKind::busComp, b });
         for (int t = 0; t < SessionLayout::kNumTracks; ++t)
-            for (const auto kind : { EditorKind::channelEq, EditorKind::channelUnit, EditorKind::channelComp })
+            for (const auto kind : { EditorKind::channelEq, EditorKind::channelUnit, EditorKind::channelComp,
+                                     EditorKind::channelSends })
                 all.push_back ({ kind, t });
         for (int t = 0; t < SessionLayout::kNumTracks; ++t)
             all.push_back ({ EditorKind::sfzLibrary, t });
@@ -40,7 +41,7 @@ bool escapeCloses (EditorKind kind) noexcept
 bool isChannelEditor (EditorKind kind) noexcept
 {
     return kind == EditorKind::channelEq || kind == EditorKind::channelComp || kind == EditorKind::channelUnit
-        || kind == EditorKind::sfzLibrary;
+        || kind == EditorKind::sfzLibrary || kind == EditorKind::channelSends;
 }
 
 ConsoleEditors::ConsoleEditors (EditorBackend b) : backend (std::move (b)) {}

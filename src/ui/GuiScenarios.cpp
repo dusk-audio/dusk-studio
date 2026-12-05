@@ -1233,6 +1233,25 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) logTag; (void) control; return false;
        #endif
     }
+    bool panelPointer (const std::string& logTag, const std::string& control, float position, bool pressed) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->focusForScenario()
+            && window->pointerControlForScenario (control, position, pressed);
+       #else
+        (void) logTag; (void) control; (void) position; (void) pressed; return false;
+       #endif
+    }
+    bool panelType (const std::string& logTag, const std::string& text) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->typeForScenario (text);
+       #else
+        (void) logTag; (void) text; return false;
+       #endif
+    }
     int panelShown (const std::string& logTag) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI

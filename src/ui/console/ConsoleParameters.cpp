@@ -150,6 +150,10 @@ bool applyParameter (Session& session, const Parameter& p, float amount)
             if (! track) return false;
             session.track (p.index).strip.auxSendsBypassed.store (! on, std::memory_order_release);
             return true;
+        case Kind::auxSendPreFader:
+            if (! track || p.sub < 0 || p.sub >= ChannelStripParams::kNumAuxSends) return false;
+            session.track (p.index).strip.auxSendPreFader[(std::size_t) p.sub].store (on, kRelaxed);
+            return true;
         case Kind::automationMode:
         {
             const int mode = (int) std::lround (amount);
@@ -268,6 +272,9 @@ float readParameter (const Session& session, const Parameter& p)
             return p.sub >= 0 && p.sub < ChannelStripParams::kNumBuses
                 ? flag (s.track (p.index).strip.busAssign[(std::size_t) p.sub].load (kRelaxed)) : 0.0f;
         case Kind::auxSendsEnabled: return flag (! s.track (p.index).strip.auxSendsBypassed.load (kRelaxed));
+        case Kind::auxSendPreFader:
+            return p.sub >= 0 && p.sub < ChannelStripParams::kNumAuxSends
+                ? flag (s.track (p.index).strip.auxSendPreFader[(std::size_t) p.sub].load (kRelaxed)) : 0.0f;
         case Kind::automationMode: return (float) s.track (p.index).automationMode.load (kRelaxed);
         case Kind::busEqGain:
         {

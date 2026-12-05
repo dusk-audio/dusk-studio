@@ -1,5 +1,6 @@
 #include "ConsoleSurface.h"
 
+#include "SendsSection.h"
 #include "../../foundation/MessageThread.h"
 
 #include <algorithm>
@@ -35,7 +36,10 @@ ConsoleSurface::ConsoleSurface (Session& se, const ConsoleModel& m, ConsoleContr
 {
     channelStrips.reserve (SessionLayout::kNumTracks);
     for (int t = 0; t < SessionLayout::kNumTracks; ++t)
+    {
         channelStrips.emplace_back (t);
+        channelStrips.back().setSection (StripSlot::sends, std::make_unique<SendsSection>());
+    }
 }
 
 bool ConsoleSurface::capturesKeyboard() const

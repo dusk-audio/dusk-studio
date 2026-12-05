@@ -9,6 +9,8 @@
 #include "../session/ParamEditAction.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "console/ConsoleSurface.h"
+ #include "imgui/AuxSendsView.h"
+ #include "imgui/DuskPanelWindow.h"
 #else
 namespace duskstudio::console
 {
@@ -198,6 +200,11 @@ console::StripServices ConsoleView::makeStripServices()
     {
         later ([this, track, argb] { strips[(size_t) track]->applyTrackColour (argb); });
     };
+    // Global and not undoable, as the JUCE strip's aux name label has it.
+    services.renameAux = [this] (int lane, const std::string& name)
+    {
+        later ([this, lane, name] { sessionRef.auxLane (lane).name = name; });
+    };
     services.clone = [this] (int source, int destination)
     {
         later ([this, source, destination] { strips[(size_t) source]->cloneTo (destination); });
@@ -230,6 +237,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
     console::EditorBackend backend;
     backend.isOpen = [this, channel, bus] (console::EditorRef e)
     {
+        if (e.kind == EditorKind::channelSends) return sendsPanelOpen (e.index);
         if (console::isChannelEditor (e.kind))
         {
             const auto* strip = channel (e);
@@ -265,6 +273,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterEq:    if (masterStrip != nullptr) masterStrip->openEqEditorPopup(); break;
             case EditorKind::masterComp:  if (masterStrip != nullptr) masterStrip->openCompEditorPopup(); break;
             case EditorKind::masterTape:  if (masterStrip != nullptr) masterStrip->openTapeEditor(); break;
+            case EditorKind::channelSends: openSendsPanel (e.index); break;
         }
         return isOpen (e);
     };
@@ -283,9 +292,116 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterEq:    if (masterStrip != nullptr) masterStrip->closeEqEditor(); break;
             case EditorKind::masterComp:  if (masterStrip != nullptr) masterStrip->closeCompEditorPopup(); break;
             case EditorKind::masterTape:  if (masterStrip != nullptr) masterStrip->closeTapeEditor(); break;
+            case EditorKind::channelSends: closeSendsPanel(); break;
         }
     };
     return backend;
+}
+
+// The panel is the console's own, so it lives here rather than on a hidden JUCE
+// strip; each open builds a new window, as the one closing may still be going.
+bool ConsoleView::openSendsPanel (int track)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    closeSendsPanel();
+    auto* const top = getTopLevelComponent();
+    const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
+    if (parent == 0 || track < 0 || track >= Session::kNumTracks) return false;
+    if (auto hook = EmbeddedModal::beforeModalShown()) hook();
+
+    sendsWindow = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-aux-sends", "aux-sends", "AUX sends");
+    sendsWindow->setShellKeys (imgui::PanelShellKeys::dialog);
+    // Raw `this`: this view owns the window, whose teardown drops these first.
+    imgui::DuskPanelWindow::Callbacks callbacks;
+    callbacks.dismissed = [this, track]
+    {
+        later ([this, track] { editors.close ({ console::EditorKind::channelSends, track }); });
+    };
+    callbacks.closed = [this]
+    {
+        sendsTrack = -1;
+        dropSendsCover();
+    };
+    callbacks.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
+    callbacks.geometry = [this]
+    {
+        auto* const shell = getTopLevelComponent();
+        if (shell == nullptr || sendsWindow == nullptr) return imgui::DuskPanelWindow::Geometry {};
+        const auto plate = sendsWindow->plateSize();
+        const auto bounds = embedscale::centredChildBounds (*shell, plate.width, plate.height);
+        if (sendsDim != nullptr)
+        {
+            sendsDim->setBounds (shell->getLocalBounds());
+            sendsDim->setNativeChildArea (bounds.expanded (1));
+        }
+        const auto g = embedscale::childGeometryFor (*shell, bounds);
+        return imgui::DuskPanelWindow::Geometry { g.x, g.y, g.width, g.height, g.scale };
+    };
+    sendsWindow->setCallbacks (std::move (callbacks));
+
+    imgui::AuxSendsActions actions;
+    actions.send = [this, track] (int send, console::Gesture gesture, float db)
+    {
+        controller.submit (console::Command::setControlOf (
+            console::Strip::channel, track, (AutomationParam) ((int) AutomationParam::AuxSend1 + send), gesture, db));
+    };
+    actions.rename = [this] (int lane, const std::string& name)
+    {
+        later ([this, lane, name] { sessionRef.auxLane (lane).name = name; });
+    };
+    sendsWindow->setView (std::make_unique<imgui::AuxSendsView> (sessionRef, track, std::move (actions)));
+
+    const auto plate = sendsWindow->plateSize();
+    const auto logical = embedscale::centredChildBounds (*top, plate.width, plate.height);
+    sendsDim = std::make_unique<DimOverlay> (sendsWindow->dimAlpha());
+    sendsDim->setBounds (top->getLocalBounds());
+    sendsDim->setNativeChildArea (logical.expanded (1));
+    sendsDim->onClick = [this, track] { editors.close ({ console::EditorKind::channelSends, track }); };
+    top->addAndMakeVisible (sendsDim.get());
+    sendsHider.hideUnder (*top, { sendsDim.get() }, PluginEditorHider::EveryEditorButConsole {});
+
+    sendsTrack = track;
+    const auto g = embedscale::childGeometryFor (*top, logical);
+    if (sendsWindow->open (parent, { g.x, g.y, g.width, g.height, g.scale })) return true;
+    sendsTrack = -1;
+    dropSendsCover();
+    return false;
+   #else
+    (void) track;
+    return false;
+   #endif
+}
+
+void ConsoleView::closeSendsPanel()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (sendsWindow == nullptr) return;
+    imgui::DuskPanelWindow::retire (std::move (sendsWindow));
+    sendsTrack = -1;
+    dropSendsCover();
+   #endif
+}
+
+bool ConsoleView::sendsPanelOpen (int track) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return sendsWindow != nullptr && sendsWindow->isOpen() && sendsTrack == track;
+   #else
+    (void) track;
+    return false;
+   #endif
+}
+
+void ConsoleView::dropSendsCover()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    const bool covered = sendsDim != nullptr;
+    sendsDim.reset();
+    sendsHider.restore();
+    if (covered)
+        if (auto* target = EmbeddedModal::focusRestoreTarget().getComponent())
+            target->grabKeyboardFocus();
+   #endif
 }
 
 void ConsoleView::later (std::function<void()> work)

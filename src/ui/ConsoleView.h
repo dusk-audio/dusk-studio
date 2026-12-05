@@ -22,6 +22,7 @@
 namespace duskstudio
 {
 namespace console { class ConsoleSurfaceHost; }
+namespace imgui { class DuskPanelWindow; }
 
 // With DUSKSTUDIO_NATIVE_CONSOLE=1 the console draws in one native child that
 // fills this component, and the JUCE strips stay hidden behind it; without it,
@@ -177,6 +178,11 @@ private:
     console::ShellServices makeShellServices();
     console::StripServices makeStripServices();
     console::EditorBackend makeEditorBackend();
+    // The AUX sends panel the native console's compact AUX pill opens.
+    bool openSendsPanel (int track);
+    void closeSendsPanel();
+    bool sendsPanelOpen (int track) const;
+    void dropSendsCover();
     // A click on the insert slot opens the built-in unit's editor, not the hosted
     // plug-in's.
     bool insertOpensUnit (int track) const;
@@ -193,6 +199,13 @@ private:
     console::ConsoleController controller { sessionRef, model, engineRef.getTransport(),
                                             [this] { return engineRef.getCurrentSampleRate(); } };
     console::ConsoleEditors editors { makeEditorBackend() };
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    std::unique_ptr<imgui::DuskPanelWindow> sendsWindow;
+    std::unique_ptr<DimOverlay> sendsDim;
+    PluginEditorHider sendsHider;
+    int sendsTrack = -1;
+   #endif
 
     // The native console. The proxy carries the plug-in editor tag, so a covering
     // surface that hides editors takes the console down with them.

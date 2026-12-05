@@ -1,5 +1,6 @@
 #include "ConsoleMenus.h"
 
+#include "ConsoleController.h"
 #include "../FourKColours.h"
 #include "../../session/MidiBindings.h"
 
@@ -27,6 +28,26 @@ std::function<void()> bind (const Action& action, Args... args)
 {
     if (! action) return {};
     return [action, args...] { action (args...); };
+}
+
+void togglePreFader (ConsoleController& controller, const Session& session, int track, int send)
+{
+    const Parameter tap { Parameter::Kind::auxSendPreFader, track, send };
+    controller.submit (Command::setParameterOf (tap, readParameter (session, tap) >= 0.5f ? 0.0f : 1.0f));
+}
+
+void resetSend (ConsoleController& controller, int track, int send, float fromDb)
+{
+    const auto control = (AutomationParam) ((int) AutomationParam::AuxSend1 + send);
+    controller.submit (Command::setControlOf (Strip::channel, track, control, Gesture::begin, fromDb));
+    controller.submit (Command::setControlOf (Strip::channel, track, control, Gesture::value,
+                                              ChannelStripParams::kAuxSendOffDb));
+    controller.submit (Command::setControlOf (Strip::channel, track, control, Gesture::end));
+}
+
+bool readLocked (const Session& session, int track)
+{
+    return session.track (track).automationMode.load (std::memory_order_relaxed) == (int) AutomationMode::Read;
 }
 
 // `id` is the row's own id, `item` the insert item it runs.
@@ -185,5 +206,84 @@ dusk::MenuModel automationMenu (int currentMode, std::function<void (int mode)> 
 dusk::MenuModel learnMenu (Session& session, MidiBindingTarget target, int index)
 {
     return midilearn::buildLearnMenu (session, target, index);
+}
+
+dusk::MenuModel sendMenu (int track, int send, bool preFader, const SendMenuActions& actions)
+{
+    dusk::MenuModel menu;
+    menu.addHeader ("Track " + std::to_string (track + 1) + " AUX " + std::to_string (send + 1) + " send");
+    const auto add = [&menu] (int id, const char* text, const std::function<void()>& action)
+    {
+        menu.addItem (id, text, static_cast<bool> (action), false, action);
+    };
+    add (kSendPrePost, preFader ? "Switch to POST-fader" : "Switch to PRE-fader", actions.togglePreFader);
+    add (kSendReset, "Reset to off", actions.reset);
+    menu.addSeparator();
+    add (kSendLearnLevel, "MIDI Learn level...", actions.learnLevel);
+    add (kSendLearnPrePost, "MIDI Learn pre/post...", actions.learnPreFader);
+    return menu;
+}
+
+dusk::MenuModel sendsMenu (int track, const std::array<bool, 4>& preFader, const SendsMenuActions& actions)
+{
+    dusk::MenuModel menu;
+    menu.addHeader ("Track " + std::to_string (track + 1) + " AUX sends");
+    for (int send = 0; send < static_cast<int> (preFader.size()); ++send)
+    {
+        const bool pre = preFader[(std::size_t) send];
+        auto run = bind (actions.togglePreFader, send);
+        const bool pickable = static_cast<bool> (run);
+        menu.addItem (kSendsTapFirst + send,
+                      "AUX " + std::to_string (send + 1) + (pre ? ": PRE-fader" : ": POST-fader"), pickable, pre,
+                      std::move (run));
+    }
+    menu.addSeparator();
+    menu.addItem (kSendsReset, "Reset sends", static_cast<bool> (actions.reset), false, actions.reset);
+    menu.addSeparator();
+    menu.addItem (kSendsEditor, "Open AUX editor...", static_cast<bool> (actions.editor), false, actions.editor);
+    return menu;
+}
+
+dusk::MenuModel sendMenu (Session& session, const ConsoleModel& model, ConsoleController& controller, int track,
+                          int send, std::function<void (dusk::MenuModel learn)> showLearn)
+{
+    const bool pre = session.track (track).strip.auxSendPreFader[(std::size_t) send].load (std::memory_order_relaxed);
+    const float shownDb = model.channel (track).auxSendDb[(std::size_t) send];
+    const int packed = packTrackAux (track, send);
+    SendMenuActions actions;
+    actions.togglePreFader = [&controller, &session, track, send] { togglePreFader (controller, session, track, send); };
+    if (! readLocked (session, track))
+        actions.reset = [&controller, track, send, shownDb] { resetSend (controller, track, send, shownDb); };
+    if (showLearn)
+    {
+        actions.learnLevel = [showLearn, &session, packed]
+        { showLearn (learnMenu (session, MidiBindingTarget::TrackAuxSend, packed)); };
+        actions.learnPreFader = [showLearn, &session, packed]
+        { showLearn (learnMenu (session, MidiBindingTarget::TrackAuxSendPrePost, packed)); };
+    }
+    return sendMenu (track, send, pre, actions);
+}
+
+dusk::MenuModel sendsMenu (Session& session, const ConsoleModel& model, ConsoleController& controller, int track,
+                           std::function<void()> openEditor)
+{
+    const auto& source = session.track (track).strip;
+    std::array<bool, 4> pre {};
+    std::array<float, 4> shown {};
+    for (std::size_t send = 0; send < pre.size(); ++send)
+    {
+        pre[send] = source.auxSendPreFader[send].load (std::memory_order_relaxed);
+        shown[send] = model.channel (track).auxSendDb[send];
+    }
+    SendsMenuActions actions;
+    actions.togglePreFader = [&controller, &session, track] (int send) { togglePreFader (controller, session, track, send); };
+    if (! readLocked (session, track))
+        actions.reset = [&controller, track, shown]
+        {
+            for (int send = 0; send < static_cast<int> (shown.size()); ++send)
+                resetSend (controller, track, send, shown[(std::size_t) send]);
+        };
+    actions.editor = std::move (openEditor);
+    return sendsMenu (track, pre, actions);
 }
 } // namespace duskstudio::console::menus
