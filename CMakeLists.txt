@@ -1179,7 +1179,8 @@ set(DUSK_CONSOLE_SOURCES
     src/ui/console/ConsoleSemantics.cpp
     src/ui/console/ValueText.cpp
     src/ui/console/ConsoleMenus.cpp
-    src/ui/console/ConsoleEditors.cpp)
+    src/ui/console/ConsoleEditors.cpp
+    src/ui/console/AuxLaneModel.cpp)
 if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     list(APPEND DUSK_CONSOLE_SOURCES
         src/ui/console/ConsoleSurface.cpp
@@ -1189,7 +1190,9 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/console/ChannelStripView.cpp
         src/ui/console/SendsSection.cpp
         src/ui/console/EqSection.cpp
-        src/ui/console/BusStripView.cpp)
+        src/ui/console/BusStripView.cpp
+        src/ui/console/AuxReturnView.cpp
+        src/ui/console/AuxSourcesView.cpp)
 endif()
 target_sources(DuskStudio PRIVATE ${DUSK_CONSOLE_SOURCES})
 

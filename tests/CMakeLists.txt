@@ -330,6 +330,8 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/console/ValueText.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleMenus.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleEditors.cpp
+    aux_lane_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/AuxLaneModel.cpp
     console_accessibility.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleAccessibility.cpp
     io_config_model.cpp
@@ -536,6 +538,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         imgui_render_progress.cpp
         imgui_console_eq.cpp
         imgui_console_bus.cpp
+        imgui_aux_columns.cpp
         imgui_panel_controls.cpp
         imgui_panel_text.cpp
         imgui_panel_text_items.cpp
@@ -554,6 +557,8 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/AuxSendsView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/BusStripView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/BusEqView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/AuxReturnView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/AuxSourcesView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelMeasure.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/EqSection.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/DuskTheme.cpp
