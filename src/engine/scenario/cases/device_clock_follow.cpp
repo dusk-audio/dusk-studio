@@ -347,7 +347,7 @@ std::optional<ScenarioResult> longerCycleKeepsMastering (ScenarioContext& ctx)
     if (! ctx.expect (writeTone (tone, (int) run->rate), "could not write the mastering tone"))
         return ctx.verdict();
     engine.setStage (AudioEngine::Stage::Mastering);
-    if (! ctx.expect (player.loadFile (SessionFile (tone.u8string().c_str())),
+    if (! ctx.expect (player.loadFile (tone),
                       "could not load the mastering tone"))
         return ctx.verdict();
     player.play();

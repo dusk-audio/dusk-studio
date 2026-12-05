@@ -2972,7 +2972,7 @@ void MainComponent::askBounceRealtime (std::function<void (bool realtime)> launc
 void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
 {
     auto& player = engine.getMasteringPlayer();
-    if (! savecheck::isSameLocation (toPath (player.getLoadedFile()), target)) return;
+    if (! savecheck::isSameLocation (player.getLoadedFile(), target)) return;
     player.unloadFile();
     if (masteringView != nullptr) masteringView->followSource();
 }
@@ -2982,7 +2982,7 @@ void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
 void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& target)
 {
     const auto& source = session.mastering().sourceFile;
-    if (! savecheck::isSameLocation (target, toPath (source)) || engine.getMasteringPlayer().getLoadedFile() == source)
+    if (! savecheck::isSameLocation (target, toPath (source)) || engine.getMasteringPlayer().getLoadedFile() == toPath (source))
         return;
     MasteringView::loadSessionSource (engine, session);
     if (masteringView != nullptr) masteringView->followSource();
@@ -3023,7 +3023,7 @@ void MainComponent::doMixdown()
                 if (safeThis == nullptr) return;
                 safeThis->switchToStage (AudioEngine::Stage::Mastering);
                 if (safeThis->masteringView != nullptr
-                    && safeThis->engine.getMasteringPlayer().getLoadedFile() != rendered)
+                    && safeThis->engine.getMasteringPlayer().getLoadedFile() != toPath (rendered))
                     safeThis->masteringView->loadFile (rendered);
             });
         };
@@ -3927,11 +3927,11 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
             // loadSessionSource: that also clears the loudness history, and the
             // copy is the same audio.
             auto& mastering = engine.getMasteringPlayer();
-            if (mastering.getLoadedFile() != session.mastering().sourceFile)
+            if (mastering.getLoadedFile() != toPath (session.mastering().sourceFile))
             {
                 const auto position = mastering.getPlayhead();
                 const bool wasPlaying = mastering.isPlaying();
-                if (mastering.loadFile (session.mastering().sourceFile))
+                if (mastering.loadFile (toPath (session.mastering().sourceFile)))
                 {
                     mastering.setPlayhead (position);
                     if (wasPlaying) mastering.play();

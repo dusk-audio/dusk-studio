@@ -53,7 +53,7 @@ TEST_CASE ("MasteringPlayer resamples a source whose rate differs from the devic
 
     MasteringPlayer player;
     player.prepare (kBlock, deviceRate);
-    REQUIRE (player.loadFile (wav));
+    REQUIRE (player.loadFile (std::filesystem::u8path (wav.getFullPathName().toStdString())));
     REQUIRE (player.getSourceSampleRate() == kSourceRate);
 
     player.setPlayhead (kSourceLen - 2 * kBlock);
@@ -236,7 +236,7 @@ TEST_CASE ("MasteringPlayer rejects frequencies above the destination Nyquist", 
             }
             MasteringPlayer player;
             player.prepare (blockSize, deviceRate);
-            REQUIRE (player.loadFile (wav));
+            REQUIRE (player.loadFile (std::filesystem::u8path (wav.getFullPathName().toStdString())));
             player.play();
             std::array<float, blockSize> left {}, right {};
             double energy = 0.0;
@@ -330,7 +330,7 @@ TEST_CASE ("MasteringPlayer centers resampling at file boundaries and preserves 
             };
             MasteringPlayer player;
             player.prepare (maxBlock, rates[1]);
-            REQUIRE (player.loadFile (wav));
+            REQUIRE (player.loadFile (std::filesystem::u8path (wav.getFullPathName().toStdString())));
             player.play();
             std::array<float, maxBlock> left {}, right {};
             int offset = 0, iteration = 0;
@@ -412,7 +412,7 @@ TEST_CASE ("MasteringPlayer keeps rounded half-frame durations independent of ca
             CAPTURE (rateAndLength[0], sizes);
             MasteringPlayer player;
             player.prepare (17, 44100.0);
-            REQUIRE (player.loadFile (wav));
+            REQUIRE (player.loadFile (std::filesystem::u8path (wav.getFullPathName().toStdString())));
             player.play();
             std::array<float, 17> left {}, right {};
             int offset = 0, block = 0;
@@ -454,7 +454,7 @@ TEST_CASE ("MasteringPlayer primes an accepted source span beyond the current ca
     }
     MasteringPlayer player;
     player.prepare (50000, 44100.0);
-    REQUIRE (player.loadFile (wav));
+    REQUIRE (player.loadFile (std::filesystem::u8path (wav.getFullPathName().toStdString())));
     REQUIRE (player.primeOfflineBlock (1));
     player.setPlayhead (43000);
     player.play();

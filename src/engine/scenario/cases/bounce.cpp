@@ -1664,7 +1664,7 @@ std::optional<ScenarioResult> refusedTargetLeftAsItWas (ScenarioContext& ctx)
     {
         auto& player = ctx.engine().getMasteringPlayer();
         const auto master = ctx.sessionDir() / "master.wav";
-        if (! player.loadFile (sessionFile (source)) || ! makeRefusedTarget (ctx, master, previous))
+        if (! player.loadFile (source) || ! makeRefusedTarget (ctx, master, previous))
         {
             ctx.complete (ScenarioResult::fail ("could not load the mix or lay out the previous master"));
             return;
@@ -2057,7 +2057,7 @@ std::optional<ScenarioResult> exportMasterInPlace (ScenarioContext& ctx, bool co
     const auto source = ctx.tempDir() / "impulse-mix.wav";
     if (! writeMono (source, impulse (48000, kAt)))
         return ScenarioResult::fail ("could not write the source mix");
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("the mastering player would not load the mix");
     const bool compWas = mastering.compEnabled.load (std::memory_order_relaxed);
     ctx.cleanup ([&player, &mastering, compWas]
@@ -3225,7 +3225,7 @@ std::optional<ScenarioResult> exportMasterPostLimiter (ScenarioContext& ctx)
         return ScenarioResult::fail ("could not write the source mix");
 
     auto& player = engine.getMasteringPlayer();
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("the mastering player would not load the mix");
     const bool limiterWas = mastering.limiterEnabled.load (std::memory_order_relaxed);
     const float driveWas = mastering.limiterDriveDb.load (std::memory_order_relaxed);
@@ -3303,7 +3303,7 @@ std::optional<ScenarioResult> masteringMonoMonitor (ScenarioContext& ctx)
     }
     engine.setStage (AudioEngine::Stage::Mastering);
     engine.setMasteringMonoMonitor (false);
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("could not load the asymmetric stereo mix");
     player.play();
     feed.discardPending();
@@ -3404,7 +3404,7 @@ std::optional<ScenarioResult> masteringPhaseContinuity (ScenarioContext& ctx)
     if (! writeMono (source, sine (440.0f, 0.1f, kFrames)))
         return ScenarioResult::fail ("could not write the continuity mix");
     engine.setStage (AudioEngine::Stage::Mastering);
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("could not load the continuity mix");
     feed.discardPending();
     std::array<float, ScenarioContext::kBlockSize> left {}, right {};
@@ -3478,7 +3478,7 @@ std::optional<ScenarioResult> exportMaster (ScenarioContext& ctx, const std::vec
     const auto source = ctx.tempDir() / "mix.wav";
     if (! writeMono (source, mix))
         return ScenarioResult::fail ("could not write the source mix");
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("the mastering player would not load the mix");
     ctx.cleanup ([&player] { player.unloadFile(); });
 

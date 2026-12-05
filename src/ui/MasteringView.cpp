@@ -73,7 +73,7 @@ void WaveformDisplay::followPlayer()
     const auto generation = player.getSourceGeneration();
     if (generation == shownSourceGeneration) return;
     shownSourceGeneration = generation;
-    shownFile = std::filesystem::u8path (player.getLoadedFile().getFullPathName().toStdString());
+    shownFile = player.getLoadedFile();
     waveformSource.setFile (shownFile);
     waveformSnapshot = waveformSource.snapshot();
     repaint();
@@ -1203,8 +1203,8 @@ void MasteringView::updateLabels (const std::string& rejectedPick)
         text = "Failed to load: " + rejectedPick;
     else if (player.isLoaded())
     {
-        const auto file = player.getLoadedFile();
-        text = (file.getFileName() + "  (" + file.getParentDirectory().getFileName() + "/)").toStdString();
+        const auto& file = player.getLoadedFile();
+        text = file.filename().u8string() + "  (" + file.parent_path().filename().u8string() + "/)";
     }
     else if (source.getFullPathName().isNotEmpty())
         text = "Failed to load: " + source.getFullPathName().toStdString();
@@ -1220,7 +1220,7 @@ bool MasteringView::loadSessionSource (AudioEngine& engine, Session& session)
         player.unloadFile();
         return true;
     }
-    if (! player.loadFile (source)) return false;
+    if (! player.loadFile (std::filesystem::u8path (source.getFullPathName().toStdString()))) return false;
     // Reset the integrated LUFS history so the reading reflects ONLY the
     // currently-loaded mix, not a mix-of-mixes from prior auditions.
     engine.getMasteringChain().resetLoudness();
@@ -1340,10 +1340,9 @@ void MasteringView::openExportBrowser (int preset)
 
         // The render reads the mix while it writes the master, so replacing
         // the mix would destroy it; it is refused before anything asks.
-        const auto mix = engine.getMasteringPlayer().getLoadedFile().getFullPathName().toStdString();
         auto* window = getTopLevelComponent();
         if (savecheck::isSameLocation (std::filesystem::u8path (target.getFullPathName().toStdString()),
-                                       std::filesystem::u8path (mix)))
+                                       engine.getMasteringPlayer().getLoadedFile()))
         {
             showDuskAlert (window != nullptr ? *window : *this, savecheck::kLoadedMixTitle,
                            savecheck::loadedMixMessage (target.getFileName().toStdString()));

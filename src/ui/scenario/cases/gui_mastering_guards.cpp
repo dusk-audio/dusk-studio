@@ -677,8 +677,7 @@ std::optional<ScenarioResult> runMasteringListsCloseOutside (GuiHost& host, Scen
     {
         player.stop();
         drainModals (host);
-        if (originalFile.existsAsFile()) player.loadFile (originalFile);
-        else player.unloadFile();
+        player.loadFile (originalFile);
         player.setPlayhead (originalPosition);
         mastering.sourceFile = originalSource;
         host.refreshMasteringSource();

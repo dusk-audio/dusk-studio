@@ -1,8 +1,8 @@
 #pragma once
 
-#include <juce_core/juce_core.h>
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include "audiofile/BufferedFileReader.h"
 #include "MasteringTransport.h"
@@ -31,7 +31,7 @@ public:
     // it plays at the right speed and pitch (the playhead stays in SOURCE
     // samples - the UI's waveform and seek math use the source rate).
     void prepare (int maxBlockSize, double deviceSampleRate);
-    bool loadFile (const juce::File& file);
+    bool loadFile (const std::filesystem::path& file);
     void unloadFile();
 
     // Render owner only, with the device callback detached. Takes filling from
@@ -40,7 +40,7 @@ public:
     void finishOfflineRender();
 
     bool        isLoaded() const noexcept    { return ownedReader != nullptr; }
-    juce::File  getLoadedFile() const         { return loadedFile; }
+    const std::filesystem::path& getLoadedFile() const noexcept { return loadedFile; }
     std::int64_t getLengthSamples() const noexcept;
     double      getSourceSampleRate() const noexcept;
     // Changes on every load and unload, a reload of the same file included,
@@ -120,7 +120,7 @@ private:
     // seq_cst (see audioInFlight).
     std::atomic<dusk::audio::BufferedFileReader*> currentReader { nullptr };
 
-    juce::File loadedFile;
+    std::filesystem::path loadedFile;
     std::uint64_t sourceGeneration = 0;   // message thread only
 
     dusk::audio::PlanarBuffer readScratch;   // 2 ch x maxBlockSize, pre-allocated

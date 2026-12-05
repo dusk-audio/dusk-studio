@@ -85,16 +85,16 @@ bool MasteringPlayer::updateResampleState()
     return true;
 }
 
-bool MasteringPlayer::loadFile (const juce::File& file)
+bool MasteringPlayer::loadFile (const std::filesystem::path& file)
 {
     ControlChangeScope change (*this);
     // Closes the current file first, so a load that fails below doesn't
     // leave it open either.
     unloadFile();
-    if (! file.existsAsFile()) return false;
+    std::error_code error;
+    if (! std::filesystem::is_regular_file (file, error)) return false;
 
-    auto raw = dusk::audio::FileReader::open (
-        std::filesystem::u8path (file.getFullPathName().toStdString()));
+    auto raw = dusk::audio::FileReader::open (file);
     if (raw == nullptr) return false;
 
     // Buffered so process() reads from prefetched memory: the default window
@@ -131,7 +131,7 @@ void MasteringPlayer::unloadFile()
 {
     ControlChangeScope change (*this);
     transport.stop();
-    loadedFile = juce::File();
+    loadedFile.clear();
     ++sourceGeneration;
     const auto seek = transport.beginSeek (0);
     transport.finishSeek (seek);
