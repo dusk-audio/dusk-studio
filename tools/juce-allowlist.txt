@@ -88,8 +88,6 @@ src/ui/EditModeToolbar.cpp	48
 src/ui/EditModeToolbar.h	10
 src/ui/EmbeddedModal.h	66
 src/ui/FadeCurve.h	10
-src/ui/FreezeDialog.cpp	36
-src/ui/FreezeDialog.h	9
 src/ui/ImportTargetPicker.cpp	93
 src/ui/ImportTargetPicker.h	11
 src/ui/Lv2PluginEditorComponent.cpp	3

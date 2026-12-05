@@ -851,6 +851,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/AuxSendsView.cpp
         src/ui/imgui/BusEqView.cpp
         src/ui/imgui/ContextMenuView.cpp
+        src/ui/imgui/FreezeView.cpp
         src/ui/imgui/HardwareInsertView.cpp
         src/ui/imgui/IoConfigView.cpp
         src/ui/imgui/PanelMeasure.cpp
@@ -1099,13 +1100,13 @@ target_sources(DuskStudio PRIVATE
     src/ui/AuxView.cpp
     src/ui/BusComponent.cpp
     src/ui/BounceDialog.cpp
-    src/ui/FreezeDialog.cpp
     src/ui/ChannelStripComponent.cpp
     src/ui/CompMeterStrip.cpp
     src/ui/SelfTestPanel.cpp
     src/engine/AudioPipelineSelfTest.cpp
     src/ui/ConsoleView.cpp
     src/ui/DimOverlay.cpp
+    src/ui/FreezeModel.cpp
     src/ui/HardwareInsertModel.cpp
     src/ui/ImportTargetPicker.cpp
     src/ui/IoConfigModel.cpp

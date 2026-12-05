@@ -1186,7 +1186,7 @@ bool BounceEngine::startFreeze (int trackIndex, const juce::File& outFile,
     holdAssetRenderPause();
     // run() owns clearing `rendering`, so if the thread never starts we must
     // clear it here - otherwise isRendering() stays true forever and the dialog
-    // wedges. Routes the caller into FreezeDialog's failBeforeStart path.
+    // wedges. The freeze panel then shows the failure instead of a progress bar.
     if (! startThread())   // -> run() -> renderFreezeTrack on the worker thread
     {
         releaseAssetRenderPause();

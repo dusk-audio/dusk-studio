@@ -1161,7 +1161,8 @@ std::optional<ScenarioResult> runSwitchRefusedNamesRender (GuiHost& host, Scenar
                         "a session switch during the " + render + " read '" + host.statusMessage() + "', not '" + want + "'");
             ctx.expect (currentSessionDirectory (session) == folder, "the session switched during the " + render);
             ctx.expect (host.renderRunning(), "the refused session switch stopped the " + render);
-            ctx.expect (host.clickModalButton ("Cancel"), "the " + render + " did not offer Cancel");
+            ctx.expect (render == "freeze" ? host.panelClick ("freeze", "cancel") : host.clickModalButton ("Cancel"),
+                        "the " + render + " did not offer Cancel");
         } });
         auto self = weakRun.lock();
         runSteps (ctx, steps, [&host, &ctx, render, index, self]
@@ -1170,7 +1171,8 @@ std::optional<ScenarioResult> runSwitchRefusedNamesRender (GuiHost& host, Scenar
             {
                 ctx.later (200, [&host, &ctx, render, index, self]
                 {
-                    ctx.expect (host.clickModalButton ("Close"), "the cancelled " + render + " did not offer Close");
+                    ctx.expect (render == "freeze" ? host.panelClick ("freeze", "close") : host.clickModalButton ("Close"),
+                                "the cancelled " + render + " did not offer Close");
                     ctx.later (300, [&host, &ctx, render, index, self]
                     {
                         ctx.expect (host.modalStackEmpty(), "the cancelled " + render + " left '" + host.modalText() + "' up");

@@ -2793,6 +2793,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
         return strip != nullptr ? strip->hardwareInsertPointForScenario (control) : std::vector<int> {};
     }
+    std::vector<int> freezePoint (int index, const std::string& control) const override
+    {
+        auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
+        return strip != nullptr ? strip->freezePointForScenario (control) : std::vector<int> {};
+    }
 
     bool meterClip (int index) override
     {
@@ -4103,7 +4108,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool renderRunning() const override
     {
         for (auto* modal : EmbeddedModal::activeModalStack())
-            if (auto* render = dynamic_cast<RenderInProgress*> (modal->getBody());
+            if (auto* render = modal->render();
                 render != nullptr && render->isRenderRunning())
                 return true;
         return false;
@@ -4387,7 +4392,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void publishAsAutosave() override
     {
         for (auto* modal : EmbeddedModal::activeModalStack())
-            if (auto* render = dynamic_cast<RenderInProgress*> (modal->getBody());
+            if (auto* render = modal->render();
                 render != nullptr && render->hasUnfinishedRender())
                 return;
         owner.engine.publishPluginStateForSave (false);

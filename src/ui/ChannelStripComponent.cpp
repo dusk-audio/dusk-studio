@@ -12,6 +12,7 @@
  #include "a11y/AccessibilityBridge.h"
  #include "MiniTimelineStrip.h"
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/FreezeView.h"
  #include "imgui/HardwareInsertView.h"
  #include "imgui/IoConfigView.h"
  #include "imgui/SfzRepositoryView.h"
@@ -41,8 +42,10 @@
   #include "../engine/multisample/AriaBank.h"
 #endif
 #include "DuskAlerts.h"
-#include "FreezeDialog.h"
+#include "AppConfig.h"
+#include "FreezeModel.h"
 #include "../engine/AudioEngine.h"
+#include "../engine/BounceEngine.h"
 #include "../engine/PluginSlot.h"
 #include "../engine/PluginManager.h"
 #if DUSKSTUDIO_HAS_DUSK_DSP
@@ -1274,9 +1277,9 @@ ChannelStripComponent::~ChannelStripComponent()
     if (ioListOpen.has_value())
         dismissContextMenu();
     ioConfigModal.closeAndDeleteBodyNow();
-    // FreezeDialog's destructor cancels a BounceEngine render against the
-    // engine and the HW-insert editor talks to the strip - both must run
-    // now, not on a deferred message-loop tick after members are gone.
+    // The freeze panel's body cancels its render against the engine as it goes,
+    // and the HW-insert panel talks to the strip - both must go now, not on a
+    // deferred message-loop tick after members are gone.
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (hardwareInsertPanel != nullptr && hardwareInsertPanel->listOpen().has_value())
         dismissContextMenu();
@@ -4195,6 +4198,145 @@ void ChannelStripComponent::closeHardwareInsertForCapture()
         track.hardwareInsert.enabled.store (*before, std::memory_order_relaxed);
 }
 
+namespace
+{
+// The freeze render on the engine, through a BounceEngine of its own.
+class EngineFreeze final : public freeze::Render
+{
+public:
+    EngineFreeze (AudioEngine& e, Session& s, int track) : engine (e), session (s), trackIndex (track) {}
+
+    std::string prepare() override
+    {
+        if (engine.freezePrepare (trackIndex, outFile, lenSamples))
+            return {};
+        const auto why = engine.getLastFreezeError().toStdString();
+        return ! why.empty() ? why : "The track cannot be frozen.";
+    }
+
+    std::string start() override
+    {
+        bounce = std::make_unique<BounceEngine> (engine, session, appconfig::getOfflineRenderQuality());
+        if (bounce->startFreeze (trackIndex, outFile, lenSamples, engine.getCurrentSampleRate()))
+            return {};
+        const auto why = bounce->getLastError();
+        return ! why.empty() ? why : "A render is already in progress.";
+    }
+
+    bool running() const override { return bounce != nullptr && bounce->isRendering(); }
+    float progress() const override { return bounce != nullptr ? bounce->getProgress() : 0.0f; }
+    std::string error() const override
+    {
+        return bounce != nullptr ? bounce->getLastError() : "The freeze render did not start.";
+    }
+    bool cancelled() const override { return error() == BounceEngine::kCancelledError; }
+    void cancel() override
+    {
+        if (bounce != nullptr)
+            bounce->cancel();
+    }
+    void commit() override { engine.commitFreeze (trackIndex, outFile, lenSamples); }
+
+private:
+    AudioEngine& engine;
+    Session& session;
+    int trackIndex;
+    juce::File outFile;
+    std::int64_t lenSamples = 0;
+    std::unique_ptr<BounceEngine> bounce;
+};
+} // namespace
+
+void ChannelStripComponent::showFreezePanel()
+{
+    auto* topLevel = getTopLevelComponent();
+    if (topLevel == nullptr)
+        return;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    freezeModal.closeAndDeleteBodyNow();
+    const std::string name = track.name;
+    auto run = std::make_shared<freeze::Controller> (
+        std::make_unique<EngineFreeze> (engine, session, trackIndex),
+        name.empty() ? "Track " + std::to_string (trackIndex + 1) : name,
+        track.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Midi);
+    run->begin();
+    run->pollOnTimer();
+    freezeRun = run;
+
+    StripSafePointer safe (this);
+    const auto pressed = [safe]
+    {
+        dusk::callAsync ([safe] { if (auto* self = safe.getComponent()) self->pressFreezeButton(); });
+    };
+    NativeDialogBody::Spec spec;
+    spec.className = "dusk-studio-freeze";
+    spec.logTag = "freeze";
+    spec.title = "Freeze";
+    // Only when the child has closed under the dialog, which leaves no button to press.
+    spec.dismissed = [safe] { if (auto* self = safe.getComponent()) self->closeFreezePanel(); };
+    spec.render = run;
+    auto body = std::make_unique<NativeDialogBody> (std::move (spec), imgui::makeFreezeView (run, pressed));
+    auto* shown = body.get();
+    imgui::attachFreezeAccessibility (shown->accessibility(), run, pressed);
+    run.reset();
+    // No press outside and no Escape dismisses the modal: only the panel's button ends
+    // it, so a render is cancelled first rather than torn down under its worker.
+    freezeModal.show (*topLevel, std::move (body), {}, false, false);
+    if (! shown->present())
+    {
+        const auto why = shown->openFailure();
+        closeFreezePanel();
+        showDuskAlert (*topLevel, "Freeze",
+                       why.empty() ? "The freeze panel cannot open: the main window is not ready." : why);
+    }
+   #else
+    showDuskAlert (*topLevel, "Freeze", "This build leaves out the native UI the freeze panel draws in.");
+   #endif
+}
+
+void ChannelStripComponent::pressFreezeButton()
+{
+    if (const auto run = freezeRun.lock(); run != nullptr && run->press())
+        closeFreezePanel();
+}
+
+void ChannelStripComponent::closeFreezePanel()
+{
+    freezeModal.close();
+    refreshPrintButtonForMode();
+}
+
+std::vector<int> ChannelStripComponent::freezePointForScenario (const std::string& control) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    auto* top = getTopLevelComponent();
+    auto* body = nativeDialogOf (freezeModal);
+    auto* window = body != nullptr ? body->nativeWindow() : nullptr;
+    const auto run = freezeRun.lock();
+    if (top == nullptr || run == nullptr || window == nullptr || ! body->isShowing())
+        return {};
+    std::optional<freeze::Rect> target;
+    if (control == "focus")
+    {
+        if (window->controlRectForScenario ("focus").has_value())
+            target = freeze::layout().button;
+    }
+    else
+    {
+        target = freeze::controlNamed (*run, control);
+    }
+    if (! target.has_value())
+        return {};
+    const auto at = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
+                                                  .translated (target->x + target->width / 2,
+                                                               target->y + target->height / 2));
+    return { at.x, at.y };
+   #else
+    (void) control;
+    return {};
+   #endif
+}
+
 void ChannelStripComponent::refreshAuxSendLabel (int auxIdx)
 {
     if (auxIdx < 0 || auxIdx >= (int) auxKnobLabels.size()) return;
@@ -4307,29 +4449,9 @@ void ChannelStripComponent::handleFreezeClick()
         return;
     }
 
-    // Freeze renders offline; run it async behind a progress + cancel modal so a
-    // long render never wedges the UI. The dialog commits the freeze on success;
-    // we just refresh the button (snowflake) when it closes.
-    auto dialog = std::make_unique<FreezeDialog> (engine, session, trackIndex);
-    dialog->setSize (440, 150);
-
-    juce::Component::SafePointer<ChannelStripComponent> safe (this);
-    dialog->onRequestClose = [safe]
-    {
-        if (auto* self = safe.getComponent())
-        {
-            self->freezeModal.close();
-            self->refreshPrintButtonForMode();
-        }
-    };
-
-    // Top-level host: on the immediate parent (ConsoleView) a stage switch
-    // hides the running render's only Cancel / Close controls with the view.
-    auto* parent = getTopLevelComponent();
-    // Non-dismissable by stray click / Escape: only the dialog's Cancel / Close
-    // buttons drive teardown, so a render is never torn down out from under the
-    // worker (which would join the thread on the message thread mid-render).
-    freezeModal.show (*parent, std::move (dialog), {}, false, false);
+    // Freeze renders offline; run it async behind a progress + cancel panel so a
+    // long render never wedges the UI.
+    showFreezePanel();
 }
 
 void ChannelStripComponent::refreshIoConfigButton()

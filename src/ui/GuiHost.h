@@ -750,6 +750,9 @@ public:
     // "title", or "focus" for the one the keyboard focus ring is on, with "@<fraction>"
     // for a point at that fraction across it; as ioControlPoint.
     virtual std::vector<int> hardwareInsertPoint (int index, const std::string& control) const = 0;
+    // A part of the strip's open freeze panel, by freeze::controlNamed or "focus" for its
+    // button while the focus ring is on it; as ioControlPoint.
+    virtual std::vector<int> freezePoint (int index, const std::string& control) const = 0;
 
     virtual bool groupChipView (int index, std::string& text, int& master, bool& filled) = 0;
 

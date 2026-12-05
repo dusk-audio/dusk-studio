@@ -335,6 +335,10 @@ public:
     // child holding the keyboard: macOS hands those to the shell first.
     bool takeKeptKey (const std::string& description, std::uint32_t character);
 
+    // Whether the view claims the shell shortcut the key is bound to, the key described as
+    // for offerShellKey. The shell then leaves the key to the panel.
+    bool claimsShellKey (const std::string& description) const;
+
     // GuiHost's pointer modifier bits.
     enum ScenarioModifier : int
     {

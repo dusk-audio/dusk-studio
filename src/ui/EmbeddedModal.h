@@ -4,6 +4,7 @@
 #include "DimOverlay.h"
 #include "NativeEmbeddedParent.h"
 #include "PlatformWindowing.h"
+#include "RenderInProgress.h"
 #include "imgui/ShellShortcut.h"
 #include "../foundation/MessageThread.h"
 #include <array>
@@ -297,7 +298,8 @@ private:
 // it: the dim, Escape and outside presses, focus, and the editors it covers. Its proxy
 // carries the plug-in editor tag, so a modal opened over the dialog hides the child
 // until it goes, and the modal's backdrop shows meanwhile.
-class NativeDialogBody final : public NativeChildHost
+class NativeDialogBody final : public NativeChildHost,
+                               public ModalKeyClaimant
 {
 public:
     struct Spec
@@ -308,6 +310,9 @@ public:
         // A panel laid inline in a page rather than over it: it leaves the shell's
         // shortcuts alone and takes the keyboard only for a field that wants it.
         bool inlinePanel = false;
+        // A render the dialog runs. It goes with the dialog, and the paths that must
+        // stop a render first find it through EmbeddedModal::render.
+        std::shared_ptr<RenderInProgress> render;
     };
 
     NativeDialogBody (Spec shown, std::unique_ptr<imgui::DuskPanelView> view);
@@ -332,14 +337,20 @@ public:
 
     imgui::DuskPanelWindow* nativeWindow() const noexcept;
     a11y::AccessibilityBridge& accessibility();
+    RenderInProgress* render() const noexcept { return spec.render.get(); }
 
     // A list dropped from a box in the body, below it or, where it does not fit,
     // above it; the body stays up and undimmed behind it.
     void dropList (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> onResult);
 
+    // A shell shortcut the open view claims, Space on a focused button say, stays with the
+    // dialog rather than being forwarded to the shell; claim implies consume.
+    bool claimsKeyCode (int keyCode) const override;
+
     bool keyPressed (const juce::KeyPress& key) override
     {
-        return takeKey (key.getTextDescription().toStdString(), static_cast<std::uint32_t> (key.getTextCharacter()));
+        return takeKey (key.getTextDescription().toStdString(), static_cast<std::uint32_t> (key.getTextCharacter()))
+            || claimsKeyCode (key.getKeyCode());
     }
 
 private:
@@ -977,6 +988,18 @@ public:
     juce::Component* getBody() const noexcept
     {
         return body_ != nullptr ? body_.get() : borrowedBody_;
+    }
+
+    // The render the body runs, whether the body is one or hosts a native dialog that does.
+    RenderInProgress* render() const
+    {
+        if (auto* own = dynamic_cast<RenderInProgress*> (getBody()))
+            return own;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (auto* native = dynamic_cast<NativeDialogBody*> (getBody()))
+            return native->render();
+       #endif
+        return nullptr;
     }
 
     // Take down only the plugin editors this modal's surface actually covers.

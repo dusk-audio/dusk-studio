@@ -1050,9 +1050,9 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     steps->push_back ({ 100, [&host, order, moved]
     {
         order (moved ({ kick }, 0), "the undo ran over the freeze dialog");
-        if (host.renderRunning()) host.clickModalButton ("Cancel");
+        if (host.renderRunning()) host.panelClick ("freeze", "cancel");
     } });
-    Step closed { 300, [&host, &ctx] { ctx.expect (host.clickModalButton ("Close"), "the freeze dialog did not offer Close"); } };
+    Step closed { 300, [&host, &ctx] { ctx.expect (host.panelClick ("freeze", "close"), "the freeze dialog did not offer Close"); } };
     closed.until = [&host] { return ! host.renderRunning(); };
     closed.timeout = "the freeze did not stop";
     steps->push_back (std::move (closed));

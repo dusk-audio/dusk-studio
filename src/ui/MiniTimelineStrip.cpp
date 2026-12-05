@@ -224,6 +224,13 @@ void NativeDialogBody::dropList (dusk::MenuModel menu, int x, int boxTop, int bo
     showContextMenu (std::move (menu), *this, x, boxBottom + 2, std::move (onResult), boxTop - 2);
 }
 
+bool NativeDialogBody::claimsKeyCode (int keyCode) const
+{
+    auto* open = nativeWindow();
+    return open != nullptr && keyCode >= ' ' && keyCode <= '~'
+        && open->claimsShellKey (std::string (1, static_cast<char> (keyCode)));
+}
+
 bool NativeDialogBody::takeKey (const std::string& description, std::uint32_t character)
 {
     auto* open = nativeWindow();

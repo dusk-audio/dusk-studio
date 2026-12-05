@@ -31,6 +31,7 @@ class AudioEngine;
 
 namespace imgui { class DuskPanelWindow; class HardwareInsertPanel; }
 namespace builtin { struct ChannelEqEditorView; }
+namespace freeze { class Controller; }
 namespace console
 {
 class ConsoleModel;
@@ -175,6 +176,9 @@ public:
     bool openHardwareInsertForScenario();
     bool hardwareInsertOpenForScenario() const { return hardwareInsertModal.isOpen(); }
     std::vector<int> hardwareInsertPointForScenario (const std::string& control) const;
+    // A part of the open freeze panel (freeze::controlNamed, or "focus" for the button
+    // while the focus ring is on it) in the main window's coordinates; empty when not showing.
+    std::vector<int> freezePointForScenario (const std::string& control) const;
     // The panel over the strip for a figure, without putting the slot in hardware mode.
     bool openHardwareInsertForCapture();
     bool captureHardwareInsert (const std::string& capturePath);
@@ -478,7 +482,7 @@ private:
     // and from onTrackModeChanged().
     void refreshPrintButtonForMode();
     // MIDI tracks: the PRINT button becomes FREEZE. Renders the track to audio
-    // and bypasses the instrument (or unfreezes). Blocks briefly on the render.
+    // and bypasses the instrument (or unfreezes).
     void handleFreezeClick();
 
     // Re-renders one aux send's value label (e.g. after a pre/post
@@ -559,8 +563,14 @@ private:
     std::shared_ptr<imgui::HardwareInsertPanel> hardwareInsertPanel;
     // What the slot's insert flag held before a figure opened the panel over it.
     std::optional<bool> hardwareInsertEnabledBeforeCapture;
-    // Async freeze progress (FreezeDialog) hosted as an EmbeddedModal.
+    // The freeze progress panel. Its dialog body owns the controller, so the render is
+    // cancelled and its worker joined when the body goes, at once from
+    // closeAndDeleteBodyNow.
+    void showFreezePanel();
+    void pressFreezeButton();
+    void closeFreezePanel();
     EmbeddedModal freezeModal;
+    std::weak_ptr<freeze::Controller> freezeRun;
     void showPluginSlotMenu();
     void togglePluginEditor();
     void openPluginEditor();

@@ -1606,6 +1606,15 @@ bool DuskPanelWindow::takeKeptKey (const std::string& description, std::uint32_t
     return true;
 }
 
+bool DuskPanelWindow::claimsShellKey (const std::string& description) const
+{
+    if (! isOpen() || impl->view == nullptr)
+        return false;
+    const auto chord = parseKeyDescription (description);
+    const auto shortcut = chord.has_value() ? shellShortcutFor (*chord) : std::nullopt;
+    return shortcut.has_value() && impl->view->claimsShortcut (*shortcut);
+}
+
 // Input queued now lands in the next frame, so two drawn frames put it in the third.
 bool DuskPanelWindow::takesPointerForScenario() const noexcept
 {

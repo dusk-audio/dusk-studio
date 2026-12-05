@@ -3672,7 +3672,7 @@ std::vector<RenderInProgress*> runningRenders()
 {
     std::vector<RenderInProgress*> running;
     for (auto* modal : EmbeddedModal::activeModalStack())
-        if (auto* render = dynamic_cast<RenderInProgress*> (modal->getBody());
+        if (auto* render = modal->render();
             render != nullptr && render->hasUnfinishedRender())
             running.push_back (render);
     return running;
@@ -3718,7 +3718,7 @@ void MainComponent::guardSessionSwitchThen (const char* title,
         const char* render = "render";
         if (mixdownModal.isOpen())
             render = "mixdown";
-        else if (auto* bounce = dynamic_cast<RenderInProgress*> (bounceModal.getBody()))
+        else if (auto* bounce = bounceModal.render())
             render = bounce->renderName();
         else if (! renders.empty())
             render = renders.front()->renderName();
@@ -7537,7 +7537,7 @@ std::string MainComponent::openRenderDialog() const
 {
     if (mixdownModal.isOpen()) return "mixdown";
     for (auto* modal : EmbeddedModal::activeModalStack())
-        if (auto* render = dynamic_cast<RenderInProgress*> (modal->getBody()))
+        if (auto* render = modal->render())
             return render->renderName();
     return {};
 }

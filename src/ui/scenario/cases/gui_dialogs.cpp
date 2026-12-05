@@ -344,6 +344,143 @@ std::optional<ScenarioResult> runHardwareInsertRealPicks (GuiHost& host, Scenari
    #endif
 }
 
+// A track freeze's progress panel, worked with real pointer and keyboard input on a
+// MIDI track. A long render: a press on Cancel stops it, the panel says nothing was
+// written, and a press on Close takes the panel down with the track unfrozen. A short
+// render: the track is frozen while the panel is still up, a press outside it leaves it
+// up, Tab rings Close, and Space presses it without starting the transport. A long render again: Tab and Return cancel
+// it, and Escape closes the panel. Runs only with a driver sending the input, which
+// DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+std::optional<ScenarioResult> runFreezeRealPicks (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    auto& engine = ctx.engine();
+    auto& transport = engine.getTransport();
+    if (! host.modalStackEmpty() || ! transport.isStopped())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    const double rate = engine.getCurrentSampleRate();
+    if (rate <= 0.0) return ScenarioResult::skip ("requires a positive engine sample rate");
+    auto* strip = host.strip (0);
+    if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+
+    auto& track = ctx.session().track (0);
+    if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
+    keepStage (host, ctx);
+    ctx.cleanup ([&host, &engine, &track, strip, size, mode = track.mode.load(),
+                  regions = track.midiRegions.current()]
+    {
+        drainModals (host);
+        if (track.frozen.load()) engine.unfreezeTrack (0);
+        track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (regions));
+        strip->restoreTrackMode (mode);
+        if (host.fullScreen()) host.pressKey ("F11");
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    strip->restoreTrackMode ((int) Track::Mode::Midi);
+    host.switchToStage (GuiHost::Stage::Recording);
+    if (! host.fullScreen()) host.pressKey ("F11");
+
+    static constexpr int kBoundMs = 30000;
+    static constexpr double kLongSeconds = 1200.0;
+    static constexpr double kShortSeconds = 1.0;
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto input = [&ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
+                                      std::string what, std::function<bool()> done)
+    { pushRealInput (ctx, *steps, kind, std::move (where), what, std::move (done), kBoundMs); };
+    const auto act = [steps] (std::function<void()> run, std::function<bool()> until, std::string timeout)
+    {
+        steps->push_back ({ 300, std::move (run) });
+        steps->push_back ({ 0, [] {}, std::move (until), std::move (timeout), {}, kBoundMs });
+    };
+    const auto at = [&host] (std::string control) { return [&host, control] { return host.freezePoint (0, control); }; };
+    const auto offers = [&host] (std::string control)
+    {
+        return [&host, control] { return host.panelShown ("freeze") == 1 && ! host.freezePoint (0, control).empty(); };
+    };
+    const auto gone = [&host] { return host.modalStackEmpty() && host.panelShown ("freeze") < 0; };
+    const auto focusOn = [&host] (std::string control)
+    {
+        return [&host, control]
+        {
+            const auto ring = host.freezePoint (0, "focus");
+            return ! ring.empty() && ring == host.freezePoint (0, control);
+        };
+    };
+    const auto content = [&track, rate] (double seconds)
+    {
+        MidiRegion region;
+        region.lengthInSamples = static_cast<std::int64_t> (rate * seconds);
+        region.lengthInTicks = static_cast<std::int64_t> (seconds * 960.0);
+        track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (std::vector<MidiRegion> { region }));
+    };
+    const auto freezeClick = [&host, &ctx]
+    {
+        ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "print", 1, false),
+                    "track 1 has no FREEZE button to click");
+    };
+
+    const auto outside = [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    };
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen(); }, "the window did not go full screen", {}, kBoundMs });
+    // Under native Wayland the shell window never sees the pointer over the panel's own
+    // surface, so the driver lines up on the transport row before the panel opens.
+    pushRealPointerAlignment (host, ctx, *steps, outside, kBoundMs);
+
+    act ([content, freezeClick] { content (kLongSeconds); freezeClick(); },
+         [&host, offers] { return offers ("cancel")() && host.renderRunning(); }, "the long freeze did not start");
+    input ("click", at ("cancel"), "press Cancel", [&host, &track, offers]
+    {
+        return ! host.renderRunning() && offers ("close")() && ! track.frozen.load();
+    });
+    input ("click", at ("close"), "press Close", [&track, gone] { return gone() && ! track.frozen.load(); });
+
+    act ([content, freezeClick] { content (kShortSeconds); freezeClick(); },
+         [&track, offers] { return offers ("close")() && track.frozen.load(); },
+         "the short freeze did not commit with its panel up");
+    input ("click", outside, "press outside the panel", offers ("close"));
+    steps->push_back ({ 500, [&ctx, &transport, offers]
+    {
+        ctx.expect (offers ("close")(), "a press outside closed the freeze panel");
+        ctx.expect (transport.isStopped(), "a press outside the freeze panel reached the transport");
+    } });
+    input ("key", {}, "Tab", focusOn ("close"));
+    input ("key", {}, "space", [&track, gone] { return gone() && track.frozen.load(); });
+    steps->push_back ({ 500, [&ctx, &transport]
+    { ctx.expect (transport.isStopped(), "Space on Close also started the transport"); } });
+
+    act (freezeClick, [&track] { return ! track.frozen.load(); }, "FREEZE did not unfreeze the track");
+    act ([content, freezeClick] { content (kLongSeconds); freezeClick(); },
+         [&host, offers] { return offers ("cancel")() && host.renderRunning(); }, "the second long freeze did not start");
+    input ("key", {}, "Tab", focusOn ("cancel"));
+    input ("key", {}, "Return", [&host, &track, offers]
+    {
+        return ! host.renderRunning() && offers ("close")() && ! track.frozen.load();
+    });
+    input ("key", {}, "Escape", gone);
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar freezeRealPicks { Scenario {
+    "gui.freeze_real_picks", { "gui", "mixer", "keyboard" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runFreezeRealPicks (host, ctx); }
+} };
+
 const ScenarioRegistrar hardwareInsertRealPicks { Scenario {
     "gui.hardware_insert_real_picks", { "gui", "mixer", "hardware", "keyboard" }, Needs::Engine | Needs::Gui,
     {}, {}, 180000,
