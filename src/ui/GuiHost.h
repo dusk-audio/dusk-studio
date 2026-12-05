@@ -746,8 +746,9 @@ public:
     // "input_r", "midi_port", "channel", "midi_out"), x then y in the main window's
     // pixels; empty when it is not showing.
     virtual std::vector<int> ioControlPoint (int index, const std::string& control) const = 0;
-    // A control of the strip's open hardware insert panel, by hwinsert::controlName or
-    // "title", with "@<fraction>" for a point at that fraction across it; as ioControlPoint.
+    // A control of the strip's open hardware insert panel, by hwinsert::controlName,
+    // "title", or "focus" for the one the keyboard focus ring is on, with "@<fraction>"
+    // for a point at that fraction across it; as ioControlPoint.
     virtual std::vector<int> hardwareInsertPoint (int index, const std::string& control) const = 0;
 
     virtual bool groupChipView (int index, std::string& text, int& master, bool& filled) = 0;

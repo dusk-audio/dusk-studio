@@ -4080,8 +4080,19 @@ void ChannelStripComponent::showHardwareInsertPanel()
     auto body = std::make_unique<NativeDialogBody> (std::move (spec), hardwareInsertPanel->makeView());
     auto* shown = body.get();
     hardwareInsertPanel->attachAccessibility (shown->accessibility());
-    hardwareInsertModal.show (*topLevel, std::move (body), close,
-                              /*dismissOnClickOutside*/ true, /*dismissOnEscape*/ true, kEditorDimAlpha);
+    // Escape is Cancel, as in the panel itself; a click outside keeps the changes, as Done does.
+    const auto cancel = [safe]
+    {
+        if (auto* self = safe.getComponent())
+        {
+            if (self->hardwareInsertPanel != nullptr)
+                self->hardwareInsertPanel->controller().revert();
+            self->closeHardwareInsertPanel();
+        }
+    };
+    hardwareInsertModal.show (*topLevel, std::move (body), cancel,
+                              /*dismissOnClickOutside*/ true, /*dismissOnEscape*/ true, kEditorDimAlpha,
+                              /*hidePluginEditors*/ true, /*useOverlay*/ true, /*forwardShortcuts*/ true, close);
     if (! shown->present())
     {
         const auto why = shown->openFailure();
@@ -4131,6 +4142,11 @@ std::vector<int> ChannelStripComponent::hardwareInsertPointForScenario (const st
     std::optional<hwinsert::Rect> target;
     if (name == "title")
         target = hwinsert::Rect { laid.title.x, laid.title.y, std::min (20, laid.title.width), laid.title.height };
+    else if (name == "focus")
+    {
+        if (const auto focused = hardwareInsertPanel->focused())
+            target = laid.area (*focused);
+    }
     else if (const auto named = hwinsert::controlNamed (name))
         target = laid.area (*named);
     if (! target.has_value())

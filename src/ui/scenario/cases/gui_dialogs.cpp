@@ -187,6 +187,7 @@ std::optional<ScenarioResult> runHardwareInsertRealPicks (GuiHost& host, Scenari
     {
         params->routing.publish (std::make_unique<HardwareInsertRouting>());
         params->outputGainDb.store (0.0f);
+        params->inputGainDb.store (0.0f);
         params->dryWet.store (1.0f);
     }
     host.switchToStage (GuiHost::Stage::Recording);
@@ -279,7 +280,44 @@ std::optional<ScenarioResult> runHardwareInsertRealPicks (GuiHost& host, Scenari
     });
     act ([&ctx, strip] { ctx.expect (strip->openHardwareInsert(), "the hardware insert panel did not open a third time"); },
          panelUp, "the hardware insert panel did not come up a third time");
-    input ("key", {}, "Escape", [&host] { return host.modalStackEmpty(); });
+    input ("down", hw ("input-volume@0.5"), "press the Input Volume slider", [] { return true; });
+    input ("up", hw ("input-volume@0.8"), "drag the Input Volume slider right",
+           [&insert] { return insert.inputGainDb.load() > 0.5f; });
+    input ("key", {}, "Escape", [&host, &insert, strip]
+    {
+        return host.modalStackEmpty() && ! strip->hardwareInsertOpen() && std::abs (insert.inputGainDb.load()) < 1.0e-6f;
+    });
+
+    // After a click the first Tab rings the clicked control, and each one after moves on.
+    const auto focusOn = [&host] (std::string control)
+    {
+        return [&host, control]
+        {
+            const auto at = host.hardwareInsertPoint (0, "focus");
+            return ! at.empty() && at == host.hardwareInsertPoint (0, control);
+        };
+    };
+    const auto tabTo = [&] (std::vector<std::string> stops)
+    {
+        for (const auto& stop : stops)
+            input ("key", {}, "Tab", focusOn (stop));
+    };
+    act ([&ctx, strip] { ctx.expect (strip->openHardwareInsert(), "the hardware insert panel did not open a fourth time"); },
+         panelUp, "the hardware insert panel did not come up a fourth time");
+    input ("click", hw ("stereo"), "pick Stereo again", [&insert] { return insert.routing.current().format == hwinsert::kStereo; });
+    tabTo ({ "stereo", "mid-side", "mono", "cancel" });
+    input ("key", {}, "Return", [&host, &insert]
+    {
+        return host.modalStackEmpty() && insert.routing.current().format == hwinsert::kMono;
+    });
+    act ([&ctx, strip] { ctx.expect (strip->openHardwareInsert(), "the hardware insert panel did not open a fifth time"); },
+         panelUp, "the hardware insert panel did not come up a fifth time");
+    input ("click", hw ("mid-side"), "pick Mid/Side", [&insert] { return insert.routing.current().format == hwinsert::kMidSide; });
+    tabTo ({ "mid-side", "mono", "cancel", "done" });
+    input ("key", {}, "space", [&host, &insert]
+    {
+        return host.modalStackEmpty() && insert.routing.current().format == hwinsert::kMidSide;
+    });
 
     const auto aux = [&host] (std::string control)
     {

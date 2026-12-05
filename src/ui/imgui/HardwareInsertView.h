@@ -25,11 +25,15 @@ struct HardwareInsertViewHost
                         std::optional<std::chrono::steady_clock::time_point>)> pressed;
     // The box whose list is open, which draws open.
     std::function<std::optional<hwinsert::Control>()> listOpen;
+    // The control the keyboard focus ring is drawn on, when it moves; none while the
+    // ring is hidden.
+    std::function<void (std::optional<hwinsert::Control>)> focusMoved;
 };
 
 // The panel's view: the levels, the send and return boxes, Ping and the line it
 // answers on, the latency, the dry/wet and the format, and in a modal Cancel, which
-// puts back what the panel changed, and Done. A box's list is the host's to drop.
+// puts back what the panel changed, and Done. Escape in a modal is Cancel. A box's list
+// is the host's to drop.
 std::unique_ptr<DuskPanelView> makeHardwareInsertView (std::shared_ptr<hwinsert::Controller> controller,
                                                       bool modal, HardwareInsertViewHost host);
 
@@ -64,6 +68,8 @@ public:
     hwinsert::Controller& controller() noexcept { return *shown; }
     hwinsert::Layout layout() const;
     std::optional<hwinsert::Control> listOpen() const noexcept { return open; }
+    // The control the keyboard focus ring is on, if it shows.
+    std::optional<hwinsert::Control> focused() const noexcept { return focus; }
 
     // A press the view reports: on a channel box, or elsewhere in the panel (none).
     // A box's list opens, or closes when it is the one open.
@@ -81,6 +87,7 @@ private:
     Host host;
     std::optional<hwinsert::Control> open;
     std::optional<hwinsert::Control> dismissed;
+    std::optional<hwinsert::Control> focus;
     std::chrono::steady_clock::time_point dismissedAt;
 };
 

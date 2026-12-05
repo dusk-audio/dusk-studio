@@ -3,6 +3,7 @@
 
 #include "ui/imgui/DuskTheme.h"
 #include "ui/imgui/HardwareInsertView.h"
+#include <DearImGui/imgui_internal.h>
 
 #include <algorithm>
 #include <chrono>
@@ -96,6 +97,31 @@ public:
         io.AddKeyEvent (pressed, false);
         frame();
     }
+
+    void shiftTab()
+    {
+        auto& io = ImGui::GetIO();
+        io.AddKeyEvent (ImGuiMod_Shift, true);
+        io.AddKeyEvent (ImGuiKey_Tab, true);
+        frame();
+        io.AddKeyEvent (ImGuiKey_Tab, false);
+        io.AddKeyEvent (ImGuiMod_Shift, false);
+        frame();
+    }
+
+    // The control Dear ImGui's keyboard focus is on, by the view's own item names.
+    std::string focused() const
+    {
+        auto* window = ImGui::FindWindowByName ("##panel");
+        for (const char* name : { "##hw-output-volume", "##hw-output", "##hw-input", "##hw-input-volume", "##hw-ping",
+                                  "##hw-latency", "##hw-dry-wet", "Stereo", "Mid/Side", "Mono", "##hw-cancel",
+                                  "##hw-done" })
+            if (window != nullptr && window->GetID (name) == GImGui->NavId)
+                return name;
+        return {};
+    }
+
+    bool ringShown() const { return GImGui->NavCursorVisible; }
 
     void type (const char* text)
     {
@@ -277,6 +303,124 @@ TEST_CASE ("Hardware insert view's Cancel puts the settings back and Done keeps 
     done.headless.click ("done");
     CHECK (done.params.routing.current().format == hw::kMidSide);
     CHECK (done.headless.view->takeDismissRequest());
+}
+
+TEST_CASE ("Hardware insert view's Tab order runs through every control, the buttons included")
+{
+    static const std::vector<std::string> order { "##hw-output-volume", "##hw-output", "##hw-input",
+                                                  "##hw-input-volume", "##hw-ping", "##hw-latency", "##hw-dry-wet",
+                                                  "Stereo", "Mid/Side", "##hw-cancel", "##hw-done" };
+    SECTION ("Tab goes forward and wraps")
+    {
+        Rig rig;
+        std::vector<std::string> seen;
+        for (std::size_t i = 0; i <= order.size(); ++i)
+        {
+            rig.headless.key (ImGuiKey_Tab);
+            seen.push_back (rig.headless.focused());
+        }
+        auto expected = order;
+        expected.push_back (order.front());
+        CHECK (seen == expected);
+    }
+    SECTION ("Shift+Tab goes back from the end")
+    {
+        Rig rig;
+        std::vector<std::string> seen;
+        for (std::size_t i = 0; i < order.size(); ++i)
+        {
+            rig.headless.shiftTab();
+            seen.push_back (rig.headless.focused());
+        }
+        CHECK (seen == std::vector<std::string> (order.rbegin(), order.rend()));
+    }
+    SECTION ("the inline panel has no Cancel or Done, but Ping is a stop")
+    {
+        Rig rig (false);
+        for (int i = 0; i < 5; ++i)
+            rig.headless.key (ImGuiKey_Tab);
+        CHECK (rig.headless.focused() == "##hw-ping");
+        rig.headless.key (ImGuiKey_Space);
+        CHECK (rig.params.pingPending.load());
+        for (int i = 0; i < 5; ++i)
+            rig.headless.shiftTab();
+        CHECK (rig.headless.focused() == "Mid/Side");
+    }
+}
+
+TEST_CASE ("Hardware insert view presses a focused button from the keyboard, with the ring only after a key")
+{
+    SECTION ("Return on Cancel puts the settings back")
+    {
+        Rig rig;
+        rig.headless.click ("mid-side");
+        CHECK_FALSE (rig.headless.ringShown());
+        rig.headless.key (ImGuiKey_Tab);
+        CHECK (rig.headless.focused() == "Mid/Side");
+        CHECK (rig.headless.ringShown());
+        rig.headless.key (ImGuiKey_Tab);
+        CHECK (rig.headless.focused() == "##hw-cancel");
+        CHECK_FALSE (rig.headless.view->takeDismissRequest());
+        rig.headless.key (ImGuiKey_Enter);
+        CHECK (rig.params.routing.current().format == hw::kStereo);
+        CHECK (rig.headless.view->takeDismissRequest());
+    }
+    SECTION ("Space on Done keeps them")
+    {
+        Rig rig;
+        rig.headless.click ("mid-side");
+        CHECK_FALSE (rig.headless.view->claimsShortcut (duskstudio::imgui::ShellShortcut::playStop));
+        for (int i = 0; i < 3; ++i)
+            rig.headless.key (ImGuiKey_Tab);
+        CHECK (rig.headless.focused() == "##hw-done");
+        CHECK (rig.headless.view->claimsShortcut (duskstudio::imgui::ShellShortcut::playStop));
+        rig.headless.key (ImGuiKey_Space);
+        CHECK (rig.params.routing.current().format == hw::kMidSide);
+        CHECK (rig.headless.view->takeDismissRequest());
+    }
+    SECTION ("Ping answers Return")
+    {
+        Rig rig;
+        rig.headless.click ("latency");
+        rig.headless.shiftTab();
+        CHECK (rig.headless.focused() == "##hw-ping");
+        rig.headless.key (ImGuiKey_Enter);
+        CHECK (rig.params.pingPending.load());
+    }
+}
+
+TEST_CASE ("Hardware insert view's Escape is Cancel in the dialog and does nothing inline")
+{
+    SECTION ("the dialog puts the settings back and closes")
+    {
+        Rig rig;
+        rig.headless.clickAt (rig.headless.point ("output-volume", 0.95f));
+        rig.headless.click ("mid-side");
+        REQUIRE (rig.params.outputGainDb.load() > 5.0f);
+        CHECK_FALSE (rig.headless.view->escapeDismisses());
+        rig.headless.key (ImGuiKey_Escape);
+        CHECK_THAT (rig.params.outputGainDb.load(), WithinAbs (0.0, 1.0e-6));
+        CHECK (rig.params.routing.current().format == hw::kStereo);
+        CHECK (rig.headless.view->takeDismissRequest());
+    }
+    SECTION ("Escape in a typed level only drops the typing")
+    {
+        Rig rig;
+        rig.headless.key (ImGuiKey_Tab);
+        REQUIRE (rig.headless.view->capturesKeyboard());
+        rig.headless.key (ImGuiKey_Escape);
+        CHECK_FALSE (rig.headless.view->takeDismissRequest());
+        rig.headless.key (ImGuiKey_Escape);
+        CHECK (rig.headless.view->takeDismissRequest());
+    }
+    SECTION ("the inline panel keeps the change and stays")
+    {
+        Rig rig (false);
+        rig.headless.clickAt (rig.headless.point ("output-volume", 0.95f));
+        rig.headless.key (ImGuiKey_Escape);
+        CHECK (rig.params.outputGainDb.load() > 5.0f);
+        CHECK_FALSE (rig.headless.view->takeDismissRequest());
+    }
 }
 
 TEST_CASE ("Hardware insert panel reads to assistive technology as levels, boxes and a format")

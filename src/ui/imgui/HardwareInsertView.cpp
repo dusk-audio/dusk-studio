@@ -4,6 +4,8 @@
 #include "../a11y/AccessibilityBridge.h"
 #include "../../foundation/MessageThread.h"
 
+#include <DearImGui/imgui_internal.h>
+
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -30,6 +32,7 @@ constexpr unsigned int kArrow = 0xa0a0a8ff;
 constexpr unsigned int kStatusPlain = 0x909094ff;
 constexpr unsigned int kStatusFailed = 0xe06060ff;
 constexpr unsigned int kStatusDetected = 0x70d090ff;
+constexpr unsigned int kFocus = 0x6a5aa0ff;
 constexpr float kTitleSize = 17.0f;
 constexpr float kCaptionSize = 12.0f;
 constexpr float kValueSize = 12.0f;
@@ -57,8 +60,14 @@ public:
     bool wantsPlate() const override { return false; }
     bool marksMissingGlyphs() const override { return true; }
     bool capturesKeyboard() const override { return keyboardActive; }
-    bool escapeDismisses() const override { return modal && ! keyboardWasActive; }
+    // Escape is Cancel here, so the view takes it rather than letting the window close.
+    bool escapeDismisses() const override { return false; }
     bool takeDismissRequest() override { return std::exchange (dismissRequested, false); }
+    // Space presses the control the focus ring is on rather than starting the transport.
+    bool claimsShortcut (ShellShortcut shortcut) const override
+    {
+        return shortcut == ShellShortcut::playStop && reportedFocus.has_value();
+    }
 
     bool keepsKey (const KeyChord& chord) const override
     {
@@ -129,6 +138,7 @@ public:
             text (ctx, face, row->caption, row->captionArea, kCaptionSize, kCaption, 1);
 
         const ScopedFormStyle style (form);
+        ImGui::PushStyleColor (ImGuiCol_NavCursor, ImGui::ColorConvertU32ToFloat4 (rgba (kFocus)));
         takePointer();
         slider (form, "##hw-output-volume", laid.outputGain.control, controller->outputGainDb(), hw::kGainMinDb,
                 hw::kGainMaxDb, "%.1f dB", 0.0f, [this] (float v) { controller->setOutputGainDb (v); });
@@ -137,9 +147,7 @@ public:
         slider (form, "##hw-input-volume", laid.inputGain.control, controller->inputGainDb(), hw::kGainMinDb,
                 hw::kGainMaxDb, "%.1f dB", 0.0f, [this] (float v) { controller->setInputGainDb (v); });
 
-        if (formButton (form, "##hw-ping", at (laid.ping.control.x, laid.ping.control.y),
-                        at (laid.ping.control.x + laid.ping.control.width, laid.ping.control.y + laid.ping.control.height),
-                        controller->pinging() ? "Pinging..." : "Ping"))
+        if (button (form, "##hw-ping", laid.ping.control, controller->pinging() ? "Pinging..." : "Ping"))
             controller->ping();
         formTooltip ("Send a chirp out the SEND, capture the RETURN, measure round-trip latency in samples. "
                      "Make sure the outboard is connected.");
@@ -168,18 +176,17 @@ public:
 
         if (modal)
         {
-            const auto button = [&] (const char* id, const hw::Rect& r, const char* label)
-            { return formButton (form, id, at (r.x, r.y), at (r.x + r.width, r.y + r.height), label); };
-            if (button ("##hw-cancel", laid.cancel, "Cancel"))
-            {
-                controller->revert();
+            if (button (form, "##hw-cancel", laid.cancel, "Cancel"))
+                cancel();
+            if (button (form, "##hw-done", laid.done, "Done"))
                 dismissRequested = true;
-            }
-            if (button ("##hw-done", laid.done, "Done"))
-                dismissRequested = true;
+            if (! keyboardWasActive && ! listOpen().has_value() && ImGui::IsKeyPressed (ImGuiKey_Escape, false))
+                cancel();
         }
+        ImGui::PopStyleColor();
 
         keyboardActive = ImGui::IsAnyItemActive() || ImGui::GetIO().WantTextInput;
+        reportFocus();
     }
 
 private:
@@ -215,6 +222,52 @@ private:
             set (*reset);
         else if (moved.changed)
             set (value);
+    }
+
+    void reportFocus()
+    {
+        static constexpr hw::Control kStops[] { hw::Control::outputGain, hw::Control::output, hw::Control::input,
+                                                hw::Control::inputGain, hw::Control::ping, hw::Control::latency,
+                                                hw::Control::dryWet, hw::Control::stereo, hw::Control::midSide,
+                                                hw::Control::mono, hw::Control::cancel, hw::Control::done };
+        std::optional<hw::Control> now;
+        if (GImGui->NavCursorVisible && GImGui->NavId != 0)
+            for (const auto control : kStops)
+            {
+                const auto label = control == hw::Control::stereo ? std::string ("Stereo")
+                                 : control == hw::Control::midSide ? std::string ("Mid/Side")
+                                 : control == hw::Control::mono ? std::string ("Mono")
+                                 : "##hw-" + hw::controlName (control);
+                if (ImGui::GetID (label.c_str()) == GImGui->NavId)
+                    now = control;
+            }
+        if (now != reportedFocus)
+        {
+            reportedFocus = now;
+            if (host.focusMoved)
+                host.focusMoved (now);
+        }
+    }
+
+    void cancel()
+    {
+        controller->revert();
+        dismissRequested = true;
+    }
+
+    // The form button only answers the pointer, so a navigation stop laid under it
+    // gives Tab a place to land and Return or Space a press.
+    bool button (dw::Context& form, const char* id, const hw::Rect& r, const char* label)
+    {
+        const ImRect bounds (at (r.x, r.y), at (r.x + r.width, r.y + r.height));
+        const ImGuiID stop = ImGui::GetID (id);
+        ImGui::ItemAdd (bounds, stop);
+        const bool keyed = ImGui::IsItemFocused()
+            && (ImGui::IsKeyPressed (ImGuiKey_Enter, false) || ImGui::IsKeyPressed (ImGuiKey_KeypadEnter, false)
+                || ImGui::IsKeyPressed (ImGuiKey_Space, false));
+        const bool clicked = formButton (form, (std::string (id) + "-face").c_str(), bounds.Min, bounds.Max, label);
+        ImGui::RenderNavCursor (bounds, stop);
+        return clicked || keyed;
     }
 
     // A list opens when the button comes up, so the menu never appears under a held
@@ -264,6 +317,7 @@ private:
         ImGui::InvisibleButton (name.c_str(), ImVec2 (br.x - tl.x, br.y - tl.y), ImGuiButtonFlags_EnableNav);
         if (ImGui::IsItemActivated() && ! ImGui::IsMouseDown (ImGuiMouseButton_Left))
             report (control, std::nullopt);
+        const auto stop = ImGui::GetItemID();
 
         const bool open = listOpen() == control;
         auto& dl = *ctx.dl;
@@ -277,6 +331,7 @@ private:
                               ImVec2 (arrowX, arrowY + ctx.s (3.0f)), rgba (kArrow));
         hw::Rect valueArea { r.x + 6, r.y, std::max (0, r.width - 26), r.height };
         text (ctx, face, value, valueArea, kValueSize, kValue, -1);
+        ImGui::RenderNavCursor (ImRect (tl, br), stop);
     }
 
     std::shared_ptr<hw::Controller> controller;
@@ -290,6 +345,7 @@ private:
     std::optional<Clock::time_point> pressedAt;
     bool keyboardActive = false, keyboardWasActive = false;
     bool dismissRequested = false;
+    std::optional<hw::Control> reportedFocus;
 };
 
 a11y::Bounds boundsOf (const hw::Rect& r)
@@ -367,6 +423,11 @@ std::unique_ptr<DuskPanelView> HardwareInsertPanel::makeView()
     {
         const auto owner = weak.lock();
         return owner != nullptr ? owner->listOpen() : std::nullopt;
+    };
+    viewHost.focusMoved = [weak] (std::optional<hw::Control> control)
+    {
+        if (auto owner = weak.lock())
+            owner->focus = control;
     };
     return makeHardwareInsertView (shown, modal, std::move (viewHost));
 }

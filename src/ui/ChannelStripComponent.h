@@ -171,7 +171,7 @@ public:
     // list, and a row's control name the middle of its box. Empty when not showing.
     std::vector<int> ioPointForScenario (const std::string& control) const;
     // The hardware insert panel, opened as the slot's menu opens it, and a control in
-    // it ("title" or a hwinsert::controlName) in the main window's coordinates.
+    // it ("title", "focus" or a hwinsert::controlName) in the main window's coordinates.
     bool openHardwareInsertForScenario();
     bool hardwareInsertOpenForScenario() const { return hardwareInsertModal.isOpen(); }
     std::vector<int> hardwareInsertPointForScenario (const std::string& control) const;
