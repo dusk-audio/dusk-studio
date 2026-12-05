@@ -1743,6 +1743,14 @@ regress_capture_leg /opt/under-test/DuskStudio
         assert needle in walk, ("Get-RegressTree lost its long-path walk or its unlisted folders", needle)
     assert "catch { continue }" not in walk, "Get-RegressTree skips a folder it cannot list again"
     library = (repo / "scripts/regress/windows/lib.ps1").read_text()
+    # The Windows snapshot pins how many GUI skips the policy names, and only a
+    # Windows run reads it, so a skip added without it would surface there alone.
+    gui_skips = library.split("function Get-RegressWindowsGuiSkips", 1)[1].split("\n}", 1)[0]
+    gui_skip_count = len(re.findall(r"^\s+'gui\.[\w.]+' = '", gui_skips, flags=re.M))
+    pinned = re.search(r"\$allowed\.Count -eq (\d+)\)", (repo / "tests/windows_regress_snapshot.ps1").read_text())
+    assert pinned and int(pinned.group(1)) == gui_skip_count, \
+        ("windows_regress_snapshot.ps1 pins a different number of Windows GUI skips than lib.ps1 names",
+         pinned and pinned.group(1), gui_skip_count)
     snapshot = library.split("function Get-RegressSnapshotRows", 1)[1].split("\n# The Explorer launches", 1)[0]
     for needle in ("Get-RegressTree $dir", "$tree.Unlisted.Count -gt 0) { throw"):
         assert needle in snapshot, ("the profile snapshot lost its long-path walk or its unlisted folders", needle)
