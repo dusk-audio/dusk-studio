@@ -55,7 +55,8 @@ bool BusStrip::compressorSettingsMoved() const noexcept
 {
 #if DUSKSTUDIO_HAS_DUSK_DSP
     return paramsRef != nullptr && compAlign.compressorRunning()
-        && busComp.settingsMoved (paramsRef->comp, 0);
+        && busComp.settingsMoved (paramsRef->comp, 0,
+                                  paramsRef->compKeyListen.load (std::memory_order_relaxed));
 #else
     return false;
 #endif
@@ -121,10 +122,13 @@ void BusStrip::updateGainTargets() noexcept
     panGainR.setTargetValue (std::sin (angle) * kSqrt2);
 }
 
-void BusStrip::processInPlace (float* L, float* R, int numSamples) noexcept
+void BusStrip::processInPlace (float* L, float* R, int numSamples,
+                               const float* keyL, const float* keyR) noexcept
 {
     dusk::audio::ScopedNoDenormals noDenormals;
     if (numSamples == 0) return;
+    if (keyL == nullptr) keyR = nullptr;
+    else if (keyR == nullptr) keyR = keyL;
 
     bool inputActive = false;
     for (int sample = 0; sample < numSamples; ++sample)
@@ -133,6 +137,14 @@ void BusStrip::processInPlace (float* L, float* R, int numSamples) noexcept
             inputActive = true;
             break;
         }
+    if (keyL != nullptr && ! inputActive && paramsRef != nullptr
+        && paramsRef->compEnabled.load (std::memory_order_relaxed))
+        for (int sample = 0; sample < numSamples; ++sample)
+            if (std::abs (keyL[sample]) > 1.0e-6f || std::abs (keyR[sample]) > 1.0e-6f)
+            {
+                inputActive = true;
+                break;
+            }
 
     updateGainTargets();
 
@@ -149,8 +161,9 @@ void BusStrip::processInPlace (float* L, float* R, int numSamples) noexcept
     // runs its course: in the silence, not on the next phrase.
     const bool settingsMoved = compressorSettingsMoved();
     if (paramsRef != nullptr && (compEnabled || compAlign.compressorRunning() || busComp.editorOpen()))
-        busComp.pushParameters (paramsRef->comp, true, 0);
-    compAlign.process (L, R, numSamples, stage, compEnabled, &busComp);
+        busComp.pushParameters (paramsRef->comp, true, 0,
+                                paramsRef->compKeyListen.load (std::memory_order_relaxed));
+    compAlign.process (L, R, numSamples, stage, compEnabled, &busComp, keyL, keyR);
 
     if (paramsRef != nullptr)
         paramsRef->meterGrDb.store (compAlign.compressorRunning() ? busComp.gainReductionDb() : 0.0f,

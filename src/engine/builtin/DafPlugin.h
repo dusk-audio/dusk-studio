@@ -198,10 +198,13 @@ std::unique_ptr<DafPlugin> createMultiComp2 (std::uint32_t faceMask);
 // object lives as long as the plug-in.
 void* multiComp2Instance (DafPlugin& multiComp2) noexcept;
 
-// Gives that plug-in a mono (1) or stereo (2) main layout and no sidechain:
-// run() then reads inputs[0 .. channels - 1] and writes outputs[0 .. channels
-// - 1] only. Message thread, plug-in deactivated. Nothing for a null instance.
-void setMultiComp2Channels (void* instance, int channels) noexcept;
+// Gives that plug-in a mono (1) or stereo (2) main layout and an external key
+// of keyChannels (0 to 2): run() reads inputs[0 .. channels - 1] and writes
+// outputs[0 .. channels - 1], and takes the key from inputs[2] (and inputs[3]
+// on a stereo key) in a block that passes them non-null while the plug-in's
+// External Sidechain is on; with them null it keys itself. Message thread,
+// plug-in deactivated. Nothing for a null instance.
+void setMultiComp2Layout (void* instance, int channels, int keyChannels) noexcept;
 
 // Puts that plug-in back to the rest its activation leaves, parameters,
 // layout and latency kept, without deactivating it. Audio thread, between two

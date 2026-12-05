@@ -165,6 +165,9 @@ void fillTrack (Track& t, int k)
         s.comp.set (id, spec.integer ? spec.hostMin + (float) (k % ((int) span + 1))
                                      : spec.hostMin + span * (0.05f + 0.035f * (float) k));
     }
+    // Keyed from the next track down, a source a move renumbers.
+    s.compKeySource = k + 1 < kN ? k + 1 : ChannelStripParams::kNoKeySource;
+    s.compKeyListen = odd (k);
 
     auto& hw = t.hardwareInsert;
     hw.enabled = odd (k);
@@ -359,9 +362,13 @@ std::string joined (const std::vector<std::string>& paths)
 
 // The saved track a move should put at slot `to`: the one from `from`, with a
 // followed input made explicit and the LV2 directory it used kept.
-nlohmann::json expectedAt (const nlohmann::json& before, int to, int from)
+nlohmann::json expectedAt (const nlohmann::json& before, int to, const TrackMovePlan& plan)
 {
+    const int from = plan.newToOld[(size_t) to];
     auto expected = before["tracks"][(size_t) from];
+    // A key names its source's slot, which the move may change.
+    if (const int key = expected["comp"]["key_source"].get<int>(); key >= 0)
+        expected["comp"]["key_source"] = plan.oldToNew[(size_t) key];
     if (from == to) return expected;
     if (expected["input_source"].get<int>() == kInputFollowsTrack)
         expected["input_source"] = from;
@@ -378,7 +385,7 @@ void requireMovedAsPlanned (const nlohmann::json& before, const nlohmann::json& 
     for (int to = 0; to < kN; ++to)
     {
         std::vector<std::string> same, different;
-        compareLeaves (expectedAt (before, to, plan.newToOld[(size_t) to]),
+        compareLeaves (expectedAt (before, to, plan),
                        after["tracks"][(size_t) to], "", same, different);
         INFO ("slot " << to << " holds the wrong " << joined (different));
         CHECK (different.empty());

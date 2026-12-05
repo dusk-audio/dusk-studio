@@ -110,6 +110,7 @@ Modeled after the Tascam Model 2400 layout:
   * HPF knob
   * 4-band EQ section with Digital, Brown (E-Type) and Black (G-Type) modes. The EQ label opens Multi-Q 2 in Digital or Brit with the strip's settings. Digital displays a permanent graph and a detail panel for the selected filter. Both modes share the four EQ bands and HP/LP.
   * Compressor section (threshold, ratio, attack, release + FET/Opto switch)
+    * Key source: the compressor's detector listens to its own input, or is keyed from another track (an external sidechain). The key is the source track after its insert, EQ and compressor and before its fader, pan, mute and solo, so a fader ride on the source does not change how hard the keyed track ducks, and a muted or soloed-out source still keys. The key reaches the detector in time with the signal it controls: the engine runs a keyed strip after its source in the same block, on the same DSP lane, and every strip plays one compressor latency later for each step of the longest key chain. A loop, direct or through other strips, is refused when the source is chosen. SC Listen plays what the detector hears through the keyed strip. The master compressor and the mastering chain take no key; a hosted plug-in's own sidechain input is not fed.
   * Send 1 knob + Send 2 knob
   * Pan knob
   * Bus assign buttons (1-4)
@@ -117,7 +118,7 @@ Modeled after the Tascam Model 2400 layout:
   * Channel fader (vertical slider)
 * **4 Aux bus strips** (narrower, to the right of channels):
   * Tone EQ: highpass (20 Hz to 3 kHz, OFF at the floor) + LF shelf / MID bell / HF shelf, ±9 dB
-  * Bus compressor (threshold, ratio, attack, release)
+  * Bus compressor (threshold, ratio, attack, release), keyed from its own input or from a track, as on a channel strip
   * Fader
   * Mute
   * Solo (aux-bus solo behaves identically to channel solo — see Solo semantics below)

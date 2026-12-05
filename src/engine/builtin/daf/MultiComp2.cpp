@@ -23,10 +23,10 @@ void* multiComp2Instance (DafPlugin& multiComp2) noexcept
     return bridge != nullptr ? bridge->instancePointer() : nullptr;
 }
 
-void setMultiComp2Channels (void* instance, int channels) noexcept
+void setMultiComp2Layout (void* instance, int channels, int keyChannels) noexcept
 {
     if (instance != nullptr)
-        multiCompSetHostChannels (instance, channels);
+        multiCompSetHostLayout (instance, channels, keyChannels);
 }
 
 void resetMultiComp2 (void* instance) noexcept

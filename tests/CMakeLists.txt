@@ -102,6 +102,8 @@ add_executable(dusk-studio-tests
     audio_worker_pool_inline_blocks.cpp
     audio_worker_pool_partial_dispatch.cpp
     rt_priority.cpp
+    key_routing.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/KeyRouting.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/AudioWorkerPool.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/RealtimeScheduling.cpp
     foundation_rt_wake_event.cpp
@@ -302,6 +304,7 @@ add_executable(dusk-studio-tests
     mastering_player_file_release.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/MasteringPlayer.cpp
     session_missing_sections.cpp
+    session_key_source.cpp
     session_save_as_consolidation.cpp
     session_automation_load_publish.cpp
     session_notepad_sidecar.cpp
@@ -1228,6 +1231,7 @@ if(DUSK_PLUGINS_PATH)
         comp_editor_host.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/CompEditorHost.cpp
         comp_stage_strips.cpp
+        sidechain_strips.cpp
         comp_rest_release.cpp
         comp_donor_guards.cpp
         tape_core_regression.cpp

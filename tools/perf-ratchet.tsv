@@ -79,6 +79,14 @@ Idle instruments (48k/256, EQ bypassed, comp @1x) | 16 instrument tracks, no not
 Idle instruments (48k/256, EQ + comp @1x) | 16 instrument tracks, no notes	2161.0
 Multicore scaling (48k/256, 16ch + EQ + comp @1x) | serial (0 workers)	2721.0
 Multicore scaling (48k/256, 16ch + EQ + comp @1x) | 6 workers (cores-2)	812.0
+# The sidechain rows run the full mixer with every second strip's compressor
+# keyed from the strip before it: a pair runs on one lane, its source first,
+# and every strip carries one compressor latency more. Recorded on this host
+# with the sidechain change (three runs, lowest median), beside three runs of
+# the build before it on the same host, whose rows the change kept within 5%
+# (1 us on the idle rows).
+Sidechain (48k/256, 16ch + EQ + comp @1x) | 8 keyed pairs, serial (0 workers)	2573.0
+Sidechain (48k/256, 16ch + EQ + comp @1x) | 8 keyed pairs, 6 workers	940.0
 Multicore with one or two busy strips (48k/256, EQ + comp @1x) | 1 strip, serial (0 workers)	169.0
 Multicore with one or two busy strips (48k/256, EQ + comp @1x) | 1 strip, 6 workers	169.0
 Multicore with one or two busy strips (48k/256, EQ + comp @1x) | 1 strip, 6 workers, every block pooled	218.0

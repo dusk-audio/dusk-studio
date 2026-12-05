@@ -1297,8 +1297,11 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const juce::File& outFile,
     // already aligned. Every track's capture also carries the strip's
     // oversampler at the render factor and the strips' compressor stage as the
     // render's prepare set it; frozen playback adds back what the live path
-    // has at the session's factor and stage. Render that many extra samples
-    // and drop them from the head.
+    // has at the session's factor and stage. A compressor keyed from another
+    // track holds back its own input until the key arrives, the track's delay
+    // compensation with it, and that stays in the capture too
+    // (ChannelStrip::getFreezeCaptureDelaySamples). Render that many extra
+    // samples and drop them from the head.
     const bool isMidiTrack =
         session.track (trackIndex).mode.load (std::memory_order_relaxed)
             == (int) Track::Mode::Midi;
@@ -1310,7 +1313,8 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const juce::File& outFile,
             ? frozenStrip.getInsertPluginLatencySamples() : 0);
     const std::int64_t leadIn = (std::int64_t) insertLatency
                             + (std::int64_t) frozenStrip.getOversamplingLatencySamples()
-                            + (std::int64_t) engine.getStripCompLatencySamples();
+                            + (std::int64_t) engine.getStripCompLatencySamples()
+                            + (std::int64_t) frozenStrip.getFreezeCaptureDelaySamples();
     const std::int64_t toRender = lenSamples + leadIn;
 
     std::int64_t done = 0, written = 0, dropped = 0;

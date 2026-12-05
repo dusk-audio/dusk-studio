@@ -115,6 +115,18 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     pdcDelayR.reset();
     pdcSilentRun = (std::int64_t) kMaxPdcSamples;
 
+    // The key delay, sized like the compensation it extends.
+    silentKey.assign ((size_t) std::max (1, blockSize), 0.0f);
+    keyTapCopyL.assign ((size_t) std::max (1, blockSize), 0.0f);
+    keyTapCopyR.assign ((size_t) std::max (1, blockSize), 0.0f);
+    keyPostL.setMaximumDelayInSamples (kMaxPdcSamples);
+    keyPostR.setMaximumDelayInSamples (kMaxPdcSamples);
+    keyPostL.setDelay (keyPostApplied);
+    keyPostR.setDelay (keyPostApplied);
+    keyPostSilentRun = (std::int64_t) kMaxPdcSamples;
+    keyOutL = keyOutR = busKeyOutL = busKeyOutR = nullptr;
+    keyOutSamples = 0;
+
     // Headroom for what the hosted plugin emits. Only a hint - a plugin whose
     // MIDI output runs past it still grows the buffer on the audio thread.
     pluginMidiScratch.ensureSize (dusk::kMidiRoutingBlockBytes);
@@ -696,7 +708,8 @@ const CompStageBlock& ChannelStrip::compStageBlock() const noexcept
 
 std::int64_t ChannelStrip::silentTailDrainSamples() const noexcept
 {
-    return (std::int64_t) pdcAppliedSamples + 2 * osLatencySamples + compAlign.tailSamples();
+    return (std::int64_t) pdcAppliedSamples + 2 * osLatencySamples + compAlign.tailSamples()
+         + keyPostApplied;
 }
 
 void ChannelStrip::restartSilentTail() noexcept
@@ -726,7 +739,8 @@ bool ChannelStrip::compressorSettingsMoved() const noexcept
    #if DUSKSTUDIO_HAS_DUSK_DSP
     return paramsRef != nullptr && compAlign.compressorRunning()
         && runningCompressor().settingsMoved (paramsRef->comp,
-                                              paramsRef->compMode.load (std::memory_order_relaxed));
+                                              paramsRef->compMode.load (std::memory_order_relaxed),
+                                              paramsRef->compKeyListen.load (std::memory_order_relaxed));
    #else
     return false;
    #endif
@@ -782,14 +796,16 @@ const MultiCompStage& ChannelStrip::runningCompressor() const noexcept
     return compRunWidth.load (std::memory_order_relaxed) == 2 ? stereoComp : monoComp;
 }
 
-void ChannelStrip::runCompressor (float* L, float* R, int numSamples, bool engaged) noexcept
+void ChannelStrip::runCompressor (float* L, float* R, int numSamples, bool engaged,
+                                  const float* keyL, const float* keyR) noexcept
 {
     auto& active = R != nullptr ? stereoComp : monoComp;
     compRunWidth.store (R != nullptr ? 2 : 1, std::memory_order_relaxed);
     if (engaged || compAlign.compressorRunning() || active.editorOpen())
         active.pushParameters (paramsRef->comp, true,
-                               paramsRef->compMode.load (std::memory_order_relaxed));
-    compAlign.process (L, R, numSamples, compStageBlock(), engaged, &active);
+                               paramsRef->compMode.load (std::memory_order_relaxed),
+                               paramsRef->compKeyListen.load (std::memory_order_relaxed));
+    compAlign.process (L, R, numSamples, compStageBlock(), engaged, &active, keyL, keyR);
     // The plug-in's meter holds its last reading while it is out.
     currentGrDb.store (compAlign.compressorRunning() ? active.gainReductionDb() : 0.0f,
                        std::memory_order_relaxed);
@@ -1064,10 +1080,17 @@ void ChannelStrip::setPendingBuiltin (std::string unitId,
 void ChannelStrip::relatchPdcIfDrained (float blockPeakAbs, int numSamples) noexcept
 {
     // Inspect the history before consuming this block so resumed audio can
-    // use the new delay. A zero-length line still needs a silent gap.
-    const int target = pdcTargetSamples.load (std::memory_order_relaxed);
-    if (target != pdcAppliedSamples && pdcSilentRun > 0
-        && pdcSilentRun >= (std::int64_t) pdcAppliedSamples)
+    // use the new delay. A zero-length line still needs a silent gap. A freeze
+    // render takes the track's own audio from its first block: the
+    // compensation lines tracks up and stays out of it, unless the track's
+    // compressor is keyed, when it holds the strip in time with its key
+    // (getFreezeCaptureDelaySamples).
+    const bool freezing = freezeCapL != nullptr;
+    const int target = freezing ? getFreezeCaptureDelaySamples()
+        : std::min (kMaxPdcSamples, pdcTargetSamples.load (std::memory_order_relaxed)
+                                        + keyCompTarget.load (std::memory_order_relaxed));
+    if (target != pdcAppliedSamples
+        && (freezing || (pdcSilentRun > 0 && pdcSilentRun >= (std::int64_t) pdcAppliedSamples)))
     {
         pdcDelayL.setDelay ((float) target);
         pdcDelayR.setDelay ((float) target);
@@ -1111,7 +1134,95 @@ int ChannelStrip::getProcessedLatencySamples() const noexcept
     // one fading it out is heading for none.
     const auto& stage = compStageBlock();
     const int comp = stage.write && stage.alignDir >= 0 ? stage.latency : 0;
-    return std::clamp (insert, 0, kMaxPdcSamples) + pdcAppliedSamples + osLatencySamples + comp;
+    return std::clamp (insert, 0, kMaxPdcSamples) + pdcAppliedSamples + osLatencySamples + comp
+         + keyPostApplied;
+}
+
+bool ChannelStrip::readKey (int numSamples, const float*& keyL, const float*& keyR) const noexcept
+{
+    const auto* source = keySourceStrip;
+    if (source == nullptr || source->keyOutSamples != numSamples || source->keyOutL == nullptr)
+    {
+        keyL = keyR = silentKey.data();
+        return true;
+    }
+    keyL = source->keyOutL;
+    keyR = source->keyOutR != nullptr ? source->keyOutR : keyL;
+    const auto peak = [numSamples] (const float* buf)
+    {
+        const auto range = findSignedMinMax (buf, numSamples);
+        return std::max (std::abs (range.min), std::abs (range.max));
+    };
+    return peak (keyL) <= 0.0f && (keyR == keyL || peak (keyR) <= 0.0f);
+}
+
+void ChannelStrip::publishKey (float* L, float* R, int numSamples) noexcept
+{
+    // The key delay takes a new length once what it holds has drained, as the
+    // compensation does, and stays out of a freeze render with it.
+    const bool freezing = freezeCapL != nullptr;
+    const int target = freezing ? 0 : keyPostTarget.load (std::memory_order_relaxed);
+    if (target != keyPostApplied
+        && (freezing || (keyPostSilentRun > 0 && keyPostSilentRun >= (std::int64_t) keyPostApplied)))
+    {
+        keyPostL.setDelay (target);
+        keyPostR.setDelay (target);
+        keyPostL.reset();
+        keyPostR.reset();
+        keyPostApplied = target;
+    }
+    if (target != keyPostApplied || keyPostApplied > 0)
+    {
+        const auto l = findSignedMinMax (L, numSamples);
+        float peak = std::max (std::abs (l.min), std::abs (l.max));
+        if (R != nullptr)
+        {
+            const auto r = findSignedMinMax (R, numSamples);
+            peak = std::max ({ peak, std::abs (r.min), std::abs (r.max) });
+        }
+        keyPostSilentRun = peak <= 0.0f ? keyPostSilentRun + numSamples : 0;
+    }
+    else
+        keyPostSilentRun = 0;
+
+    keyOutSamples = numSamples;
+    if (keyPostApplied == 0)
+    {
+        keyOutL = busKeyOutL = L;
+        keyOutR = busKeyOutR = R != nullptr ? R : L;
+        return;
+    }
+    std::memcpy (keyTapCopyL.data(), L, sizeof (float) * (size_t) numSamples);
+    keyOutL = keyTapCopyL.data();
+    if (R != nullptr)
+    {
+        std::memcpy (keyTapCopyR.data(), R, sizeof (float) * (size_t) numSamples);
+        keyOutR = keyTapCopyR.data();
+    }
+    else
+        keyOutR = keyOutL;
+    for (int i = 0; i < numSamples; ++i)
+    {
+        keyPostL.pushSample (L[i]);
+        L[i] = keyPostL.popSample();
+        // A mono strip keeps the R line fed, as its compensation does, so a
+        // width flip finds no stale tail there.
+        keyPostR.pushSample (R != nullptr ? R[i] : keyOutL[i]);
+        const float r = keyPostR.popSample();
+        if (R != nullptr) R[i] = r;
+    }
+    busKeyOutL = L;
+    busKeyOutR = R != nullptr ? R : L;
+}
+
+void ChannelStrip::clearKeyDelay() noexcept
+{
+    if (keyPostApplied > 0 && keyPostSilentRun < (std::int64_t) keyPostApplied)
+    {
+        keyPostL.reset();
+        keyPostR.reset();
+    }
+    keyPostSilentRun = std::max (keyPostSilentRun, (std::int64_t) std::max (1, keyPostApplied));
 }
 
 // While the dry is (even partly) aligned, the zeros stand in for the latency's
@@ -1233,6 +1344,7 @@ void ChannelStrip::drainPdcForSkip() noexcept
     }
     // A closed gate is a silent gap even when the current delay is zero.
     pdcSilentRun = std::max (pdcSilentRun, std::int64_t { 1 });
+    clearKeyDelay();
 }
 
 // The MIDI dispatch below hands the block's MIDI to whichever slot is loaded,
@@ -1311,11 +1423,12 @@ bool ChannelStrip::willRunChain (const float* inL, const float* inR, bool isMidi
     const bool pingRequested = (req == kInsertHardware || mode == kInsertHardware)
                             && hardwareSlot.isPingRequested();
     if (! passByGate && ! (isMidi && hasLoadedMidiConsumer())
-        && ! needsProcessedMono && ! pingRequested && (freezeCapL == nullptr || freezeCapR == nullptr))
+        && ! needsProcessedMono && ! pingRequested && (freezeCapL == nullptr || freezeCapR == nullptr)
+        && ! keyTapWanted)
         return false;
 
     const bool silentSkipEligible = isMidi ? ! hasLoadedMidiConsumer() : mode == kInsertEmpty;
-    if (! silentSkipEligible) return true;
+    if (! silentSkipEligible || keySourceStrip != nullptr) return true;
 
     // A tail still draining runs whatever the input holds; a settled strip
     // runs only on input that is not exactly silent.
@@ -1397,6 +1510,8 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     lastProcessedR   = nullptr;
     lastProcessedSamples = 0;
     chainRested = false;
+    keyOutL = keyOutR = busKeyOutL = busKeyOutR = nullptr;
+    keyOutSamples = 0;
     // Default the output meter to silence; the accumulate paths below overwrite
     // it with the real post-fader peak. Every early return after this (no input,
     // oversized block, not-passing skip, silent-input skip) then reads -inf
@@ -1461,6 +1576,13 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         return;
     }
 
+    // A keyed compressor whose key sounds keeps the strip running, as its own
+    // input would: the plug-in takes the key in through silence too.
+    const float* keyL = nullptr;
+    const float* keyR = nullptr;
+    const bool keyHolds = keySourceStrip != nullptr && ! readKey (numSamples, keyL, keyR)
+                       && ! isFrozen && paramsRef->compEnabled.load (std::memory_order_relaxed);
+
     // Skip the heavy DSP when the strip isn't passing to master and the
     // recorder doesn't need a processed buffer either. With 24 strips each
     // running a full EQ + comp core, running the chain on every silent track
@@ -1479,7 +1601,8 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     // panic's note-offs can flush. A MIDI track with nothing loaded has
     // nothing to pump.
     if (! passByGate && ! (isMidi && hasLoadedMidiConsumer())
-        && ! needsProcessedMono && ! pingRequested && (freezeCapL == nullptr || freezeCapR == nullptr))
+        && ! needsProcessedMono && ! pingRequested && (freezeCapL == nullptr || freezeCapR == nullptr)
+        && ! keyTapWanted)
     {
         // The PDC lines still hold the last pdcAppliedSamples of pre-skip
         // audio (and the oversampler's half-band FIRs hold osLatencySamples
@@ -1524,7 +1647,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         };
         const float peakL = peakAbs (inL, numSamples);
         const float peakR = (stereo && inR != nullptr) ? peakAbs (inR, numSamples) : 0.0f;
-        sourceSilent = peakL <= 0.0f && peakR <= 0.0f;
+        sourceSilent = peakL <= 0.0f && peakR <= 0.0f && ! keyHolds;
         // Smoothers stay frozen once the audible tail has settled.
         if (silentTailSettled (sourceSilent, numSamples, ! isFrozen))
         {
@@ -1684,7 +1807,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             const auto rng = findSignedMinMax (tempMono.data(), numSamples);
             const float pk = std::max (std::abs (rng.min), std::abs (rng.max));
             if (insertSkipEligible)
-                sourceSilent = pk <= 0.0f;
+                sourceSilent = pk <= 0.0f && ! keyHolds;
             // Before the rest below, so a resting strip still takes a new
             // delay and goes on reporting the one it will play at. What the
             // strip calls silence is a silent gap to the delay too.
@@ -1695,12 +1818,13 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                 lastProcessedSamples = numSamples;
                 return;
             }
-            // Skip PDC while freeze-capturing: the strip's delay-comp is an
-            // inter-track alignment shift, not part of the track's audio. Baking
-            // it in would double-apply it on frozen playback (which re-runs PDC),
-            // and the frozen-track PDC differs anyway (bypassed plugin -> 0 native
-            // latency). Capture pre-PDC; playback applies the right amount once.
-            if (pdcAppliedSamples > 0 && freezeCapL == nullptr)
+            // While freeze-capturing the delay holds only what keeps the key in
+            // time (relatchPdcIfDrained): the rest is an inter-track alignment
+            // shift, not part of the track's audio. Baking it in would
+            // double-apply it on frozen playback (which re-runs PDC), and the
+            // frozen-track PDC differs anyway (bypassed plugin -> 0 native
+            // latency). Playback applies the right amount once.
+            if (pdcAppliedSamples > 0)
                 for (int i = 0; i < numSamples; ++i)
                 {
                     pdcDelayL.pushSample (tempMono[(size_t) i]);
@@ -1716,8 +1840,9 @@ void ChannelStrip::processAndAccumulate (const float* inL,
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
         runEq (tempMono.data(), nullptr, numSamples);
-        runCompressor (tempMono.data(), nullptr, numSamples, compEnabled);
+        runCompressor (tempMono.data(), nullptr, numSamples, compEnabled, keyL, keyR);
 #endif
+        publishKey (tempMono.data(), nullptr, numSamples);
 
         srcL = tempMono.data();
         srcR = tempMono.data();
@@ -1908,7 +2033,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             const float pk = std::max ({ std::abs (rL.min), std::abs (rL.max),
                                           std::abs (rR.min), std::abs (rR.max) });
             if (insertSkipEligible)
-                sourceSilent = pk <= insertFloor;
+                sourceSilent = pk <= insertFloor && ! keyHolds;
             relatchPdcIfDrained (sourceSilent ? 0.0f : pk, numSamples);
             if (insertSkipEligible && ! checkAfterEq && silentTailSettled (sourceSilent, numSamples, ! isFrozen))
             {
@@ -1917,9 +2042,9 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                 lastProcessedSamples = numSamples;
                 return;
             }
-            // See the mono path: skip PDC while freeze-capturing so the baked WAV
-            // is pre-PDC and frozen playback applies the alignment delay once.
-            if (pdcAppliedSamples > 0 && freezeCapL == nullptr)
+            // See the mono path: while freeze-capturing the baked WAV takes no
+            // inter-track compensation, and frozen playback applies it once.
+            if (pdcAppliedSamples > 0)
                 for (int i = 0; i < numSamples; ++i)
                 {
                     pdcDelayL.pushSample (L[i]);  L[i] = pdcDelayL.popSample();
@@ -1960,8 +2085,9 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             }
         }
 #if DUSKSTUDIO_HAS_DUSK_DSP
-        runCompressor (L, R, numSamples, compEnabled && ! isFrozen);
+        runCompressor (L, R, numSamples, compEnabled && ! isFrozen, keyL, keyR);
 #endif
+        publishKey (L, R, numSamples);
 
         srcL = L;
         srcR = R;

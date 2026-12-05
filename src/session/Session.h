@@ -425,6 +425,16 @@ struct ChannelStripParams
 
     CompParams comp;
 
+    // The track whose signal keys the compressor's detector (its external
+    // sidechain), 0 to kNumTracks - 1, or kNoKeySource when it listens to its
+    // own. The key is the source track after its insert, EQ and compressor,
+    // before its fader, pan, mute and solo. Set it through
+    // Session::setTrackKeySource, which refuses a loop.
+    static constexpr int kNoKeySource = -1;
+    std::atomic<int>  compKeySource { kNoKeySource };
+    // Multi-Comp 2's SC Listen: the strip plays what the detector hears.
+    std::atomic<bool> compKeyListen { false };
+
     // Engine writes liveFaderDb at the top of every block: Off mode
     // mirrors faderDb; Read mode carries lane value. ChannelStrip
     // reads liveFaderDb, not faderDb, so Off/Read hand-off lives in
@@ -1320,6 +1330,11 @@ struct BusParams
 
     CompParams comp;
 
+    // A track that keys the bus compressor, as on a channel strip
+    // (ChannelStripParams::compKeySource); buses key from tracks only.
+    std::atomic<int>  compKeySource { ChannelStripParams::kNoKeySource };
+    std::atomic<bool> compKeyListen { false };
+
     // Audio reads THESE (post-automation) so the Off/Read/Write/Touch
     // hand-off lives in the engine; BusStrip::updateGainTargets and the
     // engine's mute gate stay lane-agnostic. Only FaderDb / Pan / Mute are
@@ -1938,6 +1953,23 @@ public:
         TakeId takeId   = 0;
     };
     TakeAudition takeAudition;
+
+    // Compressor key sources. A strip's or bus's compressor is keyed from a
+    // track (ChannelStripParams::compKeySource) or from its own input. A
+    // strip may not key, directly or through other strips, from itself:
+    // canKeyTrackFrom says whether the choice would make such a loop, and
+    // setTrackKeySource refuses it, a source out of range or the track itself,
+    // returning false with nothing changed. kNoKeySource is always accepted.
+    // A bus takes any track. Message thread.
+    bool canKeyTrackFrom (int trackIndex, int sourceTrack) const noexcept;
+    bool setTrackKeySource (int trackIndex, int sourceTrack) noexcept;
+    bool setBusKeySource (int busIndex, int sourceTrack) noexcept;
+    // A track that goes away takes its key with it: every compressor it keyed
+    // listens to itself again.
+    void dropKeySource (int sourceTrack) noexcept;
+    // After a load: a source out of range, a track keyed from itself and every
+    // strip on a loop fall back to their own input. Returns how many changed.
+    int repairKeySources() noexcept;
 
     // -2 = follow track index, -1 = no input.
     int resolveInputForTrack (int trackIndex) const noexcept;

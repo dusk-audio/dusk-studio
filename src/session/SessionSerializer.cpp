@@ -244,6 +244,18 @@ inline void storeFiniteClampedFloat (std::atomic<float>& dst,
                std::memory_order_relaxed);
 }
 
+// A compressor's key source: a track slot, or none for one absent, not a
+// whole number or out of range.
+int loadKeySource (const nlohmann::json& comp)
+{
+    static constexpr int kNone = ChannelStripParams::kNoKeySource;
+    if (! json::has (comp, "key_source")) return kNone;
+    const auto& v = comp["key_source"];
+    if (! v.is_number_integer()) return kNone;
+    const auto slot = v.get<std::int64_t>();
+    return slot >= 0 && slot < Session::kNumTracks ? (int) slot : kNone;
+}
+
 // Every parameter the stage stores, under the plug-in's symbol and in its host
 // domain.
 void putCompParams (JObj& obj, const CompParams& comp, CompStage stage)
@@ -1206,6 +1218,8 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     comp["enabled"]     = t.strip.compEnabled.load();
     comp["mode_picked"] = t.strip.compModePicked.load();
     comp["mode"]        = t.strip.compMode.load();
+    comp["key_source"]  = t.strip.compKeySource.load();
+    comp["key_listen"]  = t.strip.compKeyListen.load();
     putCompParams (comp, t.strip.comp, CompStage::Strip);
     obj["comp"] = std::move (comp);
 
@@ -1463,6 +1477,8 @@ JObj busToObject (const Bus& a)
 
     JObj comp;
     comp["enabled"] = a.strip.compEnabled.load();
+    comp["key_source"] = a.strip.compKeySource.load();
+    comp["key_listen"] = a.strip.compKeyListen.load();
     putCompParams (comp, a.strip.comp, CompStage::Bus);
     obj["comp"] = std::move (comp);
 
@@ -1919,6 +1935,11 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
         loadB ("mode_picked", t.strip.compModePicked);
         loadI ("mode", t.strip.compMode, 0, 0, 2);
         loadCompParams (t.strip.comp, CompStage::Strip, comp);
+        // Sessions before the external key have neither: the compressor keys
+        // itself. Session::repairKeySources settles the sources once every
+        // track is in.
+        t.strip.compKeySource.store (loadKeySource (comp));
+        t.strip.compKeyListen.store (json::getBool (comp, "key_listen", false));
     }
 
     // Enabled is stored unconditionally: load() reuses the live Session,
@@ -2231,6 +2252,8 @@ void restoreBus (Bus& a, const nlohmann::json& v, double defaultRecordBpm)
         const auto& comp = json::child (v, "comp");
         if (json::has (comp, "enabled")) a.strip.compEnabled.store (json::getBool (comp, "enabled", false));
         loadCompParams (a.strip.comp, CompStage::Bus, comp);
+        a.strip.compKeySource.store (loadKeySource (comp));
+        a.strip.compKeyListen.store (json::getBool (comp, "key_listen", false));
     }
 
     // Automation - mirror restoreTrack: exactly one publish per lane (empty
@@ -2838,6 +2861,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
         for (int i = 0; i < Session::kNumBuses; ++i)
             restoreBus (s.bus (i), slotWithDefaults (busDefaults, busesArr, i),
                         sessionLoadBpm);
+        s.repairKeySources();
     }
     {
         const auto& auxLanesArr  = ! json::array (root, "aux_lanes").empty()

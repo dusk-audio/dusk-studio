@@ -76,7 +76,10 @@ AudioPipelineSelfTest::SavedState AudioPipelineSelfTest::saveState() const
         s.lmGainDb[(size_t) t]     = ts.lmGainDb.load (std::memory_order_relaxed);
         s.hmGainDb[(size_t) t]     = ts.hmGainDb.load (std::memory_order_relaxed);
         s.hfGainDb[(size_t) t]     = ts.hfGainDb.load (std::memory_order_relaxed);
+        s.keySource[(size_t) t]    = ts.compKeySource.load (std::memory_order_relaxed);
     }
+    for (int b = 0; b < Session::kNumBuses; ++b)
+        s.busKeySource[(size_t) b] = session.bus (b).strip.compKeySource.load (std::memory_order_relaxed);
     for (int t = 0; t < Session::kNumTracks; ++t)
         for (int b = 0; b < ChannelStripParams::kNumBuses; ++b)
             s.trackBusAssign[(size_t) t][(size_t) b] =
@@ -117,7 +120,10 @@ void AudioPipelineSelfTest::restoreState (const SavedState& s)
         ts.lmGainDb.store     (s.lmGainDb[(size_t) t],     std::memory_order_relaxed);
         ts.hmGainDb.store     (s.hmGainDb[(size_t) t],     std::memory_order_relaxed);
         ts.hfGainDb.store     (s.hfGainDb[(size_t) t],     std::memory_order_relaxed);
+        ts.compKeySource.store (s.keySource[(size_t) t],   std::memory_order_relaxed);
     }
+    for (int b = 0; b < Session::kNumBuses; ++b)
+        session.bus (b).strip.compKeySource.store (s.busKeySource[(size_t) b], std::memory_order_relaxed);
     for (int t = 0; t < Session::kNumTracks; ++t)
         for (int b = 0; b < ChannelStripParams::kNumBuses; ++b)
             session.track (t).strip.busAssign[(size_t) b].store (
@@ -172,6 +178,13 @@ int AudioPipelineSelfTest::prepareCleanState()
     // and spuriously fail every audible-track-0 test.
     for (int b = 0; b < Session::kNumBuses; ++b)
         session.bus (b).strip.solo.store (false, std::memory_order_relaxed);
+
+    // No compressor keyed from another track: each test's strips run on
+    // their own, and no key delays them.
+    for (int t = 0; t < Session::kNumTracks; ++t)
+        session.track (t).strip.compKeySource.store (ChannelStripParams::kNoKeySource, std::memory_order_relaxed);
+    for (int b = 0; b < Session::kNumBuses; ++b)
+        session.bus (b).strip.compKeySource.store (ChannelStripParams::kNoKeySource, std::memory_order_relaxed);
 
     // Other tracks: hard mute so they can't contribute to the master mix.
     for (int t = 1; t < Session::kNumTracks; ++t)
@@ -2351,7 +2364,8 @@ std::string AudioPipelineSelfTest::runPerfBenchmark (const std::string& label,
                                                       int numWarmupBlocks, int numMeasureBlocks,
                                                       int workerCount, bool everyBlockToPool,
                                                       int firstActiveTrack,
-                                                      bool instrumentTracks)
+                                                      bool instrumentTracks,
+                                                      bool keyedPairs)
 {
     // Configure session for the requested load. prepareCleanState mutes
     // tracks 1..15 - un-mute the requested count and force a non-trivial
@@ -2392,6 +2406,10 @@ std::string AudioPipelineSelfTest::runPerfBenchmark (const std::string& label,
     }
     if (instrumentTracks)
         session.recomputeRtCounters();
+    // Every second active track's compressor keyed from the track before it.
+    if (keyedPairs)
+        for (int t = firstActiveTrack + 1; t < firstActiveTrack + numActiveTracks; t += 2)
+            session.setTrackKeySource (t, t - 1);
     session.master().tapeEnabled.store (tapeOn, std::memory_order_relaxed);
     // tapeHQ is legacy - global oversampling factor is now the source of truth.
     session.master().tapeHQ.store      (false, std::memory_order_relaxed);
@@ -2645,6 +2663,19 @@ std::string AudioPipelineSelfTest::runPerfSuite()
                                        48000.0, 256, 16, true, true, false, /*ox*/ 1,
                                        warm, meas, /*workers*/ parW));
         report.push_back ("  (divide serial median by parallel median for the speedup)");
+        report.push_back ("");
+
+        // The full mixer with every second strip's compressor keyed from the
+        // strip before it: each pair runs on one lane, the source first, and
+        // every strip carries one compressor latency more.
+        beginSection ("Sidechain (48k/256, 16ch + EQ + comp @1x)");
+        report.push_back (runPerfBenchmark ("8 keyed pairs, serial (0 workers)           ",
+                                       48000.0, 256, 16, true, true, false, /*ox*/ 1,
+                                       warm, meas, /*workers*/ 0, false, 0, false, /*keyed*/ true));
+        report.push_back (runPerfBenchmark ("8 keyed pairs, " + std::to_string (parW) + " worker"
+                                          + (parW == 1 ? "" : "s") + std::string (22, ' '),
+                                       48000.0, 256, 16, true, true, false, /*ox*/ 1,
+                                       warm, meas, /*workers*/ parW, false, 0, false, /*keyed*/ true));
         report.push_back ("");
 
         // One busy strip keeps a block off the pool; two run on two lanes,

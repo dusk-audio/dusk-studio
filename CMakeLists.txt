@@ -914,6 +914,7 @@ target_sources(DuskStudio PRIVATE
     # Native CLAP sources are added below, gated by DUSKSTUDIO_HAS_NATIVE_CLAP.
     src/engine/AudioEngine.cpp
     src/engine/AudioWorkerPool.cpp
+    src/engine/KeyRouting.cpp
     src/engine/RealtimeScheduling.cpp
     src/engine/BounceEngine.cpp
     src/engine/DpAligner.cpp
@@ -965,6 +966,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/comp_stage_latency.cpp
     src/engine/scenario/cases/comp_stage_suspension.cpp
     src/engine/scenario/cases/comp_strip_unmute.cpp
+    src/engine/scenario/cases/sidechain_key.cpp
     src/engine/scenario/cases/device_clock_follow.cpp
     src/engine/scenario/cases/device_loss.cpp
     src/engine/scenario/cases/engine_muted_midi_track_skips_chain.cpp
@@ -1877,12 +1879,12 @@ if(DEFINED DUSK_PLUGINS_PATH)
                 "Dusk plugins donor lacks the Sunset Circuits plug-in; "
                 "use the revision pinned by the build workflows")
         endif()
-        # The mixer's compressors set each instance's channel layout and reset it
-        # on the audio thread through the plug-in's host access, which older
-        # Multi-Comp 2 releases lack.
+        # The mixer's compressors set each instance's channel layout and its
+        # external key, and reset it on the audio thread, through the plug-in's
+        # host access, which older Multi-Comp 2 releases lack.
         if(EXISTS "${_duskstudio_multi_comp_2_dir}/MultiCompAccess.hpp")
             file(STRINGS "${_duskstudio_multi_comp_2_dir}/MultiCompAccess.hpp"
-                 _duskstudio_multi_comp_2_host_access REGEX "multiCompSetHostChannels")
+                 _duskstudio_multi_comp_2_host_access REGEX "multiCompSetHostLayout")
             file(STRINGS "${_duskstudio_multi_comp_2_dir}/MultiCompAccess.hpp"
                  _duskstudio_multi_comp_2_host_reset REGEX "multiCompResetHost")
         endif()
@@ -1890,7 +1892,7 @@ if(DEFINED DUSK_PLUGINS_PATH)
            OR NOT _duskstudio_multi_comp_2_host_access
            OR NOT _duskstudio_multi_comp_2_host_reset)
             message(FATAL_ERROR
-                "Dusk plugins donor lacks the Multi-Comp 2 plug-in with host channel "
+                "Dusk plugins donor lacks the Multi-Comp 2 plug-in with host layout "
                 "access and reset; use the revision pinned by the build workflows")
         endif()
 

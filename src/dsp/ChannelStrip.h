@@ -429,6 +429,51 @@ public:
         stemCapL.store (l, std::memory_order_release);
     }
 
+    // The compressor's external key (ChannelStripParams::compKeySource), as
+    // the engine resolves it each block (keyrouting::Routing). setKeySource
+    // names the strip whose key this one reads, null when it keys itself;
+    // that strip runs its block first. setKeyTapWanted says a strip or a bus
+    // reads this one's key this block, so it runs its chain while muted or
+    // soloed out too: the key is taken before the mute. Engine, audio thread,
+    // before the block.
+    void setKeySource (const ChannelStrip* source) noexcept { keySourceStrip = source; }
+    void setKeyTapWanted (bool wanted) noexcept { keyTapWanted = wanted; }
+
+    // The delays keyrouting::delaysFor gives this strip: `compensation` joins
+    // its delay compensation ahead of the EQ, `pre` is the part of it that
+    // keeps its key in time, and `post` delays its output after its key is
+    // taken. Any thread; each length changes only once what it holds has
+    // drained, as the compensation does.
+    void setKeyDelays (int compensation, int pre, int post) noexcept
+    {
+        keyCompTarget.store (std::clamp (compensation, 0, kMaxPdcSamples), std::memory_order_relaxed);
+        keyPreTarget.store (std::clamp (pre, 0, kMaxPdcSamples), std::memory_order_relaxed);
+        keyPostTarget.store (std::clamp (post, 0, kMaxPdcSamples), std::memory_order_relaxed);
+    }
+    // The delay a freeze render's capture carries ahead of the EQ. None for a
+    // compressor keyed from itself: the delay compensation only lines tracks
+    // up. A keyed one keeps all of it, which lines it up with its key, whose
+    // source the render compensates as it plays. Any thread.
+    int getFreezeCaptureDelaySamples() const noexcept
+    {
+        if (keyPreTarget.load (std::memory_order_relaxed) <= 0) return 0;
+        return std::min (kMaxPdcSamples, pdcTargetSamples.load (std::memory_order_relaxed)
+                                             + keyCompTarget.load (std::memory_order_relaxed));
+    }
+
+    // What this strip's block published as its key: its signal after its
+    // insert, EQ and compressor, before its key delay, fader, pan, mute and
+    // solo, for a strip it keys; the same after its key delay, in time with
+    // every strip's output, for a bus. Null when the block published none (no
+    // input, a rest, no chain run), which reads as a silent key. R is L on a
+    // mono strip. Valid from the end of this strip's block to the start of
+    // its next.
+    const float* keyTapL() const noexcept { return keyOutL; }
+    const float* keyTapR() const noexcept { return keyOutR; }
+    const float* busKeyTapL() const noexcept { return busKeyOutL; }
+    const float* busKeyTapR() const noexcept { return busKeyOutR; }
+    int keyTapSamples() const noexcept { return keyOutSamples; }
+
     // Whether the insert stopped being fed MIDI (the track left MIDI mode or
     // froze) and has not run since, so it may still hold notes whose note-offs
     // went nowhere. Run without MIDI, the strip hands it the hanging reset
@@ -681,13 +726,53 @@ private:
 #elif defined(__GNUC__)
     __attribute__((noinline))
 #endif
-    void runCompressor (float* L, float* R, int numSamples, bool engaged) noexcept;
+    void runCompressor (float* L, float* R, int numSamples, bool engaged,
+                        const float* keyL, const float* keyR) noexcept;
     // The compressor of the width the strip last ran.
     const MultiCompStage& runningCompressor() const noexcept;
 #endif
     CompStageAlign compAlign;
     const CompStageBlock* compStage = nullptr;
     const CompStageBlock& compStageBlock() const noexcept;
+
+    // The external key. keySourceStrip and keyTapWanted are the engine's for
+    // the block; keyOut* what this block published (keyTapL).
+    const ChannelStrip* keySourceStrip = nullptr;
+    bool keyTapWanted = false;
+    const float* keyOutL = nullptr;
+    const float* keyOutR = nullptr;
+    const float* busKeyOutL = nullptr;
+    const float* busKeyOutR = nullptr;
+    int keyOutSamples = 0;
+    // What a keyed strip feeds its compressor when its source published no
+    // key: silence, never its own input.
+    std::vector<float> silentKey;
+    // The key taken ahead of the key delay, which runs in place.
+    std::vector<float> keyTapCopyL, keyTapCopyR;
+    std::atomic<int> keyCompTarget { 0 };
+    std::atomic<int> keyPreTarget { 0 };
+    std::atomic<int> keyPostTarget { 0 };
+    dusk::audio::IntDelayLine keyPostL;
+    dusk::audio::IntDelayLine keyPostR;
+    int keyPostApplied = 0;
+    std::int64_t keyPostSilentRun = 0;
+    // The source's key for this block into keyL / keyR (silentKey when it
+    // published none); true when it is silent.
+#if defined(_MSC_VER)
+    __declspec(noinline)
+#elif defined(__GNUC__)
+    __attribute__((noinline))
+#endif
+    bool readKey (int numSamples, const float*& keyL, const float*& keyR) const noexcept;
+    // Publishes the block's key from the compressor's output (R null on a
+    // mono block) and runs the key delay on it in place.
+#if defined(_MSC_VER)
+    __declspec(noinline)
+#elif defined(__GNUC__)
+    __attribute__((noinline))
+#endif
+    void publishKey (float* L, float* R, int numSamples) noexcept;
+    void clearKeyDelay() noexcept;
     // Input-silent samples the strip must still run before its output has
     // settled: the PDC delay, the oversampler's full FIR support and the
     // compressor stage's tail.
