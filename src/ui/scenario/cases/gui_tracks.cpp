@@ -8,8 +8,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -1488,6 +1492,251 @@ const ScenarioRegistrar trackMoveUndoFromPanel { Scenario {
     "gui.track_move_undo_from_panel", { "gui", "region", "undo", "keyboard" }, Needs::Engine | Needs::Gui,
     {}, {}, 15000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runTrackMoveUndoFromPanel (host, ctx); }
+} };
+
+// The track name menu, drawn by the native menu view, walked from the keyboard: Up
+// wraps to the last row and lands on Color past the separator, Right opens its submenu and Left closes
+// it, Return opens it on its first row and picks from it. Escape and a click outside
+// close the menu having changed nothing, and with the submenu open a click outside
+// closes the submenu alone.
+std::optional<ScenarioResult> runContextMenuKeys (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    AudioRegion seeded;
+    if (auto early = seedTapeRegion (host, ctx, seeded)) return early;
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Recording);
+    auto& region = ctx.session().track (0).regions;
+    const auto regionColour = [&region] { return region.empty() ? 0u : region.front().customColour.getARGB(); };
+    const auto rootRead = [&host]
+    {
+        const auto items = host.contextMenuItems();
+        return items.size() > 2 && items.front() == "Track 1" && items[1] == "Loop region span";
+    };
+    const auto submenuRead = [&host]
+    {
+        const auto items = host.contextMenuItems();
+        return items.size() == 9 && items.front() == "Reset to track colour" && items[1] == "Red";
+    };
+    const auto key = [&host, &ctx] (const std::string& description)
+    { ctx.expect (host.contextMenuKey (description), "the menu did not take " + description); };
+    const auto open = [&host, &ctx]
+    { ctx.expect (host.clickTapeTrackName (0, 1, 4), "the track's name did not take a right-click"); };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    // One key a step: a key's release reaches the view a frame after its press.
+    const auto keys = [steps, key] (std::vector<std::string> names)
+    {
+        for (const auto& name : names)
+            steps->push_back ({ 100, [key, name] { key (name); } });
+    };
+    steps->push_back ({ 300, open });
+    steps->push_back ({ 200, [&host, &ctx, rootRead]
+    {
+        ctx.expect (host.contextMenuNative(), "the native view does not draw the track name menu");
+        ctx.expect (rootRead(), "the track name menu does not read as it should");
+    } });
+    keys ({ "cursor up", "cursor up", "cursor right" });
+    steps->push_back ({ 300, [&host, &ctx, submenuRead]
+    {
+        ctx.expect (submenuRead(), "Right on Color did not open the Color submenu");
+        ctx.expect (host.contextMenuNative(), "the native view does not draw the submenu");
+    } });
+    keys ({ "cursor left" });
+    steps->push_back ({ 300, [&ctx, rootRead]
+    { ctx.expect (rootRead(), "Left did not close the submenu back to the menu"); } });
+    keys ({ "return" });
+    steps->push_back ({ 300, [&ctx, submenuRead]
+    { ctx.expect (submenuRead(), "Return on Color did not open the Color submenu"); } });
+    keys ({ "cursor down", "return" });
+    steps->push_back ({ 300, [&host, &ctx, regionColour]
+    {
+        ctx.expect (regionColour() == 0xffd05f5fu, "Return in the submenu did not colour the region red");
+        ctx.expect (host.modalStackEmpty(), "the menu stayed up after the pick");
+    } });
+    steps->push_back ({ 200, open });
+    steps->push_back ({ 300, [key] { key ("escape"); } });
+    steps->push_back ({ 300, [&host, &ctx, regionColour]
+    {
+        ctx.expect (host.modalStackEmpty(), "Escape did not close the menu");
+        ctx.expect (regionColour() == 0xffd05f5fu, "Escape changed the region");
+    } });
+    steps->push_back ({ 200, open });
+    steps->push_back ({ 300, [&host, &ctx] { ctx.expect (host.clickContextMenuItem ("Color"), "the menu has no Color"); } });
+    steps->push_back ({ 300, [&host, &ctx, submenuRead]
+    {
+        ctx.expect (submenuRead(), "clicking Color did not open its submenu");
+        ctx.expect (host.clickModalBackdrop(), "the window had no backdrop to click");
+    } });
+    steps->push_back ({ 300, [&host, &ctx, rootRead]
+    {
+        ctx.expect (rootRead(), "a click outside the submenu did not leave the menu up");
+        ctx.expect (host.clickModalBackdrop(), "the window had no backdrop to click");
+    } });
+    steps->push_back ({ 300, [&host, &ctx, regionColour]
+    {
+        ctx.expect (host.modalStackEmpty(), "a click outside did not close the menu");
+        ctx.expect (regionColour() == 0xffd05f5fu, "closing the menu changed the region");
+    } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar contextMenuKeys { Scenario {
+    "gui.context_menu_keys", { "gui", "region", "keyboard" }, Needs::Engine | Needs::Gui,
+    {}, {}, 15000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runContextMenuKeys (host, ctx); }
+} };
+
+// What the regress runner's driver does with the window system's own pointer and
+// keyboard, at x, y in the main window's pixels: "click" and "rclick" press the left
+// and right buttons, "key" taps a key by its X keysym name. A line on stderr is the
+// whole protocol, as in gui.mastering_real_list_picks.
+void requestInput (const std::string& kind, const std::vector<int>& at, const std::string& what)
+{
+    if (at.size() >= 2)
+        std::fprintf (stderr, "[real-input] %s %d %d %s\n", kind.c_str(), at[0], at[1], what.c_str());
+    else
+        std::fprintf (stderr, "[real-input] %s %s\n", kind.c_str(), what.c_str());
+    std::fflush (stderr);
+}
+
+// The track name menu and its Color submenu, opened, walked and closed with real
+// pointer and keyboard input, which reaches the native menu the way the user's does
+// - under X11 with a copy of each press for the window behind it - rather than
+// straight into its widget. Runs only with a driver sending the input, which
+// DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    AudioRegion seeded;
+    if (auto early = seedTapeRegion (host, ctx, seeded)) return early;
+    keepStage (host, ctx);
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    ctx.cleanup ([&host, size]
+    {
+        drainModals (host);
+        if (host.fullScreen()) host.pressKey ("F11");
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    host.switchToStage (GuiHost::Stage::Recording);
+    if (! host.fullScreen()) host.pressKey ("F11");
+
+    auto& regions = ctx.session().track (0).regions;
+    const auto regionColour = [&regions] { return regions.empty() ? 0u : regions.front().customColour.getARGB(); };
+    const auto menuUp = [&host]
+    {
+        const auto items = host.contextMenuItems();
+        return host.contextMenuNative() && items.size() > 2 && items.front() == "Track 1";
+    };
+    const auto submenuUp = [&host]
+    {
+        const auto items = host.contextMenuItems();
+        return host.contextMenuNative() && items.size() == 9 && items.front() == "Reset to track colour";
+    };
+    static constexpr int kBoundMs = 30000;
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto input = [&host, &ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
+                                              std::string what, std::function<bool()> done)
+    {
+        steps->push_back ({ 300, [&ctx, kind, where, what]
+        {
+            const auto at = where ? where() : std::vector<int> {};
+            if (ctx.expect (! where || at.size() >= 2, "nothing to aim at to " + what))
+                requestInput (kind, at, what);
+        } });
+        steps->push_back ({ 0, [] {}, done, "the real input to " + what + " did not take", {}, kBoundMs });
+    };
+    const auto name = [&host] { return host.tapeTrackNamePoint (0); };
+    const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
+
+    // Where the window is on screen, then a move of the pointer onto the track name;
+    // where the window saw it lines the driver's clicks up, wherever the compositor
+    // put the window (see gui.mastering_real_list_picks).
+    auto aim = std::make_shared<std::vector<int>>();
+    auto landing = std::make_shared<std::pair<std::vector<int>, std::vector<int>>>();
+    auto since = std::make_shared<std::chrono::steady_clock::time_point>();
+    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && ! host.tapeTrackNamePoint (0).empty(); },
+                        "the window did not go full screen with the track name on screen", {}, kBoundMs });
+    steps->push_back ({ 300, [&host, &ctx, aim, landing]
+    {
+        const auto bounds = host.mainWindowBounds();
+        *aim = host.tapeTrackNamePoint (0);
+        if (! ctx.expect (bounds.size() >= 4 && aim->size() >= 2, "the window or the track name has no place")) return;
+        landing->first = host.pointerInMainWindow();
+        landing->second.clear();
+        std::fprintf (stderr, "[real-input] window %d %d %d %d\n[real-input] move %d %d\n", bounds[0], bounds[1],
+                      bounds[2], bounds[3], (*aim)[0], (*aim)[1]);
+        std::fflush (stderr);
+    } });
+    steps->push_back ({ 0, [aim, landing]
+    {
+        std::fprintf (stderr, "[real-input] shift %d %d\n[real-input] move %d %d\n", landing->second[0] - (*aim)[0],
+                      landing->second[1] - (*aim)[1], (*aim)[0], (*aim)[1]);
+        std::fflush (stderr);
+    }, [&host, landing, since]
+    {
+        const auto seen = host.pointerInMainWindow();
+        const auto now = std::chrono::steady_clock::now();
+        if (seen.size() < 2 || (landing->second.empty() && seen == landing->first)) return false;
+        if (seen != landing->second)
+        {
+            landing->second = seen;
+            *since = now;
+            return false;
+        }
+        return now - *since >= std::chrono::milliseconds (300);
+    }, "the driver's first move never reached the window", {}, kBoundMs });
+    steps->push_back ({ 300, [] {}, [&host, aim]
+    {
+        const auto seen = host.pointerInMainWindow();
+        return seen.size() >= 2 && std::abs (seen[0] - (*aim)[0]) <= 1 && std::abs (seen[1] - (*aim)[1]) <= 1;
+    }, "the driver's pointer could not be lined up with the window", {}, kBoundMs });
+
+    input ("rclick", name, "open the track name menu", menuUp);
+    input ("click", row ("Color"), "open the Color submenu", submenuUp);
+    input ("click", row ("Red"), "colour the region red",
+           [&host, regionColour] { return regionColour() == 0xffd05f5fu && host.modalStackEmpty(); });
+    input ("rclick", name, "open the track name menu again", menuUp);
+    input ("key", {}, "Escape", [&host] { return host.modalStackEmpty(); });
+    input ("rclick", name, "open the track name menu a third time", menuUp);
+    for (const auto* key : { "Up", "Up" })
+        steps->push_back ({ 300, [key] { requestInput ("key", {}, key); } });
+    input ("key", {}, "Return", submenuUp);
+    for (const auto* key : { "Down", "Down" })
+        steps->push_back ({ 300, [key] { requestInput ("key", {}, key); } });
+    input ("key", {}, "Return",
+           [&host, regionColour] { return regionColour() == 0xffd09060u && host.modalStackEmpty(); });
+    input ("rclick", name, "open the track name menu once more", menuUp);
+    input ("click", [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 60, bounds[3] - 60 } : std::vector<int> {};
+    }, "close the menu with a click outside it", [&host] { return host.modalStackEmpty(); });
+    steps->push_back ({ 300, [&ctx, regionColour]
+    { ctx.expect (regionColour() == 0xffd09060u, "closing the menu changed the region"); } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar contextMenuRealPicks { Scenario {
+    "gui.context_menu_real_picks", { "gui", "region", "keyboard" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runContextMenuRealPicks (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

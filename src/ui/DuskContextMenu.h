@@ -7,31 +7,24 @@
 
 namespace duskstudio
 {
-// Dusk-native context-menu show path. Callers keep building their menus
-// with juce::PopupMenu (full addItem / addSeparator / addSectionHeader /
-// addSubMenu API), then call showContextMenu instead of
-// PopupMenu::showMenuAsync. Items render inside an EmbeddedModal-hosted
-// panel - no OS-native popup, no XWayland flash/dismiss, no Wayland
-// parent-stacking weirdness.
-//
-// The menu walk uses PopupMenu::MenuItemIterator so submenus + section
-// headers + separators all carry over without per-call-site rewrites.
+// The app's context menus, drawn by the native menu view over an in-window modal
+// rather than as an OS popup. Callers build a JUCE PopupMenu (items, separators,
+// section headers, ticks, colours, submenus, per-item actions) and call
+// showContextMenu in place of PopupMenu::showMenuAsync; the menu is read into a
+// dusk::MenuModel when it opens, so the caller's menu may go out of scope at once.
 //
 // Behaviour:
-//   - Anchored under `target` if it fits; flipped above if it would
-//     clip the host's bottom edge. `screenPos` (if provided, non-{-1,-1})
-//     overrides the anchor - used by right-clicks where the cursor's
-//     screen position is the natural anchor.
-//   - Per-item callback (set via addItem with std::function) fires when
-//     the user picks that item. `onResult` (if set) fires AFTER any
-//     per-item callback with the chosen item ID, matching the legacy
-//     PopupMenu::showMenuAsync contract.
-//   - Clicking outside the panel / pressing Esc dismisses with
-//     `onResult (0)` (same sentinel JUCE uses for cancellation).
-//
-// Note: per-item std::function callbacks set on the source PopupMenu
-// ARE invoked. JUCE PopupMenu stores them on the item; we capture them
-// via MenuItemIterator and fire them on pick.
+//   - Anchored under `target` if it fits; flipped above if it would clip the
+//     window's bottom edge, and pulled in from its right edge. `screenPos` (if not
+//     {-1,-1}) overrides the anchor - used by right-clicks where the cursor's screen
+//     position is the natural anchor.
+//   - A pick runs the item's action, then `onResult` with the item's id, as
+//     PopupMenu::showMenuAsync would. A submenu row opens its submenu beside it.
+//   - Up and Down move through the rows; Return picks; Right opens a submenu and
+//     Left closes it again. Escape closes a submenu, or the menu. The keys every
+//     modal lets through (transport, Undo, Save...) still reach the window.
+//   - A click outside closes the top level; closing the menu itself reports
+//     `onResult (0)`.
 void showContextMenu (const juce::PopupMenu& menu,
                        juce::Component& target,
                        std::function<void (int)> onResult = {},
@@ -44,7 +37,21 @@ void showContextMenu (const juce::PopupMenu& menu,
                        juce::Component& hostParent,
                        juce::Point<int> screenPos,
                        std::function<void (int)> onResult);
-bool contextMenuItemPointForScenario (const std::string& text, int& x, int& y);
-// The open menu's rows in order: separators as "-", headers by their text.
+
+// The open menu's rows in order, the submenu's while one is open: separators as
+// "-", headers by their text.
 std::vector<std::string> contextMenuItemsForScenario();
+// Whether the open menu has a row reading `text` that can be picked.
+bool contextMenuItemEnabledForScenario (const std::string& text);
+// The middle of that row, in the open menu's body.
+bool contextMenuItemPointForScenario (const std::string& text, int& x, int& y);
+// A click on that row, through the native view where it draws the menu.
+bool clickContextMenuItemForScenario (const std::string& text);
+// A click at fractions of the open menu's width and height, through the native view.
+// False when no native view draws the top modal.
+bool clickContextMenuAtForScenario (float xFraction, float yFraction);
+// A key at the open menu's native view, as parseKeyDescription reads it. False when
+// no native view draws the menu.
+bool contextMenuKeyForScenario (const std::string& description);
+bool contextMenuNativeForScenario();
 } // namespace duskstudio

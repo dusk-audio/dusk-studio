@@ -77,8 +77,8 @@ src/ui/DuskAlerts.cpp	96
 src/ui/DuskAlerts.h	19
 src/ui/DuskComboBox.cpp	190
 src/ui/DuskComboBox.h	5
-src/ui/DuskContextMenu.cpp	51
-src/ui/DuskContextMenu.h	8
+src/ui/DuskContextMenu.cpp	36
+src/ui/DuskContextMenu.h	7
 src/ui/DuskFileBrowser.cpp	69
 src/ui/DuskFileBrowser.h	11
 src/ui/DuskLabelEditor.h	3

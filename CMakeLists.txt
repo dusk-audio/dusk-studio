@@ -820,6 +820,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/AudioDeviceSelector.cpp
         src/ui/imgui/AudioSettingsView.cpp
         src/ui/imgui/CompEditorHost.cpp
+        src/ui/imgui/ContextMenuView.cpp
         src/ui/imgui/MasteringCompView.cpp
         src/ui/imgui/MasteringEqView.cpp
         src/ui/imgui/BuiltinLaneView.cpp

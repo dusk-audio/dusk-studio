@@ -1,15 +1,27 @@
 #include "DuskContextMenu.h"
+#include "ContextMenuLayout.h"
 #include "EmbeddedModal.h"
+#include "../foundation/MessageThread.h"
+#include "../foundation/Text.h"
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "NativeEditorEmbedScale.h"
+ #include "imgui/ContextMenuView.h"
+#endif
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
 
 namespace duskstudio
 {
 namespace
 {
-// One static modal per nesting level. Submenus open into a SECOND
-// modal so the parent stays painted underneath while the submenu is
-// visible - matches juce::PopupMenu's behaviour.
+namespace cm = contextmenu;
+
+// The submenu opens into a second modal, so the menu it belongs to stays up beside it.
 EmbeddedModal& sharedContextModal()
 {
     static EmbeddedModal m;
@@ -21,80 +33,177 @@ EmbeddedModal& sharedSubmenuModal()
     return m;
 }
 
-struct Row
+dusk::MenuModel modelOf (const juce::PopupMenu& menu)
 {
-    juce::String text;
-    int          itemId    = 0;
-    bool         isHeader  = false;
-    bool         isSep     = false;
-    bool         isTicked  = false;
-    bool         isEnabled = true;
-    // Per-item callback fired on pick. juce::PopupMenu::Item stores
-    // this in `action`; we copy the function object so the panel can
-    // invoke it without keeping the source PopupMenu alive.
-    std::function<void()> action;
-    // Submenu rows pre-walked at walkMenu time. The original
-    // juce::PopupMenu is typically a stack local (menu-bar idiom is
-    // `auto menu = model->getMenuForIndex(); showContextMenu(menu);`)
-    // and gets destroyed before the user expands the submenu, so we
-    // capture submenu items by value here. shared_ptr keeps Row
-    // cheaply copyable.
-    std::shared_ptr<std::vector<Row>> subMenuRows;
-};
-
-std::vector<Row> walkMenu (const juce::PopupMenu& menu)
-{
-    std::vector<Row> rows;
-    juce::PopupMenu::MenuItemIterator it (menu, /*recursive*/ false);
+    dusk::MenuModel model;
+    juce::PopupMenu::MenuItemIterator it (menu, false);
     while (it.next())
     {
         const auto& item = it.getItem();
-        Row r;
-        r.text     = item.text;
-        r.itemId   = item.itemID;
-        r.isHeader = item.isSectionHeader;
-        r.isSep    = item.isSeparator;
-        r.isTicked = item.isTicked;
-        r.isEnabled = item.isEnabled;
-        r.action   = item.action;
-        if (item.subMenu != nullptr)
-            r.subMenuRows = std::make_shared<std::vector<Row>> (walkMenu (*item.subMenu));
-        rows.push_back (std::move (r));
+        auto text = item.text.toStdString();
+        if (item.isSeparator)
+            model.addSeparator();
+        else if (item.isSectionHeader)
+            model.addHeader (std::move (text));
+        else if (item.subMenu != nullptr)
+            model.addSubMenu (std::move (text), modelOf (*item.subMenu), item.isEnabled);
+        else if (item.colour.getARGB() != 0 && item.isEnabled)
+            model.addColourItem (item.itemID, std::move (text), item.colour.getARGB(), item.isTicked, item.action);
+        else
+            model.addItem (item.itemID, std::move (text), item.isEnabled, item.isTicked, item.action);
     }
-    return rows;
+    return model;
 }
 
+// What the menu reports, once, whichever of its levels the user ends it from.
+struct OpenMenu
+{
+    std::function<void (int)> onResult;
+    bool reported = false;
+
+    void pick (const std::function<void()>& action, int id)
+    {
+        if (std::exchange (reported, true)) return;
+        if (action) action();
+        if (onResult && id != 0) onResult (id);
+    }
+
+    void dismiss()
+    {
+        if (std::exchange (reported, true)) return;
+        if (onResult) onResult (0);
+    }
+};
+
+void dismissMenu (const std::shared_ptr<OpenMenu>& menu)
+{
+    sharedSubmenuModal().close();
+    sharedContextModal().close();
+    menu->dismiss();
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_UI
+// A framework child takes two event-pump ticks to close, so a menu that goes away
+// leaves its window to finish closing on its own. The menu is gone for the user
+// already, so the window holds no shell key back meanwhile.
+void retire (std::unique_ptr<imgui::DuskPanelWindow> window)
+{
+    if (window == nullptr || ! window->isOpen())
+        return;
+    auto* closing = window.release();
+    imgui::DuskPanelWindow::Callbacks callbacks;
+    callbacks.closed = [closing] { dusk::callAsync ([closing] { delete closing; }); };
+    closing->setCallbacks (std::move (callbacks));
+    closing->setShellKeys (imgui::PanelShellKeys::all);
+    closing->close();
+}
+#endif
+
+// One open level of the menu. Under the native UI it is the stand-in that keeps the
+// menu in the modal stack - the dim, outside clicks, Escape, focus and the editors it
+// covers - while a native child over it draws the rows and takes their input. It
+// paints the rows itself only where no native child could be opened.
 class DuskContextMenuPanel final : public juce::Component
 {
 public:
-    DuskContextMenuPanel (std::vector<Row> rows,
-                           std::function<void (int)> onPick,
-                           bool isSubmenu)
-        : rowsData (std::move (rows)),
-          onPickFn (std::move (onPick)),
-          submenuPanel (isSubmenu)
+    DuskContextMenuPanel (std::vector<dusk::MenuItem> rows, std::shared_ptr<OpenMenu> owner, bool isSubmenu)
+        : items (std::move (rows)), menu (std::move (owner)), submenu (isSubmenu)
     {
         setOpaque (true);
         setWantsKeyboardFocus (true);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto size = imgui::contextMenuSize (items);
+        setSize (static_cast<int> (size.x), static_cast<int> (size.y));
+       #else
+        const juce::Font font { juce::FontOptions (cm::kTextSize) };
+        float widest = 0.0f;
+        for (const auto& item : items)
+            widest = std::max (widest, font.getStringWidthFloat (item.text));
+        setSize (cm::width (items, static_cast<int> (std::ceil (widest))), cm::height (items));
+       #endif
+    }
 
-        constexpr int kRowH      = 32;   // sized for 16-pt body font
-        constexpr int kSepH      = 10;
-        constexpr int kHeaderH   = 26;
-        constexpr int kVertPad   = 6;
-        int total = kVertPad * 2;
-        for (const auto& r : rowsData)
-            total += r.isSep ? kSepH : (r.isHeader ? kHeaderH : kRowH);
+    ~DuskContextMenuPanel() override
+    {
+        *alive = false;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        retire (std::move (window));
+       #endif
+    }
 
-        // Width: max of measured text widths + padding for tick + arrow.
-        // Font size MUST match the row-paint font (16 pt, see paint())
-        // - measuring at a smaller size undercounts and truncates the
-        // last few characters (the "About Dusk Studio" -> "Studi" bug).
-        const juce::Font font { juce::FontOptions (16.0f) };
-        int maxText = 0;
-        for (const auto& r : rowsData)
-            maxText = std::max (maxText, (int) std::ceil (font.getStringWidthFloat (r.text)));
-        const int w = std::clamp (maxText + 64, 160, 480);
-        setSize (w, std::max (40, total));
+    // The modal takes the panel out of the window when it closes and destroys it a
+    // tick later; the native child goes with the first.
+    void parentHierarchyChanged() override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (getParentComponent() == nullptr && window != nullptr)
+        {
+            *alive = false;
+            native = false;
+            retire (std::move (window));
+        }
+       #endif
+    }
+
+    // Opens the native child over this panel, once the modal has put it in place.
+    void present (bool highlightFirst)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* top = getTopLevelComponent();
+        const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : 0;
+        if (parent == 0)
+            return;
+
+        window = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-menu",
+                                                            submenu ? "context-submenu" : "context-menu", "Menu");
+        window->setShellKeys (imgui::PanelShellKeys::dialog);
+        const auto alivePanel = alive;
+        imgui::DuskPanelWindow::Callbacks callbacks;
+        callbacks.dismissed = [this, alivePanel]
+        {
+            dusk::callAsync ([this, alivePanel] { if (*alivePanel) dismissLevel(); });
+        };
+        callbacks.closed = [this]
+        {
+            native = false;
+            repaint();
+        };
+        callbacks.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
+        // A press back on this level closes the submenu beside it, as a press on the
+        // window around them does.
+        callbacks.pressed = [this, alivePanel]
+        {
+            dusk::callAsync ([this, alivePanel]
+            {
+                if (*alivePanel && *openSubmenuRow >= 0)
+                    closeSubmenu (openSubmenuRow);
+            });
+        };
+        callbacks.geometry = [this] { return geometry(); };
+        window->setCallbacks (std::move (callbacks));
+
+        imgui::ContextMenuLevel level;
+        level.items = items;
+        level.submenu = submenu;
+        level.highlightFirst = highlightFirst;
+        level.openSubmenuRow = openSubmenuRow;
+        level.chosen = [this, alivePanel] (int row, bool byKeyboard)
+        {
+            dusk::callAsync ([this, alivePanel, row, byKeyboard] { if (*alivePanel) choose (row, byKeyboard); });
+        };
+        window->setView (imgui::makeContextMenuView (std::move (level)));
+        if (! window->open (parent, geometry()))
+        {
+            window.reset();
+            return;
+        }
+        native = true;
+        // The scenario step after the one that opened the menu waits for its first frames.
+        window->expectInputForScenario();
+        repaint();
+       #else
+        (void) highlightFirst;
+       #endif
     }
 
     void paint (juce::Graphics& g) override
@@ -102,270 +211,230 @@ public:
         g.fillAll (juce::Colour (0xff1a1a22));
         g.setColour (juce::Colour (0xff3a3a44));
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 4.0f, 1.0f);
+        if (native)
+            return;
 
-        constexpr int kRowH      = 32;   // sized for 16-pt body font
-        constexpr int kSepH      = 10;
-        constexpr int kHeaderH   = 26;
-        int y = 6;
-        for (int i = 0; i < (int) rowsData.size(); ++i)
+        for (int i = 0; i < static_cast<int> (items.size()); ++i)
         {
-            const auto& r = rowsData[(size_t) i];
-            if (r.isSep)
+            const auto& r = items[static_cast<std::size_t> (i)];
+            const int y = cm::rowTop (items, i);
+            const int h = cm::rowHeight (r);
+            if (r.kind == dusk::MenuItem::Kind::separator)
             {
                 g.setColour (juce::Colour (0xff2a2a30));
-                g.drawHorizontalLine (y + kSepH / 2,
-                                        4.0f,
-                                        (float) getWidth() - 4.0f);
-                y += kSepH;
+                g.drawHorizontalLine (y + h / 2, 4.0f, static_cast<float> (getWidth()) - 4.0f);
                 continue;
             }
-            if (r.isHeader)
+            if (r.kind == dusk::MenuItem::Kind::header)
             {
                 g.setColour (juce::Colour (0xff8090a0));
-                g.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
-                g.drawText (r.text.toUpperCase(),
-                             juce::Rectangle<int> (10, y, getWidth() - 20, kHeaderH),
-                             juce::Justification::centredLeft, false);
-                y += kHeaderH;
+                g.setFont (juce::Font (juce::FontOptions (cm::kHeaderTextSize, juce::Font::bold)));
+                g.drawText (dusk::text::toUpperCase (r.text), 10, y, getWidth() - 20, h,
+                            juce::Justification::centredLeft, false);
                 continue;
             }
-
-            const auto rowR = juce::Rectangle<int> (0, y, getWidth(), kRowH);
-            if (i == hoveredRow && r.isEnabled)
+            if (i == hoveredRow && r.enabled)
             {
                 g.setColour (juce::Colour (0xff2a3a50));
-                g.fillRect (rowR.reduced (2, 0));
+                g.fillRect (2, y, getWidth() - 4, h);
             }
-            g.setColour (r.isEnabled ? juce::Colours::white
-                                      : juce::Colour (0xff707080));
-            g.setFont (juce::Font (juce::FontOptions (16.0f)));
-            const int textX = 28;
-            g.drawText (r.text,
-                         juce::Rectangle<int> (textX, y, getWidth() - textX - 22, kRowH),
-                         juce::Justification::centredLeft, false);
-            if (r.isTicked)
+            g.setColour (juce::Colour (r.enabled ? 0xffffffffu : 0xff707080u));
+            g.setFont (juce::Font (juce::FontOptions (cm::kTextSize)));
+            g.drawText (r.text, cm::kTextX, y, getWidth() - cm::kTextX - 22, h,
+                        juce::Justification::centredLeft, false);
+            if (r.ticked)
             {
                 g.setColour (juce::Colour (0xff60d060));
-                g.fillEllipse ((float) 8, (float) y + (float) kRowH * 0.5f - 3.5f, 7.0f, 7.0f);
+                g.fillEllipse (8.0f, static_cast<float> (y) + static_cast<float> (h) * 0.5f - 3.5f, 7.0f, 7.0f);
             }
-            if (r.subMenuRows != nullptr)
+            if (r.kind == dusk::MenuItem::Kind::submenu)
             {
-                // Right-pointing arrow indicator.
                 g.setColour (juce::Colour (0xffa0a0a8));
+                const float ax = static_cast<float> (getWidth()) - 12.0f;
+                const float ay = static_cast<float> (y) + static_cast<float> (h) * 0.5f;
                 juce::Path arrow;
-                const float ax = (float) getWidth() - 12.0f;
-                const float ay = (float) y + (float) kRowH * 0.5f;
                 arrow.addTriangle (ax, ay - 4.0f, ax, ay + 4.0f, ax + 5.0f, ay);
                 g.fillPath (arrow);
             }
-            y += kRowH;
         }
     }
 
+    // Over a native child the press is the child's: X11 hands JUCE a copy of it.
     void mouseMove (const juce::MouseEvent& e) override
     {
-        const int newHover = rowAtY (e.y);
-        if (newHover != hoveredRow)
+        const int row = native ? -1 : cm::rowAt (items, e.y);
+        if (row != hoveredRow)
         {
-            hoveredRow = newHover;
+            hoveredRow = row;
             repaint();
         }
     }
 
     void mouseExit (const juce::MouseEvent&) override
     {
-        if (hoveredRow != -1) { hoveredRow = -1; repaint(); }
+        if (hoveredRow != -1)
+        {
+            hoveredRow = -1;
+            repaint();
+        }
     }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        const int row = rowAtY (e.y);
-        if (row < 0 || row >= (int) rowsData.size()) return;
-        const auto& r = rowsData[(size_t) row];
-        if (r.isSep || r.isHeader || ! r.isEnabled) return;
-
-        if (r.subMenuRows != nullptr)
-        {
-            openSubmenu (row, e.getScreenPosition());
-            return;
-        }
-
-        // Fire per-item action (juce::PopupMenu::Item::action), then
-        // user's onResult with the item ID. Capture locals BEFORE
-        // closing the modal so the panel can deref them safely.
-        auto action = r.action;
-        const int id = r.itemId;
-        auto onPick = onPickFn;
-        // Close BOTH modals unconditionally - submenu first so the
-        // parent doesn't briefly paint on top of a stale submenu, then
-        // the parent. Earlier code skipped the parent close when the
-        // pick came from a submenu, which left the parent visible after
-        // a submenu selection.
-        sharedSubmenuModal().close();
-        sharedContextModal().close();
-        if (action) action();
-        if (onPick && id != 0) onPick (id);
+        if (! native)
+            choose (cm::rowAt (items, e.y), false);
     }
 
-    bool itemPointForScenario (const std::string& text, int& x, int& y) const
+    bool keyPressed (const juce::KeyPress& key) override
     {
-        int first = -1;
-        int last = -1;
-        for (int py = 0; py < getHeight(); ++py)
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (native && window != nullptr)
+            return window->takeKeptKey (key.getTextDescription().toStdString(),
+                                        static_cast<std::uint32_t> (key.getTextCharacter()));
+       #endif
+        if (key == juce::KeyPress::escapeKey)
         {
-            const int index = rowAtY (py);
-            if (index < 0) continue;
-            const auto& row = rowsData[(std::size_t) index];
-            if (! row.isEnabled || row.isSep || row.isHeader || row.text.toStdString() != text) continue;
-            if (first < 0) first = py;
-            last = py;
-        }
-        if (first < 0) return false;
-        x = getWidth() / 2;
-        y = (first + last) / 2;
-        return isShowing();
-    }
-
-    std::vector<std::string> itemsForScenario() const
-    {
-        std::vector<std::string> texts;
-        for (const auto& row : rowsData)
-            texts.push_back (row.isSep ? "-" : row.text.toStdString());
-        return texts;
-    }
-
-    bool keyPressed (const juce::KeyPress& k) override
-    {
-        if (k == juce::KeyPress::escapeKey)
-        {
-            if (submenuPanel) sharedSubmenuModal().close();
-            else              sharedContextModal().close();
-            if (onPickFn) onPickFn (0);
+            dismissLevel();
             return true;
         }
         return false;
     }
 
-private:
-    int rowAtY (int y) const
+    void choose (int row, bool byKeyboard)
     {
-        constexpr int kRowH      = 32;   // sized for 16-pt body font
-        constexpr int kSepH      = 10;
-        constexpr int kHeaderH   = 26;
-        int yy = 6;
-        for (int i = 0; i < (int) rowsData.size(); ++i)
+        if (row < 0 || row >= static_cast<int> (items.size()) || ! cm::choosable (items[static_cast<std::size_t> (row)]))
+            return;
+        const auto& item = items[static_cast<std::size_t> (row)];
+        if (item.kind == dusk::MenuItem::Kind::submenu)
         {
-            const int h = rowsData[(size_t) i].isSep ? kSepH
-                              : (rowsData[(size_t) i].isHeader ? kHeaderH : kRowH);
-            if (y >= yy && y < yy + h) return i;
-            yy += h;
+            openSubmenu (row, byKeyboard);
+            return;
         }
-        return -1;
+        const auto action = item.action;
+        const int id = item.id;
+        const auto owner = menu;
+        sharedSubmenuModal().close();
+        sharedContextModal().close();
+        owner->pick (action, id);
     }
 
-    void openSubmenu (int row, juce::Point<int> screenPos);
+    // Escape, or Left on a submenu: a submenu closes alone, the menu ends.
+    void dismissLevel()
+    {
+        if (submenu)
+            closeSubmenu (parentOpenRow);
+        else
+            dismissMenu (menu);
+    }
 
-    std::vector<Row> rowsData;
-    std::function<void (int)> onPickFn;
-    bool submenuPanel = false;
+    static void closeSubmenu (const std::shared_ptr<int>& parentRow)
+    {
+        if (parentRow != nullptr)
+            *parentRow = -1;
+        sharedSubmenuModal().close();
+    }
+
+    const std::vector<dusk::MenuItem>& rows() const noexcept { return items; }
+    bool drawnNatively() const noexcept { return native; }
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    imgui::DuskPanelWindow* nativeWindow() const noexcept { return native ? window.get() : nullptr; }
+   #endif
+
+private:
+    void openSubmenu (int row, bool byKeyboard)
+    {
+        auto* host = getTopLevelComponent();
+        if (host == nullptr)
+            return;
+        closeSubmenu (openSubmenuRow);
+        *openSubmenuRow = row;
+
+        auto panel = std::make_unique<DuskContextMenuPanel> (items[static_cast<std::size_t> (row)].submenu, menu, true);
+        panel->parentOpenRow = openSubmenuRow;
+        const int w = panel->getWidth();
+        const int h = panel->getHeight();
+
+        // Beside this level, level with the row, flipped left where the window ends.
+        const auto mine = host->getLocalArea (this, getLocalBounds());
+        int x = mine.getRight() + 2;
+        if (x + w > host->getWidth() - 8)
+            x = std::max (8, mine.getX() - w - 2);
+        const int top = 8;
+        const int bottom = std::max (top, host->getHeight() - h - 8);
+        const int y = std::clamp (mine.getY() + cm::rowTop (items, row) - cm::kPad, top, bottom);
+
+        auto* shown = panel.get();
+        const auto parentRow = openSubmenuRow;
+        sharedSubmenuModal().show (*host, std::move (panel), [parentRow] { closeSubmenu (parentRow); },
+                                   true, true, 0.0f);
+        sharedSubmenuModal().repositionBody ({ x, y });
+        shown->present (byKeyboard);
+    }
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    imgui::DuskPanelWindow::Geometry geometry() const
+    {
+        auto* top = getTopLevelComponent();
+        if (top == nullptr || ! isShowing())
+            return {};
+        const auto child = embedscale::childGeometryFor (*top, top->getLocalArea (this, getLocalBounds()));
+        return { child.x, child.y, child.width, child.height, child.scale };
+    }
+
+    std::unique_ptr<imgui::DuskPanelWindow> window;
+   #endif
+
+    std::vector<dusk::MenuItem> items;
+    std::shared_ptr<OpenMenu> menu;
+    bool submenu = false;
+    bool native = false;
     int hoveredRow = -1;
+    std::shared_ptr<int> openSubmenuRow = std::make_shared<int> (-1);
+    std::shared_ptr<int> parentOpenRow;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };
 
-void DuskContextMenuPanel::openSubmenu (int row, juce::Point<int> screenPos)
+void showContextMenuAt (const juce::PopupMenu& source,
+                        juce::Component& host,
+                        juce::Point<int> screenAnchor,
+                        std::function<void (int)> onResult)
 {
-    if (row < 0 || row >= (int) rowsData.size()) return;
-    const auto& sub = rowsData[(size_t) row].subMenuRows;
-    if (sub == nullptr) return;
-
-    auto* host = getTopLevelComponent();
-    if (host == nullptr) host = this;
-
-    // Submenu rows were already deep-walked at parent-walk time so
-    // we don't need to re-walk a juce::PopupMenu here (the original
-    // is typically a stack local that's long dead by now).
-    auto subRows = *sub;
-    auto chainOnPick = onPickFn;
-    auto subPanel = std::make_unique<DuskContextMenuPanel> (
-        std::move (subRows),
-        [chainOnPick] (int id)
-        {
-            if (chainOnPick && id != 0) chainOnPick (id);
-        },
-        /*isSubmenu*/ true);
-
-    const int w = subPanel->getWidth();
-    const int h = subPanel->getHeight();
-
-    // Position: to the right of the parent row by default; flip left
-    // if it would clip the host edge.
-    const auto hostBounds = host->getScreenBounds();
-    const auto myScreen   = getScreenBounds();
-    int x = myScreen.getRight() + 2;
-    if (x + w > hostBounds.getRight() - 8)
-        x = std::max (hostBounds.getX() + 8, myScreen.getX() - w - 2);
-    const int loY = hostBounds.getY() + 8;
-    const int hiY = std::max (loY, hostBounds.getBottom() - h - 8);
-    int y = std::clamp (screenPos.y - 4, loY, hiY);
-
-    // EmbeddedModal::show expects parent-local bounds; submodal sizes
-    // itself, so pre-set bounds in screen and trust the modal helper
-    // to convert. Simpler path: set the panel size + let the modal
-    // host centre it, then manually move it after show().
-    subPanel->setSize (w, h);
-    sharedSubmenuModal().show (*host, std::move (subPanel),
-                                 /*onDismiss*/ [] { sharedSubmenuModal().close(); },
-                                 /*dismissOnClickOutside*/ true,
-                                 /*dismissOnEscape*/ true);
-
-    // Move the now-attached body + backdrop to the desired screen
-    // position (centred-show + later reposition pattern).
+    const auto model = modelOf (source);
+    if (model.empty())
     {
-        const auto localTopLeft = host->getLocalPoint (nullptr,
-                                                          juce::Point<int> (x, y));
-        sharedSubmenuModal().repositionBody (localTopLeft);
+        if (onResult) onResult (0);
+        return;
     }
-}
 
-void showContextMenuAt (const juce::PopupMenu& menu,
-                          juce::Component& host,
-                          juce::Point<int> screenAnchor,
-                          std::function<void (int)> onResult)
-{
-    auto rows = walkMenu (menu);
-    if (rows.empty()) { if (onResult) onResult (0); return; }
-
-    auto panel = std::make_unique<DuskContextMenuPanel> (
-        std::move (rows), onResult, /*isSubmenu*/ false);
-
+    auto menu = std::make_shared<OpenMenu>();
+    menu->onResult = std::move (onResult);
+    auto panel = std::make_unique<DuskContextMenuPanel> (model.items(), menu, false);
     const int w = panel->getWidth();
     const int h = panel->getHeight();
 
-    const auto hostBounds = host.getScreenBounds();
-    int x = screenAnchor.x;
-    int y = screenAnchor.y;
-    // Flip if the menu would clip the bottom edge.
-    if (y + h > hostBounds.getBottom() - 8)
-        y = std::max (hostBounds.getY() + 8, y - h);
-    // Clamp right edge.
-    if (x + w > hostBounds.getRight() - 8)
-        x = std::max (hostBounds.getX() + 8, hostBounds.getRight() - w - 8);
-    x = std::max (hostBounds.getX() + 8, x);
-    y = std::max (hostBounds.getY() + 8, y);
+    // Below and right of the anchor; above it where the window ends, and pulled in
+    // from the right edge, so the whole menu stays inside the window.
+    const auto anchor = host.getLocalPoint (nullptr, screenAnchor);
+    int x = anchor.x;
+    int y = anchor.y;
+    if (y + h > host.getHeight() - 8)
+        y = y - h;
+    if (x + w > host.getWidth() - 8)
+        x = host.getWidth() - w - 8;
+    x = std::max (8, x);
+    y = std::max (8, y);
 
-    sharedContextModal().show (host, std::move (panel),
-                                 /*onDismiss*/ [onResult]
-                                 {
-                                     sharedContextModal().close();
-                                     if (onResult) onResult (0);
-                                 },
-                                 /*dismissOnClickOutside*/ true,
-                                 /*dismissOnEscape*/ true);
+    auto* shown = panel.get();
+    sharedContextModal().show (host, std::move (panel), [menu] { dismissMenu (menu); });
+    sharedContextModal().repositionBody ({ x, y });
+    shown->present (false);
+}
 
-    {
-        const auto localTopLeft = host.getLocalPoint (nullptr,
-                                                         juce::Point<int> (x, y));
-        sharedContextModal().repositionBody (localTopLeft);
-    }
+DuskContextMenuPanel* openMenuForScenario()
+{
+    const auto& stack = EmbeddedModal::activeModalStack();
+    return stack.empty() ? nullptr : dynamic_cast<DuskContextMenuPanel*> (stack.back()->getBody());
 }
 } // namespace
 
@@ -376,11 +445,9 @@ void showContextMenu (const juce::PopupMenu& menu,
 {
     auto* host = target.getTopLevelComponent();
     if (host == nullptr) host = &target;
-    juce::Point<int> anchor = screenPos;
+    auto anchor = screenPos;
     if (anchor.x < 0 || anchor.y < 0)
     {
-        // Anchor below the target by default - matches PopupMenu's
-        // withTargetComponent fallback positioning.
         const auto tb = target.getScreenBounds();
         anchor = { tb.getX(), tb.getBottom() + 2 };
     }
@@ -396,19 +463,79 @@ void showContextMenu (const juce::PopupMenu& menu,
     if (host == nullptr) host = &hostParent;
     showContextMenuAt (menu, *host, screenPos, std::move (onResult));
 }
-bool contextMenuItemPointForScenario (const std::string& text, int& x, int& y)
-{
-    const auto& stack = EmbeddedModal::activeModalStack();
-    if (stack.empty()) return false;
-    const auto* menu = dynamic_cast<const DuskContextMenuPanel*> (stack.back()->getBody());
-    return menu != nullptr && menu->itemPointForScenario (text, x, y);
-}
 
 std::vector<std::string> contextMenuItemsForScenario()
 {
-    const auto& stack = EmbeddedModal::activeModalStack();
-    if (stack.empty()) return {};
-    const auto* menu = dynamic_cast<const DuskContextMenuPanel*> (stack.back()->getBody());
-    return menu != nullptr ? menu->itemsForScenario() : std::vector<std::string> {};
+    std::vector<std::string> texts;
+    if (const auto* panel = openMenuForScenario())
+        for (const auto& row : panel->rows())
+            texts.push_back (row.kind == dusk::MenuItem::Kind::separator ? "-" : row.text);
+    return texts;
+}
+
+bool contextMenuItemEnabledForScenario (const std::string& text)
+{
+    const auto* panel = openMenuForScenario();
+    return panel != nullptr && panel->isShowing() && cm::find (panel->rows(), text) >= 0;
+}
+
+bool contextMenuItemPointForScenario (const std::string& text, int& x, int& y)
+{
+    const auto* panel = openMenuForScenario();
+    if (panel == nullptr || ! panel->isShowing())
+        return false;
+    const int row = cm::find (panel->rows(), text);
+    if (row < 0)
+        return false;
+    x = panel->getWidth() / 2;
+    y = cm::rowTop (panel->rows(), row) + cm::rowHeight (panel->rows()[static_cast<std::size_t> (row)]) / 2;
+    return true;
+}
+
+bool clickContextMenuItemForScenario (const std::string& text)
+{
+    auto* panel = openMenuForScenario();
+    if (panel == nullptr || ! panel->isShowing())
+        return false;
+    const int row = cm::find (panel->rows(), text);
+    if (row < 0)
+        return false;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (auto* window = panel->nativeWindow())
+        return window->clickControlForScenario (text);
+   #endif
+    panel->choose (row, false);
+    return true;
+}
+
+bool clickContextMenuAtForScenario (float xFraction, float yFraction)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (const auto* panel = openMenuForScenario())
+        if (auto* window = panel->nativeWindow())
+            return window->clickControlForScenario ("at:" + std::to_string (xFraction) + "," + std::to_string (yFraction));
+   #else
+    (void) xFraction;
+    (void) yFraction;
+   #endif
+    return false;
+}
+
+bool contextMenuKeyForScenario (const std::string& description)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (const auto* panel = openMenuForScenario())
+        if (auto* window = panel->nativeWindow())
+            return window->inputForScenario (description);
+   #else
+    (void) description;
+   #endif
+    return false;
+}
+
+bool contextMenuNativeForScenario()
+{
+    const auto* panel = openMenuForScenario();
+    return panel != nullptr && panel->drawnNatively();
 }
 } // namespace duskstudio

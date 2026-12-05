@@ -2690,6 +2690,20 @@ An open chord slot takes the keys instead:
 | **Cmd+\\**     | Show / hide the tape strip (TIMELINE) |
 | **Esc**        | Close current modal             |
 
+## Menus
+
+A right-click menu or a menu-bar menu takes these keys while it is open. The keys every menu lets through, listed under the notes below, still reach the window.
+
+| Shortcut         | Action                                          |
+| ---------------- | ----------------------------------------------- |
+| **Up / Down**    | Move through the menu's rows                    |
+| **Return**       | Pick the highlighted row, or open its submenu   |
+| **Right**        | Open the highlighted submenu                    |
+| **Left**         | Close the submenu, back to the menu it came from |
+| **Esc**          | Close the submenu, or the menu                  |
+
+A click outside a menu closes it. With a submenu open, the click closes the submenu and leaves its menu up.
+
 ## Notes on shortcut design
 
 - Shortcuts that would conflict with a focused text field always defer to the text field. You can edit a track label or type into the BPM spinner without accidentally arming a track or starting playback. An open dropdown keeps its navigation keys too: Home and End highlight its first and last choices, and Enter selects the highlighted choice. Audio settings dropdowns also keep session shortcuts until the dropdown closes.

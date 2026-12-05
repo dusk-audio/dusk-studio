@@ -1249,8 +1249,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (owner.pianoRollShowing() && owner.pianoRoll->controlPointForScenario ("menu:" + text, point, 0.5f))
             return true;
        #endif
-        int x = 0, y = 0;
-        return contextMenuItemPointForScenario (text, x, y);
+        return contextMenuItemEnabledForScenario (text);
     }
     std::filesystem::path quickstartDocument() const override
     {
@@ -1736,12 +1735,21 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             return true;
         if (clickPianoControl ("menu:" + text)) return true;
        #endif
+        return clickContextMenuItemForScenario (text);
+    }
+    bool contextMenuKey (const std::string& description) override
+    {
+        return contextMenuKeyForScenario (description);
+    }
+    bool contextMenuNative() const override { return contextMenuNativeForScenario(); }
+    std::vector<int> contextMenuItemPoint (const std::string& text) const override
+    {
         int x = 0, y = 0;
-        if (! contextMenuItemPointForScenario (text, x, y)) return false;
-        auto* body = EmbeddedModal::activeModalStack().back()->getBody();
-        const auto local = body->getLocalBounds().getTopLeft().translated (x, y);
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (body, local).toFloat();
-        return clickAt (point.x, point.y, 1);
+        const auto& stack = EmbeddedModal::activeModalStack();
+        if (stack.empty() || ! contextMenuItemPointForScenario (text, x, y)) return {};
+        auto* body = stack.back()->getBody();
+        const auto at = owner.getTopLevelComponent()->getLocalPoint (body, body->getLocalBounds().getTopLeft().translated (x, y));
+        return { at.x, at.y };
     }
 
     std::vector<std::string> midiBindingRows() const override
@@ -1813,6 +1821,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickModalAt (float xFraction, float yFraction) override
     {
+        if (clickContextMenuAtForScenario (xFraction, yFraction)) return true;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || stack.back()->getBody() == nullptr) return false;
         auto* body = stack.back()->getBody();
@@ -3355,6 +3364,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (! tape->getLocalBounds().withTrimmedTop (TapeStrip::kRulerH).contains (point)) return false;
         const auto at = owner.getTopLevelComponent()->getLocalPoint (tape, point).toFloat();
         return clickWith (at.x, at.y, clicks, modifiers);
+    }
+    std::vector<int> tapeTrackNamePoint (int track) const override
+    {
+        auto* tape = owner.tapeStrip.get();
+        if (tape == nullptr || ! tape->isShowing()) return {};
+        const auto point = tape->labelPointForScenario (track);
+        if (! tape->getLocalBounds().withTrimmedTop (TapeStrip::kRulerH).contains (point)) return {};
+        const auto at = owner.getTopLevelComponent()->getLocalPoint (tape, point);
+        return { at.x, at.y };
     }
     int tapeNameEditorTrack() const override
     {

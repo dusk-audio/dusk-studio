@@ -244,6 +244,13 @@ public:
     virtual bool clickMenuBar (const std::string& name) = 0;
     // True when the open menu has that row and it can be chosen; clicks nothing.
     virtual bool contextMenuItemEnabled (const std::string& text) const = 0;
+    // A key at the open menu's native view: "cursor down", "return", "escape"...
+    virtual bool contextMenuKey (const std::string& description) = 0;
+    // True while the open menu is drawn by the native view rather than its stand-in.
+    virtual bool contextMenuNative() const = 0;
+    // The middle of the open menu's row reading `text`, x then y in the main window's
+    // pixels; empty when it has none that can be picked.
+    virtual std::vector<int> contextMenuItemPoint (const std::string& text) const = 0;
     // What Settings > Quickstart would hand to the desktop; empty when absent.
     virtual std::filesystem::path quickstartDocument() const = 0;
     // The directory the running executable sits in; empty if the platform would not say.
@@ -768,6 +775,9 @@ public:
     // double-clicked, with modifiers as pianoNotePointer takes them (1 Shift,
     // 2 Cmd/Ctrl, 4 right button). False when that row is not on screen.
     virtual bool clickTapeTrackName (int track, int clicks, int modifiers = 0) = 0;
+    // Where clickTapeTrackName clicks, x then y in the main window's pixels; empty
+    // when that row is not on screen.
+    virtual std::vector<int> tapeTrackNamePoint (int track) const = 0;
     // The track whose row the open name editor sits on; -1 when none is open.
     virtual int tapeNameEditorTrack() const = 0;
     virtual int tapeSelectedTrack() const = 0;

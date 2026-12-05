@@ -399,7 +399,7 @@ if [[ "$TARGET" == prepush ]]; then
         \( -name 'dusk-prepush.*' -o -name 'dusk-capture.*' -o -name 'duskstudio-gnome-activation.*' \
         -o -name 'duskstudio-gnome-drop.*' -o -name 'duskstudio-native-activation.*' \
         -o -name 'duskstudio-native-gui.*' -o -name 'duskstudio-gnome-native-embed.*' \
-        -o -name 'duskstudio-native-mastering-lists.*' \) \
+        -o -name 'duskstudio-native-mastering-lists.*' -o -name 'duskstudio-native-context-menu.*' \) \
         -user "$(id -u)" -mmin +$((7 * 24 * 60)) -print0 \
         | while IFS= read -r -d '' stale; do
             flock -n "${stale}/.lock" rm -rf -- "$stale" || true
