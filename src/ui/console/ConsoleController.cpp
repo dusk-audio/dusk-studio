@@ -163,6 +163,7 @@ void ConsoleController::tick (Clock::time_point now)
 
     model.sample (session, now, 1.0f / (float) kTickHz, hooks.needles);
     captureAutomation();
+    if (hooks.ticked) hooks.ticked();
 }
 
 std::optional<ConsoleController::Automated> ConsoleController::automated (Strip strip, int index,

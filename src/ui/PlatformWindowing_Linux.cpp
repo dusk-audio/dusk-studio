@@ -990,6 +990,29 @@ void clearXInputFocus()
     }
 }
 
+void reclaimKeyboardFromChildren (std::uintptr_t peerWindow)
+{
+    const auto parent = describeEmbeddedParent (peerWindow);
+    if (parent.backend == NativeEmbeddedParent::Backend::wayland)
+    {
+       #if DUSKSTUDIO_HAS_SHARED_WAYLAND
+        imgui::SharedWaylandApplication::releaseKeyboard (parent);
+       #endif
+        return;
+    }
+    if (parent.backend != NativeEmbeddedParent::Backend::platform)
+        return;
+    auto* d = juceDisplay();
+    if (d == nullptr) return;
+    ::Window focused = 0;
+    int revert = 0;
+    ::XGetInputFocus (d, &focused, &revert);
+    if (focused == None || focused == PointerRoot || ! x11WindowIsInside (focused, peerWindow))
+        return;
+    ::XSetInputFocus (d, (::Window) peerWindow, RevertToParent, CurrentTime);
+    ::XFlush (d);
+}
+
 // These helpers touch the plugdata-team JUCE-wayland fork's
 // WaylandWindowSystem / WaylandSymbols. Upstream JUCE has no such
 // types. DUSKSTUDIO_JUCE_HAS_WAYLAND is set by CMake when the fork is in

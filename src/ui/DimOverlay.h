@@ -34,6 +34,9 @@ public:
 
     std::function<void()> onClick;
 
+    // The darkness it paints; zero for a transparent click catcher.
+    float alpha() const noexcept { return fillAlpha; }
+
 private:
     float fillAlpha;
     juce::Rectangle<int> nativeChildArea;

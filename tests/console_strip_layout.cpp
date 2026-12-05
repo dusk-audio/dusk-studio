@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "ui/ConsoleLayout.h"
 #include "ui/console/StripLayout.h"
 
 #include <map>
@@ -236,4 +237,42 @@ TEST_CASE ("Strip layout: the master strip and its tape module lay out where the
         expectRects (layout, golden.rects);
     }
     CHECK (sawTapeControls);
+}
+
+TEST_CASE ("Strip layout: the console's frames page the channels and anchor the buses and master",
+           "[console][layout]")
+{
+    constexpr int kTracks = duskstudio::SessionLayout::kNumTracks;
+    constexpr int kHeight = 900;
+    const int width = duskstudio::consolelayout::allTracksContentWidth() - 200;
+    const auto fit = duskstudio::consolelayout::channelFitForWidth (width);
+    REQUIRE (fit.channels < kTracks);
+    const int pages = duskstudio::consolelayout::screenPageCountForWidth (width);
+    REQUIRE (pages >= 2);
+
+    const auto firstPage = layoutConsoleFrames ({ width, kHeight, 0, false });
+    const auto geometry = duskstudio::consolelayout::makeStripGeometry (width, fit.channels, fit.channels, fit.density);
+    CHECK (firstPage.channel[0] == Rect { geometry.contentLeft, 6, geometry.channelWidth, kHeight - 12 });
+    for (int t = 0; t < kTracks; ++t)
+        CHECK (firstPage.shown[(size_t) t] == (t < fit.channels));
+
+    for (int b = 1; b < duskstudio::SessionLayout::kNumBuses; ++b)
+        CHECK (firstPage.bus[(size_t) b].x == firstPage.bus[(size_t) b - 1].right() + geometry.stripGap);
+    CHECK (firstPage.bus[0].x == geometry.busColumnLeft);
+    CHECK (firstPage.master.x == firstPage.bus.back().right() + geometry.sectionGap);
+    CHECK (firstPage.master.w == geometry.masterWidth);
+
+    const auto lastPage = layoutConsoleFrames ({ width, kHeight, pages - 1, false });
+    const int first = (pages - 1) * fit.channels;
+    REQUIRE (first < kTracks);
+    CHECK (lastPage.shown[(size_t) first]);
+    CHECK (lastPage.channel[(size_t) first].w == firstPage.channel[0].w);
+    CHECK (lastPage.channel[(size_t) first].x == firstPage.channel[0].x);
+    CHECK_FALSE (lastPage.shown[0]);
+    CHECK (lastPage.master == firstPage.master);
+
+    const auto all = layoutConsoleFrames ({ duskstudio::consolelayout::allTracksContentWidth(), kHeight, 0, true });
+    for (int t = 0; t < kTracks; ++t)
+        CHECK (all.shown[(size_t) t]);
+    CHECK (all.channel.back().right() <= all.bus[0].x);
 }

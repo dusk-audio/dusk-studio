@@ -1069,12 +1069,6 @@ target_sources(DuskStudio PRIVATE
     src/ui/SelfTestPanel.cpp
     src/engine/AudioPipelineSelfTest.cpp
     src/ui/ConsoleView.cpp
-    src/ui/console/ConsoleController.cpp
-    src/ui/console/ConsoleModel.cpp
-    src/ui/console/StripLayout.cpp
-    src/ui/console/ConsoleParameters.cpp
-    src/ui/console/ConsoleSemantics.cpp
-    src/ui/console/ValueText.cpp
     src/ui/DimOverlay.cpp
     src/ui/HardwareInsertEditor.cpp
     src/ui/ImportTargetPicker.cpp
@@ -1085,6 +1079,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_audio_takes.cpp
     src/ui/scenario/cases/gui_comp_editors.cpp
     src/ui/scenario/cases/gui_comp_faces.cpp
+    src/ui/scenario/cases/gui_console_native.cpp
     src/ui/scenario/cases/gui_editor_frames.cpp
     src/ui/scenario/cases/gui_idle_window.cpp
     src/ui/scenario/cases/gui_import_browser.cpp
@@ -1126,6 +1121,21 @@ target_sources(DuskStudio PRIVATE
     src/ui/MiniTimelineStrip.cpp
     src/ui/TransportBar.cpp
     src/ui/WindowState.cpp)
+
+# The console. Its model, controller and layout build in every configuration;
+# its views draw through the native UI. Console chunks add their sources here.
+set(DUSK_CONSOLE_SOURCES
+    src/ui/console/ConsoleController.cpp
+    src/ui/console/ConsoleModel.cpp
+    src/ui/console/StripLayout.cpp
+    src/ui/console/ConsoleParameters.cpp
+    src/ui/console/ConsoleSemantics.cpp
+    src/ui/console/ValueText.cpp)
+if(DUSKSTUDIO_ENABLE_NATIVE_UI)
+    list(APPEND DUSK_CONSOLE_SOURCES
+        src/ui/console/ConsoleSurface.cpp)
+endif()
+target_sources(DuskStudio PRIVATE ${DUSK_CONSOLE_SOURCES})
 
 # libsndfile backs all audio file I/O and is required on every platform. The
 # exported config package is preferred because a static libsndfile (the vcpkg

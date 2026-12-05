@@ -334,6 +334,29 @@ std::string shellKeyName (ImGuiKey key)
     return {};
 }
 
+std::vector<std::string> pressedShellKeys()
+{
+    std::vector<std::string> pressed;
+    const auto& io = ImGui::GetIO();
+    for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; ++key)
+    {
+        if (! ImGui::IsKeyPressed (static_cast<ImGuiKey> (key))) continue;
+        auto description = shellKeyName (static_cast<ImGuiKey> (key));
+        if (description.empty()) continue;
+        if (io.KeyShift) description = "shift + " + description;
+        if (io.KeyAlt) description = "alt + " + description;
+       #if defined (__APPLE__)
+        if (io.KeySuper) description = "ctrl + " + description;
+        if (io.KeyCtrl) description = "command + " + description;
+       #else
+        if (io.KeyCtrl) description = "ctrl + " + description;
+        if (io.KeySuper) description = "command + " + description;
+       #endif
+        pressed.push_back (std::move (description));
+    }
+    return pressed;
+}
+
 std::uint32_t shellKeyText (const KeyChord& chord)
 {
     if (chord.ctrl || chord.super || chord.alt)

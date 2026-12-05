@@ -4,6 +4,7 @@
 #include "../engine/AudioEngine.h"
 #include "EmbeddedModal.h"
 #include "NativeEditorEmbedScale.h"
+#include "PlatformWindowing.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "imgui/MiniTimelineView.h"
 #endif
@@ -15,7 +16,7 @@
 
 namespace duskstudio
 {
-struct MiniTimelineStrip::Tooltip final : juce::Component
+struct NativeChildHost::Tooltip final : juce::Component
 {
     std::string text;
 
@@ -25,6 +26,75 @@ struct MiniTimelineStrip::Tooltip final : juce::Component
         getLookAndFeel().drawTooltip (g, text, getWidth(), getHeight());
     }
 };
+
+NativeChildHost::NativeChildHost() = default;
+NativeChildHost::~NativeChildHost() = default;
+
+void NativeChildHost::forwardKeyToShell (const std::string& description)
+{
+    // The shell matches '?', '.' and the zoom keys on the character they type,
+    // which a description does not carry.
+    auto key = juce::KeyPress::createFromDescription (description);
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (const auto chord = imgui::parseKeyDescription (description))
+        key = { key.getKeyCode(), key.getModifiers(),
+                static_cast<decltype (key.getTextCharacter())> (imgui::shellKeyText (*chord)) };
+   #endif
+    dusk::callAsync ([this, guard = std::weak_ptr<char> (alive), key]
+    {
+        if (guard.expired() || ! isShowing() || PluginEditorHider::hasActiveSurface()) return;
+        if (auto* shell = getParentComponent())
+            shell->keyPressed (key);
+    });
+}
+
+void NativeChildHost::returnFocusToShell()
+{
+    dusk::callAsync ([this, guard = std::weak_ptr<char> (alive)]
+    {
+        if (guard.expired() || ! isShowing() || PluginEditorHider::hasActiveSurface()) return;
+        if (auto* peer = getPeer())
+        {
+            platform::reclaimKeyboardFromChildren (reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()));
+            peer->grabFocus();
+        }
+        if (auto* shell = getParentComponent()) shell->grabKeyboardFocus();
+    });
+}
+
+void NativeChildHost::hideShellTooltip()
+{
+    if (shownTooltip.empty()) return;
+    shownTooltip.clear();
+    if (tooltip != nullptr) tooltip->setVisible (false);
+}
+
+void NativeChildHost::showShellTooltip (const std::string& text, float x, float y)
+{
+    if (text == shownTooltip) return;
+    if (text.empty()) { hideShellTooltip(); return; }
+    auto* shell = getParentComponent();
+    if (shell == nullptr) return;
+    shownTooltip = text;
+    if (tooltip == nullptr) tooltip = std::make_unique<Tooltip>();
+    shell->addAndMakeVisible (*tooltip);
+    tooltip->text = text;
+    const auto point = shell->getLocalPoint (this,
+        juce::Point<int> (static_cast<int> (x), static_cast<int> (y)));
+    auto bounds = getLookAndFeel().getTooltipBounds (text, point, shell->getLocalBounds());
+    const auto strip = shell->getLocalArea (this, getLocalBounds());
+    if (bounds.intersects (strip))
+    {
+        const int below = std::max (0, shell->getHeight() - strip.getBottom() - 2);
+        const int above = std::max (0, strip.getY() - 2);
+        const bool useBelow = below >= bounds.getHeight() || below >= above;
+        bounds.setHeight (std::min (bounds.getHeight(), useBelow ? below : above));
+        bounds.setY (useBelow ? strip.getBottom() + 2 : strip.getY() - bounds.getHeight() - 2);
+    }
+    tooltip->setBounds (bounds);
+    tooltip->toFront (false);
+    tooltip->repaint();
+}
 
 MiniTimelineStrip::MiniTimelineStrip (Session& s, AudioEngine& e) : session (s), engine (e)
 {
@@ -121,13 +191,6 @@ void MiniTimelineStrip::updateState()
    #endif
 }
 
-void MiniTimelineStrip::hideTooltip()
-{
-    if (shownTooltip.empty()) return;
-    shownTooltip.clear();
-    if (tooltip != nullptr) tooltip->setVisible (false);
-}
-
 void MiniTimelineStrip::syncWindow()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -138,7 +201,7 @@ void MiniTimelineStrip::syncWindow()
     const bool wanted = isShowing() && ! getLocalBounds().isEmpty() && parent != 0
                      && (int) getProperties().getWithDefault ("dusk_modalHideCount", 0) == 0
                      && ! PluginEditorHider::hasActiveSurface();
-    if (! wanted) hideTooltip();
+    if (! wanted) hideShellTooltip();
     if (window != nullptr && window->isOpen())
     {
         if (! wanted || live != latch.parent())
@@ -168,7 +231,7 @@ void MiniTimelineStrip::syncWindow()
             self->view = nullptr;
             self->latch.closed (std::exchange (self->closing, false),
                                 platform::isEmbeddedParentAlive (self->latch.parent()));
-            self->hideTooltip();
+            self->hideShellTooltip();
             self->repaint();
             // Closing a focused native child can clear the covering modal's OS focus.
             const auto& modals = EmbeddedModal::activeModalStack();
@@ -186,33 +249,12 @@ void MiniTimelineStrip::syncWindow()
     window->setCallbacks (std::move (callbacks));
     auto content = std::make_unique<imgui::MiniTimelineView>();
     view = content.get();
-    view->shellKey = [safe] (std::string description)
-    {
-        // The shell matches '?', '.' and the zoom keys on the character they type,
-        // which a description does not carry.
-        auto key = juce::KeyPress::createFromDescription (description);
-        if (const auto chord = imgui::parseKeyDescription (description))
-            key = { key.getKeyCode(), key.getModifiers(),
-                    static_cast<decltype (key.getTextCharacter())> (imgui::shellKeyText (*chord)) };
-        dusk::callAsync ([safe, key]
-        {
-            auto* self = safe.getComponent();
-            if (self == nullptr || ! self->isShowing() || PluginEditorHider::hasActiveSurface()) return;
-            if (auto* shell = self->getParentComponent())
-                shell->keyPressed (key);
-        });
-    };
-    view->seek = [this, safe] (std::int64_t sample)
+    view->shellKey = [this] (std::string description) { forwardKeyToShell (description); };
+    view->seek = [this] (std::int64_t sample)
     {
         engine.getTransport().locate (sample);
         // The strip has no keyboard controls; keep the shell's full shortcut set after a click.
-        dusk::callAsync ([safe]
-        {
-            auto* self = safe.getComponent();
-            if (self == nullptr || ! self->isShowing() || PluginEditorHider::hasActiveSurface()) return;
-            if (auto* peer = self->getPeer()) peer->grabFocus();
-            if (auto* shell = self->getParentComponent()) shell->grabKeyboardFocus();
-        });
+        returnFocusToShell();
     };
     view->editMarker = [safe] (int index)
     {
@@ -222,32 +264,7 @@ void MiniTimelineStrip::syncWindow()
                 self->onMarkerEdit (index);
         });
     };
-    view->tooltip = [this] (const std::string& text, float x, float y)
-    {
-        if (text == shownTooltip) return;
-        if (text.empty()) { hideTooltip(); return; }
-        auto* shell = getParentComponent();
-        if (shell == nullptr) return;
-        shownTooltip = text;
-        if (tooltip == nullptr) tooltip = std::make_unique<Tooltip>();
-        shell->addAndMakeVisible (*tooltip);
-        tooltip->text = text;
-        const auto point = shell->getLocalPoint (this,
-            juce::Point<int> (static_cast<int> (x), static_cast<int> (y)));
-        auto bounds = getLookAndFeel().getTooltipBounds (text, point, shell->getLocalBounds());
-        const auto strip = shell->getLocalArea (this, getLocalBounds());
-        if (bounds.intersects (strip))
-        {
-            const int below = std::max (0, shell->getHeight() - strip.getBottom() - 2);
-            const int above = std::max (0, strip.getY() - 2);
-            const bool useBelow = below >= bounds.getHeight() || below >= above;
-            bounds.setHeight (std::min (bounds.getHeight(), useBelow ? below : above));
-            bounds.setY (useBelow ? strip.getBottom() + 2 : strip.getY() - bounds.getHeight() - 2);
-        }
-        tooltip->setBounds (bounds);
-        tooltip->toFront (false);
-        tooltip->repaint();
-    };
+    view->tooltip = [this] (const std::string& text, float x, float y) { showShellTooltip (text, x, y); };
     updateState();
     window->setView (std::move (content));
     latch.opening (live);
@@ -288,7 +305,7 @@ void MiniTimelineStrip::showStateChanged()
     timerCallback();
 }
 
-void MiniTimelineStrip::resized() { hideTooltip(); showStateChanged(); }
+void MiniTimelineStrip::resized() { hideShellTooltip(); showStateChanged(); }
 void MiniTimelineStrip::visibilityChanged() { showStateChanged(); }
 void MiniTimelineStrip::parentHierarchyChanged() { showStateChanged(); }
 

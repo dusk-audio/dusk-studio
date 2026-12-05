@@ -39,6 +39,10 @@ std::optional<KeyChord> parseKeyDescription (const std::string& description);
 // Shell names differ from ImGui's debug names. Empty for modifiers and unmapped keys.
 std::string shellKeyName (ImGuiKey key);
 
+// Every key pressed this frame that has a shell name, described as JUCE's KeyPress
+// describes it with the modifiers held. For a view that passes keys on to the shell.
+std::vector<std::string> pressedShellKeys();
+
 // The character a chord types on a US layout, which a platform key event carries
 // beside its key code. Zero with Ctrl, Cmd or Alt held and for a key that types nothing.
 std::uint32_t shellKeyText (const KeyChord& chord);

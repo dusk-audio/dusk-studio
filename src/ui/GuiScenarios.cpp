@@ -1209,6 +1209,33 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) logTag; (void) input; return false;
        #endif
     }
+    bool panelClick (const std::string& logTag, const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->clickControlForScenario (control);
+       #else
+        (void) logTag; (void) control; return false;
+       #endif
+    }
+    int panelShown (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window == nullptr ? -1 : window->isShown() ? 1 : 0;
+       #else
+        (void) logTag; return -1;
+       #endif
+    }
+    bool panelHasKeyboard (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->hasKeyboardForScenario();
+       #else
+        (void) logTag; return false;
+       #endif
+    }
     void refreshMasteringSource() override
     {
         if (owner.masteringView != nullptr) owner.masteringView->followSource();
@@ -3839,7 +3866,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #if DUSKSTUDIO_HAS_NATIVE_UI
         const auto* window = panel == "piano-roll"       ? owner.pianoRollWindow.get()
                            : panel == "virtual-keyboard" ? owner.virtualKeyboardWindow.get()
-                                                         : nullptr;
+                                                         : imgui::DuskPanelWindow::openForScenario (panel);
         const auto handle = window != nullptr ? window->nativeWindowHandleForScenario() : 0;
         if (handle == 0) return -1;
         const auto topmost = platform::topmostSiblingAtCentre (handle);

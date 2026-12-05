@@ -67,7 +67,7 @@ src/ui/CompBypassLed.h	10
 src/ui/CompMeterStrip.cpp	53
 src/ui/CompMeterStrip.h	14
 src/ui/ConsoleView.cpp	4
-src/ui/ConsoleView.h	4
+src/ui/ConsoleView.h	2
 src/ui/CursorOverlay.cpp	18
 src/ui/CursorOverlay.h	13
 src/ui/DimOverlay.cpp	4

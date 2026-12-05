@@ -212,6 +212,7 @@ void prepareForTopLevelDestruction (juce::Component& topLevel)
     topLevel.giveAwayKeyboardFocus();
 }
 void clearXInputFocus() {}                 // X-only; no-op on macOS
+void reclaimKeyboardFromChildren (std::uintptr_t) {}
 void requestFocusOnMainWaylandSurface() {} // Wayland-only; no-op on macOS
 void preferX11ForNextNativeWindow() {}     // Wayland-only; no-op on macOS
 void withX11PeerCreation (const std::function<void()>& create) { create(); }

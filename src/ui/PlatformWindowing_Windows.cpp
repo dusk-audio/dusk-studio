@@ -285,6 +285,7 @@ void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t native
 }
 
 void clearXInputFocus() {}                 // X-only; no-op on Windows
+void reclaimKeyboardFromChildren (std::uintptr_t) {}
 void requestFocusOnMainWaylandSurface() {} // Wayland-only; no-op on Windows
 void preferX11ForNextNativeWindow() {}     // Linux-only; no-op on Windows
 void withX11PeerCreation (const std::function<void()>& create) { create(); }

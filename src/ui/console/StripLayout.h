@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Rect.h"
+#include "../../session/SessionLayout.h"
 
 #include <array>
 
@@ -129,4 +130,26 @@ struct MasterLayout
 };
 
 MasterLayout layoutMaster (const MasterLayoutInput& input);
+
+// Where each strip sits in the console, in design pixels from its top-left.
+struct ConsoleFramesInput
+{
+    int width = 0, height = 0;
+    int page = 0;          // the screen page shown, when not every track fits
+    bool showAll = false;  // wide enough for all the tracks at once
+};
+
+struct ConsoleFrames
+{
+    std::array<Rect, SessionLayout::kNumTracks> channel {};
+    std::array<bool, SessionLayout::kNumTracks> shown {}; // on the page
+    int channelWidth = 0;
+    std::array<Rect, SessionLayout::kNumBuses> bus {};
+    Rect master;
+};
+
+// The buses and the master anchor to the right edge; the page's channels fill from
+// the left at the width a full page would give them, so a sparse last page keeps
+// that width and leaves the rest of the row empty.
+ConsoleFrames layoutConsoleFrames (const ConsoleFramesInput& input);
 } // namespace duskstudio::console

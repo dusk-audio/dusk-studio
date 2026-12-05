@@ -1,6 +1,5 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
 #include <functional>
 #include <memory>
@@ -8,28 +7,37 @@
 #include "ConsoleLayout.h"
 #include "BusComponent.h"
 #include "ChannelStripComponent.h"
+#include "EmbeddedModal.h"
 #include "MasterStripComponent.h"
+#include "MiniTimelineStrip.h"
 #include "console/ConsoleController.h"
 #include "console/ConsoleModel.h"
+#include "console/ShellServices.h"
 #include "../session/Session.h"
 #include "../session/TrackMove.h"
 #include "../engine/AudioEngine.h"
 
 namespace duskstudio
 {
-class ConsoleView final : public juce::Component
+namespace console { class ConsoleSurfaceHost; }
+
+// With DUSKSTUDIO_NATIVE_CONSOLE=1 the console draws in one native child that
+// fills this component, and the JUCE strips stay hidden behind it; without it,
+// or once the child cannot open, the JUCE strips are the console.
+class ConsoleView final : public NativeChildHost
 {
 public:
     // Engine ref so each ChannelStripComponent gets a PluginSlot
     // reference - UI calls slot.loadFromFile etc. on message thread.
     ConsoleView (Session& session, AudioEngine& engine);
     // The controller's hooks reach the strips, so it stops before they go.
-    ~ConsoleView() override { controller.stop(); }
+    ~ConsoleView() override;
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
+    void parentHierarchyChanged() override;
 
     // Keyboard strip focus: Left/Right move the focus ring across the 24
     // strips (auto-flipping the visible bank at a boundary); the focused
@@ -156,9 +164,21 @@ private:
     void applyBankChange();
     std::unique_ptr<ChannelStripComponent> makeStrip (int track);
 
+    console::ShellServices makeShellServices();
+    void syncSurface();
+    float coverOverConsole() const;
+    void showJuceStrips();
+
     // Declared after the strips so the controller, whose hooks reach them, goes first.
     console::ConsoleModel model;
     console::ConsoleController controller { sessionRef, model, engineRef.getTransport(),
                                             [this] { return engineRef.getCurrentSampleRate(); } };
+
+    // The native console. The proxy carries the plug-in editor tag, so a covering
+    // surface that hides editors takes the console down with them.
+    bool nativeSurface = false;
+    float coverAlpha = 0.0f;
+    NativePanelProxy surfaceProxy;
+    std::unique_ptr<console::ConsoleSurfaceHost> surfaceHost;
 };
 } // namespace duskstudio

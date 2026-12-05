@@ -93,6 +93,8 @@ struct ConsoleHooks
     // Runs every tick for every track, shown or hidden: the insert button, and
     // dropping any editor whose instance a clone or undo replaced.
     std::function<void (int track)> refreshInsert;
+    // Runs at the end of every tick, after the model has its new sample.
+    std::function<void()> ticked;
     NeedleReadings needles;
 };
 

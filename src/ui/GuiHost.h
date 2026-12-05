@@ -332,6 +332,15 @@ public:
     // Input for that panel as DuskPanelWindow::inputForScenario reads it: a key,
     // "hover", "shift + hover" or "scroll-down".
     virtual bool panelInput (const std::string& logTag, const std::string& input) = 0;
+    // A click on a control the open panel with this log tag reports, as its view
+    // names it, after focusing its window as a press there does. False when no
+    // such panel is open or it reports no such control.
+    virtual bool panelClick (const std::string& logTag, const std::string& control) = 0;
+    // 1 while that panel's window is open and shown, 0 while it is open and hidden,
+    // -1 while none is open.
+    virtual int panelShown (const std::string& logTag) const = 0;
+    // Whether that panel's native window holds the keyboard.
+    virtual bool panelHasKeyboard (const std::string& logTag) const = 0;
     virtual bool clickTimeFormat() = 0;
     // The menu bar's DSP segment, and a double-click on it.
     virtual std::string dspReadout() const = 0;
@@ -753,7 +762,8 @@ public:
     virtual int panelKeyRepeat (const std::string& panel) const = 0;
     // Whether the display server stacks that panel's native window topmost at its own
     // centre: 1 when it does, 0 when another window covers it there, -1 when that
-    // panel has no window up, -2 when the platform cannot say.
+    // panel has no window up, -2 when the platform cannot say. "piano-roll",
+    // "virtual-keyboard" or the log tag of any other open native panel.
     virtual int panelTopmostAtCentre (const std::string& panel) const = 0;
     virtual bool doubleClickAudioRegion (int track, int region) = 0;
     // Modifiers as pianoNotePointer takes them: 1 Shift, 2 Cmd/Ctrl.

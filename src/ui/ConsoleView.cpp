@@ -1,5 +1,22 @@
 #include "ConsoleView.h"
 
+#include "DimOverlay.h"
+#include "DuskComboBox.h"
+#include "NativeEditorEmbedScale.h"
+#include "console/StripLayout.h"
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "console/ConsoleSurface.h"
+#else
+namespace duskstudio::console
+{
+class ConsoleSurfaceHost
+{
+public:
+    void sync() {}
+};
+} // namespace duskstudio::console
+#endif
+
 #include <algorithm>
 
 namespace duskstudio
@@ -18,25 +35,29 @@ std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
                                                      model, controller);
 }
 
-ConsoleView::ConsoleView (Session& session, AudioEngine& engine) : sessionRef (session), engineRef (engine)
+ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
+    : sessionRef (session), engineRef (engine), nativeSurface (console::nativeConsoleRequested())
 {
     for (int i = 0; i < Session::kNumTracks; ++i)
     {
         strips[(size_t) i] = makeStrip (i);
-        addAndMakeVisible (strips[(size_t) i].get());
+        addChildComponent (strips[(size_t) i].get());
+        strips[(size_t) i]->setVisible (! nativeSurface);
     }
     for (int i = 0; i < Session::kNumBuses; ++i)
     {
         busStrips[(size_t) i] = std::make_unique<BusComponent> (
             session.bus (i), session, engine, i, controller);
-        addAndMakeVisible (busStrips[(size_t) i].get());
+        addChildComponent (busStrips[(size_t) i].get());
+        busStrips[(size_t) i]->setVisible (! nativeSurface);
     }
     masterStrip = std::make_unique<MasterStripComponent> (
         session.master(),
         session,
         engine,
         controller);
-    addAndMakeVisible (masterStrip.get());
+    addChildComponent (masterStrip.get());
+    masterStrip->setVisible (! nativeSurface);
 
     // The BANK A/B controls live in MainComponent (under the stage selector) so
     // the channel strips get the full vertical body for taller faders.
@@ -61,9 +82,91 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine) : sessionRef (s
         if (auto& strip = strips[(size_t) track]; strip != nullptr)
             strip->refreshPluginSlotButton();
     };
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (nativeSurface)
+    {
+        addAndMakeVisible (surfaceProxy);
+        surfaceProxy.onVisibilityChanged = [this] { syncSurface(); };
+        surfaceHost = std::make_unique<console::ConsoleSurfaceHost> (model, makeShellServices());
+        hooks.ticked = [this]
+        {
+            coverAlpha = coverOverConsole();
+            syncSurface();
+        };
+    }
+   #endif
     controller.setHooks (std::move (hooks));
     // Fires on the message loop, after this constructor.
     controller.start();
+}
+
+ConsoleView::~ConsoleView()
+{
+    controller.stop();
+}
+
+console::ShellServices ConsoleView::makeShellServices()
+{
+    console::ShellServices shell;
+    shell.geometry = [this]
+    {
+        auto* top = getTopLevelComponent();
+        if (top == nullptr) return console::ChildGeometry {};
+        const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, getLocalBounds()));
+        return console::ChildGeometry { g.x, g.y, g.width, g.height, g.scale };
+    };
+    shell.nativeParent = [this]
+    {
+        auto* top = getTopLevelComponent();
+        return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
+    };
+    shell.wanted = [this] { return isShowing() && ! getLocalBounds().isEmpty() && surfaceProxy.isVisible(); };
+    shell.coverDim = [this] { return coverAlpha; };
+    shell.forwardKey = [this] (const std::string& description) { forwardKeyToShell (description); };
+    shell.returnFocus = [this] { returnFocusToShell(); };
+    shell.tooltip = [this] (const std::string& text, float x, float y) { showShellTooltip (text, x, y); };
+    // Closing the list puts back the surfaces it hid, which must not happen inside the console's frame.
+    shell.pressed = [] { dusk::callAsync ([] { DuskComboBox::dismissOpenListForOutsidePress(); }); };
+    shell.unavailable = [this] { showJuceStrips(); };
+    return shell;
+}
+
+void ConsoleView::syncSurface()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (nativeSurface && surfaceHost != nullptr)
+        surfaceHost->sync();
+   #endif
+}
+
+// The darkest dim the shell has up over the console. Each one is the shell's own
+// surface, which paints only around the console's opaque child.
+float ConsoleView::coverOverConsole() const
+{
+    auto* top = getTopLevelComponent();
+    if (top == nullptr) return 0.0f;
+    const auto area = top->getLocalArea (this, getLocalBounds());
+    float alpha = 0.0f;
+    for (auto* child : top->getChildren())
+        if (const auto* dim = dynamic_cast<const DimOverlay*> (child);
+            dim != nullptr && dim->isVisible() && dim->getBounds().intersects (area))
+            alpha = std::max (alpha, dim->alpha());
+    return alpha;
+}
+
+// The native console could not open, or failed on a parent that is still there.
+// The JUCE strips take over for the rest of the run.
+void ConsoleView::showJuceStrips()
+{
+    if (! nativeSurface) return;
+    nativeSurface = false;
+    surfaceProxy.setVisible (false);
+    for (auto& bus : busStrips)
+        if (bus != nullptr) bus->setVisible (true);
+    if (masterStrip != nullptr) masterStrip->setVisible (true);
+    updateBankVisibility();
+    resized();
+    repaint();
 }
 
 void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
@@ -188,7 +291,7 @@ void ConsoleView::updateBankVisibility()
     for (int i = 0; i < Session::kNumTracks; ++i)
     {
         const int bank = (stride > 0) ? (i / stride) : 0;
-        strips[(size_t) i]->setVisible (model.showsAllTracks() || bank == model.page());
+        strips[(size_t) i]->setVisible (! nativeSurface && (model.showsAllTracks() || bank == model.page()));
     }
 }
 
@@ -199,80 +302,24 @@ void ConsoleView::paint (juce::Graphics& g)
 
 void ConsoleView::resized()
 {
-    auto area = getLocalBounds().reduced (6);
-
-    // "Show all" trigger: window wide enough to seat every channel
-    // strip at kMinChannelWidth alongside the always-anchored bus +
-    // master column. Below this we fall back to dynamic banking - bank
-    // stride = channelsThatFit().
-    model.setWidth (getWidth());
-    const bool showingAllTracks = model.showsAllTracks();
-
-    const auto channelFit = consolelayout::channelFitForWidth (getWidth());
-    const int stride = channelFit.channels;
     // Re-derives the page against the new width and queues any surface move it
     // implies for the poll tick. Publishes nothing itself - a drag-resize
     // storing mcu.bank here would swallow a Bank Left/Right press.
+    model.setWidth (getWidth());
     synchroniseBankStateForWidth (getWidth());
     updateBankVisibility();
 
-    int visibleChannels;
-    if (showingAllTracks)
+    const auto frames = console::layoutConsoleFrames ({ getWidth(), getHeight(), model.page(), model.showsAllTracks() });
+    for (int t = 0; t < Session::kNumTracks; ++t)
+        if (const auto& r = frames.channel[(size_t) t]; frames.shown[(size_t) t])
+            strips[(size_t) t]->setBounds (r.x, r.y, r.w, r.h);
+    for (int b = 0; b < Session::kNumBuses; ++b)
     {
-        visibleChannels = Session::kNumTracks;
+        const auto& r = frames.bus[(size_t) b];
+        busStrips[(size_t) b]->setBounds (r.x, r.y, r.w, r.h);
     }
-    else
-    {
-        // Sparse last bank gets only the remainder; non-final banks get
-        // the full stride.
-        const int firstIdx = model.page() * stride;
-        visibleChannels = std::min (stride, Session::kNumTracks - firstIdx);
-    }
-
-    // Channels stay at *reference* width unless even that won't fit. The shared
-    // geometry then compacts them as needed, including below the documented
-    // per-strip floor at legal responsive widths. We do not scale up: extra
-    // horizontal space stays as whitespace on the right.
-    //
-    // Scale based on the FULL-BANK width (stride * kRefChannelWidth) rather
-    // than visibleChannels - so a sparse last bank uses the SAME channel
-    // width as a full bank. Without this, bank 2 with only 2 strips would
-    // be wider than bank 1 with 14 strips on the same window: bank 2's
-    // refTotal would fit and skip the scale-down branch.
-    const int widthRefChannels = showingAllTracks ? Session::kNumTracks : stride;
-    const auto geometry = consolelayout::makeStripGeometry (
-        getWidth(), widthRefChannels, visibleChannels, channelFit.density);
-    const int channelW = geometry.channelWidth;
-    const int busW     = geometry.busWidth;
-    const int masterW  = geometry.masterWidth;
-
-    const int y = area.getY();
-    const int h = area.getHeight();
-
-    // Buses + master ANCHORED to the right edge. Channel strips fill
-    // from the left up to `visibleChannels`; any leftover horizontal
-    // room sits as a flex gap between the channel column and the bus
-    // column. Sparse last banks therefore show the strips left-aligned
-    // (visible space to the right) rather than stretching widths.
-    int x = geometry.contentLeft;
-    for (int i = 0; i < visibleChannels; ++i)
-    {
-        const int trackIdx = showingAllTracks
-                              ? i
-                              : (model.page() * stride + i);
-        if (trackIdx >= Session::kNumTracks) break;
-        strips[(size_t) trackIdx]->setBounds (x, y, channelW, h);
-        x += channelW + (i + 1 < visibleChannels ? geometry.stripGap : 0);
-    }
-
-    x = geometry.busColumnLeft;
-    for (int i = 0; i < Session::kNumBuses; ++i)
-    {
-        busStrips[(size_t) i]->setBounds (x, y, busW, h);
-        x += busW + (i + 1 < Session::kNumBuses ? geometry.stripGap : 0);
-    }
-    x += geometry.sectionGap;
-    masterStrip->setBounds (x, y, masterW, h);
+    masterStrip->setBounds (frames.master.x, frames.master.y, frames.master.w, frames.master.h);
+    surfaceProxy.setBounds (getLocalBounds());
 
     // Auto-engage TIMELINE when the strip's vertical space is too short for
     // the fader (EQ + COMP eat fixed pixels), or when the strip width has
@@ -281,13 +328,14 @@ void ConsoleView::resized()
     // changes so we don't thrash applyCompactState() (which calls
     // setCompactMode on every strip) each resize. Visibility of EQ/COMP
     // children is an internal detail of ChannelStripComponent.
-    const bool wantAutoCompact = (h < kAutoCompactStripHeight)
-                              || (channelW < kAutoCompactChannelWidth);
+    const bool wantAutoCompact = (frames.master.h < kAutoCompactStripHeight)
+                              || (frames.channelWidth < kAutoCompactChannelWidth);
     if (model.autoCompact != wantAutoCompact)
     {
         model.autoCompact = wantAutoCompact;
         applyCompactState();
     }
+    syncSurface();
 }
 
 void ConsoleView::setStripsCompactMode (bool compact)
@@ -330,6 +378,11 @@ void ConsoleView::visibilityChanged()
         masterStrip->refreshForShowState();
 }
 
+void ConsoleView::parentHierarchyChanged()
+{
+    syncSurface();
+}
+
 void ConsoleView::setStripsMixingMode (bool mixing)
 {
     controller.submit ({ console::Command::Kind::setMixing, 0, mixing });
@@ -358,6 +411,7 @@ void ConsoleView::moveFocus (int delta)
 
 void ConsoleView::paintOverChildren (juce::Graphics& g)
 {
+    if (nativeSurface) return;
     const int focusedStrip = model.focusedStrip();
     if (focusedStrip < 0 || focusedStrip >= Session::kNumTracks) return;
     auto* strip = strips[(size_t) focusedStrip].get();

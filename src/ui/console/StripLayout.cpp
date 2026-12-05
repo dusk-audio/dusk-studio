@@ -1,6 +1,7 @@
 #include "StripLayout.h"
 
 #include "CompFacePalette.h"
+#include "../ConsoleLayout.h"
 #include "../../session/Session.h"
 
 #include <algorithm>
@@ -713,5 +714,40 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
     out.peakReadout = { out.meter.x, out.meter.bottom() + 4, compMeterCol.right() - out.meter.x, kFaderValueH };
     out.compMeter = compMeterBounds (compMeterCol, out.meter);
     return out;
+}
+ConsoleFrames layoutConsoleFrames (const ConsoleFramesInput& input)
+{
+    static constexpr int kTracks = SessionLayout::kNumTracks;
+    static constexpr int kInset = 6;
+    ConsoleFrames frames;
+    const auto area = Rect { 0, 0, input.width, input.height }.reduced (kInset);
+
+    const auto fit = consolelayout::channelFitForWidth (input.width);
+    const int stride = fit.channels;
+    const int first = input.showAll ? 0 : input.page * stride;
+    const int visible = input.showAll ? kTracks : std::min (stride, kTracks - first);
+    const auto geometry = consolelayout::makeStripGeometry (input.width, input.showAll ? kTracks : stride,
+                                                            visible, fit.density);
+
+    frames.channelWidth = geometry.channelWidth;
+    int x = geometry.contentLeft;
+    for (int i = 0; i < visible; ++i)
+    {
+        const int track = first + i;
+        if (track < 0 || track >= kTracks) break;
+        frames.channel[(size_t) track] = { x, area.y, geometry.channelWidth, area.h };
+        frames.shown[(size_t) track] = true;
+        x += geometry.channelWidth + (i + 1 < visible ? geometry.stripGap : 0);
+    }
+
+    x = geometry.busColumnLeft;
+    for (int i = 0; i < SessionLayout::kNumBuses; ++i)
+    {
+        frames.bus[(size_t) i] = { x, area.y, geometry.busWidth, area.h };
+        x += geometry.busWidth + (i + 1 < SessionLayout::kNumBuses ? geometry.stripGap : 0);
+    }
+    x += geometry.sectionGap;
+    frames.master = { x, area.y, geometry.masterWidth, area.h };
+    return frames;
 }
 } // namespace duskstudio::console

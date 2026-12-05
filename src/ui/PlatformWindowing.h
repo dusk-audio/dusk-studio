@@ -204,6 +204,18 @@ void prepareForTopLevelDestruction (juce::Component& topLevel);
 // focused-window-destroy assertion).
 void clearXInputFocus();
 
+// Takes the keyboard back for the shell's window from a native child inside it. A
+// press on an X11 child moves the input focus into it, and the shell's peer then
+// counts itself focused, its descendant holding the focus, while the keys go to
+// the child.
+//
+// Linux X11: XSetInputFocus to the peer window when the focus is on a window
+//            inside it; nothing when the peer or a window elsewhere holds it.
+// Native Wayland: the shared DAF application releases the child it selected,
+//                 which the shell's seat otherwise does only on its own press.
+// macOS, Windows: nothing.
+void reclaimKeyboardFromChildren (std::uintptr_t peerWindow);
+
 // Wayland-session focus retarget. When the main window is a wl_surface
 // and a plugin editor is an X11 toplevel via XWayland, mutter's
 // focus_window can still be the doomed editor when its destroy lands -

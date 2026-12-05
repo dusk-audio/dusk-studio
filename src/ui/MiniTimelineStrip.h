@@ -19,7 +19,35 @@ class Session;
 class AudioEngine;
 namespace imgui { class DuskPanelWindow; class MiniTimelineView; }
 
-class MiniTimelineStrip final : public juce::Component, private dusk::Timer
+// A component that hosts a native child, with the bridges that carry what the child
+// receives back to the shell window it sits in, the component's parent: the keys
+// the child does not keep, the keyboard after a press, and the child's tooltips.
+class NativeChildHost : public juce::Component
+{
+public:
+    NativeChildHost();
+    ~NativeChildHost() override;
+
+protected:
+    // Posts a key the child received, described as the shell's key handler reads
+    // one, to the shell. Dropped while a covering surface is up.
+    void forwardKeyToShell (const std::string& description);
+    // Posts the keyboard's return to the shell: a press on a child moves the
+    // system's focus into it, and the shell's shortcuts stop until it comes back.
+    void returnFocusToShell();
+    // Shows text beside the child at a point in this component's coordinates,
+    // moved above or below the component when it would cover it; empty hides it.
+    void showShellTooltip (const std::string& text, float x, float y);
+    void hideShellTooltip();
+
+private:
+    struct Tooltip;
+    std::unique_ptr<Tooltip> tooltip;
+    std::string shownTooltip;
+    std::shared_ptr<char> alive = std::make_shared<char>();
+};
+
+class MiniTimelineStrip final : public NativeChildHost, private dusk::Timer
 {
 public:
     MiniTimelineStrip (Session&, AudioEngine&);
@@ -47,7 +75,6 @@ private:
     void showStateChanged();
     void syncWindow();
     void updateState();
-    void hideTooltip();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     std::int64_t contentEndSamples() const noexcept;
     std::uint64_t regionSignature() const noexcept;
@@ -55,15 +82,12 @@ private:
 
     Session& session;
     AudioEngine& engine;
-    struct Tooltip;
-    std::unique_ptr<Tooltip> tooltip;
    #if DUSKSTUDIO_HAS_NATIVE_UI
     std::unique_ptr<imgui::DuskPanelWindow> window;
     imgui::MiniTimelineView* view = nullptr;
    #endif
     platform::EmbeddedChildLatch latch;
     bool closing = false, capturePaint = false;
-    std::string shownTooltip;
    #if DUSKSTUDIO_HAS_NATIVE_UI
     std::int64_t contentEnd = 0;
     std::uint64_t scannedRegions = 0, scannedEdits = 0;
