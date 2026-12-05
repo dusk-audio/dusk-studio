@@ -60,7 +60,7 @@ struct Command
     // In the control's own units: dB, pan -1..1, or 1 and 0 for on and off. A
     // fader's begin carries the value the fader shows as the drag starts.
     float amount = 0.0f;
-    Parameter parameter;
+    Parameter parameter {};
 
     static Command setParameterOf (Parameter parameter, float amount) noexcept
     {
