@@ -305,9 +305,11 @@ function Get-RegressWindowsGuiCatalogCount { return 380 }
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
         'gui.a11y_fixture' = 'runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR'
+        'gui.alert_real_picks' = 'requires a driver sending real pointer input'
         'gui.clap_no_window_message' = 'only the Linux host looks for a plug-in window in the container'
         'gui.comp_editor_bus_face' = 'reads the editor window back through the X server'
         'gui.comp_editor_strip_face' = 'reads the editor window back through the X server'
+        'gui.context_menu_real_picks' = 'requires a driver sending real pointer input'
         'gui.dp_stereo_finalization_failure' = 'requires the native finalization fault fixture'
         'gui.dsp_readout_realtime_count' = 'the realtime CPU-time guard is Linux-only'
         'gui.fresh_sandbox_crash_saves_clean' = 'needs sandboxed plug-ins and a child that can be killed by pid'
@@ -318,6 +320,8 @@ function Get-RegressWindowsGuiSkips {
         'gui.mastering_real_list_picks' = 'requires a driver sending real pointer input'
         'gui.midi_io_selectors' = 'virtual MIDI destination fixture requires ALSA sequencer'
         'gui.piano_keyboard_midi_output' = 'virtual MIDI destination fixture requires ALSA sequencer'
+        'gui.native_console_skeleton' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
+        'gui.native_console_strip_menu' = 'runs with DUSKSTUDIO_NATIVE_CONSOLE=1'
         'gui.native_wayland_foreign_editors' = 'requires a native Wayland main window'
         'gui.oop_editor_closes_before_child' = 'Windows tracks the child by handle, not by pid'
         'gui.oop_editor_failure_no_strand' = 'the sandbox stub children are driven on POSIX only'
