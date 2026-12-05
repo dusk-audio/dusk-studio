@@ -1068,6 +1068,9 @@ target_sources(DuskStudio PRIVATE
     src/ui/console/ConsoleController.cpp
     src/ui/console/ConsoleModel.cpp
     src/ui/console/StripLayout.cpp
+    src/ui/console/ConsoleParameters.cpp
+    src/ui/console/ConsoleSemantics.cpp
+    src/ui/console/ValueText.cpp
     src/ui/DimOverlay.cpp
     src/ui/HardwareInsertEditor.cpp
     src/ui/ImportTargetPicker.cpp

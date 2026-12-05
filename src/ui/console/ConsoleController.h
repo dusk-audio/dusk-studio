@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ConsoleModel.h"
+#include "ConsoleParameters.h"
 #include "../../engine/Transport.h"
 #include "../../foundation/MessageThread.h"
 #include "../../session/AutomationRecorder.h"
@@ -45,7 +46,8 @@ struct Command
         setUserCompact, // flag
         setMixing,      // flag
         setTimelineShown, // flag
-        setControl      // strip, value = its track or bus, control, gesture, amount
+        setControl,     // strip, value = its track or bus, control, gesture, amount
+        setParameter    // parameter, amount: a control automation does not record
     };
 
     Kind kind;
@@ -58,6 +60,15 @@ struct Command
     // In the control's own units: dB, pan -1..1, or 1 and 0 for on and off. A
     // fader's begin carries the value the fader shows as the drag starts.
     float amount = 0.0f;
+    Parameter parameter;
+
+    static Command setParameterOf (Parameter parameter, float amount) noexcept
+    {
+        Command command { Kind::setParameter };
+        command.parameter = parameter;
+        command.amount = amount;
+        return command;
+    }
 
     static Command setControlOf (Strip strip, int index, AutomationParam control, Gesture gesture,
                                  float amount = 0.0f) noexcept

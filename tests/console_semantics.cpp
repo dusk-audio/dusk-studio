@@ -1,0 +1,248 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "ui/console/ConsoleSemantics.h"
+
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+using namespace duskstudio;
+using namespace duskstudio::console;
+using Catch::Matchers::WithinAbs;
+
+namespace
+{
+struct Rig
+{
+    std::unique_ptr<Session> session = std::make_unique<Session>();
+    Transport transport;
+    ConsoleModel model;
+    ConsoleController controller { *session, model, transport, [] { return 48000.0; } };
+    ConsoleSemantics semantics { *session, model, controller };
+    std::vector<std::string> pressed, menus;
+
+    Rig()
+    {
+        SemanticsHooks hooks;
+        hooks.press = [this] (const std::string& id) { pressed.push_back (id); return true; };
+        hooks.showMenu = [this] (const std::string& id) { menus.push_back (id); return true; };
+        semantics.setHooks (std::move (hooks));
+    }
+
+    SemanticNode node (const std::string& title) const
+    {
+        const auto found = semantics.findByTitle (title);
+        INFO (title);
+        REQUIRE (found.has_value());
+        return *found;
+    }
+
+    ActionResult setText (const std::string& title, const std::string& text)
+    {
+        return semantics.perform (node (title).id, semantics.generation(), Action::setValueText, 0.0, text);
+    }
+
+    ActionResult act (const std::string& title, Action action, double value = 0.0)
+    {
+        return semantics.perform (node (title).id, semantics.generation(), action, value);
+    }
+};
+} // namespace
+
+TEST_CASE ("Console semantics: every strip on every page has its controls, by stable id and title",
+           "[console][semantics]")
+{
+    Rig rig;
+    const auto nodes = rig.semantics.nodes();
+    std::set<std::string> ids, titles;
+    for (const auto& node : nodes)
+    {
+        CHECK (ids.insert (node.id).second);
+        titles.insert (node.title);
+        CHECK_FALSE (node.help.empty());
+        CHECK (node.bounds.isEmpty());
+    }
+    for (int track = 1; track <= SessionLayout::kNumTracks; ++track)
+    {
+        const auto tn = "Track " + std::to_string (track);
+        CHECK (ids.count ("track." + std::to_string (track - 1) + ".fader") == 1);
+        for (const auto* suffix : { "", " fader", " pan", " mute", " solo", " record arm", " input monitor",
+                                    " print effects on record", " high-pass filter frequency",
+                                    " low-pass filter frequency", " high-pass filter enable",
+                                    " low-pass filter enable", " insert slot", " Digital EQ", " E-Type EQ",
+                                    " G-Type EQ", " HF gain", " HM frequency", " LM Q", " LF gain",
+                                    " LF shape", " HF shape", " EQ enable / type", " peak reduction",
+                                    " phase invert", " bus 1 assign", " bus 4 assign", " automation mode",
+                                    " name", " input and output" })
+        {
+            INFO (tn + suffix);
+            CHECK (titles.count (tn + suffix) == 1);
+        }
+        for (int aux = 1; aux <= 4; ++aux)
+            CHECK (titles.count (tn + " aux " + std::to_string (aux) + " send") == 1);
+    }
+    for (int bus = 1; bus <= SessionLayout::kNumBuses; ++bus)
+    {
+        const auto bn = "Bus " + std::to_string (bus);
+        for (const auto* suffix : { " EQ low shelf gain", " EQ mid bell gain", " EQ high shelf gain",
+                                    " high-pass filter frequency", " compressor threshold", " fader", " pan" })
+            CHECK (titles.count (bn + suffix) == 1);
+    }
+    for (int aux = 1; aux <= Session::kNumAuxLanes; ++aux)
+    {
+        const auto an = "Aux " + std::to_string (aux);
+        for (const auto* suffix : { "", " return fader", " mute", " plugin slot 1" })
+            CHECK (titles.count (an + suffix) == 1);
+    }
+    CHECK (titles.count ("Master compressor threshold") == 1);
+    CHECK (titles.count ("Master fader") == 1);
+    CHECK (titles.count ("EQ enabled") > 0);
+    CHECK (titles.count ("Open EQ editor") > 0);
+}
+
+TEST_CASE ("Console semantics: values read as the strip shows them", "[console][semantics]")
+{
+    Rig rig;
+    auto& strip = rig.session->track (0).strip;
+    strip.faderDb.store (-4.2f);
+    strip.pan.store (-0.42f);
+    CHECK (rig.node ("Track 1 fader").valueText == "-4.2 dB");
+    CHECK (rig.node ("Track 1 pan").valueText == "L42");
+    CHECK (rig.node ("Track 1 high-pass filter frequency").valueText == "OFF");
+    CHECK (rig.node ("Track 1 aux 1 send").valueText == "OFF");
+    strip.faderDb.store (-95.0f);
+    CHECK (rig.node ("Track 1 fader").valueText == "-INF dB");
+
+    const auto fader = rig.node ("Track 1 fader");
+    CHECK (fader.role == Role::slider);
+    CHECK_THAT (fader.minimum, WithinAbs (ChannelStripParams::kFaderMinDb, 1.0e-6));
+    CHECK_THAT (fader.maximum, WithinAbs (ChannelStripParams::kFaderMaxDb, 1.0e-6));
+    CHECK_THAT (fader.step, WithinAbs (0.1, 1.0e-9));
+
+    strip.compMode.store (1);
+    CHECK (rig.node ("Track 1 FET ratio").valueText == "4:1");
+    CHECK (rig.node ("COMP - FET module").role == Role::group);
+
+    // Read replays the lane: the strip shows the value the audio runs, and its
+    // controls are locked.
+    rig.session->track (0).automationMode.store ((int) AutomationMode::Read);
+    strip.liveFaderDb.store (-6.0f);
+    CHECK (rig.node ("Track 1 fader").valueText == "-6.0 dB");
+    CHECK_FALSE (rig.node ("Track 1 fader").enabled);
+    CHECK (rig.node ("Track 1 automation mode").valueText == "Read");
+}
+
+TEST_CASE ("Console semantics: a level set from outside moves as a drag does", "[console][semantics]")
+{
+    Rig rig;
+    REQUIRE (rig.setText ("Track 1 fader", "-4.2") == ActionResult::done);
+    CHECK_THAT (rig.session->track (0).strip.faderDb.load(), WithinAbs (-4.2, 1.0e-5));
+    REQUIRE (rig.setText ("Track 1 fader", "-INF") == ActionResult::done);
+    CHECK_THAT (rig.session->track (0).strip.faderDb.load(), WithinAbs (ChannelStripParams::kFaderMinDb, 1.0e-5));
+    CHECK_FALSE (rig.session->track (0).strip.faderTouched.load());
+
+    // The begin anchors a fader group, so the other member moves with it.
+    rig.session->track (0).strip.faderDb.store (0.0f);
+    rig.session->track (0).strip.faderGroupId.store (1);
+    rig.session->track (1).strip.faderGroupId.store (1);
+    rig.session->track (1).strip.faderDb.store (-10.0f);
+    REQUIRE (rig.act ("Track 1 fader", Action::setValue, -3.0) == ActionResult::done);
+    CHECK_THAT (rig.session->track (1).strip.faderDb.load(), WithinAbs (-13.0, 1.0e-4));
+
+    REQUIRE (rig.setText ("Track 1 pan", "R42") == ActionResult::done);
+    CHECK_THAT (rig.session->track (0).strip.pan.load(), WithinAbs (0.42, 1.0e-5));
+    REQUIRE (rig.setText ("Track 1 aux 1 send", "+3 dB") == ActionResult::done);
+    CHECK_THAT (rig.session->track (0).strip.auxSendDb[0].load(), WithinAbs (3.0, 1.0e-5));
+    REQUIRE (rig.setText ("Track 1 aux 1 send", "-60") == ActionResult::done);
+    CHECK_THAT (rig.session->track (0).strip.auxSendDb[0].load(), WithinAbs (ChannelStripParams::kAuxSendOffDb, 1.0e-5));
+
+    REQUIRE (rig.act ("Track 2 mute", Action::toggle) == ActionResult::done);
+    CHECK (rig.session->track (1).strip.mute.load());
+    REQUIRE (rig.act ("Track 2 fader", Action::increment) == ActionResult::done);
+}
+
+TEST_CASE ("Console semantics: EQ, filters, the compressor and switches write as the strip does",
+           "[console][semantics]")
+{
+    Rig rig;
+    auto& strip = rig.session->track (2).strip;
+    REQUIRE (rig.setText ("Track 3 high-pass filter frequency", "150") == ActionResult::done);
+    CHECK_THAT (strip.hpfFreq.load(), WithinAbs (150.0, 1.0e-4));
+    CHECK (strip.hpfEnabled.load());
+    CHECK (strip.eqEnabled.load());
+    REQUIRE (rig.setText ("Track 3 high-pass filter frequency", "OFF") == ActionResult::done);
+    CHECK_FALSE (strip.hpfEnabled.load());
+    CHECK (rig.node ("Track 3 high-pass filter frequency").valueText == "OFF");
+    REQUIRE (rig.setText ("Track 3 low-pass filter frequency", "8k") == ActionResult::done);
+    CHECK_THAT (strip.lpfFreq.load(), WithinAbs (8000.0, 1.0e-3));
+
+    REQUIRE (rig.setText ("Track 3 HM gain", "+4") == ActionResult::done);
+    CHECK_THAT (strip.hmGainDb.load(), WithinAbs (4.0, 1.0e-5));
+    REQUIRE (rig.act ("Track 3 LF shape", Action::toggle) == ActionResult::done);
+    CHECK (strip.eqLfBell.load());
+    CHECK (rig.node ("Track 3 LF shape").valueText == "Bell");
+    REQUIRE (rig.act ("Track 3 Digital EQ", Action::press) == ActionResult::done);
+    CHECK (strip.eqMode() == ChannelStripParams::EqMode::Digital);
+    CHECK (rig.node ("Track 3 Digital EQ").checked == true);
+
+    strip.compMode.store (1);
+    REQUIRE_FALSE (strip.compEnabled.load());
+    REQUIRE (rig.setText ("Track 3 FET ratio", "8:1") == ActionResult::done);
+    CHECK_THAT (strip.comp.get (CompParamId::FetRatio), WithinAbs (1.0, 1.0e-6));
+    CHECK (strip.compEnabled.load());
+
+    REQUIRE (rig.act ("Track 3 bus 2 assign", Action::press) == ActionResult::done);
+    CHECK (strip.busAssign[1].load());
+    REQUIRE (rig.act ("Track 3 phase invert", Action::toggle) == ActionResult::done);
+    CHECK (strip.phaseInvert.load());
+    REQUIRE (rig.setText ("Track 3 automation mode", "write") == ActionResult::done);
+    CHECK (rig.session->track (2).automationMode.load() == (int) AutomationMode::Write);
+
+    REQUIRE (rig.setText ("Bus 1 EQ low shelf gain", "3") == ActionResult::done);
+    CHECK_THAT (rig.session->bus (0).strip.eqLfGainDb.load(), WithinAbs (3.0, 1.0e-5));
+    REQUIRE (rig.act ("Bus 1 solo", Action::toggle) == ActionResult::done);
+    CHECK (rig.session->bus (0).strip.solo.load());
+    REQUIRE (rig.setText ("Aux 2 return fader", "-6") == ActionResult::done);
+    CHECK_THAT (rig.session->auxLane (1).params.returnLevelDb.load(), WithinAbs (-6.0, 1.0e-5));
+}
+
+TEST_CASE ("Console semantics: stale, locked, covered and read-only controls refuse", "[console][semantics]")
+{
+    Rig rig;
+    const auto fader = rig.node ("Track 1 fader");
+    const auto generation = rig.semantics.generation();
+    rig.semantics.newWindow();
+    CHECK (rig.semantics.perform (fader.id, generation, Action::setValue, -3.0) == ActionResult::staleGeneration);
+    CHECK_THAT (rig.session->track (0).strip.faderDb.load(), WithinAbs (0.0, 1.0e-6));
+
+    rig.semantics.setBlocked (true);
+    CHECK (rig.act ("Track 1 fader", Action::setValue, -3.0) == ActionResult::blocked);
+    rig.semantics.setBlocked (false);
+
+    rig.session->track (0).automationMode.store ((int) AutomationMode::Read);
+    CHECK (rig.act ("Track 1 fader", Action::setValue, -3.0) == ActionResult::disabled);
+    CHECK (rig.act ("Track 1 level", Action::setValue, -3.0) == ActionResult::unsupported);
+    CHECK (rig.setText ("Track 2 pan", "left") == ActionResult::badValue);
+    CHECK (rig.semantics.perform ("track.99.fader", rig.semantics.generation(), Action::setValue)
+           == ActionResult::unknownNode);
+    CHECK_THAT (rig.session->track (0).strip.faderDb.load(), WithinAbs (0.0, 1.0e-6));
+}
+
+TEST_CASE ("Console semantics: presses, menus and focus reach the view and the controller", "[console][semantics]")
+{
+    Rig rig;
+    CHECK (rig.act ("Track 5 record arm", Action::press) == ActionResult::done);
+    CHECK (rig.act ("Track 5 insert slot", Action::press) == ActionResult::done);
+    CHECK (rig.act ("Track 5 fader", Action::showMenu) == ActionResult::done);
+    CHECK (rig.pressed == std::vector<std::string> { "track.4.arm", "track.4.insert" });
+    CHECK (rig.menus == std::vector<std::string> { "track.4.fader" });
+
+    CHECK (rig.act ("Track 12 pan", Action::focus) == ActionResult::done);
+    CHECK (rig.model.focusedStrip() == 11);
+
+    rig.semantics.setFrameBounds ({ { "track.11.pan", Rect { 10, 20, 30, 40 } } });
+    CHECK (rig.node ("Track 12 pan").bounds == Rect { 10, 20, 30, 40 });
+    CHECK (rig.node ("Track 13 pan").bounds.isEmpty());
+}

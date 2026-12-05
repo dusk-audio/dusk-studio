@@ -95,6 +95,9 @@ void ConsoleController::execute (const Command& command)
         case Command::Kind::setTimelineShown:
             model.timelineShown = command.flag;
             break;
+        case Command::Kind::setParameter:
+            applyParameter (session, command.parameter, command.amount);
+            break;
         case Command::Kind::setControl:
             setControl (command);
             break;

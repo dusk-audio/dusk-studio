@@ -1,0 +1,299 @@
+#include "ConsoleParameters.h"
+
+#if DUSKSTUDIO_HAS_DUSK_DSP
+ #include "../../session/ChannelDigitalControls.h"
+#endif
+
+#include <cmath>
+
+namespace duskstudio::console
+{
+namespace
+{
+constexpr auto kRelaxed = std::memory_order_relaxed;
+using EqFreq = ChannelStripParams::EqFreq;
+using Kind = Parameter::Kind;
+
+constexpr EqFreq kBandFreqs[4] { EqFreq::Hf, EqFreq::Hm, EqFreq::Lm, EqFreq::Lf };
+
+template <typename Strip>
+auto bandGain (Strip& strip, int band) noexcept -> decltype (&strip.hfGainDb)
+{
+    switch (band)
+    {
+        case 0: return &strip.hfGainDb;
+        case 1: return &strip.hmGainDb;
+        case 2: return &strip.lmGainDb;
+        case 3: return &strip.lfGainDb;
+        default: return nullptr;
+    }
+}
+
+template <typename Strip>
+auto bandQ (Strip& strip, int band) noexcept -> decltype (&strip.hmQ)
+{
+    return band == 1 ? &strip.hmQ : band == 2 ? &strip.lmQ : nullptr;
+}
+
+template <typename Bus>
+auto busBandGain (Bus& bus, int band) noexcept -> decltype (&bus.eqLfGainDb)
+{
+    return band == 0 ? &bus.eqLfGainDb : band == 1 ? &bus.eqMidGainDb : band == 2 ? &bus.eqHfGainDb : nullptr;
+}
+
+bool validCompParam (int sub) noexcept
+{
+    return sub >= 0 && sub < (int) kCompParamCount;
+}
+
+bool channelBell (const ChannelStripParams& strip, bool high) noexcept
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (strip.eqMode() == ChannelStripParams::EqMode::Digital)
+        return channelDigitalControls::shape (strip, high ? 6 : 1) != 0;
+   #endif
+    return (high ? strip.eqHfBell : strip.eqLfBell).load (kRelaxed);
+}
+
+void setChannelBell (ChannelStripParams& strip, bool high, bool bell) noexcept
+{
+    // The shelf/bell switch is the British one in every type: a Digital shape a
+    // session carried goes back to its default.
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    strip.digitalEq.values[(std::size_t) mqidx::shape (high ? 6 : 1)].store (ChannelDigitalEqState::kDefault, kRelaxed);
+   #endif
+    (high ? strip.eqHfBell : strip.eqLfBell).store (bell, kRelaxed);
+    strip.eqEnabled.store (true, std::memory_order_release);
+}
+} // namespace
+
+bool applyParameter (Session& session, const Parameter& p, float amount)
+{
+    if (! std::isfinite (amount)) return false;
+    const bool on = amount >= 0.5f;
+    const bool track = p.index >= 0 && p.index < SessionLayout::kNumTracks;
+    const bool bus = p.index >= 0 && p.index < SessionLayout::kNumBuses;
+    switch (p.kind)
+    {
+        case Kind::eqBandGain:
+            if (! track || bandGain (session.track (p.index).strip, p.sub) == nullptr) return false;
+            session.track (p.index).strip.moveEqBand (*bandGain (session.track (p.index).strip, p.sub), amount);
+            return true;
+        case Kind::eqBandFreq:
+            if (! track || p.sub < 0 || p.sub > 3) return false;
+            session.track (p.index).strip.moveEqFreq (kBandFreqs[p.sub], amount);
+            return true;
+        case Kind::eqBandQ:
+            if (! track || bandQ (session.track (p.index).strip, p.sub) == nullptr) return false;
+            session.track (p.index).strip.moveEqBand (*bandQ (session.track (p.index).strip, p.sub), amount);
+            return true;
+        case Kind::eqBandBell:
+            if (! track || (p.sub != 0 && p.sub != 3)) return false;
+            setChannelBell (session.track (p.index).strip, p.sub == 0, on);
+            return true;
+        case Kind::hpfFreq:
+        case Kind::lpfFreq:
+            if (! track) return false;
+            session.track (p.index).strip.moveEqFreq (p.kind == Kind::hpfFreq ? EqFreq::Hpf : EqFreq::Lpf, amount);
+            return true;
+        case Kind::hpfEnabled:
+        case Kind::lpfEnabled:
+        {
+            if (! track) return false;
+            auto& strip = session.track (p.index).strip;
+            (p.kind == Kind::hpfEnabled ? strip.hpfEnabled : strip.lpfEnabled).store (on, kRelaxed);
+            if (on) strip.eqEnabled.store (true, std::memory_order_release);
+            return true;
+        }
+        case Kind::eqEnabled:
+            if (! track) return false;
+            session.track (p.index).strip.eqEnabled.store (on, std::memory_order_release);
+            return true;
+        case Kind::eqType:
+        {
+            const int mode = (int) std::lround (amount);
+            if (! track || mode < 0 || mode > 2) return false;
+            session.track (p.index).strip.setEqMode ((ChannelStripParams::EqMode) mode);
+            return true;
+        }
+        case Kind::compEnabled:
+            if (! track) return false;
+            session.track (p.index).strip.compEnabled.store (on, kRelaxed);
+            return true;
+        case Kind::compParam:
+        {
+            if (! track || ! validCompParam (p.sub)) return false;
+            auto& strip = session.track (p.index).strip;
+            const auto id = (CompParamId) p.sub;
+            strip.comp.set (id, amount);
+            // Turning LIMIT off is not a request for the compressor.
+            if (id != CompParamId::OptoLimit || on) strip.armComp();
+            return true;
+        }
+        case Kind::inputMonitor:
+            if (! track) return false;
+            session.track (p.index).inputMonitor.store (on, kRelaxed);
+            return true;
+        case Kind::printEffects:
+            if (! track) return false;
+            session.track (p.index).printEffects.store (on, kRelaxed);
+            return true;
+        case Kind::phaseInvert:
+            if (! track) return false;
+            session.track (p.index).strip.phaseInvert.store (on, kRelaxed);
+            return true;
+        case Kind::busAssign:
+            if (! track || p.sub < 0 || p.sub >= ChannelStripParams::kNumBuses) return false;
+            session.track (p.index).strip.busAssign[(std::size_t) p.sub].store (on, kRelaxed);
+            return true;
+        case Kind::auxSendsEnabled:
+            if (! track) return false;
+            session.track (p.index).strip.auxSendsBypassed.store (! on, std::memory_order_release);
+            return true;
+        case Kind::automationMode:
+        {
+            const int mode = (int) std::lround (amount);
+            if (! track || mode < 0 || mode > 3) return false;
+            session.track (p.index).automationMode.store (mode, kRelaxed);
+            return true;
+        }
+
+        case Kind::busEqGain:
+            if (! bus || busBandGain (session.bus (p.index).strip, p.sub) == nullptr) return false;
+            session.bus (p.index).strip.moveEqGain (*busBandGain (session.bus (p.index).strip, p.sub), amount);
+            return true;
+        case Kind::busHpf:
+            if (! bus) return false;
+            session.bus (p.index).strip.moveHpf (amount);
+            return true;
+        case Kind::busEqEnabled:
+            if (! bus) return false;
+            session.bus (p.index).strip.eqEnabled.store (on, std::memory_order_release);
+            return true;
+        case Kind::busCompEnabled:
+            if (! bus) return false;
+            session.bus (p.index).strip.compEnabled.store (on, std::memory_order_release);
+            return true;
+        case Kind::busCompParam:
+        {
+            if (! bus || ! validCompParam (p.sub)) return false;
+            auto& strip = session.bus (p.index).strip;
+            strip.comp.set ((CompParamId) p.sub, amount);
+            if ((CompParamId) p.sub == CompParamId::BusThreshold)
+                strip.compEnabled.store (true, std::memory_order_release);
+            return true;
+        }
+        case Kind::busSolo:
+            if (! bus) return false;
+            session.bus (p.index).strip.solo.store (on, kRelaxed);
+            return true;
+        case Kind::busAutomationMode:
+        {
+            const int mode = (int) std::lround (amount);
+            if (! bus || mode < 0 || mode > 3) return false;
+            session.bus (p.index).strip.automationMode.store (mode, kRelaxed);
+            return true;
+        }
+
+        case Kind::masterCompEnabled:
+            session.master().compEnabled.store (on, kRelaxed);
+            return true;
+        case Kind::masterCompParam:
+            if (! validCompParam (p.sub)) return false;
+            session.master().comp.set ((CompParamId) p.sub, amount);
+            if ((CompParamId) p.sub == CompParamId::BusThreshold)
+                session.master().compEnabled.store (true, kRelaxed);
+            return true;
+        case Kind::masterEqEnabled:
+            session.master().eqEnabled.store (on, kRelaxed);
+            return true;
+        case Kind::masterMono:
+            session.master().monoSum.store (on, kRelaxed);
+            return true;
+        case Kind::masterAutomationMode:
+        {
+            const int mode = (int) std::lround (amount);
+            if (mode < 0 || mode > 3) return false;
+            session.master().automationMode.store (mode, kRelaxed);
+            return true;
+        }
+
+        case Kind::auxReturnLevel:
+            if (p.index < 0 || p.index >= Session::kNumAuxLanes) return false;
+            session.auxLane (p.index).params.returnLevelDb.store (amount, kRelaxed);
+            return true;
+        case Kind::auxMute:
+            if (p.index < 0 || p.index >= Session::kNumAuxLanes) return false;
+            session.auxLane (p.index).params.mute.store (on, kRelaxed);
+            return true;
+    }
+    return false;
+}
+
+float readParameter (const Session& session, const Parameter& p)
+{
+    const bool track = p.index >= 0 && p.index < SessionLayout::kNumTracks;
+    const bool bus = p.index >= 0 && p.index < SessionLayout::kNumBuses;
+    const auto flag = [] (bool v) { return v ? 1.0f : 0.0f; };
+    if (! track && p.kind <= Kind::automationMode) return 0.0f;
+    if (! bus && p.kind >= Kind::busEqGain && p.kind <= Kind::busAutomationMode) return 0.0f;
+    const auto& s = session;
+    switch (p.kind)
+    {
+        case Kind::eqBandGain:
+        {
+            const auto* gain = bandGain (s.track (p.index).strip, p.sub);
+            return gain != nullptr ? gain->load (kRelaxed) : 0.0f;
+        }
+        case Kind::eqBandFreq:
+            return p.sub >= 0 && p.sub < 4 ? s.track (p.index).strip.eqFreq (kBandFreqs[p.sub]).load (kRelaxed) : 0.0f;
+        case Kind::eqBandQ:
+        {
+            const auto* q = bandQ (s.track (p.index).strip, p.sub);
+            return q != nullptr ? q->load (kRelaxed) : 0.0f;
+        }
+        case Kind::eqBandBell: return flag (channelBell (s.track (p.index).strip, p.sub == 0));
+        case Kind::hpfFreq: return s.track (p.index).strip.hpfFreq.load (kRelaxed);
+        case Kind::lpfFreq: return s.track (p.index).strip.lpfFreq.load (kRelaxed);
+        case Kind::hpfEnabled: return flag (s.track (p.index).strip.hpfEnabled.load (kRelaxed));
+        case Kind::lpfEnabled: return flag (s.track (p.index).strip.lpfEnabled.load (kRelaxed));
+        case Kind::eqEnabled: return flag (s.track (p.index).strip.eqEnabled.load (kRelaxed));
+        case Kind::eqType: return (float) (int) s.track (p.index).strip.eqMode();
+        case Kind::compEnabled: return flag (s.track (p.index).strip.compEnabled.load (kRelaxed));
+        case Kind::compParam: return validCompParam (p.sub) ? s.track (p.index).strip.comp.get ((CompParamId) p.sub) : 0.0f;
+        case Kind::inputMonitor: return flag (s.track (p.index).inputMonitor.load (kRelaxed));
+        case Kind::printEffects: return flag (s.track (p.index).printEffects.load (kRelaxed));
+        case Kind::phaseInvert: return flag (s.track (p.index).strip.phaseInvert.load (kRelaxed));
+        case Kind::busAssign:
+            return p.sub >= 0 && p.sub < ChannelStripParams::kNumBuses
+                ? flag (s.track (p.index).strip.busAssign[(std::size_t) p.sub].load (kRelaxed)) : 0.0f;
+        case Kind::auxSendsEnabled: return flag (! s.track (p.index).strip.auxSendsBypassed.load (kRelaxed));
+        case Kind::automationMode: return (float) s.track (p.index).automationMode.load (kRelaxed);
+        case Kind::busEqGain:
+        {
+            const auto* gain = busBandGain (s.bus (p.index).strip, p.sub);
+            return gain != nullptr ? gain->load (kRelaxed) : 0.0f;
+        }
+        case Kind::busHpf:
+            return s.bus (p.index).strip.hpfEnabled.load (kRelaxed) ? s.bus (p.index).strip.hpfFreq.load (kRelaxed)
+                                                                    : BusParams::kHpfOffHz;
+        case Kind::busEqEnabled: return flag (s.bus (p.index).strip.eqEnabled.load (kRelaxed));
+        case Kind::busCompEnabled: return flag (s.bus (p.index).strip.compEnabled.load (kRelaxed));
+        case Kind::busCompParam: return validCompParam (p.sub) ? s.bus (p.index).strip.comp.get ((CompParamId) p.sub) : 0.0f;
+        case Kind::busSolo: return flag (s.bus (p.index).strip.solo.load (kRelaxed));
+        case Kind::busAutomationMode: return (float) s.bus (p.index).strip.automationMode.load (kRelaxed);
+        case Kind::masterCompEnabled: return flag (s.master().compEnabled.load (kRelaxed));
+        case Kind::masterCompParam: return validCompParam (p.sub) ? s.master().comp.get ((CompParamId) p.sub) : 0.0f;
+        case Kind::masterEqEnabled: return flag (s.master().eqEnabled.load (kRelaxed));
+        case Kind::masterMono: return flag (s.master().monoSum.load (kRelaxed));
+        case Kind::masterAutomationMode: return (float) s.master().automationMode.load (kRelaxed);
+        case Kind::auxReturnLevel:
+            return p.index >= 0 && p.index < Session::kNumAuxLanes
+                ? s.auxLane (p.index).params.returnLevelDb.load (kRelaxed) : 0.0f;
+        case Kind::auxMute:
+            return p.index >= 0 && p.index < Session::kNumAuxLanes
+                ? flag (s.auxLane (p.index).params.mute.load (kRelaxed)) : 0.0f;
+    }
+    return 0.0f;
+}
+} // namespace duskstudio::console
