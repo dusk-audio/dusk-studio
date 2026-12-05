@@ -85,23 +85,6 @@ void dismissMenu (const std::shared_ptr<OpenMenu>& menu)
     menu->dismiss();
 }
 
-#if DUSKSTUDIO_HAS_NATIVE_UI
-// A framework child takes two event-pump ticks to close, so a menu that goes away
-// leaves its window to finish closing on its own. The menu is gone for the user
-// already, so the window holds no shell key back meanwhile.
-void retire (std::unique_ptr<imgui::DuskPanelWindow> window)
-{
-    if (window == nullptr || ! window->isOpen())
-        return;
-    auto* closing = window.release();
-    imgui::DuskPanelWindow::Callbacks callbacks;
-    callbacks.closed = [closing] { dusk::callAsync ([closing] { delete closing; }); };
-    closing->setCallbacks (std::move (callbacks));
-    closing->setShellKeys (imgui::PanelShellKeys::all);
-    closing->close();
-}
-#endif
-
 // One open level of the menu. Under the native UI it is the stand-in that keeps the
 // menu in the modal stack - the dim, outside clicks, Escape, focus and the editors it
 // covers - while a native child over it draws the rows and takes their input. It
@@ -130,7 +113,7 @@ public:
     {
         *alive = false;
        #if DUSKSTUDIO_HAS_NATIVE_UI
-        retire (std::move (window));
+        imgui::DuskPanelWindow::retire (std::move (window));
        #endif
     }
 
@@ -143,7 +126,7 @@ public:
         {
             *alive = false;
             native = false;
-            retire (std::move (window));
+            imgui::DuskPanelWindow::retire (std::move (window));
         }
        #endif
     }

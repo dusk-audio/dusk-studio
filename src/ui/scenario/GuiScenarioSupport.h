@@ -186,4 +186,22 @@ std::optional<ScenarioResult> seedTapeRegion (GuiHost& host, ScenarioContext& ct
 bool writeBytes (const std::filesystem::path& path, std::size_t size, char fill);
 
 std::string joinedLines (const std::vector<std::string>& lines);
+
+// What the regress runner's driver does with the window system's own pointer and
+// keyboard, at x, y in the main window's pixels: "click" and "rclick" press the left
+// and right buttons, "key" taps a key by its X keysym name, "clip" puts the rest of
+// the line on the clipboard. A line on stderr is the whole protocol, as in
+// gui.mastering_real_list_picks.
+void requestRealInput (const std::string& kind, const std::vector<int>& at, const std::string& what);
+
+// Says where the window is on screen, then moves the driver's pointer onto `aim`;
+// where the window saw it land lines the driver's later presses up with the window,
+// wherever the compositor put it.
+void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
+                               std::function<std::vector<int>()> aim, int boundMs);
+
+// One real input, then a wait of up to boundMs for `done`. `where` is empty for a key.
+void pushRealInput (ScenarioContext& ctx, std::vector<Step>& steps, const std::string& kind,
+                    std::function<std::vector<int>()> where, const std::string& what,
+                    std::function<bool()> done, int boundMs);
 } // namespace duskstudio::scenario::gui

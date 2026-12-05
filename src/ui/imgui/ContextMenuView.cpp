@@ -1,11 +1,8 @@
 #include "ContextMenuView.h"
+#include "PanelMeasure.h"
 #include "PanelText.h"
 #include "../ContextMenuLayout.h"
 #include "../../foundation/Text.h"
-
-#ifndef DGL_NO_SHARED_RESOURCES
-# include "src/Resources.hpp"
-#endif
 
 #include <algorithm>
 #include <cfloat>
@@ -41,41 +38,6 @@ ImU32 rgba (unsigned int hex)
 ImU32 fromArgb (std::uint32_t argb)
 {
     return IM_COL32 ((argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff, (argb >> 24) & 0xff);
-}
-
-// The size has to be known before the window that would draw it exists, so the face
-// the view draws its rows in is loaded once more, outside any Dear ImGui context, to
-// measure with. Never freed: it lives for the process.
-ImFont* measuringFace()
-{
-   #ifndef DGL_NO_SHARED_RESOURCES
-    static ImFont* const face = []() -> ImFont*
-    {
-        auto* atlas = new ImFontAtlas();
-        ImFontConfig config;
-        config.FontDataOwnedByAtlas = false;
-        config.OversampleH = 1;
-        config.OversampleV = 1;
-        auto* font = atlas->AddFontFromMemoryTTF (const_cast<char*> (daf_resources::dejavusans_ttf),
-                                                  static_cast<int> (daf_resources::dejavusans_ttf_size),
-                                                  cm::kTextSize, &config, dw::textEntryGlyphRanges());
-        return font != nullptr && atlas->Build() ? font : nullptr;
-    }();
-    return face;
-   #else
-    return nullptr;
-   #endif
-}
-
-float textWidth (const std::string& text, float size)
-{
-    const auto shown = displayText (text);
-    if (auto* face = measuringFace())
-        return face->CalcTextSizeA (size, FLT_MAX, 0.0f, shown.c_str(), shown.c_str() + shown.size()).x;
-    std::size_t characters = 0;
-    for (const char c : shown)
-        if ((static_cast<unsigned char> (c) & 0xc0) != 0x80) ++characters;
-    return 0.62f * size * static_cast<float> (characters);
 }
 
 class ContextMenuViewImpl final : public DuskPanelView
@@ -283,11 +245,13 @@ ImVec2 contextMenuSize (const std::vector<dusk::MenuItem>& items)
 {
     float widest = 0.0f;
     for (const auto& entry : items)
-        if (entry.kind != dusk::MenuItem::Kind::separator)
-            widest = std::max (widest, textWidth (entry.kind == dusk::MenuItem::Kind::header
-                                                      ? dusk::text::toUpperCase (entry.text) : entry.text,
-                                                  entry.kind == dusk::MenuItem::Kind::header ? cm::kHeaderTextSize
-                                                                                             : cm::kTextSize));
+    {
+        if (entry.kind == dusk::MenuItem::Kind::separator)
+            continue;
+        const bool header = entry.kind == dusk::MenuItem::Kind::header;
+        widest = std::max (widest, measuredTextWidth (header ? dusk::text::toUpperCase (entry.text) : entry.text,
+                                                      header ? cm::kHeaderTextSize : cm::kTextSize));
+    }
     return ImVec2 (static_cast<float> (cm::width (items, static_cast<int> (std::ceil (widest)))),
                    static_cast<float> (cm::height (items)));
 }

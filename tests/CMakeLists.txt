@@ -513,14 +513,18 @@ endif()
 if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
     target_sources(dusk-studio-tests PRIVATE
         imgui_widget_kit.cpp
+        imgui_alert_view.cpp
         imgui_context_menu.cpp
         imgui_console_strip.cpp
         imgui_panel_controls.cpp
         imgui_panel_text.cpp
         imgui_panel_text_items.cpp
         startup_recent_dates.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/AlertLayout.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/AlertView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/ContextMenuView.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/console/ChannelStripView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelMeasure.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/DuskTheme.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelControls.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelText.cpp

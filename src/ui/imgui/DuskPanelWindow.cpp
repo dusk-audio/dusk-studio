@@ -774,6 +774,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         void onImGuiPrepareFrame() override
         {
             imguiContext = ImGui::GetCurrentContext();
+            routeClipboard();
+            if (std::exchange (clipboardRead, false))
+                ImGui::GetIO().ClearInputKeys();
             // The clock ran on through the frames not drawn, and a hover delay or a
             // fade would otherwise jump by all of it.
             drawingAfterGap = std::exchange (afterGap, false);
@@ -942,6 +945,37 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             return true;
         }
 
+        // The framework drops every key event while a paste waits for the X11 selection,
+        // the releases of Ctrl and V among them, so both would read held and Dear ImGui
+        // would repeat the paste until another key came. A paste lets go of every key on
+        // the next frame instead.
+        void routeClipboard()
+        {
+            auto& io = ImGui::GetIO();
+            if (io.GetClipboardTextFn == &readClipboard)
+                return;
+            frameworkRead = io.GetClipboardTextFn;
+            frameworkWrite = io.SetClipboardTextFn;
+            frameworkClipboard = io.ClipboardUserData;
+            io.GetClipboardTextFn = &readClipboard;
+            io.SetClipboardTextFn = &writeClipboard;
+            io.ClipboardUserData = this;
+        }
+
+        static const char* readClipboard (void* userData)
+        {
+            auto* widget = static_cast<PanelWidget*> (userData);
+            widget->clipboardRead = true;
+            return widget->frameworkRead != nullptr ? widget->frameworkRead (widget->frameworkClipboard) : nullptr;
+        }
+
+        static void writeClipboard (void* userData, const char* text)
+        {
+            auto* widget = static_cast<PanelWidget*> (userData);
+            if (widget->frameworkWrite != nullptr)
+                widget->frameworkWrite (widget->frameworkClipboard, text);
+        }
+
         void type (std::uint32_t character)
         {
             CharacterInputEvent input;
@@ -957,6 +991,10 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         bool holdNextFrame = false;
         std::chrono::steady_clock::time_point unseenSince;
         std::vector<unsigned int> keyReleases;
+        const char* (*frameworkRead) (void*) = nullptr;
+        void (*frameworkWrite) (void*, const char*) = nullptr;
+        void* frameworkClipboard = nullptr;
+        bool clipboardRead = false;
         DGL::MouseButton heldButton = DGL::kMouseButtonLeft;
         ImGuiMouseCursor appliedCursor = ImGuiMouseCursor_Arrow;
         std::chrono::steady_clock::time_point lastFrameAt;
@@ -1394,8 +1432,13 @@ bool DuskPanelWindow::open (std::uintptr_t nativeParent, Geometry geometry)
     impl->lastGeometry = geometry;
     impl->framesDrawn = 0;
     impl->shown = true;
-    if (! impl->host.open (nativeParent, { geometry.x, geometry.y, geometry.width,
-                                           geometry.height, geometry.scaleFactor }))
+    // A panel's action can open another panel from inside its own frame, and the new
+    // panel's widget makes its own Dear ImGui context current.
+    ImGuiContext* const caller = ImGui::GetCurrentContext();
+    const bool opened = impl->host.open (nativeParent, { geometry.x, geometry.y, geometry.width,
+                                                         geometry.height, geometry.scaleFactor });
+    ImGui::SetCurrentContext (caller);
+    if (! opened)
         return false;
 
     impl->startGeometryPolling();
@@ -1421,6 +1464,18 @@ void DuskPanelWindow::close()
 bool DuskPanelWindow::isOpen() const noexcept
 {
     return impl->host.isOpen();
+}
+
+void DuskPanelWindow::retire (std::unique_ptr<DuskPanelWindow> window)
+{
+    if (window == nullptr || ! window->isOpen())
+        return;
+    auto* closing = window.release();
+    Callbacks callbacks;
+    callbacks.closed = [closing] { dusk::callAsync ([closing] { delete closing; }); };
+    closing->setCallbacks (std::move (callbacks));
+    closing->setShellKeys (PanelShellKeys::all);
+    closing->close();
 }
 
 bool DuskPanelWindow::setShown (bool shown)

@@ -8,11 +8,9 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <memory>
@@ -1593,19 +1591,6 @@ const ScenarioRegistrar contextMenuKeys { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runContextMenuKeys (host, ctx); }
 } };
 
-// What the regress runner's driver does with the window system's own pointer and
-// keyboard, at x, y in the main window's pixels: "click" and "rclick" press the left
-// and right buttons, "key" taps a key by its X keysym name. A line on stderr is the
-// whole protocol, as in gui.mastering_real_list_picks.
-void requestInput (const std::string& kind, const std::vector<int>& at, const std::string& what)
-{
-    if (at.size() >= 2)
-        std::fprintf (stderr, "[real-input] %s %d %d %s\n", kind.c_str(), at[0], at[1], what.c_str());
-    else
-        std::fprintf (stderr, "[real-input] %s %s\n", kind.c_str(), what.c_str());
-    std::fflush (stderr);
-}
-
 // The track name menu and its Color submenu, opened, walked and closed with real
 // pointer and keyboard input, which reaches the native menu the way the user's does
 // - under X11 with a copy of each press for the window behind it - rather than
@@ -1649,62 +1634,15 @@ std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioCo
     };
     static constexpr int kBoundMs = 30000;
     auto steps = std::make_shared<std::vector<Step>>();
-    const auto input = [&host, &ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
-                                              std::string what, std::function<bool()> done)
-    {
-        steps->push_back ({ 300, [&ctx, kind, where, what]
-        {
-            const auto at = where ? where() : std::vector<int> {};
-            if (ctx.expect (! where || at.size() >= 2, "nothing to aim at to " + what))
-                requestInput (kind, at, what);
-        } });
-        steps->push_back ({ 0, [] {}, done, "the real input to " + what + " did not take", {}, kBoundMs });
-    };
+    const auto input = [&ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
+                                      std::string what, std::function<bool()> done)
+    { pushRealInput (ctx, *steps, kind, std::move (where), what, std::move (done), kBoundMs); };
     const auto name = [&host] { return host.tapeTrackNamePoint (0); };
     const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
 
-    // Where the window is on screen, then a move of the pointer onto the track name;
-    // where the window saw it lines the driver's clicks up, wherever the compositor
-    // put the window (see gui.mastering_real_list_picks).
-    auto aim = std::make_shared<std::vector<int>>();
-    auto landing = std::make_shared<std::pair<std::vector<int>, std::vector<int>>>();
-    auto since = std::make_shared<std::chrono::steady_clock::time_point>();
     steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && ! host.tapeTrackNamePoint (0).empty(); },
                         "the window did not go full screen with the track name on screen", {}, kBoundMs });
-    steps->push_back ({ 300, [&host, &ctx, aim, landing]
-    {
-        const auto bounds = host.mainWindowBounds();
-        *aim = host.tapeTrackNamePoint (0);
-        if (! ctx.expect (bounds.size() >= 4 && aim->size() >= 2, "the window or the track name has no place")) return;
-        landing->first = host.pointerInMainWindow();
-        landing->second.clear();
-        std::fprintf (stderr, "[real-input] window %d %d %d %d\n[real-input] move %d %d\n", bounds[0], bounds[1],
-                      bounds[2], bounds[3], (*aim)[0], (*aim)[1]);
-        std::fflush (stderr);
-    } });
-    steps->push_back ({ 0, [aim, landing]
-    {
-        std::fprintf (stderr, "[real-input] shift %d %d\n[real-input] move %d %d\n", landing->second[0] - (*aim)[0],
-                      landing->second[1] - (*aim)[1], (*aim)[0], (*aim)[1]);
-        std::fflush (stderr);
-    }, [&host, landing, since]
-    {
-        const auto seen = host.pointerInMainWindow();
-        const auto now = std::chrono::steady_clock::now();
-        if (seen.size() < 2 || (landing->second.empty() && seen == landing->first)) return false;
-        if (seen != landing->second)
-        {
-            landing->second = seen;
-            *since = now;
-            return false;
-        }
-        return now - *since >= std::chrono::milliseconds (300);
-    }, "the driver's first move never reached the window", {}, kBoundMs });
-    steps->push_back ({ 300, [] {}, [&host, aim]
-    {
-        const auto seen = host.pointerInMainWindow();
-        return seen.size() >= 2 && std::abs (seen[0] - (*aim)[0]) <= 1 && std::abs (seen[1] - (*aim)[1]) <= 1;
-    }, "the driver's pointer could not be lined up with the window", {}, kBoundMs });
+    pushRealPointerAlignment (host, ctx, *steps, name, kBoundMs);
 
     input ("rclick", name, "open the track name menu", menuUp);
     input ("click", row ("Color"), "open the Color submenu", submenuUp);
@@ -1714,10 +1652,10 @@ std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioCo
     input ("key", {}, "Escape", [&host] { return host.modalStackEmpty(); });
     input ("rclick", name, "open the track name menu a third time", menuUp);
     for (const auto* key : { "Up", "Up" })
-        steps->push_back ({ 300, [key] { requestInput ("key", {}, key); } });
+        steps->push_back ({ 300, [key] { requestRealInput ("key", {}, key); } });
     input ("key", {}, "Return", submenuUp);
     for (const auto* key : { "Down", "Down" })
-        steps->push_back ({ 300, [key] { requestInput ("key", {}, key); } });
+        steps->push_back ({ 300, [key] { requestRealInput ("key", {}, key); } });
     input ("key", {}, "Return",
            [&host, regionColour] { return regionColour() == 0xffd09060u && host.modalStackEmpty(); });
     input ("rclick", name, "open the track name menu once more", menuUp);

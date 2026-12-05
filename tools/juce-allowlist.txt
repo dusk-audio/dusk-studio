@@ -73,8 +73,8 @@ src/ui/CursorOverlay.h	13
 src/ui/DimOverlay.cpp	4
 src/ui/DimOverlay.h	6
 src/ui/DpImportDialog.h	46
-src/ui/DuskAlerts.cpp	96
-src/ui/DuskAlerts.h	19
+src/ui/DuskAlerts.cpp	59
+src/ui/DuskAlerts.h	18
 src/ui/DuskComboBox.cpp	190
 src/ui/DuskComboBox.h	5
 src/ui/DuskContextMenu.cpp	34

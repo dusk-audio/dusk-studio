@@ -226,6 +226,14 @@ leg_native_context_menu() {
     native_session_run scripts/regress/native-context-menu.sh "$APP_BIN"
 }
 
+# A confirm, a decision and a text input answered with the compositor's own pointer
+# and keyboard, under native Wayland and under X11 through Xwayland, with Ctrl+V
+# pasting from the session's clipboard.
+leg_native_alerts() {
+    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland wl-copy || return $?
+    native_session_run scripts/regress/native-alerts.sh "$APP_BIN"
+}
+
 # The Windows runner refuses a GUI catalog of any size but the one lib.ps1
 # names, and only a package run reaches that phase, so a source run holds the
 # number to the registry this build lists.
@@ -721,12 +729,14 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_skip "native-gui-scenarios" "source-only native Wayland opt-in"
                 regress_skip "native-mastering-lists" "source-only native Wayland opt-in"
                 regress_skip "native-context-menu" "source-only native Wayland opt-in"
+                regress_skip "native-alerts" "source-only native Wayland opt-in"
             else
                 regress_leg "native-wayland-embedding" leg_native_wayland_embedding
                 regress_leg "native-window-activation" leg_native_window_activation
                 regress_leg "native-gui-scenarios" leg_native_gui_scenarios
                 regress_leg "native-mastering-lists" leg_native_mastering_lists
                 regress_leg "native-context-menu" leg_native_context_menu
+                regress_leg "native-alerts" leg_native_alerts
             fi
             regress_scenarios_run "$APP_BIN" --gui
             if ((!PACKAGE_MODE)); then
@@ -761,7 +771,7 @@ else
     if ((RUN_SCENARIOS)); then
         missing_legs+=("${SCENARIO_LEG_NAMES[@]}")
         if ((GUI_SCENARIOS)); then
-            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu scenarios-gui gui-plugin-picker gui-settings-defaults)
+            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts scenarios-gui gui-plugin-picker gui-settings-defaults)
             ((PACKAGE_MODE)) || missing_legs+=(windows-gui-catalog)
         fi
         missing_legs+=(bb-idle-wakeups)

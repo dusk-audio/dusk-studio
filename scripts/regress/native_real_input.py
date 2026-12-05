@@ -1,12 +1,14 @@
-"""Open, walk and close a context menu with the compositor's own pointer and keyboard.
+"""Run in-app cases that ask for the compositor's own pointer and keyboard.
 
-The in-app case gui.context_menu_real_picks says what to do on stderr, in the main
-window's pixels: "[real-input] click <x> <y> <what>" and "rclick" press the left and
-the right button there, "[real-input] key <name>" taps a key, and "window" / "move" /
-"shift" line the pointer up with the window as in native_mastering_lists.py. This
-driver makes each through the private GNOME session's RemoteDesktop, so a press and
-a key reach the app the way the user's do: under native Wayland, and under X11
-through Xwayland, one app run each.
+A case such as gui.context_menu_real_picks or gui.alert_real_picks says what to do on
+stderr, in the main window's pixels: "[real-input] click <x> <y> <what>" and "rclick"
+press the left and the right button there, "[real-input] key <name>" taps a key by its
+keysym name, with "ctrl+" for the Control key held, "type <text>" taps one key for each
+letter, digit or space, "clip <text>" puts the text on the session's clipboard from
+outside the app, and "window" / "move" / "shift" line the pointer up with the window as
+in native_mastering_lists.py. This driver makes each through the private GNOME
+session's RemoteDesktop, so a press and a key reach the app the way the user's do:
+under native Wayland, and under X11 through Xwayland, one app run each.
 """
 
 import os
@@ -18,9 +20,9 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gnome_file_drop import Desktop, Failure
 
-CASE = "gui.context_menu_real_picks"
-KEYSYMS = {"Escape": 0xff1b, "Up": 0xff52, "Down": 0xff54, "Return": 0xff0d}
+KEYSYMS = {"Escape": 0xff1b, "Up": 0xff52, "Down": 0xff54, "Return": 0xff0d, "Tab": 0xff09, "space": 0x20}
 SHIFT_L = 0xffe1
+CONTROL_L = 0xffe3
 BUTTONS = {"click": 272, "rclick": 273}
 
 
@@ -32,7 +34,26 @@ def press(desktop, x, y, button):
     time.sleep(0.3)
 
 
-def run_backend(desktop, binary, work, backend):
+def keysym(name):
+    if name in KEYSYMS:
+        return KEYSYMS[name]
+    if len(name) == 1 and (name.isdigit() or "a" <= name <= "z"):
+        return ord(name)
+    raise Failure("no keysym for " + repr(name))
+
+
+def tap(desktop, name):
+    if name.startswith("ctrl+"):
+        desktop.tap(keysym(name[len("ctrl+"):]), CONTROL_L)
+    else:
+        desktop.tap(keysym(name))
+
+
+def clip(text):
+    subprocess.run(["wl-copy", "--", text], check=True, timeout=10)
+
+
+def run_backend(desktop, binary, work, backend, cases):
     root = Path(__file__).resolve().parents[2]
     base = work / backend
     config, music = base / "config", base / "music"
@@ -40,7 +61,7 @@ def run_backend(desktop, binary, work, backend):
     music.mkdir()
     (config / "app-config.properties").write_text("scan_plugins_on_startup=0\n")
     env = dict(os.environ, DUSKSTUDIO_CONFIG_DIR=str(config), DUSKSTUDIO_MUSIC_DIR=str(music),
-               DUSKSTUDIO_REAL_INPUT_DRIVER=backend, DUSKSTUDIO_RUN_SCENARIOS="gui:" + CASE,
+               DUSKSTUDIO_REAL_INPUT_DRIVER=backend, DUSKSTUDIO_RUN_SCENARIOS="gui:" + ",".join(cases),
                DUSKSTUDIO_FIXTURE_DIR=str(root / "build-tests") + ":" + str(root / "tests/fixtures"))
     if backend == "wayland":
         env["DUSKSTUDIO_NATIVE_WAYLAND"] = "1"
@@ -81,8 +102,18 @@ def run_backend(desktop, binary, work, backend):
                         inputs += 1
                     elif words[1] == "key":
                         print(f"{backend}: key {words[2]}", flush=True)
-                        desktop.tap(KEYSYMS[words[2]])
+                        tap(desktop, words[2])
                         inputs += 1
+                    elif words[1] == "type":
+                        text = line.split(" ", 2)[2]
+                        print(f"{backend}: type {text}", flush=True)
+                        for character in text:
+                            tap(desktop, "space" if character == " " else character)
+                        inputs += 1
+                    elif words[1] == "clip":
+                        text = line.split(" ", 2)[2]
+                        print(f"{backend}: clip {text}", flush=True)
+                        clip(text)
                 time.sleep(0.05)
         finally:
             if app.poll() is None:
@@ -91,36 +122,38 @@ def run_backend(desktop, binary, work, backend):
     output = out_path.read_text(errors="replace")
     errors_text = err_path.read_text(errors="replace")
     for line in output.splitlines():
-        if CASE in line or line.startswith("       "):
+        if any(case in line for case in cases) or line.startswith("       "):
             print(f"{backend}: {line}", flush=True)
     if app.returncode != 0:
         raise Failure(f"{backend}: the app exited with status {app.returncode}")
     if backend == "wayland" and "using the native Wayland display" not in errors_text:
         raise Failure("the app did not use native Wayland")
-    if "[PASS] " + CASE not in output:
-        raise Failure(f"{backend}: {CASE} did not pass after {inputs} real inputs")
+    failed = [case for case in cases if "[PASS] " + case not in output]
+    if failed:
+        raise Failure(f"{backend}: {', '.join(failed)} did not pass after {inputs} real inputs")
 
 
-def drive(binary, work):
+def drive(binary, work, cases):
     desktop = Desktop()
     # The session's fresh virtual keyboard drops its first key.
     desktop.tap(SHIFT_L)
     failures = []
     for backend in ("wayland", "x11"):
         try:
-            run_backend(desktop, binary, work, backend)
+            run_backend(desktop, binary, work, backend, cases)
         except Failure as error:
             failures.append(str(error))
+    subprocess.run(["wl-copy", "--clear"], check=False, timeout=10)
     if failures:
         raise Failure("; ".join(failures))
-    print("Real input opened, walked and closed the context menu under native Wayland and X11", flush=True)
+    print("Real input passed " + ", ".join(cases) + " under native Wayland and X11", flush=True)
 
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 4 or sys.argv[1] != "drive":
-            raise Failure("usage: native_context_menu.py drive <app> <work>")
-        drive(sys.argv[2], Path(sys.argv[3]))
-    except (Failure, OSError, subprocess.TimeoutExpired) as error:
-        print("FAIL native context menu: " + str(error), flush=True)
+        if len(sys.argv) < 5 or sys.argv[1] != "drive":
+            raise Failure("usage: native_real_input.py drive <app> <work> <case>...")
+        drive(sys.argv[2], Path(sys.argv[3]), sys.argv[4:])
+    except (Failure, OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+        print("FAIL native real input: " + str(error), flush=True)
         sys.exit(1)

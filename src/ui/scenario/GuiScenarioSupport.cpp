@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -19,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace duskstudio::scenario::gui
@@ -501,5 +503,75 @@ std::string joinedLines (const std::vector<std::string>& lines)
     std::string text;
     for (const auto& line : lines) text += (text.empty() ? "" : " | ") + line;
     return text;
+}
+} // namespace duskstudio::scenario::gui
+
+namespace duskstudio::scenario::gui
+{
+void requestRealInput (const std::string& kind, const std::vector<int>& at, const std::string& what)
+{
+    if (at.size() >= 2)
+        std::fprintf (stderr, "[real-input] %s %d %d %s\n", kind.c_str(), at[0], at[1], what.c_str());
+    else
+        std::fprintf (stderr, "[real-input] %s %s\n", kind.c_str(), what.c_str());
+    std::fflush (stderr);
+}
+
+void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
+                               std::function<std::vector<int>()> aimAt, int boundMs)
+{
+    auto aim = std::make_shared<std::vector<int>>();
+    auto landing = std::make_shared<std::pair<std::vector<int>, std::vector<int>>>();
+    auto since = std::make_shared<std::chrono::steady_clock::time_point>();
+    auto ready = std::make_shared<bool> (false);
+    steps.push_back ({ 300, [&host, &ctx, aimAt, aim, landing, ready]
+    {
+        const auto bounds = host.mainWindowBounds();
+        *aim = aimAt();
+        *ready = bounds.size() >= 4 && aim->size() >= 2;
+        if (! ctx.expect (*ready, "the window or the place to aim at has no place"))
+            return;
+        landing->first = host.pointerInMainWindow();
+        landing->second.clear();
+        std::fprintf (stderr, "[real-input] window %d %d %d %d\n[real-input] move %d %d\n", bounds[0], bounds[1],
+                      bounds[2], bounds[3], (*aim)[0], (*aim)[1]);
+        std::fflush (stderr);
+    } });
+    steps.push_back ({ 0, [aim, landing]
+    {
+        std::fprintf (stderr, "[real-input] shift %d %d\n[real-input] move %d %d\n", landing->second[0] - (*aim)[0],
+                      landing->second[1] - (*aim)[1], (*aim)[0], (*aim)[1]);
+        std::fflush (stderr);
+    }, [&host, landing, since, ready]
+    {
+        const auto seen = host.pointerInMainWindow();
+        const auto now = std::chrono::steady_clock::now();
+        if (! *ready || seen.size() < 2 || (landing->second.empty() && seen == landing->first)) return false;
+        if (seen != landing->second)
+        {
+            landing->second = seen;
+            *since = now;
+            return false;
+        }
+        return now - *since >= std::chrono::milliseconds (300);
+    }, "the driver's first move never reached the window", {}, boundMs });
+    steps.push_back ({ 300, [] {}, [&host, aim]
+    {
+        const auto seen = host.pointerInMainWindow();
+        return seen.size() >= 2 && std::abs (seen[0] - (*aim)[0]) <= 1 && std::abs (seen[1] - (*aim)[1]) <= 1;
+    }, "the driver's pointer could not be lined up with the window", {}, boundMs });
+}
+
+void pushRealInput (ScenarioContext& ctx, std::vector<Step>& steps, const std::string& kind,
+                    std::function<std::vector<int>()> where, const std::string& what,
+                    std::function<bool()> done, int boundMs)
+{
+    steps.push_back ({ 300, [&ctx, kind, where, what]
+    {
+        const auto at = where ? where() : std::vector<int> {};
+        if (ctx.expect (! where || at.size() >= 2, "nothing to aim at to " + what))
+            requestRealInput (kind, at, what);
+    } });
+    steps.push_back ({ 0, [] {}, std::move (done), "the real input to " + what + " did not take", {}, boundMs });
 }
 } // namespace duskstudio::scenario::gui

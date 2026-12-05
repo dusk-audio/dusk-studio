@@ -294,6 +294,11 @@ public:
     void close();
     bool isOpen() const noexcept;
 
+    // Closes a window whose panel is already gone for the user and deletes it once the
+    // close completes, which takes a framework child two event-pump ticks. Meanwhile it
+    // holds no shell key back.
+    static void retire (std::unique_ptr<DuskPanelWindow> window);
+
     // Hides or shows the open window without closing it, as a stage switch or a JUCE
     // modal over it wants: its graphics, fonts and view keep their state, and showing
     // it draws a frame at once. A hidden window draws nothing.

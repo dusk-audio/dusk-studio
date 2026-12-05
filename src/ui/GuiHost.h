@@ -251,6 +251,11 @@ public:
     // The middle of the open menu's row reading `text`, x then y in the main window's
     // pixels; empty when it has none that can be picked.
     virtual std::vector<int> contextMenuItemPoint (const std::string& text) const = 0;
+    // True while the top modal is an alert drawn by its native view.
+    virtual bool alertNative() const = 0;
+    // The middle of the top alert's button by its label, or of its text field
+    // ("##field"), x then y in the main window's pixels; empty when it has none.
+    virtual std::vector<int> alertControlPoint (const std::string& control) const = 0;
     // What Settings > Quickstart would hand to the desktop; empty when absent.
     virtual std::filesystem::path quickstartDocument() const = 0;
     // The directory the running executable sits in; empty if the platform would not say.

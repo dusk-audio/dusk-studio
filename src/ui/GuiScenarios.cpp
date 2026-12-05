@@ -926,6 +926,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         if (owner.masteringView != nullptr && owner.masteringView->panelKeyForScenario (description))
             return true;
+        if (alertKeyForScenario (description, text))
+            return true;
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (owner.pianoRollShowing() && owner.pianoRoll->capturesKeyboard()
             && owner.pianoRollWindow->hasKeyboardForScenario())
@@ -1355,6 +1357,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickModalButton (const std::string& label) override
     {
+        if (clickAlertButtonForScenario (label)) return true;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || stack.back()->getBody() == nullptr) return false;
         for (auto* child : stack.back()->getBody()->getChildren())
@@ -1786,6 +1789,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         int x = 0, y = 0;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || ! contextMenuItemPointForScenario (text, x, y)) return {};
+        auto* body = stack.back()->getBody();
+        const auto at = owner.getTopLevelComponent()->getLocalPoint (body, body->getLocalBounds().getTopLeft().translated (x, y));
+        return { at.x, at.y };
+    }
+
+    bool alertNative() const override { return alertNativeForScenario(); }
+    std::vector<int> alertControlPoint (const std::string& control) const override
+    {
+        int x = 0, y = 0;
+        const auto& stack = EmbeddedModal::activeModalStack();
+        if (stack.empty() || ! alertControlPointForScenario (control, x, y)) return {};
         auto* body = stack.back()->getBody();
         const auto at = owner.getTopLevelComponent()->getLocalPoint (body, body->getLocalBounds().getTopLeft().translated (x, y));
         return { at.x, at.y };
@@ -3094,6 +3108,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool focusModalTextInput() override
     {
+        if (focusAlertTextInputForScenario()) return true;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || stack.back()->getBody() == nullptr) return false;
         for (auto* child : stack.back()->getBody()->getChildren())

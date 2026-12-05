@@ -822,7 +822,9 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/AudioDeviceSelector.cpp
         src/ui/imgui/AudioSettingsView.cpp
         src/ui/imgui/CompEditorHost.cpp
+        src/ui/imgui/AlertView.cpp
         src/ui/imgui/ContextMenuView.cpp
+        src/ui/imgui/PanelMeasure.cpp
         src/ui/imgui/MasteringCompView.cpp
         src/ui/imgui/MasteringEqView.cpp
         src/ui/imgui/BuiltinLaneView.cpp
@@ -1055,6 +1057,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/AnalogVuMeter.cpp
     src/ui/AppConfig.cpp
     src/ui/AuxLaneComponent.cpp
+    src/ui/AlertLayout.cpp
     src/ui/DuskAlerts.cpp
     src/ui/DuskComboBox.cpp
     src/ui/DuskContextMenu.cpp
@@ -1076,6 +1079,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/ImportTargetPicker.cpp
     src/ui/GuiScenarios.cpp
     src/ui/scenario/GuiScenarioSupport.cpp
+    src/ui/scenario/cases/gui_alerts.cpp
     src/ui/scenario/cases/gui_audio_editor.cpp
     src/ui/scenario/cases/gui_audio_editor_keys.cpp
     src/ui/scenario/cases/gui_audio_takes.cpp

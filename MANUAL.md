@@ -2704,6 +2704,18 @@ A right-click menu or a menu-bar menu takes these keys while it is open. The key
 
 A click outside a menu closes it. With a submenu open, the click closes the submenu and leaves its menu up.
 
+## Alerts
+
+An alert or a confirmation takes these keys while it is up. The keys every dialog lets through, listed under the notes below, still reach the window unless the alert decides what happens to your session.
+
+| Shortcut              | Action                                                                          |
+| --------------------- | ------------------------------------------------------------------------------- |
+| **Return**            | Press the button **Tab** moved to; otherwise **OK**, or the action on the right |
+| **Tab / Shift+Tab**   | Move between the buttons                                                        |
+| **Esc**               | Press the leftmost button, **OK** or **Cancel**                                 |
+
+A click outside the alert does what **Esc** does. An alert that asks you to choose between several actions, such as the unsaved-changes prompt, and a confirmation of something that cannot be undone, such as replacing a file, take neither **Esc** nor a click outside, and **Return** presses only a button **Tab** has moved to. A text prompt, such as a rename, opens with its text selected, so typing replaces it. Every key types into it, **Space** included, and **Cmd+C**, **Cmd+X** and **Cmd+V** copy, cut and paste. **Return** accepts what you typed, with any spaces at either end removed, and **Esc** cancels.
+
 ## Notes on shortcut design
 
 - Shortcuts that would conflict with a focused text field always defer to the text field. You can edit a track label or type into the BPM spinner without accidentally arming a track or starting playback. An open dropdown keeps its navigation keys too: Home and End highlight its first and last choices, and Enter selects the highlighted choice. Audio settings dropdowns also keep session shortcuts until the dropdown closes.

@@ -2217,20 +2217,20 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
         ctx.expect (host.renderRunning(), "the export did not start");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export");
     } });
-    steps->push_back ({ 150, [&host, &ctx, refused]
-    {
-        ctx.expect (host.clickContextMenuItem ("Save"), "the File menu has no Save");
-        refused ("Session not saved: finish or cancel the render first", "File > Save");
-    } });
+    steps->push_back ({ 150, [&host, &ctx]
+    { ctx.expect (host.clickContextMenuItem ("Save"), "the File menu has no Save"); } });
+    steps->push_back ({ 100, [refused]
+    { refused ("Session not saved: finish or cancel the render first", "File > Save"); } });
     steps->push_back ({ 50, [&host, other] { host.requestSessionSwitch (other); } });
     steps->push_back ({ 100, [&host, &ctx, refused]
     {
         refused ("Session not switched: finish or cancel the master export first", "A session switch");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export");
     } });
-    steps->push_back ({ 150, [&host, &ctx, refused]
+    steps->push_back ({ 150, [&host, &ctx]
+    { ctx.expect (host.clickContextMenuItem ("Save as..."), "the File menu has no Save as..."); } });
+    steps->push_back ({ 100, [&host, &ctx, refused]
     {
-        ctx.expect (host.clickContextMenuItem ("Save as..."), "the File menu has no Save as...");
         refused ("Session not saved: finish or cancel the render first", "File > Save as...");
         ctx.expect (host.clickModalButton ("Cancel"), "the export did not offer Cancel");
     } });
