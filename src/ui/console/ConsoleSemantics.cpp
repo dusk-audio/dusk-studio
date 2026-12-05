@@ -261,6 +261,8 @@ void channelEq (Builder& b, const Session& session, const std::string& p, const 
 {
     const auto& strip = session.track (track).strip;
     b.module (p + ".eq", p, tn + " EQ enable / type", "EQ", { Kind::eqEnabled, track }, strip.eqEnabled.load (kRelaxed));
+    b.button (p + ".eq.graph", p + ".eq", tn + " EQ graph",
+              "Show or hide the EQ response graph; with the timeline shown, expand or collapse the EQ controls");
     const auto mode = strip.eqMode();
     const auto type = [&] (const char* name, const char* title, ChannelStripParams::EqMode value)
     {

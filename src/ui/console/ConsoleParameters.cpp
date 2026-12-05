@@ -65,6 +65,29 @@ void setChannelBell (ChannelStripParams& strip, bool high, bool bell) noexcept
     (high ? strip.eqHfBell : strip.eqLfBell).store (bell, kRelaxed);
     strip.eqEnabled.store (true, std::memory_order_release);
 }
+// What the JUCE strip's Reset EQ does: each knob back to its double-click value
+// through the path a turn takes, the shapes to shelf and the Digital controls to
+// their defaults. The knobs engage the EQ as they move, so the engage switch is
+// put back afterwards.
+void resetChannelEq (ChannelStripParams& strip) noexcept
+{
+    using P = ChannelStripParams;
+    const bool wasEnabled = strip.eqEnabled.load (kRelaxed);
+    strip.moveEqFreq (EqFreq::Hpf, P::kHpfOffHz);
+    strip.moveEqFreq (EqFreq::Lpf, P::kLpfOffHz);
+    static constexpr float kFreqDefaults[4] { P::kHfFreqDefault, P::kHmFreqDefault, P::kLmFreqDefault,
+                                              P::kLfFreqDefault };
+    for (int band = 0; band < 4; ++band)
+    {
+        strip.moveEqBand (*bandGain (strip, band), 0.0f);
+        strip.moveEqFreq (kBandFreqs[band], kFreqDefaults[band]);
+        if (auto* q = bandQ (strip, band)) strip.moveEqBand (*q, kEqBandQDefault);
+    }
+    strip.eqLfBell.store (false, kRelaxed);
+    strip.eqHfBell.store (false, kRelaxed);
+    strip.digitalEq.reset();
+    strip.eqEnabled.store (wasEnabled, std::memory_order_release);
+}
 } // namespace
 
 bool applyParameter (Session& session, const Parameter& p, float amount)
@@ -116,6 +139,10 @@ bool applyParameter (Session& session, const Parameter& p, float amount)
             session.track (p.index).strip.setEqMode ((ChannelStripParams::EqMode) mode);
             return true;
         }
+        case Kind::eqReset:
+            if (! track) return false;
+            resetChannelEq (session.track (p.index).strip);
+            return true;
         case Kind::compEnabled:
             if (! track) return false;
             session.track (p.index).strip.compEnabled.store (on, kRelaxed);
@@ -263,6 +290,7 @@ float readParameter (const Session& session, const Parameter& p)
         case Kind::lpfEnabled: return flag (s.track (p.index).strip.lpfEnabled.load (kRelaxed));
         case Kind::eqEnabled: return flag (s.track (p.index).strip.eqEnabled.load (kRelaxed));
         case Kind::eqType: return (float) (int) s.track (p.index).strip.eqMode();
+        case Kind::eqReset: return 0.0f;
         case Kind::compEnabled: return flag (s.track (p.index).strip.compEnabled.load (kRelaxed));
         case Kind::compParam: return validCompParam (p.sub) ? s.track (p.index).strip.comp.get ((CompParamId) p.sub) : 0.0f;
         case Kind::inputMonitor: return flag (s.track (p.index).inputMonitor.load (kRelaxed));

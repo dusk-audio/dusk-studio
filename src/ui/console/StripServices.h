@@ -67,5 +67,7 @@ struct StripServices
     // when it is the one up. Posted, so it runs after the console's frame.
     std::function<void (EditorRef editor)> toggleEditor;
     std::function<bool (EditorRef editor)> editorOpen;
+    // The rate the strip EQs run at: the device's rate times Effect Oversampling.
+    std::function<double()> eqRate;
 };
 } // namespace duskstudio::console

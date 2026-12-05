@@ -78,6 +78,37 @@ dusk::MenuModel insertMenu (const InsertMenuState& insert, const StripMenuAction
 // Off, Read, Write, Touch, the current mode ticked.
 dusk::MenuModel automationMenu (int currentMode, std::function<void (int mode)> pick);
 
+// The EQ section's items, the JUCE EQ menu's ids.
+inline constexpr int kEqEType = 1;
+inline constexpr int kEqGType = 2;
+inline constexpr int kEqDigital = 3;
+inline constexpr int kEqReset = 10;
+inline constexpr int kEqEditor = 11;
+inline constexpr int kEqLfBell = 20;
+inline constexpr int kEqHfBell = 21;
+inline constexpr int kEqBandFirst = 30; // + band, 0 HF to 3 LF
+
+struct EqMenuState
+{
+    ChannelStripParams::EqMode mode = ChannelStripParams::EqMode::EType;
+    bool lfBell = false, hfBell = false;
+    bool bandChoice = false; // compact mode shows one band, which the menu picks
+    int band = 3;
+};
+
+struct EqMenuActions
+{
+    std::function<void (ChannelStripParams::EqMode mode)> type;
+    std::function<void (bool high)> shape; // toggles that shelf band's bell
+    std::function<void (int band)> band;
+    std::function<void()> reset;
+    std::function<void()> editor;
+};
+
+// The three types, the LF and HF bell switches, the compact band choice, Reset EQ
+// and Open editor.
+dusk::MenuModel eqMenu (const EqMenuState& state, const EqMenuActions& actions);
+
 // MIDI learn for one of a strip's controls; see midilearn::buildLearnMenu.
 dusk::MenuModel learnMenu (Session& session, MidiBindingTarget target, int index);
 

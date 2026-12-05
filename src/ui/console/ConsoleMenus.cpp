@@ -203,6 +203,51 @@ dusk::MenuModel automationMenu (int currentMode, std::function<void (int mode)> 
     return menu;
 }
 
+dusk::MenuModel eqMenu (const EqMenuState& state, const EqMenuActions& actions)
+{
+    using Mode = ChannelStripParams::EqMode;
+    dusk::MenuModel menu;
+    const auto type = [&] (int id, const char* text, Mode mode)
+    {
+        auto run = bind (actions.type, mode);
+        const bool pickable = static_cast<bool> (run);
+        menu.addItem (id, text, pickable, state.mode == mode, std::move (run));
+    };
+    type (kEqDigital, "Digital - Multi-Q 2", Mode::Digital);
+    type (kEqEType, "Brown - E-series, classic", Mode::EType);
+    type (kEqGType, "Black - G-series, modern", Mode::GType);
+    menu.addSeparator();
+    const auto shape = [&] (int id, const char* text, bool high, bool bell)
+    {
+        auto run = bind (actions.shape, high);
+        const bool pickable = static_cast<bool> (run);
+        menu.addItem (id, text, pickable, bell, std::move (run));
+    };
+    shape (kEqLfBell, "LF bell", false, state.lfBell);
+    shape (kEqHfBell, "HF bell", true, state.hfBell);
+    if (state.bandChoice)
+    {
+        static constexpr const char* kBands[] { "HF", "HM", "LM", "LF" };
+        menu.addSeparator();
+        for (int band = 3; band >= 0; --band)
+        {
+            auto run = bind (actions.band, band);
+            const bool pickable = static_cast<bool> (run);
+            menu.addItem (kEqBandFirst + band, std::string ("Edit ") + kBands[band], pickable, state.band == band,
+                          std::move (run));
+        }
+    }
+    menu.addSeparator();
+    auto reset = actions.reset;
+    const bool canReset = static_cast<bool> (reset);
+    menu.addItem (kEqReset, "Reset EQ", canReset, false, std::move (reset));
+    menu.addSeparator();
+    auto editor = actions.editor;
+    const bool canOpen = static_cast<bool> (editor);
+    menu.addItem (kEqEditor, "Open editor...", canOpen, false, std::move (editor));
+    return menu;
+}
+
 dusk::MenuModel learnMenu (Session& session, MidiBindingTarget target, int index)
 {
     return midilearn::buildLearnMenu (session, target, index);

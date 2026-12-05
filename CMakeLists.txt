@@ -1180,7 +1180,8 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/console/ConsoleSurface.cpp
         src/ui/console/ConsoleAccessibility.cpp
         src/ui/console/ChannelStripView.cpp
-        src/ui/console/SendsSection.cpp)
+        src/ui/console/SendsSection.cpp
+        src/ui/console/EqSection.cpp)
 endif()
 target_sources(DuskStudio PRIVATE ${DUSK_CONSOLE_SOURCES})
 

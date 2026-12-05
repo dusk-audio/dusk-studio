@@ -211,6 +211,10 @@ console::StripServices ConsoleView::makeStripServices()
     };
     services.toggleEditor = [this] (console::EditorRef editor) { later ([this, editor] { editors.toggle (editor); }); };
     services.editorOpen = [this] (console::EditorRef editor) { return editors.isOpen (editor); };
+    services.eqRate = [this]
+    {
+        return engineRef.getTimelineSampleRate() * sessionRef.oversamplingFactor.load (std::memory_order_relaxed);
+    };
     return services;
 }
 

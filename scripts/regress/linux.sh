@@ -236,7 +236,8 @@ leg_native_alerts() {
 
 # A module editor opened by a click on the native console and dismissed by a press on
 # the console beside it, with the compositor's own pointer, under native Wayland and
-# under X11 through Xwayland: the console stays up and dimmed under the editor.
+# under X11 through Xwayland: the console stays up and dimmed under the editor. Then a
+# double-click on a strip's name, typing and Return rename it.
 leg_native_console_editors() {
     native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
     native_session_run scripts/regress/native-console-editors.sh "$APP_BIN"

@@ -1,5 +1,6 @@
 #include "ConsoleSurface.h"
 
+#include "EqSection.h"
 #include "SendsSection.h"
 #include "../../foundation/MessageThread.h"
 
@@ -38,18 +39,21 @@ ConsoleSurface::ConsoleSurface (Session& se, const ConsoleModel& m, ConsoleContr
     for (int t = 0; t < SessionLayout::kNumTracks; ++t)
     {
         channelStrips.emplace_back (t);
+        channelStrips.back().setSection (StripSlot::eq, std::make_unique<EqSection>());
         channelStrips.back().setSection (StripSlot::sends, std::make_unique<SendsSection>());
     }
 }
 
 bool ConsoleSurface::capturesKeyboard() const
 {
-    return std::any_of (channelStrips.begin(), channelStrips.end(),
+    return entry.editing != 0
+        || std::any_of (channelStrips.begin(), channelStrips.end(),
                         [] (const ChannelStripView& strip) { return strip.capturesKeyboard(); });
 }
 
 void ConsoleSurface::sessionReplaced()
 {
+    entry = {};
     for (auto& strip : channelStrips)
         strip.sessionReplaced();
 }
@@ -147,6 +151,10 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     if (shell.forwardKey && ! typing && ! capturesKeyboard())
         for (const auto& description : imgui::pressedShellKeys())
             shell.forwardKey (description);
+    // A field that closed this frame hands the keyboard back, as a press that leaves
+    // none open does.
+    if (typing && ! capturesKeyboard() && shell.returnFocus)
+        shell.returnFocus();
 }
 
 std::optional<Rect> ConsoleSurface::frameFor (const std::string& control) const

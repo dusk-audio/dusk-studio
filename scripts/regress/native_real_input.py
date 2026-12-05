@@ -2,10 +2,11 @@
 
 A case such as gui.context_menu_real_picks or gui.alert_real_picks says what to do on
 stderr, in the main window's pixels: "[real-input] click <x> <y> <what>" and "rclick"
-press the left and the right button there, "down" presses the left button there and
-"up" glides the held pointer there in small steps and lets go, "[real-input] key <name>" taps a key by its
-keysym name, with "ctrl+" for the Control key held, "type <text>" taps one key for each
-letter, digit or space, "clip <text>" puts the text on the session's clipboard from
+press the left and the right button there, "dclick" presses the left one twice
+quickly, "down" presses the left button there and "up" glides the held pointer there
+in small steps and lets go, "[real-input] key <name>" taps a key by its keysym name,
+with "ctrl+" for the Control key held, "type <text>" taps one key for each letter,
+digit or space, "clip <text>" puts the text on the session's clipboard from
 outside the app, and "window" / "move" / "shift" line the pointer up with the window as
 in native_mastering_lists.py. This driver makes each through the private GNOME
 session's RemoteDesktop, so a press and a key reach the app the way the user's do:
@@ -45,6 +46,16 @@ def glide(desktop, start, end):
         done = target
         time.sleep(0.02)
     time.sleep(0.2)
+
+
+def double_click(desktop, x, y):
+    desktop.at(x, y)
+    for _ in range(2):
+        desktop.notify("NotifyPointerButton", "(ib)", BUTTONS["click"], True)
+        time.sleep(0.04)
+        desktop.notify("NotifyPointerButton", "(ib)", BUTTONS["click"], False)
+        time.sleep(0.06)
+    time.sleep(0.3)
 
 
 def keysym(name):
@@ -130,6 +141,10 @@ def run_backend(desktop, binary, work, backend, cases, extra_env):
                         desktop.button(False)
                         held = None
                         time.sleep(0.3)
+                    elif words[1] == "dclick":
+                        x, y = origin[0] + int(words[2]), origin[1] + int(words[3])
+                        print(f"{backend}: dclick {x},{y} to {' '.join(words[4:])}", flush=True)
+                        double_click(desktop, x, y)
                         inputs += 1
                     elif words[1] == "key":
                         print(f"{backend}: key {words[2]}", flush=True)

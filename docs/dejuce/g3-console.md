@@ -488,10 +488,25 @@ The contract a section keeps:
 - **Keyboard and session.** A section with a text field returns true from
   `capturesKeyboard()` while it is being typed into, so the console forwards no
   shortcuts. `sessionReplaced()` drops any value being typed and any held drag.
+  A knob readout typed into through `dw::valueEntry` uses the console's one
+  `EntryState`, which `ConsoleSurface` counts as holding the keyboard and drops
+  itself.
 
 `tests/imgui_console_strip.cpp` draws one strip headlessly and checks the
 registry, the controller writes, READ, the covered state, the menus and a
 filled slot; a section's own test follows it.
+
+`console/EqSection` (V2) fills the eq slot. It draws the legends, the graph
+and the shelf/bell switches as text and vectors at the window's scale, so they
+stay sharp at any UI scale where the JUCE strip stretched fixed-size rasters.
+The header's label toggles the channel EQ editor through
+`StripServices::toggleEditor`, and the menu's Open editor... opens it when it is
+not up; `StripServices::eqRate` gives the graph the rate the strip EQs run at.
+Reset EQ is `Parameter::Kind::eqReset`.
+The LF and HF SHELF/BELL switches are the `eq.lf.shape` and `eq.hf.shape`
+toggle nodes, so the keyboard and screen readers reach them through
+`ConsoleSemantics`. `tests/imgui_console_eq.cpp` is its test, and
+`gui.native_console_eq` drives it in the app.
 
 ## 5. Session names and colours (D6)
 

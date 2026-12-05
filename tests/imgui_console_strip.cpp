@@ -353,6 +353,47 @@ TEST_CASE ("Native channel strip: renaming holds the keyboard until it ends", "[
     CHECK (named.empty());
 }
 
+TEST_CASE ("Native channel strip: a double-click on the name opens it for typing, and the release keeps it open",
+           "[console][imgui]")
+{
+    StripRig rig;
+    std::vector<std::string> named;
+    rig.services.rename = [&named] (int, const std::string& name) { named.push_back (name); };
+    rig.session->track (kTrack).name = "Kick";
+    rig.frame();
+    const auto at = rig.centreOf ("name");
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent (at.x, at.y);
+    rig.frame();
+    io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
+    rig.frame();
+    io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+    rig.frame();
+    io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
+    rig.frame();
+    rig.frame();
+    rig.frame();
+    io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+    for (int i = 0; i < 4; ++i)
+        rig.frame();
+    REQUIRE (rig.view.capturesKeyboard());
+
+    io.AddKeyEvent (ImGuiKey_A, true);
+    io.AddKeyEvent (ImGuiMod_Ctrl, true);
+    rig.frame();
+    io.AddKeyEvent (ImGuiKey_A, false);
+    io.AddKeyEvent (ImGuiMod_Ctrl, false);
+    rig.frame();
+    io.AddInputCharactersUTF8 ("Snare");
+    rig.frame();
+    io.AddKeyEvent (ImGuiKey_Enter, true);
+    rig.frame();
+    io.AddKeyEvent (ImGuiKey_Enter, false);
+    rig.frame();
+    CHECK_FALSE (rig.view.capturesKeyboard());
+    CHECK (named == std::vector<std::string> { "Snare" });
+}
+
 TEST_CASE ("Console menus: the strip menu", "[console][menu]")
 {
     Session session;

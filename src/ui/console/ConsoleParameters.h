@@ -18,6 +18,7 @@ struct Parameter
         hpfFreq, lpfFreq, hpfEnabled, lpfEnabled,
         eqEnabled,
         eqType,              // ChannelStripParams::EqMode
+        eqReset,             // every EQ control to its default; the EQ stays engaged or not
         compEnabled,
         compParam,           // sub = CompParamId; a move engages the compressor
         inputMonitor, printEffects, phaseInvert,
@@ -44,6 +45,9 @@ struct Parameter
     int index = 0;
     int sub = 0;
 };
+
+// Where a mid band's Q knob returns on a double-click or a reset.
+inline constexpr float kEqBandQDefault = 0.7f;
 
 // False when the index or sub names nothing.
 bool applyParameter (Session& session, const Parameter& parameter, float amount);

@@ -250,7 +250,7 @@ void ChannelStripView::drawName (StripContext& strip)
             ctx.dl->AddRect (tl, br, fromArgb (colour), ctx.s (3.0f), 0, ctx.s (1.0f));
         }
         const auto label = "G" + std::to_string (group);
-        dw::text (ctx, ctx.fonts->caption, 9.0f, { tl.x, (tl.y + br.y) * 0.5f - ctx.s (5.0f) }, br.x - tl.x,
+        dw::text (ctx, ctx.fonts->caption, ctx.s (9.0f), { tl.x, (tl.y + br.y) * 0.5f - ctx.s (5.0f) }, br.x - tl.x,
                   master ? IM_COL32 (0, 0, 0, 217) : fromArgb (colour), label.c_str());
         strip.note ("group", layout.groupChip);
     }
@@ -271,7 +271,7 @@ void ChannelStripView::drawName (StripContext& strip)
     }
     else
     {
-        dw::text (ctx, ctx.fonts->title, 13.0f, { tl.x, (tl.y + br.y) * 0.5f - ctx.s (7.0f) }, br.x - tl.x,
+        dw::text (ctx, ctx.fonts->title, ctx.s (13.0f), { tl.x, (tl.y + br.y) * 0.5f - ctx.s (7.0f) }, br.x - tl.x,
                   IM_COL32 (255, 255, 255, 255), session.track (track).name.c_str());
         if (strip.frame.interactive)
         {
@@ -446,7 +446,7 @@ void ChannelStripView::drawSlot (StripContext& strip, StripSlot slot)
     const auto tl = strip.topLeft (area), br = strip.bottomRight (area);
     ctx.dl->AddRectFilled (tl, br, fill, ctx.s (3.0f));
     ctx.dl->AddRect (tl, br, dw::withAlpha (accent, 0.4f), ctx.s (3.0f), 0, ctx.s (0.8f));
-    dw::text (ctx, ctx.fonts->pill, 10.5f, { tl.x, tl.y + ctx.s (2.0f) }, br.x - tl.x, dw::withAlpha (accent, 0.7f), label);
+    dw::text (ctx, ctx.fonts->pill, ctx.s (10.5f), { tl.x, tl.y + ctx.s (2.0f) }, br.x - tl.x, dw::withAlpha (accent, 0.7f), label);
 }
 
 void ChannelStripView::drawSwitches (StripContext& strip)
@@ -549,7 +549,7 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
         if (! layout.panLabel.isEmpty())
         {
             const auto tl = strip.topLeft (layout.panLabel), br = strip.bottomRight (layout.panLabel);
-            dw::text (ctx, ctx.fonts->caption, 8.0f, tl, br.x - tl.x, ctx.theme->textDim, "PAN");
+            dw::text (ctx, ctx.fonts->caption, ctx.s (8.0f), tl, br.x - tl.x, ctx.theme->textDim, "PAN");
         }
         const auto tl = strip.topLeft (layout.panKnob), br = strip.bottomRight (layout.panKnob);
         const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
@@ -659,7 +659,7 @@ void ChannelStripView::drawMeter (StripContext& strip)
     if (! layout.peakReadout.isEmpty())
     {
         const auto tl = strip.topLeft (layout.peakReadout), br = strip.bottomRight (layout.peakReadout);
-        dw::text (ctx, ctx.fonts->value, 9.0f, tl, br.x - tl.x, ctx.theme->textValue, shown.peakReadout.text);
+        dw::text (ctx, ctx.fonts->value, ctx.s (9.0f), tl, br.x - tl.x, ctx.theme->textValue, shown.peakReadout.text);
         strip.note ("peak", layout.peakReadout);
     }
 }
