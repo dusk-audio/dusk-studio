@@ -615,6 +615,155 @@ private:
 };
 } // namespace
 
+// The MASTERING page's place in the window. The page and its modules are native
+// children over it; the proxy is what a covering surface takes down to step them
+// aside, as it does the plug-in editors.
+class MasteringPageHost final : public NativeChildHost
+{
+public:
+    MasteringPageHost()
+    {
+        proxy.onVisibilityChanged = [this] { notify(); };
+        addAndMakeVisible (proxy);
+    }
+
+    using NativeChildHost::forwardKeyToShell;
+    using NativeChildHost::showShellTooltip;
+
+    void resized() override
+    {
+        // A partial popup's hide tokens describe the geometry at opening.
+        if (PluginEditorHider::hasActiveSurface() && proxy.getBounds() != getLocalBounds())
+            proxy.setVisible (false);
+        proxy.setBounds (getLocalBounds());
+        notify();
+    }
+    void visibilityChanged() override { notify(); }
+    void parentHierarchyChanged() override { notify(); }
+
+    // Puts the proxy back once the surface that stepped it aside on a resize has gone.
+    // One a surface holds a hide token on comes back when that surface closes.
+    bool uncovered()
+    {
+        const bool held = static_cast<int> (proxy.getProperties().getWithDefault ("dusk_modalHideCount", 0)) > 0;
+        if (! held && ! proxy.isVisible() && ! PluginEditorHider::hasActiveSurface())
+            proxy.setVisible (true);
+        return proxy.isVisible();
+    }
+
+    // The darkest dim the shell has up over the page.
+    float coverDim() const
+    {
+        auto* top = getTopLevelComponent();
+        if (top == nullptr) return 0.0f;
+        const auto area = top->getLocalArea (this, getLocalBounds());
+        float alpha = 0.0f;
+        for (auto* child : top->getChildren())
+            if (const auto* dim = dynamic_cast<const DimOverlay*> (child);
+                dim != nullptr && dim->isVisible() && dim->getBounds().intersects (area))
+                alpha = std::max (alpha, dim->alpha());
+        return alpha;
+    }
+
+    console::ChildGeometry geometryOf (const mastering::Rect& r) const
+    {
+        auto* top = getTopLevelComponent();
+        if (top == nullptr) return {};
+        const auto area = getLocalBounds().withPosition (r.x, r.y).withSize (r.w, r.h);
+        const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, area));
+        return { g.x, g.y, g.width, g.height, g.scale };
+    }
+
+    std::function<void()> changed;
+    NativePanelProxy proxy;
+
+private:
+    void notify()
+    {
+        if (changed) changed();
+    }
+};
+
+MasteringShell MainComponent::makeMasteringShell()
+{
+    auto* host = masteringHost.get();
+    MasteringShell shell;
+    shell.size = [host] { return std::array<int, 2> { host->getWidth(), host->getHeight() }; };
+    shell.geometry = [host] (const mastering::Rect& r) { return host->geometryOf (r); };
+    shell.nativeParent = [host]
+    {
+        auto* top = host->getTopLevelComponent();
+        return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
+    };
+    shell.shown = [host] { return shownInLayout (*host); };
+    shell.uncovered = [host] { return host->uncovered(); };
+    shell.coverDim = [host] { return host->coverDim(); };
+    shell.windowFocused = [host]
+    {
+        auto* peer = host->getPeer();
+        return peer != nullptr && peer->isFocused();
+    };
+    shell.forwardKey = [host] (const std::string& description) { host->forwardKeyToShell (description); };
+    shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
+    shell.tooltip = [host] (const std::string& text, float x, float y) { host->showShellTooltip (text, x, y); };
+    shell.showMenu = [host] (dusk::MenuModel menu, float x, float y)
+    {
+        showContextMenu (std::move (menu), *host, static_cast<int> (std::lround (x)), static_cast<int> (std::lround (y)));
+    };
+    // Closing a list puts back the surfaces it hid, which must not happen inside the
+    // frame of the window that was pressed.
+    shell.pressed = []
+    {
+        dusk::callAsync ([]
+        {
+            DuskComboBox::dismissOpenListForOutsidePress();
+            dismissContextMenu();
+        });
+    };
+    // Native teardown can leave OS focus empty while the framework still reports the
+    // covering popup as focused.
+    shell.panelClosed = []
+    {
+        const auto& modals = EmbeddedModal::activeModalStack();
+        if (modals.empty()) return;
+        if (auto* body = modals.back()->getBody())
+        {
+            if (auto* peer = body->getPeer(); peer != nullptr && ! peer->isFocused())
+                peer->grabFocus();
+            if (! body->hasKeyboardFocus (true))
+                body->grabKeyboardFocus();
+        }
+    };
+    shell.sessionDirectory = [this] { return toPath (session.getSessionDirectory()); };
+    shell.source = [this] { return toPath (session.mastering().sourceFile); };
+    shell.setSource = [this] (const std::filesystem::path& file) { session.mastering().sourceFile = toFile (file); };
+    shell.exportMaster = [this] (const std::filesystem::path& target, int preset)
+    {
+        const auto spec = BounceEngine::masterExportPreset (preset);
+        auto panel = std::make_unique<BounceDialog> (engine, session, target, BounceEngine::Mode::MasteringChain,
+                                                     spec.format, spec.mp3Kbps, spec.sampleRate, spec.wavBitDepth);
+        panel->setSize (520, 200);
+        panel->onRequestClose = [this] { masterExportModal.close(); };
+        auto* shown = panel.get();
+        // A render in progress is dismissed only by the dialog's own Cancel and Close.
+        masterExportModal.show (*masteringHost, std::move (panel), {}, false, false);
+        shown->present();
+    };
+    shell.exporting = [this] { return masterExportModal.isOpen(); };
+    return shell;
+}
+
+std::array<int, 4> MainComponent::masteringPageArea() const
+{
+    if (masteringHost == nullptr) return {};
+    return { masteringHost->getX(), masteringHost->getY(), masteringHost->getWidth(), masteringHost->getHeight() };
+}
+
+bool MainComponent::masteringPageShowing() const
+{
+    return masteringHost != nullptr && masteringHost->isShowing();
+}
+
 MainComponent::MainComponent()
 {
     // Accessibility floor - screen readers announce the root view as
@@ -1322,6 +1471,7 @@ MainComponent::~MainComponent()
     midiBindingsModal    .closeAndDeleteBodyNow();
     selfTestModal        .closeAndDeleteBodyNow();
     mixdownModal         .closeAndDeleteBodyNow();
+    masterExportModal    .closeAndDeleteBodyNow();
     bounceModal          .closeAndDeleteBodyNow();
     scanModal            .closeAndDeleteBodyNow();
     quitModal            .closeAndDeleteBodyNow();
@@ -1418,7 +1568,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         && audioSettingsWindow->offerShellKey (key.getTextDescription().toStdString(),
             static_cast<std::uint32_t> (key.getTextCharacter())))
         return true;
-    if (! modalUp && masteringView != nullptr && masteringView->isShowing()
+    if (! modalUp && masteringView != nullptr && masteringPageShowing()
         && masteringView->offerPanelKey (key.getTextDescription().toStdString(),
                                         static_cast<std::uint32_t> (key.getTextCharacter())))
         return true;
@@ -2394,7 +2544,7 @@ void MainComponent::resized()
     }
     else if (inMastering)
     {
-        if (masteringView != nullptr) masteringView->setBounds (area);
+        if (masteringHost != nullptr) masteringHost->setBounds (area);
     }
     else if (inAux)
     {
@@ -2917,14 +3067,16 @@ void MainComponent::syncStageUi (AudioEngine::Stage s)
     {
         if (masteringView == nullptr)
         {
-            masteringView = std::make_unique<MasteringView> (session, engine);
-            addAndMakeVisible (masteringView.get());
+            masteringHost = std::make_unique<MasteringPageHost>();
+            masteringView = std::make_unique<MasteringView> (session, engine, makeMasteringShell());
+            masteringHost->changed = [view = masteringView.get()] { view->shellChanged(); };
+            addAndMakeVisible (masteringHost.get());
         }
-        masteringView->setVisible (true);
+        masteringHost->setVisible (true);
     }
-    else if (masteringView != nullptr)
+    else if (masteringHost != nullptr)
     {
-        masteringView->setVisible (false);
+        masteringHost->setVisible (false);
     }
 
     if (wantAux)
@@ -2984,7 +3136,7 @@ void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& 
     const auto& source = session.mastering().sourceFile;
     if (! savecheck::isSameLocation (target, toPath (source)) || engine.getMasteringPlayer().getLoadedFile() == toPath (source))
         return;
-    MasteringView::loadSessionSource (engine, session);
+    MasteringView::loadSessionSource (engine, toPath (session.mastering().sourceFile));
     if (masteringView != nullptr) masteringView->followSource();
 }
 
@@ -2999,7 +3151,7 @@ void MainComponent::doMixdown()
     askBounceRealtime ([this, target] (bool realtime)
     {
         auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                       target,
+                                                       toPath (target),
                                                        BounceEngine::Mode::MasterMix,
                                                        BounceEngine::Format::Wav, 320, 0.0, 24,
                                                        realtime,
@@ -3024,7 +3176,7 @@ void MainComponent::doMixdown()
                 safeThis->switchToStage (AudioEngine::Stage::Mastering);
                 if (safeThis->masteringView != nullptr
                     && safeThis->engine.getMasteringPlayer().getLoadedFile() != toPath (rendered))
-                    safeThis->masteringView->loadFile (rendered);
+                    safeThis->masteringView->loadFile (toPath (rendered));
             });
         };
 
@@ -5215,7 +5367,7 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     // outgoing mix is closed either way. A saved mix that has gone missing
     // leaves the player empty, the page reports it as failing to load, and
     // the load above already listed it with the missing audio files.
-    MasteringView::loadSessionSource (engine, session);
+    MasteringView::loadSessionSource (engine, toPath (session.mastering().sourceFile));
     if (masteringView != nullptr)
     {
         masteringView->sessionReplaced();
@@ -5403,7 +5555,7 @@ void MainComponent::openBounceDialog()
             auto launchBounce = [this, target, format, realtime]
             {
                 auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                               target,
+                                                               toPath (target),
                                                                BounceEngine::Mode::MasterMix, format,
                                                                320, 0.0, 24, realtime,
                                                                [this, target] { releaseMasteringMixFor (toPath (target)); });
@@ -5478,7 +5630,7 @@ void MainComponent::openBounceStemsDialog()
         auto launch = [this, outFile] (bool realtime)
         {
             auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                           outFile,
+                                                           toPath (outFile),
                                                            BounceEngine::Mode::Stems,
                                                            BounceEngine::Format::Wav,
                                                            320, 0.0, 24, realtime,

@@ -1,380 +1,101 @@
 #include "MasteringView.h"
-#include "BounceDialog.h"
-#include "DuskAlerts.h"
-#include "DuskContextMenu.h"
-#include "DuskFileBrowser.h"
-#include "EmbeddedModal.h"
+
+#include "Alerts.h"
+#include "FileBrowser.h"
 #include "SaveTargetChecks.h"
+#include "../engine/AudioEngine.h"
 #include "../engine/BounceEngine.h"
 #include "../engine/MasteringPlayer.h"
 #include "../engine/audiofile/FileReader.h"
+#include "../session/Session.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
- #include "NativeEditorEmbedScale.h"
  #include "imgui/DuskPanelWindow.h"
  #include "imgui/MasteringCompView.h"
  #include "imgui/MasteringEqView.h"
  #include "imgui/MasteringLimiterView.h"
+ #include "imgui/MasteringPageView.h"
  #include "imgui/MasteringPhaseView.h"
+ #include "a11y/AccessibilityBridge.h"
 #endif
+
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <system_error>
 #include <utility>
 
 namespace duskstudio
 {
+namespace ms = mastering;
+
+// The session loader clamps the saved index without seeing the page's table; a preset
+// added there without widening the clamp would silently drop it on reload.
+static_assert (ms::kNumTargets == MasteringParams::kNumTargetPresets,
+               "mastering::kTargets and MasteringParams::kNumTargetPresets must agree");
+
 namespace
 {
-template <typename T>
-inline T jlimit (T lo, T hi, T value) noexcept { return std::clamp (value, lo, std::max (lo, hi)); }
-
-// Each minimum is what that module's panel needs to show all of its controls (the
-// EQ's and the compressor's are their views' own); a page too narrow for all four
-// side by side shows one at a time, chosen above them.
-constexpr int kPageInset = 12;
-constexpr int kPanelGap = 8;
-constexpr int kEqMin = 300, kCompMin = 400, kLimiterMin = 230, kPhaseMin = 200;
-constexpr int kSideBySideMin = kEqMin + kCompMin + kLimiterMin + kPhaseMin + 3 * kPanelGap;
+constexpr std::array<const char*, ms::kNumModules> kModuleTags {
+    "mastering-eq", "mastering-comp", "mastering-limiter", "mastering-phase"
+};
 
 #if DUSKSTUDIO_HAS_NATIVE_UI
-// Where a panel's framework child belongs, from the rectangle its proxy occupies in the
-// stage.
-imgui::DuskPanelWindow::Geometry nativePanelGeometry (const juce::Component& view,
-                                                      const juce::Component& proxy)
+imgui::DuskPanelWindow::Geometry toWindowGeometry (const console::ChildGeometry& g)
 {
-    auto* const topLevel = view.getTopLevelComponent();
-    if (topLevel == nullptr)
-        return {};
-    const auto logical = topLevel->getLocalArea (&view, proxy.getBounds());
-    const auto g = embedscale::childGeometryFor (*topLevel, logical);
-    return { g.x, g.y, g.width, g.height, g.scale };
+    return { g.x, g.y, g.width, g.height, g.scaleFactor };
 }
 #endif
+
+bool sameExtension (const std::filesystem::path& file, const std::string& extension)
+{
+    auto have = file.extension().u8string();
+    if (have.size() != extension.size() + 1) return false;
+    for (std::size_t i = 1; i < have.size(); ++i)
+        if (std::tolower (static_cast<unsigned char> (have[i]))
+            != std::tolower (static_cast<unsigned char> (extension[i - 1])))
+            return false;
+    return true;
 }
 
-WaveformDisplay::WaveformDisplay (MasteringPlayer& p)
-    : player (p)
+bool isFile (const std::filesystem::path& path)
 {
-    setOpaque (true);
+    std::error_code error;
+    return std::filesystem::exists (path, error) && ! std::filesystem::is_directory (path, error);
 }
-
-WaveformDisplay::~WaveformDisplay() { stopTimer(); }
-
-void WaveformDisplay::showStateChanged()
-{
-    if (isTimerRunning() || ! shownInLayout (*this)) return;
-    startTimerHz (20);
-    timerCount.set (true);
-    timerCallback();
-}
-
-void WaveformDisplay::followPlayer()
-{
-    const auto generation = player.getSourceGeneration();
-    if (generation == shownSourceGeneration) return;
-    shownSourceGeneration = generation;
-    shownFile = player.getLoadedFile();
-    waveformSource.setFile (shownFile);
-    waveformSnapshot = waveformSource.snapshot();
-    repaint();
-}
-
-void WaveformDisplay::timerCallback()
-{
-    if (! shownInLayout (*this))
-    {
-        stopTimer();
-        timerCount.set (false);
-        return;
-    }
-    followPlayer();
-    const auto p = player.getPlayhead();
-    auto next = waveformSource.snapshot();
-    if (p == lastPlayhead && next.state == waveformSnapshot.state
-        && next.peaks == waveformSnapshot.peaks) return;
-    waveformSnapshot = std::move (next);
-    lastPlayhead = p;
-    repaint();   // cheap - small region
-}
-
-void WaveformDisplay::paint (juce::Graphics& g)
-{
-    g.fillAll (juce::Colour (0xff0e0e10));
-    g.setColour (juce::Colour (0xff2a2a32));
-    g.drawRect (getLocalBounds(), 1);
-
-    const auto& peaks = waveformSnapshot.peaks;
-    if (! peaks || peaks->info().numFrames == 0)
-    {
-        g.setColour (juce::Colour (0xff707074));
-        g.setFont (juce::Font (juce::FontOptions (13.0f)));
-        const auto message = waveformSnapshot.state == dusk::audio::WaveformSource::State::Loading
-            ? "Loading waveform..."
-            : waveformSnapshot.state == dusk::audio::WaveformSource::State::Failed
-                ? "Waveform unavailable" : "No mix loaded - pick one with Load mix...";
-        g.drawText (message,
-                     getLocalBounds(), juce::Justification::centred, false);
-        return;
-    }
-
-    auto bounds = getLocalBounds().reduced (4);
-    if (bounds.isEmpty()) return;
-
-    const double sr      = player.getSourceSampleRate();
-    const double total   = peaks->durationSeconds();
-    const double playSecRaw = (sr > 0.0) ? (double) player.getPlayhead() / sr : 0.0;
-    const double playSec = jlimit (0.0, total, playSecRaw);
-    const float  frac    = (total > 0.0) ? (float) (playSec / total) : 0.0f;
-    const int    splitX  = bounds.getX() + (int) (frac * bounds.getWidth());
-
-    // Centre line.
-    g.setColour (juce::Colour (0xff202028));
-    g.drawHorizontalLine (bounds.getCentreY(), (float) bounds.getX(), (float) bounds.getRight());
-
-    // Keep the time-to-pixel mapping fixed as the played colour boundary moves.
-    const auto frames = peaks->info().numFrames;
-    const int channels = peaks->info().numChannels;
-    for (int channel = 0; channel < channels; ++channel)
-    {
-        const float top = (float) (bounds.getY() + channel * bounds.getHeight() / channels);
-        const float bottom = (float) (bounds.getY() + (channel + 1) * bounds.getHeight() / channels);
-        const float centre = (top + bottom) * 0.5f;
-        const float scale = (bottom - top) * 0.5f;
-        for (int pixel = 0; pixel < bounds.getWidth(); ++pixel)
-        {
-            const auto firstFrame = (std::int64_t) ((double) pixel * (double) frames / bounds.getWidth());
-            const auto endFrame = std::max (firstFrame + 1,
-                (std::int64_t) std::ceil ((double) (pixel + 1) * (double) frames / bounds.getWidth()));
-            const auto peak = peaks->query (channel, firstFrame, endFrame);
-            if (! peak || (peak->minimum >= 0.0f && peak->maximum <= 0.0f)) continue;
-            const int x = bounds.getX() + pixel;
-            g.setColour (x < splitX ? juce::Colour (0xff7ab0ee) : juce::Colour (0xff3c5c84));
-            const float y1 = std::clamp (centre - std::clamp (peak->maximum, -1.0f, 1.0f) * scale - 0.3f, top, bottom);
-            const float y2 = std::clamp (centre - std::clamp (peak->minimum, -1.0f, 1.0f) * scale + 0.3f, top, bottom);
-            g.drawVerticalLine (x, y1, y2);
-        }
-    }
-
-    // Time ruler along the bottom - a handful of mm:ss ticks.
-    if (total > 0.0)
-    {
-        double step = 30.0;
-        for (double s : { 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0 })
-            if (total / s <= 10.0) { step = s; break; }
-        g.setFont (juce::Font (juce::FontOptions (9.0f)));
-        for (double t = 0.0; t <= total; t += step)
-        {
-            const int x = bounds.getX() + (int) ((t / total) * bounds.getWidth());
-            g.setColour (juce::Colour (0xff34343e));
-            g.drawVerticalLine (x, (float) bounds.getBottom() - 7.0f, (float) bounds.getBottom());
-            g.setColour (juce::Colour (0xff707078));
-            g.drawText (juce::String::formatted ("%d:%02d", (int) (t / 60.0), (int) t % 60),
-                         x + 2, bounds.getBottom() - 12, 38, 10,
-                         juce::Justification::left, false);
-        }
-    }
-
-    // Playhead - bright line + a small flag at the top.
-    if (sr > 0.0 && total > 0.0)
-    {
-        g.setColour (juce::Colour (0xffff5555));
-        g.drawVerticalLine (splitX, (float) bounds.getY(), (float) bounds.getBottom());
-        juce::Path flag;
-        flag.addTriangle ((float) splitX - 4.0f, (float) bounds.getY(),
-                          (float) splitX + 4.0f, (float) bounds.getY(),
-                          (float) splitX,        (float) bounds.getY() + 6.0f);
-        g.setColour (juce::Colour (0xffff7777));
-        g.fillPath (flag);
-    }
-}
-
-void WaveformDisplay::mouseDown (const juce::MouseEvent& e)
-{
-    const auto frames = player.getLengthSamples();
-    if (! player.isLoaded() || frames <= 0
-        || waveformSnapshot.state == dusk::audio::WaveformSource::State::Empty) return;
-    auto bounds = getLocalBounds().reduced (4);
-    if (bounds.getWidth() <= 0) return;
-    const float frac = jlimit (0.0f, 1.0f,
-                                       (float) (e.x - bounds.getX()) / (float) bounds.getWidth());
-    const auto target = (std::int64_t) ((double) frac * (double) frames);
-    player.setPlayhead (target);
-    repaint();
-}
-namespace
-{
-// Reference loudness targets, one row per distinct LUFS / dBTP pair; the
-// services named on a row share its target. Index 0 is the no-target case.
-// Values are integrated program loudness in LUFS and the true-peak ceiling in
-// dBTP.
-struct MasteringTarget { const char* name; float lufs; float ceilingDbTP; };
-constexpr MasteringTarget kMasteringTargets[] =
-{
-    { "Off",                        0.0f,    0.0f },   // index 0: neutral display
-    { "Spotify / YouTube / Tidal", -14.0f,  -1.0f },
-    { "Apple Music",               -16.0f,  -1.0f },
-    { "Broadcast (EBU R128)",      -23.0f,  -1.0f },
-};
-constexpr int kNumMasteringTargets = (int) (sizeof (kMasteringTargets) / sizeof (kMasteringTargets[0]));
-// The session loader clamps the saved index without seeing this table; adding a
-// preset here without widening the clamp would silently drop it on reload.
-static_assert (kNumMasteringTargets == MasteringParams::kNumTargetPresets,
-               "kMasteringTargets and MasteringParams::kNumTargetPresets must agree");
 } // namespace
 
-struct MasteringView::PagePress final : public juce::MouseListener
+struct MasteringView::Module
 {
-    explicit PagePress (MasteringView& owner) : view (owner) {}
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        const auto r = e.getEventRelativeTo (&view);
-        if (! view.onNativePanel (r.x, r.y))
-            view.closePanelLists();
-    }
-    MasteringView& view;
+    ms::Module which;
+    const char* className;
+    const char* displayName;
+    std::unique_ptr<imgui::DuskPanelWindow> window;
+
+    const char* tag() const noexcept { return kModuleTags[static_cast<std::size_t> (which)]; }
 };
 
-MasteringView::MasteringView (Session& s, AudioEngine& e)
-    : session (s), engine (e)
+MasteringView::MasteringView (Session& s, AudioEngine& e, MasteringShell sh)
+    : session (s), engine (e), shell (std::move (sh))
 {
-    pagePress = std::make_unique<PagePress> (*this);
-    addMouseListener (pagePress.get(), true);
-
-    // A clicked button would otherwise take keyboard focus and eat Space
-    // (juce::Button triggers on it), so the global play/stop toggle in
-    // MainComponent::keyPressed would go dead after any click in here.
-    loadButton.setMouseClickGrabsKeyboardFocus (false);
-    loadLatestMixdown.setMouseClickGrabsKeyboardFocus (false);
-    playButton.setMouseClickGrabsKeyboardFocus (false);
-    stopButton.setMouseClickGrabsKeyboardFocus (false);
-    rewindButton.setMouseClickGrabsKeyboardFocus (false);
-    resetLoudness.setMouseClickGrabsKeyboardFocus (false);
-    exportButton.setMouseClickGrabsKeyboardFocus (false);
-
-    // header
-    sourceFileLabel.setText ("No mix loaded", juce::dontSendNotification);
-    sourceFileLabel.setColour (juce::Label::textColourId, juce::Colour (0xffd0d0d0));
-    sourceFileLabel.setJustificationType (juce::Justification::centredLeft);
-    sourceFileLabel.setFont (juce::Font (juce::FontOptions (12.0f)));
-    addAndMakeVisible (sourceFileLabel);
-
-    loadButton.onClick        = [this] { doLoadPrompt(); };
-    loadLatestMixdown.onClick = [this] { doLoadLatestMixdown(); };
-    addAndMakeVisible (loadButton);
-    addAndMakeVisible (loadLatestMixdown);
-
-    // transport
-    playButton.onClick   = [this] { engine.getMasteringPlayer().play(); };
-    stopButton.onClick   = [this] { engine.getMasteringPlayer().stop(); };
-    rewindButton.onClick = [this] { engine.getMasteringPlayer().setPlayhead (0); };
-    addAndMakeVisible (playButton);
-    addAndMakeVisible (stopButton);
-    addAndMakeVisible (rewindButton);
-
-    clockLabel.setJustificationType (juce::Justification::centred);
-    clockLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe0e0e0));
-    clockLabel.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
-                                                        16.0f, juce::Font::bold)));
-    clockLabel.setText ("00:00.000", juce::dontSendNotification);
-    addAndMakeVisible (clockLabel);
-
-    grLabel.setJustificationType (juce::Justification::centred);
-    grLabel.setColour (juce::Label::textColourId, juce::Colour (0xff909094));
-    grLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
-    addAndMakeVisible (grLabel);
-
-    // Meter + LUFS
-    auto styleMeter = [] (juce::Label& l)
+    const auto add = [this] (ms::Module which, const char* className, const char* displayName)
     {
-        l.setJustificationType (juce::Justification::centred);
-        l.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
-                                                    13.0f, juce::Font::plain)));
-        l.setColour (juce::Label::textColourId, juce::Colour (0xffd0d0d0));
-        l.setColour (juce::Label::backgroundColourId, juce::Colour (0xff121214));
+        auto module = std::make_unique<Module>();
+        module->which = which;
+        module->className = className;
+        module->displayName = displayName;
+        modules.push_back (std::move (module));
     };
-    styleMeter (lufsM);
-    styleMeter (lufsS);
-    styleMeter (lufsI);
-    styleMeter (truePeak);
-    lufsI.setColour (juce::Label::backgroundColourId, juce::Colour (0xff1a2228));  // brighter - the target reading
-    // Integrated LUFS is the headline mastering number - bold it so it reads
-    // as primary against the momentary/short-term cells.
-    lufsI.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
-                                                    13.0f, juce::Font::bold)));
-    addAndMakeVisible (lufsM);
-    addAndMakeVisible (lufsS);
-    addAndMakeVisible (lufsI);
-    addAndMakeVisible (truePeak);
-
-    resetLoudness.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff202024));
-    resetLoudness.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffd0d0d0));
-    resetLoudness.setTooltip ("Reset integrated LUFS history (Cmd+R inside this view)");
-    resetLoudness.onClick = [this] { engine.getMasteringChain().resetLoudness(); };
-    addAndMakeVisible (resetLoudness);
-
-    // Streaming-target preset dropdown. Populated 1..N (index 0 is "Off").
-    // ComboBox uses 1-based item IDs; we map item-id N -> array index N-1.
-    targetCaption.setText ("Target", juce::dontSendNotification);
-    targetCaption.setJustificationType (juce::Justification::centredRight);
-    targetCaption.setColour (juce::Label::textColourId, juce::Colour (0xff707074));
-    targetCaption.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
-    addAndMakeVisible (targetCaption);
-
-    masteringTargetCombo.setTooltip (
-        "Streaming / broadcast loudness target. When set, "
-        "the I-LUFS cell glows green inside +/-0.5 LU of the "
-        "target, yellow inside +/-2 LU, red beyond - and the "
-        "TP cell glows red if the true peak exceeds the "
-        "platform's ceiling.");
-    for (int i = 0; i < kNumMasteringTargets; ++i)
-    {
-        const auto& t = kMasteringTargets[i];
-        juce::String label (t.name);
-        if (i > 0)
-            label += juce::String::formatted ("  (%g LUFS / %g dBTP)", t.lufs, t.ceilingDbTP);
-        masteringTargetCombo.addItem (label, i + 1);
-    }
-    const int idx = jlimit (0, kNumMasteringTargets - 1,
-                                    session.mastering().targetPresetIndex.load());
-    masteringTargetCombo.setSelectedId (idx + 1, juce::dontSendNotification);
-    masteringTargetCombo.onChange = [this]
-    {
-        const int newIdx = masteringTargetCombo.getSelectedId() - 1;
-        session.mastering().targetPresetIndex.store (
-            jlimit (0, kNumMasteringTargets - 1, newIdx));
-    };
-    addAndMakeVisible (masteringTargetCombo);
-
-    // Export
-    exportButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2a3a48));
-    exportButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffd0e0f0));
-    exportButton.onClick = [this] { doExport(); };
-    addAndMakeVisible (exportButton);
-
-    // Waveform display (top of view)
-    waveform = std::make_unique<WaveformDisplay> (engine.getMasteringPlayer());
-    addAndMakeVisible (waveform.get());
-
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    eqProxy.onVisibilityChanged = [this] { scheduleNativePanelSync(); };
-    compProxy.onVisibilityChanged = [this] { scheduleNativePanelSync(); };
-    limiterProxy.onVisibilityChanged = [this] { scheduleNativePanelSync(); };
-    phaseProxy.onVisibilityChanged = [this] { scheduleNativePanelSync(); };
-    addChildComponent (eqProxy);
-    addChildComponent (compProxy);
-    addChildComponent (limiterProxy);
-    addChildComponent (phaseProxy);
+    add (ms::Module::eq, "dusk-studio-mastering-eq", "Mastering EQ");
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    add (ms::Module::comp, "dusk-studio-mastering-comp", "Mastering multiband compressor");
    #endif
+    add (ms::Module::limiter, "dusk-studio-mastering-limiter", "Mastering limiter");
+    add (ms::Module::phase, "dusk-studio-mastering-phase", "Mastering Phase");
 
-    const char* compactPanels[] = { "Digital EQ", "Multiband compressor", "Limiter", "Phase" };
-    for (int i = 0; i < 4; ++i) compactPanelCombo.addItem (compactPanels[i], i + 1);
-    compactPanelCombo.setSelectedId (1);
-    compactPanelCombo.setTooltip ("Select a mastering module in a compact window.");
-    compactPanelCombo.onChange = [this] { resized(); };
-    addChildComponent (compactPanelCombo);
-
-    // The session's source is already in the player: every session switch
-    // loads it, whether or not this page exists yet.
+    // The session's source is already in the player: every session switch loads it,
+    // whether or not this page exists yet.
+    followPlayer();
     updateLabels();
     phaseSourceGeneration = engine.getMasteringPlayer().getSourceGeneration();
     phaseAnalyzer.prepare (engine.getTimelineSampleRate(), session.mastering().phase.snapshot());
@@ -382,213 +103,364 @@ MasteringView::MasteringView (Session& s, AudioEngine& e)
 
 MasteringView::~MasteringView()
 {
-    stopTimer();   // before derived members destruct
-    removeMouseListener (pagePress.get());
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    // The framework children reach back into this view through their callbacks, so they
+    stopTimer();
+    alive.reset();
+    // The windows reach back into this view through their callbacks and views, so they
     // go down while it is still whole.
-    eqWindow.reset();
-    compWindow.reset();
-    limiterWindow.reset();
-    phaseWindow.reset();
-   #endif
+    for (auto& module : modules)
+        module->window.reset();
+    pageView = nullptr;
+    page.reset();
 }
 
-void MasteringView::visibilityChanged()
+void MasteringView::later (std::function<void()> work)
 {
-    scheduleNativePanelSync();
-    showStateChanged();
+    dusk::callAsync ([guard = std::weak_ptr<char> (alive), work = std::move (work)]
+    {
+        if (! guard.expired()) work();
+    });
 }
 
-void MasteringView::parentHierarchyChanged()
+bool MasteringView::shown() const
 {
-    // The native children embed into the top-level window's handle, which only exists
-    // once this view is in a realised hierarchy.
-    scheduleNativePanelSync();
+    return shell.shown && shell.shown();
+}
+
+bool MasteringView::uncovered() const
+{
+    return shell.uncovered && shell.uncovered();
+}
+
+console::ChildGeometry MasteringView::geometryFor (const ms::Rect& area) const
+{
+    return shell.geometry ? shell.geometry (area) : console::ChildGeometry {};
+}
+
+ms::PageLayout MasteringView::currentLayout() const
+{
+    const auto size = shell.size ? shell.size() : std::array<int, 2> {};
+    return ms::layoutPage (size[0], size[1]);
+}
+
+bool MasteringView::moduleWanted (int index, const ms::PageLayout& layout) const
+{
+    const auto& module = *modules[static_cast<std::size_t> (index)];
+    const auto which = static_cast<int> (module.which);
+    return ! layout.modules[static_cast<std::size_t> (which)].isEmpty() && (! layout.compact || compactModule == which);
+}
+
+void MasteringView::shellChanged()
+{
+    scheduleSync();
     showStateChanged();
 }
 
 void MasteringView::showStateChanged()
 {
-    if (waveform != nullptr)
-        waveform->showStateChanged();
-    if (isTimerRunning() || ! shownInLayout (*this)) return;
-    // The first tick comes at once, off this call, which runs while the page
-    // is still being shown.
+    if (isTimerRunning() || ! shown()) return;
+    // The first tick comes at once, off this call, which runs while the page is
+    // still being shown.
     catchUpTick = true;
     startTimer (1);
     timerCount.set (true);
 }
 
-void MasteringView::scheduleNativePanelSync()
+void MasteringView::scheduleSync()
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (nativeSyncPending)
-        return;
-    nativeSyncPending = true;
-    juce::Component::SafePointer<MasteringView> safeThis (this);
-    dusk::callAsync ([safeThis]
+    if (syncPending) return;
+    syncPending = true;
+    later ([this]
     {
-        if (auto* self = safeThis.getComponent())
-        {
-            self->nativeSyncPending = false;
-            self->applyNativePanelSync();
-        }
+        syncPending = false;
+        sync();
     });
-   #endif
 }
 
-void MasteringView::syncNativePanelVisibility()
+void MasteringView::sync()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    const int selected = compactPanelCombo.getSelectedId() - 1;
-    const std::array<std::pair<NativePanelProxy*, int>, 4> panels { {
-        { &eqProxy, 0 }, { &compProxy, 1 }, { &limiterProxy, 2 }, { &phaseProxy, 3 }
-    } };
-    for (const auto& panel : panels)
-    {
-        auto& proxy = *panel.first;
-        const bool wanted = ! compactPanelCombo.isVisible() || selected == panel.second;
-        const bool hidden = (int) proxy.getProperties().getWithDefault ("dusk_modalHideCount", 0) > 0;
-        // A cover may have opened with no visible proxy to take a hide token.
-        proxy.setVisible (wanted && ! hidden && (! PluginEditorHider::hasActiveSurface() || proxy.isVisible()));
-    }
-   #endif
-}
+    const auto parent = shell.nativeParent ? shell.nativeParent() : std::uintptr_t {};
+    const auto layout = currentLayout();
+    const auto size = shell.size ? shell.size() : std::array<int, 2> {};
+    const bool laidOut = parent != 0 && shown() && size[0] > 0 && size[1] > 0;
+    const bool pageWanted = laidOut && uncovered();
+    syncPage (parent, laidOut, pageWanted);
 
-void MasteringView::applyNativePanelSync()
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    syncNativePanelVisibility();
-    auto* const topLevel = getTopLevelComponent();
-    const auto parentHandle = topLevel != nullptr
-                            ? embedscale::nativeParentHandle (*topLevel) : 0;
-
-    struct Panel
+    for (std::size_t i = 0; i < modules.size(); ++i)
     {
-        std::unique_ptr<imgui::DuskPanelWindow>& window;
-        NativePanelProxy& proxy;
-        const char* className;
-        const char* logTag;
-        const char* displayName;
-        std::unique_ptr<imgui::DuskPanelView> (*makeView) (MasteringView&);
-    };
-    const Panel panels[] = {
-        { eqWindow, eqProxy, "dusk-studio-mastering-eq", "mastering-eq", "Mastering EQ",
-          [] (MasteringView& self)
-          {
-              return imgui::makeMasteringEqView (self.session.mastering(),
-                                                 &self.engine.getMasteringChain());
-          } },
-#if DUSKSTUDIO_HAS_DUSK_DSP
-        { compWindow, compProxy, "dusk-studio-mastering-comp", "mastering-comp", "Mastering multiband compressor",
-          [] (MasteringView& self)
-          {
-              return imgui::makeMasteringCompView (self.session.mastering(),
-                                                   self.engine.getMasteringChain().getCompressor(),
-                                                   self.compPresetChoice);
-          } },
-#endif
-        { limiterWindow, limiterProxy, "dusk-studio-mastering-limiter", "mastering-limiter",
-          "Mastering limiter",
-          [] (MasteringView& self)
-          {
-              return imgui::makeMasteringLimiterView (
-                  self.session.mastering(), self.engine.getMasteringChain().getLimiter());
-          } },
-        { phaseWindow, phaseProxy, "dusk-studio-mastering-phase", "mastering-phase", "Mastering Phase",
-          [] (MasteringView& self)
-          {
-              auto* audioEngine = &self.engine;
-              return imgui::makeMasteringPhaseView (self.session.mastering().phase, self.phaseAnalyzer,
-                  [audioEngine] { return audioEngine->getMasteringMonoMonitor(); },
-                  [audioEngine] (bool mono) { audioEngine->setMasteringMonoMonitor (mono); });
-          } }
-    };
-
-    for (const auto& panel : panels)
-    {
-        const bool wanted = parentHandle != 0 && isShowing() && panel.proxy.isVisible()
-                         && ! panel.proxy.getBounds().isEmpty();
+        auto& module = *modules[i];
+        const bool wanted = pageWanted && moduleWanted (static_cast<int> (i), layout);
+        const auto& area = layout.modules[static_cast<std::size_t> (module.which)];
 
         if (! wanted)
         {
-            if (panel.window != nullptr && panel.window->isOpen())
-                panel.window->close();
+            if (module.window != nullptr && module.window->isOpen())
+                module.window->close();
             continue;
         }
-        if (panel.window != nullptr && panel.window->isOpen())
+        if (module.window != nullptr && module.window->isOpen())
         {
-            panel.window->setGeometry (nativePanelGeometry (*this, panel.proxy));
+            module.window->setGeometry (toWindowGeometry (geometryFor (area)));
             continue;
         }
 
-        panel.window = std::make_unique<imgui::DuskPanelWindow> (
-            panel.className, panel.logTag, panel.displayName);
-        panel.window->setTakesKeyboardOnOpen (false);
+        module.window = std::make_unique<imgui::DuskPanelWindow> (module.className, module.tag(), module.displayName);
+        module.window->setTakesKeyboardOnOpen (false);
 
         imgui::DuskPanelWindow::Callbacks callbacks;
-        callbacks.shortcut = [] (imgui::ShellShortcut shortcut)
+        callbacks.shortcut = [this] (imgui::ShellShortcut shortcut)
         {
-            return dispatchShellShortcut (shortcut);
+            if (shell.shortcut) shell.shortcut (shortcut);
         };
-        juce::Component::SafePointer<MasteringView> safeThis (this);
-        NativePanelProxy* const proxy = &panel.proxy;
         // A close takes two ticks of the framework's pump and the window reads as open
-        // for both of them, so a proxy that comes back inside that window would be
-        // answered with a geometry change on a child about to be destroyed. Re-running
-        // the sync once the close has landed is what puts the panel back.
-        callbacks.closed = [safeThis]
+        // for both of them, so a module that comes back inside that window would be
+        // answered with a geometry change on a child about to be destroyed. Running the
+        // sync once the close has landed is what puts the module back.
+        callbacks.closed = [this, guard = std::weak_ptr<char> (alive)]
         {
-            if (auto* const self = safeThis.getComponent())
-            {
-                self->scheduleNativePanelSync();
-                // Native teardown can leave OS focus empty while the framework
-                // still reports the covering popup as focused.
-                const auto& modals = EmbeddedModal::activeModalStack();
-                if (! modals.empty())
-                    if (auto* body = modals.back()->getBody())
-                    {
-                        if (auto* peer = body->getPeer(); peer != nullptr && ! peer->isFocused())
-                            peer->grabFocus();
-                        if (! body->hasKeyboardFocus (true))
-                            body->grabKeyboardFocus();
-                    }
-            }
+            if (guard.expired()) return;
+            scheduleSync();
+            if (shell.panelClosed) shell.panelClosed();
         };
-        callbacks.pressed = [safeThis, window = panel.window.get()]
+        callbacks.pressed = [this, window = module.window.get()]
         {
-            if (auto* const self = safeThis.getComponent())
-            {
-                self->closePanelLists (window);
-                // Closing the list puts back the panels it hid, which must not
-                // happen inside this panel's frame.
-                dusk::callAsync ([] { DuskComboBox::dismissOpenListForOutsidePress(); });
-            }
+            closePanelLists (window);
+            if (shell.pressed) shell.pressed();
         };
-        callbacks.geometry = [safeThis, proxy]
+        callbacks.geometry = [this, which = module.which]
         {
-            auto* const self = safeThis.getComponent();
-            if (self == nullptr)
-                return imgui::DuskPanelWindow::Geometry {};
-            return nativePanelGeometry (*self, *proxy);
+            const auto now = currentLayout();
+            return toWindowGeometry (geometryFor (now.modules[static_cast<std::size_t> (which)]));
         };
-        panel.window->setCallbacks (std::move (callbacks));
+        module.window->setCallbacks (std::move (callbacks));
 
-        panel.window->setView (panel.makeView (*this));
+        auto& m = session.mastering();
+        auto& chain = engine.getMasteringChain();
+        switch (module.which)
+        {
+            case ms::Module::eq:
+                module.window->setView (imgui::makeMasteringEqView (m, &chain));
+                break;
+            case ms::Module::comp:
+               #if DUSKSTUDIO_HAS_DUSK_DSP
+                module.window->setView (imgui::makeMasteringCompView (m, chain.getCompressor(), compPresetChoice));
+               #endif
+                break;
+            case ms::Module::limiter:
+                module.window->setView (imgui::makeMasteringLimiterView (m, chain.getLimiter()));
+                break;
+            case ms::Module::phase:
+            {
+                auto* audioEngine = &engine;
+                module.window->setView (imgui::makeMasteringPhaseView (m.phase, phaseAnalyzer,
+                    [audioEngine] { return audioEngine->getMasteringMonoMonitor(); },
+                    [audioEngine] (bool mono) { audioEngine->setMasteringMonoMonitor (mono); }));
+                break;
+            }
+        }
 
-        if (! panel.window->open (parentHandle, nativePanelGeometry (*this, panel.proxy)))
-            panel.window.reset();
+        if (! module.window->open (parent, toWindowGeometry (geometryFor (area))))
+            module.window.reset();
     }
+   #endif
+}
+
+void MasteringView::syncPage (std::uintptr_t parent, bool laidOut, bool wanted)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    // A surface over the page hides its window; leaving the stage closes it, so a
+    // hidden page costs the idle desktop nothing.
+    if (page != nullptr && page->isOpen())
+    {
+        if (pageClosing) return;
+        if (! laidOut || parent != pageParent)
+        {
+            pageClosing = true;
+            page->close();
+            return;
+        }
+        if (page->isShown() != wanted)
+            page->setShown (wanted);
+        if (wanted)
+        {
+            const auto size = shell.size ? shell.size() : std::array<int, 2> {};
+            page->setGeometry (toWindowGeometry (geometryFor (ms::Rect { 0, 0, size[0], size[1] })));
+        }
+        return;
+    }
+    if (wanted && ! pageClosing)
+        openPage (parent);
+   #else
+    (void) parent;
+    (void) laidOut;
+    (void) wanted;
+   #endif
+}
+
+void MasteringView::openPage (std::uintptr_t parent)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    const auto pageRect = [this]
+    {
+        const auto size = shell.size ? shell.size() : std::array<int, 2> {};
+        return ms::Rect { 0, 0, size[0], size[1] };
+    };
+
+    page = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-mastering", "mastering-page", "Mastering");
+    page->setTakesKeyboardOnOpen (false);
+    page->setKeepAtBottom (true);
+
+    imgui::DuskPanelWindow::Callbacks callbacks;
+    callbacks.geometry = [this, pageRect] { return toWindowGeometry (geometryFor (pageRect())); };
+    callbacks.closed = [this, guard = std::weak_ptr<char> (alive)]
+    {
+        if (guard.expired()) return;
+        pageView = nullptr;
+        publishedTree.clear();
+        // A window that closed by itself is not reopened until the page next changes,
+        // so one that cannot stay open does not cycle.
+        if (std::exchange (pageClosing, false))
+            scheduleSync();
+        if (shell.panelClosed) shell.panelClosed();
+    };
+    callbacks.pressed = [this]
+    {
+        closePanelLists();
+        if (shell.pressed) shell.pressed();
+    };
+    page->setCallbacks (std::move (callbacks));
+
+    imgui::MasteringPageServices services;
+    services.state = [this]
+    {
+        imgui::MasteringPageState state;
+        const auto& player = engine.getMasteringPlayer();
+        const auto& m = session.mastering();
+        state.source = sourceLine;
+        state.loaded = player.isLoaded();
+        state.playing = player.isPlaying();
+        state.playhead = player.getPlayhead();
+        state.length = player.getLengthSamples();
+        state.sampleRate = player.getSourceSampleRate();
+        state.compGrDb = m.meterCompGrDb.load (std::memory_order_relaxed);
+        state.limiterGrDb = m.meterLimiterGrDb.load (std::memory_order_relaxed);
+        state.momentary = m.meterMomentaryLufs.load (std::memory_order_relaxed);
+        state.shortTerm = m.meterShortTermLufs.load (std::memory_order_relaxed);
+        state.integrated = m.meterIntegratedLufs.load (std::memory_order_relaxed);
+        state.truePeak = m.meterTruePeakDb.load (std::memory_order_relaxed);
+        state.target = ms::clampTarget (m.targetPresetIndex.load (std::memory_order_relaxed));
+        state.compactModule = compactModule;
+        state.waveform = waveformSnapshot;
+        return state;
+    };
+    services.load = [this] { later ([this] { doLoadPrompt(); }); };
+    services.loadLatest = [this] { later ([this] { doLoadLatestMixdown(); }); };
+    services.exportMaster = [this] (float x, float y) { later ([this, x, y] { doExport (x, y); }); };
+    services.rewind = [this] { engine.getMasteringPlayer().setPlayhead (0); };
+    services.play = [this] { engine.getMasteringPlayer().play(); };
+    services.stop = [this] { engine.getMasteringPlayer().stop(); };
+    services.resetLoudness = [this] { engine.getMasteringChain().resetLoudness(); };
+    services.seek = [this] (std::int64_t frame) { engine.getMasteringPlayer().setPlayhead (frame); };
+    services.setTarget = [this] (int target)
+    {
+        session.mastering().targetPresetIndex.store (ms::clampTarget (target), std::memory_order_relaxed);
+        wakePage();
+    };
+    services.setCompactModule = [this] (int module)
+    {
+        compactModule = std::clamp (module, 0, ms::kNumModules - 1);
+        wakePage();
+        scheduleSync();
+    };
+    services.showMenu = [this] (dusk::MenuModel menu, float x, float y)
+    {
+        later ([this, menu = std::move (menu), x, y]
+        {
+            if (shell.showMenu) shell.showMenu (menu, x, y);
+        });
+    };
+    services.tooltip = [this] (const std::string& text, float x, float y)
+    {
+        if (shell.tooltip) shell.tooltip (text, x, y);
+    };
+    services.passKeysOn = [this]
+    {
+        if (! shell.forwardKey) return;
+        for (const auto& description : imgui::pressedShellKeys())
+            shell.forwardKey (description);
+    };
+    services.coverDim = [this] { return shell.coverDim ? shell.coverDim() : 0.0f; };
+
+    auto view = std::make_unique<imgui::MasteringPageView> (std::move (services));
+    pageView = view.get();
+    page->setView (std::move (view));
+
+    auto& bridge = page->accessibility();
+    bridge.setTitle ("Mastering");
+    const auto generation = ++pageGeneration;
+    bridge.setActionHandler ([this, generation, guard = std::weak_ptr<char> (alive)]
+        (const std::string& id, std::uint64_t requested, a11y::Action action, double, const std::string&)
+    {
+        if (guard.expired() || pageView == nullptr) return a11y::ActionResult::blocked;
+        if (requested != generation) return a11y::ActionResult::staleGeneration;
+        return pageView->accessibleAction (id, action);
+    });
+
+    const auto geometry = toWindowGeometry (geometryFor (pageRect()));
+    pageParent = parent;
+    publishedTree.clear();
+    if (! page->open (parent, geometry))
+    {
+        pageView = nullptr;
+        page.reset();
+        return;
+    }
+    bridge.setScaleFactor (geometry.scaleFactor);
+   #else
+    (void) parent;
+   #endif
+}
+
+void MasteringView::wakePage()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (page != nullptr && page->isOpen())
+        page->wake();
+   #endif
+}
+
+void MasteringView::publishAccessibility()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (pageView == nullptr || page == nullptr || ! page->isOpen() || pageClosing)
+        return;
+    auto nodes = pageView->accessibleNodes();
+    std::string key;
+    for (const auto& node : nodes)
+    {
+        char numbers[160];
+        std::snprintf (numbers, sizeof (numbers), "|%.1f,%.1f,%.1f,%.1f|%d|", node.bounds.x, node.bounds.y,
+                       node.bounds.width, node.bounds.height, node.enabled ? 1 : 0);
+        key += node.id + "|" + node.label + "|" + node.valueText + numbers;
+    }
+    if (key == publishedTree)
+        return;
+    publishedTree = std::move (key);
+    auto& bridge = page->accessibility();
+    const auto size = shell.size ? shell.size() : std::array<int, 2> {};
+    bridge.setScaleFactor (geometryFor (ms::Rect { 0, 0, size[0], size[1] }).scaleFactor);
+    bridge.setTree (std::move (nodes), pageGeneration);
    #endif
 }
 
 int MasteringView::nativePanelsOpenForScenario() const
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
+    // The modules sit on the page, so none counts before the page takes the pointer.
+    if (! pageOpenForScenario() || ! page->takesPointerForScenario()) return 0;
     int open = 0;
-    for (const auto* window : { eqWindow.get(), compWindow.get(), limiterWindow.get(), phaseWindow.get() })
-        if (window != nullptr && window->isOpen())
+    for (const auto& module : modules)
+        if (module->window != nullptr && module->window->isOpen())
             ++open;
     return open;
    #else
@@ -607,44 +479,19 @@ int MasteringView::nativePanelsExpectedForScenario()
    #endif
 }
 
-int MasteringView::sideBySideWindowWidthForScenario() const
-{
-    const auto* topLevel = getTopLevelComponent();
-    const int around = topLevel != nullptr ? topLevel->getWidth() - getWidth() : 0;
-    return around + 2 * kPageInset + kSideBySideMin;
-}
-
 bool MasteringView::closePanelListsForScenario()
 {
-    if (! isShowing()) return false;
+    if (! shown()) return false;
     closePanelLists();
     return true;
-}
-
-bool MasteringView::onNativePanel (int x, int y) const
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    const std::array<std::pair<const imgui::DuskPanelWindow*, const NativePanelProxy*>, 4> panels { {
-        { eqWindow.get(), &eqProxy }, { compWindow.get(), &compProxy },
-        { limiterWindow.get(), &limiterProxy }, { phaseWindow.get(), &phaseProxy }
-    } };
-    for (const auto& panel : panels)
-        if (panel.first != nullptr && panel.first->isOpen() && panel.second->isVisible()
-            && panel.second->getBounds().contains (x, y))
-            return true;
-   #else
-    (void) x;
-    (void) y;
-   #endif
-    return false;
 }
 
 void MasteringView::closePanelLists (const imgui::DuskPanelWindow* pressed)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    for (auto* window : { eqWindow.get(), compWindow.get(), limiterWindow.get(), phaseWindow.get() })
-        if (window != nullptr && window != pressed)
-            window->closeLists();
+    for (auto& module : modules)
+        if (module->window != nullptr && module->window.get() != pressed)
+            module->window->closeLists();
    #else
     (void) pressed;
    #endif
@@ -658,49 +505,67 @@ void MasteringView::releaseMonoWithPhaseOff()
 
 void MasteringView::sessionReplaced()
 {
-    // A session that has PHASE off comes with Mono released, whether or not
-    // this page shows: its timer rests while it is hidden.
+    // A session that has PHASE off comes with Mono released, whether or not this page
+    // shows: its timer rests while it is hidden.
     releaseMonoWithPhaseOff();
     compPresetChoice = 0;
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    for (auto* window : { eqWindow.get(), compWindow.get(), limiterWindow.get(), phaseWindow.get() })
-        if (window != nullptr)
-            window->sessionReplaced();
+    for (auto& module : modules)
+        if (module->window != nullptr)
+            module->window->sessionReplaced();
    #endif
+    wakePage();
+}
+
+imgui::DuskPanelWindow* MasteringView::shownPanel (const std::string& panel) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (! shown() || ! uncovered()) return nullptr;
+    const auto layout = currentLayout();
+    for (std::size_t i = 0; i < modules.size(); ++i)
+        if (panel == modules[i]->tag())
+        {
+            auto* window = modules[i]->window.get();
+            return window != nullptr && window->isOpen() && moduleWanted (static_cast<int> (i), layout) ? window
+                                                                                                         : nullptr;
+        }
+   #else
+    (void) panel;
+   #endif
+    return nullptr;
 }
 
 bool MasteringView::offerPanelKey (const std::string& description, std::uint32_t character)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    for (const auto* tag : { "mastering-eq", "mastering-comp", "mastering-limiter", "mastering-phase" })
+    for (const auto* tag : kModuleTags)
         if (auto* window = shownPanel (tag); window != nullptr && window->offerShellKey (description, character))
             return true;
-    return false;
    #else
     (void) description;
     (void) character;
-    return false;
    #endif
+    return false;
 }
 
 bool MasteringView::panelKeyForScenario (const std::string& description)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI && ! defined (__APPLE__)
-    for (const auto* tag : { "mastering-eq", "mastering-comp", "mastering-limiter", "mastering-phase" })
+    for (const auto* tag : kModuleTags)
         if (auto* window = shownPanel (tag);
             window != nullptr && window->hasKeyboardForScenario() && window->capturesKeyboardForScenario())
             return window->inputForScenario (description);
-    return false;
    #else
     (void) description;
-    return false;
    #endif
+    return false;
 }
 
 bool MasteringView::phaseCapturesKeyboardForScenario() const
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    return phaseProxy.isShowing() && phaseWindow != nullptr && phaseWindow->capturesKeyboardForScenario();
+    const auto* window = shownPanel ("mastering-phase");
+    return window != nullptr && window->capturesKeyboardForScenario();
    #else
     return false;
    #endif
@@ -709,7 +574,8 @@ bool MasteringView::phaseCapturesKeyboardForScenario() const
 bool MasteringView::phaseHasKeyboardForScenario() const
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    return phaseProxy.isShowing() && phaseWindow != nullptr && phaseWindow->hasKeyboardForScenario();
+    const auto* window = shownPanel ("mastering-phase");
+    return window != nullptr && window->hasKeyboardForScenario();
    #else
     return false;
    #endif
@@ -718,7 +584,8 @@ bool MasteringView::phaseHasKeyboardForScenario() const
 bool MasteringView::phaseTypeForScenario (const std::string& text)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    return phaseProxy.isShowing() && phaseWindow != nullptr && phaseWindow->typeForScenario (text);
+    auto* window = shownPanel ("mastering-phase");
+    return window != nullptr && window->typeForScenario (text);
    #else
     (void) text;
     return false;
@@ -728,37 +595,23 @@ bool MasteringView::phaseTypeForScenario (const std::string& text)
 void MasteringView::resetPhasePanelForScenario()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    phaseWindow.reset();
-    scheduleNativePanelSync();
+    for (auto& module : modules)
+        if (module->which == ms::Module::phase)
+            module->window.reset();
+    scheduleSync();
    #endif
 }
 
 bool MasteringView::compDoubleClickForScenario (const std::string& control)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    return compProxy.isShowing() && compWindow != nullptr && compWindow->takesPointerForScenario()
-        && compWindow->doubleClickControlForScenario (control);
+    auto* window = shownPanel ("mastering-comp");
+    return window != nullptr && window->takesPointerForScenario() && window->doubleClickControlForScenario (control);
    #else
     (void) control;
     return false;
    #endif
 }
-
-#if DUSKSTUDIO_HAS_NATIVE_UI
-imgui::DuskPanelWindow* MasteringView::shownPanel (const std::string& panel) const
-{
-    const std::array<std::pair<imgui::DuskPanelWindow*, const NativePanelProxy*>, 4> panels { {
-        { eqWindow.get(), &eqProxy }, { compWindow.get(), &compProxy },
-        { limiterWindow.get(), &limiterProxy }, { phaseWindow.get(), &phaseProxy }
-    } };
-    static constexpr const char* tags[] = { "mastering-eq", "mastering-comp", "mastering-limiter", "mastering-phase" };
-    for (std::size_t i = 0; i < panels.size(); ++i)
-        if (panel == tags[i])
-            return panels[i].second->isShowing() && panels[i].first != nullptr && panels[i].first->isOpen()
-                 ? panels[i].first : nullptr;
-    return nullptr;
-}
-#endif
 
 bool MasteringView::panelPointerForScenario (const std::string& panel, const std::string& control, float position,
                                              bool pressed, int modifiers)
@@ -777,23 +630,15 @@ bool MasteringView::panelPointerForScenario (const std::string& panel, const std
    #endif
 }
 
-std::vector<int> MasteringView::panelAreaForScenario (const std::string& panel, const juce::Component& relativeTo) const
+std::vector<int> MasteringView::panelAreaForScenario (const std::string& panel) const
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    const std::array<std::pair<const char*, const NativePanelProxy*>, 4> proxies { {
-        { "mastering-eq", &eqProxy }, { "mastering-comp", &compProxy },
-        { "mastering-limiter", &limiterProxy }, { "mastering-phase", &phaseProxy }
-    } };
-    for (const auto& entry : proxies)
-        if (panel == entry.first)
+    const auto layout = currentLayout();
+    for (std::size_t i = 0; i < kModuleTags.size(); ++i)
+        if (panel == kModuleTags[i])
         {
-            const auto area = relativeTo.getLocalArea (this, entry.second->getBounds());
-            return { area.getX(), area.getY(), area.getWidth(), area.getHeight() };
+            const auto& area = layout.modules[i];
+            return { area.x, area.y, area.w, area.h };
         }
-   #else
-    (void) panel;
-    (void) relativeTo;
-   #endif
     return {};
 }
 
@@ -829,7 +674,8 @@ std::optional<std::array<float, 2>> MasteringView::controlForScenario (const std
 bool MasteringView::compTypeForScenario (const std::string& text)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    return compProxy.isShowing() && compWindow != nullptr && compWindow->typeForScenario (text);
+    auto* window = shownPanel ("mastering-comp");
+    return window != nullptr && window->typeForScenario (text);
    #else
     (void) text;
     return false;
@@ -839,7 +685,8 @@ bool MasteringView::compTypeForScenario (const std::string& text)
 bool MasteringView::compCapturesKeyboardForScenario() const
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    return compProxy.isShowing() && compWindow != nullptr && compWindow->capturesKeyboardForScenario();
+    const auto* window = shownPanel ("mastering-comp");
+    return window != nullptr && window->capturesKeyboardForScenario();
    #else
     return false;
    #endif
@@ -847,39 +694,146 @@ bool MasteringView::compCapturesKeyboardForScenario() const
 
 bool MasteringView::phasePointerForScenario (const std::string& control, float position, bool pressed, int modifiers)
 {
+    return panelPointerForScenario ("mastering-phase", control, position, pressed, modifiers);
+}
+
+bool MasteringView::pageOpenForScenario() const
+{
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    return phaseProxy.isShowing() && phaseWindow != nullptr && phaseWindow->takesPointerForScenario()
-        && phaseWindow->pointerControlForScenario (control, position, pressed, modifiers);
+    return page != nullptr && page->isOpen() && ! pageClosing && page->isShown();
    #else
-    (void) control;
-    (void) position;
-    (void) pressed;
-    (void) modifiers;
     return false;
    #endif
 }
 
-std::vector<MasteringView::NativePanelCapture>
-MasteringView::captureNativePanels (const juce::File& dir)
+bool MasteringView::clickPageControlForScenario (const std::string& control)
+{
+    const auto& player = engine.getMasteringPlayer();
+    if ((control == "play" && (! player.isLoaded() || player.isPlaying())) || (control == "stop" && ! player.isPlaying()))
+        return false;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return queuePageInput ([this, control] { return page->clickControlForScenario (control); });
+   #else
+    (void) control;
+    return false;
+   #endif
+}
+
+bool MasteringView::pagePointerForScenario (const std::string& control, float position, bool pressed)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return queuePageInput ([this, control, position, pressed]
+    {
+        return page->pointerControlForScenario (control, position, pressed);
+    });
+   #else
+    (void) control;
+    (void) position;
+    (void) pressed;
+    return false;
+   #endif
+}
+
+// The page window takes a click once it has drawn twice; input that arrives before
+// then waits for it, in order.
+bool MasteringView::queuePageInput (std::function<bool()> input)
+{
+    if (! shown() || ! uncovered()) return false;
+    pendingPageInput.push_back (std::move (input));
+    flushPageInput();
+    return true;
+}
+
+void MasteringView::flushPageInput()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (! shown() || ! uncovered())
+    {
+        pendingPageInput.clear();
+        return;
+    }
+    while (! pendingPageInput.empty() && pageOpenForScenario() && page->takesPointerForScenario()
+           && pendingPageInput.front()())
+        pendingPageInput.erase (pendingPageInput.begin());
+   #else
+    pendingPageInput.clear();
+   #endif
+}
+
+std::optional<std::array<float, 2>> MasteringView::pageControlForScenario (const std::string& control,
+                                                                           float position) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (! pageOpenForScenario()) return std::nullopt;
+    const auto point = page->controlAtForScenario (control, position);
+    if (! point) return std::nullopt;
+    return std::array<float, 2> { point->x, point->y };
+   #else
+    (void) control;
+    (void) position;
+    return std::nullopt;
+   #endif
+}
+
+std::string MasteringView::targetTextForScenario() const
+{
+    return ms::targetLabel (ms::clampTarget (session.mastering().targetPresetIndex.load (std::memory_order_relaxed)));
+}
+
+void MasteringView::restoreTargetForScenario (int index)
+{
+    session.mastering().targetPresetIndex.store (ms::clampTarget (index), std::memory_order_relaxed);
+    wakePage();
+}
+
+std::string MasteringView::loudnessTextForScenario (bool peak) const
+{
+    const auto& m = session.mastering();
+    return peak ? ms::truePeakText (m.meterTruePeakDb.load (std::memory_order_relaxed))
+                : ms::loudnessText ("I", m.meterIntegratedLufs.load (std::memory_order_relaxed));
+}
+
+std::uint32_t MasteringView::loudnessColourForScenario (bool peak) const
+{
+    const auto& m = session.mastering();
+    const int target = m.targetPresetIndex.load (std::memory_order_relaxed);
+    return peak ? ms::truePeakCellColour (target, m.meterTruePeakDb.load (std::memory_order_relaxed))
+                : ms::integratedCellColour (target, m.meterIntegratedLufs.load (std::memory_order_relaxed));
+}
+
+bool MasteringView::compactModuleShownForScenario() const
+{
+    return shown() && currentLayout().compact;
+}
+
+void MasteringView::restoreCompactModuleForScenario (int index)
+{
+    compactModule = std::clamp (index, 0, ms::kNumModules - 1);
+    wakePage();
+    scheduleSync();
+}
+
+std::vector<MasteringView::NativePanelCapture> MasteringView::captureNativePanels (const std::filesystem::path& dir)
 {
     std::vector<NativePanelCapture> captures;
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    const auto ask = [&] (std::unique_ptr<imgui::DuskPanelWindow>& window,
-                          const NativePanelProxy& proxy, const char* name)
+    if (! shown() || ! uncovered()) return captures;
+    const auto size = shell.size ? shell.size() : std::array<int, 2> {};
+    // A shown window that is not open keeps its entry, so the figure is reported
+    // incomplete rather than written without it.
+    const auto ask = [&] (imgui::DuskPanelWindow* window, const ms::Rect& bounds, const char* name)
     {
-        if (! proxy.isShowing())
-            return;
-        // A shown panel without a window keeps its entry, so the figure is reported
-        // incomplete rather than written without it.
-        const auto file = dir.getChildFile (name);
+        const auto file = dir / name;
         if (window != nullptr && window->isOpen())
-            window->captureNextFrameTo (file.getFullPathName().toStdString());
-        captures.push_back ({ proxy.getBounds(), file });
+            window->captureNextFrameTo (file.u8string());
+        captures.push_back ({ bounds, file });
     };
-    ask (eqWindow, eqProxy, "_mastering-eq.ppm");
-    ask (compWindow, compProxy, "_mastering-comp.ppm");
-    ask (limiterWindow, limiterProxy, "_mastering-limiter.ppm");
-    ask (phaseWindow, phaseProxy, "_mastering-phase.ppm");
+    ask (page.get(), ms::Rect { 0, 0, size[0], size[1] }, "_mastering-page.ppm");
+    const auto layout = currentLayout();
+    for (std::size_t i = 0; i < modules.size(); ++i)
+        if (moduleWanted (static_cast<int> (i), layout))
+            ask (modules[i]->window.get(), layout.modules[static_cast<std::size_t> (modules[i]->which)],
+                 (std::string ("_") + modules[i]->tag() + ".ppm").c_str());
    #else
     (void) dir;
    #endif
@@ -889,147 +843,15 @@ MasteringView::captureNativePanels (const juce::File& dir)
 bool MasteringView::nativePanelsOpenForCapture() const
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    const auto open = [] (const std::unique_ptr<imgui::DuskPanelWindow>& window, const NativePanelProxy& proxy)
-    {
-        return ! proxy.isShowing() || (window != nullptr && window->isOpen());
-    };
-    return open (eqWindow, eqProxy) && open (compWindow, compProxy) && open (limiterWindow, limiterProxy)
-        && open (phaseWindow, phaseProxy);
-   #else
+    if (! shown() || ! uncovered()) return true;
+    if (! pageOpenForScenario()) return false;
+    const auto layout = currentLayout();
+    for (std::size_t i = 0; i < modules.size(); ++i)
+        if (moduleWanted (static_cast<int> (i), layout)
+            && (modules[i]->window == nullptr || ! modules[i]->window->isOpen()))
+            return false;
+   #endif
     return true;
-   #endif
-}
-
-void MasteringView::paint (juce::Graphics& g)
-{
-    g.fillAll (juce::Colour (0xff0d0d0f));
-
-    // Grouping backdrop behind the TP/M/S/I loudness cells (their own darker
-    // cell backgrounds pop against this) so they read as one loudness cluster.
-    if (! loudnessClusterBounds.isEmpty())
-    {
-        const auto box = loudnessClusterBounds.toFloat();
-        juce::ColourGradient grad (juce::Colour (0xff1d1d25), box.getX(), box.getY(),
-                                    juce::Colour (0xff141419), box.getX(), box.getBottom(), false);
-        g.setGradientFill (grad);
-        g.fillRoundedRectangle (box, 4.0f);
-        g.setColour (juce::Colour (0xff44485a));
-        g.drawRoundedRectangle (box, 4.0f, 1.2f);
-    }
-}
-
-void MasteringView::resized()
-{
-    auto area = getLocalBounds().reduced (kPageInset);
-
-    // Header (load buttons + filename label)
-    auto header = area.removeFromTop (28);
-    loadButton.setBounds (header.removeFromLeft (110));
-    header.removeFromLeft (4);
-    loadLatestMixdown.setBounds (header.removeFromLeft (180));
-    header.removeFromLeft (8);
-    exportButton.setBounds (header.removeFromLeft (150));
-    header.removeFromLeft (12);
-    sourceFileLabel.setBounds (header);
-    area.removeFromTop (8);
-
-    // Transport row (now also hosts the LUFS readouts so the
-    //    loudness target context sits next to the playback cluster
-    //    instead of being buried at the bottom of the view). Width-
-    //    clamped placement so narrow windows don't render widgets
-    // with negative widths.
-    auto transportRow = area.removeFromTop (36);
-
-    // Transport cluster on the left.
-    const auto placeL = [&transportRow] (juce::Component& c, int w, int gapAfter = 0)
-    {
-        if (transportRow.getWidth() <= 0) { c.setVisible (false); return; }
-        c.setVisible (true);
-        c.setBounds (transportRow.removeFromLeft (std::min (w, transportRow.getWidth())));
-        if (gapAfter > 0) transportRow.removeFromLeft (std::min (gapAfter, transportRow.getWidth()));
-    };
-    placeL (rewindButton, 50, 4);
-    placeL (playButton,   70, 4);
-    placeL (stopButton,   70, 16);
-    placeL (clockLabel,  140, 0);
-
-    // Loudness cluster pinned to the right edge, placed right-to-left so it
-    // reads  GR | TP M S I | Reset | Target. The four meter cells sit flush as
-    // one grouped block (backdrop drawn in paint()).
-    const auto placeR = [&transportRow] (juce::Component& c, int w, int gapBefore = 0)
-    {
-        if (transportRow.getWidth() <= 0) { c.setVisible (false); return; }
-        c.setVisible (true);
-        c.setBounds (transportRow.removeFromRight (std::min (w, transportRow.getWidth())));
-        if (gapBefore > 0) transportRow.removeFromRight (std::min (gapBefore, transportRow.getWidth()));
-    };
-    placeR (masteringTargetCombo, 240, 4);
-    placeR (targetCaption,         40, 12);
-    placeR (resetLoudness,         56, 10);
-    placeR (lufsI,    122);
-    placeR (lufsS,     96);
-    placeR (lufsM,     96);
-    placeR (truePeak, 108, 12);
-    placeR (grLabel,  205);
-
-    // Backdrop rect around the flush TP..I meter block, for visual grouping.
-    if (truePeak.isVisible() && lufsI.isVisible())
-        loudnessClusterBounds = juce::Rectangle<int> (truePeak.getX() - 4, truePeak.getY() - 2,
-                                                        lufsI.getRight() - truePeak.getX() + 8,
-                                                        truePeak.getHeight() + 4);
-    else
-        loudnessClusterBounds = {};
-    area.removeFromTop (8);
-
-    // Waveform: a slim band at the top so the plugin row gets the bulk
-    //    of the vertical real estate. Fixed height; what's left in `area`
-    //    above the bottom strip and the panel row goes to the plugins.
-    constexpr int kWaveH = 90;
-    if (waveform != nullptr)
-        waveform->setBounds (area.removeFromTop (kWaveH));
-    area.removeFromTop (6);
-
-    const bool compact = area.getWidth() < kSideBySideMin;
-    compactPanelCombo.setVisible (compact);
-    if (compact)
-    {
-        compactPanelCombo.setBounds (area.removeFromTop (24));
-        area.removeFromTop (6);
-    }
-    auto panelsRow = area;
-    const int totalW    = std::max (0, panelsRow.getWidth() - 3 * kPanelGap);
-    const int spare    = std::max (0, totalW - kEqMin - kCompMin - kLimiterMin - kPhaseMin);
-    const int eqW      = kEqMin + (int) std::round (spare * 0.32);
-    const int compW    = kCompMin + (int) std::round (spare * 0.30);
-    const int limW     = kLimiterMin + (int) std::round (spare * 0.14);
-
-    auto eqPanel = panelsRow, compPanel = panelsRow, limPanel = panelsRow;
-    auto phasePanel = panelsRow;
-    if (! compact)
-    {
-        eqPanel = panelsRow.removeFromLeft (eqW);
-        panelsRow.removeFromLeft (kPanelGap);
-        compPanel = panelsRow.removeFromLeft (compW);
-        panelsRow.removeFromLeft (kPanelGap);
-        limPanel = panelsRow.removeFromLeft (limW);
-        panelsRow.removeFromLeft (kPanelGap);
-        phasePanel = panelsRow;
-    }
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    const auto placeNativePanel = [] (auto& proxy, const auto& bounds)
-    {
-        // A partial popup's hide tokens describe the geometry at opening.
-        if (PluginEditorHider::hasActiveSurface() && proxy.getBounds() != bounds)
-            proxy.setVisible (false);
-        proxy.setBounds (bounds);
-    };
-    syncNativePanelVisibility();
-    placeNativePanel (eqProxy, eqPanel);
-    placeNativePanel (compProxy, compPanel);
-    placeNativePanel (limiterProxy, limPanel);
-    placeNativePanel (phaseProxy, phasePanel);
-    scheduleNativePanelSync();
-   #endif
 }
 
 void MasteringView::updatePhaseAnalysis()
@@ -1045,9 +867,9 @@ void MasteringView::updatePhaseAnalysis()
         phaseStreamValid = false;
     }
     const double deviceRate = engine.getCurrentSampleRate();
-    const bool active = isShowing() && engine.getStage() == AudioEngine::Stage::Mastering
-                        && ! exportModal.isOpen() && deviceRate > 0.0
-                        && session.mastering().phase.enabled.load (std::memory_order_relaxed);
+    const bool exporting = shell.exporting && shell.exporting();
+    const bool active = shown() && engine.getStage() == AudioEngine::Stage::Mastering && ! exporting
+                        && deviceRate > 0.0 && session.mastering().phase.enabled.load (std::memory_order_relaxed);
     if (! active)
     {
         feed.discardPending();
@@ -1075,14 +897,14 @@ void MasteringView::updatePhaseAnalysis()
     while (pending > 0)
     {
         const auto chunk = feed.read (phaseLeft.data(), phaseRight.data(),
-                                      std::min (pending, (int) phaseLeft.size()));
+                                      std::min (pending, static_cast<int> (phaseLeft.size())));
         if (chunk.samples == 0) break;
         pending -= chunk.samples;
         configure (chunk.sampleRate);
         if (! phaseStreamValid || phaseFeedGeneration != chunk.generation || phaseNextSequence != chunk.sequence)
             phaseAnalyzer.markDiscontinuity();
         phaseFeedGeneration = chunk.generation;
-        phaseNextSequence = chunk.sequence + (std::uint64_t) chunk.samples;
+        phaseNextSequence = chunk.sequence + static_cast<std::uint64_t> (chunk.samples);
         phaseStreamValid = true;
         phaseAnalyzer.push (phaseLeft.data(), phaseRight.data(), chunk.samples);
     }
@@ -1090,9 +912,7 @@ void MasteringView::updatePhaseAnalysis()
 
 void MasteringView::timerCallback()
 {
-    syncNativePanelVisibility();
-    // A minimised window still counts as shown, as restoring it tells no component.
-    if (! shownInLayout (*this))
+    if (! shown())
     {
         stopTimer();
         timerCount.set (false);
@@ -1100,276 +920,174 @@ void MasteringView::timerCallback()
     }
     if (std::exchange (catchUpTick, false))
         startTimerHz (30);
-    // The window losing the keyboard is the user leaving it, where a native child's
-    // own focus is not: a window manager moves that on a press inside the child.
-    auto* const peer = getPeer();
-    const bool focused = peer != nullptr && peer->isFocused();
+    // The window losing the keyboard is the user leaving it, where a native child's own
+    // focus is not: a window manager moves that on a press inside the child.
+    const bool focused = shell.windowFocused && shell.windowFocused();
     if (windowFocused && ! focused)
         closePanelLists();
     windowFocused = focused;
     // PHASE switched off in its panel takes Mono with it.
     releaseMonoWithPhaseOff();
     updatePhaseAnalysis();
-    auto& player = engine.getMasteringPlayer();
-    auto& m = session.mastering();
-
-    if (player.getSourceGeneration() != labelSourceGeneration)
+    if (engine.getMasteringPlayer().getSourceGeneration() != labelSourceGeneration)
         updateLabels();
-
-    // Clock from the player playhead.
-    const double sr = player.getSourceSampleRate();
-    const double sec = (sr > 0.0) ? (double) player.getPlayhead() / sr : 0.0;
-    const int mins = (int) (sec / 60.0);
-    const int secs = (int) sec % 60;
-    const int ms   = (int) ((sec - std::floor (sec)) * 1000.0);
-    char text[64];
-    std::snprintf (text, sizeof text, "%02d:%02d.%03d", mins, secs, ms);
-    clockLabel.setText (text, juce::dontSendNotification);
-
-    std::snprintf (text, sizeof text, "Comp GR %5.1f dB    Lim GR %5.1f dB",
-                   (double) m.meterCompGrDb.load(), (double) m.meterLimiterGrDb.load());
-    grLabel.setText (text, juce::dontSendNotification);
-
-    auto fmtLufs = [] (float v)
-    {
-        if (v <= -99.0f) return juce::String ("  - LUFS");
-        return juce::String::formatted ("%6.1f LUFS", v);
-    };
-    lufsM.setText ("M " + fmtLufs (m.meterMomentaryLufs.load()),  juce::dontSendNotification);
-    lufsS.setText ("S " + fmtLufs (m.meterShortTermLufs.load()),  juce::dontSendNotification);
-
-    const float iLufs = m.meterIntegratedLufs.load();
-    lufsI.setText ("I " + fmtLufs (iLufs), juce::dontSendNotification);
-
-    const float tp = m.meterTruePeakDb.load();
-    truePeak.setText (tp <= -99.0f ? juce::String ("TP - dBTP")
-                                   : juce::String::formatted ("TP %5.1f dBTP", tp),
-                       juce::dontSendNotification);
-
-    // Streaming-target color coding. Off = neutral; otherwise:
-    //   I-LUFS cell: green inside ±0.5 LU, yellow inside ±2 LU, red beyond.
-    //   TP cell:     green at-or-below ceiling, red above.
-    // No data (sentinel) keeps the neutral colour so a fresh load doesn't
-    // flash green spuriously.
-    const int targetIdx = jlimit (0, kNumMasteringTargets - 1,
-                                          m.targetPresetIndex.load());
-    const auto neutralBg = juce::Colour (0xff121214);
-    const auto greenBg   = juce::Colour (0xff1a3a1a);
-    const auto yellowBg  = juce::Colour (0xff3a3a1a);
-    const auto redBg     = juce::Colour (0xff3a1a1a);
-
-    if (targetIdx == 0 || iLufs <= -99.0f)
-    {
-        lufsI.setColour (juce::Label::backgroundColourId,
-                          juce::Colour (0xff1a2228));  // the "target" highlight
-    }
-    else
-    {
-        const float diff = std::fabs (iLufs - kMasteringTargets[targetIdx].lufs);
-        const auto bg = (diff <= 0.5f) ? greenBg
-                       : (diff <= 2.0f) ? yellowBg
-                                        : redBg;
-        lufsI.setColour (juce::Label::backgroundColourId, bg);
-    }
-
-    if (targetIdx == 0 || tp <= -99.0f)
-    {
-        truePeak.setColour (juce::Label::backgroundColourId, neutralBg);
-    }
-    else
-    {
-        const auto bg = (tp <= kMasteringTargets[targetIdx].ceilingDbTP)
-                          ? greenBg : redBg;
-        truePeak.setColour (juce::Label::backgroundColourId, bg);
-    }
-
-    // Reflect play-button state - the player auto-stops at EOF.
-    playButton.setEnabled (player.isLoaded() && ! player.isPlaying());
-    stopButton.setEnabled (player.isPlaying());
+    followPlayer();
+    waveformSnapshot = waveformSource.snapshot();
+    publishAccessibility();
+    flushPageInput();
 }
 
-// The line names what the player holds. A source the session names but the
-// player could not load is reported as a failed load, which is also how a
-// reopened session shows a mastering mix that has since gone missing. A picked
-// file that would not open is reported the same way until the source changes,
-// while the mix that was loaded keeps playing.
+void MasteringView::followPlayer()
+{
+    const auto& player = engine.getMasteringPlayer();
+    const auto generation = player.getSourceGeneration();
+    if (generation == shownSourceGeneration) return;
+    shownSourceGeneration = generation;
+    shownFile = player.getLoadedFile();
+    waveformSource.setFile (shownFile);
+    waveformSnapshot = waveformSource.snapshot();
+    wakePage();
+}
+
 void MasteringView::updateLabels (const std::string& rejectedPick)
 {
     const auto& player = engine.getMasteringPlayer();
-    const auto& source = session.mastering().sourceFile;
     labelSourceGeneration = player.getSourceGeneration();
-    std::string text = "No mix loaded";
-    if (! rejectedPick.empty())
-        text = "Failed to load: " + rejectedPick;
-    else if (player.isLoaded())
-    {
-        const auto& file = player.getLoadedFile();
-        text = file.filename().u8string() + "  (" + file.parent_path().filename().u8string() + "/)";
-    }
-    else if (source.getFullPathName().isNotEmpty())
-        text = "Failed to load: " + source.getFullPathName().toStdString();
-    sourceFileLabel.setText (text, juce::dontSendNotification);
+    const auto source = shell.source ? shell.source() : std::filesystem::path();
+    sourceLine = ms::sourceText (rejectedPick, player.isLoaded(), player.getLoadedFile(), source.u8string());
+    wakePage();
 }
 
-bool MasteringView::loadSessionSource (AudioEngine& engine, Session& session)
+bool MasteringView::loadSessionSource (AudioEngine& engine, const std::filesystem::path& source)
 {
     auto& player = engine.getMasteringPlayer();
-    const auto source = session.mastering().sourceFile;
-    if (source.getFullPathName().isEmpty())
+    if (source.empty())
     {
         player.unloadFile();
         return true;
     }
-    if (! player.loadFile (std::filesystem::u8path (source.getFullPathName().toStdString()))) return false;
-    // Reset the integrated LUFS history so the reading reflects ONLY the
-    // currently-loaded mix, not a mix-of-mixes from prior auditions.
+    if (! player.loadFile (source)) return false;
+    // The integrated reading is of the loaded mix alone, not of every mix auditioned.
     engine.getMasteringChain().resetLoudness();
     return true;
 }
 
-bool MasteringView::loadFile (const juce::File& file)
+bool MasteringView::loadFile (const std::filesystem::path& file)
 {
-    // Loading closes the current mix first, so a file that won't open is
-    // turned away before that. Should the load still fail, the session keeps
-    // naming the file, as it keeps a missing region's, and the page reports it.
-    const auto path = file.getFullPathName().toStdString();
-    if (dusk::audio::FileReader::open (std::filesystem::u8path (path)) == nullptr)
+    // Loading closes the current mix first, so a file that won't open is turned away
+    // before that. Should the load still fail, the session keeps naming the file, as it
+    // keeps a missing region's, and the page reports it.
+    if (dusk::audio::FileReader::open (file) == nullptr)
     {
-        updateLabels (path);
+        updateLabels (file.u8string());
         return false;
     }
-    session.mastering().sourceFile = file;
-    const bool loaded = loadSessionSource (engine, session);
+    if (shell.setSource) shell.setSource (file);
+    const bool loaded = loadSessionSource (engine, shell.source ? shell.source() : file);
     followSource();
     return loaded;
 }
 
 void MasteringView::followSource()
 {
-    if (waveform != nullptr) waveform->followPlayer();
+    followPlayer();
     updateLabels();
 }
 
 void MasteringView::doLoadPrompt()
 {
-    auto startDir = session.mastering().sourceFile.getParentDirectory();
-    if (! startDir.isDirectory())
-        startDir = session.getSessionDirectory();
+    const auto sessionDir = shell.sessionDirectory ? shell.sessionDirectory() : std::filesystem::path();
+    const auto source = shell.source ? shell.source() : std::filesystem::path();
+    auto startDir = source.parent_path();
+    std::error_code error;
+    if (startDir.empty() || ! std::filesystem::is_directory (startDir, error))
+        startDir = sessionDir;
 
-    filebrowser::open (*this, {
-        /*title*/                  "Load mix to master",
-        /*initialFileOrDirectory*/ startDir,
-        /*filePatternsAllowed*/    "*.wav;*.aiff;*.flac",
-        /*mode*/                   filebrowser::Mode::Open,
-        /*selectDirectories*/      false,
-    },
-    [this] (juce::File chosen)
-    {
-        if (chosen != juce::File()) loadFile (chosen);
-    });
+    filebrowser::choose ({ "Load mix to master", startDir, "*.wav;*.aiff;*.flac", filebrowser::Mode::Open, false },
+                         [this, guard = std::weak_ptr<char> (alive)] (const std::filesystem::path& chosen)
+                         {
+                             if (! guard.expired() && ! chosen.empty()) loadFile (chosen);
+                         });
 }
 
 void MasteringView::doLoadLatestMixdown()
 {
-    // Convention: <sessionDir>/mixdown.wav is what the Mixing-stage
-    // "Mixdown" button writes. Falls back to bounce.wav (the existing
-    // free-form bounce target) if mixdown.wav doesn't exist.
-    const auto dir = session.getSessionDirectory();
-    auto candidate = dir.getChildFile ("mixdown.wav");
-    if (! candidate.existsAsFile())
-        candidate = dir.getChildFile ("bounce.wav");
-    if (candidate.existsAsFile())
+    // <sessionDir>/mixdown.wav is what the Mixing stage's Mixdown writes; bounce.wav,
+    // the free-form bounce's default, stands in when there is none.
+    const auto dir = shell.sessionDirectory ? shell.sessionDirectory() : std::filesystem::path();
+    auto candidate = dir / "mixdown.wav";
+    if (! isFile (candidate))
+        candidate = dir / "bounce.wav";
+    if (isFile (candidate))
+    {
         loadFile (candidate);
-    else
-        sourceFileLabel.setText ("No mixdown.wav or bounce.wav in session dir",
-                                  juce::dontSendNotification);
+        return;
+    }
+    sourceLine = ms::kNoMixdown;
+    wakePage();
 }
 
-void MasteringView::doExport()
+void MasteringView::doExport (float x, float y)
 {
     if (! engine.getMasteringPlayer().isLoaded())
     {
-        sourceFileLabel.setText ("Load a mix first, then export.",
-                                  juce::dontSendNotification);
+        sourceLine = ms::kLoadBeforeExport;
+        wakePage();
         return;
     }
 
-    // Delivery presets. 1 = archive/session-rate WAV, 2 = dithered CD-spec
-    // WAV, 3 = MP3. The chosen preset drives the browser's default name and
-    // the render's rate/depth.
-    juce::PopupMenu m;
-    m.addSectionHeader ("Export master as");
-    m.addItem (1, "WAV 24-bit " + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"))
-                  + " session rate");
-    m.addItem (2, "WAV 16-bit 44.1 kHz " + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"))
-                  + " dithered (CD)");
-   #if DUSKSTUDIO_HAS_LAME
-    m.addItem (3, "MP3 320 kbps");
-   #endif
-
-    juce::Component::SafePointer<MasteringView> safe (this);
-    showContextMenu (m, *this,
-        [safe] (int preset)
+    // Delivery presets: the session-rate archive WAV, the dithered CD WAV and MP3. The
+    // one picked names the browser's default file and sets the render's rate and depth.
+    dusk::MenuModel menu;
+    menu.addHeader ("Export master as");
+    const auto item = [this, &menu] (int preset, const char* text)
+    {
+        menu.addItem (preset, text, true, false, [this, preset, guard = std::weak_ptr<char> (alive)]
         {
-            if (safe == nullptr || preset == 0) return;
-            safe->openExportBrowser (preset);
-        },
-        exportButton.getScreenBounds().getBottomLeft());
+            if (! guard.expired()) openExportBrowser (preset);
+        });
+    };
+    item (1, "WAV 24-bit \xe2\x80\x94 session rate");
+    item (2, "WAV 16-bit 44.1 kHz \xe2\x80\x94 dithered (CD)");
+   #if DUSKSTUDIO_HAS_LAME
+    item (3, "MP3 320 kbps");
+   #endif
+    if (shell.showMenu) shell.showMenu (std::move (menu), x, y);
 }
 
 void MasteringView::openExportBrowser (int preset)
 {
-    const auto spec = BounceEngine::masterExportPreset (preset);
-    const juce::String extension (spec.extension);
+    const std::string extension = BounceEngine::masterExportPreset (preset).extension;
+    const auto dir = shell.sessionDirectory ? shell.sessionDirectory() : std::filesystem::path();
 
-    const auto defaultFile = session.getSessionDirectory().getChildFile ("master." + extension);
-
-    filebrowser::open (*this, {
-        /*title*/                  "Export master",
-        /*initialFileOrDirectory*/ defaultFile,
-        /*filePatternsAllowed*/    "*." + extension,
-        /*mode*/                   filebrowser::Mode::Save,
-        /*selectDirectories*/      false,
-    },
-    [this, spec, extension] (juce::File out)
-    {
-        if (out == juce::File()) return;
-        auto target = out;
-        if (! target.hasFileExtension (extension))
-            target = target.withFileExtension (extension);
-
-        // The render reads the mix while it writes the master, so replacing
-        // the mix would destroy it; it is refused before anything asks.
-        auto* window = getTopLevelComponent();
-        if (savecheck::isSameLocation (std::filesystem::u8path (target.getFullPathName().toStdString()),
-                                       engine.getMasteringPlayer().getLoadedFile()))
+    filebrowser::choose ({ "Export master", dir / ("master." + extension), "*." + extension,
+                           filebrowser::Mode::Save, false },
+        [this, preset, extension, guard = std::weak_ptr<char> (alive)] (const std::filesystem::path& out)
         {
-            showDuskAlert (window != nullptr ? *window : *this, savecheck::kLoadedMixTitle,
-                           savecheck::loadedMixMessage (target.getFileName().toStdString()));
-            return;
-        }
+            if (guard.expired() || out.empty()) return;
+            auto target = out;
+            if (! sameExtension (target, extension))
+                target.replace_extension (extension);
 
-        juce::Component::SafePointer<MasteringView> safeThis (this);
-        auto launch = [safeThis, spec, target]
-        {
-            auto* self = safeThis.getComponent();
-            if (self == nullptr) return;
-            auto panel = std::make_unique<BounceDialog> (self->engine, self->session,
-                                                           target,
-                                                           BounceEngine::Mode::MasteringChain, spec.format,
-                                                           spec.mp3Kbps, spec.sampleRate, spec.wavBitDepth);
-            panel->setSize (520, 200);
-            panel->onRequestClose = [safeThis] { if (safeThis != nullptr) safeThis->exportModal.close(); };
-            self->exportModal.show (*self, std::move (panel), {}, false, false);
-        };
-        if (! target.existsAsFile())
-        {
-            launch();
-            return;
-        }
-        showDuskConfirm (window != nullptr ? *window : *this, savecheck::kReplaceFileTitle,
-                         savecheck::replaceFileMessage (target.getFileName().toStdString()),
-                         savecheck::kReplaceFileButton, launch, "Cancel", {}, /*destructive*/ true);
-    });
+            // The render reads the mix while it writes the master, so replacing the mix
+            // would destroy it; it is refused before anything asks.
+            if (savecheck::isSameLocation (target, engine.getMasteringPlayer().getLoadedFile()))
+            {
+                alerts::info (savecheck::kLoadedMixTitle, savecheck::loadedMixMessage (target.filename().u8string()));
+                return;
+            }
+
+            auto launch = [this, preset, target, guard]
+            {
+                if (! guard.expired() && shell.exportMaster) shell.exportMaster (target, preset);
+            };
+            if (! isFile (target))
+            {
+                launch();
+                return;
+            }
+            alerts::confirm (savecheck::kReplaceFileTitle, savecheck::replaceFileMessage (target.filename().u8string()),
+                             savecheck::kReplaceFileButton, launch, "Cancel", {}, /*destructive*/ true);
+        });
 }
 } // namespace duskstudio

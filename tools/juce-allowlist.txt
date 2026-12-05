@@ -53,8 +53,8 @@ src/ui/AuxLaneComponent.cpp	148
 src/ui/AuxLaneComponent.h	28
 src/ui/AuxView.cpp	60
 src/ui/AuxView.h	5
-src/ui/BounceDialog.cpp	45
-src/ui/BounceDialog.h	12
+src/ui/BounceDialog.cpp	44
+src/ui/BounceDialog.h	10
 src/ui/BusComponent.cpp	224
 src/ui/BusComponent.h	43
 src/ui/ChannelStripComponent.cpp	481
@@ -100,8 +100,6 @@ src/ui/MainComponent.cpp	403
 src/ui/MainComponent.h	54
 src/ui/MasterStripComponent.cpp	170
 src/ui/MasterStripComponent.h	55
-src/ui/MasteringView.cpp	126
-src/ui/MasteringView.h	24
 src/ui/MidiBindingsPanel.cpp	46
 src/ui/MidiBindingsPanel.h	15
 src/ui/MiniTimelineStrip.cpp	9
@@ -119,7 +117,7 @@ src/ui/PluginPickerPanel.cpp	70
 src/ui/PluginPickerPanel.h	13
 src/ui/PluginScanModal.cpp	32
 src/ui/PluginScanModal.h	11
-src/ui/ScreenshotCapture.cpp	34
+src/ui/ScreenshotCapture.cpp	29
 src/ui/SelfTestPanel.cpp	10
 src/ui/SelfTestPanel.h	7
 src/ui/ShortcutsPanel.h	36

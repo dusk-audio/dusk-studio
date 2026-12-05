@@ -677,6 +677,14 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             quietFrames = 0;
         }
 
+        // A hidden panel draws no frame, so the input it had is not waited for.
+        void forgetScenarioInput()
+        {
+            if (quietFrames < kSettledFrames)
+                --panelsWithUnseenScenarioInput;
+            quietFrames = kSettledFrames;
+        }
+
         void focusForScenario (bool focused)
         {
             FocusEvent event;
@@ -1537,6 +1545,7 @@ bool DuskPanelWindow::setShown (bool shown)
         impl->accessibility->setHidden (! shown);
     impl->pace (shown);
     if (shown) wake();
+    else if (impl->panelWidget != nullptr) impl->panelWidget->forgetScenarioInput();
     return true;
 }
 

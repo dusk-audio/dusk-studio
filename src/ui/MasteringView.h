@@ -1,134 +1,156 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "RepaintGate.h"
+#include "console/ShellServices.h"
+#include "imgui/ShellShortcut.h"
+#include "mastering/MasteringPageModel.h"
+#include "../dsp/PhaseAnalyzer.h"
+#include "../engine/audiofile/WaveformPeaks.h"
+#include "../foundation/MenuModel.h"
+#include "../foundation/MessageThread.h"
+
 #include <array>
-#include <memory>
-#include <optional>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
-#include "EmbeddedModal.h"
-#include "DuskComboBox.h"
-#include "RepaintGate.h"
-#include "../engine/AudioEngine.h"
-#include "../engine/audiofile/WaveformPeaks.h"
-#include "../session/Session.h"
-#include "../foundation/MessageThread.h"
-#include "../dsp/PhaseAnalyzer.h"
 
 namespace duskstudio
 {
-class MasteringPlayer;
+class AudioEngine;
+class Session;
 
-namespace imgui { class DuskPanelWindow; }
-
-// Inline waveform above the mastering controls + playhead line
-// that follows MasteringPlayer. Click anywhere to seek.
-class WaveformDisplay final : public juce::Component, private dusk::Timer
+namespace imgui
 {
-public:
-    explicit WaveformDisplay (MasteringPlayer& player);
-    ~WaveformDisplay() override;
+class DuskPanelWindow;
+class MasteringPageView;
+} // namespace imgui
 
-    // Shows whatever the player has loaded. The timer picks up any load or
-    // unload; a caller that just changed the source calls this to show it now.
-    void followPlayer();
-    // The 20 Hz refresh rests while the display is hidden. Its page hides and
-    // shows it without a call of its own reaching here, so the page says when.
-    void showStateChanged();
-    void visibilityChanged() override { showStateChanged(); }
-    bool refreshRunningForScenario() const noexcept { return isTimerRunning(); }
-    const std::filesystem::path& shownFileForScenario() const { return shownFile; }
-    void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override;
-
-private:
-    void timerCallback() override;
-
-    MasteringPlayer&            player;
-    dusk::audio::WaveformSource waveformSource { dusk::audio::WaveformSource::Use::OverviewOnly };
-    dusk::audio::WaveformSource::Snapshot waveformSnapshot;
-    std::uint64_t                shownSourceGeneration = 0;
-    std::filesystem::path        shownFile;
-    std::int64_t                 lastPlayhead = -1;
-    MeterTimerCount              timerCount;
+// What the MASTERING page needs from the window around it. The host fills these in;
+// the page and its modules use nothing else of the shell. Rectangles and points are
+// the page's own logical pixels from its top-left. Message thread only.
+struct MasteringShell
+{
+    // Width and height; zero while the page is not laid out.
+    std::function<std::array<int, 2>()> size;
+    // Where a rectangle of the page belongs as a native child.
+    std::function<console::ChildGeometry (const mastering::Rect&)> geometry;
+    // The native window the children embed in; zero while the shell has none.
+    std::function<std::uintptr_t()> nativeParent;
+    // In a shown window, a minimised one included.
+    std::function<bool()> shown;
+    // Not stepped aside for a surface the shell put over the page.
+    std::function<bool()> uncovered;
+    std::function<float()> coverDim;
+    std::function<bool()> windowFocused;
+    // A key the page does not keep, described as parseKeyDescription reads one.
+    std::function<void (const std::string& description)> forwardKey;
+    std::function<void (imgui::ShellShortcut)> shortcut;
+    // Empty text hides it.
+    std::function<void (const std::string& text, float x, float y)> tooltip;
+    std::function<void (dusk::MenuModel menu, float x, float y)> showMenu;
+    // The pointer went down on the page or in a module: the shell closes the lists
+    // and menus it has open.
+    std::function<void()> pressed;
+    // A module's window has closed: whatever covers the page takes the keyboard back.
+    std::function<void()> panelClosed;
+    std::function<std::filesystem::path()> sessionDirectory;
+    // The mix the session names for mastering.
+    std::function<std::filesystem::path()> source;
+    std::function<void (const std::filesystem::path&)> setSource;
+    // Renders the loaded mix through the chain into `target` with an export preset
+    // (BounceEngine::masterExportPreset), and whether that render's dialog is up.
+    std::function<void (const std::filesystem::path& target, int preset)> exportMaster;
+    std::function<bool()> exporting;
 };
 
-// Mastering-stage workspace. Loads stereo WAV (typically the freshest
-// mixdown), plays through MasteringChain (digital EQ -> multiband comp ->
-// brickwall limiter), shows post-limiter phase, loudness and dynamics meters.
-// Export = engine's BounceEngine in Mastering mode.
-class MasteringView final : public juce::Component, private dusk::Timer
+// The MASTERING stage. Loads a stereo mix (typically the freshest mixdown), plays it
+// through the MasteringChain (digital EQ -> multiband comp -> brickwall limiter) and
+// shows its loudness, dynamics and phase. The page's own controls are one native
+// window filling the page, and the EQ, the compressor, the limiter and Phase each a
+// native window of their own over it.
+class MasteringView final : private dusk::Timer
 {
 public:
-    MasteringView (Session& session, AudioEngine& engine);
+    MasteringView (Session& session, AudioEngine& engine, MasteringShell shell);
     ~MasteringView() override;
 
-    void paint (juce::Graphics&) override;
-    void resized() override;
-    void visibilityChanged() override;
-    void parentHierarchyChanged() override;
+    MasteringView (const MasteringView&) = delete;
+    MasteringView& operator= (const MasteringView&) = delete;
 
-    // Loads the session's mastering source into the player, or unloads the
-    // player when the session names none; false when the named file would not
-    // load. Needs no view: an open page follows the player on its timer and a
-    // new one starts from it, so session switches call this directly.
-    static bool loadSessionSource (AudioEngine& engine, Session& session);
+    // The page was laid out again, shown, hidden or covered.
+    void shellChanged();
 
-    bool loadFile (const juce::File& file);
+    // Loads the session's mastering source into the player, or unloads the player when
+    // the session names none; false when the named file would not load. Needs no view:
+    // an open page follows the player on its timer and a new one starts from it, so
+    // session switches call this directly.
+    static bool loadSessionSource (AudioEngine& engine, const std::filesystem::path& source);
+
+    bool loadFile (const std::filesystem::path& file);
     // Shows what the player holds now rather than on the next timer tick.
     void followSource();
-    std::string sourceTextForScenario() const { return sourceFileLabel.getText().toStdString(); }
-    std::filesystem::path waveformFileForScenario() const
-    {
-        return waveform != nullptr ? waveform->shownFileForScenario() : std::filesystem::path();
-    }
-    bool refreshRunningForScenario() const noexcept { return isTimerRunning(); }
-    bool waveformRefreshRunningForScenario() const noexcept
-    {
-        return waveform != nullptr && waveform->refreshRunningForScenario();
-    }
-    auto targetPointForScenario() const { return masteringTargetCombo.getBounds().getCentre(); }
     // Another session was loaded or started: the multiband picker reads
     // "Select preset..." again.
     void sessionReplaced();
     // Mono monitoring belongs to PHASE: off, it is released.
     void releaseMonoWithPhaseOff();
+    // A key the shell received, for whichever native panel captures the keyboard.
+    bool offerPanelKey (const std::string& description, std::uint32_t character);
+
+    std::string sourceTextForScenario() const { return sourceLine; }
+    std::filesystem::path waveformFileForScenario() const { return shownFile; }
+    bool refreshRunningForScenario() const noexcept { return isTimerRunning(); }
+    std::string targetTextForScenario() const;
+    void restoreTargetForScenario (int index);
+    std::string loudnessTextForScenario (bool peak) const;
+    std::uint32_t loudnessColourForScenario (bool peak) const;
+    bool compactModuleShownForScenario() const;
+    int compactModuleIndexForScenario() const noexcept { return compactModule; }
+    void restoreCompactModuleForScenario (int index);
+    int compPresetForScenario() const noexcept { return compPresetChoice; }
+    void restoreCompPresetForScenario (int choice) { compPresetChoice = choice; }
+
+    // A control of the page by its name (imgui::MasteringPageView::controlName), worked
+    // as the pointer works it, while the page shows; input that comes before its window
+    // takes the pointer is held until it does.
+    bool clickPageControlForScenario (const std::string& control);
+    bool pagePointerForScenario (const std::string& control, float position, bool pressed);
+    // Where the last frame drew it, in the page's pixels; empty while it did not.
+    std::optional<std::array<float, 2>> pageControlForScenario (const std::string& control,
+                                                                float position = 0.5f) const;
+    bool pageOpenForScenario() const;
+
     bool compDoubleClickForScenario (const std::string& control);
     // The panel with this log tag ("mastering-eq", "mastering-comp",
     // "mastering-limiter", "mastering-phase"), worked as the pointer works it.
     bool panelPointerForScenario (const std::string& panel, const std::string& control, float position,
                                   bool pressed, int modifiers);
     bool panelCapturesKeyboardForScenario (const std::string& panel) const;
-    // Where the panel with this log tag sits, in `relativeTo`'s coordinates,
-    // whether or not it shows: x, y, width, height; empty for an unknown tag.
-    std::vector<int> panelAreaForScenario (const std::string& panel, const juce::Component& relativeTo) const;
-    int compPresetForScenario() const noexcept { return compPresetChoice; }
-    void restoreCompPresetForScenario (int choice) { compPresetChoice = choice; }
-    // x and y of the control in the last frame of the panel with this log tag,
-    // while it drew all of it clear of the others and the panel is shown and takes
-    // pointer input (DuskPanelWindow::takesPointerForScenario); empty otherwise. The
-    // pointer calls below reach no panel before that either.
+    // Where the panel with this log tag sits in the page, whether or not it shows:
+    // x, y, width, height; empty for an unknown tag.
+    std::vector<int> panelAreaForScenario (const std::string& panel) const;
+    // x and y of the control in the last frame of the panel with this log tag, while it
+    // drew all of it clear of the others and the panel is shown and takes pointer input
+    // (DuskPanelWindow::takesPointerForScenario); empty otherwise. The pointer calls
+    // above reach no panel before that either.
     std::optional<std::array<float, 2>> controlForScenario (const std::string& panel, const std::string& control,
                                                             float position) const;
     bool compTypeForScenario (const std::string& text);
     bool compCapturesKeyboardForScenario() const;
-    // How many of the four framework children are up, or -1 when this build has
-    // no native panels to open.
+    // How many of the four module windows are up, or -1 when this build has no native
+    // panels to open.
     int nativePanelsOpenForScenario() const;
     // How many the page shows side by side in this build, or -1 without any.
     static int nativePanelsExpectedForScenario();
-    // The narrowest window, in the top-level window's width, that shows every module
-    // side by side rather than one at a time.
-    int sideBySideWindowWidthForScenario() const;
-    // What a press on the page outside the panels, or the window losing the
+    // What a press on the page outside the modules, or the window losing the
     // keyboard, does to them. False while the page is hidden.
     bool closePanelListsForScenario();
-    // A key the shell received, for whichever native panel captures the keyboard.
-    bool offerPanelKey (const std::string& description, std::uint32_t character);
-    // A key as the display server would hand it to whichever native panel holds
-    // the keyboard; false when none does.
+    // A key as the display server would hand it to whichever module holds the
+    // keyboard; false when none does.
     bool panelKeyForScenario (const std::string& description);
     bool phaseCapturesKeyboardForScenario() const;
     bool phaseHasKeyboardForScenario() const;
@@ -136,122 +158,95 @@ public:
     void resetPhasePanelForScenario();
     bool phasePointerForScenario (const std::string& control, float position, bool pressed, int modifiers = 0);
     const PhaseAnalyzer::Report& phaseReportForScenario() const { return phaseAnalyzer.report(); }
-    bool compactModuleShownForScenario() const { return compactPanelCombo.isShowing(); }
-    int compactModuleIndexForScenario() const { return compactPanelCombo.getSelectedId() - 1; }
-    auto compactModulePointForScenario() const { return compactPanelCombo.getBounds().getCentre(); }
-    void restoreCompactModuleForScenario (int index) { compactPanelCombo.setSelectedId (index + 1); resized(); }
-    std::string targetTextForScenario() const { return masteringTargetCombo.getText().toStdString(); }
-    void restoreTargetForScenario (int index) { masteringTargetCombo.setSelectedId (index + 1); }
-    std::string loudnessTextForScenario (bool peak) const
-    {
-        return (peak ? truePeak : lufsI).getText().toStdString();
-    }
-    std::uint32_t loudnessColourForScenario (bool peak) const
-    {
-        const auto& label = peak ? truePeak : lufsI;
-        return label.findColour (decltype (lufsI)::backgroundColourId).getARGB();
-    }
 
-    // Screenshot harness only. The stage's EQ, compressor, limiter and Phase panels are framework children,
-    // which the JUCE snapshot path cannot reach, so each reads its own steady frame back
-    // into `dir` and reports where it belongs inside this view for the caller to paste
-    // it into the snapshot.
+    // Screenshot harness only. Each window that shows reads its own steady frame back
+    // into `dir`, and reports where it belongs in the page for the caller to paste it
+    // into the figure: the page first, then the modules over it.
     struct NativePanelCapture
     {
-        juce::Rectangle<int> bounds;
-        juce::File file;
+        mastering::Rect bounds;
+        std::filesystem::path file;
     };
-    std::vector<NativePanelCapture> captureNativePanels (const juce::File& dir);
-    // False while a panel the layout shows has no window open yet.
+    std::vector<NativePanelCapture> captureNativePanels (const std::filesystem::path& dir);
+    // False while a window the layout shows is not open yet.
     bool nativePanelsOpenForCapture() const;
 
 private:
+    struct Module;
+
     void timerCallback() override;
-    // The 30 Hz refresh is for what the page shows, so it rests while the
-    // page is hidden and starts again, with a tick at once, when it shows.
+    // The 30 Hz refresh is for what the page shows, so it rests while the page is
+    // hidden and starts again, with a tick at once, when it shows.
     void showStateChanged();
-    MeterTimerCount timerCount;
-    bool catchUpTick = false;
+    bool shown() const;
+    bool uncovered() const;
+    console::ChildGeometry geometryFor (const mastering::Rect& area) const;
+    mastering::PageLayout currentLayout() const;
+    bool moduleWanted (int index, const mastering::PageLayout& layout) const;
     void updatePhaseAnalysis();
     void updateLabels (const std::string& rejectedPick = {});
-    std::uint64_t labelSourceGeneration = 0;
+    void followPlayer();
+    void publishAccessibility();
+    void wakePage();
+    bool queuePageInput (std::function<bool()> input);
+    void flushPageInput();
+    // Runs after the frame that asked for it, unless the page has gone by then.
+    void later (std::function<void()> work);
 
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    // The panel with this log tag while its proxy shows and its window is open.
-    imgui::DuskPanelWindow* shownPanel (const std::string& panel) const;
-   #endif
-    // A press anywhere on the page, or in another panel, or the window losing the
-    // keyboard, closes a list left open in a native panel, which would otherwise keep
-    // the keyboard from the shell. An X11 server can hand the page a press that lands
-    // in a native panel as well, which must leave that panel's list open for the
-    // release that picks from it.
-    struct PagePress;
-    bool onNativePanel (int x, int y) const;
+    // A press anywhere on the page, or in another module, or the window losing the
+    // keyboard, closes a list left open in a module, which would otherwise keep the
+    // keyboard from the shell.
     void closePanelLists (const imgui::DuskPanelWindow* pressed = nullptr);
 
-    // Open or close the native panels to match the stage. Coalesced onto the next
-    // message-loop tick, because the visibility change that asks for one arrives from
-    // inside an EmbeddedModal teardown, which is no place to build a GL context.
-    void scheduleNativePanelSync();
-    void syncNativePanelVisibility();
-    void applyNativePanelSync();
+    // Open, place or close the windows to match the page. Coalesced onto the next
+    // message-loop tick, because the change that asks for one can arrive from inside
+    // an EmbeddedModal teardown, which is no place to build a GL context.
+    void scheduleSync();
+    void sync();
+    void syncPage (std::uintptr_t parent, bool laidOut, bool wanted);
+    void openPage (std::uintptr_t parent);
+    imgui::DuskPanelWindow* shownPanel (const std::string& panel) const;
 
     void doLoadPrompt();
     void doLoadLatestMixdown();
-    void doExport();
+    void doExport (float x, float y);
     void openExportBrowser (int preset);
 
     Session& session;
     AudioEngine& engine;
+    MasteringShell shell;
 
-    juce::Label       sourceFileLabel;
-    juce::TextButton  loadButton           { "Load mix..." };
-    juce::TextButton  loadLatestMixdown    { "Load latest mixdown" };
+    MeterTimerCount timerCount;
+    bool catchUpTick = false;
+    std::uint64_t labelSourceGeneration = 0;
+    std::string sourceLine = mastering::kNoMixLoaded;
+    int compactModule = 0;
 
-    juce::TextButton  playButton  { "Play" };
-    juce::TextButton  stopButton  { "Stop" };
-    juce::TextButton  rewindButton{ "|<<" };
-    juce::Label       clockLabel;
-    juce::Label       grLabel;
+    dusk::audio::WaveformSource waveformSource { dusk::audio::WaveformSource::Use::OverviewOnly };
+    dusk::audio::WaveformSource::Snapshot waveformSnapshot;
+    std::uint64_t shownSourceGeneration = 0;
+    std::filesystem::path shownFile;
 
-    juce::Label  lufsM, lufsS, lufsI, truePeak;
-    // Backdrop rect around the TP/M/S/I cells, recomputed in resized().
-    juce::Rectangle<int> loudnessClusterBounds;
-    juce::TextButton resetLoudness { "Reset I" };
-
-    DuskComboBox masteringTargetCombo;
-    juce::Label    targetCaption;
-
-    juce::TextButton exportButton { "Export master..." };
-
-    std::unique_ptr<WaveformDisplay>   waveform;
-    DuskComboBox compactPanelCombo;
     PhaseAnalyzer phaseAnalyzer;
     std::array<float, 4096> phaseLeft {}, phaseRight {};
     std::uint64_t phaseSourceGeneration = 0, phaseFeedGeneration = 0, phaseNextSequence = 0;
     bool phaseActive = false, phaseStreamValid = false;
 
-    // The EQ, the compressor's controls, the limiter and Phase are native framework
-    // children over the shell, placed on their proxy's rectangle. Each module has its
-    // own engage switch.
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    std::unique_ptr<imgui::DuskPanelWindow> eqWindow;
-    std::unique_ptr<imgui::DuskPanelWindow> compWindow;
-    std::unique_ptr<imgui::DuskPanelWindow> limiterWindow;
-    std::unique_ptr<imgui::DuskPanelWindow> phaseWindow;
-    NativePanelProxy eqProxy;
-    NativePanelProxy compProxy;
-    NativePanelProxy limiterProxy;
-    NativePanelProxy phaseProxy;
-    bool nativeSyncPending = false;
-   #endif
+    std::unique_ptr<imgui::DuskPanelWindow> page;
+    imgui::MasteringPageView* pageView = nullptr;
+    std::uintptr_t pageParent = 0;
+    bool pageClosing = false;
+    std::uint64_t pageGeneration = 0;
+    std::string publishedTree;
+    std::vector<std::unique_ptr<Module>> modules;
+    std::vector<std::function<bool()>> pendingPageInput;
+    bool syncPending = false;
 
-    // The multiband preset last picked, 0 for none: the picker keeps showing its
-    // name until another session loads, however often the panel's window reopens.
+    // The multiband preset last picked, 0 for none: the picker keeps showing its name
+    // until another session loads, however often the panel's window reopens.
     int compPresetChoice = 0;
-    std::unique_ptr<PagePress> pagePress;
     bool windowFocused = false;
 
-    EmbeddedModal exportModal;
+    std::shared_ptr<char> alive = std::make_shared<char>();
 };
 } // namespace duskstudio

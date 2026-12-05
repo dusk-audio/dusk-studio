@@ -858,9 +858,11 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/BuiltinUnitView.cpp
         src/ui/imgui/DafEditorHost.cpp
         src/ui/imgui/MasteringLimiterView.cpp
+        src/ui/imgui/MasteringPageView.cpp
         src/ui/imgui/MasteringPhaseView.cpp
         src/ui/imgui/PanelControls.cpp
         src/ui/imgui/PanelTextItems.cpp
+        src/ui/imgui/RenderProgressView.cpp
         src/ui/imgui/SfzRepositoryView.cpp
         src/ui/imgui/SfzArtwork.cpp
         src/ui/imgui/StartupView.cpp
@@ -1147,6 +1149,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/ScreenshotCapture.cpp
     src/ui/MultiImportTargetPicker.cpp
     src/ui/MasteringView.cpp
+    src/ui/mastering/MasteringPageModel.cpp
     src/ui/MasterStripComponent.cpp
     src/ui/MidiBindingsPanel.cpp
     src/ui/PianoRollEdit.cpp

@@ -38,6 +38,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -468,7 +469,7 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
                             .getChildFile ("2026 Sessions")
                             .getChildFile ("Album Takes")
                             .getChildFile ("bounce.wav");
-        BounceDialog bd (engine, session, target,
+        BounceDialog bd (engine, session, std::filesystem::u8path (target.getFullPathName().toStdString()),
                          BounceEngine::Mode::MasterMix);
         modalShot (bd, 520, 200, "qg-07-bounce-dialog.png", 200);
     }
@@ -527,39 +528,29 @@ void requestFrame (AwaitedFrames& awaited, const std::string& outDir, const std:
                       figure.c_str(), panel);
 }
 
-// One PPM a framework child read its own frame back into, pasted into a JUCE snapshot
+// One PPM a framework child read its own frame back into, painted through `graphics`
 // at the rectangle the child covers. Under the harness the window is unscaled, so the
 // two are the same pixels; a scaled run is letterboxed rather than skewed.
-bool pastePpm (juce::Image& into, const juce::File& ppm, juce::Rectangle<int> at)
+bool pastePpm (shell::Graphics& graphics, const std::filesystem::path& ppm, const mastering::Rect& at)
 {
-    juce::FileInputStream stream (ppm);
-    if (! stream.openedOk())
+    std::ifstream stream (ppm, std::ios::binary);
+    std::string magic;
+    int width = 0, height = 0, maximum = 0;
+    if (! (stream >> magic >> width >> height >> maximum) || magic != "P6" || maximum != 255
+        || width < 1 || height < 1)
         return false;
+    stream.get();
 
-    if (stream.readNextLine().trim() != "P6")
+    std::vector<unsigned char> rgb (static_cast<std::size_t> (width) * static_cast<std::size_t> (height) * 3u);
+    if (! stream.read (reinterpret_cast<char*> (rgb.data()), static_cast<std::streamsize> (rgb.size())))
         return false;
-    const auto dimensions = juce::StringArray::fromTokens (stream.readNextLine().trim(),
-                                                           true);
-    if (dimensions.size() < 2 || stream.readNextLine().trim() != "255")
-        return false;
-
-    const int width = dimensions[0].getIntValue();
-    const int height = dimensions[1].getIntValue();
-    if (width < 1 || height < 1)
-        return false;
-
-    std::vector<unsigned char> rgb (static_cast<std::size_t> (width)
-                                    * static_cast<std::size_t> (height) * 3u);
-    if (stream.read (rgb.data(), static_cast<int> (rgb.size()))
-        != static_cast<int> (rgb.size()))
-        return false;
+    stream.close();
 
     const auto frame = shell::makeRgbRaster (rgb.data(), width, height);
-    shell::Graphics g (into);
-    const auto bounds = at.toFloat();
-    shell::paintRaster (&g, *frame, bounds.getX(), bounds.getY(),
-                        bounds.getWidth(), bounds.getHeight());
-    ppm.deleteFile();
+    shell::paintRaster (&graphics, *frame, static_cast<float> (at.x), static_cast<float> (at.y),
+                        static_cast<float> (at.w), static_cast<float> (at.h));
+    std::error_code ignored;
+    std::filesystem::remove (ppm, ignored);
     return true;
 }
 } // namespace
@@ -586,28 +577,29 @@ void MainComponent::captureNativePanels (std::string outDir)
 
     auto steps = std::make_shared<std::vector<Step>>();
 
-    // The mastering stage's module panels are framework children inside a JUCE view, so
-    // its figure is the JUCE snapshot with each child's own frame pasted back in.
-    steps->push_back ({ 0, [dir] (MainComponent& self)
+    // The mastering page and its modules are framework children, so its figure is each
+    // child's own frame pasted into the snapshot of the place the page takes.
+    steps->push_back ({ 0, [outDir] (MainComponent& self)
     {
         self.switchToStage (AudioEngine::Stage::Mastering);
         self.resized();
         if (self.masteringView != nullptr)
-            self.masteringView->loadFile (dir.getChildFile ("_demo").getChildFile ("demo-take.wav"));
+            self.masteringView->loadFile (std::filesystem::u8path (outDir) / "_demo" / "demo-take.wav");
     } });
-    steps->push_back ({ 900, [masteringCaptures, awaited, dir] (MainComponent& self)
+    steps->push_back ({ 900, [masteringCaptures, awaited, outDir] (MainComponent& self)
     {
         if (self.masteringView != nullptr)
-            *masteringCaptures = self.masteringView->captureNativePanels (dir);
+            *masteringCaptures = self.masteringView->captureNativePanels (std::filesystem::u8path (outDir));
         if (masteringCaptures->empty())
-            std::fprintf (stderr, "[Dusk Studio/capture] np-08-mastering-view: the mastering panels "
-                                  "are not showing, so no frame was asked for\n");
+            std::fprintf (stderr, "[Dusk Studio/capture] np-08-mastering-view: the mastering page "
+                                  "is not showing, so no frame was asked for\n");
         // The frames are written from a later pass of the message loop, so a file there
         // now is left from an earlier run.
         for (const auto& capture : *masteringCaptures)
         {
-            capture.file.deleteFile();
-            awaitFrame (*awaited, "np-08-mastering-view", capture.file.getFullPathName().toStdString());
+            std::error_code ignored;
+            std::filesystem::remove (capture.file, ignored);
+            awaitFrame (*awaited, "np-08-mastering-view", capture.file.u8string());
         }
     }, [] (MainComponent& self)
     {
@@ -615,14 +607,17 @@ void MainComponent::captureNativePanels (std::string outDir)
     } });
     steps->push_back ({ 1500, [masteringCaptures, dir] (MainComponent& self)
     {
-        auto* const view = self.masteringView.get();
-        if (view != nullptr && view->getWidth() > 0 && view->getHeight() > 0)
+        const auto area = self.masteringPageArea();
+        if (self.masteringView != nullptr && area[2] > 0 && area[3] > 0)
         {
-            auto image = view->createComponentSnapshot (view->getLocalBounds(), true);
+            auto image = self.createComponentSnapshot ({ area[0], area[1], area[2], area[3] }, true);
             // A figure with a panel missing would pass for a complete one.
             bool complete = ! masteringCaptures->empty();
-            for (const auto& capture : *masteringCaptures)
-                complete = pastePpm (image, capture.file, capture.bounds) && complete;
+            {
+                shell::Graphics graphics (image);
+                for (const auto& capture : *masteringCaptures)
+                    complete = pastePpm (graphics, capture.file, capture.bounds) && complete;
+            }
             if (complete)
             {
                 writePng (image, dir.getChildFile ("np-08-mastering-view.png"));

@@ -1331,16 +1331,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickMasteringButton (const std::string& label) override
     {
-        if (owner.masteringView == nullptr) return false;
-        for (auto* child : owner.masteringView->getChildren())
-            if (auto* button = dynamic_cast<decltype (owner.recordingStageBtn)*> (child);
-                button != nullptr && button->isShowing() && button->isEnabled()
-                && button->getButtonText().toStdString() == label)
-            {
-                const auto point = owner.getTopLevelComponent()->getLocalPoint (
-                    button, button->getLocalBounds().getCentre()).toFloat();
-                return pointerAt (point.x, point.y, true) && pointerAt (point.x, point.y, false);
-            }
+        static const std::pair<const char*, const char*> controls[] = {
+            { "Load mix...", "load" }, { "Load latest mixdown", "load-latest" }, { "Export master...", "export" },
+            { "|<<", "rewind" }, { "Play", "play" }, { "Stop", "stop" }, { "Reset I", "reset-loudness" }
+        };
+        if (owner.masteringView == nullptr || ! owner.masteringPageShowing()) return false;
+        for (const auto& control : controls)
+            if (label == control.first)
+                return owner.masteringView->clickPageControlForScenario (control.second);
         return false;
     }
     bool clickFileMenu() override
@@ -1435,6 +1433,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (clickAlertButtonForScenario (label)) return true;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || stack.back()->getBody() == nullptr) return false;
+        if (auto* render = dynamic_cast<BounceDialog*> (stack.back()->getBody()))
+            if (const auto clicked = render->clickNativeButtonForScenario (label))
+                return *clicked;
         for (auto* child : stack.back()->getBody()->getChildren())
             if (auto* button = dynamic_cast<decltype (owner.recordingStageBtn)*> (child);
                 button != nullptr && button->isShowing() && button->isEnabled()
@@ -1779,7 +1780,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return showing (owner.consoleView) == console
             && showing (owner.transportBar) == console
             && showing (owner.auxView) == (stage == Stage::Aux)
-            && showing (owner.masteringView) == (stage == Stage::Mastering)
+            && owner.masteringPageShowing() == (stage == Stage::Mastering)
             && owner.recordingStageBtn.getToggleState() == (stage == Stage::Recording)
             && owner.mixingStageBtn.getToggleState() == (stage == Stage::Mixing)
             && owner.auxStageBtn.getToggleState() == (stage == Stage::Aux)
@@ -2768,8 +2769,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             return owner.miniTimeline != nullptr && owner.miniTimeline->refreshRunningForScenario();
         if (owner.masteringView == nullptr)
             return false;
-        return view == "waveform" ? owner.masteringView->waveformRefreshRunningForScenario()
-                                  : owner.masteringView->refreshRunningForScenario();
+        return owner.masteringView->refreshRunningForScenario();
     }
     std::optional<bool> stripMeterTimerRunning (int track) const override
     {
@@ -2943,10 +2943,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickMasteringTarget() override
     {
-        auto* view = owner.masteringView.get();
-        if (view == nullptr || ! view->isShowing()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (view, view->targetPointForScenario()).toFloat();
-        return clickAt (point.x, point.y, 1);
+        return owner.masteringView != nullptr && owner.masteringPageShowing()
+            && owner.masteringView->clickPageControlForScenario ("target");
     }
     bool masteringPhasePointer (const std::string& control, float position, bool pressed, int modifiers) override
     {
@@ -2975,10 +2973,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickMasteringModulePicker() override
     {
-        auto* view = owner.masteringView.get();
-        if (view == nullptr || ! view->compactModuleShownForScenario()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (view, view->compactModulePointForScenario()).toFloat();
-        return clickAt (point.x, point.y, 1);
+        return owner.masteringView != nullptr && owner.masteringView->compactModuleShownForScenario()
+            && owner.masteringView->clickPageControlForScenario ("compact-picker");
     }
     bool masteringModulePickerShown() const override
     {
@@ -3006,7 +3002,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     int masteringSideBySideWidth() const override
     {
-        return owner.masteringView != nullptr ? owner.masteringView->sideBySideWindowWidthForScenario() : 0;
+        if (owner.masteringView == nullptr) return 0;
+        return mastering::sideBySideWindowWidth (owner.getTopLevelComponent()->getWidth()
+                                                 - owner.masteringPageArea()[2]);
     }
     bool masteringPanelPointer (const std::string& panel, const std::string& control, float position, bool pressed,
                                 int modifiers) override
@@ -3021,16 +3019,22 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::vector<int> masteringPickerPoint (bool target) const override
     {
         auto* view = owner.masteringView.get();
-        if (view == nullptr || ! view->isShowing() || (! target && ! view->compactModuleShownForScenario()))
+        if (view == nullptr || ! owner.masteringPageShowing() || (! target && ! view->compactModuleShownForScenario()))
             return {};
-        const auto point = owner.getLocalPoint (view, target ? view->targetPointForScenario()
-                                                             : view->compactModulePointForScenario());
-        return { point.x, point.y };
+        const auto point = view->pageControlForScenario (target ? "target" : "compact-picker");
+        if (! point) return {};
+        const auto page = owner.masteringPageArea();
+        return { page[0] + (int) std::lround ((*point)[0]), page[1] + (int) std::lround ((*point)[1]) };
     }
     std::vector<int> masteringPanelArea (const std::string& panel) const override
     {
-        return owner.masteringView != nullptr ? owner.masteringView->panelAreaForScenario (panel, owner)
-                                              : std::vector<int> {};
+        if (owner.masteringView == nullptr) return {};
+        auto area = owner.masteringView->panelAreaForScenario (panel);
+        if (area.size() < 4) return area;
+        const auto page = owner.masteringPageArea();
+        area[0] += page[0];
+        area[1] += page[1];
+        return area;
     }
     int masteringCompPreset() const override
     {
@@ -4025,20 +4029,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool loadMasteringFile (const std::filesystem::path& path) override
     {
-        return owner.masteringView != nullptr && owner.masteringView->loadFile (hostFile (path));
+        return owner.masteringView != nullptr && owner.masteringView->loadFile (path);
     }
 
     bool clickMasteringWaveform (float fraction) override
     {
-        if (owner.masteringView == nullptr) return false;
-        for (auto* child : owner.masteringView->getChildren())
-            if (auto* waveform = dynamic_cast<WaveformDisplay*> (child); waveform != nullptr && waveform->isShowing())
-            {
-                const auto local = waveform->getLocalBounds().getRelativePoint (fraction, 0.5f);
-                const auto point = owner.getTopLevelComponent()->getLocalPoint (waveform, local).toFloat();
-                return clickAt (point.x, point.y, 1);
-            }
-        return false;
+        auto* view = owner.masteringView.get();
+        return view != nullptr && owner.masteringPageShowing() && view->pagePointerForScenario ("waveform", fraction, true)
+            && view->pagePointerForScenario ("waveform", fraction, false);
     }
 
     bool mixdownRunning() const override

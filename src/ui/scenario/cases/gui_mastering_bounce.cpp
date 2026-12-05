@@ -135,8 +135,8 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
         engine.observeAudioRegistrationForScenario ([registration] (bool attached) { registration->push_back (attached); });
         ctx.expect (host.clickMasteringButton ("Export master..."), "export button unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"), "archive preset unavailable"); } });
+    steps->push_back ({ 200, [] {},
+        [&host] { return host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"); }, "archive preset unavailable" });
     steps->push_back ({ 200, [&host, &ctx, output]
     {
         ctx.expect (host.focusFileName(), "export file browser unavailable");
@@ -162,8 +162,8 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
         {
             into.push_back ({ 300, [&host, &ctx]
             { ctx.expect (host.clickMasteringButton ("Export master..."), "export button unavailable"); } });
-            into.push_back ({ 200, [&host, &ctx]
-            { ctx.expect (host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"), "archive preset unavailable"); } });
+            into.push_back ({ 200, [] {},
+                [&host] { return host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"); }, "archive preset unavailable" });
             into.push_back ({ 200, [&host, &ctx, output]
             {
                 ctx.expect (host.focusFileName(), "export file browser unavailable");
@@ -330,8 +330,8 @@ std::optional<ScenarioResult> runMasterExportOntoMixRefused (GuiHost& host, Scen
     {
         steps->push_back ({ 300, [&host, &ctx]
         { ctx.expect (host.clickMasteringButton ("Export master..."), "export button unavailable"); } });
-        steps->push_back ({ 200, [&host, &ctx]
-        { ctx.expect (host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"), "archive preset unavailable"); } });
+        steps->push_back ({ 200, [] {},
+            [&host] { return host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"); }, "archive preset unavailable" });
         steps->push_back ({ 200, [&host, &ctx, typed = attempt.typed]
         {
             ctx.expect (host.focusFileName(), "export file browser unavailable");
@@ -834,16 +834,16 @@ std::optional<ScenarioResult> runMasteringCompactCover (GuiHost& host, ScenarioC
     steps->push_back ({ 100, [&host, &ctx]
     { ctx.expect (host.clickMasteringModulePicker(), "compact module picker is unavailable"); },
                        [&host] { return host.masteringModulePickerShown(); }, "workspace never became compact" });
+    // One key a step: a key's release reaches the menu a frame after its press. The
+    // first Down highlights the first module, the second the compressor.
     steps->push_back ({ 100, [&host, &ctx]
-    {
-        ctx.expect (host.modalHasKeyboardFocus(), "compact module menu did not own keyboard focus");
-        ctx.expect (host.pressPeerKey ("home", 0), "compact module Home was unavailable");
-        ctx.expect (host.pressPeerKey ("cursor down", 0), "compact compressor choice was unavailable");
-        ctx.expect (host.pressPeerKey ("return", '\r'), "compact module Return was unavailable");
-    }, [&host]
-    {
-        return host.modalCount() > 0 && host.modalHasKeyboardFocus() && host.masteringPanelsOpen() == 1;
-    }, "compact module choices never received focus with the shown module still drawn" });
+    { ctx.expect (host.contextMenuKey ("cursor down"), "compact module Down was unavailable"); },
+                       [&host] { return host.contextMenuNative() && host.masteringPanelsOpen() == 1; },
+                       "compact module choices never opened with the shown module still drawn" });
+    steps->push_back ({ 100, [&host, &ctx]
+    { ctx.expect (host.contextMenuKey ("cursor down"), "compact compressor choice was unavailable"); } });
+    steps->push_back ({ 100, [&host, &ctx]
+    { ctx.expect (host.contextMenuKey ("return"), "compact module Return was unavailable"); } });
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (host.clickMasteringButton ("Load mix..."), "Load mix was unavailable"); },
                        [&host] { return host.masteringModuleIndex() == 1 && host.masteringPanelsOpen() == 1; },
@@ -886,14 +886,13 @@ std::optional<ScenarioResult> runMasteringCompactCover (GuiHost& host, ScenarioC
     {
         return host.modalStackEmpty() && host.masteringModulePickerShown() && host.masteringPanelsOpen() == 1;
     }, "the second cover never closed in the compact layout" });
+    // Up from no highlight wraps to the last module, Phase.
     steps->push_back ({ 100, [&host, &ctx]
-    {
-        ctx.expect (host.pressPeerKey ("end", 0), "compact Phase choice was unavailable");
-        ctx.expect (host.pressPeerKey ("return", '\r'), "compact Phase Return was unavailable");
-    }, [&host]
-    {
-        return host.modalCount() > 0 && host.modalHasKeyboardFocus() && host.masteringPanelsOpen() == 1;
-    }, "compact module choices never regained keyboard focus with the shown module still drawn" });
+    { ctx.expect (host.contextMenuKey ("cursor up"), "compact Phase choice was unavailable"); },
+                       [&host] { return host.contextMenuNative() && host.masteringPanelsOpen() == 1; },
+                       "compact module choices never reopened with the shown module still drawn" });
+    steps->push_back ({ 100, [&host, &ctx]
+    { ctx.expect (host.contextMenuKey ("return"), "compact Phase Return was unavailable"); } });
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.masteringModuleIndex() == 3, "Phase was not selected"); },
                        [&host] { return host.masteringPanelsOpen() == 1; }, "compact Phase child did not open" });
@@ -2200,8 +2199,8 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (host.clickMasteringButton ("Export master..."), "export button unavailable"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"), "archive preset unavailable"); } });
+    steps->push_back ({ 200, [] {},
+        [&host] { return host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"); }, "archive preset unavailable" });
     steps->push_back ({ 200, [&host, &ctx, output]
     {
         ctx.expect (host.focusFileName(), "export file browser unavailable");
