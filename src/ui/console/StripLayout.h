@@ -152,4 +152,15 @@ struct ConsoleFrames
 // the left at the width a full page would give them, so a sparse last page keeps
 // that width and leaves the rest of the row empty.
 ConsoleFrames layoutConsoleFrames (const ConsoleFramesInput& input);
+
+// The width the native console lays its frames out at for a view this wide: the
+// view's own, narrowed as the JUCE console narrows it, or, where that would leave a
+// page's channel strips too narrow for their full face, the narrowest width that
+// keeps it. The view scrolls across the rest.
+int consoleContentWidth (int viewWidth) noexcept;
+// A scroll held inside the content.
+float clampConsoleScroll (float scroll, float contentWidth, float viewWidth) noexcept;
+// The scroll that brings a frame and its margin into the view, moving as little as
+// it can; its left edge wins when the view is narrower than the frame.
+float consoleScrollToShow (float scroll, float viewWidth, const Rect& frame) noexcept;
 } // namespace duskstudio::console

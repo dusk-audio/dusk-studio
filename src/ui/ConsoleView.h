@@ -76,7 +76,7 @@ public:
     //   Width:  only fires when layout already pushed strips well below
     //           the floor. At kMin the knobs are still readable.
     static constexpr int kAutoCompactStripHeight = 820;
-    static constexpr int kAutoCompactChannelWidth = 110;
+    static constexpr int kAutoCompactChannelWidth = consolelayout::kFullFaceChannelWidth;
 
     static constexpr int kStripGap     = consolelayout::kStripGap;
     static constexpr int kSectionGap   = consolelayout::kSectionGap;

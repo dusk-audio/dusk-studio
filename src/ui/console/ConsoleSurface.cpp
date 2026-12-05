@@ -3,6 +3,7 @@
 #include "EqSection.h"
 #include "SendsSection.h"
 #include "TapeModule.h"
+#include "../ConsoleLayout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,9 @@ namespace
 {
 constexpr std::uint32_t kConsoleFill = 0xff121214;
 constexpr std::uint32_t kFocusRing = 0xffd0a050;
+constexpr std::uint32_t kScrollTrack = 0xff15151b;
+constexpr std::uint32_t kScrollThumb = 0xff4a4a54;
+constexpr float kScrollPerNotch = 48.0f;
 
 ImU32 rgba (std::uint32_t c, float alpha = 1.0f)
 {
@@ -80,7 +84,8 @@ ImVec2 ConsoleSurface::preferredSize() const
 
 ConsoleFramesInput ConsoleSurface::framesInput() const
 {
-    return { model.getWidth(), static_cast<int> (std::lround (size.y / scale)), model.page(), model.showsAllTracks() };
+    return { consoleContentWidth (model.getWidth()), static_cast<int> (std::lround (size.y / scale)), model.page(),
+             model.showsAllTracks() };
 }
 
 float ConsoleSurface::coverDim() const
@@ -94,7 +99,7 @@ std::optional<std::uint64_t> ConsoleSurface::liveStamp()
     imgui::StampHash hash;
     hash.add (input.width).add (input.height).add (input.page).add (input.showAll)
         .add (model.focusedStrip()).add (model.compact()).add (model.userCompact).add (model.mixing)
-        .add (coverStep (coverDim()));
+        .add (coverStep (coverDim())).add (static_cast<int> (std::lround (scroll * scale)));
     const auto shownFrames = layoutConsoleFrames (input);
     for (int t = 0; t < SessionLayout::kNumTracks; ++t)
         if (shownFrames.shown[(size_t) t])
@@ -121,13 +126,75 @@ ImVec2 ConsoleSurface::toWindow (float x, float y) const
     return { origin.x + x * scale, origin.y + y * scale };
 }
 
+void ConsoleSurface::followFocus (float viewWidth, float contentWidth)
+{
+    const int focused = model.focusedStrip();
+    if (focused != scrollFocus && focused >= 0 && focused < SessionLayout::kNumTracks && frames.shown[(size_t) focused])
+        scroll = consoleScrollToShow (scroll, viewWidth, frames.channel[(size_t) focused]);
+    scrollFocus = focused;
+    scroll = clampConsoleScroll (scroll, contentWidth, viewWidth);
+}
+
+// The wheel turns a control under the pointer, so only a sideways wheel, one with
+// Shift held or one over the bar scrolls the console from over one.
+void ConsoleSurface::drawScrollBar (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds, float contentWidth,
+                                    bool interactive)
+{
+    scrollThumb = {};
+    const float viewWidth = bounds.x / scale;
+    if (contentWidth <= viewWidth) return;
+
+    const float band = ctx.s (static_cast<float> (consolelayout::kComponentInset));
+    const ImVec2 trackMin { at.x + band, at.y + bounds.y - band };
+    const ImVec2 trackMax { at.x + bounds.x - band, at.y + bounds.y };
+
+    const auto& io = ImGui::GetIO();
+    const bool overBar = ImGui::IsMouseHoveringRect (trackMin, trackMax, false);
+    const bool overControl = ! overBar && (ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive());
+    const float wheel = ! interactive ? 0.0f
+                      : wheel::isNonZero (io.MouseWheelH) ? io.MouseWheelH
+                      : (io.KeyShift || ! overControl) ? io.MouseWheel : 0.0f;
+    if (wheel::isNonZero (wheel))
+    {
+        const auto notch = wheel::profile().lineNotchDelta;
+        scroll -= static_cast<float> (wheelX.pixels (wheel * notch, false, kScrollPerNotch));
+    }
+    const float trackWidth = std::max (1.0f, trackMax.x - trackMin.x);
+    const float thumbWidth = std::max (ctx.s (20.0f), trackWidth * viewWidth / contentWidth);
+    const float travel = std::max (1.0f, trackWidth - thumbWidth);
+    const float maxScroll = contentWidth - viewWidth;
+
+    const bool hovered = interactive && DuskWidgets::hitArea (ctx, "##consoleScroll", trackMin, trackMax);
+    const bool dragging = interactive && ImGui::IsItemActive();
+    if (dragging && ImGui::IsMousePosValid())
+    {
+        const float fraction = (io.MousePos.x - trackMin.x - thumbWidth * 0.5f) / travel;
+        scroll = std::clamp (fraction, 0.0f, 1.0f) * maxScroll;
+    }
+    scroll = clampConsoleScroll (scroll, contentWidth, viewWidth);
+
+    const float thumbX = trackMin.x + travel * scroll / maxScroll;
+    const float pad = ctx.s (1.0f);
+    ctx.dl->AddRectFilled (trackMin, trackMax, rgba (kScrollTrack));
+    const auto thumb = dragging || hovered ? DuskWidgets::brighter (rgba (kScrollThumb), 0.25f) : rgba (kScrollThumb);
+    ctx.dl->AddRectFilled ({ thumbX, trackMin.y + pad }, { thumbX + thumbWidth, trackMax.y - pad }, thumb, ctx.s (3.0f));
+    const auto toDesign = [this] (float x) { return static_cast<int> (std::lround ((x - origin.x) / scale)); };
+    const int top = static_cast<int> (std::lround ((trackMin.y - origin.y) / scale));
+    scrollThumb = { toDesign (thumbX), top, toDesign (thumbX + thumbWidth) - toDesign (thumbX),
+                    consolelayout::kComponentInset };
+}
+
 void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
 {
-    origin = at;
     size = bounds;
     scale = std::max (0.01f, ctx.scale);
     const bool typing = capturesKeyboard();
-    frames = layoutConsoleFrames (framesInput());
+    const auto input = framesInput();
+    frames = layoutConsoleFrames (input);
+    const auto contentWidth = static_cast<float> (input.width);
+    followFocus (bounds.x / scale, contentWidth);
+    drawnScroll = std::round (scroll * scale) / scale;
+    origin = { at.x - drawnScroll * scale, at.y };
 
     auto* dl = ctx.dl;
     dl->AddRectFilled (at, { at.x + bounds.x, at.y + bounds.y }, rgba (kConsoleFill));
@@ -135,7 +202,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     drawn.clear();
     const float dim = coverDim();
     ctx.entry = &entry;
-    ConsoleFrame frame { ctx, session, model, controller, stripServices, shell.showMenu, drawn, at, scale,
+    ConsoleFrame frame { ctx, session, model, controller, stripServices, shell.showMenu, drawn, origin, scale,
                          dim <= 0.0f && ! pressCovered,
                          [this, guard = std::weak_ptr<char> (alive)] (int track)
                          {
@@ -147,6 +214,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     for (int b = 0; b < SessionLayout::kNumBuses; ++b)
         busStrips[(size_t) b].draw (frame, frames.bus[(size_t) b]);
     masterStrip.draw (frame, frames.master);
+    drawScrollBar (ctx, at, bounds, contentWidth, dim <= 0.0f && ! pressCovered);
     DuskWidgets::drawDragBubble (ctx);
     // Dear ImGui sees the press a frame or more after the window reported it, and
     // its release after that.
@@ -158,7 +226,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     }
     if (pressEnded) pressOpen = pressCovered = false;
     if (accessibility != nullptr)
-        accessibility->frameDrawn (drawn, frames, at.x, at.y, scale);
+        accessibility->frameDrawn (drawn, frames, origin.x, origin.y, scale);
 
     const int focused = model.focusedStrip();
     if (focused >= 0 && focused < SessionLayout::kNumTracks && frames.shown[(size_t) focused])
@@ -190,6 +258,7 @@ std::optional<Rect> ConsoleSurface::frameFor (const std::string& control) const
     {
         if (const auto found = drawn.find (control); found != drawn.end()) return found->second;
         if (control == "master") return frames.master;
+        if (control == "scroll") return scrollThumb;
         if (control.rfind ("bus:", 0) == 0)
         {
             const auto index = std::stoul (control.substr (4));
@@ -227,6 +296,13 @@ ConsoleSurfaceHost::ConsoleSurfaceHost (Session& se, const ConsoleModel& m, Cons
                                         ShellServices sh)
     : session (se), model (m), controller (c), strips (std::move (st)), shell (std::move (sh))
 {
+    // A menu opens at a point in console design pixels; the shell places it in its
+    // own, which do not scroll.
+    if (shell.showMenu)
+        shell.showMenu = [this, show = std::move (shell.showMenu)] (dusk::MenuModel menu, float x, float y)
+        {
+            show (std::move (menu), x - (surface != nullptr ? surface->scrollOffset() : 0.0f), y);
+        };
 }
 
 ConsoleSurfaceHost::~ConsoleSurfaceHost() = default;

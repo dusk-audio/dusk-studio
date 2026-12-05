@@ -4,7 +4,8 @@ A case such as gui.context_menu_real_picks or gui.alert_real_picks says what to 
 stderr, in the main window's pixels: "[real-input] click <x> <y> <what>" and "rclick"
 press the left and the right button there, "dclick" presses the left one twice
 quickly, "down" presses the left button there and "up" glides the held pointer there
-in small steps and lets go, "[real-input] key <name>" taps a key by its keysym name,
+in small steps and lets go, "wheel <x> <y> <steps>" turns the wheel there, up for a
+negative count, "[real-input] key <name>" taps a key by its keysym name,
 with "ctrl+" for the Control key held, "type <text>" taps one key for each letter,
 digit or space, "clip <text>" puts the text on the session's clipboard from
 outside the app, and "window" / "move" / "shift" line the pointer up with the window as
@@ -141,6 +142,13 @@ def run_backend(desktop, binary, work, backend, cases, extra_env):
                         desktop.button(False)
                         held = None
                         time.sleep(0.3)
+                    elif words[1] == "wheel":
+                        x, y = origin[0] + int(words[2]), origin[1] + int(words[3])
+                        print(f"{backend}: wheel {words[4]} at {x},{y} on {' '.join(words[5:])}", flush=True)
+                        desktop.at(x, y)
+                        desktop.notify("NotifyPointerAxisDiscrete", "(ui)", 0, int(words[4]))
+                        time.sleep(0.3)
+                        inputs += 1
                     elif words[1] == "dclick":
                         x, y = origin[0] + int(words[2]), origin[1] + int(words[3])
                         print(f"{backend}: dclick {x},{y} to {' '.join(words[4:])}", flush=True)

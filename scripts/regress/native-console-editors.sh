@@ -4,10 +4,11 @@
 # right-click menu, a strip renamed through a double-click on its name, a bus fader
 # dragged, a bus coloured from its name's menu and the bus EQ panel opened and turned,
 # a track's and a bus's name opened from the strip menu and by a screen reader's
-# press, then cancelled with Escape and committed with Return, and the master fader
+# press, then cancelled with Escape and committed with Return, the master fader
 # dragged, READ picked from its automation menu and its tape controls opened and the
-# American deck picked, with the compositor's own pointer and keyboard, under native
-# Wayland and under X11 through Xwayland, in a private headless GNOME session.
+# American deck picked, and a console too wide for its window scrolled by its bar and
+# the wheel, with the compositor's own pointer and keyboard, under native Wayland and
+# under X11 through Xwayland, in a private headless GNOME session.
 set -uo pipefail
 
 APP="${1:?usage: native-console-editors.sh <DuskStudio binary>}"
@@ -20,6 +21,7 @@ rc=0
 gnome_session_run 600 "$HERE/native_real_input.py" "$APP" "$GNOME_WORK/app" \
     DUSKSTUDIO_NATIVE_CONSOLE=1 gui.native_console_editor_real_input gui.native_console_sends_real_input \
     gui.native_console_rename_real_input gui.native_console_bus_real_input \
-    gui.native_console_rename_keys_real_input gui.native_console_master_real_input || rc=$?
+    gui.native_console_rename_keys_real_input gui.native_console_master_real_input \
+    gui.native_console_scroll_real_input || rc=$?
 ((rc == 0)) || GNOME_KEEP=1
 exit "$rc"

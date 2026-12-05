@@ -510,6 +510,19 @@ toggle nodes, so the keyboard and screen readers reach them through
 `ConsoleSemantics`. `tests/imgui_console_eq.cpp` is its test, and
 `gui.native_console_eq` drives it in the app.
 
+The native console lays its frames out as the JUCE console does at every width
+where a page's channel strips keep their full face (`kFullFaceChannelWidth`,
+the width below which the JUCE console turns compact). A narrower view, which
+a large UI scale on a small window gives, lays them out at the narrowest width
+that keeps that face (`consoleContentWidth`) and scrolls across it: a bar
+along the bottom inset, a sideways wheel, Shift and the wheel, or the wheel
+anywhere no control takes it, and the focused strip is scrolled into view. The
+JUCE console squeezed its strips to a few pixels there. Menus open where the
+pointer is, less the scroll. `tests/console_strip_layout.cpp` holds the frames
+at 1x, 1.5x and 2x over several window widths, and
+`gui.native_console_scroll_real_input` drags the bar and turns the wheel with
+the compositor's own pointer.
+
 ## 5. Session names and colours (D6)
 
 The native views read the session without JUCE, so names and colours leave JUCE

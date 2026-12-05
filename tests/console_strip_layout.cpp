@@ -4,6 +4,8 @@
 #include "ui/ConsoleLayout.h"
 #include "ui/console/StripLayout.h"
 
+#include <algorithm>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <string>
@@ -275,4 +277,67 @@ TEST_CASE ("Strip layout: the console's frames page the channels and anchor the 
     for (int t = 0; t < kTracks; ++t)
         CHECK (all.shown[(size_t) t]);
     CHECK (all.channel.back().right() <= all.bus[0].x);
+}
+
+TEST_CASE ("Strip layout: a view too narrow for a page of full-face strips scrolls across one instead",
+           "[console][layout]")
+{
+    namespace cl = duskstudio::consolelayout;
+    static constexpr int kTracks = duskstudio::SessionLayout::kNumTracks;
+    static constexpr int kHeight = 900;
+    for (const int window : { 1200, 1280, 1424, 1920, 2560 })
+        for (const float scale : { 1.0f, 1.5f, 2.0f })
+        {
+            const int view = static_cast<int> ((static_cast<float> (window) - 2.0f * cl::kMainPadding) / scale);
+            INFO (window << " px window at " << scale << "x: a console view " << view << " design px wide");
+            const int content = consoleContentWidth (view);
+            CHECK (content >= view);
+            CHECK (cl::screenPageCountForWidth (content) == cl::screenPageCountForWidth (view));
+            const auto asJuce = layoutConsoleFrames ({ view, kHeight, 0, view >= cl::allTracksContentWidth() });
+            if (asJuce.channelWidth >= cl::kFullFaceChannelWidth)
+                CHECK (content == view);
+            else
+                CHECK (layoutConsoleFrames ({ content - 1, kHeight, 0, false }).channelWidth < cl::kFullFaceChannelWidth);
+
+            const int pages = cl::screenPageCountForWidth (view);
+            const bool showAll = content >= cl::allTracksContentWidth();
+            for (const int page : { 0, pages - 1 })
+            {
+                const auto frames = layoutConsoleFrames ({ content, kHeight, page, showAll });
+                CHECK (frames.channelWidth >= cl::kFullFaceChannelWidth);
+                int lastRight = 0;
+                for (int t = 0; t < kTracks; ++t)
+                    if (frames.shown[(size_t) t])
+                    {
+                        CHECK (frames.channel[(size_t) t].w == frames.channelWidth);
+                        lastRight = std::max (lastRight, frames.channel[(size_t) t].right());
+                    }
+                CHECK (lastRight > 0);
+                CHECK (lastRight + cl::kSectionGap <= frames.bus[0].x);
+                for (const auto& bus : frames.bus)
+                    CHECK (bus.w >= cl::kMinBusWidth);
+                CHECK (frames.master.w >= cl::kMinMasterWidth);
+                CHECK (frames.master.right() <= content - cl::kComponentInset);
+            }
+        }
+}
+
+TEST_CASE ("Strip layout: the console's scroll stays inside its content and brings a frame into view",
+           "[console][layout]")
+{
+    using Catch::Matchers::WithinAbs;
+    static constexpr float kContent = 1378.0f, kView = 700.0f;
+    CHECK_THAT (clampConsoleScroll (-10.0f, kContent, kView), WithinAbs (0.0f, 1.0e-4));
+    CHECK_THAT (clampConsoleScroll (5000.0f, kContent, kView), WithinAbs (kContent - kView, 1.0e-4));
+    CHECK_THAT (clampConsoleScroll (120.0f, kContent, kView), WithinAbs (120.0f, 1.0e-4));
+    CHECK_THAT (clampConsoleScroll (120.0f, kContent, kContent + 10.0f), WithinAbs (0.0f, 1.0e-4));
+    CHECK_THAT (clampConsoleScroll (std::numeric_limits<float>::quiet_NaN(), kContent, kView),
+                WithinAbs (0.0f, 1.0e-4));
+
+    const Rect strip { 320, 6, 154, 888 };
+    CHECK_THAT (consoleScrollToShow (0.0f, kView, strip), WithinAbs (0.0f, 1.0e-4));
+    CHECK_THAT (consoleScrollToShow (400.0f, kView, strip), WithinAbs (314.0f, 1.0e-4));
+    const Rect master { 1200, 6, 172, 888 };
+    CHECK_THAT (consoleScrollToShow (0.0f, kView, master), WithinAbs (1378.0f - kView, 1.0e-4));
+    CHECK_THAT (consoleScrollToShow (0.0f, 100.0f, master), WithinAbs (1194.0f, 1.0e-4));
 }

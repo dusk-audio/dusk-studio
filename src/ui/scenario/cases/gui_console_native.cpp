@@ -329,6 +329,75 @@ std::optional<ScenarioResult> runNativeConsoleRenameRealInput (GuiHost& host, Sc
    #endif
 }
 
+// A window too narrow for a page of full-face strips: the console scrolls rather than
+// squeeze them, and the bar and the wheel move it with the compositor's own pointer.
+std::optional<ScenarioResult> runNativeConsoleScrollRealInput (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! console::nativeConsoleRequested())
+        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::skip ("requires a main window");
+
+    static constexpr int kWidth = 1000;
+    ctx.cleanup ([&host, size, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    {
+        host.resizeMainWindow (size[0], size[1]);
+        host.setMainWindowMinimumWidth (size[2]);
+        host.restoreTrackFocus (tapeTrack, focused);
+    });
+    const auto inView = [&host] (const std::string& control)
+    {
+        const auto at = host.consoleControlPoint (control);
+        const auto bounds = host.mainWindowSize();
+        return at.size() >= 2 && bounds.size() >= 2 && at[0] >= 0 && at[0] < bounds[0];
+    };
+
+    static constexpr int kBoundMs = 30000;
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx, size]
+    {
+        ctx.expect (host.setMainWindowMinimumWidth (kWidth - 100) && host.resizeMainWindow (kWidth, size[1]),
+                    "the main window did not take a width of " + std::to_string (kWidth));
+        host.restoreTrackFocus (host.tapeSelectedTrack(), 0);
+    } });
+    steps->push_back ({ 0, [] {}, [&host, inView]
+    {
+        return host.panelShown ("console") == 1 && inView ("strip:0") && ! inView ("master")
+            && ! host.consoleControlPoint ("scroll").empty();
+    }, "the narrow console did not draw its first strip with the master past its right edge and a scroll bar",
+       {}, kBoundMs });
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] / 2, 60 } : std::vector<int> {};
+    }, kBoundMs);
+    const auto thumb = [&host] { return host.consoleControlPoint ("scroll"); };
+    pushRealInput (ctx, *steps, "down", thumb, "the console's scroll bar", [] { return true; }, kBoundMs);
+    pushRealInput (ctx, *steps, "up", [&host]
+    {
+        const auto at = host.consoleControlPoint ("scroll");
+        const auto bounds = host.mainWindowSize();
+        return at.size() >= 2 && bounds.size() >= 2 ? std::vector<int> { bounds[0] - 20, at[1] }
+                                                     : std::vector<int> {};
+    }, "the right end of the scroll bar", [inView] { return inView ("master") && ! inView ("strip:0"); }, kBoundMs);
+    pushRealInput (ctx, *steps, "wheel", thumb, "-10 the console's scroll bar",
+                   [inView] { return inView ("strip:0") && ! inView ("master"); }, kBoundMs);
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 const ScenarioRegistrar nativeConsoleSkeleton { Scenario {
     "gui.native_console_skeleton", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
@@ -351,6 +420,12 @@ const ScenarioRegistrar nativeConsoleRenameRealInput { Scenario {
     "gui.native_console_rename_real_input", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleRenameRealInput (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleScrollRealInput { Scenario {
+    "gui.native_console_scroll_real_input", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleScrollRealInput (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

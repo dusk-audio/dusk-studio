@@ -750,4 +750,27 @@ ConsoleFrames layoutConsoleFrames (const ConsoleFramesInput& input)
     frames.master = { x, area.y, geometry.masterWidth, area.h };
     return frames;
 }
+
+int consoleContentWidth (int viewWidth) noexcept
+{
+    namespace cl = consolelayout;
+    static constexpr int kNarrowest = cl::kMinStride * cl::kFullFaceChannelWidth + (cl::kMinStride - 1) * cl::kStripGap
+                                    + cl::rightColumnWidth() + cl::kOuterPadding;
+    return std::max (viewWidth, kNarrowest);
+}
+
+float clampConsoleScroll (float scroll, float contentWidth, float viewWidth) noexcept
+{
+    if (! std::isfinite (scroll)) return 0.0f;
+    return std::clamp (scroll, 0.0f, std::max (0.0f, contentWidth - viewWidth));
+}
+
+float consoleScrollToShow (float scroll, float viewWidth, const Rect& frame) noexcept
+{
+    const auto left = static_cast<float> (frame.x - consolelayout::kComponentInset);
+    const auto right = static_cast<float> (frame.right() + consolelayout::kComponentInset);
+    if (right > scroll + viewWidth) scroll = right - viewWidth;
+    if (left < scroll) scroll = left;
+    return scroll;
+}
 } // namespace duskstudio::console

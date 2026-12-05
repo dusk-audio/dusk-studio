@@ -11,6 +11,7 @@
 #include "ui/console/ConsoleParameters.h"
 #include "ui/console/ConsoleSemantics.h"
 #include "ui/console/EqSection.h"
+#include "ui/ConsoleLayout.h"
 #include "ui/console/StripLayout.h"
 #include "ui/imgui/DuskTheme.h"
 
@@ -496,6 +497,28 @@ TEST_CASE ("Native EQ section: the legends are text at the window's scale, not a
         CHECK (width <= (float) legend.w * scale);
         if (freqWidth <= 0.0f) freqWidth = width;
         else CHECK_THAT (width / freqWidth, WithinAbs (scale, 0.1));
+    }
+}
+
+TEST_CASE ("Native EQ section: on the narrowest full-face strip the shelf/bell label stays on its plate",
+           "[console][imgui][eq]")
+{
+    for (const float scale : { 1.0f, 1.5f, 2.0f })
+    {
+        INFO (scale);
+        EqRig rig (scale);
+        rig.area.w = duskstudio::consolelayout::kFullFaceChannelWidth;
+        rig.frame();
+        for (const char* control : { "eq.lf.shape", "eq.hf.shape" })
+        {
+            INFO (control);
+            const auto face = rig.boundsOf (control);
+            const Rect local { face.x - rig.area.x, face.y - rig.area.y, face.w, face.h };
+            const auto [lo, hi] = rig.glyphExtent (local.expanded (3, 0));
+            REQUIRE (hi.x > lo.x);
+            CHECK (lo.x >= (float) (rig.area.x + local.x) * scale);
+            CHECK (hi.x <= (float) (rig.area.x + local.right()) * scale);
+        }
     }
 }
 

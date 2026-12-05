@@ -10,6 +10,7 @@
 #include "StripLayout.h"
 #include "StripServices.h"
 #include "../NativeEmbeddedParent.h"
+#include "../WheelScroll.h"
 #include "../imgui/DuskPanelWindow.h"
 
 #include <chrono>
@@ -54,18 +55,22 @@ public:
     // before the press reaches a control. A press that ends with no field open hands
     // the keyboard back to the shell.
     void pressed();
+    // How far the view is scrolled across the console, in design pixels, as drawn.
+    float scrollOffset() const noexcept { return drawnScroll; }
 
     // Gets each frame's bounds; null while nothing reads them.
     void setAccessibility (ConsoleAccessibility* target) noexcept { accessibility = target; }
 
-    // "strip:<track>", "bus:<index>" or "master", while the console shows it, or
-    // a control by its ConsoleSemantics id ("track.3.fader") where the last frame
-    // drew it.
+    // "strip:<track>", "bus:<index>", "master" or the scroll bar's thumb, "scroll",
+    // while the console shows it, or a control by its ConsoleSemantics id
+    // ("track.3.fader") where the last frame drew it.
     bool controlPointForScenario (const std::string& control, ImVec2& point, float position) const override;
     bool controlRectForScenario (const std::string& control, ImVec2& min, ImVec2& max) const override;
 
 private:
     ConsoleFramesInput framesInput() const;
+    void followFocus (float viewWidth, float contentWidth);
+    void drawScrollBar (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds, float contentWidth, bool interactive);
     std::optional<Rect> frameFor (const std::string& control) const;
     ImVec2 toWindow (float x, float y) const;
     float coverDim() const;
@@ -75,7 +80,13 @@ private:
     ConsoleController& controller;
     const StripServices& stripServices;
     const ShellServices& shell;
+    // Where console design pixel (0, 0) sits in the window: the panel's corner, less
+    // the scroll across a console wider than its view.
     ImVec2 origin {}, size {};
+    float scroll = 0.0f, drawnScroll = 0.0f; // in design pixels
+    int scrollFocus = -1; // the focused strip the scroll last brought into view
+    Rect scrollThumb;     // empty while the console fits its view
+    wheel::Accumulator wheelX;
     float scale = 1.0f;
     ConsoleFrames frames;
     std::vector<ChannelStripView> channelStrips;

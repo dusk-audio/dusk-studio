@@ -548,10 +548,14 @@ void EqSection::drawBands (StripContext& strip)
         const int width = layout.hpfSwitch.isEmpty() ? std::min (cell.w, 36) : layout.hpfSwitch.w;
         const auto face = cell.withSizeKeepingCentre (std::min (width, cell.w), std::min (kToggleHeight, cell.h));
         const std::string id = "##" + prefix + ".shape";
+        static constexpr float kPlateFont = 8.5f;
+        const char* const label = shapeText (shape, high);
+        const float labelWidth = ctx.fonts->pill->CalcTextSizeA (kPlateFont, FLT_MAX, 0.0f, label).x;
+        const float room = static_cast<float> (face.w) - 4.0f;
         dw::TogglePlateStyle plate;
-        plate.fontSize = 8.5f;
-        const auto r = dw::togglePlate (ctx, id.c_str(), strip.topLeft (face), strip.bottomRight (face),
-                                        shapeText (shape, high), shape == 1, plate);
+        plate.fontSize = labelWidth > room && room > 0.0f ? kPlateFont * room / labelWidth : kPlateFont;
+        const auto r = dw::togglePlate (ctx, id.c_str(), strip.topLeft (face), strip.bottomRight (face), label,
+                                        shape == 1, plate);
         // The whole cell switches, as the JUCE strip's does, not just the cap.
         const std::string cellId = id + ".cell";
         dw::hitArea (ctx, cellId.c_str(), strip.topLeft (cell), strip.bottomRight (cell));

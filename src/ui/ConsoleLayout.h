@@ -12,6 +12,8 @@ constexpr int kMinChannelWidth       = 154;
 constexpr int kMinBusWidth           = 172;
 constexpr int kMinMasterWidth        = kMinBusWidth;
 constexpr int kEightUpChannelWidth   = 116;
+// A channel strip narrower than this shows its compact face.
+constexpr int kFullFaceChannelWidth  = 110;
 constexpr int kEightUpThresholdWidth = 1902;
 constexpr int kEightUpChannelCount   = SessionLayout::kBankSize;
 constexpr int kRefChannelWidth       = 188;

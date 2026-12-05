@@ -715,7 +715,9 @@ void ConsoleView::resized()
     synchroniseBankStateForWidth (getWidth());
     updateBankVisibility();
 
-    const auto frames = console::layoutConsoleFrames ({ getWidth(), getHeight(), model.page(), model.showsAllTracks() });
+    // The native console scrolls rather than take its strips under their full face.
+    const int layoutWidth = nativeSurface ? console::consoleContentWidth (getWidth()) : getWidth();
+    const auto frames = console::layoutConsoleFrames ({ layoutWidth, getHeight(), model.page(), model.showsAllTracks() });
     for (int t = 0; t < Session::kNumTracks; ++t)
         if (const auto& r = frames.channel[(size_t) t]; frames.shown[(size_t) t])
             strips[(size_t) t]->setBounds (r.x, r.y, r.w, r.h);
