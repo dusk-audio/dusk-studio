@@ -75,7 +75,7 @@ the other sections are reached through the tabs along the top.
 | `np-05-bus-strip.png`               | L221   | ✅   | One bus strip top-to-bottom.                                |
 | `np-06-master-strip.png`            | L236   | ✅   | Master strip top-to-bottom.                                 |
 | `np-07-aux-view.png`                | L251   | ✅   | One aux lane shown full-width.                              |
-| `np-08-mastering-view.png`          | L264   | ✅   | Mastering chain.                                            |
+| `np-08-mastering-view.png`          | L265   | ✅   | The whole MASTERING page: buttons, transport and loudness row, waveform and the four modules. |
 | `np-09-tape-strip.png`              | L279, L1260 | ✅ | Tape strip with regions, a marker, and a loop bracket. (Reused at both lines.) |
 | `np-10-region-editor.png`           | L294   | ✅   | Audio region editor modal. Native panel: the app reads its own frame back and the script converts it. |
 | `np-11-piano-roll.png`              | L307   | ✅   | Piano roll modal.                                           |
@@ -94,7 +94,7 @@ the other sections are reached through the tabs along the top.
 | `vkb-01-virtual-keyboard.png`   | L595   | ✅   | Virtual MIDI keyboard. Native panel: the app reads its own frame back and the script converts it. |
 | `fx-03-tape.png`                | L976   | ✅   | Master tape editor: Tape Machine 2's own editor, read back from its window once painted, same route as the built-in units' plug-in editors. |
 | `mm-01-automation-modes.png`    | L1598  | ✅   | A fader's automation-mode label (READ / WRITE / TOUCH).   |
-| `mm-02-mastering-chain.png`     | L1059  | ✅   | Mastering chain with EQ, comp, limiter and Phase panels. |
+| `mm-02-mastering-chain.png`     | L1132  | ✅   | The mastering chain alone: the EQ, comp, limiter and Phase panels, cut from the same frames as `np-08-mastering-view.png`. |
 | `pl-01-plugin-picker.png`       | L1672  | ✅   | Plugin picker panel populated.                            |
 | `bi-01-utility.png`             | L1745  | ✅   | The Utility unit's editor. One figure per built-in unit: the harness loads each onto track 1's insert and shoots it through the panel window the user opens. |
 | `bi-02-reverb.png`              | L1770  | ✅   | The DuskVerb 2 unit's editor. Same route as `bi-01-utility.png`. |

@@ -41,7 +41,9 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <system_error>
+#include <vector>
 
 namespace duskstudio
 {
@@ -523,29 +525,95 @@ void requestFrame (AwaitedFrames& awaited, const std::string& outDir, const std:
                       figure.c_str(), panel);
 }
 
-// One PPM a framework child read its own frame back into, painted through `graphics`
-// at the rectangle the child covers. Under the harness the window is unscaled, so the
-// two are the same pixels; a scaled run is letterboxed rather than skewed.
-bool pastePpm (shell::Graphics& graphics, const std::filesystem::path& ppm, const mastering::Rect& at)
+// The frame a framework child read back into a PPM, which is removed once read.
+struct PpmFrame
+{
+    int width = 0, height = 0;
+    std::vector<unsigned char> rgb;
+};
+
+std::optional<PpmFrame> readPpm (const std::filesystem::path& ppm)
 {
     std::ifstream stream (ppm, std::ios::binary);
     std::string magic;
-    int width = 0, height = 0, maximum = 0;
-    if (! (stream >> magic >> width >> height >> maximum) || magic != "P6" || maximum != 255
-        || width < 1 || height < 1)
-        return false;
+    PpmFrame frame;
+    int maximum = 0;
+    if (! (stream >> magic >> frame.width >> frame.height >> maximum) || magic != "P6" || maximum != 255
+        || frame.width < 1 || frame.height < 1)
+        return std::nullopt;
     stream.get();
 
-    std::vector<unsigned char> rgb (static_cast<std::size_t> (width) * static_cast<std::size_t> (height) * 3u);
-    if (! stream.read (reinterpret_cast<char*> (rgb.data()), static_cast<std::streamsize> (rgb.size())))
-        return false;
+    frame.rgb.resize (static_cast<std::size_t> (frame.width) * static_cast<std::size_t> (frame.height) * 3u);
+    if (! stream.read (reinterpret_cast<char*> (frame.rgb.data()), static_cast<std::streamsize> (frame.rgb.size())))
+        return std::nullopt;
     stream.close();
-
-    const auto frame = shell::makeRgbRaster (rgb.data(), width, height);
-    shell::paintRaster (&graphics, *frame, static_cast<float> (at.x), static_cast<float> (at.y),
-                        static_cast<float> (at.w), static_cast<float> (at.h));
     std::error_code ignored;
     std::filesystem::remove (ppm, ignored);
+    return frame;
+}
+
+// Painted through `graphics` at the rectangle the child covers. Under the harness the
+// window is unscaled, so the two are the same pixels; a scaled run is letterboxed
+// rather than skewed.
+void pastePpm (shell::Graphics& graphics, const PpmFrame& frame, const mastering::Rect& at)
+{
+    const auto raster = shell::makeRgbRaster (frame.rgb.data(), frame.width, frame.height);
+    shell::paintRaster (&graphics, *raster, static_cast<float> (at.x), static_cast<float> (at.y),
+                        static_cast<float> (at.w), static_cast<float> (at.h));
+}
+
+// The mastering chain's figure: the four modules and the page between them, cut from
+// the frames rather than the page's snapshot, as a PPM the capture script converts.
+// The first capture is the page; each later one is drawn over it.
+bool writeModuleRow (const std::vector<MasteringView::NativePanelCapture>& captures,
+                     const std::vector<PpmFrame>& frames, const std::filesystem::path& ppm)
+{
+    if (captures.size() < 2 || frames.size() != captures.size()) return false;
+    int left = captures[1].bounds.x, top = captures[1].bounds.y;
+    int right = captures[1].bounds.right(), bottom = captures[1].bounds.bottom();
+    for (std::size_t i = 2; i < captures.size(); ++i)
+    {
+        const auto& b = captures[i].bounds;
+        left = std::min (left, b.x);
+        top = std::min (top, b.y);
+        right = std::max (right, b.right());
+        bottom = std::max (bottom, b.bottom());
+    }
+    const int width = right - left, height = bottom - top;
+    if (width < 1 || height < 1) return false;
+
+    std::vector<unsigned char> rgb (static_cast<std::size_t> (width) * static_cast<std::size_t> (height) * 3u);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            const int px = left + x, py = top + y;
+            for (std::size_t i = captures.size(); i-- > 0;)
+            {
+                const auto& b = captures[i].bounds;
+                if (b.isEmpty() || px < b.x || px >= b.right() || py < b.y || py >= b.bottom()) continue;
+                const auto& frame = frames[i];
+                const auto sx = static_cast<std::size_t> ((px - b.x) * frame.width / b.w);
+                const auto sy = static_cast<std::size_t> ((py - b.y) * frame.height / b.h);
+                const auto from = (sy * static_cast<std::size_t> (frame.width) + sx) * 3u;
+                const auto to = (static_cast<std::size_t> (y) * static_cast<std::size_t> (width)
+                                 + static_cast<std::size_t> (x)) * 3u;
+                std::copy_n (frame.rgb.begin() + static_cast<std::ptrdiff_t> (from), 3,
+                             rgb.begin() + static_cast<std::ptrdiff_t> (to));
+                break;
+            }
+        }
+
+    std::ofstream stream (ppm, std::ios::binary | std::ios::trunc);
+    stream << "P6\n" << width << ' ' << height << "\n255\n";
+    stream.write (reinterpret_cast<const char*> (rgb.data()), static_cast<std::streamsize> (rgb.size()));
+    stream.close();
+    if (! stream)
+    {
+        std::error_code ignored;
+        std::filesystem::remove (ppm, ignored);
+        return false;
+    }
+    std::fprintf (stderr, "[Dusk Studio/capture] wrote %s\n", ppm.filename().u8string().c_str());
     return true;
 }
 } // namespace
@@ -600,7 +668,7 @@ void MainComponent::captureNativePanels (std::string outDir)
     {
         return self.masteringView == nullptr || self.masteringView->nativePanelsOpenForCapture();
     } });
-    steps->push_back ({ 1500, [masteringCaptures, dir] (MainComponent& self)
+    steps->push_back ({ 1500, [masteringCaptures, dir, outDir] (MainComponent& self)
     {
         const auto area = self.masteringPageArea();
         if (self.masteringView != nullptr && area[2] > 0 && area[3] > 0)
@@ -608,15 +676,25 @@ void MainComponent::captureNativePanels (std::string outDir)
             auto image = self.createComponentSnapshot ({ area[0], area[1], area[2], area[3] }, true);
             // A figure with a panel missing would pass for a complete one.
             bool complete = ! masteringCaptures->empty();
+            std::vector<PpmFrame> frames;
+            for (const auto& capture : *masteringCaptures)
             {
-                shell::Graphics graphics (image);
-                for (const auto& capture : *masteringCaptures)
-                    complete = pastePpm (graphics, capture.file, capture.bounds) && complete;
+                auto frame = readPpm (capture.file);
+                complete = complete && frame.has_value();
+                frames.push_back (frame.value_or (PpmFrame {}));
             }
             if (complete)
             {
+                {
+                    shell::Graphics graphics (image);
+                    for (std::size_t i = 0; i < frames.size(); ++i)
+                        pastePpm (graphics, frames[i], (*masteringCaptures)[i].bounds);
+                }
                 writePng (image, dir.getChildFile ("np-08-mastering-view.png"));
-                writePng (image, dir.getChildFile ("mm-02-mastering-chain.png"));
+                if (! writeModuleRow (*masteringCaptures, frames,
+                                      std::filesystem::u8path (outDir) / "mm-02-mastering-chain.ppm"))
+                    std::fprintf (stderr, "[Dusk Studio/capture] mm-02-mastering-chain: the mastering modules' "
+                                          "frames did not make a figure\n");
             }
             else
             {

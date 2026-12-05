@@ -728,6 +728,122 @@ const ScenarioRegistrar masteringLoad { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringLoad (host, ctx); }
 } };
 
+// Load mix... opens its browser in the session folder while the session names no
+// mix, and in the named mix's folder once it does. With nothing loaded, Export
+// master... and, in a session folder holding neither mixdown.wav nor bounce.wav,
+// Load latest mixdown each say why on the source line and open nothing.
+std::optional<ScenarioResult> runMasteringLoadPrompts (GuiHost& host, ScenarioContext& ctx)
+{
+    auto& session = ctx.session();
+    auto& mastering = session.mastering();
+    auto& player = ctx.engine().getMasteringPlayer();
+    if (! ctx.engine().getTransport().isStopped() || player.isPlaying())
+        return ScenarioResult::skip ("requires stopped transport and mastering player");
+    const auto originalDir = currentSessionDirectory (session);
+    const auto originalSource = mastering.sourceFile;
+    const auto originalMix = player.getLoadedFile();
+    const auto originalPosition = player.getPlayhead();
+    const auto restore = ctx.tempDir() / "restore.json";
+    mastering.sourceFile = decltype (mastering.sourceFile) {};
+    const bool restoreSaved = SessionSerializer::save (session, restore);
+    mastering.sourceFile = originalSource;
+    if (! restoreSaved) return ScenarioResult::fail ("could not save the session");
+    keepStage (host, ctx);
+    ctx.cleanup ([&host, &session, &mastering, &player, originalDir, originalSource, originalMix, originalPosition,
+                  restore]
+    {
+        drainModals (host);
+        reopenSavedSession (host, restore);
+        applySessionDirectory (session, originalDir);
+        mastering.sourceFile = originalSource;
+        player.loadFile (originalMix);
+        player.setPlayhead (originalPosition);
+        host.refreshMasteringSource();
+    });
+
+    const auto sessionDir = ctx.tempDir() / "session";
+    const auto mixDir = ctx.tempDir() / "mixes";
+    const auto mix = mixDir / "Named mix.wav";
+    std::error_code error;
+    std::filesystem::create_directories (sessionDir, error);
+    std::filesystem::create_directories (mixDir, error);
+    {
+        dusk::audio::WriteSpec spec;
+        spec.sampleRate = 48000;
+        spec.numChannels = 2;
+        auto writer = dusk::audio::FileWriter::create (mix, spec);
+        std::vector<float> silence (4800);
+        const float* channels[] = { silence.data(), silence.data() };
+        if (! writer || ! writer->write (channels, 2, 4800) || ! writer->flush())
+            return ScenarioResult::fail ("could not write the mix");
+    }
+    applySessionDirectory (session, sessionDir);
+    mastering.sourceFile = decltype (mastering.sourceFile) {};
+    player.unloadFile();
+    host.refreshMasteringSource();
+    host.switchToStage (GuiHost::Stage::Mastering);
+
+    const auto sameFolder = [] (const std::filesystem::path& a, const std::filesystem::path& b)
+    {
+        std::error_code ignored;
+        return ! a.empty() && std::filesystem::equivalent (a, b, ignored);
+    };
+    // A closed browser's dim fades out over the page, which takes no press until it has.
+    const auto pageClear = [&host]
+    {
+        const float dim = host.panelCoverDim ("mastering-page");
+        return host.modalStackEmpty() && dim >= 0.0f && dim < 1.0e-6f;
+    };
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto browseFrom = [&host, &ctx, steps, sameFolder, pageClear] (const std::filesystem::path& folder,
+                                                                        const std::string& when)
+    {
+        steps->push_back ({ 200, [&host, &ctx]
+        { ctx.expect (host.clickMasteringButton ("Load mix..."), "Load mix... is unavailable"); },
+           pageClear, "the page was still covered before Load mix..." });
+        steps->push_back ({ 0, [&host, &ctx, folder, when, sameFolder]
+        {
+            ctx.expect (sameFolder (host.fileBrowserFolder(), folder),
+                        "Load mix... " + when + " opened in '" + host.fileBrowserFolder().string() + "', not '"
+                            + folder.string() + "'");
+            ctx.expect (host.clickModalButton ("Cancel"), "the Load mix browser has no Cancel");
+        }, [&host] { return ! host.fileBrowserFolder().empty() && ! host.fileBrowserScanning(); },
+           "the Load mix browser did not open " + when });
+    };
+    browseFrom (sessionDir, "with no mix named");
+    steps->push_back ({ 0, [&host, &ctx, mix]
+    { ctx.expect (host.loadMasteringFile (mix), "the named mix did not load"); },
+       [&host] { return host.modalStackEmpty(); }, "the Load mix browser did not close" });
+    browseFrom (mixDir, "with a mix named");
+    steps->push_back ({ 0, [&host, &ctx, &mastering, &player]
+    {
+        mastering.sourceFile = decltype (mastering.sourceFile) {};
+        player.unloadFile();
+        host.refreshMasteringSource();
+        ctx.expect (host.clickMasteringButton ("Export master..."), "Export master... is unavailable");
+    }, pageClear, "the Load mix browser did not clear the page" });
+    steps->push_back ({ 300, [&host, &ctx]
+    {
+        ctx.expect (host.modalStackEmpty(), "Export master... with no mix opened something");
+        ctx.expect (host.clickMasteringButton ("Load latest mixdown"), "Load latest mixdown is unavailable");
+    }, [&host] { return host.masteringSourceText() == "Load a mix first, then export."; },
+       "Export master... with no mix did not say to load one" });
+    steps->push_back ({ 300, [&host, &ctx, &player]
+    {
+        ctx.expect (host.modalStackEmpty(), "Load latest mixdown with no file opened something");
+        ctx.expect (! player.isLoaded(), "Load latest mixdown with no file loaded something");
+    }, [&host] { return host.masteringSourceText() == "No mixdown.wav or bounce.wav in session dir"; },
+       "Load latest mixdown with no file did not say so" });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar masteringLoadPrompts { Scenario {
+    "gui.mastering_load_prompts", { "gui", "mastering" }, Needs::Engine | Needs::Gui,
+    {}, {}, 20000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringLoadPrompts (host, ctx); }
+} };
+
 // A session saves its mastering source, so every switch brings the Mastering
 // page in line with the incoming session: its mix loads, stopped; a session
 // without one empties the page; a saved mix that has gone missing is reported

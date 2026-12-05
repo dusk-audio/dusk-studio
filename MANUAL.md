@@ -262,18 +262,18 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 
 ## The MASTERING view
 
-![Mastering chain.](docs/images/np-08-mastering-view.png)
+![The MASTERING page: the loading buttons, the transport and loudness row, the waveform and the four modules.](docs/images/np-08-mastering-view.png)
 
 | #   | Name              | Description                                                                                 |
 | --- | ----------------- | ------------------------------------------------------------------------------------------- |
 | 1   | File picker       | Load a stereo WAV, AIFF, or FLAC; **Load latest mixdown** loads `mixdown.wav` from the session folder, or `bounce.wav` if there is none. |
-| 2   | Transport         | Play / stop / loop on the loaded file. Recording is disabled in this stage.                 |
+| 2   | Transport         | Rewind, **Play** and **Stop** for the loaded file, and its clock. Recording is disabled in this stage. |
 | 3   | Waveform          | Stereo overview with the playhead.                                                          |
 | 4   | 5-band digital EQ | Low shelf / 3 peaks / high shelf, ±12 dB per band.                                          |
 | 5   | Multiband compressor | Multi-Comp 2's Multiband mode: four bands with independent dynamics controls. |
 | 6   | Brickwall limiter | True-peak, 4× oversampled lookahead (see the mastering chapter).                            |
 | 7   | Phase module     | Post-limiter correlation, coherence, timing and mono compatibility by frequency band.       |
-| 8   | Loudness panel    | Momentary / short-term / integrated LUFS + True Peak (4× oversampled, BS.1770).             |
+| 8   | Loudness readouts | True Peak (4× oversampled) and momentary, short-term and integrated LUFS (BS.1770), with **Reset I** and the loudness **Target** beside them. |
 | 9   | Export master…    | Renders the chain offline to a stereo file.                                                 |
 
 ## The tape strip
@@ -1129,30 +1129,30 @@ Lists every channel that is sending to this aux, with its send level and a small
 
 # The mastering stage
 
-![The mastering chain: the EQ, the multiband compressor, the limiter and Phase, every control on the page.](docs/images/mm-02-mastering-chain.png)
+![The mastering chain: the EQ, the multiband compressor, the limiter and Phase, each with every control on show.](docs/images/mm-02-mastering-chain.png)
 
 The **MASTERING** stage is a separate signal path. It does not play your tracks; it plays a single stereo audio file through a dedicated mastering chain. Switching into or out of MASTERING force-stops the transport, because the mix engine and the mastering engine cannot run simultaneously.
 
 ## Loading a mix
 
-- **Load mix...**: opens a file chooser for WAV, AIFF, or FLAC files.
-- **Load latest mixdown**: loads `mixdown.wav` from the session folder (what **Mixdown** writes), or `bounce.wav`, the bounce dialog's default name, if there is no mixdown.
+- **Load mix...**: opens the file browser, **Load mix to master**, in the window, listing WAV, AIFF and FLAC files. It starts in the folder of the mix the session names, or in the session folder.
+- **Load latest mixdown**: loads `mixdown.wav` from the session folder (what **Mixdown** writes), or `bounce.wav`, the bounce dialog's default name, if there is no mixdown. With neither there, the line beside the buttons reads "No mixdown.wav or bounce.wav in session dir".
 
-The source file path is displayed beside the loading buttons. A file that will not load leaves the mix you had loaded in place, still playing if it was, and the line reads "Failed to load: [path]" with the file you picked until the source changes.
+The line beside the buttons names the loaded file and its folder, such as `mixdown.wav  (My Song/)`, or reads "No mix loaded". A file that will not load leaves the mix you had loaded in place, still playing if it was, and the line reads "Failed to load: [path]" with the file you picked until the source changes.
 
 ## Transport
 
-A miniature transport bar with **Play**, **Stop**, **Rewind**, a clock display, and a gain-reduction readout summing the compressor and limiter. The **spacebar** toggles play/stop of the loaded mix (it drives the mastering player here, not the multitrack transport).
+A row under the buttons with **|<<**, which goes back to the start, **Play** and **Stop**, a clock in minutes, seconds and milliseconds, and the gain reduction of the multiband compressor and of the limiter, each in dB: **Comp GR** and **Lim GR**. **Play** is greyed out until a mix is loaded and while it plays, and **Stop** while it is stopped. The **spacebar** toggles play/stop of the loaded mix (it drives the mastering player here, not the multitrack transport).
 
 ## Waveform
 
-A full-width audio thumbnail of the loaded file. Click anywhere on the waveform to seek. The playhead is a vertical line.
+A full-width overview of the loaded file, one lane per channel, with a time ruler along its bottom. The part already played is drawn brighter, up to the playhead, a red line. Click anywhere on the waveform to move the playhead there; a stopped mix stays stopped.
 
 ## Mastering chain
 
 The digital EQ, the multiband compressor, the limiter and the **PHASE** panel each switch on and off from the status light in their header. **PHASE** measures the stereo output after the limiter. Every control of every module is on the page; none of them waits behind a click. In a compact window, the picker above the panels shows one full-width module at a time: **Digital EQ**, **Multiband compressor**, **Limiter** or **Phase**.
 
-An open dropdown never takes a module off the page. The lists of the multiband presets, the limiter's mode and the Phase display open inside their own panel. A click anywhere else on the page closes such a list without picking from it, and the keys go back to the transport, so **Space** plays. The loudness target list and the compact picker's list open above their picker, or over it, when a list below it would lie over a module. A list that opens over its picker puts the current choice on the picker, so a second click there keeps that choice and closes the list. A click in a module's panel closes either list too, without picking from it.
+An open list never takes a module off the page. The lists of the multiband presets, the limiter's **Mode** and the Phase display open inside their own panel, and the other modules stay as they are. A click anywhere else on the page closes such a list without picking from it, and the keys go back to the transport, so **Space** plays. **Target**, the compact picker and **Export master...** open a menu under the button. The modules stay on the page under that menu, dimmed, and take no click or scroll while it is open. A click anywhere on the page, in a module included, closes the menu without picking from it and does nothing else, so a second click on **Target** or the compact picker keeps the current choice.
 
 Wide windows give the EQ and the compressor's four band columns most of the width, and share the rest between the limiter meters and the Phase frequency display. The panels share header height and spacing.
 
@@ -1229,14 +1229,14 @@ Choose **Coherence / time** for magnitude-squared coherence bars from 0 to 1; ex
 
 ## Loudness metering
 
-The transport row above the chain shows four loudness readouts:
+The right of the transport row shows four loudness readouts, each a dash until there is a reading:
 
-- **Momentary LUFS** (400 ms window).
-- **Short-Term LUFS** (3 second window).
-- **Integrated LUFS** (entire program, gated per BS.1770).
-- **True Peak (dBTP)** (4× oversampled).
+- **TP**: True Peak in dBTP (4× oversampled).
+- **M**: Momentary LUFS (400 ms window).
+- **S**: Short-Term LUFS (3 second window).
+- **I**: Integrated LUFS (entire program, gated per BS.1770).
 
-The target picker offers one row per loudness target: Off, **Spotify / YouTube / Tidal** (−14 LUFS / −1 dBTP), **Apple Music** (−16 LUFS / −1 dBTP), and **Broadcast (EBU R128)** (−23 LUFS / −1 dBTP). It colour-codes integrated LUFS and true peak against the selected target; Off leaves both neutral. Pressing **Reset I** clears the integrated reading so you can re-measure from a known point.
+The **Target** picker beside them offers one row per loudness target: **Off**, **Spotify / YouTube / Tidal** (−14 LUFS / −1 dBTP), **Apple Music** (−16 LUFS / −1 dBTP), and **Broadcast (EBU R128)** (−23 LUFS / −1 dBTP). With a target picked, the **I** cell turns green within 0.5 LU of it, yellow within 2 LU and red beyond, and the **TP** cell turns green at or under the target's ceiling and red over it. **Off** leaves both neutral. Pressing **Reset I** clears the integrated reading so you can re-measure from a known point.
 
 The integrated reading measures up to an hour of material loud enough to count. Silence and anything below −70 LUFS is discarded by the standard's gate and does not use up that hour, so leaving the meter running between takes costs you nothing. Past the hour it holds where it is rather than continuing to absorb material, so for anything longer, reset it and measure the section you actually care about.
 
@@ -1244,7 +1244,7 @@ Saving the session, with **Save** or **Save As…**, leaves all four readings as
 
 ## Exporting the master
 
-**Export master…** renders the mastering chain offline. Pick a delivery preset first — **WAV 24-bit at the session rate** (archive/streaming), **WAV 16-bit 44.1 kHz with TPDF dither** (CD spec), or **MP3 320 kbps** — then a destination (defaults to `master.wav` / `master.mp3` in the session folder), which asks before replacing a file that is already there. The one file it will not replace is the mix it is rendering from, since the export reads the mix while it writes: a destination that is the loaded mix, by its name, without its extension, through a link, or in another case where the filesystem ignores case, is refused before anything asks, with the alert "File is the loaded mix": "This file is the mix the master is rendered from: [file name]. Exporting over it would destroy the mix, so nothing was exported and nothing was changed. Choose another name for the master." The mix stays loaded, untouched. A progress dialog shows the output path and a bar; the render runs as fast as the CPU allows and you can cancel mid-render.
+**Export master…** renders the mastering chain offline. With no mix loaded it only puts "Load a mix first, then export." on the line beside the buttons. Otherwise it opens the **Export master as** menu under the button: pick a delivery preset first, **WAV 24-bit — session rate** (archive/streaming), **WAV 16-bit 44.1 kHz — dithered (CD)**, with TPDF dither, or **MP3 320 kbps**, then a destination (defaults to `master.wav` / `master.mp3` in the session folder), which asks before replacing a file that is already there. The one file it will not replace is the mix it is rendering from, since the export reads the mix while it writes: a destination that is the loaded mix, by its name, without its extension, through a link, or in another case where the filesystem ignores case, is refused before anything asks, with the alert "File is the loaded mix": "This file is the mix the master is rendered from: [file name]. Exporting over it would destroy the mix, so nothing was exported and nothing was changed. Choose another name for the master." The mix stays loaded, untouched. A progress dialog, **Exporting master...**, shows the output path and a bar; the render runs as fast as the CPU allows, and **Cancel** stops it with no file written. When it is done, the dialog names the file it wrote, **Copy path** puts its full path on the clipboard, and **Close** puts the dialog away.
 
 \newpage
 
@@ -2754,10 +2754,10 @@ A click outside the alert does what **Esc** does. An alert that asks you to choo
 ## Mastering for streaming
 
 1. Switch to the **MASTERING** stage and **Load latest mixdown**.
-2. Enable all three stages: **EQ**, **Comp**, **Limiter**.
+2. Switch on **MASTERING EQ**, **MULTIBAND COMP** and **LIMITER** from the lights in their headers.
 3. On the EQ, a 1–2 dB shelf boost at 10 kHz and a 0.5–1 dB cut at 250 Hz is a safe starting point.
 4. On the multiband compressor, aim for 0.5–1 dB of reduction on peaks in each band. Slow attack (30 ms), slow release (250 ms), 2:1.
-5. On the limiter, leave the ceiling at **−1.0 dB**, the true-peak ceiling of every streaming target. Push the **Drive** until the integrated LUFS reads −14 (Spotify and YouTube) or −16 (Apple Music) — but stop pushing as soon as the limiter is regularly pulling more than 2 dB.
+5. On the limiter, leave the ceiling at **−1.0 dB**, the true-peak ceiling of every streaming target. Pull the **Threshold** handle down until the integrated LUFS reads −14 (Spotify and YouTube) or −16 (Apple Music), but stop as soon as the limiter is regularly pulling more than 2 dB.
 6. Use the **loudness target** picker to colour-code the readouts and confirm you're within target.
 
 ## Headphone cue mix for tracking

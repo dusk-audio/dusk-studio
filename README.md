@@ -185,7 +185,7 @@ src/
   foundation/  # framework-free primitives: text, paths, JSON, smoothing, FFT, MIDI
   session/     # session model + JSON serialisation
   ui/          # MainComponent, ConsoleView, channel/aux/master strips, mastering view
-    imgui/     # native surfaces: startup, audio settings, audio editor, unit editors, keyboard
+    imgui/     # native surfaces: startup, audio settings, audio editor, unit editors, keyboard, MASTERING page
   util/        # native log storage + CrashHandler signal reports
 tests/         # 2616 Catch2 test cases declared in C++ (session, recording, MIDI, IPC, DSP)
 packaging/     # .desktop, AppStream, MIME, macOS bundle, for tarball + DMG builds
