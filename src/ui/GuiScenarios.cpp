@@ -4929,8 +4929,6 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             if (owner.consoleView == nullptr) continue;
             closeStripModuleEditors (track);
             closeBuiltin (track);
-            if (auto* component = owner.consoleView->getStripComponent (track))
-                component->closeModuleEditorsForScenario();
         }
 
         owner.stopTransportForSessionSwitch();
