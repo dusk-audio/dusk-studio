@@ -34,6 +34,9 @@ constexpr P::EqFreq kBandFreqs[] { P::EqFreq::Hf, P::EqFreq::Hm, P::EqFreq::Lm, 
 
 // A knob's value readout under it, in design pixels.
 constexpr float kReadoutHeight = 10.0f;
+constexpr float kValueTextSize = 10.5f;
+constexpr float kValueTextMinFit = 0.45f;
+constexpr float kPlateLegendSize = 11.0f;
 constexpr int kToggleHeight = 21;
 
 constexpr bool hasQ (int band) noexcept { return band == 1 || band == 2; }
@@ -148,19 +151,23 @@ const char* shapeText (int shape, bool high)
     return shape == 1 ? "BELL" : "SHELF";
 }
 
-// The legend DAF's toggle plate sets, narrowed about the plate's centre by `squash`:
-// a label too wide for its plate is narrowed before it is shrunk, as JUCE's fitted
-// text does, so it keeps the height of its neighbours.
-void plateLegend (const dw::Context& ctx, ImVec2 plateMin, ImVec2 plateMax, const char* label, bool on, float fontSize,
-                  float squash)
+// A console toggle's legend: a bold face 11 px tall, a pixel above the plate's middle
+// when raised and below it when latched. A label too wide for the plate less a pixel
+// each side is narrowed about its centre before it is shrunk, so it keeps the height
+// of its neighbours.
+void plateLegend (const dw::Context& ctx, ImVec2 plateMin, ImVec2 plateMax, const char* label, bool on)
 {
+    static constexpr float kMinSquash = 0.7f;
+    auto* const font = ctx.fonts->pillBold;
     const float px = ctx.s (1.0f);
-    const float size = ctx.s (fontSize);
-    const float top = plateMin.y + px * 2.0f;
-    const float bottom = plateMax.y - px * (on ? 2.0f : 4.0f);
+    const float natural = font->CalcTextSizeA (ctx.s (kPlateLegendSize), FLT_MAX, 0.0f, label).x;
+    const float room = plateMax.x - plateMin.x - 2.0f * px;
+    const float fit = natural > room && natural > 0.0f && room > 0.0f ? room / natural : 1.0f;
+    const float squash = std::max (kMinSquash, fit);
+    const float size = ctx.s (kPlateLegendSize) * fit / squash;
+    const float middle = (plateMin.y + plateMax.y) * 0.5f + (on ? px : -px);
     const int first = ctx.dl->VtxBuffer.Size;
-    dw::text (ctx, ctx.fonts->pill, size, { plateMin.x, (top + bottom - size) * 0.5f + (on ? px : 0.0f) },
-              plateMax.x - plateMin.x, on ? ctx.theme->textOn : ctx.theme->textValue, label);
+    dw::text (ctx, font, size, { plateMin.x, middle - size * 0.5f }, plateMax.x - plateMin.x, rgba (0xfff6f6f6), label);
     const float centre = (plateMin.x + plateMax.x) * 0.5f;
     for (int i = first; i < ctx.dl->VtxBuffer.Size; ++i)
         ctx.dl->VtxBuffer[i].pos.x = centre + (ctx.dl->VtxBuffer[i].pos.x - centre) * squash;
@@ -542,7 +549,8 @@ void EqSection::drawBands (StripContext& strip)
             auto entryCtx = ctx;
             if (! live) entryCtx.entry = nullptr;
             dw::ValueEntryStyle entryStyle;
-            entryStyle.fontSize = 8.5f;
+            entryStyle.fontSize = kValueTextSize;
+            entryStyle.minFit = kValueTextMinFit;
             const std::string entryId = id + ".value";
             const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), { tl.x, br.y - readout }, br, value,
                                                text.c_str(), valueCodec, entryStyle);
@@ -575,17 +583,10 @@ void EqSection::drawBands (StripContext& strip)
         const int width = layout.hpfSwitch.isEmpty() ? std::min (cell.w, 36) : layout.hpfSwitch.w;
         const auto face = cell.withSizeKeepingCentre (std::min (width, cell.w), std::min (kToggleHeight, cell.h));
         const std::string id = "##" + prefix + ".shape";
-        static constexpr float kPlateFont = 8.5f;
-        static constexpr float kMinSquash = 0.7f;
-        const char* const label = shapeText (shape, high);
-        const float labelWidth = ctx.fonts->pill->CalcTextSizeA (kPlateFont, FLT_MAX, 0.0f, label).x;
-        const float room = static_cast<float> (face.w) - 4.0f;
-        const float fit = labelWidth > room && room > 0.0f ? room / labelWidth : 1.0f;
-        const float squash = std::max (kMinSquash, fit);
         const bool on = shape == 1;
         const auto plateMin = strip.topLeft (face), plateMax = strip.bottomRight (face);
         const auto r = dw::togglePlate (ctx, id.c_str(), plateMin, plateMax, "", on);
-        plateLegend (ctx, plateMin, plateMax, label, on, kPlateFont * fit / squash, squash);
+        plateLegend (ctx, plateMin, plateMax, shapeText (shape, high), on);
         // The whole cell switches, as the JUCE strip's does, not just the cap.
         const std::string cellId = id + ".cell";
         dw::hitArea (ctx, cellId.c_str(), strip.topLeft (cell), strip.bottomRight (cell));
@@ -642,7 +643,8 @@ void EqSection::drawFilters (StripContext& strip)
             auto entryCtx = ctx;
             if (! live) entryCtx.entry = nullptr;
             dw::ValueEntryStyle entryStyle;
-            entryStyle.fontSize = 8.5f;
+            entryStyle.fontSize = kValueTextSize;
+            entryStyle.minFit = kValueTextMinFit;
             const std::string entryId = id + ".value";
             const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), { tl.x, br.y - readout }, br, knob,
                                                text.c_str(), codec (parseFrequency, limits), entryStyle);
@@ -654,8 +656,9 @@ void EqSection::drawFilters (StripContext& strip)
         if (! toggle.isEmpty())
         {
             const std::string id = "##" + control + ".enabled";
-            const auto r = dw::togglePlate (ctx, id.c_str(), strip.topLeft (toggle), strip.bottomRight (toggle),
-                                            high ? "LP" : "HP", enabled);
+            const auto plateMin = strip.topLeft (toggle), plateMax = strip.bottomRight (toggle);
+            const auto r = dw::togglePlate (ctx, id.c_str(), plateMin, plateMax, "", enabled);
+            plateLegend (ctx, plateMin, plateMax, high ? "LP" : "HP", enabled);
             if (live && r.clicked) send (strip, high ? Kind::lpfEnabled : Kind::hpfEnabled, 0, enabled ? 0.0f : 1.0f);
             strip.note (control + ".enabled", toggle);
         }

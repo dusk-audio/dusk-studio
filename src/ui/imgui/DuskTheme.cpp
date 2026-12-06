@@ -41,6 +41,7 @@ ConsolePalette buildPalette()
     p.lfGreen     = argb (0xff5c9a5c);  // fourKColors::kLfGreen
     p.panRed      = argb (0xffc04040);
     p.panCyan     = argb (0xff70b8c0);  // fourKColors::kPanCyan
+    p.panCaption  = argb (0xffe07070);
 
     p.auxFill[0]    = argb (0xff5a8ad0);
     p.auxFill[1]    = argb (0xff9080c0);

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -65,8 +66,10 @@ const dw::Range& faderRange()
 
 bool parseFader (const char* text, float& value, void*)
 {
-    value = static_cast<float> (valuetext::faderFromText (text));
-    return std::isfinite (value);
+    const auto typed = text != nullptr ? valuetext::typedFader (text) : std::nullopt;
+    if (! typed || ! std::isfinite (*typed)) return false;
+    value = static_cast<float> (*typed);
+    return true;
 }
 
 bool rightReleasedOverItem()
@@ -81,6 +84,21 @@ bool inside (const ImVec2& p, const Rect& r)
 }
 
 const char* const kAutoLabels[] = { "OFF", "READ", "WRITE", "TOUCH" };
+
+constexpr float kKnobValueSize = 15.0f;
+
+// The pan block holds the dial over a 14 px value line.
+constexpr int kPanValueBoxH = 14;
+
+Rect panDome (const Rect& block)
+{
+    return block.withTrimmedBottom (kPanValueBoxH);
+}
+
+Rect panValue (const Rect& block)
+{
+    return { block.x, block.bottom() - kPanValueBoxH, block.w, std::min (kPanValueBoxH, block.h) };
+}
 } // namespace
 
 void thinFaderScale (dw::FaderStyle& style, FaderScaleTicks& ticks, int faderHeight, float scale)
@@ -95,6 +113,32 @@ void thinFaderScale (dw::FaderStyle& style, FaderScaleTicks& ticks, int faderHei
         ticks[i] = { printed[i].value, kept[i] ? printed[i].label : nullptr };
     style.ticks = ticks.data();
     style.tickCount = count;
+}
+
+void drawPeakReadout (const dw::Context& ctx, ImVec2 tl, ImVec2 br, float fontSize, float peakDb, const char* text)
+{
+    auto* font = ctx.fonts->valueBold;
+    if (font == nullptr || text == nullptr) return;
+    const ImU32 colour = peakDb >= -3.0f    ? IM_COL32 (0xff, 0x50, 0x50, 0xff)
+                       : peakDb >= -12.0f   ? IM_COL32 (0xe0, 0xc0, 0x50, 0xff)
+                                            : IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
+    float size = ctx.s (fontSize);
+    const float room = br.x - tl.x;
+    const float natural = font->CalcTextSizeA (size, FLT_MAX, 0.0f, text).x;
+    if (natural > room && natural > 0.0f) size *= std::max (0.4f, room / natural);
+    dw::text (ctx, font, size, { tl.x, (tl.y + br.y - size) * 0.5f }, room, colour, text);
+}
+
+void drawKnobValue (const dw::Context& ctx, ImVec2 tl, ImVec2 br, ImU32 colour, const char* text)
+{
+    auto* font = ctx.fonts->valueLarge;
+    if (font == nullptr || text == nullptr) return;
+    float size = ctx.s (kKnobValueSize);
+    const float border = ctx.s (5.0f);
+    const float room = std::max (1.0f, br.x - tl.x - border * 2.0f);
+    const float natural = font->CalcTextSizeA (size, FLT_MAX, 0.0f, text).x;
+    if (natural > room && natural > 0.0f) size *= std::max (0.7f, room / natural);
+    dw::text (ctx, font, size, { tl.x + border, (tl.y + br.y - size) * 0.5f }, room, colour, text);
 }
 
 void ChannelControlBounds::beginFrame() noexcept
@@ -394,7 +438,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         dw::ButtonStyle style;
         style.offFill = IM_COL32 (0x22, 0x22, 0x26, 0xff);
         style.offText = palette.ioText;
-        style.fontSize = 9.0f;
+        style.fontSize = buttonLegendSize (layout.ioConfig.h);
         const auto r = dw::textButton (ctx, "##io", strip.topLeft (layout.ioConfig), strip.bottomRight (layout.ioConfig),
                                        residue.io.c_str(), false, style);
         if (strip.scenarioState != nullptr)
@@ -467,7 +511,7 @@ void ChannelStripView::drawInsert (StripContext& strip)
     dw::ButtonStyle style;
     style.offFill = IM_COL32 (0x20, 0x20, 0x24, 0xff);
     style.offText = palette.insertText;
-    style.fontSize = 9.0f;
+    style.fontSize = buttonLegendSize (layout.insertSlot.h);
     const auto r = dw::textButton (ctx, "##insert", strip.topLeft (layout.insertSlot),
                                    strip.bottomRight (layout.insertSlot), strip.residue.insert.c_str(), false, style);
     if (strip.scenarioState != nullptr)
@@ -502,9 +546,15 @@ void ChannelStripView::drawInsert (StripContext& strip)
     {
         const auto tl = strip.topLeft (layout.insertBypassLed), br = strip.bottomRight (layout.insertBypassLed);
         const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
-        const float radius = std::max (1.0f, std::min (br.x - tl.x, br.y - tl.y) * 0.5f - ctx.s (1.0f));
-        ctx.dl->AddCircleFilled (centre, radius + ctx.s (1.0f), ctx.theme->ledRing);
-        ctx.dl->AddCircleFilled (centre, radius, strip.residue.insertLed ? ctx.theme->lampOn : ctx.theme->ledOff);
+        // A dot of at most 10 px in a hit area as tall as the row.
+        const float ring = std::min ({ br.x - tl.x, br.y - tl.y, ctx.s (10.0f) }) * 0.5f;
+        const float face = std::max (1.0f, ring - ctx.s (1.0f));
+        const bool lit = strip.residue.insertLed;
+        ctx.dl->AddCircleFilled (centre, ring, IM_COL32 (0x0a, 0x0a, 0x0c, 0xff));
+        ctx.dl->AddCircleFilled (centre, face, lit ? ctx.theme->lampOn : IM_COL32 (0x2a, 0x30, 0x28, 0xff));
+        if (lit)
+            ctx.dl->AddCircleFilled ({ centre.x - face * 0.2f, centre.y - face * 0.2f }, face * 0.3f,
+                                     dw::withAlpha (IM_COL32 (0xa0, 0xf0, 0xa0, 0xff), 0.55f));
         if (strip.frame.interactive && strip.residue.insertOccupied)
         {
             dw::hitArea (ctx, "##insertLed", tl, br);
@@ -568,7 +618,7 @@ void ChannelStripView::drawSwitches (StripContext& strip)
     {
         dw::ButtonStyle style;
         style.onFill = onFill;
-        style.fontSize = 10.0f;
+        style.fontSize = buttonLegendSize (r.h);
         return dw::textButton (ctx, id, strip.topLeft (r), strip.bottomRight (r), label, on, style);
     };
 
@@ -603,7 +653,7 @@ void ChannelStripView::drawSwitches (StripContext& strip)
         dw::ButtonStyle style;
         style.onFill = fromArgb (colour);
         style.offText = dw::brighter (fromArgb (colour), 0.15f);
-        style.fontSize = 9.0f;
+        style.fontSize = buttonLegendSize (r.h);
         const auto label = std::to_string (bus + 1);
         const auto id = "##bus" + label;
         const auto result = dw::textButton (ctx, id.c_str(), strip.topLeft (r), strip.bottomRight (r), label.c_str(), on, style);
@@ -639,19 +689,28 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
 
     if (! layout.panKnob.isEmpty())
     {
+        const auto& palette = imgui::consolePalette();
         if (! layout.panLabel.isEmpty())
         {
             const auto tl = strip.topLeft (layout.panLabel), br = strip.bottomRight (layout.panLabel);
-            dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.0f), tl, br.x - tl.x, ctx.theme->textDim, "PAN");
+            dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), tl, br.x - tl.x, palette.panCaption, "PAN");
         }
-        const auto tl = strip.topLeft (layout.panKnob), br = strip.bottomRight (layout.panKnob);
+        const auto dome = panDome (layout.panKnob);
+        const auto tl = strip.topLeft (dome), br = strip.bottomRight (dome);
         const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
-        const float radius = std::min (br.x - tl.x, br.y - tl.y) * 0.5f - ctx.s (2.0f);
-        const auto text = valuetext::pan (shown.pan);
+        const float radius = (br.y - tl.y) * 0.5f;
         dw::KnobStyle style;
-        style.value = text.c_str();
-        style.fill = imgui::consolePalette().panCyan;
-        const auto r = dw::knob (ctx, "##pan", centre, std::max (radius, 4.0f), shown.pan, dw::Range (-1.0f, 1.0f), 0.0f, style);
+        style.fill = palette.panRed;
+        const auto r = dw::knob (ctx, "##pan", centre, std::max (radius, ctx.s (4.0f)), shown.pan, dw::Range (-1.0f, 1.0f),
+                                 0.0f, style);
+        const auto text = valuetext::pan (r.value);
+        drawKnobValue (ctx, strip.topLeft (panValue (layout.panKnob)), strip.bottomRight (panValue (layout.panKnob)),
+                       ctx.theme->textValue, valuetext::pan (shown.pan).c_str());
+        if (r.dragging && ctx.drag != nullptr)
+        {
+            std::snprintf (ctx.drag->bubbleText, sizeof (ctx.drag->bubbleText), "%s", text.c_str());
+            ctx.drag->bubbleAt = { br.x, centre.y };
+        }
         if (live)
         {
             if (r.dragging && ! panHeld)
@@ -671,7 +730,7 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
             panHeld = false;
             sendControl (strip, AutomationParam::Pan, Gesture::end, 0.0f);
         }
-        strip.note ("pan", layout.panKnob);
+        strip.note ("pan", dome);
     }
 
     if (! layout.fader.isEmpty())
@@ -710,13 +769,14 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
 
     if (! layout.faderValue.isEmpty())
     {
-        const auto text = valuetext::fader (shown.faderDb);
+        const auto text = valuetext::faderReadout (shown.faderDb);
         dw::ValueCodec codec;
         codec.parse = parseFader;
         auto readoutCtx = ctx;
         if (! live) readoutCtx.entry = nullptr;
         dw::ValueEntryStyle style;
-        style.font = ctx.fonts->valueBold;
+        style.font = ctx.fonts->titleBold;
+        style.fontSize = kFaderReadoutSize;
         style.minFit = 0.4f;
         const auto r = dw::valueEntry (readoutCtx, "##faderValue", strip.topLeft (layout.faderValue),
                                        strip.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec, style);
@@ -769,7 +829,7 @@ void ChannelStripView::drawMeter (StripContext& strip)
     if (! layout.peakReadout.isEmpty())
     {
         const auto tl = strip.topLeft (layout.peakReadout), br = strip.bottomRight (layout.peakReadout);
-        dw::text (ctx, ctx.fonts->valueBold, ctx.s (9.0f), tl, br.x - tl.x, ctx.theme->textValue, shown.peakReadout.text);
+        drawPeakReadout (ctx, tl, br, 11.0f, shown.meterL.peak, shown.peakReadout.text);
         strip.note ("peak", layout.peakReadout);
     }
 }

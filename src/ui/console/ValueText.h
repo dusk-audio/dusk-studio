@@ -18,6 +18,12 @@ std::string fader (double db);
 // "-INF" or "-INF dB" in any case is the bottom of the fader; otherwise the
 // number, an optional leading '+' and any unit after it.
 double faderFromText (const std::string& text);
+// What a strip's fader readout shows: "-4.2", and the infinity sign once the
+// fader is off.
+std::string faderReadout (double db);
+// The level typed into a fader readout, as faderFromText reads it; nothing for
+// text that names no level, such as the readout's infinity sign left as it was.
+std::optional<double> typedFader (const std::string& text);
 
 // "C", "L42", "R42".
 std::string pan (double value);

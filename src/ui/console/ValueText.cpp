@@ -15,6 +15,9 @@ namespace duskstudio::console::valuetext
 {
 namespace
 {
+// Where the readout turns to the infinity sign: the level that would print as -90.0.
+constexpr double kFaderReadoutOffDb = -89.95;
+
 std::string lower (const std::string& text)
 {
     return dusk::text::toLowerCase (dusk::text::trim (text));
@@ -60,6 +63,21 @@ double faderFromText (const std::string& text)
     if (trimmed == "-inf" || trimmed == "-inf db")
         return ChannelStripParams::kFaderMinDb;
     return dusk::text::getDoubleValue (numericPrefix (withoutLeadingPlus (text)));
+}
+
+std::string faderReadout (double db)
+{
+    if (db <= kFaderReadoutOffDb) return "\xe2\x88\x9e";
+    return dusk::text::format ("%.1f", db);
+}
+
+std::optional<double> typedFader (const std::string& text)
+{
+    const auto trimmed = lower (text);
+    if (trimmed != "-inf" && trimmed != "-inf db"
+        && std::none_of (text.begin(), text.end(), [] (char c) { return std::isdigit (static_cast<unsigned char> (c)) != 0; }))
+        return std::nullopt;
+    return faderFromText (text);
 }
 
 std::string pan (double value)

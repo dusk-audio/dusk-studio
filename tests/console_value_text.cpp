@@ -25,6 +25,29 @@ TEST_CASE ("Value text: the fader reads -INF at the mute threshold and parses it
     CHECK_THAT (valuetext::faderFromText ("-12.5dB"), WithinAbs (-12.5, 1.0e-9));
 }
 
+TEST_CASE ("Value text: a strip's fader readout shows the level alone, and infinity once off", "[console][valuetext]")
+{
+    CHECK (valuetext::faderReadout (-4.2) == "-4.2");
+    CHECK (valuetext::faderReadout (0.0) == "0.0");
+    CHECK (valuetext::faderReadout (12.0) == "12.0");
+    CHECK (valuetext::faderReadout (-89.9) == "-89.9");
+    CHECK (valuetext::faderReadout (-89.95) == "\xe2\x88\x9e");
+    CHECK (valuetext::faderReadout (ChannelStripParams::kFaderMinDb) == "\xe2\x88\x9e");
+
+    SECTION ("typed text sets the level it names")
+    {
+        CHECK_THAT (valuetext::typedFader ("-6").value_or (99.0), WithinAbs (-6.0, 1.0e-9));
+        CHECK_THAT (valuetext::typedFader ("+3 dB").value_or (99.0), WithinAbs (3.0, 1.0e-9));
+        CHECK_THAT (valuetext::typedFader ("-INF").value_or (99.0), WithinAbs (ChannelStripParams::kFaderMinDb, 1.0e-9));
+    }
+    SECTION ("text that names no level sets nothing, the infinity sign left as it was among it")
+    {
+        CHECK_FALSE (valuetext::typedFader ("\xe2\x88\x9e").has_value());
+        CHECK_FALSE (valuetext::typedFader ("loud").has_value());
+        CHECK_FALSE (valuetext::typedFader ("").has_value());
+    }
+}
+
 TEST_CASE ("Value text: pan reads C, L and R, and parses them back", "[console][valuetext]")
 {
     CHECK (valuetext::pan (0.0) == "C");

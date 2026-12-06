@@ -9,6 +9,7 @@
 
 #include <DuskWidgets.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -58,6 +59,20 @@ using FaderScaleTicks = std::array<DuskWidgets::FaderTick, kFaderScaleDb.size()>
 // `faderHeight` design pixels tall has no room for left off. `ticks` holds that
 // scale while the fader draws. A DAF scale this console does not know is left whole.
 void thinFaderScale (DuskWidgets::FaderStyle& style, FaderScaleTicks& ticks, int faderHeight, float scale);
+
+// A strip's peak number under its meter: centred in its row, amber from -12 dB
+// and red from -3 dB, and smaller where it would not fit.
+void drawPeakReadout (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br, float fontSize, float peakDb,
+                      const char* text);
+
+// A knob's value under its dial: the 15 px face centred in the box less 5 px side
+// borders, set smaller where it would not fit.
+void drawKnobValue (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br, ImU32 colour, const char* text);
+
+inline constexpr float kFaderReadoutSize = 14.0f;
+
+// The legend size for a button `height` design pixels tall.
+inline float buttonLegendSize (int height) noexcept { return std::min (16.0f, 0.6f * static_cast<float> (height)); }
 
 // What one frame of the console draws every strip with.
 struct ConsoleFrame

@@ -25,7 +25,7 @@ constexpr auto kRelaxed = std::memory_order_relaxed;
 
 constexpr ImU32 kEqGreen = IM_COL32 (0x80, 0xc0, 0x90, 0xff);
 constexpr ImU32 kBodyFill = IM_COL32 (0x18, 0x18, 0x20, 0xff);
-constexpr int kKnobDiameter = 26;
+constexpr ImU32 kValueInk = IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
 constexpr int kKnobValueHeight = 14;
 const char* const kAutoLabels[] = { "OFF", "READ", "WRITE", "TOUCH" };
 const char* const kKnobCaptions[] = { "HPF", "L", "M", "H" };
@@ -45,8 +45,10 @@ const dw::Range& faderRange()
 
 bool parseFader (const char* text, float& value, void*)
 {
-    value = static_cast<float> (valuetext::faderFromText (text));
-    return std::isfinite (value);
+    const auto typed = text != nullptr ? valuetext::typedFader (text) : std::nullopt;
+    if (! typed || ! std::isfinite (*typed)) return false;
+    value = static_cast<float> (*typed);
+    return true;
 }
 
 bool parseKnob (const char* text, float& value, void* user)
@@ -70,16 +72,17 @@ Rect rightPart (const Rect& r, float fraction)
     return { r.x + left.w, r.y, r.w - left.w, r.h };
 }
 
-// The dome of a knob cell, over its value line.
+// A knob cell's dial: the square above its value line.
 Rect knobDome (const Rect& cell)
 {
-    const int size = std::min ({ kKnobDiameter, cell.w, cell.h });
-    return { cell.x + (cell.w - size) / 2, cell.y, size, size };
+    const auto well = cell.withTrimmedBottom (kKnobValueHeight);
+    const int size = std::min (well.w, well.h);
+    return { well.x + (well.w - size) / 2, well.y + (well.h - size) / 2, size, size };
 }
 
 Rect knobValue (const Rect& cell)
 {
-    return { cell.x, cell.y + kKnobDiameter + 1, cell.w, kKnobValueHeight };
+    return { cell.x, cell.bottom() - kKnobValueHeight, cell.w, kKnobValueHeight };
 }
 
 const KnobCell& eqCell (const BusLayout& layout, int knob)
@@ -93,12 +96,6 @@ const KnobCell& eqCell (const BusLayout& layout, int knob)
     }
 }
 
-ImU32 peakColour (float db)
-{
-    return db >= -3.0f ? IM_COL32 (0xff, 0x50, 0x50, 0xff)
-         : db >= -12.0f ? IM_COL32 (0xe0, 0xc0, 0x50, 0xff)
-                        : IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
-}
 } // namespace
 
 namespace buseq
@@ -412,7 +409,7 @@ void BusStripView::drawEqKnob (BusContext& bus, int knob)
     style.fill = colour;
     const auto id = std::string ("##") + buseq::name (knob);
     const auto r = dw::knob (ctx, id.c_str(), { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f },
-                             std::max (ctx.s (4.0f), (br.x - tl.x) * 0.5f - ctx.s (1.0f)), value, range, fallback, style);
+                             std::max (ctx.s (4.0f), (br.x - tl.x) * 0.5f), value, range, fallback, style);
     const auto parameter = buseq::parameterFor (index, knob);
     if (live && r.changed) sendParameter (bus, parameter.kind, parameter.sub, r.value);
     if (live && r.rightClicked)
@@ -432,10 +429,12 @@ void BusStripView::drawEqKnob (BusContext& bus, int knob)
     dw::ValueCodec codec;
     codec.parse = parseKnob;
     codec.user = reinterpret_cast<void*> (static_cast<std::intptr_t> (knob));
+    // The value line: a 15 px face, squeezed at most to 0.7.
     dw::ValueEntryStyle entryStyle;
-    entryStyle.font = ctx.fonts->label;
-    entryStyle.fontSize = 9.0f;
-    entryStyle.colour = IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
+    entryStyle.font = ctx.fonts->valueLarge;
+    entryStyle.fontSize = 15.0f;
+    entryStyle.minFit = 0.7f;
+    entryStyle.colour = kValueInk;
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;
     const auto valueId = id + ".value";
@@ -496,7 +495,7 @@ void BusStripView::drawSwitches (BusContext& bus)
     {
         dw::ButtonStyle style;
         style.onFill = onFill;
-        style.fontSize = 10.0f;
+        style.fontSize = buttonLegendSize (r.h);
         return dw::textButton (ctx, id, bus.topLeft (r), bus.bottomRight (r), label, on, style);
     };
 
@@ -554,13 +553,19 @@ void BusStripView::drawPanAndFader (BusContext& bus)
     {
         const auto dome = knobDome (layout.panKnob);
         const auto tl = bus.topLeft (dome), br = bus.bottomRight (dome);
-        const auto text = valuetext::pan (shown.pan);
         dw::KnobStyle style;
-        style.value = text.c_str();
         style.fill = palette.panRed;
         const auto r = dw::knob (ctx, "##pan", { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f },
-                                 std::max (ctx.s (4.0f), (br.x - tl.x) * 0.5f - ctx.s (1.0f)), shown.pan,
+                                 std::max (ctx.s (4.0f), (br.x - tl.x) * 0.5f), shown.pan,
                                  dw::Range (-1.0f, 1.0f), 0.0f, style);
+        const auto valueCell = knobValue (layout.panKnob);
+        drawKnobValue (ctx, bus.topLeft (valueCell), bus.bottomRight (valueCell), kValueInk,
+                       valuetext::pan (shown.pan).c_str());
+        if (r.dragging && ctx.drag != nullptr)
+        {
+            std::snprintf (ctx.drag->bubbleText, sizeof (ctx.drag->bubbleText), "%s", valuetext::pan (r.value).c_str());
+            ctx.drag->bubbleAt = { br.x, (tl.y + br.y) * 0.5f };
+        }
         if (live)
         {
             if (r.dragging && ! panHeld)
@@ -619,13 +624,14 @@ void BusStripView::drawPanAndFader (BusContext& bus)
 
     if (! layout.faderValue.isEmpty())
     {
-        const auto text = valuetext::fader (shown.faderDb);
+        const auto text = valuetext::faderReadout (shown.faderDb);
         dw::ValueCodec codec;
         codec.parse = parseFader;
         auto readoutCtx = ctx;
         if (! live) readoutCtx.entry = nullptr;
         dw::ValueEntryStyle style;
-        style.font = ctx.fonts->valueBold;
+        style.font = ctx.fonts->titleBold;
+        style.fontSize = kFaderReadoutSize;
         style.minFit = 0.4f;
         const auto r = dw::valueEntry (readoutCtx, "##faderValue", bus.topLeft (layout.faderValue),
                                        bus.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec, style);
@@ -658,7 +664,7 @@ void BusStripView::drawMeter (BusContext& bus)
     {
         const auto tl = bus.topLeft (layout.peakReadout), br = bus.bottomRight (layout.peakReadout);
         const float hold = std::max (shown.meterL.peak, shown.meterR.peak);
-        dw::text (ctx, ctx.fonts->valueBold, ctx.s (9.0f), tl, br.x - tl.x, peakColour (hold), shown.peakReadout.text);
+        drawPeakReadout (ctx, tl, br, 10.0f, hold, shown.peakReadout.text);
         bus.note ("peak", layout.peakReadout);
     }
 }
