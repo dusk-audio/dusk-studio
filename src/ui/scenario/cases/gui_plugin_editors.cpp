@@ -2070,6 +2070,7 @@ std::optional<ScenarioResult> runSunsetTrackDefaults (GuiHost& host, ScenarioCon
         return ctx.verdict();
     const int keyboard = engine.getVirtualKeyboardInputIndex();
     if (! ctx.expect (keyboard >= 0, "the virtual keyboard input is missing")) return ctx.verdict();
+    ctx.cleanup (host.preserveKeyboardFocus());
     ctx.cleanup ([&host, mode = track.mode.load()]
     {
         if (auto* strip = host.strip (0)) strip->restoreTrackMode (mode);
@@ -2111,7 +2112,9 @@ std::optional<ScenarioResult> runSunsetTrackDefaults (GuiHost& host, ScenarioCon
             if (bound) strip->clickMonitor();
             else track.inputMonitor.store (false);
         } });
-        steps->push_back ({ 100, [strip] { strip->loadBuiltin ("dusk.builtin.synth"); } });
+        steps->push_back ({ 0, [strip] { strip->loadBuiltin ("dusk.builtin.synth"); },
+            [&track] { return ! track.inputMonitor.load(); }, "IN did not switch off before loading Sunset",
+            {}, kSettleBoundMs });
         steps->push_back ({ 100, [&ctx, &track, &dsp, strip, keyboard, bound]
         {
             ctx.expect (dsp.getBuiltinSlot().isLoadedInstrument()
@@ -2121,7 +2124,8 @@ std::optional<ScenarioResult> runSunsetTrackDefaults (GuiHost& host, ScenarioCon
                         "instrument input defaults did not respect the existing binding");
             ctx.expect (strip->instrumentControlsMatch (keyboard, ! bound),
                         "the displayed mode, input or IN button disagrees with the instrument defaults");
-        } });
+        }, [strip, keyboard, bound] { return strip->instrumentControlsMatch (keyboard, ! bound); },
+            "the Sunset input controls did not settle", {}, kSettleBoundMs });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

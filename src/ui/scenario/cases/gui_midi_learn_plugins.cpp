@@ -785,6 +785,13 @@ const ScenarioRegistrar pluginPicker { Scenario {
 
 // ------------------------------------------------ a pick opens the editor
 
+bool firstInsertExposed (GuiHost& host)
+{
+    const int console = host.panelShown ("console");
+    return host.consoleCover() <= 0.0f && ! host.insertPoint (kStripIndex).empty()
+        && (console < 0 || (console == 1 && host.panelFrames ("console").value_or (0) >= 2));
+}
+
 // What a user does to get a unit on the insert: the chooser, then a row in the
 // picker. The editor has to be up afterwards with no second click, for a
 // knob-panel unit, for a unit that brings its own editor picked over it with
@@ -816,6 +823,7 @@ std::optional<ScenarioResult> runPickOpensBuiltinEditor (GuiHost& host, Scenario
     std::filesystem::create_directories (picked.parent_path(), ec);
     if (! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
+    ctx.cleanup (host.preserveKeyboardFocus());
     auto* strip = readyStrip (host, ctx);
     if (strip == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     if (dsp.getPluginSlot().isLoaded() || dsp.isBuiltinLoaded() || dsp.isNativeClapLoaded()
@@ -845,7 +853,8 @@ std::optional<ScenarioResult> runPickOpensBuiltinEditor (GuiHost& host, Scenario
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickInsert (kStripIndex), "the empty insert did not take a click"); } });
+    { ctx.expect (host.clickInsert (kStripIndex), "the empty insert did not take a click"); },
+        [&host] { return firstInsertExposed (host); }, "the console did not expose its empty insert", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickModalButton (kPluginButton), "the insert chooser has no Plugin button"); },
                        [&host] { return ! host.modalStackEmpty(); }, "clicking the empty insert opened no chooser" });
@@ -861,7 +870,8 @@ std::optional<ScenarioResult> runPickOpensBuiltinEditor (GuiHost& host, Scenario
 
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickInsert (kStripIndex, true), "the loaded insert took no right-click"); },
-                       [editorUp] { return ! editorUp(); }, "Utility's editor did not close" });
+                       [&host, editorUp] { return ! editorUp() && firstInsertExposed (host); },
+                       "Utility's editor or its cover did not close", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickContextMenuItem ("Replace insert..."), "the insert menu has no Replace insert..."); },
                        [&host] { return ! host.contextMenuItems().empty(); }, "the right-click opened no menu" });
@@ -1020,6 +1030,7 @@ std::optional<ScenarioResult> runPickOpensNativeEditor (GuiHost& host, ScenarioC
     const auto restore = ctx.tempDir() / "restore.json";
     if (! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
+    ctx.cleanup (host.preserveKeyboardFocus());
     auto* strip = readyStrip (host, ctx);
     if (strip == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     ctx.cleanup ([&host, &session, originalDir, restore]
@@ -1032,7 +1043,8 @@ std::optional<ScenarioResult> runPickOpensNativeEditor (GuiHost& host, ScenarioC
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickInsert (kStripIndex), "the empty insert did not take a click"); } });
+    { ctx.expect (host.clickInsert (kStripIndex), "the empty insert did not take a click"); },
+        [&host] { return firstInsertExposed (host); }, "the console did not expose its empty insert", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "the insert chooser has no Plugin button"); },
                        [&host] { return ! host.modalStackEmpty(); }, "clicking the empty insert opened no chooser" });
