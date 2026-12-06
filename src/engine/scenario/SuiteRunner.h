@@ -29,6 +29,7 @@ std::function<void (int exitCode)>& guiSuiteExit();
 std::vector<std::string> guiLaunchStateDiff (GuiHost&);
 void guiResetForScenario (GuiHost&);
 std::vector<std::string> guiNativePanelsClosing (GuiHost&);
+std::vector<std::string> guiNativePanelsBehind (GuiHost&);
 void guiPublishAsAutosave (GuiHost&);
 
 // Drives a selection of scenarios to completion on the message thread, one at a
@@ -74,13 +75,17 @@ private:
     void report (const Scenario&, const ScenarioResult&, long long elapsedMs);
     // GUI mode. Names whatever the window still carries, attributes it to
     // `attribution`, puts the window back and hops a message turn, then waits for
-    // the native panels to finish closing before next(). Headless runs it
-    // straight through to next().
+    // the native panels to finish closing and the shown ones to draw what the
+    // window now holds before next(). Headless runs it straight through to next().
     void sweepWindow (std::string attribution, std::function<void()> next);
     // Calls next() once no native panel is still closing, or names the ones that
     // are when the deadline passes and calls it anyway.
     void awaitPanelsClosed (std::chrono::steady_clock::time_point deadline,
                             std::string attribution, std::function<void()> next);
+    // Calls next() once every shown native panel has drawn what it shows now, or
+    // names the ones that have not when the deadline passes and calls it anyway.
+    void awaitPanelsDrawn (std::chrono::steady_clock::time_point deadline,
+                           std::string attribution, std::function<void()> next);
     // Headless mode. Names what the world reset had to put back, and fails the
     // scenario that left it when that scenario passed.
     void failPassOnDirt (const std::string& attribution, const std::vector<std::string>& dirty);
@@ -110,6 +115,7 @@ private:
 
     static constexpr int kPanelCloseMs = 3000;
     static constexpr int kPanelClosePollMs = 10;
+    static constexpr int kPanelDrawMs = 3000;
 
     // Weak-checked by the watchdog so a timer outliving the runner is inert.
     std::shared_ptr<char> aliveToken;

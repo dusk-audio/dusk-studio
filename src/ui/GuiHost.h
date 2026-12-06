@@ -982,6 +982,11 @@ public:
     // callback, so the runner waits for this to empty before the next case.
     virtual std::vector<std::string> nativePanelsClosing() const = 0;
 
+    // The log tags of the shown native panels that have not yet drawn what they show
+    // now. Their controls are still where the last frame put them, so the runner waits
+    // for this to empty before the next case reads one.
+    virtual std::vector<std::string> nativePanelsBehind() const = 0;
+
     // What an autosave tick does to the session before it writes, under the
     // same guard.
     virtual void publishAsAutosave() = 0;

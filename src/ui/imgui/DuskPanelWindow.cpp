@@ -687,6 +687,16 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         bool hasKeyboard() const noexcept { return keyboardFocused; }
 
+        bool drawnCurrentForScenario() const
+        {
+            if (framesShown == 0 || getWidth() != drawnWidth || getHeight() != drawnHeight
+                || std::abs (getWindow().getScaleFactor() - drawnScale) > 1.0e-6
+                || coverStep (owner.coverDim()) != drawnCoverStep)
+                return false;
+            const auto stamp = owner.view != nullptr ? owner.view->liveStamp() : std::nullopt;
+            return ! stamp || stamp == drawnStamp;
+        }
+
         // `what` names the event, for a scenario that finds a panel drawing when
         // nothing should have reached it.
         void noteActivity (const char* what)
@@ -1911,6 +1921,18 @@ std::vector<std::string> DuskPanelWindow::closingForScenario()
     for (const auto* window : liveWindows())
         if (window->impl->host.isClosing())
             tags.push_back (window->impl->logTag);
+    return tags;
+}
+std::vector<std::string> DuskPanelWindow::behindForScenario()
+{
+    std::vector<std::string> tags;
+    for (const auto* window : liveWindows())
+    {
+        const auto* widget = window->impl->panelWidget;
+        if (window->isOpen() && window->isShown() && ! window->impl->framesPausedForScenario
+            && widget != nullptr && ! widget->drawnCurrentForScenario())
+            tags.push_back (window->impl->logTag);
+    }
     return tags;
 }
 } // namespace duskstudio::imgui
