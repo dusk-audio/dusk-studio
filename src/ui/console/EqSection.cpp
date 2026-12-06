@@ -299,6 +299,8 @@ void EqSection::drawHeader (StripContext& strip)
                                  ctx.s (1.2f));
         }
         strip.note ("eq.graph", layout.eqToggle);
+        if (timelineShown && live)
+            strip.note (expanded ? "eq.collapse" : "eq.expand", layout.eqToggle);
     }
 }
 
@@ -378,6 +380,7 @@ void EqSection::drawGraph (StripContext& strip)
     if (strip.frame.model.userCompact && layout.eqBandArea.isEmpty() && strip.frame.interactive)
     {
         dw::hitArea (ctx, "##eqPreview", tl, br);
+        strip.note ("eq.preview", layout.eqGraph);
         if (ImGui::IsItemClicked (ImGuiMouseButton_Left) && strip.frame.services.toggleEditor)
             strip.frame.services.toggleEditor ({ EditorKind::channelEq, strip.track });
         if (ImGui::IsItemHovered() && ImGui::IsMouseReleased (ImGuiMouseButton_Right)) openMenu (strip);
@@ -492,7 +495,12 @@ void EqSection::drawBands (StripContext& strip)
                                        rgba (0xffededed));
             const std::string id = std::string ("##band") + kBandIds[i];
             dw::hitArea (ctx, id.c_str(), tl, br);
-            if (live && ImGui::IsItemClicked (ImGuiMouseButton_Left)) selectBand (i);
+            if (live)
+            {
+                static constexpr std::array tabIds { "eq.hf.tab", "eq.hm.tab", "eq.lm.tab", "eq.lf.tab" };
+                strip.note (tabIds[static_cast<std::size_t> (i)], heading);
+                if (ImGui::IsItemClicked (ImGuiMouseButton_Left)) selectBand (i);
+            }
         }
         fittedText (ctx, ctx.fonts->pillBold, ctx.s (10.0f), tl, br, dw::brighter (colour, 0.2f), kBandNames[i]);
     }

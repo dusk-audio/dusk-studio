@@ -2477,6 +2477,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickStripModule (int track, int module, bool label, bool right) override
     {
+        if (nativeConsoleActive())
+        {
+            static constexpr std::array modules { ".eq", ".comp", ".aux" };
+            if (track < 0 || track >= Session::kNumTracks || module < 0 || module >= static_cast<int> (modules.size()))
+                return false;
+            return clickConsoleControl ("track." + std::to_string (track) + modules[static_cast<std::size_t> (module)]
+                                        + (label ? ".editor" : ".enabled"), 1, right);
+        }
         auto* strip = owner.consoleView->getStripComponent (track);
         auto* button = strip != nullptr ? strip->moduleButtonForScenario (module) : nullptr;
         if (button == nullptr || ! button->isShowing()) return false;
@@ -3476,6 +3484,42 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return node;
     }
 
+    std::optional<console::SemanticNode> consolePointerNode (const std::string& title) const
+    {
+        static constexpr std::string_view expand = " Expand EQ controls", collapse = " Collapse EQ controls";
+        const auto suffix = dusk::text::endsWith (title, expand) ? expand : collapse;
+        if (! dusk::text::startsWith (title, "Track ") || ! dusk::text::endsWith (title, suffix))
+            return consoleNode (title);
+        auto node = consoleNode (title.substr (0, title.size() - suffix.size()) + " EQ graph");
+        if (node) node->id.replace (node->id.rfind ('.'), std::string::npos, suffix == expand ? ".expand" : ".collapse");
+        return node;
+    }
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    imgui::DuskPanelWindow* consolePointerWindow (const std::string& control) const
+    {
+        auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+        if (window == nullptr || ! window->isShown() || ! window->takesPointerForScenario() || consoleCover() > 0.0f)
+            return nullptr;
+        const auto point = window->controlAtForScenario (control);
+        return point && point->x >= 0.0f && point->y >= 0.0f ? window : nullptr;
+    }
+   #endif
+
+    bool clickConsoleControl (const std::string& control, int clicks, bool right)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = consolePointerWindow (control);
+        if (window == nullptr) return false;
+        if (right) return clicks == 1 && panelRightClick ("console", control);
+        if (clicks == 1) return window->clickControlForScenario (control);
+        if (clicks == 2) return window->doubleClickControlForScenario (control);
+       #else
+        (void) control; (void) clicks; (void) right;
+       #endif
+        return false;
+    }
+
     bool consoleAct (const std::string& id, a11y::Action action, double value, const std::string& text)
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -3663,6 +3707,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickTitledControl (const std::string& title, bool right) override
     {
+        if (const auto node = consolePointerNode (title))
+            return node->enabled && clickConsoleControl (node->id, 1, right);
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
         if (control == nullptr || ! control->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (control, control->getLocalBounds().getCentre()).toFloat();
@@ -3671,6 +3717,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool pressTitledControl (const std::string& title, bool down) override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (const auto node = consolePointerNode (title))
+        {
+            auto* window = node->enabled ? consolePointerWindow (node->id) : nullptr;
+            return window != nullptr && window->focusForScenario()
+                && window->pointerControlForScenario (node->id, 0.5f, down);
+        }
+       #endif
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
         if (control == nullptr || ! control->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (control, control->getLocalBounds().getCentre()).toFloat();
@@ -3734,6 +3788,23 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickStripControl (StripKind kind, int index, const std::string& control, int clicks, bool right) override
     {
+        if (nativeConsoleActive() && kind == StripKind::Channel && control.rfind ("eq-", 0) == 0)
+        {
+            if (index < 0 || index >= Session::kNumTracks) return false;
+            const auto prefix = "track." + std::to_string (index) + ".eq.";
+            if (control == "eq-graph") return clickConsoleControl (prefix + "preview", clicks, right);
+            static constexpr std::array bands { "HF", "HM", "LM", "LF" };
+            const bool shape = dusk::text::startsWith (control, "eq-shape-");
+            const std::string_view action = shape ? "eq-shape-" : "eq-tab-";
+            if (! dusk::text::startsWith (control, action)) return false;
+            const auto band = std::find (bands.begin(), bands.end(), std::string_view (control).substr (action.size()));
+            if (band == bands.end()) return false;
+            return clickConsoleControl (prefix + dusk::text::toLowerCase (*band) + (shape ? ".shape" : ".tab"),
+                                        clicks, right);
+        }
+        if (nativeConsoleActive() && kind == StripKind::Bus && control == "eq")
+            return index >= 0 && index < Session::kNumBuses
+                && clickConsoleControl ("bus." + std::to_string (index) + ".eq.editor", clicks, right);
         const auto click = [this, clicks, right] (auto* component, auto point)
         {
             if (component == nullptr || ! component->isShowing()) return false;

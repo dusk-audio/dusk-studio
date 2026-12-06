@@ -1723,6 +1723,11 @@ bool canOpenChannelEqEditor (GuiHost& host)
    #endif
 }
 
+bool contextMenuItemReady (GuiHost& host, const std::string& item)
+{
+    return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled (item);
+}
+
 void expectEqEditorValue (GuiHost& host, ScenarioContext& ctx, const char* symbol, float expected)
 {
     const auto value = host.stripEqEditorShows (0, symbol);
@@ -1876,8 +1881,10 @@ std::optional<ScenarioResult> runEqHeldPastKnob (GuiHost& host, ScenarioContext&
         strip.lmFreq.store (ChannelStripParams::kLmFreqDefault + 0.3f);
         ctx.expect (host.clickStripModule (0, 0, true, true), "EQ module right-click failed");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Reset EQ"), "the EQ menu did not offer Reset EQ"); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickContextMenuItem ("Reset EQ"), "the EQ menu did not take Reset EQ"); },
+        [&host] { return contextMenuItemReady (host, "Reset EQ"); }, "the EQ menu did not offer Reset EQ",
+        {}, kSettleBoundMs });
     steps->push_back ({ 200, [&ctx, &strip, at]
     {
         ctx.expect (at (strip.lmFreq, ChannelStripParams::kLmFreqDefault),
@@ -2018,8 +2025,9 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
     {
         ctx.expect (host.setAccessibleValue ("Track 1 high-pass filter frequency", "120"), "the HPF knob takes no value");
         ctx.expect (host.clickTitledControl ("Track 1 high-pass filter enable", false), "the HP switch is unavailable");
-        ctx.expect (host.clickTitledControl ("Track 1 low-pass filter enable", false), "the LP switch is unavailable");
     } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickTitledControl ("Track 1 low-pass filter enable", false), "the LP switch is unavailable"); } });
     steps->push_back ({ 150, [&host, &ctx, &on, boxReads]
     {
         ctx.expect (! on.hpfEnabled.load() && ! on.lpfEnabled.load(), "the filter switches did not turn off");
@@ -2130,8 +2138,9 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
     steps->push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (host.clickTitledControl ("Track 1 high-pass filter enable", false), "the HP switch is unavailable");
-        ctx.expect (host.clickTitledControl ("Track 1 low-pass filter enable", false), "the LP switch is unavailable");
     } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickTitledControl ("Track 1 low-pass filter enable", false), "the LP switch is unavailable"); } });
     steps->push_back ({ 150, [&ctx, &on, boxReads]
     {
         ctx.expect (on.hpfEnabled.load() && on.lpfEnabled.load() && on.eqEnabled.load(),
@@ -2184,19 +2193,28 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
         if (timeline) host.setTimelineShown (true);
     });
     strip.setEqMode (EqMode::EType);
+    const auto window = host.mainWindowSize();
+    if (window.size() >= 2 && window[1] < 960)
+    {
+        ctx.expect (host.resizeMainWindow (window[0], 960), "the window did not grow to fit the expanded EQ");
+        ctx.cleanup ([&host, window] { host.resizeMainWindow (window[0], window[1]); });
+    }
 
     const auto clickPreview = [&host]
     { return host.clickStripControl (GuiHost::StripKind::Channel, 0, "eq-graph", 1, false); };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 100, [&host, &ctx, clickPreview]
-    {
-        ctx.expect (host.clickTitledControl (kBandControl, false), "the regular strip hid its EQ bands");
-        auto& params = ctx.session().track (0).strip;
-        const bool lf = params.eqLfBell.load(), hf = params.eqHfBell.load();
-        for (const auto* id : { "eq-shape-LF", "eq-shape-HF" })
+    steps->push_back ({ 100, [&host, &ctx]
+    { ctx.expect (host.clickTitledControl (kBandControl, false), "the regular strip hid its EQ bands"); } });
+    const bool lf = strip.eqLfBell.load(), hf = strip.eqHfBell.load();
+    for (const auto* id : { "eq-shape-LF", "eq-shape-HF" })
+        steps->push_back ({ 0, [&host, &ctx, id]
+        {
             ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, id, 1, false),
                         "regular shelf switch was unreachable");
-        ctx.expect (params.eqLfBell.load() != lf && params.eqHfBell.load() != hf, "Brit shelf switches missed their bands");
+        } });
+    steps->push_back ({ 0, [&host, &ctx, &strip, lf, hf, clickPreview]
+    {
+        ctx.expect (strip.eqLfBell.load() != lf && strip.eqHfBell.load() != hf, "Brit shelf switches missed their bands");
         ctx.expect (! clickPreview(), "the regular strip showed the timeline EQ preview");
         host.setTimelineShown (true);
     } });
@@ -2226,24 +2244,38 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
     else
         steps->push_back ({ 100, [&host] { drainModals (host); } });
 
-    const auto expanded = std::make_shared<bool> (false);
-    steps->push_back ({ 100, [&host, expanded]
-    { *expanded = host.clickTitledControl (kExpand, false); } });
-    steps->push_back ({ 100, [&host, &ctx, expanded, clickPreview]
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickTitledControl (kExpand, false), "the EQ expand control was unreachable"); },
+        [&host]
+        {
+            if (! host.modalStackEmpty() || host.consoleCover() > 0.0f) return false;
+            const int shown = host.panelShown ("console");
+            return shown < 0 || (shown == 1 && ! host.consoleControlPoint ("track.0.eq.expand").empty());
+        }, "the timeline did not draw the expand control after the EQ preview closed", {}, kSettleBoundMs });
+    for (const auto* name : { "LM", "HM", "HF", "LF" })
     {
-        if (! *expanded) return;
-        ctx.expect (host.clickTitledControl (kBandControl, false), "expanding EQ controls did not show the band knobs");
-        for (const auto* name : { "LM", "HM", "HF", "LF" })
+        steps->push_back ({ 0, [&host, &ctx, name]
         {
             ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, std::string ("eq-tab-") + name, 1, false),
-                        "a compact EQ band tab was unreachable");
+                        std::string ("the compact ") + name + " EQ band tab was unreachable");
+        } });
+        steps->push_back ({ 0, [&host, &ctx, name]
+        {
             ctx.expect (host.clickTitledControl (std::string ("Track 1 ") + name + " frequency", false),
-                        "the selected compact band hid its frequency");
-        }
+                        std::string ("the selected compact ") + name + " band hid its frequency");
+        } });
+    }
+    const auto compactLfBefore = std::make_shared<bool> (false);
+    steps->push_back ({ 0, [&host, &ctx, &strip, compactLfBefore]
+    {
         ctx.expect (! host.clickTitledControl ("Track 1 HM frequency", false), "compact showed a second band's knob");
-        const bool lf = ctx.session().track (0).strip.eqLfBell.load();
-        ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "eq-shape-LF", 1, false)
-                    && ctx.session().track (0).strip.eqLfBell.load() != lf, "Digital compact shape switch missed LF");
+        *compactLfBefore = strip.eqLfBell.load();
+        ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "eq-shape-LF", 1, false),
+                    "the Digital compact LF shape switch was unreachable");
+    } });
+    steps->push_back ({ 0, [&host, &ctx, &strip, compactLfBefore, clickPreview]
+    {
+        ctx.expect (strip.eqLfBell.load() != *compactLfBefore, "Digital compact shape switch missed LF");
         ctx.expect (! clickPreview(), "the editable EQ graph still acted as a collapsed preview");
         ctx.expect (host.clickTitledControl (kCollapse, false), "the expanded EQ had no collapse control");
     } });
@@ -2448,8 +2480,12 @@ std::optional<ScenarioResult> runEqKnobTravel (GuiHost& host, ScenarioContext& c
     {
         ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "eq-tab-LM", 1, false),
                     "the compact LM tab was unavailable");
-        for (const auto* title : { "Track 1 LM frequency", "Track 1 LM Q", "Track 1 LM gain" })
-            ctx.expect (host.clickTitledControl (title, false), std::string (title) + " cannot be reached in Compact");
+    } });
+    for (const auto* title : { "Track 1 LM frequency", "Track 1 LM Q", "Track 1 LM gain" })
+        steps->push_back ({ 0, [&host, &ctx, title]
+        { ctx.expect (host.clickTitledControl (title, false), std::string (title) + " cannot be reached in Compact"); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
         ctx.expect (host.turnKnobTo ("Track 1 LM frequency", 0.6875), "Compact frequency knob is unavailable");
         ctx.expect (host.turnKnobTo ("Track 1 LM Q", 0.6875), "Compact Q knob is unavailable");
         ctx.expect (host.setAccessibleValue ("Track 1 LM gain", "6.5"), "Compact gain knob is unavailable");
@@ -2617,8 +2653,10 @@ std::optional<ScenarioResult> runBusHpfKnob (GuiHost& host, ScenarioContext& ctx
             ctx.expect (host.clickStripControl (GuiHost::StripKind::Bus, 0, "eq", 1, true),
                         "the bus EQ header did not take a right-click" + layout);
         } });
-        steps->push_back ({ 100, [&host, &ctx, layout]
-        { ctx.expect (host.clickContextMenuItem ("Reset EQ"), "the bus EQ menu has no Reset EQ" + layout); } });
+        steps->push_back ({ 0, [&host, &ctx, layout]
+        { ctx.expect (host.clickContextMenuItem ("Reset EQ"), "the bus EQ menu did not take Reset EQ" + layout); },
+            [&host] { return contextMenuItemReady (host, "Reset EQ"); }, "the bus EQ menu has no Reset EQ" + layout,
+            {}, kSettleBoundMs });
         steps->push_back ({ 100, [&host, &ctx, &bus, title, lfTitle, layout]
         {
             ctx.expect (! bus.hpfEnabled.load() && std::abs (bus.hpfFreq.load() - BusParams::kHpfOffHz) < 0.5f,
@@ -2998,13 +3036,14 @@ std::optional<ScenarioResult> runAuxSendKnobs (GuiHost& host, ScenarioContext& c
         const std::string item = pre ? "Switch to PRE-fader" : "Switch to POST-fader";
         steps->push_back ({ 200, [&host, &ctx, title, item]
         { ctx.expect (host.clickTitledControl (title (0), true), item + ": the aux 1 send knob is not on screen"); } });
-        steps->push_back ({ 300, [&host, &ctx, item]
+        steps->push_back ({ 0, [&host, &ctx, item]
         {
             const auto items = host.contextMenuItems();
             ctx.expect (std::find (items.begin(), items.end(), "Track 1 AUX 1 send") != items.end(),
                         item + ": the right-click menu reads '" + joinedLines (items) + "'");
-            ctx.expect (host.clickContextMenuItem (item), "the right-click menu has no " + item);
-        } });
+            ctx.expect (host.clickContextMenuItem (item), "the right-click menu did not take " + item);
+        }, [&host, item] { return contextMenuItemReady (host, item); }, "the right-click menu has no " + item,
+            {}, kSettleBoundMs });
         steps->push_back ({ 300, [&host, &ctx, &strip, pre, item]
         {
             ctx.expect (host.modalStackEmpty(), item + " left '" + host.modalText() + "' up");
