@@ -1,5 +1,4 @@
 #include "../GuiScenarioSupport.h"
-#include "../../console/ShellServices.h"
 #include "../../../engine/sfz/SfzLibraryService.h"
 #include "../../../session/SessionSerializer.h"
 #include "../../../session/TakeComp.h"
@@ -1137,8 +1136,6 @@ std::optional<ScenarioResult> runNativeConsoleOnDemand (GuiHost& host, ScenarioC
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     auto& engine = ctx.engine();
     auto& transport = engine.getTransport();
     auto& track = ctx.session().track (0);

@@ -1,6 +1,5 @@
 #include "../GuiScenarioSupport.h"
 #include "../../console/ConsoleMenus.h"
-#include "../../console/ShellServices.h"
 #include "../../../engine/CompModeMap.h"
 #include "../../../session/MidiBindings.h"
 
@@ -63,8 +62,6 @@ std::optional<ScenarioResult> realInputPreconditions (GuiHost& host)
     (void) host;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
         return ScenarioResult::skip ("requires a driver sending real pointer input");
     if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");

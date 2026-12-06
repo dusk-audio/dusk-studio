@@ -32,9 +32,9 @@ namespace duskstudio
 namespace console { class ConsoleAccessibility; class ConsoleSurfaceHost; }
 namespace imgui { class DuskPanelWindow; }
 
-// With DUSKSTUDIO_NATIVE_CONSOLE=1 the console draws in one native child that
-// fills this component, and the JUCE strips stay hidden behind it; without it,
-// or once the child cannot open, the JUCE strips are the console.
+// The console draws in one native child that fills this component. The hidden
+// strips behind it host the inserts' loaders, plug-in editors and dialogs. While
+// the child cannot open, this component shows its plain fill.
 class ConsoleView final : public NativeChildHost
 {
 public:
@@ -258,7 +258,7 @@ private:
 
     // The native console. The proxy carries the plug-in editor tag, so a covering
     // surface that hides editors takes the console down with them.
-    bool nativeSurface = false;
+    bool nativeSurface = true;
     platform::NativeEmbeddedParent failedParent;
     bool retryPending = false;
     std::chrono::steady_clock::time_point lastRetry {};

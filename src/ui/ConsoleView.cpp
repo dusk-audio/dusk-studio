@@ -61,7 +61,7 @@ std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
 }
 
 ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
-    : sessionRef (session), engineRef (engine), nativeSurface (console::nativeConsoleRequested())
+    : sessionRef (session), engineRef (engine)
 {
     for (int i = 0; i < Session::kNumTracks; ++i)
     {

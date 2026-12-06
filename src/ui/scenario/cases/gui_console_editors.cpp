@@ -1,5 +1,4 @@
 #include "../GuiScenarioSupport.h"
-#include "../../console/ShellServices.h"
 #include "../../../session/SessionSerializer.h"
 #include "../../../session/TrackMove.h"
 
@@ -94,8 +93,6 @@ std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioCo
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     auto& session = ctx.session();
     auto& engine = ctx.engine();
     const auto originalDir = currentSessionDirectory (session);
@@ -207,8 +204,6 @@ std::optional<ScenarioResult> runNativeConsoleEditorRealInput (GuiHost& host, Sc
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
         return ScenarioResult::skip ("requires a driver sending real pointer input");
     if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
@@ -270,8 +265,6 @@ std::optional<ScenarioResult> runNativeConsoleSessionReplace (GuiHost& host, Sce
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (! host.canEmbedPluginEditors() || ! host.modalStackEmpty() || host.startupDialogOpen()
         || ! ctx.engine().getTransport().isStopped())
         return ScenarioResult::skip ("requires an embeddable window with no modal and the transport stopped");
@@ -413,8 +406,6 @@ std::optional<ScenarioResult> runNativeConsoleTrackMove (GuiHost& host, Scenario
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (! host.modalStackEmpty() || host.startupDialogOpen() || ! ctx.engine().getTransport().isStopped())
         return ScenarioResult::skip ("requires a window with no modal and the transport stopped");
     auto& session = ctx.session();

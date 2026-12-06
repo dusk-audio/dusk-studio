@@ -1,5 +1,4 @@
 #include "../GuiScenarioSupport.h"
-#include "../../console/ShellServices.h"
 
 #include <algorithm>
 #include <cmath>
@@ -159,8 +158,6 @@ std::optional<ScenarioResult> runNativeConsoleMaster (GuiHost& host, ScenarioCon
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (auto early = beginMasterCase (host, ctx)) return early;
     auto& master = ctx.session().master();
 
@@ -228,8 +225,6 @@ std::optional<ScenarioResult> runNativeConsoleMasterTape (GuiHost& host, Scenari
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI and Tape Machine 2");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (! host.canEmbedPluginEditors())
         return ScenarioResult::skip ("requires a window that embeds editors");
     if (auto early = beginMasterCase (host, ctx)) return early;
@@ -294,8 +289,6 @@ std::optional<ScenarioResult> runNativeConsoleMasterRealInput (GuiHost& host, Sc
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI and Tape Machine 2");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
         return ScenarioResult::skip ("requires a driver sending real pointer input");
     if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");

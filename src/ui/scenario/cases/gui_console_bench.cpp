@@ -1,5 +1,4 @@
 #include "../GuiScenarioSupport.h"
-#include "../../console/ShellServices.h"
 #include "../../../engine/audiofile/FileWriter.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "../../imgui/DuskPanelWindow.h"
@@ -256,8 +255,6 @@ std::optional<ScenarioResult> runConsoleBench (GuiHost& host, ScenarioContext& c
     (void) ctx;
     return ScenarioResult::skip ("reads /proc for the native console's threads, so Linux with the native UI only");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     auto& engine = ctx.engine();
     auto& session = ctx.session();
     if (! engine.getTransport().isStopped() || ! host.modalStackEmpty() || host.startupDialogOpen())

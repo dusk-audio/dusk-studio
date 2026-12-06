@@ -8,16 +8,6 @@
 
 namespace duskstudio::console
 {
-// The native console is the console in every build with the native UI.
-inline constexpr bool nativeConsoleRequested() noexcept
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    return true;
-   #else
-    return false;
-   #endif
-}
-
 // Where the console's native child belongs in the host window, in the units the
 // platform's embedding takes.
 struct ChildGeometry
