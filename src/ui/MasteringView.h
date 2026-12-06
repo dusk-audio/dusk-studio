@@ -231,7 +231,9 @@ private:
     std::uint64_t phaseSourceGeneration = 0, phaseFeedGeneration = 0, phaseNextSequence = 0;
     bool phaseActive = false, phaseStreamValid = false;
 
+   #if DUSKSTUDIO_HAS_NATIVE_UI
     std::unique_ptr<imgui::DuskPanelWindow> page;
+   #endif
     imgui::MasteringPageView* pageView = nullptr;
     std::uintptr_t pageParent = 0;
     bool pageClosing = false;

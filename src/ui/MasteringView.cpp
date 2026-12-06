@@ -71,7 +71,9 @@ struct MasteringView::Module
     ms::Module which;
     const char* className;
     const char* displayName;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
     std::unique_ptr<imgui::DuskPanelWindow> window;
+   #endif
 
     const char* tag() const noexcept { return kModuleTags[static_cast<std::size_t> (which)]; }
 };
@@ -107,12 +109,14 @@ MasteringView::~MasteringView()
     stopTimer();
     alive.reset();
     dropPageInput();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
     // The windows reach back into this view through their callbacks and views, so they
     // go down while it is still whole.
     for (auto& module : modules)
         module->window.reset();
     pageView = nullptr;
     page.reset();
+   #endif
 }
 
 void MasteringView::later (std::function<void()> work)
