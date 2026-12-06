@@ -94,7 +94,7 @@ src/ui/ImportTargetPicker.cpp	93
 src/ui/ImportTargetPicker.h	11
 src/ui/Lv2PluginEditorComponent.cpp	3
 src/ui/Lv2PluginEditorComponent.h	4
-src/ui/MainComponent.cpp	403
+src/ui/MainComponent.cpp	412
 src/ui/MainComponent.h	54
 src/ui/MasterStripComponent.cpp	170
 src/ui/MasterStripComponent.h	55

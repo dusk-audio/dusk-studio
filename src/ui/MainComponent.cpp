@@ -657,11 +657,11 @@ public:
     // The darkest dim the shell has up over the page.
     float coverDim() const
     {
-        auto* top = getTopLevelComponent();
+        juce::Component* top = getTopLevelComponent();
         if (top == nullptr) return 0.0f;
-        const auto area = top->getLocalArea (this, getLocalBounds());
+        const juce::Rectangle<int> area = top->getLocalArea (this, getLocalBounds());
         float alpha = 0.0f;
-        for (auto* child : top->getChildren())
+        for (juce::Component* child : top->getChildren())
             if (const auto* dim = dynamic_cast<const DimOverlay*> (child);
                 dim != nullptr && dim->isVisible() && dim->getBounds().intersects (area))
                 alpha = std::max (alpha, dim->alpha());
@@ -670,9 +670,9 @@ public:
 
     console::ChildGeometry geometryOf (const mastering::Rect& r) const
     {
-        auto* top = getTopLevelComponent();
+        juce::Component* top = getTopLevelComponent();
         if (top == nullptr) return {};
-        const auto area = getLocalBounds().withPosition (r.x, r.y).withSize (r.w, r.h);
+        const juce::Rectangle<int> area = getLocalBounds().withPosition (r.x, r.y).withSize (r.w, r.h);
         const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, area));
         return { g.x, g.y, g.width, g.height, g.scale };
     }
@@ -695,7 +695,7 @@ MasteringShell MainComponent::makeMasteringShell()
     shell.geometry = [host] (const mastering::Rect& r) { return host->geometryOf (r); };
     shell.nativeParent = [host]
     {
-        auto* top = host->getTopLevelComponent();
+        juce::Component* top = host->getTopLevelComponent();
         return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
     };
     shell.shown = [host] { return shownInLayout (*host); };
@@ -703,7 +703,7 @@ MasteringShell MainComponent::makeMasteringShell()
     shell.coverDim = [host] { return host->coverDim(); };
     shell.windowFocused = [host]
     {
-        auto* peer = host->getPeer();
+        juce::ComponentPeer* peer = host->getPeer();
         return peer != nullptr && peer->isFocused();
     };
     shell.forwardKey = [host] (const std::string& description) { host->forwardKeyToShell (description); };
@@ -728,9 +728,9 @@ MasteringShell MainComponent::makeMasteringShell()
     {
         const auto& modals = EmbeddedModal::activeModalStack();
         if (modals.empty()) return;
-        if (auto* body = modals.back()->getBody())
+        if (juce::Component* body = modals.back()->getBody())
         {
-            if (auto* peer = body->getPeer(); peer != nullptr && ! peer->isFocused())
+            if (juce::ComponentPeer* peer = body->getPeer(); peer != nullptr && ! peer->isFocused())
                 peer->grabFocus();
             if (! body->hasKeyboardFocus (true))
                 body->grabKeyboardFocus();
