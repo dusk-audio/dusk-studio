@@ -356,10 +356,10 @@ std::string joined (const std::vector<std::string>& paths)
 // fails here until it is set below - and then again if the clone drops it.
 ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
 {
-    constexpr int kOriginalKey = 6;
-    constexpr int kKeyTrack    = 7;
-    constexpr int kSource      = 8;
-    constexpr int kDest        = 9;
+    static constexpr int kOriginalKey = 6;
+    static constexpr int kKeyTrack    = 7;
+    static constexpr int kSource      = 8;
+    static constexpr int kDest        = 9;
     auto& session = ctx.session();
     auto& engine = ctx.engine();
     auto& src = session.track (kSource);
