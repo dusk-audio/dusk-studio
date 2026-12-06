@@ -1369,6 +1369,7 @@ std::optional<ScenarioResult> runMasteringTransport (GuiHost& host, ScenarioCont
     });
     ctx.cleanup (host.preserveKeyboardFocus());
     host.switchToStage (GuiHost::Stage::Recording);
+    const int consolePages = host.consolePageCount();
     ctx.expect (host.pressKey ("spacebar", ' ') && transport.isPlaying(), "Space did not start multitrack playback");
     ctx.expect (host.pressKey ("command + 3") && host.stageViewMatches (GuiHost::Stage::Mastering),
                 "Cmd+3 did not select Mastering");
@@ -1423,9 +1424,19 @@ std::optional<ScenarioResult> runMasteringTransport (GuiHost& host, ScenarioCont
         ctx.expect (transport.isStopped(), "leaving Mastering started multitrack playback");
         ctx.expect (host.pressKey ("command + 2") && host.stageViewMatches (GuiHost::Stage::Mixing),
                     "Cmd+2 did not select Mixing");
-        for (int page = 0; page < host.consolePageCount(); ++page)
-            ctx.expect (host.pressKey (std::to_string (page + 1), (char) ('1' + page)) && host.consolePageMatches (page),
-                        "a plain digit did not select its visible console page");
+    } });
+    for (int page = 0; page < consolePages; ++page)
+    {
+        steps->push_back ({ 0, [&host, &ctx, page]
+        {
+            const char digit = static_cast<char> ('1' + page);
+            ctx.expect (host.pressKey (std::string (1, digit), digit), "the console did not take its page digit");
+        } });
+        steps->push_back ({ 0, [] {}, [&host, page] { return host.consolePageMatches (page); },
+                            "the console did not show page " + std::to_string (page + 1), {}, kSettleBoundMs });
+    }
+    steps->push_back ({ 0, [&host, &ctx]
+    {
         ctx.expect (host.pressKey ("command + 4") && host.stageViewMatches (GuiHost::Stage::Aux),
                     "Cmd+4 did not select Aux");
     } });

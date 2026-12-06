@@ -305,8 +305,8 @@ std::optional<ScenarioResult> runIdleMetersStayStill (GuiHost& host, ScenarioCon
 }
 
 // A hidden lane or strip skips its refresh, so what changed while it was hidden
-// has to be on its first paint once it shows. Each check reads that paint in the
-// step that shows it, before any meter tick can run.
+// has to be present when the view shows. Wait until it reports a readout
+// before comparing the displayed value.
 std::optional<ScenarioResult> runHiddenViewsShowCurrentState (GuiHost& host, ScenarioContext& ctx)
 {
     if (! host.modalStackEmpty()) return ScenarioResult::skip ("requires no open modal");
@@ -332,6 +332,16 @@ std::optional<ScenarioResult> runHiddenViewsShowCurrentState (GuiHost& host, Sce
     if (host.activeAuxLane() != kAuxLane || host.auxLane (kAuxLane) == nullptr)
         return ScenarioResult::fail ("the aux stage does not show the first lane");
     host.switchToStage (GuiHost::Stage::Mixing);
+    const bool timeline = host.setTimelineShown (false);
+    const int originalPage = host.consoleBank();
+    ctx.cleanup ([&host, timeline, originalPage]
+    {
+        if (originalPage >= 0 && originalPage != host.consoleBank())
+            host.pressKey (std::to_string (originalPage + 1), static_cast<char> ('1' + originalPage));
+        host.setTimelineShown (timeline);
+    });
+    if (originalPage != 0 && ! ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit"))
+        return ctx.verdict();
 
     // Each change lands while its view is hidden, and must ask for no repaint then.
     auto asked = std::make_shared<std::uint64_t> (0);
@@ -346,7 +356,8 @@ std::optional<ScenarioResult> runHiddenViewsShowCurrentState (GuiHost& host, Sce
         *asked = host.meterRepaintRequests();
         send.store (-7.5f);
         liveSend.store (-7.5f);
-    } });
+    }, [&host] { return host.consolePageMatches (0); },
+        "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ kHiddenMs, [&host, &ctx, expectNoneAsked]
     {
         expectNoneAsked ("the aux lane");
@@ -380,16 +391,13 @@ std::optional<ScenarioResult> runHiddenViewsShowCurrentState (GuiHost& host, Sce
     {
         expectNoneAsked ("the channel strips");
         host.switchToStage (GuiHost::Stage::Mixing);
-        const auto text = host.stripFilterText (0, true);
-        if (! text)
-        {
-            ctx.note ("the first channel strip is on another console page, so its first paint is not checked");
-            return;
-        }
-        ctx.expect (! text->empty() && *text != "OFF",
-                    "the strip's first paint after it showed has its high-pass at \"" + *text
-                        + "\", though the filter was switched on while it was hidden");
     } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        const auto text = host.stripFilterText (0, true).value_or ("");
+        ctx.expect (text == "120", "the strip's high-pass read '" + text + "' after it was set to 120 while hidden");
+    }, [&host] { return host.stripFilterText (0, true).has_value(); },
+        "the strip did not draw its high-pass after showing the console", {}, kSettleBoundMs });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -406,9 +414,9 @@ std::optional<ScenarioResult> runHiddenMeterTimersRest (GuiHost& host, ScenarioC
     ctx.keep (strip.hpfFreq);
     strip.hpfEnabled.store (false);
     host.switchToStage (GuiHost::Stage::Mixing);
-    int originalPage = -1;
-    for (int page = 0; page < host.consolePageCount(); ++page)
-        if (host.consolePageMatches (page)) originalPage = page;
+    const bool timeline = host.setTimelineShown (false);
+    ctx.cleanup ([&host, timeline] { host.setTimelineShown (timeline); });
+    const int originalPage = host.consoleBank();
     const auto size = host.mainWindowSize();
     if (size.size() >= 4)
     {
@@ -423,12 +431,10 @@ std::optional<ScenarioResult> runHiddenMeterTimersRest (GuiHost& host, ScenarioC
     });
 
     auto paged = std::make_shared<bool> (false);
-    auto shownText = std::make_shared<std::string>();
     const auto showPage = [&host, &ctx] (int page)
     {
-        return ctx.expect (host.pressKey (std::to_string (page + 1), (char) ('1' + page))
-                               && host.consolePageMatches (page),
-                           "the console would not show page " + std::to_string (page + 1));
+        const char digit = static_cast<char> ('1' + page);
+        ctx.expect (host.pressKey (std::string (1, digit), digit), "the console did not take its page digit");
     };
     const auto expectTimer = [&host, &ctx] (bool running, const std::string& what)
     {
@@ -446,32 +452,35 @@ std::optional<ScenarioResult> runHiddenMeterTimersRest (GuiHost& host, ScenarioC
         else
             showPage (0);
     } });
-    steps->push_back ({ kHiddenMs, [&ctx, paged, showPage, expectTimer]
+    steps->push_back ({ kHiddenMs, [paged, showPage, expectTimer]
     {
         expectTimer (true, "is stopped while its page shows");
-        if (*paged && showPage (1))
-            ctx.note ("page 2 shows, so the first strip is hidden");
-    } });
-    steps->push_back ({ kHiddenMs, [&host, &ctx, &strip, paged, shownText, showPage, expectTimer]
+        if (*paged) showPage (1);
+    }, [&host] { return host.consolePageMatches (0); },
+        "the console did not draw its first page", {}, kSettleBoundMs });
+    steps->push_back ({ kHiddenMs, [&strip, paged, showPage, expectTimer]
+    {
+        if (! *paged) return;
+        expectTimer (false, "still runs while its page is hidden");
+        strip.hpfFreq.store (120.0f);
+        strip.hpfEnabled.store (true);
+        showPage (0);
+    }, [&host, paged] { return ! *paged || host.consolePageMatches (1); },
+        "the console did not draw its second page", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, paged, expectTimer]
     {
         if (*paged)
         {
-            expectTimer (false, "still runs while its page is hidden");
-            strip.hpfFreq.store (120.0f);
-            strip.hpfEnabled.store (true);
-            if (showPage (0))
-            {
-                expectTimer (true, "did not start again when its page showed");
-                const auto text = host.stripFilterText (0, true);
-                ctx.expect (text && ! text->empty() && *text != "OFF",
-                            "the strip's first paint after its page showed has its high-pass at \""
-                                + text.value_or ("") + "\", though the filter was switched on while it was hidden");
-                *shownText = text.value_or ("");
-            }
+            expectTimer (true, "did not start again when its page showed");
+            const auto text = host.stripFilterText (0, true).value_or ("");
+            ctx.expect (text == "120", "the strip's high-pass read '" + text + "' after it was set to 120 off-page");
         }
         host.switchToStage (GuiHost::Stage::Aux);
-    } });
-    steps->push_back ({ kHiddenMs, [&host, &ctx, &strip, shownText, expectTimer]
+    }, [&host, paged]
+    {
+        return ! *paged || (host.consolePageMatches (0) && host.stripFilterText (0, true).has_value());
+    }, "the first page did not draw the strip's high-pass when it returned", {}, kSettleBoundMs });
+    steps->push_back ({ kHiddenMs, [&host, &ctx, &strip, expectTimer]
     {
         const int running = host.meterTimersRunning();
         ctx.expect (running == 0, std::to_string (running) + " meter timers still run with the console hidden");
@@ -480,16 +489,13 @@ std::optional<ScenarioResult> runHiddenMeterTimersRest (GuiHost& host, ScenarioC
         host.switchToStage (GuiHost::Stage::Mixing);
         ctx.expect (host.meterTimersRunning() > 0, "no meter timer started again when the console showed");
         expectTimer (true, "did not start again when the console showed");
-        const auto text = host.stripFilterText (0, true);
-        if (! text)
-        {
-            ctx.note ("the first channel strip is on another console page, so its first paint is not checked");
-            return;
-        }
-        ctx.expect (! text->empty() && *text != "OFF" && *text != *shownText,
-                    "the strip's first paint after the console showed has its high-pass at \"" + *text
-                        + "\", not the frequency set while it was hidden");
     } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        const auto text = host.stripFilterText (0, true).value_or ("");
+        ctx.expect (text == "240", "the strip's high-pass read '" + text + "' after it was set to 240 while hidden");
+    }, [&host] { return host.stripFilterText (0, true).has_value(); },
+        "the strip did not draw its high-pass after showing the console", {}, kSettleBoundMs });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

@@ -13,6 +13,7 @@
 #include "../WheelScroll.h"
 #include "../imgui/DuskPanelWindow.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -73,10 +74,20 @@ public:
     // ("track.3.fader") where the last frame drew it.
     bool controlPointForScenario (const std::string& control, ImVec2& point, float position) const override;
     bool controlRectForScenario (const std::string& control, ImVec2& min, ImVec2& max) const override;
+    // The layout the next frame gives a track's strip, at the size the last frame
+    // gave the page's strips, whether or not its page shows. Empty before a frame.
+    std::optional<ChannelLayout> channelLayoutForScenario (int track) const;
+    void observeMeterFramesForScenario() noexcept { observeMeterFrames = true; }
+
+    void observeDrawnStateForScenario();
+    std::optional<int> drawnPageForScenario() const noexcept { return lastDrawnPage; }
+    const ChannelDrawnState* channelDrawnStateForScenario (int track) const noexcept;
+    void invalidateDrawnStateForScenario() noexcept { lastDrawnPage.reset(); }
 
 private:
     ConsoleFramesInput framesInput() const;
     void followFocus (float viewWidth, float contentWidth);
+    void countMeterFrameForScenario();
     void drawScrollBar (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds, float contentWidth, bool interactive);
     std::optional<Rect> frameFor (const std::string& control) const;
     ImVec2 toWindow (float x, float y) const;
@@ -96,6 +107,10 @@ private:
     wheel::Accumulator wheelX;
     float scale = 1.0f;
     ConsoleFrames frames;
+    std::unique_ptr<std::array<ChannelDrawnState, SessionLayout::kNumTracks>> scenarioChannels;
+    std::optional<int> lastDrawnPage;
+    bool observeMeterFrames = false;
+    std::optional<std::uint64_t> previousMeterStamp;
     std::vector<ChannelStripView> channelStrips;
     std::vector<BusStripView> busStrips;
     MasterStripView masterStrip;
@@ -133,6 +148,26 @@ public:
     // A request as assistive technology makes it, "press" or "showMenu"; false when
     // the console refused it or has no window.
     bool accessibleActionForScenario (const std::string& id, const std::string& action);
+    // The console's tree, kept from the first window on; null before one opened.
+    ConsoleAccessibility* accessibilityForScenario() noexcept { return accessibility.get(); }
+    void observeMeterFramesForScenario()
+    {
+        observeMeterFrames = true;
+        if (surface != nullptr) surface->observeMeterFramesForScenario();
+    }
+    std::optional<ChannelLayout> channelLayoutForScenario (int track) const
+    {
+        return surface != nullptr ? surface->channelLayoutForScenario (track) : std::nullopt;
+    }
+    void observeDrawnStateForScenario();
+    std::optional<int> drawnPageForScenario() const noexcept
+    {
+        return surface != nullptr ? surface->drawnPageForScenario() : std::nullopt;
+    }
+    const ChannelDrawnState* channelDrawnStateForScenario (int track) const noexcept
+    {
+        return surface != nullptr ? surface->channelDrawnStateForScenario (track) : nullptr;
+    }
 
 private:
     void open (std::uintptr_t parent, const platform::NativeEmbeddedParent& live);
@@ -144,6 +179,8 @@ private:
     ShellServices shell;
     platform::EmbeddedChildLatch latch;
     bool closing = false;
+    bool observeMeterFrames = false;
+    bool observeDrawnState = false;
     ConsoleSurface* surface = nullptr;
     std::unique_ptr<ConsoleAccessibility> accessibility;
     // Last, so it goes first: its callbacks reach the members above.

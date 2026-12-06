@@ -83,6 +83,13 @@ struct ConsoleFrame
     ImVec2 pointer() const;
 };
 
+struct ChannelDrawnState
+{
+    std::string groupLabel, highPassText, lowPassText;
+    int groupMaster = -1;
+    bool groupFilled = false;
+};
+
 // One strip being drawn: the frame, the strip's place in the console, and its
 // layout, which a section reads its own rectangles from.
 struct StripContext
@@ -96,6 +103,7 @@ struct StripContext
     bool readLocked = false;
     // A control asked for its menu this frame, so the body's must not follow.
     mutable bool menuShown = false;
+    ChannelDrawnState* scenarioState = nullptr;
 
     DuskWidgets::Context& ctx() const noexcept { return frame.ctx; }
     // A rectangle of the layout, which is strip-local, in console design pixels.
@@ -149,7 +157,7 @@ public:
     StripSection* section (StripSlot slot) const noexcept;
 
     // The strip in `area`, console design pixels.
-    void draw (ConsoleFrame& frame, const Rect& area);
+    void draw (ConsoleFrame& frame, const Rect& area, ChannelDrawnState* scenarioState = nullptr);
 
     // Folds in everything draw() shows.
     void stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model,

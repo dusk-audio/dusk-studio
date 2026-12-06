@@ -640,6 +640,8 @@ void EqSection::drawFilters (StripContext& strip)
                                                text.c_str(), codec (parseFrequency, limits), entryStyle);
             if (live && typed.committed) send (strip, kind, 0, typed.value);
             strip.note (control, knobCell);
+            if (strip.scenarioState != nullptr && ! typed.editing && ! typed.committed && ! typed.cancelled)
+                (high ? strip.scenarioState->lowPassText : strip.scenarioState->highPassText) = text;
         }
         if (! toggle.isEmpty())
         {

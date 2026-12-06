@@ -722,19 +722,22 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
     else
     {
         host.switchToStage (GuiHost::Stage::Mixing);
+        bool hasVisibleTrack = false;
         int trackIndex = 0;
         for (; trackIndex < Session::kNumTracks; ++trackIndex)
         {
+            if (! host.stripMeterTimerRunning (trackIndex).value_or (false)) continue;
+            hasVisibleTrack = true;
             const auto& candidate = engine.getChannelStrip (trackIndex);
-            // The filter query provides a visible-strip check without clicking a control.
             if (candidate.insertMode.load() != ChannelStrip::kInsertHardware
                 && ! candidate.getPluginSlot().holdsPlugin() && ! candidate.isBuiltinLoaded()
                 && ! candidate.isNativeClapLoaded() && ! candidate.isNativeLv2Loaded()
                 && ! candidate.isNativeVst3Loaded() && ! candidate.isNativeAuLoaded()
-                && ! candidate.isNativeMultisampleLoaded() && ! candidate.nativeInsertRestoreFailed()
-                && host.stripFilterText (trackIndex, true))
+                && ! candidate.isNativeMultisampleLoaded() && ! candidate.nativeInsertRestoreFailed())
                 break;
         }
+        if (! hasVisibleTrack)
+            return ScenarioResult::fail ("the console has no visible channel strips");
         if (trackIndex == Session::kNumTracks)
             return ScenarioResult::skip ("requires an empty insert on a visible track");
         auto& strip = engine.getChannelStrip (trackIndex);

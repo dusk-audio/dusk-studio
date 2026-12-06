@@ -5,6 +5,7 @@
 #include "SendsSection.h"
 #include "TapeModule.h"
 #include "../ConsoleLayout.h"
+#include "../RepaintGate.h"
 
 #include <algorithm>
 #include <cmath>
@@ -244,12 +245,13 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
                          {
                              if (! guard.expired()) channelStrips[(size_t) track].startRename (session);
                          }, &channelBounds };
-    for (int t = 0; t < SessionLayout::kNumTracks; ++t)
-        if (frames.shown[(size_t) t])
-            channelStrips[(size_t) t].draw (frame, frames.channel[(size_t) t]);
+    for (std::size_t t = 0; t < channelStrips.size(); ++t)
+        if (frames.shown[t])
+            channelStrips[t].draw (frame, frames.channel[t], scenarioChannels != nullptr ? &(*scenarioChannels)[t] : nullptr);
     for (int b = 0; b < SessionLayout::kNumBuses; ++b)
         busStrips[(size_t) b].draw (frame, frames.bus[(size_t) b]);
     masterStrip.draw (frame, frames.master);
+    if (observeMeterFrames) countMeterFrameForScenario();
     drawScrollBar (ctx, at, bounds, contentWidth, dim <= 0.0f && ! pressCovered);
     DuskWidgets::drawDragBubble (ctx);
     // Dear ImGui sees the press a frame or more after the window reported it, and
@@ -280,6 +282,8 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     if (dim > 0.0f)
         dl->AddRectFilled (at, { at.x + bounds.x, at.y + bounds.y }, rgba (0xff000000, dim));
 
+    if (scenarioChannels != nullptr) lastDrawnPage = input.page;
+
     // Keys typed into a field are the field's, the one that commits it included.
     const bool capturing = capturesKeyboard();
     if (shell.forwardKey && ! typing && ! capturing)
@@ -291,6 +295,41 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     if (! capturing && (typing || pressEnded) && shell.returnFocus)
         shell.returnFocus();
     capturedLastFrame = capturing;
+}
+
+void ConsoleSurface::countMeterFrameForScenario()
+{
+    // The panel also draws for input and on its safety floor. Only frames
+    // that change a meter count in the meter idle scenarios.
+    imgui::StampHash stamp;
+    const auto levelStep = [] (float db) { return static_cast<int> (std::lround (std::max (db, -100.0f) * 2.0f)); };
+    const auto addLevels = [&] (const LevelBallistics& left, const LevelBallistics& right)
+    {
+        stamp.add (levelStep (left.displayed)).add (levelStep (left.peak))
+             .add (levelStep (right.displayed)).add (levelStep (right.peak));
+    };
+    for (int t = 0; t < SessionLayout::kNumTracks; ++t)
+        if (frames.shown[(size_t) t])
+        {
+            const auto& shown = model.channel (t);
+            addLevels (shown.meterL, shown.meterR);
+            stamp.add (shown.clipLit).add (shown.grTenths).add (shown.needleStep);
+        }
+
+    const auto addOutput = [&] (const OutputDisplay& shown)
+    {
+        addLevels (shown.meterL, shown.meterR);
+        stamp.add (static_cast<int> (std::lround (shown.vuL.position * 512.0f)))
+             .add (static_cast<int> (std::lround (shown.vuR.position * 512.0f)))
+             .add (shown.vuPeakLit).add (shown.grTenths).add (shown.needleStep);
+    };
+    for (int b = 0; b < SessionLayout::kNumBuses; ++b)
+        addOutput (model.bus (b));
+    addOutput (model.master());
+
+    if (previousMeterStamp && *previousMeterStamp != stamp.value)
+        countGatedRepaint();
+    previousMeterStamp = stamp.value;
 }
 
 std::optional<Rect> ConsoleSurface::frameFor (const std::string& control) const
@@ -334,6 +373,28 @@ bool ConsoleSurface::controlRectForScenario (const std::string& control, ImVec2&
     return true;
 }
 
+std::optional<ChannelLayout> ConsoleSurface::channelLayoutForScenario (int track) const
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks || frames.channelWidth <= 0) return std::nullopt;
+    const auto area = frames.shown[(size_t) track] ? frames.channel[(size_t) track]
+                                                    : Rect { 0, 0, frames.channelWidth, frames.master.h };
+    return channelStrips[(size_t) track].layoutFor (session, model, area);
+}
+
+void ConsoleSurface::observeDrawnStateForScenario()
+{
+    if (scenarioChannels == nullptr)
+        scenarioChannels = std::make_unique<std::array<ChannelDrawnState, SessionLayout::kNumTracks>>();
+}
+
+const ChannelDrawnState* ConsoleSurface::channelDrawnStateForScenario (int track) const noexcept
+{
+    if (scenarioChannels == nullptr || ! lastDrawnPage || track < 0 || track >= SessionLayout::kNumTracks)
+        return nullptr;
+    const auto index = static_cast<std::size_t> (track);
+    return frames.shown[index] && ! frames.channel[index].isEmpty() ? &(*scenarioChannels)[index] : nullptr;
+}
+
 ConsoleSurfaceHost::ConsoleSurfaceHost (Session& se, const ConsoleModel& m, ConsoleController& c, StripServices st,
                                         ShellServices sh)
     : session (se), model (m), controller (c), strips (std::move (st)), shell (std::move (sh))
@@ -364,7 +425,10 @@ void ConsoleSurfaceHost::sync()
             return;
         }
         if (window->isShown() != wanted)
+        {
+            if (surface != nullptr) surface->invalidateDrawnStateForScenario();
             window->setShown (wanted);
+        }
         return;
     }
     if (! wanted || closing || latch.blocks (live)) return;
@@ -389,6 +453,17 @@ bool ConsoleSurfaceHost::accessibleActionForScenario (const std::string& id, con
     const auto kind = action == "showMenu" ? a11y::Action::showMenu : a11y::Action::press;
     return accessibility->perform (id, accessibility->semantics().generation(), kind, 0.0, {})
         == a11y::ActionResult::done;
+}
+
+void ConsoleSurfaceHost::observeDrawnStateForScenario()
+{
+    if (observeDrawnState) return;
+    observeDrawnState = true;
+    if (surface != nullptr)
+    {
+        surface->observeDrawnStateForScenario();
+        window->wake();
+    }
 }
 
 void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbeddedParent& live)
@@ -420,6 +495,8 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
 
     auto view = std::make_unique<ConsoleSurface> (session, model, controller, strips, shell);
     surface = view.get();
+    if (observeMeterFrames) surface->observeMeterFramesForScenario();
+    if (observeDrawnState) surface->observeDrawnStateForScenario();
     if (accessibility == nullptr)
     {
         accessibility = std::make_unique<ConsoleAccessibility> (session, model, controller, strips, shell);

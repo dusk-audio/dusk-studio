@@ -1,4 +1,5 @@
 #include "../GuiScenarioSupport.h"
+#include "../../console/ShellServices.h"
 #include "../../AppConfig.h"
 #include "../../EqKnobTravel.h"
 #include "../../../foundation/AppConfigDir.h"
@@ -1291,8 +1292,11 @@ std::optional<ScenarioResult> runGroupChips (GuiHost& host, ScenarioContext& ctx
 {
     auto& session = ctx.session();
     const auto originalStage = ctx.engine().getStage();
-    ctx.cleanup ([&host, originalStage]
+    const int originalPage = host.consoleBank();
+    ctx.cleanup ([&host, originalStage, originalPage]
     {
+        if (originalPage >= 0 && originalPage != host.consoleBank())
+            host.pressKey (std::to_string (originalPage + 1), static_cast<char> ('1' + originalPage));
         host.switchToStage (guiStage (originalStage));
     });
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -1301,37 +1305,34 @@ std::optional<ScenarioResult> runGroupChips (GuiHost& host, ScenarioContext& ctx
         session.track (t).strip.faderGroupId.store (0);
     }
     host.switchToStage (GuiHost::Stage::Mixing);
-    const auto check = [&host, &ctx] (int track, const std::string& expectedText, int expectedMaster, bool expectedFilled)
+    if (host.consoleBank() != 0 && ! ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit"))
+        return ctx.verdict();
+
+    const auto chipMatches = [&host] (int track, const std::string& label, int leader, bool fill)
     {
         std::string text;
         int master = -1;
         bool filled = false;
-        ctx.expect (host.groupChipView (track, text, master, filled), "the group chip did not render its fill");
-        ctx.expect (text == expectedText, "the group chip label was wrong");
-        ctx.expect (master == expectedMaster, "the lowest group member was not the master");
-        ctx.expect (filled == expectedFilled, "the group chip used the wrong filled/outlined style");
+        return host.groupChipView (track, text, master, filled) && text == label && master == leader && filled == fill;
     };
     auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [] {}, [&host] { return host.consolePageMatches (0); },
+                        "the console did not draw its first page", {}, kSettleBoundMs });
     for (int group = 1; group <= 8; ++group)
     {
-        steps->push_back ({ 100, [&session, group]
+        const auto label = "G" + std::to_string (group);
+        steps->push_back ({ 0, [&session, group]
         { session.track (1).strip.faderGroupId.store (group); } });
-        steps->push_back ({ 100, [&session, check, group]
-        {
-            check (1, "G" + std::to_string (group), 1, true);
-            session.track (0).strip.faderGroupId.store (group);
-        } });
-        steps->push_back ({ 100, [&session, check, group]
-        {
-            check (0, "G" + std::to_string (group), 0, true);
-            check (1, "G" + std::to_string (group), 0, false);
-            session.track (0).strip.faderGroupId.store (0);
-        } });
-        steps->push_back ({ 100, [check, group]
-        {
-            check (0, "", -1, false);
-            check (1, "G" + std::to_string (group), 1, true);
-        } });
+        steps->push_back ({ 0, [&session, group]
+        { session.track (0).strip.faderGroupId.store (group); },
+            [chipMatches, label] { return chipMatches (1, label, 1, true); },
+            "Track 2 did not draw a filled " + label + " chip as the group leader", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [&session] { session.track (0).strip.faderGroupId.store (0); },
+            [chipMatches, label] { return chipMatches (0, label, 0, true) && chipMatches (1, label, 0, false); },
+            "Tracks 1 and 2 did not draw their filled and outlined " + label + " chips", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [] {},
+            [chipMatches, label] { return chipMatches (0, "", -1, false) && chipMatches (1, label, 1, true); },
+            "clearing Track 1 did not restore Track 2 as the " + label + " group leader", {}, kSettleBoundMs });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
@@ -1610,6 +1611,15 @@ std::optional<ScenarioResult> runAccessibleControls (GuiHost& host, ScenarioCont
     ctx.keep (strip.hpfFreq);
     ctx.keep (strip.comp.atom (CompParamId::FetRatio));
     ctx.keep (strip.auxSendDb[0]);
+    // The native console names a compressor's controls by track, and only those
+    // of the face the strip runs.
+    const bool native = console::nativeConsoleRequested();
+    if (native)
+    {
+        ctx.keep (strip.compMode);
+        strip.compMode.store (1);
+    }
+    const char* const fetRatio = native ? "Track 1 FET ratio" : "FET ratio";
     keepStage (host, ctx);
     host.switchToStage (GuiHost::Stage::Recording);
     std::string value, help;
@@ -1637,7 +1647,7 @@ std::optional<ScenarioResult> runAccessibleControls (GuiHost& host, ScenarioCont
         { "Track 1 fader", "-4.2", "-4.2 dB" },
         { "Track 1 pan", "-0.42", "L42" },
         { "Track 1 high-pass filter frequency", "OFF", "OFF" },
-        { "FET ratio", "0", "4:1" },
+        { fetRatio, "0", "4:1" },
         { "Track 1 fader", "-90", "-INF dB" },
         { "Track 1 fader", "-96", "-INF dB" },
         { "Track 1 fader", "-INF", "-INF dB" },
@@ -2162,15 +2172,16 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
     ctx.cleanup (host.preserveKeyboardFocus());
     keepStage (host, ctx);
     host.switchToStage (GuiHost::Stage::Mixing);
-    const bool compact = host.stripCompact (0);
+    const bool compact = host.setStripCompact (0, false);
     const bool timeline = host.setTimelineShown (false);
     host.setStripCompact (0, false);
     ctx.cleanup ([&host, timeline, compact]
     {
         host.closeStripModuleEditors (0);
         drainModals (host);
-        host.setTimelineShown (timeline);
-        if (! timeline) host.setStripCompact (0, compact);
+        if (! timeline) host.setTimelineShown (false);
+        host.setStripCompact (0, compact);
+        if (timeline) host.setTimelineShown (true);
     });
     strip.setEqMode (EqMode::EType);
 
@@ -2191,6 +2202,8 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
     } });
     steps->push_back ({ 100, [&host, &ctx]
     {
+        if (host.panelShown ("console") == 1)
+            ctx.expect (! host.setStripCompact (0, false), "opening the timeline set the scenario's Compact override");
         ctx.expect (host.timelineViewMatches (true) && host.stripCompact (0), "the timeline did not compact the strip");
         ctx.expect (! host.clickTitledControl (kBandControl, false), "the collapsed EQ showed a band knob");
         ctx.expect (! host.clickTitledControl ("Track 1 high-pass filter enable", false),
@@ -2321,11 +2334,15 @@ std::optional<ScenarioResult> runEqKnobTravel (GuiHost& host, ScenarioContext& c
                  { host.restoreTrackFocus (track, focused); });
     host.switchToStage (GuiHost::Stage::Mixing);
     const bool originalCompact = host.setStripCompact (0, false);
-    ctx.cleanup ([&host, originalCompact]
+    const bool timeline = host.setTimelineShown (false);
+    host.setStripCompact (0, false);
+    ctx.cleanup ([&host, originalCompact, timeline]
     {
         host.closeStripModuleEditors (0);
         drainModals (host);
+        if (! timeline) host.setTimelineShown (false);
         host.setStripCompact (0, originalCompact);
+        if (timeline) host.setTimelineShown (true);
     });
 
     const EqKnobTravel freq { EqKnob::LmFreq, ChannelStripParams::kLmFreqMin, ChannelStripParams::kLmFreqMax,

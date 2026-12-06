@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "BounceDialog.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "console/ConsoleSurface.h"
  #include "imgui/AudioEditorView.h"
  #include "imgui/PianoRollView.h"
  #include "imgui/DuskPanelWindow.h"
@@ -39,6 +40,11 @@
 #include "TransportBar.h"
 #include "SaveTargetChecks.h"
 #include "ShortcutsPanel.h"
+#include "AuxSendText.h"
+#include "EqKnobTravel.h"
+#include "IoConfigModel.h"
+#include "console/AuxLaneModel.h"
+#include "console/ConsoleAccessibility.h"
 #include "../engine/scenario/ScenarioContext.h"
 #include "../engine/scenario/SuiteRunner.h"
 #include "../session/TrackMove.h"
@@ -1745,6 +1751,20 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         auto* view = owner.consoleView.get();
         if (view == nullptr || ! view->isShowing() || view->getBank() != index) return false;
         const auto range = view->rangeForBank (index);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto* surface = observeConsoleDraws();
+            if (surface == nullptr || surface->drawnPageForScenario() != index) return false;
+            const bool allTracks = view->consoleModelForScenario().showsAllTracks();
+            for (int track = 0; track < Session::kNumTracks; ++track)
+            {
+                const bool expected = allTracks || (track + 1 >= range.first && track + 1 <= range.second);
+                if ((surface->channelDrawnStateForScenario (track) != nullptr) != expected) return false;
+            }
+            return true;
+        }
+       #endif
         for (int track = 0; track < Session::kNumTracks; ++track)
         {
             auto* strip = view->getStripComponent (track);
@@ -1762,6 +1782,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool stripCompact (int index) const override
     {
+        if (nativeConsoleActive())
+            return owner.consoleView != nullptr && index >= 0 && index < Session::kNumTracks
+                && owner.consoleView->consoleModelForScenario().compact();
         auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
         return strip != nullptr && strip->isCompactMode();
     }
@@ -1770,6 +1793,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         auto* console = owner.consoleView.get();
         if (console == nullptr) return false;
+        if (nativeConsoleActive())
+        {
+            for (int track = 0; track < Session::kNumTracks; ++track)
+                if (consoleDrew ("strip:" + std::to_string (track))
+                    && ! consoleDrew ("track." + std::to_string (track) + ".gr"))
+                    return false;
+            for (int bus = 0; bus < Session::kNumBuses; ++bus)
+                if (! consoleDrew ("bus." + std::to_string (bus) + ".gr")) return false;
+            return consoleDrew ("master.gr");
+        }
         for (int track = 0; track < Session::kNumTracks; ++track)
             if (auto* strip = console->getStripComponent (track);
                 strip == nullptr || (strip->isVisible() && ! strip->grMeterShownForScenario()))
@@ -1783,12 +1816,30 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     std::string stripSendLabel (int track, int send) const override
     {
+        if (nativeConsoleActive())
+        {
+            if (owner.consoleView == nullptr || track < 0 || track >= Session::kNumTracks || send < 0
+                || send >= ChannelStripParams::kNumAuxSends)
+                return {};
+            const auto db = owner.consoleView->consoleModelForScenario().channel (track).auxSendDb[(std::size_t) send];
+            return auxSendCaption (db, owner.session.track (track).strip.auxSendPreFader[(std::size_t) send].load());
+        }
         auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
         return strip != nullptr ? strip->auxSendLabelForScenario (send) : std::string {};
     }
 
     std::optional<std::string> stripFilterText (int track, bool highPass) override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto* surface = observeConsoleDraws();
+            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (track) : nullptr;
+            if (drawn == nullptr) return std::nullopt;
+            const auto& text = highPass ? drawn->highPassText : drawn->lowPassText;
+            return text.empty() ? std::nullopt : std::optional<std::string> (text);
+        }
+       #endif
         auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
         if (strip == nullptr || ! strip->isShowing()) return std::nullopt;
         return strip->filterTextForScenario (highPass);
@@ -1848,6 +1899,18 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         auto* console = owner.consoleView.get();
         if (console == nullptr || index < 0 || index >= Session::kNumTracks) return false;
+        if (nativeConsoleActive())
+        {
+            // The layout the strip gets wherever its page is, as the JUCE path pages to it.
+            const auto& model = console->consoleModelForScenario();
+            const auto layout = console->channelLayoutForScenario (index);
+            if (! consoleShown() || ! layout || model.mixing != mixing) return false;
+            for (const auto* rect : { &layout->ioConfig, &layout->monitor, &layout->arm, &layout->print })
+                if (rect->isEmpty() != mixing) return false;
+            if (model.compact()) return ! layout->auxCompactPill.isEmpty();
+            return std::none_of (layout->auxKnob.begin(), layout->auxKnob.end(),
+                                 [] (const auto& knob) { return knob.isEmpty(); });
+        }
         const int page = console->getBank();
         const int activeBank = owner.session.activeBank.load();
         const int surfaceBank = owner.session.mcu.bank.load();
@@ -1889,6 +1952,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             return true;
         };
         auto* console = owner.consoleView.get();
+        if (nativeConsoleActive() && kind != StripKind::Aux)
+        {
+            const auto id = kind == StripKind::Channel ? "track." + std::to_string (index)
+                          : kind == StripKind::Bus ? "bus." + std::to_string (index) : std::string ("master");
+            const auto mode = consoleNodeById (id + ".automation");
+            const auto fader = consoleNodeById (id + ".fader");
+            if (! mode || ! fader) return false;
+            label = console::auxlane::automationLabel ((int) mode->value);
+            faderEnabled = fader->enabled;
+            return true;
+        }
         switch (kind)
         {
             case StripKind::Channel:
@@ -2392,6 +2466,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void closeRegionEditors() override { owner.destroyPianoRoll(); owner.destroyAudioEditor(); }
     bool setStripCompact (int track, bool compact) override
     {
+        if (nativeConsoleActive())
+            return track >= 0 && track < Session::kNumTracks
+                && owner.consoleView->forceCompactForScenario (compact);
         auto* strip = owner.consoleView->getStripComponent (track);
         if (strip == nullptr) return false;
         const bool original = strip->isCompactMode();
@@ -2638,6 +2715,20 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::string stripCompLabel (int track) const override
     {
+        if (nativeConsoleActive())
+        {
+            if (owner.consoleView == nullptr || track < 0 || track >= Session::kNumTracks
+                || ! consoleDrew ("track." + std::to_string (track) + ".comp"))
+                return {};
+            switch (owner.consoleView->consoleModelForScenario().channel (track).compFace)
+            {
+                case CompressorFace::opto: return "OPTO";
+                case CompressorFace::fet: return "FET";
+                case CompressorFace::vca: return "VCA";
+                case CompressorFace::bus: break;
+            }
+            return {};
+        }
         auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
         return strip != nullptr ? strip->compLabelForScenario() : std::string {};
     }
@@ -2823,17 +2914,26 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool meterClip (int index) override
     {
+        if (nativeConsoleActive())
+            return index >= 0 && index < Session::kNumTracks && owner.consoleView != nullptr
+                && consoleDrew ("track." + std::to_string (index) + ".meter")
+                && owner.consoleView->consoleModelForScenario().channel (index).clipLit;
         auto* strip = owner.consoleView->getStripComponent (index);
         return strip != nullptr && strip->meterClipForScenario();
     }
 
     std::uint64_t meterRepaintRequests() const override
     {
+        if (nativeConsoleActive())
+            owner.consoleView->observeMeterFramesForScenario();
         return gatedRepaintRequests.load (std::memory_order_relaxed);
     }
     int meterTimersRunning() const override
     {
-        return runningMeterTimers.load (std::memory_order_relaxed);
+        // The controller samples even when the native console is hidden. Its
+        // meter display updates through one shared frame loop while shown.
+        const int nativeDisplays = nativeConsoleActive() && consoleShown() ? 1 : 0;
+        return runningMeterTimers.load (std::memory_order_relaxed) + nativeDisplays;
     }
     bool viewRefreshRunning (const std::string& view) const override
     {
@@ -2847,6 +2947,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::optional<bool> stripMeterTimerRunning (int track) const override
     {
+        if (nativeConsoleActive())
+        {
+            if (track < 0 || track >= Session::kNumTracks) return std::nullopt;
+            return consolePageShows (track);
+        }
         auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
         if (strip == nullptr) return std::nullopt;
         return strip->meterTimerRunningForScenario();
@@ -2933,6 +3038,18 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool groupChipView (int index, std::string& text, int& master, bool& filled) override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto* surface = observeConsoleDraws();
+            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+            if (drawn == nullptr) return false;
+            text = drawn->groupLabel;
+            master = drawn->groupMaster;
+            filled = drawn->groupFilled;
+            return true;
+        }
+       #endif
         auto* strip = owner.consoleView->getStripComponent (index);
         return strip != nullptr && strip->groupChipViewForScenario (text, master, filled);
     }
@@ -3326,12 +3443,129 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     { return owner.getPeer() != nullptr && owner.getPeer()->isFullScreen(); }
 
     using Component = std::remove_pointer_t<decltype (std::declval<MainComponent&>().getChildComponent (0))>;
+    // With the native console up, the JUCE strips stay behind it, hidden: a title
+    // found there is not on screen, so the walk leaves them out.
     Component* findTitledControl (Component& root, const std::string& title)
     {
+        if (nativeConsoleActive() && &root == owner.consoleView.get()) return nullptr;
         if (root.getTitle().toStdString() == title) return &root;
         for (auto* child : root.getChildren())
             if (auto* found = findTitledControl (*child, title)) return found;
         return nullptr;
+    }
+
+    console::ConsoleAccessibility* consoleTree() const
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->consoleAccessibilityForScenario() : nullptr;
+    }
+
+    std::optional<console::SemanticNode> consoleNodeById (const std::string& id) const
+    {
+        auto* tree = consoleTree();
+        return tree != nullptr ? tree->semantics().find (id) : std::nullopt;
+    }
+
+    // A native console control by its accessible title. The AUX lanes answer
+    // for their own controls, through auxLaneShowing.
+    std::optional<console::SemanticNode> consoleNode (const std::string& title) const
+    {
+        if (! nativeConsoleActive()) return std::nullopt;
+        auto* tree = consoleTree();
+        auto node = tree != nullptr ? tree->semantics().findByTitle (title) : std::nullopt;
+        if (! node || node->id.rfind ("aux.", 0) == 0) return std::nullopt;
+        return node;
+    }
+
+    bool consoleAct (const std::string& id, a11y::Action action, double value, const std::string& text)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* tree = consoleTree();
+        return tree != nullptr
+            && tree->perform (id, tree->semantics().generation(), action, value, text) == a11y::ActionResult::done;
+       #else
+        (void) id; (void) action; (void) value; (void) text;
+        return false;
+       #endif
+    }
+
+    bool nativeConsoleActive() const noexcept
+    {
+        return owner.consoleView != nullptr && owner.consoleView->usesNativeSurfaceForScenario();
+    }
+
+    // The native console's window is up and shown, as it is while its stage is.
+    static bool consoleShown()
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+        return window != nullptr && window->isShown();
+       #else
+        return false;
+       #endif
+    }
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    const console::ConsoleSurfaceHost* observeConsoleDraws() const
+    {
+        if (owner.consoleView == nullptr || ! consoleShown()) return nullptr;
+        auto* surface = owner.consoleView->consoleSurfaceForScenario();
+        if (surface != nullptr) surface->observeDrawnStateForScenario();
+        return surface;
+    }
+   #endif
+
+    // Whether the native console's last frame drew a control, by its
+    // ConsoleSemantics id or as "strip:<track>".
+    static bool consoleDrew (const std::string& control)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+        return window != nullptr && window->isShown() && window->controlRectForScenario (control).has_value();
+       #else
+        (void) control;
+        return false;
+       #endif
+    }
+
+    // A strip on the page the console's model shows, which the native console
+    // draws on its next frame.
+    bool consolePageShows (int track) const
+    {
+        auto* view = owner.consoleView.get();
+        if (view == nullptr || ! consoleShown()) return false;
+        if (view->consoleModelForScenario().showsAllTracks()) return true;
+        const auto range = view->rangeForBank (view->getBank());
+        return track + 1 >= range.first && track + 1 <= range.second;
+    }
+
+    // How a native console knob turns: the channel EQ's band frequency and Q knobs
+    // as 4K EQ 2's do. Empty for a control whose travel the harness does not model.
+    static std::optional<EqKnobTravel> consoleKnobTravel (const console::SemanticNode& node)
+    {
+        static constexpr std::array<std::pair<const char*, EqKnob>, 4> kBands {
+            { { ".eq.hf.", EqKnob::HfFreq }, { ".eq.hm.", EqKnob::HmFreq },
+              { ".eq.lm.", EqKnob::LmFreq }, { ".eq.lf.", EqKnob::LfFreq } } };
+        static constexpr std::array<double, 4> kDefaults {
+            ChannelStripParams::kHfFreqDefault, ChannelStripParams::kHmFreqDefault,
+            ChannelStripParams::kLmFreqDefault, ChannelStripParams::kLfFreqDefault };
+        if (node.id.rfind ("track.", 0) != 0) return std::nullopt;
+        for (std::size_t band = 0; band < kBands.size(); ++band)
+        {
+            const auto at = node.id.find (kBands[band].first);
+            if (at == std::string::npos) continue;
+            const auto control = node.id.substr (at + std::char_traits<char>::length (kBands[band].first));
+            if (control == "frequency")
+                return EqKnobTravel { kBands[band].second, node.minimum, node.maximum, kDefaults[band] };
+            if (control == "q")
+                return EqKnobTravel { EqKnob::Q, node.minimum, node.maximum, 1.0 };
+        }
+        return std::nullopt;
+    }
+
+    // A value on the knob's own steps, as the console's knob holds it.
+    static double onKnobStep (const console::SemanticNode& node, double value)
+    {
+        return node.step > 0.0 ? node.minimum + node.step * std::round ((value - node.minimum) / node.step) : value;
     }
 
     AuxLaneComponent* auxLaneShowing()
@@ -3350,6 +3584,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 value = *shown;
                 return true;
             }
+        if (const auto node = consoleNode (title))
+        {
+            value = node->valueText;
+            help = node->help;
+            return true;
+        }
         auto* control = findTitledControl (owner, title);
         auto* handler = control != nullptr ? control->getAccessibilityHandler() : nullptr;
         if (handler == nullptr || handler->getTitle().toStdString() != title) return false;
@@ -3363,6 +3603,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         if (auto* lane = auxLaneShowing(); lane != nullptr && lane->setAccessibleValueForScenario (title, value))
             return true;
+        if (const auto node = consoleNode (title))
+            return consoleAct (node->id, a11y::Action::setValueText, 0.0, value);
         // From the window, as valueBoxText does: an embedded modal's controls
         // hang off it rather than off the main component.
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
@@ -3375,6 +3617,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     std::string valueBoxText (const std::string& title) override
     {
+        // A native console knob draws its value text under it.
+        if (const auto node = consoleNode (title))
+            return node->role == console::Role::slider ? node->valueText : std::string ("<no value box>");
         using ValueBox = std::remove_reference_t<decltype (owner.statusLabel)>;
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
         if (control == nullptr) return "<missing>";
@@ -3391,6 +3636,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     std::optional<double> knobTravelPosition (const std::string& title) override
     {
+        if (const auto node = consoleNode (title))
+        {
+            const auto travel = consoleKnobTravel (*node);
+            return travel ? std::optional<double> (travel->positionOf (onKnobStep (*node, node->value))) : std::nullopt;
+        }
         auto* knob = findTitledKnob (title);
         if (knob == nullptr) return std::nullopt;
         return knob->valueToProportionOfLength (knob->getValue());
@@ -3398,6 +3648,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool turnKnobTo (const std::string& title, double position) override
     {
+        if (const auto node = consoleNode (title))
+        {
+            const auto travel = consoleKnobTravel (*node);
+            return travel && consoleAct (node->id, a11y::Action::setValue, onKnobStep (*node, travel->valueAt (position)), {});
+        }
         auto* knob = findTitledKnob (title);
         auto* handler = knob != nullptr ? knob->getAccessibilityHandler() : nullptr;
         auto* valueInterface = handler != nullptr ? handler->getValueInterface() : nullptr;
@@ -3665,6 +3920,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::string stripInputText (int track) const override
     {
+        if (nativeConsoleActive())
+            return owner.consoleView != nullptr && track >= 0 && track < Session::kNumTracks
+                ? ioconfig::inputText (owner.session.track (track).inputSource.load(), track) : std::string();
         auto* component = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
         return component != nullptr ? component->inputTextForScenario() : std::string();
     }

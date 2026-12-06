@@ -560,6 +560,33 @@ std::vector<int> ConsoleView::panelControlPointForScenario (const std::string& c
    #endif
 }
 
+void ConsoleView::observeMeterFramesForScenario() const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (nativeSurface && surfaceHost != nullptr)
+        surfaceHost->observeMeterFramesForScenario();
+   #endif
+}
+
+console::ConsoleAccessibility* ConsoleView::consoleAccessibilityForScenario()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return nativeSurface && surfaceHost != nullptr ? surfaceHost->accessibilityForScenario() : nullptr;
+   #else
+    return nullptr;
+   #endif
+}
+
+std::optional<console::ChannelLayout> ConsoleView::channelLayoutForScenario (int track) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return surfaceHost != nullptr ? surfaceHost->channelLayoutForScenario (track) : std::nullopt;
+   #else
+    (void) track;
+    return std::nullopt;
+   #endif
+}
+
 bool ConsoleView::accessibleActionForScenario (const std::string& id, const std::string& action)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -658,6 +685,7 @@ void ConsoleView::showJuceStrips()
 {
     if (! nativeSurface) return;
     nativeSurface = false;
+    model.forceCompactForScenario (false);
     surfaceProxy.setVisible (false);
     for (auto& bus : busStrips)
         if (bus != nullptr) bus->setVisible (true);
@@ -706,7 +734,7 @@ bool ConsoleView::rebuildTrackStrips (const TrackMovePlan& plan)
         strip.reset();
         strip = makeStrip (t);
         addChildComponent (strip.get());
-        strip->setCompactMode (model.compact(), model.userCompact);
+        strip->setCompactMode (model.timelineOrAutoCompact(), model.userCompact);
         strip->setMixingMode (model.mixing);
         if (stripFocusCb)
             strip->onTrackFocusRequested = [this] (int track) { focusStrip (track); };
@@ -849,7 +877,7 @@ void ConsoleView::setStripsCompactMode (bool compact)
 
 void ConsoleView::applyCompactState()
 {
-    const bool compact = model.compact();
+    const bool compact = model.timelineOrAutoCompact();
     for (auto& strip : strips)
         if (strip != nullptr)
             strip->setCompactMode (compact, model.userCompact);

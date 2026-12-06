@@ -249,11 +249,16 @@ void ChannelStripView::sendParameter (StripContext& strip, Parameter::Kind kind,
     strip.frame.controller.submit (Command::setParameterOf ({ kind, track, sub }, amount));
 }
 
-void ChannelStripView::draw (ConsoleFrame& frame, const Rect& area)
+void ChannelStripView::draw (ConsoleFrame& frame, const Rect& area, ChannelDrawnState* scenarioState)
 {
     const auto layout = layoutFor (frame.session, frame.model, area);
     const auto residue = frame.services.residue ? frame.services.residue (track) : StripResidue {};
     StripContext strip { frame, track, area, layout, residue };
+    if (scenarioState != nullptr)
+    {
+        *scenarioState = {};
+        strip.scenarioState = scenarioState;
+    }
     strip.readLocked = frame.session.track (track).automationMode.load (kRelaxed) == (int) AutomationMode::Read;
 
     ImGui::PushID (track);
@@ -308,7 +313,8 @@ void ChannelStripView::drawName (StripContext& strip)
     if (const int group = session.track (track).strip.faderGroupId.load (kRelaxed); group != 0 && ! layout.groupChip.isEmpty())
     {
         const auto colour = groupColour (group);
-        const bool master = groupMaster (session, group) == track;
+        const int masterIndex = groupMaster (session, group);
+        const bool master = masterIndex == track;
         const auto tl = strip.topLeft (layout.groupChip), br = strip.bottomRight (layout.groupChip);
         if (master)
             ctx.dl->AddRectFilled (tl, br, fromArgb (colour), ctx.s (3.0f));
@@ -321,6 +327,12 @@ void ChannelStripView::drawName (StripContext& strip)
         dw::text (ctx, ctx.fonts->captionBold, ctx.s (9.0f), { tl.x, (tl.y + br.y) * 0.5f - ctx.s (5.0f) }, br.x - tl.x,
                   master ? IM_COL32 (0, 0, 0, 217) : fromArgb (colour), label.c_str());
         strip.note ("group", layout.groupChip);
+        if (auto* state = strip.scenarioState)
+        {
+            state->groupLabel = label;
+            state->groupMaster = masterIndex;
+            state->groupFilled = master;
+        }
     }
 
     const auto tl = strip.topLeft (layout.name), br = strip.bottomRight (layout.name);

@@ -10,6 +10,7 @@
 #include <chrono>
 #include <functional>
 #include <optional>
+#include <utility>
 
 // What the console shows, held apart from any toolkit: the page and focus the
 // user is on, the console's modes, and every strip's display state as the
@@ -124,7 +125,9 @@ public:
 
     bool userCompact = false;
     bool autoCompact = false;
-    bool compact() const noexcept { return userCompact || autoCompact; }
+    bool timelineOrAutoCompact() const noexcept { return userCompact || autoCompact; }
+    bool compact() const noexcept { return timelineOrAutoCompact() || forcedCompact; }
+    bool forceCompactForScenario (bool compact) noexcept { return std::exchange (forcedCompact, compact); }
     bool mixing = false;
     bool timelineShown = false;
 
@@ -146,6 +149,7 @@ private:
     int width = 0;
     ConsoleBankState bank;
     int focused = -1;
+    bool forcedCompact = false;
 
     std::array<ChannelDisplay, SessionLayout::kNumTracks> channels;
     std::array<OutputDisplay, SessionLayout::kNumBuses> buses;

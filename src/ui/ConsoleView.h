@@ -19,6 +19,7 @@
 #include "console/ConsoleEditors.h"
 #include "console/ConsoleModel.h"
 #include "console/ShellServices.h"
+#include "console/StripLayout.h"
 #include "console/StripServices.h"
 #include "../session/Session.h"
 #include "../session/TrackMove.h"
@@ -26,7 +27,7 @@
 
 namespace duskstudio
 {
-namespace console { class ConsoleSurfaceHost; }
+namespace console { class ConsoleAccessibility; class ConsoleSurfaceHost; }
 namespace imgui { class DuskPanelWindow; }
 
 // With DUSKSTUDIO_NATIVE_CONSOLE=1 the console draws in one native child that
@@ -160,6 +161,18 @@ public:
     std::vector<int> panelControlPointForScenario (const std::string& control) const;
     // A request to the native console as assistive technology makes it.
     bool accessibleActionForScenario (const std::string& id, const std::string& action);
+    bool usesNativeSurfaceForScenario() const noexcept { return nativeSurface; }
+    console::ConsoleSurfaceHost* consoleSurfaceForScenario() const noexcept
+    {
+        return nativeSurface ? surfaceHost.get() : nullptr;
+    }
+    bool forceCompactForScenario (bool compact) noexcept { return model.forceCompactForScenario (compact); }
+    void observeMeterFramesForScenario() const;
+    // The native console's tree, null until its window first opened; its model; and
+    // the layout its next frame gives a track's strip.
+    console::ConsoleAccessibility* consoleAccessibilityForScenario();
+    const console::ConsoleModel& consoleModelForScenario() const noexcept { return model; }
+    std::optional<console::ChannelLayout> channelLayoutForScenario (int track) const;
 
 private:
     Session& sessionRef;

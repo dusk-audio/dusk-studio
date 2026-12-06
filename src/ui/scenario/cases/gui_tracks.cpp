@@ -116,26 +116,30 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
         // Content set straight into the session reaches the strip's rows on its
         // next poll, but its height only on the window's next layout, which a
         // page change runs.
-        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1') && host.consolePageMatches (0),
-                    "the console did not go to its first page");
+        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1'),
+                    "the console did not take its page digits");
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
         ctx.expect (host.clickTapeTrackName (first, 1), "the track's name is not in the tape strip");
         ctx.expect (host.tapeSelectedTrack() == first, "clicking the name did not select the track");
-        ctx.expect (host.consolePageMatches (0), "the click paged the console before it could become a double-click");
-    } });
-    steps->push_back ({ 700, [&host, &ctx, pages, firstPageY]
+        ctx.expect (host.consoleBank() == 0, "the click paged the console before it could become a double-click");
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
+    steps->push_back ({ 700, [&host, &ctx]
     {
-        ctx.expect (host.consolePageMatches (pages - 1), "clicking the name did not show the track's console page");
         ctx.expect (host.consoleFocusedStrip() == first, "clicking the name did not focus the track's strip");
         ctx.expect (host.tapeNameEditorTrack() < 0, "a single click opened the name editor");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
-        *firstPageY = host.tapeTrackRowY (last);
-    } });
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickTapeTrackName (last, 2), "the name did not take a double-click"); } });
-    steps->push_back ({ 200, [&host, &ctx, pages, firstPageY]
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
+    }, [&host, pages] { return host.consolePageMatches (pages - 1); },
+        "clicking the name did not show the track's console page", {}, kSettleBoundMs });
+    steps->push_back ({ 700, [&host, &ctx, firstPageY]
     {
-        ctx.expect (host.tapeSelectedTrack() == last && host.consolePageMatches (pages - 1)
-                    && host.consoleFocusedStrip() == last,
+        *firstPageY = host.tapeTrackRowY (last);
+        ctx.expect (host.clickTapeTrackName (last, 2), "the name did not take a double-click");
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [&host, &ctx, firstPageY]
+    {
+        ctx.expect (host.tapeSelectedTrack() == last && host.consoleFocusedStrip() == last,
                     "the double-click did not select the track and page the console to it");
         ctx.expect (*firstPageY >= 0 && host.tapeTrackRowY (last) >= 0 && host.tapeTrackRowY (last) != *firstPageY,
                     "paging did not move the double-clicked row, so the layout proves nothing");
@@ -144,7 +148,8 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
         for (const char character : std::string ("bass"))
             ctx.expect (host.pressPeerKey (std::string (1, character), character), "the name editor rejected a character");
         ctx.expect (host.clickTapeTrackName (first, 1), "another name did not take a click during the edit");
-    } });
+    }, [&host, pages] { return host.consolePageMatches (pages - 1); },
+        "double-clicking the name did not show the track's console page", {}, kSettleBoundMs });
     // Checked before the click pages the console, whose focus would select
     // the track again and hide a selection the rename's undo step dropped.
     steps->push_back ({ 200, [&host, &ctx, &session]
@@ -188,17 +193,17 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
         ctx.expect (host.tapeNameEditorTrack() < 0, "Return left the name editor open");
         ctx.expect (session.track (first).name == std::to_string (first + 1).c_str(),
                     "an emptied name did not fall back to the track number");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
     } });
     steps->push_back ({ 700, [&host, &ctx]
     {
         ctx.expect (host.clickTapeTrackName (first, 1), "the track's name is not in the tape strip");
         ctx.expect (host.clickAudioRegion (last, 0), "the other track's region did not take a click");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 700, [&host, &ctx]
     {
         ctx.expect (host.tapeSelectedTrack() == last, "a name click still waiting to page took the selection back");
-        ctx.expect (host.consolePageMatches (0), "a name click paged the console after another track was picked");
+        ctx.expect (host.consoleBank() == 0, "a name click paged the console after another track was picked");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
@@ -315,8 +320,8 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
 
     steps->push_back ({ 300, [&host, &ctx]
     {
-        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1') && host.consolePageMatches (0),
-                    "the console did not go to its first page");
+        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1'),
+                    "the console did not take its page digits");
     } });
     steps->push_back ({ 300, [&host, &ctx, picked]
     {
@@ -328,7 +333,7 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
         picked ({ first, second, midi }, "Shift did not select the shown rows from the anchor");
         ctx.expect (host.clickTapeTrackName (second, 1, 2), "the name did not take a Cmd-click");
         picked ({ first, midi }, "Cmd did not take its track out of the selection");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     // Past the double-click window: a second press on the same name inside it
     // is a double-click, not another toggle.
     steps->push_back ({ 700, [&host, &ctx, picked]
@@ -338,7 +343,7 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
         ctx.expect (host.tapeSelectedTrack() == second, "the last clicked name is not the primary selection");
     } });
     steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.consolePageMatches (0), "a modified name click paged the console"); } });
+    { ctx.expect (host.consoleBank() == 0, "a modified name click paged the console"); } });
     // A track lit by its selected region carries into a Cmd-click selection.
     steps->push_back ({ 300, [&host, &ctx, picked]
     {
@@ -699,8 +704,8 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         slotBindings.push_back (binding);
     }
     session.midiBindings.publish (std::make_unique<std::vector<MidiBinding>> (slotBindings));
-    // The group master is the member in the lowest slot, so a move can change it.
-    static constexpr int groupMate = 5;
+    // Both chips need to be on the first page after the move.
+    static constexpr int groupMate = 1;
     session.track (groupMate).strip.faderGroupId.store (1);
     session.track (kick).strip.faderGroupId.store (1);
     const auto groupMaster = [&host] (int strip)
@@ -708,8 +713,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         std::string text;
         int master = -1;
         bool filled = false;
-        host.groupChipView (strip, text, master, filled);
-        return master;
+        return host.groupChipView (strip, text, master, filled) ? master : -1;
     };
 
     // from[t] is the slot the track now at t launched in: its name and its strip.
@@ -743,12 +747,6 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         ctx.expect (tracks == expected && host.tapeSelectedTrack() == primary,
                     failure + " (selected:" + got + ", primary " + std::to_string (host.tapeSelectedTrack()) + ")");
     };
-    const auto pageShown = [&host, pages]
-    {
-        for (int p = 0; p < pages; ++p)
-            if (host.consolePageMatches (p)) return p;
-        return -1;
-    };
     const auto kickPage = std::make_shared<int> (-1);
     auto steps = std::make_shared<std::vector<Step>>();
     const auto alerted = [&host, &ctx, steps] (const std::string& how, const std::string& expected)
@@ -765,21 +763,23 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     // on the window's next layout, which a page change runs.
     steps->push_back ({ 300, [&host, &ctx]
     {
-        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1') && host.consolePageMatches (0),
-                    "the console did not go to its first page");
+        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1'),
+                    "the console did not take its page digits");
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
         ctx.expect (host.tapeTrackRowY (kick) >= 0, "the kick's row is not in the tape strip");
         ctx.expect (host.nudgeTapeTrackName (kick, 2), "the kick's name did not take a click");
-    } });
-    steps->push_back ({ 700, [&host, &ctx, order, identity, picked, pageShown, kickPage, groupMaster]
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
+    steps->push_back ({ 700, [&host, &ctx, order, identity, picked, kickPage, groupMaster]
     {
         order (identity(), "a click moved the tracks");
         ctx.expect (groupMaster (kick) == groupMate, "the kick's fader group is not mastered by its lowest member");
         picked ({ kick }, kick, "a click did not select its track");
-        *kickPage = pageShown();
-        ctx.expect (*kickPage >= 0 && host.consoleFocusedStrip() == kick,
-                    "a click that drifted a little did not page the console to its track");
+        *kickPage = host.consoleBank();
         if (*kickPage == 0) ctx.note ("the kick's strip is on the first page, so the drop's paging proves less");
-    } });
+    }, [&host] { return host.consoleFocusedStrip() == kick && host.consolePageMatches (host.consoleBank()); },
+        "a click that drifted a little did not page the console to its track", {}, kSettleBoundMs });
 
     // The kick from the last shown row to the top.
     steps->push_back ({ 700, [&host, &ctx]
@@ -798,8 +798,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         const auto off = host.consoleStripsOffTheirSlot();
         ctx.expect (off.empty(), "the console still drives the old insert on " + std::to_string (off.size()) + " strips");
         picked ({ 0 }, 0, "the selection did not follow the moved track");
-        ctx.expect (host.consolePageMatches (0) && host.consoleFocusedStrip() == 0,
-                    "the drop did not page the console to the moved track");
+        ctx.expect (host.consoleFocusedStrip() == 0, "the drop did not focus the moved track");
         ctx.expect (session.track (0).inputSource.load() == kick && host.stripInputText (0) == "In 18 (fixed)",
                     "the moved track did not keep its input: the strip shows '" + host.stripInputText (0) + "'");
         ctx.expect (engine.getUndoManager().getUndoDescription() == kMoveTracksTransaction,
@@ -809,7 +808,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         const auto& bindings = session.midiBindings.current();
         ctx.expect (bindings.size() == 2 && bindings[0].targetIndex == 0 && bindings[1].targetIndex == 0,
                     "the move took the MIDI bindings off track 1's slot");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
 
     // Undo is refused while playing, and the history stays.
     steps->push_back ({ 300, [&host, &ctx, &transport]
@@ -865,7 +864,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         ctx.expect (host.modalStackEmpty(), "the undo raised '" + host.modalText() + "'");
         ctx.expect (host.consoleStripsOffTheirSlot().empty(), "the console drives the wrong inserts after the undo");
         picked ({ kick }, kick, "the selection did not follow the track back");
-        ctx.expect (host.consolePageMatches (0), "the undo paged the console");
+        ctx.expect (host.consoleBank() == 0, "the undo paged the console");
         ctx.expect (host.pressKey ("command + shift + Z"), "Redo was not handled");
     } });
     steps->push_back ({ 300, [&host, &ctx, order, moved]
@@ -887,11 +886,10 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     {
         order (moved ({ 2, kick }, 0), "the two picked tracks did not move to the top in their order");
         picked ({ 0, 1 }, 0, "the selection did not follow the block");
-        ctx.expect (host.consolePageMatches (0) && host.consoleFocusedStrip() == 0,
-                    "the block drop did not page the console to the dragged track");
+        ctx.expect (host.consoleFocusedStrip() == 0, "the block drop did not focus the dragged track");
         ctx.expect (host.consoleStripsOffTheirSlot().empty(), "the console drives the wrong inserts after the block move");
         ctx.expect (host.pressKey ("command + Z"), "Undo was not handled");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 300, [order, identity, picked]
     {
         order (identity(), "Undo did not take the block back");
@@ -900,13 +898,13 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     // A plain click on one of several picked names narrows the pick to it.
     steps->push_back ({ 700, [&host, &ctx]
     { ctx.expect (host.nudgeTapeTrackName (kick, 1), "the kick's name did not take a click"); } });
-    steps->push_back ({ 700, [&host, &ctx, order, identity, picked, kickPage]
+    steps->push_back ({ 700, [&host, &ctx, order, identity, picked]
     {
         order (identity(), "a click on a picked name moved the tracks");
         picked ({ kick }, kick, "a click on a picked name did not narrow the selection to it");
-        ctx.expect (host.consolePageMatches (*kickPage), "a click on a picked name did not page the console to it");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
-    } });
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
+    }, [&host, kickPage] { return host.consolePageMatches (*kickPage); },
+        "a click on a picked name did not page the console to it", {}, kSettleBoundMs });
 
     // With empty rows hidden, a drop right after a shown row keeps the hidden
     // tracks under that row below the moved one. The first page is narrower
@@ -925,7 +923,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         ctx.expect (host.dragTapeTrackName (0, shown, false), "track 1's name did not take a drag");
         ctx.expect (host.tapeMoveLineY() >= 0, "no drop line shows between the last row before the hidden tracks and the kick");
         ctx.expect (host.releaseTapeTrackName (shown), "the drag could not be released");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, order, moved, rowsAbove]
     {
         if (*rowsAbove < 0) return;
@@ -935,7 +933,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     steps->push_back ({ 300, [&host, &ctx, &engine, order, identity]
     {
         order (identity(), "Undo did not take the hidden-row drop back");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
         ctx.expect (engine.getUndoManager().getRedoDescription() == kMoveTracksTransaction,
                     "the undone move is not the redo step");
     } });
@@ -943,14 +941,15 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     // above it, drops the kick where it is: not after the shown row above, which
     // would move it over the hidden tracks, and not a step that clears history.
     steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.nudgeTapeTrackName (kick, -4), "the kick's name did not take a press"); } });
+    { ctx.expect (host.nudgeTapeTrackName (kick, -4), "the kick's name did not take a press"); },
+        [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &engine, order, identity]
     {
         order (identity(), "a drift into the gap above the kick moved it past the hidden tracks");
         ctx.expect (host.modalStackEmpty(), "the drift raised '" + host.modalText() + "'");
         ctx.expect (engine.getUndoManager().getRedoDescription() == kMoveTracksTransaction,
                     "the drift cleared the undo history");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
     } });
 
     // Escape drops the drag; a drop that moves nothing shows no line and does nothing.
@@ -961,7 +960,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         ctx.expect (host.pressKey ("escape"), "Escape was not handled during the drag");
         ctx.expect (host.tapeMoveLineY() < 0, "the drop line stayed after Escape");
         ctx.expect (host.releaseTapeTrackName (0), "the drag could not be released");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, order, identity]
     {
         order (identity(), "a drag dropped by Escape moved the tracks");
