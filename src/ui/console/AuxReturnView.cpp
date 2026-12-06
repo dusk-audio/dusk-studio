@@ -208,7 +208,9 @@ void AuxReturnView::commitEdits()
     if (entry.editing != 0)
     {
         float db = 0.0f;
-        if (! controller->readLocked() && parseFader (entry.text, db, nullptr)) controller->setFaderDb (db);
+        // The field opens on the rounded readout, so only typed text may move the fader.
+        if (entry.edited && entry.text[0] != 0 && ! controller->readLocked() && parseFader (entry.text, db, nullptr))
+            controller->setFaderDb (db);
         entry = {};
     }
     focusLost();
