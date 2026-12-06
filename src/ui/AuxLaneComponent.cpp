@@ -364,8 +364,8 @@ AuxLaneComponent::AuxLaneComponent (AuxLane& l, AuxLaneStrip& s, int idx,
         auto& um = engine.getUndoManager();
         um.beginNewTransaction ("Aux name");
         um.perform (new ParamEditAction (
-            [&l = lane, name]    { l.name = name; },
-            [&l = lane, oldName] { l.name = oldName; }));
+            [&target = lane, name]    { target.name = name; },
+            [&target = lane, oldName] { target.name = oldName; }));
     };
     // The timer records mute in WRITE too; recording the click as well lands the
     // change where it was made, not up to a tick later.
