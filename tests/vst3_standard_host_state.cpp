@@ -93,6 +93,8 @@ TEST_CASE ("A standard-host VST3 state becomes the native host's blob stream for
     {
         Bytes native;
         REQUIRE (standardhost::stateToNative (standardHostState (&component, &controller), native));
+        REQUIRE (native.size() >= 4);
+        CHECK (Bytes (native.begin(), native.begin() + 4) == bytesOf ("DV31"));
         CHECK (componentOf (native) == component);
         CHECK (controllerOf (native) == controller);
     }
@@ -114,10 +116,31 @@ TEST_CASE ("A standard-host VST3 state becomes the native host's blob stream for
         CHECK (controllerOf (native) == controller);
     }
 
-    SECTION ("no component stream leaves the plug-in at its defaults")
+    SECTION ("no component stream keeps the controller state")
     {
         Bytes native { 1, 2, 3 };
         REQUIRE (standardhost::stateToNative (standardHostState (nullptr, &controller), native));
+        stateblob::Streams streams;
+        REQUIRE (stateblob::unpack (native, streams));
+        CHECK_FALSE (streams.hasComponent);
+        CHECK (controllerOf (native) == controller);
+    }
+
+    SECTION ("an empty controller stream still belongs to the controller")
+    {
+        const Bytes empty;
+        Bytes native;
+        REQUIRE (standardhost::stateToNative (standardHostState (nullptr, &empty), native));
+        stateblob::Streams streams;
+        REQUIRE (stateblob::unpack (native, streams));
+        CHECK_FALSE (streams.hasComponent);
+        CHECK (streams.controllerSize == 0);
+    }
+
+    SECTION ("a state document with neither stream")
+    {
+        Bytes native { 1, 2, 3 };
+        REQUIRE (standardhost::stateToNative (standardHostState (nullptr, nullptr), native));
         CHECK (native.empty());
     }
 
@@ -146,10 +169,29 @@ TEST_CASE ("Bytes JUCE's VST3 host could not have written are not converted",
         CHECK_FALSE (standardhost::stateToNative (Bytes (data, data + block.getSize()), native));
     }
 
+    SECTION ("a root whose name only starts like the expected name")
+    {
+        juce::XmlElement other ("VST3PluginStateUnknown");
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (other, block);
+        const auto* data = static_cast<const std::uint8_t*> (block.getData());
+        CHECK_FALSE (standardhost::stateToNative (Bytes (data, data + block.getSize()), native));
+    }
+
     SECTION ("raw bytes")
     {
         CHECK_FALSE (standardhost::stateToNative (bytesOf ("not a JUCE state at all"), native));
         CHECK_FALSE (standardhost::stateToNative (Bytes (valid.begin(), valid.begin() + 8), native));
+    }
+
+    SECTION ("bytes outside the declared XML envelope")
+    {
+        auto extended = valid;
+        extended.push_back (1);
+        auto unterminated = valid;
+        unterminated.pop_back();
+        CHECK_FALSE (standardhost::stateToNative (extended, native));
+        CHECK_FALSE (standardhost::stateToNative (unterminated, native));
     }
 
     SECTION ("a stream that is not MemoryBlock base64")

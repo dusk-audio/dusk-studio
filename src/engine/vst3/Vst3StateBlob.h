@@ -13,6 +13,9 @@ namespace duskstudio::vst3::stateblob
 // little-endian length. VST3 state is dual-stream - keeping only the component
 // stream loses controller-private data (UI prefs, custom curves).
 inline constexpr std::uint8_t kMagic[4] = { 'D', 'V', '3', '1' };
+// DV3C uses the same lengths and distinguishes an absent component from a
+// component that deliberately wrote an empty stream.
+inline constexpr std::uint8_t kControllerOnlyMagic[4] = { 'D', 'V', '3', 'C' };
 
 struct Streams
 {
@@ -20,6 +23,7 @@ struct Streams
     std::size_t componentSize = 0;
     const std::uint8_t* controller = nullptr;
     std::size_t controllerSize = 0;
+    bool hasComponent = true;
 };
 
 namespace detail
@@ -48,14 +52,17 @@ inline void appendStream (std::vector<std::uint8_t>& v, const std::uint8_t* data
 }
 } // namespace detail
 
-// Replaces out. False for a stream too long for its length field.
+// Replaces out when the streams fit their length fields and form a valid blob.
 inline bool pack (const Streams& streams, std::vector<std::uint8_t>& out)
 {
     if (streams.componentSize > 0xffffffffu || streams.controllerSize > 0xffffffffu)
         return false;
+    if (! streams.hasComponent && streams.componentSize != 0)
+        return false;
     out.clear();
     out.reserve (sizeof (kMagic) + 8 + streams.componentSize + streams.controllerSize);
-    out.insert (out.end(), std::begin (kMagic), std::end (kMagic));
+    const auto& magic = streams.hasComponent ? kMagic : kControllerOnlyMagic;
+    out.insert (out.end(), std::begin (magic), std::end (magic));
     detail::appendStream (out, streams.component, streams.componentSize);
     detail::appendStream (out, streams.controller, streams.controllerSize);
     return true;
@@ -64,7 +71,10 @@ inline bool pack (const Streams& streams, std::vector<std::uint8_t>& out)
 // The streams point into `in`, which must outlive them.
 inline bool unpack (const std::vector<std::uint8_t>& in, Streams& out) noexcept
 {
-    if (in.size() < sizeof (kMagic) + 8 || std::memcmp (in.data(), kMagic, sizeof (kMagic)) != 0)
+    if (in.size() < sizeof (kMagic) + 8)
+        return false;
+    const bool hasComponent = std::memcmp (in.data(), kMagic, sizeof (kMagic)) == 0;
+    if (! hasComponent && std::memcmp (in.data(), kControllerOnlyMagic, sizeof (kControllerOnlyMagic)) != 0)
         return false;
 
     std::size_t pos = sizeof (kMagic);
@@ -73,11 +83,13 @@ inline bool unpack (const std::vector<std::uint8_t>& in, Streams& out) noexcept
     const std::size_t componentPos = pos;
     pos += componentSize;
     if (! detail::readU32 (in, pos, controllerSize) || in.size() - pos < controllerSize) return false;
+    if (! hasComponent && componentSize != 0) return false;
 
     out.component = in.data() + componentPos;
     out.componentSize = componentSize;
     out.controller = in.data() + pos;
     out.controllerSize = controllerSize;
+    out.hasComponent = hasComponent;
     return true;
 }
 } // namespace duskstudio::vst3::stateblob

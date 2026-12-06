@@ -6,7 +6,6 @@
 #include "../PluginDescriptor.h"
 #include "../../foundation/Base64.h"
 
-#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -38,29 +37,30 @@ inline std::string_view trimmed (std::string_view text) noexcept
 // or "<name/>" for none. Base64 never needs an XML escape, so the text is the
 // bytes between the tags.
 enum class Element { Absent, Present, Malformed };
-inline Element childText (std::string_view xml, std::string_view name, std::string_view& out)
+inline Element childText (std::string_view& xml, std::string_view name, std::string_view& out)
 {
     const std::string open = "<" + std::string (name) + ">";
     const std::string empty = "<" + std::string (name) + "/>";
     const std::string close = "</" + std::string (name) + ">";
-    if (const auto at = xml.find (open); at != std::string_view::npos)
+    if (xml.compare (0, open.size(), open) == 0)
     {
-        const auto begin = at + open.size();
-        const auto end = xml.find (close, begin);
+        const auto end = xml.find (close, open.size());
         if (end == std::string_view::npos) return Element::Malformed;
-        out = trimmed (xml.substr (begin, end - begin));
+        out = trimmed (xml.substr (open.size(), end - open.size()));
+        xml = trimmed (xml.substr (end + close.size()));
         return Element::Present;
     }
-    if (xml.find (empty) != std::string_view::npos)
+    if (xml.compare (0, empty.size(), empty) == 0)
     {
         out = {};
+        xml = trimmed (xml.substr (empty.size()));
         return Element::Present;
     }
     return Element::Absent;
 }
 
 // "<name>" in JUCE's MemoryBlock base64. False for text it could not have written.
-inline Element streamBytes (std::string_view xml, std::string_view name, std::vector<std::uint8_t>& out)
+inline Element streamBytes (std::string_view& xml, std::string_view name, std::vector<std::uint8_t>& out)
 {
     out.clear();
     std::string_view text;
@@ -91,11 +91,9 @@ inline std::string bundlePathOf (const std::string& location)
 } // namespace detail
 
 // The state JUCE's VST3 host wrote - a VST3PluginState element holding the
-// component and controller streams - as the native host's blob. True with an
-// empty blob when JUCE recorded no component stream: JUCE then restored only
-// the controller stream over the plug-in's defaults, while the native host's
-// restore starts from the component stream. False for bytes JUCE's host could
-// not have written, so the caller keeps them as they are.
+// component and controller streams - as the native host's blob, with an empty
+// blob when there is no state to restore. False leaves the session's original
+// bytes available to the caller.
 inline bool stateToNative (const std::vector<std::uint8_t>& standardState,
                            std::vector<std::uint8_t>& nativeState)
 {
@@ -112,10 +110,8 @@ inline bool stateToNative (const std::vector<std::uint8_t>& standardState,
     };
     if (u32At (0) != kXmlMagic) return false;
     const auto declared = (std::size_t) u32At (4);
-    if (declared == 0) return false;
-    const auto length = std::min (declared, standardState.size() - 8);
-    std::string_view xml (reinterpret_cast<const char*> (standardState.data() + 8), length);
-    while (! xml.empty() && xml.back() == '\0') xml.remove_suffix (1);
+    if (declared == 0 || declared != standardState.size() - 9 || standardState.back() != '\0') return false;
+    std::string_view xml (reinterpret_cast<const char*> (standardState.data() + 8), declared);
 
     xml = detail::trimmed (xml);
     if (xml.compare (0, 5, "<?xml") == 0)
@@ -124,21 +120,26 @@ inline bool stateToNative (const std::vector<std::uint8_t>& standardState,
         if (end == std::string_view::npos) return false;
         xml = detail::trimmed (xml.substr (end + 2));
     }
-    static constexpr std::string_view kRoot = "<VST3PluginState";
-    if (xml.compare (0, kRoot.size(), kRoot) != 0) return false;
+    if (xml == "<VST3PluginState/>") return true;
+    static constexpr std::string_view kOpen = "<VST3PluginState>", kClose = "</VST3PluginState>";
+    if (xml.size() < kOpen.size() + kClose.size() || xml.compare (0, kOpen.size(), kOpen) != 0
+        || xml.compare (xml.size() - kClose.size(), kClose.size(), kClose) != 0)
+        return false;
+    xml = detail::trimmed (xml.substr (kOpen.size(), xml.size() - kOpen.size() - kClose.size()));
 
     std::vector<std::uint8_t> component, controller;
     const auto componentElement = detail::streamBytes (xml, "IComponent", component);
     const auto controllerElement = detail::streamBytes (xml, "IEditController", controller);
-    if (componentElement == detail::Element::Malformed || controllerElement == detail::Element::Malformed)
+    if (componentElement == detail::Element::Malformed || controllerElement == detail::Element::Malformed || ! xml.empty())
         return false;
-    if (componentElement == detail::Element::Absent) return true;
+    if (componentElement == detail::Element::Absent && controllerElement == detail::Element::Absent) return true;
 
     stateblob::Streams streams;
     streams.component = component.data();
     streams.componentSize = component.size();
     streams.controller = controller.data();
     streams.controllerSize = controller.size();
+    streams.hasComponent = componentElement == detail::Element::Present;
     return stateblob::pack (streams, nativeState);
 }
 

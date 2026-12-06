@@ -1156,14 +1156,17 @@ bool Vst3Instance::saveState (std::vector<uint8_t>& out) const
     if (! impl->created) return false;
 
     MemoryStream compStream;
-    if (impl->component->getState (&compStream) != kResultOk)
-        return false;
+    const bool hasComponent = impl->component->getState (&compStream) == kResultOk;
+    if (! hasComponent) compStream.setSize (0);
 
     MemoryStream ctrlStream;
-    if (! (impl->controller && impl->controller->getState (&ctrlStream) == kResultOk))
-        ctrlStream.setSize (0);
+    const bool hasController = impl->controller && impl->controller->getState (&ctrlStream) == kResultOk;
+    if (! hasComponent && ! hasController) return false;
+    if (! hasController) ctrlStream.setSize (0);
 
-    return stateblob::pack (streamsOf (compStream, ctrlStream), out);
+    auto streams = streamsOf (compStream, ctrlStream);
+    streams.hasComponent = hasComponent;
+    return stateblob::pack (streams, out);
 }
 
 bool Vst3Instance::loadState (const std::vector<uint8_t>& in)
@@ -1172,21 +1175,23 @@ bool Vst3Instance::loadState (const std::vector<uint8_t>& in)
     stateblob::Streams streams;
     if (! stateblob::unpack (in, streams)) return false;
 
-    MemoryStream compStream (const_cast<uint8_t*> (streams.component), (TSize) streams.componentSize);
-    const bool componentOk = impl->component->setState (&compStream) == kResultOk;
-    bool controllerOk = streams.controllerSize == 0;
-
-    if (impl->controller)
+    bool componentOk = true;
+    if (streams.hasComponent)
     {
-        // Same order a preset load uses: mirror the component state into the
-        // controller first, then apply the controller's own stream on top.
-        compStream.seek (0, IBStream::kIBSeekSet, nullptr);
-        impl->controller->setComponentState (&compStream);
-        if (streams.controllerSize > 0)
+        MemoryStream compStream (const_cast<uint8_t*> (streams.component), (TSize) streams.componentSize);
+        componentOk = impl->component->setState (&compStream) == kResultOk;
+        if (impl->controller)
         {
-            MemoryStream ctrlStream (const_cast<uint8_t*> (streams.controller), (TSize) streams.controllerSize);
-            controllerOk = impl->controller->setState (&ctrlStream) == kResultOk;
+            compStream.seek (0, IBStream::kIBSeekSet, nullptr);
+            impl->controller->setComponentState (&compStream);
         }
+    }
+    const bool hasControllerState = ! streams.hasComponent || streams.controllerSize > 0;
+    bool controllerOk = ! hasControllerState;
+    if (impl->controller && hasControllerState)
+    {
+        MemoryStream ctrlStream (const_cast<uint8_t*> (streams.controller), (TSize) streams.controllerSize);
+        controllerOk = impl->controller->setState (&ctrlStream) == kResultOk;
     }
     const bool accepted = componentOk && controllerOk;
     if (accepted)

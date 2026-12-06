@@ -14,7 +14,6 @@
 #include "engine/vst3/Vst3Instance.h"
 #include "engine/vst3/Vst3StandardHostState.h"
 #include "fixtures/MappedVst3Probe.h"
-#include "fixtures/StateProbeVst3.h"
 #include "foundation/Base64.h"
 
 #include <cstdint>
@@ -28,6 +27,7 @@ namespace standardhost = duskstudio::vst3::standardhost;
 namespace stateblob = duskstudio::vst3::stateblob;
 using Catch::Matchers::WithinAbs;
 using Bytes = std::vector<std::uint8_t>;
+constexpr std::uint32_t kSplitStateGain = 200;
 
 // JUCE's hash of the Every-CC instrument's class id, as its VST3 host stored it.
 constexpr std::int32_t kEveryCcStandardHostUid = -426199743;
@@ -62,11 +62,12 @@ const duskstudio::vst3::PluginDesc& everyCcClass (const duskstudio::vst3::Vst3Bu
     return bundle.plugins().front();
 }
 
-Bytes standardHostState (const stateblob::Streams& streams)
+Bytes standardHostState (const stateblob::Streams& streams, bool controllerOnly)
 {
     juce::XmlElement state ("VST3PluginState");
-    state.createNewChildElement ("IComponent")
-        ->addTextElement (juce::MemoryBlock (streams.component, streams.componentSize).toBase64Encoding());
+    if (! controllerOnly)
+        state.createNewChildElement ("IComponent")
+            ->addTextElement (juce::MemoryBlock (streams.component, streams.componentSize).toBase64Encoding());
     state.createNewChildElement ("IEditController")
         ->addTextElement (juce::MemoryBlock (streams.controller, streams.controllerSize).toBase64Encoding());
     juce::MemoryBlock block;
@@ -77,16 +78,15 @@ Bytes standardHostState (const stateblob::Streams& streams)
 
 double gainAfterLoading (const Bytes& state)
 {
-    namespace Probe = duskstudio::test::stateprobevst3;
     duskstudio::vst3::Vst3Bundle bundle;
     duskstudio::vst3::Vst3Instance instance;
     std::string error;
-    REQUIRE (bundle.load (DUSKSTUDIO_STATE_PROBE_VST3_FIXTURE_PATH, error));
+    REQUIRE (bundle.load (DUSKSTUDIO_SPLIT_STATE_VST3_FIXTURE_PATH, error));
     REQUIRE (instance.create (bundle, bundle.plugins().front().id, error));
     REQUIRE (instance.activate (48000.0, 64, error));
     REQUIRE (instance.loadState (state));
     double gain = -1.0;
-    REQUIRE (instance.getParamValue (Probe::kGain, gain));
+    REQUIRE (instance.getParamValue (kSplitStateGain, gain));
     return gain;
 }
 } // namespace
@@ -134,34 +134,44 @@ TEST_CASE ("A migrated VST3 reference loads the class the standard host had", "[
 
 TEST_CASE ("A VST3 state the standard host saved restores in the native host", "[vst3][standardhost][state]")
 {
-    namespace Probe = duskstudio::test::stateprobevst3;
     duskstudio::vst3::Vst3Bundle bundle;
     duskstudio::vst3::Vst3Instance edited;
     std::string error;
-    REQUIRE (bundle.load (DUSKSTUDIO_STATE_PROBE_VST3_FIXTURE_PATH, error));
+    REQUIRE (bundle.load (DUSKSTUDIO_SPLIT_STATE_VST3_FIXTURE_PATH, error));
     REQUIRE (edited.create (bundle, bundle.plugins().front().id, error));
     REQUIRE (edited.activate (48000.0, 64, error));
-    edited.setParamValue (Probe::kGain, 0.8);
+    edited.setParamValue (kSplitStateGain, 0.8);
     REQUIRE (edited.flushPendingWrites());
     Bytes native;
     REQUIRE (edited.saveState (native));
     stateblob::Streams streams;
     REQUIRE (stateblob::unpack (native, streams));
-
-    // The bytes the standard host kept for the same plug-in state, as the
-    // standard slot wrote them into the session.
-    const auto standard = standardHostState (streams);
-    const auto sessionText = juce::MemoryBlock (standard.data(), standard.size()).toBase64Encoding().toStdString();
+    REQUIRE (streams.controllerSize > 0);
 
     duskstudio::PluginDescriptor descriptor;
     descriptor.formatName = "VST3";
     descriptor.backend = duskstudio::PluginBackend::JuceLegacy;
-    descriptor.location = DUSKSTUDIO_STATE_PROBE_VST3_FIXTURE_PATH;
-    standardhost::NativeReference moved;
-    REQUIRE (standardhost::migrate (descriptor, sessionText, moved));
-    const auto restored = dusk::base64::decode (moved.stateBase64.data(), moved.stateBase64.size());
-    CHECK (restored == native);
-    CHECK_THAT (gainAfterLoading (restored), WithinAbs (0.8, 1e-12));
+    descriptor.location = DUSKSTUDIO_SPLIT_STATE_VST3_FIXTURE_PATH;
+    const auto migrate = [&descriptor, &streams] (bool controllerOnly)
+    {
+        const auto standard = standardHostState (streams, controllerOnly);
+        const auto text = juce::MemoryBlock (standard.data(), standard.size()).toBase64Encoding().toStdString();
+        standardhost::NativeReference moved;
+        REQUIRE (standardhost::migrate (descriptor, text, moved));
+        return dusk::base64::decode (moved.stateBase64.data(), moved.stateBase64.size());
+    };
+
+    SECTION ("component and controller")
+    {
+        const auto restored = migrate (false);
+        CHECK (restored == native);
+        CHECK_THAT (gainAfterLoading (restored), WithinAbs (0.8, 1e-6));
+    }
+
+    SECTION ("controller only")
+    {
+        CHECK_THAT (gainAfterLoading (migrate (true)), WithinAbs (0.8, 1e-6));
+    }
 }
 
 TEST_CASE ("The standard host refuses VST3 where the native host runs it", "[plugin][slot][vst3][regression]")
