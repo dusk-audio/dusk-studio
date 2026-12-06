@@ -1081,7 +1081,9 @@ const ScenarioRegistrar pickOpensNativeEditor { Scenario {
 std::optional<ScenarioResult> runPluginPickerWheel (GuiHost& host, ScenarioContext& ctx)
 {
     static constexpr int kRowH = 22;
+    static constexpr int kNotchPixels = 2 * kRowH;
     static constexpr int kTrackpadPointsPerUnit = 20;
+    static constexpr int kTrackpadPixels = kRowH * kNotchPixels / kTrackpadPointsPerUnit;
     ctx.cleanup ([&host] { drainModals (host); });
     const auto offset = [&host] { return host.pickerScroll()[0]; };
     const auto before = std::make_shared<int> (0);
@@ -1098,18 +1100,19 @@ std::optional<ScenarioResult> runPluginPickerWheel (GuiHost& host, ScenarioConte
       [&host] { return host.pickerScroll()[1] > 10 * kRowH; }, "the picker list was not long enough to scroll" });
     steps->push_back ({ 0, [&ctx, offset, before, wheelOf]
     {
-        ctx.expect (offset() - *before >= kRowH, "a wheel notch scrolled the picker less than a row");
+        const int moved = offset() - *before;
+        ctx.expect (moved == kNotchPixels, "a wheel notch scrolled " + std::to_string (moved) + " px instead of two rows");
         wheelOf (-1.0f / static_cast<float> (kTrackpadPointsPerUnit), kRowH);
     }, [offset, before] { return offset() > *before; }, "a wheel notch did not scroll the picker" });
     steps->push_back ({ 0, [&ctx, offset, before, wheelOf]
     {
         const int moved = offset() - *before;
-        ctx.expect (moved >= kRowH - 1 && moved <= kRowH + 3,
-                    "a row of single trackpad points did not scroll the picker about a pixel a point");
+        ctx.expect (moved == kTrackpadPixels, "single trackpad points scrolled " + std::to_string (moved)
+                    + " px, expected " + std::to_string (kTrackpadPixels));
         wheelOf (1.0f, 1);
     }, [offset, before] { return offset() > *before; }, "single trackpad points did not scroll the picker" });
     steps->push_back ({ 0, [&ctx, offset, before]
-    { ctx.expect (*before - offset() >= kRowH, "a wheel notch up scrolled the picker less than a row"); },
+    { ctx.expect (*before - offset() == kNotchPixels, "a wheel notch up did not scroll the picker by two rows"); },
       [offset, before] { return offset() < *before; }, "a wheel notch up did not scroll the picker" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
