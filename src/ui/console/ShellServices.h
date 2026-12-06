@@ -64,7 +64,8 @@ struct ShellServices
     // after the console's frame.
     std::function<void (dusk::MenuModel menu, float x, float y)> showMenu;
     // The console's window could not open, or closed by itself on a parent that is
-    // still there. The console tries again on the shell's next parent.
+    // still there. The console tries again on the shell's next parent, or after its
+    // area is resized.
     std::function<void()> unavailable;
 };
 } // namespace duskstudio::console

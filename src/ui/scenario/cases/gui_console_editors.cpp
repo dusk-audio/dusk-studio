@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -321,6 +322,87 @@ std::optional<ScenarioResult> runNativeConsoleSessionReplace (GuiHost& host, Sce
    #endif
 }
 
+// A console whose window cannot open says so once and draws nothing. A resize
+// brings it back, trying at most once a second through a drag and once more after
+// the drag's last change.
+std::optional<ScenarioResult> runNativeConsoleUnavailable (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.canEmbedPluginEditors() || ! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires an embeddable window with no modal");
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4 || size[0] - 80 < size[2])
+        return ScenarioResult::skip ("requires a main window wider than its minimum");
+    ctx.cleanup ([&host, size]
+    {
+        host.failConsoleOpens (0);
+        drainModals (host);
+        host.resizeMainWindow (size[0] - 1, size[1]);
+        host.resizeMainWindow (size[0], size[1]);
+    });
+
+    struct Run
+    {
+        int attempts = 0;
+        std::chrono::steady_clock::time_point dragStart {};
+    };
+    auto run = std::make_shared<Run>();
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx, run]
+    {
+        run->attempts = host.consoleOpenAttempts();
+        ctx.expect (host.failConsoleOpens (2), "the console has no window to fail");
+    }, [&host] { return consoleUp (host); }, "the native console never opened and drew" });
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.modalText().rfind ("Console unavailable", 0) == 0; },
+                        "no alert said the console could not open" });
+
+    steps->push_back ({ 1500, [&host, &ctx, run]
+    {
+        ctx.expect (host.modalCount() == 1, "the failed open raised more than one alert");
+        ctx.expect (host.panelShown ("console") != 1, "the console drew although its window failed");
+        ctx.expect (host.consoleOpenAttempts() == run->attempts + 1, "the console tried again without a resize");
+        dismissAlert (host);
+    } });
+
+    steps->push_back ({ 400, [&host, &ctx, run]
+    {
+        ctx.expect (host.panelShown ("console") != 1, "the console drew once the alert closed, with no resize");
+        ctx.expect (host.consoleOpenAttempts() == run->attempts + 1, "the console tried again when the alert closed");
+    }, [&host] { return host.modalStackEmpty(); }, "the alert did not close" });
+
+    for (int i = 0; i < 4; ++i)
+        steps->push_back ({ i == 0 ? 0 : 150, [&host, run, size, i]
+        {
+            if (i == 0) run->dragStart = std::chrono::steady_clock::now();
+            host.resizeMainWindow (size[0] - (i % 2 == 0 ? 40 : 80), size[1]);
+        } });
+
+    steps->push_back ({ 100, [&host, &ctx, run]
+    {
+        ctx.expect (host.modalStackEmpty(), "a failed retry raised a second alert");
+        if (host.panelShown ("console") != 1)
+            ctx.expect (host.consoleOpenAttempts() == run->attempts + 2,
+                        "the drag's first second did not make exactly one attempt");
+    } });
+
+    steps->push_back ({ 0, [&host, &ctx, run]
+    {
+        ctx.expect (std::chrono::steady_clock::now() - run->dragStart >= std::chrono::milliseconds (900),
+                    "the console opened sooner than its retry interval allows");
+        ctx.expect (host.consoleOpenAttempts() == run->attempts + 3, "the console did not open on its third attempt");
+        ctx.expect (host.modalStackEmpty(), "the console opened with an alert up");
+    }, [&host] { return consoleUp (host); }, "the console did not open after the drag ended" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 // A track move closes the name being typed on a strip whose track moves, so it
 // cannot land on the track that takes the slot, and the menu the console has up,
 // whose items act on a track by its slot; the shell gets the keyboard back.
@@ -401,6 +483,12 @@ const ScenarioRegistrar nativeConsoleSessionReplace { Scenario {
     "gui.native_console_session_replace", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 60000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleSessionReplace (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleUnavailable { Scenario {
+    "gui.native_console_unavailable", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleUnavailable (host, ctx); }
 } };
 
 const ScenarioRegistrar nativeConsoleTrackMove { Scenario {

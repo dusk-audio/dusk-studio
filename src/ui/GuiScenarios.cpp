@@ -2723,6 +2723,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return owner.consoleView != nullptr ? owner.consoleView->consoleCoverForScenario() : 0.0f;
     }
+    bool failConsoleOpens (int count) override
+    {
+        return owner.consoleView != nullptr && owner.consoleView->failConsoleOpensForScenario (count);
+    }
+    int consoleOpenAttempts() const override
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->consoleOpenAttemptsForScenario() : 0;
+    }
     std::vector<int> consoleControlPoint (const std::string& control) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI

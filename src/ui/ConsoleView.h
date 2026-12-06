@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -173,6 +174,9 @@ public:
     {
         return nativeSurface ? surfaceHost.get() : nullptr;
     }
+    // Closes the native console's window, and its next count opens fail; zero cancels.
+    bool failConsoleOpensForScenario (int count);
+    int consoleOpenAttemptsForScenario() const;
     bool forceCompactForScenario (bool compact) noexcept { return model.forceCompactForScenario (compact); }
     void observeMeterFramesForScenario() const;
     // The native console's tree, null until its window first opened; its model; and
@@ -235,6 +239,7 @@ private:
     float consoleDim() const;
     std::uintptr_t nativeParent() const;
     void consoleUnavailable();
+    void retryConsoleIfDue();
     void dismissMenu();
     bool coveredSinceBuilt() const;
 
@@ -255,6 +260,8 @@ private:
     // surface that hides editors takes the console down with them.
     bool nativeSurface = false;
     platform::NativeEmbeddedParent failedParent;
+    bool retryPending = false;
+    std::chrono::steady_clock::time_point lastRetry {};
     bool menuOpen = false;
     float coverAlpha = 0.0f;
     // The modals already up when this view was built, as for a session loaded under

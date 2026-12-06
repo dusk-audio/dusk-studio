@@ -435,6 +435,25 @@ void ConsoleSurfaceHost::sync()
     open (parent, live);
 }
 
+bool ConsoleSurfaceHost::isOpen() const noexcept
+{
+    return window != nullptr && window->isOpen() && ! closing;
+}
+
+void ConsoleSurfaceHost::retry() noexcept
+{
+    if (! isOpen() && latch.isLatched())
+        latch = platform::EmbeddedChildLatch {};
+}
+
+void ConsoleSurfaceHost::failOpensForScenario (int count)
+{
+    failOpens = count;
+    if (count <= 0 || ! isOpen()) return;
+    closing = true;
+    window->close();
+}
+
 void ConsoleSurfaceHost::tracksMoving (const TrackMovePlan& plan)
 {
     if (surface == nullptr) return;
@@ -479,6 +498,15 @@ void ConsoleSurfaceHost::observeDrawnStateForScenario()
 
 void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbeddedParent& live)
 {
+    ++openAttempts;
+    if (failOpens > 0)
+    {
+        --failOpens;
+        latch.opening (live);
+        latch.openFailed();
+        if (shell.unavailable) shell.unavailable();
+        return;
+    }
     window = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-console", "console", "Console");
     window->setTakesKeyboardOnOpen (false);
     window->setKeepAtBottom (true);

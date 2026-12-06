@@ -169,7 +169,9 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
         hooks.ticked = [this]
         {
             coverAlpha = coverOverConsole();
+            retryConsoleIfDue();
             syncSurface();
+            if (surfaceHost->isOpen()) failedParent = {};
         };
     }
    #endif
@@ -689,8 +691,8 @@ std::uintptr_t ConsoleView::nativeParent() const
     return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
 }
 
-// The surface host retries only on a new parent, so one alert per parent is one per
-// failure.
+// One alert per parent until the console opens again, so the retries a resize makes
+// on the same parent stay quiet.
 void ConsoleView::consoleUnavailable()
 {
     const auto handle = nativeParent();
@@ -702,9 +704,33 @@ void ConsoleView::consoleUnavailable()
     later ([]
     {
         alerts::info ("Console unavailable",
-                      "The console's window could not open on this display, or closed by itself. "
-                      "Dusk Studio tries again the next time the main window is recreated.");
+                      "The console's window could not open. Dusk Studio tries again when you resize the window.");
     });
+}
+
+// A resize sends many geometry changes; a display that cannot carry the window
+// gets one attempt a second, and the last change of a drag still gets one.
+void ConsoleView::retryConsoleIfDue()
+{
+    static constexpr auto kRetryInterval = std::chrono::seconds (1);
+    if (! retryPending) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastRetry < kRetryInterval) return;
+    retryPending = false;
+    lastRetry = now;
+    surfaceHost->retry();
+}
+
+bool ConsoleView::failConsoleOpensForScenario (int count)
+{
+    if (surfaceHost == nullptr) return false;
+    surfaceHost->failOpensForScenario (count);
+    return true;
+}
+
+int ConsoleView::consoleOpenAttemptsForScenario() const
+{
+    return surfaceHost != nullptr ? surfaceHost->openAttemptsForScenario() : 0;
 }
 
 void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
@@ -864,6 +890,7 @@ void ConsoleView::resized()
     }
     masterStrip->setBounds (frames.master.x, frames.master.y, frames.master.w, frames.master.h);
     surfaceProxy.setBounds (getLocalBounds());
+    if (surfaceHost != nullptr && ! surfaceHost->isOpen()) retryPending = true;
 
     // Auto-engage TIMELINE when the strip's vertical space is too short for
     // the fader (EQ + COMP eat fixed pixels), or when the strip width has
