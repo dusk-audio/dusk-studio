@@ -397,6 +397,8 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         style.fontSize = 9.0f;
         const auto r = dw::textButton (ctx, "##io", strip.topLeft (layout.ioConfig), strip.bottomRight (layout.ioConfig),
                                        residue.io.c_str(), false, style);
+        if (strip.scenarioState != nullptr)
+            strip.scenarioState->ioText = residue.io;
         if (r.clicked && strip.frame.interactive) press (StripPress::io);
         strip.note ("io", layout.ioConfig);
     }
@@ -412,6 +414,8 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         const bool on = source.inputMonitor.load (kRelaxed);
         const auto r = dw::textButton (ctx, "##monitor", strip.topLeft (layout.monitor),
                                        strip.bottomRight (layout.monitor), "IN", on, lit);
+        if (strip.scenarioState != nullptr)
+            strip.scenarioState->monitorLit = on;
         if (r.clicked && strip.frame.interactive) sendParameter (strip, Parameter::Kind::inputMonitor, 0, on ? 0.0f : 1.0f);
         strip.note ("monitor", layout.monitor);
     }

@@ -2086,7 +2086,8 @@ console::StripResidue ChannelStripComponent::residueForConsole() const
     const bool native = st.isNativeClapLoaded() || st.isNativeLv2Loaded() || st.isNativeVst3Loaded()
                      || st.isNativeAuLoaded() || st.isNativeMultisampleLoaded() || st.isBuiltinLoaded();
     console::StripResidue residue;
-    residue.io = ioConfigButton.getButtonText().toStdString();
+    if (! mixingMode)
+        residue.io = ioSummary();
     residue.insert = pluginSlotButton.getButtonText().toStdString();
     residue.insertOccupied = insertSlotOccupied();
     residue.insertLed = residue.insertOccupied && ! hardwareInsertUnrouted()
@@ -3745,9 +3746,18 @@ std::string ChannelStripComponent::ioFieldText (ioconfig::Field field) const
 
 std::string ChannelStripComponent::ioSummary() const
 {
-    return ioconfig::summary (track.mode.load (std::memory_order_relaxed),
-                              ioFieldText (ioconfig::Field::input), ioFieldText (ioconfig::Field::inputR),
-                              ioFieldText (ioconfig::Field::midiInput), ioFieldText (ioconfig::Field::midiChannel));
+    const int mode = ioconfig::clampMode (track.mode.load (std::memory_order_relaxed));
+    if (mode == ioconfig::kMidi)
+    {
+        const int input = track.midiInputIndex.load (std::memory_order_relaxed);
+        const auto& devices = engine.getMidiInputDevices();
+        const std::string port = input >= 0 && static_cast<std::size_t> (input) < devices.size()
+            ? devices[static_cast<std::size_t> (input)].name : "None";
+        return ioconfig::summary (mode, {}, {}, port, ioFieldText (ioconfig::Field::midiChannel));
+    }
+    return ioconfig::summary (mode, ioFieldText (ioconfig::Field::input),
+                              mode == ioconfig::kStereo ? ioFieldText (ioconfig::Field::inputR) : std::string {},
+                              {}, {});
 }
 
 void ChannelStripComponent::openIoConfigPopup()

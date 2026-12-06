@@ -86,9 +86,11 @@ struct ConsoleFrame
 struct ChannelDrawnState
 {
     std::string groupLabel, highPassText, lowPassText;
+    std::string ioText;
     int groupMaster = -1;
     bool groupFilled = false;
     bool armLit = false;
+    bool monitorLit = false;
     bool faderEditing = false;
     float faderDb = 0.0f;
 };

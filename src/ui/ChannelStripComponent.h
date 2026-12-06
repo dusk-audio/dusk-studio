@@ -113,6 +113,7 @@ public:
     bool inputSettingsOpenForScenario() const { return ioConfigModal.isOpen(); }
     void loadBuiltinForScenario (const std::string& id) { loadBuiltinForChannel (id); }
     void clickMonitorForScenario() { monitorButton.triggerClick(); }
+    std::string ioSummaryForScenario() const { return ioSummary(); }
     bool instrumentControlsMatchForScenario (int input, bool monitor) const
     {
         return shownTrackMode == (int) Track::Mode::Midi

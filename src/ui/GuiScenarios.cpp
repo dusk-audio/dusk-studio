@@ -413,8 +413,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (usesNativeConsole())
         {
-            const auto* surface = observeScenarioConsoleDraws (owner.consoleView.get());
-            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+            const auto* drawn = drawnState();
             return drawn != nullptr && drawn->armLit;
         }
        #endif
@@ -458,7 +457,8 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     void clickMonitor() override
     {
-        if (auto* component = strip()) component->clickMonitorForScenario();
+        if (usesNativeConsole()) clickDrawnControl (".monitor");
+        else if (auto* component = strip()) component->clickMonitorForScenario();
     }
     void clickAutomationMode() override
     {
@@ -474,12 +474,28 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     bool instrumentControlsMatch (int input, bool monitor) const override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (usesNativeConsole())
+        {
+            const auto* drawn = drawnState();
+            return drawn != nullptr && drawn->monitorLit == monitor
+                && owner.session.track (index).midiInputIndex.load (std::memory_order_relaxed) == input
+                && drawnModeMatches (*drawn, static_cast<int> (Track::Mode::Midi));
+        }
+       #endif
         auto* component = strip();
         return component != nullptr && component->instrumentControlsMatchForScenario (input, monitor);
     }
 
     bool modeControlsMatch (int mode) const override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (usesNativeConsole())
+        {
+            const auto* drawn = drawnState();
+            return drawn != nullptr && drawnModeMatches (*drawn, mode);
+        }
+       #endif
         auto* component = strip();
         return component != nullptr && component->modeControlsMatchForScenario (mode);
     }
@@ -494,6 +510,21 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
     {
         return owner.consoleView != nullptr && owner.consoleView->usesNativeSurfaceForScenario();
     }
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    const console::ChannelDrawnState* drawnState() const
+    {
+        const auto* surface = observeScenarioConsoleDraws (owner.consoleView.get());
+        return surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+    }
+
+    bool drawnModeMatches (const console::ChannelDrawnState& drawn, int mode) const
+    {
+        const auto* component = strip();
+        return component != nullptr && ! drawn.ioText.empty() && drawn.ioText == component->ioSummaryForScenario()
+            && owner.session.track (index).mode.load (std::memory_order_relaxed) == mode;
+    }
+   #endif
 
     bool clickDrawnControl (const char* suffix)
     {
