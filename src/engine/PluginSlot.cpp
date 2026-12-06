@@ -879,9 +879,9 @@ bool PluginSlot::isOffline() const noexcept
     return offlineDescriptor.has_value() || offlineLegacyDescriptionXml.isNotEmpty();
 }
 
-void PluginSlot::setOfflineForCapture (const juce::String& displayName)
+void PluginSlot::setOfflineForCapture (const std::string& displayName)
 {
-    if (displayName.isEmpty())
+    if (displayName.empty())
     {
         offlineDescriptor.reset();
         offlineLegacyDescriptionXml.clear();
@@ -890,7 +890,7 @@ void PluginSlot::setOfflineForCapture (const juce::String& displayName)
         return;
     }
     PluginDescriptor descriptor;
-    descriptor.name = displayName.toStdString();
+    descriptor.name = displayName;
     offlineDescriptor = std::move (descriptor);
     offlineLegacyDescriptionXml.clear();
     offlineStateBase64.clear();

@@ -287,7 +287,7 @@ public:
     // state with a synthetic saved description (so the manual's offline-slot
     // figure can be captured without a real missing-plugin session). Pass an
     // empty string to clear it again. Never called in normal operation.
-    void setOfflineForCapture (const juce::String& displayName);
+    void setOfflineForCapture (const std::string& displayName);
 
    #if defined(DUSKSTUDIO_TESTS)
     // Persistence-only seam: models an instantiated slot whose audio pointer is
