@@ -3,9 +3,8 @@
 Two in-app cases hold a native window open while this driver works on it, each
 writing "ready" into DUSKSTUDIO_A11Y_PROBE_DIR and waiting for "done" there:
 gui.a11y_fixture, a panel whose tree goes out through AccessKit, and
-gui.a11y_console, the native console (DUSKSTUDIO_NATIVE_CONSOLE=1) paged so most
-strips are off the page, whose bus 2 the driver solos and whose automation menu it
-opens with a click. The driver finds the window on the private session's
+gui.a11y_console, the console paged so most strips are off the page, whose bus 2
+the driver solos and whose automation menu it opens with a click. The driver finds the window on the private session's
 accessibility bus and checks the roles, names, values (number and text), Showing
 and focus it reports, then clicks, sets values and moves the focus through AT-SPI
 and reads the results back, under native Wayland and under X11 through Xwayland,
@@ -289,10 +288,6 @@ def run_backend(binary, work, backend, case):
     env = dict(os.environ, DUSKSTUDIO_CONFIG_DIR=str(config), DUSKSTUDIO_MUSIC_DIR=str(music),
                DUSKSTUDIO_RUN_SCENARIOS="gui:" + scenario, DUSKSTUDIO_A11Y_PROBE_DIR=str(probe_dir),
                DUSKSTUDIO_FIXTURE_DIR=str(root / "build-tests") + ":" + str(root / "tests/fixtures"))
-    if case == "console":
-        env["DUSKSTUDIO_NATIVE_CONSOLE"] = "1"
-    else:
-        env.pop("DUSKSTUDIO_NATIVE_CONSOLE", None)
     if backend == "wayland":
         env["DUSKSTUDIO_NATIVE_WAYLAND"] = "1"
     else:

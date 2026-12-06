@@ -5,9 +5,9 @@
 #
 #   bash scripts/regress/console-budget.sh [--app <binary>] [--runs <n>] [--budget <file>]
 #
-# Each run is one launch of gui.native_console_bench with
-# DUSKSTUDIO_NATIVE_CONSOLE=1, on a private Xvfb display wide enough for the
-# full console and the private null PipeWire graph, in a sandboxed profile. The
+# Each run is one launch of gui.native_console_bench, on a private Xvfb display
+# wide enough for the full console and the private null PipeWire graph, in a
+# sandboxed profile. The
 # case plays a tone with a moving level on every track and prints one
 # CONSOLE-BENCH line for each state: every strip at 5120 x 1200 ("full"), one
 # bank of eight at 1920 x 1200 ("bank"), and the full console while a fader is
@@ -36,7 +36,7 @@ CONSOLE_BUDGET_RUNS="${DUSK_CONSOLE_BUDGET_RUNS:-2}"
 console_budget_run() {
     local dir="$1" run="$2" rc=0
     (
-        export XVFB_SCREEN=5200x1400x24 DUSKSTUDIO_NATIVE_CONSOLE=1
+        export XVFB_SCREEN=5200x1400x24
         sandboxed_app_run 240 gui:gui.native_console_bench
     ) >"${dir}/run${run}.log" 2>&1 || rc=$?
     grep '^CONSOLE-BENCH ' "${dir}/run${run}.log" >"${dir}/run${run}.txt" || true

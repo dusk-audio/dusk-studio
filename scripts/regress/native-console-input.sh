@@ -103,7 +103,7 @@ env -i PATH="/usr/local/bin:/usr/bin:/bin" HOME="$HOME_DIR" USER="$(id -un)" LAN
     XDG_STATE_HOME="$HOME_DIR/.local/state" XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1 \
     ${pipewire_dir:+PIPEWIRE_RUNTIME_DIR="$pipewire_dir"} \
     timeout $((120 + 150 * ${#CASES[@]})) python3 -I "$HERE/native_real_input.py" xtest "$APP" "$WORK/x11_real_input" \
-    "$WORK/app" DUSKSTUDIO_NATIVE_CONSOLE=1 "${CASES[@]}"
+    "$WORK/app" "${CASES[@]}"
 rc=$?
 if [[ "$rc" == 0 ]]; then
     keep=0
