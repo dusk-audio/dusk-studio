@@ -1,5 +1,6 @@
 #include "ConsoleView.h"
 
+#include "Alerts.h"
 #include "DimOverlay.h"
 #include "DuskComboBox.h"
 #include "DuskContextMenu.h"
@@ -16,22 +17,14 @@
  #include "imgui/BusEqView.h"
  #include "imgui/DuskPanelWindow.h"
 #else
-namespace duskstudio::console
-{
-class ConsoleSurfaceHost
-{
-public:
-    void sync() {}
-    void tracksMoving (const TrackMovePlan&) {}
-    bool offerKey (const std::string&, std::uint32_t) { return false; }
-};
-} // namespace duskstudio::console
+ #error "The console is a native DAF view: configure with DAF (-DDAF_PATH or ../DAF) and DUSKSTUDIO_ENABLE_NATIVE_UI=ON"
 #endif
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <utility>
 
@@ -200,11 +193,7 @@ console::ShellServices ConsoleView::makeShellServices()
         const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, getLocalBounds()));
         return console::ChildGeometry { g.x, g.y, g.width, g.height, g.scale };
     };
-    shell.nativeParent = [this]
-    {
-        auto* top = getTopLevelComponent();
-        return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
-    };
+    shell.nativeParent = [this] { return nativeParent(); };
     shell.wanted = [this]
     {
         return isShowing() && ! getLocalBounds().isEmpty() && surfaceProxy.isVisible() && ! coveredSinceBuilt();
@@ -244,7 +233,7 @@ console::ShellServices ConsoleView::makeShellServices()
                              });
         });
     };
-    shell.unavailable = [this] { showJuceStrips(); };
+    shell.unavailable = [this] { consoleUnavailable(); };
     return shell;
 }
 
@@ -694,20 +683,28 @@ bool ConsoleView::offerKey (const std::string& description, std::uint32_t charac
     return surfaceHost != nullptr && surfaceHost->offerKey (description, character);
 }
 
-// The native console could not open, or failed on a parent that is still there.
-// The JUCE strips take over for the rest of the run.
-void ConsoleView::showJuceStrips()
+std::uintptr_t ConsoleView::nativeParent() const
 {
-    if (! nativeSurface) return;
-    nativeSurface = false;
-    model.forceCompactForScenario (false);
-    surfaceProxy.setVisible (false);
-    for (auto& bus : busStrips)
-        if (bus != nullptr) bus->setVisible (true);
-    if (masterStrip != nullptr) masterStrip->setVisible (true);
-    updateBankVisibility();
-    resized();
-    repaint();
+    auto* top = getTopLevelComponent();
+    return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
+}
+
+// The surface host retries only on a new parent, so one alert per parent is one per
+// failure.
+void ConsoleView::consoleUnavailable()
+{
+    const auto handle = nativeParent();
+    const auto parent = platform::describeEmbeddedParent (handle);
+    std::fprintf (stderr, "[console] the console's window could not open, or closed by itself, on parent 0x%llx\n",
+                  (unsigned long long) handle);
+    if (failedParent == parent) return;
+    failedParent = parent;
+    later ([]
+    {
+        alerts::info ("Console unavailable",
+                      "The console's window could not open on this display, or closed by itself. "
+                      "Dusk Studio tries again the next time the main window is recreated.");
+    });
 }
 
 void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)

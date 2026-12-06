@@ -15,6 +15,7 @@
 #include "EmbeddedModal.h"
 #include "MasterStripComponent.h"
 #include "MiniTimelineStrip.h"
+#include "NativeEmbeddedParent.h"
 #include "console/ConsoleController.h"
 #include "console/ConsoleEditors.h"
 #include "console/ConsoleModel.h"
@@ -232,7 +233,8 @@ private:
     float coverOverConsole() const;
     // How dark the native console draws itself under what covers it.
     float consoleDim() const;
-    void showJuceStrips();
+    std::uintptr_t nativeParent() const;
+    void consoleUnavailable();
     void dismissMenu();
     bool coveredSinceBuilt() const;
 
@@ -252,6 +254,7 @@ private:
     // The native console. The proxy carries the plug-in editor tag, so a covering
     // surface that hides editors takes the console down with them.
     bool nativeSurface = false;
+    platform::NativeEmbeddedParent failedParent;
     bool menuOpen = false;
     float coverAlpha = 0.0f;
     // The modals already up when this view was built, as for a session loaded under

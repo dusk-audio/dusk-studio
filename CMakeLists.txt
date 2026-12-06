@@ -684,21 +684,32 @@ if(DUSKSTUDIO_PIN_CHECK AND DUSKSTUDIO_PIN_BASH AND NOT CMAKE_HOST_WIN32
     add_dependencies(DuskStudio duskstudio-pin-check)
 endif()
 
-# OFF drops every native view - the notepad and the GUI tower's ported dialogs and
-# panels (DUSKSTUDIO_HAS_NATIVE_UI guards their call sites) - so a configure without
-# the framework checkouts - a test-only tree, say - is still possible. The default follows the checkouts, same as the native LV2
-# host follows its dev libs: a machine without them still configures, while an
-# EXPLICIT -DDUSKSTUDIO_ENABLE_NATIVE_UI=ON with them missing (what CI
-# effectively exercises by passing DAF_PATH) stays a configure error.
+# The console and the GUI tower's ported dialogs and panels are native DAF views, so
+# the app needs the native UI. OFF is for a tree that builds only the tests: it may
+# lack the DAF checkout, and its DuskStudio target leaves the default build. Only
+# such a tree defaults to whether DAF is there; an app tree without DAF fails below,
+# naming what is missing.
 set(DUSKSTUDIO_NATIVE_UI_DEPS_FOUND OFF)
 if(DUSKSTUDIO_DAF_SOURCE_DIR AND EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui.hpp")
     set(DUSKSTUDIO_NATIVE_UI_DEPS_FOUND ON)
 endif()
+set(_duskstudio_native_ui_default ON)
+if(DUSKSTUDIO_BUILD_TESTS)
+    set(_duskstudio_native_ui_default ${DUSKSTUDIO_NATIVE_UI_DEPS_FOUND})
+endif()
 option(DUSKSTUDIO_ENABLE_NATIVE_UI
-       "Build the native DAF/DGL + Dear ImGui views (notepad, dialogs and panels)"
-       ${DUSKSTUDIO_NATIVE_UI_DEPS_FOUND})
-if(NOT DUSKSTUDIO_ENABLE_NATIVE_UI AND NOT DUSKSTUDIO_NATIVE_UI_DEPS_FOUND)
-    message(STATUS "Native UI: DAF / DAF widgets not found - disabled")
+       "Build the native DAF/DGL + Dear ImGui views (console, notepad, dialogs and panels)"
+       ${_duskstudio_native_ui_default})
+if(NOT DUSKSTUDIO_ENABLE_NATIVE_UI)
+    if(NOT DUSKSTUDIO_BUILD_TESTS)
+        message(FATAL_ERROR
+            "Dusk Studio's console is a native DAF view, so the app cannot build with "
+            "-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF. Configure with it ON and DAF from "
+            "-DDAF_PATH=/path/to/DAF or a clone at ../DAF, or add "
+            "-DDUSKSTUDIO_BUILD_TESTS=ON for a tree that builds only the tests.")
+    endif()
+    set_target_properties(DuskStudio PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    message(STATUS "Native UI: off - this tree builds the tests; the DuskStudio target is left out of the default build")
 endif()
 
 if(DUSKSTUDIO_ENABLE_NATIVE_UI OR DUSKSTUDIO_BUILD_TESTS)
@@ -739,15 +750,19 @@ endif()
 if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     if(NOT DUSKSTUDIO_DAF_SOURCE_DIR)
         message(FATAL_ERROR
-            "DAF is required for the native UI. Set -DDAF_PATH=/path/to/DAF, "
-            "clone it to ../DAF, initialise external/DAF, or configure with "
-            "-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF.")
+            "Dusk Studio's console needs DAF, and no DAF checkout was found: "
+            "-DDAF_PATH is not set and neither ../DAF nor external/DAF holds one. "
+            "Set -DDAF_PATH=/path/to/DAF, clone DAF to ../DAF, or initialise "
+            "external/DAF. A tree that builds only the tests can instead configure "
+            "with -DDUSKSTUDIO_BUILD_TESTS=ON -DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF.")
     endif()
     if(NOT EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui.hpp")
         message(FATAL_ERROR
-            "DAF's widgets/ tree is required for the native UI. Set "
-            "-DDAF_PATH=/path/to/DAF, or configure with "
-            "-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF.")
+            "Dusk Studio's console needs DAF's widgets/ tree, and the DAF at "
+            "${DUSKSTUDIO_DAF_SOURCE_DIR} has no widgets/imgui/DearImGui.hpp. "
+            "Set -DDAF_PATH to a full DAF checkout or update ../DAF. A tree that "
+            "builds only the tests can instead configure with "
+            "-DDUSKSTUDIO_BUILD_TESTS=ON -DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF.")
     endif()
 
     message(STATUS "Using DAF from: ${DUSKSTUDIO_DAF_SOURCE_DIR}")

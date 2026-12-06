@@ -145,7 +145,7 @@ void snapshotComponent (juce::Component* c, const juce::File& outDir,
 bool wantsX11ConsoleCapture()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI && defined (__linux__)
-    return console::nativeConsoleRequested() && ! platform::hasUsableWaylandDisplay();
+    return ! platform::hasUsableWaylandDisplay();
    #else
     return false;
    #endif
