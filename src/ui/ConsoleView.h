@@ -144,8 +144,10 @@ public:
 
     // The module editors over the console, the JUCE one's included: Escape closes
     // the top one, and a modal or a new session closes them all.
+    bool openEditor (console::EditorRef editor) { return editors.open (editor); }
     bool toggleEditor (console::EditorRef editor) { return editors.toggle (editor); }
     bool editorOpen (console::EditorRef editor) const { return editors.isOpen (editor); }
+    void closeEditor (console::EditorRef editor) { editors.close (editor); }
     bool closeTopEditor() { return editors.closeTopEditor(); }
     void closeAllEditors() { editors.closeAll(); }
     // Before a session load or a template apply builds this view again: the editors

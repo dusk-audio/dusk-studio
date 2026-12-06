@@ -1245,6 +1245,7 @@ std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioCont
     const auto restore = ctx.tempDir() / "restore.json";
     if (! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
+    ctx.cleanup (host.preserveKeyboardFocus());
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     const bool originalCompact = host.setStripCompact (0, true);
     ctx.cleanup ([&host, &session, originalDir, originalStage, restore, originalCompact]
@@ -1293,10 +1294,15 @@ std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioCont
             for (const bool label : { false, true })
             {
                 steps->push_back ({ 200, [&host, &ctx, module, label]
-                { ctx.expect (host.clickStripModule (0, module, label, true), "module right-click failed"); } });
-                steps->push_back ({ 200, [&host, &ctx, module]
-                { ctx.expect (host.clickContextMenuItem (module == 2 ? "Open AUX editor..." : "Open editor..."),
-                              "section menu did not offer its editor"); } });
+                { ctx.expect (host.clickStripModule (0, module, label, true), "module right-click failed"); },
+                    [&host, module] { return ! host.stripModuleEditorOpen (0, module) && host.consoleCover() <= 0.0f; },
+                    "the section editor did not close", {}, kSettleBoundMs });
+                const auto* item = module == 2 ? "Open AUX editor..." : "Open editor...";
+                steps->push_back ({ 0, [&host, &ctx, item]
+                { ctx.expect (host.clickContextMenuItem (item), "section menu did not take its editor click"); },
+                    [&host, item] { return host.panelFrames ("context-menu").value_or (2) >= 2
+                        && host.contextMenuItemEnabled (item); },
+                    "section menu did not offer its editor", {}, kSettleBoundMs });
                 steps->push_back ({ 500, [&host, &ctx, module]
                 {
                     ctx.expect (host.stripModuleEditorOpen (0, module), "section menu did not open its editor");
@@ -1330,6 +1336,7 @@ std::optional<ScenarioResult> runEditorTitleNamesStrip (GuiHost& host, ScenarioC
     const auto restore = ctx.tempDir() / "restore.json";
     if (! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
+    ctx.cleanup (host.preserveKeyboardFocus());
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     const bool originalCompact = host.setStripCompact (0, true);
     ctx.cleanup ([&host, &session, originalDir, originalStage, restore, originalCompact]
@@ -1391,7 +1398,8 @@ std::optional<ScenarioResult> runEditorTitleNamesStrip (GuiHost& host, ScenarioC
     steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.clickStripModule (0, 0, true, false), "the EQ label could not reopen its editor");
-    }, [&host] { return ! host.stripModuleEditorOpen (0, 0); }, "Escape left the EQ editor open" });
+    }, [&host] { return ! host.stripModuleEditorOpen (0, 0) && host.consoleCover() <= 0.0f; },
+        "Escape left the EQ editor or its cover open", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, shows]
     {
         shows ("eq_type", 0.0f);

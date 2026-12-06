@@ -391,6 +391,7 @@ std::shared_ptr<CaseState> prepare (GuiHost& host, ScenarioContext& ctx, const c
         || ! ctx.expect (SessionSerializer::save (ctx.session(), state->restore), "could not save the original session")) return {};
     const auto blank = std::make_unique<Session>();
     if (! ctx.expect (SessionSerializer::save (*blank, state->blank), "could not save a blank session")) return {};
+    ctx.cleanup (host.preserveKeyboardFocus());
     keepStage (host, ctx);
     // The shared catalog outlives its transport; retain it only within this fixture's lifetime.
     ctx.cleanup ([&ctx, state]
@@ -528,8 +529,16 @@ void pushStart (std::vector<Step>& steps, GuiHost& host, ScenarioContext& ctx, c
         host.switchToStage (GuiHost::Stage::Mixing);
         host.captureSfzSources (kStripIndex, true);
         ctx.expect (! ctx.engine().getChannelStrip (kStripIndex).isNativeMultisampleLoaded(), "blank strip retained an instrument");
-        ctx.expect (host.clickInsert (kStripIndex), "empty strip insert chooser was not reachable");
+        if (host.consoleBank() != 0)
+            ctx.expect (host.pressKey ("1", '1'), "the blank session could not show its first console page");
     }, [&ctx] { return ! ctx.engine().getSfzLibrary().snapshot().busy; }, "SFZ service initialization did not finish" });
+    steps.push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickInsert (kStripIndex), "empty strip insert chooser was not reachable"); }, [&host]
+    {
+        const int console = host.panelShown ("console");
+        return host.consolePageMatches (0) && ! host.insertPoint (kStripIndex).empty()
+            && (console < 0 || (console == 1 && host.panelFrames ("console").value_or (0) >= 2));
+    }, "the blank session did not draw its first insert", {}, kSettleBoundMs });
     steps.push_back ({ 0, [] {}, [&host] { return host.clickModalButton ("SFZ Manager..."); },
                       "insert chooser did not offer SFZ Manager", {}, kSettleBoundMs });
     steps.push_back ({ 0, [] {}, [&host] { return host.sfzLibraryOpen (kStripIndex); },

@@ -87,6 +87,9 @@ template <typename Result, typename Parameter, typename... Rest>
 struct FirstParameter<Result (*) (Parameter&, Rest...)> { using Type = Parameter; };
 using Knob = FirstParameter<decltype (&faderYForDb)>::Type;
 
+constexpr std::array kStripModuleEditors { console::EditorKind::channelEq, console::EditorKind::channelComp,
+                                           console::EditorKind::channelSends };
+
 struct ScenarioInputScope
 {
     explicit ScenarioInputScope (bool& value) : flag (value), previous (std::exchange (value, true)) {}
@@ -731,6 +734,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool openSfzLibrary (int track) override
     {
+        if (nativeConsoleActive()) return owner.consoleView->openEditor ({ console::EditorKind::sfzLibrary, track });
         auto* strip = owner.consoleView->getStripComponent (track);
         if (strip == nullptr) return false;
         strip->openSfzLibrary();
@@ -738,10 +742,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     void closeSfzLibrary (int track) override
     {
-        if (auto* strip = owner.consoleView->getStripComponent (track)) strip->closeSfzLibrary();
+        if (nativeConsoleActive()) owner.consoleView->closeEditor ({ console::EditorKind::sfzLibrary, track });
+        else if (auto* strip = owner.consoleView->getStripComponent (track)) strip->closeSfzLibrary();
     }
     bool sfzLibraryOpen (int track) const override
     {
+        if (nativeConsoleActive()) return owner.consoleView->editorOpen ({ console::EditorKind::sfzLibrary, track });
         auto* strip = owner.consoleView->getStripComponent (track);
         return strip != nullptr && strip->isSfzLibraryOpen();
     }
@@ -2564,6 +2570,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool stripModuleEditorOpen (int track, int module) const override
     {
+        if (nativeConsoleActive())
+            return module >= 0 && module < static_cast<int> (kStripModuleEditors.size())
+                && owner.consoleView->editorOpen ({ kStripModuleEditors[static_cast<std::size_t> (module)], track });
         auto* strip = owner.consoleView->getStripComponent (track);
         return strip != nullptr && strip->moduleEditorOpenForScenario (module);
     }
@@ -2589,7 +2598,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     void closeStripModuleEditors (int track) override
     {
-        if (auto* strip = owner.consoleView->getStripComponent (track))
+        if (nativeConsoleActive())
+        {
+            for (const auto kind : kStripModuleEditors)
+                owner.consoleView->closeEditor ({ kind, track });
+        }
+        else if (auto* strip = owner.consoleView->getStripComponent (track))
             strip->closeModuleEditorsForScenario();
     }
     bool inputStripPanel (int track, const std::string& input) override
@@ -2637,7 +2651,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     void closeMasterTape() override
     {
-        if (auto* master = owner.consoleView->getMasterStripComponent())
+        if (nativeConsoleActive()) owner.consoleView->closeEditor ({ console::EditorKind::masterTape, 0 });
+        else if (auto* master = owner.consoleView->getMasterStripComponent())
             master->closeTapeEditor();
     }
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -2704,9 +2719,24 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return false;
        #endif
     }
+    static std::optional<console::EditorRef> compEditorRef (StripKind kind, int index)
+    {
+        if (kind == StripKind::Channel && index >= 0 && index < Session::kNumTracks)
+            return console::EditorRef { console::EditorKind::channelComp, index };
+        if (kind == StripKind::Bus && index >= 0 && index < Session::kNumBuses)
+            return console::EditorRef { console::EditorKind::busComp, index };
+        if (kind == StripKind::Master)
+            return console::EditorRef { console::EditorKind::masterComp, 0 };
+        return std::nullopt;
+    }
     bool openCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return false;
+        if (nativeConsoleActive())
+        {
+            const auto editor = compEditorRef (kind, index);
+            return editor && owner.consoleView->openEditor (*editor);
+        }
         switch (kind)
         {
             case StripKind::Channel:
@@ -2775,6 +2805,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void closeCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return;
+        if (nativeConsoleActive())
+        {
+            if (const auto editor = compEditorRef (kind, index)) owner.consoleView->closeEditor (*editor);
+            return;
+        }
         switch (kind)
         {
             case StripKind::Channel:
