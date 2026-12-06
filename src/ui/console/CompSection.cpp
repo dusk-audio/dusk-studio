@@ -715,8 +715,9 @@ void drawColumn (Strip& strip, const Face& face, ColumnGesture& gesture)
     const auto pen = penFor (strip);
     const Box meter (face.meter);
     const bool captioned = meter.h >= 60.0f;
-    auto b = meter.reduced (1.0f);
-    if (captioned) b.removeFromTop (10.0f);
+    auto hit = face.meter.reduced (1);
+    if (captioned) hit.removeFromTop (10);
+    const Box b (hit);
     const float gap = std::max (1.0f, b.w * 0.04f);
     const float handleWidth = std::clamp (b.w * 0.38f, 10.0f, 18.0f);
     auto bar = b;
@@ -810,6 +811,7 @@ void drawColumn (Strip& strip, const Face& face, ColumnGesture& gesture)
                 strip.menuShown = true;
         }
     }
+    strip.note ("gr.handle", hit);
     strip.note ("gr", face.meter);
 }
 

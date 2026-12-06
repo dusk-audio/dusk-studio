@@ -591,21 +591,30 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             const auto mods = frameworkModifiers ((modifiers & scenarioShift) != 0,
                                                   command && ! commandIsSuper(),
                                                   command && commandIsSuper(), false);
-            MotionEvent motion;
-            motion.mod = mods;
-            motion.pos = { point.x, point.y };
-            motion.absolutePos = motion.pos;
-            onMotion (motion);
+            movePointerForScenario (point, mods);
             MouseEvent button;
             if (pressed)
                 heldButton = (modifiers & scenarioRightButton) != 0 ? DGL::kMouseButtonRight
                                                                      : DGL::kMouseButtonLeft;
             button.button = heldButton;
             button.mod = mods;
-            button.pos = motion.pos;
-            button.absolutePos = motion.pos;
+            button.pos = { point.x, point.y };
+            button.absolutePos = button.pos;
             button.press = pressed;
             onMouse (button);
+        }
+
+        bool dragForScenario (ImVec2 point, int pixelsUp)
+        {
+            if (scenarioDrag || releasePending || owner.coverDim() > 0.0f
+                || point.x < 0.0f || point.x >= static_cast<float> (getWidth())
+                || point.y < 0.0f || point.y >= static_cast<float> (getHeight()))
+                return false;
+
+            getWindow().focus();
+            scenarioDrag = ScenarioDrag { { point.x, point.y - static_cast<float> (pixelsUp) } };
+            pointerForScenario (point, true, 0);
+            return true;
         }
 
         void scrollForScenario (double wheel)
@@ -705,6 +714,15 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         // A hidden panel draws no frame, so the input it had is not waited for.
         void forgetScenarioInput()
         {
+            if (std::exchange (scenarioDrag, std::nullopt) && imguiContext != nullptr)
+            {
+                auto& queue = imguiContext->InputEventsQueue;
+                for (int i = queue.Size - 1; i >= 0; --i)
+                    if (queue[i].Type == ImGuiInputEventType_MouseButton
+                        && queue[i].MouseButton.Button == ImGuiMouseButton_Left)
+                        queue.erase (queue.Data + i);
+                imguiContext->IO.ClearInputMouse();
+            }
             if (quietFrames < kSettledFrames)
                 --panelsWithUnseenScenarioInput;
             quietFrames = kSettledFrames;
@@ -869,19 +887,17 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             if (const auto point = std::exchange (releasePending, std::nullopt))
             {
                 // Native focus can move the pointer between a scenario's press and release.
-                MotionEvent motion;
-                motion.pos = { point->x, point->y };
-                motion.absolutePos = motion.pos;
-                onMotion (motion);
+                movePointerForScenario (*point);
                 MouseEvent release;
                 release.button = DGL::kMouseButtonLeft;
-                release.pos = motion.pos;
-                release.absolutePos = motion.pos;
+                release.pos = { point->x, point->y };
+                release.absolutePos = release.pos;
                 onMouse (release);
             }
+            advanceScenarioDrag();
             if (quietFrames < kSettledFrames)
             {
-                if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0
+                if (scenarioDrag || ImGui::GetCurrentContext()->InputEventsQueue.Size > 0
                     || (owner.view != nullptr && ! owner.view->inputSettledForScenario()))
                     quietFrames = 0;
                 else if (++quietFrames == kSettledFrames)
@@ -1030,9 +1046,49 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             onCharacterInput (input);
         }
 
+        void movePointerForScenario (ImVec2 point, unsigned int modifiers = 0)
+        {
+            MotionEvent motion;
+            motion.mod = modifiers;
+            motion.pos = { point.x, point.y };
+            motion.absolutePos = motion.pos;
+            onMotion (motion);
+        }
+
+        // Let the widget consume the press and motion on separate frames before
+        // releasing, so a drawn control sees the movement while it is held.
+        void advanceScenarioDrag()
+        {
+            if (! scenarioDrag || ImGui::GetCurrentContext()->InputEventsQueue.Size > 0)
+                return;
+            if (scenarioDrag->next == DragPhase::settle || ! ImGui::IsMouseDown (ImGuiMouseButton_Left))
+            {
+                scenarioDrag.reset();
+                return;
+            }
+            if (scenarioDrag->next == DragPhase::move)
+            {
+                scenarioDrag->next = DragPhase::release;
+                movePointerForScenario (scenarioDrag->target);
+            }
+            else
+            {
+                scenarioDrag->next = DragPhase::settle;
+                pointerForScenario (scenarioDrag->target, false, 0);
+            }
+        }
+
+        enum class DragPhase { move, release, settle };
+        struct ScenarioDrag
+        {
+            ImVec2 target;
+            DragPhase next = DragPhase::move;
+        };
+
         Impl& owner;
         bool keyboardFocused = false;
         std::optional<ImVec2> releasePending;
+        std::optional<ScenarioDrag> scenarioDrag;
         int quietFrames = kSettledFrames;
         bool holdNextFrame = false;
         std::chrono::steady_clock::time_point unseenSince;
@@ -1676,6 +1732,12 @@ bool DuskPanelWindow::doubleClickControlForScenario (const std::string& control)
     if (auto* window = impl->host.window()) window->focus();
     impl->panelWidget->doubleClickForScenario (point);
     return true;
+}
+bool DuskPanelWindow::dragControlForScenario (const std::string& control, int pixelsUp)
+{
+    if (! isShown() || ! takesPointerForScenario()) return false;
+    const auto point = controlAtForScenario (control);
+    return point && impl->panelWidget->dragForScenario (*point, pixelsUp);
 }
 bool DuskPanelWindow::inputForScenario (const std::string& input)
 {

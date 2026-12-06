@@ -2772,13 +2772,45 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         auto* master = kind == StripKind::Master ? console->getMasterStripComponent() : nullptr;
         return master != nullptr && centre (master, master->compControlAreaForScenario (control));
     }
+    static std::string drawnCompControl (StripKind kind, int index, const std::string& control)
+    {
+        std::string prefix;
+        if (kind == StripKind::Channel && index >= 0 && index < Session::kNumTracks)
+            prefix = "track." + std::to_string (index);
+        else if (kind == StripKind::Bus && index >= 0 && index < Session::kNumBuses)
+            prefix = "bus." + std::to_string (index);
+        else if (kind == StripKind::Master && index == 0)
+            prefix = "master";
+        else
+            return {};
+
+        static constexpr std::pair<std::string_view, std::string_view> controls[] {
+            { "handle", ".gr.handle" }, { "opto_gain", ".comp.optoGain" }, { "opto_limit", ".comp.limit" },
+            { "fet_attack", ".comp.fetAttack" }, { "vca_output", ".comp.vcaOutput" }, { "bus_attack", ".comp.attack" },
+            { "bus_release", ".comp.release" }, { "bus_makeup", ".comp.makeup" }, { "bus_ratio", ".comp.ratio" },
+        };
+        for (const auto& [symbol, id] : controls)
+            if (symbol == control) return prefix.append (id);
+        return {};
+    }
+
     bool dragStripComp (StripKind kind, int index, const std::string& control, int pixels) override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto id = drawnCompControl (kind, index, control);
+            auto* window = consolePointerWindow (id);
+            return window != nullptr && window->dragControlForScenario (id, pixels);
+        }
+       #endif
         float x = 0.0f, y = 0.0f;
         return stripCompPoint (kind, index, control, x, y) && dragAt (x, y, x, y - (float) pixels);
     }
     bool clickStripComp (StripKind kind, int index, const std::string& control, int clicks) override
     {
+        if (nativeConsoleActive())
+            return clickConsoleControl (drawnCompControl (kind, index, control), clicks, false);
         float x = 0.0f, y = 0.0f;
         return stripCompPoint (kind, index, control, x, y) && clickAt (x, y, clicks);
     }

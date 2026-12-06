@@ -367,6 +367,8 @@ public:
     std::optional<ImVec4> controlRectForScenario (const std::string& control) const;
     // Two clicks the view reads as a double-click at any frame rate.
     bool doubleClickControlForScenario (const std::string& control);
+    // Queues a drag from the control's drawn centre. Positive window pixels move up.
+    bool dragControlForScenario (const std::string& control, int pixelsUp);
     // "scroll-down", "focus-out", "hover" or "shift + hover" (the pointer moving over the
     // middle), or a key as parseKeyDescription reads it.
     bool inputForScenario (const std::string& input);

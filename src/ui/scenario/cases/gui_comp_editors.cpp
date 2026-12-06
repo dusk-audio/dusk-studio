@@ -495,27 +495,26 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
 
     // One knob a mode on the face, then every other value as the editor, MIDI
     // or a loaded session leaves it.
-    const auto moved = [&host, &ctx, &strip] (CompParamId id)
-    {
-        ctx.expect (host.dragStripComp (Kind::Channel, kStripIndex, symbolOf (id), 60),
-                    "the strip's " + symbolOf (id) + " knob is not on screen");
-        ctx.expect (std::abs (strip.comp.get (id) - compParamSpec (id).hostDefault) > 1.0e-6f,
-                    "a drag on the strip's " + symbolOf (id) + " knob left it at its default");
-    };
+    struct Move { CompParamId id; std::optional<int> nextMode; };
+    const Move moves[] { { CompParamId::OptoGain, 2 }, { CompParamId::VcaOutput, 1 },
+                         { CompParamId::FetAttack, std::nullopt } };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 300, [moved, &strip]
+    for (const auto move : moves)
     {
-        moved (CompParamId::OptoGain);
-        strip.compMode.store (2);
-    } });
-    steps->push_back ({ 300, [moved, &strip]
+        steps->push_back ({ 300, [&host, &ctx, move]
+        {
+            ctx.expect (host.dragStripComp (Kind::Channel, kStripIndex, symbolOf (move.id), 60),
+                        "the strip's " + symbolOf (move.id) + " knob is not on screen");
+        } });
+        steps->push_back ({ 0, [&ctx, &strip, move]
+        {
+            ctx.expect (std::abs (strip.comp.get (move.id) - compParamSpec (move.id).hostDefault) > 1.0e-6f,
+                        "a drag on the strip's " + symbolOf (move.id) + " knob left it at its default");
+            if (move.nextMode) strip.compMode.store (*move.nextMode);
+        } });
+    }
+    steps->push_back ({ 0, [&host, &ctx, &strip]
     {
-        moved (CompParamId::VcaOutput);
-        strip.compMode.store (1);
-    } });
-    steps->push_back ({ 300, [&host, &ctx, &strip, moved]
-    {
-        moved (CompParamId::FetAttack);
         CompParams faceMoves;
         faceMoves.copyFrom (strip.comp);
         moveEveryStripValue (strip.comp);
@@ -525,8 +524,10 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
                     "the strip is not an engaged FET strip with its mode picked before the reset");
         ctx.expect (host.clickStripModule (kStripIndex, 1, true, true), "the strip's COMP header took no right-click");
     } });
+    const auto resetReady = [&host]
+    { return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled ("Reset comp"); };
     steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickContextMenuItem ("Reset comp"), "the COMP menu has no Reset comp"); },
-        [&host] { return ! host.contextMenuItems().empty(); }, "the COMP menu did not open" });
+        resetReady, "the COMP menu did not open" });
     steps->push_back ({ 300, [&host, &ctx, &strip]
     {
         expectStripDefaults (ctx, strip.comp, "Reset comp on an engaged FET strip");
@@ -544,7 +545,7 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (host.clickStripModule (kStripIndex, 1, true, true), "the strip's COMP header took no second right-click"); } });
     steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickContextMenuItem ("Reset comp"), "the COMP menu has no Reset comp"); },
-        [&host] { return ! host.contextMenuItems().empty(); }, "the COMP menu did not open again" });
+        resetReady, "the COMP menu did not open again" });
     steps->push_back ({ 300, [&ctx, &strip]
     {
         expectStripDefaults (ctx, strip.comp, "Reset comp on a bypassed VCA strip");
@@ -720,7 +721,18 @@ std::optional<ScenarioResult> runCompBusMasterFace (GuiHost& host, ScenarioConte
     auto steps = std::make_shared<std::vector<Step>>();
     for (const auto& face : faces)
     {
-        for (const auto id : { CompParamId::BusRatio, CompParamId::BusAttack, CompParamId::BusRelease, CompParamId::BusMakeup })
+        steps->push_back ({ 300, [&host, &ctx, face]
+        {
+            ctx.expect (host.clickStripComp (face.kind, face.index, symbolOf (CompParamId::BusRatio), 1),
+                        std::string ("the ") + face.name + "'s ratio bank is not on screen");
+        } });
+        steps->push_back ({ 100, [&ctx, face]
+        {
+            ctx.expect (std::abs (face.comp->get (CompParamId::BusRatio) - 1.0f) < 1.0e-6f,
+                        std::string ("the ") + face.name + "'s middle ratio key did not select 4:1");
+            ctx.expect (! face.engaged->load(), std::string ("selecting 4:1 on the ") + face.name + " engaged the compressor");
+        } });
+        for (const auto id : { CompParamId::BusAttack, CompParamId::BusRelease, CompParamId::BusMakeup })
         {
             const auto before = std::make_shared<float> (0.0f);
             steps->push_back ({ 300, [&host, &ctx, face, id, before]
