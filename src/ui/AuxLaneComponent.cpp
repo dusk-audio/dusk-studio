@@ -190,7 +190,7 @@ void AuxLaneComponent::detachColumns()
 std::vector<int> AuxLaneComponent::returnPointForScenario (const std::string& control) const
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    auto* top = getTopLevelComponent();
+    juce::Component* top = getTopLevelComponent();
     if (top == nullptr || returnBody == nullptr || ! returnBody->isShowing() || returnBody->nativeWindow() == nullptr)
         return {};
     const auto split = control.find ('@');
@@ -207,7 +207,7 @@ std::vector<int> AuxLaneComponent::returnPointForScenario (const std::string& co
     const bool upward = r == &laid.fader;
     const int x = upward ? r->x + r->w / 2 : r->x + (int) std::lround (r->w * along);
     const int y = upward ? r->bottom() - (int) std::lround (r->h * along) : r->y + r->h / 2;
-    const auto at = top->getLocalPoint (returnBody.get(), returnBody->getLocalBounds().getTopLeft().translated (x, y));
+    const juce::Point<int> at = top->getLocalPoint (returnBody.get(), returnBody->getLocalBounds().getTopLeft().translated (x, y));
     return { at.x, at.y };
    #else
     (void) control;
@@ -287,10 +287,10 @@ std::array<int, 2> AuxLaneComponent::metersDrawnForScenario (int track) const
 std::array<int, 4> AuxLaneComponent::stripMeterBoundsForScenario() const
 {
     const auto meter = returnController->layout().meter;
-    const auto column = getStripArea();
-    const auto inLane = column.withPosition (column.getX() + meter.x, column.getY() + meter.y).withSize (meter.w, meter.h);
+    const juce::Rectangle<int> column = getStripArea();
+    const juce::Rectangle<int> inLane = column.withPosition (column.getX() + meter.x, column.getY() + meter.y).withSize (meter.w, meter.h);
     const auto* top = getTopLevelComponent();
-    const auto r = top != nullptr ? top->getLocalArea (this, inLane) : inLane;
+    const juce::Rectangle<int> r = top != nullptr ? top->getLocalArea (this, inLane) : inLane;
     return { r.getX(), r.getY(), r.getWidth(), r.getHeight() };
 }
 
@@ -1928,7 +1928,7 @@ std::vector<int> AuxLaneComponent::hardwareInsertPointForScenario (int slotIdx, 
     if (slotIdx < 0 || slotIdx >= AuxLaneParams::kMaxLanePlugins)
         return {};
     const auto& ui = slots[(size_t) slotIdx];
-    auto* top = getTopLevelComponent();
+    juce::Component* top = getTopLevelComponent();
     auto* body = ui.hwInsertBody.get();
     if (top == nullptr || ui.hwInsertPanel == nullptr || body == nullptr || ! body->isShowing()
         || body->nativeWindow() == nullptr)
@@ -1940,7 +1940,7 @@ std::vector<int> AuxLaneComponent::hardwareInsertPointForScenario (int slotIdx, 
     const auto target = named.has_value() ? laid.area (*named) : std::nullopt;
     if (! target.has_value())
         return {};
-    const auto at = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
+    const juce::Point<int> at = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
                                                   .translated (target->x + (int) std::lround (target->width * across),
                                                                target->y + target->height / 2));
     return { at.x, at.y };

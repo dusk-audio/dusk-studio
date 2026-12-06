@@ -363,8 +363,8 @@ void openFileChooser (PluginSlot& slot,
                 if (onChange) onChange();
                 return;
             }
-            const auto error = "No plugin descriptions found in " + file.getFullPathName();
-            if (auto* parent = parentForLifetime.getComponent())
+            const juce::String error = "No plugin descriptions found in " + file.getFullPathName();
+            if (juce::Component* parent = parentForLifetime.getComponent())
                 showDuskAlert (*parent->getTopLevelComponent(), "Plugin load failed", error);
             else
                 showLoadFailureAlertFallback (error);
@@ -552,22 +552,22 @@ const Model* shownPickerForScenario()
 std::vector<int> pickerPointForScenario (const std::string& control)
 {
     auto* body = pickerBody();
-    auto* top = body != nullptr ? body->getTopLevelComponent() : nullptr;
+    juce::Component* top = body != nullptr ? body->getTopLevelComponent() : nullptr;
     const auto& shown = shownPicker();
     if (top == nullptr || shown == nullptr || ! body->isShowing() || body->nativeWindow() == nullptr)
         return {};
     const auto area = shown->model->controlArea (control);
     if (! area.has_value())
         return {};
-    const auto point = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
+    const juce::Point<int> point = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
                                                     .translated (area->x + area->width / 2, area->y + area->height / 2));
     return { point.x, point.y };
 }
 
 bool openStandInPicker (std::vector<PluginDescriptor> rows)
 {
-    auto* shell = EmbeddedModal::focusRestoreTarget().getComponent();
-    auto* top = shell != nullptr ? shell->getTopLevelComponent() : nullptr;
+    juce::Component* shell = EmbeddedModal::focusRestoreTarget().getComponent();
+    juce::Component* top = shell != nullptr ? shell->getTopLevelComponent() : nullptr;
     if (top == nullptr)
         return false;
     auto body = pickerBodyFor (std::move (rows), PluginKind::Effects, {});

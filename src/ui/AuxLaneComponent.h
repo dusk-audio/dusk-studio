@@ -81,7 +81,7 @@ public:
     std::string autoModeLabelForScenario() const;
     bool faderEnabledForScenario() const;
     // The centre of the slot's header button, in the lane.
-    auto insertPointForScenario() const { return slots[0].openOrAddButton.getBounds().getCentre(); }
+    juce::Point<int> insertPointForScenario() const { return slots[0].openOrAddButton.getBounds().getCentre(); }
     std::vector<double> returnRangeForScenario() const;
     // The log tags of the return strip's and the Sources panel's native windows.
     std::string returnPanelTag() const;

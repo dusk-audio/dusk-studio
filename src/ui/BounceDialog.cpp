@@ -166,7 +166,7 @@ void BounceDialog::paint (juce::Graphics& g)
 
 void BounceDialog::copyPath()
 {
-    const auto full = renderMode == BounceEngine::Mode::Stems
+    const juce::String full = renderMode == BounceEngine::Mode::Stems
                         ? outputFile.getParentDirectory().getFullPathName()
                         : outputFile.getFullPathName();
     juce::SystemClipboard::copyTextToClipboard (full);
@@ -195,14 +195,14 @@ void BounceDialog::present()
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (renderMode != BounceEngine::Mode::MasteringChain || window != nullptr || ! *alive)
         return;
-    auto* top = getTopLevelComponent();
+    juce::Component* top = getTopLevelComponent();
     const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : 0;
     if (parent == 0)
         return;
 
     const auto geometry = [this]
     {
-        auto* shell = getTopLevelComponent();
+        juce::Component* shell = getTopLevelComponent();
         if (shell == nullptr || ! isShowing())
             return imgui::DuskPanelWindow::Geometry {};
         const auto child = embedscale::childGeometryFor (*shell, shell->getLocalArea (this, getLocalBounds()));

@@ -37,16 +37,16 @@ void NativeChildHost::forwardKeyToShell (const std::string& description)
 {
     // The shell matches '?', '.' and the zoom keys on the character they type,
     // which a description does not carry.
-    auto key = juce::KeyPress::createFromDescription (description);
+    juce::KeyPress key = juce::KeyPress::createFromDescription (description);
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (const auto chord = imgui::parseKeyDescription (description))
         key = { key.getKeyCode(), key.getModifiers(),
-                static_cast<decltype (key.getTextCharacter())> (imgui::shellKeyText (*chord)) };
+                static_cast<juce::juce_wchar> (imgui::shellKeyText (*chord)) };
    #endif
     dusk::callAsync ([this, guard = std::weak_ptr<char> (alive), key]
     {
         if (guard.expired() || ! isShowing() || PluginEditorHider::hasActiveSurface()) return;
-        if (auto* shell = getParentComponent())
+        if (juce::Component* shell = getParentComponent())
             shell->keyPressed (key);
     });
 }
@@ -56,12 +56,12 @@ void NativeChildHost::returnFocusToShell()
     dusk::callAsync ([this, guard = std::weak_ptr<char> (alive)]
     {
         if (guard.expired() || ! isShowing() || PluginEditorHider::hasActiveSurface()) return;
-        if (auto* peer = getPeer())
+        if (juce::ComponentPeer* peer = getPeer())
         {
             platform::reclaimKeyboardFromChildren (reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()));
             peer->grabFocus();
         }
-        if (auto* shell = getParentComponent()) shell->grabKeyboardFocus();
+        if (juce::Component* shell = getParentComponent()) shell->grabKeyboardFocus();
     });
 }
 
@@ -76,16 +76,16 @@ void NativeChildHost::showShellTooltip (const std::string& text, float x, float 
 {
     if (text == shownTooltip) return;
     if (text.empty()) { hideShellTooltip(); return; }
-    auto* shell = getParentComponent();
+    juce::Component* shell = getParentComponent();
     if (shell == nullptr) return;
     shownTooltip = text;
     if (tooltip == nullptr) tooltip = std::make_unique<Tooltip>();
     shell->addAndMakeVisible (*tooltip);
     tooltip->text = text;
-    const auto point = shell->getLocalPoint (this,
+    const juce::Point<int> point = shell->getLocalPoint (this,
         juce::Point<int> (static_cast<int> (x), static_cast<int> (y)));
-    auto bounds = getLookAndFeel().getTooltipBounds (text, point, shell->getLocalBounds());
-    const auto strip = shell->getLocalArea (this, getLocalBounds());
+    juce::Rectangle<int> bounds = getLookAndFeel().getTooltipBounds (text, point, shell->getLocalBounds());
+    const juce::Rectangle<int> strip = shell->getLocalArea (this, getLocalBounds());
     if (bounds.intersects (strip))
     {
         const int below = std::max (0, shell->getHeight() - strip.getBottom() - 2);
@@ -106,7 +106,7 @@ namespace
 // bounds at.
 imgui::DuskPanelWindow::Geometry childGeometry (const NativeDialogBody& body, imgui::DuskPanelWindow& window)
 {
-    auto* top = body.getTopLevelComponent();
+    juce::Component* top = body.getTopLevelComponent();
     if (top == nullptr || ! body.isShowing())
         return {};
     const auto child = embedscale::childGeometryFor (*top, top->getLocalArea (&body, body.getLocalBounds()));

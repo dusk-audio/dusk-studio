@@ -3593,9 +3593,9 @@ void TapeStrip::paint (juce::Graphics& g)
     const double sr = engine.getTimelineSampleRate();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     regionPreviews->beginFrame (session, sr);
-    const auto previewBox = [] (const auto& region, int start, int end)
+    const auto previewBox = [] (const juce::Rectangle<int>& region, int start, int end)
     {
-        const auto inside = region.reduced (1, 1);
+        const juce::Rectangle<int> inside = region.reduced (1, 1);
         return imgui::TapeRegionPreviews::Box { inside.getX(), inside.getY(), inside.getWidth(),
                                                inside.getHeight(), inside.getX() - start,
                                                std::max (2, end - start) };
@@ -3800,7 +3800,7 @@ void TapeStrip::paint (juce::Graphics& g)
             }
 
            #if DUSKSTUDIO_HAS_NATIVE_UI
-            regionPreviews->audio (&g, t, ri, region, previewBox (regionRect, x0, x1));
+            regionPreviews->audio (g, t, ri, region, previewBox (regionRect, x0, x1));
            #endif
 
             // User-supplied region label, drawn over the body's
@@ -4018,7 +4018,7 @@ void TapeStrip::paint (juce::Graphics& g)
             }
 
            #if DUSKSTUDIO_HAS_NATIVE_UI
-            regionPreviews->midi (&g, t, mri, region, previewBox (regionRect, x0, x1),
+            regionPreviews->midi (g, t, mri, region, previewBox (regionRect, x0, x1),
                                   session, midi.generation());
            #endif
 
