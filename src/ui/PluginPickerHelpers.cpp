@@ -336,7 +336,7 @@ void openFileChooser (PluginSlot& slot,
     },
     [&slot, onChange = std::move (onChange),
      parentForLifetime, expectedKind,
-     onPickNativeVst3Row = std::move (onPickNativeVst3Row)] (juce::File file)
+     pickVst3Row = std::move (onPickNativeVst3Row)] (juce::File file)
     {
         if (parentForLifetime.getComponent() == nullptr) return;
         if (file == juce::File()) return;
@@ -344,7 +344,7 @@ void openFileChooser (PluginSlot& slot,
        #if DUSKSTUDIO_HAS_NATIVE_VST3
         // The standard host does not run VST3 here, so a .vst3 loads as its
         // picker row would: the file's first class of the kind the slot takes.
-        if (onPickNativeVst3Row && file.hasFileExtension (".vst3"))
+        if (pickVst3Row && file.hasFileExtension (".vst3"))
         {
             std::vector<PluginDescriptor> classes;
             nativescan::appendVst3Rows (std::filesystem::u8path (file.getFullPathName().toStdString()),
@@ -354,7 +354,7 @@ void openFileChooser (PluginSlot& slot,
                 [wantInstrument] (const PluginDescriptor& row) { return row.isInstrument == wantInstrument; });
             if (match != classes.end())
             {
-                onPickNativeVst3Row (*match);
+                pickVst3Row (*match);
                 return;
             }
             if (! classes.empty())
@@ -480,13 +480,13 @@ std::function<void()> closesShownPicker()
 // picker that asked is still the one up. Whatever it does comes after the picker closes.
 void runForPicker (const std::weak_ptr<ShownPicker>& weak, std::function<void (ShownPicker&)> run)
 {
-    dusk::callAsync ([weak, run = std::move (run)]
+    dusk::callAsync ([weak, runAction = std::move (run)]
     {
         auto shown = weak.lock();
         if (shown == nullptr || shown != shownPicker() || pickerBody() == nullptr)
             return;
         closePicker();
-        run (*shown);
+        runAction (*shown);
     });
 }
 

@@ -125,13 +125,16 @@ TEST_CASE ("Default strip colours match JUCE's fromHSV", "[session][names]")
 {
     const Session session;
     for (int i = 0; i < Session::kNumTracks; ++i)
-        CHECK (session.track (i).colour
-               == juce::Colour::fromHSV (i / (float) Session::kNumTracks, 0.45f, 0.75f, 1.0f).getARGB());
+    {
+        const float hue = static_cast<float> (i) / static_cast<float> (Session::kNumTracks);
+        CHECK (session.track (i).colour == juce::Colour::fromHSV (hue, 0.45f, 0.75f, 1.0f).getARGB());
+    }
     for (int i = 0; i < Session::kNumBuses; ++i)
-        CHECK (session.bus (i).colour == juce::Colour::fromHSV (0.55f + i * 0.07f, 0.35f, 0.72f, 1.0f).getARGB());
+        CHECK (session.bus (i).colour
+               == juce::Colour::fromHSV (0.55f + static_cast<float> (i) * 0.07f, 0.35f, 0.72f, 1.0f).getARGB());
     for (int i = 0; i < Session::kNumAuxLanes; ++i)
         CHECK (session.auxLane (i).colour
-               == juce::Colour::fromHSV (0.78f + i * 0.05f, 0.40f, 0.78f, 1.0f).getARGB());
+               == juce::Colour::fromHSV (0.78f + static_cast<float> (i) * 0.05f, 0.40f, 0.78f, 1.0f).getARGB());
 
     for (int h = -4; h <= 40; ++h)
         for (const float s : { -0.1f, 0.0f, 0.3f, 0.45f, 1.0f, 1.2f })

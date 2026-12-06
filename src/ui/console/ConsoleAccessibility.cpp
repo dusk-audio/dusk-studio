@@ -225,8 +225,10 @@ std::vector<a11y::Node> ConsoleAccessibility::accessibleNodes()
         n.actions = node.actions;
         n.focused = n.id == focus;
         if (! node.bounds.isEmpty())
-            n.bounds = { originX + node.bounds.x * scale, originY + node.bounds.y * scale,
-                         node.bounds.w * scale, node.bounds.h * scale };
+            n.bounds = { originX + static_cast<float> (node.bounds.x) * scale,
+                         originY + static_cast<float> (node.bounds.y) * scale,
+                         static_cast<float> (node.bounds.w) * scale,
+                         static_cast<float> (node.bounds.h) * scale };
         out.push_back (std::move (n));
     }
     if (! scrollBar.id.empty())

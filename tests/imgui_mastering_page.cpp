@@ -164,12 +164,12 @@ TEST_CASE ("The mastering page's controls sit where the page model puts them, at
         const auto layout = ms::layoutPage (static_cast<int> (kWide.x), static_cast<int> (kWide.y));
         ImVec2 min, max;
         REQUIRE (page.view->controlRectForScenario ("play", min, max));
-        CHECK_THAT (min.x, WithinAbs (layout.play.bounds.x * scale, 1e-3));
-        CHECK_THAT (min.y, WithinAbs (layout.play.bounds.y * scale, 1e-3));
-        CHECK_THAT (max.x, WithinAbs (layout.play.bounds.right() * scale, 1e-3));
-        CHECK_THAT (max.y, WithinAbs (layout.play.bounds.bottom() * scale, 1e-3));
+        CHECK_THAT (min.x, WithinAbs (static_cast<float> (layout.play.bounds.x) * scale, 1e-3));
+        CHECK_THAT (min.y, WithinAbs (static_cast<float> (layout.play.bounds.y) * scale, 1e-3));
+        CHECK_THAT (max.x, WithinAbs (static_cast<float> (layout.play.bounds.right()) * scale, 1e-3));
+        CHECK_THAT (max.y, WithinAbs (static_cast<float> (layout.play.bounds.bottom()) * scale, 1e-3));
         REQUIRE (page.view->controlRectForScenario ("target", min, max));
-        CHECK_THAT (min.x, WithinAbs (layout.target.bounds.x * scale, 1e-3));
+        CHECK_THAT (min.x, WithinAbs (static_cast<float> (layout.target.bounds.x) * scale, 1e-3));
         CHECK_FALSE (page.view->controlRectForScenario ("compact-picker", min, max));
         CHECK_FALSE (page.view->controlRectForScenario ("no-such-control", min, max));
         CHECK (page.keyPasses > 0);
