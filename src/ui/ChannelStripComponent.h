@@ -689,6 +689,7 @@ public:
     void closeBuiltinEditorPopup();
     bool isBuiltinEditorOpen() const noexcept;
     void openSfzLibrary();
+    std::unique_ptr<imgui::DuskPanelView> makeSfzLibraryView() override;
     void setSfzSourceOpenForScenario (std::function<void (std::string)> callback)
     { sfzSourceOpenForScenario = std::move (callback); }
     void closeSfzLibrary();

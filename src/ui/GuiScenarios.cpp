@@ -778,36 +778,47 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool openSfzLibrary (int track) override
     {
-        if (nativeConsoleActive()) return owner.consoleView->openEditor ({ console::EditorKind::sfzLibrary, track });
-        auto* strip = owner.consoleView->getStripComponent (track);
-        if (strip == nullptr) return false;
-        strip->openSfzLibrary();
-        return strip->isSfzLibraryOpen();
+        return owner.consoleView != nullptr
+            && owner.consoleView->openEditor ({ console::EditorKind::sfzLibrary, track });
     }
     void closeSfzLibrary (int track) override
     {
-        if (nativeConsoleActive()) owner.consoleView->closeEditor ({ console::EditorKind::sfzLibrary, track });
-        else if (auto* strip = owner.consoleView->getStripComponent (track)) strip->closeSfzLibrary();
+        if (owner.consoleView != nullptr) owner.consoleView->closeEditor ({ console::EditorKind::sfzLibrary, track });
     }
     bool sfzLibraryOpen (int track) const override
     {
-        if (nativeConsoleActive()) return owner.consoleView->editorOpen ({ console::EditorKind::sfzLibrary, track });
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->isSfzLibraryOpen();
+        return owner.consoleView != nullptr
+            && owner.consoleView->editorOpen ({ console::EditorKind::sfzLibrary, track });
     }
     bool sfzLibraryPointer (int track, const std::string& control, float position, bool pressed) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->sfzLibraryPointerForScenario (control, position, pressed);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().sfzLibraryPointerForScenario (track, control, position,
+                                                                                          pressed);
+       #else
+        (void) track; (void) control; (void) position; (void) pressed;
+        return false;
+       #endif
     }
     bool sfzLibraryInput (int track, const std::string& input) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->sfzLibraryInputForScenario (input);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().sfzLibraryInputForScenario (track, input);
+       #else
+        (void) track; (void) input;
+        return false;
+       #endif
     }
     void captureSfzLibrary (int track, const std::filesystem::path& path) override
     {
-        if (auto* strip = owner.consoleView->getStripComponent (track)) strip->captureSfzLibrary (path.string());
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (owner.consoleView != nullptr)
+            owner.consoleView->moduleEditorsForScenario().captureSfzLibraryForScenario (track, path.string());
+       #else
+        (void) track; (void) path;
+       #endif
     }
     void captureSfzSources (int track, bool enabled) override
     {

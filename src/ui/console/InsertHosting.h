@@ -6,9 +6,12 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace duskstudio::imgui { class DuskPanelView; }
 
 namespace duskstudio::console
 {
@@ -18,6 +21,9 @@ struct InsertHooks
     std::function<void (int track)> toggleUnitEditor;
     std::function<void (int track)> closeUnitEditor;
     std::function<bool (int track)> unitEditorOpen;
+    std::function<void (int track)> openSfzLibrary;
+    std::function<void (int track)> closeSfzLibrary;
+    std::function<bool (int track)> sfzLibraryOpen;
 };
 
 // What a channel's insert needs from the shell and the native console never draws:
@@ -45,6 +51,11 @@ public:
     // Before a track move: the editors and panels over this track hold its slot.
     virtual void closeEditorsForTrackMove() = 0;
     virtual void dropPluginEditor (NativeEditorTeardown teardown) = 0;
+
+    // The SFZ Manager's contents for this track, whose picks load into its slot. The
+    // plug-in editor over the track goes first, as the manager takes its place. Null
+    // in a build without multisample support.
+    virtual std::unique_ptr<imgui::DuskPanelView> makeSfzLibraryView() = 0;
 
     virtual void toggleInputSettings() = 0;
     // FREEZE, or unfreeze, on a track that freezes; PRINT's switch on one that prints.

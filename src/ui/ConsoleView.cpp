@@ -62,6 +62,9 @@ std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
     hooks.toggleUnitEditor = [this] (int t) { editors.toggle ({ console::EditorKind::channelUnit, t }); };
     hooks.closeUnitEditor = [this] (int t) { editors.close ({ console::EditorKind::channelUnit, t }); };
     hooks.unitEditorOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::channelUnit, t }); };
+    hooks.openSfzLibrary = [this] (int t) { editors.open ({ console::EditorKind::sfzLibrary, t }); };
+    hooks.closeSfzLibrary = [this] (int t) { editors.close ({ console::EditorKind::sfzLibrary, t }); };
+    hooks.sfzLibraryOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::sfzLibrary, t }); };
     strip->setHooks (std::move (hooks));
     return strip;
 }
@@ -359,40 +362,28 @@ bool ConsoleView::insertOpensUnit (int track) const
         && ! strip.isNativeMultisampleLoaded();
 }
 
-// The JUCE strips still own the editors and the dim each draws over the shell.
+// A JUCE bus strip still owns the bus EQ popup the native surface does not use.
 console::EditorBackend ConsoleView::makeEditorBackend()
 {
     using console::EditorKind;
-    const auto channel = [this] (const console::EditorRef& e)
-    {
-        return e.index >= 0 && e.index < Session::kNumTracks ? strips[(size_t) e.index].get() : nullptr;
-    };
     const auto bus = [this] (const console::EditorRef& e)
     {
         return e.index >= 0 && e.index < Session::kNumBuses ? busStrips[(size_t) e.index].get() : nullptr;
     };
     console::EditorBackend backend;
-    backend.isOpen = [this, channel, bus] (console::EditorRef e)
+    backend.isOpen = [this, bus] (console::EditorRef e)
     {
         if (e.kind == EditorKind::channelSends) return panelOpen (e);
         if (e.kind == EditorKind::busEq && panelOpen (e)) return true;
         if (console::ModuleEditors::handles (e.kind)) return moduleEditors.isOpen (e);
-        if (console::isChannelEditor (e.kind))
-        {
-            const auto* strip = channel (e);
-            if (strip == nullptr) return false;
-            return strip->isSfzLibraryOpen();
-        }
         const auto* b = bus (e);
         return b != nullptr && b->isEqEditorOpen();
     };
-    backend.open = [this, channel, bus, isOpen = backend.isOpen] (console::EditorRef e)
+    backend.open = [this, bus, isOpen = backend.isOpen] (console::EditorRef e)
     {
-        auto* strip = channel (e);
         auto* b = bus (e);
         switch (e.kind)
         {
-            case EditorKind::sfzLibrary:  if (strip != nullptr) strip->openSfzLibrary(); break;
             case EditorKind::busEq:
                 if (nativeSurface) openPanel (e);
                 else if (b != nullptr) b->openEqEditorPopup();
@@ -400,6 +391,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::channelEq:
             case EditorKind::channelComp:
             case EditorKind::channelUnit:
+            case EditorKind::sfzLibrary:
             case EditorKind::busComp:
             case EditorKind::masterEq:
             case EditorKind::masterComp:
@@ -408,13 +400,11 @@ console::EditorBackend ConsoleView::makeEditorBackend()
         }
         return isOpen (e);
     };
-    backend.close = [this, channel, bus] (console::EditorRef e)
+    backend.close = [this, bus] (console::EditorRef e)
     {
-        auto* strip = channel (e);
         auto* b = bus (e);
         switch (e.kind)
         {
-            case EditorKind::sfzLibrary:  if (strip != nullptr) strip->closeSfzLibrary(); break;
             case EditorKind::busEq:
                 if (panelOpen (e)) closePanel();
                 if (b != nullptr) b->closeEqEditor();
@@ -422,6 +412,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::channelEq:
             case EditorKind::channelComp:
             case EditorKind::channelUnit:
+            case EditorKind::sfzLibrary:
             case EditorKind::busComp:
             case EditorKind::masterEq:
             case EditorKind::masterComp:
@@ -597,6 +588,11 @@ console::EditorShell ConsoleView::makeEditorShell()
     shell.place = [this] (int width, int height) { return placeChild (width, height, true); };
     shell.placePanel = [this] (int width, int height) { return placeChild (width, height, false); };
     shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
+    shell.sfzLibraryView = [this] (int track)
+    {
+        auto* insert = insertHosting (track);
+        return insert != nullptr ? insert->makeSfzLibraryView() : nullptr;
+    };
     shell.returnFocus = [this] { restoreModalFocus(); };
     shell.alert = [] (const std::string& title, const std::string& message) { alerts::info (title, message); };
     return shell;
@@ -709,11 +705,19 @@ bool ConsoleView::coveredSinceBuilt() const
 
 bool ConsoleView::offerKey (const std::string& description, std::uint32_t character)
 {
-    if (! nativeSurface || ! isShowing()) return false;
+    if (nativeSurface && isShowing())
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (panelWindow != nullptr && panelWindow->offerShellKey (description, character)) return true;
+       #endif
+        if (surfaceHost != nullptr && surfaceHost->offerKey (description, character)) return true;
+    }
+    // The SFZ Manager can be open over another stage, so its keys do not wait on the console.
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (panelWindow != nullptr && panelWindow->offerShellKey (description, character)) return true;
+    return moduleEditors.offerKey (description, character);
+   #else
+    return false;
    #endif
-    return surfaceHost != nullptr && surfaceHost->offerKey (description, character);
 }
 
 std::uintptr_t ConsoleView::nativeParent() const

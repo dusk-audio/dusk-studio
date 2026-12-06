@@ -16,7 +16,7 @@ namespace duskstudio
 {
 class AudioEngine;
 class Session;
-namespace imgui { class CompEditorHost; class DafEditorHost; class DuskPanelWindow; }
+namespace imgui { class CompEditorHost; class DafEditorHost; class DuskPanelView; class DuskPanelWindow; }
 
 namespace console
 {
@@ -39,14 +39,16 @@ struct EditorShell
     std::function<ChildGeometry (int plateWidth, int plateHeight)> placePanel;
     // A shell shortcut a panel's view did not claim.
     std::function<void (imgui::ShellShortcut shortcut)> shortcut;
+    // The SFZ Manager's contents for a track; null when the build has no multisample support.
+    std::function<std::unique_ptr<imgui::DuskPanelView> (int track)> sfzLibraryView;
     // Hands the keyboard back to the shell after a gesture in an editor.
     std::function<void()> returnFocus;
     std::function<void (const std::string& title, const std::string& message)> alert;
 };
 
 // The module editors, each in its own native child over the shell window: a channel's
-// EQ, compressor and built-in unit, a bus's compressor, and the master's Tube EQ,
-// compressor and tape.
+// EQ, compressor, built-in unit and SFZ Manager, a bus's compressor, and the master's
+// Tube EQ, compressor and tape.
 // ConsoleEditors decides which is up; one is up at a time. Message thread only.
 class ModuleEditors
 {
@@ -62,6 +64,8 @@ public:
     bool open (EditorRef editor);
     void close (EditorRef editor);
     bool isOpen (EditorRef editor) const;
+    // A key for an open SFZ Manager, which keeps its own Escape and text entry.
+    bool offerKey (const std::string& description, std::uint32_t character);
     // Destroys the track's editors before returning, for a track about to move: the
     // engine strip they draw is handed to another slot.
     void dropTrack (int track);
@@ -78,6 +82,10 @@ public:
     bool unitInputForScenario (int track, const std::string& input);
     const imgui::DuskPanelWindow* unitPanelForScenario (int track) const noexcept;
     const imgui::DafEditorHost* unitPluginEditorForScenario (int track) const noexcept;
+    bool sfzLibraryPointerForScenario (int track, const std::string& control, float position, bool pressed);
+    bool sfzLibraryInputForScenario (int track, const std::string& input);
+    // The open SFZ Manager writes its next frame to the file.
+    void captureSfzLibraryForScenario (int track, const std::string& path);
     // The master tape's editor is open and has drawn a frame.
     bool tapeDrawnForScenario() const;
     // Works one of the tape editor's controls, found by its parameter symbol.
@@ -91,6 +99,8 @@ private:
     std::unique_ptr<imgui::CompEditorHost> makeCompHost (EditorRef editor);
     bool openChannelEq (int track);
     bool openUnit (int track);
+    bool openSfzLibrary (int track);
+    imgui::DuskPanelWindow* openSfzWindow (int track) const noexcept;
     bool openUnitPanel (int track);
     bool openUnitPlugin (int track);
     // The unit's own editor goes before the unit frees the DSP it draws.
@@ -109,6 +119,7 @@ private:
     std::array<std::unique_ptr<ChannelEq>, SessionLayout::kNumTracks> channelEqs;
     std::array<std::unique_ptr<imgui::CompEditorHost>, SessionLayout::kNumTracks> channelComps;
     std::array<std::unique_ptr<UnitEditor>, SessionLayout::kNumTracks> units;
+    std::array<std::unique_ptr<imgui::DuskPanelWindow>, SessionLayout::kNumTracks> sfzLibraries;
     std::array<std::unique_ptr<imgui::CompEditorHost>, SessionLayout::kNumBuses> busComps;
     std::unique_ptr<imgui::CompEditorHost> masterComp;
     std::unique_ptr<imgui::DafEditorHost> masterEq;

@@ -1587,12 +1587,6 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (! modalUp && consoleView != nullptr
         && consoleView->offerKey (description, character))
         return true;
-    if (! modalUp && consoleView != nullptr)
-        for (int track = 0; track < Session::kNumTracks; ++track)
-            if (auto* strip = consoleView->getStripComponent (track);
-                strip != nullptr && strip->isSfzLibraryOpen()
-                    && strip->offerSfzLibraryKey (description, character))
-                return true;
    #endif
     // The tuner and the virtual keyboard cover the window as a dialog does and keep
     // the same keys, each closing on the key that opened it, U or K, or Escape.

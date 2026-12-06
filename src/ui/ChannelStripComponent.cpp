@@ -4810,6 +4810,11 @@ void ChannelStripComponent::closeBuiltinEditorPopup()
 
 void ChannelStripComponent::closeSfzLibrary()
 {
+    if (hooks.closeSfzLibrary)
+    {
+        hooks.closeSfzLibrary (trackIndex);
+        return;
+    }
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (sfzLibraryWindow != nullptr && sfzLibraryWindow->isOpen()) sfzLibraryWindow->close();
    #endif
@@ -4817,6 +4822,7 @@ void ChannelStripComponent::closeSfzLibrary()
 
 bool ChannelStripComponent::isSfzLibraryOpen() const noexcept
 {
+    if (hooks.sfzLibraryOpen) return hooks.sfzLibraryOpen (trackIndex);
    #if DUSKSTUDIO_HAS_NATIVE_UI
     return sfzLibraryWindow != nullptr && sfzLibraryWindow->isOpen();
    #else
@@ -4868,6 +4874,11 @@ void ChannelStripComponent::openSfzLibrary()
    #if ! (DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_MULTISAMPLE)
     showDuskAlert (*this, "SFZ Manager", "The SFZ Manager needs the native UI and Multisample support.");
    #else
+    if (hooks.openSfzLibrary)
+    {
+        hooks.openSfzLibrary (trackIndex);
+        return;
+    }
     if (isSfzLibraryOpen()) return;
     closeCompEditorPopup();
     closeBuiltinEditorPopup();
@@ -4914,11 +4925,40 @@ void ChannelStripComponent::openSfzLibrary()
         };
         sfzLibraryWindow->setCallbacks (std::move (callbacks));
     }
+    sfzLibraryWindow->setView (makeSfzLibraryView());
+    const auto plate = sfzLibraryWindow->plateSize();
+    const auto bounds = embedscale::centredChildBounds (*topLevel, plate.width, plate.height);
+    sfzLibraryDim = std::make_unique<DimOverlay> (sfzLibraryWindow->dimAlpha());
+    sfzLibraryDim->setBounds (topLevel->getLocalBounds());
+    sfzLibraryDim->setNativeChildArea (bounds.expanded (1));
+    sfzLibraryDim->onClick = [this] { closeSfzLibrary(); };
+    topLevel->addAndMakeVisible (sfzLibraryDim.get());
+    sfzLibraryHider.hideUnder (*topLevel, { sfzLibraryDim.get() }, PluginEditorHider::EveryEditorButConsole {});
+    const auto geometry = embedscale::childGeometryFor (*topLevel, bounds);
+    if (! sfzLibraryWindow->open (parentHandle,
+        { geometry.x, geometry.y, geometry.width, geometry.height, geometry.scale }))
+    {
+        sfzLibraryDim.reset();
+        sfzLibraryHider.restore();
+        const auto& error = sfzLibraryWindow->lastOpenFailure();
+        showDuskAlert (*topLevel, "SFZ Manager", error.empty() ? "The manager cannot open on this display backend." : error.c_str());
+    }
+   #endif
+}
+
+std::unique_ptr<imgui::DuskPanelView> ChannelStripComponent::makeSfzLibraryView()
+{
+   #if ! (DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_MULTISAMPLE)
+    return nullptr;
+   #else
+    closePluginEditor();
+    pluginEditorModal.closeAndDeleteBodyNow();
+    if (auxEditorModal.isOpen()) auxEditorModal.close();
     StripSafePointer safe (this);
     auto offlineLocator = engine.getSession().track (trackIndex).nativeMultisampleLocator;
     if (const auto* instance = engine.getChannelStrip (trackIndex).getNativeMultisampleSlot().getInstance();
         instance != nullptr && instance->hasLoadedRuntime()) offlineLocator.reset();
-    sfzLibraryWindow->setView (imgui::makeSfzRepositoryView (engine.getSfzLibrary(),
+    return imgui::makeSfzRepositoryView (engine.getSfzLibrary(),
         [safe] (const auto& pack, const auto& instrument)
         {
             if (auto* self = safe.getComponent())
@@ -5000,24 +5040,7 @@ void ChannelStripComponent::openSfzLibrary()
                 if (! queued) showDuskAlert (*self, "Couldn't relink soundfont",
                     "Select an installed version of the same pack for an offline slot. Its saved instrument state must be readable.");
             }
-        }));
-    const auto plate = sfzLibraryWindow->plateSize();
-    const auto bounds = embedscale::centredChildBounds (*topLevel, plate.width, plate.height);
-    sfzLibraryDim = std::make_unique<DimOverlay> (sfzLibraryWindow->dimAlpha());
-    sfzLibraryDim->setBounds (topLevel->getLocalBounds());
-    sfzLibraryDim->setNativeChildArea (bounds.expanded (1));
-    sfzLibraryDim->onClick = [this] { closeSfzLibrary(); };
-    topLevel->addAndMakeVisible (sfzLibraryDim.get());
-    sfzLibraryHider.hideUnder (*topLevel, { sfzLibraryDim.get() }, PluginEditorHider::EveryEditorButConsole {});
-    const auto geometry = embedscale::childGeometryFor (*topLevel, bounds);
-    if (! sfzLibraryWindow->open (parentHandle,
-        { geometry.x, geometry.y, geometry.width, geometry.height, geometry.scale }))
-    {
-        sfzLibraryDim.reset();
-        sfzLibraryHider.restore();
-        const auto& error = sfzLibraryWindow->lastOpenFailure();
-        showDuskAlert (*topLevel, "SFZ Manager", error.empty() ? "The manager cannot open on this display backend." : error.c_str());
-    }
+        });
    #endif
 }
 

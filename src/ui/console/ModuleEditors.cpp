@@ -183,6 +183,7 @@ ModuleEditors::~ModuleEditors()
             if (unit->plugin != nullptr) unit->plugin->shutdown();
             unit->panel.reset();
         }
+        sfzLibraries[(std::size_t) track].reset();
     }
     for (auto& host : busComps)
         if (host != nullptr) host->shutdown();
@@ -194,15 +195,15 @@ ModuleEditors::~ModuleEditors()
 bool ModuleEditors::handles (EditorKind kind) noexcept
 {
     return kind == EditorKind::channelEq || kind == EditorKind::channelComp || kind == EditorKind::channelUnit
-        || kind == EditorKind::busComp || kind == EditorKind::masterEq || kind == EditorKind::masterComp
-        || kind == EditorKind::masterTape;
+        || kind == EditorKind::sfzLibrary || kind == EditorKind::busComp || kind == EditorKind::masterEq
+        || kind == EditorKind::masterComp || kind == EditorKind::masterTape;
 }
 
 bool ModuleEditors::open (EditorRef editor)
 {
     if (! handles (editor.kind) || isOpen (editor)) return false;
     const bool onChannel = editor.kind == EditorKind::channelEq || editor.kind == EditorKind::channelComp
-                        || editor.kind == EditorKind::channelUnit;
+                        || editor.kind == EditorKind::channelUnit || editor.kind == EditorKind::sfzLibrary;
     const int count = onChannel ? SessionLayout::kNumTracks
                     : editor.kind == EditorKind::busComp ? SessionLayout::kNumBuses : 1;
     if (editor.index < 0 || editor.index >= count) return false;
@@ -214,6 +215,8 @@ bool ModuleEditors::open (EditorRef editor)
     {
         if (editor.kind == EditorKind::channelUnit)
             shell.alert ("Built-in unit", "The editor cannot open: the main window is not ready.");
+        else if (editor.kind == EditorKind::sfzLibrary)
+            shell.alert ("SFZ Manager", "The manager cannot open: the main window is not ready.");
         else if (editor.kind == EditorKind::channelEq)
             shell.alert ("Multi-Q 2", "The editor cannot open because the main window is not ready.");
         else
@@ -225,6 +228,7 @@ bool ModuleEditors::open (EditorRef editor)
     if (shell.beforeModal) shell.beforeModal();
     if (editor.kind == EditorKind::channelEq) return openChannelEq (editor.index);
     if (editor.kind == EditorKind::channelUnit) return openUnit (editor.index);
+    if (editor.kind == EditorKind::sfzLibrary) return openSfzLibrary (editor.index);
     if (editor.kind == EditorKind::masterEq) return openMasterEq();
     if (editor.kind == EditorKind::masterTape) return openTape();
     return openComp (editor);
@@ -233,7 +237,8 @@ bool ModuleEditors::open (EditorRef editor)
 void ModuleEditors::close (EditorRef editor)
 {
     if (! isOpen (editor)) return;
-    if (editor.kind == EditorKind::channelEq) channelEqHost (editor.index)->close();
+    if (editor.kind == EditorKind::sfzLibrary) sfzLibraries[(std::size_t) editor.index]->close();
+    else if (editor.kind == EditorKind::channelEq) channelEqHost (editor.index)->close();
     else if (editor.kind == EditorKind::channelUnit)
     {
         auto& unit = *units[(std::size_t) editor.index];
@@ -250,6 +255,7 @@ void ModuleEditors::close (EditorRef editor)
 bool ModuleEditors::isOpen (EditorRef editor) const
 {
     const bool track = editor.index >= 0 && editor.index < SessionLayout::kNumTracks;
+    if (editor.kind == EditorKind::sfzLibrary) return track && openSfzWindow (editor.index) != nullptr;
     if (editor.kind == EditorKind::channelEq)
     {
         const auto* eq = track ? channelEqHost (editor.index) : nullptr;
@@ -284,12 +290,34 @@ void ModuleEditors::dropTrack (int track)
         unit->panel->setCallbacks ({});
         imgui::DuskPanelWindow::retire (std::move (unit->panel));
     }
+    if (auto& library = sfzLibraries[(std::size_t) track]; library != nullptr)
+    {
+        library->setCallbacks ({});
+        imgui::DuskPanelWindow::retire (std::move (library));
+    }
     channelEqs[(std::size_t) track].reset();
     channelComps[(std::size_t) track].reset();
     units[(std::size_t) track].reset();
     shell.uncover ({ EditorKind::channelEq, track });
     shell.uncover ({ EditorKind::channelComp, track });
     shell.uncover ({ EditorKind::channelUnit, track });
+    shell.uncover ({ EditorKind::sfzLibrary, track });
+}
+
+bool ModuleEditors::offerKey (const std::string& description, std::uint32_t character)
+{
+    for (int track = 0; track < SessionLayout::kNumTracks; ++track)
+    {
+        auto* library = openSfzWindow (track);
+        if (library != nullptr && library->offerShellKey (description, character)) return true;
+    }
+    return false;
+}
+
+imgui::DuskPanelWindow* ModuleEditors::openSfzWindow (int track) const noexcept
+{
+    auto* library = sfzLibraries[(std::size_t) track].get();
+    return library != nullptr && library->isOpen() ? library : nullptr;
 }
 
 void ModuleEditors::shutDownChannelEq (int track)
@@ -402,6 +430,27 @@ const imgui::DafEditorHost* ModuleEditors::unitPluginEditorForScenario (int trac
 {
     if (track < 0 || track >= SessionLayout::kNumTracks || units[(std::size_t) track] == nullptr) return nullptr;
     return units[(std::size_t) track]->plugin.get();
+}
+
+bool ModuleEditors::sfzLibraryPointerForScenario (int track, const std::string& control, float position,
+                                                  bool pressed)
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks) return false;
+    auto* library = sfzLibraries[(std::size_t) track].get();
+    return library != nullptr && library->pointerControlForScenario (control, position, pressed);
+}
+
+bool ModuleEditors::sfzLibraryInputForScenario (int track, const std::string& input)
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks) return false;
+    auto* library = sfzLibraries[(std::size_t) track].get();
+    return library != nullptr && library->inputForScenario (input);
+}
+
+void ModuleEditors::captureSfzLibraryForScenario (int track, const std::string& path)
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks) return;
+    if (auto* library = openSfzWindow (track)) library->captureNextFrameTo (path);
 }
 
 bool ModuleEditors::tapeDrawnForScenario() const
@@ -581,7 +630,8 @@ bool ModuleEditors::openChannelEq (int track)
             callbacks.stateEdited = [this, track] (const std::string& key, const std::string& value)
             {
                 std::array<int, 3> indices {};
-                if (key == "uiPresets" && std::sscanf (value.c_str(), "%d,%d,%d", &indices[0], &indices[1], &indices[2]) == 3)
+                if (key == "uiPresets"
+                    && std::sscanf (value.c_str(), "%d,%d,%d", &indices[0], &indices[1], &indices[2]) == 3)
                     session.track (track).strip.digitalEq.presets = indices;
             };
             return builtin::createChannelEqEditor (nativeParent, width, height, scale, view.effectiveSampleRate(),
@@ -626,8 +676,8 @@ bool ModuleEditors::openChannelEq (int track)
     auto& eq = *slot;
     shell.cover (editor, kDimAlpha);
     const bool digital = session.track (track).strip.eqMode() == ChannelStripParams::EqMode::Digital;
-    const auto geometry = hostGeometry (shell.place (builtin::ChannelEqEditorView::designWidth(),
-                                                     builtin::ChannelEqEditorView::designHeight (eq.graphShown, digital)));
+    const int height = builtin::ChannelEqEditorView::designHeight (eq.graphShown, digital);
+    const auto geometry = hostGeometry (shell.place (builtin::ChannelEqEditorView::designWidth(), height));
     if (eq.host->open (shell.nativeParent(), geometry))
         return true;
     engine.getChannelStrip (track).getDigitalEq().setSolo (-1, false);
@@ -672,7 +722,7 @@ bool ModuleEditors::openUnitPanel (int track)
 
     auto& slot = engine.getChannelStrip (track).getBuiltinSlot();
     unit.panel->setView (imgui::makeBuiltinUnitView (slot, slot.displayName(),
-                                                     [&slot] (int paramIndex) { slot.noteParamTouched (paramIndex); }));
+                                                     [&slot] (int index) { slot.noteParamTouched (index); }));
 
     shell.cover (editor, unit.panel->dimAlpha());
     const auto plate = unit.panel->plateSize();
@@ -749,6 +799,45 @@ void ModuleEditors::dropUnitPlugin (int track)
     const bool wasOpen = unit->plugin->isOpen();
     unit->plugin->shutdown();
     if (wasOpen) shell.uncover ({ EditorKind::channelUnit, track });
+}
+
+bool ModuleEditors::openSfzLibrary (int track)
+{
+    const EditorRef editor { EditorKind::sfzLibrary, track };
+    auto view = shell.sfzLibraryView ? shell.sfzLibraryView (track) : nullptr;
+    if (view == nullptr)
+    {
+        shell.alert ("SFZ Manager", "The SFZ Manager needs the native UI and Multisample support.");
+        return false;
+    }
+    auto& library = sfzLibraries[(std::size_t) track];
+    if (library == nullptr)
+    {
+        library = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-sfz-library", "sfz-library", "SFZ Manager");
+        library->setShellKeys (imgui::PanelShellKeys::dialog);
+
+        // Raw `this`: the destructor drops every window first.
+        imgui::DuskPanelWindow::Callbacks callbacks;
+        callbacks.dismissed = [this, editor] { close (editor); };
+        callbacks.closed = [this, editor] { shell.uncover (editor); };
+        callbacks.shortcut = [this] (imgui::ShellShortcut shortcut) { shell.shortcut (shortcut); };
+        callbacks.geometry = [this, window = library.get()]
+        {
+            const auto plate = window->plateSize();
+            const auto g = shell.placePanel (plate.width, plate.height);
+            return imgui::DuskPanelWindow::Geometry { g.x, g.y, g.width, g.height, g.scaleFactor };
+        };
+        library->setCallbacks (std::move (callbacks));
+    }
+    library->setView (std::move (view));
+
+    shell.cover (editor, library->dimAlpha());
+    const auto plate = library->plateSize();
+    const auto g = shell.placePanel (plate.width, plate.height);
+    if (library->open (shell.nativeParent(), { g.x, g.y, g.width, g.height, g.scaleFactor }))
+        return true;
+    const auto& why = library->lastOpenFailure();
+    return failed (editor, "SFZ Manager", why.empty() ? "The manager cannot open on this display backend." : why);
 }
 
 std::array<float, 2> ModuleEditors::tapeRecordLevels() const
