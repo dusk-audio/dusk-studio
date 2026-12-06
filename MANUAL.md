@@ -753,7 +753,7 @@ The copy carries everything the session saves for the track, so it sounds and be
 
 - The mode and colour, and the name with **(copy)** after it.
 - The fader, pan, mute, solo, phase, fader group, bus assigns, and aux sends with their pre/post taps and bypass. The copy joins the source's fader group.
-- The HPF, LPF, EQ and compressor, including the compressor type.
+- The HPF, LPF, EQ and compressor, including the compressor type, **Key source** and **SC Listen**. If the key would point to the destination itself or form a loop through other tracks, the copy uses **None**.
 - The insert: the plugin or built-in unit with its settings, the insert bypass, or a hardware insert with its settings. A hardware insert keeps the same interface outputs and inputs, so both tracks feed the same outboard gear and each hears what comes back. Give the copy its own pair in **Edit hardware insert...** if you have one to spare.
 - The inputs, ARM, IN and PRINT, and on a MIDI track the MIDI port, channel and MIDI out.
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.

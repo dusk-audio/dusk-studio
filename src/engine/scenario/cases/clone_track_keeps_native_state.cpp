@@ -356,8 +356,10 @@ std::string joined (const std::vector<std::string>& paths)
 // fails here until it is set below - and then again if the clone drops it.
 ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
 {
-    constexpr int kSource = 8;
-    constexpr int kDest   = 9;
+    constexpr int kOriginalKey = 6;
+    constexpr int kKeyTrack    = 7;
+    constexpr int kSource      = 8;
+    constexpr int kDest        = 9;
     auto& session = ctx.session();
     auto& engine = ctx.engine();
     auto& src = session.track (kSource);
@@ -386,6 +388,10 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
     });
 
     auto& dstTrack = session.track (kDest);
+    ctx.keep (dstTrack.strip.compKeySource);
+    if (! ctx.expect (session.setTrackKeySource (kDest, kOriginalKey),
+                      "could not set the destination's original key"))
+        return ctx.verdict();
     src.name = "Source";
     src.colour = ~dstTrack.colour | 0xff000000u;
 
@@ -439,6 +445,12 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
     set (st.compEnabled, true);
     set (st.compModePicked, true);
     set (st.compMode, 1);
+    ctx.keep (st.compKeySource);
+    if (! ctx.expect (session.canKeyTrackFrom (kDest, kKeyTrack)
+                          && session.setTrackKeySource (kSource, kKeyTrack),
+                      "could not set an external key that both tracks can use"))
+        return ctx.verdict();
+    set (st.compKeyListen, true);
     // Every compressor parameter the strip saves, off its default: a stepped
     // one a step on, a continuous one part of the way to the far end.
     for (const auto id : compStageParams (CompStage::Strip))
@@ -598,6 +610,31 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
         frozen->frozen.store (false);
     }
     ctx.expect (savedTrack (session, kDest) == destSaved, "a refused clone changed the destination");
+
+    auto& keyStrip = session.track (kKeyTrack).strip;
+    ctx.keep (keyStrip.compKeySource);
+    if (! ctx.expect (session.setTrackKeySource (kKeyTrack, kDest),
+                      "could not set up a route through the destination"))
+        return ctx.verdict();
+
+    for (const int key : { kDest, kKeyTrack })
+    {
+        if (! ctx.expect (session.setTrackKeySource (kSource, key)
+                              && ! session.canKeyTrackFrom (kDest, key),
+                          "could not set a source key that the destination cannot use"))
+            return ctx.verdict();
+        undo.beginNewTransaction();
+        if (! ctx.expect (undo.perform (new CloneTrackAction (session, engine, kSource, kDest)),
+                          "the clone refused a source with a destination-dependent key"))
+            return ctx.verdict();
+        ctx.expect (dstTrack.strip.compKeySource.load() == ChannelStripParams::kNoKeySource
+                        && dstTrack.strip.compKeyListen.load(),
+                    "the clone did not fall back to its own key and keep SC Listen");
+        ctx.expect (undo.undo() && savedTrack (session, kDest) == destSaved,
+                    "undo did not restore the destination after falling back to its own key");
+        ctx.expect (st.compKeySource.load() == key && keyStrip.compKeySource.load() == kDest,
+                    "cloning and undo changed a key outside the destination");
+    }
     return ctx.verdict();
 }
 

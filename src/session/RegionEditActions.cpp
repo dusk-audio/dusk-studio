@@ -892,6 +892,8 @@ struct CloneTrackAction::Impl
     bool  compEnabled = false;
     int   compMode = 2;
     bool  compModePicked = false;
+    int   compKeySource = ChannelStripParams::kNoKeySource;
+    bool  compKeyListen = false;
     CompParams::Values comp {};
 
     // Recording surface.
@@ -1092,6 +1094,8 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.compEnabled    = t.strip.compEnabled.load    (std::memory_order_relaxed);
     s.compMode       = t.strip.compMode.load       (std::memory_order_relaxed);
     s.compModePicked = t.strip.compModePicked.load (std::memory_order_relaxed);
+    s.compKeySource  = t.strip.compKeySource.load  (std::memory_order_relaxed);
+    s.compKeyListen  = t.strip.compKeyListen.load  (std::memory_order_relaxed);
     s.comp = t.strip.comp.values();
 
     s.recordArmed    = t.recordArmed.load    (std::memory_order_relaxed);
@@ -1334,6 +1338,10 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     t.strip.compMode.store       (s.compMode,       std::memory_order_relaxed);
     t.strip.compModePicked.store (s.compModePicked, std::memory_order_relaxed);
     t.strip.comp.setValues (s.comp);
+    auto& session = engine.getSession();
+    if (! session.setTrackKeySource (idx, s.compKeySource))
+        session.setTrackKeySource (idx, ChannelStripParams::kNoKeySource);
+    t.strip.compKeyListen.store (s.compKeyListen, std::memory_order_relaxed);
 
     t.recordArmed.store    (s.recordArmed,    std::memory_order_relaxed);
     t.inputMonitor.store   (s.inputMonitor,   std::memory_order_relaxed);
@@ -1365,7 +1373,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     // anyTrackArmed() fast-path is out of sync. Resync now so a
     // subsequent engine.record() doesn't see a stale "no tracks armed"
     // and silently bail.
-    engine.getSession().recomputeRtCounters();
+    session.recomputeRtCounters();
 
     // Plugin: replay through the live slot.
     juce::String err;

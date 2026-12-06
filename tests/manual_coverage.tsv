@@ -175,7 +175,7 @@ The channel strip > Track name and colour	the track's name in the tape strip ren
 The channel strip > Clone to track	a clone makes the destination a copy of the source and one undo puts back everything it held	auto	scenario:session.clone_track_carries_every_saved_field
 The channel strip > Clone to track	mode, colour and the name tagged (copy)	auto	scenario:session.clone_track_carries_every_saved_field;scenario:gui.console_real_input_menus
 The channel strip > Clone to track	fader, pan, mute, solo, phase, fader group, bus assigns and aux sends with taps and bypass	auto	scenario:session.clone_track_carries_every_saved_field
-The channel strip > Clone to track	HPF, LPF, EQ and compressor with its type	auto	scenario:session.clone_track_carries_every_saved_field;scenario:session.clone_track_keeps_converted_eq_dials
+The channel strip > Clone to track	HPF, LPF, EQ and compressor with its type, key source and SC Listen. A key to the destination itself or a loop becomes None	auto	scenario:session.clone_track_carries_every_saved_field;scenario:session.clone_track_keeps_converted_eq_dials
 The channel strip > Clone to track	insert plugin or built-in unit with its settings	auto	scenario:session.clone_track_keeps_native_state
 The channel strip > Clone to track	insert bypass, insert mode, and a hardware insert with its settings sharing the source's outputs and inputs	auto	scenario:session.clone_track_carries_every_saved_field
 The channel strip > Clone to track	inputs, ARM, IN, PRINT, MIDI port, channel and MIDI out	auto	scenario:session.clone_track_carries_every_saved_field
