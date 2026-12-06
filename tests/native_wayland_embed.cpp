@@ -1,3 +1,6 @@
+// Read the scenario enums before the Xlib headers define Status.
+#include "../src/ui/GuiHost.h"
+
 #define JUCE_GUI_BASICS_INCLUDE_XHEADERS 1
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "../src/ui/imgui/DuskImGuiHost.h"
