@@ -35,8 +35,10 @@ public:
 
     std::function<void()> onClick;
 
-    // When any overlay last took a press as a click outside what it dims.
-    static std::chrono::steady_clock::time_point lastPressAt() noexcept;
+    // Any overlay took a press as a click outside what it dims a moment ago. Under
+    // X11 a native child under the overlay gets its own copy of that press, which may
+    // arrive after the overlay has gone.
+    static bool pressJustTaken() noexcept;
 
     // The darkness it paints; zero for a transparent click catcher.
     float alpha() const noexcept { return fillAlpha; }

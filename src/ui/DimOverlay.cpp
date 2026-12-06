@@ -9,9 +9,10 @@ namespace
 std::chrono::steady_clock::time_point lastPress {};
 } // namespace
 
-std::chrono::steady_clock::time_point DimOverlay::lastPressAt() noexcept
+bool DimOverlay::pressJustTaken() noexcept
 {
-    return lastPress;
+    static constexpr auto kSamePress = std::chrono::milliseconds (300);
+    return std::chrono::steady_clock::now() - lastPress < kSamePress;
 }
 
 DimOverlay::DimOverlay (float alpha)

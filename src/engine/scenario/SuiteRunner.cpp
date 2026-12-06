@@ -374,9 +374,12 @@ void SuiteRunner::awaitPanelsClosed (std::chrono::steady_clock::time_point deadl
                                      std::string attribution, std::function<void()> next)
 {
     // A closing panel keeps its dim over the window until its pump ticks finish
-    // the teardown, and swallows the next case's first click into it.
+    // the teardown, and swallows the next case's first click into it. So does a
+    // press on a dim for a moment after it, which the console takes for the same
+    // press.
     const auto closing = guiNativePanelsClosing (*guiHost);
-    if (closing.empty() || std::chrono::steady_clock::now() >= deadline)
+    const bool settling = ! closing.empty() || guiDimPressSettling (*guiHost);
+    if (! settling || std::chrono::steady_clock::now() >= deadline)
     {
         for (const auto& tag : closing)
             std::fprintf (stdout, "[DIRTY] %s: the %s panel was still closing after %d ms\n",

@@ -30,6 +30,7 @@ std::vector<std::string> guiLaunchStateDiff (GuiHost&);
 void guiResetForScenario (GuiHost&);
 std::vector<std::string> guiNativePanelsClosing (GuiHost&);
 std::vector<std::string> guiNativePanelsBehind (GuiHost&);
+bool guiDimPressSettling (GuiHost&);
 void guiPublishAsAutosave (GuiHost&);
 
 // Drives a selection of scenarios to completion on the message thread, one at a

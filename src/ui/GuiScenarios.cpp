@@ -5034,6 +5034,7 @@ std::vector<std::string> guiLaunchStateDiff (GuiHost& host) { return host.launch
 void guiResetForScenario (GuiHost& host) { host.resetForScenario(); }
 std::vector<std::string> guiNativePanelsClosing (GuiHost& host) { return host.nativePanelsClosing(); }
 std::vector<std::string> guiNativePanelsBehind (GuiHost& host) { return host.nativePanelsBehind(); }
+bool guiDimPressSettling (GuiHost&) { return DimOverlay::pressJustTaken(); }
 void guiPublishAsAutosave (GuiHost& host) { host.publishAsAutosave(); }
 } // namespace scenario
 

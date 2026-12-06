@@ -231,6 +231,74 @@ std::optional<ScenarioResult> runNativeConsoleBusComp (GuiHost& host, ScenarioCo
    #endif
 }
 
+// Ends with the press on the dim that closes bus 1's compressor editor. The suite runs
+// cases in name order, so gui.native_console_dim_dismiss_then_click runs right after it.
+std::optional<ScenarioResult> runNativeConsoleDimDismiss (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+    if (! host.canEmbedPluginEditors())
+        return ScenarioResult::skip ("requires a window the compressor editor can embed into");
+
+    const console::EditorRef editor { console::EditorKind::busComp, 0 };
+    ctx.cleanup ([&host, editor]
+    {
+        drainModals (host);
+        if (host.consoleEditorOpen (editor)) host.toggleConsoleEditor (editor);
+    });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelClick ("console", "bus.0.comp.editor"), "the console has no COMP header on bus 1");
+    }, [&host] { return ! host.consoleControlPoint ("bus.0.comp.editor").empty(); },
+       "the native console never drew bus 1's COMP header" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickCompEditorDim(), "the dim behind the compressor editor took no click");
+    }, [&host] { return host.compEditorDrawn (GuiHost::StripKind::Bus, 0); },
+       "a click on bus 1's COMP header did not open its editor" });
+    runSteps (ctx, steps, [&host, &ctx, editor]
+    {
+        ctx.waitUntil ([&host, editor] { return ! host.consoleEditorOpen (editor); }, 3000,
+                       [&ctx] { ctx.complete (ctx.verdict()); },
+                       "a click on the dim left bus 1's compressor editor open");
+    });
+    return std::nullopt;
+   #endif
+}
+
+// The console takes a press that comes a moment after a press on a dim for the
+// same press, so the runner starts the next case only once that moment is over:
+// its first click on the console lands.
+std::optional<ScenarioResult> runNativeConsoleDimDismissThenClick (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+    if (host.panelShown ("console") != 1 || host.consoleControlPoint ("bus.0.comp.ratio").empty())
+        return ScenarioResult::skip ("requires the console on screen with bus 1's ratio keys drawn");
+
+    auto& bus = ctx.session().bus (0).strip;
+    keepComp (ctx, bus.comp, bus.compEnabled);
+    bus.comp.set (CompParamId::BusRatio, 0.0f);
+    ctx.expect (host.panelClick ("console", "bus.0.comp.ratio"), "the console has no ratio keys on bus 1");
+    ctx.waitUntil ([&bus] { return std::lround (bus.comp.get (CompParamId::BusRatio)) == 1; }, 2000,
+                   [&ctx] { ctx.complete (ctx.verdict()); },
+                   "the case's first click, on bus 1's middle ratio key, did not pick 4:1");
+    return std::nullopt;
+   #endif
+}
+
 std::optional<ScenarioResult> runNativeConsoleMasterComp (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -387,6 +455,18 @@ const ScenarioRegistrar nativeConsoleBusComp { Scenario {
     "gui.native_console_bus_comp", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleBusComp (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleDimDismiss { Scenario {
+    "gui.native_console_dim_dismiss", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleDimDismiss (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleDimDismissThenClick { Scenario {
+    "gui.native_console_dim_dismiss_then_click", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleDimDismissThenClick (host, ctx); }
 } };
 
 const ScenarioRegistrar nativeConsoleMasterComp { Scenario {

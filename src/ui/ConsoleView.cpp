@@ -201,11 +201,7 @@ console::ShellServices ConsoleView::makeShellServices()
         return isShowing() && ! getLocalBounds().isEmpty() && surfaceProxy.isVisible() && ! coveredSinceBuilt();
     };
     shell.coverDim = [this] { return consoleDim(); };
-    shell.coverJustPressed = []
-    {
-        static constexpr auto kSamePress = std::chrono::milliseconds (300);
-        return std::chrono::steady_clock::now() - DimOverlay::lastPressAt() < kSamePress;
-    };
+    shell.coverJustPressed = [] { return DimOverlay::pressJustTaken(); };
     shell.forwardKey = [this] (const std::string& description) { forwardKeyToShell (description); };
     shell.returnFocus = [this] { returnFocusToShell(); };
     shell.tooltip = [this] (const std::string& text, float x, float y) { showShellTooltip (text, x, y); };
