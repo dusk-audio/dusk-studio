@@ -20,6 +20,7 @@
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "PlatformWindowing.h"
  #include "console/ConsoleSurface.h"
+ #include "imgui/DafEditorHost.h"
  #include "imgui/DuskPanelWindow.h"
 #endif
 #include "MidiBindingsPanel.h"
@@ -942,97 +943,91 @@ void MainComponent::captureNativePanels (std::string outDir)
         self.resized();
     } });
 
-    steps->push_back ({ 600, [] (MainComponent& self)
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    // Each editor opens over the console as the user opens it, one at a time. One that
+    // draws its own window, which the panel capture cannot reach, is read back once it
+    // has painted.
+    const auto drawnWindow = [] (MainComponent& self, console::EditorRef editor) -> std::uintptr_t
     {
-        auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
-        if (strip0 == nullptr) return;
+        return self.consoleView != nullptr
+            ? self.consoleView->moduleEditorsForScenario().drawnWindowForScenario (editor) : 0;
+    };
+    const auto readBack = [drawnWindow] (MainComponent& self, console::EditorRef editor, const std::string& path)
+    {
+        // A partial file, or one left by an earlier run, would still be converted into
+        // a manual figure.
+        std::remove (path.c_str());
+        const auto window = drawnWindow (self, editor);
+        if (window != 0 && platform::captureNativeWindowToPpm (window, path))
+            return;
+        std::remove (path.c_str());
+        std::fprintf (stderr, "[capture] the editor gave no frame for %s\n", path.c_str());
+    };
+    const auto settled = [drawnWindow] (MainComponent& self, console::EditorRef editor)
+    {
+        return self.consoleView == nullptr || ! self.consoleView->editorOpen (editor)
+            || drawnWindow (self, editor) != 0;
+    };
+    const auto closeEditor = [] (MainComponent& self, console::EditorRef editor)
+    {
+        if (self.consoleView != nullptr) self.consoleView->closeEditor (editor);
+    };
+
+    const console::EditorRef channelEq { console::EditorKind::channelEq, 0 };
+    steps->push_back ({ 600, [channelEq] (MainComponent& self)
+    {
+        if (self.consoleView == nullptr) return;
         auto& strip = self.session.track (0).strip;
         strip.eqEnabled.store (true, std::memory_order_relaxed);
         strip.lfGainDb.store (3.0f, std::memory_order_relaxed);
         strip.lmGainDb.store (-4.0f, std::memory_order_relaxed);
         strip.hmGainDb.store (2.5f, std::memory_order_relaxed);
         strip.hfGainDb.store (4.0f, std::memory_order_relaxed);
-        strip0->openEqEditorForCapture();
+        self.consoleView->moduleEditorsForScenario().showChannelEqGraphForScenario (0);
+        self.consoleView->openEditor (channelEq);
     } });
-    steps->push_back ({ 1200, [outDir] (MainComponent& self)
+    steps->push_back ({ 1200, [outDir, channelEq, readBack] (MainComponent& self)
     {
-        if (self.consoleView != nullptr)
-            if (auto* strip0 = self.consoleView->getStripComponent (0))
-                strip0->captureEqEditor (outDir + "/fx-01-eq.ppm");
-    }, [] (MainComponent& self)
-    {
-        auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
-        return strip0 == nullptr || ! strip0->isEqEditorOpen() || strip0->eqEditorDrawnForScenario();
-    } });
-    steps->push_back ({ 300, [] (MainComponent& self)
-    {
-        if (self.consoleView != nullptr)
-            if (auto* strip0 = self.consoleView->getStripComponent (0))
-                strip0->closeEqEditor();
-    } });
+        readBack (self, channelEq, outDir + "/fx-01-eq.ppm");
+    }, [channelEq, settled] (MainComponent& self) { return settled (self, channelEq); } });
+    steps->push_back ({ 300, [channelEq, closeEditor] (MainComponent& self) { closeEditor (self, channelEq); } });
 
-    // The compressor editor is Multi-Comp 2's own, a window the panel capture cannot
-    // reach, so it is read back once painted, as the tape editor below is.
-    steps->push_back ({ 600, [] (MainComponent& self)
+    const console::EditorRef channelComp { console::EditorKind::channelComp, 0 };
+    steps->push_back ({ 600, [channelComp] (MainComponent& self)
     {
-        auto* const strip0 = self.consoleView != nullptr
-                           ? self.consoleView->getStripComponent (0) : nullptr;
-        if (strip0 == nullptr)
-            return;
+        if (self.consoleView == nullptr) return;
         auto& strip = self.session.track (0).strip;
         strip.compEnabled.store (true, std::memory_order_relaxed);
         strip.compMode.store (2, std::memory_order_relaxed);   // VCA
-        strip0->openCompEditorForCapture();
+        self.consoleView->openEditor (channelComp);
     } });
-    steps->push_back ({ 1200, [outDir] (MainComponent& self)
+    steps->push_back ({ 1200, [outDir, channelComp, readBack] (MainComponent& self)
     {
-        if (self.consoleView != nullptr)
-            if (auto* strip0 = self.consoleView->getStripComponent (0))
-                strip0->captureCompEditor (outDir + "/fx-02-comp.ppm");
-    }, [] (MainComponent& self)
-    {
-        auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
-        return strip0 == nullptr || ! strip0->isCompEditorOpen() || strip0->compEditorDrawnForCapture();
-    } });
-    // One editor at a time: each is a modal surface, and two open at once would put one
-    // child over the other.
-    steps->push_back ({ 300, [] (MainComponent& self)
-    {
-        if (self.consoleView != nullptr)
-            if (auto* strip0 = self.consoleView->getStripComponent (0))
-                strip0->closeCompEditorForCapture();
-    } });
-    // The master tape's editor is Tape Machine 2's own, a window the panel capture
-    // cannot reach, so it is read back once painted.
+        readBack (self, channelComp, outDir + "/fx-02-comp.ppm");
+    }, [channelComp, settled] (MainComponent& self) { return settled (self, channelComp); } });
+    steps->push_back ({ 300, [channelComp, closeEditor] (MainComponent& self) { closeEditor (self, channelComp); } });
+
+    const console::EditorRef masterTape { console::EditorKind::masterTape, 0 };
     auto tapeWasEnabled = std::make_shared<bool> (false);
-    steps->push_back ({ 400, [tapeWasEnabled] (MainComponent& self)
+    steps->push_back ({ 400, [tapeWasEnabled, masterTape] (MainComponent& self)
     {
         auto& m = self.session.master();
         *tapeWasEnabled = m.tapeEnabled.load (std::memory_order_relaxed);
         m.tapeEnabled.store (true, std::memory_order_relaxed);
-        if (self.consoleView != nullptr)
-            if (auto* master = self.consoleView->getMasterStripComponent())
-                master->openTapeEditor();
+        if (self.consoleView != nullptr) self.consoleView->openEditor (masterTape);
     } });
-    steps->push_back ({ 1200, [outDir] (MainComponent& self)
+    steps->push_back ({ 1200, [outDir, masterTape, readBack] (MainComponent& self)
     {
-        if (self.consoleView != nullptr)
-            if (auto* master = self.consoleView->getMasterStripComponent())
-                master->captureTapeEditor (outDir + "/fx-03-tape.ppm");
-    }, [] (MainComponent& self)
+        readBack (self, masterTape, outDir + "/fx-03-tape.ppm");
+    }, [masterTape, settled] (MainComponent& self) { return settled (self, masterTape); } });
+    steps->push_back ({ 300, [tapeWasEnabled, masterTape, closeEditor] (MainComponent& self)
     {
-        auto* const master = self.consoleView != nullptr ? self.consoleView->getMasterStripComponent() : nullptr;
-        return master == nullptr || ! master->isTapeEditorOpen() || master->tapeEditorDrawnForScenario();
-    } });
-    steps->push_back ({ 300, [tapeWasEnabled] (MainComponent& self)
-    {
-        if (self.consoleView != nullptr)
-            if (auto* master = self.consoleView->getMasterStripComponent())
-                master->closeTapeEditor();
+        closeEditor (self, masterTape);
         self.session.master().tapeEnabled.store (*tapeWasEnabled, std::memory_order_relaxed);
     } });
     // One figure per built-in unit, each loaded onto track 1's insert and shot
-    // through the same panel window the user opens.
+    // through the editor the user opens: the panel drawn from its parameter table,
+    // or the unit's own plug-in editor.
     {
         static const char* const kUnits[][2] =
         {
@@ -1042,11 +1037,18 @@ void MainComponent::captureNativePanels (std::string outDir)
             { "dusk.builtin.tape",    "bi-04-tape"    },
             { "dusk.builtin.synth",   "bi-05-sunset"  },
         };
+        const console::EditorRef unitEditor { console::EditorKind::channelUnit, 0 };
+        const auto pluginEditorOpen = [] (MainComponent& self)
+        {
+            const auto* editor = self.consoleView != nullptr
+                ? self.consoleView->moduleEditorsForScenario().unitPluginEditorForScenario (0) : nullptr;
+            return editor != nullptr && editor->isOpen();
+        };
         for (const auto& unit : kUnits)
         {
             const std::string id = unit[0];
             const std::string name = unit[1];
-            steps->push_back ({ 400, [outDir, id] (MainComponent& self)
+            steps->push_back ({ 400, [id] (MainComponent& self)
             {
                 std::string err;
                 self.engine.suspendProcessing();
@@ -1056,32 +1058,26 @@ void MainComponent::captureNativePanels (std::string outDir)
                     std::fprintf (stderr, "[capture] built-in %s: %s\n",
                                   id.c_str(), err.c_str());
             } });
-            steps->push_back ({ 400, [outDir, name, awaited] (MainComponent& self)
+            steps->push_back ({ 400, [outDir, name, awaited, unitEditor] (MainComponent& self)
             {
                 const auto path = outDir + "/" + name + ".ppm";
                 std::remove (path.c_str());
-                if (auto* strip0 = self.consoleView != nullptr
-                                 ? self.consoleView->getStripComponent (0) : nullptr)
-                    if (strip0->openBuiltinEditorForCapture (path))
-                        awaitFrame (*awaited, name, path);
+                if (self.consoleView == nullptr || ! self.consoleView->openEditor (unitEditor))
+                    return;
+                if (self.consoleView->moduleEditorsForScenario().captureUnitPanelForScenario (0, path))
+                    awaitFrame (*awaited, name, path);
             } });
-            // A unit with its own plug-in editor draws through a window the
-            // panel capture cannot reach, so that one is read back once painted.
-            steps->push_back ({ 1200, [outDir, name] (MainComponent& self)
+            steps->push_back ({ 1200, [outDir, name, unitEditor, readBack, pluginEditorOpen] (MainComponent& self)
             {
-                if (auto* strip0 = self.consoleView != nullptr
-                                 ? self.consoleView->getStripComponent (0) : nullptr)
-                    strip0->captureBuiltinPluginEditor (outDir + "/" + name + ".ppm");
-            }, [] (MainComponent& self)
+                if (pluginEditorOpen (self))
+                    readBack (self, unitEditor, outDir + "/" + name + ".ppm");
+            }, [unitEditor, settled, pluginEditorOpen] (MainComponent& self)
             {
-                auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
-                return strip0 == nullptr || strip0->builtinPluginEditorReadyForCapture();
+                return ! pluginEditorOpen (self) || settled (self, unitEditor);
             } });
-            steps->push_back ({ 300, [] (MainComponent& self)
+            steps->push_back ({ 300, [unitEditor, closeEditor] (MainComponent& self)
             {
-                if (auto* strip0 = self.consoleView != nullptr
-                                 ? self.consoleView->getStripComponent (0) : nullptr)
-                    strip0->closeBuiltinEditorPopup();
+                closeEditor (self, unitEditor);
             } });
         }
         steps->push_back ({ 400, [] (MainComponent& self)
@@ -1092,7 +1088,6 @@ void MainComponent::captureNativePanels (std::string outDir)
         } });
     }
 
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     steps->push_back ({ 400, [] (MainComponent& self) { self.openPianoRoll (8, 0); } });
     steps->push_back ({ 1000, [outDir, awaited] (MainComponent& self)
     {

@@ -86,6 +86,14 @@ public:
     bool sfzLibraryInputForScenario (int track, const std::string& input);
     // The open SFZ Manager writes its next frame to the file.
     void captureSfzLibraryForScenario (int track, const std::string& path);
+    // The track's unit editor, when it is drawn from the parameter table, writes its
+    // next frame to the file. False when no such panel is open.
+    bool captureUnitPanelForScenario (int track, const std::string& path);
+    // The window of an open editor that draws itself, once it has drawn a frame; zero
+    // otherwise, and for an editor drawn in a panel.
+    std::uintptr_t drawnWindowForScenario (EditorRef editor) const;
+    // The track's channel EQ shows its response graph the next time it opens.
+    void showChannelEqGraphForScenario (int track);
     // The master tape's editor is open and has drawn a frame.
     bool tapeDrawnForScenario() const;
     // Works one of the tape editor's controls, found by its parameter symbol.
@@ -98,6 +106,9 @@ private:
     bool openComp (EditorRef editor);
     std::unique_ptr<imgui::CompEditorHost> makeCompHost (EditorRef editor);
     bool openChannelEq (int track);
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    ChannelEq& channelEqSlot (int track);
+   #endif
     bool openUnit (int track);
     bool openSfzLibrary (int track);
     imgui::DuskPanelWindow* openSfzWindow (int track) const noexcept;

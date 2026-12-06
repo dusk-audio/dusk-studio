@@ -453,6 +453,41 @@ void ModuleEditors::captureSfzLibraryForScenario (int track, const std::string& 
     if (auto* library = openSfzWindow (track)) library->captureNextFrameTo (path);
 }
 
+bool ModuleEditors::captureUnitPanelForScenario (int track, const std::string& path)
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks || units[(std::size_t) track] == nullptr) return false;
+    auto* panel = units[(std::size_t) track]->panel.get();
+    if (panel == nullptr || ! panel->isOpen()) return false;
+    panel->captureNextFrameTo (path);
+    return true;
+}
+
+std::uintptr_t ModuleEditors::drawnWindowForScenario (EditorRef editor) const
+{
+    const auto drawn = [] (const auto* host) -> std::uintptr_t
+    {
+        return host != nullptr && host->isOpen() && host->hasRenderedFrame() ? host->nativeWindow() : 0;
+    };
+    if (editor.kind == EditorKind::channelComp || editor.kind == EditorKind::busComp
+        || editor.kind == EditorKind::masterComp)
+        return drawn (compEditorForScenario (editor));
+    if (editor.kind == EditorKind::masterEq) return drawn (masterEq.get());
+    if (editor.kind == EditorKind::masterTape) return drawn (masterTape.get());
+    if (editor.index < 0 || editor.index >= SessionLayout::kNumTracks) return 0;
+    if (editor.kind == EditorKind::channelEq) return drawn (channelEqHost (editor.index));
+    if (editor.kind == EditorKind::channelUnit) return drawn (unitPluginEditorForScenario (editor.index));
+    return 0;
+}
+
+void ModuleEditors::showChannelEqGraphForScenario (int track)
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (track >= 0 && track < SessionLayout::kNumTracks) channelEqSlot (track).graphShown = true;
+   #else
+    (void) track;
+   #endif
+}
+
 bool ModuleEditors::tapeDrawnForScenario() const
 {
     return masterTape != nullptr && masterTape->isOpen() && masterTape->hasRenderedFrame();
@@ -588,10 +623,10 @@ bool ModuleEditors::openMasterEq()
    #endif
 }
 
-bool ModuleEditors::openChannelEq (int track)
+#if DUSKSTUDIO_HAS_DUSK_DSP
+ModuleEditors::ChannelEq& ModuleEditors::channelEqSlot (int track)
 {
     const EditorRef editor { EditorKind::channelEq, track };
-   #if DUSKSTUDIO_HAS_DUSK_DSP
     auto& slot = channelEqs[(std::size_t) track];
     if (slot == nullptr)
     {
@@ -672,8 +707,15 @@ bool ModuleEditors::openChannelEq (int track)
         };
         eq.host->setCallbacks (std::move (callbacks));
     }
+    return *slot;
+}
+#endif
 
-    auto& eq = *slot;
+bool ModuleEditors::openChannelEq (int track)
+{
+    const EditorRef editor { EditorKind::channelEq, track };
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    auto& eq = channelEqSlot (track);
     shell.cover (editor, kDimAlpha);
     const bool digital = session.track (track).strip.eqMode() == ChannelStripParams::EqMode::Digital;
     const int height = builtin::ChannelEqEditorView::designHeight (eq.graphShown, digital);
