@@ -34,6 +34,7 @@ namespace duskstudio::scenario::gui
 {
 namespace
 {
+#if DUSKSTUDIO_HAS_NATIVE_UI && defined (__linux__)
 constexpr int kSettleMs = 2500;
 constexpr int kWindowMs = 6000;
 constexpr int kDragGapMs = 16;
@@ -57,7 +58,6 @@ struct ThreadCpu
 std::map<long, ThreadCpu> threadCpu()
 {
     std::map<long, ThreadCpu> threads;
-   #if defined (__linux__)
     const long self = static_cast<long> (::getpid());
     static const long ticks = std::max (1L, ::sysconf (_SC_CLK_TCK));
     std::error_code error;
@@ -93,7 +93,6 @@ std::map<long, ThreadCpu> threadCpu()
         }
         threads[tid] = thread;
     }
-   #endif
     return threads;
 }
 
@@ -118,14 +117,12 @@ Sample sample (const GuiHost& host)
 {
     Sample s;
     s.frames = host.panelFrames ("console").value_or (0);
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     if (const auto* window = imgui::DuskPanelWindow::openForScenario ("console"))
     {
         const auto cpu = window->frameCpuForScenario();
         s.frameCpu = cpu.frames;
         s.viewCpu = cpu.views;
     }
-   #endif
     s.threads = threadCpu();
     s.at = Clock::now();
     return s;
@@ -250,6 +247,7 @@ struct Drag
     float initialDb = 0.0f;
     bool held = false, moved = false;
 };
+#endif
 
 std::optional<ScenarioResult> runConsoleBench (GuiHost& host, ScenarioContext& ctx)
 {

@@ -692,9 +692,9 @@ void MainComponent::captureNativePanels (std::string outDir)
     {
         const auto stageConsole = [&] (std::function<void (MainComponent&)> stage)
         {
-            steps->push_back ({ 0, [stage = std::move (stage), consoleCapture] (MainComponent& self)
+            steps->push_back ({ 0, [applyStage = std::move (stage), consoleCapture] (MainComponent& self)
             {
-                stage (self);
+                applyStage (self);
                 consoleCapture->stagedWindow = 0;
                 consoleCapture->stagedFrame = 0;
                 if (self.consoleView != nullptr)
@@ -731,7 +731,7 @@ void MainComponent::captureNativePanels (std::string outDir)
                         std::fprintf (stderr, "[Dusk Studio/capture] wrote %s.ppm\n", figure);
                     return written;
                 }, true);
-            }, [consoleCapture, control, expected = std::move (expected)] (MainComponent& self)
+            }, [consoleCapture, control, matchesDrawn = std::move (expected)] (MainComponent& self)
             {
                 const auto* host = self.consoleView != nullptr ? self.consoleView->consoleSurfaceForScenario() : nullptr;
                 const auto target = host != nullptr ? host->x11CaptureTarget() : std::nullopt;
@@ -740,7 +740,7 @@ void MainComponent::captureNativePanels (std::string outDir)
                 const auto frame = target->window.completedFramesForScenario();
                 const bool consoleReady = handle != 0 && frame != 0
                     && (handle != consoleCapture->stagedWindow || frame != consoleCapture->stagedFrame)
-                    && (! expected || expected (*host));
+                    && (! matchesDrawn || matchesDrawn (*host));
                 if (! consoleReady || control != nullptr) return consoleReady;
 
                 // A preceding modal can leave the song map closing while the console draws again.

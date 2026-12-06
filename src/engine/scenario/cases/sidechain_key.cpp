@@ -83,7 +83,7 @@ void keepSettings (ScenarioContext& ctx)
         ctx.keep (strip.compKeySource);
         ctx.keep (strip.busAssign[0]);
         ctx.cleanup ([&strip, values = strip.comp.values()] { strip.comp.setValues (values); });
-        ctx.cleanup ([&t = session.track (t)] { t.regions.clear(); });
+        ctx.cleanup ([&track = session.track (t)] { track.regions.clear(); });
     }
     auto& bus = session.bus (0).strip;
     ctx.keep (bus.compEnabled);
