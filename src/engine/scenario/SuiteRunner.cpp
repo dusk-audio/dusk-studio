@@ -363,10 +363,10 @@ void SuiteRunner::sweepWindow (std::string attribution, std::function<void()> ne
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (kPanelCloseMs);
     std::weak_ptr<char> guard = aliveToken;
     dusk::callAsync ([this, guard, deadline, pendingAttribution = std::move (attribution),
-                      next = std::move (next)]() mutable
+                      continuation = std::move (next)]() mutable
     {
         if (guard.expired()) return;
-        awaitPanelsClosed (deadline, std::move (pendingAttribution), std::move (next));
+        awaitPanelsClosed (deadline, std::move (pendingAttribution), std::move (continuation));
     });
 }
 

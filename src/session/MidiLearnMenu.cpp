@@ -2,6 +2,8 @@
 #include "Session.h"
 
 #include <algorithm>
+#include <iterator>
+#include <utility>
 
 namespace duskstudio
 {
@@ -94,33 +96,43 @@ namespace
 // master, transport).
 bool tryGetBankedVariant (MidiBindingTarget kind, int absIndex, MidiBindingTarget& outTarget, int& outIndex) noexcept
 {
+    static constexpr std::pair<MidiBindingTarget, MidiBindingTarget> kBanked[] {
+        { MidiBindingTarget::TrackFader,       MidiBindingTarget::TrackFaderBank },
+        { MidiBindingTarget::TrackPan,         MidiBindingTarget::TrackPanBank },
+        { MidiBindingTarget::TrackMute,        MidiBindingTarget::TrackMuteBank },
+        { MidiBindingTarget::TrackSolo,        MidiBindingTarget::TrackSoloBank },
+        { MidiBindingTarget::TrackArm,         MidiBindingTarget::TrackArmBank },
+        { MidiBindingTarget::TrackHpfFreq,     MidiBindingTarget::TrackHpfFreqBank },
+        { MidiBindingTarget::TrackCompThresh,  MidiBindingTarget::TrackCompThreshBank },
+        { MidiBindingTarget::TrackCompMakeup,  MidiBindingTarget::TrackCompMakeupBank },
+        { MidiBindingTarget::TrackPluginParam, MidiBindingTarget::TrackPluginParamBank },
+    };
     auto pos = [] (int trk) { return trk % Session::kBankSize; };
-    switch (kind)
+    for (const auto& [absolute, banked] : kBanked)
     {
-        case MidiBindingTarget::TrackFader:       outTarget = MidiBindingTarget::TrackFaderBank;       outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackPan:         outTarget = MidiBindingTarget::TrackPanBank;         outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackMute:        outTarget = MidiBindingTarget::TrackMuteBank;        outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackSolo:        outTarget = MidiBindingTarget::TrackSoloBank;        outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackArm:         outTarget = MidiBindingTarget::TrackArmBank;         outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackHpfFreq:     outTarget = MidiBindingTarget::TrackHpfFreqBank;     outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackCompThresh:  outTarget = MidiBindingTarget::TrackCompThreshBank;  outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackCompMakeup:  outTarget = MidiBindingTarget::TrackCompMakeupBank;  outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackPluginParam: outTarget = MidiBindingTarget::TrackPluginParamBank; outIndex = pos (absIndex); return true;
-        case MidiBindingTarget::TrackAuxSend:
-            outTarget = MidiBindingTarget::TrackAuxSendBank;
-            outIndex = packTrackAux (pos (unpackTrackAuxTrack (absIndex)), unpackTrackAuxLane (absIndex));
+        if (kind == absolute)
+        {
+            outTarget = banked;
+            outIndex = pos (absIndex);
             return true;
-        case MidiBindingTarget::TrackEqGain:
-        case MidiBindingTarget::TrackEqFreq:
-        case MidiBindingTarget::TrackEqQ:
-            outTarget = kind == MidiBindingTarget::TrackEqGain ? MidiBindingTarget::TrackEqGainBank
-                      : kind == MidiBindingTarget::TrackEqFreq ? MidiBindingTarget::TrackEqFreqBank
-                                                               : MidiBindingTarget::TrackEqQBank;
-            outIndex = packTrackEqBand (pos (unpackTrackEqTrack (absIndex)), unpackTrackEqBand (absIndex));
-            return true;
-        default:
-            return false;
+        }
     }
+    if (kind == MidiBindingTarget::TrackAuxSend)
+    {
+        outTarget = MidiBindingTarget::TrackAuxSendBank;
+        outIndex = packTrackAux (pos (unpackTrackAuxTrack (absIndex)), unpackTrackAuxLane (absIndex));
+        return true;
+    }
+    if (kind == MidiBindingTarget::TrackEqGain || kind == MidiBindingTarget::TrackEqFreq
+        || kind == MidiBindingTarget::TrackEqQ)
+    {
+        outTarget = kind == MidiBindingTarget::TrackEqGain ? MidiBindingTarget::TrackEqGainBank
+                  : kind == MidiBindingTarget::TrackEqFreq ? MidiBindingTarget::TrackEqFreqBank
+                                                           : MidiBindingTarget::TrackEqQBank;
+        outIndex = packTrackEqBand (pos (unpackTrackEqTrack (absIndex)), unpackTrackEqBand (absIndex));
+        return true;
+    }
+    return false;
 }
 
 // Discrete targets offer a button mode, so a latching controller whose press
@@ -129,28 +141,17 @@ bool tryGetBankedVariant (MidiBindingTarget kind, int absIndex, MidiBindingTarge
 // press and net nothing.
 bool isToggleTarget (MidiBindingTarget t) noexcept
 {
-    switch (t)
-    {
-        case MidiBindingTarget::TrackMute:
-        case MidiBindingTarget::TrackSolo:
-        case MidiBindingTarget::TrackArm:
-        case MidiBindingTarget::TrackMuteBank:
-        case MidiBindingTarget::TrackSoloBank:
-        case MidiBindingTarget::TrackArmBank:
-        case MidiBindingTarget::BusMute:
-        case MidiBindingTarget::BusSolo:
-        case MidiBindingTarget::AuxLaneMute:
-        case MidiBindingTarget::TrackEqEnabled:
-        case MidiBindingTarget::TrackCompEnabled:
-        case MidiBindingTarget::TrackInsertBypass:
-        case MidiBindingTarget::TrackAuxSendPrePost:
-        case MidiBindingTarget::TransportPlay:
-        case MidiBindingTarget::TransportStop:
-        case MidiBindingTarget::TransportRecord:
-            return true;
-        default:
-            return false;
-    }
+    static constexpr MidiBindingTarget kToggles[] {
+        MidiBindingTarget::TrackMute,           MidiBindingTarget::TrackSolo,
+        MidiBindingTarget::TrackArm,            MidiBindingTarget::TrackMuteBank,
+        MidiBindingTarget::TrackSoloBank,       MidiBindingTarget::TrackArmBank,
+        MidiBindingTarget::BusMute,             MidiBindingTarget::BusSolo,
+        MidiBindingTarget::AuxLaneMute,         MidiBindingTarget::TrackEqEnabled,
+        MidiBindingTarget::TrackCompEnabled,    MidiBindingTarget::TrackInsertBypass,
+        MidiBindingTarget::TrackAuxSendPrePost, MidiBindingTarget::TransportPlay,
+        MidiBindingTarget::TransportStop,       MidiBindingTarget::TransportRecord,
+    };
+    return std::find (std::begin (kToggles), std::end (kToggles), t) != std::end (kToggles);
 }
 
 void setButtonMode (Session& session, MidiBindingTarget kind, int index, MidiButtonMode mode)

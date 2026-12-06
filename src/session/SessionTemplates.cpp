@@ -66,14 +66,13 @@ const TrackTemplate kSingerSongwriter[] =
 void stampDefaults (Session& s, int firstFallbackTrack)
 {
     // Blank-template logic for tracks past the template's coverage. Mirrors
-    // Session()'s ctor: numeric name + hue-rotated colour. We stamp these
-    // explicitly because the user may apply a template on top of an
-    // already-customised session and expect the un-named tracks to reset.
+    // Session()'s ctor: numeric name + hue-rotated colour, stamped explicitly
+    // so the result does not depend on the session the template is applied to.
     for (int i = firstFallbackTrack; i < Session::kNumTracks; ++i)
     {
         auto& t = s.track (i);
         t.name = Track::defaultName (i);
-        t.colour = dusk::argb::fromHsv (i / (float) Session::kNumTracks, 0.45f, 0.75f, 1.0f);
+        t.colour = dusk::argb::fromHsv ((float) i / (float) Session::kNumTracks, 0.45f, 0.75f, 1.0f);
         t.mode.store ((int) Track::Mode::Mono, std::memory_order_relaxed);
     }
 }

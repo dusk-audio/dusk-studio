@@ -213,7 +213,7 @@ void showLearnMenu (juce::Component& target,
                     MidiBindingTarget kind,
                     int index)
 {
-    const auto menu = popupMenuFor (buildLearnMenu (session, kind, index).items());
+    const juce::PopupMenu menu = popupMenuFor (buildLearnMenu (session, kind, index).items());
 
     // The UI installs the in-window renderer at startup; a native popup must
     // never ship (Wayland policy), so a missing hook is a programming error.

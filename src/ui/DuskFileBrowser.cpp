@@ -757,7 +757,7 @@ void openMulti (juce::Component& host, Options opts,
 
 bool choose (Request request, std::function<void (const std::filesystem::path&)> onResult)
 {
-    auto* const host = EmbeddedModal::focusRestoreTarget().getComponent();
+    juce::Component* const host = EmbeddedModal::focusRestoreTarget().getComponent();
     if (host == nullptr) return false;
     Options opts;
     opts.title = request.title;

@@ -17,7 +17,6 @@
 #include <filesystem>
 #include <optional>
 #include <string>
-#include <type_traits>
 
 // A session an older Dusk Studio saved with a VST3 in the standard host, on a
 // channel insert and on an aux lane, reopens with both in the native VST3 host
@@ -68,13 +67,12 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
     // real-time safe.
     oopstub::allowStandardVst3 (ctx, manager);
     standard.setBypassed (true);
-    using SessionFile = std::decay_t<decltype (session.getSessionDirectory())>;
-    decltype (standard.getLoadedName()) error;
-    if (! ctx.expect (standard.loadFromFile (SessionFile (fixture->u8string().c_str()), error),
+    juce::String error;
+    if (! ctx.expect (standard.loadFromFile (juce::File (fixture->u8string().c_str()), error),
                       "the standard host did not load the probe: " + error.toStdString()))
         return ctx.verdict();
     bool gainSet = false;
-    for (auto* parameter : standard.getInstance()->getParameters())
+    for (juce::AudioProcessorParameter* parameter : standard.getInstance()->getParameters())
         if (parameter->getName (32).toStdString() == "Gain")
         {
             parameter->setValueNotifyingHost (kSavedGain);
@@ -82,7 +80,7 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
         }
     if (! ctx.expect (gainSet, "the probe has no Gain parameter")) return ctx.verdict();
     const auto descriptor = standard.getDescriptorForSave();
-    const auto state = standard.getStateBase64ForSave();
+    const juce::String state = standard.getStateBase64ForSave();
     standard.unload();
     standard.setBypassed (false);
     manager.allowStandardHostVst3ForTests (false);
@@ -114,7 +112,8 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
     const auto classId = bundle.plugins().front().id;
     const auto reopened = [&] (const char* where, vst3::NativeVst3Slot& slot, bool loaded,
                                const std::optional<PluginDescriptor>& standardDescriptor,
-                               const auto& standardState, const auto& nativePath, const auto& nativeId)
+                               const juce::String& standardState, const juce::String& nativePath,
+                               const juce::String& nativeId)
     {
         const std::string prefix = std::string (where) + ": ";
         if (! ctx.expect (loaded, prefix + "the VST3 did not reopen in the native host")) return;

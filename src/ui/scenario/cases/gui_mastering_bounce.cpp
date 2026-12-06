@@ -740,11 +740,11 @@ std::optional<ScenarioResult> runMasteringLoadPrompts (GuiHost& host, ScenarioCo
     if (! ctx.engine().getTransport().isStopped() || player.isPlaying())
         return ScenarioResult::skip ("requires stopped transport and mastering player");
     const auto originalDir = currentSessionDirectory (session);
-    const auto originalSource = mastering.sourceFile;
+    const juce::File originalSource = mastering.sourceFile;
     const auto originalMix = player.getLoadedFile();
     const auto originalPosition = player.getPlayhead();
     const auto restore = ctx.tempDir() / "restore.json";
-    mastering.sourceFile = decltype (mastering.sourceFile) {};
+    mastering.sourceFile = juce::File();
     const bool restoreSaved = SessionSerializer::save (session, restore);
     mastering.sourceFile = originalSource;
     if (! restoreSaved) return ScenarioResult::fail ("could not save the session");
@@ -778,7 +778,7 @@ std::optional<ScenarioResult> runMasteringLoadPrompts (GuiHost& host, ScenarioCo
             return ScenarioResult::fail ("could not write the mix");
     }
     applySessionDirectory (session, sessionDir);
-    mastering.sourceFile = decltype (mastering.sourceFile) {};
+    mastering.sourceFile = juce::File();
     player.unloadFile();
     host.refreshMasteringSource();
     host.switchToStage (GuiHost::Stage::Mastering);
@@ -817,7 +817,7 @@ std::optional<ScenarioResult> runMasteringLoadPrompts (GuiHost& host, ScenarioCo
     browseFrom (mixDir, "with a mix named");
     steps->push_back ({ 0, [&host, &ctx, &mastering, &player]
     {
-        mastering.sourceFile = decltype (mastering.sourceFile) {};
+        mastering.sourceFile = juce::File();
         player.unloadFile();
         host.refreshMasteringSource();
         ctx.expect (host.clickMasteringButton ("Export master..."), "Export master... is unavailable");
