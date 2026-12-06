@@ -3164,57 +3164,70 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         rest.status = MeterRest::Status::notShown;
         if (peer == nullptr || top->getWidth() <= 0) return rest;
 
-        std::array<int, 4> meter {};
+        auto window = reinterpret_cast<std::uintptr_t> (peer->getNativeHandle());
+        const bool childMeter = kind == StripKind::Channel && nativeConsoleActive();
+        std::array<double, 4> meter {};
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (childMeter)
+        {
+            const auto* panel = imgui::DuskPanelWindow::openForScenario ("console");
+            if (panel == nullptr || ! panel->isShown()) return rest;
+            const auto rect = panel->controlRectForScenario ("track." + std::to_string (index) + ".meter");
+            if (! rect) return rest;
+            meter = { rect->x, rect->y, rect->z - rect->x, rect->w - rect->y };
+            window = panel->nativeWindowHandleForScenario();
+        }
+        else
+       #endif
         if (kind == StripKind::Channel)
         {
             auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
             if (strip == nullptr || ! strip->isShowing()) return rest;
-            meter = strip->inputMeterBoundsForScenario();
+            const auto bounds = strip->inputMeterBoundsForScenario();
+            std::copy (bounds.begin(), bounds.end(), meter.begin());
         }
         else if (kind == StripKind::Aux)
         {
             auto* lane = owner.auxView != nullptr ? owner.auxView->getLaneComponent (index) : nullptr;
             if (lane == nullptr || ! lane->isShowing()) return rest;
-            meter = lane->stripMeterBoundsForScenario();
+            const auto bounds = lane->stripMeterBoundsForScenario();
+            std::copy (bounds.begin(), bounds.end(), meter.begin());
         }
         else
         {
             return rest;
         }
-        rest.height = meter[3];
-        if (meter[2] <= 4 || meter[3] <= 4) return rest;
+        rest.height = static_cast<int> (std::lround (meter[3]));
+        if (window == 0 || meter[2] <= 4 || meter[3] <= 4) return rest;
 
-        rest.status = MeterRest::Status::captureFailed;
-        const auto file = ppm.u8string();
-        if (! platform::captureNativeWindowToPpm (reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()), file))
+        const auto face = readFace (window, ppm);
+        if (face.status != FacePixels::Status::read)
+        {
+            rest.status = MeterRest::Status::captureFailed;
             return rest;
-        std::FILE* in = std::fopen (file.c_str(), "rb");
-        if (in == nullptr) return rest;
-        int width = 0, height = 0, maxValue = 0;
-        const bool header = std::fscanf (in, "P6 %d %d %d", &width, &height, &maxValue) == 3
-                         && std::fgetc (in) != EOF && width > 0 && height > 0 && maxValue == 255;
-        std::vector<unsigned char> pixels (header ? (std::size_t) width * (std::size_t) height * 3 : 0);
-        const bool read = header && std::fread (pixels.data(), 1, pixels.size(), in) == pixels.size();
-        std::fclose (in);
-        if (! read) return rest;
+        }
+        if (childMeter && (meter[0] < 0 || meter[1] < 0
+            || meter[0] + meter[2] > face.width || meter[1] + meter[3] > face.height))
+            return rest;
 
-        // The window holds device pixels; the bounds are interface units.
-        const double scale = (double) width / (double) top->getWidth();
+        const double scale = childMeter ? 1.0 : static_cast<double> (face.width) / top->getWidth();
         const auto device = [scale] (double v) { return (int) std::lround (v * scale); };
+        rest.height = device (meter[3]);
         // A channel decay ends at the bar's foot, below the clip bar and the
         // scale. The aux meter's 0 and -20 dB ticks are drawn across it, so
         // only the part below the -20 dB tick is read there.
         const double top0 = kind == StripKind::Channel ? meter[1] + meter[3] * 0.6
                                                        : meter[1] + meter[3] * (1.0 - 40.0 / 66.0) + 3.0;
         const int x0 = std::max (0, device (meter[0] + 2.0));
-        const int x1 = std::min (width, device (meter[0] + meter[2] - 2.0));
+        const int x1 = std::min (face.width, device (meter[0] + meter[2] - 2.0));
         const int y0 = std::max (0, device (top0));
-        const int y1 = std::min (height, device (meter[1] + meter[3] - 1.0));
+        const int y1 = std::min (face.height, device (meter[1] + meter[3] - 1.0));
+        if (x0 >= x1 || y0 >= y1) return rest;
         int lit = 0;
         for (int y = y0; y < y1; ++y)
             for (int x = x0; x < x1; ++x)
             {
-                const auto* p = &pixels[((std::size_t) y * (std::size_t) width + (std::size_t) x) * 3];
+                const auto* p = &face.rgb[((std::size_t) y * (std::size_t) face.width + (std::size_t) x) * 3];
                 const int high = std::max ({ p[0], p[1], p[2] });
                 const int low  = std::min ({ p[0], p[1], p[2] });
                 // Fills and their glow are saturated; the channel peak line is

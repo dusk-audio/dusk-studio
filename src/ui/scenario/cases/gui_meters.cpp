@@ -220,7 +220,15 @@ std::optional<ScenarioResult> runIdleMetersStayStill (GuiHost& host, ScenarioCon
     steps->push_back ({ 0, [] {},
         [&host, idleStart] { return host.meterRepaintRequests() > *idleStart; },
         "the meters asked for no repaint while a tone played", {}, kSettleMs });
-    steps->push_back ({ 1000, [&engine] { engine.stop(); } });
+    steps->push_back ({ 1000, [&engine, &host, &ctx]
+    {
+        using Status = GuiHost::MeterRest::Status;
+        const auto moving = host.meterRestPixels (GuiHost::StripKind::Channel, 0, ctx.tempDir() / "playing-channel.ppm");
+        if (moving.status != Status::noCapture)
+            ctx.expect (moving.status == Status::read && moving.lit > 0,
+                        "the displayed channel meter showed no level while a tone played");
+        engine.stop();
+    } });
     steps->push_back ({ 0, [&host, &ctx]
     {
         expectMeterAtRest (host, ctx, GuiHost::StripKind::Channel, 0, "rest-channel");
@@ -331,36 +339,54 @@ std::optional<ScenarioResult> runHiddenViewsShowCurrentState (GuiHost& host, Sce
     }
     if (host.activeAuxLane() != kAuxLane || host.auxLane (kAuxLane) == nullptr)
         return ScenarioResult::fail ("the aux stage does not show the first lane");
-    host.switchToStage (GuiHost::Stage::Mixing);
-    const bool timeline = host.setTimelineShown (false);
-    const int originalPage = host.consoleBank();
-    ctx.cleanup ([&host, timeline, originalPage]
-    {
-        if (originalPage >= 0 && originalPage != host.consoleBank())
-            host.pressKey (std::to_string (originalPage + 1), static_cast<char> ('1' + originalPage));
-        host.setTimelineShown (timeline);
-    });
-    if (originalPage != 0 && ! ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit"))
-        return ctx.verdict();
 
-    // Each change lands while its view is hidden, and must ask for no repaint then.
-    auto asked = std::make_shared<std::uint64_t> (0);
-    const auto expectNoneAsked = [&host, &ctx, asked] (const std::string& what)
-    {
-        const auto more = host.meterRepaintRequests() - *asked;
-        ctx.expect (more == 0, what + " asked for " + std::to_string (more) + " repaints while hidden");
-    };
+    static constexpr std::array<const char*, 2> kAuxPanels { "aux-1-return", "aux-1-sources" };
+    auto auxFrames = std::make_shared<std::array<std::optional<std::uint64_t>, kAuxPanels.size()>>();
+    auto consoleRepaints = std::make_shared<std::uint64_t> (0);
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ kHiddenMs, [&host, &send, &liveSend, asked]
+    steps->push_back ({ 0, [&host, &ctx]
     {
-        *asked = host.meterRepaintRequests();
+        host.switchToStage (GuiHost::Stage::Mixing);
+        const bool timeline = host.setTimelineShown (false);
+        const int originalPage = host.consoleBank();
+        ctx.cleanup ([&host, timeline, originalPage]
+        {
+            if (originalPage >= 0 && originalPage != host.consoleBank())
+                host.pressKey (std::to_string (originalPage + 1), static_cast<char> ('1' + originalPage));
+            host.setTimelineShown (timeline);
+        });
+        if (originalPage != 0)
+            ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
+    }, [&host]
+    {
+        return std::all_of (kAuxPanels.begin(), kAuxPanels.end(), [&host] (const char* panel)
+        {
+            return host.panelShown (panel) == 1 && host.panelFrames (panel).value_or (0) > 0;
+        });
+    }, "the first aux lane's Return and Sources panels did not both draw", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &send, &liveSend, auxFrames]
+    {
+        for (std::size_t i = 0; i < kAuxPanels.size(); ++i)
+            (*auxFrames)[i] = host.panelFrames (kAuxPanels[i]);
         send.store (-7.5f);
         liveSend.store (-7.5f);
-    }, [&host] { return host.consolePageMatches (0); },
-        "the console did not draw its first page", {}, kSettleBoundMs });
-    steps->push_back ({ kHiddenMs, [&host, &ctx, expectNoneAsked]
+    }, [&host]
     {
-        expectNoneAsked ("the aux lane");
+        const auto closing = host.nativePanelsClosing();
+        return host.consolePageMatches (0)
+            && std::all_of (kAuxPanels.begin(), kAuxPanels.end(), [&host, &closing] (const char* panel)
+            {
+                return host.panelShown (panel) != 1 && std::find (closing.begin(), closing.end(), panel) == closing.end();
+            });
+    }, "the aux panels did not hide or the console did not draw its first page", {}, kSettleBoundMs });
+    steps->push_back ({ kHiddenMs, [&host, &ctx, auxFrames]
+    {
+        for (std::size_t i = 0; i < kAuxPanels.size(); ++i)
+        {
+            const char* panel = kAuxPanels[i];
+            ctx.expect (host.panelShown (panel) != 1 && host.panelFrames (panel) == (*auxFrames)[i],
+                        std::string (panel) + " appeared or drew a frame while hidden");
+        }
         host.switchToStage (GuiHost::Stage::Aux);
         auto* lane = host.auxLane (kAuxLane);
         ctx.expect (lane != nullptr && lane->captureSources (true), "the first aux Sources panel is not showing");
@@ -381,15 +407,16 @@ std::optional<ScenarioResult> runHiddenViewsShowCurrentState (GuiHost& host, Sce
         auto* lane = host.auxLane (kAuxLane);
         return lane == nullptr || ! lane->sourceRows().empty();
     }, "the lane's Sources panel drew no frame after it showed" });
-    steps->push_back ({ kHiddenMs, [&host, &track, asked]
+    steps->push_back ({ kHiddenMs, [&host, &track, consoleRepaints]
     {
-        *asked = host.meterRepaintRequests();
+        *consoleRepaints = host.meterRepaintRequests();
         track.strip.hpfFreq.store (120.0f);
         track.strip.hpfEnabled.store (true);
     } });
-    steps->push_back ({ kHiddenMs, [&host, &ctx, expectNoneAsked]
+    steps->push_back ({ kHiddenMs, [&host, &ctx, consoleRepaints]
     {
-        expectNoneAsked ("the channel strips");
+        const auto more = host.meterRepaintRequests() - *consoleRepaints;
+        ctx.expect (more == 0, "the channel strips asked for " + std::to_string (more) + " repaints while hidden");
         host.switchToStage (GuiHost::Stage::Mixing);
     } });
     steps->push_back ({ 0, [&host, &ctx]

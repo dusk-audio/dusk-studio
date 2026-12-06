@@ -742,7 +742,7 @@ public:
     // The window as the display server holds it, read back into `ppm`: of a
     // Channel strip's input meter (its lower part, where a decay ends) or an
     // Aux lane's strip meter (below its -20 dB tick), how many pixels are lit,
-    // and the meter's height in interface units. Only noCapture means the
+    // and the meter's height in pixels. Only noCapture means the
     // platform cannot read a window back (anything but an X11 window on
     // Linux); notShown and captureFailed are failures wherever it can.
     struct MeterRest
