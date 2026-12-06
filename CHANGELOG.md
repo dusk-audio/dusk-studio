@@ -5,6 +5,52 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
+## [0.18.0] - Unreleased
+
+### Added
+
+- **External compressor keys.** Right-click a channel or bus **COMP** header
+  and choose **Key source**. A track feeds the detector after its insert, EQ
+  and compressor, so it can key another compressor while muted and its fader
+  moves leave the key level alone. Choices that would create a loop are
+  unavailable. The **K** badge shows the source track, and **SC Listen** plays
+  what the engaged compressor hears.
+- **DAF console preview.** Launch with `DUSKSTUDIO_NATIVE_CONSOLE=1` to use
+  the DAF channel, bus and master strips. Opto, FET and VCA have their own
+  faces, and buses and the master show the Bus face. The console scrolls
+  horizontally when the strips need more room and exposes its controls to
+  screen readers through AccessKit.
+
+### Changed
+
+- **The MASTERING page draws in DAF.** The waveform, transport, loudness
+  readouts, target picker and export menu use the same UI framework as the
+  processing panels. Lists stay over the panels and close together when a
+  press lands outside them.
+- **VST3 uses Dusk Studio's own host.** Opening an older session migrates VST3
+  inserts and their saved component and controller state, on tracks and on
+  AUX lanes. **Browse file...** opens VST3 plug-ins in the same host. A slot
+  whose saved state cannot be read opens offline with its reference and state
+  available for the next save. Controller-only state written by 0.18 is
+  readable starting in 0.18.
+- **Channel and master EQ.** Channel strips offer the Digital EQ type and
+  open the corresponding Multi-Q 2 editor. The master program EQ uses
+  Multi-Q 2's Tube core and opens its Tube editor.
+
+### Fixed
+
+- **Idle panel drawing.** The audio editor, audio settings, SFZ Manager and
+  built-in editors draw in response to input or changes to what they show,
+  with a periodic refresh while visible. On MASTERING, focus changes leave
+  idle panels at rest when their lists are closed.
+- **Wayland paste under load.** Pasting reads the current clipboard offer on
+  demand, so a new selection arriving during a large copy cannot nest a
+  second read and leave paste empty.
+- **LV2 temporary folders after a crash.** A subsequent launch reclaims
+  recorded LV2 specification folders whose owners have exited. Concurrent
+  Dusk Studio builders record their own folders, and reclamation leaves
+  unrecorded folders alone.
+
 ## [0.17.0] - 2026-12-02
 
 ### Added

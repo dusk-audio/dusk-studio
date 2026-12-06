@@ -101,6 +101,11 @@ if [[ ! -x "${BIN}" ]]; then
   cmake --build "${REPO_ROOT}/build" -j"${JOBS}"
 fi
 
+# At the default window width the console cannot show all eight armed tracks.
+if [[ "${DUSKSTUDIO_NATIVE_CONSOLE:-0}" == 1 ]]; then
+  XVFB_SCREEN="${XVFB_SCREEN:-2048x1248x24}"
+fi
+
 mkdir -p "${OUT}"
 # A frame left by an interrupted run would be converted below as if this run
 # had written it.
@@ -123,6 +128,16 @@ if ! null_audio_start; then
   exit 1
 fi
 sandbox_env "${CAPTURE_ROOT}/general"
+if [[ "${DUSKSTUDIO_NATIVE_CONSOLE:-0}" == 1 ]]; then
+  for entry in "${SANDBOX_ENV[@]}"; do
+    if [[ "${entry}" == DUSKSTUDIO_CONFIG_DIR=* ]]; then
+      config_dir="${entry#*=}"
+      mkdir -p "${config_dir}"
+      printf '%s\n' '24 12 1960 1176' > "${config_dir}/window-state.txt"
+      break
+    fi
+  done
+fi
 LAUNCH_UNSET=(
   -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u PIPEWIRE_REMOTE
   -u DUSKSTUDIO_RUN_SCENARIOS -u DUSKSTUDIO_LOAD_SESSION
