@@ -1,5 +1,4 @@
 #include "../GuiScenarioSupport.h"
-#include "../../console/ShellServices.h"
 
 #include <algorithm>
 #include <cmath>
@@ -85,8 +84,6 @@ std::optional<ScenarioResult> runNativeConsoleSends (GuiHost& host, ScenarioCont
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (auto early = beginSendsCase (host, ctx)) return early;
     auto& strip = ctx.session().track (kStripIndex).strip;
     const auto timeline = std::make_shared<std::optional<bool>>();
@@ -213,8 +210,6 @@ std::optional<ScenarioResult> runNativeConsoleSendsRealInput (GuiHost& host, Sce
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
         return ScenarioResult::skip ("requires a driver sending real pointer input");
     if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");

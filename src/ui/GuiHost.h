@@ -579,6 +579,11 @@ public:
     virtual bool consoleEditorOpen (console::EditorRef editor) const = 0;
     // How dark the native console draws itself under what covers it.
     virtual float consoleCover() const = 0;
+    // Closes the native console's window, and its next count opens fail as on a
+    // display that cannot carry it; zero cancels. False without a native console.
+    virtual bool failConsoleOpens (int count) = 0;
+    // How many times the native console has tried to open its window.
+    virtual int consoleOpenAttempts() const = 0;
     // Where the native console's last frame drew a control ("track.0.insert",
     // "bus:0"), in the main window's pixels: x, y; empty while it drew none.
     virtual std::vector<int> consoleControlPoint (const std::string& control) const = 0;

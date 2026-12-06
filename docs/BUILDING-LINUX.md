@@ -119,7 +119,7 @@ If you also keep an upstream `JUCE/` sibling for cross-OS dev, CMake prefers `JU
 
 ### The native notepad (DAF + Dear ImGui)
 
-The session notepad is Dusk Studio's first native UI window: DAF/DGL for the OpenGL surface and DAF's in-tree `widgets/` kit for the Dear ImGui layer.
+The console, the session notepad and the ported dialogs and panels are native UI: DAF/DGL for the OpenGL surface and DAF's in-tree `widgets/` kit for the Dear ImGui layer.
 
 ```bash
 cd ~/projects
@@ -129,20 +129,15 @@ git -C DAF checkout --detach "$(tr -d '[:space:]' < dusk-studio/DAF_REV)"
 
 Build against the DAF commit named in [DAF_REV](../DAF_REV), the one CI and release builds use; the checkout above assumes Dusk Studio is cloned as `dusk-studio/` next to it. When `DAF_REV` moves, check the new commit out the same way (`git -C DAF fetch` first). Configure warns, naming both commits, when the DAF checkout is at a different commit, and builds anyway. Pugl and the widget kit are vendored in the DAF checkout.
 
-Without DAF and its in-tree widgets, `DUSKSTUDIO_ENABLE_NATIVE_UI` defaults to **OFF** and configure says so once, quietly:
+The app needs DAF and its in-tree widgets, because the console is a native view. Without a DAF checkout, configure stops with an error that begins *"Dusk Studio's console needs DAF, and no DAF checkout was found"* and says how to supply one: set `-DDAF_PATH=/path/to/DAF`, clone DAF to `../DAF` as above, or initialise `external/DAF`. A checkout without `widgets/imgui/DearImGui.hpp` stops configure the same way and names the checkout. An app tree configured with `-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF` stops too: *"Dusk Studio's console is a native DAF view, so the app cannot build with -DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF."*
+
+Only a tree that builds just the tests may go without DAF. Configure it with `-DDUSKSTUDIO_BUILD_TESTS=ON`, and `DUSKSTUDIO_ENABLE_NATIVE_UI` follows whether DAF is found. With it OFF, configure says:
 
 ```text
--- Native UI: DAF / DAF widgets not found - disabled
+-- Native UI: off - this tree builds the tests; the DuskStudio target is left out of the default build
 ```
 
-The rest of the app builds and runs normally, but every native view is gone: opening the notepad reports *"Notepad unavailable: built without the native notepad UI"*, the compressor editor, the virtual keyboard and the audio settings panel say the same of themselves, and the startup dialog does not appear. Passing `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` with a checkout missing turns that into a configure error instead of a silent downgrade.
-
-That OFF is sticky, because `DUSKSTUDIO_ENABLE_NATIVE_UI` is a **cached** CMake option — the one dependency here that a later reconfigure won't pick up on its own. Configure `build-linux/` before cloning DAF and cloning it afterwards changes nothing on the next configure, and the "not found" line stops printing too, so nothing hints that the notepad is still off. Either configure into a fresh build directory or force the cache, keeping the rest of the flags from [Configure + build](#configure--build) below:
-
-```bash
-cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DDUSKSTUDIO_ENABLE_NATIVE_UI=ON
-```
+The tests then build without the native views, and the app target is left out of the default build. That OFF is a **cached** CMake option, so cloning DAF later does not turn it on. Configure a fresh tests tree, or pass `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` to that tree.
 
 #### Windowing backend
 

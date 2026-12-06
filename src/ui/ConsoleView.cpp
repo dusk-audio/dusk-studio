@@ -1,5 +1,6 @@
 #include "ConsoleView.h"
 
+#include "Alerts.h"
 #include "DimOverlay.h"
 #include "DuskComboBox.h"
 #include "DuskContextMenu.h"
@@ -16,22 +17,14 @@
  #include "imgui/BusEqView.h"
  #include "imgui/DuskPanelWindow.h"
 #else
-namespace duskstudio::console
-{
-class ConsoleSurfaceHost
-{
-public:
-    void sync() {}
-    void tracksMoving (const TrackMovePlan&) {}
-    bool offerKey (const std::string&, std::uint32_t) { return false; }
-};
-} // namespace duskstudio::console
+ #error "The console is a native DAF view: configure with DAF (-DDAF_PATH or ../DAF) and DUSKSTUDIO_ENABLE_NATIVE_UI=ON"
 #endif
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <utility>
 
@@ -55,9 +48,9 @@ void* ConsoleView::channelCompressor (int track)
 
 void ConsoleView::dropAllPluginEditors (NativeEditorTeardown teardown)
 {
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->dropPluginEditor (teardown);
+    for (int t = 0; t < Session::kNumTracks; ++t)
+        if (auto* insert = insertHosting (t))
+            insert->dropPluginEditor (teardown);
 }
 
 std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
@@ -68,7 +61,7 @@ std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
 }
 
 ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
-    : sessionRef (session), engineRef (engine), nativeSurface (console::nativeConsoleRequested())
+    : sessionRef (session), engineRef (engine)
 {
     for (int i = 0; i < Session::kNumTracks; ++i)
     {
@@ -111,8 +104,8 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
     };
     hooks.refreshInsert = [this] (int track)
     {
-        if (auto& strip = strips[(size_t) track]; strip != nullptr)
-            strip->refreshPluginSlotButton();
+        if (auto* insert = insertHosting (track))
+            insert->refreshInsert();
     };
    #if DUSKSTUDIO_HAS_DUSK_DSP
     hooks.tape = console::bindTape (engine.getMasterBus().getTape().plugin().params());
@@ -176,7 +169,9 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
         hooks.ticked = [this]
         {
             coverAlpha = coverOverConsole();
+            retryConsoleIfDue();
             syncSurface();
+            if (surfaceHost->isOpen()) failedParent = {};
         };
     }
    #endif
@@ -200,11 +195,7 @@ console::ShellServices ConsoleView::makeShellServices()
         const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, getLocalBounds()));
         return console::ChildGeometry { g.x, g.y, g.width, g.height, g.scale };
     };
-    shell.nativeParent = [this]
-    {
-        auto* top = getTopLevelComponent();
-        return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
-    };
+    shell.nativeParent = [this] { return nativeParent(); };
     shell.wanted = [this]
     {
         return isShowing() && ! getLocalBounds().isEmpty() && surfaceProxy.isVisible() && ! coveredSinceBuilt();
@@ -244,22 +235,36 @@ console::ShellServices ConsoleView::makeShellServices()
                              });
         });
     };
-    shell.unavailable = [this] { showJuceStrips(); };
+    shell.unavailable = [this] { consoleUnavailable(); };
     return shell;
 }
 
 console::StripServices ConsoleView::makeStripServices()
 {
     console::StripServices services;
-    services.residue = [this] (int track) { return strips[(size_t) track]->residueForConsole(); };
+    services.residue = [this] (int track)
+    {
+        const auto* insert = insertHosting (track);
+        return insert != nullptr ? insert->residue() : console::StripResidue {};
+    };
     services.press = [this] (int track, console::StripPress press)
     {
+        if (insertHosting (track) == nullptr) return false;
         later ([this, track, press]
         {
-            if (press == console::StripPress::insert && insertOpensUnit (track))
-                editors.toggle ({ console::EditorKind::channelUnit, track });
-            else
-                strips[(size_t) track]->pressForConsole (press);
+            auto* target = insertHosting (track);
+            if (target == nullptr) return;
+            switch (press)
+            {
+                case console::StripPress::io:    target->toggleInputSettings(); break;
+                case console::StripPress::arm:   strips[(size_t) track]->pressArm(); break;
+                case console::StripPress::print: target->pressPrint(); break;
+                case console::StripPress::insert:
+                    if (insertOpensUnit (track)) editors.toggle ({ console::EditorKind::channelUnit, track });
+                    else target->pressInsert();
+                    break;
+                case console::StripPress::insertLed: target->toggleInsertBypass(); break;
+            }
         });
         return true;
     };
@@ -271,8 +276,8 @@ console::StripServices ConsoleView::makeStripServices()
                 editors.toggle ({ console::EditorKind::channelUnit, track });
             else if (item == console::menus::kInsertSfzManager)
                 editors.open ({ console::EditorKind::sfzLibrary, track });
-            else
-                strips[(size_t) track]->runInsertItem (item);
+            else if (auto* insert = insertHosting (track))
+                insert->runInsertItem (item);
         });
     };
     services.rename = [this] (int track, const std::string& name)
@@ -680,20 +685,52 @@ bool ConsoleView::offerKey (const std::string& description, std::uint32_t charac
     return surfaceHost != nullptr && surfaceHost->offerKey (description, character);
 }
 
-// The native console could not open, or failed on a parent that is still there.
-// The JUCE strips take over for the rest of the run.
-void ConsoleView::showJuceStrips()
+std::uintptr_t ConsoleView::nativeParent() const
 {
-    if (! nativeSurface) return;
-    nativeSurface = false;
-    model.forceCompactForScenario (false);
-    surfaceProxy.setVisible (false);
-    for (auto& bus : busStrips)
-        if (bus != nullptr) bus->setVisible (true);
-    if (masterStrip != nullptr) masterStrip->setVisible (true);
-    updateBankVisibility();
-    resized();
-    repaint();
+    auto* top = getTopLevelComponent();
+    return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
+}
+
+// One alert per parent until the console opens again, so the retries a resize makes
+// on the same parent stay quiet.
+void ConsoleView::consoleUnavailable()
+{
+    const auto handle = nativeParent();
+    const auto parent = platform::describeEmbeddedParent (handle);
+    std::fprintf (stderr, "[console] the console's window could not open, or closed by itself, on parent 0x%llx\n",
+                  (unsigned long long) handle);
+    if (failedParent == parent) return;
+    failedParent = parent;
+    later ([]
+    {
+        alerts::info ("Console unavailable",
+                      "The console's window could not open. Dusk Studio tries again when you resize the window.");
+    });
+}
+
+// A resize sends many geometry changes; a display that cannot carry the window
+// gets one attempt a second, and the last change of a drag still gets one.
+void ConsoleView::retryConsoleIfDue()
+{
+    static constexpr auto kRetryInterval = std::chrono::seconds (1);
+    if (! retryPending) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastRetry < kRetryInterval) return;
+    retryPending = false;
+    lastRetry = now;
+    surfaceHost->retry();
+}
+
+bool ConsoleView::failConsoleOpensForScenario (int count)
+{
+    if (surfaceHost == nullptr) return false;
+    surfaceHost->failOpensForScenario (count);
+    return true;
+}
+
+int ConsoleView::consoleOpenAttemptsForScenario() const
+{
+    return surfaceHost != nullptr ? surfaceHost->openAttemptsForScenario() : 0;
 }
 
 void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
@@ -704,8 +741,8 @@ void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
     if (nativeSurface && surfaceHost != nullptr)
         surfaceHost->tracksMoving (plan);
     for (int t = 0; t < Session::kNumTracks; ++t)
-        if (auto& strip = strips[(size_t) t]; strip != nullptr && plan.newToOld[(size_t) t] != t)
-            strip->closeEditorsForTrackMove();
+        if (auto* insert = insertHosting (t); insert != nullptr && plan.newToOld[(size_t) t] != t)
+            insert->closeEditorsForTrackMove();
 }
 
 bool ConsoleView::followTrackMove (const TrackMovePlan& plan)
@@ -853,6 +890,7 @@ void ConsoleView::resized()
     }
     masterStrip->setBounds (frames.master.x, frames.master.y, frames.master.w, frames.master.h);
     surfaceProxy.setBounds (getLocalBounds());
+    if (surfaceHost != nullptr && ! surfaceHost->isOpen()) retryPending = true;
 
     // Auto-engage TIMELINE when the strip's vertical space is too short for
     // the fader (EQ + COMP eat fixed pixels), or when the strip width has

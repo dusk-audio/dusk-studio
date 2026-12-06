@@ -1,5 +1,4 @@
 #include "../GuiScenarioSupport.h"
-#include "../../console/ShellServices.h"
 #include "../../AppConfig.h"
 #include "../../EqKnobTravel.h"
 #include "../../../foundation/AppConfigDir.h"
@@ -1638,15 +1637,11 @@ std::optional<ScenarioResult> runAccessibleControls (GuiHost& host, ScenarioCont
     ctx.keep (strip.hpfFreq);
     ctx.keep (strip.comp.atom (CompParamId::FetRatio));
     ctx.keep (strip.auxSendDb[0]);
-    // The native console names a compressor's controls by track, and only those
-    // of the face the strip runs.
-    const bool native = console::nativeConsoleRequested();
-    if (native)
-    {
-        ctx.keep (strip.compMode);
-        strip.compMode.store (1);
-    }
-    const char* const fetRatio = native ? "Track 1 FET ratio" : "FET ratio";
+    // The console names a compressor's controls by track, and only those of the
+    // face the strip runs.
+    ctx.keep (strip.compMode);
+    strip.compMode.store (1);
+    const char* const fetRatio = "Track 1 FET ratio";
     keepStage (host, ctx);
     host.switchToStage (GuiHost::Stage::Recording);
     std::string value, help;

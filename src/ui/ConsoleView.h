@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -15,6 +16,7 @@
 #include "EmbeddedModal.h"
 #include "MasterStripComponent.h"
 #include "MiniTimelineStrip.h"
+#include "NativeEmbeddedParent.h"
 #include "console/ConsoleController.h"
 #include "console/ConsoleEditors.h"
 #include "console/ConsoleModel.h"
@@ -30,9 +32,9 @@ namespace duskstudio
 namespace console { class ConsoleAccessibility; class ConsoleSurfaceHost; }
 namespace imgui { class DuskPanelWindow; }
 
-// With DUSKSTUDIO_NATIVE_CONSOLE=1 the console draws in one native child that
-// fills this component, and the JUCE strips stay hidden behind it; without it,
-// or once the child cannot open, the JUCE strips are the console.
+// The console draws in one native child that fills this component. The hidden
+// strips behind it host the inserts' loaders, plug-in editors and dialogs. While
+// the child cannot open, this component shows its plain fill.
 class ConsoleView final : public NativeChildHost
 {
 public:
@@ -127,6 +129,10 @@ public:
     BusComponent* getBusComponent (int bus) noexcept
     { return (bus >= 0 && bus < Session::kNumBuses) ? busStrips[(size_t) bus].get() : nullptr; }
     MasterStripComponent* getMasterStripComponent() noexcept { return masterStrip.get(); }
+    // A track's insert, its loaders and the editors and dialogs the shell still
+    // hosts for it; null out of range.
+    console::InsertHosting* insertHosting (int track) const noexcept
+    { return (track >= 0 && track < Session::kNumTracks) ? strips[(size_t) track].get() : nullptr; }
 
     // Called from MainComponent::requestQuit before systemRequestedQuit
     // so editor windows (real top-level DocumentWindows on Linux) die
@@ -168,6 +174,9 @@ public:
     {
         return nativeSurface ? surfaceHost.get() : nullptr;
     }
+    // Closes the native console's window, and its next count opens fail; zero cancels.
+    bool failConsoleOpensForScenario (int count);
+    int consoleOpenAttemptsForScenario() const;
     bool forceCompactForScenario (bool compact) noexcept { return model.forceCompactForScenario (compact); }
     void observeMeterFramesForScenario() const;
     // The native console's tree, null until its window first opened; its model; and
@@ -228,7 +237,9 @@ private:
     float coverOverConsole() const;
     // How dark the native console draws itself under what covers it.
     float consoleDim() const;
-    void showJuceStrips();
+    std::uintptr_t nativeParent() const;
+    void consoleUnavailable();
+    void retryConsoleIfDue();
     void dismissMenu();
     bool coveredSinceBuilt() const;
 
@@ -247,7 +258,10 @@ private:
 
     // The native console. The proxy carries the plug-in editor tag, so a covering
     // surface that hides editors takes the console down with them.
-    bool nativeSurface = false;
+    bool nativeSurface = true;
+    platform::NativeEmbeddedParent failedParent;
+    bool retryPending = false;
+    std::chrono::steady_clock::time_point lastRetry {};
     bool menuOpen = false;
     float coverAlpha = 0.0f;
     // The modals already up when this view was built, as for a session loaded under

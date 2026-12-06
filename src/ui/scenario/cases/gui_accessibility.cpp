@@ -1,5 +1,4 @@
 #include "../GuiScenarioSupport.h"
-#include "../../console/ShellServices.h"
 
 #include <algorithm>
 #include <cmath>
@@ -69,8 +68,6 @@ std::optional<ScenarioResult> runAccessibleConsole (GuiHost& host, ScenarioConte
     const char* directory = std::getenv ("DUSKSTUDIO_A11Y_PROBE_DIR");
     if (directory == nullptr || *directory == '\0')
         return ScenarioResult::skip ("runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR");
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (! host.modalStackEmpty() || host.startupDialogOpen())
         return ScenarioResult::skip ("requires a window with no modal");
 

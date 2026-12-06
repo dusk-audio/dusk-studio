@@ -31,6 +31,6 @@ source "$HERE/gnome-session.sh"
 gnome_session_setup native-console-editors
 rc=0
 gnome_session_run $((120 + 240 * ${#CASES[@]})) "$HERE/native_real_input.py" "$APP" "$GNOME_WORK/app" \
-    DUSKSTUDIO_NATIVE_CONSOLE=1 "${CASES[@]}" || rc=$?
+    "${CASES[@]}" || rc=$?
 ((rc == 0)) || GNOME_KEEP=1
 exit "$rc"

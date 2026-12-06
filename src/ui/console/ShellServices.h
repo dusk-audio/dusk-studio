@@ -3,29 +3,11 @@
 #include "../../foundation/MenuModel.h"
 
 #include <cstdint>
-#include <cstdlib>
-#include <cstring>
 #include <functional>
 #include <string>
 
 namespace duskstudio::console
 {
-// Whether this run shows the native console. Read once, before the window exists;
-// off by default until the native console replaces the JUCE one.
-inline bool nativeConsoleRequested()
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    static const bool requested = []
-    {
-        const char* value = std::getenv ("DUSKSTUDIO_NATIVE_CONSOLE");
-        return value != nullptr && std::strcmp (value, "1") == 0;
-    }();
-    return requested;
-   #else
-    return false;
-   #endif
-}
-
 // Where the console's native child belongs in the host window, in the units the
 // platform's embedding takes.
 struct ChildGeometry
@@ -72,7 +54,8 @@ struct ShellServices
     // after the console's frame.
     std::function<void (dusk::MenuModel menu, float x, float y)> showMenu;
     // The console's window could not open, or closed by itself on a parent that is
-    // still there. The shell shows what it showed before the native console.
+    // still there. The console tries again on the shell's next parent, or after its
+    // area is resized.
     std::function<void()> unavailable;
 };
 } // namespace duskstudio::console

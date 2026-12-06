@@ -140,6 +140,10 @@ public:
     ConsoleSurfaceHost& operator= (const ConsoleSurfaceHost&) = delete;
 
     void sync();
+    bool isOpen() const noexcept;
+    // Lets a window that failed, or closed by itself, try the same parent again on
+    // the next sync. A new parent needs no retry.
+    void retry() noexcept;
 
     struct CaptureTarget
     {
@@ -169,6 +173,10 @@ public:
         return surface != nullptr ? surface->channelLayoutForScenario (track) : std::nullopt;
     }
     void observeDrawnStateForScenario();
+    // Closes the window, and the next count opens fail as on a display that cannot
+    // carry it. Zero cancels the failures left and closes nothing.
+    void failOpensForScenario (int count);
+    int openAttemptsForScenario() const noexcept { return openAttempts; }
     std::optional<int> drawnPageForScenario() const noexcept
     {
         return surface != nullptr ? surface->drawnPageForScenario() : std::nullopt;
@@ -188,6 +196,8 @@ private:
     ShellServices shell;
     platform::EmbeddedChildLatch latch;
     bool closing = false;
+    int failOpens = 0;
+    int openAttempts = 0;
     bool observeMeterFrames = false;
     bool observeDrawnState = false;
     ConsoleSurface* surface = nullptr;

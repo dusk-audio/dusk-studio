@@ -783,7 +783,7 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_skip "native-context-menu" "source-only native Wayland opt-in"
                 regress_skip "native-alerts" "source-only native Wayland opt-in"
                 regress_skip "native-console-editors" "source-only native Wayland opt-in"
-                regress_skip "native-console-input" "source-only native console opt-in"
+                regress_skip "native-console-input" "source-only real-input probe"
                 regress_skip "native-dialogs" "source-only native Wayland opt-in"
                 regress_skip "a11y-probe" "source-only native Wayland opt-in"
             else

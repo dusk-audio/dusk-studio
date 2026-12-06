@@ -1,5 +1,4 @@
 #include "../GuiScenarioSupport.h"
-#include "../../console/ShellServices.h"
 
 #include <algorithm>
 #include <array>
@@ -34,8 +33,6 @@ std::optional<ScenarioResult> runNativeConsoleSkeleton (GuiHost& host, ScenarioC
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (! host.canEmbedPluginEditors() || ! host.modalStackEmpty() || host.startupDialogOpen())
         return ScenarioResult::skip ("requires an embeddable window with no modal");
 
@@ -106,8 +103,6 @@ std::optional<ScenarioResult> runNativeConsoleStripMenu (GuiHost& host, Scenario
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (! host.modalStackEmpty() || host.startupDialogOpen())
         return ScenarioResult::skip ("requires a window with no modal");
 
@@ -191,8 +186,6 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (! host.modalStackEmpty() || host.startupDialogOpen())
         return ScenarioResult::skip ("requires a window with no modal");
 
@@ -289,8 +282,6 @@ std::optional<ScenarioResult> runNativeConsoleRenameRealInput (GuiHost& host, Sc
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
         return ScenarioResult::skip ("requires a driver sending real pointer input");
     if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
@@ -340,8 +331,6 @@ std::optional<ScenarioResult> runNativeConsoleScrollRealInput (GuiHost& host, Sc
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
         return ScenarioResult::skip ("requires a driver sending real pointer input");
     if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
@@ -415,8 +404,6 @@ std::optional<ScenarioResult> runNativeConsoleFieldKeys (GuiHost& host, Scenario
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (! host.modalStackEmpty() || host.startupDialogOpen() || ! ctx.engine().getTransport().isStopped())
         return ScenarioResult::skip ("requires a window with no modal and the transport stopped");
 
@@ -499,8 +486,7 @@ std::optional<ScenarioResult> runNativeConsoleFieldKeys (GuiHost& host, Scenario
 }
 
 // A stage switch takes the console's window down with the console at once, closes
-// the editor over it as the JUCE console's switch does, and the console comes back
-// under its siblings.
+// the editor over it, and the console comes back under its siblings.
 std::optional<ScenarioResult> runNativeConsoleStageSwitch (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -508,8 +494,6 @@ std::optional<ScenarioResult> runNativeConsoleStageSwitch (GuiHost& host, Scenar
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (! host.canEmbedPluginEditors() || ! host.modalStackEmpty() || host.startupDialogOpen())
         return ScenarioResult::skip ("requires an embeddable window with no modal");
 

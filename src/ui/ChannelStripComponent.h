@@ -21,7 +21,7 @@
 #include "LevelMeterDraw.h"
 #include "ChannelEqResponse.h"
 #include "RepaintGate.h"
-#include "console/StripServices.h"
+#include "console/InsertHosting.h"
 #include "../session/Session.h"
 #include "../foundation/MessageThread.h"
 
@@ -40,6 +40,7 @@ enum class Gesture;
 }
 
 class ChannelStripComponent final : public juce::Component,
+                                       public console::InsertHosting,
                                        private dusk::Timer
 {
 public:
@@ -56,7 +57,7 @@ public:
     // Screenshot-harness only: re-read the insert slot's state into its button
     // (the 30 Hz timer that normally does this doesn't fire during the
     // harness's synchronous settle()). Used after PluginSlot::setOfflineForCapture.
-    void refreshInsertButtonForCapture();
+    void refreshInsertButtonForCapture() override;
 
     // Screenshot-harness only: apply the current meter atoms and tracking
     // toggles synchronously because the harness blocks normal timer delivery.
@@ -80,22 +81,22 @@ public:
     // 1=stereo, 2=MIDI) as a pick from the dialog would, then open the input
     // settings. False when the native dialog is not up. Pair with
     // closeIoConfigPopupForCapture().
-    bool openIoConfigPopupForCapture (int mode);
+    bool openIoConfigPopupForCapture (int mode) override;
     // Writes the open dialog's next frame to a PPM. False when it is not open.
     bool captureIoConfigPopup (const std::string& capturePath);
-    void closeIoConfigPopupForCapture();
+    void closeIoConfigPopupForCapture() override;
 
     // Scenario-harness only: drive the insert's plugin editor without a mouse.
     // The open call reports whether an editor is actually up afterwards.
-    bool openPluginEditorForScenario();
-    void closePluginEditorForScenario();
-    bool hasOpenPluginEditorForScenario() const noexcept;
+    bool openPluginEditorForScenario() override;
+    void closePluginEditorForScenario() override;
+    bool hasOpenPluginEditorForScenario() const noexcept override;
     // The open CLAP editor is a container the plug-in never put a window in.
-    bool pluginWindowMissingForScenario() const noexcept;
+    bool pluginWindowMissingForScenario() const noexcept override;
     // Linux sandboxed editors: the window the child reported for the latest
     // open, and whether the X server holds it inside the open editor's window.
-    std::uint64_t remoteEditorReportedWindowForScenario() const noexcept;
-    bool remoteEditorWindowEmbeddedForScenario() const;
+    std::uint64_t remoteEditorReportedWindowForScenario() const noexcept override;
+    bool remoteEditorWindowEmbeddedForScenario() const override;
     // Click MUTE / SOLO as the mouse would; the click lands on a later tick.
     void clickMuteForScenario();
     void clickSoloForScenario();
@@ -107,13 +108,13 @@ public:
     }
     bool armLitForScenario() const { return armButton.getToggleState(); }
     // The lamp the input settings draw in MIDI mode, and whether it is lit.
-    bool midiActivityVisibleForScenario() const;
-    bool midiActivityLitForScenario() const { return midiActivityFired; }
+    bool midiActivityVisibleForScenario() const override;
+    bool midiActivityLitForScenario() const override { return midiActivityFired; }
     bool meterTimerRunningForScenario() const { return compMeter != nullptr && compMeter->timerRunningForScenario(); }
-    bool inputSettingsOpenForScenario() const { return ioConfigModal.isOpen(); }
-    void loadBuiltinForScenario (const std::string& id) { loadBuiltinForChannel (id); }
+    bool inputSettingsOpenForScenario() const override { return ioConfigModal.isOpen(); }
+    void loadBuiltinForScenario (const std::string& id) override { loadBuiltinForChannel (id); }
     void clickMonitorForScenario() { monitorButton.triggerClick(); }
-    std::string ioSummaryForScenario() const { return ioSummary(); }
+    std::string ioSummaryForScenario() const override { return ioSummary(); }
     bool instrumentControlsMatchForScenario (int input, bool monitor) const
     {
         return shownTrackMode == (int) Track::Mode::Midi
@@ -127,7 +128,7 @@ public:
             && ioConfigButton.getButtonText().toStdString() == ioSummary();
     }
     // Sets the mode as a pick from the input settings does, refusals included.
-    void chooseTrackModeForScenario (int mode) { chooseTrackMode (mode); }
+    void chooseTrackModeForScenario (int mode) override { chooseTrackMode (mode); }
     // Scenario-harness only: the mode label and whether the fader takes input.
     std::string autoModeLabelForScenario() const { return autoModeButton.getButtonText().toStdString(); }
     auto faderPointForScenario (bool readout) const { return (readout ? faderValueLabel.getBounds() : faderSlider.getBounds()).getCentre(); }
@@ -166,20 +167,20 @@ public:
     // The input meter's bounds in the top-level window, as x, y, width, height.
     std::array<int, 4> inputMeterBoundsForScenario() const;
     // A press on a row of the open input settings, through the native view.
-    bool clickIoFieldForScenario (ioconfig::Field field);
-    std::string ioFieldTextForScenario (ioconfig::Field field) const { return ioFieldText (field); }
+    bool clickIoFieldForScenario (ioconfig::Field field) override;
+    std::string ioFieldTextForScenario (ioconfig::Field field) const override { return ioFieldText (field); }
     // Where a press lands, x then y in the top-level window's pixels: "button" is the
     // I/O button, "title" the open input settings' title at its left end, clear of a
     // list, and a row's control name the middle of its box. Empty when not showing.
-    std::vector<int> ioPointForScenario (const std::string& control) const;
+    std::vector<int> ioPointForScenario (const std::string& control) const override;
     // The hardware insert panel, opened as the slot's menu opens it, and a control in
     // it ("title", "focus" or a hwinsert::controlName) in the main window's coordinates.
-    bool openHardwareInsertForScenario();
-    bool hardwareInsertOpenForScenario() const { return hardwareInsertModal.isOpen(); }
-    std::vector<int> hardwareInsertPointForScenario (const std::string& control) const;
+    bool openHardwareInsertForScenario() override;
+    bool hardwareInsertOpenForScenario() const override { return hardwareInsertModal.isOpen(); }
+    std::vector<int> hardwareInsertPointForScenario (const std::string& control) const override;
     // A part of the open freeze panel (freeze::controlNamed, or "focus" for the button
     // while the focus ring is on it) in the main window's coordinates; empty when not showing.
-    std::vector<int> freezePointForScenario (const std::string& control) const;
+    std::vector<int> freezePointForScenario (const std::string& control) const override;
     // The panel over the strip for a figure, without putting the slot in hardware mode.
     bool openHardwareInsertForCapture();
     bool captureHardwareInsert (const std::string& capturePath);
@@ -200,8 +201,8 @@ public:
         return ! eqBandArea.isEmpty() && ! bounds.isEmpty() && (shape || compactMode)
             ? std::optional { bounds.getCentre() } : std::nullopt;
     }
-    std::string insertLabelForScenario() const { return pluginSlotButton.getButtonText().toStdString(); }
-    std::string inputTextForScenario() const { return ioFieldText (ioconfig::Field::input); }
+    std::string insertLabelForScenario() const override { return pluginSlotButton.getButtonText().toStdString(); }
+    std::string inputTextForScenario() const override { return ioFieldText (ioconfig::Field::input); }
     const class PluginSlot* pluginSlotForScenario() const noexcept { return &pluginSlot; }
     bool builtinPointerForScenario (const std::string& control, float position, bool pressed);
     void closeBuiltinForScenario() { closeBuiltinEditorPopup(); }
@@ -612,6 +613,7 @@ private:
     // Reap any native editor that already abandoned its instance on its own pump
     // tick. Polled from refreshPluginSlotButton; the tick is what closes the UAF.
     void syncNativeEditorOwners();
+    void refreshPluginSlotButton();
 #if DUSKSTUDIO_HAS_NATIVE_AU
     std::unique_ptr<class AuPluginEditorComponent> auEditor;
     bool loadNativeAuForChannel (const juce::String& componentId);
@@ -668,7 +670,7 @@ public:
     // editors on shutdown BEFORE the chain destructs. Tearing down a
     // plugin's native X11 window during Mutter's cascade-shutdown of
     // the main window race-crashes the compositor on Linux/Wayland.
-    void dropPluginEditor (NativeEditorTeardown teardown);
+    void dropPluginEditor (NativeEditorTeardown teardown) override;
 
     // Public for the same reason: the shell closes this before showing a modal,
     // because the editor is an opaque native child and a modal opening behind it
@@ -698,20 +700,21 @@ public:
 
     // Before a track move: every editor and panel over this strip holds its
     // slot's insert or parameters, which are about to belong to another track.
-    void closeEditorsForTrackMove();
+    void closeEditorsForTrackMove() override;
 
-    // The console's controller runs this every tick, shown or hidden: besides the
-    // slot button it drops any editor whose instance a clone or undo replaced,
-    // and a plug-in editor's own window can stay open while its strip is on
+    // Besides the slot button it drops any editor whose instance a clone or undo
+    // replaced; a plug-in editor's own window can stay open while its strip is on
     // another page or behind another stage.
-    void refreshPluginSlotButton();
+    void refreshInsert() override { refreshPluginSlotButton(); }
 
-    // The native console shows these controls and runs them through this strip
-    // until they have native panels of their own: what they read now, a press on
-    // one of them, and an insert menu item by its ConsoleMenus id.
-    console::StripResidue residueForConsole() const;
-    bool pressForConsole (console::StripPress press);
-    void runInsertItem (int item);
+    console::StripResidue residue() const override;
+    void pressInsert() override;
+    bool toggleInsertBypass() override;
+    void runInsertItem (int item) override;
+    void toggleInputSettings() override;
+    void pressPrint() override;
+    // ARM pressed on the native console, with the refusals the strip's button raises.
+    void pressArm();
     // Undoable as "Track colour" and "Clone track"; a refused clone raises its alert.
     void applyTrackColour (std::uint32_t argb);
     void cloneTo (int destination);

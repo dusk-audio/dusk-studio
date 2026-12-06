@@ -1,6 +1,5 @@
 #include "../GuiScenarioSupport.h"
 #include "../../console/ConsoleMenus.h"
-#include "../../console/ShellServices.h"
 
 #include <algorithm>
 #include <cmath>
@@ -163,8 +162,6 @@ std::optional<ScenarioResult> runNativeConsoleBus (GuiHost& host, ScenarioContex
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (auto early = beginBusCase (host, ctx)) return early;
     auto& session = ctx.session();
     auto& strip = session.bus (kBus).strip;
@@ -245,8 +242,6 @@ std::optional<ScenarioResult> runNativeConsoleBusEq (GuiHost& host, ScenarioCont
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (auto early = beginBusCase (host, ctx)) return early;
     auto& strip = ctx.session().bus (kBus).strip;
     const EditorRef panel { EditorKind::busEq, kBus };
@@ -305,8 +300,6 @@ std::optional<ScenarioResult> runNativeConsoleBusCompact (GuiHost& host, Scenari
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (auto early = beginBusCase (host, ctx)) return early;
     auto& strip = ctx.session().bus (kBus).strip;
     const EditorRef panel { EditorKind::busEq, kBus };
@@ -354,8 +347,6 @@ std::optional<ScenarioResult> runNativeConsoleBusRealInput (GuiHost& host, Scena
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
         return ScenarioResult::skip ("requires a driver sending real pointer input");
     if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
@@ -415,8 +406,6 @@ std::optional<ScenarioResult> runNativeConsoleRenameKeysRealInput (GuiHost& host
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! console::nativeConsoleRequested())
-        return ScenarioResult::skip ("runs with DUSKSTUDIO_NATIVE_CONSOLE=1");
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
         return ScenarioResult::skip ("requires a driver sending real pointer input");
     if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
