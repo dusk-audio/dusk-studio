@@ -30,6 +30,7 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
     AudioRegion region;
     if (auto early = seedTapeRegion (host, ctx, region)) return early;
     keepStage (host, ctx);
+    ctx.cleanup (host.preserveKeyboardFocus());
     host.switchToStage (GuiHost::Stage::Mixing);
     auto& track = ctx.session().track (0);
     auto steps = std::make_shared<std::vector<Step>>();
@@ -40,10 +41,29 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
     } });
     steps->push_back ({ 200, [&host, &ctx]
     {
-        ctx.expect (host.pressPeerKey ("command + A"), "the name editor did not accept Select All");
-        for (const char character : std::string ("vox"))
-            ctx.expect (host.pressPeerKey (std::string (1, character), character), "the name editor rejected a character");
-        ctx.expect (host.pressPeerKey ("return"), "the name editor did not accept Return");
+        const bool console = host.panelShown ("console") == 1;
+       #if defined (__APPLE__)
+        static constexpr auto kSelectAll = "command + A";
+       #else
+        static constexpr auto kSelectAll = "ctrl + A";
+       #endif
+        ctx.expect (console ? host.panelInput ("console", kSelectAll) : host.pressPeerKey ("command + A"),
+                    "the name editor did not accept Select All");
+    }, [&host] { return host.panelShown ("console") < 0 || host.consoleCapturesKeyboard(); },
+        "the console did not draw the name field", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        if (host.panelShown ("console") == 1)
+            ctx.expect (host.panelType ("console", "vox"), "the name field did not take its new text");
+        else
+            for (const char character : std::string ("vox"))
+                ctx.expect (host.pressPeerKey (std::string (1, character), character), "the name editor rejected a character");
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        const bool console = host.panelShown ("console") == 1;
+        ctx.expect (console ? host.panelInput ("console", "return") : host.pressPeerKey ("return"),
+                    "the name editor did not accept Return");
     } });
     steps->push_back ({ 200, [&host, &ctx, &track]
     {
@@ -51,7 +71,7 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
         ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "name", 1, true),
                     "the strip name did not take a right-click");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
+    steps->push_back ({ 0, [&host, &ctx]
     {
         const std::vector<std::string> colours { "Red", "Orange", "Amber", "Green", "Cyan", "Blue", "Purple", "Tan" };
         const auto items = host.contextMenuItems();
@@ -60,7 +80,8 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
                     && header[9] == "-",
                     "the colour menu does not offer exactly the eight track colours");
         ctx.expect (host.clickContextMenuItem ("Blue"), "the track colour menu has no Blue");
-    } });
+    }, [&host] { return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled ("Blue"); },
+        "the track colour menu did not draw", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx, &track]
     {
         ctx.expect (track.colour == fourKColors::kHpfBlue, "Blue did not colour the track");
@@ -1042,9 +1063,16 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     {
         ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, renderTrack, "print", 1, false),
                     "the rendered track has no FREEZE button to click");
-    } });
+    }, [&host]
+    {
+        return host.panelShown ("console") < 0
+            || (host.consoleFocusedStrip() == renderTrack
+                && ! host.consoleControlPoint ("track." + std::to_string (renderTrack) + ".print").empty());
+    }, "the console did not draw the rendered track's FREEZE button", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.pressKey ("command + Z"), "Undo was not handled over the freeze dialog"); } });
+    { ctx.expect (host.pressKey ("command + Z"), "Undo was not handled over the freeze dialog"); },
+        [&host] { return host.panelShown ("freeze") == 1; }, "the FREEZE click did not open its dialog",
+        {}, kSettleBoundMs });
     alerted ("undo over the freeze dialog", "Can't move tracks\nClose the freeze dialog, then undo the move again.");
     steps->push_back ({ 100, [&host, order, moved]
     {

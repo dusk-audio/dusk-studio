@@ -2967,6 +2967,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::vector<int> insertPoint (int track) const override
     {
+        if (nativeConsoleActive())
+        {
+            if (track < 0 || track >= Session::kNumTracks) return {};
+            const auto control = "track." + std::to_string (track) + ".insert";
+            return consoleDrew (control) ? consoleControlPoint (control) : std::vector<int> {};
+        }
         auto* strip = owner.consoleView->getStripComponent (track);
         if (strip == nullptr || ! strip->isShowing()) return {};
         const auto point = owner.getTopLevelComponent()->getLocalPoint (strip, strip->insertPointForScenario());
@@ -3016,6 +3022,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::vector<int> ioControlPoint (int index, const std::string& control) const override
     {
+        if (nativeConsoleActive() && control == "button")
+        {
+            if (index < 0 || index >= Session::kNumTracks) return {};
+            const auto id = "track." + std::to_string (index) + ".io";
+            return consoleDrew (id) ? consoleControlPoint (id) : std::vector<int> {};
+        }
         auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
         if (strip == nullptr) return {};
         return strip->ioPointForScenario (control);
@@ -3892,6 +3904,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickStripControl (StripKind kind, int index, const std::string& control, int clicks, bool right) override
     {
+        if (nativeConsoleActive() && kind == StripKind::Channel && (control == "name" || control == "print"))
+            return index >= 0 && index < Session::kNumTracks
+                && clickConsoleControl ("track." + std::to_string (index) + "." + control, clicks, right);
         if (nativeConsoleActive() && kind == StripKind::Channel && control.rfind ("eq-", 0) == 0)
         {
             if (index < 0 || index >= Session::kNumTracks) return false;
@@ -3906,9 +3921,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             return clickConsoleControl (prefix + dusk::text::toLowerCase (*band) + (shape ? ".shape" : ".tab"),
                                         clicks, right);
         }
-        if (nativeConsoleActive() && kind == StripKind::Bus && control == "eq")
+        if (nativeConsoleActive() && kind == StripKind::Bus && (control == "eq" || control == "comp"))
             return index >= 0 && index < Session::kNumBuses
-                && clickConsoleControl ("bus." + std::to_string (index) + ".eq.editor", clicks, right);
+                && clickConsoleControl ("bus." + std::to_string (index) + "." + control + ".editor", clicks, right);
+        if (nativeConsoleActive() && kind == StripKind::Master && control == "comp")
+            return index == 0 && clickConsoleControl ("master.comp.editor", clicks, right);
         const auto click = [this, clicks, right] (auto* component, auto point)
         {
             if (component == nullptr || ! component->isShowing()) return false;

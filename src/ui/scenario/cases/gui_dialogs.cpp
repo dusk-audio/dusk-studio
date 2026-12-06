@@ -49,6 +49,7 @@ std::optional<ScenarioResult> runDialogRealPicks (GuiHost& host, ScenarioContext
     ctx.keep (track.inputSource);
     ctx.keep (track.inputSourceR);
     ctx.keep (track.midiChannel);
+    ctx.cleanup (host.preserveKeyboardFocus());
     keepStage (host, ctx);
     ctx.cleanup ([&host, strip, size, mode = track.mode.load()]
     {
@@ -376,6 +377,7 @@ std::optional<ScenarioResult> runFreezeRealPicks (GuiHost& host, ScenarioContext
 
     auto& track = ctx.session().track (0);
     if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
+    ctx.cleanup (host.preserveKeyboardFocus());
     keepStage (host, ctx);
     ctx.cleanup ([&host, &engine, &track, strip, size, mode = track.mode.load(),
                   regions = track.midiRegions.current()]
@@ -631,6 +633,7 @@ std::optional<ScenarioResult> runPluginPickerRealPicks (GuiHost& host, ScenarioC
 
     const bool loopWas = transport.isLoopEnabled();
 
+    ctx.cleanup (host.preserveKeyboardFocus());
     keepStage (host, ctx);
     keepCarriedInsert (ctx, track);
     ctx.keep (dsp.insertMode);
