@@ -520,6 +520,7 @@ double nativeViewBackingScale (void*) { return 1.0; }
 KeyboardFocusKeeper::KeyboardFocusKeeper (std::uintptr_t) {}
 KeyboardFocusKeeper::~KeyboardFocusKeeper() = default;
 void releaseKeyboardFromChild (std::uintptr_t, std::uintptr_t) {}
+bool keyboardFocusInNativeChild (std::uintptr_t) { return false; }
 
 bool sendEscapeThroughDisplayServer (std::uintptr_t nativeWindow)
 {

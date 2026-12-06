@@ -657,11 +657,11 @@ public:
     // The darkest dim the shell has up over the page.
     float coverDim() const
     {
-        auto* top = getTopLevelComponent();
+        juce::Component* top = getTopLevelComponent();
         if (top == nullptr) return 0.0f;
-        const auto area = top->getLocalArea (this, getLocalBounds());
+        const juce::Rectangle<int> area = top->getLocalArea (this, getLocalBounds());
         float alpha = 0.0f;
-        for (auto* child : top->getChildren())
+        for (juce::Component* child : top->getChildren())
             if (const auto* dim = dynamic_cast<const DimOverlay*> (child);
                 dim != nullptr && dim->isVisible() && dim->getBounds().intersects (area))
                 alpha = std::max (alpha, dim->alpha());
@@ -670,9 +670,9 @@ public:
 
     console::ChildGeometry geometryOf (const mastering::Rect& r) const
     {
-        auto* top = getTopLevelComponent();
+        juce::Component* top = getTopLevelComponent();
         if (top == nullptr) return {};
-        const auto area = getLocalBounds().withPosition (r.x, r.y).withSize (r.w, r.h);
+        const juce::Rectangle<int> area = getLocalBounds().withPosition (r.x, r.y).withSize (r.w, r.h);
         const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, area));
         return { g.x, g.y, g.width, g.height, g.scale };
     }
@@ -695,7 +695,7 @@ MasteringShell MainComponent::makeMasteringShell()
     shell.geometry = [host] (const mastering::Rect& r) { return host->geometryOf (r); };
     shell.nativeParent = [host]
     {
-        auto* top = host->getTopLevelComponent();
+        juce::Component* top = host->getTopLevelComponent();
         return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
     };
     shell.shown = [host] { return shownInLayout (*host); };
@@ -703,7 +703,7 @@ MasteringShell MainComponent::makeMasteringShell()
     shell.coverDim = [host] { return host->coverDim(); };
     shell.windowFocused = [host]
     {
-        auto* peer = host->getPeer();
+        juce::ComponentPeer* peer = host->getPeer();
         return peer != nullptr && peer->isFocused();
     };
     shell.forwardKey = [host] (const std::string& description) { host->forwardKeyToShell (description); };
@@ -728,9 +728,9 @@ MasteringShell MainComponent::makeMasteringShell()
     {
         const auto& modals = EmbeddedModal::activeModalStack();
         if (modals.empty()) return;
-        if (auto* body = modals.back()->getBody())
+        if (juce::Component* body = modals.back()->getBody())
         {
-            if (auto* peer = body->getPeer(); peer != nullptr && ! peer->isFocused())
+            if (juce::ComponentPeer* peer = body->getPeer(); peer != nullptr && ! peer->isFocused())
                 peer->grabFocus();
             if (! body->hasKeyboardFocus (true))
                 body->grabKeyboardFocus();
@@ -990,7 +990,7 @@ MainComponent::MainComponent()
         (void) doubleClickMs;
        #endif
     };
-    // consoleView is rebuilt on session load and template apply, so look it up per click.
+    // consoleView is rebuilt on session load, so look it up per click.
     tapeStrip->onTrackLabelClicked = [this] (int t) { if (consoleView != nullptr) consoleView->focusStrip (t); };
     tapeStrip->onTrackMoveDropped = [this] (const TrackMovePlan& plan, int dragged) { dropTrackMove (plan, dragged); };
     engine.onBeforeTracksMove = [this] (const TrackMovePlan& plan) { closeForTrackMove (plan); };
@@ -6550,10 +6550,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int topLevelMenuIndex,
         addAccel (kMenuFileNew, "New session...", 'N',
                   juce::ModifierKeys::commandModifier);
 
-        // New From Template submenu - drops opinionated track names /
-        // colours / modes onto the live session so the user is one
-        // arm-click from recording. Iterates the SessionTemplate enum so
-        // a new template appears here automatically.
+        // Iterates the SessionTemplate enum so a new template appears here
+        // automatically.
         juce::PopupMenu templates;
         for (int i = 0; i < (int) SessionTemplate::kCount; ++i)
             templates.addItem (kMenuFileTemplateBase + i,
@@ -6815,36 +6813,7 @@ void MainComponent::menuItemSelected (int menuItemID, int /*topLevelMenuIndex*/)
             if (menuItemID >= kMenuFileTemplateBase
                 && menuItemID < kMenuFileTemplateBase + (int) SessionTemplate::kCount)
             {
-                const auto tmpl = (SessionTemplate) (menuItemID - kMenuFileTemplateBase);
-                // Applying a template rewrites the current session in place -
-                // guard unsaved work first (mirrors New / Open).
-                guardSessionSwitchThen (
-                    "Save changes before applying a template?",
-                    "Your current session has unsaved changes. If you don't save, "
-                    "those changes are discarded when the template is applied.",
-                    [this, tmpl]
-                {
-                    if (consoleView != nullptr) consoleView->closeForSessionReplace();
-                    applyTemplate (session, tmpl);
-                    // Rebuild the console view so the new track names / colours
-                    // / modes propagate into existing strip components - the
-                    // simplest way to pick up name + colour + mode in one shot.
-                    consoleView.reset();
-                    consoleView = std::make_unique<ConsoleView> (session, engine);
-                    addAndMakeVisible (consoleView.get());
-                    consoleView->setOnStripFocusRequested ([this] (int t)
-                    {
-                        if (tapeStrip != nullptr) tapeStrip->setSelectedTrack (t);
-                    });
-                    consoleView->setStripsMixingMode (
-                        engine.getStage() == AudioEngine::Stage::Mixing);
-                    // Re-apply the compact/expanded strip mode the rebuilt view
-                    // would otherwise default away from (mirrors the ctor + load).
-                    consoleView->setStripsCompactMode (tapeStripExpanded);
-                    EmbeddedModal::raiseOpenModals();
-                    if (tapeStrip != nullptr) tapeStrip->repaint();
-                    resized();
-                });
+                newSessionPrompt ((SessionTemplate) (menuItemID - kMenuFileTemplateBase));
             }
             break;
     }

@@ -13,7 +13,6 @@
 #include <memory>
 #include <string>
 #include <thread>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -33,8 +32,6 @@ constexpr int kFileFrames = 2 * 48000;
 constexpr int kBurstAt = 30000;
 constexpr int kBurstLength = 6000;
 constexpr int kPlayFrames = 54000;
-
-using SessionFile = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
 
 // A quiet 1 kHz tone; with `burst`, one that steps up into a loud stretch.
 float programme (int n, bool burst)
@@ -61,7 +58,7 @@ bool writeProgramme (const std::filesystem::path& path, bool burst)
 void placeRegion (ScenarioContext& ctx, int track, const std::filesystem::path& file)
 {
     AudioRegion region;
-    region.file = SessionFile (file.u8string().c_str());
+    region.file = juce::File (file.u8string().c_str());
     region.timelineStart = 0;
     region.lengthInSamples = kFileFrames;
     region.numChannels = 1;
@@ -358,7 +355,7 @@ ScenarioResult keyedTrackDucks (ScenarioContext& ctx)
 bool freezeTrack (ScenarioContext& ctx, int track)
 {
     auto& engine = ctx.engine();
-    SessionFile out;
+    juce::File out;
     std::int64_t length = 0;
     if (! engine.freezePrepare (track, out, length)) return false;
     BounceEngine bounce (engine, ctx.session(), OfflineRenderQuality::MatchPlayback);

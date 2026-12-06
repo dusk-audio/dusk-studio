@@ -431,14 +431,13 @@ static void migrateLegacyAuSlot (
 // it, so it restores offline and keeps the bytes for the next save. Where the
 // standard host has been let run VST3 (PluginManager::standardHostRunsVst3) the
 // slot stays with it.
-template <typename SessionText>
 static void migrateStandardVst3Slot (
     std::optional<PluginDescriptor>& descriptor,
-    SessionText& legacyXml,
-    SessionText& legacyState,
-    SessionText& nativePath,
-    SessionText& nativePluginId,
-    SessionText& nativeState,
+    juce::String& legacyXml,
+    juce::String& legacyState,
+    juce::String& nativePath,
+    juce::String& nativePluginId,
+    juce::String& nativeState,
     PluginManager& manager)
 {
     if (nativePath.isNotEmpty() || manager.standardHostRunsVst3()) return;
