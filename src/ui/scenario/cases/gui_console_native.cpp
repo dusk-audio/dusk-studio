@@ -551,6 +551,52 @@ std::optional<ScenarioResult> runNativeConsoleStageSwitch (GuiHost& host, Scenar
    #endif
 }
 
+// Ends in MIXING, so its cleanup puts the launch stage back and moves every strip's
+// controls. The suite runs cases in name order, so gui.native_console_stage_put_back_drawn
+// runs right after it.
+std::optional<ScenarioResult> runNativeConsoleStagePutBack (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+    if (guiStage (ctx.engine().getStage()) == GuiHost::Stage::Mixing)
+        return ScenarioResult::skip ("requires a window that is not in MIXING");
+
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Mixing);
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [] {}, [&host]
+    {
+        return host.stageViewMatches (GuiHost::Stage::Mixing) && host.panelShown ("console") == 1
+            && host.nativePanelsBehind().empty();
+    }, "the console never drew MIXING", {}, kSettleBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// A case reads the console's controls where its last frame drew them, so the runner
+// starts it only once every shown panel has drawn what the previous case put back.
+std::optional<ScenarioResult> runNativeConsoleStagePutBackDrawn (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (host.panelShown ("console") != 1)
+        return ScenarioResult::skip ("requires the console on screen");
+    const auto behind = host.nativePanelsBehind();
+    ctx.expect (behind.empty(), "the " + (behind.empty() ? std::string() : behind.front())
+                                    + " panel had not drawn what it shows when the case began");
+    return ctx.verdict();
+   #endif
+}
+
 const ScenarioRegistrar nativeConsoleSkeleton { Scenario {
     "gui.native_console_skeleton", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
@@ -590,6 +636,18 @@ const ScenarioRegistrar nativeConsoleStageSwitch { Scenario {
     "gui.native_console_stage_switch", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 60000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleStageSwitch (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleStagePutBack { Scenario {
+    "gui.native_console_stage_put_back", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleStagePutBack (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleStagePutBackDrawn { Scenario {
+    "gui.native_console_stage_put_back_drawn", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleStagePutBackDrawn (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

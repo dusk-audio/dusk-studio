@@ -427,6 +427,10 @@ public:
     static DuskPanelWindow* openForScenario (const std::string& logTag) noexcept;
     // The log tags of the panels still being torn down after a close.
     static std::vector<std::string> closingForScenario();
+    // The log tags of the shown panels whose last frame does not show what their view
+    // shows now. A control looked up on one of those is where it was drawn, which a
+    // change made since, such as a new stage, may have moved.
+    static std::vector<std::string> behindForScenario();
 
 private:
     struct Impl;

@@ -376,16 +376,37 @@ void SuiteRunner::awaitPanelsClosed (std::chrono::steady_clock::time_point deadl
     // A closing panel keeps its dim over the window until its pump ticks finish
     // the teardown, and swallows the next case's first click into it.
     const auto closing = guiNativePanelsClosing (*guiHost);
-    if (closing.empty())
-    {
-        next();
-        return;
-    }
-    if (std::chrono::steady_clock::now() >= deadline)
+    if (closing.empty() || std::chrono::steady_clock::now() >= deadline)
     {
         for (const auto& tag : closing)
             std::fprintf (stdout, "[DIRTY] %s: the %s panel was still closing after %d ms\n",
                           attribution.c_str(), tag.c_str(), kPanelCloseMs);
+        std::fflush (stdout);
+        awaitPanelsDrawn (std::chrono::steady_clock::now() + std::chrono::milliseconds (kPanelDrawMs),
+                          std::move (attribution), std::move (next));
+        return;
+    }
+    std::weak_ptr<char> guard = aliveToken;
+    dusk::Timer::callAfterDelay (kPanelClosePollMs,
+                                 [this, guard, deadline, pendingAttribution = std::move (attribution),
+                                  continuation = std::move (next)]() mutable
+    {
+        if (guard.expired()) return;
+        awaitPanelsClosed (deadline, std::move (pendingAttribution), std::move (continuation));
+    });
+}
+
+// A cleanup that put the stage back has moved the console's controls, and until the
+// console draws again the next case would look them up where they were.
+void SuiteRunner::awaitPanelsDrawn (std::chrono::steady_clock::time_point deadline,
+                                    std::string attribution, std::function<void()> next)
+{
+    const auto behind = guiNativePanelsBehind (*guiHost);
+    if (behind.empty() || std::chrono::steady_clock::now() >= deadline)
+    {
+        for (const auto& tag : behind)
+            std::fprintf (stdout, "[DIRTY] %s: the %s panel had not drawn what it shows after %d ms\n",
+                          attribution.c_str(), tag.c_str(), kPanelDrawMs);
         std::fflush (stdout);
         next();
         return;
@@ -396,7 +417,7 @@ void SuiteRunner::awaitPanelsClosed (std::chrono::steady_clock::time_point deadl
                                   continuation = std::move (next)]() mutable
     {
         if (guard.expired()) return;
-        awaitPanelsClosed (deadline, std::move (pendingAttribution), std::move (continuation));
+        awaitPanelsDrawn (deadline, std::move (pendingAttribution), std::move (continuation));
     });
 }
 
