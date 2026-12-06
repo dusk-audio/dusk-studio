@@ -241,6 +241,63 @@ void sweep (const std::filesystem::path& directory)
     for (const auto& [record, folderName] : records) sweepRecord (record, folderName);
 }
 
+BuildLock::BuildLock (const std::filesystem::path& requested)
+{
+    namespace fs = std::filesystem;
+    if (! requested.is_absolute()) return;
+    const auto input = dusk::fs::nativeIOPath (requested);
+    std::error_code error;
+    fs::create_directories (input, error);
+    if (error) return;
+    directory = dusk::fs::nativeIOPath (fs::canonical (input, error));
+    if (error) return;
+
+    // Keep the lock file itself so a waiter and the next opener always lock
+    // the same file. The OS releases the lock when the handle closes.
+   #if defined(_WIN32)
+    const auto path = directory / ".dusk-lv2-build.lock";
+    const HANDLE file = ::CreateFileW (path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    BY_HANDLE_FILE_INFORMATION info {};
+    OVERLAPPED position {};
+    const bool regular = ::GetFileInformationByHandle (file, &info) != 0
+        && (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
+    if (! regular || ::LockFileEx (file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &position) == 0)
+    {
+        ::CloseHandle (file);
+        return;
+    }
+    handle = reinterpret_cast<std::intptr_t> (file);
+   #else
+    const auto path = directory / (".dusk-lv2-build-" + std::to_string (::geteuid()) + ".lock");
+    const int fd = ::open (path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    struct stat info {};
+    const bool ours = ::fstat (fd, &info) == 0 && S_ISREG (info.st_mode) && info.st_uid == ::geteuid();
+    if (! ours || ! lockExclusive (fd, true))
+    {
+        ::close (fd);
+        return;
+    }
+    handle = fd;
+   #endif
+}
+
+BuildLock::~BuildLock()
+{
+    if (! held()) return;
+   #if defined(_WIN32)
+    const HANDLE file = asHandle (handle);
+    OVERLAPPED position {};
+    ::UnlockFileEx (file, 0, 1, 0, &position);
+    ::CloseHandle (file);
+   #else
+    ::close (static_cast<int> (handle));
+   #endif
+}
+
 OwnedFolder::OwnedFolder (const std::filesystem::path& folder)
 {
     const auto path = recordFor (folder);

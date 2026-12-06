@@ -56,21 +56,42 @@ private:
     std::intptr_t handle = -1;
 };
 
-// Records the folder `build` leaves only when it is the one folder that
-// appeared: one that appeared at the same moment from another process could be
-// either's, and a folder that stays unrecorded is no worse off than before.
+class BuildLock
+{
+public:
+    explicit BuildLock (const std::filesystem::path& directory);
+    ~BuildLock();
+    BuildLock (const BuildLock&) = delete;
+    BuildLock& operator= (const BuildLock&) = delete;
+
+    bool held() const noexcept { return handle != -1; }
+    const std::filesystem::path& root() const noexcept { return directory; }
+
+private:
+    std::filesystem::path directory;
+    std::intptr_t handle = -1;
+};
+
+// Hold the startup lock until the new folder has its own lifetime lease.
 template <typename Build>
 OwnedFolder buildOwned (const std::filesystem::path& directory, Build&& build)
 {
-    sweep (directory);
-    const auto before = folderNames (directory);
+    const BuildLock lock (directory);
+    if (! lock.held())
+    {
+        build();
+        return {};
+    }
+    const auto& root = lock.root();
+    sweep (root);
+    const auto before = folderNames (root);
     build();
-    const auto after = folderNames (directory);
+    const auto after = folderNames (root);
     std::vector<std::string> appeared;
     std::set_difference (after.begin(), after.end(), before.begin(), before.end(),
                          std::back_inserter (appeared));
     if (appeared.size() != 1) return {};
-    const auto folder = directory / std::filesystem::u8path (appeared.front());
+    const auto folder = root / std::filesystem::u8path (appeared.front());
     if (! isSpecificationFolder (folder)) return {};
     return OwnedFolder (folder);
 }

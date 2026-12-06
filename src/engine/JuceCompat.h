@@ -164,6 +164,8 @@ inline std::vector<std::string> bundleIdentifiers (const pluginpaths::Roots& bun
     return identifiers;
 }
 
+enum class Lv2Specs { none, mayCreate };
+
 class FormatManager : public juce::AudioPluginFormatManager
 {
 public:
@@ -171,8 +173,13 @@ public:
     // folder the build leaves. The records go before the formats do, as members
     // of this class go before its base.
     template <typename Build>
-    void buildFormats (Build&& build)
+    void buildFormats (Lv2Specs specs, Build&& build)
     {
+        if (specs == Lv2Specs::none)
+        {
+            build();
+            return;
+        }
         auto owned = lv2temp::buildOwned (lv2temp::juceTempDirectory(), std::forward<Build> (build));
         if (owned.owns()) lv2TempFolders.push_back (std::move (owned));
     }
@@ -210,7 +217,12 @@ private:
 // detection.
 inline void addDefaultFormats (FormatManager& fm)
 {
-    fm.buildFormats ([&fm]
+   #if JUCE_PLUGINHOST_LV2
+    static constexpr auto lv2Specs = Lv2Specs::mayCreate;
+   #else
+    static constexpr auto lv2Specs = Lv2Specs::none;
+   #endif
+    fm.buildFormats (lv2Specs, [&fm]
     {
        #if DUSKSTUDIO_JUCE_HAS_FREE_ADD_FORMATS
         // The fork's LV2 format rebuilds its class table itself, and only when its
@@ -237,9 +249,9 @@ inline void addDefaultFormats (FormatManager& fm)
 // specifications to a folder in the temp folder. The fork's manager takes a
 // unique_ptr, upstream's a raw pointer it then owns.
 template <typename Format>
-void addFormat (FormatManager& manager)
+void addFormat (FormatManager& manager, Lv2Specs specs)
 {
-    manager.buildFormats ([&manager]
+    manager.buildFormats (specs, [&manager]
     {
        #if DUSKSTUDIO_JUCE_HAS_FREE_ADD_FORMATS
         manager.addFormat (std::make_unique<Format>());
