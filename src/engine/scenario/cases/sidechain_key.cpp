@@ -10,9 +10,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // A compressor keyed from another track ducks it in the running engine: in
@@ -170,6 +172,7 @@ ScenarioResult keyedTrackDucks (ScenarioContext& ctx)
     session.master().compEnabled.store (false);
     session.master().tapeEnabled.store (false);
     session.master().eqEnabled.store (false);
+    session.bus (0).strip.compEnabled.store (false);
     for (int t = 0; t < 3; ++t)
     {
         auto& strip = session.track (t).strip;
@@ -312,6 +315,40 @@ ScenarioResult keyedTrackDucks (ScenarioContext& ctx)
         ctx.note ("a bus keyed from the burst: " + str (before) + " dB before it, " + str (under) + " dB under it");
         ctx.expect (under < before - 6.0, "the key's burst ducked the bus by only " + str (before - under) + " dB");
         session.setBusKeySource (0, ChannelStripParams::kNoKeySource);
+    }
+
+    // A third strip's latency makes both the programme and its key wait. The
+    // keyed strip needs one more compressor delay before its own detector.
+    {
+        session.bus (0).strip.compEnabled.store (false);
+        auto& latencyTrack = session.track (2);
+        latencyTrack.regions.clear();
+        auto& latencyStrip = engine.getChannelStrip (2);
+        ctx.keep (latencyStrip.insertMode);
+        ctx.cleanup ([&latencyTrack, routing = latencyTrack.hardwareInsert.routing.current()]
+        {
+            latencyTrack.hardwareInsert.routing.publish (std::make_unique<HardwareInsertRouting> (routing));
+        });
+        auto routing = std::make_unique<HardwareInsertRouting>();
+        routing->latencySamples = ChannelStrip::kMaxPdcSamples;
+        latencyTrack.hardwareInsert.routing.publish (std::move (routing));
+        latencyStrip.insertMode.store (ChannelStrip::kInsertHardware);
+
+        keyed.mute.store (false);
+        keyed.compEnabled.store (true);
+        if (! ctx.expect (session.setTrackKeySource (1, 0), "the session refused the key source"))
+            return ctx.verdict();
+        const auto atCeiling = measureDuck (play (ctx), burstLevel);
+        const int extraDelay = ChannelStrip::kMaxPdcSamples + compLatency;
+        ctx.expect (engine.getMixLatencySamples() == ownLatency + extraDelay,
+                    "the reported mix delay did not include the insert and key delays");
+        ctx.expect (engine.getChannelStrip (1).getFreezeCaptureDelaySamples() == extraDelay,
+                    "the freeze capture delay did not include the insert and key delays");
+        ctx.expect (std::abs (atCeiling.arrival - (own.arrival + extraDelay)) <= 1,
+                    "the burst arrived at " + std::to_string (atCeiling.arrival) + " instead of "
+                        + std::to_string (own.arrival + extraDelay));
+        ctx.expect (atCeiling.duck > atCeiling.arrival && std::abs (atCeiling.reaction() - own.reaction()) <= 2,
+                    "the key and programme did not align at the insert compensation limit");
     }
     return ctx.verdict();
 }

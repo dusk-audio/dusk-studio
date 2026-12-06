@@ -102,20 +102,6 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     silentTailCompSamples = 0;
     silentTailHoldSamples = std::max (1, (int) std::ceil (sampleRate * 0.020));
 
-    // PDC compensation delay lines, pre-sized to the max so setDelay() is a pure
-    // parameter update (no RT allocation). The compensation amount itself is set
-    // by the engine's PDC aggregator; here we just (re)latch the applied length
-    // and clear history. pdcSilentRun starts maxed so a pending change can apply
-    // on the very first block.
-    pdcDelayL.setMaximumDelayInSamples (kMaxPdcSamples);
-    pdcDelayR.setMaximumDelayInSamples (kMaxPdcSamples);
-    pdcDelayL.setDelay (pdcAppliedSamples);
-    pdcDelayR.setDelay (pdcAppliedSamples);
-    pdcDelayL.reset();
-    pdcDelayR.reset();
-    pdcSilentRun = (std::int64_t) kMaxPdcSamples;
-
-    // The key delay, sized like the compensation it extends.
     silentKey.assign ((size_t) std::max (1, blockSize), 0.0f);
     keyTapCopyL.assign ((size_t) std::max (1, blockSize), 0.0f);
     keyTapCopyR.assign ((size_t) std::max (1, blockSize), 0.0f);
@@ -433,10 +419,11 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
         line->setDelay (osLatencySamples);
     }
 
+    int compLatency = 0;
+#if DUSKSTUDIO_HAS_DUSK_DSP
     const double prepSr = sampleRate * (double) factor;
     const int    prepBs = bsClamped * factor;
 
-#if DUSKSTUDIO_HAS_DUSK_DSP
     // EQ prep at the OVERSAMPLED rate / block size so its internal filter
     // coefficients + scratch sizes track the upsampled buffer the wrap
     // processes when factor > 1. At factor == 1 this collapses to
@@ -472,11 +459,21 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     // native rate and runs after the wrap.
     monoComp.prepare (sampleRate, bsClamped, 1);
     stereoComp.prepare (sampleRate, bsClamped, 2);
-    compAlign.prepare (bsClamped, std::max (monoComp.latencySamples(), stereoComp.latencySamples()));
+    compLatency = std::max (monoComp.latencySamples(), stereoComp.latencySamples());
     compRunWidth.store (0, std::memory_order_relaxed);
-#else
-    compAlign.prepare (bsClamped, 0);
 #endif
+    compAlign.prepare (bsClamped, compLatency);
+
+    // A full key chain adds one compressor delay per hop to the supported
+    // insert compensation. A re-prepare can shrink the line, so relatch its
+    // length from the new targets on the first block.
+    const int pdcCapacity = kMaxPdcSamples + (SessionLayout::kNumTracks - 1) * compLatency;
+    pdcDelayL.setMaximumDelayInSamples (pdcCapacity);
+    pdcDelayR.setMaximumDelayInSamples (pdcCapacity);
+    pdcDelayL.setDelay (0);
+    pdcDelayR.setDelay (0);
+    pdcAppliedSamples = 0;
+    pdcSilentRun = pdcCapacity;
 }
 
 void ChannelStrip::updateGainTargets (bool passing) noexcept
@@ -1087,13 +1084,12 @@ void ChannelStrip::relatchPdcIfDrained (float blockPeakAbs, int numSamples) noex
     // (getFreezeCaptureDelaySamples).
     const bool freezing = freezeCapL != nullptr;
     const int target = freezing ? getFreezeCaptureDelaySamples()
-        : std::min (kMaxPdcSamples, pdcTargetSamples.load (std::memory_order_relaxed)
-                                        + keyCompTarget.load (std::memory_order_relaxed));
+        : getPdcCompensationSamples() + keyCompTarget.load (std::memory_order_relaxed);
     if (target != pdcAppliedSamples
         && (freezing || (pdcSilentRun > 0 && pdcSilentRun >= (std::int64_t) pdcAppliedSamples)))
     {
-        pdcDelayL.setDelay ((float) target);
-        pdcDelayR.setDelay ((float) target);
+        pdcDelayL.setDelay (target);
+        pdcDelayR.setDelay (target);
         pdcDelayL.reset();
         pdcDelayR.reset();
         pdcAppliedSamples = target;

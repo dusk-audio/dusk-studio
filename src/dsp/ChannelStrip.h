@@ -457,8 +457,7 @@ public:
     int getFreezeCaptureDelaySamples() const noexcept
     {
         if (keyPreTarget.load (std::memory_order_relaxed) <= 0) return 0;
-        return std::min (kMaxPdcSamples, pdcTargetSamples.load (std::memory_order_relaxed)
-                                             + keyCompTarget.load (std::memory_order_relaxed));
+        return getPdcCompensationSamples() + keyCompTarget.load (std::memory_order_relaxed);
     }
 
     // What this strip's block published as its key: its signal after its
