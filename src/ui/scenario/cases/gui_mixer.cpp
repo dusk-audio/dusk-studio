@@ -2203,6 +2203,8 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
     ctx.cleanup (host.preserveKeyboardFocus());
     keepStage (host, ctx);
     host.switchToStage (GuiHost::Stage::Mixing);
+    if (host.consoleBank() != 0 && ! ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit"))
+        return ctx.verdict();
     const bool compact = host.setStripCompact (0, false);
     const bool timeline = host.setTimelineShown (false);
     host.setStripCompact (0, false);
@@ -2224,9 +2226,21 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
 
     const auto clickPreview = [&host]
     { return host.clickStripControl (GuiHost::StripKind::Channel, 0, "eq-graph", 1, false); };
+    const auto regularEqReady = [&host]
+    {
+        if (! host.timelineViewMatches (false) || ! host.consolePageMatches (0) || host.stripCompact (0)
+            || ! host.modalStackEmpty() || host.consoleCover() > 0.0f)
+            return false;
+        const auto shown = host.panelShown ("console");
+        return shown < 0 || (shown == 1 && host.panelFrames ("console").value_or (0) >= 2
+            && ! host.consoleControlPoint ("track.0.eq.lf.frequency").empty()
+            && ! host.consoleControlPoint ("track.0.eq.lf.shape").empty()
+            && ! host.consoleControlPoint ("track.0.eq.hf.shape").empty());
+    };
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.clickTitledControl (kBandControl, false), "the regular strip hid its EQ bands"); } });
+    { ctx.expect (host.clickTitledControl (kBandControl, false), "the regular strip hid its EQ bands"); },
+        regularEqReady, "the first console page did not draw the regular EQ bands", {}, kSettleBoundMs });
     const bool lf = strip.eqLfBell.load(), hf = strip.eqHfBell.load();
     for (const auto* id : { "eq-shape-LF", "eq-shape-HF" })
         steps->push_back ({ 0, [&host, &ctx, id]
@@ -2320,7 +2334,8 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
     }
     steps->push_back ({ 100, [&host] { host.setTimelineShown (false); } });
     steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.clickTitledControl (kBandControl, false), "closing the timeline did not restore the EQ knobs"); } });
+    { ctx.expect (host.clickTitledControl (kBandControl, false), "closing the timeline did not restore the EQ knobs"); },
+        regularEqReady, "the regular EQ bands did not draw after the timeline closed", {}, kSettleBoundMs });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

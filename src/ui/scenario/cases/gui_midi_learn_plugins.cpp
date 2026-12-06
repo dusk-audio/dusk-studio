@@ -52,6 +52,7 @@ std::optional<ScenarioResult> runBuiltinMidiLearn (GuiHost& host, ScenarioContex
         || strip.isNativeLv2Loaded() || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
         || strip.isNativeMultisampleLoaded() || strip.builtinReloadFailed())
         return ScenarioResult::skip ("requires an empty first insert");
+    ctx.cleanup (host.preserveKeyboardFocus());
     const bool hardwareInputs = engine.setHardwareMidiInputsEnabledForScenario (false);
     ctx.cleanup ([&engine, hardwareInputs] { engine.setHardwareMidiInputsEnabledForScenario (hardwareInputs); });
     keepCarriedInsert (ctx, session.track (0));
@@ -262,6 +263,7 @@ std::optional<ScenarioResult> runNativeMidiLearn (GuiHost& host, ScenarioContext
     if (! fixture)
         return ScenarioResult::skip (std::string ("missing fixture: ") + spec.fixture);
 
+    ctx.cleanup (host.preserveKeyboardFocus());
     auto* handle = readyStrip (host, ctx);
     if (handle == nullptr)
         return ScenarioResult::skip ("the console has no strip to drive");

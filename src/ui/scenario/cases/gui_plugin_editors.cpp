@@ -807,6 +807,7 @@ std::optional<ScenarioResult> runSlotHealthLabels (GuiHost& host, ScenarioContex
     if (slot.isLoaded() || auxSlot.isLoaded())
         return ScenarioResult::skip ("requires an empty channel insert and aux slot");
 
+    ctx.cleanup (host.preserveKeyboardFocus());
     auto* strip = readyStrip (host, ctx);
     if (strip == nullptr)
         return ScenarioResult::skip ("the console has no strip to drive");
@@ -887,6 +888,13 @@ std::optional<ScenarioResult> runSlotHealthLabels (GuiHost& host, ScenarioContex
 }
 #endif
 
+bool builtinInsertReady (GuiHost& host, std::uint64_t afterFrame = 0)
+{
+    const auto frame = host.panelFrames ("console");
+    return (! frame || (*frame > afterFrame && *frame >= 2)) && host.consoleCover() <= 0.0f
+        && ! host.insertPoint (0).empty();
+}
+
 // Sunset's editor follows a MIDI program change by replaying the preset into
 // the unit. A new editor is built on every open, and one that replays the
 // change it found already applied wipes every edit made since.
@@ -911,6 +919,7 @@ std::optional<ScenarioResult> runSunsetReopenKeepsEdit (GuiHost& host, ScenarioC
         || strip.isNativeLv2Loaded() || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
         || strip.isNativeMultisampleLoaded() || strip.builtinReloadFailed())
         return ScenarioResult::skip ("requires an empty first insert");
+    ctx.cleanup (host.preserveKeyboardFocus());
     ctx.keep (track.mode);
     ctx.keep (track.midiInputIndex);
     ctx.keep (track.midiChannel);
@@ -953,6 +962,7 @@ std::optional<ScenarioResult> runSunsetReopenKeepsEdit (GuiHost& host, ScenarioC
         return ScenarioResult::fail ("Sunset did not take a filterCutoff of " + std::to_string (kUnpresetCutoffHz) + " Hz");
     auto preset = std::make_shared<float> (0.0f);
     auto edited = std::make_shared<float> (0.0f);
+    const auto previousFrame = host.panelFrames ("console").value_or (0);
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 100, [&engine]
     {
@@ -961,10 +971,12 @@ std::optional<ScenarioResult> runSunsetReopenKeepsEdit (GuiHost& host, ScenarioC
         midi.addEvent (program, 2, 0);
         engine.stageTestMidiInjection (0, std::move (midi));
     } });
+    steps->push_back ({ 0, [] {}, [cutoffHz] { return std::abs (cutoffHz() - kUnpresetCutoffHz) >= 1.0f; },
+                       "the program change did not load preset 5" });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); },
-                       [cutoffHz] { return std::abs (cutoffHz() - kUnpresetCutoffHz) >= 1.0f; },
-                       "the program change did not load preset 5" });
+                       [&host, previousFrame] { return builtinInsertReady (host, previousFrame); },
+                       "Sunset's insert was not drawn in Mixing", {}, kSettleBoundMs });
     steps->push_back ({ 500, [&host, &ctx, cutoffHz, preset, edited]
     {
         *preset = cutoffHz();
@@ -981,7 +993,8 @@ std::optional<ScenarioResult> runSunsetReopenKeepsEdit (GuiHost& host, ScenarioC
     } });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickInsert (0, false), "insert button unavailable for the reopen"); },
-                       [editorUp] { return ! editorUp(); }, "the editor did not close" });
+                       [&host, editorUp] { return ! editorUp() && builtinInsertReady (host); },
+                       "the editor did not close and expose the insert", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, editorUp, "the editor did not reopen" });
     steps->push_back ({ 1000, [&ctx, cutoffHz, edited]
     {
@@ -1020,6 +1033,7 @@ std::optional<ScenarioResult> runBuiltinEditorDismiss (GuiHost& host, ScenarioCo
         || strip.isNativeLv2Loaded() || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
         || strip.isNativeMultisampleLoaded() || strip.builtinReloadFailed())
         return ScenarioResult::skip ("requires an empty first insert");
+    ctx.cleanup (host.preserveKeyboardFocus());
     keepCarriedInsert (ctx, ctx.session().track (0));
     const auto mode = strip.insertMode.load();
     const auto stage = engine.getStage();
@@ -1046,12 +1060,16 @@ std::optional<ScenarioResult> runBuiltinEditorDismiss (GuiHost& host, ScenarioCo
 
     const auto editorUp = [&host] { auto* s = host.strip (0); return s != nullptr && s->hasOpenBuiltinEditor(); };
     const auto editorDown = [editorUp] { return ! editorUp(); };
+    const auto previousFrame = host.panelFrames ("console").value_or (0);
     // Long enough for the editor's pump to settle into its own pace, which is
     // when a pump that overruns has the message loop to itself.
     constexpr int kOpenForMs = 1500;
     constexpr int kDismissBoundMs = 5000;
+    static constexpr int kCoverPressGuardMs = 300;
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); } });
+    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); },
+        [&host, previousFrame] { return builtinInsertReady (host, previousFrame); },
+        "the built-in insert was not drawn in Mixing", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, editorUp, "the editor did not open" });
     // Not a dialog: the keyboard stays with the window, so a shortcut no modal
     // would pass on still acts.
@@ -1073,11 +1091,14 @@ std::optional<ScenarioResult> runBuiltinEditorDismiss (GuiHost& host, ScenarioCo
        #endif
     } });
     steps->push_back ({ 0, [] {}, editorDown, "Escape at the window did not close " + unitId + "'s editor", {}, kDismissBoundMs });
-    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable for the reopen"); } });
+    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable for the reopen"); },
+        [&host] { return builtinInsertReady (host); }, "the insert was still covered after Escape", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, editorUp, "the editor did not reopen" });
     steps->push_back ({ kOpenForMs, [&host, &ctx]
     { ctx.expect (host.clickBuiltinEditorDim (0), "no editor to click outside of"); } });
     steps->push_back ({ 0, [] {}, editorDown, "a click on the dim did not close " + unitId + "'s editor", {}, kDismissBoundMs });
+    // The console ignores the dim's press for this interval across scenario boundaries.
+    steps->push_back ({ kCoverPressGuardMs, [] {} });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -2178,6 +2199,7 @@ std::optional<ScenarioResult> runTunerOverEditors (GuiHost& host, ScenarioContex
         || aux.nativeInsertRestoreFailed (kAuxSlot))
         return ScenarioResult::skip ("requires an empty first aux insert");
 
+    ctx.cleanup (host.preserveKeyboardFocus());
     keepStage (host, ctx);
     ctx.keep (session.metronomeEnabled);
     ctx.keep (aux.insertMode[(std::size_t) kAuxSlot]);

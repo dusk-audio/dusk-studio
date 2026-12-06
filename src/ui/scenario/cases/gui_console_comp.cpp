@@ -340,12 +340,16 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
         steps->push_back ({ 0, [&host, &ctx, header]
         {
             ctx.expect (host.panelRightClick ("console", header), "could not open " + header);
-        }, [&host, header] { return host.contextMenuItems().empty() && ! host.consoleControlPoint (header).empty(); },
-           "the console did not draw " + header });
+        }, [&host, header]
+        {
+            return host.consoleCover() <= 0.0f && host.contextMenuItems().empty()
+                && host.panelFrames ("console").value_or (0) >= 2
+                && ! host.consoleControlPoint (header).empty();
+        }, "the console did not expose " + header, {}, kSettleBoundMs });
         steps->push_back ({ 0, [&host, &ctx]
         {
             ctx.expect (host.clickContextMenuItem ("Key source"), "could not open Key source");
-        }, drawn ("context-menu", "Key source"), "the COMP menu has no Key source" });
+        }, drawn ("context-menu", "Key source"), header + " menu has no Key source" });
     };
 
     open ("track.0.comp.editor");
