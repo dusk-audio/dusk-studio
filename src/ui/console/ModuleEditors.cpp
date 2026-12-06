@@ -1,0 +1,400 @@
+#include "ModuleEditors.h"
+
+#include "../imgui/CompEditorHost.h"
+#include "../imgui/DafEditorHost.h"
+#include "../../dsp/MasterTape.h"
+#include "../../engine/AudioEngine.h"
+#include "../../engine/CompModeMap.h"
+#include "../../engine/builtin/DafPlugin.h"
+#include "../../engine/builtin/daf/MasterTapeEditorScope.h"
+#include "../../session/Session.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <utility>
+
+#if DUSKSTUDIO_HAS_DUSK_DSP
+ #include <daf-plugin/MultiQParams.hpp>
+#endif
+
+namespace duskstudio
+{
+#if DUSKSTUDIO_HAS_DUSK_DSP
+namespace builtin
+{
+std::pair<int, int> masterTubeEditorDesignSize (bool graphShown);
+std::unique_ptr<DafEditor> createMasterTubeEditor (
+    std::uintptr_t parent, std::uint32_t width, std::uint32_t height,
+    double scale, double sampleRate, bool& graphShown, DafEditorCallbacks callbacks);
+}
+#endif
+
+namespace console
+{
+namespace
+{
+// The shell's dim behind an editor, as over every other module editor. The tape's is
+// lighter, so the deck stays readable behind its editor.
+constexpr float kDimAlpha = 0.82f;
+constexpr float kTapeDimAlpha = 0.28f;
+
+imgui::DafEditorHost::Geometry hostGeometry (const ChildGeometry& g)
+{
+    return { g.x, g.y, g.width, g.height, g.scaleFactor };
+}
+
+#if DUSKSTUDIO_HAS_DUSK_DSP
+struct MasterTubeField
+{
+    int index;
+    std::atomic<float> MasterBusParams::* atom;
+    const float* detents = nullptr;
+    std::size_t count = 0;
+};
+
+const MasterTubeField* masterTubeField (int index)
+{
+    static constexpr MasterTubeField fields[] {
+        { kParamTubeEqLfBoostGain, &MasterBusParams::eqLfBoost },
+        { kParamTubeEqLfAttenGain, &MasterBusParams::eqLfAtten },
+        { kParamTubeEqLfBoostFreq, &MasterBusParams::eqLfFreq,
+                                  mqp::kLfBoostHz, std::size (mqp::kLfBoostHz) },
+        { kParamTubeEqHfBoostGain, &MasterBusParams::eqHfBoost },
+        { kParamTubeEqHfBoostFreq, &MasterBusParams::eqHfBoostFreq,
+                                  mqp::kHfBoostHz, std::size (mqp::kHfBoostHz) },
+        { kParamTubeEqHfBoostBandwidth, &MasterBusParams::eqHfBoostBandwidth },
+        { kParamTubeEqHfAttenGain, &MasterBusParams::eqHfAtten },
+        { kParamTubeEqHfAttenFreq, &MasterBusParams::eqHfAttenFreq,
+                                  mqp::kHfAttenHz, std::size (mqp::kHfAttenHz) },
+        { kParamTubeEqMidLowFreq, &MasterBusParams::eqMidLowFreq,
+                                  mqp::kMidLowHz, std::size (mqp::kMidLowHz) },
+        { kParamTubeEqMidLowPeak, &MasterBusParams::eqMidLowPeak },
+        { kParamTubeEqMidDipFreq, &MasterBusParams::eqMidDipFreq,
+                                  mqp::kMidDipHz, std::size (mqp::kMidDipHz) },
+        { kParamTubeEqMidDip, &MasterBusParams::eqMidDip },
+        { kParamTubeEqMidHighFreq, &MasterBusParams::eqMidHighFreq,
+                                   mqp::kMidHighHz, std::size (mqp::kMidHighHz) },
+        { kParamTubeEqMidHighPeak, &MasterBusParams::eqMidHighPeak },
+        { kParamTubeEqOutputGain, &MasterBusParams::eqOutputGainDb },
+    };
+    const auto* field = std::find_if (std::begin (fields), std::end (fields),
+                                     [index] (const auto& item) { return item.index == index; });
+    return field != std::end (fields) ? field : nullptr;
+}
+
+// The master Tube EQ's parameters, by the editor's index, against the session's
+// master values.
+float masterTubeValue (const MasterBusParams& params, int index)
+{
+    switch (index)
+    {
+        case kParamBypass: return params.eqEnabled.load (std::memory_order_relaxed) ? 0.0f : 1.0f;
+        case kParamTubeEqMidEnabled: return params.eqMidEnabled.load (std::memory_order_relaxed);
+        case kParamTubeEqMidIn: return params.eqMidIn.load (std::memory_order_relaxed);
+        case kParamTubeEqTubeDrive: return MasterBus::kTubeDrive;
+        default: break;
+    }
+    const auto* field = masterTubeField (index);
+    if (field == nullptr)
+        return kMqParams[index].def;
+
+    const float value = (params.*field->atom).load (std::memory_order_relaxed);
+    if (field->detents == nullptr)
+        return value;
+
+    const auto* nearest = std::min_element (field->detents, field->detents + field->count,
+        [value] (float a, float b) { return std::abs (a - value) < std::abs (b - value); });
+    return static_cast<float> (nearest - field->detents);
+}
+
+void editMasterTube (MasterBusParams& params, int index, float value)
+{
+    if (! std::isfinite (value)) return;
+    if (index == kParamBypass)
+    {
+        params.eqEnabled.store (value < 0.5f, std::memory_order_release);
+        return;
+    }
+
+    if (index == kParamTubeEqMidEnabled)
+    {
+        params.eqMidEnabled.store (value >= 0.5f, std::memory_order_relaxed);
+    }
+    else if (index == kParamTubeEqMidIn)
+    {
+        params.eqMidIn.store (value >= 0.5f, std::memory_order_relaxed);
+    }
+    else
+    {
+        const auto* field = masterTubeField (index);
+        if (field == nullptr) return;
+        const auto& spec = kMqParams[index];
+        const float bounded = std::clamp (value, spec.min, spec.max);
+        const float stored = field->detents != nullptr ? field->detents[std::lround (bounded)] : bounded;
+        (params.*field->atom).store (stored, std::memory_order_relaxed);
+    }
+    params.eqEnabled.store (true, std::memory_order_release);
+}
+#endif
+} // namespace
+
+ModuleEditors::ModuleEditors (Session& sessionToUse, AudioEngine& engineToUse, EditorShell shellToUse)
+    : session (sessionToUse), engine (engineToUse), shell (std::move (shellToUse))
+{
+}
+
+ModuleEditors::~ModuleEditors()
+{
+    for (auto& host : busComps)
+        if (host != nullptr) host->shutdown();
+    if (masterComp != nullptr) masterComp->shutdown();
+    if (masterEq != nullptr) masterEq->shutdown();
+    if (masterTape != nullptr) masterTape->shutdown();
+}
+
+bool ModuleEditors::handles (EditorKind kind) noexcept
+{
+    return kind == EditorKind::busComp || kind == EditorKind::masterEq || kind == EditorKind::masterComp
+        || kind == EditorKind::masterTape;
+}
+
+bool ModuleEditors::open (EditorRef editor)
+{
+    if (! handles (editor.kind) || isOpen (editor)) return false;
+    if (editor.kind == EditorKind::busComp && (editor.index < 0 || editor.index >= SessionLayout::kNumBuses))
+        return false;
+    const char* const title = editor.kind == EditorKind::masterEq ? "Master EQ"
+                            : editor.kind == EditorKind::masterTape ? "Tape" : "Compressor";
+    if (shell.nativeParent() == 0)
+    {
+        shell.alert (title, editor.kind == EditorKind::busComp || editor.kind == EditorKind::masterComp
+                                ? "The compressor editor cannot open: the main window is not ready."
+                                : "The editor cannot open: the main window is not ready.");
+        return false;
+    }
+    if (shell.beforeModal) shell.beforeModal();
+    if (editor.kind == EditorKind::masterEq) return openMasterEq();
+    if (editor.kind == EditorKind::masterTape) return openTape();
+    return openComp (editor);
+}
+
+void ModuleEditors::close (EditorRef editor)
+{
+    if (! isOpen (editor)) return;
+    if (editor.kind == EditorKind::busComp) busComps[(std::size_t) editor.index]->close();
+    else if (editor.kind == EditorKind::masterComp) masterComp->close();
+    else if (editor.kind == EditorKind::masterEq) masterEq->close();
+    else masterTape->close();
+}
+
+bool ModuleEditors::isOpen (EditorRef editor) const
+{
+    if (editor.kind == EditorKind::busComp)
+        return editor.index >= 0 && editor.index < SessionLayout::kNumBuses
+            && busComps[(std::size_t) editor.index] != nullptr && busComps[(std::size_t) editor.index]->isOpen();
+    if (editor.kind == EditorKind::masterComp) return masterComp != nullptr && masterComp->isOpen();
+    if (editor.kind == EditorKind::masterEq) return masterEq != nullptr && masterEq->isOpen();
+    if (editor.kind == EditorKind::masterTape) return masterTape != nullptr && masterTape->isOpen();
+    return false;
+}
+
+imgui::CompEditorHost* ModuleEditors::compEditorForScenario (EditorRef editor) const noexcept
+{
+    if (editor.kind == EditorKind::masterComp) return masterComp.get();
+    if (editor.kind == EditorKind::busComp && editor.index >= 0 && editor.index < SessionLayout::kNumBuses)
+        return busComps[(std::size_t) editor.index].get();
+    return nullptr;
+}
+
+bool ModuleEditors::tapeDrawnForScenario() const
+{
+    return masterTape != nullptr && masterTape->isOpen() && masterTape->hasRenderedFrame();
+}
+
+bool ModuleEditors::tapeEditForScenario (const std::string& symbol, float value)
+{
+    if (masterTape == nullptr || ! masterTape->isOpen()) return false;
+    const auto& params = engine.getMasterBus().getTape().plugin().params();
+    for (std::size_t i = 0; i < params.size(); ++i)
+        if (params[i].symbol == symbol)
+            return masterTape->editForScenario ((int) i, value);
+    return false;
+}
+
+bool ModuleEditors::failed (EditorRef editor, const char* title, const std::string& why)
+{
+    shell.uncover (editor);
+    shell.alert (title, why);
+    return false;
+}
+
+bool ModuleEditors::openComp (EditorRef editor)
+{
+    const bool onBus = editor.kind == EditorKind::busComp;
+    auto& host = onBus ? busComps[(std::size_t) editor.index] : masterComp;
+    if (host == nullptr)
+    {
+        // The bus and master faces engage the compressor from the threshold handle
+        // only; their knobs leave the switch alone, and so do the editor's.
+        imgui::CompEditorTarget binding;
+        binding.comp = onBus ? &session.bus (editor.index).strip.comp : &session.master().comp;
+        binding.engaged = onBus ? &session.bus (editor.index).strip.compEnabled : &session.master().compEnabled;
+        binding.engagedOnlyBy = comp::roleParam (comp::kBusMode, comp::Role::Threshold).id;
+        const int bus = editor.index;
+        host = std::make_unique<imgui::CompEditorHost> (
+            [this, onBus, bus]() -> MultiCompStage&
+            {
+                return onBus ? engine.getBusStrip (bus).getCompressor() : engine.getMasterBus().getCompressor();
+            },
+            binding);
+
+        // Raw `this`: the destructor shuts every host down first.
+        imgui::DafEditorHost::Callbacks callbacks;
+        callbacks.closed = [this, editor] { shell.uncover (editor); };
+        callbacks.gestureEnded = [this] { shell.returnFocus(); };
+        callbacks.geometry = [this, comp = host.get()]
+        {
+            return hostGeometry (shell.place ((int) comp->designWidth(), (int) comp->designHeight()));
+        };
+        host->setCallbacks (std::move (callbacks));
+    }
+
+    shell.cover (editor, kDimAlpha);
+    const auto geometry = hostGeometry (shell.place ((int) host->designWidth(), (int) host->designHeight()));
+    if (geometry.width >= 2 && geometry.height >= 2 && host->open (shell.nativeParent(), geometry))
+        return true;
+    const auto& why = host->lastOpenFailure();
+    return failed (editor, "Compressor",
+                   why.empty() ? "The compressor editor cannot open on this display backend." : why);
+}
+
+bool ModuleEditors::openMasterEq()
+{
+    const EditorRef editor { EditorKind::masterEq, 0 };
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (masterEq == nullptr)
+    {
+        masterEq = std::make_unique<imgui::DafEditorHost> (
+            "master-tube-editor", "The Master EQ editor", imgui::firstFrameMarkerPath ("master-tube-editor"));
+        imgui::DafEditorHost::Unit unit;
+        unit.createEditor = [this] (std::uintptr_t nativeParent, std::uint32_t width, std::uint32_t height,
+                                    double scale, builtin::DafEditorCallbacks callbacks, std::string&)
+        {
+            return builtin::createMasterTubeEditor (nativeParent, width, height, scale,
+                                                    engine.getTimelineSampleRate(), masterEqGraphShown,
+                                                    std::move (callbacks));
+        };
+        unit.paramCount = [] { return kParamCount; };
+        unit.paramValue = [this] (int index) { return masterTubeValue (session.master(), index); };
+        unit.setParam = [this] (int index, float value) { editMasterTube (session.master(), index, value); };
+        masterEq->setUnit (std::move (unit));
+
+        imgui::DafEditorHost::Callbacks callbacks;
+        callbacks.closed = [this, editor] { shell.uncover (editor); };
+        callbacks.gestureEnded = [this] { shell.returnFocus(); };
+        callbacks.geometry = [this]
+        {
+            const auto [width, height] = builtin::masterTubeEditorDesignSize (masterEqGraphShown);
+            return hostGeometry (shell.place (width, height));
+        };
+        masterEq->setCallbacks (std::move (callbacks));
+    }
+
+    masterEqGraphShown = false;
+    shell.cover (editor, kDimAlpha);
+    const auto [width, height] = builtin::masterTubeEditorDesignSize (masterEqGraphShown);
+    if (masterEq->open (shell.nativeParent(), hostGeometry (shell.place (width, height))))
+        return true;
+    const auto& why = masterEq->lastOpenFailure();
+    return failed (editor, "Master EQ", why.empty() ? "The editor cannot open on this display backend." : why);
+   #else
+    return failed (editor, "Master EQ", "The Tube editor needs the built-in native UI.");
+   #endif
+}
+
+std::array<float, 2> ModuleEditors::tapeRecordLevels() const
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (session.master().tapeEnabled.load (std::memory_order_relaxed))
+        return builtin::tapeMachineInputVu (engine.getMasterBus().getTape().plugin());
+   #endif
+    return {};
+}
+
+bool ModuleEditors::openTape()
+{
+    const EditorRef editor { EditorKind::masterTape, 0 };
+    auto& plugin = engine.getMasterBus().getTape().plugin();
+    if (masterTape == nullptr)
+    {
+        masterTape = std::make_unique<imgui::DafEditorHost> (
+            "tape-editor", "The tape editor", imgui::firstFrameMarkerPath ("tape-editor"));
+
+        const auto& descriptors = plugin.params();
+        const auto meter = [&descriptors] (const char* symbol)
+        {
+            const auto it = std::find_if (descriptors.begin(), descriptors.end(), [symbol] (const auto& p)
+            {
+                return p.symbol == symbol && p.isOutput && ! p.isHidden;
+            });
+            return it == descriptors.end() ? -1 : static_cast<int> (it - descriptors.begin());
+        };
+        tapeVuL = meter ("vuL");
+        tapeVuR = meter ("vuR");
+
+        // The engine owns the master tape for the life of the application, so the
+        // editor never outlives the plug-in it draws.
+        imgui::DafEditorHost::Unit unit;
+        unit.createEditor = [this] (std::uintptr_t parent, std::uint32_t width, std::uint32_t height, double scale,
+                                    builtin::DafEditorCallbacks callbacks, std::string& error)
+        {
+            // The stage stops running in bypass, leaving its last record level in the donor.
+            callbacks.usePluginDirectAccess = false;
+            const builtin::MasterTapeEditorScope editorScope;
+            return engine.getMasterBus().getTape().plugin()
+                       .createEditor (parent, width, height, scale, std::move (callbacks), error);
+        };
+        unit.paramCount = [this] { return (int) engine.getMasterBus().getTape().plugin().params().size(); };
+        unit.paramValue = [this] (int index)
+        {
+            if (index == tapeVuL || index == tapeVuR)
+                return tapeRecordLevels()[index == tapeVuL ? 0u : 1u];
+            return engine.getMasterBus().getTape().sessionValue (session.master(), index);
+        };
+        // Working any control but the power switch engages the tape, so dialling it
+        // in never needs a separate engage click.
+        unit.setParam = [this] (int index, float value)
+        {
+            const auto& tape = engine.getMasterBus().getTape();
+            tape.setSessionValue (session.master(), index, value);
+            if (! tape.isEngageParam (index))
+                session.master().tapeEnabled.store (true, std::memory_order_relaxed);
+        };
+        unit.noteTouched = [this] (int index)
+        {
+            if (! engine.getMasterBus().getTape().isEngageParam (index))
+                session.master().tapeEnabled.store (true, std::memory_order_relaxed);
+        };
+        masterTape->setUnit (std::move (unit));
+
+        imgui::DafEditorHost::Callbacks callbacks;
+        callbacks.closed = [this, editor] { shell.uncover (editor); };
+        callbacks.gestureEnded = [this] { shell.returnFocus(); };
+        callbacks.geometry = [this]
+        {
+            const auto& tape = engine.getMasterBus().getTape().plugin();
+            return hostGeometry (shell.place ((int) tape.editorWidth(), (int) tape.editorHeight()));
+        };
+        masterTape->setCallbacks (std::move (callbacks));
+    }
+
+    shell.cover (editor, kTapeDimAlpha);
+    const auto geometry = hostGeometry (shell.place ((int) plugin.editorWidth(), (int) plugin.editorHeight()));
+    if (geometry.width >= 2 && geometry.height >= 2 && masterTape->open (shell.nativeParent(), geometry))
+        return true;
+    const auto& why = masterTape->lastOpenFailure();
+    return failed (editor, "Tape", why.empty() ? "The editor cannot open on this display backend." : why);
+}
+} // namespace console
+} // namespace duskstudio

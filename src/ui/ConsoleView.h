@@ -20,6 +20,7 @@
 #include "console/ConsoleController.h"
 #include "console/ConsoleEditors.h"
 #include "console/ConsoleModel.h"
+#include "console/ModuleEditors.h"
 #include "console/ShellServices.h"
 #include "console/StripLayout.h"
 #include "console/StripServices.h"
@@ -170,6 +171,9 @@ public:
     // A request to the native console as assistive technology makes it.
     bool accessibleActionForScenario (const std::string& id, const std::string& action);
     bool usesNativeSurfaceForScenario() const noexcept { return nativeSurface; }
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    console::ModuleEditors& moduleEditorsForScenario() noexcept { return moduleEditors; }
+   #endif
     console::ConsoleSurfaceHost* consoleSurfaceForScenario() const noexcept
     {
         return nativeSurface ? surfaceHost.get() : nullptr;
@@ -224,7 +228,15 @@ private:
     bool openPanel (console::EditorRef editor);
     void closePanel();
     bool panelOpen (console::EditorRef editor) const;
-    void dropPanelCover();
+    console::EditorShell makeEditorShell();
+    // The dim behind the editor or panel up over the window, and the native editors it
+    // hides. Only the editor it went up for takes it down again.
+    void coverFor (console::EditorRef editor, float alpha);
+    void uncoverFor (console::EditorRef editor);
+    // Where a child of this design size sits over the window, centred, and scaled down
+    // to fit when `fit` says so; the dim leaves that area to it.
+    console::ChildGeometry placeChild (int width, int height, bool fit);
+    void restoreModalFocus();
     // A click on the insert slot opens the built-in unit's editor, not the hosted
     // plug-in's.
     bool insertOpensUnit (int track) const;
@@ -251,9 +263,12 @@ private:
 
    #if DUSKSTUDIO_HAS_NATIVE_UI
     std::unique_ptr<imgui::DuskPanelWindow> panelWindow;
-    std::unique_ptr<DimOverlay> panelDim;
-    PluginEditorHider panelHider;
     std::optional<console::EditorRef> panelEditor;
+    std::unique_ptr<DimOverlay> editorDim;
+    PluginEditorHider editorHider;
+    std::optional<console::EditorRef> coveredFor;
+    // Declared after the dim, which the editors' closing takes down.
+    console::ModuleEditors moduleEditors { sessionRef, engineRef, makeEditorShell() };
    #endif
 
     // The native console. The proxy carries the plug-in editor tag, so a covering

@@ -371,6 +371,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
     {
         if (e.kind == EditorKind::channelSends) return panelOpen (e);
         if (e.kind == EditorKind::busEq && panelOpen (e)) return true;
+        if (console::ModuleEditors::handles (e.kind)) return moduleEditors.isOpen (e);
         if (console::isChannelEditor (e.kind))
         {
             const auto* strip = channel (e);
@@ -380,16 +381,8 @@ console::EditorBackend ConsoleView::makeEditorBackend()
                  : e.kind == EditorKind::channelUnit ? strip->isBuiltinEditorOpen()
                                                      : strip->isSfzLibraryOpen();
         }
-        if (e.kind == EditorKind::busComp || e.kind == EditorKind::busEq)
-        {
-            const auto* b = bus (e);
-            return b != nullptr && (e.kind == EditorKind::busComp ? b->isCompEditorOpen() : b->isEqEditorOpen());
-        }
-        const auto* master = masterStrip.get();
-        if (master == nullptr) return false;
-        return e.kind == EditorKind::masterEq   ? master->isEqEditorOpen()
-             : e.kind == EditorKind::masterComp ? master->isCompEditorOpen()
-                                                : master->isTapeEditorOpen();
+        const auto* b = bus (e);
+        return b != nullptr && b->isEqEditorOpen();
     };
     backend.open = [this, channel, bus, isOpen = backend.isOpen] (console::EditorRef e)
     {
@@ -401,14 +394,14 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::channelComp: if (strip != nullptr) strip->openCompEditorPopup(); break;
             case EditorKind::channelUnit: if (strip != nullptr) strip->openBuiltinEditorPopup(); break;
             case EditorKind::sfzLibrary:  if (strip != nullptr) strip->openSfzLibrary(); break;
-            case EditorKind::busComp:     if (b != nullptr) b->openCompEditorPopup(); break;
             case EditorKind::busEq:
                 if (nativeSurface) openPanel (e);
                 else if (b != nullptr) b->openEqEditorPopup();
                 break;
-            case EditorKind::masterEq:    if (masterStrip != nullptr) masterStrip->openEqEditorPopup(); break;
-            case EditorKind::masterComp:  if (masterStrip != nullptr) masterStrip->openCompEditorPopup(); break;
-            case EditorKind::masterTape:  if (masterStrip != nullptr) masterStrip->openTapeEditor(); break;
+            case EditorKind::busComp:
+            case EditorKind::masterEq:
+            case EditorKind::masterComp:
+            case EditorKind::masterTape:  moduleEditors.open (e); break;
             case EditorKind::channelSends: openPanel (e); break;
         }
         return isOpen (e);
@@ -423,14 +416,14 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::channelComp: if (strip != nullptr) strip->closeCompEditorPopup(); break;
             case EditorKind::channelUnit: if (strip != nullptr) strip->closeBuiltinEditorPopup(); break;
             case EditorKind::sfzLibrary:  if (strip != nullptr) strip->closeSfzLibrary(); break;
-            case EditorKind::busComp:     if (b != nullptr) b->closeCompEditorPopup(); break;
             case EditorKind::busEq:
                 if (panelOpen (e)) closePanel();
                 if (b != nullptr) b->closeEqEditor();
                 break;
-            case EditorKind::masterEq:    if (masterStrip != nullptr) masterStrip->closeEqEditor(); break;
-            case EditorKind::masterComp:  if (masterStrip != nullptr) masterStrip->closeCompEditorPopup(); break;
-            case EditorKind::masterTape:  if (masterStrip != nullptr) masterStrip->closeTapeEditor(); break;
+            case EditorKind::busComp:
+            case EditorKind::masterEq:
+            case EditorKind::masterComp:
+            case EditorKind::masterTape:  moduleEditors.close (e); break;
             case EditorKind::channelSends: if (panelOpen (e)) closePanel(); break;
         }
     };
@@ -462,25 +455,18 @@ bool ConsoleView::openPanel (console::EditorRef editor)
     // Raw `this`: this view owns the window, whose teardown drops these first.
     imgui::DuskPanelWindow::Callbacks callbacks;
     callbacks.dismissed = [this, editor] { later ([this, editor] { editors.close (editor); }); };
-    callbacks.closed = [this]
+    callbacks.closed = [this, editor]
     {
         panelEditor.reset();
-        dropPanelCover();
+        uncoverFor (editor);
     };
     callbacks.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
     callbacks.geometry = [this]
     {
-        auto* const shell = getTopLevelComponent();
-        if (shell == nullptr || panelWindow == nullptr) return imgui::DuskPanelWindow::Geometry {};
+        if (panelWindow == nullptr) return imgui::DuskPanelWindow::Geometry {};
         const auto plate = panelWindow->plateSize();
-        const auto bounds = embedscale::centredChildBounds (*shell, plate.width, plate.height);
-        if (panelDim != nullptr)
-        {
-            panelDim->setBounds (shell->getLocalBounds());
-            panelDim->setNativeChildArea (bounds.expanded (1));
-        }
-        const auto g = embedscale::childGeometryFor (*shell, bounds);
-        return imgui::DuskPanelWindow::Geometry { g.x, g.y, g.width, g.height, g.scale };
+        const auto g = placeChild (plate.width, plate.height, false);
+        return imgui::DuskPanelWindow::Geometry { g.x, g.y, g.width, g.height, g.scaleFactor };
     };
     panelWindow->setCallbacks (std::move (callbacks));
 
@@ -509,20 +495,13 @@ bool ConsoleView::openPanel (console::EditorRef editor)
         panelWindow->setView (std::make_unique<imgui::BusEqView> (sessionRef, editor.index, std::move (actions)));
     }
 
-    const auto plate = panelWindow->plateSize();
-    const auto logical = embedscale::centredChildBounds (*top, plate.width, plate.height);
-    panelDim = std::make_unique<DimOverlay> (panelWindow->dimAlpha());
-    panelDim->setBounds (top->getLocalBounds());
-    panelDim->setNativeChildArea (logical.expanded (1));
-    panelDim->onClick = [this, editor] { editors.close (editor); };
-    top->addAndMakeVisible (panelDim.get());
-    panelHider.hideUnder (*top, { panelDim.get() }, PluginEditorHider::EveryEditorButConsole {});
-
+    coverFor (editor, panelWindow->dimAlpha());
     panelEditor = editor;
-    const auto g = embedscale::childGeometryFor (*top, logical);
-    if (panelWindow->open (parent, { g.x, g.y, g.width, g.height, g.scale })) return true;
+    const auto plate = panelWindow->plateSize();
+    const auto g = placeChild (plate.width, plate.height, false);
+    if (panelWindow->open (parent, { g.x, g.y, g.width, g.height, g.scaleFactor })) return true;
     panelEditor.reset();
-    dropPanelCover();
+    uncoverFor (editor);
     return false;
    #else
     (void) editor;
@@ -535,8 +514,7 @@ void ConsoleView::closePanel()
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (panelWindow == nullptr) return;
     imgui::DuskPanelWindow::retire (std::move (panelWindow));
-    panelEditor.reset();
-    dropPanelCover();
+    if (const auto editor = std::exchange (panelEditor, std::nullopt)) uncoverFor (*editor);
    #endif
 }
 
@@ -604,16 +582,65 @@ bool ConsoleView::accessibleActionForScenario (const std::string& id, const std:
    #endif
 }
 
-void ConsoleView::dropPanelCover()
+console::EditorShell ConsoleView::makeEditorShell()
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    const bool covered = panelDim != nullptr;
-    panelDim.reset();
-    panelHider.restore();
-    if (covered)
-        if (auto* target = EmbeddedModal::focusRestoreTarget().getComponent())
-            target->grabKeyboardFocus();
-   #endif
+    console::EditorShell shell;
+    shell.nativeParent = [this] { return nativeParent(); };
+    shell.beforeModal = []
+    {
+        if (auto hook = EmbeddedModal::beforeModalShown()) hook();
+    };
+    shell.cover = [this] (console::EditorRef editor, float alpha) { coverFor (editor, alpha); };
+    shell.uncover = [this] (console::EditorRef editor) { uncoverFor (editor); };
+    shell.place = [this] (int width, int height) { return placeChild (width, height, true); };
+    shell.returnFocus = [this] { restoreModalFocus(); };
+    shell.alert = [] (const std::string& title, const std::string& message) { alerts::info (title, message); };
+    return shell;
+}
+
+void ConsoleView::coverFor (console::EditorRef editor, float alpha)
+{
+    editorDim.reset();
+    editorHider.restore();
+    coveredFor.reset();
+    auto* const top = getTopLevelComponent();
+    if (top == nullptr) return;
+    coveredFor = editor;
+    editorDim = std::make_unique<DimOverlay> (alpha);
+    editorDim->setBounds (top->getLocalBounds());
+    editorDim->onClick = [this, editor] { editors.close (editor); };
+    top->addAndMakeVisible (editorDim.get());
+    editorHider.hideUnder (*top, { editorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
+}
+
+void ConsoleView::uncoverFor (console::EditorRef editor)
+{
+    if (coveredFor != editor) return;
+    coveredFor.reset();
+    editorDim.reset();
+    editorHider.restore();
+    restoreModalFocus();
+}
+
+console::ChildGeometry ConsoleView::placeChild (int width, int height, bool fit)
+{
+    auto* const top = getTopLevelComponent();
+    if (top == nullptr || width < 2 || height < 2) return {};
+    const auto child = fit ? embedscale::fittedChildGeometry (*top, width, height)
+                           : embedscale::pinnedChildGeometry (*top, width, height, embedscale::globalScale());
+    if (editorDim != nullptr)
+    {
+        editorDim->setBounds (top->getLocalBounds());
+        editorDim->setNativeChildArea (child.logical.expanded (1));
+    }
+    const auto& g = child.geometry;
+    return { g.x, g.y, g.width, g.height, g.scale };
+}
+
+void ConsoleView::restoreModalFocus()
+{
+    if (auto* target = EmbeddedModal::focusRestoreTarget().getComponent())
+        target->grabKeyboardFocus();
 }
 
 void ConsoleView::later (std::function<void()> work)

@@ -2680,24 +2680,33 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool masterTapeEditorOpen() const override
     {
-        auto* master = owner.consoleView->getMasterStripComponent();
-        return master != nullptr && master->isTapeEditorOpen();
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().isOpen ({ console::EditorKind::masterTape, 0 });
+       #else
+        return false;
+       #endif
     }
     bool masterTapeEditorDrawn() const override
     {
-        auto* master = owner.consoleView->getMasterStripComponent();
-        return master != nullptr && master->tapeEditorDrawnForScenario();
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr && owner.consoleView->moduleEditorsForScenario().tapeDrawnForScenario();
+       #else
+        return false;
+       #endif
     }
     bool masterTapeEdit (const std::string& paramSymbol, float value) override
     {
-        auto* master = owner.consoleView->getMasterStripComponent();
-        return master != nullptr && master->tapeEditForScenario (paramSymbol, value);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().tapeEditForScenario (paramSymbol, value);
+       #else
+        (void) paramSymbol; (void) value; return false;
+       #endif
     }
     void closeMasterTape() override
     {
-        if (nativeConsoleActive()) owner.consoleView->closeEditor ({ console::EditorKind::masterTape, 0 });
-        else if (auto* master = owner.consoleView->getMasterStripComponent())
-            master->closeTapeEditor();
+        if (owner.consoleView != nullptr) owner.consoleView->closeEditor ({ console::EditorKind::masterTape, 0 });
     }
    #if DUSKSTUDIO_HAS_NATIVE_UI
     imgui::CompEditorHost* compEditorHost (StripKind kind, int index) const
@@ -2709,11 +2718,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 if (auto* strip = owner.consoleView->getStripComponent (index)) return strip->compEditorForScenario();
                 break;
             case StripKind::Bus:
-                if (auto* bus = owner.consoleView->getBusComponent (index)) return bus->compEditorForScenario();
-                break;
+                return owner.consoleView->moduleEditorsForScenario().compEditorForScenario (
+                    { console::EditorKind::busComp, index });
             case StripKind::Master:
-                if (auto* master = owner.consoleView->getMasterStripComponent()) return master->compEditorForScenario();
-                break;
+                return owner.consoleView->moduleEditorsForScenario().compEditorForScenario (
+                    { console::EditorKind::masterComp, 0 });
             case StripKind::Aux: break;
         }
         return nullptr;
@@ -2784,24 +2793,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool openCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return false;
-        if (nativeConsoleActive())
+        if (nativeConsoleActive() || kind != StripKind::Channel)
         {
             const auto editor = compEditorRef (kind, index);
             return editor && owner.consoleView->openEditor (*editor);
         }
-        switch (kind)
-        {
-            case StripKind::Channel:
-                if (auto* strip = owner.consoleView->getStripComponent (index)) { strip->openCompEditorPopup(); return true; }
-                break;
-            case StripKind::Bus:
-                if (auto* bus = owner.consoleView->getBusComponent (index)) { bus->openCompEditorPopup(); return true; }
-                break;
-            case StripKind::Master:
-                if (auto* master = owner.consoleView->getMasterStripComponent()) { master->openCompEditorPopup(); return true; }
-                break;
-            case StripKind::Aux: break;
-        }
+        if (auto* strip = owner.consoleView->getStripComponent (index)) { strip->openCompEditorPopup(); return true; }
         return false;
     }
     bool compEditorOpen (StripKind kind, int index) const override
@@ -2857,24 +2854,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void closeCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return;
-        if (nativeConsoleActive())
+        if (nativeConsoleActive() || kind != StripKind::Channel)
         {
             if (const auto editor = compEditorRef (kind, index)) owner.consoleView->closeEditor (*editor);
             return;
         }
-        switch (kind)
-        {
-            case StripKind::Channel:
-                if (auto* strip = owner.consoleView->getStripComponent (index)) strip->closeCompEditorPopup();
-                break;
-            case StripKind::Bus:
-                if (auto* bus = owner.consoleView->getBusComponent (index)) bus->closeCompEditorPopup();
-                break;
-            case StripKind::Master:
-                if (auto* master = owner.consoleView->getMasterStripComponent()) master->closeCompEditorPopup();
-                break;
-            case StripKind::Aux: break;
-        }
+        if (auto* strip = owner.consoleView->getStripComponent (index)) strip->closeCompEditorPopup();
     }
     bool anyCompEditorOpen() const
     {

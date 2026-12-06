@@ -1,0 +1,84 @@
+#pragma once
+
+#include "ConsoleEditors.h"
+#include "ShellServices.h"
+#include "../../session/SessionLayout.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace duskstudio
+{
+class AudioEngine;
+class Session;
+namespace imgui { class CompEditorHost; class DafEditorHost; }
+
+namespace console
+{
+// What the module editors need from the shell window around them.
+struct EditorShell
+{
+    // The native window an editor embeds in; zero while the shell has none.
+    std::function<std::uintptr_t()> nativeParent;
+    // Runs before an editor opens over the window, as before a modal.
+    std::function<void()> beforeModal;
+    // Dims the window around the editor about to open; a press on the dim closes it.
+    // Taking the dim away is for the editor it was put up for only: one editor's close
+    // can still be finishing after the next one opened.
+    std::function<void (EditorRef editor, float alpha)> cover;
+    std::function<void (EditorRef editor)> uncover;
+    // Where an editor of this design size sits: centred, and scaled down rather than
+    // cropped when the window cannot hold it. The dim leaves that area to the editor.
+    std::function<ChildGeometry (int designWidth, int designHeight)> place;
+    // Hands the keyboard back to the shell after a gesture in an editor.
+    std::function<void()> returnFocus;
+    std::function<void (const std::string& title, const std::string& message)> alert;
+};
+
+// The editors of the bus and master modules, each in its own native child over the
+// shell window: a bus's compressor, and the master's Tube EQ, compressor and tape.
+// ConsoleEditors decides which is up; one is up at a time. Message thread only.
+class ModuleEditors
+{
+public:
+    ModuleEditors (Session& session, AudioEngine& engine, EditorShell shell);
+    // Every editor is destroyed before this returns, so none outlives the engine's units.
+    ~ModuleEditors();
+
+    static bool handles (EditorKind kind) noexcept;
+
+    // Only for an editor that is not open. False when it did not open, after an alert
+    // saying why.
+    bool open (EditorRef editor);
+    void close (EditorRef editor);
+    bool isOpen (EditorRef editor) const;
+
+    imgui::CompEditorHost* compEditorForScenario (EditorRef editor) const noexcept;
+    // The master tape's editor is open and has drawn a frame.
+    bool tapeDrawnForScenario() const;
+    // Works one of the tape editor's controls, found by its parameter symbol.
+    bool tapeEditForScenario (const std::string& symbol, float value);
+
+private:
+    bool openComp (EditorRef editor);
+    bool openMasterEq();
+    bool openTape();
+    bool failed (EditorRef editor, const char* title, const std::string& why);
+    std::array<float, 2> tapeRecordLevels() const;
+
+    Session& session;
+    AudioEngine& engine;
+    EditorShell shell;
+
+    std::array<std::unique_ptr<imgui::CompEditorHost>, SessionLayout::kNumBuses> busComps;
+    std::unique_ptr<imgui::CompEditorHost> masterComp;
+    std::unique_ptr<imgui::DafEditorHost> masterEq;
+    std::unique_ptr<imgui::DafEditorHost> masterTape;
+    bool masterEqGraphShown = false;
+    int tapeVuL = -1, tapeVuR = -1;
+};
+} // namespace console
+} // namespace duskstudio
