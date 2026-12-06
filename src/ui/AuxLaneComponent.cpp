@@ -131,12 +131,13 @@ void AuxLaneComponent::attachColumns()
     host.showMenu = [this, guard = std::weak_ptr<bool> (alive)] (dusk::MenuModel menu, int x, int top, int bottom,
                                                                 std::function<void (int)> closed)
     {
-        dusk::callAsync ([this, guard, menu = std::move (menu), x, top, bottom, closed = std::move (closed)]
+        dusk::callAsync ([this, guard, pendingMenu = std::move (menu), x, top, bottom,
+                          onClosed = std::move (closed)]
         {
             if (! guard.expired() && returnBody != nullptr)
-                returnBody->dropList (menu, x, top, bottom, closed);
-            else if (closed)
-                closed (0);
+                returnBody->dropList (pendingMenu, x, top, bottom, onClosed);
+            else if (onClosed)
+                onClosed (0);
         });
     };
     host.closeMenu = [] { dismissContextMenu(); };

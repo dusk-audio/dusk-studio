@@ -273,17 +273,17 @@ void attachFreezeAccessibility (a11y::AccessibilityBridge& bridge, std::weak_ptr
         if (const auto shown = controller.lock())
             bridge.setTree (freezeNodes (*shown), 1);
     });
-    bridge.setActionHandler ([controller, pressed = std::move (pressed)] (const std::string& id, std::uint64_t,
-                                                                          a11y::Action action, double,
-                                                                          const std::string&)
+    bridge.setActionHandler ([controller, onPressed = std::move (pressed)] (const std::string& id, std::uint64_t,
+                                                                            a11y::Action action, double,
+                                                                            const std::string&)
     {
         const auto shown = controller.lock();
         if (shown == nullptr || id != "freeze.button")
             return a11y::ActionResult::unknownNode;
         if (action != a11y::Action::press)
             return a11y::ActionResult::unsupported;
-        if (shown->buttonEnabled() && pressed)
-            pressed();
+        if (shown->buttonEnabled() && onPressed)
+            onPressed();
         return a11y::ActionResult::done;
     });
 }

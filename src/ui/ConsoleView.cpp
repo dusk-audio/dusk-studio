@@ -233,10 +233,11 @@ console::ShellServices ConsoleView::makeShellServices()
     };
     shell.showMenu = [this] (dusk::MenuModel menu, float x, float y)
     {
-        later ([this, menu = std::move (menu), x, y]
+        later ([this, pendingMenu = std::move (menu), x, y]
         {
             menuOpen = true;
-            showContextMenu (menu, *this, static_cast<int> (std::lround (x)), static_cast<int> (std::lround (y)),
+            showContextMenu (pendingMenu, *this, static_cast<int> (std::lround (x)),
+                             static_cast<int> (std::lround (y)),
                              [this, guard = std::weak_ptr<char> (alive)] (int)
                              {
                                  if (! guard.expired()) menuOpen = false;
@@ -612,9 +613,9 @@ void ConsoleView::dropPanelCover()
 
 void ConsoleView::later (std::function<void()> work)
 {
-    dusk::callAsync ([guard = std::weak_ptr<char> (alive), work = std::move (work)]
+    dusk::callAsync ([guard = std::weak_ptr<char> (alive), callback = std::move (work)]
     {
-        if (! guard.expired()) work();
+        if (! guard.expired()) callback();
     });
 }
 

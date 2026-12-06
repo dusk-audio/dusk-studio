@@ -121,9 +121,9 @@ MasteringView::~MasteringView()
 
 void MasteringView::later (std::function<void()> work)
 {
-    dusk::callAsync ([guard = std::weak_ptr<char> (alive), work = std::move (work)]
+    dusk::callAsync ([guard = std::weak_ptr<char> (alive), callback = std::move (work)]
     {
-        if (! guard.expired()) work();
+        if (! guard.expired()) callback();
     });
 }
 
@@ -385,9 +385,9 @@ void MasteringView::openPage (std::uintptr_t parent)
     };
     services.showMenu = [this] (dusk::MenuModel menu, float x, float y)
     {
-        later ([this, menu = std::move (menu), x, y]
+        later ([this, pendingMenu = std::move (menu), x, y]
         {
-            if (shell.showMenu) shell.showMenu (menu, x, y);
+            if (shell.showMenu) shell.showMenu (pendingMenu, x, y);
         });
     };
     services.passKeysOn = [this]

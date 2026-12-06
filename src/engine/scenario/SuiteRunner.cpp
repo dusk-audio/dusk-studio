@@ -362,11 +362,11 @@ void SuiteRunner::sweepWindow (std::string attribution, std::function<void()> ne
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (kPanelCloseMs);
     std::weak_ptr<char> guard = aliveToken;
-    dusk::callAsync ([this, guard, deadline, attribution = std::move (attribution),
+    dusk::callAsync ([this, guard, deadline, pendingAttribution = std::move (attribution),
                       next = std::move (next)]() mutable
     {
         if (guard.expired()) return;
-        awaitPanelsClosed (deadline, std::move (attribution), std::move (next));
+        awaitPanelsClosed (deadline, std::move (pendingAttribution), std::move (next));
     });
 }
 
@@ -392,11 +392,11 @@ void SuiteRunner::awaitPanelsClosed (std::chrono::steady_clock::time_point deadl
     }
     std::weak_ptr<char> guard = aliveToken;
     dusk::Timer::callAfterDelay (kPanelClosePollMs,
-                                 [this, guard, deadline, attribution = std::move (attribution),
-                                  next = std::move (next)]() mutable
+                                 [this, guard, deadline, pendingAttribution = std::move (attribution),
+                                  continuation = std::move (next)]() mutable
     {
         if (guard.expired()) return;
-        awaitPanelsClosed (deadline, std::move (attribution), std::move (next));
+        awaitPanelsClosed (deadline, std::move (pendingAttribution), std::move (continuation));
     });
 }
 
