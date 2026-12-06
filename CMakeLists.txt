@@ -1199,7 +1199,8 @@ set(DUSK_CONSOLE_SOURCES
     src/ui/console/ValueText.cpp
     src/ui/console/ConsoleMenus.cpp
     src/ui/console/ConsoleEditors.cpp
-    src/ui/console/AuxLaneModel.cpp)
+    src/ui/console/AuxLaneModel.cpp
+    src/ui/console/StripActions.cpp)
 if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     list(APPEND DUSK_CONSOLE_SOURCES
         src/ui/console/ConsoleSurface.cpp

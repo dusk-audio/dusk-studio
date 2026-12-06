@@ -22,6 +22,7 @@
 #include "console/ConsoleModel.h"
 #include "console/ModuleEditors.h"
 #include "console/ShellServices.h"
+#include "console/StripActions.h"
 #include "console/StripLayout.h"
 #include "console/StripServices.h"
 #include "../session/Session.h"
@@ -224,6 +225,7 @@ private:
 
     console::ShellServices makeShellServices();
     console::StripServices makeStripServices();
+    console::StripActionHooks makeStripActionHooks();
     console::EditorBackend makeEditorBackend();
     // The native console's own panel: the AUX sends its compact AUX pill opens,
     // or a bus's tone EQ. One is up at a time, as ConsoleEditors has it.
@@ -288,5 +290,6 @@ private:
     NativePanelProxy surfaceProxy;
     std::unique_ptr<console::ConsoleSurfaceHost> surfaceHost;
     std::shared_ptr<char> alive = std::make_shared<char>();
+    console::StripActions stripActions { sessionRef, makeStripActionHooks() };
 };
 } // namespace duskstudio

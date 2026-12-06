@@ -8,8 +8,8 @@
 #include <string>
 
 // What a native channel strip borrows from the shell: the controls whose panels,
-// editors and loaders are still JUCE (the I/O panel, record arm with its alerts,
-// freeze, the insert slot), and the session edits that go through the undo
+// editors and loaders are still JUCE (the I/O panel, freeze, the insert slot),
+// record arm with its alerts, and the session edits that go through the undo
 // manager. The host fills it; the view and its menus only call it.
 namespace duskstudio::console
 {

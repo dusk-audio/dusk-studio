@@ -25,6 +25,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -265,7 +267,7 @@ console::StripServices ConsoleView::makeStripServices()
             switch (press)
             {
                 case console::StripPress::io:    target->toggleInputSettings(); break;
-                case console::StripPress::arm:   strips[(size_t) track]->pressArm(); break;
+                case console::StripPress::arm:   stripActions.toggleArm (track); break;
                 case console::StripPress::print: target->pressPrint(); break;
                 case console::StripPress::insert:
                     if (insertOpensUnit (track)) editors.toggle ({ console::EditorKind::channelUnit, track });
@@ -302,7 +304,7 @@ console::StripServices ConsoleView::makeStripServices()
     };
     services.colour = [this] (int track, std::uint32_t argb)
     {
-        later ([this, track, argb] { strips[(size_t) track]->applyTrackColour (argb); });
+        later ([this, track, argb] { stripActions.colour (track, argb); });
     };
     services.renameBus = [this] (int bus, const std::string& name)
     {
@@ -335,7 +337,7 @@ console::StripServices ConsoleView::makeStripServices()
     };
     services.clone = [this] (int source, int destination)
     {
-        later ([this, source, destination] { strips[(size_t) source]->cloneTo (destination); });
+        later ([this, source, destination] { stripActions.clone (source, destination); });
     };
     services.toggleEditor = [this] (console::EditorRef editor) { later ([this, editor] { editors.toggle (editor); }); };
     services.editorOpen = [this] (console::EditorRef editor) { return editors.isOpen (editor); };
@@ -352,6 +354,37 @@ console::StripServices ConsoleView::makeStripServices()
         return engineRef.compValueFromText (stage, id, text, value);
     };
     return services;
+}
+
+console::StripActionHooks ConsoleView::makeStripActionHooks()
+{
+    console::StripActionHooks hooks;
+    hooks.alert = [this] (const std::string& title, const std::string& message, std::function<void()> onDismiss)
+    {
+        alerts::info (title, message, [guard = std::weak_ptr<char> (alive), onDismiss = std::move (onDismiss)]
+        {
+            if (! guard.expired() && onDismiss) onDismiss();
+        });
+    };
+    hooks.openInputSettings = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track)) insert->toggleInputSettings();
+    };
+    hooks.cloneRefusal = [this] (int source, int destination)
+    {
+        return CloneTrackAction::refusalFor (sessionRef, engineRef, source, destination);
+    };
+    hooks.makeClone = [this] (int source, int destination) -> std::unique_ptr<dusk::UndoableAction>
+    {
+        return std::make_unique<CloneTrackAction> (sessionRef, engineRef, source, destination);
+    };
+    hooks.perform = [this] (const std::string& transaction, std::unique_ptr<dusk::UndoableAction> action)
+    {
+        auto& undo = engineRef.getUndoManager();
+        undo.beginNewTransaction (transaction);
+        undo.perform (action.release());
+    };
+    return hooks;
 }
 
 bool ConsoleView::insertOpensUnit (int track) const

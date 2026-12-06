@@ -237,6 +237,7 @@ add_executable(dusk-studio-tests
     console_menu_model.cpp
     console_editors.cpp
     console_automation_capture.cpp
+    console_strip_actions.cpp
     track_meter_source.cpp
     repaint_gate.cpp
     level_meter_draw.cpp
@@ -330,6 +331,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/console/ValueText.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleMenus.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleEditors.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/StripActions.cpp
     aux_lane_model.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/AuxLaneModel.cpp
     console_accessibility.cpp
