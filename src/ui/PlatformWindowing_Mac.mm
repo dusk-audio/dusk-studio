@@ -172,6 +172,8 @@ void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t native
         [window makeFirstResponder:parent];
 }
 
+bool keyboardFocusInNativeChild (std::uintptr_t) { return false; }
+
 bool bringWindowToFront (juce::ComponentPeer& peer, const std::string&)
 {
     auto* const view = static_cast<NSView*> (peer.getNativeHandle());

@@ -73,6 +73,13 @@ private:
 // is left as it was, so this does nothing there. Message thread only.
 void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t nativeParent);
 
+// Whether the keyboard is in a native window inside the given one. A panel takes
+// the keyboard for an open list, and the Windows peer counts only its own HWND as
+// focused, so a page that closes its lists when its window loses the keyboard asks
+// this too. The X11 peer already counts a descendant's focus and the macOS one a
+// view in its key window, so this is false there. Message thread only.
+bool keyboardFocusInNativeChild (std::uintptr_t nativeWindow);
+
 #if defined (__linux__)
 // Message-thread only. A Linux handle must belong to a live shell peer; its ID
 // prevents a recycled surface address from becoming a different embed parent.

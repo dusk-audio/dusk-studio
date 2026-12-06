@@ -50,6 +50,11 @@ canonical source.
   recorded LV2 specification folders whose owners have exited. Concurrent
   Dusk Studio builders record their own folders, and reclamation leaves
   unrecorded folders alone.
+- **A MASTERING list stays open on Windows.** On Windows the multiband
+  PRESET, limiter Mode and PHASE display lists closed again as soon as they
+  opened, once the window had the keyboard: the panel takes the keyboard for
+  its open list, and the page took that for the user leaving the window. A
+  panel holding the keyboard now counts as the window having it.
 
 ## [0.17.0] - 2026-12-02
 
