@@ -55,9 +55,9 @@ void* ConsoleView::channelCompressor (int track)
 
 void ConsoleView::dropAllPluginEditors (NativeEditorTeardown teardown)
 {
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->dropPluginEditor (teardown);
+    for (int t = 0; t < Session::kNumTracks; ++t)
+        if (auto* insert = insertHosting (t))
+            insert->dropPluginEditor (teardown);
 }
 
 std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
@@ -111,8 +111,8 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
     };
     hooks.refreshInsert = [this] (int track)
     {
-        if (auto& strip = strips[(size_t) track]; strip != nullptr)
-            strip->refreshPluginSlotButton();
+        if (auto* insert = insertHosting (track))
+            insert->refreshInsert();
     };
    #if DUSKSTUDIO_HAS_DUSK_DSP
     hooks.tape = console::bindTape (engine.getMasterBus().getTape().plugin().params());
@@ -251,15 +251,29 @@ console::ShellServices ConsoleView::makeShellServices()
 console::StripServices ConsoleView::makeStripServices()
 {
     console::StripServices services;
-    services.residue = [this] (int track) { return strips[(size_t) track]->residueForConsole(); };
+    services.residue = [this] (int track)
+    {
+        const auto* insert = insertHosting (track);
+        return insert != nullptr ? insert->residue() : console::StripResidue {};
+    };
     services.press = [this] (int track, console::StripPress press)
     {
+        if (insertHosting (track) == nullptr) return false;
         later ([this, track, press]
         {
-            if (press == console::StripPress::insert && insertOpensUnit (track))
-                editors.toggle ({ console::EditorKind::channelUnit, track });
-            else
-                strips[(size_t) track]->pressForConsole (press);
+            auto* target = insertHosting (track);
+            if (target == nullptr) return;
+            switch (press)
+            {
+                case console::StripPress::io:    target->toggleInputSettings(); break;
+                case console::StripPress::arm:   strips[(size_t) track]->pressArm(); break;
+                case console::StripPress::print: target->pressPrint(); break;
+                case console::StripPress::insert:
+                    if (insertOpensUnit (track)) editors.toggle ({ console::EditorKind::channelUnit, track });
+                    else target->pressInsert();
+                    break;
+                case console::StripPress::insertLed: target->toggleInsertBypass(); break;
+            }
         });
         return true;
     };
@@ -271,8 +285,8 @@ console::StripServices ConsoleView::makeStripServices()
                 editors.toggle ({ console::EditorKind::channelUnit, track });
             else if (item == console::menus::kInsertSfzManager)
                 editors.open ({ console::EditorKind::sfzLibrary, track });
-            else
-                strips[(size_t) track]->runInsertItem (item);
+            else if (auto* insert = insertHosting (track))
+                insert->runInsertItem (item);
         });
     };
     services.rename = [this] (int track, const std::string& name)
@@ -704,8 +718,8 @@ void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
     if (nativeSurface && surfaceHost != nullptr)
         surfaceHost->tracksMoving (plan);
     for (int t = 0; t < Session::kNumTracks; ++t)
-        if (auto& strip = strips[(size_t) t]; strip != nullptr && plan.newToOld[(size_t) t] != t)
-            strip->closeEditorsForTrackMove();
+        if (auto* insert = insertHosting (t); insert != nullptr && plan.newToOld[(size_t) t] != t)
+            insert->closeEditorsForTrackMove();
 }
 
 bool ConsoleView::followTrackMove (const TrackMovePlan& plan)

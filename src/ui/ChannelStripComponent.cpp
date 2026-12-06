@@ -2080,20 +2080,20 @@ void ChannelStripComponent::runInsertItem (int item)
     }
 }
 
-console::StripResidue ChannelStripComponent::residueForConsole() const
+console::StripResidue ChannelStripComponent::residue() const
 {
     auto& st = engine.getChannelStrip (trackIndex);
     const bool native = st.isNativeClapLoaded() || st.isNativeLv2Loaded() || st.isNativeVst3Loaded()
                      || st.isNativeAuLoaded() || st.isNativeMultisampleLoaded() || st.isBuiltinLoaded();
-    console::StripResidue residue;
+    console::StripResidue shown;
     if (! mixingMode)
-        residue.io = ioSummary();
-    residue.insert = pluginSlotButton.getButtonText().toStdString();
-    residue.insertOccupied = insertSlotOccupied();
-    residue.insertLed = residue.insertOccupied && ! hardwareInsertUnrouted()
+        shown.io = ioSummary();
+    shown.insert = pluginSlotButton.getButtonText().toStdString();
+    shown.insertOccupied = insertSlotOccupied();
+    shown.insertLed = shown.insertOccupied && ! hardwareInsertUnrouted()
                      && ! track.strip.insertBypassed.load (std::memory_order_relaxed);
 
-    auto& menu = residue.insertMenu;
+    auto& menu = shown.insertMenu;
     menu.native = native;
     menu.loaded = pluginSlot.isLoaded() || native;
     menu.editorOpen = st.isBuiltinLoaded() ? isBuiltinEditorOpen() : isPluginEditorOpen();
@@ -2105,24 +2105,20 @@ console::StripResidue ChannelStripComponent::residueForConsole() const
    #if DUSKSTUDIO_HAS_MULTISAMPLE
     menu.multisample = true;
    #endif
-    return residue;
+    return shown;
 }
 
-bool ChannelStripComponent::pressForConsole (console::StripPress press)
+void ChannelStripComponent::pressInsert() { pluginSlotButton.triggerClick(); }
+void ChannelStripComponent::toggleInputSettings() { ioConfigButton.triggerClick(); }
+void ChannelStripComponent::pressPrint() { printButton.triggerClick(); }
+void ChannelStripComponent::pressArm() { armButton.triggerClick(); }
+
+bool ChannelStripComponent::toggleInsertBypass()
 {
-    switch (press)
-    {
-        case console::StripPress::io:     ioConfigButton.triggerClick(); return true;
-        case console::StripPress::arm:    armButton.triggerClick(); return true;
-        case console::StripPress::print:  printButton.triggerClick(); return true;
-        case console::StripPress::insert: pluginSlotButton.triggerClick(); return true;
-        case console::StripPress::insertLed:
-            if (! insertSlotOccupied() || hardwareInsertUnrouted()) return false;
-            track.strip.insertBypassed.store (! track.strip.insertBypassed.load (std::memory_order_relaxed),
-                                              std::memory_order_release);
-            return true;
-    }
-    return false;
+    if (! insertSlotOccupied() || hardwareInsertUnrouted()) return false;
+    track.strip.insertBypassed.store (! track.strip.insertBypassed.load (std::memory_order_relaxed),
+                                      std::memory_order_release);
+    return true;
 }
 
 void ChannelStripComponent::refreshInsertButtonForCapture()

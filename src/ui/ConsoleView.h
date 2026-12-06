@@ -127,6 +127,10 @@ public:
     BusComponent* getBusComponent (int bus) noexcept
     { return (bus >= 0 && bus < Session::kNumBuses) ? busStrips[(size_t) bus].get() : nullptr; }
     MasterStripComponent* getMasterStripComponent() noexcept { return masterStrip.get(); }
+    // A track's insert, its loaders and the editors and dialogs the shell still
+    // hosts for it; null out of range.
+    console::InsertHosting* insertHosting (int track) const noexcept
+    { return (track >= 0 && track < Session::kNumTracks) ? strips[(size_t) track].get() : nullptr; }
 
     // Called from MainComponent::requestQuit before systemRequestedQuit
     // so editor windows (real top-level DocumentWindows on Linux) die
