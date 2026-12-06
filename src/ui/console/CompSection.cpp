@@ -1013,6 +1013,7 @@ void MasterCompSection::draw (MasterContext& master)
     face.paramKind = Kind::masterCompParam;
     face.resetKind = Kind::masterCompReset;
     face.editor = EditorKind::masterComp;
+    face.captionSize = 10.5f;
     outputControls (face, master.layout);
     drawFace (master, face, columnGesture);
 }

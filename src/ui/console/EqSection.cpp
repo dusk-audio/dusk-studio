@@ -32,8 +32,8 @@ constexpr const char* kBandIds[] { "hf", "hm", "lm", "lf" };
 constexpr const char* kBandNames[] { "HF", "HM", "LM", "LF" };
 constexpr P::EqFreq kBandFreqs[] { P::EqFreq::Hf, P::EqFreq::Hm, P::EqFreq::Lm, P::EqFreq::Lf };
 
-// A knob's value readout under it, in design pixels.
-constexpr float kReadoutHeight = 10.0f;
+// A knob's value box under it, in design pixels; the dial takes the square above it.
+constexpr float kReadoutHeight = 12.0f;
 constexpr float kValueTextSize = 10.5f;
 constexpr float kValueTextMinFit = 0.45f;
 constexpr float kPlateLegendSize = 11.0f;
@@ -281,8 +281,11 @@ void EqSection::drawHeader (StripContext& strip)
         const auto tl = strip.topLeft (layout.eqToggle), br = strip.bottomRight (layout.eqToggle);
         const bool hovered = dw::hitArea (ctx, "##eqGraph", tl, br);
         if (live && ImGui::IsItemClicked (ImGuiMouseButton_Left)) toggleGraph (timelineShown);
-        if (hovered) ctx.dl->AddRectFilled (tl, br, rgba (0xff364237), ctx.s (2.0f));
-        const ImU32 ink = rgba (0xffd8e0d6);
+        const float rounding = ctx.s (kButtonRounding);
+        ctx.dl->AddRectFilled (tl, br, kSwitchOffFill, rounding);
+        if (hovered) ctx.dl->AddRectFilled (tl, br, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16), rounding);
+        buttonOutline (ctx, tl, br);
+        const ImU32 ink = kSwitchLegend;
         const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
         const float half = std::min (br.x - tl.x, br.y - tl.y) * 0.28f;
         if (timelineShown)
@@ -299,11 +302,10 @@ void EqSection::drawHeader (StripContext& strip)
             for (std::size_t i = 0; i < wave.size(); ++i)
             {
                 const float t = static_cast<float> (i) / static_cast<float> (wave.size() - 1);
-                wave[i] = { centre.x - half * 1.2f + t * half * 2.4f,
-                            centre.y - std::sin (t * 6.2831853f) * half * 0.55f };
+                wave[i] = { centre.x - half * 0.7f + t * half * 1.4f,
+                            centre.y - std::sin (t * 6.2831853f) * half * 0.4f };
             }
-            ctx.dl->AddPolyline (wave.data(), static_cast<int> (wave.size()), showGraph ? ink : rgba (0xffaeb9af), 0,
-                                 ctx.s (1.2f));
+            ctx.dl->AddPolyline (wave.data(), static_cast<int> (wave.size()), ink, 0, ctx.s (1.2f));
         }
         strip.note ("eq.graph", layout.eqToggle);
         if (timelineShown && live)
@@ -538,7 +540,7 @@ void EqSection::drawBands (StripContext& strip)
             if (cell.isEmpty()) return;
             const auto tl = strip.topLeft (cell), br = strip.bottomRight (cell);
             const float readout = ctx.s (kReadoutHeight);
-            const float radius = std::max (ctx.s (4.0f), std::min (br.x - tl.x, br.y - tl.y - readout) * 0.5f - ctx.s (1.5f));
+            const float radius = std::max (ctx.s (4.0f), std::min (br.x - tl.x, br.y - tl.y - readout) * 0.5f);
             const ImVec2 centre { (tl.x + br.x) * 0.5f, tl.y + (br.y - tl.y - readout) * 0.5f };
             dw::KnobStyle style;
             style.fill = accent (b);
@@ -623,7 +625,7 @@ void EqSection::drawFilters (StripContext& strip)
         {
             const auto tl = strip.topLeft (knobCell), br = strip.bottomRight (knobCell);
             const float readout = ctx.s (kReadoutHeight);
-            const float radius = std::max (ctx.s (4.0f), std::min (br.x - tl.x, br.y - tl.y - readout) * 0.5f - ctx.s (1.0f));
+            const float radius = std::max (ctx.s (4.0f), std::min (br.x - tl.x, br.y - tl.y - readout) * 0.5f);
             const ImVec2 centre { (tl.x + br.x) * 0.5f, tl.y + (br.y - tl.y - readout) * 0.5f };
             dw::KnobStyle style;
             style.fill = imgui::consolePalette().filterWhite;

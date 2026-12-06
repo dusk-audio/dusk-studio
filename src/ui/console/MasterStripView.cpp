@@ -30,7 +30,7 @@ constexpr ImU32 kBakelite = IM_COL32 (0x1a, 0x1a, 0x1c, 0xff);
 constexpr ImU32 kCream = IM_COL32 (0xf0, 0xe8, 0xd0, 0xff);
 constexpr ImU32 kMonoOn = IM_COL32 (0x80, 0x60, 0x20, 0xff);
 constexpr int kEqValueHeight = 14;
-const char* const kAutoLabels[] = { "OFF", "READ", "WRITE", "TOUCH" };
+const char* const kAutoLabels[] = { "Off", "R", "W", "T" };
 
 const dw::Range& faderRange()
 {
@@ -465,8 +465,11 @@ void MasterStripView::drawSwitches (MasterContext& master)
         const bool mute = params.mute.load (kRelaxed);
         dw::ButtonStyle style;
         style.onFill = palette.muteOn;
+        style.offFill = kSwitchOffFill;
+        style.offText = kSwitchLegend;
+        style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (layout.mute.h);
-        const auto r = dw::textButton (ctx, "##mute", master.topLeft (layout.mute), master.bottomRight (layout.mute),
+        const auto r = outlinedButton (ctx, "##mute", master.topLeft (layout.mute), master.bottomRight (layout.mute),
                                        "M", mute, style);
         if (live && r.clicked) sendParameter (master, Parameter::Kind::masterMute, 0, mute ? 0.0f : 1.0f);
         master.note ("mute", layout.mute);
@@ -475,18 +478,9 @@ void MasterStripView::drawSwitches (MasterContext& master)
     {
         dw::ButtonStyle style;
         style.fontSize = buttonLegendSize (layout.autoMode.h);
-        switch (mode)
-        {
-            case 1: style.offFill = palette.autoReadOn; style.offText = palette.autoReadText; break;
-            case 2: style.offFill = IM_COL32 (0x80, 0x30, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xd0, 0xc8, 0xff); break;
-            case 3: style.offFill = IM_COL32 (0x80, 0x60, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xe0, 0xc0, 0xff); break;
-            default:
-                style.offFill = IM_COL32 (0, 0, 0, 0);
-                style.offText = IM_COL32 (0x90, 0x90, 0x94, 0xff);
-                style.border = false;
-                break;
-        }
-        const auto r = dw::textButton (ctx, "##automation", master.topLeft (layout.autoMode),
+        style.offFill = IM_COL32 (0, 0, 0, 0);
+        style.offText = IM_COL32 (0x90, 0x90, 0x94, 0xff);
+        const auto r = outlinedButton (ctx, "##automation", master.topLeft (layout.autoMode),
                                        master.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
         if (live && (r.clicked || r.rightClicked))
         {
@@ -503,9 +497,11 @@ void MasterStripView::drawSwitches (MasterContext& master)
         const bool mono = params.monoSum.load (kRelaxed);
         dw::ButtonStyle style;
         style.onFill = kMonoOn;
-        style.onText = IM_COL32 (0xf0, 0xe6, 0xd0, 0xff);
+        style.offFill = kSwitchOffFill;
+        style.offText = kSwitchLegend;
+        style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (layout.monoStereo.h);
-        const auto r = dw::textButton (ctx, "##mono", master.topLeft (layout.monoStereo),
+        const auto r = outlinedButton (ctx, "##mono", master.topLeft (layout.monoStereo),
                                        master.bottomRight (layout.monoStereo), mono ? "MONO" : "STEREO", mono, style);
         if (live && r.clicked) sendParameter (master, Parameter::Kind::masterMono, 0, mono ? 0.0f : 1.0f);
         master.note ("mono", layout.monoStereo);

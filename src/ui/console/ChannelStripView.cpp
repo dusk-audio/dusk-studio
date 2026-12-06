@@ -141,6 +141,23 @@ void drawKnobValue (const dw::Context& ctx, ImVec2 tl, ImVec2 br, ImU32 colour, 
     dw::text (ctx, font, size, { tl.x + border, (tl.y + br.y - size) * 0.5f }, room, colour, text);
 }
 
+void buttonOutline (const dw::Context& ctx, ImVec2 tl, ImVec2 br)
+{
+    const float inset = ctx.s (0.5f);
+    ctx.dl->AddRect ({ tl.x + inset, tl.y + inset }, { br.x - inset, br.y - inset }, IM_COL32 (0x8e, 0x98, 0x9b, 0xff),
+                     ctx.s (kButtonRounding), 0, ctx.s (1.0f));
+}
+
+dw::ButtonResult outlinedButton (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label, bool on,
+                                 dw::ButtonStyle style)
+{
+    style.rounding = kButtonRounding;
+    style.border = false;
+    const auto result = dw::textButton (ctx, id, tl, br, label, on, style);
+    buttonOutline (ctx, tl, br);
+    return result;
+}
+
 void ChannelControlBounds::beginFrame() noexcept
 {
     for (auto& track : tracks)
@@ -439,7 +456,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         style.offFill = IM_COL32 (0x22, 0x22, 0x26, 0xff);
         style.offText = palette.ioText;
         style.fontSize = buttonLegendSize (layout.ioConfig.h);
-        const auto r = dw::textButton (ctx, "##io", strip.topLeft (layout.ioConfig), strip.bottomRight (layout.ioConfig),
+        const auto r = outlinedButton (ctx, "##io", strip.topLeft (layout.ioConfig), strip.bottomRight (layout.ioConfig),
                                        residue.io.c_str(), false, style);
         if (strip.scenarioState != nullptr)
             strip.scenarioState->ioText = residue.io;
@@ -456,7 +473,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
     if (! layout.monitor.isEmpty())
     {
         const bool on = source.inputMonitor.load (kRelaxed);
-        const auto r = dw::textButton (ctx, "##monitor", strip.topLeft (layout.monitor),
+        const auto r = outlinedButton (ctx, "##monitor", strip.topLeft (layout.monitor),
                                        strip.bottomRight (layout.monitor), "IN", on, lit);
         if (strip.scenarioState != nullptr)
             strip.scenarioState->monitorLit = on;
@@ -469,7 +486,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         style.onFill = palette.armOn;
         style.onText = IM_COL32 (255, 255, 255, 255);
         const bool armed = source.recordArmed.load (kRelaxed);
-        const auto r = dw::textButton (ctx, "##arm", strip.topLeft (layout.arm), strip.bottomRight (layout.arm), "ARM",
+        const auto r = outlinedButton (ctx, "##arm", strip.topLeft (layout.arm), strip.bottomRight (layout.arm), "ARM",
                                        armed, style);
         if (strip.scenarioState != nullptr)
             strip.scenarioState->armLit = armed;
@@ -490,7 +507,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         }
         const bool on = ! freeze && source.printEffects.load (kRelaxed);
         const auto* label = frozen ? "\xe2\x9d\x84" : freeze ? "FREEZE" : "PRINT";
-        const auto r = dw::textButton (ctx, "##print", strip.topLeft (layout.print), strip.bottomRight (layout.print),
+        const auto r = outlinedButton (ctx, "##print", strip.topLeft (layout.print), strip.bottomRight (layout.print),
                                        label, on, style);
         if (r.clicked && strip.frame.interactive)
         {
@@ -509,10 +526,10 @@ void ChannelStripView::drawInsert (StripContext& strip)
     if (layout.insertSlot.isEmpty()) return;
 
     dw::ButtonStyle style;
-    style.offFill = IM_COL32 (0x20, 0x20, 0x24, 0xff);
+    style.offFill = IM_COL32 (0x22, 0x22, 0x26, 0xff);
     style.offText = palette.insertText;
     style.fontSize = buttonLegendSize (layout.insertSlot.h);
-    const auto r = dw::textButton (ctx, "##insert", strip.topLeft (layout.insertSlot),
+    const auto r = outlinedButton (ctx, "##insert", strip.topLeft (layout.insertSlot),
                                    strip.bottomRight (layout.insertSlot), strip.residue.insert.c_str(), false, style);
     if (strip.scenarioState != nullptr)
         strip.scenarioState->insertText = strip.residue.insert;
@@ -618,8 +635,11 @@ void ChannelStripView::drawSwitches (StripContext& strip)
     {
         dw::ButtonStyle style;
         style.onFill = onFill;
+        style.offFill = kSwitchOffFill;
+        style.offText = kSwitchLegend;
+        style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (r.h);
-        return dw::textButton (ctx, id, strip.topLeft (r), strip.bottomRight (r), label, on, style);
+        return outlinedButton (ctx, id, strip.topLeft (r), strip.bottomRight (r), label, on, style);
     };
 
     if (! layout.mute.isEmpty())
@@ -656,7 +676,7 @@ void ChannelStripView::drawSwitches (StripContext& strip)
         style.fontSize = buttonLegendSize (r.h);
         const auto label = std::to_string (bus + 1);
         const auto id = "##bus" + label;
-        const auto result = dw::textButton (ctx, id.c_str(), strip.topLeft (r), strip.bottomRight (r), label.c_str(), on, style);
+        const auto result = outlinedButton (ctx, id.c_str(), strip.topLeft (r), strip.bottomRight (r), label.c_str(), on, style);
         if (live && result.clicked) sendParameter (strip, Parameter::Kind::busAssign, bus, on ? 0.0f : 1.0f);
         strip.note ("bus" + label, r);
     }
@@ -664,8 +684,9 @@ void ChannelStripView::drawSwitches (StripContext& strip)
     if (! layout.autoMode.isEmpty())
     {
         const int mode = std::clamp (source.automationMode.load (kRelaxed), 0, 3);
-        const auto style = imgui::automationModeStyle (mode);
-        const auto r = dw::textButton (ctx, "##automation", strip.topLeft (layout.autoMode),
+        auto style = imgui::automationModeStyle (mode);
+        style.fontSize = buttonLegendSize (layout.autoMode.h);
+        const auto r = outlinedButton (ctx, "##automation", strip.topLeft (layout.autoMode),
                                        strip.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
         if (live && (r.clicked || r.rightClicked))
         {
@@ -811,8 +832,9 @@ void ChannelStripView::drawMeter (StripContext& strip)
             const float half = (br.x - tl.x - ctx.s (1.0f)) * 0.5f;
             dw::meter (ctx, tl, { tl.x + half, br.y }, shown.meterL.displayed, shown.meterL.peak);
             dw::meter (ctx, { br.x - half, tl.y }, br, shown.meterR.displayed, shown.meterR.peak);
-            const float captionY = tl.y - ctx.s (8.0f);
+            // An 8 px row 42 px down the bars.
             const float captionSize = ctx.s (7.5f);
+            const float captionY = tl.y + ctx.s (42.0f) + (ctx.s (8.0f) - captionSize) * 0.5f;
             static constexpr ImU32 kCaptionInk = IM_COL32 (0xa0, 0xa0, 0xa8, 0xff);
             dw::text (ctx, ctx.fonts->captionBold, captionSize, { tl.x, captionY }, half, kCaptionInk, "L");
             dw::text (ctx, ctx.fonts->captionBold, captionSize, { br.x - half, captionY }, half, kCaptionInk, "R");

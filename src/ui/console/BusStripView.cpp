@@ -495,8 +495,11 @@ void BusStripView::drawSwitches (BusContext& bus)
     {
         dw::ButtonStyle style;
         style.onFill = onFill;
+        style.offFill = kSwitchOffFill;
+        style.offText = kSwitchLegend;
+        style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (r.h);
-        return dw::textButton (ctx, id, bus.topLeft (r), bus.bottomRight (r), label, on, style);
+        return outlinedButton (ctx, id, bus.topLeft (r), bus.bottomRight (r), label, on, style);
     };
 
     if (! layout.mute.isEmpty())
@@ -520,8 +523,9 @@ void BusStripView::drawSwitches (BusContext& bus)
     }
     if (! layout.autoMode.isEmpty())
     {
-        const auto style = imgui::automationModeStyle (mode);
-        const auto r = dw::textButton (ctx, "##automation", bus.topLeft (layout.autoMode),
+        auto style = imgui::automationModeStyle (mode);
+        style.fontSize = buttonLegendSize (layout.autoMode.h);
+        const auto r = outlinedButton (ctx, "##automation", bus.topLeft (layout.autoMode),
                                        bus.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
         if (live && (r.clicked || r.rightClicked))
         {

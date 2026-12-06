@@ -75,7 +75,9 @@ ConsolePalette buildPalette()
 
     w.knobFill          = p.filterWhite;
     w.knobOutline       = argb (0xff404048);
-    w.knobTick          = argb (0xffc8c8d2);
+    // The tick dots render as grey specks half hidden at the dome's rim, not as the full
+    // light marker colour.
+    w.knobTick          = argb (0xff8a8a92);
     w.knobPointer       = argb (0xffffffff);
     w.knobPointerShadow = argb (0xff0c0c0e);
 

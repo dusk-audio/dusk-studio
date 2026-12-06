@@ -74,6 +74,18 @@ inline constexpr float kFaderReadoutSize = 14.0f;
 // The legend size for a button `height` design pixels tall.
 inline float buttonLegendSize (int height) noexcept { return std::min (16.0f, 0.6f * static_cast<float> (height)); }
 
+inline constexpr float kButtonRounding = 6.0f;
+inline constexpr ImU32 kSwitchOffFill = IM_COL32 (0x28, 0x33, 0x38, 0xff);
+inline constexpr ImU32 kSwitchLegend = IM_COL32 (0xff, 0xff, 0xff, 0xff);
+
+// The 1 px grey outline with 6 px corners every strip button wears, lit or not.
+void buttonOutline (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br);
+
+// A strip's text button: 6 px corners and the outline round whatever fill the style
+// gives it.
+DuskWidgets::ButtonResult outlinedButton (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br,
+                                          const char* label, bool on, DuskWidgets::ButtonStyle style);
+
 // What one frame of the console draws every strip with.
 struct ConsoleFrame
 {
