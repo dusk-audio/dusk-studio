@@ -470,6 +470,8 @@ void ChannelStripView::drawInsert (StripContext& strip)
     style.fontSize = 9.0f;
     const auto r = dw::textButton (ctx, "##insert", strip.topLeft (layout.insertSlot),
                                    strip.bottomRight (layout.insertSlot), strip.residue.insert.c_str(), false, style);
+    if (strip.scenarioState != nullptr)
+        strip.scenarioState->insertText = strip.residue.insert;
     if (strip.frame.interactive)
     {
         if (r.clicked && strip.frame.services.press) strip.frame.services.press (track, StripPress::insert);
@@ -741,6 +743,8 @@ void ChannelStripView::drawMeter (StripContext& strip)
     const auto& shown = strip.frame.model.channel (track);
     if (! layout.inputMeter.isEmpty())
     {
+        if (strip.scenarioState != nullptr)
+            strip.scenarioState->meterDb = shown.meterL.displayed;
         const auto tl = strip.topLeft (layout.inputMeter), br = strip.bottomRight (layout.inputMeter);
         if (shown.meterStereo)
         {

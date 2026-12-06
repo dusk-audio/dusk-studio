@@ -442,6 +442,17 @@ void ConsoleSurfaceHost::tracksMoving (const TrackMovePlan& plan)
     window->wake();
 }
 
+std::optional<ConsoleSurfaceHost::CaptureTarget> ConsoleSurfaceHost::x11CaptureTarget() const noexcept
+{
+   #if defined (__linux__)
+    const auto& parent = latch.parent();
+    if (! closing && surface != nullptr && window != nullptr && window->isShown()
+        && parent.backend == platform::NativeEmbeddedParent::Backend::platform)
+        return CaptureTarget { *window, parent.handle, surface->drawnSize() };
+   #endif
+    return std::nullopt;
+}
+
 bool ConsoleSurfaceHost::offerKey (const std::string& description, std::uint32_t character)
 {
     return window != nullptr && window->isShown() && window->offerShellKey (description, character);

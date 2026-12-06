@@ -65,6 +65,7 @@ public:
     void pressed();
     // How far the view is scrolled across the console, in design pixels, as drawn.
     float scrollOffset() const noexcept { return drawnScroll; }
+    ImVec2 drawnSize() const noexcept { return size; }
 
     // Gets each frame's bounds; null while nothing reads them.
     void setAccessibility (ConsoleAccessibility* target) noexcept { accessibility = target; }
@@ -139,6 +140,14 @@ public:
     ConsoleSurfaceHost& operator= (const ConsoleSurfaceHost&) = delete;
 
     void sync();
+
+    struct CaptureTarget
+    {
+        imgui::DuskPanelWindow& window;
+        std::uintptr_t parent;
+        ImVec2 drawnSize;
+    };
+    std::optional<CaptureTarget> x11CaptureTarget() const noexcept;
 
     void tracksMoving (const TrackMovePlan& plan);
     // A key the shell got while a field of the console types: the field's. False

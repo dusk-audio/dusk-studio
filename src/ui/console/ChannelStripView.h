@@ -86,13 +86,14 @@ struct ConsoleFrame
 struct ChannelDrawnState
 {
     std::string groupLabel, highPassText, lowPassText;
-    std::string ioText;
+    std::string ioText, insertText;
     int groupMaster = -1;
     bool groupFilled = false;
     bool armLit = false;
     bool monitorLit = false;
     bool faderEditing = false;
     float faderDb = 0.0f;
+    float meterDb = -100.0f;
 };
 
 // One strip being drawn: the frame, the strip's place in the console, and its
