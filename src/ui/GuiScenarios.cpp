@@ -2614,7 +2614,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool stripModuleEditorOpen (int track, int module) const override
     {
-        if (nativeConsoleActive())
+        if (nativeConsoleActive() || module != 2)
             return module >= 0 && module < static_cast<int> (kStripModuleEditors.size())
                 && owner.consoleView->editorOpen ({ kStripModuleEditors[static_cast<std::size_t> (module)], track });
         auto* strip = owner.consoleView->getStripComponent (track);
@@ -2622,33 +2622,48 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::string stripModuleEditorTitle (int track, int module) const override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip == nullptr ? std::string {} : strip->moduleEditorTitleForScenario (module);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (module == 0 && owner.consoleView != nullptr)
+            return owner.consoleView->moduleEditorsForScenario().channelEqTitleForScenario (track);
+       #else
+        (void) track; (void) module;
+       #endif
+        return {};
     }
     bool stripEqEditorDrawn (int track) const override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->eqEditorDrawnForScenario();
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr && owner.consoleView->moduleEditorsForScenario().channelEqDrawnForScenario (track);
+       #else
+        (void) track; return false;
+       #endif
     }
     bool stripEqEditorEdit (int track, const std::string& symbol, float value) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->editEqEditorForScenario (symbol, value);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().channelEqEditForScenario (track, symbol, value);
+       #else
+        (void) track; (void) symbol; (void) value; return false;
+       #endif
     }
     std::optional<float> stripEqEditorShows (int track, const std::string& symbol) const override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr ? strip->eqEditorValueForScenario (symbol) : std::nullopt;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (owner.consoleView != nullptr)
+            return owner.consoleView->moduleEditorsForScenario().channelEqShowsForScenario (track, symbol);
+       #else
+        (void) track; (void) symbol;
+       #endif
+        return std::nullopt;
     }
     void closeStripModuleEditors (int track) override
     {
-        if (nativeConsoleActive())
-        {
-            for (const auto kind : kStripModuleEditors)
-                owner.consoleView->closeEditor ({ kind, track });
-        }
-        else if (auto* strip = owner.consoleView->getStripComponent (track))
-            strip->closeModuleEditorsForScenario();
+        for (const auto kind : kStripModuleEditors)
+            owner.consoleView->closeEditor ({ kind, track });
+        if (! nativeConsoleActive())
+            if (auto* strip = owner.consoleView->getStripComponent (track))
+                strip->closeModuleEditorsForScenario();
     }
     bool inputStripPanel (int track, const std::string& input) override
     {
@@ -2715,8 +2730,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         switch (kind)
         {
             case StripKind::Channel:
-                if (auto* strip = owner.consoleView->getStripComponent (index)) return strip->compEditorForScenario();
-                break;
+                return owner.consoleView->moduleEditorsForScenario().compEditorForScenario (
+                    { console::EditorKind::channelComp, index });
             case StripKind::Bus:
                 return owner.consoleView->moduleEditorsForScenario().compEditorForScenario (
                     { console::EditorKind::busComp, index });
@@ -2793,13 +2808,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool openCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return false;
-        if (nativeConsoleActive() || kind != StripKind::Channel)
-        {
-            const auto editor = compEditorRef (kind, index);
-            return editor && owner.consoleView->openEditor (*editor);
-        }
-        if (auto* strip = owner.consoleView->getStripComponent (index)) { strip->openCompEditorPopup(); return true; }
-        return false;
+        const auto editor = compEditorRef (kind, index);
+        return editor && owner.consoleView->openEditor (*editor);
     }
     bool compEditorOpen (StripKind kind, int index) const override
     {
@@ -2854,12 +2864,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void closeCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return;
-        if (nativeConsoleActive() || kind != StripKind::Channel)
-        {
-            if (const auto editor = compEditorRef (kind, index)) owner.consoleView->closeEditor (*editor);
-            return;
-        }
-        if (auto* strip = owner.consoleView->getStripComponent (index)) strip->closeCompEditorPopup();
+        if (const auto editor = compEditorRef (kind, index)) owner.consoleView->closeEditor (*editor);
     }
     bool anyCompEditorOpen() const
     {
@@ -4897,12 +4902,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         for (int b = 0; b < Session::kNumBuses; ++b)
             closeCompEditor (StripKind::Bus, b);
         for (int track = 0; track < Session::kNumTracks; ++track)
+        {
+            if (owner.consoleView != nullptr) closeStripModuleEditors (track);
             if (auto* component = owner.consoleView != nullptr
                                       ? owner.consoleView->getStripComponent (track) : nullptr)
             {
                 component->closeModuleEditorsForScenario();
                 component->closeBuiltinForScenario();
             }
+        }
 
         owner.stopTransportForSessionSwitch();
         owner.engine.flushMidiRecoveryFiles();

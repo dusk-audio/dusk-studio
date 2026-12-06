@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace duskstudio
@@ -38,8 +39,8 @@ struct EditorShell
     std::function<void (const std::string& title, const std::string& message)> alert;
 };
 
-// The editors of the bus and master modules, each in its own native child over the
-// shell window: a bus's compressor, and the master's Tube EQ, compressor and tape.
+// The module editors, each in its own native child over the shell window: a channel's
+// EQ and compressor, a bus's compressor, and the master's Tube EQ, compressor and tape.
 // ConsoleEditors decides which is up; one is up at a time. Message thread only.
 class ModuleEditors
 {
@@ -55,15 +56,30 @@ public:
     bool open (EditorRef editor);
     void close (EditorRef editor);
     bool isOpen (EditorRef editor) const;
+    // Destroys the track's editors before returning, for a track about to move: the
+    // engine strip they draw is handed to another slot.
+    void dropTrack (int track);
 
     imgui::CompEditorHost* compEditorForScenario (EditorRef editor) const noexcept;
+    // The channel EQ editor of the track is open and has drawn a frame.
+    bool channelEqDrawnForScenario (int track) const;
+    bool channelEqEditForScenario (int track, const std::string& symbol, float value);
+    std::optional<float> channelEqShowsForScenario (int track, const std::string& symbol) const;
+    // The track name the open channel EQ editor shows; empty until it has drawn.
+    std::string channelEqTitleForScenario (int track) const;
     // The master tape's editor is open and has drawn a frame.
     bool tapeDrawnForScenario() const;
     // Works one of the tape editor's controls, found by its parameter symbol.
     bool tapeEditForScenario (const std::string& symbol, float value);
 
 private:
+    struct ChannelEq;
+
     bool openComp (EditorRef editor);
+    std::unique_ptr<imgui::CompEditorHost> makeCompHost (EditorRef editor);
+    bool openChannelEq (int track);
+    imgui::DafEditorHost* channelEqHost (int track) const noexcept;
+    void shutDownChannelEq (int track);
     bool openMasterEq();
     bool openTape();
     bool failed (EditorRef editor, const char* title, const std::string& why);
@@ -73,6 +89,8 @@ private:
     AudioEngine& engine;
     EditorShell shell;
 
+    std::array<std::unique_ptr<ChannelEq>, SessionLayout::kNumTracks> channelEqs;
+    std::array<std::unique_ptr<imgui::CompEditorHost>, SessionLayout::kNumTracks> channelComps;
     std::array<std::unique_ptr<imgui::CompEditorHost>, SessionLayout::kNumBuses> busComps;
     std::unique_ptr<imgui::CompEditorHost> masterComp;
     std::unique_ptr<imgui::DafEditorHost> masterEq;

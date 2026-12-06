@@ -11,10 +11,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <iterator>
 #include <utility>
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
+ #include "../ChannelEqResponse.h"
+ #include "../imgui/ChannelEqDafEditor.h"
+ #include "../../engine/builtin/daf/MultiQChannelEditor.h"
  #include <daf-plugin/MultiQParams.hpp>
 #endif
 
@@ -139,6 +143,17 @@ void editMasterTube (MasterBusParams& params, int index, float value)
 #endif
 } // namespace
 
+struct ModuleEditors::ChannelEq
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    builtin::ChannelEqEditorView view;
+    ChannelEqResponse response;
+    // After the view, which the editor holds on to.
+    std::unique_ptr<imgui::DafEditorHost> host;
+    bool graphShown = false;
+   #endif
+};
+
 ModuleEditors::ModuleEditors (Session& sessionToUse, AudioEngine& engineToUse, EditorShell shellToUse)
     : session (sessionToUse), engine (engineToUse), shell (std::move (shellToUse))
 {
@@ -146,6 +161,11 @@ ModuleEditors::ModuleEditors (Session& sessionToUse, AudioEngine& engineToUse, E
 
 ModuleEditors::~ModuleEditors()
 {
+    for (int track = 0; track < SessionLayout::kNumTracks; ++track)
+    {
+        shutDownChannelEq (track);
+        if (auto& comp = channelComps[(std::size_t) track]; comp != nullptr) comp->shutdown();
+    }
     for (auto& host : busComps)
         if (host != nullptr) host->shutdown();
     if (masterComp != nullptr) masterComp->shutdown();
@@ -155,25 +175,31 @@ ModuleEditors::~ModuleEditors()
 
 bool ModuleEditors::handles (EditorKind kind) noexcept
 {
-    return kind == EditorKind::busComp || kind == EditorKind::masterEq || kind == EditorKind::masterComp
-        || kind == EditorKind::masterTape;
+    return kind == EditorKind::channelEq || kind == EditorKind::channelComp || kind == EditorKind::busComp
+        || kind == EditorKind::masterEq || kind == EditorKind::masterComp || kind == EditorKind::masterTape;
 }
 
 bool ModuleEditors::open (EditorRef editor)
 {
     if (! handles (editor.kind) || isOpen (editor)) return false;
-    if (editor.kind == EditorKind::busComp && (editor.index < 0 || editor.index >= SessionLayout::kNumBuses))
-        return false;
-    const char* const title = editor.kind == EditorKind::masterEq ? "Master EQ"
-                            : editor.kind == EditorKind::masterTape ? "Tape" : "Compressor";
+    const bool onChannel = editor.kind == EditorKind::channelEq || editor.kind == EditorKind::channelComp;
+    const int count = onChannel ? SessionLayout::kNumTracks
+                    : editor.kind == EditorKind::busComp ? SessionLayout::kNumBuses : 1;
+    if (editor.index < 0 || editor.index >= count) return false;
+    const bool comp = editor.kind == EditorKind::channelComp || editor.kind == EditorKind::busComp
+                   || editor.kind == EditorKind::masterComp;
     if (shell.nativeParent() == 0)
     {
-        shell.alert (title, editor.kind == EditorKind::busComp || editor.kind == EditorKind::masterComp
-                                ? "The compressor editor cannot open: the main window is not ready."
-                                : "The editor cannot open: the main window is not ready.");
+        if (editor.kind == EditorKind::channelEq)
+            shell.alert ("Multi-Q 2", "The editor cannot open because the main window is not ready.");
+        else
+            shell.alert (comp ? "Compressor" : editor.kind == EditorKind::masterEq ? "Master EQ" : "Tape",
+                         comp ? "The compressor editor cannot open: the main window is not ready."
+                              : "The editor cannot open: the main window is not ready.");
         return false;
     }
     if (shell.beforeModal) shell.beforeModal();
+    if (editor.kind == EditorKind::channelEq) return openChannelEq (editor.index);
     if (editor.kind == EditorKind::masterEq) return openMasterEq();
     if (editor.kind == EditorKind::masterTape) return openTape();
     return openComp (editor);
@@ -182,7 +208,9 @@ bool ModuleEditors::open (EditorRef editor)
 void ModuleEditors::close (EditorRef editor)
 {
     if (! isOpen (editor)) return;
-    if (editor.kind == EditorKind::busComp) busComps[(std::size_t) editor.index]->close();
+    if (editor.kind == EditorKind::channelEq) channelEqHost (editor.index)->close();
+    else if (editor.kind == EditorKind::channelComp) channelComps[(std::size_t) editor.index]->close();
+    else if (editor.kind == EditorKind::busComp) busComps[(std::size_t) editor.index]->close();
     else if (editor.kind == EditorKind::masterComp) masterComp->close();
     else if (editor.kind == EditorKind::masterEq) masterEq->close();
     else masterTape->close();
@@ -190,6 +218,15 @@ void ModuleEditors::close (EditorRef editor)
 
 bool ModuleEditors::isOpen (EditorRef editor) const
 {
+    const bool track = editor.index >= 0 && editor.index < SessionLayout::kNumTracks;
+    if (editor.kind == EditorKind::channelEq)
+    {
+        const auto* eq = track ? channelEqHost (editor.index) : nullptr;
+        return eq != nullptr && eq->isOpen();
+    }
+    if (editor.kind == EditorKind::channelComp)
+        return track && channelComps[(std::size_t) editor.index] != nullptr
+            && channelComps[(std::size_t) editor.index]->isOpen();
     if (editor.kind == EditorKind::busComp)
         return editor.index >= 0 && editor.index < SessionLayout::kNumBuses
             && busComps[(std::size_t) editor.index] != nullptr && busComps[(std::size_t) editor.index]->isOpen();
@@ -199,12 +236,89 @@ bool ModuleEditors::isOpen (EditorRef editor) const
     return false;
 }
 
+void ModuleEditors::dropTrack (int track)
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks) return;
+    shutDownChannelEq (track);
+    if (auto& comp = channelComps[(std::size_t) track]; comp != nullptr) comp->shutdown();
+    channelEqs[(std::size_t) track].reset();
+    channelComps[(std::size_t) track].reset();
+    shell.uncover ({ EditorKind::channelEq, track });
+    shell.uncover ({ EditorKind::channelComp, track });
+}
+
+void ModuleEditors::shutDownChannelEq (int track)
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (auto* eq = channelEqHost (track))
+    {
+        // shutdown() skips the closed callback, which is what clears a band solo.
+        eq->shutdown();
+        engine.getChannelStrip (track).getDigitalEq().setSolo (-1, false);
+    }
+   #else
+    (void) track;
+   #endif
+}
+
+imgui::DafEditorHost* ModuleEditors::channelEqHost (int track) const noexcept
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    const auto& eq = channelEqs[(std::size_t) track];
+    return eq != nullptr ? eq->host.get() : nullptr;
+   #else
+    (void) track;
+    return nullptr;
+   #endif
+}
+
 imgui::CompEditorHost* ModuleEditors::compEditorForScenario (EditorRef editor) const noexcept
 {
     if (editor.kind == EditorKind::masterComp) return masterComp.get();
+    if (editor.kind == EditorKind::channelComp && editor.index >= 0 && editor.index < SessionLayout::kNumTracks)
+        return channelComps[(std::size_t) editor.index].get();
     if (editor.kind == EditorKind::busComp && editor.index >= 0 && editor.index < SessionLayout::kNumBuses)
         return busComps[(std::size_t) editor.index].get();
     return nullptr;
+}
+
+bool ModuleEditors::channelEqDrawnForScenario (int track) const
+{
+    const auto* eq = track >= 0 && track < SessionLayout::kNumTracks ? channelEqHost (track) : nullptr;
+    return eq != nullptr && eq->isOpen() && eq->hasRenderedFrame();
+}
+
+bool ModuleEditors::channelEqEditForScenario (int track, const std::string& symbol, float value)
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    auto* eq = track >= 0 && track < SessionLayout::kNumTracks ? channelEqHost (track) : nullptr;
+    return eq != nullptr && eq->isOpen() && eq->editForScenario (imgui::channelEqDaf::parameterIndex (symbol), value);
+   #else
+    (void) track; (void) symbol; (void) value;
+    return false;
+   #endif
+}
+
+std::optional<float> ModuleEditors::channelEqShowsForScenario (int track, const std::string& symbol) const
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    const auto* eq = track >= 0 && track < SessionLayout::kNumTracks ? channelEqHost (track) : nullptr;
+    if (eq != nullptr && eq->isOpen())
+        return eq->shownValueForScenario (imgui::channelEqDaf::parameterIndex (symbol));
+   #else
+    (void) track; (void) symbol;
+   #endif
+    return std::nullopt;
+}
+
+std::string ModuleEditors::channelEqTitleForScenario (int track) const
+{
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (channelEqDrawnForScenario (track)) return channelEqs[(std::size_t) track]->view.trackName();
+   #else
+    (void) track;
+   #endif
+    return {};
 }
 
 bool ModuleEditors::tapeDrawnForScenario() const
@@ -229,25 +343,54 @@ bool ModuleEditors::failed (EditorRef editor, const char* title, const std::stri
     return false;
 }
 
-bool ModuleEditors::openComp (EditorRef editor)
+std::unique_ptr<imgui::CompEditorHost> ModuleEditors::makeCompHost (EditorRef editor)
 {
-    const bool onBus = editor.kind == EditorKind::busComp;
-    auto& host = onBus ? busComps[(std::size_t) editor.index] : masterComp;
-    if (host == nullptr)
+    const int index = editor.index;
+    imgui::CompEditorTarget binding;
+    if (editor.kind == EditorKind::channelComp)
     {
-        // The bus and master faces engage the compressor from the threshold handle
-        // only; their knobs leave the switch alone, and so do the editor's.
-        imgui::CompEditorTarget binding;
-        binding.comp = onBus ? &session.bus (editor.index).strip.comp : &session.master().comp;
-        binding.engaged = onBus ? &session.bus (editor.index).strip.compEnabled : &session.master().compEnabled;
-        binding.engagedOnlyBy = comp::roleParam (comp::kBusMode, comp::Role::Threshold).id;
-        const int bus = editor.index;
-        host = std::make_unique<imgui::CompEditorHost> (
-            [this, onBus, bus]() -> MultiCompStage&
+        // A mono block runs the mono instance and every other block the stereo one. The
+        // editor follows the width the strip last ran, which the track's mode alone can
+        // miss, so its meters read the instance that plays; before the strip has run, it
+        // follows the mode.
+        auto& strip = session.track (index).strip;
+        binding.comp = &strip.comp;
+        binding.engaged = &strip.compEnabled;
+        binding.stripMode = &strip.compMode;
+        binding.modePicked = &strip.compModePicked;
+        return std::make_unique<imgui::CompEditorHost> (
+            [this, index]() -> MultiCompStage&
             {
-                return onBus ? engine.getBusStrip (bus).getCompressor() : engine.getMasterBus().getCompressor();
+                const auto& track = session.track (index);
+                const bool stereo = track.mode.load (std::memory_order_relaxed) != (int) Track::Mode::Mono
+                                 || track.frozen.load (std::memory_order_relaxed);
+                return engine.getChannelStrip (index).getEditorCompressor (stereo);
             },
             binding);
+    }
+
+    // The bus and master faces engage the compressor from the threshold handle only;
+    // their knobs leave the switch alone, and so do the editor's.
+    const bool onBus = editor.kind == EditorKind::busComp;
+    binding.comp = onBus ? &session.bus (index).strip.comp : &session.master().comp;
+    binding.engaged = onBus ? &session.bus (index).strip.compEnabled : &session.master().compEnabled;
+    binding.engagedOnlyBy = comp::roleParam (comp::kBusMode, comp::Role::Threshold).id;
+    return std::make_unique<imgui::CompEditorHost> (
+        [this, onBus, index]() -> MultiCompStage&
+        {
+            return onBus ? engine.getBusStrip (index).getCompressor() : engine.getMasterBus().getCompressor();
+        },
+        binding);
+}
+
+bool ModuleEditors::openComp (EditorRef editor)
+{
+    auto& host = editor.kind == EditorKind::channelComp ? channelComps[(std::size_t) editor.index]
+               : editor.kind == EditorKind::busComp     ? busComps[(std::size_t) editor.index]
+                                                        : masterComp;
+    if (host == nullptr)
+    {
+        host = makeCompHost (editor);
 
         // Raw `this`: the destructor shuts every host down first.
         imgui::DafEditorHost::Callbacks callbacks;
@@ -310,6 +453,105 @@ bool ModuleEditors::openMasterEq()
     return failed (editor, "Master EQ", why.empty() ? "The editor cannot open on this display backend." : why);
    #else
     return failed (editor, "Master EQ", "The Tube editor needs the built-in native UI.");
+   #endif
+}
+
+bool ModuleEditors::openChannelEq (int track)
+{
+    const EditorRef editor { EditorKind::channelEq, track };
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    auto& slot = channelEqs[(std::size_t) track];
+    if (slot == nullptr)
+    {
+        slot = std::make_unique<ChannelEq>();
+        auto& eq = *slot;
+        auto& view = eq.view;
+        view.response = [this, track, &eq]
+        {
+            const double rate = engine.getTimelineSampleRate();
+            const int factor = session.oversamplingFactor.load (std::memory_order_relaxed);
+            eq.response.update (session.track (track).strip, rate * factor);
+            return eq.response.total();
+        };
+        view.digitalInstance = &engine.getChannelStrip (track).getDigitalEq();
+        view.oversamplingFactor = [this] { return session.oversamplingFactor.load (std::memory_order_relaxed); };
+        view.effectiveSampleRate = [this]
+        {
+            return engine.getTimelineSampleRate() * session.oversamplingFactor.load (std::memory_order_relaxed);
+        };
+        view.uiPresets = [this, track]
+        {
+            const auto& indices = session.track (track).strip.digitalEq.presets;
+            return std::to_string (indices[0]) + "," + std::to_string (indices[1]) + "," + std::to_string (indices[2]);
+        };
+        view.trackName = [this, track] { return session.track (track).name; };
+        view.britGraphVisible = [&eq] { return eq.graphShown; };
+        view.toggleBritGraph = [&eq] { eq.graphShown = ! eq.graphShown; };
+
+        eq.host = std::make_unique<imgui::DafEditorHost> (
+            "channel-eq-editor", "The Multi-Q 2 editor", imgui::firstFrameMarkerPath ("channel-eq-editor"));
+        imgui::DafEditorHost::Unit unit;
+        unit.createEditor = [this, track, &view] (std::uintptr_t nativeParent, std::uint32_t width,
+                                                  std::uint32_t height, double scale,
+                                                  builtin::DafEditorCallbacks callbacks, std::string&)
+        {
+            callbacks.stateEdited = [this, track] (const std::string& key, const std::string& value)
+            {
+                std::array<int, 3> indices {};
+                if (key == "uiPresets" && std::sscanf (value.c_str(), "%d,%d,%d", &indices[0], &indices[1], &indices[2]) == 3)
+                    session.track (track).strip.digitalEq.presets = indices;
+            };
+            return builtin::createChannelEqEditor (nativeParent, width, height, scale, view.effectiveSampleRate(),
+                                                   view, std::move (callbacks));
+        };
+        unit.paramCount = imgui::channelEqDaf::parameterCount;
+        unit.paramValue = [this, track, &view] (int index)
+        {
+            if (index == kParamHqEnabled)
+            {
+                const int factor = view.oversamplingFactor();
+                return factor == 4 ? 2.0f : factor == 2 ? 1.0f : 0.0f;
+            }
+            return imgui::channelEqDaf::value (session.track (track).strip, index);
+        };
+        unit.setParam = [this, track] (int index, float value)
+        {
+            auto& strip = session.track (track).strip;
+            imgui::channelEqDaf::edit (strip, index, value);
+            if (index == kParamEqType && strip.eqMode() != ChannelStripParams::EqMode::Digital)
+                engine.getChannelStrip (track).getDigitalEq().setSolo (-1, false);
+        };
+        unit.reflectConformedEdits = true;
+        eq.host->setUnit (std::move (unit));
+
+        imgui::DafEditorHost::Callbacks callbacks;
+        callbacks.closed = [this, editor, track]
+        {
+            engine.getChannelStrip (track).getDigitalEq().setSolo (-1, false);
+            shell.uncover (editor);
+        };
+        callbacks.gestureEnded = [this] { shell.returnFocus(); };
+        callbacks.geometry = [this, track, &eq]
+        {
+            const bool digital = session.track (track).strip.eqMode() == ChannelStripParams::EqMode::Digital;
+            return hostGeometry (shell.place (builtin::ChannelEqEditorView::designWidth(),
+                                              builtin::ChannelEqEditorView::designHeight (eq.graphShown, digital)));
+        };
+        eq.host->setCallbacks (std::move (callbacks));
+    }
+
+    auto& eq = *slot;
+    shell.cover (editor, kDimAlpha);
+    const bool digital = session.track (track).strip.eqMode() == ChannelStripParams::EqMode::Digital;
+    const auto geometry = hostGeometry (shell.place (builtin::ChannelEqEditorView::designWidth(),
+                                                     builtin::ChannelEqEditorView::designHeight (eq.graphShown, digital)));
+    if (eq.host->open (shell.nativeParent(), geometry))
+        return true;
+    engine.getChannelStrip (track).getDigitalEq().setSolo (-1, false);
+    const auto& why = eq.host->lastOpenFailure();
+    return failed (editor, "Multi-Q 2", why.empty() ? "The editor cannot open on this display backend." : why);
+   #else
+    return failed (editor, "Multi-Q 2", "The editor needs the built-in native UI.");
    #endif
 }
 

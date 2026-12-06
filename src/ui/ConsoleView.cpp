@@ -372,10 +372,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
         {
             const auto* strip = channel (e);
             if (strip == nullptr) return false;
-            return e.kind == EditorKind::channelEq   ? strip->isEqEditorOpen()
-                 : e.kind == EditorKind::channelComp ? strip->isCompEditorOpen()
-                 : e.kind == EditorKind::channelUnit ? strip->isBuiltinEditorOpen()
-                                                     : strip->isSfzLibraryOpen();
+            return e.kind == EditorKind::channelUnit ? strip->isBuiltinEditorOpen() : strip->isSfzLibraryOpen();
         }
         const auto* b = bus (e);
         return b != nullptr && b->isEqEditorOpen();
@@ -386,14 +383,14 @@ console::EditorBackend ConsoleView::makeEditorBackend()
         auto* b = bus (e);
         switch (e.kind)
         {
-            case EditorKind::channelEq:   if (strip != nullptr) strip->openEqEditorPopup(); break;
-            case EditorKind::channelComp: if (strip != nullptr) strip->openCompEditorPopup(); break;
             case EditorKind::channelUnit: if (strip != nullptr) strip->openBuiltinEditorPopup(); break;
             case EditorKind::sfzLibrary:  if (strip != nullptr) strip->openSfzLibrary(); break;
             case EditorKind::busEq:
                 if (nativeSurface) openPanel (e);
                 else if (b != nullptr) b->openEqEditorPopup();
                 break;
+            case EditorKind::channelEq:
+            case EditorKind::channelComp:
             case EditorKind::busComp:
             case EditorKind::masterEq:
             case EditorKind::masterComp:
@@ -408,14 +405,14 @@ console::EditorBackend ConsoleView::makeEditorBackend()
         auto* b = bus (e);
         switch (e.kind)
         {
-            case EditorKind::channelEq:   if (strip != nullptr) strip->closeEqEditor(); break;
-            case EditorKind::channelComp: if (strip != nullptr) strip->closeCompEditorPopup(); break;
             case EditorKind::channelUnit: if (strip != nullptr) strip->closeBuiltinEditorPopup(); break;
             case EditorKind::sfzLibrary:  if (strip != nullptr) strip->closeSfzLibrary(); break;
             case EditorKind::busEq:
                 if (panelOpen (e)) closePanel();
                 if (b != nullptr) b->closeEqEditor();
                 break;
+            case EditorKind::channelEq:
+            case EditorKind::channelComp:
             case EditorKind::busComp:
             case EditorKind::masterEq:
             case EditorKind::masterComp:
@@ -764,8 +761,11 @@ void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
     if (nativeSurface && surfaceHost != nullptr)
         surfaceHost->tracksMoving (plan);
     for (int t = 0; t < Session::kNumTracks; ++t)
-        if (auto* insert = insertHosting (t); insert != nullptr && plan.newToOld[(size_t) t] != t)
-            insert->closeEditorsForTrackMove();
+    {
+        if (plan.newToOld[(size_t) t] == t) continue;
+        moduleEditors.dropTrack (t);
+        if (auto* insert = insertHosting (t)) insert->closeEditorsForTrackMove();
+    }
 }
 
 bool ConsoleView::followTrackMove (const TrackMovePlan& plan)
