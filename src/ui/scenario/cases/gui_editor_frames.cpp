@@ -400,7 +400,7 @@ const ScenarioRegistrar tapeUnitEditor { Scenario {
 } };
 
 const ScenarioRegistrar synthEditor { Scenario {
-    "gui.idle_sunset_editor_draws_on_demand", { "gui", "strip", "builtin", "panel" }, Needs::Engine | Needs::Gui,
+    "gui.idle_sunset_editor_draws_on_demand", { "gui", "strip", "builtin", "panel", "renderer-budget" }, Needs::Engine | Needs::Gui,
     {}, {}, 60000, [] (GuiHost& host, ScenarioContext& ctx)
     { return runBuiltinEditorOnDemand (host, ctx, { "dusk.builtin.synth", "Sunset", "filterCutoff", false }); }
 } };

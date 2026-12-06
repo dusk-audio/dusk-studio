@@ -611,17 +611,31 @@ set -euo pipefail
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/common.sh"
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/scenarios.sh"
 GUI_TIMES_FILE="$DUSK_REGRESS_TEST_CACHE"
-DUSK_REGRESS_GUI_SHARDS=1
-scenarios_list() { printf 'gui.stub\n'; }
+DUSK_REGRESS_GUI_SHARDS=2
+scenarios_list() { printf 'gui.first\ngui.timed [gui,renderer-budget]\ngui.second\n'; }
 sandboxed_app_run() {
-    printf '[RUN] gui.stub\n[PASS] gui.stub (7 ms)\n=== scenarios: 1 pass, 0 fail, 0 skip ===\n'
+    local scenario="${2#gui:}" marker="${DUSK_REGRESS_TEST_CACHE%/*}"
+    printf '[RUN] %s\n' "$scenario"
+    mkdir -p "$marker"
+    case "$scenario" in
+        gui.first|gui.second)
+            sleep 0.1
+            touch "$marker/$scenario"
+            ;;
+        gui.timed) [[ -f "$marker/gui.first" && -f "$marker/gui.second" ]] || return 1 ;;
+        *) return 1 ;;
+    esac
+    printf '[PASS] %s (7 ms)\n=== scenarios: 1 pass, 0 fail, 0 skip ===\n' "$scenario"
 }
 scenarios_gui_sharded_leg scenarios-gui 5
+regress_summary 'GUI schedule'
 '''
     result = subprocess.run(["bash", "-c", harness], env=environment,
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, (result.stdout, result.stderr)
-    assert cache.read_text() == "gui.stub\t7\n", "fresh timing cache was not published"
+    assert "=== scenarios: 3 pass, 0 fail, 0 skip ===" in result.stdout, result.stdout
+    assert sorted(cache.read_text().splitlines()) == ["gui.first\t7", "gui.second\t7", "gui.timed\t7"], \
+        "fresh timing cache is missing a case"
 
     configured_source = remote_home / "source $literal; dedicated"
     configured_daf = remote_home / "DAF $literal; dedicated"
