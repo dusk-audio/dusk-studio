@@ -223,13 +223,23 @@ std::optional<ScenarioResult> runChannelEqEditorOnDemand (GuiHost& host, Scenari
     auto& strip = ctx.session().track (kStripIndex).strip;
     if (! host.canEmbedPluginEditors() || ! ctx.engine().getTransport().isStopped())
         return ScenarioResult::skip ("requires a stopped transport and a window the EQ editor can embed into");
+    ctx.cleanup (host.preserveKeyboardFocus());
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     ctx.keep (strip.lmGainDb);
     ctx.cleanup ([&host] { host.closeStripModuleEditors (kStripIndex); drainModals (host); });
-    if (! host.clickStripModule (kStripIndex, 0, true, false)) return ScenarioResult::fail ("the strip's EQ label is not on screen");
 
     static constexpr const char* kTag = "channel-eq-editor";
+    const auto previousFrame = host.panelFrames ("console").value_or (0);
     auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickStripModule (kStripIndex, 0, true, false), "the strip's EQ label did not take a click");
+    }, [&host, previousFrame]
+    {
+        const auto frame = host.panelFrames ("console");
+        return ! frame || (*frame > previousFrame && *frame >= 2 && host.consoleCover() <= 0.0f
+                          && ! host.consoleControlPoint ("track.0.eq.editor").empty());
+    }, "the strip's EQ label was not drawn in Mixing", {}, kSettleBoundMs });
     pushOpened (host, ctx, *steps, kTag, [&host] { return host.stripEqEditorDrawn (kStripIndex); }, "the channel EQ editor");
     pushRests (host, ctx, *steps, kTag, "the idle channel EQ editor");
     pushDraws (host, ctx, *steps, kTag, "a band's gain changing in the session", [&strip]
@@ -339,11 +349,20 @@ std::optional<ScenarioResult> runBuiltinEditorOnDemand (GuiHost& host, ScenarioC
         if (const auto* info = slot.paramInfo (i); info != nullptr && std::strcmp (info->id, unit.control) == 0)
             control = i;
     if (control < 0) return ScenarioResult::fail (std::string (unit.name) + " has no parameter " + unit.control);
-    if (! host.clickInsert (kStripIndex, false)) return ScenarioResult::fail ("the strip's insert is not on screen");
 
     static constexpr const char* kTag = "builtin-plugin-editor";
     const std::string name = unit.name;
+    const auto previousFrame = host.panelFrames ("console").value_or (0);
     auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickInsert (kStripIndex, false), "the strip's insert did not take a click");
+    }, [&host, previousFrame]
+    {
+        const auto frame = host.panelFrames ("console");
+        return (! frame || (*frame > previousFrame && *frame >= 2)) && host.consoleCover() <= 0.0f
+               && ! host.insertPoint (kStripIndex).empty();
+    }, "the strip's insert was not drawn in Mixing", {}, kSettleBoundMs });
     pushOpened (host, ctx, *steps, kTag, [&host]
     {
         auto* strip = host.strip (kStripIndex);
