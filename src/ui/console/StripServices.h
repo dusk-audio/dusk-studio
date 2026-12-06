@@ -31,10 +31,6 @@ struct InsertMenuState
 struct StripResidue
 {
     std::string io;             // the I/O summary: "Mono In 1", "MIDI All · Omni"
-    std::string print;          // PRINT, FREEZE, or the snowflake while frozen
-    bool printLit = false;      // PRINT on
-    bool freezeMode = false;    // the button freezes rather than prints
-    bool frozen = false;
     std::string insert;         // the slot button's label
     bool insertOccupied = false;
     bool insertLed = false;     // engaged: occupied, routed and not bypassed

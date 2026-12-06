@@ -431,18 +431,22 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
     }
     if (! layout.print.isEmpty())
     {
+        const bool frozen = source.frozen.load (kRelaxed);
+        const bool freeze = frozen || source.mode.load (kRelaxed) == static_cast<int> (Track::Mode::Midi)
+                         || ! source.regions.empty();
         auto style = lit;
-        if (residue.frozen)
+        if (frozen)
         {
             style.offFill = IM_COL32 (0x2a, 0x5a, 0x78, 0xff);
             style.offText = IM_COL32 (0xbf, 0xe4, 0xff, 0xff);
         }
-        const bool on = ! residue.freezeMode && residue.printLit;
+        const bool on = ! freeze && source.printEffects.load (kRelaxed);
+        const auto* label = frozen ? "\xe2\x9d\x84" : freeze ? "FREEZE" : "PRINT";
         const auto r = dw::textButton (ctx, "##print", strip.topLeft (layout.print), strip.bottomRight (layout.print),
-                                       residue.print.c_str(), on, style);
+                                       label, on, style);
         if (r.clicked && strip.frame.interactive)
         {
-            if (residue.freezeMode) press (StripPress::print);
+            if (freeze) press (StripPress::print);
             else sendParameter (strip, Parameter::Kind::printEffects, 0, on ? 0.0f : 1.0f);
         }
         strip.note ("print", layout.print);
@@ -796,8 +800,10 @@ void ChannelStripView::stamp (imgui::StampHash& hash, const Session& session, co
         hash.add (assign.load (kRelaxed));
     for (int bus = 0; bus < SessionLayout::kNumBuses; ++bus)
         hash.add (session.bus (bus).colour);
-    hash.add (residue.io).add (residue.print).add (residue.printLit).add (residue.frozen)
-        .add (residue.insert).add (residue.insertLed);
+    if (! model.mixing)
+        hash.add (residue.io).add (source.frozen.load (kRelaxed)).add (source.mode.load (kRelaxed))
+            .add (source.regions.empty()).add (source.printEffects.load (kRelaxed));
+    hash.add (residue.insert).add (residue.insertLed);
     hash.add (meterStep (shown.meterL.displayed)).add (meterStep (shown.meterL.peak))
         .add (meterStep (shown.meterR.displayed)).add (meterStep (shown.meterR.peak))
         .add (shown.meterStereo).add (shown.clipLit).add (std::string (shown.peakReadout.text))

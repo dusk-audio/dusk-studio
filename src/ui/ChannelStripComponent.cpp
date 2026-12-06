@@ -2087,10 +2087,6 @@ console::StripResidue ChannelStripComponent::residueForConsole() const
                      || st.isNativeAuLoaded() || st.isNativeMultisampleLoaded() || st.isBuiltinLoaded();
     console::StripResidue residue;
     residue.io = ioConfigButton.getButtonText().toStdString();
-    residue.print = printButton.getButtonText().toStdString();
-    residue.printLit = printButton.getToggleState();
-    residue.freezeMode = ! printButton.getClickingTogglesState();
-    residue.frozen = track.frozen.load (std::memory_order_relaxed);
     residue.insert = pluginSlotButton.getButtonText().toStdString();
     residue.insertOccupied = insertSlotOccupied();
     residue.insertLed = residue.insertOccupied && ! hardwareInsertUnrouted()
