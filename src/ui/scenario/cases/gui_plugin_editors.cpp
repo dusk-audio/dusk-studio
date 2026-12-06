@@ -1793,6 +1793,9 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
     if (! SessionSerializer::save (session, restore)) return ScenarioResult::fail ("could not save the initial session");
     const bool loop = transport.isLoopEnabled();
     const bool shown = host.setTimelineShown (true);
+    ctx.cleanup (host.preserveKeyboardFocus());
+    ctx.cleanup ([&host, trackIndex = host.tapeSelectedTrack(), stripIndex = host.consoleFocusedStrip()]
+                 { host.restoreTrackFocus (trackIndex, stripIndex); });
     ctx.keep (session.metronomeEnabled);
     keepStage (host, ctx);
     ctx.cleanup ([&host, &engine, &session, &transport, &dsp, originalDir, restore, loop, shown, mode = dsp.insertMode.load()]
@@ -1821,6 +1824,8 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
     if (! SessionSerializer::save (session, sessionJson) || ! host.openSession (sessionJson))
         return ScenarioResult::fail ("could not open a saved session");
     host.switchToStage (GuiHost::Stage::Mixing);
+    if (host.consoleBank() != 0)
+        ctx.expect (host.pressKey ("1", '1'), "the saved session could not show its first console page");
 
     auto edits = std::make_shared<int> (0);
     const auto newEdit = [&um, edits]
@@ -1869,14 +1874,19 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
     // The compressor editor is Multi-Comp 2's own and, like every unit's own editor,
     // leaves the shortcuts working at the window; Escape there closes it.
     steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickStripModule (0, 1, true, false), "the first strip's compressor label is not on screen"); } });
-    auto clickWas = std::make_shared<bool>();
-    steps->push_back ({ 500, [&host, &ctx, &session, clickWas]
+    { ctx.expect (host.clickStripModule (0, 1, true, false), "the first strip's compressor label took no click"); }, [&host]
     {
-        if (! ctx.expect (host.stripModuleEditorOpen (0, 1), "the compressor editor did not open")) return;
+        const int console = host.panelShown ("console");
+        return host.consolePageMatches (0) && host.consoleCover() <= 0.0f
+            && (console < 0 || (console == 1 && host.panelFrames ("console").value_or (0) >= 2
+                               && ! host.consoleControlPoint ("track.0.comp.editor").empty()));
+    }, "the saved session did not draw the first strip's compressor label", {}, kSettleBoundMs });
+    auto clickWas = std::make_shared<bool>();
+    steps->push_back ({ 500, [&host, &session, clickWas]
+    {
         *clickWas = session.metronomeEnabled.load();
         host.pressPeerKey (keyCodeDescription ('c'), 'c');
-    } });
+    }, [&host] { return host.stripModuleEditorOpen (0, 1); }, "the compressor editor did not open", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &session, &transport, clickWas, newEdit, edits]
     {
         ctx.expect (session.metronomeEnabled.load() != *clickWas,
@@ -1898,7 +1908,6 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
     { ctx.expect (host.pressPeerKey ("escape"), "Escape at the window was not handled over the compressor editor"); } });
     steps->push_back ({ 300, [&host, &ctx, &engine, &dsp]
     {
-        ctx.expect (! host.stripModuleEditorOpen (0, 1), "Escape at the window left the compressor editor open");
         std::string error;
         engine.suspendProcessing();
         const bool loaded = dsp.loadBuiltin ("dusk.builtin.utility", error);
@@ -1907,7 +1916,8 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
         if (! ctx.expect (loaded, "could not load Utility: " + error)) return;
         if (auto* strip = host.strip (0)) strip->refreshInsertButton();
         ctx.expect (host.clickInsert (0, false), "the first strip's insert is not on screen");
-    } });
+    }, [&host] { return ! host.stripModuleEditorOpen (0, 1) && host.consoleCover() <= 0.0f; },
+        "Escape at the window left the compressor editor or its cover open", {}, kSettleBoundMs });
 
     // Utility's knob panel: every key at the window, then Save As.
     const auto utilityUp = [&host]
