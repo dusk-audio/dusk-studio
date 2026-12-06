@@ -689,6 +689,7 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
 
     static constexpr const char* kUnit = "dusk.builtin.utility";
     builtin::NativeBuiltinSlot* loadedSlot = nullptr;
+    auto steps = std::make_shared<std::vector<Step>>();
     keepStage (host, ctx);
     ctx.cleanup (host.preserveKeyboardFocus());
     ctx.cleanup ([&host] { host.panelFramesOnDemand (false, true); });
@@ -759,15 +760,23 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
             track->refreshInsertButton();
         });
         track->loadBuiltin (kUnit);
-        if (! strip.isBuiltinLoaded() || ! host.clickInsert (trackIndex, false))
-            return ScenarioResult::fail ("Utility could not open on the selected track");
+        if (! strip.isBuiltinLoaded()) return ScenarioResult::fail ("Utility could not load on the selected track");
+        const auto previousFrame = host.panelFrames ("console");
+        steps->push_back ({ 0, [&host, &ctx, trackIndex]
+        { ctx.expect (host.clickInsert (trackIndex, false), "the selected track's Utility insert took no click"); },
+            [&host, trackIndex, previousFrame]
+            {
+                const auto shown = host.panelShown ("console");
+                const auto frame = host.panelFrames ("console");
+                return shown < 0 || (shown == 1 && frame.value_or (0) >= 2 && frame != previousFrame
+                    && ! host.consoleControlPoint ("track." + std::to_string (trackIndex) + ".insert").empty());
+            }, "the selected track's insert did not draw", {}, kDrawBoundMs });
         loadedSlot = &strip.getBuiltinSlot();
     }
 
     const std::string tag = inlineAux ? "aux-builtin" : "builtin-editor";
     const Panels panels { tag };
     auto& slot = *loadedSlot;
-    auto steps = std::make_shared<std::vector<Step>>();
     pushOpened (host, *steps, panels, [] { return true; }, "Utility's parameter panel");
     pushStaysStill (host, ctx, *steps, panels, "the idle Utility panel");
     for (int index = 0; index < slot.paramCount(); ++index)

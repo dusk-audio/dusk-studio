@@ -1440,35 +1440,33 @@ std::optional<ScenarioResult> runMasterTapeEditor (GuiHost& host, ScenarioContex
     });
     session.master().tapeEnabled.store (false);
     const auto stripStage = engine.getStage();
+    const auto tapeDrawn = [&host] { return host.masterTapeEditorDrawn(); };
+    const auto tapeClosed = [&host] { return ! host.masterTapeEditorOpen() && host.consoleCover() <= 0.0f; };
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.clickMasterTape (true), "the master TAPE label is unavailable"); } });
-    steps->push_back ({ 1500, [&host, &ctx, &session, &engine, stripStage]
+    steps->push_back ({ 0, [&host, &ctx, &session, &engine, stripStage]
     {
         ctx.expect (host.masterTapeEditorOpen(), "TAPE did not open the tape editor");
         ctx.expect (engine.getStage() == stripStage, "opening the tape editor changed the stage");
-        ctx.expect (host.masterTapeEditorDrawn(), "the tape editor never drew a frame");
         ctx.expect (! session.master().tapeEnabled.load(), "opening the editor engaged the tape");
         ctx.expect (host.pressPeerKey ("escape"), "the window did not handle Escape");
-    } });
+    }, tapeDrawn, "the tape editor never drew a frame", {}, kSettleBoundMs });
+    // The legacy label ignores a repeat within the double-click interval.
     steps->push_back ({ 600, [&host, &ctx]
-    {
-        ctx.expect (! host.masterTapeEditorOpen(), "Escape left the tape editor open");
-        ctx.expect (host.clickMasterTape (true), "the master TAPE label is unavailable");
-    } });
-    steps->push_back ({ 1500, [&host, &ctx, &engine, stripStage]
+    { ctx.expect (host.clickMasterTape (true), "the master TAPE label is unavailable"); },
+        tapeClosed, "Escape left the tape editor or its cover open", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, &engine, stripStage]
     {
         ctx.expect (host.masterTapeEditorOpen(), "TAPE did not reopen the tape editor");
         ctx.expect (engine.getStage() == stripStage, "reopening the tape editor changed the stage");
         ctx.expect (host.clickMasterTape (true), "the master TAPE label is unavailable over its editor");
-    } });
-    steps->push_back ({ 600, [&host, &ctx]
-    {
-        ctx.expect (! host.masterTapeEditorOpen(), "a second click on TAPE left the editor open");
-        ctx.expect (host.clickMasterTape (false), "the master TAPE status light is unavailable");
-    } });
-    steps->push_back ({ 300, [&host, &ctx, &session]
+    }, tapeDrawn, "TAPE did not draw the reopened tape editor", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickMasterTape (false), "the master TAPE status light is unavailable"); },
+        tapeClosed, "a second click on TAPE left the editor or its cover open", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, &session]
     {
         ctx.expect (session.master().tapeEnabled.load(), "the status light did not engage the tape");
         ctx.expect (! host.masterTapeEditorOpen(), "the status light opened the editor");
@@ -1477,7 +1475,7 @@ std::optional<ScenarioResult> runMasterTapeEditor (GuiHost& host, ScenarioContex
     } });
     // Working a control in the editor engages the stage; its BYPASS switch is
     // the status light's switch, and turning it on leaves the stage out.
-    steps->push_back ({ 1500, [&host, &ctx, &session]
+    steps->push_back ({ 0, [&host, &ctx, &session]
     {
         auto& tape = session.master().tape;
         ctx.expect (host.masterTapeEditorOpen(), "TAPE did not open the tape editor again");
@@ -1493,7 +1491,7 @@ std::optional<ScenarioResult> runMasterTapeEditor (GuiHost& host, ScenarioContex
         ctx.expect (host.masterTapeEdit ("daf_bypass", 0.0f), "the tape editor took no second BYPASS edit");
         ctx.expect (session.master().tapeEnabled.load(), "BYPASS off in the editor did not engage the tape");
         host.closeMasterTape();
-    } });
+    }, tapeDrawn, "TAPE did not draw the tape editor after engaging the light", {}, kSettleBoundMs });
     // The editor goes over the next two ticks, not on the close call.
     runSteps (ctx, steps, [&host, &ctx]
     {

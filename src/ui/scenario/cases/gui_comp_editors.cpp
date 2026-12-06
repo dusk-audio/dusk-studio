@@ -26,6 +26,13 @@ std::string shownText (GuiHost& host, Kind kind, int index, const std::string& s
     return shown ? std::to_string (*shown) : std::string ("nothing");
 }
 
+// A press anywhere on a channel strip selects its track and focuses the strip.
+void keepTrackFocus (GuiHost& host, ScenarioContext& ctx)
+{
+    ctx.cleanup ([&host, track = host.tapeSelectedTrack(), strip = host.consoleFocusedStrip()]
+                 { host.restoreTrackFocus (track, strip); });
+}
+
 void keepComp (ScenarioContext& ctx, CompParams& comp)
 {
     for (std::size_t i = 0; i < kCompParamCount; ++i)
@@ -59,6 +66,7 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
     if (host.compEditorOpen (Kind::Channel, kStripIndex))
         return ScenarioResult::skip ("requires a closed compressor editor");
     if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
+    keepTrackFocus (host, ctx);
     auto* strip = readyStrip (host, ctx);
     if (strip == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
 
@@ -155,11 +163,10 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
         return ! host.compEditorOpen (Kind::Channel, kStripIndex)
             || (host.compEditorStage (Kind::Channel, kStripIndex) == expected (true) && drawn());
     }, "the editor did not follow the strip onto the stereo track's compressor" });
-    steps->push_back ({ 600, [&host, &ctx]
-    {
-        ctx.expect (! host.compEditorOpen (Kind::Channel, kStripIndex), "Escape left the compressor editor open");
-        ctx.expect (host.clickStripModule (kStripIndex, 1, true, false), "the strip's COMP label is not on screen");
-    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickStripModule (kStripIndex, 1, true, false), "the strip's COMP label is not on screen"); },
+        [&host] { return ! host.compEditorOpen (Kind::Channel, kStripIndex) && host.consoleCover() <= 0.0f; },
+        "Escape left the compressor editor or its cover open", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickCompEditorDim(), "the dim behind the compressor editor took no click"); },
       drawn, "the strip's compressor editor did not reopen" });
@@ -438,13 +445,6 @@ const ScenarioRegistrar compEditorBusMaster { Scenario {
     {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runCompEditorBusMaster (host, ctx); }
 } };
-
-// A press anywhere on a channel strip selects its track and focuses the strip.
-void keepTrackFocus (GuiHost& host, ScenarioContext& ctx)
-{
-    ctx.cleanup ([&host, track = host.tapeSelectedTrack(), strip = host.consoleFocusedStrip()]
-                 { host.restoreTrackFocus (track, strip); });
-}
 
 // Every value a strip stores away from its default, the handle's and knobs'
 // included, so a reset that misses one shows.
@@ -810,6 +810,7 @@ std::optional<ScenarioResult> runEditorsCloseOnStageChange (GuiHost& host, Scena
         || dsp.isNativeLv2Loaded() || dsp.isNativeVst3Loaded() || dsp.isNativeAuLoaded()
         || dsp.isNativeMultisampleLoaded() || dsp.builtinReloadFailed())
         return ScenarioResult::skip ("requires an empty first insert");
+    keepTrackFocus (host, ctx);
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     keepCarriedInsert (ctx, session.track (kStripIndex));
     ctx.cleanup ([&host, &engine, &dsp, mode = dsp.insertMode.load()]
@@ -844,7 +845,9 @@ std::optional<ScenarioResult> runEditorsCloseOnStageChange (GuiHost& host, Scena
 
     const auto pageClear = [&host] (Stage stage)
     {
-        if (! host.stageViewMatches (stage) || host.windowDimmed()) return false;
+        if (! host.stageViewMatches (stage) || host.windowDimmed() || host.consoleCover() > 0.0f) return false;
+        if (stage == Stage::Mixing && host.panelShown ("console") >= 0)
+            return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) >= 2;
         const int modules = host.masteringPanelsExpected();
         return stage != Stage::Mastering || modules <= 0 || host.masteringPanelsOpen() == modules;
     };

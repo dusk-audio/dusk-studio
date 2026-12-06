@@ -2537,6 +2537,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickMasterTape (bool label) override
     {
+        if (nativeConsoleActive())
+        {
+            const auto* control = label ? "master.tape.editor" : "master.tape.enabled";
+            // The covered label receives an outside press that dismisses its editor.
+            return clickConsoleControl (control, 1, false, label && masterTapeEditorOpen());
+        }
         auto* master = owner.consoleView->getMasterStripComponent();
         auto* button = master != nullptr ? master->tapeButtonForScenario() : nullptr;
         if (button == nullptr || ! button->isShowing()) return false;
@@ -2796,6 +2802,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickInsert (int track, bool right) override
     {
+        if (nativeConsoleActive())
+            return track >= 0 && track < Session::kNumTracks
+                && clickConsoleControl ("track." + std::to_string (track) + ".insert", 1, right);
         auto* strip = owner.consoleView->getStripComponent (track);
         if (strip == nullptr || ! strip->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (strip, strip->insertPointForScenario()).toFloat();
@@ -3496,26 +3505,27 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
 
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    imgui::DuskPanelWindow* consolePointerWindow (const std::string& control) const
+    imgui::DuskPanelWindow* consolePointerWindow (const std::string& control, bool allowCovered = false) const
     {
         auto* window = imgui::DuskPanelWindow::openForScenario ("console");
-        if (window == nullptr || ! window->isShown() || ! window->takesPointerForScenario() || consoleCover() > 0.0f)
+        if (window == nullptr || ! window->isShown() || ! window->takesPointerForScenario()
+            || (! allowCovered && consoleCover() > 0.0f))
             return nullptr;
         const auto point = window->controlAtForScenario (control);
         return point && point->x >= 0.0f && point->y >= 0.0f ? window : nullptr;
     }
    #endif
 
-    bool clickConsoleControl (const std::string& control, int clicks, bool right)
+    bool clickConsoleControl (const std::string& control, int clicks, bool right, bool allowCovered = false)
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
-        auto* window = consolePointerWindow (control);
+        auto* window = consolePointerWindow (control, allowCovered);
         if (window == nullptr) return false;
         if (right) return clicks == 1 && panelRightClick ("console", control);
         if (clicks == 1) return window->clickControlForScenario (control);
         if (clicks == 2) return window->doubleClickControlForScenario (control);
        #else
-        (void) control; (void) clicks; (void) right;
+        (void) control; (void) clicks; (void) right; (void) allowCovered;
        #endif
         return false;
     }
