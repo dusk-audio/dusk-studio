@@ -2,6 +2,7 @@
 
 #include "ConsoleEditors.h"
 #include "ShellServices.h"
+#include "../imgui/ShellShortcut.h"
 #include "../../session/SessionLayout.h"
 
 #include <array>
@@ -15,7 +16,7 @@ namespace duskstudio
 {
 class AudioEngine;
 class Session;
-namespace imgui { class CompEditorHost; class DafEditorHost; }
+namespace imgui { class CompEditorHost; class DafEditorHost; class DuskPanelWindow; }
 
 namespace console
 {
@@ -34,13 +35,18 @@ struct EditorShell
     // Where an editor of this design size sits: centred, and scaled down rather than
     // cropped when the window cannot hold it. The dim leaves that area to the editor.
     std::function<ChildGeometry (int designWidth, int designHeight)> place;
+    // Where a panel with a plate of this size sits: centred at the shell's scale.
+    std::function<ChildGeometry (int plateWidth, int plateHeight)> placePanel;
+    // A shell shortcut a panel's view did not claim.
+    std::function<void (imgui::ShellShortcut shortcut)> shortcut;
     // Hands the keyboard back to the shell after a gesture in an editor.
     std::function<void()> returnFocus;
     std::function<void (const std::string& title, const std::string& message)> alert;
 };
 
 // The module editors, each in its own native child over the shell window: a channel's
-// EQ and compressor, a bus's compressor, and the master's Tube EQ, compressor and tape.
+// EQ, compressor and built-in unit, a bus's compressor, and the master's Tube EQ,
+// compressor and tape.
 // ConsoleEditors decides which is up; one is up at a time. Message thread only.
 class ModuleEditors
 {
@@ -67,6 +73,11 @@ public:
     std::optional<float> channelEqShowsForScenario (int track, const std::string& symbol) const;
     // The track name the open channel EQ editor shows; empty until it has drawn.
     std::string channelEqTitleForScenario (int track) const;
+    // A press on a control of the track's open unit editor, by its parameter id.
+    bool unitPointerForScenario (int track, const std::string& control, float position, bool pressed);
+    bool unitInputForScenario (int track, const std::string& input);
+    const imgui::DuskPanelWindow* unitPanelForScenario (int track) const noexcept;
+    const imgui::DafEditorHost* unitPluginEditorForScenario (int track) const noexcept;
     // The master tape's editor is open and has drawn a frame.
     bool tapeDrawnForScenario() const;
     // Works one of the tape editor's controls, found by its parameter symbol.
@@ -74,10 +85,16 @@ public:
 
 private:
     struct ChannelEq;
+    struct UnitEditor;
 
     bool openComp (EditorRef editor);
     std::unique_ptr<imgui::CompEditorHost> makeCompHost (EditorRef editor);
     bool openChannelEq (int track);
+    bool openUnit (int track);
+    bool openUnitPanel (int track);
+    bool openUnitPlugin (int track);
+    // The unit's own editor goes before the unit frees the DSP it draws.
+    void dropUnitPlugin (int track);
     imgui::DafEditorHost* channelEqHost (int track) const noexcept;
     void shutDownChannelEq (int track);
     bool openMasterEq();
@@ -91,6 +108,7 @@ private:
 
     std::array<std::unique_ptr<ChannelEq>, SessionLayout::kNumTracks> channelEqs;
     std::array<std::unique_ptr<imgui::CompEditorHost>, SessionLayout::kNumTracks> channelComps;
+    std::array<std::unique_ptr<UnitEditor>, SessionLayout::kNumTracks> units;
     std::array<std::unique_ptr<imgui::CompEditorHost>, SessionLayout::kNumBuses> busComps;
     std::unique_ptr<imgui::CompEditorHost> masterComp;
     std::unique_ptr<imgui::DafEditorHost> masterEq;

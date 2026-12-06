@@ -1,7 +1,9 @@
 #include "ModuleEditors.h"
 
 #include "../imgui/CompEditorHost.h"
+#include "../imgui/BuiltinUnitView.h"
 #include "../imgui/DafEditorHost.h"
+#include "../imgui/DuskPanelWindow.h"
 #include "../../dsp/MasterTape.h"
 #include "../../engine/AudioEngine.h"
 #include "../../engine/CompModeMap.h"
@@ -38,10 +40,10 @@ namespace console
 {
 namespace
 {
-// The shell's dim behind an editor, as over every other module editor. The tape's is
-// lighter, so the deck stays readable behind its editor.
+// The shell's dim behind an editor, as over every other module editor. The tape's and
+// a built-in unit's own editor's is lighter, so the console stays readable behind it.
 constexpr float kDimAlpha = 0.82f;
-constexpr float kTapeDimAlpha = 0.28f;
+constexpr float kLightDimAlpha = 0.28f;
 
 imgui::DafEditorHost::Geometry hostGeometry (const ChildGeometry& g)
 {
@@ -154,6 +156,16 @@ struct ModuleEditors::ChannelEq
    #endif
 };
 
+struct ModuleEditors::UnitEditor
+{
+    // A unit drawn from its parameter table.
+    std::unique_ptr<imgui::DuskPanelWindow> panel;
+    // A unit that is one of Dusk's own plug-ins, in the plug-in's own editor.
+    std::unique_ptr<imgui::DafEditorHost> plugin;
+    // The slot holds this weakly and calls it before it frees the unit's DSP.
+    std::shared_ptr<std::function<void()>> release;
+};
+
 ModuleEditors::ModuleEditors (Session& sessionToUse, AudioEngine& engineToUse, EditorShell shellToUse)
     : session (sessionToUse), engine (engineToUse), shell (std::move (shellToUse))
 {
@@ -165,6 +177,12 @@ ModuleEditors::~ModuleEditors()
     {
         shutDownChannelEq (track);
         if (auto& comp = channelComps[(std::size_t) track]; comp != nullptr) comp->shutdown();
+        if (auto& unit = units[(std::size_t) track]; unit != nullptr)
+        {
+            unit->release.reset();
+            if (unit->plugin != nullptr) unit->plugin->shutdown();
+            unit->panel.reset();
+        }
     }
     for (auto& host : busComps)
         if (host != nullptr) host->shutdown();
@@ -175,22 +193,28 @@ ModuleEditors::~ModuleEditors()
 
 bool ModuleEditors::handles (EditorKind kind) noexcept
 {
-    return kind == EditorKind::channelEq || kind == EditorKind::channelComp || kind == EditorKind::busComp
-        || kind == EditorKind::masterEq || kind == EditorKind::masterComp || kind == EditorKind::masterTape;
+    return kind == EditorKind::channelEq || kind == EditorKind::channelComp || kind == EditorKind::channelUnit
+        || kind == EditorKind::busComp || kind == EditorKind::masterEq || kind == EditorKind::masterComp
+        || kind == EditorKind::masterTape;
 }
 
 bool ModuleEditors::open (EditorRef editor)
 {
     if (! handles (editor.kind) || isOpen (editor)) return false;
-    const bool onChannel = editor.kind == EditorKind::channelEq || editor.kind == EditorKind::channelComp;
+    const bool onChannel = editor.kind == EditorKind::channelEq || editor.kind == EditorKind::channelComp
+                        || editor.kind == EditorKind::channelUnit;
     const int count = onChannel ? SessionLayout::kNumTracks
                     : editor.kind == EditorKind::busComp ? SessionLayout::kNumBuses : 1;
     if (editor.index < 0 || editor.index >= count) return false;
     const bool comp = editor.kind == EditorKind::channelComp || editor.kind == EditorKind::busComp
                    || editor.kind == EditorKind::masterComp;
+    if (editor.kind == EditorKind::channelUnit && ! engine.getChannelStrip (editor.index).isBuiltinLoaded())
+        return false;
     if (shell.nativeParent() == 0)
     {
-        if (editor.kind == EditorKind::channelEq)
+        if (editor.kind == EditorKind::channelUnit)
+            shell.alert ("Built-in unit", "The editor cannot open: the main window is not ready.");
+        else if (editor.kind == EditorKind::channelEq)
             shell.alert ("Multi-Q 2", "The editor cannot open because the main window is not ready.");
         else
             shell.alert (comp ? "Compressor" : editor.kind == EditorKind::masterEq ? "Master EQ" : "Tape",
@@ -200,6 +224,7 @@ bool ModuleEditors::open (EditorRef editor)
     }
     if (shell.beforeModal) shell.beforeModal();
     if (editor.kind == EditorKind::channelEq) return openChannelEq (editor.index);
+    if (editor.kind == EditorKind::channelUnit) return openUnit (editor.index);
     if (editor.kind == EditorKind::masterEq) return openMasterEq();
     if (editor.kind == EditorKind::masterTape) return openTape();
     return openComp (editor);
@@ -209,6 +234,12 @@ void ModuleEditors::close (EditorRef editor)
 {
     if (! isOpen (editor)) return;
     if (editor.kind == EditorKind::channelEq) channelEqHost (editor.index)->close();
+    else if (editor.kind == EditorKind::channelUnit)
+    {
+        auto& unit = *units[(std::size_t) editor.index];
+        if (unit.panel != nullptr && unit.panel->isOpen()) unit.panel->close();
+        if (unit.plugin != nullptr && unit.plugin->isOpen()) unit.plugin->close();
+    }
     else if (editor.kind == EditorKind::channelComp) channelComps[(std::size_t) editor.index]->close();
     else if (editor.kind == EditorKind::busComp) busComps[(std::size_t) editor.index]->close();
     else if (editor.kind == EditorKind::masterComp) masterComp->close();
@@ -227,6 +258,12 @@ bool ModuleEditors::isOpen (EditorRef editor) const
     if (editor.kind == EditorKind::channelComp)
         return track && channelComps[(std::size_t) editor.index] != nullptr
             && channelComps[(std::size_t) editor.index]->isOpen();
+    if (editor.kind == EditorKind::channelUnit)
+    {
+        const auto* unit = track ? units[(std::size_t) editor.index].get() : nullptr;
+        return unit != nullptr && ((unit->panel != nullptr && unit->panel->isOpen())
+                                   || (unit->plugin != nullptr && unit->plugin->isOpen()));
+    }
     if (editor.kind == EditorKind::busComp)
         return editor.index >= 0 && editor.index < SessionLayout::kNumBuses
             && busComps[(std::size_t) editor.index] != nullptr && busComps[(std::size_t) editor.index]->isOpen();
@@ -241,10 +278,18 @@ void ModuleEditors::dropTrack (int track)
     if (track < 0 || track >= SessionLayout::kNumTracks) return;
     shutDownChannelEq (track);
     if (auto& comp = channelComps[(std::size_t) track]; comp != nullptr) comp->shutdown();
+    dropUnitPlugin (track);
+    if (auto& unit = units[(std::size_t) track]; unit != nullptr && unit->panel != nullptr)
+    {
+        unit->panel->setCallbacks ({});
+        imgui::DuskPanelWindow::retire (std::move (unit->panel));
+    }
     channelEqs[(std::size_t) track].reset();
     channelComps[(std::size_t) track].reset();
+    units[(std::size_t) track].reset();
     shell.uncover ({ EditorKind::channelEq, track });
     shell.uncover ({ EditorKind::channelComp, track });
+    shell.uncover ({ EditorKind::channelUnit, track });
 }
 
 void ModuleEditors::shutDownChannelEq (int track)
@@ -319,6 +364,44 @@ std::string ModuleEditors::channelEqTitleForScenario (int track) const
     (void) track;
    #endif
     return {};
+}
+
+bool ModuleEditors::unitPointerForScenario (int track, const std::string& control, float position, bool pressed)
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks || units[(std::size_t) track] == nullptr) return false;
+    auto& unit = *units[(std::size_t) track];
+    // A unit with an editor of its own takes the press as one whole gesture on the
+    // named control, through the callbacks that editor was handed.
+    if (unit.plugin != nullptr && unit.plugin->isOpen())
+    {
+        if (! pressed) return true;
+        const auto& slot = engine.getChannelStrip (track).getBuiltinSlot();
+        for (int i = 0; i < slot.paramCount(); ++i)
+            if (const auto* info = slot.paramInfo (i); info != nullptr && info->id != nullptr && control == info->id)
+                return unit.plugin->editForScenario (
+                    i, info->minValue + std::clamp (position, 0.0f, 1.0f) * (info->maxValue - info->minValue));
+        return false;
+    }
+    return unit.panel != nullptr && unit.panel->pointerControlForScenario (control, position, pressed);
+}
+
+bool ModuleEditors::unitInputForScenario (int track, const std::string& input)
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks || units[(std::size_t) track] == nullptr) return false;
+    auto& panel = units[(std::size_t) track]->panel;
+    return panel != nullptr && panel->isOpen() && panel->inputForScenario (input);
+}
+
+const imgui::DuskPanelWindow* ModuleEditors::unitPanelForScenario (int track) const noexcept
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks || units[(std::size_t) track] == nullptr) return nullptr;
+    return units[(std::size_t) track]->panel.get();
+}
+
+const imgui::DafEditorHost* ModuleEditors::unitPluginEditorForScenario (int track) const noexcept
+{
+    if (track < 0 || track >= SessionLayout::kNumTracks || units[(std::size_t) track] == nullptr) return nullptr;
+    return units[(std::size_t) track]->plugin.get();
 }
 
 bool ModuleEditors::tapeDrawnForScenario() const
@@ -555,6 +638,119 @@ bool ModuleEditors::openChannelEq (int track)
    #endif
 }
 
+bool ModuleEditors::openUnit (int track)
+{
+    auto& unit = units[(std::size_t) track];
+    if (unit == nullptr) unit = std::make_unique<UnitEditor>();
+    return engine.getChannelStrip (track).getBuiltinSlot().hasPluginEditor() ? openUnitPlugin (track)
+                                                                            : openUnitPanel (track);
+}
+
+bool ModuleEditors::openUnitPanel (int track)
+{
+    const EditorRef editor { EditorKind::channelUnit, track };
+    auto& unit = *units[(std::size_t) track];
+    if (unit.panel == nullptr)
+    {
+        unit.panel = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-builtin-editor", "builtin-editor",
+                                                               "Built-in unit");
+        unit.panel->setShellKeys (imgui::PanelShellKeys::dialog);
+
+        // Raw `this`: the destructor drops every window first.
+        imgui::DuskPanelWindow::Callbacks callbacks;
+        callbacks.dismissed = [this, editor] { close (editor); };
+        callbacks.closed = [this, editor] { shell.uncover (editor); };
+        callbacks.shortcut = [this] (imgui::ShellShortcut shortcut) { shell.shortcut (shortcut); };
+        callbacks.geometry = [this, panel = unit.panel.get()]
+        {
+            const auto plate = panel->plateSize();
+            const auto g = shell.placePanel (plate.width, plate.height);
+            return imgui::DuskPanelWindow::Geometry { g.x, g.y, g.width, g.height, g.scaleFactor };
+        };
+        unit.panel->setCallbacks (std::move (callbacks));
+    }
+
+    auto& slot = engine.getChannelStrip (track).getBuiltinSlot();
+    unit.panel->setView (imgui::makeBuiltinUnitView (slot, slot.displayName(),
+                                                     [&slot] (int paramIndex) { slot.noteParamTouched (paramIndex); }));
+
+    shell.cover (editor, unit.panel->dimAlpha());
+    const auto plate = unit.panel->plateSize();
+    const auto g = shell.placePanel (plate.width, plate.height);
+    if (unit.panel->open (shell.nativeParent(), { g.x, g.y, g.width, g.height, g.scaleFactor }))
+        return true;
+    const auto& why = unit.panel->lastOpenFailure();
+    return failed (editor, "Built-in unit", why.empty() ? "The editor cannot open on this display backend." : why);
+}
+
+bool ModuleEditors::openUnitPlugin (int track)
+{
+    const EditorRef editor { EditorKind::channelUnit, track };
+    auto& unit = *units[(std::size_t) track];
+    const auto designSize = [this, track]
+    {
+        const auto& slot = engine.getChannelStrip (track).getBuiltinSlot();
+        return std::make_pair ((int) slot.pluginEditorWidth(), (int) slot.pluginEditorHeight());
+    };
+    if (unit.plugin == nullptr)
+    {
+        unit.plugin = std::make_unique<imgui::DafEditorHost> ("builtin-plugin-editor", "The unit's editor",
+                                                             imgui::firstFrameMarkerPath ("builtin-plugin-editor"));
+
+        // The slot can change its unit under the editor, so the wiring reaches it
+        // through the engine rather than holding it.
+        imgui::DafEditorHost::Unit wiring;
+        wiring.createEditor = [this, track] (std::uintptr_t parent, std::uint32_t width, std::uint32_t height,
+                                             double scale, builtin::DafEditorCallbacks callbacks, std::string& error)
+        {
+            return engine.getChannelStrip (track).getBuiltinSlot()
+                       .createPluginEditor (parent, width, height, scale, std::move (callbacks), error);
+        };
+        wiring.paramCount = [this, track] { return engine.getChannelStrip (track).getBuiltinSlot().paramCount(); };
+        wiring.paramValue = [this, track] (int index)
+        { return engine.getChannelStrip (track).getBuiltinSlot().getParamValue (index); };
+        wiring.setParam = [this, track] (int index, float value)
+        { engine.getChannelStrip (track).getBuiltinSlot().setParamValue (index, value); };
+        wiring.noteTouched = [this, track] (int index)
+        { engine.getChannelStrip (track).getBuiltinSlot().noteParamTouched (index); };
+        unit.plugin->setUnit (std::move (wiring));
+
+        // Raw `this`: the destructor shuts every host down first.
+        imgui::DafEditorHost::Callbacks callbacks;
+        callbacks.closed = [this, editor] { shell.uncover (editor); };
+        callbacks.gestureEnded = [this] { shell.returnFocus(); };
+        callbacks.geometry = [this, designSize]
+        {
+            const auto [width, height] = designSize();
+            return hostGeometry (shell.place (width, height));
+        };
+        unit.plugin->setCallbacks (std::move (callbacks));
+    }
+
+    shell.cover (editor, kLightDimAlpha);
+    const auto [width, height] = designSize();
+    const auto geometry = hostGeometry (shell.place (width, height));
+    if (geometry.width >= 2 && geometry.height >= 2 && unit.plugin->open (shell.nativeParent(), geometry))
+    {
+        unit.release = std::make_shared<std::function<void()>> ([this, track] { dropUnitPlugin (track); });
+        engine.getChannelStrip (track).getBuiltinSlot().setInstanceReleaseHook (unit.release);
+        return true;
+    }
+    const auto& why = unit.plugin->lastOpenFailure();
+    return failed (editor, "Built-in unit", why.empty() ? "The editor cannot open on this display backend." : why);
+}
+
+void ModuleEditors::dropUnitPlugin (int track)
+{
+    auto* unit = units[(std::size_t) track].get();
+    if (unit == nullptr) return;
+    unit->release.reset();
+    if (unit->plugin == nullptr) return;
+    const bool wasOpen = unit->plugin->isOpen();
+    unit->plugin->shutdown();
+    if (wasOpen) shell.uncover ({ EditorKind::channelUnit, track });
+}
+
 std::array<float, 2> ModuleEditors::tapeRecordLevels() const
 {
    #if DUSKSTUDIO_HAS_DUSK_DSP
@@ -631,7 +827,7 @@ bool ModuleEditors::openTape()
         masterTape->setCallbacks (std::move (callbacks));
     }
 
-    shell.cover (editor, kTapeDimAlpha);
+    shell.cover (editor, kLightDimAlpha);
     const auto geometry = hostGeometry (shell.place ((int) plugin.editorWidth(), (int) plugin.editorHeight()));
     if (geometry.width >= 2 && geometry.height >= 2 && masterTape->open (shell.nativeParent(), geometry))
         return true;

@@ -173,6 +173,8 @@ public:
     bool usesNativeSurfaceForScenario() const noexcept { return nativeSurface; }
    #if DUSKSTUDIO_HAS_NATIVE_UI
     console::ModuleEditors& moduleEditorsForScenario() noexcept { return moduleEditors; }
+    // The shell's dim is up for that editor.
+    bool coveredForScenario (console::EditorRef editor) const noexcept { return coveredFor == editor; }
    #endif
     console::ConsoleSurfaceHost* consoleSurfaceForScenario() const noexcept
     {

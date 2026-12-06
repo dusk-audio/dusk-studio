@@ -5,11 +5,21 @@
 #include "../NativeEditorOwner.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace duskstudio::console
 {
+// The editors over a track that the shell keeps rather than the insert.
+struct InsertHooks
+{
+    std::function<void (int track)> toggleUnitEditor;
+    std::function<void (int track)> closeUnitEditor;
+    std::function<bool (int track)> unitEditorOpen;
+};
+
 // What a channel's insert needs from the shell and the native console never draws:
 // the loaders and the picker, the plug-in and multisample editors in their own
 // windows, and the dialogs that still sit in the shell's modal stack (input
@@ -18,6 +28,8 @@ class InsertHosting
 {
 public:
     virtual ~InsertHosting() = default;
+
+    void setHooks (InsertHooks newHooks) { hooks = std::move (newHooks); }
 
     virtual StripResidue residue() const = 0;
     // As a click on the slot: the loaded plug-in's editor, the picker on an empty
@@ -68,5 +80,8 @@ public:
     virtual bool hardwareInsertOpenForScenario() const = 0;
     virtual std::vector<int> hardwareInsertPointForScenario (const std::string& control) const = 0;
     virtual std::vector<int> freezePointForScenario (const std::string& control) const = 0;
+
+protected:
+    InsertHooks hooks;
 };
 } // namespace duskstudio::console

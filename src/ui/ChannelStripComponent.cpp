@@ -2177,8 +2177,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     // Every load and unload path lands here, so this is the one place that has
     // to notice the editor is showing a unit the slot no longer holds. The
     // view holds the slot by reference.
-    if (builtinEditorWindow != nullptr && builtinEditorWindow->isOpen()
-        && ! engine.getChannelStrip (trackIndex).isBuiltinLoaded())
+    if (isBuiltinEditorOpen() && ! engine.getChannelStrip (trackIndex).isBuiltinLoaded())
         closeBuiltinEditorPopup();
    #endif
 
@@ -4796,6 +4795,11 @@ void ChannelStripComponent::closeCompEditorPopup()
 void ChannelStripComponent::closeBuiltinEditorPopup()
 {
     closeSfzLibrary();
+    if (hooks.closeUnitEditor)
+    {
+        hooks.closeUnitEditor (trackIndex);
+        return;
+    }
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (builtinEditorWindow != nullptr && builtinEditorWindow->isOpen())
         builtinEditorWindow->close();
@@ -5019,6 +5023,7 @@ void ChannelStripComponent::openSfzLibrary()
 
 bool ChannelStripComponent::isBuiltinEditorOpen() const noexcept
 {
+    if (hooks.unitEditorOpen) return hooks.unitEditorOpen (trackIndex);
    #if DUSKSTUDIO_HAS_NATIVE_UI
     return (builtinEditorWindow != nullptr && builtinEditorWindow->isOpen())
         || (builtinPluginEditor != nullptr && builtinPluginEditor->isOpen());
@@ -5236,6 +5241,11 @@ bool ChannelStripComponent::builtinPointerForScenario (const std::string& contro
 
 void ChannelStripComponent::openBuiltinEditorPopup()
 {
+    if (hooks.toggleUnitEditor)
+    {
+        hooks.toggleUnitEditor (trackIndex);
+        return;
+    }
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
     showDuskAlert (*this, "Built-in unit",
                    "The built-in unit editor needs the native UI, which this build "

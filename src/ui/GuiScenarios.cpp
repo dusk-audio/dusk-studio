@@ -328,17 +328,17 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     bool hasOpenBuiltinEditor() const override
     {
-        auto* component = strip();
-        return component != nullptr && component->hasOpenBuiltinEditorForScenario();
+        return owner.consoleView != nullptr
+            && owner.consoleView->editorOpen ({ console::EditorKind::channelUnit, index });
     }
 
    #if defined (_WIN32) && DUSKSTUDIO_HAS_NATIVE_UI
     std::function<bool()> captureBuiltinEditorHiddenProbe() const override
     {
-        const auto* component = strip();
-        if (component == nullptr) return {};
-        const auto* panel = component->builtinPanelForScenario();
-        const auto* plugin = component->builtinPluginEditorForScenario();
+        if (owner.consoleView == nullptr) return {};
+        const auto& editors = owner.consoleView->moduleEditorsForScenario();
+        const auto* panel = editors.unitPanelForScenario (index);
+        const auto* plugin = editors.unitPluginEditorForScenario (index);
         const auto panelWindow = panel != nullptr ? panel->nativeWindowHandleForScenario() : 0;
         const auto pluginWindow = plugin != nullptr ? plugin->nativeWindow() : 0;
         if ((panel != nullptr && panel->isOpen() && panelWindow == 0)
@@ -348,8 +348,9 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     bool builtinEditorDisposed() const override
     {
-        const auto* component = strip();
-        return component != nullptr && component->builtinEditorDisposedForScenario();
+        const console::EditorRef unit { console::EditorKind::channelUnit, index };
+        return owner.consoleView != nullptr && ! owner.consoleView->editorOpen (unit)
+            && ! owner.consoleView->coveredForScenario (unit);
     }
    #endif
 
@@ -761,12 +762,19 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool builtinPointer (int track, const std::string& control, float position, bool pressed) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->builtinPointerForScenario (control, position, pressed);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().unitPointerForScenario (track, control, position, pressed);
+       #else
+        (void) track; (void) control; (void) position; (void) pressed;
+        return false;
+       #endif
     }
     void closeBuiltin (int track) override
     {
-        if (auto* strip = owner.consoleView->getStripComponent (track)) strip->closeBuiltinForScenario();
+        if (owner.consoleView == nullptr) return;
+        owner.consoleView->closeEditor ({ console::EditorKind::sfzLibrary, track });
+        owner.consoleView->closeEditor ({ console::EditorKind::channelUnit, track });
     }
     bool openSfzLibrary (int track) override
     {
@@ -831,8 +839,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickBuiltinEditorDim (int track) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        if (strip == nullptr || ! strip->hasOpenBuiltinEditorForScenario()) return false;
+        if (! owner.consoleView->editorOpen ({ console::EditorKind::channelUnit, track })) return false;
         const auto corner = owner.getTopLevelComponent()->getLocalBounds().getTopLeft().translated (4, 4).toFloat();
         return clickAt (corner.x, corner.y, 1);
     }
@@ -2667,8 +2674,13 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool inputStripPanel (int track, const std::string& input) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->inputPanelForScenario (input);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().unitInputForScenario (track, input);
+       #else
+        (void) track; (void) input;
+        return false;
+       #endif
     }
     bool panelFrameDrawing() const override
     {
@@ -4903,13 +4915,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             closeCompEditor (StripKind::Bus, b);
         for (int track = 0; track < Session::kNumTracks; ++track)
         {
-            if (owner.consoleView != nullptr) closeStripModuleEditors (track);
-            if (auto* component = owner.consoleView != nullptr
-                                      ? owner.consoleView->getStripComponent (track) : nullptr)
-            {
+            if (owner.consoleView == nullptr) continue;
+            closeStripModuleEditors (track);
+            closeBuiltin (track);
+            if (auto* component = owner.consoleView->getStripComponent (track))
                 component->closeModuleEditorsForScenario();
-                component->closeBuiltinForScenario();
-            }
         }
 
         owner.stopTransportForSessionSwitch();

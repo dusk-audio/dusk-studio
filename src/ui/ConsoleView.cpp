@@ -55,9 +55,15 @@ void ConsoleView::dropAllPluginEditors (NativeEditorTeardown teardown)
 
 std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
 {
-    return std::make_unique<ChannelStripComponent> (track, sessionRef.track (track), sessionRef,
-                                                     engineRef.getStrip (track).getPluginSlot(), engineRef,
-                                                     model, controller);
+    auto strip = std::make_unique<ChannelStripComponent> (track, sessionRef.track (track), sessionRef,
+                                                          engineRef.getStrip (track).getPluginSlot(), engineRef,
+                                                          model, controller);
+    console::InsertHooks hooks;
+    hooks.toggleUnitEditor = [this] (int t) { editors.toggle ({ console::EditorKind::channelUnit, t }); };
+    hooks.closeUnitEditor = [this] (int t) { editors.close ({ console::EditorKind::channelUnit, t }); };
+    hooks.unitEditorOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::channelUnit, t }); };
+    strip->setHooks (std::move (hooks));
+    return strip;
 }
 
 ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
@@ -183,6 +189,9 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
 ConsoleView::~ConsoleView()
 {
     controller.stop();
+    // The strips go after the editors their hooks reach.
+    for (auto& strip : strips)
+        if (strip != nullptr) strip->setHooks ({});
 }
 
 console::ShellServices ConsoleView::makeShellServices()
@@ -372,7 +381,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
         {
             const auto* strip = channel (e);
             if (strip == nullptr) return false;
-            return e.kind == EditorKind::channelUnit ? strip->isBuiltinEditorOpen() : strip->isSfzLibraryOpen();
+            return strip->isSfzLibraryOpen();
         }
         const auto* b = bus (e);
         return b != nullptr && b->isEqEditorOpen();
@@ -383,7 +392,6 @@ console::EditorBackend ConsoleView::makeEditorBackend()
         auto* b = bus (e);
         switch (e.kind)
         {
-            case EditorKind::channelUnit: if (strip != nullptr) strip->openBuiltinEditorPopup(); break;
             case EditorKind::sfzLibrary:  if (strip != nullptr) strip->openSfzLibrary(); break;
             case EditorKind::busEq:
                 if (nativeSurface) openPanel (e);
@@ -391,6 +399,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
                 break;
             case EditorKind::channelEq:
             case EditorKind::channelComp:
+            case EditorKind::channelUnit:
             case EditorKind::busComp:
             case EditorKind::masterEq:
             case EditorKind::masterComp:
@@ -405,7 +414,6 @@ console::EditorBackend ConsoleView::makeEditorBackend()
         auto* b = bus (e);
         switch (e.kind)
         {
-            case EditorKind::channelUnit: if (strip != nullptr) strip->closeBuiltinEditorPopup(); break;
             case EditorKind::sfzLibrary:  if (strip != nullptr) strip->closeSfzLibrary(); break;
             case EditorKind::busEq:
                 if (panelOpen (e)) closePanel();
@@ -413,6 +421,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
                 break;
             case EditorKind::channelEq:
             case EditorKind::channelComp:
+            case EditorKind::channelUnit:
             case EditorKind::busComp:
             case EditorKind::masterEq:
             case EditorKind::masterComp:
@@ -586,6 +595,8 @@ console::EditorShell ConsoleView::makeEditorShell()
     shell.cover = [this] (console::EditorRef editor, float alpha) { coverFor (editor, alpha); };
     shell.uncover = [this] (console::EditorRef editor) { uncoverFor (editor); };
     shell.place = [this] (int width, int height) { return placeChild (width, height, true); };
+    shell.placePanel = [this] (int width, int height) { return placeChild (width, height, false); };
+    shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
     shell.returnFocus = [this] { restoreModalFocus(); };
     shell.alert = [] (const std::string& title, const std::string& message) { alerts::info (title, message); };
     return shell;
