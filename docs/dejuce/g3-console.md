@@ -206,8 +206,9 @@ follow.
 - MainComponent keeps calling `synchroniseBankStateForWidth` before it lays out
   the bank buttons.
 - Stage switches hide the window (`setEmbeddedVisible`) rather than close it.
-- Session load and template apply no longer rebuild the console. They call
-  `console.sessionReplaced()`, and the window survives.
+- Session load no longer rebuilds the console. It calls
+  `console.sessionReplaced()`, and the window survives. File > New from
+  template creates and loads a new session, so it takes the same path.
 - Fullscreen recreates the peer. The console reopens against the new peer
   through the parent latch and goes back to the bottom of the stack.
 - Shutdown closes the console window before the peer is torn down.
@@ -786,7 +787,7 @@ parallel, each chunk in its own files.
 
 | Chunk | Scope |
 |---|---|
-| I1 | Assembly in `ConsoleSurface`; wiring in `ConsoleView` and `MainComponent.cpp` (key handling, Escape loop, shutdown, session load, template apply, stage switch, track move) |
+| I1 | Assembly in `ConsoleSurface`; wiring in `ConsoleView` and `MainComponent.cpp` (key handling, Escape loop, shutdown, session load, stage switch, track move) |
 | T1, T2, T3 | `GuiScenarios.cpp`, in order: semantics and state readers; then pointer, menus, editors and handles; then `ScreenshotCapture.cpp` |
 | T4 | The real-input case, its drivers (RemoteDesktop and XTest), `linux.sh`, the maintainer guide |
 | T5 | Console bench mode, CPU and idle wake-up measurement, the budget row, a console idle case in `gui_panel_frames` |

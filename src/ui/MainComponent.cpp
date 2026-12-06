@@ -990,7 +990,7 @@ MainComponent::MainComponent()
         (void) doubleClickMs;
        #endif
     };
-    // consoleView is rebuilt on session load and template apply, so look it up per click.
+    // consoleView is rebuilt on session load, so look it up per click.
     tapeStrip->onTrackLabelClicked = [this] (int t) { if (consoleView != nullptr) consoleView->focusStrip (t); };
     tapeStrip->onTrackMoveDropped = [this] (const TrackMovePlan& plan, int dragged) { dropTrackMove (plan, dragged); };
     engine.onBeforeTracksMove = [this] (const TrackMovePlan& plan) { closeForTrackMove (plan); };
@@ -6550,10 +6550,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int topLevelMenuIndex,
         addAccel (kMenuFileNew, "New session...", 'N',
                   juce::ModifierKeys::commandModifier);
 
-        // New From Template submenu - drops opinionated track names /
-        // colours / modes onto the live session so the user is one
-        // arm-click from recording. Iterates the SessionTemplate enum so
-        // a new template appears here automatically.
+        // Iterates the SessionTemplate enum so a new template appears here
+        // automatically.
         juce::PopupMenu templates;
         for (int i = 0; i < (int) SessionTemplate::kCount; ++i)
             templates.addItem (kMenuFileTemplateBase + i,
@@ -6815,36 +6813,7 @@ void MainComponent::menuItemSelected (int menuItemID, int /*topLevelMenuIndex*/)
             if (menuItemID >= kMenuFileTemplateBase
                 && menuItemID < kMenuFileTemplateBase + (int) SessionTemplate::kCount)
             {
-                const auto tmpl = (SessionTemplate) (menuItemID - kMenuFileTemplateBase);
-                // Applying a template rewrites the current session in place -
-                // guard unsaved work first (mirrors New / Open).
-                guardSessionSwitchThen (
-                    "Save changes before applying a template?",
-                    "Your current session has unsaved changes. If you don't save, "
-                    "those changes are discarded when the template is applied.",
-                    [this, tmpl]
-                {
-                    if (consoleView != nullptr) consoleView->closeForSessionReplace();
-                    applyTemplate (session, tmpl);
-                    // Rebuild the console view so the new track names / colours
-                    // / modes propagate into existing strip components - the
-                    // simplest way to pick up name + colour + mode in one shot.
-                    consoleView.reset();
-                    consoleView = std::make_unique<ConsoleView> (session, engine);
-                    addAndMakeVisible (consoleView.get());
-                    consoleView->setOnStripFocusRequested ([this] (int t)
-                    {
-                        if (tapeStrip != nullptr) tapeStrip->setSelectedTrack (t);
-                    });
-                    consoleView->setStripsMixingMode (
-                        engine.getStage() == AudioEngine::Stage::Mixing);
-                    // Re-apply the compact/expanded strip mode the rebuilt view
-                    // would otherwise default away from (mirrors the ctor + load).
-                    consoleView->setStripsCompactMode (tapeStripExpanded);
-                    EmbeddedModal::raiseOpenModals();
-                    if (tapeStrip != nullptr) tapeStrip->repaint();
-                    resized();
-                });
+                newSessionPrompt ((SessionTemplate) (menuItemID - kMenuFileTemplateBase));
             }
             break;
     }

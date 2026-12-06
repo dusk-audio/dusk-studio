@@ -36,6 +36,10 @@ canonical source.
 - **Channel and master EQ.** Channel strips offer the Digital EQ type and
   open the corresponding Multi-Q 2 editor. The master program EQ uses
   Multi-Q 2's Tube core and opens its Tube editor.
+- **File > New from template starts a new session.** It asks to save
+  unsaved changes, then for a folder, and creates the session there with the
+  template's tracks, the way **New** in the Startup dialog does. The session
+  you had open is left alone.
 
 ### Fixed
 
