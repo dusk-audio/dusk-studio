@@ -62,7 +62,6 @@
 #include <optional>
 #include <string>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -74,19 +73,7 @@ namespace duskstudio
 {
 namespace
 {
-// The engine's plug-in loaders take the framework's file and string types.
-// Naming them through Session's own getter keeps this file free of the
-// framework header, the way the headless cases do it.
-using HostFile   = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
-using HostString = std::decay_t<decltype (std::declval<const Session&>()
-                                              .getSessionDirectory().getFullPathName())>;
-
-// The framework's slider, named through the fader helper that takes one.
-template <typename> struct FirstParameter;
-template <typename Result, typename Parameter, typename... Rest>
-struct FirstParameter<Result (*) (Parameter&, Rest...)> { using Type = Parameter; };
-using Knob = FirstParameter<decltype (&faderYForDb)>::Type;
-
+// The engine's plug-in loaders take JUCE's File and String.
 constexpr std::array kStripModuleEditors { console::EditorKind::channelEq, console::EditorKind::channelComp,
                                            console::EditorKind::channelSends };
 
@@ -98,9 +85,9 @@ struct ScenarioInputScope
     bool previous;
 };
 
-HostFile hostFile (const std::filesystem::path& path)
+juce::File hostFile (const std::filesystem::path& path)
 {
-    return HostFile (HostString::fromUTF8 (path.u8string().c_str()));
+    return juce::File (juce::String::fromUTF8 (path.u8string().c_str()));
 }
 
 const char* stageName (AudioEngine::Stage stage)
@@ -114,83 +101,81 @@ const char* stageName (AudioEngine::Stage stage)
     }
     return "unknown";
 }
-template <typename Owner, typename Key>
-bool dispatchKey (Owner& owner, bool (Owner::*handler) (const Key&),
+template <typename Owner>
+bool dispatchKey (Owner& owner, bool (Owner::*handler) (const juce::KeyPress&),
                   const std::string& description, char text)
 {
-    const auto key = Key::createFromDescription (HostString (description.c_str()));
-    return (owner.*handler) (Key (key.getKeyCode(), key.getModifiers(), text));
+    const juce::KeyPress key = juce::KeyPress::createFromDescription (juce::String (description.c_str()));
+    return (owner.*handler) (juce::KeyPress (key.getKeyCode(), key.getModifiers(), text));
 }
 
-template <typename Peer, typename Source, typename Point, typename Modifiers, typename... Rest>
-void dispatchMouseButton (Peer& peer, void (Peer::*handler) (Source, Point, Modifiers, Rest...),
-                          float x, float y, bool down, std::int64_t time, int modifiers = 0)
+void dispatchMouseButton (juce::ComponentPeer& peer, float x, float y, bool down, std::int64_t time,
+                          int modifiers = 0)
 {
-    const int flags = (down ? ((modifiers & 4) != 0 ? Modifiers::rightButtonModifier : Modifiers::leftButtonModifier) : 0)
-                    | ((modifiers & 1) != 0 ? Modifiers::shiftModifier : 0)
-                    | ((modifiers & 2) != 0 ? Modifiers::commandModifier : 0)
-                    | ((modifiers & 8) != 0 ? Modifiers::altModifier : 0);
-    const auto saved = Modifiers::currentModifiers;
-    Modifiers::currentModifiers = Modifiers (flags);
-    (peer.*handler) (Source::mouse, Point (x, y) * peer.getComponent().getDesktopScaleFactor(), Modifiers (flags),
-                    1.0f, 0.0f, time, {}, 0);
-    Modifiers::currentModifiers = saved;
+    const int flags = (down ? ((modifiers & 4) != 0 ? juce::ModifierKeys::rightButtonModifier
+                                                    : juce::ModifierKeys::leftButtonModifier) : 0)
+                    | ((modifiers & 1) != 0 ? juce::ModifierKeys::shiftModifier : 0)
+                    | ((modifiers & 2) != 0 ? juce::ModifierKeys::commandModifier : 0)
+                    | ((modifiers & 8) != 0 ? juce::ModifierKeys::altModifier : 0);
+    const juce::ModifierKeys saved = juce::ModifierKeys::currentModifiers;
+    juce::ModifierKeys::currentModifiers = juce::ModifierKeys (flags);
+    peer.handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse,
+                           juce::Point<float> (x, y) * peer.getComponent().getDesktopScaleFactor(),
+                           juce::ModifierKeys (flags), 1.0f, 0.0f, time, {}, 0);
+    juce::ModifierKeys::currentModifiers = saved;
 }
 
-template <typename Peer, typename Source, typename Point, typename Modifiers, typename... Rest,
-          typename Time, typename Wheel>
-void dispatchMouseWheel (Peer& peer, void (Peer::*mouse) (Source, Point, Modifiers, Rest...),
-                         void (Peer::*wheel) (Source, Point, Time, const Wheel&, int),
-                         float x, float y, float delta, bool command, bool shift, bool smooth, std::int64_t time)
+void dispatchMouseWheel (juce::ComponentPeer& peer, float x, float y, float delta, bool command, bool shift,
+                         bool smooth, std::int64_t time)
 {
-    const auto point = Point (x, y) * peer.getComponent().getDesktopScaleFactor();
-    const int flags = (command ? Modifiers::commandModifier : 0) | (shift ? Modifiers::shiftModifier : 0);
-    const auto saved = Modifiers::currentModifiers;
-    Modifiers::currentModifiers = Modifiers (flags);
-    (peer.*mouse) (Source::mouse, point, Modifiers (flags), 1.0f, 0.0f, time, {}, 0);
-    (peer.*wheel) (Source::mouse, point, static_cast<Time> (time), Wheel { 0.0f, delta, false, smooth, false }, 0);
-    Modifiers::currentModifiers = saved;
+    const juce::Point<float> point = juce::Point<float> (x, y) * peer.getComponent().getDesktopScaleFactor();
+    const int flags = (command ? juce::ModifierKeys::commandModifier : 0)
+                    | (shift ? juce::ModifierKeys::shiftModifier : 0);
+    const juce::ModifierKeys saved = juce::ModifierKeys::currentModifiers;
+    juce::ModifierKeys::currentModifiers = juce::ModifierKeys (flags);
+    peer.handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, point, juce::ModifierKeys (flags),
+                           1.0f, 0.0f, time, {}, 0);
+    peer.handleMouseWheel (juce::MouseInputSource::InputSourceType::mouse, point, time,
+                           juce::MouseWheelDetails { 0.0f, delta, false, smooth, false }, 0);
+    juce::ModifierKeys::currentModifiers = saved;
 }
 
-template <typename Component, typename Files>
-bool dispatchFileDrop (Component& component, void (Component::*handler) (const Files&, int, int),
-                       const std::vector<std::filesystem::path>& files, int x, int y)
+juce::StringArray dropNames (const std::vector<std::filesystem::path>& files)
 {
-    Files names;
-    for (const auto& path : files) names.add (HostString::fromUTF8 (path.u8string().c_str()));
-    if (! component.isInterestedInFileDrag (names)) return false;
-    component.fileDragEnter (names, x, y);
-    (component.*handler) (names, x, y);
+    juce::StringArray names;
+    for (const auto& path : files) names.add (juce::String::fromUTF8 (path.u8string().c_str()));
+    return names;
+}
+
+bool dispatchFileDrop (TapeStrip& tape, const std::vector<std::filesystem::path>& files, int x, int y)
+{
+    const juce::StringArray names = dropNames (files);
+    if (! tape.isInterestedInFileDrag (names)) return false;
+    tape.fileDragEnter (names, x, y);
+    tape.filesDropped (names, x, y);
     return true;
 }
 
 // Enters the drag, reads what it shows, and leaves without dropping.
-template <typename Component, typename Files, typename Read>
-auto dispatchFileHover (Component& component, void (Component::*leave) (const Files&),
-                        const std::vector<std::filesystem::path>& files, int x, int y, Read read)
+template <typename Read>
+auto dispatchFileHover (TapeStrip& tape, const std::vector<std::filesystem::path>& files, int x, int y, Read read)
 {
-    Files names;
-    for (const auto& path : files) names.add (HostString::fromUTF8 (path.u8string().c_str()));
-    component.fileDragEnter (names, x, y);
+    const juce::StringArray names = dropNames (files);
+    tape.fileDragEnter (names, x, y);
     const auto shown = read();
-    (component.*leave) (names);
+    tape.fileDragExit (names);
     return shown;
 }
 
 // Enters the drag and leaves the files held there, until dispatchFileLeave.
-template <typename Component, typename Files>
-void dispatchFileHold (Component& component, void (Component::*enter) (const Files&, int, int),
-                       const std::vector<std::filesystem::path>& files, int x, int y)
+void dispatchFileHold (TapeStrip& tape, const std::vector<std::filesystem::path>& files, int x, int y)
 {
-    Files names;
-    for (const auto& path : files) names.add (HostString::fromUTF8 (path.u8string().c_str()));
-    (component.*enter) (names, x, y);
+    tape.fileDragEnter (dropNames (files), x, y);
 }
 
-template <typename Component, typename Files>
-void dispatchFileLeave (Component& component, void (Component::*leave) (const Files&))
+void dispatchFileLeave (TapeStrip& tape)
 {
-    (component.*leave) (Files {});
+    tape.fileDragExit (juce::StringArray {});
 }
 
 #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -240,7 +225,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
        #if DUSKSTUDIO_HAS_NATIVE_CLAP
         const ProcessGate gate (owner.engine);
         return owner.engine.getChannelStrip (index)
-            .loadNativeClap (hostFile (file), errorOut, HostString (pluginId.c_str()));
+            .loadNativeClap (hostFile (file), errorOut, juce::String (pluginId.c_str()));
        #else
         (void) file; (void) pluginId;
         errorOut = "built without native CLAP hosting";
@@ -254,7 +239,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
        #if DUSKSTUDIO_HAS_NATIVE_LV2
         const ProcessGate gate (owner.engine);
         return owner.engine.getChannelStrip (index)
-            .loadNativeLv2 (hostFile (file), errorOut, HostString (pluginId.c_str()));
+            .loadNativeLv2 (hostFile (file), errorOut, juce::String (pluginId.c_str()));
        #else
         (void) file; (void) pluginId;
         errorOut = "built without native LV2 hosting";
@@ -268,7 +253,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
        #if DUSKSTUDIO_HAS_NATIVE_VST3
         const ProcessGate gate (owner.engine);
         return owner.engine.getChannelStrip (index)
-            .loadNativeVst3 (hostFile (file), errorOut, HostString (pluginId.c_str()));
+            .loadNativeVst3 (hostFile (file), errorOut, juce::String (pluginId.c_str()));
        #else
         (void) file; (void) pluginId;
         errorOut = "built without native VST3 hosting";
@@ -712,7 +697,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             launch.consoleBank = owner.consoleView->getBank();
             launch.consoleFocus = owner.consoleView->getFocusedStrip();
         }
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
         {
             const auto bounds = peer->getBounds();
             launch.window = { bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight() };
@@ -844,7 +829,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool pressEscapeThroughDisplayServer() override
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         return peer != nullptr
             && platform::sendEscapeThroughDisplayServer (reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()));
     }
@@ -1072,16 +1057,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             && owner.pianoRollWindow->hasKeyboardForScenario())
             return owner.pianoRollWindow->inputForScenario (description);
        #endif
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
-        const bool handled = dispatchKey (*peer, &Peer::handleKeyPress, description, text);
+        const bool handled = dispatchKey (*peer, &juce::ComponentPeer::handleKeyPress, description, text);
         expectAudioEditorShellKey();
         return handled;
     }
     void releasePeerKey() override
     {
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
             peer->handleKeyUpOrDown (false);
     }
     std::function<void()> unfocusWindow() override
@@ -1093,12 +1077,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool pointerAt (float x, float y, bool down, int modifiers = 0)
     {
         const ScenarioInputScope input (owner.guiScenarioPointerInput);
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, x, y, down, time, modifiers);
+        dispatchMouseButton (*peer, x, y, down, time, modifiers);
         return true;
     }
     bool pianoPointer (float x, float y, bool down, int modifiers = 0)
@@ -1167,14 +1150,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool tapeWheel (float fraction, float delta, bool command, bool shift) override
     {
         auto* tape = owner.tapeStrip.get();
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (tape == nullptr || peer == nullptr || ! tape->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (tape, tape->rulerPointForScenario (fraction)).toFloat();
-        using Peer = std::remove_pointer_t<decltype (peer)>;
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
-        dispatchMouseWheel (*peer, &Peer::handleMouseEvent, &Peer::handleMouseWheel,
-                            point.x, point.y, delta, command, shift, false, time);
+        dispatchMouseWheel (*peer, point.x, point.y, delta, command, shift, false, time);
         return true;
     }
     bool tapeRulerPointer (float fraction, bool down, bool shift) override
@@ -1194,7 +1175,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (tape == nullptr || ! tape->isShowing()) return false;
         const auto point = tape->dropPointForScenario (track);
         if (! tape->getLocalBounds().contains (point)) return false;
-        return dispatchFileDrop (*tape, &TapeStrip::filesDropped, files, point.x, point.y);
+        return dispatchFileDrop (*tape, files, point.x, point.y);
     }
     std::vector<int> tapeDropHover (int track, const std::vector<std::filesystem::path>& files) override
     {
@@ -1202,7 +1183,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (tape == nullptr || ! tape->isShowing()) return {};
         const auto point = tape->dropPointForScenario (track);
         if (! tape->getLocalBounds().contains (point)) return {};
-        const int line = dispatchFileHover (*tape, &TapeStrip::fileDragExit, files, point.x, point.y,
+        const int line = dispatchFileHover (*tape, files, point.x, point.y,
                                             [tape] { return tape->dropLineXForScenario(); });
         return { line, point.x };
     }
@@ -1212,7 +1193,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (tape == nullptr || ! tape->isShowing()) return {};
         const auto point = tape->dropPointForScenario (track);
         if (! tape->getLocalBounds().contains (point)) return {};
-        dispatchFileHold (*tape, &TapeStrip::fileDragEnter, files, point.x, point.y);
+        dispatchFileHold (*tape, files, point.x, point.y);
         return { tape->dropLineXForScenario(), point.x };
     }
     int tapeDropLine() const override
@@ -1221,7 +1202,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     void tapeDropLeave() override
     {
-        if (owner.tapeStrip != nullptr) dispatchFileLeave (*owner.tapeStrip, &TapeStrip::fileDragExit);
+        if (owner.tapeStrip != nullptr) dispatchFileLeave (*owner.tapeStrip);
     }
     int tapePaints() const override
     {
@@ -1542,23 +1523,20 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickFileBrowserControl (bool path) override
     {
-        return clickFileBrowserChild ([path] (const auto& child)
+        return clickFileBrowserChild ([path] (const juce::Component& child)
         { return path ? child.getName() == "path" : child.getTitle() == "Files"; }, true);
     }
     bool clickFileBrowserUp() override
     {
-        return clickFileBrowserChild ([] (const auto& child) { return child.getName() == "up"; }, false);
+        return clickFileBrowserChild ([] (const juce::Component& child) { return child.getName() == "up"; }, false);
     }
     bool clickFileBrowserFileField() override
     {
-        using Editor = std::remove_pointer_t<decltype (owner.statusLabel.getCurrentTextEditor())>;
-        return clickFileBrowserChild ([] (const auto& child) { return dynamic_cast<const Editor*> (&child) != nullptr; },
-                                      false);
+        return clickFileBrowserChild ([] (const juce::Component& child)
+                                      { return dynamic_cast<const juce::TextEditor*> (&child) != nullptr; }, false);
     }
     std::string fileBrowserFocus() const override
     {
-        using Editor = std::remove_pointer_t<decltype (owner.statusLabel.getCurrentTextEditor())>;
-        using Button = std::remove_pointer_t<decltype (&owner.recordingStageBtn)>;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || stack.back()->getBody() == nullptr) return {};
         for (auto* child : stack.back()->getBody()->getChildren())
@@ -1570,10 +1548,10 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 if (inner->getName() == "path") return "path";
                 if (inner->getName() == "up") return "up";
                 if (inner->getTitle() == "Files") return "Files";
-                if (dynamic_cast<const Editor*> (inner) != nullptr) return "file";
+                if (dynamic_cast<const juce::TextEditor*> (inner) != nullptr) return "file";
                 return "other";
             }
-            if (const auto* button = dynamic_cast<const Button*> (child))
+            if (const auto* button = dynamic_cast<const juce::TextButton*> (child))
                 return button->getButtonText().toStdString();
             return "other";
         }
@@ -1596,13 +1574,13 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return false;
     }
     // The newest modal's showing, enabled button reading `label`, or null.
-    auto* modalButtonLabelled (const std::string& label) const
+    juce::TextButton* modalButtonLabelled (const std::string& label) const
     {
-        decltype (owner.recordingStageBtn)* found = nullptr;
+        juce::TextButton* found = nullptr;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || stack.back()->getBody() == nullptr) return found;
         for (auto* child : stack.back()->getBody()->getChildren())
-            if (auto* button = dynamic_cast<decltype (found)> (child);
+            if (auto* button = dynamic_cast<juce::TextButton*> (child);
                 button != nullptr && button->isShowing() && button->isEnabled()
                 && button->getButtonText().toStdString() == label)
                 return button;
@@ -1764,19 +1742,19 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto& toggle = owner.transportBar->midiMergeButtonForScenario();
         if (! toggle.isShowing()) return { "the toggle is not showing" };
         std::vector<std::string> found;
-        const auto name = [] (const auto& button)
+        const auto name = [] (const juce::TextButton& button)
         {
             const auto text = button.getButtonText().toStdString();
             return "\"" + (text.empty() ? button.getName().toStdString() : text) + "\"";
         };
         const auto area = owner.getLocalArea (&toggle, toggle.getLocalBounds());
-        const auto overlaps = [this, &found, &name, area] (const auto& button)
+        const auto overlaps = [this, &found, &name, area] (const juce::TextButton& button)
         {
             if (button.isShowing() && owner.getLocalArea (&button, button.getLocalBounds()).intersects (area))
                 found.push_back ("the " + name (button) + " button is laid over it");
         };
         for (const auto& bank : owner.bankButtons) overlaps (*bank);
-        for (const auto* button : { &owner.hdrSnapBtn, &owner.hdrSnapResBtn, &owner.hdrZoomOutBtn,
+        for (const juce::TextButton* button : { &owner.hdrSnapBtn, &owner.hdrSnapResBtn, &owner.hdrZoomOutBtn,
                                     &owner.hdrZoomInBtn, &owner.hdrZoomFitBtn, &owner.hdrChaseBtn,
                                     &owner.recordingStageBtn, &owner.mixingStageBtn,
                                     &owner.masteringStageBtn, &owner.auxStageBtn })
@@ -1786,7 +1764,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto* shown = top->getComponentAt (centre);
         if (shown != &toggle)
         {
-            const auto* button = dynamic_cast<const decltype (owner.hdrChaseBtn)*> (shown);
+            const auto* button = dynamic_cast<const juce::TextButton*> (shown);
             found.push_back ("a click on its centre lands on "
                              + (shown == nullptr ? std::string ("nothing")
                                 : button != nullptr ? "the " + name (*button) + " button"
@@ -1806,11 +1784,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::array<int, 4> midiMergeControls() const override
     {
         std::array<int, 4> states { -1, -1, -1, -1 };
-        const auto inspect = [&states, this] (const auto* parent, std::size_t offset, int minimumWidth)
+        const auto inspect = [&states, this] (const juce::Component* parent, std::size_t offset, int minimumWidth)
         {
             if (parent == nullptr) return;
             for (const auto* child : parent->getChildren())
-                if (const auto* button = dynamic_cast<const decltype (owner.hdrChaseBtn)*> (child);
+                if (const auto* button = dynamic_cast<const juce::TextButton*> (child);
                     button != nullptr && button->getButtonText() == "MIDI Merge")
                 {
                     if (! button->isShowing() || button->getWidth() < minimumWidth
@@ -2465,7 +2443,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         if (panel == "main")
         {
-            auto* peer = owner.getTopLevelComponent() != nullptr ? owner.getTopLevelComponent()->getPeer() : nullptr;
+            juce::ComponentPeer* peer = owner.getTopLevelComponent() != nullptr
+                                      ? owner.getTopLevelComponent()->getPeer() : nullptr;
             return peer != nullptr && ! nativeWaylandWindow()
                 && platform::captureNativeWindowToPpm (reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()),
                                                        path.u8string());
@@ -2485,7 +2464,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::vector<int> mainWindowBounds() const override
     {
         const auto* window = owner.getTopLevelComponent();
-        const auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        const juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         if (peer == nullptr) return {};
         const auto bounds = peer->getBounds();
         return { bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(), peer->isFullScreen() ? 1 : 0 };
@@ -2498,7 +2477,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void restoreMainWindowBounds (const std::vector<int>& saved) override
     {
         auto* window = owner.getTopLevelComponent();
-        auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         if (peer == nullptr || saved.size() != 5) return;
         auto bounds = peer->getBounds();
         bounds.setPosition (saved[0], saved[1]);
@@ -2508,7 +2487,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::vector<int> mainWindowSize() const override
     {
         auto* window = owner.getTopLevelComponent();
-        auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         auto* limits = peer != nullptr ? peer->getConstrainer() : nullptr;
         if (limits == nullptr) return {};
         return { window->getWidth(), window->getHeight(), limits->getMinimumWidth(), limits->getMinimumHeight() };
@@ -2516,7 +2495,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool resizeMainWindow (int width, int height) override
     {
         auto* window = owner.getTopLevelComponent();
-        auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         if (peer == nullptr) return false;
        #if defined (_WIN32)
         const auto position = peer->getBounds().getPosition();
@@ -2533,7 +2512,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool setMainWindowMinimumWidth (int width) override
     {
         auto* window = owner.getTopLevelComponent();
-        auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         auto* limits = peer != nullptr ? peer->getConstrainer() : nullptr;
         if (limits == nullptr) return false;
         limits->setMinimumWidth (std::max (1, width));
@@ -2920,7 +2899,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool stripCompPoint (StripKind kind, int index, const std::string& control, float& x, float& y)
     {
         auto* console = owner.consoleView.get();
-        const auto centre = [this, &x, &y] (auto* strip, auto area)
+        const auto centre = [this, &x, &y] (const juce::Component* strip, juce::Rectangle<int> area)
         {
             if (area.isEmpty()) return false;
             const auto at = owner.getTopLevelComponent()->getLocalPoint (strip, area.getCentre()).toFloat();
@@ -2992,7 +2971,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool windowDimmed() const override
     {
-        const auto dimmed = [] (const auto& parent)
+        const auto dimmed = [] (const juce::Component& parent)
         {
             for (const auto* child : parent.getChildren())
                 if (dynamic_cast<const DimOverlay*> (child) != nullptr && child->isVisible())
@@ -3084,7 +3063,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (stack.empty() || stack.back()->getBody() == nullptr) return false;
         for (auto* container : stack.back()->getBody()->getChildren())
             for (auto* child : container->getChildren())
-                if (auto* editor = dynamic_cast<decltype (owner.statusLabel.getCurrentTextEditor())> (child);
+                if (auto* editor = dynamic_cast<juce::TextEditor*> (child);
                     editor != nullptr && editor->isShowing() && ! editor->isReadOnly())
                 {
                     const auto point = owner.getTopLevelComponent()->getLocalPoint (
@@ -3194,7 +3173,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #if defined (__linux__)
         if (nativeWaylandWindow()) return rest;
         auto* top = owner.getTopLevelComponent();
-        auto* peer = top != nullptr ? top->getPeer() : nullptr;
+        juce::ComponentPeer* peer = top != nullptr ? top->getPeer() : nullptr;
         rest.status = MeterRest::Status::notShown;
         if (peer == nullptr || top->getWidth() <= 0) return rest;
 
@@ -3300,14 +3279,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool canEmbedPluginEditors() const override
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         return peer != nullptr && peer->getNativeHandle() != nullptr
             && platform::hasUsableDisplay();
     }
 
     bool nativeWaylandWindow() const override
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         return peer != nullptr && platform::describeEmbeddedParent (
             reinterpret_cast<std::uintptr_t> (peer->getNativeHandle())).backend
                 == platform::NativeEmbeddedParent::Backend::wayland;
@@ -3319,7 +3298,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || ! nativeWaylandWindow()) return false;
         auto* body = stack.back()->getBody();
-        auto* peer = body != nullptr ? body->getPeer() : nullptr;
+        juce::ComponentPeer* peer = body != nullptr ? body->getPeer() : nullptr;
         return peer != nullptr && peer != owner.getPeer() && stack.back()->hasSeparatePeer()
             && platform::describeEmbeddedParent (
                 reinterpret_cast<std::uintptr_t> (peer->getNativeHandle())).backend
@@ -3331,7 +3310,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     std::uint64_t windowFramesPainted() const override
     {
-        const auto* peer = owner.getPeer();
+        const juce::ComponentPeer* peer = owner.getPeer();
         return peer != nullptr ? (std::uint64_t) peer->getNumFramesPainted() : 0;
     }
     bool hoverForTooltip (bool withTip) override
@@ -3601,7 +3580,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     void raiseAlert (const std::string& title, const std::string& message) override
     {
-        showDuskAlert (owner, HostString::fromUTF8 (title.c_str()), HostString::fromUTF8 (message.c_str()));
+        showDuskAlert (owner, juce::String::fromUTF8 (title.c_str()), juce::String::fromUTF8 (message.c_str()));
     }
 
     void autosaveTick() override { owner.writeAutosave(); }
@@ -3661,7 +3640,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (stack.empty() || stack.back()->getBody() == nullptr) return false;
         for (auto* child : stack.back()->getBody()->getChildren())
             if (auto* handler = child->getAccessibilityHandler(); handler != nullptr && child->isShowing()
-                && handler->getRole() == decltype (handler->getRole())::editableText)
+                && handler->getRole() == juce::AccessibilityRole::editableText)
             {
                 const auto point = owner.getTopLevelComponent()->getLocalPoint (child, child->getLocalBounds().getCentre()).toFloat();
                 return clickAt (point.x, point.y, 1);
@@ -3686,10 +3665,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool fullScreen() const override
     { return owner.getPeer() != nullptr && owner.getPeer()->isFullScreen(); }
 
-    using Component = std::remove_pointer_t<decltype (std::declval<MainComponent&>().getChildComponent (0))>;
     // With the native console up, the JUCE strips stay behind it, hidden: a title
     // found there is not on screen, so the walk leaves them out.
-    Component* findTitledControl (Component& root, const std::string& title)
+    juce::Component* findTitledControl (juce::Component& root, const std::string& title)
     {
         if (nativeConsoleActive() && &root == owner.consoleView.get()) return nullptr;
         if (root.getTitle().toStdString() == title) return &root;
@@ -3884,7 +3862,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         auto* handler = control != nullptr ? control->getAccessibilityHandler() : nullptr;
         auto* valueInterface = handler != nullptr ? handler->getValueInterface() : nullptr;
         if (valueInterface == nullptr || valueInterface->isReadOnly()) return false;
-        valueInterface->setValueAsString (HostString (value.c_str()));
+        valueInterface->setValueAsString (juce::String (value.c_str()));
         return true;
     }
 
@@ -3893,18 +3871,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         // A native console knob draws its value text under it.
         if (const auto node = consoleNode (title))
             return node->role == console::Role::slider ? node->valueText : std::string ("<no value box>");
-        using ValueBox = std::remove_reference_t<decltype (owner.statusLabel)>;
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
         if (control == nullptr) return "<missing>";
         for (auto* child : control->getChildren())
-            if (auto* box = dynamic_cast<ValueBox*> (child))
+            if (auto* box = dynamic_cast<juce::Label*> (child))
                 return box->getText().toStdString();
         return "<no value box>";
     }
 
-    Knob* findTitledKnob (const std::string& title)
+    juce::Slider* findTitledKnob (const std::string& title)
     {
-        return dynamic_cast<Knob*> (findTitledControl (*owner.getTopLevelComponent(), title));
+        return dynamic_cast<juce::Slider*> (findTitledControl (*owner.getTopLevelComponent(), title));
     }
 
     std::optional<double> knobTravelPosition (const std::string& title) override
@@ -3993,15 +3970,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickWith (float x, float y, int count, int modifiers)
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
         for (int click = 0; click < count; ++click)
         {
-            dispatchMouseButton (*peer, &Peer::handleMouseEvent, x, y, true, time + click * 40, modifiers);
-            dispatchMouseButton (*peer, &Peer::handleMouseEvent, x, y, false, time + click * 40 + 20, modifiers);
+            dispatchMouseButton (*peer, x, y, true, time + click * 40, modifiers);
+            dispatchMouseButton (*peer, x, y, false, time + click * 40 + 20, modifiers);
         }
         return true;
     }
@@ -4039,7 +4015,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 && clickConsoleControl ("bus." + std::to_string (index) + "." + control + ".editor", clicks, right);
         if (nativeConsoleActive() && kind == StripKind::Master && control == "comp")
             return index == 0 && clickConsoleControl ("master.comp.editor", clicks, right);
-        const auto click = [this, clicks, right] (auto* component, auto point)
+        const auto click = [this, clicks, right] (const juce::Component* component, juce::Point<int> point)
         {
             if (component == nullptr || ! component->isShowing()) return false;
             const auto at = owner.getTopLevelComponent()->getLocalPoint (component, point).toFloat();
@@ -4246,8 +4222,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     // A point in the tape strip's name column, in window coordinates, when it
     // is on screen below the ruler.
-    template <typename LocalPoint>
-    bool tapeNameColumnPoint (LocalPoint point, float& x, float& y) const
+    bool tapeNameColumnPoint (juce::Point<int> point, float& x, float& y) const
     {
         auto* tape = owner.tapeStrip.get();
         if (tape == nullptr || ! tape->isShowing()
@@ -4259,10 +4234,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool tapePointer (float x, float y, bool down, std::int64_t time)
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, x, y, down, time);
+        dispatchMouseButton (*peer, x, y, down, time);
         return true;
     }
     static std::int64_t pointerTime()
@@ -4325,14 +4299,13 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool dragAt (float startX, float startY, float endX, float endY)
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, startX, startY, true, time);
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, endX, endY, true, time + 40);
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, endX, endY, false, time + 80);
+        dispatchMouseButton (*peer, startX, startY, true, time);
+        dispatchMouseButton (*peer, endX, endY, true, time + 40);
+        dispatchMouseButton (*peer, endX, endY, false, time + 80);
         return true;
     }
 
@@ -4872,7 +4845,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             lines.push_back ("ui scale is " + std::to_string (uiScale())
                              + ", launched " + std::to_string (launch.uiScale));
 
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
         {
             if (peer->isFullScreen()) lines.push_back ("window is full screen");
             const auto bounds = peer->getBounds();
@@ -4896,7 +4869,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         // A focused native child can make the peer report focus until teardown
         // leaves the keyboard at the pointer root. Transfer it to the parent first.
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
             platform::bringWindowToFront (*peer);
 
         auto& stack = EmbeddedModal::activeModalStack();
@@ -4978,9 +4951,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
         // Leaving full screen can recreate the peer, so it is fetched again
         // before the launch bounds go back.
-        if (auto* peer = owner.getPeer(); peer != nullptr && peer->isFullScreen())
+        if (juce::ComponentPeer* peer = owner.getPeer(); peer != nullptr && peer->isFullScreen())
             owner.toggleFullScreen();
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
         {
             auto bounds = peer->getBounds();
             bounds.setBounds (launch.window[0], launch.window[1], launch.window[2], launch.window[3]);
@@ -5093,7 +5066,7 @@ void MainComponent::runGuiScenarios (std::string spec)
     // Injected input is dispatched through the window, and on macOS a window that
     // is not the active app's frontmost one has no keyboard focus and loses
     // clicks to whatever covers it.
-    if (auto* peer = getPeer())
+    if (juce::ComponentPeer* peer = getPeer())
         platform::bringWindowToFront (*peer);
 
     run.reset (new GuiRun);
