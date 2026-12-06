@@ -161,10 +161,15 @@ bool writePpm (const std::string& path, int width, int height,
     std::FILE* const file = std::fopen (path.c_str(), "wb");
     if (file == nullptr)
         return false;
-    std::fprintf (file, "P6\n%d %d\n255\n", width, height);
-    const bool ok = std::fwrite (rgb.data(), 1, rgb.size(), file) == rgb.size();
-    std::fclose (file);
-    return ok;
+    const bool wrote = std::fprintf (file, "P6\n%d %d\n255\n", width, height) > 0
+                    && std::fwrite (rgb.data(), 1, rgb.size(), file) == rgb.size();
+    const bool closed = std::fclose (file) == 0;
+    if (! wrote || ! closed)
+    {
+        std::remove (path.c_str());
+        return false;
+    }
+    return true;
 }
 
 std::filesystem::path firstFrameMarkerPath (const std::string& logTag)
