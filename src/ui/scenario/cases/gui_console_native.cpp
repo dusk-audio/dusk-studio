@@ -516,6 +516,11 @@ std::optional<ScenarioResult> runNativeConsoleStageSwitch (GuiHost& host, Scenar
     keepStage (host, ctx);
     host.switchToStage (GuiHost::Stage::Recording);
     ctx.cleanup ([&host] { host.closeStripModuleEditors (kStripIndex); });
+    auto& track = ctx.session().track (kStripIndex);
+    auto& mute = track.strip.mute;
+    ctx.keep (mute);
+    ctx.keep (track.automationMode);
+    track.automationMode.store (static_cast<int> (AutomationMode::Off), std::memory_order_relaxed);
     const console::EditorRef eq { console::EditorKind::channelEq, kStripIndex };
     const auto consoleUp = [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; };
 
@@ -531,11 +536,16 @@ std::optional<ScenarioResult> runNativeConsoleStageSwitch (GuiHost& host, Scenar
             host.switchToStage (stage);
             ctx.expect (host.panelShown ("console") != 1, "the console stayed up over the " + named + " stage");
         }, [&host, eq] { return host.consoleEditorOpen (eq); }, "the channel EQ did not open from the console" });
-        steps->push_back ({ 300, [&host, &ctx]
+        steps->push_back ({ 300, [&host, &ctx, &mute]
         {
+            const bool muted = mute.load (std::memory_order_relaxed);
+            ctx.expect (! host.consoleAccessibleAction ("track.0.mute", "press")
+                        && mute.load (std::memory_order_relaxed) == muted,
+                        "an accessibility action changed mute with the console hidden");
             host.switchToStage (GuiHost::Stage::Recording);
             ctx.expect (host.panelShown ("console") == 1, "the console did not come back with the RECORDING stage");
-        }, [&host, eq, stage] { return host.stageViewMatches (stage) && ! host.consoleEditorOpen (eq); },
+        }, [&host, eq, stage] { return host.stageViewMatches (stage) && ! host.consoleEditorOpen (eq)
+            && host.consoleCover() <= 0.0f; },
            "the " + named + " stage did not come up without the channel EQ" });
         steps->push_back ({ 300, [&host, &ctx, eq, named]
         {

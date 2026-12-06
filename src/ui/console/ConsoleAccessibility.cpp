@@ -187,9 +187,9 @@ void ConsoleAccessibility::hideScrollBar()
 
 bool ConsoleAccessibility::block()
 {
-    const bool covered = shell.coverDim && shell.coverDim() > 0.0f;
-    producer.setBlocked (covered);
-    return covered;
+    const bool blocked = (windowShown && ! windowShown()) || (shell.coverDim && shell.coverDim() > 0.0f);
+    producer.setBlocked (blocked);
+    return blocked;
 }
 
 std::string ConsoleAccessibility::focusedNode() const
@@ -254,12 +254,12 @@ void ConsoleAccessibility::refresh (bool force)
 a11y::ActionResult ConsoleAccessibility::perform (const std::string& id, std::uint64_t generation,
                                                   a11y::Action action, double value, const std::string& text)
 {
-    const bool covered = block();
+    const bool blocked = block();
     if (id == kScrollBarId)
     {
         if (generation != producer.generation()) return a11y::ActionResult::staleGeneration;
         if (scrollBar.id.empty() || ! scrollTo) return a11y::ActionResult::unknownNode;
-        if (covered || (windowShown && ! windowShown())) return a11y::ActionResult::blocked;
+        if (blocked) return a11y::ActionResult::blocked;
         if (! a11y::offers (scrollBar.actions, action)) return a11y::ActionResult::unsupported;
         if (action == a11y::Action::increment) value = scrollBar.value + scrollBar.step;
         if (action == a11y::Action::decrement) value = scrollBar.value - scrollBar.step;
