@@ -1,5 +1,7 @@
 #pragma once
 
+#include <juce_graphics/juce_graphics.h>
+
 #include "../NativeRasterShell.h"
 #include "../../engine/audiofile/WaveformPeaks.h"
 #include "../../foundation/Decibels.h"
@@ -102,7 +104,7 @@ public:
         deferredFiles = 0;
     }
 
-    void audio (void* target, int track, int index, const AudioRegion& region, const Box& box)
+    void audio (juce::Graphics& g, int track, int index, const AudioRegion& region, const Box& box)
     {
         if (box.width <= 0 || box.height <= 0 || region.lengthInSamples <= 0)
             return;
@@ -114,7 +116,7 @@ public:
         const auto key = std::make_tuple (box.width, box.height, box.firstColumn, box.fullWidth,
                                          region.sourceOffset, region.lengthInSamples, file->id,
                                          std::uint64_t { 0 }, gain, region.muted);
-        draw (target, { track, index, false }, box, key, [&] (Tile& tile)
+        draw (g, { track, index, false }, box, key, [&] (Tile& tile)
         {
             const dusk::audio::WaveformDetails::Window window {
                 region.sourceOffset, region.lengthInSamples, box.fullWidth, box.firstColumn, box.width
@@ -153,7 +155,7 @@ public:
         });
     }
 
-    void midi (void* target, int track, int index, const MidiRegion& region, const Box& box,
+    void midi (juce::Graphics& g, int track, int index, const MidiRegion& region, const Box& box,
                const Session& session, std::uint64_t generation)
     {
         if (box.width <= 0 || box.height <= 0 || region.notes.empty()
@@ -162,7 +164,7 @@ public:
         const auto key = std::make_tuple (box.width, box.height, box.firstColumn, box.fullWidth,
                                          region.timelineStart, region.lengthInSamples, generation,
                                          clockRevision, 0.0f, region.muted);
-        draw (target, { track, index, true }, box, key, [&] (Tile& tile)
+        draw (g, { track, index, true }, box, key, [&] (Tile& tile)
         {
             const auto start = region.timelineStart;
             const auto startTick = session.samplesToTicks (start, lastRate);
@@ -347,7 +349,7 @@ private:
     }
 
     template <typename Paint>
-    void draw (void* target, Slot slot, const Box& box, const RasterKey& key, const Paint& paint)
+    void draw (juce::Graphics& g, Slot slot, const Box& box, const RasterKey& key, const Paint& paint)
     {
         const auto bytes = static_cast<std::size_t> (box.width) * static_cast<std::size_t> (box.height) * 4u;
         if (bytes > kRasterBudget)
@@ -379,7 +381,7 @@ private:
             totalRasterBytes += bytes;
         }
         at->second.used = frame;
-        shell::paintRaster (target, *at->second.image, static_cast<float> (box.x), static_cast<float> (box.y),
+        shell::paintRaster (&g, *at->second.image, static_cast<float> (box.x), static_cast<float> (box.y),
                             static_cast<float> (box.width), static_cast<float> (box.height));
     }
 

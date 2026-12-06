@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
-#include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <utility>
 
@@ -85,9 +85,13 @@ public:
         ImVec2 min, max;
         if (control.rfind ("at:", 0) == 0)
         {
-            float x = 0.0f, y = 0.0f;
-            if (drawnScale <= 0.0f || std::sscanf (control.c_str() + 3, "%f,%f", &x, &y) != 2)
+            if (drawnScale <= 0.0f)
                 return false;
+            char* end = nullptr;
+            const float x = std::strtof (control.c_str() + 3, &end);
+            if (end == nullptr || *end != ',')
+                return false;
+            const float y = std::strtof (end + 1, nullptr);
             point = ImVec2 (drawnOrigin.x + static_cast<float> (laid.width) * x * drawnScale,
                             drawnOrigin.y + static_cast<float> (laid.height) * y * drawnScale);
             return true;

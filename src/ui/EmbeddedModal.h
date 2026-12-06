@@ -120,8 +120,7 @@ public:
     // The filter for the console's own module editors.
     struct EveryEditorButConsole
     {
-        template <typename Editor>
-        bool operator() (const Editor& editor) const
+        bool operator() (const juce::Component& editor) const
         {
             return ! (bool) editor.getProperties().getWithDefault (kConsoleSurfaceTag, false);
         }

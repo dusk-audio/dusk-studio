@@ -2,6 +2,7 @@
 
 #include "Alerts.h"
 #include "FileBrowser.h"
+#include "NativeEmbeddedParent.h"
 #include "SaveTargetChecks.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/BounceEngine.h"
@@ -949,8 +950,10 @@ void MasteringView::timerCallback()
     if (std::exchange (catchUpTick, false))
         startTimerHz (30);
     // The window losing the keyboard is the user leaving it, where a native child's own
-    // focus is not: a window manager moves that on a press inside the child.
-    const bool focused = shell.windowFocused && shell.windowFocused();
+    // focus is not: a window manager moves that on a press inside the child, and a
+    // panel takes it when its list opens.
+    const bool focused = (shell.windowFocused && shell.windowFocused())
+                      || (shell.nativeParent && platform::keyboardFocusInNativeChild (shell.nativeParent()));
     if (windowFocused && ! focused)
         closePanelLists();
     windowFocused = focused;

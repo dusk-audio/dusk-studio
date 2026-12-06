@@ -523,7 +523,7 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
         return writer && writer->write (channels, 2, kMixFrames) && writer->flush();
     };
     if (! writeMix()) return ScenarioResult::fail ("could not write the mix");
-    session.mastering().sourceFile = decltype (session.mastering().sourceFile) (mix.u8string().c_str());
+    session.mastering().sourceFile = juce::File (mix.u8string().c_str());
     session.uiStage.store ((int) AudioEngine::Stage::Mastering);
     if (! openLongSession (host, ctx, folder / "session.json"))
         return ScenarioResult::fail ("could not open the session to mix down");
@@ -680,7 +680,7 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
     };
     if (! writeStem()) return ScenarioResult::fail ("could not write the stem");
     session.track (0).name = "Kick";
-    session.mastering().sourceFile = decltype (session.mastering().sourceFile) (stem.u8string().c_str());
+    session.mastering().sourceFile = juce::File (stem.u8string().c_str());
     session.uiStage.store ((int) AudioEngine::Stage::Mastering);
     if (! openLongSession (host, ctx, folder / "session.json"))
         return ScenarioResult::fail ("could not open the session to bounce");
@@ -841,7 +841,7 @@ std::optional<ScenarioResult> runRefusedMixdownKeepsMix (GuiHost& host, Scenario
         if (! writer || ! writer->write (channels, 2, 480000) || ! writer->flush())
             return ScenarioResult::fail ("could not write the mix");
     }
-    session.mastering().sourceFile = decltype (session.mastering().sourceFile) (mix.u8string().c_str());
+    session.mastering().sourceFile = juce::File (mix.u8string().c_str());
     session.uiStage.store ((int) AudioEngine::Stage::Mastering);
     if (! openLongSession (host, ctx, folder / "session.json"))
         return ScenarioResult::fail ("could not open the session to mix down");
@@ -948,10 +948,10 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
         auto saved = std::make_unique<Session>();
         applySessionDirectory (*saved, folder);
         saved->uiStage.store ((int) AudioEngine::Stage::Mastering);
-        saved->mastering().sourceFile = decltype (saved->mastering().sourceFile) (mix.u8string().c_str());
+        saved->mastering().sourceFile = juce::File (mix.u8string().c_str());
         if (! SessionSerializer::save (*saved, folder / "session.json"))
             return ScenarioResult::fail ("could not write the session");
-        saved->mastering().sourceFile = decltype (saved->mastering().sourceFile) ();
+        saved->mastering().sourceFile = juce::File();
         applySessionDirectory (*saved, other.parent_path());
         if (! SessionSerializer::save (*saved, other))
             return ScenarioResult::fail ("could not write the other session");
@@ -1217,7 +1217,7 @@ std::optional<ScenarioResult> runMixdownHandoff (GuiHost& host, ScenarioContext&
     if (! ctx.expect (writer->write (channels, 1, 4800), "could not write the bounce fixture")) return ctx.verdict();
     writer.reset();
     AudioRegion region;
-    region.file = decltype (region.file) (input.u8string().c_str());
+    region.file = juce::File (input.u8string().c_str());
     region.lengthInSamples = 4800;
     track.regions = { region };
     track.mode.store ((int) Track::Mode::Mono);

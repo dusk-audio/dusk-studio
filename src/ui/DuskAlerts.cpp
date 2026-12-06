@@ -105,7 +105,7 @@ public:
     void present (bool forwardShortcuts)
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
-        auto* top = getTopLevelComponent();
+        juce::Component* top = getTopLevelComponent();
         const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : 0;
         if (parent != 0)
         {
@@ -184,7 +184,7 @@ public:
         g.setFont (juce::Font (juce::FontOptions (al::kButtonTextSize)));
         for (std::size_t i = 0; i < spec.buttons.size(); ++i)
         {
-            const auto area = toBounds (laid.buttons[i]).toFloat();
+            const juce::Rectangle<float> area = toBounds (laid.buttons[i]).toFloat();
             const bool down = static_cast<int> (i) == armed;
             g.setColour (juce::Colour (down ? 0xff5a4880u : spec.buttons[i].destructive ? 0xff7a3030u : 0xff262630u));
             g.fillRoundedRectangle (area, 4.0f);
@@ -309,7 +309,7 @@ private:
    #if DUSKSTUDIO_HAS_NATIVE_UI
     imgui::DuskPanelWindow::Geometry geometry() const
     {
-        auto* top = getTopLevelComponent();
+        juce::Component* top = getTopLevelComponent();
         if (top == nullptr || ! isShowing())
             return {};
         const auto child = embedscale::childGeometryFor (*top, top->getLocalArea (this, getLocalBounds()));
@@ -424,7 +424,7 @@ namespace alerts
 {
 bool info (std::string title, std::string message, std::function<void()> onDismiss, DuskModalPlacement placement)
 {
-    auto* host = mainWindow();
+    juce::Component* host = mainWindow();
     if (host == nullptr)
         return false;
     presentInfo (*host, std::move (title), std::move (message), std::move (onDismiss), placement);
@@ -434,7 +434,7 @@ bool info (std::string title, std::string message, std::function<void()> onDismi
 bool confirm (std::string title, std::string message, std::string primaryLabel, std::function<void()> onPrimary,
               std::string secondaryLabel, std::function<void()> onSecondary, bool destructive)
 {
-    auto* host = mainWindow();
+    juce::Component* host = mainWindow();
     if (host == nullptr)
         return false;
     presentConfirm (*host, std::move (title), std::move (message), std::move (primaryLabel), std::move (onPrimary),
@@ -444,7 +444,7 @@ bool confirm (std::string title, std::string message, std::string primaryLabel, 
 
 bool decision (std::string title, std::string message, std::vector<Action> actions, DuskModalPlacement placement)
 {
-    auto* host = mainWindow();
+    juce::Component* host = mainWindow();
     if (host == nullptr)
         return false;
     presentDecision (*host, std::move (title), std::move (message), std::move (actions), placement);
@@ -454,7 +454,7 @@ bool decision (std::string title, std::string message, std::vector<Action> actio
 bool textInput (std::string title, std::string prompt, std::string initial,
                 std::function<void (const std::string&)> onAccept)
 {
-    auto* host = mainWindow();
+    juce::Component* host = mainWindow();
     if (host == nullptr)
         return false;
     presentTextInput (*host, std::move (title), std::move (prompt), std::move (initial), std::move (onAccept));

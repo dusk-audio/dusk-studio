@@ -135,7 +135,7 @@ public:
     void present (bool highlightFirst)
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
-        auto* top = getTopLevelComponent();
+        juce::Component* top = getTopLevelComponent();
         const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : 0;
         if (parent == 0)
             return;
@@ -334,7 +334,7 @@ public:
 private:
     void openSubmenu (int row, bool byKeyboard)
     {
-        auto* host = getTopLevelComponent();
+        juce::Component* host = getTopLevelComponent();
         if (host == nullptr)
             return;
         closeSubmenu (openSubmenuRow);
@@ -347,7 +347,7 @@ private:
         panel->setSize (w, h);
 
         // Beside this level, level with the row, flipped left where the window ends.
-        const auto mine = host->getLocalArea (this, getLocalBounds());
+        const juce::Rectangle<int> mine = host->getLocalArea (this, getLocalBounds());
         int x = mine.getRight() + 2;
         if (x + w > host->getWidth() - 8)
             x = std::max (8, mine.getX() - w - 2);
@@ -366,7 +366,7 @@ private:
    #if DUSKSTUDIO_HAS_NATIVE_UI
     imgui::DuskPanelWindow::Geometry geometry() const
     {
-        auto* top = getTopLevelComponent();
+        juce::Component* top = getTopLevelComponent();
         if (top == nullptr || ! isShowing())
             return {};
         const auto child = embedscale::childGeometryFor (*top, top->getLocalArea (this, getLocalBounds()));
@@ -442,7 +442,7 @@ void showContextMenu (const juce::PopupMenu& menu,
 {
     auto* host = target.getTopLevelComponent();
     if (host == nullptr) host = &target;
-    auto anchor = screenPos;
+    juce::Point<int> anchor = screenPos;
     if (anchor.x < 0 || anchor.y < 0)
     {
         const auto tb = target.getScreenBounds();
@@ -464,7 +464,7 @@ void showContextMenu (const juce::PopupMenu& menu,
 void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y, std::function<void (int)> onResult,
                       std::optional<int> bottomAbove)
 {
-    auto* host = owner.getTopLevelComponent();
+    juce::Component* host = owner.getTopLevelComponent();
     if (host == nullptr || ! owner.isShowing())
     {
         if (onResult) onResult (0);
@@ -479,7 +479,7 @@ void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y
     // closed before its own press arrives.
     if (owner.nativeChildrenFill() && sharedContextModal().isOpen())
     {
-        const auto area = host->getLocalArea (&owner, owner.getLocalBounds());
+        const juce::Rectangle<int> area = host->getLocalArea (&owner, owner.getLocalBounds());
         sharedContextModal().leaveNativeChildArea (area.getX(), area.getY(), area.getWidth(), area.getHeight());
     }
 }
