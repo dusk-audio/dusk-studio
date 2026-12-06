@@ -26,10 +26,9 @@ of `build/`'s Release one, and never builds. `scripts/regress.sh linux` and
 `prepush` run the script this way into a scratch folder, as the
 `capture-screenshots` leg (docs/MAINTAINER-GUIDE.md, Part 9b).
 
-Set `DUSKSTUDIO_NATIVE_CONSOLE=1` to capture the DAF console. Its strip
-figures are cropped from the console's rendered frame. Whole-window figures
-are read from X11 with the console and song map both visible. In this mode
-the private main window is 1960×1176 so it can show all eight armed tracks.
+The console's strip figures are cropped from its rendered frame. Whole-window
+figures are read from X11 with the console and song map both visible. The
+private main window is 1960×1176 so it can show all eight armed tracks.
 
 SFZ Manager's Installed and Online figures come from a separate
 `gui.sfz_repository_workflow` run with fixture responses and

@@ -73,15 +73,9 @@ git -C DAF checkout --detach %DAF_REV%
 
 Build against the DAF commit named in [DAF_REV](../DAF_REV), the one CI and release builds use; the checkout above assumes Dusk Studio is cloned as `dusk-studio\` next to it. When `DAF_REV` moves, check the new commit out the same way (`git -C DAF fetch` first). Configure warns, naming both commits, when the DAF checkout is at a different commit, and builds anyway. Pugl and the widget kit are vendored in that checkout.
 
-Without DAF and its in-tree widgets, `DUSKSTUDIO_ENABLE_NATIVE_UI` defaults to **OFF** and configure says so once, quietly:
+The app needs DAF and its in-tree widgets, because the console is a native view. Without a DAF checkout, configure stops with an error that begins *"Dusk Studio's console needs DAF, and no DAF checkout was found"* and says how to supply one: set `-DDAF_PATH=C:/dev/DAF`, clone DAF next to Dusk Studio as above, or initialise `external\DAF`. A checkout without `widgets\imgui\DearImGui.hpp` stops configure the same way and names the checkout. An app tree configured with `-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF` stops too.
 
-```text
--- Native UI: DAF / DAF widgets not found - disabled
-```
-
-The build otherwise completes as normal, but every native view is gone: opening the notepad reports *"Notepad unavailable: built without the native notepad UI"*, the compressor editor, the virtual keyboard and the audio settings panel say the same of themselves, and the startup dialog does not appear. Passing `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` with a checkout missing makes it a configure error instead.
-
-That OFF is sticky, because `DUSKSTUDIO_ENABLE_NATIVE_UI` is a **cached** CMake option — the one dependency here a later reconfigure won't pick up on its own. Configure `build\` before cloning DAF and cloning it afterwards changes nothing on the next configure, and the "not found" line stops printing too. Either configure into a fresh build directory or add `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` to the configure command below.
+Only a tree that builds just the tests may go without DAF. Configure it with `-DDUSKSTUDIO_BUILD_TESTS=ON`, and `DUSKSTUDIO_ENABLE_NATIVE_UI` follows whether DAF is found. With it OFF, configure prints `-- Native UI: off - this tree builds the tests; the DuskStudio target is left out of the default build`, and the tests build without the native views. That OFF is a **cached** CMake option, so cloning DAF later does not turn it on. Configure a fresh tests tree, or add `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` to its configure command.
 
 If you override the paths explicitly, give DAF **forward slashes** — `-DDAF_PATH=C:/dev/DAF`. DAF's own CMake re-parses the value, and backslashes come through as invalid escapes.
 
