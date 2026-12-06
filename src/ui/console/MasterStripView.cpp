@@ -292,7 +292,7 @@ void MasterStripView::drawBody (MasterContext& master)
     const auto tl = master.topLeft (card), br = master.bottomRight (card);
     ctx.dl->AddRectFilled (tl, br, kBodyFill, ctx.s (5.0f));
     ctx.dl->AddRectFilled (tl, { br.x, tl.y + ctx.s (4.0f) }, kMasterGold, ctx.s (2.0f));
-    ctx.dl->AddRect (tl, br, dw::withAlpha (kMasterGold, 0.55f), ctx.s (5.0f), 0, ctx.s (2.0f));
+    insetOutline (ctx, tl, br, 0.0f, dw::withAlpha (kMasterGold, 0.55f), 5.0f, 2.0f);
 
     const auto& r = master.layout.name;
     const auto ntl = master.topLeft (r), nbr = master.bottomRight (r);
@@ -330,16 +330,16 @@ void MasterStripView::drawEq (MasterContext& master)
     if (! compact)
     {
         const auto tl = master.topLeft (layout.eqArea), br = master.bottomRight (layout.eqArea);
-        const float half = ctx.s (0.5f);
         ctx.dl->AddRectFilled (tl, br, kTubeBlue, ctx.s (3.0f));
-        ctx.dl->AddRect ({ tl.x + half, tl.y + half }, { br.x - half, br.y - half }, dw::withAlpha (kTubeEdge, 0.45f),
-                         ctx.s (3.0f), 0, ctx.s (0.8f));
+        insetOutline (ctx, tl, br, 0.5f, dw::withAlpha (kTubeEdge, 0.45f), 3.0f, 0.8f);
     }
 
     dw::PillStyle style;
     style.framed = compact;
     style.font = ctx.fonts->pillBold;
-    const auto r = dw::modulePill (ctx, "##eqPill", master.topLeft (pill), master.bottomRight (pill), "EQ", on, 0, style);
+    const auto ptl = master.topLeft (pill), pbr = master.bottomRight (pill);
+    const auto r = compact ? dw::modulePill (ctx, "##eqPill", ptl, pbr, "EQ", on, 0, style)
+                           : headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style, (ptl.x + pbr.x) * 0.5f);
     if (master.frame.interactive)
     {
         if (r.toggled) sendParameter (master, Parameter::Kind::masterEqEnabled, 0, on ? 0.0f : 1.0f);
@@ -478,7 +478,7 @@ void MasterStripView::drawSwitches (MasterContext& master)
     {
         dw::ButtonStyle style;
         style.fontSize = buttonLegendSize (layout.autoMode.h);
-        style.offFill = IM_COL32 (0, 0, 0, 0);
+        style.offFill = kClearFill;
         style.offText = IM_COL32 (0x90, 0x90, 0x94, 0xff);
         const auto r = outlinedButton (ctx, "##automation", master.topLeft (layout.autoMode),
                                        master.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
@@ -520,9 +520,11 @@ void MasterStripView::drawFader (MasterContext& master)
         const auto text = valuetext::fader (shown.faderDb);
         dw::FaderStyle style;
         style.valueText = text.c_str();
-        style.gutterLeft = master.topLeft ({ 8, 0, 0, 0 }).x;
+        const auto scale = takeFaderScale (style);
         const auto r = dw::fader (ctx, "##fader", master.topLeft (layout.fader), master.bottomRight (layout.fader),
                                   shown.faderDb, faderRange(), 0.0f, style);
+        drawOutputFaderScale (ctx, master.topLeft (layout.fader), master.bottomRight (layout.fader), faderRange(), style,
+                              scale, r.value);
         if (live)
         {
             if (r.dragging && ! faderHeld)

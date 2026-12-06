@@ -60,13 +60,27 @@ using FaderScaleTicks = std::array<DuskWidgets::FaderTick, kFaderScaleDb.size()>
 // scale while the fader draws. A DAF scale this console does not know is left whole.
 void thinFaderScale (DuskWidgets::FaderStyle& style, FaderScaleTicks& ticks, int faderHeight, float scale);
 
-// A strip's peak number under its meter: centred in its row, amber from -12 dB
-// and red from -3 dB, and smaller where it would not fit.
+// An output strip's printed fader scale, taken out of the fader's style so the fader
+// draws none, and drawn over the fader by drawOutputFaderScale.
+struct OutputFaderScale
+{
+    const DuskWidgets::FaderTick* ticks = nullptr;
+    int count = 0;
+};
+OutputFaderScale takeFaderScale (DuskWidgets::FaderStyle& style);
+
+// Ticks 3 px either side of the track, 6 px at 0 dB, over the track but not over the
+// cap at `capValue`, and the numbers right-aligned 30 px left of the track.
+void drawOutputFaderScale (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br, const DuskWidgets::Range& range,
+                           const DuskWidgets::FaderStyle& style, const OutputFaderScale& scale, float capValue);
+
+// A strip's peak number under its meter: 1 px above the centre of its row, amber
+// from -12 dB and red from -3 dB, and smaller where it would not fit.
 void drawPeakReadout (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br, float fontSize, float peakDb,
                       const char* text);
 
-// A knob's value under its dial: the 15 px face centred in the box less 5 px side
-// borders, set smaller where it would not fit.
+// A knob's value under its dial: the 15 px face centred under the dial in the box less
+// 5 px side borders, set smaller where it would not fit.
 void drawKnobValue (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br, ImU32 colour, const char* text);
 
 inline constexpr float kFaderReadoutSize = 14.0f;
@@ -75,16 +89,45 @@ inline constexpr float kFaderReadoutSize = 14.0f;
 inline float buttonLegendSize (int height) noexcept { return std::min (16.0f, 0.6f * static_cast<float> (height)); }
 
 inline constexpr float kButtonRounding = 6.0f;
+inline constexpr ImU32 kButtonEdge = IM_COL32 (0x8e, 0x98, 0x9b, 0xff);
 inline constexpr ImU32 kSwitchOffFill = IM_COL32 (0x28, 0x33, 0x38, 0xff);
 inline constexpr ImU32 kSwitchLegend = IM_COL32 (0xff, 0xff, 0xff, 0xff);
+// No fill at all. Not zero, which the button kit reads as "its own default fill".
+inline constexpr ImU32 kClearFill = IM_COL32 (0xff, 0xff, 0xff, 0x00);
 
-// The 1 px grey outline with 6 px corners every strip button wears, lit or not.
+// A control that automation in Read mode drives shows its colours at half strength.
+ImU32 lockedInk (ImU32 colour, bool locked) noexcept;
+// A button's fills and legends at half strength, as lockedInk sets them. Takes the
+// colours the style names, so it names them all first.
+void lockedLook (DuskWidgets::ButtonStyle& style) noexcept;
+
+// A button fill as the strip shows it: 10% less saturated than the colour named.
+ImU32 buttonFill (ImU32 colour) noexcept;
+
+// A rectangle's outline traced `inset` design pixels inside the box, so a stroke one
+// physical pixel wide lands on one pixel row rather than blurring across two.
+void insetOutline (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br, float inset, ImU32 colour, float rounding,
+                   float thickness);
+
+// The EQ header's 1 px grey outline with 6 px corners.
 void buttonOutline (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br);
 
-// A strip's text button: 6 px corners and the outline round whatever fill the style
-// gives it.
+// A strip's text button: 6 px corners and a crisp 1 px grey outline round whatever
+// fill the style gives it, the lit fill softened as buttonFill does. A legend too long
+// for the button is set narrower, then cut short. The legend is centred in the full
+// height.
 DuskWidgets::ButtonResult outlinedButton (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br,
                                           const char* label, bool on, DuskWidgets::ButtonStyle style);
+
+// A section header pill on a strip, its label centred on `labelCentreX` but kept in the
+// label half.
+DuskWidgets::PillResult headerPill (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label,
+                                    bool on, const DuskWidgets::PillStyle& style, float labelCentreX);
+
+// `label` centred on `centreX` and between `top` and `bottom`. Wider than `room`, it is
+// set narrower, down to 70% of its width, then cut short.
+void fittedLegend (const DuskWidgets::Context& ctx, ImFont* font, float size, float centreX, float top, float bottom,
+                   float room, ImU32 ink, const char* label);
 
 // What one frame of the console draws every strip with.
 struct ConsoleFrame

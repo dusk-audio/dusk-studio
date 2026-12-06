@@ -115,6 +115,48 @@ void thinFaderScale (dw::FaderStyle& style, FaderScaleTicks& ticks, int faderHei
     style.tickCount = count;
 }
 
+OutputFaderScale takeFaderScale (dw::FaderStyle& style)
+{
+    OutputFaderScale scale { style.ticks, style.tickCount };
+    if (scale.ticks == nullptr) scale.ticks = dw::decibelFaderTicks (scale.count);
+    style.ticks = scale.ticks;
+    style.tickCount = 0;
+    return scale;
+}
+
+void drawOutputFaderScale (const dw::Context& ctx, ImVec2 tl, ImVec2 br, const dw::Range& range,
+                           const dw::FaderStyle& style, const OutputFaderScale& scale, float capValue)
+{
+    const auto* ticks = scale.ticks;
+    const int count = scale.count;
+    const float trackTop = tl.y + ctx.s (style.trackInset);
+    const float trackBottom = br.y - ctx.s (style.trackInset);
+    const float trackHeight = std::max (1.0f, trackBottom - trackTop);
+    const float centreX = (tl.x + br.x) * 0.5f;
+    const float halfTrack = std::min (ctx.s (4.0f), (br.x - tl.x) * 0.18f) * 0.5f;
+    const float labelRight = centreX - halfTrack - ctx.s (30.0f);
+    const float labelRoom = ctx.s (40.0f);
+    // The cap and the shadow under it, which the ticks pass beneath.
+    const float cap = trackBottom - trackHeight * range.toNorm (capValue);
+    const float capTop = cap - ctx.s (style.capHeight) * 0.5f;
+    const float capBottom = cap + ctx.s (style.capHeight) * 0.5f + ctx.s (4.0f);
+    for (int i = 0; i < count; ++i)
+    {
+        const float y = trackBottom - trackHeight * range.toNorm (ticks[i].value);
+        const bool zero = std::abs (ticks[i].value) < 0.01f;
+        const float over = ctx.s (zero ? 6.0f : 3.0f);
+        if (y < capTop || y > capBottom)
+            ctx.dl->AddLine ({ centreX - halfTrack - over, y }, { centreX + halfTrack + over, y },
+                             IM_COL32 (255, 255, 255, zero ? 0x90 : 0x40), ctx.s (zero ? 1.2f : 0.7f));
+        if (ticks[i].label == nullptr) continue;
+        // The lowest tick is the infinity mark, set larger to match the numbers' height.
+        const bool infinity = i == count - 1;
+        const float size = ctx.s (infinity ? 16.0f : 10.5f);
+        dw::text (ctx, ctx.fonts->band, size, { labelRight - labelRoom, y - size * (infinity ? 0.75f : 0.55f) }, labelRoom,
+                  zero ? ctx.theme->textBright : ctx.theme->tickLabel, ticks[i].label, dw::Align::right);
+    }
+}
+
 void drawPeakReadout (const dw::Context& ctx, ImVec2 tl, ImVec2 br, float fontSize, float peakDb, const char* text)
 {
     auto* font = ctx.fonts->valueBold;
@@ -126,7 +168,7 @@ void drawPeakReadout (const dw::Context& ctx, ImVec2 tl, ImVec2 br, float fontSi
     const float room = br.x - tl.x;
     const float natural = font->CalcTextSizeA (size, FLT_MAX, 0.0f, text).x;
     if (natural > room && natural > 0.0f) size *= std::max (0.4f, room / natural);
-    dw::text (ctx, font, size, { tl.x, (tl.y + br.y - size) * 0.5f }, room, colour, text);
+    dw::text (ctx, font, size, { tl.x, (tl.y + br.y - size) * 0.5f - ctx.s (1.0f) }, room, colour, text);
 }
 
 void drawKnobValue (const dw::Context& ctx, ImVec2 tl, ImVec2 br, ImU32 colour, const char* text)
@@ -138,13 +180,47 @@ void drawKnobValue (const dw::Context& ctx, ImVec2 tl, ImVec2 br, ImU32 colour, 
     const float room = std::max (1.0f, br.x - tl.x - border * 2.0f);
     const float natural = font->CalcTextSizeA (size, FLT_MAX, 0.0f, text).x;
     if (natural > room && natural > 0.0f) size *= std::max (0.7f, room / natural);
-    dw::text (ctx, font, size, { tl.x + border, (tl.y + br.y - size) * 0.5f }, room, colour, text);
+    // The face sits low in its line. A lift of 1.5 screen pixels, unscaled, sets it
+    // centred under the dial at both 100% and 150% once the line snaps to whole pixels.
+    static constexpr float kLift = 1.5f;
+    dw::text (ctx, font, size, { tl.x + border, (tl.y + br.y - size) * 0.5f - kLift }, room, colour, text);
+}
+
+ImU32 lockedInk (ImU32 colour, bool locked) noexcept
+{
+    return locked ? dw::withAlpha (colour, 0.5f) : colour;
+}
+
+void lockedLook (dw::ButtonStyle& style) noexcept
+{
+    style.offFill = lockedInk (style.offFill, true);
+    style.onFill = lockedInk (style.onFill, true);
+    style.offText = lockedInk (style.offText, true);
+    style.onText = lockedInk (style.onText, true);
+}
+
+ImU32 buttonFill (ImU32 colour) noexcept
+{
+    const float r = static_cast<float> ((colour >> IM_COL32_R_SHIFT) & 0xff);
+    const float g = static_cast<float> ((colour >> IM_COL32_G_SHIFT) & 0xff);
+    const float b = static_cast<float> ((colour >> IM_COL32_B_SHIFT) & 0xff);
+    const float top = std::max ({ r, g, b });
+    const auto soften = [top] (float c) { return static_cast<int> (std::lround (top - 0.9f * (top - c))); };
+    return IM_COL32 (soften (r), soften (g), soften (b), (colour >> IM_COL32_A_SHIFT) & 0xff);
+}
+
+void insetOutline (const dw::Context& ctx, ImVec2 tl, ImVec2 br, float inset, ImU32 colour, float rounding,
+                   float thickness)
+{
+    // The draw list already centres a stroke half a pixel inside the corners it is given.
+    const float d = ctx.s (inset) - 0.5f;
+    ctx.dl->AddRect ({ tl.x + d, tl.y + d }, { br.x - d, br.y - d }, colour, ctx.s (rounding), 0, ctx.s (thickness));
 }
 
 void buttonOutline (const dw::Context& ctx, ImVec2 tl, ImVec2 br)
 {
     const float inset = ctx.s (0.5f);
-    ctx.dl->AddRect ({ tl.x + inset, tl.y + inset }, { br.x - inset, br.y - inset }, IM_COL32 (0x8e, 0x98, 0x9b, 0xff),
+    ctx.dl->AddRect ({ tl.x + inset, tl.y + inset }, { br.x - inset, br.y - inset }, kButtonEdge,
                      ctx.s (kButtonRounding), 0, ctx.s (1.0f));
 }
 
@@ -153,9 +229,58 @@ dw::ButtonResult outlinedButton (dw::Context& ctx, const char* id, ImVec2 tl, Im
 {
     style.rounding = kButtonRounding;
     style.border = false;
-    const auto result = dw::textButton (ctx, id, tl, br, label, on, style);
-    buttonOutline (ctx, tl, br);
+    const ImU32 onFill = style.onFill != 0 ? style.onFill : ctx.theme->textBright;
+    // Green means "in" on every lamp and switch, so it stays the lamp's own green.
+    style.onFill = onFill == ctx.theme->lampOn ? onFill : buttonFill (onFill);
+    const auto result = dw::textButton (ctx, id, tl, br, "", on, style);
+    insetOutline (ctx, tl, br, 0.5f, kButtonEdge, kButtonRounding, 1.0f);
+
+    auto* font = style.font != nullptr ? style.font : ctx.fonts->pill;
+    const ImU32 ink = on ? (style.onText != 0 ? style.onText : ctx.theme->textOn)
+                         : (style.offText != 0 ? style.offText : ctx.theme->textDim);
+    const float size = ctx.s (style.fontSize);
+    const float w = br.x - tl.x, h = br.y - tl.y;
+    // Side margins of 60% of the legend size, or less on a short button's rounded ends.
+    const float margin = std::min (size * 0.6f, ctx.s (2.0f) + std::min (w, h) * 0.25f);
+    fittedLegend (ctx, font, size, (tl.x + br.x) * 0.5f, tl.y, br.y, w - margin * 2.0f, ink, label);
     return result;
+}
+
+dw::PillResult headerPill (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label, bool on,
+                           const dw::PillStyle& style, float labelCentreX)
+{
+    const auto result = dw::modulePill (ctx, id, tl, br, "", on, 0, style);
+    auto* font = style.font != nullptr ? style.font : ctx.fonts->pill;
+    const ImU32 ink = on ? (style.onText != 0 ? style.onText : ctx.theme->textBright)
+                         : (style.offText != 0 ? style.offText
+                                               : (style.framed ? ctx.theme->textBypassed : ctx.theme->pillTextBare));
+    const float w = br.x - tl.x;
+    const float left = tl.x + std::max (1.0f, std::round (w * 0.2f)) + ctx.s (3.0f);
+    const float right = br.x - ctx.s (3.0f);
+    const float room = right - left - 2.0f * std::abs (labelCentreX - (left + right) * 0.5f);
+    fittedLegend (ctx, font, ctx.s (10.5f), labelCentreX, tl.y, br.y, room, ink, label);
+    return result;
+}
+
+void fittedLegend (const dw::Context& ctx, ImFont* font, float size, float centreX, float top, float bottom, float room,
+                   ImU32 ink, const char* label)
+{
+    if (font == nullptr || label == nullptr || *label == 0 || room < 1.0f) return;
+    static constexpr float kNarrowest = 0.7f;
+    std::string shown = label;
+    float natural = font->CalcTextSizeA (size, FLT_MAX, 0.0f, label).x;
+    if (natural * kNarrowest > room)
+    {
+        shown = imgui::panelText (label, font, size, room / kNarrowest, "\xe2\x80\xa6");
+        natural = font->CalcTextSizeA (size, FLT_MAX, 0.0f, shown.c_str()).x;
+    }
+    const float squash = natural > room ? std::max (kNarrowest, room / natural) : 1.0f;
+    const int first = ctx.dl->VtxBuffer.Size;
+    dw::text (ctx, font, size, { centreX - natural * 0.5f, top + (bottom - top - size) * 0.5f }, natural, ink,
+              shown.c_str());
+    if (squash < 1.0f)
+        for (int i = first; i < ctx.dl->VtxBuffer.Size; ++i)
+            ctx.dl->VtxBuffer[i].pos.x = centreX + (ctx.dl->VtxBuffer[i].pos.x - centreX) * squash;
 }
 
 void ChannelControlBounds::beginFrame() noexcept
@@ -361,8 +486,7 @@ void ChannelStripView::drawBody (StripContext& strip)
     dl->AddRectFilled ({ tl.x + inset, tl.y + inset }, { br.x - inset, br.y - inset }, palette.stripFill, ctx.s (4.0f));
     dl->AddRectFilled ({ tl.x + inset, tl.y + inset }, { br.x - inset, tl.y + inset + ctx.s (4.0f) },
                        fromArgb (strip.frame.session.track (track).colour, 0.85f), ctx.s (2.0f));
-    dl->AddRect ({ tl.x + inset, tl.y + inset }, { br.x - inset, br.y - inset }, palette.stripBorder, ctx.s (4.0f), 0,
-                 ctx.s (1.0f));
+    insetOutline (ctx, tl, br, 1.5f, palette.stripBorder, 4.0f, 1.0f);
 }
 
 void ChannelStripView::drawName (StripContext& strip)
@@ -467,7 +591,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
     dw::ButtonStyle lit;
     lit.offFill = IM_COL32 (0x20, 0x20, 0x24, 0xff);
     lit.offText = IM_COL32 (0x8a, 0x8a, 0x92, 0xff);
-    lit.onFill = IM_COL32 (0x60, 0xd0, 0x60, 0xff);
+    lit.onFill = ctx.theme->lampOn;
     lit.onText = IM_COL32 (0x12, 0x12, 0x14, 0xff);
 
     if (! layout.monitor.isEmpty())
@@ -631,7 +755,7 @@ void ChannelStripView::drawSwitches (StripContext& strip)
     const auto& shown = strip.frame.model.channel (track);
     const bool live = strip.frame.interactive;
 
-    const auto toggle = [&] (const char* id, const Rect& r, const char* label, bool on, ImU32 onFill)
+    const auto toggle = [&] (const char* id, const Rect& r, const char* label, bool on, ImU32 onFill, bool locked)
     {
         dw::ButtonStyle style;
         style.onFill = onFill;
@@ -639,19 +763,20 @@ void ChannelStripView::drawSwitches (StripContext& strip)
         style.offText = kSwitchLegend;
         style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (r.h);
+        if (locked) lockedLook (style);
         return outlinedButton (ctx, id, strip.topLeft (r), strip.bottomRight (r), label, on, style);
     };
 
     if (! layout.mute.isEmpty())
     {
-        const auto r = toggle ("##mute", layout.mute, "M", shown.mute, palette.muteOn);
+        const auto r = toggle ("##mute", layout.mute, "M", shown.mute, palette.muteOn, strip.readLocked);
         if (live && ! strip.readLocked && r.clicked) sendControl (strip, AutomationParam::Mute, Gesture::value, shown.mute ? 0.0f : 1.0f);
         if (live && r.rightClicked) openLearnMenu (strip, (int) MidiBindingTarget::TrackMute);
         strip.note ("mute", layout.mute);
     }
     if (! layout.solo.isEmpty())
     {
-        const auto r = toggle ("##solo", layout.solo, "S", shown.solo, palette.soloOn);
+        const auto r = toggle ("##solo", layout.solo, "S", shown.solo, palette.soloOn, strip.readLocked);
         if (live && ! strip.readLocked && r.clicked) sendControl (strip, AutomationParam::Solo, Gesture::value, shown.solo ? 0.0f : 1.0f);
         if (live && r.rightClicked) openLearnMenu (strip, (int) MidiBindingTarget::TrackSolo);
         strip.note ("solo", layout.solo);
@@ -659,7 +784,7 @@ void ChannelStripView::drawSwitches (StripContext& strip)
     if (! layout.phase.isEmpty())
     {
         const bool on = source.strip.phaseInvert.load (kRelaxed);
-        const auto r = toggle ("##phase", layout.phase, "\xc3\x98", on, palette.phaseOn);
+        const auto r = toggle ("##phase", layout.phase, "\xc3\x98", on, palette.phaseOn, false);
         if (live && r.clicked) sendParameter (strip, Parameter::Kind::phaseInvert, 0, on ? 0.0f : 1.0f);
         strip.note ("phase", layout.phase);
     }
@@ -685,6 +810,7 @@ void ChannelStripView::drawSwitches (StripContext& strip)
     {
         const int mode = std::clamp (source.automationMode.load (kRelaxed), 0, 3);
         auto style = imgui::automationModeStyle (mode);
+        style.offFill = buttonFill (style.offFill);
         style.fontSize = buttonLegendSize (layout.autoMode.h);
         const auto r = outlinedButton (ctx, "##automation", strip.topLeft (layout.autoMode),
                                        strip.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
@@ -726,7 +852,7 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
                                  0.0f, style);
         const auto text = valuetext::pan (r.value);
         drawKnobValue (ctx, strip.topLeft (panValue (layout.panKnob)), strip.bottomRight (panValue (layout.panKnob)),
-                       ctx.theme->textValue, valuetext::pan (shown.pan).c_str());
+                       lockedInk (ctx.theme->textValue, strip.readLocked), valuetext::pan (shown.pan).c_str());
         if (r.dragging && ctx.drag != nullptr)
         {
             std::snprintf (ctx.drag->bubbleText, sizeof (ctx.drag->bubbleText), "%s", text.c_str());
@@ -799,6 +925,7 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
         style.font = ctx.fonts->titleBold;
         style.fontSize = kFaderReadoutSize;
         style.minFit = 0.4f;
+        style.colour = lockedInk (ctx.theme->textValue, strip.readLocked);
         const auto r = dw::valueEntry (readoutCtx, "##faderValue", strip.topLeft (layout.faderValue),
                                        strip.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec, style);
         if (strip.scenarioState != nullptr)
@@ -851,7 +978,7 @@ void ChannelStripView::drawMeter (StripContext& strip)
     if (! layout.peakReadout.isEmpty())
     {
         const auto tl = strip.topLeft (layout.peakReadout), br = strip.bottomRight (layout.peakReadout);
-        drawPeakReadout (ctx, tl, br, 11.0f, shown.meterL.peak, shown.peakReadout.text);
+        drawPeakReadout (ctx, tl, br, 12.0f, shown.meterL.peak, shown.peakReadout.text);
         strip.note ("peak", layout.peakReadout);
     }
 }

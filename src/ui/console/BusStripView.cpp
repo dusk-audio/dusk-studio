@@ -273,7 +273,7 @@ void BusStripView::drawBody (BusContext& bus)
     const auto colour = bus.frame.session.bus (index).colour;
     ctx.dl->AddRectFilled (tl, br, kBodyFill, ctx.s (5.0f));
     ctx.dl->AddRectFilled (tl, { br.x, tl.y + ctx.s (4.0f) }, fromArgb (colour, 0.85f), ctx.s (2.0f));
-    ctx.dl->AddRect (tl, br, fromArgb (colour, 0.45f), ctx.s (5.0f), 0, ctx.s (1.5f));
+    insetOutline (ctx, tl, br, 0.0f, fromArgb (colour, 0.45f), 5.0f, 1.5f);
 }
 
 void BusStripView::drawName (BusContext& bus)
@@ -359,16 +359,16 @@ void BusStripView::drawEq (BusContext& bus)
     if (! compact)
     {
         const auto tl = bus.topLeft (layout.eqArea), br = bus.bottomRight (layout.eqArea);
-        const float half = ctx.s (0.5f);
         ctx.dl->AddRectFilled (tl, br, palette.eqFill, ctx.s (3.0f));
-        ctx.dl->AddRect ({ tl.x + half, tl.y + half }, { br.x - half, br.y - half }, dw::withAlpha (kEqGreen, 0.4f),
-                         ctx.s (3.0f), 0, ctx.s (0.8f));
+        insetOutline (ctx, tl, br, 0.5f, dw::withAlpha (kEqGreen, 0.4f), 3.0f, 0.8f);
     }
 
     dw::PillStyle style;
     style.framed = compact;
     style.font = ctx.fonts->pillBold;
-    const auto r = dw::modulePill (ctx, "##eqPill", bus.topLeft (pill), bus.bottomRight (pill), "EQ", on, 0, style);
+    const auto ptl = bus.topLeft (pill), pbr = bus.bottomRight (pill);
+    const auto r = compact ? dw::modulePill (ctx, "##eqPill", ptl, pbr, "EQ", on, 0, style)
+                           : headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style, (ptl.x + pbr.x) * 0.5f);
     if (bus.frame.interactive)
     {
         if (r.toggled) sendParameter (bus, Parameter::Kind::busEqEnabled, 0, on ? 0.0f : 1.0f);
@@ -491,7 +491,7 @@ void BusStripView::drawSwitches (BusContext& bus)
     const bool live = bus.frame.interactive;
     const int mode = std::clamp (source.automationMode.load (kRelaxed), 0, 3);
 
-    const auto toggle = [&] (const char* id, const Rect& r, const char* label, bool on, ImU32 onFill)
+    const auto toggle = [&] (const char* id, const Rect& r, const char* label, bool on, ImU32 onFill, bool locked)
     {
         dw::ButtonStyle style;
         style.onFill = onFill;
@@ -499,6 +499,7 @@ void BusStripView::drawSwitches (BusContext& bus)
         style.offText = kSwitchLegend;
         style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (r.h);
+        if (locked) lockedLook (style);
         return outlinedButton (ctx, id, bus.topLeft (r), bus.bottomRight (r), label, on, style);
     };
 
@@ -508,7 +509,7 @@ void BusStripView::drawSwitches (BusContext& bus)
         // the lane's value trails by a block.
         const bool laneDriven = mode == (int) AutomationMode::Read || mode == (int) AutomationMode::Touch;
         const bool mute = laneDriven ? bus.frame.model.bus (index).mute : source.mute.load (kRelaxed);
-        const auto r = toggle ("##mute", layout.mute, "M", mute, palette.muteOn);
+        const auto r = toggle ("##mute", layout.mute, "M", mute, palette.muteOn, bus.readLocked);
         if (live && ! bus.readLocked && r.clicked) sendControl (bus, AutomationParam::Mute, Gesture::value, mute ? 0.0f : 1.0f);
         if (live && r.rightClicked) openLearnMenu (bus, (int) MidiBindingTarget::BusMute, index);
         bus.note ("mute", layout.mute);
@@ -516,7 +517,7 @@ void BusStripView::drawSwitches (BusContext& bus)
     if (! layout.solo.isEmpty())
     {
         const bool solo = source.solo.load (kRelaxed);
-        const auto r = toggle ("##solo", layout.solo, "S", solo, palette.soloOn);
+        const auto r = toggle ("##solo", layout.solo, "S", solo, palette.soloOn, false);
         if (live && r.clicked) sendParameter (bus, Parameter::Kind::busSolo, 0, solo ? 0.0f : 1.0f);
         if (live && r.rightClicked) openLearnMenu (bus, (int) MidiBindingTarget::BusSolo, index);
         bus.note ("solo", layout.solo);
@@ -524,6 +525,7 @@ void BusStripView::drawSwitches (BusContext& bus)
     if (! layout.autoMode.isEmpty())
     {
         auto style = imgui::automationModeStyle (mode);
+        style.offFill = buttonFill (style.offFill);
         style.fontSize = buttonLegendSize (layout.autoMode.h);
         const auto r = outlinedButton (ctx, "##automation", bus.topLeft (layout.autoMode),
                                        bus.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
@@ -563,7 +565,7 @@ void BusStripView::drawPanAndFader (BusContext& bus)
                                  std::max (ctx.s (4.0f), (br.x - tl.x) * 0.5f), shown.pan,
                                  dw::Range (-1.0f, 1.0f), 0.0f, style);
         const auto valueCell = knobValue (layout.panKnob);
-        drawKnobValue (ctx, bus.topLeft (valueCell), bus.bottomRight (valueCell), kValueInk,
+        drawKnobValue (ctx, bus.topLeft (valueCell), bus.bottomRight (valueCell), lockedInk (kValueInk, bus.readLocked),
                        valuetext::pan (shown.pan).c_str());
         if (r.dragging && ctx.drag != nullptr)
         {
@@ -600,9 +602,11 @@ void BusStripView::drawPanAndFader (BusContext& bus)
         style.valueText = text.c_str();
         FaderScaleTicks ticks;
         thinFaderScale (style, ticks, layout.fader.h, ctx.scale);
-        style.gutterLeft = bus.topLeft ({ 8, 0, 0, 0 }).x;
+        const auto scale = takeFaderScale (style);
         const auto r = dw::fader (ctx, "##fader", bus.topLeft (layout.fader), bus.bottomRight (layout.fader),
                                   shown.faderDb, faderRange(), 0.0f, style);
+        drawOutputFaderScale (ctx, bus.topLeft (layout.fader), bus.bottomRight (layout.fader), faderRange(), style, scale,
+                              r.value);
         if (live)
         {
             if (r.dragging && ! faderHeld)
@@ -637,6 +641,7 @@ void BusStripView::drawPanAndFader (BusContext& bus)
         style.font = ctx.fonts->titleBold;
         style.fontSize = kFaderReadoutSize;
         style.minFit = 0.4f;
+        style.colour = lockedInk (ctx.theme->textValue, bus.readLocked);
         const auto r = dw::valueEntry (readoutCtx, "##faderValue", bus.topLeft (layout.faderValue),
                                        bus.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec, style);
         typing = typing || r.editing;

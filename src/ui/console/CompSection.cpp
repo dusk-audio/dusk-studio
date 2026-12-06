@@ -140,9 +140,12 @@ struct Pen
     {
         dl()->AddRectFilled (tl (b), br (b), colour, s (rounding));
     }
+    // Traces the box itself: the draw list would otherwise centre the stroke half a
+    // pixel inside it.
     void stroke (const Box& b, ImU32 colour, float rounding, float thickness) const
     {
-        dl()->AddRect (tl (b), br (b), colour, s (rounding), 0, s (thickness));
+        const auto a = tl (b), z = br (b);
+        dl()->AddRect ({ a.x - 0.5f, a.y - 0.5f }, { z.x + 0.5f, z.y + 0.5f }, colour, s (rounding), 0, s (thickness));
     }
     void gradient (const Box& b, bool vertical, ImU32 from, ImU32 to, float rounding = 0.0f) const
     {
@@ -610,7 +613,8 @@ void drawControl (Strip& strip, const Face& face, const Control& control)
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;
     dw::ValueEntryStyle entryStyle;
-    entryStyle.fontSize = 9.5f;
+    entryStyle.fontSize = 10.5f;
+    entryStyle.minFit = 0.45f;
     entryStyle.colour = rgba (colours.ink);
     const Box readout { cell.x, cell.y + kCompDialHeight, cell.w, static_cast<float> (kCompCaptionHeight) };
     const std::string entryId = id + ".value";
