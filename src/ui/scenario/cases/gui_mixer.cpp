@@ -67,6 +67,7 @@ std::optional<ScenarioResult> runAutomation (GuiHost& host, ScenarioContext& ctx
     // The aux lanes record from their own strips, which the Aux stage builds
     // the first time it is shown and which keep running once it is hidden.
     keepStage (host, ctx);
+    ctx.cleanup (host.preserveKeyboardFocus());
     host.switchToStage (GuiHost::Stage::Aux);
     host.switchToStage (GuiHost::Stage::Mixing);
     auto* strip = host.strip (kStripIndex);
@@ -160,10 +161,10 @@ std::optional<ScenarioResult> runAutomation (GuiHost& host, ScenarioContext& ctx
     steps->push_back ({ 400, [&bus, &aux, strip]
     {
         strip->clickMute();
-        strip->clickSolo();
         bus.mute.store (false, std::memory_order_relaxed);
         aux.mute.store (false, std::memory_order_relaxed);
     } });
+    steps->push_back ({ 0, [strip] { strip->clickSolo(); } });
     // The strips splice a pass on their first timer tick after the stop.
     steps->push_back ({ 400, [&engine] { engine.stop(); } });
     steps->push_back ({ 100, [&ctx, &params, &track, &bus, &master, &aux, lane, marks, roll]
@@ -235,7 +236,7 @@ std::optional<ScenarioResult> runAutomation (GuiHost& host, ScenarioContext& ctx
                     "after TOUCH let go the fader did not return to the earlier ride (-10 dB)");
         engine.stop();
     } });
-    steps->push_back ({ 100, [&ctx, &params, &track, lane, marks, roll, strip]
+    steps->push_back ({ 100, [&ctx, lane, marks, strip]
     {
         ctx.expect (laneHolds (lane (AutomationParam::FaderDb).pointsConst(), AutomationParam::FaderDb,
                                -3.0f, kDbTolerance),
@@ -245,8 +246,10 @@ std::optional<ScenarioResult> runAutomation (GuiHost& host, ScenarioContext& ctx
         ctx.expect (lane (AutomationParam::Mute).pointsConst().size() == marks->muteCount,
                     "a mute click in TOUCH was recorded");
         strip->clickMute();
-
-        // Third pass, WRITE over the start only.
+    } });
+    // Third pass, WRITE over the start only.
+    steps->push_back ({ 0, [&params, &track, roll]
+    {
         track.automationMode.store ((int) AutomationMode::Write, std::memory_order_release);
         params.faderDb.store (-15.0f, std::memory_order_relaxed);
         roll();
@@ -1185,6 +1188,11 @@ const ScenarioRegistrar midiSelectors { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runMidiSelectors (host, ctx); }
 } };
 
+bool contextMenuItemReady (GuiHost& host, const std::string& item)
+{
+    return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled (item);
+}
+
 std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx)
 {
     auto& session = ctx.session();
@@ -1217,22 +1225,35 @@ std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx
         track.strip.faderDb.store (-6.0f - (float) t * 3.0f);
     }
     host.switchToStage (GuiHost::Stage::Mixing);
+   #if defined (__APPLE__)
+    static constexpr auto kSelectAll = "command + A";
+   #else
+    static constexpr auto kSelectAll = "ctrl + A";
+   #endif
     const auto type = [&host] (const std::string& value)
     {
-       #if defined (__APPLE__)
-        host.pressPeerKey ("command + A", 'a');
-       #else
-        host.pressPeerKey ("ctrl + A", 'a');
-       #endif
+        host.pressPeerKey (kSelectAll, 'a');
         for (char ch : value) host.pressPeerKey (std::string (1, ch), ch);
         host.pressPeerKey ("Return", '\r');
     };
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 250, [&host, &ctx] { ctx.expect (host.clickFader (0, true), "fader readout was not visible"); } });
-    steps->push_back ({ 100, [&host, &ctx, type]
+    steps->push_back ({ 0, [&host, &ctx, type]
     {
-        ctx.expect (host.faderEditing (0), "clicking the fader readout did not open an editor");
-        if (host.faderEditing (0)) type ("-3.5");
+        if (host.panelShown ("console") == 1)
+            ctx.expect (host.panelInput ("console", kSelectAll), "the fader field did not take Select All");
+        else
+            type ("-3.5");
+    }, [&host] { return host.faderEditing (0); }, "clicking the fader readout did not open an editor", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        if (host.panelShown ("console") == 1)
+            ctx.expect (host.panelType ("console", "-3.5"), "the fader field did not take the value");
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        if (host.panelShown ("console") == 1)
+            ctx.expect (host.panelInput ("console", "Return"), "the fader field did not take Return");
     } });
     steps->push_back ({ 150, [&ctx, &session]
     {
@@ -1241,15 +1262,21 @@ std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx
         ctx.expect (! session.track (0).strip.faderTouched.load(), "text entry left the fader touched");
         session.track (0).automationMode.store ((int) AutomationMode::Read);
     } });
-    steps->push_back ({ 100, [&host, &ctx] { host.clickFader (0, true); ctx.expect (! host.faderEditing (0), "READ allowed fader text editing"); } });
-    steps->push_back ({ 100, [&session]
+    steps->push_back ({ 100, [&host, &ctx]
+    { ctx.expect (host.clickFader (0, true), "READ hid the fader readout"); } });
+    steps->push_back ({ 0, [&host, &ctx, &session]
     {
+        ctx.expect (! host.faderEditing (0), "READ allowed fader text editing");
         session.track (0).automationMode.store ((int) AutomationMode::Off);
         session.track (0).strip.faderGroupId.store (0);
         session.track (1).strip.faderGroupId.store (0);
     } });
+    static constexpr const char* kLearnItem = "MIDI Learn (this track)...";
     steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.clickFader (0, false, true), "could not right-click the fader"); } });
-    steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.clickModalAt (0.5f, 48.0f / 102.0f), "MIDI Learn menu did not open"); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickContextMenuItem (kLearnItem), "the menu did not take the MIDI Learn click"); },
+        [&host] { return contextMenuItemReady (host, kLearnItem); }, "the fader menu did not offer MIDI Learn",
+        {}, kSettleBoundMs });
     steps->push_back ({ 100, [&session, &engine, &ctx]
     {
         ctx.expect (session.midiLearnPending.load() == packLearnTarget (MidiBindingTarget::TrackFader, 0), "menu did not arm fader Learn");
@@ -1721,11 +1748,6 @@ bool canOpenChannelEqEditor (GuiHost& host)
     (void) host;
     return false;
    #endif
-}
-
-bool contextMenuItemReady (GuiHost& host, const std::string& item)
-{
-    return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled (item);
 }
 
 void expectEqEditorValue (GuiHost& host, ScenarioContext& ctx, const char* symbol, float expected)
@@ -2924,6 +2946,7 @@ std::optional<ScenarioResult> runAutomationMenu (GuiHost& host, ScenarioContext&
 {
     auto& track = ctx.session().track (0);
     ctx.keep (track.automationMode);
+    ctx.cleanup (host.preserveKeyboardFocus());
     ctx.cleanup ([&host, stage = ctx.engine().getStage()]
     {
         host.closeTopModal();
@@ -2941,17 +2964,18 @@ std::optional<ScenarioResult> runAutomationMenu (GuiHost& host, ScenarioContext&
     auto steps = std::make_shared<std::vector<Step>>();
     for (const int mode : { 1, 2, 3, 0 })
     {
+        static constexpr const char* items[] { "Off", "Read", "Write", "Touch" };
+        const auto* item = items[mode];
         steps->push_back ({ 500, [strip] { strip->clickAutomationMode(); } });
-        steps->push_back ({ 200, [&host, &ctx, mode]
-        {
-            ctx.expect (! host.modalStackEmpty(), "clicking the automation label did not open its menu");
-            ctx.expect (host.clickModalAt (0.5f, (static_cast<float> (mode) + 0.5f) / 4.0f),
-                        "the automation menu row was unavailable");
-        } });
+        steps->push_back ({ 0, [&host, &ctx, item]
+        { ctx.expect (host.clickContextMenuItem (item), "the automation menu row was unavailable"); },
+            [&host, item] { return contextMenuItemReady (host, item); },
+            "clicking the automation label did not open its menu", {}, kSettleBoundMs });
         steps->push_back ({ 200, [&host, &ctx, &track, mode]
         {
             static constexpr const char* labels[] { "OFF", "READ", "WRITE", "TOUCH" };
-            ctx.expect (host.modalStackEmpty(), "choosing an automation mode left its menu open");
+            ctx.expect (host.modalStackEmpty() && host.contextMenuItems().empty(),
+                        "choosing an automation mode left its menu open");
             ctx.expect (track.automationMode.load() == mode, "the menu selected the wrong automation mode");
             std::string label;
             bool faderEnabled = false;

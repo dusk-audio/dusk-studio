@@ -705,6 +705,7 @@ std::optional<ScenarioResult> runArmInputRefusal (GuiHost& host, ScenarioContext
         track.inputSource.store (input);
         session.setTrackArmed (0, armed);
     });
+    ctx.cleanup (host.preserveKeyboardFocus());
     const auto stage = ctx.engine().getStage();
     ctx.cleanup ([&host, stage]
     {
@@ -724,6 +725,16 @@ std::optional<ScenarioResult> runArmInputRefusal (GuiHost& host, ScenarioContext
     session.setTrackArmed (0, false);
     auto* strip = host.strip (0);
     if (! ctx.expect (strip != nullptr, "the recording strip is missing")) return ctx.verdict();
+    const auto settingsClosed = [&host, strip]
+    { return host.modalStackEmpty() && ! strip->inputSettingsOpen(); };
+    const auto armReady = [&host, settingsClosed]
+    {
+        if (! settingsClosed() || host.consoleCover() > 0.0f
+            || ! host.consolePageMatches (host.consoleBank()))
+            return false;
+        const int shown = host.panelShown ("console");
+        return shown < 0 || (shown == 1 && ! host.consoleControlPoint ("track.0.arm").empty());
+    };
     auto steps = std::make_shared<std::vector<Step>>();
     for (const int input : { 7, -1 })
     {
@@ -731,7 +742,7 @@ std::optional<ScenarioResult> runArmInputRefusal (GuiHost& host, ScenarioContext
         {
             track.inputSource.store (input);
             ctx.expect (strip->clickArm(), "ARM is not visible");
-        } });
+        }, armReady, "ARM is not visible", {}, kSettleBoundMs });
         steps->push_back ({ 100, [&host, &ctx, &track, strip, input]
         {
             ctx.expect (! track.recordArmed.load() && ! strip->armLit(),
@@ -742,12 +753,11 @@ std::optional<ScenarioResult> runArmInputRefusal (GuiHost& host, ScenarioContext
             const auto reason = input == -1 ? "has no input selected" : "records from In 8, and the audio device has 1 input(s)";
             ctx.expect (text.find (reason) != std::string::npos, "the refusal did not explain the missing input");
             ctx.expect (host.clickModalButton ("OK"), "the refusal has no usable OK button");
-        } });
-        steps->push_back ({ 100, [&host, &ctx, strip]
-        {
-            ctx.expect (strip->inputSettingsOpen(), "acknowledging the refusal did not open input settings");
-            host.closeTopModal();
-        } });
+        }, [&host] { return ! host.modalStackEmpty(); }, "ARM did not show an input refusal", {}, kSettleBoundMs });
+        steps->push_back ({ 100, [&host] { host.closeTopModal(); },
+            [strip] { return strip->inputSettingsOpen(); },
+            "acknowledging the refusal did not open input settings", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [] {}, settingsClosed, "the input settings stayed open after closing", {}, kSettleBoundMs });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

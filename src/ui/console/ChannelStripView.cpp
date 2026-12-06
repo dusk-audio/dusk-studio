@@ -420,8 +420,11 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         auto style = lit;
         style.onFill = palette.armOn;
         style.onText = IM_COL32 (255, 255, 255, 255);
+        const bool armed = source.recordArmed.load (kRelaxed);
         const auto r = dw::textButton (ctx, "##arm", strip.topLeft (layout.arm), strip.bottomRight (layout.arm), "ARM",
-                                       source.recordArmed.load (kRelaxed), style);
+                                       armed, style);
+        if (strip.scenarioState != nullptr)
+            strip.scenarioState->armLit = armed;
         if (r.clicked && strip.frame.interactive) press (StripPress::arm);
         if (r.rightClicked && strip.frame.interactive) openLearnMenu (strip, (int) MidiBindingTarget::TrackArm);
         strip.note ("arm", layout.arm);
@@ -707,6 +710,11 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
         style.minFit = 0.4f;
         const auto r = dw::valueEntry (readoutCtx, "##faderValue", strip.topLeft (layout.faderValue),
                                        strip.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec, style);
+        if (strip.scenarioState != nullptr)
+        {
+            strip.scenarioState->faderEditing = r.editing;
+            strip.scenarioState->faderDb = shown.faderDb;
+        }
         if (live && r.committed)
         {
             const float db = std::clamp (r.value, -100.0f, 12.0f);

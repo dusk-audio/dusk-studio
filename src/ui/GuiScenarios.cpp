@@ -190,6 +190,28 @@ void dispatchFileLeave (Component& component, void (Component::*leave) (const Fi
     (component.*leave) (Files {});
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+imgui::DuskPanelWindow* scenarioConsolePointerWindow (const ConsoleView* view, const std::string& control,
+                                                     bool allowCovered = false)
+{
+    auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+    if (view == nullptr || window == nullptr || ! window->isShown() || ! window->takesPointerForScenario()
+        || (! allowCovered && view->consoleCoverForScenario() > 0.0f))
+        return nullptr;
+    const auto point = window->controlAtForScenario (control);
+    return point && point->x >= 0.0f && point->y >= 0.0f ? window : nullptr;
+}
+
+const console::ConsoleSurfaceHost* observeScenarioConsoleDraws (const ConsoleView* view)
+{
+    const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+    if (view == nullptr || window == nullptr || ! window->isShown()) return nullptr;
+    auto* surface = view->consoleSurfaceForScenario();
+    if (surface != nullptr) surface->observeDrawnStateForScenario();
+    return surface;
+}
+#endif
+
 } // namespace
 
 struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
@@ -366,22 +388,33 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     void clickMute() override
     {
-        if (auto* component = strip()) component->clickMuteForScenario();
+        if (usesNativeConsole()) clickDrawnControl (".mute");
+        else if (auto* component = strip()) component->clickMuteForScenario();
     }
 
     void clickSolo() override
     {
-        if (auto* component = strip()) component->clickSoloForScenario();
+        if (usesNativeConsole()) clickDrawnControl (".solo");
+        else if (auto* component = strip()) component->clickSoloForScenario();
     }
 
     bool clickArm() override
     {
+        if (usesNativeConsole()) return clickDrawnControl (".arm");
         auto* component = strip();
         return component != nullptr && component->clickArmForScenario();
     }
 
     bool armLit() const override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (usesNativeConsole())
+        {
+            const auto* surface = observeScenarioConsoleDraws (owner.consoleView.get());
+            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+            return drawn != nullptr && drawn->armLit;
+        }
+       #endif
         auto* component = strip();
         return component != nullptr && component->armLitForScenario();
     }
@@ -426,7 +459,8 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
     }
     void clickAutomationMode() override
     {
-        if (auto* component = strip()) component->clickAutoModeForScenario();
+        if (usesNativeConsole()) clickDrawnControl (".automation");
+        else if (auto* component = strip()) component->clickAutoModeForScenario();
     }
 
     void restoreTrackMode (int mode) override
@@ -451,6 +485,23 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
     {
         return owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index)
                                             : nullptr;
+    }
+
+    bool usesNativeConsole() const noexcept
+    {
+        return owner.consoleView != nullptr && owner.consoleView->usesNativeSurfaceForScenario();
+    }
+
+    bool clickDrawnControl (const char* suffix)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto control = "track." + std::to_string (index) + suffix;
+        auto* window = scenarioConsolePointerWindow (owner.consoleView.get(), control);
+        return window != nullptr && window->clickControlForScenario (control);
+       #else
+        (void) suffix;
+        return false;
+       #endif
     }
 
     MainComponent& owner;
@@ -2092,6 +2143,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickFader (int index, bool readout, bool right) override
     {
+        if (nativeConsoleActive())
+            return index >= 0 && index < Session::kNumTracks
+                && clickConsoleControl ("track." + std::to_string (index) + (readout ? ".fader.value" : ".fader"), 1, right);
         auto* strip = owner.consoleView->getStripComponent (index);
         if (strip == nullptr || ! strip->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (strip, strip->faderPointForScenario (readout)).toFloat();
@@ -2100,11 +2154,27 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool faderEditing (int index) const override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto* surface = observeConsoleDraws();
+            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+            return drawn != nullptr && drawn->faderEditing;
+        }
+       #endif
         auto* strip = owner.consoleView->getStripComponent (index);
         return strip != nullptr && strip->faderEditingForScenario();
     }
     double faderValue (int index) const override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto* surface = observeConsoleDraws();
+            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+            return drawn != nullptr ? static_cast<double> (drawn->faderDb) : 0.0;
+        }
+       #endif
         auto* strip = owner.consoleView->getStripComponent (index);
         return strip != nullptr ? strip->faderValueForScenario() : 0.0;
     }
@@ -3539,12 +3609,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
    #if DUSKSTUDIO_HAS_NATIVE_UI
     imgui::DuskPanelWindow* consolePointerWindow (const std::string& control, bool allowCovered = false) const
     {
-        auto* window = imgui::DuskPanelWindow::openForScenario ("console");
-        if (window == nullptr || ! window->isShown() || ! window->takesPointerForScenario()
-            || (! allowCovered && consoleCover() > 0.0f))
-            return nullptr;
-        const auto point = window->controlAtForScenario (control);
-        return point && point->x >= 0.0f && point->y >= 0.0f ? window : nullptr;
+        return scenarioConsolePointerWindow (owner.consoleView.get(), control, allowCovered);
     }
    #endif
 
@@ -3593,10 +3658,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
    #if DUSKSTUDIO_HAS_NATIVE_UI
     const console::ConsoleSurfaceHost* observeConsoleDraws() const
     {
-        if (owner.consoleView == nullptr || ! consoleShown()) return nullptr;
-        auto* surface = owner.consoleView->consoleSurfaceForScenario();
-        if (surface != nullptr) surface->observeDrawnStateForScenario();
-        return surface;
+        return observeScenarioConsoleDraws (owner.consoleView.get());
     }
    #endif
 

@@ -88,6 +88,9 @@ struct ChannelDrawnState
     std::string groupLabel, highPassText, lowPassText;
     int groupMaster = -1;
     bool groupFilled = false;
+    bool armLit = false;
+    bool faderEditing = false;
+    float faderDb = 0.0f;
 };
 
 // One strip being drawn: the frame, the strip's place in the console, and its
