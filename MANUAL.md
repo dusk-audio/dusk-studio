@@ -3154,6 +3154,13 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **Text**: "No recent sessions yet." (inline label in the Startup dialog, not a modal).
 - **Action**: Choose **New** or **Open** from the same dialog.
 
+### Console unavailable
+
+- **When**: The console's window cannot open, for example when the display cannot give it a graphics surface. Dusk Studio shows this once for each failure and prints the reason to the terminal.
+- **Text**: "The console's window could not open. Dusk Studio tries again when you resize the window."
+- **Buttons**: OK.
+- **Action**: Resize the window to try again. If the console still does not open, check the graphics driver.
+
 ## Audio device
 
 ### Sample rate changed
