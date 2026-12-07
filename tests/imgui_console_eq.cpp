@@ -390,11 +390,11 @@ TEST_CASE ("Native EQ section: the header's right click opens the EQ menu, and i
     const auto menu = rig.menus.front();
     CHECK (menu.find (menus::kEqEType)->ticked);
     CHECK (menu.findText ("Edit LF") == nullptr);
+    CHECK (menu.findText ("LF bell") == nullptr);
+    CHECK (menu.findText ("HF bell") == nullptr);
 
     CHECK (menu.trigger (menus::kEqGType));
     CHECK (strip.eqMode() == EqMode::GType);
-    CHECK (menu.trigger (menus::kEqHfBell));
-    CHECK (strip.eqHfBell.load());
 
     strip.eqEnabled.store (false);
     strip.lmGainDb.store (6.0f);
@@ -595,27 +595,22 @@ TEST_CASE ("Console menus: the EQ menu", "[console][menu][eq]")
     std::vector<std::string> log;
     menus::EqMenuActions actions;
     actions.type = [&log] (EqMode mode) { log.push_back ("type " + std::to_string ((int) mode)); };
-    actions.shape = [&log] (bool high) { log.push_back (high ? "hf" : "lf"); };
     actions.band = [&log] (int band) { log.push_back ("band " + std::to_string (band)); };
     actions.reset = [&log] { log.push_back ("reset"); };
     actions.editor = [&log] { log.push_back ("editor"); };
 
     menus::EqMenuState state;
     state.mode = EqMode::Digital;
-    state.hfBell = true;
     const auto menu = menus::eqMenu (state, actions);
     CHECK (texts (menu.items())
-           == std::vector<std::string> { "Digital - Multi-Q 2", "Brown - E-series, classic", "Black - G-series, modern",
-                                         "LF bell", "HF bell", "Reset EQ", "Open editor..." });
+           == std::vector<std::string> { "Clean - Multi-Q 2", "Brown - E-series, classic", "Black - G-series, modern",
+                                         "Reset EQ", "Open editor..." });
     CHECK (menu.find (menus::kEqDigital)->ticked);
     CHECK_FALSE (menu.find (menus::kEqEType)->ticked);
-    CHECK (menu.find (menus::kEqHfBell)->ticked);
-    CHECK_FALSE (menu.find (menus::kEqLfBell)->ticked);
     CHECK (menu.trigger (menus::kEqGType));
-    CHECK (menu.trigger (menus::kEqLfBell));
     CHECK (menu.trigger (menus::kEqReset));
     CHECK (menu.trigger (menus::kEqEditor));
-    CHECK (log == std::vector<std::string> { "type 1", "lf", "reset", "editor" });
+    CHECK (log == std::vector<std::string> { "type 1", "reset", "editor" });
 
     SECTION ("compact mode lists the bands, LF first")
     {
@@ -623,9 +618,9 @@ TEST_CASE ("Console menus: the EQ menu", "[console][menu][eq]")
         state.band = 1;
         const auto compact = menus::eqMenu (state, actions);
         CHECK (texts (compact.items())
-               == std::vector<std::string> { "Digital - Multi-Q 2", "Brown - E-series, classic",
-                                             "Black - G-series, modern", "LF bell", "HF bell", "Edit LF", "Edit LM",
-                                             "Edit HM", "Edit HF", "Reset EQ", "Open editor..." });
+               == std::vector<std::string> { "Clean - Multi-Q 2", "Brown - E-series, classic",
+                                             "Black - G-series, modern", "Edit LF", "Edit LM", "Edit HM",
+                                             "Edit HF", "Reset EQ", "Open editor..." });
         CHECK (compact.find (menus::kEqBandFirst + 1)->ticked);
         CHECK (compact.trigger (menus::kEqBandFirst + 3));
         CHECK (log.back() == "band 3");

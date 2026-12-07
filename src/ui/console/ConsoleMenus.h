@@ -13,6 +13,7 @@ namespace duskstudio::console
 {
 class ConsoleController;
 class ConsoleModel;
+enum class Strip;
 struct TapeBinding;
 } // namespace duskstudio::console
 
@@ -85,14 +86,11 @@ inline constexpr int kEqGType = 2;
 inline constexpr int kEqDigital = 3;
 inline constexpr int kEqReset = 10;
 inline constexpr int kEqEditor = 11;
-inline constexpr int kEqLfBell = 20;
-inline constexpr int kEqHfBell = 21;
 inline constexpr int kEqBandFirst = 30; // + band, 0 HF to 3 LF
 
 struct EqMenuState
 {
     ChannelStripParams::EqMode mode = ChannelStripParams::EqMode::EType;
-    bool lfBell = false, hfBell = false;
     bool bandChoice = false; // compact mode shows one band, which the menu picks
     int band = 3;
 };
@@ -100,14 +98,12 @@ struct EqMenuState
 struct EqMenuActions
 {
     std::function<void (ChannelStripParams::EqMode mode)> type;
-    std::function<void (bool high)> shape; // toggles that shelf band's bell
     std::function<void (int band)> band;
     std::function<void()> reset;
     std::function<void()> editor;
 };
 
-// The three types, the LF and HF bell switches, the compact band choice, Reset EQ
-// and Open editor.
+// The three types, the compact band choice, Reset EQ and Open editor.
 dusk::MenuModel eqMenu (const EqMenuState& state, const EqMenuActions& actions);
 
 // MIDI learn for one of a strip's controls; see midilearn::buildLearnMenu.
@@ -137,6 +133,10 @@ inline constexpr int kCompEditor = 11;
 inline constexpr int kCompKeyNone = 20;
 inline constexpr int kCompKeyTrack = 21;
 inline constexpr int kCompKeyListen = kCompKeyTrack + SessionLayout::kNumTracks;
+
+// A channel or bus compressor's sidechain source, None or a track, then SC Listen: the
+// face's sidechain badge opens it, and the COMP menu carries the same list.
+dusk::MenuModel sidechainMenu (const Session& session, ConsoleController& controller, Strip strip, int index);
 
 struct CompMenuActions
 {

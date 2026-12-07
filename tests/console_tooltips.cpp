@@ -325,7 +325,7 @@ TEST_CASE ("Console tooltips: every kind of strip control that had a tooltip has
                                 "for the EQ menu." },
         { "track.0.eq.editor", "Click the status light to bypass/engage EQ; click EQ to open the editor; right-click "
                                "for the EQ menu." },
-        { "track.0.eq.digital", "Multi-Q 2 Digital" },
+        { "track.0.eq.digital", "Clean (Multi-Q 2)" },
         { "track.0.eq.eType", "E-Type (brown)" },
         { "track.0.eq.gType", "G-Type (black)" },
         { "track.0.eq.hf.gain", "HF Gain (dB)" },
@@ -343,6 +343,8 @@ TEST_CASE ("Console tooltips: every kind of strip control that had a tooltip has
                                         "default." },
         { "track.0.comp.optoGain", "Gain after the optical cell. Double-click returns to unity." },
         { "track.0.comp.limit", "Switch between Compress and Limit" },
+        { "track.0.comp.key", "Sidechain: click to pick the track that drives this compressor, or None; red while a "
+                              "track feeds it. SC Listen plays what the detector hears." },
         { "track.0.comp.fetInput", "Input drive into the FET compressor. Double-click returns to the default." },
         { "track.0.comp.fetOutput", "Output gain (dB)" },
         { "track.0.comp.vcaThreshold", "VCA compressor threshold. Double-click returns to the default." },
@@ -374,6 +376,8 @@ TEST_CASE ("Console tooltips: every kind of strip control that had a tooltip has
         { "bus.0.comp.enabled", "Click the status light to bypass/engage compression; click COMP to open the editor; "
                                 "right-click for the COMP menu." },
         { "bus.0.comp.threshold", "Bus compressor threshold. Double-click returns to the default." },
+        { "bus.0.comp.key", "Sidechain: click to pick the track that drives this compressor, or None; red while a "
+                            "track feeds it. SC Listen plays what the detector hears." },
         { "bus.0.automation", "Automation mode (click to pick: Off / Read / Write / Touch). READ replays the recorded "
                               "ride; WRITE captures fader / pan / mute moves; TOUCH replays until you grab a control, "
                               "then captures while held." },

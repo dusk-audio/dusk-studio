@@ -306,12 +306,41 @@ TEST_CASE ("Native COMP faces: every control drawn is a console semantics node, 
     ConsoleSemantics semantics { *rig.session, rig.model, *rig.controller };
     CHECK (compIds (rig.bounds, kTrackPrefix) == semanticIds (semantics, kTrackPrefix));
     CHECK (compIds (rig.bounds, kBusPrefix) == semanticIds (semantics, kBusPrefix));
-    CHECK (rig.boundsOf (kTrackPrefix + "comp.fetRatio").right() <= rig.boundsOf (kTrackPrefix + "comp.key").x);
-    CHECK (rig.boundsOf (kBusPrefix + "comp.ratio").right() <= rig.boundsOf (kBusPrefix + "comp.key").x);
+    for (const auto& prefix : { kTrackPrefix, kBusPrefix })
+    {
+        const auto badge = rig.boundsOf (prefix + "comp.key");
+        const auto editor = rig.boundsOf (prefix + "comp.editor");
+        CHECK (editor.right() <= badge.x);
+        CHECK (badge.y >= editor.y);
+        CHECK (badge.bottom() <= editor.bottom());
+    }
     const auto key = semantics.find (kTrackPrefix + "comp.key");
     REQUIRE (key.has_value());
     CHECK (key->valueText == "Track 1");
     CHECK (offers (key->actions, Action::showMenu));
+}
+
+TEST_CASE ("Native COMP faces: the sidechain badge is always there and its click picks the source",
+           "[console][imgui][comp]")
+{
+    CompRig rig;
+    rig.frame();
+    rig.frame();
+    ConsoleSemantics semantics { *rig.session, rig.model, *rig.controller };
+    const auto key = semantics.find (kTrackPrefix + "comp.key");
+    REQUIRE (key.has_value());
+    CHECK (key->valueText == "None");
+    CHECK_FALSE (rig.boundsOf (kBusPrefix + "comp.key").isEmpty());
+
+    rig.click (kTrackPrefix + "comp.key");
+    REQUIRE (rig.menus.size() == 1);
+    const auto menu = rig.menus.front();
+    CHECK (menu.find (menus::kCompKeyNone)->ticked);
+    CHECK (menu.findText ("SC Listen") != nullptr);
+    CHECK (menu.findText ("Key source") == nullptr);
+    const int source = (kTrack + 1) % SessionLayout::kNumTracks;
+    CHECK (menu.trigger (menus::kCompKeyTrack + source));
+    CHECK (rig.strip().compKeySource.load() == source);
 }
 
 TEST_CASE ("Native COMP faces: ratio keys and GR captions use the bold face", "[console][imgui][comp]")

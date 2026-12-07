@@ -214,18 +214,9 @@ dusk::MenuModel eqMenu (const EqMenuState& state, const EqMenuActions& actions)
         const bool pickable = static_cast<bool> (run);
         menu.addItem (id, text, pickable, state.mode == mode, std::move (run));
     };
-    type (kEqDigital, "Digital - Multi-Q 2", Mode::Digital);
+    type (kEqDigital, "Clean - Multi-Q 2", Mode::Digital);
     type (kEqEType, "Brown - E-series, classic", Mode::EType);
     type (kEqGType, "Black - G-series, modern", Mode::GType);
-    menu.addSeparator();
-    const auto shape = [&] (int id, const char* text, bool high, bool bell)
-    {
-        auto run = bind (actions.shape, high);
-        const bool pickable = static_cast<bool> (run);
-        menu.addItem (id, text, pickable, bell, std::move (run));
-    };
-    shape (kEqLfBell, "LF bell", false, state.lfBell);
-    shape (kEqHfBell, "HF bell", true, state.hfBell);
     if (state.bandChoice)
     {
         static constexpr const char* kBands[] { "HF", "HM", "LM", "LF" };
@@ -340,28 +331,31 @@ dusk::MenuModel compMenu (int mode, const CompMenuActions& actions)
 
 namespace
 {
-void addCompKeyControls (dusk::MenuModel& menu, const Session& session, ConsoleController& controller,
-                         Strip strip, int index)
+// None, then every track that can feed this compressor's sidechain.
+void addSidechainSources (dusk::MenuModel& menu, const Session& session, ConsoleController& controller,
+                          Strip strip, int index)
 {
     using Kind = Parameter::Kind;
     const bool channel = strip == Strip::channel;
     const Parameter source { channel ? Kind::compKeySource : Kind::busCompKeySource, index };
-    const Parameter listen { channel ? Kind::compKeyListen : Kind::busCompKeyListen, index };
     const int selected = static_cast<int> (readParameter (session, source));
     const auto pick = [&controller, source] (int track)
     {
         controller.submit (Command::setParameterOf (source, static_cast<float> (track)));
     };
     static constexpr int kNone = ChannelStripParams::kNoKeySource;
-    dusk::MenuModel sources;
-    sources.addItem (kCompKeyNone, "None", true, selected == kNone, [pick] { pick (kNone); });
+    menu.addItem (kCompKeyNone, "None", true, selected == kNone, [pick] { pick (kNone); });
     for (int track = 0; track < SessionLayout::kNumTracks; ++track)
-        sources.addItem (kCompKeyTrack + track, "Track " + std::to_string (track + 1),
-                         ! channel || session.canKeyTrackFrom (index, track), selected == track,
-                         [pick, track] { pick (track); });
+        menu.addItem (kCompKeyTrack + track, "Track " + std::to_string (track + 1),
+                      ! channel || session.canKeyTrackFrom (index, track), selected == track,
+                      [pick, track] { pick (track); });
+}
 
-    menu.addSeparator();
-    menu.addSubMenu ("Key source", std::move (sources));
+void addSidechainListen (dusk::MenuModel& menu, const Session& session, ConsoleController& controller,
+                         Strip strip, int index)
+{
+    using Kind = Parameter::Kind;
+    const Parameter listen { strip == Strip::channel ? Kind::compKeyListen : Kind::busCompKeyListen, index };
     menu.addItem (kCompKeyListen, "SC Listen", true, readParameter (session, listen) >= 0.5f,
                   [&controller, &session, listen]
     {
@@ -369,6 +363,25 @@ void addCompKeyControls (dusk::MenuModel& menu, const Session& session, ConsoleC
         controller.submit (Command::setParameterOf (listen, listening ? 0.0f : 1.0f));
     });
 }
+
+void addCompKeyControls (dusk::MenuModel& menu, const Session& session, ConsoleController& controller,
+                         Strip strip, int index)
+{
+    dusk::MenuModel sources;
+    addSidechainSources (sources, session, controller, strip, index);
+    menu.addSeparator();
+    menu.addSubMenu ("Sidechain", std::move (sources));
+    addSidechainListen (menu, session, controller, strip, index);
+}
+}
+
+dusk::MenuModel sidechainMenu (const Session& session, ConsoleController& controller, Strip strip, int index)
+{
+    dusk::MenuModel menu;
+    addSidechainSources (menu, session, controller, strip, index);
+    menu.addSeparator();
+    addSidechainListen (menu, session, controller, strip, index);
+    return menu;
 }
 
 dusk::MenuModel channelCompMenu (const Session& session, ConsoleController& controller, const StripServices& services,

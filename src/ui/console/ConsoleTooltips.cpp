@@ -19,6 +19,8 @@ constexpr const char* kEqHeader = "Click the status light to bypass/engage EQ; c
                                   "right-click for the EQ menu.";
 constexpr const char* kCompHeader = "Click the status light to bypass/engage compression; click COMP to open the "
                                     "editor; right-click for the COMP menu.";
+constexpr const char* kSidechain = "Sidechain: click to pick the track that drives this compressor, or None; red "
+                                   "while a track feeds it. SC Listen plays what the detector hears.";
 constexpr const char* kThresholdTail = " Double-click returns to the default.";
 
 enum class Owner
@@ -236,7 +238,7 @@ std::string channelText (int track, std::string_view control, const Session& ses
     {
         if (rest == "enabled"sv || rest == "editor"sv) return kEqHeader;
         if (rest == "graph"sv || rest == "expand"sv || rest == "collapse"sv) return eqGraphText (view);
-        if (rest == "digital"sv) return "Multi-Q 2 Digital";
+        if (rest == "digital"sv) return "Clean (Multi-Q 2)";
         if (rest == "eType"sv) return "E-Type (brown)";
         if (rest == "gType"sv) return "G-Type (black)";
         if (rest == "hpf"sv) return "HPF cutoff (turn fully down to bypass)";
@@ -248,6 +250,7 @@ std::string channelText (int track, std::string_view control, const Session& ses
     if (takePrefix (rest, "comp."sv))
     {
         if (rest == "enabled"sv || rest == "editor"sv) return kCompHeader;
+        if (rest == "key"sv) return kSidechain;
         return channelCompText (rest, services.compText);
     }
     if (takePrefix (rest, "aux."sv))
@@ -271,6 +274,7 @@ std::string busText (std::string_view control, const StripServices& services)
     if (control == "name"sv) return "Double-click to rename this bus.";
     if (control == "eq.enabled"sv || control == "eq.editor"sv) return kEqHeader;
     if (control == "comp.enabled"sv || control == "comp.editor"sv) return kCompHeader;
+    if (control == "comp.key"sv) return kSidechain;
     if (control == "eq.lf"sv)
         return "Bus EQ low shelf @ 300 Hz (-9..+9 dB). Double-click to reset; Shift-drag for fine.";
     if (control == "eq.mid"sv)

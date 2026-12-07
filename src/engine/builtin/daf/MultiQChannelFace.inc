@@ -130,21 +130,19 @@
         textInputFocus.update(*this);
     }
 
-    void studioModeMenu(bool british, float x, float y, float w)
+    // One button per EQ type, the one in use lit, as the compressor editor shows its modes.
+    void studioModeButtons(ImDrawList* dl, bool british, float x, float top, float bottom, float w, ImU32 idle)
     {
-        const float s = sc();
-        ImGui::SetCursorScreenPos(panel.P(x, y));
-        ImGui::SetNextItemWidth(w * s);
-        pushComboStyle(s);
-        if (ImGui::BeginCombo("##strip_eq_mode", british ? "Brit" : "Digital"))
-        {
-            if (ImGui::Selectable("Digital", !british) && british)
-                setParamNotify(kParamEqType, static_cast<float>(kDigitalModeIndex));
-            if (ImGui::Selectable("Brit", british) && !british)
-                setParamNotify(kParamEqType, static_cast<float>(kBritishModeIndex));
-            ImGui::EndCombo();
-        }
-        popComboStyle();
+        static constexpr float gap = 4.f;
+        const float split = x + (w - gap) * 0.5f;
+        headerButton(dl, "mode_clean", x, top, split, bottom, "CLEAN", british ? idle : kGreenBtn,
+                     panel.palette().white, [&]{
+                         if (british) setParamNotify(kParamEqType, static_cast<float>(kDigitalModeIndex));
+                     });
+        headerButton(dl, "mode_brit", split + gap, top, x + w, bottom, "BRIT", british ? kGreenBtn : idle,
+                     panel.palette().white, [&]{
+                         if (!british) setParamNotify(kParamEqType, static_cast<float>(kBritishModeIndex));
+                     });
     }
 
     void studioTrackName(ImDrawList* dl, float left, float right, float y)
@@ -170,7 +168,7 @@
         headerButton(dl, "compare", 15, top, 43, bottom, abIsA_ ? "A" : "B",
                      abIsA_ ? kGreenBtn : neutral, panel.palette().white, [&]{ toggleAB(); });
         ImGui::SetItemTooltip("Switch A/B comparison bank");
-        studioModeMenu(false, 48.f, top, 85.f);
+        studioModeButtons(dl, false, 48.f, top, bottom, 85.f, neutral);
 
         const char* preset = digPreset_ < 0 ? "Init" : mqprog::kDigitalPrograms[digPreset_].name;
         ImGui::SetCursorScreenPos(panel.P(138, top));
@@ -220,7 +218,7 @@
         static constexpr float top = 48.f, bottom = 74.f;
         const float s = sc();
         ImGui::PushFont(panel.pickFont(13.f * s));
-        studioModeMenu(true, 48.f, top, 85.f);
+        studioModeButtons(dl, true, 48.f, top, bottom, 85.f, kPanel);
         headerButton(dl, "eqtype", 218, top, 346, bottom,
                      values[kEqType] < 0.5f ? "BROWN (E)" : "BLACK (G)", kPanel, panel.palette().white,
                      [&]{ cycleParam(kEqType, 2); });

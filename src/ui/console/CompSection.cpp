@@ -3,6 +3,7 @@
 #include "CompFacePalette.h"
 #include "ConsoleMenus.h"
 #include "ValueText.h"
+#include "../imgui/DuskTheme.h"
 #include "../imgui/PanelMeasure.h"
 #include "../../engine/CompModeMap.h"
 #include "../../session/MidiBindings.h"
@@ -396,6 +397,8 @@ struct Face
     float wrapSquash = 1.0f;
 
     bool showsKey() const noexcept { return keySource != ChannelStripParams::kNoKeySource || keyListen; }
+    // Channel and bus compressors take a sidechain; the master's does not.
+    bool sidechain() const noexcept { return channel || editor == EditorKind::busComp; }
 };
 
 template <typename Strip>
@@ -413,16 +416,27 @@ void send (Strip& strip, Kind kind, int index, int sub, float amount)
     strip.frame.controller.submit (Command::setParameterOf ({ kind, index, sub }, amount));
 }
 
+// The sidechain badge: SC on a dark face, red with the source track's number while a
+// track feeds the sidechain, outlined in white while SC Listen is on. A click opens
+// the sidechain menu.
 template <typename Strip>
 void drawKeyBadge (Strip& strip, const Face& face, const Box& badge)
 {
+    auto& ctx = strip.ctx();
     const auto pen = penFor (strip);
-    const auto text = face.keySource == ChannelStripParams::kNoKeySource
-        ? std::string ("SC") : "K" + std::to_string (face.keySource + 1);
-    const auto bg = face.keyListen ? strip.ctx().theme->lampOn : rgba (0xff353b34);
-    pen.fill (badge, bg, 1.0f);
-    pen.text (strip.ctx().fonts->pill, 7.0f, badge.reduced (0.5f, 0.0f),
-              rgba (face.keyListen ? 0xff242720 : 0xfff0ecde), text.c_str(), 0.45f);
+    const bool keyed = face.keySource != ChannelStripParams::kNoKeySource;
+    const auto text = keyed ? "SC" + std::to_string (face.keySource + 1) : std::string ("SC");
+    const bool hovered = dw::hitArea (ctx, "##comp.key", pen.tl (badge), pen.br (badge));
+    const bool live = strip.frame.interactive;
+    if (live && (ImGui::IsItemClicked (ImGuiMouseButton_Left) || (hovered && ImGui::IsMouseReleased (ImGuiMouseButton_Right))))
+        strip.showMenu (menus::sidechainMenu (strip.frame.session, strip.frame.controller,
+                                              face.channel ? console::Strip::channel : console::Strip::bus, face.index));
+    pen.fill (badge, keyed ? static_cast<ImU32> (imgui::consolePalette().armOn) : rgba (0xff2a2e2c), 3.0f);
+    if (live && hovered) pen.fill (badge, rgba (0xffffffff, ImGui::IsItemActive() ? 0.22f : 0.12f), 3.0f);
+    if (face.keyListen) pen.stroke (badge.reduced (0.5f), rgba (0xffffffff), 3.0f, 1.0f);
+    else if (! keyed) pen.stroke (badge.reduced (0.5f), rgba (0xff5a625e), 3.0f, 1.0f);
+    pen.text (ctx.fonts->pillBold, 7.5f, badge.reduced (1.0f, 0.0f), rgba (keyed ? 0xffffffff : 0xffa8b0ac), text.c_str(),
+              0.55f);
     strip.note ("comp.key", { static_cast<int> (std::lround (badge.x)), static_cast<int> (std::lround (badge.y)),
                              static_cast<int> (std::lround (badge.w)), static_cast<int> (std::lround (badge.h)) });
 }
@@ -447,8 +461,11 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
     if (pill) paintCoat (pen, bounds, face.face, true);
 
     const float indicatorWidth = std::max (1.0f, std::round (local.w * 0.2f));
+    // The full face's sidechain badge takes the header's right end.
+    const float keyCut = ! pill && face.sidechain() && ! face.keyArea.isEmpty()
+        ? std::max (0.0f, local.right() - static_cast<float> (face.keyArea.x)) : 0.0f;
     const Box indicatorArea { local.x, local.y, indicatorWidth, local.h };
-    const Box editorArea { local.x + indicatorWidth, local.y, local.w - indicatorWidth, local.h };
+    const Box editorArea { local.x + indicatorWidth, local.y, local.w - indicatorWidth - keyCut, local.h };
 
     const auto half = [&] (const char* id, const Box& area)
     {
@@ -514,7 +531,8 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
               stacked ? 0.55f : kDefaultSquash);
 
     strip.note ("comp.enabled", Rect { r.x, r.y, static_cast<int> (indicatorWidth), r.h });
-    strip.note ("comp.editor", Rect { r.x + static_cast<int> (indicatorWidth), r.y, r.w - static_cast<int> (indicatorWidth), r.h });
+    strip.note ("comp.editor", Rect { r.x + static_cast<int> (indicatorWidth), r.y,
+                                      r.w - static_cast<int> (indicatorWidth) - static_cast<int> (std::lround (keyCut)), r.h });
 }
 
 struct EntryTarget
@@ -643,7 +661,6 @@ void drawRatio (Strip& strip, const Face& face, const char* name)
     static constexpr const char* kFetCompact[] { "4", "8", "12", "20", "ALL" };
     static constexpr const char* kBus[] { "2:1", "4:1", "10:1" };
     auto ratioBounds = face.ratio->knob;
-    if (face.showsKey()) ratioBounds.removeFromRight (face.keyArea.w);
     const auto bank = Box (ratioBounds).reduced (2.0f, 1.0f);
     const int count = face.ratioCount;
     const float cellWidth = bank.w / static_cast<float> (count);
@@ -842,8 +859,8 @@ void drawFace (Strip& strip, const Face& face, ColumnGesture& gesture)
             drawControl (strip, face, face.controls[(std::size_t) i]);
         drawRatio (strip, face, face.channel ? "fetRatio" : "ratio");
         drawLimit (strip, face);
-        if (face.showsKey() && ! face.keyArea.isEmpty())
-            drawKeyBadge (strip, face, Box (face.keyArea).reduced (0.5f, 1.0f));
+        if (face.sidechain() && ! face.keyArea.isEmpty())
+            drawKeyBadge (strip, face, Box (face.keyArea));
         strip.note ("comp", face.area);
     }
     drawColumn (strip, face, gesture);

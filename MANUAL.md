@@ -755,7 +755,7 @@ The copy carries everything the session saves for the track, so it sounds and be
 
 - The mode and colour, and the name with **(copy)** after it.
 - The fader, pan, mute, solo, phase, fader group, bus assigns, and aux sends with their pre/post taps and bypass. The copy joins the source's fader group.
-- The HPF, LPF, EQ and compressor, including the compressor type, **Key source** and **SC Listen**. If the key would point to the destination itself or form a loop through other tracks, the copy uses **None**.
+- The HPF, LPF, EQ and compressor, including the compressor type, **Sidechain** and **SC Listen**. If the sidechain would point to the destination itself or form a loop through other tracks, the copy uses **None**.
 - The insert: the plugin or built-in unit with its settings, the insert bypass, or a hardware insert with its settings. A hardware insert keeps the same interface outputs and inputs, so both tracks feed the same outboard gear and each hears what comes back. Give the copy its own pair in **Edit hardware insert...** if you have one to spare.
 - The inputs, ARM, IN and PRINT, and on a MIDI track the MIDI port, channel and MIDI out.
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.
@@ -807,14 +807,14 @@ The insert sits **before** the HPF, so any plugin you load drives the rest of th
 ## HPF (high-pass filter)
 
 - **Enable**. Click **HP** beside its cutoff knob at the bottom left of the track EQ. Like **LP**, it sits recessed and lights green when on. Click again to release it and retain the cutoff frequency. Switching **HP** on also engages the EQ section.
-- **Frequency**. 20 to 300 Hz, the frequency where the filter is 3 dB down. Turning the knob down to 20 Hz switches the filter off. The HPF rolls off at 12 dB per octave in **E-Type** and 18 in **G-Type**. In **Digital** it starts at 12, and Multi-Q 2's slope control sets it from 6 to 96.
+- **Frequency**. 20 to 300 Hz, the frequency where the filter is 3 dB down. Turning the knob down to 20 Hz switches the filter off. The HPF rolls off at 12 dB per octave in **E-Type** and 18 in **G-Type**. In **Clean** it starts at 12, and Multi-Q 2's slope control sets it from 6 to 96.
 
 A modest HPF (60–80 Hz on vocals, 100 Hz on most instruments, 30 Hz on bass) cleans up rumble before it hits the EQ.
 
 ## LPF (low-pass filter)
 
 - **Enable**. Click **LP** beside its cutoff knob at the bottom right of the track EQ. This works like **HP**.
-- **Frequency**. 3 kHz to 20 kHz, again the 3 dB point. Turning the knob up to 20 kHz switches the filter off. The LPF rolls off at 12 dB per octave, and in **Digital** Multi-Q 2's slope control sets it as for the HPF.
+- **Frequency**. 3 kHz to 20 kHz, again the 3 dB point. Turning the knob up to 20 kHz switches the filter off. The LPF rolls off at 12 dB per octave, and in **Clean** Multi-Q 2's slope control sets it as for the HPF.
 
 Useful for taming hi-hat bleed, cymbal harshness on a mic that's picking up too much top, or muffling a track you want pushed to the back of the mix.
 
@@ -824,17 +824,17 @@ Sessions saved by earlier versions are converted when they open. Each filter kee
 
 ![The channel EQ editor — HPF, LPF, and four parametric bands.](docs/images/fx-01-eq.png)
 
-A four-band EQ with Digital and two British console types. Click the header's left status light to bypass or engage it. Click **EQ** to open the native Multi-Q 2 editor. Right-click the header for the EQ type, **Reset EQ**, and **Open editor...**. Pick a type just below the header. The light beside its name marks the selection. The three buttons stay available in narrow strips and shorten their labels to fit.
+A four-band EQ with a clean type and two British console types. Click the header's left status light to bypass or engage it. Click **EQ** to open the native Multi-Q 2 editor. Right-click the header for the EQ type, **Reset EQ**, and **Open editor...**. Pick a type just below the header. The light beside its name marks the selection. The three buttons stay available in narrow strips and shorten their labels to fit.
 
-- **Digital** uses Multi-Q 2's Digital processing for the four shared bands and HP/LP. The frequency readouts give the filters' actual frequencies in Hz.
+- **Clean** uses Multi-Q 2's clean digital processing for the four shared bands and HP/LP. The frequency readouts give the filters' actual frequencies in Hz.
 - **E-Type** has the brown character and a slightly more aggressive midrange. This is the default.
 - **G-Type** has the black character and a smoother high band.
 
-Multi-Q 2 opens to **Brit** for either console voicing or **Digital** for the Digital strip EQ. In **Brit**, choose **BROWN (E)** or **BLACK (G)**. Selecting **Brit** recalls the last console voicing. Switching modes preserves the shared frequencies, gains, Q settings, pass-filter switches and shelf/bell settings for comparison. The Brit graph starts collapsed. Click **SHOW GRAPH** to open it. The Digital graph stays open with its input and output meters. Both graphs preview the current settings while the EQ is bypassed. Click outside the editor or press **Escape** to close it.
+Multi-Q 2 opens to **BRIT** for either console voicing or **CLEAN** for the clean strip EQ. Click **CLEAN** or **BRIT** at the top left to switch types. In **BRIT**, choose **BROWN (E)** or **BLACK (G)**. Selecting **BRIT** recalls the last console voicing. Switching modes preserves the shared frequencies, gains, Q settings, pass-filter switches and shelf/bell settings for comparison. The Brit graph starts collapsed. Click **SHOW GRAPH** to open it. The Clean graph stays open with its input and output meters. Both graphs preview the current settings while the EQ is bypassed. Click outside the editor or press **Escape** to close it.
 
-Select one of the six bands below the Digital graph to open its detail controls. Each maps to the corresponding strip filter. Digital processing settings such as band routing, dynamics, and pass-filter slope remain saved when you switch to Brit. The oversampling indicator follows the global **Effect Oversampling** setting. **Reset EQ** resets both the Digital settings and the shared strip controls.
+Select one of the six bands below the Clean graph to open its detail controls. Each maps to the corresponding strip filter. Clean settings such as band routing, dynamics, and pass-filter slope remain saved when you switch to **BRIT**. The oversampling indicator follows the global **Effect Oversampling** setting. **Reset EQ** resets both the Clean settings and the shared strip controls.
 
-With the timeline closed, the inline graph starts hidden. Click the curve button in the EQ header to show or hide it. The graph plots -18 to +18 dB on a dark field, with a line every 6 dB, a brighter line at 0 dB and a line at each decade of frequency. Each adjusted band is a faint fill in its own color with a node at its frequency, and the combined response is a white line. Regular shows four band columns under colored headings, **LF**, **LM**, **HM**, and **HF**, with small gray labels for frequency, Q or shape, and gain. Each knob's ring lights in its band's color, from the center for gain and from the minimum for frequency and Q, and the value under it is in the same color. Click the LF or HF shape button to toggle it. The button draws the shape it selects: **SHELF** is a dark button with a shelf curve, and **BELL** lights green with a bell curve. In Compact, select a band to edit its frequency, Q or shape, and gain. Both pass filters stay available below the selected band. Their **HP** and **LP** switches light green while the filter is in, and the value under the knob reads **OFF** while it is out. The header menu also offers the shape switches and compact band selection.
+With the timeline closed, the inline graph starts hidden. Click the curve button in the EQ header to show or hide it. The graph plots -18 to +18 dB on a dark field, with a line every 6 dB, a brighter line at 0 dB and a line at each decade of frequency. Each adjusted band is a faint fill in its own color with a node at its frequency, and the combined response is a white line. Regular shows four band columns headed **LF**, **LM**, **HM**, and **HF** in each band's color, with bold white labels for frequency, Q or shape, and gain. Each knob's ring lights in its band's color, from the center for gain and from the minimum for frequency and Q, and the value under it is in the same color. Click the LF or HF shape button to toggle it. The button draws the shape it selects: **SHELF** is a dark button with a shelf curve, and **BELL** lights green with a bell curve. In Compact, select a band to edit its frequency, Q or shape, and gain. The selected band's name is underlined and the others are dimmed. Both pass filters stay available below the selected band. Their **HP** and **LP** switches light green while the filter is in, and the value under the knob reads **OFF** while it is out. The header menu also offers compact band selection.
 
 The four bands are:
 
@@ -865,9 +865,9 @@ The channel compressor is Dusk Audio's Multi-Comp 2 plug-in, compiled into Dusk 
 
 The compressor face and its **OPTO**, **FET** or **VCA** title identify the mode in Regular and Compact, including when bypassed. Click the title to open the editor and the left status light to bypass or engage the compressor. Right-click the header to choose a mode, **Reset comp**, or **Open editor...**. **Reset comp** returns every compressor setting of the strip, in all three modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
 
-**Key source.** Right-click a channel or bus compressor's header and open **Key source**. **None** uses the compressor's own input. Choose **Track** and its number to use another track's signal. Choices that would create a loop are unavailable. The **K** badge shows the source track number on the face or compact header. With the compressor engaged, **SC Listen** plays what its detector hears. The badge lights green while Listen is on.
+**Sidechain.** Click the **SC** badge in the top right corner of a channel or bus compressor's face, or right-click the compressor's header and open **Sidechain**. **None** uses the compressor's own input. Choose **Track** and its number to feed the detector from another track. Choices that would create a loop are unavailable. While a track feeds the sidechain the badge turns red and shows its number, **SC2** for Track 2; the compact header shows the badge only then. With the compressor engaged, **SC Listen** plays what its detector hears. The badge is outlined in white while Listen is on.
 
-The key is taken after the source track's insert, EQ and compressor, before its fader, pan, mute and solo. You can ride the source fader or mute the source while it continues to drive the detector. A frozen source supplies its printed audio. Delay compensation aligns the key and the destination signal. The session saves the key and Listen switch, follows a moved source and returns the key to **None** if the source is deleted.
+The sidechain signal is taken after the source track's insert, EQ and compressor, before its fader, pan, mute and solo. You can ride the source fader or mute the source while it continues to drive the detector. A frozen source supplies its printed audio. Delay compensation aligns the sidechain and the destination signal. The session saves the sidechain source and Listen switch, follows a moved source and returns the sidechain to **None** if the source is deleted.
 
 Each full face uses the same gain-reduction needle movement and scale as the compressor editor's **GR** display. The compact header shows a gain-reduction bar and a dB readout. The triangle handle beside the fader shares its setting with **PEAK REDUCTION** in Opto, **INPUT** in FET, or **THRESH** in VCA.
 

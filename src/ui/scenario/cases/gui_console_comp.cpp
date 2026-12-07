@@ -395,17 +395,17 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
         }, "the console did not expose " + header, {}, kSettleBoundMs });
         steps->push_back ({ 0, [&host, &ctx]
         {
-            ctx.expect (host.clickContextMenuItem ("Key source"), "could not open Key source");
-        }, drawn ("context-menu", "Key source"), header + " menu has no Key source" });
+            ctx.expect (host.clickContextMenuItem ("Sidechain"), "could not open Sidechain");
+        }, drawn ("context-menu", "Sidechain"), header + " menu has no Sidechain" });
     };
 
     open ("track.0.comp.editor");
     steps->push_back ({ 0, [&host, &ctx]
     {
-        ctx.expect (! host.contextMenuItemEnabled ("Track 1"), "the channel offered itself as a key source");
+        ctx.expect (! host.contextMenuItemEnabled ("Track 1"), "the channel offered itself as a sidechain source");
         ctx.expect (! host.contextMenuItemEnabled ("Track 3"), "the channel offered a key loop");
         ctx.expect (host.clickContextMenuItem ("Track 2"), "could not pick Track 2");
-    }, drawn ("context-submenu", "Track 2"), "the key source list did not open" });
+    }, drawn ("context-submenu", "Track 2"), "the sidechain list did not open" });
     steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.consoleAccessibleAction ("track.0.comp.key", "showMenu"), "the badge has no accessible COMP menu");
@@ -413,7 +413,7 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
     {
         return track.compKeySource.load() == 1 && host.contextMenuItems().empty()
             && ! host.consoleControlPoint ("track.0.comp.key").empty();
-    }, "the channel did not draw its Track 2 key badge" });
+    }, "the channel did not draw its Track 2 sidechain badge" });
     steps->push_back ({ 0, [] {}, [&host]
     {
         return menuHas (host, "SC Listen") && host.clickContextMenuItem ("SC Listen");
@@ -424,22 +424,22 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
     open ("track.0.comp.editor");
     steps->push_back ({ 0, [&host, &ctx]
     {
-        ctx.expect (host.clickContextMenuItem ("None"), "could not clear the channel's key source");
-    }, drawn ("context-submenu", "None"), "the key source list has no None option" });
+        ctx.expect (host.clickContextMenuItem ("None"), "could not clear the channel's sidechain");
+    }, drawn ("context-submenu", "None"), "the sidechain list has no None option" });
     steps->push_back ({ 0, [] {}, [&track]
     {
         return track.compKeySource.load() == ChannelStripParams::kNoKeySource && track.compKeyListen.load();
-    }, "clearing the key source did not keep SC Listen on" });
+    }, "clearing the sidechain did not keep SC Listen on" });
 
     open ("bus.0.comp.editor");
     steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.clickContextMenuItem ("Track 1"), "could not key bus 1 from Track 1");
-    }, drawn ("context-submenu", "Track 1"), "the bus key source list did not open" });
+    }, drawn ("context-submenu", "Track 1"), "the bus sidechain list did not open" });
     steps->push_back ({ 0, [] {}, [&host, &bus]
     {
         return bus.compKeySource.load() == 0 && ! host.consoleControlPoint ("bus.0.comp.key").empty();
-    }, "the bus did not draw its Track 1 key badge" });
+    }, "the bus did not draw its Track 1 sidechain badge" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif

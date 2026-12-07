@@ -41,9 +41,8 @@ constexpr int kBus = 1;
 // The controls without a tooltip, by the id after the strip's own prefix.
 const std::set<std::string> kChannelWithout { "group", "meter", "peak", "eq", "comp", "aux", "gr", "gr.handle",
                                               "eq.preview", "eq.hf.tab", "eq.hm.tab", "eq.lm.tab", "eq.lf.tab",
-                                              "eq.hf.shape", "eq.lf.shape", "comp.key" };
-const std::set<std::string> kBusWithout { "vu", "meter", "peak", "eq", "comp", "gr", "gr.handle", "comp.key", "mute",
-                                          "solo" };
+                                              "eq.hf.shape", "eq.lf.shape" };
+const std::set<std::string> kBusWithout { "vu", "meter", "peak", "eq", "comp", "gr", "gr.handle", "mute", "solo" };
 const std::set<std::string> kMasterWithout { "vu", "meter", "peak", "eq", "comp", "tape", "gr", "gr.handle",
                                              "tape.recordL", "tape.recordR" };
 
