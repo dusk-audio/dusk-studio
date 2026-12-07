@@ -1102,7 +1102,6 @@ target_sources(DuskStudio PRIVATE
     src/util/HostInfo.cpp
     src/util/LogFile.cpp
     src/util/SingleInstance.cpp
-    src/ui/AnalogVuMeter.cpp
     src/ui/AppConfig.cpp
     src/ui/AuxLaneComponent.cpp
     src/ui/AlertLayout.cpp
@@ -1116,7 +1115,6 @@ target_sources(DuskStudio PRIVATE
     src/ui/AuxView.cpp
     src/ui/BounceDialog.cpp
     src/ui/ChannelStripComponent.cpp
-    src/ui/CompMeterStrip.cpp
     src/ui/SelfTestPanel.cpp
     src/engine/AudioPipelineSelfTest.cpp
     src/ui/ConsoleView.cpp

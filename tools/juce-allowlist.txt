@@ -49,8 +49,6 @@ src/session/Session.cpp	6
 src/session/Session.h	55
 src/session/SessionSerializer.cpp	70
 src/session/SessionSerializer.h	13
-src/ui/AnalogVuMeter.cpp	96
-src/ui/AnalogVuMeter.h	7
 src/ui/AuxLaneComponent.cpp	84
 src/ui/AuxLaneComponent.h	23
 src/ui/AuxView.cpp	60
@@ -62,8 +60,6 @@ src/ui/ChannelStripComponent.h	16
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8
 src/ui/CompBypassLed.h	10
-src/ui/CompMeterStrip.cpp	53
-src/ui/CompMeterStrip.h	14
 src/ui/ConsoleView.cpp	4
 src/ui/ConsoleView.h	2
 src/ui/CursorOverlay.cpp	18
@@ -114,7 +110,6 @@ src/ui/ScreenshotCapture.cpp	29
 src/ui/SelfTestPanel.cpp	10
 src/ui/SelfTestPanel.h	7
 src/ui/ShortcutsPanel.h	36
-src/ui/SplitModuleButton.h	31
 src/ui/SupportersPanel.h	41
 src/ui/SystemStatusBar.cpp	28
 src/ui/SystemStatusBar.h	11
