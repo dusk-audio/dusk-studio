@@ -169,6 +169,7 @@ std::optional<ConsoleController::Automated> ConsoleController::automated (Strip 
                                                                          AutomationParam control) noexcept
 {
     const auto p = (size_t) control;
+    if (p >= (size_t) kNumAutomationParams) return std::nullopt;
     switch (strip)
     {
         case Strip::channel:
@@ -179,7 +180,11 @@ std::optional<ConsoleController::Automated> ConsoleController::automated (Strip 
             Automated a { &track.automationMode, &track.automationLanes[p], &channelRecorders[(size_t) index][p] };
             switch (control)
             {
-                case AutomationParam::FaderDb: a.touched = &params.faderTouched; a.level = &params.faderDb; break;
+                case AutomationParam::FaderDb:
+                    a.touched = &params.faderTouched;
+                    a.surfaceTouched = &params.surfaceFaderTouched;
+                    a.level = &params.faderDb;
+                    break;
                 case AutomationParam::Pan:     a.touched = &params.panTouched;   a.level = &params.pan;     break;
                 case AutomationParam::Mute:    a.on = &params.mute; break;
                 case AutomationParam::Solo:    a.on = &params.solo; break;
@@ -223,6 +228,7 @@ std::optional<ConsoleController::Automated> ConsoleController::automated (Strip 
             auto& params = session.master();
             Automated a { &params.automationMode, &params.automationLanes[p], &masterRecorders[p] };
             a.touched = &params.faderTouched;
+            a.surfaceTouched = &params.surfaceFaderTouched;
             a.level = &params.faderDb;
             return a;
         }
@@ -242,15 +248,16 @@ ConsoleController::CaptureClock ConsoleController::readClock() const
     return clock;
 }
 
-// A continuous control records while playing in WRITE, or in TOUCH while held;
-// mute and solo, discrete, in WRITE only.
+// A continuous control records while playing in WRITE, or in TOUCH while held on
+// screen or on a control surface; mute and solo, discrete, in WRITE only.
 bool ConsoleController::recording (const Automated& control, bool playing) noexcept
 {
     if (! playing) return false;
     const int mode = control.mode->load (kRelaxed);
     if (mode == (int) AutomationMode::Write) return true;
     return mode == (int) AutomationMode::Touch && control.touched != nullptr
-        && control.touched->load (kRelaxed);
+        && (control.touched->load (kRelaxed)
+            || (control.surfaceTouched != nullptr && control.surfaceTouched->load (kRelaxed)));
 }
 
 void ConsoleController::record (const Automated& control, const CaptureClock& clock, float value)
@@ -322,18 +329,22 @@ void ConsoleController::followTrackMove (const TrackMovePlan& plan)
 
 // Click capture: a mute or solo playing in WRITE records where it was clicked,
 // not up to a tick later, and in the same step as the store the audio thread
-// reads. Continuous controls record on the tick; a TOUCH release splices its
-// pass at once, unless WRITE or a surface's touch keeps it recording.
+// reads. Continuous controls record on the tick, and a gesture no tick recorded,
+// as a click or a typed value is, records its value as it lets go. A TOUCH
+// release splices its pass at once, unless WRITE or a surface's touch keeps it
+// recording.
 void ConsoleController::setControl (const Command& command)
 {
     const auto control = automated (command.strip, command.value, command.control);
     switch (command.gesture)
     {
         case Gesture::begin:
+            // Before the touch, which hands the audio thread the setpoint in place
+            // of the lane the fader was playing.
+            if (command.strip == Strip::channel && command.control == AutomationParam::FaderDb)
+                beginGroupDrag (command.value);
             if (control && control->touched != nullptr)
                 control->touched->store (true, std::memory_order_release);
-            if (command.strip == Strip::channel && command.control == AutomationParam::FaderDb)
-                beginGroupDrag (command.value, command.amount);
             break;
         case Gesture::value:
             storeControl (command.strip, command.value, command.control, command.amount);
@@ -346,7 +357,12 @@ void ConsoleController::setControl (const Command& command)
             break;
         case Gesture::end:
             if (control && control->touched != nullptr)
+            {
+                const auto clock = readClock();
+                if (recording (*control, clock.playing) && ! control->recorder->active())
+                    record (*control, clock, control->level->load (kRelaxed));
                 control->touched->store (false, std::memory_order_release);
+            }
             if (command.strip == Strip::channel && command.control == AutomationParam::FaderDb
                 && command.value >= 0 && command.value < SessionLayout::kNumTracks)
                 groupDrags[(size_t) command.value].peer.fill (false);
@@ -411,12 +427,14 @@ void ConsoleController::storeControl (Strip strip, int index, AutomationParam co
 }
 
 // A drag moves every fader in the dragged one's group by the same dB, from where
-// each stood when it began, so the offsets between them hold.
-void ConsoleController::beginGroupDrag (int track, float anchorDb)
+// each stood when it began, so the offsets between them hold. The dragged fader
+// stands where the audio thread last ran it, which a surface may have moved
+// since the strip last showed it.
+void ConsoleController::beginGroupDrag (int track)
 {
     if (track < 0 || track >= SessionLayout::kNumTracks) return;
     auto& drag = groupDrags[(size_t) track];
-    drag.anchorDb = anchorDb;
+    drag.anchorDb = session.track (track).strip.liveFaderDb.load (kRelaxed);
     drag.peer.fill (false);
     const int group = session.track (track).strip.faderGroupId.load (kRelaxed);
     if (group == 0) return;

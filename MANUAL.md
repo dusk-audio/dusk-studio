@@ -1828,7 +1828,7 @@ Each channel strip, each bus, each aux return, and the master strip have an auto
 - **OFF**: the fader does what you do. No recording, no playback of past rides.
 - **READ**: previously recorded automation drives the fader during playback. The automated controls are locked, and nothing you do is recorded.
 - **WRITE**: every fader movement is recorded for as long as playback runs. Existing automation in the region played over is overwritten.
-- **TOUCH**: while you are touching the fader during playback, your movement is recorded. When you let go, the automation reverts to the previously recorded value via a short ramp.
+- **TOUCH**: while you are touching the fader during playback, your movement is recorded. When you let go, the automation reverts to the previously recorded value via a short ramp. A value you type into a readout, a click on a send knob or a **Reset to off** is a touch that lets go at once: it is recorded where you make it, then ramps back the same way.
 
 The same modes apply to pan, mute, and solo. Pan rides like the fader; mute and solo are discrete on/off toggles, so they record only in WRITE (in READ/TOUCH the recorded lane drives them). On a bus the automatable controls are the fader, pan, and mute (bus solo is manual-only).
 
@@ -2029,7 +2029,7 @@ It responds to note velocity, pitch bend, the mod wheel, the sustain pedal and c
 
 Picking a unit from the picker opens its editor. After that, on a channel insert, click the loaded unit's slot, or right-click it and choose **Open editor**. The editor opens over a dimmed window. Click outside it, click the slot again or press **Escape** to dismiss it.
 
-**DuskVerb 2, Tape Echo 2, Tape Machine 2 and Sunset open their plug-ins' own editors**, the same editors their VST3, CLAP and AU builds show, at the size each plug-in asks for, scaled down if the window is too small to hold it. Utility has no editor of its own, so Dusk Studio draws it from its parameter table as a panel of knobs and toggles.
+**DuskVerb 2, Tape Echo 2, Tape Machine 2 and Sunset open their plug-ins' own editors**, the same editors their VST3, CLAP and AU builds show, at the size each plug-in asks for, scaled down if the window is too small to hold it. Utility has no editor of its own, so Dusk Studio draws it from its parameter table as a panel of knobs and toggles. The panel closes when another unit takes the slot, or Utility is loaded into it again, as an undo or redo behind the panel can do.
 
 On an aux lane there is nothing to open: the unit's controls are always on screen, filling the lane under the slot header. DuskVerb 2, Tape Echo 2 and Tape Machine 2 sit there as their own editors, centred and scaled down to fit the lane while keeping their shape, the way a plug-in's editor does. The knob panels are grouped the way the unit's front panel would be: Utility shows Level and Image. Their knobs grow with the lane, and in a smaller window the sections stack into more rows to keep them as large as the space allows. Only a lane too small for the smallest knobs scales the whole panel down.
 
@@ -2294,7 +2294,7 @@ Once connected:
 - In **compressor** assign mode the encoders act on the *selected* channel: 1 = threshold, 2 = ratio, 3 = attack, 4 = release, 5 = makeup. Each moves the control the active mode plays for that role across the plug-in's whole range: the threshold is Opto's peak reduction, FET's input or VCA's threshold, and turning it right means less compression in every mode; the ratio is FET's ratio or VCA's compression. Turning an encoder engages the compressor if it was bypassed, as the strip's knobs and threshold handle do. Pushing an encoder returns its control to the plug-in's default without engaging the compressor. Opto has no ratio, attack or release, and VCA no attack or release, so those encoders do nothing in those modes. A continuous control moves a hundredth of its range per detent. The FET ratio is a five-position switch, so its encoder moves one position per turn of the wrist however fast you spin it.
 - **Transport buttons** map to Play, Stop, Record, Rewind, Forward, Loop.
 - **Jog wheel** scrubs the playhead.
-- **Touch sense** drives Touch automation: touching a fader on the surface puts it into touch-write mode while you hold it.
+- **Touch sense** drives Touch automation: touching a fader on the surface puts it into touch-write mode while you hold it. Grabbing and letting go of the same fader on screen meanwhile does not end it; the pass ends when both have let go.
 
 **Prefer MCU mode over manual MIDI mapping.** Mixer-style controllers with an
 MCU or "Mackie Control" emulation mode (Tascam Model 12, Behringer X-Touch,

@@ -83,6 +83,7 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (d.liveMute, s.liveMute);
     f.atomic (d.liveSolo, s.liveSolo);
     f.gesture (d.faderTouched);
+    f.gesture (d.surfaceFaderTouched);
     f.gesture (d.panTouched);
     for (auto& touched : d.auxSendTouched)
         f.gesture (touched);

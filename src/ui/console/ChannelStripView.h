@@ -244,6 +244,11 @@ public:
 
     // Another session replaced the one shown: drop a value being typed.
     virtual void sessionReplaced() {}
+
+    // The section's controls stopped drawing, with the strip or on their own: a
+    // control still held ends its gesture as a release would, and a field open for
+    // typing closes as Escape would.
+    virtual void letGo (ConsoleController&, int /*track*/) {}
 };
 
 class ChannelStripView
@@ -265,6 +270,10 @@ public:
     void startRename (const Session& session);
     bool capturesKeyboard() const noexcept;
     void sessionReplaced();
+    // The console stopped drawing the strip, under a page that turned or a window
+    // that went: what was held or open lets go, each held control's gesture ending
+    // once.
+    void letGo (ConsoleController& controller);
 
     ChannelLayout layoutFor (const Session& session, const ConsoleModel& model, const Rect& area) const;
 

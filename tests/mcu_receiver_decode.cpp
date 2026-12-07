@@ -780,13 +780,17 @@ TEST_CASE ("McuReceiver: fader touch sense flips faderTouched latch", "[mcu][rec
     Session s;
     McuReceiver r (s);
 
+    // The surface holds the fader through its own latch, so the on-screen
+    // fader's touch and release leave it alone.
     r.process (makeNoteOn (mcu::btn::FaderTouchBase + 4, 0x7F), 0);
-    REQUIRE (s.track (4).strip.faderTouched.load (std::memory_order_relaxed));
-    r.process (makeNoteOn (mcu::btn::FaderTouchBase + 4, 0), 0);
+    REQUIRE (s.track (4).strip.surfaceFaderTouched.load (std::memory_order_relaxed));
     REQUIRE_FALSE (s.track (4).strip.faderTouched.load (std::memory_order_relaxed));
+    r.process (makeNoteOn (mcu::btn::FaderTouchBase + 4, 0), 0);
+    REQUIRE_FALSE (s.track (4).strip.surfaceFaderTouched.load (std::memory_order_relaxed));
 
     r.process (makeNoteOn (mcu::btn::FaderTouchMaster, 0x7F), 0);
-    REQUIRE (s.master().faderTouched.load (std::memory_order_relaxed));
+    REQUIRE (s.master().surfaceFaderTouched.load (std::memory_order_relaxed));
+    REQUIRE_FALSE (s.master().faderTouched.load (std::memory_order_relaxed));
 }
 
 // The jog wheel scrubs the playhead. setPlayhead is not RT-safe, so the

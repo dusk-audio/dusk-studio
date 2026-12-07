@@ -660,6 +660,33 @@ TEST_CASE ("Native COMP faces: the gain reduction handle sets the threshold", "[
         REQUIRE (rig.menus.size() == 1);
         CHECK (rig.learnTargetOf (rig.menus.front()) == packLearnTarget (MidiBindingTarget::TrackCompThresh, kTrack));
     }
+    SECTION ("a double-click held while the mode changes resets the threshold it landed on")
+    {
+        rig.strip().compMode.store (comp::kFetMode);
+        rig.frame();
+        const float vca = compParamSpec (CompParamId::VcaThreshold).hostMin + 1.0f;
+        rig.strip().comp.set (CompParamId::VcaThreshold, vca);
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent (high.x, high.y);
+        rig.frame();
+        io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
+        rig.frame();
+        io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+        rig.frame();
+        io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
+        rig.frame();
+        rig.frame();
+        // An undo behind the console puts the strip back to VCA under the held press.
+        rig.strip().compMode.store (comp::kVcaMode);
+        rig.frame();
+        io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+        rig.frame();
+        rig.frame();
+        CHECK_THAT (rig.strip().comp.get (CompParamId::FetInput),
+                    WithinAbs (compParamSpec (CompParamId::FetInput).hostDefault, 1.0e-4));
+        CHECK_THAT (rig.strip().comp.get (CompParamId::VcaThreshold), WithinAbs (vca, 1.0e-4));
+        CHECK_FALSE (rig.strip().compEnabled.load());
+    }
 }
 
 TEST_CASE ("Native COMP faces: a channel's handle reads the level scale's -60..0 dB in every mode",

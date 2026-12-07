@@ -3,6 +3,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "TestTempDirectory.h"
+#include "engine/McuProtocol.h"
+#include "engine/McuReceiver.h"
 #include "engine/Transport.h"
 #include "session/SessionSerializer.h"
 #include "session/SessionTemplates.h"
@@ -235,6 +237,34 @@ TEST_CASE ("Console capture: TOUCH records a held control and its release splice
     CHECK (lane.snapshot.generation() == before + 1);
 }
 
+TEST_CASE ("Console capture: TOUCH records a value set by one gesture between two ticks", "[console][automation]")
+{
+    const auto param = GENERATE (kFader, kPan, kSend2);
+    const float ride = param == kPan ? -0.5f : -30.0f;
+    const float typed = param == kPan ? 0.75f : -6.0f;
+
+    CaptureRig rig;
+    rig.setMode (kTrack, AutomationMode::Touch);
+    auto& lane = rig.lane (kTrack, param);
+    publishRide (lane, param, ride);
+    const auto before = lane.snapshot.generation();
+    rig.play();
+    rig.at (0);
+    rig.tick();
+
+    // A typed value, a click or a reset: begin, value and end with no tick between.
+    rig.at (4800);
+    rig.control (Strip::channel, kTrack, param, Gesture::begin, ride);
+    rig.set (kTrack, param, typed);
+    rig.control (Strip::channel, kTrack, param, Gesture::end);
+    CHECK_FALSE (lane.passOpen.load());
+    CHECK (lane.snapshot.generation() == before + 1);
+    const float tolerance = param == kPan ? 0.01f : 0.05f;
+    CHECK_THAT (valueAt (lane, param, 4000), WithinAbs (ride, tolerance));
+    CHECK_THAT (valueAt (lane, param, 4800), WithinAbs (typed, tolerance));
+    CHECK_THAT (valueAt (lane, param, 4800 + kTouchReturn + 1), WithinAbs (ride, tolerance));
+}
+
 TEST_CASE ("Console capture: a release in WRITE leaves the pass recording", "[console][automation]")
 {
     CaptureRig rig;
@@ -351,6 +381,8 @@ TEST_CASE ("Console capture: a fader-group drag moves each member from where it 
     rig.session->track (1).strip.faderDb.store (-1.0f);
     rig.session->track (2).strip.faderDb.store (-10.0f);
     rig.session->track (5).strip.faderDb.store (3.0f);
+    // As the audio thread runs the dragged fader's setpoint.
+    rig.session->track (0).strip.liveFaderDb.store (-6.0f);
 
     rig.control (Strip::channel, 0, kFader, Gesture::begin, -6.0f);
     CHECK (rig.session->track (0).strip.faderTouched.load());
@@ -374,6 +406,110 @@ TEST_CASE ("Console capture: a fader-group drag moves each member from where it 
     rig.set (0, kFader, -6.0f);
     CHECK_THAT (fader (0), WithinAbs (-6.0, 1.0e-6));
     CHECK_THAT (fader (2), WithinAbs (5.0, 1.0e-6));
+}
+
+TEST_CASE ("Console capture: a fader-group drag moves its members from where the dragged fader last ran",
+           "[console][automation][groups]")
+{
+    CaptureRig rig;
+    const auto fader = [&rig] (int t) { return rig.session->track (t).strip.faderDb.load(); };
+    for (const int t : { 0, 2 })
+        rig.session->track (t).strip.faderGroupId.store (1);
+    rig.session->track (2).strip.faderDb.store (-20.0f);
+    auto& dragged = rig.session->track (0).strip;
+
+    SECTION ("a surface move the strip has not shown yet")
+    {
+        // A surface took track 1 from -12 to -6 dB and the audio thread ran it; the
+        // strip, a tick behind, still shows -12 and starts the drag from there.
+        dragged.faderDb.store (-6.0f);
+        dragged.liveFaderDb.store (-6.0f);
+        rig.control (Strip::channel, 0, kFader, Gesture::begin, -12.0f);
+        rig.set (0, kFader, -11.0f);
+        CHECK_THAT (fader (0), WithinAbs (-11.0, 1.0e-6));
+        CHECK_THAT (fader (2), WithinAbs (-25.0, 1.0e-6));
+    }
+
+    SECTION ("a fader the TOUCH lane plays, held from where the lane had it")
+    {
+        rig.setMode (0, AutomationMode::Touch);
+        dragged.faderDb.store (-6.0f);
+        dragged.liveFaderDb.store (-12.0f);
+        rig.control (Strip::channel, 0, kFader, Gesture::begin, -12.0f);
+        rig.set (0, kFader, -11.0f);
+        CHECK_THAT (fader (2), WithinAbs (-19.0, 1.0e-6));
+    }
+    rig.control (Strip::channel, 0, kFader, Gesture::end);
+}
+
+TEST_CASE ("Console capture: a fader held on a control surface keeps its TOUCH pass through a console gesture",
+           "[console][automation][mcu]")
+{
+    CaptureRig rig;
+    McuReceiver surface (*rig.session);
+    const auto touch = [&surface] (bool down)
+    {
+        const std::uint8_t note[] { 0x90, static_cast<std::uint8_t> (mcu::btn::FaderTouchBase + kTrack),
+                                    static_cast<std::uint8_t> (down ? 0x7f : 0x00) };
+        dusk::MidiBuffer midi;
+        REQUIRE (midi.addEvent (note, 3, 0));
+        surface.process (midi, 0);
+    };
+    rig.setMode (kTrack, AutomationMode::Touch);
+    auto& lane = rig.lane (kTrack, kFader);
+    publishRide (lane, kFader, -30.0f);
+    const auto before = lane.snapshot.generation();
+    rig.play();
+    rig.at (0);
+    rig.tick();
+
+    SECTION ("the console lets go while the surface holds")
+    {
+        touch (true);
+        rig.session->track (kTrack).strip.faderDb.store (-6.0f);
+        rig.at (2400);
+        rig.tick();
+        REQUIRE (lane.passOpen.load());
+
+        rig.at (4800);
+        rig.control (Strip::channel, kTrack, kFader, Gesture::begin, -6.0f);
+        rig.set (kTrack, kFader, -10.0f);
+        rig.control (Strip::channel, kTrack, kFader, Gesture::end);
+        CHECK (lane.passOpen.load());
+        rig.at (9600);
+        rig.tick();
+        CHECK (lane.passOpen.load());
+
+        touch (false);
+        rig.at (12000);
+        rig.tick();
+    }
+
+    SECTION ("the surface lets go while the console holds")
+    {
+        rig.at (2400);
+        rig.control (Strip::channel, kTrack, kFader, Gesture::begin, -30.0f);
+        rig.set (kTrack, kFader, -6.0f);
+        rig.tick();
+        REQUIRE (lane.passOpen.load());
+
+        touch (true);
+        touch (false);
+        rig.at (4800);
+        rig.set (kTrack, kFader, -10.0f);
+        rig.tick();
+        CHECK (lane.passOpen.load());
+        rig.at (9600);
+        rig.tick();
+        CHECK (lane.passOpen.load());
+
+        rig.at (12000);
+        rig.control (Strip::channel, kTrack, kFader, Gesture::end);
+    }
+
+    CHECK_FALSE (lane.passOpen.load());
+    CHECK (lane.snapshot.generation() == before + 1);
+    CHECK_THAT (valueAt (lane, kFader, 9600), WithinAbs (-10.0, 0.05));
 }
 
 TEST_CASE ("Console capture: a track move splices the passes of the tracks it moves first",

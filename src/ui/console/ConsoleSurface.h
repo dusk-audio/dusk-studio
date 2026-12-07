@@ -34,6 +34,8 @@ class ConsoleSurface final : public imgui::DuskPanelView
 public:
     ConsoleSurface (Session& session, const ConsoleModel& model, ConsoleController& controller,
                     const StripServices& strips, const ShellServices& shell);
+    // The window closing under a held control ends its gesture here.
+    ~ConsoleSurface() override;
 
     ImVec2 preferredSize() const override;
     bool wantsPlate() const override { return false; }
@@ -53,6 +55,9 @@ public:
     // would with the session replaced, so nothing typed for one track lands on
     // another. The one value entry the console shares goes with them.
     void tracksMoving (const TrackMovePlan& plan);
+    // The window stops showing the console: every strip lets go of what it held or
+    // had open, as one the page turned away from does.
+    void letGo();
 
     ChannelStripView& strip (int track) { return channelStrips[(size_t) track]; }
     BusStripView& bus (int index) { return busStrips[(size_t) index]; }

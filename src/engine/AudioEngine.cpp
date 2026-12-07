@@ -7493,12 +7493,19 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             // unconditionally; Touch pulls from the lane only while the
             // user is NOT grabbing that specific control; Off / Write
             // always pass the manual setpoint through. Per-control
-            // `touched` flags so a grab on the fader doesn't release pan.
+            // `touched` flags so a grab on the fader doesn't release pan;
+            // the fader's also counts a control surface's touch.
             auto routeContinuous = [&] (AutomationParam param,
                                           const std::atomic<float>& manual,
                                           const std::atomic<bool>* touched,
+                                          const std::atomic<bool>* surfaceTouched,
                                           std::atomic<float>& live)
             {
+                const auto held = [touched, surfaceTouched]
+                {
+                    return touched->load (std::memory_order_acquire)
+                        || (surfaceTouched != nullptr && surfaceTouched->load (std::memory_order_acquire));
+                };
                 // passOpen first: once it reads down, the acquire makes the
                 // splice the recorder published before lowering it visible.
                 const auto& lane = session.track (t).automationLanes[(size_t) param];
@@ -7506,7 +7513,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                        (amode == (int) AutomationMode::Read
                         || (amode == (int) AutomationMode::Touch
                             && touched != nullptr
-                            && ! touched->load (std::memory_order_acquire)))
+                            && ! held()))
                     && ! lane.passOpen.load (std::memory_order_acquire);
                 const auto& pts = lane.pointsForRead();
                 const float v = (readsLane && ! pts.empty())
@@ -7517,16 +7524,16 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
 
             routeContinuous (AutomationParam::FaderDb,
                               trackParams.faderDb, &trackParams.faderTouched,
-                              trackParams.liveFaderDb);
+                              &trackParams.surfaceFaderTouched, trackParams.liveFaderDb);
             routeContinuous (AutomationParam::Pan,
-                              trackParams.pan, &trackParams.panTouched,
+                              trackParams.pan, &trackParams.panTouched, nullptr,
                               trackParams.livePan);
             for (int i = 0; i < ChannelStripParams::kNumAuxSends; ++i)
             {
                 const auto param = (AutomationParam) ((int) AutomationParam::AuxSend1 + i);
                 routeContinuous (param,
                                   trackParams.auxSendDb[(size_t) i],
-                                  &trackParams.auxSendTouched[(size_t) i],
+                                  &trackParams.auxSendTouched[(size_t) i], nullptr,
                                   trackParams.liveAuxSendDb[(size_t) i]);
             }
 
@@ -8958,7 +8965,8 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         auto& mparams = session.master();
         const int amode = mparams.automationMode.load (std::memory_order_acquire);
         const auto& lane = mparams.automationLanes[(size_t) AutomationParam::FaderDb];
-        const bool touched = mparams.faderTouched.load (std::memory_order_acquire);
+        const bool touched = mparams.faderTouched.load (std::memory_order_acquire)
+                          || mparams.surfaceFaderTouched.load (std::memory_order_acquire);
         const bool readsLane = (amode == (int) AutomationMode::Read
                                 || (amode == (int) AutomationMode::Touch && ! touched))
                              && ! lane.passOpen.load (std::memory_order_acquire);

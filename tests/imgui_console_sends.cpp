@@ -381,6 +381,28 @@ TEST_CASE ("Native sends: a drag moves a send inside one touch", "[console][imgu
         rig.drag (rig.centreOf ("aux.send1"), 30.0f);
         CHECK_THAT (rig.sendDb (0), WithinAbs (before, 1.0e-6));
     }
+    SECTION ("compact mode putting the row away mid-drag ends the touch, once")
+    {
+        // Far enough after the drag above that this press is not its double-click.
+        rig.frames (30);
+        rig.drag (rig.centreOf ("aux.send1"), 30.0f, false);
+        REQUIRE (strip.auxSendTouched[0].load());
+        rig.model.userCompact = true;
+        rig.frame();
+        CHECK_FALSE (strip.auxSendTouched[0].load());
+        const float dropped = rig.sendDb (0);
+
+        // Back to the row with the button still down: the drag stays over.
+        rig.model.userCompact = false;
+        rig.frames (2);
+        ImGui::GetIO().AddMousePosEvent (rig.centreOf ("aux.send1").x, rig.centreOf ("aux.send1").y - 60.0f);
+        rig.frames (2);
+        CHECK_FALSE (strip.auxSendTouched[0].load());
+        CHECK_THAT (rig.sendDb (0), WithinAbs (dropped, 1.0e-6));
+        ImGui::GetIO().AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+        rig.frames (2);
+        CHECK_FALSE (strip.auxSendTouched[0].load());
+    }
 }
 
 TEST_CASE ("Native sends: the caption shows the live level and takes a typed one", "[console][imgui][sends]")
@@ -545,6 +567,18 @@ TEST_CASE ("Native sends: a double-click renames the aux for every strip", "[con
         rig.view.sessionReplaced();
         CHECK_FALSE (rig.view.capturesKeyboard());
     }
+    SECTION ("compact mode putting the names away drops the one being typed")
+    {
+        rig.doubleClick (rig.centreOf ("aux.send2.name"));
+        REQUIRE (rig.view.capturesKeyboard());
+        rig.model.userCompact = true;
+        rig.frame();
+        CHECK_FALSE (rig.view.capturesKeyboard());
+        rig.model.userCompact = false;
+        rig.frame();
+        CHECK_FALSE (rig.view.capturesKeyboard());
+        CHECK (rig.renames.size() == 1);
+    }
 }
 
 TEST_CASE ("Native sends: what a send reads and accepts", "[console][sends]")
@@ -579,6 +613,37 @@ TEST_CASE ("Console menus: a send menu without its actions lists what it cannot 
                                          "MIDI Learn level...", "MIDI Learn pre/post..." });
     CHECK_FALSE (menu.trigger (menus::kSendPrePost));
     CHECK_FALSE (menu.find (menus::kSendReset)->enabled);
+}
+
+TEST_CASE ("Console menus: a send reset picked after the track went to READ changes nothing", "[console][menu][sends]")
+{
+    auto session = std::make_unique<Session>();
+    Transport transport;
+    ConsoleModel model;
+    ConsoleController controller (*session, model, transport, [] { return 48000.0; });
+    auto& track = session->track (kTrack);
+    for (auto& send : track.strip.auxSendDb)
+        send.store (-6.0f);
+    track.automationMode.store ((int) AutomationMode::Touch);
+    const auto one = menus::sendMenu (*session, model, controller, kTrack, 1, {});
+    const auto all = menus::sendsMenu (*session, model, controller, kTrack, {});
+    REQUIRE (one.find (menus::kSendReset)->enabled);
+    REQUIRE (all.find (menus::kSendsReset)->enabled);
+
+    // An undo behind the open menu takes the track back to READ.
+    track.automationMode.store ((int) AutomationMode::Read);
+    CHECK (one.trigger (menus::kSendReset));
+    CHECK (all.trigger (menus::kSendsReset));
+    for (int send = 0; send < P::kNumAuxSends; ++send)
+    {
+        INFO (send);
+        CHECK_THAT (track.strip.auxSendDb[(size_t) send].load(), WithinAbs (-6.0, 1.0e-6));
+        CHECK_FALSE (track.strip.auxSendTouched[(size_t) send].load());
+    }
+
+    track.automationMode.store ((int) AutomationMode::Touch);
+    CHECK (one.trigger (menus::kSendReset));
+    CHECK_THAT (track.strip.auxSendDb[1].load(), WithinAbs (P::kAuxSendOffDb, 1.0e-6));
 }
 
 namespace

@@ -30,6 +30,8 @@ public:
     // `requestFrame` asks the window to draw, so the bounds follow an activation.
     void attach (a11y::AccessibilityBridge& bridge, std::function<void()> requestFrame,
                  std::function<bool()> windowShown);
+    // Forgets the window, before it is destroyed; inactive until the next attach.
+    void detach() noexcept;
     bool isActive() const noexcept { return bridge != nullptr && bridge->isActive(); }
 
     // Opens a track's or a bus's name for typing, as a double-click does.

@@ -806,7 +806,17 @@ bool ModuleEditors::openUnitPanel (int track)
     const auto plate = unit.panel->plateSize();
     const auto g = shell.placePanel (plate.width, plate.height);
     if (unit.panel->open (shell.nativeParent(), { g.x, g.y, g.width, g.height, g.scaleFactor }))
+    {
+        // The view lays out the parameter table of the unit it opened on, so a unit
+        // loaded in its place, as an undo can behind the panel, closes it.
+        unit.release = std::make_shared<std::function<void()>> ([this, track]
+        {
+            auto& panel = units[(std::size_t) track]->panel;
+            if (panel != nullptr && panel->isOpen()) panel->close();
+        });
+        slot.setInstanceReleaseHook (unit.release);
         return true;
+    }
     const auto& why = unit.panel->lastOpenFailure();
     return failed (editor, "Built-in unit", why.empty() ? "The editor cannot open on this display backend." : why);
 }

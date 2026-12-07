@@ -106,7 +106,9 @@ public:
                                [this] (dusk::MenuModel menu, float x, float y) { menus.push_back ({ std::move (menu), x, y }); },
                                bounds, ImVec2 (0.0f, 0.0f), 1.0f, interactive,
                                [this] (int track) { renames.push_back (track); } };
-        view.draw (console, area);
+        // As the console does with a strip its page does not show.
+        if (shown) view.draw (console, area);
+        else view.letGo (*controller);
         vertices = ctx.dl->VtxBuffer.Size;
         ImGui::End();
         ImGui::Render();
@@ -150,6 +152,7 @@ public:
     ControlBounds bounds;
     Rect area;
     bool interactive = true;
+    bool shown = true;
     int vertices = 0;
 
     std::vector<ShownMenu> menus;
@@ -240,6 +243,77 @@ TEST_CASE ("Native channel strip: the fader writes through the controller, READ 
         rig.click ("name", ImGuiMouseButton_Right);
         CHECK (rig.menus.empty());
     }
+}
+
+TEST_CASE ("Native channel strip: a strip the console stops drawing lets go of what it holds", "[console][imgui]")
+{
+    StripRig rig;
+    rig.frame();
+    auto& strip = rig.session->track (kTrack).strip;
+    const auto press = [&rig] (const std::string& control)
+    {
+        const auto at = rig.centreOf (control);
+        ImGui::GetIO().AddMousePosEvent (at.x, at.y);
+        rig.frame();
+        rig.frame();
+        ImGui::GetIO().AddMouseButtonEvent (ImGuiMouseButton_Left, true);
+        rig.frame();
+        return at;
+    };
+    const auto turnBack = [&rig] (ImVec2 at)
+    {
+        rig.shown = true;
+        ImGui::GetIO().AddMousePosEvent (at.x, at.y - 60.0f);
+        rig.frame();
+        rig.frame();
+    };
+
+    SECTION ("the fader")
+    {
+        const auto at = press ("fader");
+        REQUIRE (strip.faderTouched.load());
+        rig.shown = false;
+        rig.frame();
+        CHECK_FALSE (strip.faderTouched.load());
+        const float dropped = rig.faderDb();
+        turnBack (at);
+        CHECK_FALSE (strip.faderTouched.load());
+        CHECK_THAT (rig.faderDb(), WithinAbs (dropped, 1.0e-6));
+    }
+    SECTION ("the pan")
+    {
+        const auto at = press ("pan");
+        REQUIRE (strip.panTouched.load());
+        rig.shown = false;
+        rig.frame();
+        CHECK_FALSE (strip.panTouched.load());
+        const float dropped = strip.pan.load();
+        turnBack (at);
+        CHECK_FALSE (strip.panTouched.load());
+        CHECK_THAT (strip.pan.load(), WithinAbs (dropped, 1.0e-6));
+    }
+    SECTION ("the name being typed")
+    {
+        rig.view.startRename (*rig.session);
+        rig.frame();
+        REQUIRE (rig.view.capturesKeyboard());
+        rig.shown = false;
+        rig.frame();
+        CHECK_FALSE (rig.view.capturesKeyboard());
+        rig.shown = true;
+        rig.frame();
+        CHECK_FALSE (rig.view.capturesKeyboard());
+    }
+    ImGui::GetIO().AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+    rig.frame();
+    rig.frame();
+    CHECK_FALSE (strip.faderTouched.load());
+    CHECK_FALSE (strip.panTouched.load());
+
+    // The next press holds and lets go as before.
+    rig.click ("fader", ImGuiMouseButton_Left, 0.02f);
+    CHECK (rig.faderDb() > kStartDb + 3.0f);
+    CHECK_FALSE (strip.faderTouched.load());
 }
 
 TEST_CASE ("Native channel strip: switches submit their session writes", "[console][imgui]")

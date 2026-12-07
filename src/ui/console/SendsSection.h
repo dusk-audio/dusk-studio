@@ -47,6 +47,7 @@ public:
     void stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model, int track) const override;
     bool capturesKeyboard() const override { return renaming >= 0 || typing; }
     void sessionReplaced() override;
+    void letGo (ConsoleController& controller, int track) override;
 
     // Opens aux `lane`'s name for typing, as a double-click on it does.
     void startRename (const Session& session, int lane);

@@ -1115,6 +1115,83 @@ const ScenarioRegistrar duskverbEditorDismiss { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinEditorDismiss (host, ctx, "dusk.builtin.reverb"); }
 } };
 
+// Utility's panel lays out the parameter table of the unit it opened on. Another unit
+// loaded into the slot under it, as an undo of a clone does behind the panel, closes
+// it rather than leave that table over the new unit's parameters.
+std::optional<ScenarioResult> runBuiltinPanelUnitSwap (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.canEmbedPluginEditors())
+        return ScenarioResult::skip ("requires a window the unit's panel can embed into");
+    auto& engine = ctx.engine();
+    auto& strip = engine.getChannelStrip (0);
+    if (! engine.getTransport().isStopped() || ! host.modalStackEmpty())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    if (strip.getPluginSlot().isLoaded() || strip.isBuiltinLoaded() || strip.isNativeClapLoaded()
+        || strip.isNativeLv2Loaded() || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
+        || strip.isNativeMultisampleLoaded() || strip.builtinReloadFailed())
+        return ScenarioResult::skip ("requires an empty first insert");
+    ctx.cleanup (host.preserveKeyboardFocus());
+    keepCarriedInsert (ctx, ctx.session().track (0));
+    const auto mode = strip.insertMode.load();
+    const auto stage = engine.getStage();
+    ctx.cleanup ([&host, &engine, &strip, mode, stage]
+    {
+        drainModals (host);
+        host.closeBuiltin (0);
+        engine.suspendProcessing();
+        strip.unloadBuiltin();
+        strip.insertMode.store (mode);
+        engine.resumeProcessing();
+        if (auto* handle = host.strip (0)) handle->refreshInsertButton();
+        host.switchToStage (guiStage (stage));
+    });
+    host.switchToStage (GuiHost::Stage::Mixing);
+    std::string error;
+    engine.suspendProcessing();
+    const bool loaded = strip.loadBuiltin ("dusk.builtin.utility", error);
+    if (loaded) strip.insertMode.store (ChannelStrip::kInsertPlugin);
+    engine.resumeProcessing();
+    if (! loaded) return ScenarioResult::fail ("could not load Utility: " + error);
+    if (strip.getBuiltinSlot().hasPluginEditor()) return ScenarioResult::fail ("Utility brought an editor of its own");
+    if (auto* handle = host.strip (0)) handle->refreshInsertButton();
+
+    const auto panelUp = [&host] { auto* s = host.strip (0); return s != nullptr && s->hasOpenBuiltinEditor(); };
+    const auto previousFrame = host.panelFrames ("console").value_or (0);
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); },
+        [&host, previousFrame] { return builtinInsertReady (host, previousFrame); },
+        "the built-in insert was not drawn in Mixing", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, panelUp, "Utility's panel did not open" });
+    steps->push_back ({ 300, [&host, &ctx, &engine, &strip]
+    {
+        // DuskVerb 2 where the build has it, else Utility again: either replaces the unit.
+        const char* next = builtin::findUnit ("dusk.builtin.reverb") != nullptr ? "dusk.builtin.reverb"
+                                                                                : "dusk.builtin.utility";
+        std::string swapError;
+        engine.suspendProcessing();
+        const bool swapped = strip.loadBuiltin (next, swapError);
+        engine.resumeProcessing();
+        ctx.expect (swapped, std::string ("could not load ") + next + ": " + swapError);
+        if (auto* handle = host.strip (0)) handle->refreshInsertButton();
+    } });
+    steps->push_back ({ 0, [] {}, [panelUp] { return ! panelUp(); },
+                        "Utility's panel stayed open over the unit that replaced it", {}, kSettleBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar builtinPanelUnitSwap { Scenario {
+    "gui.builtin_panel_unit_swap", { "gui" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinPanelUnitSwap (host, ctx); }
+} };
+
 // ------------------------------------------- aux built-in editor lifetime
 
 // A unit that brings its own editor hands that editor the DSP instance, so the

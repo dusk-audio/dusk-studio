@@ -67,6 +67,8 @@ public:
 
     bool capturesKeyboard() const noexcept;
     void sessionReplaced();
+    // As ChannelStripView::letGo, for a window that went.
+    void letGo (ConsoleController& controller);
 
     MasterLayout layoutFor (const ConsoleModel& model, const ConsoleController& controller, const Rect& area) const;
 

@@ -91,9 +91,10 @@ bool automationDrives (int mode, bool touched) noexcept
 }
 
 float shownLevel (int mode, const std::atomic<bool>& touched, const std::atomic<float>& set,
-                  const std::atomic<float>& live) noexcept
+                  const std::atomic<float>& live, const std::atomic<bool>* surfaceTouched = nullptr) noexcept
 {
-    return automationDrives (mode, touched.load (kRelaxed)) ? live.load (kRelaxed) : set.load (kRelaxed);
+    const bool held = touched.load (kRelaxed) || (surfaceTouched != nullptr && surfaceTouched->load (kRelaxed));
+    return automationDrives (mode, held) ? live.load (kRelaxed) : set.load (kRelaxed);
 }
 
 std::string dbText (double db)
@@ -446,7 +447,8 @@ void channelStrip (Builder& b, const Session& session, const ConsoleModel& model
     b.slider (p + ".pan", p, tn + " pan", "Stereo pan; L100 to R100, C is centre.",
               automatedBinding (Strip::channel, track, AutomationParam::Pan, Codec::pan), pan, -1.0, 1.0, 0.01,
               vt::pan (pan)).enabled = ! readLocked;
-    const float fader = shownLevel (mode, strip.faderTouched, strip.faderDb, strip.liveFaderDb);
+    const float fader = shownLevel (mode, strip.faderTouched, strip.faderDb, strip.liveFaderDb,
+                                    &strip.surfaceFaderTouched);
     b.slider (p + ".fader", p, tn + " fader", "Channel level in decibels; double-click to reset to 0 dB.",
               automatedBinding (Strip::channel, track, AutomationParam::FaderDb, Codec::fader), fader,
               ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1, vt::fader (fader)).enabled
@@ -642,7 +644,8 @@ void masterStrip (Builder& b, const Session& session, const ConsoleModel& model,
     outputComp (b, p, "Master", { Kind::masterCompEnabled }, params.compEnabled.load (kRelaxed), Kind::masterCompParam,
                 0, CompStage::Bus, params.comp);
     masterTape (b, session, p, tape);
-    const float fader = shownLevel (mode, params.faderTouched, params.faderDb, params.liveFaderDb);
+    const float fader = shownLevel (mode, params.faderTouched, params.faderDb, params.liveFaderDb,
+                                    &params.surfaceFaderTouched);
     b.slider (p + ".fader", p, "Master fader", "Master level in decibels; double-click to reset to 0 dB.",
               automatedBinding (Strip::master, 0, AutomationParam::FaderDb, Codec::fader), fader,
               ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1, vt::fader (fader)).enabled

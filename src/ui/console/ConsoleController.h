@@ -57,8 +57,7 @@ struct Command
     Strip strip = Strip::channel;
     AutomationParam control = AutomationParam::FaderDb;
     Gesture gesture = Gesture::value;
-    // In the control's own units: dB, pan -1..1, or 1 and 0 for on and off. A
-    // fader's begin carries the value the fader shows as the drag starts.
+    // In the control's own units: dB, pan -1..1, or 1 and 0 for on and off.
     float amount = 0.0f;
     Parameter parameter {};
 
@@ -141,14 +140,16 @@ public:
 
 private:
     // A control automation records: its strip's mode and lane, the recorder
-    // feeding the lane, the TOUCH flag (none for mute and solo, which record in
-    // WRITE only) and the value the audio thread runs from.
+    // feeding the lane, the TOUCH flag the console's gestures raise (none for mute
+    // and solo, which record in WRITE only) and the one a control surface's touch
+    // sense raises, and the value the audio thread runs from.
     struct Automated
     {
         const std::atomic<int>* mode = nullptr;
         AutomationLane* lane = nullptr;
         AutomationPassRecorder* recorder = nullptr;
         std::atomic<bool>* touched = nullptr;
+        const std::atomic<bool>* surfaceTouched = nullptr;
         const std::atomic<float>* level = nullptr;
         const std::atomic<bool>* on = nullptr;
     };
@@ -185,7 +186,7 @@ private:
 
     void setControl (const Command& command);
     void storeControl (Strip strip, int index, AutomationParam control, float amount);
-    void beginGroupDrag (int track, float anchorDb);
+    void beginGroupDrag (int track);
     void moveGroup (int track, float faderDb);
 
     Session& session;

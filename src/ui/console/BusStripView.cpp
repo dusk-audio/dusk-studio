@@ -225,6 +225,16 @@ void BusStripView::sessionReplaced()
     if (compSection != nullptr) compSection->sessionReplaced();
 }
 
+void BusStripView::letGo (ConsoleController& controller)
+{
+    renaming = false;
+    typing = false;
+    if (std::exchange (faderHeld, false))
+        controller.submit (Command::setControlOf (Strip::bus, index, AutomationParam::FaderDb, Gesture::end));
+    if (std::exchange (panHeld, false))
+        controller.submit (Command::setControlOf (Strip::bus, index, AutomationParam::Pan, Gesture::end));
+}
+
 void BusStripView::sendControl (BusContext& bus, AutomationParam control, Gesture gesture, float amount) const
 {
     bus.frame.controller.submit (Command::setControlOf (Strip::bus, index, control, gesture, amount));
@@ -549,6 +559,7 @@ void BusStripView::drawPanAndFader (BusContext& bus)
     const auto& palette = imgui::consolePalette();
     const auto& shown = bus.frame.model.bus (index);
     const bool live = bus.frame.interactive && ! bus.readLocked;
+    bool panDragging = false, faderDragging = false;
 
     if (! layout.panLabel.isEmpty())
     {
@@ -564,6 +575,7 @@ void BusStripView::drawPanAndFader (BusContext& bus)
         const auto r = dw::knob (ctx, "##pan", { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f },
                                  std::max (ctx.s (4.0f), (br.x - tl.x) * 0.5f), shown.pan,
                                  dw::Range (-1.0f, 1.0f), 0.0f, style);
+        panDragging = r.dragging;
         const auto valueCell = knobValue (layout.panKnob);
         drawKnobValue (ctx, bus.topLeft (valueCell), bus.bottomRight (valueCell), lockedInk (kValueInk, bus.readLocked),
                        valuetext::pan (shown.pan).c_str());
@@ -586,11 +598,6 @@ void BusStripView::drawPanAndFader (BusContext& bus)
                 if (! panHeld) sendControl (bus, AutomationParam::Pan, Gesture::end, 0.0f);
             }
         }
-        if (panHeld && ! r.dragging)
-        {
-            panHeld = false;
-            sendControl (bus, AutomationParam::Pan, Gesture::end, 0.0f);
-        }
         if (bus.frame.interactive && r.rightClicked) openLearnMenu (bus, (int) MidiBindingTarget::BusPan, index);
         bus.note ("pan", dome);
     }
@@ -605,6 +612,7 @@ void BusStripView::drawPanAndFader (BusContext& bus)
         const auto scale = takeFaderScale (style);
         const auto r = dw::fader (ctx, "##fader", bus.topLeft (layout.fader), bus.bottomRight (layout.fader),
                                   shown.faderDb, faderRange(), 0.0f, style);
+        faderDragging = r.dragging;
         drawOutputFaderScale (ctx, bus.topLeft (layout.fader), bus.bottomRight (layout.fader), faderRange(), style, scale,
                               r.value);
         if (live)
@@ -621,13 +629,21 @@ void BusStripView::drawPanAndFader (BusContext& bus)
                 if (! faderHeld) sendControl (bus, AutomationParam::FaderDb, Gesture::end, 0.0f);
             }
         }
-        if (faderHeld && ! r.dragging)
-        {
-            faderHeld = false;
-            sendControl (bus, AutomationParam::FaderDb, Gesture::end, 0.0f);
-        }
         if (bus.frame.interactive && r.rightClicked) openLearnMenu (bus, (int) MidiBindingTarget::BusFader, index);
         bus.note ("fader", layout.fader);
+    }
+
+    // Outside the controls' own blocks, so a drag ends with its release even when
+    // the layout lost the control under it.
+    if (panHeld && ! panDragging)
+    {
+        panHeld = false;
+        sendControl (bus, AutomationParam::Pan, Gesture::end, 0.0f);
+    }
+    if (faderHeld && ! faderDragging)
+    {
+        faderHeld = false;
+        sendControl (bus, AutomationParam::FaderDb, Gesture::end, 0.0f);
     }
 
     if (! layout.faderValue.isEmpty())

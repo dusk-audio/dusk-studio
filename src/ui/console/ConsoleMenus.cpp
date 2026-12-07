@@ -552,8 +552,12 @@ dusk::MenuModel sendMenu (Session& session, const ConsoleModel& model, ConsoleCo
     const int packed = packTrackAux (track, send);
     SendMenuActions actions;
     actions.togglePreFader = [&controller, &session, track, send] { togglePreFader (controller, session, track, send); };
+    // The mode can change while the menu is up, by an undo behind it among others.
     if (! readLocked (session, track))
-        actions.reset = [&controller, track, send, shownDb] { resetSend (controller, track, send, shownDb); };
+        actions.reset = [&controller, &session, track, send, shownDb]
+        {
+            if (! readLocked (session, track)) resetSend (controller, track, send, shownDb);
+        };
     if (showLearn)
     {
         actions.learnLevel = [showLearn, &session, packed]
@@ -578,8 +582,9 @@ dusk::MenuModel sendsMenu (Session& session, const ConsoleModel& model, ConsoleC
     SendsMenuActions actions;
     actions.togglePreFader = [&controller, &session, track] (int send) { togglePreFader (controller, session, track, send); };
     if (! readLocked (session, track))
-        actions.reset = [&controller, track, shown]
+        actions.reset = [&controller, &session, track, shown]
         {
+            if (readLocked (session, track)) return;
             for (int send = 0; send < static_cast<int> (shown.size()); ++send)
                 resetSend (controller, track, send, shown[(std::size_t) send]);
         };

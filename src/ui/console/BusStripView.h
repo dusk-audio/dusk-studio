@@ -65,6 +65,8 @@ public:
     void startRename (const Session& session);
     bool capturesKeyboard() const noexcept;
     void sessionReplaced();
+    // As ChannelStripView::letGo, for a window that went.
+    void letGo (ConsoleController& controller);
 
     BusLayout layoutFor (const ConsoleModel& model, const Rect& area) const;
 

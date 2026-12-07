@@ -447,6 +447,10 @@ struct ChannelStripParams
     // faderDb when faderTouched. On release the smoother's 20 ms
     // ramp glides back to lane value.
     std::atomic<bool> faderTouched { false };
+    // The same for a control surface's touch-sensitive fader, which the
+    // surface raises and lowers on its own: the fader is held while
+    // either is up, so letting go of one leaves the other's hold.
+    std::atomic<bool> surfaceFaderTouched { false };
 
     mutable std::atomic<float> livePan { 0.0f };
     std::atomic<bool> panTouched { false };
@@ -1521,7 +1525,9 @@ struct MasterBusParams
     std::atomic<bool>  monoSum     { false };
 
     mutable std::atomic<float> liveFaderDb { 0.0f };
+    // Held on screen, and on a control surface, as a channel strip's are.
     std::atomic<bool> faderTouched { false };
+    std::atomic<bool> surfaceFaderTouched { false };
 
     // Spec lists only the master fader as automatable; lanes array
     // reuses the per-track shape for symmetry but only FaderDb is

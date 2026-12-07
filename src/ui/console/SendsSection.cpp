@@ -151,12 +151,25 @@ void SendsSection::sessionReplaced()
     held.fill (false);
 }
 
+void SendsSection::letGo (ConsoleController& controller, int track)
+{
+    renaming = -1;
+    for (int send = 0; send < P::kNumAuxSends; ++send)
+        if (std::exchange (held[(size_t) send], false))
+            submitSend (controller, track, send, Gesture::end, 0.0f);
+}
+
 void SendsSection::draw (StripContext& strip)
 {
     typing = false;
     if (! strip.layout.auxRow.isEmpty())
+    {
         drawRow (strip);
-    else if (! strip.layout.auxCompactPill.isEmpty())
+        return;
+    }
+    // The pill stands in for the row, whose knobs and names went with it.
+    letGo (strip.frame.controller, strip.track);
+    if (! strip.layout.auxCompactPill.isEmpty())
         drawPill (strip);
 }
 

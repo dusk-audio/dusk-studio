@@ -809,6 +809,7 @@ void drawColumn (Strip& strip, const Face& face, ColumnGesture& gesture)
         if (ImGui::IsItemActive() && ImGui::IsMouseDoubleClicked (ImGuiMouseButton_Left))
         {
             gesture.resetHeld = true;
+            gesture.resetTarget = role.id;
         }
         else if (ImGui::IsItemClicked (ImGuiMouseButton_Left))
         {
@@ -822,7 +823,7 @@ void drawColumn (Strip& strip, const Face& face, ColumnGesture& gesture)
         if (gesture.resetHeld && ImGui::IsItemDeactivated())
         {
             gesture.resetHeld = false;
-            send (strip, face.resetKind, face.index, static_cast<int> (role.id), 1.0f);
+            send (strip, face.resetKind, face.index, static_cast<int> (gesture.resetTarget), 1.0f);
             if (gesture.bypassedBeforePress) send (strip, face.enabledKind, face.index, 0, 0.0f);
         }
         if (ImGui::IsItemHovered() && ImGui::IsMouseReleased (ImGuiMouseButton_Right))

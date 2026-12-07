@@ -482,6 +482,17 @@ void ChannelStripView::sessionReplaced()
         if (section != nullptr) section->sessionReplaced();
 }
 
+void ChannelStripView::letGo (ConsoleController& controller)
+{
+    renaming = false;
+    if (std::exchange (faderHeld, false))
+        controller.submit (Command::setControlOf (Strip::channel, track, AutomationParam::FaderDb, Gesture::end));
+    if (std::exchange (panHeld, false))
+        controller.submit (Command::setControlOf (Strip::channel, track, AutomationParam::Pan, Gesture::end));
+    for (const auto& section : sections)
+        if (section != nullptr) section->letGo (controller, track);
+}
+
 void ChannelStripView::sendControl (StripContext& strip, AutomationParam control, Gesture gesture, float amount) const
 {
     strip.frame.controller.submit (Command::setControlOf (Strip::channel, track, control, gesture, amount));
@@ -890,6 +901,7 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
     const auto& layout = strip.layout;
     const auto& shown = strip.frame.model.channel (track);
     const bool live = strip.frame.interactive && ! strip.readLocked;
+    bool panDragging = false, faderDragging = false;
 
     if (! layout.panKnob.isEmpty())
     {
@@ -907,6 +919,7 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
         style.fill = palette.panRed;
         const auto r = dw::knob (ctx, "##pan", centre, std::max (radius, ctx.s (4.0f)), shown.pan, dw::Range (-1.0f, 1.0f),
                                  0.0f, style);
+        panDragging = r.dragging;
         const auto text = valuetext::pan (r.value);
         drawKnobValue (ctx, strip.topLeft (panValue (layout.panKnob)), strip.bottomRight (panValue (layout.panKnob)),
                        lockedInk (ctx.theme->textValue, strip.readLocked), valuetext::pan (shown.pan).c_str());
@@ -929,11 +942,6 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
                 if (! panHeld) sendControl (strip, AutomationParam::Pan, Gesture::end, 0.0f);
             }
         }
-        if (panHeld && ! r.dragging)
-        {
-            panHeld = false;
-            sendControl (strip, AutomationParam::Pan, Gesture::end, 0.0f);
-        }
         strip.note ("pan", dome);
     }
 
@@ -948,6 +956,7 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
             style.gutterLeft = strip.topLeft (layout.busColumn).x + ctx.s (static_cast<float> (layout.busColumn.w) + 2.0f);
         const auto r = dw::fader (ctx, "##fader", strip.topLeft (layout.fader), strip.bottomRight (layout.fader),
                                   shown.faderDb, faderRange(), 0.0f, style);
+        faderDragging = r.dragging;
         if (live)
         {
             if (r.dragging && ! faderHeld)
@@ -963,12 +972,20 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
             }
             if (r.rightClicked) openLearnMenu (strip, (int) MidiBindingTarget::TrackFader);
         }
-        if (faderHeld && ! r.dragging)
-        {
-            faderHeld = false;
-            sendControl (strip, AutomationParam::FaderDb, Gesture::end, 0.0f);
-        }
         strip.note ("fader", layout.fader);
+    }
+
+    // Outside the controls' own blocks, so a drag ends with its release even when
+    // the layout lost the control under it.
+    if (panHeld && ! panDragging)
+    {
+        panHeld = false;
+        sendControl (strip, AutomationParam::Pan, Gesture::end, 0.0f);
+    }
+    if (faderHeld && ! faderDragging)
+    {
+        faderHeld = false;
+        sendControl (strip, AutomationParam::FaderDb, Gesture::end, 0.0f);
     }
 
     if (! layout.faderValue.isEmpty())

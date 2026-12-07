@@ -61,6 +61,11 @@ ConsoleSurface::ConsoleSurface (Session& se, const ConsoleModel& m, ConsoleContr
     masterStrip.setSection (MasterSlot::tape, std::move (tape));
 }
 
+ConsoleSurface::~ConsoleSurface()
+{
+    letGo();
+}
+
 void ConsoleSurface::toggleTapeControls()
 {
     tapeModule->toggleExpanded();
@@ -85,6 +90,16 @@ void ConsoleSurface::sessionReplaced()
     for (auto& bus : busStrips)
         bus.sessionReplaced();
     masterStrip.sessionReplaced();
+}
+
+void ConsoleSurface::letGo()
+{
+    entry = {};
+    for (auto& strip : channelStrips)
+        strip.letGo (controller);
+    for (auto& bus : busStrips)
+        bus.letGo (controller);
+    masterStrip.letGo (controller);
 }
 
 void ConsoleSurface::tracksMoving (const TrackMovePlan& plan)
@@ -252,11 +267,19 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
                              if (! guard.expired()) channelStrips[(size_t) track].startRename (session);
                          }, &channelBounds };
     for (std::size_t t = 0; t < channelStrips.size(); ++t)
+    {
         if (frames.shown[t])
             channelStrips[t].draw (frame, frames.channel[t], scenarioChannels != nullptr ? &(*scenarioChannels)[t] : nullptr);
+        else
+            channelStrips[t].letGo (controller);
+    }
     for (int b = 0; b < SessionLayout::kNumBuses; ++b)
         busStrips[(size_t) b].draw (frame, frames.bus[(size_t) b]);
     masterStrip.draw (frame, frames.master);
+    // A value field whose control this frame did not draw, as on a page that turned
+    // or a row compact mode put away, holds the keyboard with nothing showing.
+    if (entry.editing != 0 && entry.lastFrame != ImGui::GetFrameCount())
+        entry = {};
     if (observeMeterFrames) countMeterFrameForScenario();
     drawScrollBar (ctx, at, bounds, contentWidth, dim <= 0.0f && ! pressCovered);
     DuskWidgets::drawDragBubble (ctx);
@@ -519,7 +542,11 @@ void ConsoleSurfaceHost::sync()
             if (surface != nullptr)
             {
                 surface->invalidateDrawnStateForScenario();
-                if (! wanted) surface->hideTooltip();
+                if (! wanted)
+                {
+                    surface->hideTooltip();
+                    surface->letGo();
+                }
             }
             window->setShown (wanted);
         }
@@ -601,6 +628,9 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
         if (shell.unavailable) shell.unavailable();
         return;
     }
+    // The tree keeps the old window's bridge and callbacks until it attaches to the
+    // new one, and the old window goes with this assignment.
+    if (accessibility != nullptr) accessibility->detach();
     window = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-console", "console", "Console");
     window->setTakesKeyboardOnOpen (false);
     window->setKeepAtBottom (true);

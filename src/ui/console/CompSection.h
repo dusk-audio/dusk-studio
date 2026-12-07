@@ -11,11 +11,14 @@
 // fader, whose handle sets the threshold.
 namespace duskstudio::console
 {
-// A press on a gain reduction column and the double-click that may follow it.
+// A press on a gain reduction column and the double-click that may follow it. The
+// threshold the double-click landed on is the one its release resets, whatever
+// mode the face is in by then.
 struct ColumnGesture
 {
     bool bypassedBeforePress = false;
     bool resetHeld = false;
+    CompParamId resetTarget {};
 };
 
 class CompSection final : public StripSection

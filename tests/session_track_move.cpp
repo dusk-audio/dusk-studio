@@ -304,6 +304,7 @@ void fillUnsaved (Track& t, int k)
     t.strip.liveMute = odd (k);
     t.strip.liveSolo = ! odd (k);
     t.strip.faderTouched = true;
+    t.strip.surfaceFaderTouched = true;
     t.strip.panTouched = true;
     for (auto& touched : t.strip.auxSendTouched) touched = true;
     t.hardwareInsert.pingPending = odd (k);
@@ -597,6 +598,7 @@ TEST_CASE ("Session track move: what a save leaves out travels too, bar the gest
         CHECK (t.frozenRegion.file == juce::File (juce::String ("/freeze/track-") + juce::String (from) + ".wav"));
         const bool moved = from != to;
         CHECK (t.strip.faderTouched.load() == ! moved);
+        CHECK (t.strip.surfaceFaderTouched.load() == ! moved);
         CHECK (t.strip.panTouched.load() == ! moved);
         for (const auto& touched : t.strip.auxSendTouched)
             CHECK (touched.load() == ! moved);

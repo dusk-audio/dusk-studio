@@ -253,6 +253,13 @@ void MasterStripView::sessionReplaced()
         if (section != nullptr) section->sessionReplaced();
 }
 
+void MasterStripView::letGo (ConsoleController& controller)
+{
+    typing = false;
+    if (std::exchange (faderHeld, false))
+        controller.submit (Command::setControlOf (Strip::master, 0, AutomationParam::FaderDb, Gesture::end));
+}
+
 void MasterStripView::sendFader (MasterContext& master, Gesture gesture, float db) const
 {
     master.frame.controller.submit (Command::setControlOf (Strip::master, 0, AutomationParam::FaderDb, gesture, db));
@@ -514,6 +521,7 @@ void MasterStripView::drawFader (MasterContext& master)
     const auto& layout = master.layout;
     const auto& shown = master.frame.model.master();
     const bool live = master.frame.interactive && ! master.readLocked;
+    bool faderDragging = false;
 
     if (! layout.fader.isEmpty())
     {
@@ -523,6 +531,7 @@ void MasterStripView::drawFader (MasterContext& master)
         const auto scale = takeFaderScale (style);
         const auto r = dw::fader (ctx, "##fader", master.topLeft (layout.fader), master.bottomRight (layout.fader),
                                   shown.faderDb, faderRange(), 0.0f, style);
+        faderDragging = r.dragging;
         drawOutputFaderScale (ctx, master.topLeft (layout.fader), master.bottomRight (layout.fader), faderRange(), style,
                               scale, r.value);
         if (live)
@@ -539,14 +548,16 @@ void MasterStripView::drawFader (MasterContext& master)
                 if (! faderHeld) sendFader (master, Gesture::end, 0.0f);
             }
         }
-        if (faderHeld && ! r.dragging)
-        {
-            faderHeld = false;
-            sendFader (master, Gesture::end, 0.0f);
-        }
         if (master.frame.interactive && r.rightClicked)
             master.showMenu (menus::learnMenu (master.frame.session, MidiBindingTarget::MasterFader, 0));
         master.note ("fader", layout.fader);
+    }
+    // Outside the fader's own block, so a drag ends with its release even when the
+    // layout lost the fader under it.
+    if (faderHeld && ! faderDragging)
+    {
+        faderHeld = false;
+        sendFader (master, Gesture::end, 0.0f);
     }
 
     if (! layout.faderValue.isEmpty())

@@ -131,6 +131,13 @@ void ConsoleAccessibility::attach (a11y::AccessibilityBridge& target, std::funct
     target.setRefresh ([this] { refresh (false); });
 }
 
+void ConsoleAccessibility::detach() noexcept
+{
+    bridge = nullptr;
+    frameRequest = nullptr;
+    windowShown = nullptr;
+}
+
 void ConsoleAccessibility::frameDrawn (const std::unordered_map<std::string, Rect>& drawn, const ConsoleFrames& frames,
                                        float x, float y, float windowScale)
 {

@@ -568,6 +568,34 @@ TEST_CASE ("Native master strip: the fader writes through the controller, READ l
     }
 }
 
+TEST_CASE ("Native master strip: a fader the layout loses mid-drag ends its touch once", "[console][imgui][master]")
+{
+    MasterRig rig (true);
+    rig.frame();
+    const auto at = rig.centreOf ("fader", 0.5f);
+    rig.moveTo (at);
+    ImGui::GetIO().AddMouseButtonEvent (ImGuiMouseButton_Left, true);
+    rig.frame();
+    REQUIRE (rig.master().faderTouched.load());
+
+    // The window comes down past where compact mode has room for the fader.
+    const auto full = rig.area;
+    rig.area.h = 200;
+    rig.frame();
+    REQUIRE (rig.layout().fader.isEmpty());
+    CHECK_FALSE (rig.master().faderTouched.load());
+    const float dropped = rig.master().faderDb.load();
+
+    rig.area = full;
+    ImGui::GetIO().AddMousePosEvent (at.x, at.y - 80.0f);
+    rig.frames (2);
+    CHECK_FALSE (rig.master().faderTouched.load());
+    CHECK_THAT (rig.master().faderDb.load(), WithinAbs (dropped, 1.0e-6));
+    ImGui::GetIO().AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+    rig.frames (2);
+    CHECK_FALSE (rig.master().faderTouched.load());
+}
+
 TEST_CASE ("Native master strip: M, MONO/STEREO, the automation mode and fader learn", "[console][imgui][master]")
 {
     MasterRig rig;
