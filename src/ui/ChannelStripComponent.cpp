@@ -1333,9 +1333,9 @@ void ChannelStripComponent::openPluginEditor()
         pluginEditor      = std::move (fresh);
         pluginEditorOwner = instance;
 #if JUCE_LINUX
-        constexpr bool isLinux = true;
+        static constexpr bool isLinux = true;
 #else
-        constexpr bool isLinux = false;
+        static constexpr bool isLinux = false;
 #endif
         pluginEditor->getProperties().set (
             kPeerBoundStandardVst3EditorTag,
@@ -1412,7 +1412,7 @@ void ChannelStripComponent::closePluginEditor()
    #elif JUCE_WINDOWS
     const bool hasRemoteEditorEmbed = remoteForeignEmbed != nullptr;
    #else
-    constexpr bool hasRemoteEditorEmbed = false;
+    static constexpr bool hasRemoteEditorEmbed = false;
    #endif
     if (pluginSlot.isRemote() || hasRemoteEditorEmbed)
     {

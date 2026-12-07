@@ -406,12 +406,12 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
     open ("track.0.comp.editor");
     steps->push_back ({ 0, [&host, &ctx]
     {
-        const auto& session = ctx.session();
-        ctx.expect (! host.contextMenuItemEnabled (console::menus::trackMenuLabel (session, 0)),
+        const auto& live = ctx.session();
+        ctx.expect (! host.contextMenuItemEnabled (console::menus::trackMenuLabel (live, 0)),
                     "the channel offered itself as a sidechain source");
-        ctx.expect (! host.contextMenuItemEnabled (console::menus::trackMenuLabel (session, 2)),
+        ctx.expect (! host.contextMenuItemEnabled (console::menus::trackMenuLabel (live, 2)),
                     "the channel offered a key loop");
-        ctx.expect (host.clickContextMenuItem (console::menus::trackMenuLabel (session, 1)), "could not pick Track 2");
+        ctx.expect (host.clickContextMenuItem (console::menus::trackMenuLabel (live, 1)), "could not pick Track 2");
     }, drawn ("context-submenu", console::menus::trackMenuLabel (ctx.session(), 1)), "the sidechain list did not open" });
     steps->push_back ({ 0, [&host, &ctx]
     {

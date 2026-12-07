@@ -220,7 +220,7 @@ BounceEngine::makeWriter (const juce::File& outFile, std::string& errOut) const
 std::unique_ptr<dusk::audio::IFileWriteSink>
 BounceEngine::makeWriter (const std::filesystem::path& path, std::string& errOut) const
 {
-    constexpr int kNumChannels = 2;   // bounce is always stereo
+    static constexpr int kNumChannels = 2;   // bounce is always stereo
     const auto before = snapshotOf (path);
 
     std::string whyNot, message;
