@@ -10,11 +10,13 @@ canonical source.
 ### Added
 
 - **Compressor sidechain.** Click the **SC** badge at the top right of a
-  channel or bus compressor, or right-click its **COMP** header and choose
-  **Sidechain**. A track feeds the detector after its insert, EQ and
-  compressor, so it can drive another compressor while muted and its fader
-  moves leave the sidechain level alone. Choices that would create a loop are
-  unavailable. The badge turns red with the source track's number, and
+  channel or bus compressor, click **SIDECHAIN** in the compressor's editor,
+  or right-click its **COMP** header and choose **Sidechain**. The list names
+  each track, such as **6: Drumloop**. A track feeds the detector after its
+  insert, EQ and compressor, so it can drive another compressor while muted
+  and its fader moves leave the sidechain level alone. Choices that would
+  create a loop are unavailable. The badge turns red with the source track's
+  number, the editor's button turns red and names the track, and
   **SC Listen** plays what the engaged compressor hears.
 - **Playing the piano roll keyboard.** Clicking a key on the keyboard at the
   left of the piano roll plays it on the region's track, at velocity 100 and
@@ -89,7 +91,8 @@ canonical source.
   DAF view, and the old console is gone. Opto, FET and VCA have their own
   faces, and buses and the master show the Bus face. The console scrolls
   horizontally when the strips need more room and exposes its controls to
-  screen readers through AccessKit. If its window cannot open, Dusk Studio
+  screen readers through AccessKit. Resting the pointer on a control shows a
+  tooltip that says what it does. If its window cannot open, Dusk Studio
   says so once with **Console unavailable** and tries again when you resize
   the window. Building the app now needs DAF and the native UI.
 - **VST3 uses Dusk Studio's own host.** Opening an older session migrates VST3
@@ -98,8 +101,9 @@ canonical source.
   whose saved state cannot be read opens offline with its reference and state
   available for the next save. Controller-only state written by 0.18 is
   readable starting in 0.18.
-- **Channel and master EQ.** Channel strips offer the Digital EQ type and
-  open the corresponding Multi-Q 2 editor. The master program EQ uses
+- **Channel and master EQ.** Channel strips offer the Clean EQ type and
+  open the corresponding Multi-Q 2 editor, which switches between **CLEAN**
+  and **BRIT** with the two buttons at its top left. The master program EQ uses
   Multi-Q 2's Tube core and opens its Tube editor. With **Effect
   Oversampling** at 1x or 2x it delays the master by 69 samples at 44.1 and
   48 kHz, engaged or bypassed.
@@ -153,7 +157,7 @@ canonical source.
 - **Session format 14.** Sessions store Multi-Comp 2's settings for every
   compressor, the mastering multiband's band settings included, which were
   lost when a session was reopened before, along with the channel EQ's
-  Digital controls and shelf or bell switches and the master EQ's midrange.
+  Clean controls and shelf or bell switches and the master EQ's midrange.
   Sessions from earlier versions open with their compressor settings
   converted to Multi-Comp 2's controls. The conversion keeps the settings as
   closely as the new controls allow rather than matching the old sound, so
