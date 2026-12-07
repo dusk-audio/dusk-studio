@@ -549,18 +549,6 @@ bool Session::setBusKeySource (int busIndex, int sourceTrack) noexcept
     return true;
 }
 
-void Session::dropKeySource (int sourceTrack) noexcept
-{
-    if (sourceTrack < 0 || sourceTrack >= kNumTracks) return;
-    const auto drop = [sourceTrack] (std::atomic<int>& source)
-    {
-        if (source.load (kRelaxed) == sourceTrack)
-            source.store (ChannelStripParams::kNoKeySource, kRelaxed);
-    };
-    for (auto& t : tracks) drop (t.strip.compKeySource);
-    for (auto& b : buses)  drop (b.strip.compKeySource);
-}
-
 int Session::repairKeySources() noexcept
 {
     static constexpr int kNone = ChannelStripParams::kNoKeySource;

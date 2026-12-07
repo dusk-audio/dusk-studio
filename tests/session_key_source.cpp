@@ -223,7 +223,7 @@ TEST_CASE ("Key source: a file's bad sources and loops load as none", "[session]
         CHECK (keyOf (s, t) == kNone);
 }
 
-TEST_CASE ("Key source: follows its tracks through a move, and goes with a deleted source",
+TEST_CASE ("Key source: follows its tracks through a move",
            "[session][sidechain]")
 {
     Session s;
@@ -255,14 +255,5 @@ TEST_CASE ("Key source: follows its tracks through a move, and goes with a delet
         CHECK (keyOf (s, 5) == 2);
         CHECK (keyOf (s, 7) == 5);
         CHECK (busKeyOf (s, 1) == 2);
-    }
-    SECTION ("the source is deleted")
-    {
-        s.dropKeySource (2);
-        CHECK (keyOf (s, 5) == kNone);
-        CHECK (keyOf (s, 7) == 5);
-        CHECK (busKeyOf (s, 1) == kNone);
-        s.dropKeySource (5);
-        CHECK (keyOf (s, 7) == kNone);
     }
 }

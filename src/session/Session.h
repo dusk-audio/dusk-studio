@@ -1964,9 +1964,6 @@ public:
     bool canKeyTrackFrom (int trackIndex, int sourceTrack) const noexcept;
     bool setTrackKeySource (int trackIndex, int sourceTrack) noexcept;
     bool setBusKeySource (int busIndex, int sourceTrack) noexcept;
-    // A track that goes away takes its key with it: every compressor it keyed
-    // listens to itself again.
-    void dropKeySource (int sourceTrack) noexcept;
     // After a load: a source out of range, a track keyed from itself and every
     // strip on a loop fall back to their own input. Returns how many changed.
     int repairKeySources() noexcept;
