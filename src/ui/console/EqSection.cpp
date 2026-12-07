@@ -379,7 +379,7 @@ void EqSection::drawTypeRow (StripContext& strip)
         const char* letter;
     };
     const TypeButton buttons[] {
-        { &layout.eqDigital, Mode::Digital, "eq.digital", "Digital", "DIGITAL", "D" },
+        { &layout.eqDigital, Mode::Digital, "eq.digital", "Clean", "CLEAN", "C" },
         { &layout.eqEType, Mode::EType, "eq.eType", "E-Type", "E", "E" },
         { &layout.eqGType, Mode::GType, "eq.gType", "G-Type", "G", "G" },
     };

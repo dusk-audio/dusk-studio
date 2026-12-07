@@ -214,7 +214,7 @@ dusk::MenuModel eqMenu (const EqMenuState& state, const EqMenuActions& actions)
         const bool pickable = static_cast<bool> (run);
         menu.addItem (id, text, pickable, state.mode == mode, std::move (run));
     };
-    type (kEqDigital, "Digital - Multi-Q 2", Mode::Digital);
+    type (kEqDigital, "Clean - Multi-Q 2", Mode::Digital);
     type (kEqEType, "Brown - E-series, classic", Mode::EType);
     type (kEqGType, "Black - G-series, modern", Mode::GType);
     menu.addSeparator();

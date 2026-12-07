@@ -605,7 +605,7 @@ TEST_CASE ("Console menus: the EQ menu", "[console][menu][eq]")
     state.hfBell = true;
     const auto menu = menus::eqMenu (state, actions);
     CHECK (texts (menu.items())
-           == std::vector<std::string> { "Digital - Multi-Q 2", "Brown - E-series, classic", "Black - G-series, modern",
+           == std::vector<std::string> { "Clean - Multi-Q 2", "Brown - E-series, classic", "Black - G-series, modern",
                                          "LF bell", "HF bell", "Reset EQ", "Open editor..." });
     CHECK (menu.find (menus::kEqDigital)->ticked);
     CHECK_FALSE (menu.find (menus::kEqEType)->ticked);
@@ -623,7 +623,7 @@ TEST_CASE ("Console menus: the EQ menu", "[console][menu][eq]")
         state.band = 1;
         const auto compact = menus::eqMenu (state, actions);
         CHECK (texts (compact.items())
-               == std::vector<std::string> { "Digital - Multi-Q 2", "Brown - E-series, classic",
+               == std::vector<std::string> { "Clean - Multi-Q 2", "Brown - E-series, classic",
                                              "Black - G-series, modern", "LF bell", "HF bell", "Edit LF", "Edit LM",
                                              "Edit HM", "Edit HF", "Reset EQ", "Open editor..." });
         CHECK (compact.find (menus::kEqBandFirst + 1)->ticked);
