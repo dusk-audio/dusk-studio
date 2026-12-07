@@ -93,6 +93,9 @@ public:
     // A modal is about to show over the window, or the stage changes. As closeAll,
     // but the dialogs stay up under the modal, as they did in the modal stack.
     void closeForModal();
+    // The editor a list is dropping over while set: a modal that shows then leaves it up
+    // under the list, as it leaves the dialogs. Cleared, the next modal closes it.
+    void keepUnderList (std::optional<EditorRef> editor);
     // Before a track move: the editors over every strip whose track changes slot.
     void closeForTrackMove (const TrackMovePlan& plan);
     // The strip has gone.
@@ -107,5 +110,6 @@ private:
 
     EditorBackend backend;
     std::vector<EditorRef> opened; // oldest first
+    std::optional<EditorRef> listOwner;
 };
 } // namespace duskstudio::console

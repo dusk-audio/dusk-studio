@@ -42,6 +42,9 @@ struct EditorShell
     // behind it.
     std::function<void (dusk::MenuModel menu, int x, int boxTop, int boxBottom,
                         std::function<void (int)> picked)> dropList;
+    // As dropList, from an editor that is not a dialog, which stays up under the list.
+    std::function<void (EditorRef editor, dusk::MenuModel menu, int x, int boxTop, int boxBottom,
+                        std::function<void (int)> picked)> dropListOver;
     // Closes the list dropList left open.
     std::function<void()> closeList;
     // A shell shortcut a panel's view did not claim.

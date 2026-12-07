@@ -2721,6 +2721,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return {};
        #endif
     }
+    std::string consoleControlValue (const std::string& control) const override
+    {
+        const auto node = consoleNodeById (control);
+        return node ? node->valueText : std::string();
+    }
     std::vector<int> consolePanelControlPoint (const std::string& control) const override
     {
         return owner.consoleView != nullptr ? owner.consoleView->panelControlPointForScenario (control) : std::vector<int> {};
@@ -2806,6 +2811,41 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #else
         (void) kind; (void) index; (void) paramSymbol;
         return std::nullopt;
+       #endif
+    }
+    std::string compEditorButton (StripKind kind, int index) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* editor = compEditorHost (kind, index);
+        const auto button = editor != nullptr ? editor->buttonForScenario() : std::nullopt;
+        return button ? button->first : std::string();
+       #else
+        (void) kind; (void) index;
+        return {};
+       #endif
+    }
+    bool compEditorButtonLit (StripKind kind, int index) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* editor = compEditorHost (kind, index);
+        const auto button = editor != nullptr ? editor->buttonForScenario() : std::nullopt;
+        return button && button->second;
+       #else
+        (void) kind; (void) index;
+        return false;
+       #endif
+    }
+    std::vector<int> compEditorBounds (StripKind kind, int index) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* editor = compEditorHost (kind, index);
+        const auto g = editor != nullptr ? editor->geometryForScenario() : std::nullopt;
+        if (! g || g->scaleFactor <= 0.0) return {};
+        const auto px = [&g] (double units) { return (int) std::lround (units / g->scaleFactor); };
+        return { px (g->x), px (g->y), px (g->width), px (g->height) };
+       #else
+        (void) kind; (void) index;
+        return {};
        #endif
     }
     const MultiCompStage* compEditorStage (StripKind kind, int index) const override

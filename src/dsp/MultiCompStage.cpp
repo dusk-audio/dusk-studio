@@ -438,6 +438,11 @@ builtin::DafPlugin& MultiCompStage::plugin() noexcept
     return *impl->plugin;
 }
 
+void MultiCompStage::setEditorButton (const builtin::MultiComp2HostButton* button) noexcept
+{
+    builtin::setMultiComp2HostButton (impl->instance, button);
+}
+
 std::string MultiCompStage::valueText (CompParamId id, float value) const
 {
     const int index = impl->indexOf (id);

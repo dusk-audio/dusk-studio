@@ -11,7 +11,7 @@
 
 namespace duskstudio
 {
-namespace builtin { class DafPlugin; }
+namespace builtin { class DafPlugin; struct MultiComp2HostButton; }
 
 // One compressor of the mixer: Multi-Comp 2 run in process as one of Dusk's own
 // DAF plug-ins, in the mode its kind plays. The session's CompParams hold the
@@ -99,6 +99,10 @@ public:
 
     // The plug-in, for building its editor. Message thread.
     builtin::DafPlugin& plugin() noexcept;
+
+    // The button the plug-in's editor adds to its mode row, or none for a null
+    // button (builtin::setMultiComp2HostButton). Message thread.
+    void setEditorButton (const builtin::MultiComp2HostButton* button) noexcept;
 
     // What Multi-Comp 2 prints for a value, in the host domain, of one of the
     // kind's parameters: the plug-in's own text where it has some, otherwise

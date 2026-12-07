@@ -146,14 +146,21 @@ void ConsoleEditors::closeForModal()
     closeEvery (true);
 }
 
+void ConsoleEditors::keepUnderList (std::optional<EditorRef> editor)
+{
+    listOwner = editor;
+}
+
 void ConsoleEditors::closeEvery (bool keepDialogs)
 {
+    const auto keeps = [this, keepDialogs] (EditorRef editor)
+    { return keepDialogs && (isDialog (editor.kind) || editor == listOwner); };
     std::vector<EditorRef> kept;
     for (const auto& editor : opened)
-        if (keepDialogs && isDialog (editor.kind)) kept.push_back (editor);
+        if (keeps (editor)) kept.push_back (editor);
     opened = std::move (kept);
     for (const auto& editor : everyEditor())
-        if (! modalOwns (editor.kind) && ! (keepDialogs && isDialog (editor.kind)) && shown (editor))
+        if (! modalOwns (editor.kind) && ! keeps (editor) && shown (editor))
             close (editor);
 }
 

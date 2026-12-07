@@ -222,6 +222,27 @@ TEST_CASE ("Console editors: a dialog stays up under a modal and goes with the s
     }
 }
 
+TEST_CASE ("Console editors: an editor a list drops over stays up under it, and only then", "[console][editors]")
+{
+    Rig rig;
+    REQUIRE (rig.editors.open (kTrackEq));
+    rig.editors.keepUnderList (kTrackEq);
+    rig.editors.closeForModal();
+    CHECK (rig.up == std::vector<EditorRef> { kTrackEq });
+    CHECK (rig.editors.top() == kTrackEq);
+    rig.editors.keepUnderList (kBusComp);
+    rig.editors.closeForModal();
+    CHECK (rig.up.empty());
+    REQUIRE (rig.editors.open (kTrackEq));
+    rig.editors.keepUnderList (std::nullopt);
+    rig.editors.closeForModal();
+    CHECK (rig.up.empty());
+    REQUIRE (rig.editors.open (kTrackEq));
+    rig.editors.keepUnderList (kTrackEq);
+    rig.editors.closeAll();
+    CHECK (rig.up.empty());
+}
+
 TEST_CASE ("Console editors: a press outside closes every dialog but the freeze panel", "[console][editors]")
 {
     Rig rig;

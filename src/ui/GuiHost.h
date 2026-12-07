@@ -568,6 +568,14 @@ public:
                                                   const std::string& paramSymbol) const = 0;
     // The compressor stage the open editor draws; null while none is open.
     virtual const MultiCompStage* compEditorStage (StripKind kind, int index) const = 0;
+    // The caption the open editor's own button (SIDECHAIN on a channel or a bus) was
+    // last given and whether it was lit; empty and unlit while no editor is open or it
+    // has not asked.
+    virtual std::string compEditorButton (StripKind kind, int index) const = 0;
+    virtual bool compEditorButtonLit (StripKind kind, int index) const = 0;
+    // The open editor's window in the main window's pixels: x, y, width, height. Empty
+    // while none is open.
+    virtual std::vector<int> compEditorBounds (StripKind kind, int index) const = 0;
     virtual void closeCompEditor (StripKind kind, int index) = 0;
     // A press on the dim behind whichever compressor editor is up, in the
     // window's corner, which the centred editor never covers. False when none
@@ -589,6 +597,9 @@ public:
     // Where the native console's last frame drew a control ("track.0.insert",
     // "bus:0"), in the main window's pixels: x, y; empty while it drew none.
     virtual std::vector<int> consoleControlPoint (const std::string& control) const = 0;
+    // What the native console's control with this id reads out as its accessible value,
+    // "None" or "Track 2" for a sidechain badge; empty when the console has no such control.
+    virtual std::string consoleControlValue (const std::string& control) const = 0;
     // The same for a control on the panel the console has up ("hpf" on the bus
     // EQ, "send2" on the AUX sends).
     virtual std::vector<int> consolePanelControlPoint (const std::string& control) const = 0;

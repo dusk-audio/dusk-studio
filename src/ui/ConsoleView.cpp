@@ -664,6 +664,13 @@ console::EditorShell ConsoleView::makeEditorShell()
     {
         showContextMenu (std::move (menu), *this, x, boxBottom + 2, std::move (picked), boxTop - 2);
     };
+    shell.dropListOver = [this] (console::EditorRef editor, dusk::MenuModel menu, int x, int boxTop, int boxBottom,
+                                 std::function<void (int)> picked)
+    {
+        editors.keepUnderList (editor);
+        showContextMenu (std::move (menu), *this, x, boxBottom + 2, std::move (picked), boxTop - 2);
+        editors.keepUnderList (std::nullopt);
+    };
     shell.closeList = [] { dismissContextMenu(); };
     shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
     shell.sfzLibraryView = [this] (int track)

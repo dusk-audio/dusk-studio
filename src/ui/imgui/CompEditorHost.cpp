@@ -3,7 +3,9 @@
 #include "../../engine/builtin/DafPlugin.h"
 #include "../../foundation/MessageThread.h"
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 
 namespace duskstudio::imgui
@@ -97,13 +99,53 @@ struct CompEditorHost::Impl final : private dusk::Timer
     }
 
     // The stage the editor draws keeps the session's values in its plug-in,
-    // which the editor reads back, for as long as the editor is up.
+    // which the editor reads back, and carries the button, for as long as the
+    // editor is up.
     void show (MultiCompStage* stage)
     {
         if (stage == shown) return;
-        if (shown != nullptr) shown->setEditorOpen (false);
+        if (shown != nullptr)
+        {
+            shown->setEditorOpen (false);
+            shown->setEditorButton (nullptr);
+        }
         shown = stage;
-        if (shown != nullptr) shown->setEditorOpen (true);
+        asked.reset();
+        if (shown != nullptr)
+        {
+            shown->setEditorOpen (true);
+            if (button.state) shown->setEditorButton (&nativeButton);
+        }
+    }
+
+    static bool buttonState (void* context, char* caption, std::size_t size)
+    {
+        auto& self = *static_cast<Impl*> (context);
+        std::string text;
+        const bool lit = self.button.state && self.button.state (text);
+        if (size > 0)
+        {
+            const auto length = std::min (text.size(), size - 1);
+            text.copy (caption, length);
+            caption[length] = '\0';
+        }
+        self.asked = std::make_pair (std::move (text), lit);
+        return lit;
+    }
+
+    // The press point in the parent's units: the window covers the geometry the
+    // host placed it at, so its pixels map onto that whatever the backing scale.
+    static void buttonPressed (void* context, float x, float y, float width, float height)
+    {
+        auto& self = *static_cast<Impl*> (context);
+        if (! self.button.pressed || width <= 0.0f || height <= 0.0f) return;
+        const auto g = self.callbacks.geometry ? self.callbacks.geometry() : DafEditorHost::Geometry {};
+        const int px = g.x + (int) std::lround ((double) x / width * g.width);
+        const int py = g.y + (int) std::lround ((double) y / height * g.height);
+        dusk::callAsync ([guard = std::weak_ptr<char> (self.alive), &self, px, py]
+        {
+            if (! guard.expired() && self.button.pressed) self.button.pressed (px, py);
+        });
     }
 
     void setCallbacks (DafEditorHost::Callbacks given)
@@ -175,6 +217,10 @@ struct CompEditorHost::Impl final : private dusk::Timer
 
     std::function<MultiCompStage&()> runningStage;
     CompEditorTarget target;
+    CompEditorButton button;
+    builtin::MultiComp2HostButton nativeButton { this, &Impl::buttonState, &Impl::buttonPressed };
+    std::optional<std::pair<std::string, bool>> asked;
+    std::shared_ptr<char> alive = std::make_shared<char>();
     DafEditorHost host;
     DafEditorHost::Callbacks callbacks;
     MultiCompStage* shown = nullptr;
@@ -192,6 +238,11 @@ CompEditorHost::~CompEditorHost() = default;
 void CompEditorHost::setCallbacks (DafEditorHost::Callbacks callbacks)
 {
     impl->setCallbacks (std::move (callbacks));
+}
+
+void CompEditorHost::setButton (CompEditorButton button)
+{
+    impl->button = std::move (button);
 }
 
 std::uint32_t CompEditorHost::designWidth() const { return impl->runningStage().plugin().editorWidth(); }
@@ -232,5 +283,16 @@ std::optional<float> CompEditorHost::shownValueForScenario (const std::string& s
     if (impl->shown == nullptr) return std::nullopt;
     const int index = indexOfSymbol (*impl->shown, symbol);
     return index >= 0 ? impl->host.shownValueForScenario (index) : std::nullopt;
+}
+
+std::optional<std::pair<std::string, bool>> CompEditorHost::buttonForScenario() const
+{
+    return impl->host.isOpen() ? impl->asked : std::nullopt;
+}
+
+std::optional<DafEditorHost::Geometry> CompEditorHost::geometryForScenario() const
+{
+    if (! impl->host.isOpen() || ! impl->callbacks.geometry) return std::nullopt;
+    return impl->callbacks.geometry();
 }
 } // namespace duskstudio::imgui

@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <string>
 
 namespace duskstudio { enum class MidiBindingTarget : int; }
 namespace duskstudio::console
@@ -141,6 +142,18 @@ std::string trackMenuLabel (const Session& session, int track);
 // A channel or bus compressor's sidechain source, None or a track, then SC Listen: the
 // face's sidechain badge opens it, and the COMP menu carries the same list.
 dusk::MenuModel sidechainMenu (const Session& session, ConsoleController& controller, Strip strip, int index);
+
+// The compressor editor's SIDECHAIN button for a source track, kNoKeySource for none:
+// "SIDECHAIN", unlit, without a source, otherwise "SC " and the track as the track menus
+// list it, lit.
+struct SidechainButtonFace
+{
+    std::string caption;
+    bool lit = false;
+};
+SidechainButtonFace sidechainButtonFace (const Session& session, int source);
+// The same for a channel or bus compressor, from the source the session holds.
+SidechainButtonFace sidechainButtonFace (const Session& session, Strip strip, int index);
 
 struct CompMenuActions
 {

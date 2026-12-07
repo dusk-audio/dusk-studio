@@ -1,5 +1,7 @@
 #include "ModuleEditors.h"
 
+#include "ConsoleController.h"
+#include "ConsoleMenus.h"
 #include "../imgui/CompEditorHost.h"
 #include "../imgui/BuiltinUnitView.h"
 #include "../imgui/DafEditorHost.h"
@@ -166,8 +168,9 @@ struct ModuleEditors::UnitEditor
     std::shared_ptr<std::function<void()>> release;
 };
 
-ModuleEditors::ModuleEditors (Session& sessionToUse, AudioEngine& engineToUse, EditorShell shellToUse)
-    : session (sessionToUse), engine (engineToUse), shell (std::move (shellToUse))
+ModuleEditors::ModuleEditors (Session& sessionToUse, AudioEngine& engineToUse, ConsoleController& controllerToUse,
+                              EditorShell shellToUse)
+    : session (sessionToUse), engine (engineToUse), controller (controllerToUse), shell (std::move (shellToUse))
 {
 }
 
@@ -550,6 +553,29 @@ std::unique_ptr<imgui::CompEditorHost> ModuleEditors::makeCompHost (EditorRef ed
         binding);
 }
 
+imgui::CompEditorButton ModuleEditors::sidechainButton (EditorRef editor)
+{
+    const auto strip = editor.kind == EditorKind::channelComp ? Strip::channel : Strip::bus;
+    imgui::CompEditorButton button;
+    button.state = [this, strip, index = editor.index] (std::string& caption)
+    {
+        auto face = menus::sidechainButtonFace (session, strip, index);
+        caption = std::move (face.caption);
+        return face.lit;
+    };
+    // The list drops from the press as from a box, over the editor, which stays up.
+    button.pressed = [this, strip, editor] (int x, int y)
+    {
+        const auto console = shell.consoleGeometry ? shell.consoleGeometry() : ChildGeometry {};
+        if (! isOpen (editor) || ! shell.dropListOver || console.scaleFactor <= 0.0) return;
+        const int at[2] = { (int) std::lround ((x - console.x) / console.scaleFactor),
+                            (int) std::lround ((y - console.y) / console.scaleFactor) };
+        shell.dropListOver (editor, menus::sidechainMenu (session, controller, strip, editor.index), at[0], at[1],
+                            at[1], [] (int) {});
+    };
+    return button;
+}
+
 bool ModuleEditors::openComp (EditorRef editor)
 {
     auto& host = editor.kind == EditorKind::channelComp ? channelComps[(std::size_t) editor.index]
@@ -568,6 +594,8 @@ bool ModuleEditors::openComp (EditorRef editor)
             return hostGeometry (shell.place ((int) comp->designWidth(), (int) comp->designHeight()));
         };
         host->setCallbacks (std::move (callbacks));
+        if (editor.kind != EditorKind::masterComp)
+            host->setButton (sidechainButton (editor));
     }
 
     shell.cover (editor, kDimAlpha);

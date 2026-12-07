@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace duskstudio
 {
@@ -29,6 +30,18 @@ struct CompEditorTarget
     // and master threshold handle). Unset, every control but the mode and the
     // bypass engages it, except a switch turned off, as on the channel strip.
     std::optional<CompParamId> engagedOnlyBy;
+};
+
+// A button in the editor's mode row, left of AUTO MAKEUP, which Multi-Comp 2
+// draws only for a host that gives it one.
+struct CompEditorButton
+{
+    // The caption, and true while the button is lit; read as the editor draws.
+    // An empty caption hides the button.
+    std::function<bool (std::string& caption)> state;
+    // A press on the button, at x, y in the units of the editor's geometry from
+    // the native parent's origin. Posted, so it runs after the editor's frame.
+    std::function<void (int x, int y)> pressed;
 };
 
 // What the editor shows for one of the plug-in's parameter indices.
@@ -55,6 +68,9 @@ public:
     // graphics failure or a rebuild that could not open.
     void setCallbacks (DafEditorHost::Callbacks callbacks);
 
+    // The editor's own button; set it before the editor first opens.
+    void setButton (CompEditorButton button);
+
     // The design size of the editor the running stage builds.
     std::uint32_t designWidth() const;
     std::uint32_t designHeight() const;
@@ -74,6 +90,12 @@ public:
     // callbacks the editor was handed, and read what the editor shows.
     bool editForScenario (const std::string& symbol, float value);
     std::optional<float> shownValueForScenario (const std::string& symbol) const;
+    // The caption the open editor's button was last given, and whether it was
+    // lit; empty while no editor is open or none has asked.
+    std::optional<std::pair<std::string, bool>> buttonForScenario() const;
+    // Where the open editor sits, as its geometry callback last said; empty
+    // while none is open.
+    std::optional<DafEditorHost::Geometry> geometryForScenario() const;
 
 private:
     struct Impl;

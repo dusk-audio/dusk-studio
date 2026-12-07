@@ -28,7 +28,7 @@ if ((${#CASES[@]} == 0)); then
         gui.native_console_rename_real_input gui.native_console_bus_real_input
         gui.native_console_rename_keys_real_input gui.native_console_master_real_input
         gui.native_console_scroll_real_input gui.console_real_input_strip
-        gui.console_real_input_record gui.console_real_input_menus)
+        gui.console_real_input_record gui.console_real_input_menus gui.comp_editor_sidechain_real_input)
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/duskstudio-native-console-input.XXXXXX")" || exit 1

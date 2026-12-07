@@ -276,7 +276,7 @@ private:
     PluginEditorHider editorHider;
     std::optional<console::EditorRef> coveredFor;
     // Declared after the dim, which the editors' closing takes down.
-    console::ModuleEditors moduleEditors { sessionRef, engineRef, makeEditorShell() };
+    console::ModuleEditors moduleEditors { sessionRef, engineRef, controller, makeEditorShell() };
     console::IoPanel ioPanel { sessionRef, engineRef, makeEditorShell(), makeIoPanelHooks() };
     console::HardwareInsertDialog hardwareInsert { sessionRef, engineRef, makeEditorShell(), makeHardwareInsertHooks() };
     console::FreezePanel freeze { sessionRef, engineRef, makeEditorShell(), makeFreezeHooks() };

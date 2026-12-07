@@ -343,6 +343,32 @@ TEST_CASE ("Native COMP faces: the sidechain badge is always there and its click
     CHECK (rig.strip().compKeySource.load() == source);
 }
 
+TEST_CASE ("Compressor editor: the SIDECHAIN button names the source track and lights while one is set",
+           "[console][comp]")
+{
+    Session session;
+    const auto none = menus::sidechainButtonFace (session, ChannelStripParams::kNoKeySource);
+    CHECK (none.caption == "SIDECHAIN");
+    CHECK_FALSE (none.lit);
+    const auto unnamed = menus::sidechainButtonFace (session, 5);
+    CHECK (unnamed.caption == "SC Track 6");
+    CHECK (unnamed.lit);
+    session.track (5).name = "Drumloop";
+    CHECK (menus::sidechainButtonFace (session, 5).caption == "SC 6: Drumloop");
+    const auto past = menus::sidechainButtonFace (session, SessionLayout::kNumTracks);
+    CHECK (past.caption == "SIDECHAIN");
+    CHECK_FALSE (past.lit);
+
+    // A channel and a bus read the source their compressor holds.
+    session.track (2).strip.compKeySource.store (5);
+    session.bus (1).strip.compKeySource.store (0);
+    CHECK (menus::sidechainButtonFace (session, Strip::channel, 2).caption == "SC 6: Drumloop");
+    CHECK (menus::sidechainButtonFace (session, Strip::channel, 3).caption == "SIDECHAIN");
+    CHECK (menus::sidechainButtonFace (session, Strip::bus, 1).caption == "SC Track 1");
+    CHECK (menus::sidechainButtonFace (session, Strip::bus, 1).lit);
+    CHECK_FALSE (menus::sidechainButtonFace (session, Strip::bus, 0).lit);
+}
+
 TEST_CASE ("Native COMP faces: ratio keys and GR captions use the bold face", "[console][imgui][comp]")
 {
     CompRig rig;

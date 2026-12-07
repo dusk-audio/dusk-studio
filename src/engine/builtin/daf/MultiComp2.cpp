@@ -44,4 +44,20 @@ float multiComp2BusFadePosition (void* instance) noexcept
 {
     return instance != nullptr ? multiCompGetBusFadePosition (instance) : 0.0f;
 }
+
+void setMultiComp2HostButton (void* instance, const MultiComp2HostButton* button) noexcept
+{
+    if (instance == nullptr)
+        return;
+    if (button == nullptr)
+    {
+        multiCompSetHostButton (instance, nullptr);
+        return;
+    }
+    MultiCompHostButton given;
+    given.context = button->context;
+    given.state = button->state;
+    given.pressed = button->pressed;
+    multiCompSetHostButton (instance, &given);
+}
 } // namespace duskstudio::builtin

@@ -3,6 +3,7 @@
 #include "../../foundation/TransportPosition.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -221,4 +222,22 @@ float multiComp2EditorValue (void* instance, std::uint32_t index) noexcept;
 // Where that plug-in's Bus FADE stands, 0 (none) to 1 (faded out). Any
 // thread; 0 for a null instance.
 float multiComp2BusFadePosition (void* instance) noexcept;
+
+// A button that plug-in's editor adds to its mode row, left of AUTO MAKEUP, as
+// Multi-Comp 2's MultiCompHostButton. The editor calls state as it draws: it
+// writes the caption, NUL-terminated within captionSize bytes, and returns true
+// while the button is lit; an empty caption hides the button. pressed gets the
+// press point and the window's size, all in the editor window's pixels. Both
+// run on the editor's thread with context handed back unchanged.
+struct MultiComp2HostButton
+{
+    void* context = nullptr;
+    bool (*state) (void* context, char* caption, std::size_t captionSize) = nullptr;
+    void (*pressed) (void* context, float x, float y, float width, float height) = nullptr;
+};
+
+// Gives that plug-in's editor the button, copied, or takes it away for a null
+// button. The caller keeps context valid until it takes the button away with
+// no editor frame running. Message thread; nothing for a null instance.
+void setMultiComp2HostButton (void* instance, const MultiComp2HostButton* button) noexcept;
 } // namespace duskstudio::builtin

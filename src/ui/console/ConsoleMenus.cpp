@@ -381,6 +381,20 @@ void addCompKeyControls (dusk::MenuModel& menu, const Session& session, ConsoleC
 }
 }
 
+SidechainButtonFace sidechainButtonFace (const Session& session, int source)
+{
+    if (source < 0 || source >= SessionLayout::kNumTracks)
+        return { "SIDECHAIN", false };
+    return { "SC " + trackMenuLabel (session, source), true };
+}
+
+SidechainButtonFace sidechainButtonFace (const Session& session, Strip strip, int index)
+{
+    using Kind = Parameter::Kind;
+    const Parameter source { strip == Strip::channel ? Kind::compKeySource : Kind::busCompKeySource, index };
+    return sidechainButtonFace (session, static_cast<int> (readParameter (session, source)));
+}
+
 dusk::MenuModel sidechainMenu (const Session& session, ConsoleController& controller, Strip strip, int index)
 {
     dusk::MenuModel menu;

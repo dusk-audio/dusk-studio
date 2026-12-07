@@ -15,7 +15,7 @@ namespace duskstudio
 {
 class AudioEngine;
 class Session;
-namespace imgui { class CompEditorHost; class DafEditorHost; class DuskPanelView; class DuskPanelWindow; }
+namespace imgui { class CompEditorHost; struct CompEditorButton; class DafEditorHost; class DuskPanelView; class DuskPanelWindow; }
 
 namespace console
 {
@@ -23,10 +23,12 @@ namespace console
 // EQ, compressor, built-in unit and SFZ Manager, a bus's compressor, and the master's
 // Tube EQ, compressor and tape.
 // ConsoleEditors decides which is up; one is up at a time. Message thread only.
+class ConsoleController;
+
 class ModuleEditors
 {
 public:
-    ModuleEditors (Session& session, AudioEngine& engine, EditorShell shell);
+    ModuleEditors (Session& session, AudioEngine& engine, ConsoleController& controller, EditorShell shell);
     // Every editor is destroyed before this returns, so none outlives the engine's units.
     ~ModuleEditors();
 
@@ -78,6 +80,9 @@ private:
 
     bool openComp (EditorRef editor);
     std::unique_ptr<imgui::CompEditorHost> makeCompHost (EditorRef editor);
+    // A channel or bus compressor editor's SIDECHAIN button, which opens the face badge's
+    // sidechain menu where it was pressed.
+    imgui::CompEditorButton sidechainButton (EditorRef editor);
     bool openChannelEq (int track);
    #if DUSKSTUDIO_HAS_DUSK_DSP
     ChannelEq& channelEqSlot (int track);
@@ -98,6 +103,7 @@ private:
 
     Session& session;
     AudioEngine& engine;
+    ConsoleController& controller;
     EditorShell shell;
 
     std::array<std::unique_ptr<ChannelEq>, SessionLayout::kNumTracks> channelEqs;
