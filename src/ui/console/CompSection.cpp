@@ -382,6 +382,7 @@ struct Face
     std::optional<bool> vcaAbove;
 
     Rect pill, area, header, meter, keyArea;
+    int labelX = 0; // the strip's headerLabelX
     int keySource = ChannelStripParams::kNoKeySource;
     bool keyListen = false;
     std::array<Control, 4> controls {};
@@ -522,13 +523,13 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
     {
         const auto badge = labelSpace.removeFromRight (std::min (14.0f, labelSpace.w * 0.42f));
         drawKeyBadge (strip, face, badge.withSizeKeepingCentre (badge.w, 10.0f));
+        labelSpace.removeFromRight (2.0f);
     }
 
-    // Centred on the whole header, kept inside the label half.
-    const float shift = bounds.centreX() - labelSpace.centreX();
-    const Box label = Box { labelSpace.x + shift, labelSpace.y, labelSpace.w, labelSpace.h }.reduced (std::abs (shift), 0.0f);
-    pen.text (ctx.fonts->pillBold, stacked && r.w < 40 ? 8.0f : 10.5f, label, rgba (colours.ink), colours.title,
-              stacked ? 0.55f : kDefaultSquash);
+    const float left = std::max (labelSpace.x, static_cast<float> (face.labelX));
+    headerLegend (ctx, ctx.fonts->pillBold, pen.s (stacked && r.w < 40 ? 8.0f : 10.5f), pen.at (left, 0.0f).x,
+                  pen.at (0.0f, labelSpace.y).y, pen.at (0.0f, labelSpace.bottom()).y,
+                  pen.s (labelSpace.right() - left), rgba (colours.ink), colours.title);
 
     strip.note ("comp.enabled", Rect { r.x, r.y, static_cast<int> (indicatorWidth), r.h });
     strip.note ("comp.editor", Rect { r.x + static_cast<int> (indicatorWidth), r.y,
@@ -913,6 +914,7 @@ void outputControls (Face& face, const Layout& layout)
     face.header = layout.compHeader;
     face.meter = layout.compMeter;
     face.keyArea = layout.compKey;
+    face.labelX = layout.headerLabelX;
     face.controls[0] = { &layout.threshold, "threshold", CompParamId::BusThreshold, "THRESH", true };
     face.controls[1] = { &layout.attack, "attack", CompParamId::BusAttack, "ATK" };
     face.controls[2] = { &layout.release, "release", CompParamId::BusRelease, "REL" };
@@ -961,6 +963,7 @@ void CompSection::draw (StripContext& strip)
     face.meter = layout.compMeter;
     face.captionSize = 9.0f;
     face.keyArea = layout.compKey;
+    face.labelX = layout.headerLabelX;
     face.wraps = layout.peakReductionWraps;
     face.wrapSquash = layout.peakReductionScale;
 

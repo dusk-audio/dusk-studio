@@ -129,15 +129,27 @@ void buttonOutline (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br);
 DuskWidgets::ButtonResult outlinedButton (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br,
                                           const char* label, bool on, DuskWidgets::ButtonStyle style);
 
-// A section header pill on a strip, its label centred on `labelCentreX` but kept in the
-// label half.
+// A section header on a strip: the pill's light and its two click halves, with the
+// label from `labelLeft` (window pixels, the strip's headerLabelX) to 3 px short of
+// the right end.
 DuskWidgets::PillResult headerPill (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label,
-                                    bool on, const DuskWidgets::PillStyle& style, float labelCentreX);
+                                    bool on, const DuskWidgets::PillStyle& style, float labelLeft);
 
 // `label` centred on `centreX` and between `top` and `bottom`. Wider than `room`, it is
 // set narrower, down to 70% of its width, then cut short.
 void fittedLegend (const DuskWidgets::Context& ctx, ImFont* font, float size, float centreX, float top, float bottom,
                    float room, ImU32 ink, const char* label);
+
+// A section header's label: from `left`, centred between `top` and `bottom`, fitted
+// to `room` as fittedLegend fits it.
+void headerLegend (const DuskWidgets::Context& ctx, ImFont* font, float size, float left, float top, float bottom,
+                   float room, ImU32 ink, const char* label);
+
+// One segment of a section's type row, the EQ's CLEAN | E | G and the tape's
+// SWISS | AMERICAN: a rounded field, lighter on the picked one, whose lamp lights
+// beside its label. A cell under 17 design pixels wide sets the lamp over the label.
+// True when a click lands on it.
+bool typeSegment (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label, bool picked);
 
 // What one frame of the console draws every strip with.
 struct ConsoleFrame

@@ -324,8 +324,8 @@ void EqSection::drawHeader (StripContext& strip)
         style.framed = pill;
         style.font = ctx.fonts->pillBold;
         const bool on = source.eqEnabled.load (kRelaxed);
-        const auto r = dw::modulePill (ctx, "##eqHeader", strip.topLeft (header), strip.bottomRight (header), "EQ", on, 0,
-                                       style);
+        const auto r = headerPill (ctx, "##eqHeader", strip.topLeft (header), strip.bottomRight (header), "EQ", on,
+                                   style, strip.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x);
         if (live)
         {
             if (r.toggled) send (strip, Kind::eqEnabled, 0, on ? 0.0f : 1.0f);
@@ -400,40 +400,13 @@ void EqSection::drawTypeRow (StripContext& strip)
     {
         const auto& cell = *button.cell;
         if (cell.isEmpty()) continue;
-        const auto tl = strip.topLeft (cell), br = strip.bottomRight (cell);
         const std::string id = std::string ("##") + button.control;
-        const bool hovered = dw::hitArea (ctx, id.c_str(), tl, br);
-        const bool held = hovered && ImGui::IsItemActive();
-        if (strip.frame.interactive && ImGui::IsItemClicked (ImGuiMouseButton_Left) && mode != button.mode)
-            send (strip, Kind::eqType, 0, static_cast<float> (static_cast<int> (button.mode)));
-        const bool selected = mode == button.mode;
-        // One segment of a rounded strip: the picked voicing sits on a lighter field.
-        const ImVec2 segTl { tl.x + ctx.s (1.0f), tl.y + ctx.s (1.0f) }, segBr { br.x - ctx.s (1.0f), br.y - ctx.s (1.0f) };
-        ctx.dl->AddRectFilled (segTl, segBr, rgba (selected ? 0xff34403a : 0xff1b1f1d), ctx.s (3.0f));
-        if (hovered)
-            ctx.dl->AddRectFilled (segTl, segBr, IM_COL32 (255, 255, 255, held ? 30 : 16), ctx.s (3.0f));
-        insetOutline (ctx, segTl, segBr, 0.5f, rgba (selected ? 0xff5a6a5e : 0xff38413a), 3.0f, 1.0f);
-
         const char* label = layout.eqTypeLabels == EqTypeLabels::full ? button.full
                           : layout.eqTypeLabels == EqTypeLabels::shortForm ? button.shortForm : button.letter;
-        const bool stacked = cell.w < 17;
-        const float size = ctx.s (stacked ? 8.5f : 10.0f);
-        const auto extent = ctx.fonts->pillBold->CalcTextSizeA (size, FLT_MAX, 0.0f, label);
-        const float lampSpan = stacked ? 0.0f : ctx.s (9.0f);
-        const float width = std::min (br.x - tl.x - ctx.s (2.0f), extent.x + lampSpan + ctx.s (3.0f));
-        const float left = (tl.x + br.x - width) * 0.5f;
-        const float middle = (tl.y + br.y) * 0.5f;
-        const ImVec2 lamp = stacked ? ImVec2 { (tl.x + br.x) * 0.5f, tl.y + ctx.s (3.5f) }
-                                    : ImVec2 { left + ctx.s (4.5f), middle };
-        const ImU32 lampColour = selected ? ctx.theme->lampOn : rgba (0xff6e796d);
-        if (selected) ctx.dl->AddCircleFilled (lamp, ctx.s (2.5f), lampColour, 12);
-        else ctx.dl->AddCircle (lamp, ctx.s (2.5f), lampColour, 12, ctx.s (0.8f));
-        const ImU32 ink = rgba (selected ? 0xfff3f5e9 : 0xffadb7a9);
-        if (stacked)
-            fittedText (ctx, ctx.fonts->pillBold, size, { tl.x, tl.y + ctx.s (6.0f) }, br, ink, label);
-        else
-            dw::text (ctx, ctx.fonts->pillBold, size, { left + lampSpan, middle - size * 0.5f }, width - lampSpan, ink,
-                      label, dw::Align::left);
+        const bool picked = mode == button.mode;
+        if (typeSegment (ctx, id.c_str(), strip.topLeft (cell), strip.bottomRight (cell), label, picked)
+            && strip.frame.interactive && ! picked)
+            send (strip, Kind::eqType, 0, static_cast<float> (static_cast<int> (button.mode)));
         strip.note (button.control, cell);
     }
 }

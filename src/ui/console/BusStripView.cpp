@@ -367,8 +367,8 @@ void BusStripView::drawEq (BusContext& bus)
     style.framed = compact;
     style.font = ctx.fonts->pillBold;
     const auto ptl = bus.topLeft (pill), pbr = bus.bottomRight (pill);
-    const auto r = compact ? dw::modulePill (ctx, "##eqPill", ptl, pbr, "EQ", on, 0, style)
-                           : headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style, (ptl.x + pbr.x) * 0.5f);
+    const auto r = headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style,
+                               bus.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x);
     if (bus.frame.interactive)
     {
         if (r.toggled) sendParameter (bus, Parameter::Kind::busEqEnabled, 0, on ? 0.0f : 1.0f);

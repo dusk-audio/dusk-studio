@@ -15,14 +15,19 @@
 #include "ui/console/ConsoleModel.h"
 #include "ui/console/ConsoleParameters.h"
 #include "ui/console/ConsoleSemantics.h"
+#include "ui/console/EqSection.h"
 #include "ui/console/MasterStripView.h"
+#include "ui/console/SendsSection.h"
 #include "ui/console/StripLayout.h"
+#include "ui/console/TapeModule.h"
 #include "ui/imgui/DuskTheme.h"
 #include "ui/imgui/PanelText.h"
+#include "TestConsoleTape.h"
 
 #include <DuskWidgets.hpp>
 #include <src/Resources.hpp>
 
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -412,6 +417,119 @@ TEST_CASE ("Native COMP faces: ratio keys and GR captions use the bold face", "[
         CHECK (drewIn (rig.fonts.pillBold, 'R', gr));
         CHECK_FALSE (drewIn (rig.fonts.pill, 'G', gr));
     }
+}
+
+namespace
+{
+void usePanelFonts (CompRig& rig)
+{
+    auto& io = ImGui::GetIO();
+    io.Fonts->Clear();
+    rig.fonts = imgui::buildPanelFonts (*io.Fonts, daf_resources::dejavusans_ttf,
+                                        static_cast<int> (daf_resources::dejavusans_ttf_size), 1.0f, false,
+                                        daf_resources::dejavusans_bold_ttf,
+                                        static_cast<int> (daf_resources::dejavusans_bold_ttf_size));
+    REQUIRE (io.Fonts->Build());
+    io.Fonts->SetTexID (static_cast<ImTextureID> (1));
+}
+
+// Where a label drawn in `font` at `size` starts and ends inside `area`, from the
+// quads of its first and last letters: the left is the pen position the label was
+// set from, the right is the last letter's ink.
+struct DrawnLabel
+{
+    float left = FLT_MAX, right = -FLT_MAX;
+    bool found() const noexcept { return left < right; }
+};
+
+DrawnLabel drawnLabel (ImFont* font, float size, const char* label, const Rect& area)
+{
+    const std::string text (label);
+    const auto* first = font->FindGlyphNoFallback (static_cast<ImWchar> (text.front()));
+    const auto* last = font->FindGlyphNoFallback (static_cast<ImWchar> (text.back()));
+    REQUIRE (first != nullptr);
+    REQUIRE (last != nullptr);
+    const float scale = size / font->FontSize;
+    const auto box = area.expanded (0, 2);
+    DrawnLabel out;
+    const auto* data = ImGui::GetDrawData();
+    for (int list = 0; list < data->CmdListsCount; ++list)
+        for (const auto& v : data->CmdLists[list]->VtxBuffer)
+        {
+            if (v.pos.x < static_cast<float> (box.x) || v.pos.x > static_cast<float> (box.right())
+                || v.pos.y < static_cast<float> (box.y) || v.pos.y > static_cast<float> (box.bottom()))
+                continue;
+            const auto at = [&v] (float u, float w)
+            { return std::abs (v.uv.x - u) < 1.0e-6f && std::abs (v.uv.y - w) < 1.0e-6f; };
+            if (at (first->U0, first->V0)) out.left = std::min (out.left, v.pos.x - first->X0 * scale);
+            if (at (last->U1, last->V1)) out.right = std::max (out.right, v.pos.x);
+        }
+    return out;
+}
+
+// The label starts at the strip's label x and is whole: narrowed no further than to
+// 70% of its width, and not cut short.
+void checkLabel (const CompRig& rig, int labelX, const std::string& header, const char* label)
+{
+    INFO (header << " " << label);
+    ImFont* font = rig.fonts.pillBold;
+    const auto drawn = drawnLabel (font, 10.5f, label, rig.boundsOf (header));
+    REQUIRE (drawn.found());
+    CHECK (std::abs (drawn.left - static_cast<float> (labelX)) <= 1.0f);
+    const float natural = font->CalcTextSizeA (10.5f, FLT_MAX, 0.0f, label).x;
+    CHECK (drawn.right - drawn.left >= 0.7f * natural - 1.0f);
+}
+} // namespace
+
+TEST_CASE ("Native console strips: header labels start at the strip's label x and the title clears the SC badge",
+           "[console][imgui][comp]")
+{
+    for (const bool compact : { true, false })
+        for (const int width : { 0, 116, 110, 89 })
+            for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode })
+            {
+                if ((width == 110 && compact) || (width != 0 && width != 110 && ! compact)) continue;
+                CompRig rig (compact);
+                usePanelFonts (rig);
+                testing::FakeTape tape;
+                ConsoleHooks hooks;
+                hooks.tape = tape.binding;
+                rig.controller->setHooks (std::move (hooks));
+                rig.channel.setSection (StripSlot::eq, std::make_unique<EqSection>());
+                rig.channel.setSection (StripSlot::sends, std::make_unique<SendsSection>());
+                rig.master.setSection (MasterSlot::tape, std::make_unique<TapeModule>());
+                if (width != 0) rig.channelArea.w = width;
+                rig.strip().compMode.store (mode);
+                REQUIRE (rig.session->setTrackKeySource (kTrack, 0));
+                REQUIRE (rig.session->setBusKeySource (kBus, 0));
+                rig.frame();
+                rig.frame();
+                INFO ((compact ? "compact" : "full") << " width " << rig.channelArea.w << " mode " << mode);
+
+                const auto channel = rig.channel.layoutFor (*rig.session, rig.model, rig.channelArea);
+                const int channelX = rig.channelArea.x + channel.headerLabelX;
+                const char* title = compFaceColours (rig.model.channel (kTrack).compFace).title;
+                checkLabel (rig, channelX, kTrackPrefix + "eq.editor", "EQ");
+                checkLabel (rig, channelX, kTrackPrefix + "comp.editor", title);
+                if (compact) checkLabel (rig, channelX, kTrackPrefix + "aux.editor", "AUX");
+                const auto badge = rig.boundsOf (kTrackPrefix + "comp.key");
+                CHECK (drawnLabel (rig.fonts.pillBold, 10.5f, title, rig.boundsOf (kTrackPrefix + "comp.editor")).right
+                       <= static_cast<float> (badge.x));
+                if (mode != comp::kOptoMode) continue;
+
+                const auto bus = rig.bus.layoutFor (rig.model, rig.busArea);
+                const int busX = rig.busArea.x + bus.headerLabelX;
+                checkLabel (rig, busX, kBusPrefix + "eq.editor", "EQ");
+                checkLabel (rig, busX, kBusPrefix + "comp.editor", "COMP");
+                CHECK (drawnLabel (rig.fonts.pillBold, 10.5f, "COMP", rig.boundsOf (kBusPrefix + "comp.editor")).right
+                       <= static_cast<float> (rig.boundsOf (kBusPrefix + "comp.key").x));
+
+                const auto master = rig.master.layoutFor (rig.model, *rig.controller, rig.masterArea);
+                const int masterX = rig.masterArea.x + master.headerLabelX;
+                checkLabel (rig, masterX, "master.eq.editor", "EQ");
+                checkLabel (rig, masterX, "master.comp.editor", "COMP");
+                checkLabel (rig, masterX, "master.tape.editor", "TAPE");
+            }
 }
 
 TEST_CASE ("Native COMP faces: a knob engages the channel compressor, the threshold's reset does not",

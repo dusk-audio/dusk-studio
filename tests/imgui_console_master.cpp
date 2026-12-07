@@ -254,11 +254,10 @@ std::vector<std::string> texts (const std::vector<dusk::MenuItem>& items)
     return out;
 }
 
-void expandTape (MasterRig& rig)
+void showTape (MasterRig& rig)
 {
     rig.frame();
     REQUIRE (rig.layout().tapeExpandEnabled);
-    rig.click (rig.centreOf ("tape.expand"));
     REQUIRE (rig.has ("tape.input"));
 }
 } // namespace
@@ -481,7 +480,9 @@ TEST_CASE ("Native master strip: every control is in the registry where the layo
             CHECK (rig.bound (name + ".value").y == rig.bound (name).bottom());
         }
         CHECK (rig.bound ("eq.lfBoost").y < rig.bound ("eq.hfBoost").y);
-        CHECK_FALSE (rig.has ("tape.input"));
+        CHECK (rig.bound ("tape.swiss") == placed (layout.tapeSwiss));
+        CHECK (rig.bound ("tape.american") == placed (layout.tapeAmerican));
+        CHECK (rig.has ("tape.input"));
         for (const char* control : { "eq.enabled", "eq.editor", "comp.editor", "tape.enabled", "tape.editor" })
         {
             INFO (control);
@@ -504,6 +505,9 @@ TEST_CASE ("Native master strip: every control is in the registry where the layo
         CHECK (rig.has ("fader"));
         CHECK_FALSE (rig.has ("eq.lfBoost"));
         CHECK_FALSE (rig.has ("tape.expand"));
+        CHECK_FALSE (rig.has ("tape.swiss"));
+        CHECK_FALSE (rig.has ("tape.american"));
+        CHECK_FALSE (rig.has ("tape.input"));
         CHECK (rig.bound ("vu").h < 80);
     }
     SECTION ("without Tape Machine 2's controls the TAPE header has no +")
@@ -514,6 +518,7 @@ TEST_CASE ("Native master strip: every control is in the registry where the layo
         rig.frame();
         CHECK (rig.has ("tape.enabled"));
         CHECK_FALSE (rig.has ("tape.expand"));
+        CHECK_FALSE (rig.has ("tape.swiss"));
     }
 }
 
@@ -732,10 +737,10 @@ TEST_CASE ("Native master strip: the TAPE pill", "[console][imgui][master][tape]
 TEST_CASE ("Native master strip: the tape controls", "[console][imgui][master][tape]")
 {
     MasterRig rig;
-    expandTape (rig);
+    showTape (rig);
     const auto tapeArea = rig.bound ("tape");
 
-    SECTION ("+ shows them inside the module and - folds them away")
+    SECTION ("open from the start inside the module; - folds them away under SWISS | AMERICAN and + brings them back")
     {
         for (const char* control : { "tape.swiss", "tape.american", "tape.recordL", "tape.recordR", "tape.input",
                                      "tape.input.value", "tape.bias", "tape.bias.value", "tape.output",
@@ -749,18 +754,36 @@ TEST_CASE ("Native master strip: the tape controls", "[console][imgui][master][t
             CHECK (r.y >= tapeArea.y);
             CHECK (r.bottom() <= tapeArea.bottom());
         }
-        CHECK (rig.bound ("fader").y > tapeArea.bottom());
+        const auto header = rig.bound ("tape.enabled").getUnion (rig.bound ("tape.editor"));
+        const auto swiss = rig.bound ("tape.swiss"), american = rig.bound ("tape.american");
+        CHECK (swiss.y >= header.bottom());
+        CHECK (american.y == swiss.y);
+        CHECK (american.x >= swiss.right());
+        CHECK (rig.bound ("tape.recordL").y > swiss.bottom());
+        const int faderTop = rig.bound ("fader").y;
+        CHECK (faderTop > tapeArea.bottom());
+
         rig.click (rig.centreOf ("tape.expand"));
         CHECK_FALSE (rig.has ("tape.input"));
+        CHECK (rig.bound ("tape.swiss") == swiss);
+        CHECK (rig.bound ("tape.american") == american);
+        CHECK (rig.bound ("tape").bottom() >= american.bottom());
+        CHECK (rig.bound ("fader").y < faderTop);
+        rig.click (rig.centreOf ("tape.expand"));
+        CHECK (rig.has ("tape.input"));
         CHECK_FALSE (rig.view.section (MasterSlot::tape) == nullptr);
     }
-    SECTION ("SWISS and AMERICAN pick the machine and engage the tape")
+    SECTION ("SWISS and AMERICAN pick the machine and engage the tape, with the controls open or folded")
     {
         rig.click (rig.centreOf ("tape.american"));
         CHECK_THAT (rig.tapeValue (kMachine), WithinAbs (1.0f, 1.0e-6));
         CHECK (rig.master().tapeEnabled.load());
         rig.click (rig.centreOf ("tape.swiss"));
         CHECK_THAT (rig.tapeValue (kMachine), WithinAbs (0.0f, 1.0e-6));
+        rig.click (rig.centreOf ("tape.expand"));
+        REQUIRE_FALSE (rig.has ("tape.input"));
+        rig.click (rig.centreOf ("tape.american"));
+        CHECK_THAT (rig.tapeValue (kMachine), WithinAbs (1.0f, 1.0e-6));
     }
     SECTION ("INPUT turns, and OUTPUT linked moves INPUT the other way")
     {

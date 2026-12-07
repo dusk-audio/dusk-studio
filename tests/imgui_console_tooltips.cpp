@@ -77,9 +77,7 @@ public:
         channel.setSection (StripSlot::sends, std::make_unique<SendsSection>());
         bus.setCompSection (std::make_unique<BusCompSection>());
         master.setSection (MasterSlot::comp, std::make_unique<MasterCompSection>());
-        auto module = std::make_unique<TapeModule>();
-        module->toggleExpanded();
-        master.setSection (MasterSlot::tape, std::move (module));
+        master.setSection (MasterSlot::tape, std::make_unique<TapeModule>());
 
         ConsoleFramesInput input;
         input.width = 1600;

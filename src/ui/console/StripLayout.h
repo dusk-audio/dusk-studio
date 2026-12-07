@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <initializer_list>
 
 // Where every control of a channel strip, a bus strip and the master strip sits,
 // in design pixels relative to the strip's own top-left. The geometry is the
@@ -48,7 +49,6 @@ struct ChannelLayout
     // EQ. Without a header the section is one pill and the type row.
     bool eqHeaderShown = false, eqPanelShown = false, eqToggleShown = false;
     Rect eqArea, eqCompactPill, eqHeader, eqToggle;
-    int eqHeaderLabelOffset = 0;
     Rect eqTypeRow, eqDigital, eqEType, eqGType;
     EqTypeLabels eqTypeLabels = EqTypeLabels::full;
     Rect eqGraph, eqBandArea, eqFilterArea;
@@ -78,6 +78,8 @@ struct ChannelLayout
     Rect busColumn, meterColumn, grColumn;
     std::array<Rect, 4> busAssign;
     Rect peakReadout, inputMeter, panLabel, panKnob, fader, faderValue, compMeter;
+
+    int headerLabelX = 0; // see headerLabelX()
 };
 
 ChannelLayout layoutChannel (const ChannelLayoutInput& input);
@@ -97,6 +99,8 @@ struct BusLayout
     KnobCell threshold, attack, release, makeup, ratio;
     Rect mute, solo, autoMode;
     Rect peakReadout, meter, panLabel, panKnob, fader, faderValue, compMeter;
+
+    int headerLabelX = 0; // see headerLabelX()
 };
 
 BusLayout layoutBus (const BusLayoutInput& input);
@@ -105,7 +109,7 @@ struct MasterLayoutInput
 {
     int width = 0, height = 0;
     bool compact = false;
-    bool tapeExpanded = false;   // the user asked for the tape controls
+    bool tapeExpanded = true;    // the user has not folded the tape controls away
     bool hasTapeControls = true; // false in a build without Tape Machine 2
 };
 
@@ -117,21 +121,30 @@ struct MasterLayout
     Rect compCompactPill, compArea, compHeader, compKey;
     KnobCell threshold, attack, release, makeup, ratio;
 
-    // TAPE: one pill in compact mode, otherwise a header whose "+" opens the
-    // controls when the strip is tall enough to keep the fader usable.
+    // TAPE: one pill in compact mode, otherwise a header, the SWISS | AMERICAN row
+    // under it, and the controls, which the header's "-" folds away and its "+"
+    // opens again when the strip is tall enough to keep the fader usable.
     Rect tapeCompactPill, tapeArea, tapeHeader, tapeExpand;
     bool tapeExpandShown = false, tapeExpandEnabled = false, tapeControlsShown = false;
-    int tapeHeaderLabelOffset = 0;
+    Rect tapeTypeRow, tapeSwiss, tapeAmerican;
     Rect tapeControls;
     // Relative to tapeControls.
-    Rect tapeSwiss, tapeAmerican, tapeVuL, tapeVuR;
+    Rect tapeVuL, tapeVuR;
     KnobCell tapeInput, tapeBias, tapeOutput, tapeSpeed;
     Rect tapeLink, tapeAutoBias;
 
     Rect peakReadout, meter, fader, faderValue, compMeter;
+
+    int headerLabelX = 0; // see headerLabelX()
 };
 
 MasterLayout layoutMaster (const MasterLayoutInput& input);
+
+// Where a strip's section headers (EQ, COMP, AUX, TAPE) start their labels, in
+// design pixels from the strip's left: just right of the light half of whichever
+// header's light half reaches furthest, so the labels of one strip line up. A
+// header's light half is the left fifth of it.
+int headerLabelX (std::initializer_list<Rect> headers) noexcept;
 
 // A full comp face's needle meter glass and its footer row, from the face's plate.
 Rect compMeterGlassBounds (const Rect& plate) noexcept;

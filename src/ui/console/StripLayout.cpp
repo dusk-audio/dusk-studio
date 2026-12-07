@@ -167,10 +167,8 @@ void layoutEq (Rect& stripArea, const ChannelLayoutInput& in, ChannelLayout& out
     stripArea.removeFromTop (compact ? 4 : 3);
     auto body = out.eqArea.reduced (3, 0);
     auto header = body.removeFromTop (kHeaderHeight);
-    const int titleCentre = header.centreX();
     if (out.eqToggleShown)
         out.eqToggle = header.removeFromRight (22).reduced (1);
-    out.eqHeaderLabelOffset = titleCentre - header.centreX();
     out.eqHeader = header;
 
     out.eqTypeRow = body.removeFromTop (kModeHeight);
@@ -395,6 +393,16 @@ void layoutChannelFader (Rect area, const ChannelLayoutInput& in, ChannelLayout&
 }
 } // namespace
 
+int headerLabelX (std::initializer_list<Rect> headers) noexcept
+{
+    static constexpr int kGap = 3;
+    int x = 0;
+    for (const auto& header : headers)
+        if (! header.isEmpty())
+            x = std::max (x, header.x + static_cast<int> (std::lround (static_cast<float> (header.w) * 0.2f)));
+    return x + kGap;
+}
+
 Rect compMeterGlassBounds (const Rect& plate) noexcept
 {
     const auto slot = plate.reduced (kCompMeterInsetX, 0).withY (plate.y + kCompMeterSlotTop).withHeight (kCompMeterSlotHeight);
@@ -460,6 +468,8 @@ ChannelLayout layoutChannel (const ChannelLayoutInput& in)
     }
 
     layoutChannelFader (area, in, out);
+    out.headerLabelX = headerLabelX ({ out.eqCompactPill, out.eqHeader, out.compCompactPill, out.compHeader,
+                                       out.auxCompactPill });
     return out;
 }
 
@@ -558,25 +568,21 @@ BusLayout layoutBus (const BusLayoutInput& in)
     out.fader = area.withTrimmedTop (kPanFaderGap).withTrimmedBottom (kFaderValueH + 8);
     out.faderValue = { out.fader.x, peakRow.y, out.fader.w, peakRow.h };
     out.compMeter = compMeterBounds (compMeterCol, out.meter);
+    out.headerLabelX = headerLabelX ({ out.eqCompactPill, out.eqHeader, out.compCompactPill, out.compHeader });
     return out;
 }
 
 namespace
 {
-constexpr int kTapeBodyHeight = 144;
-constexpr int kMinTapeBodyHeight = 136;
-constexpr int kTapeDeckRowHeight = 18;
+constexpr int kTapeBodyHeight = 123;
+constexpr int kMinTapeBodyHeight = 115;
+constexpr int kTapeTypeRowHeight = 20;
 constexpr int kTapeSettingsRowHeight = 31;
 constexpr int kTapeHeaderHeight = 24;
 
 void layoutTapeControls (MasterLayout& out)
 {
     auto body = Rect { 0, 0, out.tapeControls.w, out.tapeControls.h }.reduced (8, 3);
-    auto deck = body.removeFromTop (kTapeDeckRowHeight);
-    out.tapeSwiss = deck.removeFromLeft (deck.w / 2).reduced (1, 0);
-    out.tapeAmerican = deck.reduced (1, 0);
-    body.removeFromTop (3);
-
     auto settings = body.removeFromBottom (kTapeSettingsRowHeight);
     const int deficit = kTapeBodyHeight - out.tapeControls.h;
     auto meters = body.removeFromTop (37 - deficit);
@@ -674,6 +680,7 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
 
     const auto tapeRow = area.removeFromTop (in.compact ? 20 : kTapeHeaderHeight);
     const bool hasTapeControls = ! in.compact && in.hasTapeControls;
+    const auto typeRow = hasTapeControls ? area.removeFromTop (kTapeTypeRowHeight) : Rect {};
     // Leave room for the fader's scale, cap and readout even just above the
     // automatic compact threshold.
     static constexpr int kMinFaderSpace = 145;
@@ -691,8 +698,14 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
         auto header = tapeRow.reduced (4, 2);
         static constexpr int kExpandWidth = 22;
         if (hasTapeControls)
+        {
             out.tapeExpand = header.removeFromRight (kExpandWidth).reduced (1);
-        out.tapeHeaderLabelOffset = hasTapeControls ? kExpandWidth / 2 : 0;
+            out.tapeArea = out.tapeArea.getUnion (typeRow);
+            out.tapeTypeRow = typeRow.reduced (4, 2);
+            auto cells = out.tapeTypeRow.reduced (1, 0);
+            out.tapeSwiss = cells.removeFromLeft (cells.w / 2);
+            out.tapeAmerican = cells;
+        }
         out.tapeHeader = header;
         if (out.tapeControlsShown)
         {
@@ -725,6 +738,8 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
     out.faderValue = { out.fader.x, out.fader.bottom() + 6, out.fader.w, kFaderValueH };
     out.peakReadout = { out.meter.x, out.meter.bottom() + 4, compMeterCol.right() - out.meter.x, kFaderValueH };
     out.compMeter = compMeterBounds (compMeterCol, out.meter);
+    out.headerLabelX = headerLabelX ({ out.eqCompactPill, out.eqHeader, out.compCompactPill, out.compHeader,
+                                       out.tapeCompactPill, out.tapeHeader });
     return out;
 }
 ConsoleFrames layoutConsoleFrames (const ConsoleFramesInput& input)

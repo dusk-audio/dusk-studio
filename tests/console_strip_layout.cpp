@@ -5,6 +5,7 @@
 #include "ui/console/StripLayout.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -17,7 +18,9 @@ using namespace duskstudio::console;
 // once from a running build over every density, stage, compact and timeline
 // state, compressor mode, EQ band and graph state, and the master's tape, at UI
 // scale 1 and 2 (the rectangles are in design pixels and came out the same at
-// both). Only the controls each state lays out are recorded.
+// both). Only the controls each state lays out are recorded. The regular master
+// strips come from the native layout instead, which puts SWISS | AMERICAN in a
+// row under the TAPE header rather than in the tape controls.
 namespace
 {
 struct ChannelGolden
@@ -147,7 +150,8 @@ std::map<std::string, Rect> named (const MasterLayout& l)
         { "hfAttenFreq", l.hfAttenFreq.knob }, { "hfAttenFreqLabel", l.hfAttenFreq.label },
         { "compCompact", l.compCompactPill }, { "compArea", l.compArea }, { "compHeader", l.compHeader },
         { "tapeButton", l.tapeCompactPill }, { "tapeArea", l.tapeArea }, { "tapeHeader", l.tapeHeader },
-        { "tapeExpand", l.tapeExpand }, { "tapeControls", l.tapeControls }, { "tapeSwiss", l.tapeSwiss },
+        { "tapeExpand", l.tapeExpand }, { "tapeControls", l.tapeControls }, { "tapeTypeRow", l.tapeTypeRow },
+        { "tapeSwiss", l.tapeSwiss },
         { "tapeAmerican", l.tapeAmerican }, { "tapeVuL", l.tapeVuL }, { "tapeVuR", l.tapeVuR },
         { "tapeInput", l.tapeInput.knob }, { "tapeInputLabel", l.tapeInput.label }, { "tapeBias", l.tapeBias.knob },
         { "tapeBiasLabel", l.tapeBias.label }, { "tapeOutput", l.tapeOutput.knob },
@@ -177,6 +181,12 @@ void expectRects (const Layout& layout, const char* golden)
         INFO (name << ": expected " << str (rect) << ", laid out " << (it == got.end() ? "nothing" : str (it->second)));
         CHECK ((it != got.end() && it->second == rect));
     }
+}
+
+bool holds (const Rect& outer, const Rect& inner)
+{
+    return inner.x >= outer.x && inner.y >= outer.y && inner.right() <= outer.right()
+        && inner.bottom() <= outer.bottom();
 }
 
 std::string describe (const ChannelLayoutInput& in)
@@ -222,7 +232,7 @@ TEST_CASE ("Strip layout: a bus strip lays out where the JUCE strip did", "[cons
     }
 }
 
-TEST_CASE ("Strip layout: the master strip and its tape module lay out where the JUCE strip did",
+TEST_CASE ("Strip layout: the master strip and its tape module lay out where the record puts them",
            "[console][layout]")
 {
     REQUIRE (kMasterGolden.size() >= 6);
@@ -239,6 +249,95 @@ TEST_CASE ("Strip layout: the master strip and its tape module lay out where the
         expectRects (layout, golden.rects);
     }
     CHECK (sawTapeControls);
+}
+
+TEST_CASE ("Strip layout: SWISS | AMERICAN sit under the master's TAPE header with the tape open or folded",
+           "[console][layout]")
+{
+    CHECK (MasterLayoutInput {}.tapeExpanded);
+    for (const auto& golden : kMasterGolden)
+    {
+        const auto& in = golden.input;
+        INFO (in.width << "x" << in.height << (in.compact ? " compact" : "")
+                       << (in.tapeExpanded ? " tape expanded" : ""));
+        for (const bool expanded : { true, false })
+        {
+            auto input = in;
+            input.tapeExpanded = expanded;
+            const auto l = layoutMaster (input);
+            if (in.compact)
+            {
+                CHECK (l.tapeTypeRow.isEmpty());
+                CHECK (l.tapeSwiss.isEmpty());
+                CHECK (l.tapeAmerican.isEmpty());
+                continue;
+            }
+            REQUIRE_FALSE (l.tapeTypeRow.isEmpty());
+            CHECK (l.tapeTypeRow.x == l.tapeHeader.x);
+            CHECK (l.tapeTypeRow.y >= l.tapeHeader.bottom());
+            CHECK (l.tapeTypeRow.bottom() <= l.tapeArea.bottom());
+            CHECK (holds (l.tapeArea, l.tapeTypeRow));
+            CHECK (holds (l.tapeTypeRow, l.tapeSwiss));
+            CHECK (holds (l.tapeTypeRow, l.tapeAmerican));
+            CHECK (l.tapeSwiss.right() == l.tapeAmerican.x);
+            CHECK (std::abs (l.tapeSwiss.w - l.tapeAmerican.w) <= 1);
+            if (l.tapeControlsShown) CHECK (l.tapeControls.y >= l.tapeTypeRow.bottom());
+            CHECK (l.tapeControlsShown == (expanded && l.tapeExpandEnabled));
+        }
+    }
+
+    MasterLayoutInput bare { 172, 1144 };
+    bare.hasTapeControls = false;
+    const auto l = layoutMaster (bare);
+    CHECK (l.tapeTypeRow.isEmpty());
+    CHECK (l.tapeExpand.isEmpty());
+}
+
+TEST_CASE ("Strip layout: a strip's section header labels start at one x right of every header's light",
+           "[console][layout]")
+{
+    // A header's left fifth is its light half, as the pills split their clicks.
+    const auto check = [] (int labelX, std::initializer_list<Rect> headers)
+    {
+        int shown = 0;
+        for (const auto& header : headers)
+        {
+            if (header.isEmpty()) continue;
+            ++shown;
+            INFO ("header " << str (header));
+            CHECK (labelX > header.x + static_cast<int> (std::lround (static_cast<float> (header.w) * 0.2f)));
+            CHECK (labelX < header.right() - 20);
+        }
+        CHECK (shown >= 2);
+    };
+    for (const auto& golden : kChannelGolden)
+    {
+        INFO (describe (golden.input));
+        const auto l = layoutChannel (golden.input);
+        check (l.headerLabelX, { l.eqCompactPill, l.eqHeader, l.compCompactPill, l.compHeader, l.auxCompactPill });
+    }
+    for (const auto& golden : kBusGolden)
+    {
+        const auto l = layoutBus (golden.input);
+        check (l.headerLabelX, { l.eqCompactPill, l.eqHeader, l.compCompactPill, l.compHeader });
+    }
+    for (const auto& golden : kMasterGolden)
+    {
+        const auto l = layoutMaster (golden.input);
+        check (l.headerLabelX, { l.eqCompactPill, l.eqHeader, l.compCompactPill, l.compHeader, l.tapeCompactPill,
+                                 l.tapeHeader });
+    }
+
+    // The EQ header loses its right end to the graph switch, so the COMP header's
+    // light half reaches further and sets the strip's label x.
+    ChannelLayoutInput regular;
+    regular.width = 169;
+    regular.height = 1144;
+    regular.eqGraphShown = true;
+    const auto l = layoutChannel (regular);
+    REQUIRE_FALSE (l.eqToggle.isEmpty());
+    const int compLight = static_cast<int> (std::lround (static_cast<float> (l.compHeader.w) * 0.2f));
+    CHECK (l.headerLabelX == l.compHeader.x + compLight + 3);
 }
 
 TEST_CASE ("Strip layout: the console's frames page the channels and anchor the buses and master",

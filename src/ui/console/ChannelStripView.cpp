@@ -247,23 +247,23 @@ dw::ButtonResult outlinedButton (dw::Context& ctx, const char* id, ImVec2 tl, Im
 }
 
 dw::PillResult headerPill (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label, bool on,
-                           const dw::PillStyle& style, float labelCentreX)
+                           const dw::PillStyle& style, float labelLeft)
 {
     const auto result = dw::modulePill (ctx, id, tl, br, "", on, 0, style);
     auto* font = style.font != nullptr ? style.font : ctx.fonts->pill;
     const ImU32 ink = on ? (style.onText != 0 ? style.onText : ctx.theme->textBright)
                          : (style.offText != 0 ? style.offText
                                                : (style.framed ? ctx.theme->textBypassed : ctx.theme->pillTextBare));
-    const float w = br.x - tl.x;
-    const float left = tl.x + std::max (1.0f, std::round (w * 0.2f)) + ctx.s (3.0f);
-    const float right = br.x - ctx.s (3.0f);
-    const float room = right - left - 2.0f * std::abs (labelCentreX - (left + right) * 0.5f);
-    fittedLegend (ctx, font, ctx.s (10.5f), labelCentreX, tl.y, br.y, room, ink, label);
+    headerLegend (ctx, font, ctx.s (10.5f), labelLeft, tl.y, br.y, br.x - ctx.s (3.0f) - labelLeft, ink, label);
     return result;
 }
 
-void fittedLegend (const dw::Context& ctx, ImFont* font, float size, float centreX, float top, float bottom, float room,
-                   ImU32 ink, const char* label)
+namespace
+{
+// The legend's anchor sits `align` of its width in from its left: 0 sets it from the
+// anchor, 0.5 centres it there. A narrowed legend narrows toward the anchor.
+void anchoredLegend (const dw::Context& ctx, ImFont* font, float size, float anchor, float align, float top,
+                     float bottom, float room, ImU32 ink, const char* label)
 {
     if (font == nullptr || label == nullptr || *label == 0 || room < 1.0f) return;
     static constexpr float kNarrowest = 0.7f;
@@ -276,11 +276,68 @@ void fittedLegend (const dw::Context& ctx, ImFont* font, float size, float centr
     }
     const float squash = natural > room ? std::max (kNarrowest, room / natural) : 1.0f;
     const int first = ctx.dl->VtxBuffer.Size;
-    dw::text (ctx, font, size, { centreX - natural * 0.5f, top + (bottom - top - size) * 0.5f }, natural, ink,
+    dw::text (ctx, font, size, { anchor - natural * align, top + (bottom - top - size) * 0.5f }, natural, ink,
               shown.c_str());
     if (squash < 1.0f)
         for (int i = first; i < ctx.dl->VtxBuffer.Size; ++i)
-            ctx.dl->VtxBuffer[i].pos.x = centreX + (ctx.dl->VtxBuffer[i].pos.x - centreX) * squash;
+            ctx.dl->VtxBuffer[i].pos.x = anchor + (ctx.dl->VtxBuffer[i].pos.x - anchor) * squash;
+}
+} // namespace
+
+void fittedLegend (const dw::Context& ctx, ImFont* font, float size, float centreX, float top, float bottom, float room,
+                   ImU32 ink, const char* label)
+{
+    anchoredLegend (ctx, font, size, centreX, 0.5f, top, bottom, room, ink, label);
+}
+
+void headerLegend (const dw::Context& ctx, ImFont* font, float size, float left, float top, float bottom, float room,
+                   ImU32 ink, const char* label)
+{
+    anchoredLegend (ctx, font, size, left, 0.0f, top, bottom, room, ink, label);
+}
+
+bool typeSegment (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label, bool picked)
+{
+    const bool hovered = dw::hitArea (ctx, id, tl, br);
+    const bool held = hovered && ImGui::IsItemActive();
+    const bool clicked = ImGui::IsItemClicked (ImGuiMouseButton_Left);
+    const ImVec2 segTl { tl.x + ctx.s (1.0f), tl.y + ctx.s (1.0f) }, segBr { br.x - ctx.s (1.0f), br.y - ctx.s (1.0f) };
+    ctx.dl->AddRectFilled (segTl, segBr, picked ? IM_COL32 (0x34, 0x40, 0x3a, 0xff) : IM_COL32 (0x1b, 0x1f, 0x1d, 0xff),
+                           ctx.s (3.0f));
+    if (hovered)
+        ctx.dl->AddRectFilled (segTl, segBr, IM_COL32 (255, 255, 255, held ? 30 : 16), ctx.s (3.0f));
+    insetOutline (ctx, segTl, segBr, 0.5f,
+                  picked ? IM_COL32 (0x5a, 0x6a, 0x5e, 0xff) : IM_COL32 (0x38, 0x41, 0x3a, 0xff), 3.0f, 1.0f);
+
+    auto* font = ctx.fonts->pillBold;
+    if (font == nullptr) return clicked;
+    const bool stacked = br.x - tl.x < ctx.s (17.0f);
+    float size = ctx.s (stacked ? 8.5f : 10.0f);
+    const auto extent = font->CalcTextSizeA (size, FLT_MAX, 0.0f, label);
+    const float lampSpan = stacked ? 0.0f : ctx.s (9.0f);
+    const float width = std::min (br.x - tl.x - ctx.s (2.0f), extent.x + lampSpan + ctx.s (3.0f));
+    const float left = (tl.x + br.x - width) * 0.5f;
+    const float middle = (tl.y + br.y) * 0.5f;
+    const ImVec2 lamp = stacked ? ImVec2 { (tl.x + br.x) * 0.5f, tl.y + ctx.s (3.5f) }
+                                : ImVec2 { left + ctx.s (4.5f), middle };
+    const ImU32 lampColour = picked ? ctx.theme->lampOn : IM_COL32 (0x6e, 0x79, 0x6d, 0xff);
+    if (picked) ctx.dl->AddCircleFilled (lamp, ctx.s (2.5f), lampColour, 12);
+    else ctx.dl->AddCircle (lamp, ctx.s (2.5f), lampColour, 12, ctx.s (0.8f));
+    const ImU32 ink = picked ? IM_COL32 (0xf3, 0xf5, 0xe9, 0xff) : IM_COL32 (0xad, 0xb7, 0xa9, 0xff);
+    if (stacked)
+    {
+        // Shrunk to the cell rather than cut.
+        const float top = tl.y + ctx.s (6.0f), cell = br.x - tl.x;
+        if (extent.x > cell && extent.x > 0.0f) size *= cell / extent.x;
+        size = std::min (size, br.y - top);
+        dw::text (ctx, font, size, { tl.x, (top + br.y - size) * 0.5f }, cell, ink, label);
+    }
+    else
+    {
+        dw::text (ctx, font, size, { left + lampSpan, middle - size * 0.5f }, width - lampSpan, ink, label,
+                  dw::Align::left);
+    }
+    return clicked;
 }
 
 void ChannelControlBounds::beginFrame() noexcept

@@ -302,7 +302,8 @@ void SendsSection::drawPill (StripContext& strip)
     const bool on = ! strip.frame.session.track (track).strip.auxSendsBypassed.load (kRelaxed);
     dw::PillStyle style;
     style.font = ctx.fonts->pillBold;
-    const auto r = dw::modulePill (ctx, "##auxPill", strip.topLeft (pill), strip.bottomRight (pill), "AUX", on, 0, style);
+    const auto r = headerPill (ctx, "##auxPill", strip.topLeft (pill), strip.bottomRight (pill), "AUX", on, style,
+                               strip.topLeft ({ strip.layout.headerLabelX, 0, 0, 0 }).x);
     if (strip.frame.interactive)
     {
         if (r.toggled)

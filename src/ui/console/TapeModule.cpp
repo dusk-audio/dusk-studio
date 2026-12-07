@@ -18,7 +18,6 @@ constexpr auto kRelaxed = std::memory_order_relaxed;
 constexpr ImU32 kInk = IM_COL32 (0x28, 0x28, 0x24, 0xff);
 constexpr ImU32 kRail = IM_COL32 (0x24, 0x25, 0x28, 0xff);
 constexpr int kHeaderHeight = 24;
-constexpr int kDeckRowHeight = 18;
 constexpr int kDialValueHeight = 11;
 
 ImU32 accent (bool american)
@@ -69,6 +68,7 @@ void TapeModule::draw (MasterContext& master)
     typing = false;
     drawPanel (master);
     drawHeader (master);
+    drawTypeRow (master);
     if (master.layout.tapeControlsShown) drawControls (master);
 }
 
@@ -80,7 +80,8 @@ void TapeModule::drawPanel (MasterContext& master)
     const auto tl = master.topLeft (layout.tapeArea), br = master.bottomRight (layout.tapeArea);
     ctx.dl->AddRectFilledMultiColor (tl, br, IM_COL32 (0xd6, 0xd4, 0xce, 0xff), IM_COL32 (0xd6, 0xd4, 0xce, 0xff),
                                      IM_COL32 (0xa7, 0xa5, 0xa0, 0xff), IM_COL32 (0xa7, 0xa5, 0xa0, 0xff));
-    const int railHeight = layout.tapeControlsShown ? kHeaderHeight + kDeckRowHeight + 5 : kHeaderHeight;
+    const int railHeight = layout.tapeTypeRow.isEmpty() ? kHeaderHeight
+                                                        : layout.tapeTypeRow.bottom() + 2 - layout.tapeArea.y;
     for (int y = layout.tapeArea.y + railHeight + 3; y < layout.tapeArea.bottom() - 2; y += 3)
     {
         const float top = master.topLeft ({ 0, y, 0, 0 }).y + ctx.s (0.5f);
@@ -112,10 +113,8 @@ void TapeModule::drawHeader (MasterContext& master)
     dw::PillStyle style;
     style.framed = compact;
     style.font = ctx.fonts->pillBold;
-    const auto ptl = master.topLeft (pill), pbr = master.bottomRight (pill);
-    const float labelCentre = (ptl.x + pbr.x) * 0.5f + ctx.s (static_cast<float> (layout.tapeHeaderLabelOffset));
-    const auto r = compact ? dw::modulePill (ctx, "##tapePill", ptl, pbr, "TAPE", on, 0, style)
-                           : headerPill (ctx, "##tapePill", ptl, pbr, "TAPE", on, style, labelCentre);
+    const auto r = headerPill (ctx, "##tapePill", master.topLeft (pill), master.bottomRight (pill), "TAPE", on, style,
+                               master.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x);
     if (live)
     {
         if (r.toggled)
@@ -143,6 +142,26 @@ void TapeModule::drawHeader (MasterContext& master)
     }
 }
 
+void TapeModule::drawTypeRow (MasterContext& master)
+{
+    const auto& layout = master.layout;
+    if (layout.tapeTypeRow.isEmpty()) return;
+    const auto& binding = master.frame.controller.tape();
+    const bool isAmerican = binding.american (read (master.frame.session, binding, binding.machine));
+    const auto machine = [&] (const Rect& cell, bool wantAmerican, const char* control, const char* label)
+    {
+        if (cell.isEmpty()) return;
+        const auto id = std::string ("##") + control;
+        const bool picked = isAmerican == wantAmerican;
+        if (typeSegment (master.ctx(), id.c_str(), master.topLeft (cell), master.bottomRight (cell), label, picked)
+            && master.frame.interactive && ! picked)
+            send (master, binding.machine, binding.params[(std::size_t) binding.machine].enumValues[wantAmerican ? 1u : 0u]);
+        master.note (control, cell);
+    };
+    machine (layout.tapeSwiss, false, "tape.swiss", "SWISS");
+    machine (layout.tapeAmerican, true, "tape.american", "AMERICAN");
+}
+
 void TapeModule::drawControls (MasterContext& master)
 {
     auto& ctx = master.ctx();
@@ -151,30 +170,6 @@ void TapeModule::drawControls (MasterContext& master)
     const auto& session = master.frame.session;
     const auto& controls = layout.tapeControls;
     const bool live = master.frame.interactive;
-    const bool isAmerican = binding.american (read (session, binding, binding.machine));
-    const ImU32 deck = accent (isAmerican);
-
-    const auto machine = [&] (const Rect& local, bool wantAmerican, const char* control, const char* label)
-    {
-        const auto r = within (controls, local);
-        const auto tl = master.topLeft (r), br = master.bottomRight (r);
-        const auto id = std::string ("##") + control;
-        const bool hovered = dw::hitArea (ctx, id.c_str(), tl, br);
-        const bool selected = isAmerican == wantAmerican;
-        if (live && ImGui::IsItemClicked (ImGuiMouseButton_Left) && ! selected)
-            send (master, binding.machine, binding.params[(std::size_t) binding.machine].enumValues[wantAmerican ? 1u : 0u]);
-        ctx.dl->AddRectFilled (tl, br, hovered ? IM_COL32 (0xe4, 0xe2, 0xdc, 0xff) : IM_COL32 (0xd5, 0xd4, 0xce, 0xff),
-                               ctx.s (2.0f));
-        const float middle = (tl.y + br.y) * 0.5f;
-        const ImVec2 lamp { tl.x + ctx.s (6.0f), middle };
-        if (selected) ctx.dl->AddCircleFilled (lamp, ctx.s (2.5f), deck, 12);
-        else ctx.dl->AddCircle (lamp, ctx.s (2.5f), IM_COL32 (0x77, 0x73, 0x6c, 0xff), 12, ctx.s (0.8f));
-        dw::text (ctx, ctx.fonts->pill, ctx.s (8.5f), { tl.x + ctx.s (10.0f), middle - ctx.s (4.5f) },
-                  br.x - tl.x - ctx.s (11.0f), kInk, label);
-        master.note (control, r);
-    };
-    machine (layout.tapeSwiss, false, "tape.swiss", "SWISS");
-    machine (layout.tapeAmerican, true, "tape.american", "AMERICAN");
 
     const auto& shown = master.frame.model.tape();
     const auto vu = [&] (const Rect& local, const VuNeedle& needle, const char* control)

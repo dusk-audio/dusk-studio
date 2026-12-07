@@ -54,7 +54,9 @@ std::optional<std::filesystem::path> captureDirectory (ScenarioContext& ctx)
 
 // With DUSKSTUDIO_SCENARIO_CAPTURE_DIR set, every channel face, in and out, full
 // and compact, at 1x, 1.5x and 2x, with the Bus face on bus 1 and the master in
-// the same state, from the console's own window.
+// the same state, from the console's own window. Track 6 keys track 1's and bus 1's
+// compressors, so the compact headers carry the SC badge. Then the full console
+// again with the master's tape controls the other way round.
 void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::filesystem::path& directory)
 {
     auto& session = ctx.session();
@@ -64,6 +66,9 @@ void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& st
     keepChannelComp (ctx, strip);
     keepComp (ctx, bus.comp, bus.compEnabled);
     keepComp (ctx, master.comp, master.compEnabled);
+    ctx.keep (strip.compKeySource);
+    ctx.keep (bus.compKeySource);
+    static constexpr int kKeyTrack = 5;
 
     const auto originalScale = static_cast<float> (host.uiScale());
     const auto originalBounds = host.mainWindowBounds();
@@ -91,9 +96,11 @@ void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& st
             for (int mode = 0; mode < 3; ++mode)
                 for (const bool engaged : { true, false })
                 {
-                    steps.push_back ({ 0, [&host, &strip, &bus, &master, timeline, compact, factor, originalScale, mode,
-                                           engaged, mark, captureBounds]
+                    steps.push_back ({ 0, [&host, &session, &strip, &bus, &master, timeline, compact, factor,
+                                           originalScale, mode, engaged, mark, captureBounds]
                     {
+                        session.setTrackKeySource (0, kKeyTrack);
+                        session.setBusKeySource (0, kKeyTrack);
                         const auto shown = host.setTimelineShown (compact);
                         if (! *timeline) *timeline = shown;
                         host.restoreUiScale (originalScale * factor);
@@ -112,6 +119,59 @@ void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& st
                                     "could not capture " + name);
                     }, drawn, "the console did not draw the face for " + name });
                 }
+
+    // Tracks 1 to 3 in the three modes, all keyed, on a window big enough for full
+    // faces at 2x: compact with the timeline, then full with the tape both ways.
+    for (int track = 1; track < 3; ++track)
+    {
+        auto& other = session.track (track).strip;
+        keepChannelComp (ctx, other);
+        ctx.keep (other.compKeySource);
+    }
+    for (const float factor : { 1.0f, 2.0f })
+    {
+        const auto suffix = std::to_string (static_cast<int> (factor * 100.0f)) + ".ppm";
+        const std::vector<int> wide { 0, 0, factor > 1.0f ? 2700 : 1300, factor > 1.0f ? 2300 : 1120, 0 };
+        for (const bool compact : { true, false })
+        {
+            steps.push_back ({ 0, [&host, &session, compact, factor, originalScale, mark, wide]
+            {
+                host.setTimelineShown (compact);
+                host.restoreUiScale (originalScale * factor);
+                host.restoreMainWindowBounds (wide);
+                for (int track = 0; track < 3; ++track)
+                {
+                    auto& keyed = session.track (track).strip;
+                    keyed.compMode.store (track, std::memory_order_relaxed);
+                    keyed.compEnabled.store (true, std::memory_order_release);
+                    session.setTrackKeySource (track, kKeyTrack);
+                }
+                session.setBusKeySource (0, kKeyTrack);
+                mark();
+            } });
+            if (compact)
+            {
+                steps.push_back ({ 500, [&host, &ctx, directory, suffix]
+                {
+                    const auto name = "native-keyed-compact-" + suffix;
+                    ctx.expect (host.capturePanel ("console", directory / name), "could not capture " + name);
+                }, drawn, "the console did not draw the keyed compact strips" });
+                continue;
+            }
+            for (int toggle = 0; toggle < 2; ++toggle)
+            {
+                steps.push_back ({ 500, [&host, &ctx, directory, suffix, mark]
+                {
+                    const bool open = ! host.consoleControlPoint ("master.tape.input").empty();
+                    const auto name = std::string ("native-keyed-full-tape-") + (open ? "open-" : "closed-") + suffix;
+                    ctx.expect (host.capturePanel ("console", directory / name), "could not capture " + name);
+                    ctx.expect (host.panelClick ("console", "master.tape.expand"), "the console has no tape + or -");
+                    mark();
+                }, drawn, "the console did not draw the full strips" });
+            }
+            steps.push_back ({ 0, [] {}, drawn, "the console did not draw the master after the tape + or -" });
+        }
+    }
 }
 
 std::optional<ScenarioResult> runNativeConsoleComp (GuiHost& host, ScenarioContext& ctx)

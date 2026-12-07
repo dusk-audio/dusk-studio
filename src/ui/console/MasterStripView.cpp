@@ -338,8 +338,8 @@ void MasterStripView::drawEq (MasterContext& master)
     style.framed = compact;
     style.font = ctx.fonts->pillBold;
     const auto ptl = master.topLeft (pill), pbr = master.bottomRight (pill);
-    const auto r = compact ? dw::modulePill (ctx, "##eqPill", ptl, pbr, "EQ", on, 0, style)
-                           : headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style, (ptl.x + pbr.x) * 0.5f);
+    const auto r = headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style,
+                               master.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x);
     if (master.frame.interactive)
     {
         if (r.toggled) sendParameter (master, Parameter::Kind::masterEqEnabled, 0, on ? 0.0f : 1.0f);

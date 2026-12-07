@@ -292,6 +292,15 @@ canonical source.
   pill they drew inside their section's own box. At the eight-strip width
   the Opto and VCA controls sit in the middle of the compressor section,
   where they sat at its top.
+- **Section names line up.** The EQ, COMP and AUX headers of a strip, and
+  TAPE on the master, start their names at one point just right of the
+  status light, in the regular and compact views. A compact compressor with
+  a sidechain set keeps its OPTO, FET, VCA or COMP name readable beside the
+  **SC** badge.
+- **The master's tape controls open from the start.** **SWISS** and
+  **AMERICAN** sit in a row directly under the **TAPE** header, as the EQ
+  type sits under a track's EQ header, and stay there when **-** folds the
+  rest of the controls away. Compact mode is unchanged.
 - **DSP readout colours.** The readout turns red only for a backend xrun, a
   stream disruption the audio backend reported. An engine overrun on its own,
   load above 85% or a realtime warning turns it amber, since device buffering
