@@ -260,7 +260,7 @@ ScenarioResult frozenHardwareInsert (ScenarioContext& ctx)
     if (writer == nullptr || ! writer->write (baked, 2, 9600) || ! writer->flush())
         return ScenarioResult::fail ("could not write the baked source");
     writer.reset();
-    engine.commitFreeze (kTrack, SessionFile (frozenPath.u8string().c_str()), 9600);
+    engine.commitFreeze (kTrack, frozenPath, 9600);
     const auto routingWas = track.hardwareInsert.routing.current();
     const bool hardwareWas = track.hardwareInsert.enabled.load();
     const int insertModeWas = strip.insertMode.load();
@@ -430,10 +430,10 @@ std::optional<ScenarioResult> freezeRendersAndBypasses (ScenarioContext& ctx)
         ctx.expect (liveBoosted > 1.4f * live.peak,
                     std::to_string (pass.factor) + "x: an HF boost did not move the live click");
 
-        SessionFile out;
+        std::filesystem::path out;
         std::int64_t length = 0;
         if (! ctx.expect (engine.freezePrepare (kTrack, out, length),
-                          "freeze refused: " + engine.getLastFreezeError().toStdString()))
+                          "freeze refused: " + engine.getLastFreezeError()))
         {
             ctx.complete (ctx.verdict());
             return;
@@ -488,7 +488,7 @@ std::optional<ScenarioResult> freezeRendersAndBypasses (ScenarioContext& ctx)
                                        label + "the render's oversampling override was not cleared");
                            ctx.expect (session.track (kTrack).frozen.load(),
                                        std::to_string (done.factor) + "x: the track is not frozen");
-                           ctx.expect (std::filesystem::exists (pathOf (out)),
+                           ctx.expect (std::filesystem::exists (out),
                                        std::to_string (done.factor) + "x: the frozen audio is not on disk");
                            const auto frozen = playClick (ctx, kStart + kLength);
                            strip.eqEnabled.store (true);

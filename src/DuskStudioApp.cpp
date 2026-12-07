@@ -2351,7 +2351,7 @@ private:
                     freezeDone.store (true, std::memory_order_release);
                 };
                 const std::int64_t freezeLen = (std::int64_t) (sr * 1.5);
-                if (bounce->startFreeze (0, freezeFile, freezeLen, sr, bs))
+                if (bounce->startFreeze (0, std::filesystem::u8path (freezeFile.getFullPathName().toStdString()), freezeLen, sr, bs))
                 {
                     phase = Phase::WaitFreeze;
                     phaseStartMs = now;

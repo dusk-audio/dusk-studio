@@ -210,12 +210,17 @@ bool BounceEngine::processOfflineBlock (
 std::unique_ptr<dusk::audio::IFileWriteSink>
 BounceEngine::makeWriter (const juce::File& outFile, std::string& errOut) const
 {
-    constexpr int kNumChannels = 2;   // bounce is always stereo
 #if defined (_WIN32)
-    const auto path = std::filesystem::path (outFile.getFullPathName().toWideCharPointer());
+    return makeWriter (std::filesystem::path (outFile.getFullPathName().toWideCharPointer()), errOut);
 #else
-    const auto path = std::filesystem::u8path (outFile.getFullPathName().toStdString());
+    return makeWriter (std::filesystem::u8path (outFile.getFullPathName().toStdString()), errOut);
 #endif
+}
+
+std::unique_ptr<dusk::audio::IFileWriteSink>
+BounceEngine::makeWriter (const std::filesystem::path& path, std::string& errOut) const
+{
+    constexpr int kNumChannels = 2;   // bounce is always stereo
     const auto before = snapshotOf (path);
 
     std::string whyNot, message;
@@ -244,7 +249,7 @@ BounceEngine::makeWriter (const juce::File& outFile, std::string& errOut) const
             return writer;
     }
 
-    errOut = message.empty() ? "Could not write " + outFile.getFileName().toStdString() + ": " + whyNot
+    errOut = message.empty() ? "Could not write " + path.filename().u8string() + ": " + whyNot
                              : message;
     if (openedSince (before, path))
     {
@@ -435,7 +440,7 @@ void BounceEngine::run()
 
     if (renderMode == Mode::FreezeTrack)
     {
-        const bool ok = renderFreezeTrack (freezeTrackIndex, outputFile,
+        const bool ok = renderFreezeTrack (freezeTrackIndex, freezeOutput,
                                             freezeLenSamples, renderSampleRate,
                                             renderBlockSize);
         rendering.store (false, std::memory_order_release);
@@ -1152,7 +1157,7 @@ bool BounceEngine::runRealtimeMode()
     return succeeded;
 }
 
-bool BounceEngine::startFreeze (int trackIndex, const juce::File& outFile,
+bool BounceEngine::startFreeze (int trackIndex, const std::filesystem::path& outFile,
                                 std::int64_t lenSamples, double sampleRate, int blockSize)
 {
     if (rendering.load (std::memory_order_acquire))
@@ -1170,7 +1175,7 @@ bool BounceEngine::startFreeze (int trackIndex, const juce::File& outFile,
         lastError.clear();
     }
 
-    outputFile       = outFile;
+    freezeOutput     = outFile;
     renderSampleRate = (sampleRate > 0.0) ? sampleRate : engine.getTimelineSampleRate();
     renderBlockSize  = std::max (16, blockSize);
     renderMode       = Mode::FreezeTrack;
@@ -1198,7 +1203,7 @@ bool BounceEngine::startFreeze (int trackIndex, const juce::File& outFile,
     return true;
 }
 
-bool BounceEngine::renderFreezeTrack (int trackIndex, const juce::File& outFile,
+bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::path& outFile,
                                       std::int64_t lenSamples, double sampleRate, int blockSize)
 {
     // Clear any stale error from a prior render at the API boundary: a direct
@@ -1243,7 +1248,8 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const juce::File& outFile,
         // Detach/prepare never ran (shutdown) - engine untouched. Drop the
         // 0-byte file we truncated above and bail.
         writer.reset();
-        outFile.deleteFile();
+        std::error_code ignored;
+        std::filesystem::remove (outFile, ignored);
         return false;
     }
 
@@ -1395,7 +1401,8 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const juce::File& outFile,
 
     if (! ok || cancelRequested.load (std::memory_order_relaxed))
     {
-        outFile.deleteFile();
+        std::error_code ignored;
+        std::filesystem::remove (outFile, ignored);
         if (cancelRequested.load (std::memory_order_relaxed))
         {
             const juce::ScopedLock lock (lastErrorLock);

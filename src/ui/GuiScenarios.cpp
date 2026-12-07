@@ -406,6 +406,13 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
         return owner.consoleView != nullptr && owner.consoleView->editorOpen ({ console::EditorKind::channelInput, index });
     }
 
+    bool inputSettingsShown() const override
+    {
+        if (! inputSettingsOpen()) return false;
+        const auto* window = owner.consoleView->ioPanelForScenario().windowForScenario();
+        return window != nullptr && window->isShown();
+    }
+
     bool openInputSettings (int mode) override
     {
         return owner.consoleView != nullptr && owner.consoleView->openInputSettingsForScenario (index, mode);
@@ -413,14 +420,13 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     bool openHardwareInsert() override
     {
-        auto* component = insert();
-        return component != nullptr && component->openHardwareInsertForScenario();
+        return owner.consoleView != nullptr && owner.consoleView->openHardwareInsertForScenario (index);
     }
 
     bool hardwareInsertOpen() const override
     {
-        auto* component = insert();
-        return component != nullptr && component->hardwareInsertOpenForScenario();
+        return owner.consoleView != nullptr
+            && owner.consoleView->editorOpen ({ console::EditorKind::channelHardwareInsert, index });
     }
 
     void loadBuiltin (const std::string& id) override
@@ -3028,13 +3034,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::vector<int> hardwareInsertPoint (int index, const std::string& control) const override
     {
-        auto* strip = owner.consoleView != nullptr ? owner.consoleView->insertHosting (index) : nullptr;
-        return strip != nullptr ? strip->hardwareInsertPointForScenario (control) : std::vector<int> {};
+        if (owner.consoleView == nullptr
+            || ! owner.consoleView->editorOpen ({ console::EditorKind::channelHardwareInsert, index }))
+            return {};
+        return owner.consoleView->hardwareInsertForScenario().pointForScenario (control);
     }
     std::vector<int> freezePoint (int index, const std::string& control) const override
     {
-        auto* strip = owner.consoleView != nullptr ? owner.consoleView->insertHosting (index) : nullptr;
-        return strip != nullptr ? strip->freezePointForScenario (control) : std::vector<int> {};
+        if (owner.consoleView == nullptr || ! owner.consoleView->editorOpen ({ console::EditorKind::channelFreeze, index }))
+            return {};
+        return owner.consoleView->freezeForScenario().pointForScenario (control);
     }
 
     bool meterClip (int index) override

@@ -3,14 +3,10 @@
 #include "DuskFileBrowser.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "NativeEditorEmbedScale.h"
- #include "a11y/AccessibilityBridge.h"
  #include "imgui/DuskPanelWindow.h"
- #include "imgui/FreezeView.h"
- #include "imgui/HardwareInsertView.h"
  #include "imgui/SfzRepositoryView.h"
 #endif
 #include "EmbeddedModal.h"
-#include "HardwareInsertModel.h"
 #include "PluginPickerHelpers.h"
 #include "../foundation/DesktopLaunch.h"
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
@@ -31,10 +27,7 @@
   #include "../engine/multisample/AriaBank.h"
 #endif
 #include "DuskAlerts.h"
-#include "AppConfig.h"
-#include "FreezeModel.h"
 #include "../engine/AudioEngine.h"
-#include "../engine/BounceEngine.h"
 #include "../engine/PluginSlot.h"
 #include "../engine/PluginManager.h"
 #if DUSKSTUDIO_HAS_DUSK_DSP
@@ -96,18 +89,6 @@ ChannelStripComponent::~ChannelStripComponent()
 {
     stopTimer();   // before derived members destruct (base Timer::~Timer is too late)
 
-    // A dialog still open when the strip dies loses its body now rather than on
-    // close()'s deferred callAsync: on the quit path the message loop has already
-    // exited. The freeze panel's body cancels its render against the engine as it goes,
-    // and the HW-insert panel talks to the strip - both must go now, not on a
-    // deferred message-loop tick after members are gone.
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (hardwareInsertPanel != nullptr && hardwareInsertPanel->listOpen().has_value())
-        dismissContextMenu();
-   #endif
-    hardwareInsertPanel.reset();
-    hardwareInsertModal.closeAndDeleteBodyNow();
-    freezeModal.closeAndDeleteBodyNow();
     // Drop the cached editor BEFORE the strip's PluginSlot destructs,
     // since the editor's destructor calls editorBeingDeleted on its
     // owning AudioProcessor. dropPluginEditor() also closes the modal.
@@ -141,7 +122,7 @@ void ChannelStripComponent::openPluginPicker()
     auto openHwEditor = [safe]
     {
         if (auto* self = safe.getComponent())
-            self->openHardwareInsertEditor();
+            self->openHardwareInsertPanel();
     };
 
     // Two-step flow: chooser modal first (Hardware / Soundfont / Plugin)
@@ -334,29 +315,6 @@ void ChannelStripComponent::openPluginPicker()
                                       std::move (onBuiltin), std::move (onSfzLibrary));
 }
 
-void ChannelStripComponent::openHardwareInsertEditor()
-{
-   #if DUSKSTUDIO_HAS_MULTISAMPLE
-    engine.cancelNativeMultisampleLoad (trackIndex);
-   #endif
-    // Replacing an offline native placeholder with hardware is an explicit
-    // recovery choice. Clear the preserved native reference first; otherwise
-    // its failure flag wins the slot label/menu and the next save resurrects
-    // the plug-in alongside the hardware insert.
-    if (engine.getChannelStrip (trackIndex).nativeInsertRestoreFailed())
-        unloadPluginSlot();
-
-    // Flip the strip to Hardware mode FIRST so the audio thread's
-    // crossfade gate (Phase 3) starts ramping in even before the user
-    // touches a control. The editor itself mutates `track.hardwareInsert`
-    // via AtomicSnapshot::publish + scalar atomic stores.
-    engine.getChannelStrip (trackIndex)
-        .insertMode.store (ChannelStrip::kInsertHardware,
-                            std::memory_order_release);
-    refreshPluginSlotButton();
-    showHardwareInsertPanel();
-}
-
 void ChannelStripComponent::removeHardwareInsert()
 {
    #if DUSKSTUDIO_HAS_MULTISAMPLE
@@ -537,7 +495,7 @@ void ChannelStripComponent::runInsertItem (int item)
             break;
         case 2002: openPluginPicker(); break;
         case 2003: unloadPluginSlot();               break;
-        case 2006: openHardwareInsertEditor();       break;
+        case 2006: openHardwareInsertPanel();        break;
         case 2007: removeHardwareInsert();           break;
         case 2004: pluginSlot.clearAutoBypass();     break;
         case 2010: openPluginPicker(); break;
@@ -583,18 +541,9 @@ void ChannelStripComponent::pressInsert()
         openBuiltinEditorPopup();
     // An empty slot in Hardware mode reopens its routing rather than the chooser.
     else if (strip.insertMode.load (std::memory_order_acquire) == ChannelStrip::kInsertHardware)
-        openHardwareInsertEditor();
+        openHardwareInsertPanel();
     else
         openPluginPicker();
-}
-
-// The console presses this only while it reads FREEZE: any MIDI track or a
-// recorded audio track. PRINT itself is a session switch.
-void ChannelStripComponent::pressPrint()
-{
-    const bool midi = track.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Midi;
-    if (track.frozen.load (std::memory_order_relaxed) || midi || ! track.regions.empty())
-        handleFreezeClick();
 }
 
 bool ChannelStripComponent::toggleInsertBypass()
@@ -1497,12 +1446,6 @@ void ChannelStripComponent::resetRemoteEditorEmbed()
 
 void ChannelStripComponent::closeEditorsForTrackMove()
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (hardwareInsertPanel != nullptr && hardwareInsertPanel->listOpen().has_value())
-        dismissContextMenu();
-   #endif
-    hardwareInsertPanel.reset();
-    hardwareInsertModal.closeAndDeleteBodyNow();
     closeBuiltinEditorPopup();
     closeSfzLibrary();
     dropPluginEditor (NativeEditorTeardown::Destroy);
@@ -2091,332 +2034,6 @@ bool ChannelStripComponent::loadNativeMultisampleForChannel (const std::filesyst
     return started;
 }
 #endif // DUSKSTUDIO_HAS_MULTISAMPLE
-
-#if DUSKSTUDIO_HAS_NATIVE_UI
-namespace
-{
-NativeDialogBody* nativeDialogOf (const EmbeddedModal& modal)
-{
-    return modal.isOpen() ? dynamic_cast<NativeDialogBody*> (modal.getBody()) : nullptr;
-}
-} // namespace
-#endif
-
-void ChannelStripComponent::showHardwareInsertPanel()
-{
-    auto* topLevel = getTopLevelComponent();
-    if (topLevel == nullptr)
-        return;
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    closeHardwareInsertPanel();
-    auto& devices = engine.getDeviceManager();
-    auto controller = std::make_shared<hwinsert::Controller> (
-        track.hardwareInsert, [&devices] { return hwinsert::channelsOf (devices); },
-        track.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Mono);
-    controller->follow (devices);
-
-    juce::Component::SafePointer<ChannelStripComponent> safe (this);
-    const auto close = [safe] { if (auto* self = safe.getComponent()) self->closeHardwareInsertPanel(); };
-    imgui::HardwareInsertPanel::Host host;
-    host.dropList = [safe] (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> picked)
-    {
-        auto* self = safe.getComponent();
-        if (auto* body = self != nullptr ? nativeDialogOf (self->hardwareInsertModal) : nullptr)
-            body->dropList (std::move (menu), x, boxTop, boxBottom, std::move (picked));
-    };
-    host.closeList = [] { dismissContextMenu(); };
-    host.finished = close;
-    hardwareInsertPanel = imgui::HardwareInsertPanel::create (std::move (controller), true, std::move (host));
-
-    NativeDialogBody::Spec spec;
-    spec.className = "dusk-studio-hardware-insert";
-    spec.logTag = "hardware-insert";
-    spec.title = "Hardware insert";
-    spec.dismissed = close;
-    auto body = std::make_unique<NativeDialogBody> (std::move (spec), hardwareInsertPanel->makeView());
-    auto* shown = body.get();
-    hardwareInsertPanel->attachAccessibility (shown->accessibility());
-    // Escape is Cancel, as in the panel itself; a click outside keeps the changes, as Done does.
-    const auto cancel = [safe]
-    {
-        if (auto* self = safe.getComponent())
-        {
-            if (self->hardwareInsertPanel != nullptr)
-                self->hardwareInsertPanel->controller().revert();
-            self->closeHardwareInsertPanel();
-        }
-    };
-    hardwareInsertModal.show (*topLevel, std::move (body), cancel,
-                              /*dismissOnClickOutside*/ true, /*dismissOnEscape*/ true, kEditorDimAlpha,
-                              /*hidePluginEditors*/ true, /*useOverlay*/ true, /*forwardShortcuts*/ true, close);
-    if (! shown->present())
-    {
-        const auto why = shown->openFailure();
-        closeHardwareInsertPanel();
-        showDuskAlert (*topLevel, "Hardware insert",
-                       why.empty() ? "The hardware insert panel cannot open: the main window is not ready." : why);
-    }
-   #else
-    showDuskAlert (*topLevel, "Hardware insert", "This build leaves out the native UI the hardware insert panel draws in.");
-   #endif
-}
-
-void ChannelStripComponent::closeHardwareInsertPanel()
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (hardwareInsertPanel != nullptr && hardwareInsertPanel->listOpen().has_value())
-        dismissContextMenu();
-   #endif
-    hardwareInsertPanel.reset();
-    hardwareInsertModal.close();
-    refreshPluginSlotButton();
-}
-
-bool ChannelStripComponent::openHardwareInsertForScenario()
-{
-    openHardwareInsertEditor();
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    return nativeDialogOf (hardwareInsertModal) != nullptr && nativeDialogOf (hardwareInsertModal)->nativeWindow() != nullptr;
-   #else
-    return false;
-   #endif
-}
-
-std::vector<int> ChannelStripComponent::hardwareInsertPointForScenario (const std::string& control) const
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    auto* top = getTopLevelComponent();
-    auto* body = nativeDialogOf (hardwareInsertModal);
-    if (top == nullptr || hardwareInsertPanel == nullptr || body == nullptr || ! body->isShowing()
-        || body->nativeWindow() == nullptr)
-        return {};
-    // "name@fraction" is a point at that fraction across the control, for a slider.
-    const auto split = control.find ('@');
-    const auto name = control.substr (0, split);
-    const double across = split == std::string::npos ? 0.5 : std::clamp (std::atof (control.c_str() + split + 1), 0.0, 1.0);
-    const auto laid = hardwareInsertPanel->layout();
-    std::optional<hwinsert::Rect> target;
-    if (name == "title")
-        target = hwinsert::Rect { laid.title.x, laid.title.y, std::min (20, laid.title.width), laid.title.height };
-    else if (name == "focus")
-    {
-        if (const auto focused = hardwareInsertPanel->focused())
-            target = laid.area (*focused);
-    }
-    else if (const auto named = hwinsert::controlNamed (name))
-        target = laid.area (*named);
-    if (! target.has_value())
-        return {};
-    const auto at = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
-                                                  .translated (target->x + (int) std::lround (target->width * across),
-                                                               target->y + target->height / 2));
-    return { at.x, at.y };
-   #else
-    (void) control;
-    return {};
-   #endif
-}
-
-bool ChannelStripComponent::openHardwareInsertForCapture()
-{
-    if (! hardwareInsertEnabledBeforeCapture.has_value())
-        hardwareInsertEnabledBeforeCapture = track.hardwareInsert.enabled.load (std::memory_order_relaxed);
-    showHardwareInsertPanel();
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    return nativeDialogOf (hardwareInsertModal) != nullptr && nativeDialogOf (hardwareInsertModal)->nativeWindow() != nullptr;
-   #else
-    return false;
-   #endif
-}
-
-bool ChannelStripComponent::captureHardwareInsert (const std::string& capturePath)
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (auto* body = nativeDialogOf (hardwareInsertModal))
-        if (auto* window = body->nativeWindow())
-        {
-            window->captureNextFrameTo (capturePath);
-            return true;
-        }
-   #else
-    (void) capturePath;
-   #endif
-    return false;
-}
-
-void ChannelStripComponent::closeHardwareInsertForCapture()
-{
-    closeHardwareInsertPanel();
-    if (const auto before = std::exchange (hardwareInsertEnabledBeforeCapture, std::nullopt))
-        track.hardwareInsert.enabled.store (*before, std::memory_order_relaxed);
-}
-
-namespace
-{
-// The freeze render on the engine, through a BounceEngine of its own.
-class EngineFreeze final : public freeze::Render
-{
-public:
-    EngineFreeze (AudioEngine& e, Session& s, int track) : engine (e), session (s), trackIndex (track) {}
-
-    std::string prepare() override
-    {
-        if (engine.freezePrepare (trackIndex, outFile, lenSamples))
-            return {};
-        const auto why = engine.getLastFreezeError().toStdString();
-        return ! why.empty() ? why : "The track cannot be frozen.";
-    }
-
-    std::string start() override
-    {
-        bounce = std::make_unique<BounceEngine> (engine, session, appconfig::getOfflineRenderQuality());
-        if (bounce->startFreeze (trackIndex, outFile, lenSamples, engine.getCurrentSampleRate()))
-            return {};
-        const auto why = bounce->getLastError();
-        return ! why.empty() ? why : "A render is already in progress.";
-    }
-
-    bool running() const override { return bounce != nullptr && bounce->isRendering(); }
-    float progress() const override { return bounce != nullptr ? bounce->getProgress() : 0.0f; }
-    std::string error() const override
-    {
-        return bounce != nullptr ? bounce->getLastError() : "The freeze render did not start.";
-    }
-    bool cancelled() const override { return error() == BounceEngine::kCancelledError; }
-    void cancel() override
-    {
-        if (bounce != nullptr)
-            bounce->cancel();
-    }
-    void commit() override { engine.commitFreeze (trackIndex, outFile, lenSamples); }
-
-private:
-    AudioEngine& engine;
-    Session& session;
-    int trackIndex;
-    juce::File outFile;
-    std::int64_t lenSamples = 0;
-    std::unique_ptr<BounceEngine> bounce;
-};
-} // namespace
-
-void ChannelStripComponent::showFreezePanel()
-{
-    auto* topLevel = getTopLevelComponent();
-    if (topLevel == nullptr)
-        return;
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    freezeModal.closeAndDeleteBodyNow();
-    const std::string name = track.name;
-    auto run = std::make_shared<freeze::Controller> (
-        std::make_unique<EngineFreeze> (engine, session, trackIndex),
-        name.empty() ? "Track " + std::to_string (trackIndex + 1) : name,
-        track.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Midi);
-    run->begin();
-    run->pollOnTimer();
-    freezeRun = run;
-
-    juce::Component::SafePointer<ChannelStripComponent> safe (this);
-    const auto pressed = [safe]
-    {
-        dusk::callAsync ([safe] { if (auto* self = safe.getComponent()) self->pressFreezeButton(); });
-    };
-    NativeDialogBody::Spec spec;
-    spec.className = "dusk-studio-freeze";
-    spec.logTag = "freeze";
-    spec.title = "Freeze";
-    // Only when the child has closed under the dialog, which leaves no button to press.
-    spec.dismissed = [safe] { if (auto* self = safe.getComponent()) self->closeFreezePanel(); };
-    spec.render = run;
-    auto body = std::make_unique<NativeDialogBody> (std::move (spec), imgui::makeFreezeView (run, pressed));
-    auto* shown = body.get();
-    imgui::attachFreezeAccessibility (shown->accessibility(), run, pressed);
-    run.reset();
-    // No press outside and no Escape dismisses the modal: only the panel's button ends
-    // it, so a render is cancelled first rather than torn down under its worker.
-    freezeModal.show (*topLevel, std::move (body), {}, false, false);
-    if (! shown->present())
-    {
-        const auto why = shown->openFailure();
-        closeFreezePanel();
-        showDuskAlert (*topLevel, "Freeze",
-                       why.empty() ? "The freeze panel cannot open: the main window is not ready." : why);
-    }
-   #else
-    showDuskAlert (*topLevel, "Freeze", "This build leaves out the native UI the freeze panel draws in.");
-   #endif
-}
-
-void ChannelStripComponent::pressFreezeButton()
-{
-    if (const auto run = freezeRun.lock(); run != nullptr && run->press())
-        closeFreezePanel();
-}
-
-void ChannelStripComponent::closeFreezePanel()
-{
-    freezeModal.close();
-}
-
-std::vector<int> ChannelStripComponent::freezePointForScenario (const std::string& control) const
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    auto* top = getTopLevelComponent();
-    auto* body = nativeDialogOf (freezeModal);
-    auto* window = body != nullptr ? body->nativeWindow() : nullptr;
-    const auto run = freezeRun.lock();
-    if (top == nullptr || run == nullptr || window == nullptr || ! body->isShowing())
-        return {};
-    std::optional<freeze::Rect> target;
-    if (control == "focus")
-    {
-        if (window->controlRectForScenario ("focus").has_value())
-            target = freeze::layout().button;
-    }
-    else
-    {
-        target = freeze::controlNamed (*run, control);
-    }
-    if (! target.has_value())
-        return {};
-    const auto at = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
-                                                  .translated (target->x + target->width / 2,
-                                                               target->y + target->height / 2));
-    return { at.x, at.y };
-   #else
-    (void) control;
-    return {};
-   #endif
-}
-
-void ChannelStripComponent::handleFreezeClick()
-{
-    // Freeze/unfreeze rebuild playback and the freeze render detaches the
-    // audio callback - mid-take that kills the recording, mid-playback it
-    // glitches. Same isStopped gate as the other offline operations.
-    if (! engine.getTransport().isStopped())
-    {
-        showDuskAlert (*this, "Transport is rolling",
-                       "Stop playback or recording before freezing or "
-                       "unfreezing a track.");
-        return;
-    }
-
-    // Unfreeze is cheap (no render) - do it inline and refresh the button.
-    if (track.frozen.load (std::memory_order_relaxed))
-    {
-        engine.unfreezeTrack (trackIndex);
-        return;
-    }
-
-    // Freeze renders offline; run it async behind a progress + cancel panel so a
-    // long render never wedges the UI.
-    showFreezePanel();
-}
-
-#if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP
-
-#endif
 
 void ChannelStripComponent::closeBuiltinEditorPopup()
 {

@@ -85,6 +85,8 @@ public:
     virtual bool midiActivityVisible() const = 0;
     virtual bool midiActivityLit() const = 0;
     virtual bool inputSettingsOpen() const = 0;
+    // Open, and drawn rather than stepped aside for a modal over the window.
+    virtual bool inputSettingsShown() const = 0;
     virtual bool openInputSettings (int mode) = 0;
     // The insert's hardware panel, opened as the slot's menu opens it.
     virtual bool openHardwareInsert() = 0;

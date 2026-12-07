@@ -1214,7 +1214,9 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/console/AuxSourcesView.cpp
         src/ui/console/ModuleEditors.cpp
         src/ui/console/PanelDialog.cpp
-        src/ui/console/IoPanel.cpp)
+        src/ui/console/IoPanel.cpp
+        src/ui/console/HardwareInsertDialog.cpp
+        src/ui/console/FreezePanel.cpp)
 endif()
 target_sources(DuskStudio PRIVATE ${DUSK_CONSOLE_SOURCES})
 

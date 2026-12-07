@@ -44,7 +44,6 @@ struct Rig
         hooks.focusMoved = [this] (int track, bool select)
         { log.push_back ("focus " + std::to_string (track) + (select ? " select" : "")); };
         hooks.compactChanged = [this] { log.push_back ("compact"); };
-        hooks.mixingChanged = [this] { log.push_back ("mixing"); };
         controller.setHooks (std::move (hooks));
     }
 
@@ -123,14 +122,14 @@ TEST_CASE ("Console controller: a command a hook submits runs after the one that
     hooks.focusMoved = [&rig] (int, bool)
     {
         rig.log.push_back ("focus");
-        rig.controller.submit ({ Command::Kind::setMixing, 0, true });
+        rig.controller.submit ({ Command::Kind::setUserCompact, 0, true });
         rig.log.push_back ("focus done");
     };
-    hooks.mixingChanged = [&rig] { rig.log.push_back (rig.model.mixing ? "mixing on" : "mixing off"); };
+    hooks.compactChanged = [&rig] { rig.log.push_back (rig.model.userCompact ? "compact on" : "compact off"); };
     rig.controller.setHooks (std::move (hooks));
 
     rig.controller.submit ({ Command::Kind::focusStrip, 0, true });
-    CHECK (rig.log == std::vector<std::string> { "focus", "focus done", "mixing on" });
+    CHECK (rig.log == std::vector<std::string> { "focus", "focus done", "compact on" });
 }
 
 TEST_CASE ("Console controller: the mode flags land in the model and tell the view", "[console][model]")
@@ -143,7 +142,7 @@ TEST_CASE ("Console controller: the mode flags land in the model and tell the vi
     CHECK (rig.model.compact());
     CHECK (rig.model.mixing);
     CHECK (rig.model.timelineShown);
-    CHECK (rig.log == std::vector<std::string> { "compact", "mixing" });
+    CHECK (rig.log == std::vector<std::string> { "compact" });
 }
 
 TEST_CASE ("Console controller: MIDI activity is read and cleared once a tick, and every insert refreshes",

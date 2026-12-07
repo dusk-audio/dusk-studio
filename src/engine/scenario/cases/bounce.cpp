@@ -296,7 +296,7 @@ std::optional<ScenarioResult> finalizationFailures (ScenarioContext& ctx)
         { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
         const auto mode = stems ? BounceEngine::Mode::Stems : BounceEngine::Mode::MasterMix;
         const auto format = mp3 ? BounceEngine::Format::Mp3 : BounceEngine::Format::Wav;
-        const bool started = freeze ? run->bounce->startFreeze (0, sessionFile (out), length, kRate, 1024)
+        const bool started = freeze ? run->bounce->startFreeze (0, out, length, kRate, 1024)
             : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode, format, 320, 24, realtime);
         if (! ctx.expect (started, label + ": the render refused to start"))
         { ctx.complete (ctx.verdict()); return; }
@@ -633,7 +633,7 @@ std::optional<ScenarioResult> wholeSongIgnoresPlaybackLoop (ScenarioContext& ctx
             raw->finished.store (true, std::memory_order_release);
         };
         const bool started = mode == BounceEngine::Mode::FreezeTrack
-            ? run->bounce->startFreeze (0, sessionFile (out), length, kRate, 1024)
+            ? run->bounce->startFreeze (0, out, length, kRate, 1024)
             : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode);
         if (! ctx.expect (started, label + ": the render did not start"))
         { ctx.complete (ctx.verdict()); return; }
@@ -925,7 +925,7 @@ std::optional<ScenarioResult> offlineMidiIsolation (ScenarioContext& ctx)
         { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
         const auto missesBefore = engine.getTestMidiInjectionMisses();
         if (inject) engine.stageTestMidiInjection (input, traffic());
-        const bool started = kind == 2 ? run->bounce->startFreeze (0, sessionFile (out), length, kRate, 1024)
+        const bool started = kind == 2 ? run->bounce->startFreeze (0, out, length, kRate, 1024)
             : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode);
         if (! ctx.expect (started, label + ": render did not start")) { ctx.complete (ctx.verdict()); return; }
         auto self = weakNext.lock();
@@ -1164,7 +1164,7 @@ std::optional<ScenarioResult> offlineHardwareIsDry (ScenarioContext& ctx)
         ctx.cleanup ([run] { run->bounce.reset(); });
         run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
         { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
-        const bool started = kind == 2 ? run->bounce->startFreeze (0, sessionFile (out), length, kRate, 1024)
+        const bool started = kind == 2 ? run->bounce->startFreeze (0, out, length, kRate, 1024)
             : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode);
         if (! started) { ctx.complete (ScenarioResult::fail ("the dry hardware render did not start")); return; }
         auto self = weakNext.lock();
@@ -1342,7 +1342,7 @@ std::optional<ScenarioResult> freezeIgnoresMixGate (ScenarioContext& ctx)
         run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
         { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
         const auto out = ctx.sessionDir() / ("freeze-gate-" + std::to_string (pass) + ".wav");
-        if (! run->bounce->startFreeze (0, sessionFile (out), length, kRate, blockSize))
+        if (! run->bounce->startFreeze (0, out, length, kRate, blockSize))
         { ctx.complete (ScenarioResult::fail ("the gated freeze did not start")); return; }
         auto self = weakNext.lock();
         ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
@@ -1466,7 +1466,7 @@ std::optional<ScenarioResult> defaultRenderRateWithoutDevice (ScenarioContext& c
             { ctx.complete (ctx.verdict()); return; }
             output = pathOf (targets.front().file);
         }
-        const bool started = kind == 2 ? run->bounce->startFreeze (0, sessionFile (out), length, requestedRate, 1024)
+        const bool started = kind == 2 ? run->bounce->startFreeze (0, out, length, requestedRate, 1024)
             : run->bounce->start (sessionFile (out), requestedRate, 1024, 0.0, mode);
         if (! ctx.expect (started, label + ": render did not start")) { ctx.complete (ctx.verdict()); return; }
         auto self = weakNext.lock();
@@ -1618,7 +1618,7 @@ std::optional<ScenarioResult> refusedTargetLeftAsItWas (ScenarioContext& ctx)
             raw->error = std::move (error);
             raw->finished.store (true, std::memory_order_release);
         };
-        if (! ctx.expect (run->bounce->startFreeze (0, sessionFile (freezeTarget), kLength, kRate),
+        if (! ctx.expect (run->bounce->startFreeze (0, freezeTarget, kLength, kRate),
                           "the freeze render did not start"))
         {
             ctx.complete (ctx.verdict());
@@ -3674,7 +3674,7 @@ std::optional<ScenarioResult> pendingInstrumentRefusesRender (ScenarioContext& c
     for (int attempt = 0; attempt < 6; ++attempt)
     {
         const bool started = attempt == 5
-            ? bounce->startFreeze (0, file, 48000, kRate, 256)
+            ? bounce->startFreeze (0, output, 48000, kRate, 256)
             : bounce->start (file, kRate, 256, 0.0,
                 attempt == 2 ? BounceEngine::Mode::MasteringChain
                     : attempt == 1 || attempt == 4 ? BounceEngine::Mode::Stems : BounceEngine::Mode::MasterMix,

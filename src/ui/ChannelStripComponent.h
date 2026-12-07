@@ -8,7 +8,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 #include "EmbeddedModal.h"
 #include "NativeEditorOwner.h"
 #include "console/InsertHosting.h"
@@ -19,12 +18,9 @@ namespace duskstudio
 {
 class AudioEngine;
 
-namespace imgui { class HardwareInsertPanel; }
-namespace freeze { class Controller; }
 
 // One per track, invisible: what the native console's strip still borrows from the
-// shell. It holds the insert slot's loaders and plug-in editors, the hardware insert
-// panel and freeze.
+// shell. It holds the insert slot's loaders and plug-in editors.
 class ChannelStripComponent final : public juce::Component,
                                        public console::InsertHosting,
                                        private dusk::Timer
@@ -51,18 +47,6 @@ public:
     std::uint64_t remoteEditorReportedWindowForScenario() const noexcept override;
     bool remoteEditorWindowEmbeddedForScenario() const override;
     void loadBuiltinForScenario (const std::string& id) override { loadBuiltinForChannel (id); }
-    // The hardware insert panel, opened as the slot's menu opens it, and a control in
-    // it ("title", "focus" or a hwinsert::controlName) in the main window's coordinates.
-    bool openHardwareInsertForScenario() override;
-    bool hardwareInsertOpenForScenario() const override { return hardwareInsertModal.isOpen(); }
-    std::vector<int> hardwareInsertPointForScenario (const std::string& control) const override;
-    // A part of the open freeze panel (freeze::controlNamed, or "focus" for the button
-    // while the focus ring is on it) in the main window's coordinates; empty when not showing.
-    std::vector<int> freezePointForScenario (const std::string& control) const override;
-    // The panel over the strip for a figure, without putting the slot in hardware mode.
-    bool openHardwareInsertForCapture() override;
-    bool captureHardwareInsert (const std::string& capturePath) override;
-    void closeHardwareInsertForCapture() override;
     std::string insertLabelForScenario() const override { return lastSlotName.toStdString(); }
     const PluginSlot* pluginSlotForScenario() const noexcept override { return &pluginSlot; }
 
@@ -79,7 +63,6 @@ public:
     bool toggleInsertBypass() override;
     void runInsertItem (int item) override;
     void unloadInsert() override { unloadPluginSlot(); }
-    void pressPrint() override;
 
 private:
     void timerCallback() override;
@@ -96,24 +79,12 @@ private:
     // The hardware insert is on but patched to nothing.
     bool hardwareInsertUnrouted() const;
 
-    // FREEZE renders the track to audio and bypasses the instrument (or unfreezes).
-    void handleFreezeClick();
     void openPluginPicker();
     void unloadPluginSlot();
     void removeHardwareInsert();
 
-    // Flips insertMode to Hardware and shows the hardware insert panel.
-    void openHardwareInsertEditor();
-    void showHardwareInsertPanel();
-    void closeHardwareInsertPanel();
-    EmbeddedModal hardwareInsertModal { EmbeddedModal::SafeAcrossTrackMove {} };
-    std::shared_ptr<imgui::HardwareInsertPanel> hardwareInsertPanel;
-    std::optional<bool> hardwareInsertEnabledBeforeCapture;
-    void showFreezePanel();
-    void pressFreezeButton();
-    void closeFreezePanel();
-    EmbeddedModal freezeModal;
-    std::weak_ptr<freeze::Controller> freezeRun;
+    // The console's hardware insert panel, the slot put in hardware mode first.
+    void openHardwareInsertPanel() { if (hooks.openHardwareInsert) hooks.openHardwareInsert (trackIndex); }
 
     void togglePluginEditor();
     void openPluginEditor();

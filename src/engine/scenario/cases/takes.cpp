@@ -1224,15 +1224,15 @@ std::optional<ScenarioResult> auditionNeverReachesBounce (ScenarioContext& ctx)
                 break;
             case AuditionLeg::Freeze:
             {
-                SessionFile frozen;
+                std::filesystem::path frozen;
                 std::int64_t length = 0;
                 if (! ctx.expect (engine.freezePrepare (kTrackIdx, frozen, length),
-                                  "freeze refused: " + engine.getLastFreezeError().toStdString()))
+                                  "freeze refused: " + engine.getLastFreezeError()))
                 {
                     ctx.complete (ctx.verdict());
                     return;
                 }
-                run->printed = pathOf (frozen);
+                run->printed = frozen;
                 started = run->bounce->startFreeze (kTrackIdx, frozen, length, ScenarioContext::kSampleRate);
                 break;
             }

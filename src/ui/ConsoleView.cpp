@@ -67,6 +67,11 @@ std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
     hooks.closeSfzLibrary = [this] (int t) { editors.close ({ console::EditorKind::sfzLibrary, t }); };
     hooks.sfzLibraryOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::sfzLibrary, t }); };
     hooks.instrumentLoaded = [this] (int t) { ioPanel.adoptInstrumentDefaults (t); };
+    hooks.openHardwareInsert = [this] (int t)
+    {
+        hardwareInsert.engage (t);
+        editors.open ({ console::EditorKind::channelHardwareInsert, t });
+    };
     strip->setHooks (std::move (hooks));
     return strip;
 }
@@ -149,7 +154,7 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
         surfaceProxy.onVisibilityChanged = [this]
         {
             syncSurface();
-            ioPanel.setShown (surfaceUncovered());
+            showDialogs (surfaceUncovered());
         };
         surfaceHost = std::make_unique<console::ConsoleSurfaceHost> (session, model, controller, makeStripServices(),
                                                                      makeShellServices());
@@ -241,7 +246,9 @@ console::StripServices ConsoleView::makeStripServices()
             {
                 case console::StripPress::io:    editors.toggle ({ console::EditorKind::channelInput, track }); break;
                 case console::StripPress::arm:   stripActions.toggleArm (track); break;
-                case console::StripPress::print: target->pressPrint(); break;
+                case console::StripPress::print:
+                    if (freeze.pressPrint (track)) editors.open ({ console::EditorKind::channelFreeze, track });
+                    break;
                 case console::StripPress::insert:
                     if (insertOpensUnit (track)) editors.toggle ({ console::EditorKind::channelUnit, track });
                     else target->pressInsert();
@@ -357,6 +364,26 @@ console::StripActionHooks ConsoleView::makeStripActionHooks()
     return hooks;
 }
 
+bool ConsoleView::openHardwareInsertForScenario (int track)
+{
+    hardwareInsert.engage (track);
+    return editors.open ({ console::EditorKind::channelHardwareInsert, track })
+        && hardwareInsert.windowForScenario() != nullptr;
+}
+
+bool ConsoleView::openHardwareInsertForCapture (int track)
+{
+    hardwareInsert.keepEnabledForCapture (track);
+    return editors.open ({ console::EditorKind::channelHardwareInsert, track })
+        && hardwareInsert.windowForScenario() != nullptr;
+}
+
+void ConsoleView::closeHardwareInsertForCapture (int track)
+{
+    editors.close ({ console::EditorKind::channelHardwareInsert, track });
+    hardwareInsert.restoreEnabledAfterCapture (track);
+}
+
 bool ConsoleView::openInputSettingsForScenario (int track, int mode)
 {
     const console::EditorRef settings { console::EditorKind::channelInput, track };
@@ -384,8 +411,50 @@ console::IoPanelHooks ConsoleView::makeIoPanelHooks()
     {
         if (auto* insert = insertHosting (track)) insert->refreshInsert();
     };
-    hooks.dismissed = [this] (int track) { editors.close ({ console::EditorKind::channelInput, track }); };
+    hooks.dismissed = [this] (int track)
+    {
+        editors.close ({ console::EditorKind::channelInput, track });
+        ioPanel.close();
+    };
     return hooks;
+}
+
+console::HardwareInsertHooks ConsoleView::makeHardwareInsertHooks()
+{
+    console::HardwareInsertHooks hooks;
+    hooks.unloadInsert = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track)) insert->unloadInsert();
+    };
+    hooks.insertChanged = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track)) insert->refreshInsert();
+    };
+    // The panel may have closed under the service already, when its child went by itself.
+    hooks.finished = [this] (int track)
+    {
+        editors.close ({ console::EditorKind::channelHardwareInsert, track });
+        hardwareInsert.close();
+    };
+    return hooks;
+}
+
+console::FreezeHooks ConsoleView::makeFreezeHooks()
+{
+    console::FreezeHooks hooks;
+    hooks.finished = [this] (int track)
+    {
+        editors.close ({ console::EditorKind::channelFreeze, track });
+        freeze.close();
+    };
+    return hooks;
+}
+
+void ConsoleView::showDialogs (bool shown)
+{
+    ioPanel.setShown (shown);
+    hardwareInsert.setShown (shown);
+    freeze.setShown (shown);
 }
 
 bool ConsoleView::insertOpensUnit (int track) const
@@ -404,6 +473,8 @@ console::EditorBackend ConsoleView::makeEditorBackend()
     {
         if (e.kind == EditorKind::channelSends || e.kind == EditorKind::busEq) return panelOpen (e);
         if (e.kind == EditorKind::channelInput) return ioPanel.isOpen (e.index);
+        if (e.kind == EditorKind::channelHardwareInsert) return hardwareInsert.isOpen (e.index);
+        if (e.kind == EditorKind::channelFreeze) return freeze.isOpen (e.index);
         return console::ModuleEditors::handles (e.kind) && moduleEditors.isOpen (e);
     };
     backend.open = [this, isOpen = backend.isOpen] (console::EditorRef e)
@@ -420,12 +491,16 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterTape:  moduleEditors.open (e); break;
             case EditorKind::channelSends:
             case EditorKind::busEq: openPanel (e); break;
+            // A dialog opened from under a modal, as from an alert's button, waits for the modal to go.
             case EditorKind::channelInput:
-                // Opened from under a modal, as from an alert's button, it waits for the modal to go.
                 if (ioPanel.open (e.index)) ioPanel.setShown (surfaceUncovered());
                 break;
             case EditorKind::channelHardwareInsert:
-            case EditorKind::channelFreeze: break;
+                if (hardwareInsert.open (e.index)) hardwareInsert.setShown (surfaceUncovered());
+                break;
+            case EditorKind::channelFreeze:
+                if (freeze.open (e.index)) freeze.setShown (surfaceUncovered());
+                break;
         }
         return isOpen (e);
     };
@@ -444,9 +519,15 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::channelSends:
             case EditorKind::busEq: if (panelOpen (e)) closePanel(); break;
             case EditorKind::channelInput: ioPanel.close(); break;
-            case EditorKind::channelHardwareInsert:
-            case EditorKind::channelFreeze: break;
+            case EditorKind::channelHardwareInsert: hardwareInsert.close(); break;
+            case EditorKind::channelFreeze: freeze.close(); break;
         }
+    };
+    // The hardware insert's Escape is its Cancel.
+    backend.cancel = [this, close = backend.close] (console::EditorRef e)
+    {
+        if (e.kind == EditorKind::channelHardwareInsert) hardwareInsert.cancel();
+        else close (e);
     };
     backend.busEqNative = [] { return true; };
     return backend;
@@ -720,7 +801,8 @@ bool ConsoleView::offerKey (const std::string& description, std::uint32_t charac
     }
     // The SFZ Manager and the dialogs can be open over another stage, so their keys do
     // not wait on the console.
-    return ioPanel.offerKey (description, character) || moduleEditors.offerKey (description, character);
+    return ioPanel.offerKey (description, character) || hardwareInsert.offerKey (description, character)
+        || freeze.offerKey (description, character) || moduleEditors.offerKey (description, character);
 }
 
 std::uintptr_t ConsoleView::nativeParent() const

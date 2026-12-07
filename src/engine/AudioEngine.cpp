@@ -55,6 +55,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -1622,7 +1623,7 @@ void AudioEngine::applyMasterPdcTargetsNow() noexcept
     }
 }
 
-bool AudioEngine::freezePrepare (int trackIndex, juce::File& outFile, std::int64_t& lenSamples)
+bool AudioEngine::freezePrepare (int trackIndex, std::filesystem::path& outFile, std::int64_t& lenSamples)
 {
     lastFreezeError.clear();
     if (trackIndex < 0 || trackIndex >= Session::kNumTracks)
@@ -1653,20 +1654,24 @@ bool AudioEngine::freezePrepare (int trackIndex, juce::File& outFile, std::int64
     constexpr double kFreezeTailSeconds = 5.0;
     lenSamples = contentEnd + (std::int64_t) (sr * kFreezeTailSeconds);
 
-    auto audioDir = session.getAudioDirectory();
-    if (audioDir.createDirectory().failed())
+    const auto audioDir = std::filesystem::u8path (session.getAudioDirectory().getFullPathName().toStdString());
+    std::error_code made;
+    std::filesystem::create_directories (audioDir, made);
+    if (! std::filesystem::is_directory (audioDir, made))
         { lastFreezeError = "Could not create audio directory"; return false; }
     // Freeze WAVs live in a dedicated subdir so they can never overwrite (and later be
     // deleted by unfreezeTrack) a user file that happens to share the freeze name.
-    auto freezeDir = audioDir.getChildFile ("freeze");
-    if (freezeDir.createDirectory().failed())
+    const auto freezeDir = audioDir / "freeze";
+    std::filesystem::create_directories (freezeDir, made);
+    if (! std::filesystem::is_directory (freezeDir, made))
         { lastFreezeError = "Could not create freeze directory"; return false; }
-    outFile = freezeDir.getChildFile (
-        "freeze_track" + juce::String (trackIndex + 1).paddedLeft ('0', 2) + ".wav");
+    char name[32] {};
+    std::snprintf (name, sizeof name, "freeze_track%02d.wav", trackIndex + 1);
+    outFile = freezeDir / name;
     return true;
 }
 
-void AudioEngine::commitFreeze (int trackIndex, const juce::File& outFile, std::int64_t lenSamples)
+void AudioEngine::commitFreeze (int trackIndex, const std::filesystem::path& outFile, std::int64_t lenSamples)
 {
     if (trackIndex < 0 || trackIndex >= Session::kNumTracks)
         return;
@@ -1676,13 +1681,13 @@ void AudioEngine::commitFreeze (int trackIndex, const juce::File& outFile, std::
     // from timeline 0 at unity, no fades.
     auto& fr = track.frozenRegion;
     fr = AudioRegion {};
-    fr.file            = outFile;
+    fr.file            = juce::File (juce::String::fromUTF8 (outFile.u8string().c_str()));
     fr.timelineStart   = 0;
     fr.lengthInSamples = lenSamples;
     fr.sourceOffset    = 0;
     fr.numChannels     = 2;
     fr.gainDb          = 0.0f;
-    track.frozenAudioPath = outFile.getFullPathName();
+    track.frozenAudioPath = fr.file.getFullPathName();
 
     // A frozen track can't record (playback is the baked WAV), so it must not stay
     // record-armed - disarm via setTrackArmed so armedTrackCount stays consistent

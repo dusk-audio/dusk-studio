@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -258,10 +259,10 @@ public:
     //     EQ/comp skipped.
     // unfreezeTrack reverts (live instrument, WAV deleted) - it's cheap, no
     // render, so it stays synchronous.
-    bool freezePrepare (int trackIndex, juce::File& outFile, std::int64_t& lenSamples);
-    void commitFreeze  (int trackIndex, const juce::File& outFile, std::int64_t lenSamples);
+    bool freezePrepare (int trackIndex, std::filesystem::path& outFile, std::int64_t& lenSamples);
+    void commitFreeze  (int trackIndex, const std::filesystem::path& outFile, std::int64_t lenSamples);
     void unfreezeTrack (int trackIndex);
-    juce::String getLastFreezeError() const { return lastFreezeError; }
+    const std::string& getLastFreezeError() const noexcept { return lastFreezeError; }
 
     // After a session load, bypass the instrument on every track restored as
     // frozen so the engine-side state matches a same-session freeze (the
@@ -1073,7 +1074,7 @@ private:
 
     // Last freezeTrack failure reason, surfaced via getLastFreezeError().
     // Message-thread-only.
-    juce::String lastFreezeError;
+    std::string lastFreezeError;
 
     Transport       transport;
     dusk::AtomicTransportPosition hostedTransport;

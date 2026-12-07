@@ -768,6 +768,45 @@ const ScenarioRegistrar armInputRefusal { Scenario {
     {}, {}, 15000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runArmInputRefusal (host, ctx); }
 } };
+// The input settings sit under an alert raised over them as they did in the modal
+// stack: they step aside while it is up, keep their place, and come back once it goes.
+std::optional<ScenarioResult> runInputSettingsUnderAlert (GuiHost& host, ScenarioContext& ctx)
+{
+    auto& track = ctx.session().track (0);
+    if (! host.modalStackEmpty() || track.frozen.load())
+        return ScenarioResult::skip ("requires no modal and an unfrozen first track");
+    auto* strip = host.strip (0);
+    if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
+    keepStage (host, ctx);
+    ctx.cleanup ([&host] { drainModals (host); });
+    host.switchToStage (GuiHost::Stage::Recording);
+    if (! ctx.expect (strip->openInputSettings (track.mode.load()), "the input settings did not open"))
+        return ctx.verdict();
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 100, [&host] { host.raiseAlert ("Over the input settings", "An alert over the dialog."); },
+                        [strip] { return strip->inputSettingsShown(); },
+                        "the input settings did not show", {}, kSettleBoundMs });
+    steps->push_back ({ 100, [&host, &ctx]
+    {
+        ctx.expect (host.clickModalButton ("OK"), "the alert has no usable OK button");
+    }, [&host, strip] { return host.modalCount() == 2 && strip->inputSettingsOpen() && ! strip->inputSettingsShown(); },
+       "the input settings did not step aside for the alert", {}, kSettleBoundMs });
+    steps->push_back ({ 100, [&host] { host.closeTopModal(); },
+                        [&host, strip] { return host.modalCount() == 1 && strip->inputSettingsShown(); },
+                        "the input settings did not come back after the alert", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, [&host, strip] { return host.modalStackEmpty() && ! strip->inputSettingsOpen(); },
+                        "the input settings stayed open after closing", {}, kSettleBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar inputSettingsUnderAlert { Scenario {
+    "gui.input_settings_under_alert", { "gui", "recording" }, Needs::Engine | Needs::Gui,
+    {}, {}, 15000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runInputSettingsUnderAlert (host, ctx); }
+} };
+
 std::optional<ScenarioResult> runAboutDetails (GuiHost& host, ScenarioContext& ctx)
 {
     ctx.cleanup ([&host] { if (! host.modalStackEmpty()) host.closeTopModal(); });

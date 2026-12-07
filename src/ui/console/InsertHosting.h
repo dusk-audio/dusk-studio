@@ -8,7 +8,6 @@
 #include <memory>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace duskstudio { class PluginSlot; }
 namespace duskstudio::imgui { class DuskPanelView; }
@@ -26,12 +25,13 @@ struct InsertHooks
     std::function<bool (int track)> sfzLibraryOpen;
     // An instrument loaded into the insert: the track takes the instrument's defaults.
     std::function<void (int track)> instrumentLoaded;
+    // The slot's hardware insert: put in hardware mode, its panel opened.
+    std::function<void (int track)> openHardwareInsert;
 };
 
 // What a channel's insert needs from the shell and the native console never draws:
-// the loaders and the picker, the plug-in and multisample editors in their own
-// windows, and the dialogs that still sit in the shell's modal stack (hardware
-// insert, freeze). One per track. Message thread only.
+// the loaders and the picker, and the plug-in and multisample editors in their own
+// windows. One per track. Message thread only.
 class InsertHosting
 {
 public:
@@ -61,9 +61,6 @@ public:
     // in a build without multisample support.
     virtual std::unique_ptr<imgui::DuskPanelView> makeSfzLibraryView() = 0;
 
-    // FREEZE, or unfreeze, on a track that freezes; PRINT's switch on one that prints.
-    virtual void pressPrint() = 0;
-
     // Scenario and capture harness.
     virtual void refreshInsertButtonForCapture() = 0;
     virtual std::string insertLabelForScenario() const = 0;
@@ -75,15 +72,6 @@ public:
     virtual std::uint64_t remoteEditorReportedWindowForScenario() const = 0;
     virtual bool remoteEditorWindowEmbeddedForScenario() const = 0;
 
-    virtual bool openHardwareInsertForScenario() = 0;
-    virtual bool hardwareInsertOpenForScenario() const = 0;
-    virtual std::vector<int> hardwareInsertPointForScenario (const std::string& control) const = 0;
-    virtual std::vector<int> freezePointForScenario (const std::string& control) const = 0;
-    // The hardware insert panel over the strip for a figure, without putting the slot
-    // in hardware mode.
-    virtual bool openHardwareInsertForCapture() = 0;
-    virtual bool captureHardwareInsert (const std::string& capturePath) = 0;
-    virtual void closeHardwareInsertForCapture() = 0;
     // What the SFZ Manager does with a source link, in place of opening a browser.
     virtual void setSfzSourceOpenForScenario (std::function<void (std::string)> callback) = 0;
     // The engine slot the insert hosts plug-ins from, which follows a track move.

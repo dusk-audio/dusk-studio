@@ -355,7 +355,7 @@ ScenarioResult keyedTrackDucks (ScenarioContext& ctx)
 bool freezeTrack (ScenarioContext& ctx, int track)
 {
     auto& engine = ctx.engine();
-    juce::File out;
+    std::filesystem::path out;
     std::int64_t length = 0;
     if (! engine.freezePrepare (track, out, length)) return false;
     BounceEngine bounce (engine, ctx.session(), OfflineRenderQuality::MatchPlayback);
@@ -411,7 +411,7 @@ ScenarioResult frozenKeys (ScenarioContext& ctx)
     if (! ctx.expect (live.arrival >= 0 && live.duck > live.arrival, "the keyed track did not duck live"))
         return ctx.verdict();
 
-    if (! ctx.expect (freezeTrack (ctx, 1), "track 2 did not freeze: " + engine.getLastFreezeError().toStdString()))
+    if (! ctx.expect (freezeTrack (ctx, 1), "track 2 did not freeze: " + engine.getLastFreezeError()))
         return ctx.verdict();
     const auto frozen = measureDuck (play (ctx), burstLevel);
     const int frozenLatency = engine.getMixLatencySamples();
@@ -425,7 +425,7 @@ ScenarioResult frozenKeys (ScenarioContext& ctx)
                     + " samples after the burst, live " + std::to_string (live.reaction()));
     engine.unfreezeTrack (1);
 
-    if (! ctx.expect (freezeTrack (ctx, 0), "track 1 did not freeze: " + engine.getLastFreezeError().toStdString()))
+    if (! ctx.expect (freezeTrack (ctx, 0), "track 1 did not freeze: " + engine.getLastFreezeError()))
         return ctx.verdict();
     const auto fromPrint = measureDuck (play (ctx), burstLevel);
     ctx.note ("keyed from a frozen source: arrives at " + std::to_string (fromPrint.arrival) + ", 6 dB down "

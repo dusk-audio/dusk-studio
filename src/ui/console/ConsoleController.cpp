@@ -90,7 +90,6 @@ void ConsoleController::execute (const Command& command)
             break;
         case Command::Kind::setMixing:
             model.mixing = command.flag;
-            if (hooks.mixingChanged) hooks.mixingChanged();
             break;
         case Command::Kind::setTimelineShown:
             model.timelineShown = command.flag;

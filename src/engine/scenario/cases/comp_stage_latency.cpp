@@ -581,7 +581,7 @@ std::optional<ScenarioResult> rendersAlignedWithCompressors (ScenarioContext& ct
             return;
         }
         // The freeze renders track 1 on its own, its compressor engaged or not.
-        SessionFile out;
+        std::filesystem::path out;
         std::int64_t length = 0;
         engine.unfreezeTrack (0);
         if (! ctx.expect (engine.freezePrepare (0, out, length), "freeze refused"))
@@ -593,7 +593,7 @@ std::optional<ScenarioResult> rendersAlignedWithCompressors (ScenarioContext& ct
                     { return bounce.startFreeze (0, out, length, kRate); },
                     [&ctx, &engine, results, engaged, out, length, self, pass] (bool ok)
                     {
-                        const auto frozen = readLeft (pathOf (out));
+                        const auto frozen = readLeft (out);
                         if (ctx.expect (ok && frozen.has_value(), "the freeze render failed"))
                             results->frozen[engaged] = argmaxAbs (*frozen);
                         engine.commitFreeze (0, out, length);

@@ -89,7 +89,6 @@ struct ConsoleHooks
     std::function<void()> pageMoved;
     std::function<void (int track, bool select)> focusMoved;
     std::function<void()> compactChanged;
-    std::function<void()> mixingChanged;
     // Runs every tick for every track, shown or hidden: the insert button, and
     // dropping any editor whose instance a clone or undo replaced.
     std::function<void (int track)> refreshInsert;
