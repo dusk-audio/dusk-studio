@@ -170,7 +170,7 @@ JUCE (audio framework)
              from VST3's.
 
 Dusk Audio plugins (donor DSP cores)
-  Version  : dusk-audio/plugins rev f689e717423871798873c51dca9dc1da1a372ddd
+  Version  : dusk-audio/plugins rev 2939c1f8aa7a893da364d8000dbd8ce75bbeb9fb
              (the DONOR_REV file at the top of the Dusk Studio source)
   License  : GPL-3.0-or-later (matches Dusk Studio)
   Path     : plugins/ in the donor checkout, fetched at configure time
@@ -4494,7 +4494,7 @@ distribute, and modify this file as you see fit.
 --------------------------------------------------------------------------------
 Barlow Condensed — SIL Open Font License 1.1
 plugins/shared-daf/fonts/BarlowCondensed/OFL.txt at dusk-audio/plugins rev
-f689e717423871798873c51dca9dc1da1a372ddd
+2939c1f8aa7a893da364d8000dbd8ce75bbeb9fb
 --------------------------------------------------------------------------------
 
 Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
