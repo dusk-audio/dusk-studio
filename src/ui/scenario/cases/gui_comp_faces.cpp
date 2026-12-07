@@ -1,15 +1,18 @@
 #include "../GuiScenarioSupport.h"
 #include "../../console/ConsoleMenus.h"
 #include "../../../dsp/MultiCompStage.h"
+#include "../../../session/SessionSerializer.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -515,10 +518,11 @@ bool showsSource (GuiHost& host, const Session& session, const ChannelStripParam
 
 // A channel compressor's editor carries the face badge's sidechain pick: its SIDECHAIN
 // button, unlit as the row's switches without a source, opens the sidechain menu
-// where it is pressed, over the editor, which stays up; a track picked there keys the
-// compressor, the button says SC and the track, lit red, and the face's badge names
-// the track; None takes it back, both ways. The presses go through the display server
-// to the editor's window; the menu picks are the harness's.
+// where it is pressed, over the editor, which stays up; a press on the button with the
+// menu open closes it for good, however long the click is held; a track picked there
+// keys the compressor, the button says SC and the track, lit red, and the face's badge
+// names the track; None takes it back, both ways. The presses go through the display server to the editor's window;
+// the menu picks are the harness's.
 std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -550,10 +554,13 @@ std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, Scena
                         + joined (bounds));
         ctx.expect (host.compEditorOpen (Kind::Channel, kStripIndex), "the sidechain menu closed the editor");
     };
+    // The editor reports a click on its release: each one is held past the window in
+    // which a press on the button counts as one made with its menu still open.
+    static constexpr int kHeldMs = 600;
     const auto press = [editor, face] (std::vector<Step>& steps)
     {
         steps.push_back ({ 300, [editor, face] { editor->pointer (*face, mc2::kHostButtonCentreX, mc2::kModeRowCentreY, 1); } });
-        steps.push_back ({ 100, [editor, face] { editor->pointer (*face, mc2::kHostButtonCentreX, mc2::kModeRowCentreY, -1); } });
+        steps.push_back ({ kHeldMs, [editor, face] { editor->pointer (*face, mc2::kHostButtonCentreX, mc2::kModeRowCentreY, -1); } });
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
@@ -567,11 +574,29 @@ std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, Scena
     { return host.compEditorDrawn (Kind::Channel, kStripIndex) && showsNoSource (host, strip); },
        "the strip's compressor editor never drew its SIDECHAIN button with no source" });
     press (*steps);
+    steps->push_back ({ 0, [overEditor] { overEditor(); }, menuUp, "a press on SIDECHAIN opened no sidechain menu" });
+    // Under X11 the window's watch for presses outside a menu closes it, with nothing
+    // picked, as the button goes down, before the editor hears of the click: the case
+    // closes it there too.
+    steps->push_back ({ 300, [editor, face, &host, &ctx]
+    {
+        editor->pointer (*face, mc2::kHostButtonCentreX, mc2::kModeRowCentreY, 1);
+        ctx.expect (host.contextMenuKey ("escape"), "the sidechain menu took no Escape");
+    } });
+    steps->push_back ({ kHeldMs, [editor, face] { editor->pointer (*face, mc2::kHostButtonCentreX, mc2::kModeRowCentreY, -1); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.contextMenuItems().empty(); },
+                        "a press on SIDECHAIN with its menu open left the menu up" });
+    steps->push_back ({ 1000, [&host, &ctx]
+    {
+        ctx.expect (host.contextMenuItems().empty(), "a press on SIDECHAIN with its menu open opened the menu again");
+        ctx.expect (host.compEditorOpen (Kind::Channel, kStripIndex), "closing the sidechain menu closed the editor");
+    } });
+    press (*steps);
     steps->push_back ({ 0, [&host, &ctx, overEditor, label]
     {
         overEditor();
         ctx.expect (host.clickContextMenuItem (label), "the sidechain menu has no " + label);
-    }, menuUp, "a press on SIDECHAIN opened no sidechain menu" });
+    }, menuUp, "a press on SIDECHAIN after its menu closed opened no sidechain menu" });
     steps->push_back ({ 300, [editor, face, &ctx]
     {
         *face = editor->read();
@@ -609,10 +634,96 @@ const ScenarioRegistrar compEditorSidechainButton { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runCompEditorSidechainButton (host, ctx); }
 } };
 
+// The sidechain menu the editor's SIDECHAIN button dropped goes when another session
+// replaces this one the way a file manager's hand-over does, answered Don't Save if
+// it asks: its rows reach the console the load destroys, so none can be picked after
+// and the new session's compressor keys nothing.
+std::optional<ScenarioResult> runCompEditorSidechainSessionSwitch (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! faceReadable (host)) return ScenarioResult::skip (kNoReadBack);
+    static constexpr int kSource = kStripIndex + 1;
+    auto& session = ctx.session();
+    const auto originalDir = currentSessionDirectory (session);
+    if (auto early = beginSidechainButtonCase (host, ctx, kSource)) return early;
+    auto& strip = session.track (kStripIndex).strip;
+    const auto label = console::menus::trackMenuLabel (session, kSource);
+    const auto restore = ctx.tempDir() / "restore.json";
+    const auto other = ctx.tempDir() / "Other" / "session.json";
+    std::error_code made;
+    std::filesystem::create_directories (other.parent_path(), made);
+    if (! SessionSerializer::save (session, restore) || ! SessionSerializer::save (session, other))
+        return ScenarioResult::fail ("could not save the sessions");
+    ctx.cleanup ([&host, &session, originalDir, restore]
+    {
+        drainModals (host);
+        reopenSavedSession (host, restore);
+        applySessionDirectory (session, originalDir);
+    });
+    auto editor = std::make_shared<Editor> (Editor { host, ctx, Kind::Channel, kStripIndex, "strip" });
+    auto face = std::make_shared<Pixels>();
+    const auto menuUp = [&host, label]
+    {
+        return menuHas (host, "None") && menuHas (host, label) && menuHas (host, "SC Listen")
+            && host.panelFrames ("context-menu").value_or (0) > 0;
+    };
+    const auto switched = [&host, &session, other]
+    {
+        std::error_code same;
+        return std::filesystem::equivalent (currentSessionDirectory (session), other.parent_path(), same)
+            && ! host.compEditorOpen (Kind::Channel, kStripIndex);
+    };
+    static constexpr const char* kPrompt = "Save changes before opening another session?";
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 200, [&host] { host.openCompEditor (Kind::Channel, kStripIndex); } });
+    steps->push_back ({ 300, [editor, face] { *face = editor->read(); }, [&host, &strip]
+    { return host.compEditorDrawn (Kind::Channel, kStripIndex) && showsNoSource (host, strip); },
+       "the strip's compressor editor never drew its SIDECHAIN button with no source" });
+    steps->push_back ({ 300, [editor, face] { editor->pointer (*face, mc2::kHostButtonCentreX, mc2::kModeRowCentreY, 1); } });
+    steps->push_back ({ 100, [editor, face] { editor->pointer (*face, mc2::kHostButtonCentreX, mc2::kModeRowCentreY, -1); } });
+    steps->push_back ({ 0, [&host, other] { host.requestSessionSwitch (other); }, menuUp,
+                        "a press on SIDECHAIN opened no sidechain menu" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        if (host.modalText().rfind (kPrompt, 0) == 0)
+            ctx.expect (host.clickModalButton ("Don't Save"), "the session-switch prompt did not offer Don't Save");
+    }, [&host, switched] { return switched() || host.modalText().rfind (kPrompt, 0) == 0; },
+       "the hand-over neither asked nor opened the other session" });
+    steps->push_back ({ 0, [&host, &ctx, label]
+    {
+        // An alert the load raised, such as one naming missing audio, may cover the menu.
+        for (int guard = 0; guard < 8 && host.contextMenuItems().empty() && ! host.modalStackEmpty(); ++guard)
+            host.closeTopModal();
+        if (! ctx.expect (host.contextMenuItems().empty(), "the sidechain menu stayed up over the other session"))
+            return;
+        ctx.expect (! host.clickContextMenuItem (label), "a row of the old console's sidechain menu could be picked");
+    }, switched, "the other session never replaced this one" });
+    steps->push_back ({ 300, [&ctx, &strip]
+    {
+        ctx.expect (strip.compKeySource.load() == ChannelStripParams::kNoKeySource,
+                    "a pick from the old console's sidechain menu keyed the other session's compressor");
+    } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar compEditorSidechainSessionSwitch { Scenario {
+    "gui.comp_editor_sidechain_session_switch", { "gui", "strip", "comp", "session" }, Needs::Engine | Needs::Gui,
+    {}, {}, 40000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runCompEditorSidechainSessionSwitch (host, ctx); }
+} };
+
 // The same pick with the window system's own pointer: every press, on the editor's
 // SIDECHAIN button and on the menu's rows, is a [real-input] request the regress
-// driver answers (XTest in scripts/regress/native-console-input.sh). It runs only
-// with a driver, which DUSKSTUDIO_REAL_INPUT_DRIVER names.
+// driver answers (XTest in scripts/regress/native-console-input.sh). A press on the
+// button with the menu open closes it for good, however long the click is held. It
+// runs only with a driver, which DUSKSTUDIO_REAL_INPUT_DRIVER names.
 std::optional<ScenarioResult> runCompEditorSidechainRealInput (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -656,6 +767,19 @@ std::optional<ScenarioResult> runCompEditorSidechainRealInput (GuiHost& host, Sc
     { return host.compEditorDrawn (Kind::Channel, kStripIndex) && showsNoSource (host, strip); },
        "the strip's compressor editor never drew its SIDECHAIN button with no source", {}, kBoundMs });
     pushRealInput (ctx, *steps, "click", button, "the editor's SIDECHAIN button", menuUp, kBoundMs);
+    // Held past the window in which a press on the button counts as one made with its
+    // menu still open: the editor reports the click on its release.
+    pushRealInput (ctx, *steps, "down", button, "the SIDECHAIN button under its open menu", [] { return true; },
+                   kBoundMs);
+    steps->push_back ({ 600, [] {} });
+    pushRealInput (ctx, *steps, "up", button, "let go of the SIDECHAIN button",
+                   [&host] { return host.contextMenuItems().empty(); }, kBoundMs);
+    steps->push_back ({ 600, [&host, &ctx]
+    {
+        ctx.expect (host.contextMenuItems().empty(), "a press on SIDECHAIN with its menu open opened the menu again");
+        ctx.expect (host.compEditorOpen (Kind::Channel, kStripIndex), "closing the sidechain menu closed the editor");
+    } });
+    pushRealInput (ctx, *steps, "click", button, "the SIDECHAIN button once more", menuUp, kBoundMs);
     pushRealInput (ctx, *steps, "click", row (label), "pick " + label + " to key track 1's compressor",
                    [&host, &session, &strip]
     {

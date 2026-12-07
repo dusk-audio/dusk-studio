@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -82,6 +83,11 @@ public:
     // watchdog - before the result is reported, so what a deferred case owns
     // is released even when a wait times out. Latest registered runs first.
     void cleanup (std::function<void()> fn);
+    // A point in the cleanups where they wait, polling, for settled() before the ones
+    // registered earlier run, without blocking the loop, so work the case left on it
+    // can finish first; the ones registered later have already run. Past boundMs the
+    // rest run anyway and the scenario fails with unsettled.
+    void cleanupOnceSettled (std::function<bool()> settled, int boundMs, std::string unsettled);
     // Runs once on completion, before the first cleanup. The runner's, not a
     // scenario's.
     void beforeCleanups (std::function<void()> fn) { beforeCleanupsFn = std::move (fn); }
@@ -109,8 +115,17 @@ public:
     const std::vector<std::string>& notes() const noexcept { return log; }
 
 private:
+    struct Cleanup
+    {
+        std::function<void()> run;
+        std::function<bool()> settled;
+        int boundMs = 0;
+        std::string unsettled;
+    };
+
     void ensureBuffers();
-    void runCleanups();
+    void continueCleanups();
+    void awaitSettled (Cleanup wait, std::chrono::steady_clock::time_point deadline);
 
     static constexpr int kNumInputs  = 16;
     static constexpr int kNumOutputs = 2;
@@ -123,7 +138,8 @@ private:
     bool completed = false;
     std::vector<std::string> log;
     std::string firstFailure;
-    std::vector<std::function<void()>> cleanups;
+    std::vector<Cleanup> cleanups, pendingCleanups;
+    std::optional<ScenarioResult> result;
     std::function<void()> beforeCleanupsFn;
 
     std::vector<std::vector<float>> inputs, outputs;

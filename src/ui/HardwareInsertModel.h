@@ -112,8 +112,10 @@ public:
 
     // Rebuilds the channel lists from the device as it is now; the stored routing stays.
     void refreshDevice();
-    // Calls refreshDevice whenever the device manager reports a change, until destroyed.
+    // Calls refreshDevice whenever the device manager reports a change, until destroyed
+    // or stopFollowing.
     void follow (device::DeviceManager& devices);
+    void stopFollowing();
 
     // Mono is offered on a mono track, and shown wherever an insert already uses it.
     bool monoShown() const;

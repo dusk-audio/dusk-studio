@@ -61,8 +61,10 @@ struct OpenMenu
 {
     std::function<void (int)> onResult;
     bool reported = false;
-    // Opened from a native child, which must stay up behind every level.
-    bool keepsNativeChildren = false;
+    // The native child host it was opened from, which must stay up behind every level.
+    const NativeChildHost* openedFrom = nullptr;
+
+    bool keepsNativeChildren() const noexcept { return openedFrom != nullptr; }
 
     void pick (const std::function<void()>& action, int id)
     {
@@ -78,10 +80,10 @@ struct OpenMenu
     }
 };
 
-void dismissMenu (const std::shared_ptr<OpenMenu>& menu)
+void dismissMenu (const std::shared_ptr<OpenMenu>& menu, bool restoreFocus = true)
 {
-    sharedSubmenuModal().close();
-    sharedContextModal().close();
+    sharedSubmenuModal().close (restoreFocus);
+    sharedContextModal().close (restoreFocus);
     menu->dismiss();
 }
 
@@ -322,7 +324,8 @@ public:
         sharedSubmenuModal().close();
     }
 
-    void dismissAll() { dismissMenu (menu); }
+    void dismissAll (bool restoreFocus = true) { dismissMenu (menu, restoreFocus); }
+    bool openedFrom (const NativeChildHost& owner) const noexcept { return menu->openedFrom == &owner; }
 
     const std::vector<dusk::MenuItem>& rows() const noexcept { return items; }
     bool drawnNatively() const noexcept { return native; }
@@ -358,7 +361,7 @@ private:
         auto* shown = panel.get();
         const auto parentRow = openSubmenuRow;
         sharedSubmenuModal().show (*host, std::move (panel), [parentRow] { closeSubmenu (parentRow); },
-                                   true, true, 0.0f, ! menu->keepsNativeChildren);
+                                   true, true, 0.0f, ! menu->keepsNativeChildren());
         sharedSubmenuModal().repositionBody ({ x, y });
         shown->present (byKeyboard);
     }
@@ -392,7 +395,7 @@ void showContextMenuAt (const dusk::MenuModel& model,
                         int screenX,
                         int screenY,
                         std::function<void (int)> onResult,
-                        bool keepsNativeChildren,
+                        const NativeChildHost* openedFrom,
                         std::optional<int> bottomAbove = std::nullopt)
 {
     if (model.empty())
@@ -403,7 +406,7 @@ void showContextMenuAt (const dusk::MenuModel& model,
 
     auto menu = std::make_shared<OpenMenu>();
     menu->onResult = std::move (onResult);
-    menu->keepsNativeChildren = keepsNativeChildren;
+    menu->openedFrom = openedFrom;
     auto panel = std::make_unique<DuskContextMenuPanel> (model.items(), menu, false);
     const int w = panel->getWidth();
     // Taller than the window, the menu takes the window's height and scrolls.
@@ -423,7 +426,7 @@ void showContextMenuAt (const dusk::MenuModel& model,
 
     auto* shown = panel.get();
     sharedContextModal().show (host, std::move (panel), [menu] { dismissMenu (menu); }, true, true,
-                               kEditorDimAlpha, ! keepsNativeChildren);
+                               kEditorDimAlpha, ! menu->keepsNativeChildren());
     sharedContextModal().repositionBody ({ x, y });
     shown->present (false);
 }
@@ -448,7 +451,7 @@ void showContextMenu (const juce::PopupMenu& menu,
         const auto tb = target.getScreenBounds();
         anchor = { tb.getX(), tb.getBottom() + 2 };
     }
-    showContextMenuAt (modelOf (menu), *host, anchor.x, anchor.y, std::move (onResult), false);
+    showContextMenuAt (modelOf (menu), *host, anchor.x, anchor.y, std::move (onResult), nullptr);
 }
 
 void showContextMenu (const juce::PopupMenu& menu,
@@ -458,7 +461,7 @@ void showContextMenu (const juce::PopupMenu& menu,
 {
     auto* host = hostParent.getTopLevelComponent();
     if (host == nullptr) host = &hostParent;
-    showContextMenuAt (modelOf (menu), *host, screenPos.x, screenPos.y, std::move (onResult), false);
+    showContextMenuAt (modelOf (menu), *host, screenPos.x, screenPos.y, std::move (onResult), nullptr);
 }
 
 void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y, std::function<void (int)> onResult,
@@ -472,7 +475,7 @@ void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y
     }
     if (bottomAbove.has_value())
         *bottomAbove += owner.getScreenY();
-    showContextMenuAt (menu, *host, owner.getScreenX() + x, owner.getScreenY() + y, std::move (onResult), true,
+    showContextMenuAt (menu, *host, owner.getScreenX() + x, owner.getScreenY() + y, std::move (onResult), &owner,
                        bottomAbove);
     // The press that opened the menu, and every later one on the children, reaches
     // the dim too under X11; a child closes the menu itself and must not see it
@@ -489,6 +492,14 @@ bool dismissContextMenu()
     auto* panel = openMenuForScenario();
     if (panel == nullptr) return false;
     panel->dismissAll();
+    return true;
+}
+
+bool dismissContextMenuFrom (const NativeChildHost& owner)
+{
+    auto* panel = dynamic_cast<DuskContextMenuPanel*> (sharedContextModal().getBody());
+    if (panel == nullptr || ! panel->openedFrom (owner)) return false;
+    panel->dismissAll (false);
     return true;
 }
 

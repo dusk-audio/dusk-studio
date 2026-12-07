@@ -3,6 +3,7 @@
 
 #include "ui/FreezeModel.h"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -66,6 +67,32 @@ struct Rig
                                                         instrument))
     {
     }
+
+    void stop (std::string error = {}, bool cancelled = false)
+    {
+        worker->running = false;
+        worker->error = std::move (error);
+        worker->cancelled = cancelled;
+    }
+};
+
+// A freeze whose panel is up, handed over as the panel hands it when it goes.
+struct RetireRig
+{
+    std::shared_ptr<Worker> worker = std::make_shared<Worker>();
+    std::shared_ptr<fz::Controller> controller =
+        std::make_shared<fz::Controller> (std::make_unique<FakeRender> (worker), "Bass", false);
+    const std::size_t listedBefore = duskstudio::hostedRenders().size();
+
+    RetireRig() { controller->begin(); }
+
+    void retire (fz::Retired& retired)
+    {
+        auto& render = *controller;
+        retired.keep (std::move (controller), std::make_unique<duskstudio::HostedRender> (render));
+    }
+
+    bool listed() const { return duskstudio::hostedRenders().size() == listedBefore + 1; }
 
     void stop (std::string error = {}, bool cancelled = false)
     {
@@ -266,4 +293,66 @@ TEST_CASE ("The freeze panel names its button for what it does now", "[freeze]")
     CHECK (laid.button.y + laid.button.height <= laid.height);
     CHECK (laid.bar.y >= laid.status.y + laid.status.height);
     CHECK (laid.button.y >= laid.bar.y + laid.bar.height);
+}
+
+TEST_CASE ("A freeze whose panel went is cancelled and stays listed until its render has stopped", "[freeze]")
+{
+    RetireRig rig;
+    fz::Retired retired;
+    rig.retire (retired);
+    CHECK (rig.worker->cancels == 1);
+    CHECK_FALSE (rig.worker->destroyed);
+    CHECK (rig.listed());
+    CHECK (retired.stopping());
+
+    retired.poll();
+    CHECK_FALSE (rig.worker->destroyed);
+    CHECK (rig.listed());
+
+    rig.stop ("Cancelled", true);
+    retired.poll();
+    CHECK (rig.worker->destroyed);
+    CHECK_FALSE (rig.listed());
+    CHECK_FALSE (retired.stopping());
+    CHECK (rig.worker->commits == 0);
+}
+
+TEST_CASE ("A freeze that wrote its file before its panel went still commits", "[freeze]")
+{
+    RetireRig rig;
+    rig.stop();
+    fz::Retired retired;
+    rig.retire (retired);
+    CHECK (rig.worker->cancels == 0);
+    CHECK (rig.worker->commits == 1);
+    CHECK (rig.worker->destroyed);
+    CHECK_FALSE (rig.listed());
+    CHECK_FALSE (retired.stopping());
+}
+
+TEST_CASE ("A freeze that wrote its file before the cancel landed commits once it is taken in", "[freeze]")
+{
+    RetireRig rig;
+    fz::Retired retired;
+    rig.retire (retired);
+    REQUIRE (rig.worker->cancels == 1);
+    rig.stop();
+    retired.poll();
+    CHECK (rig.worker->commits == 1);
+    CHECK (rig.worker->destroyed);
+    CHECK_FALSE (rig.listed());
+}
+
+TEST_CASE ("A freeze still stopping when its keeper goes is cancelled and let go", "[freeze]")
+{
+    RetireRig rig;
+    {
+        fz::Retired retired;
+        rig.retire (retired);
+        CHECK (rig.listed());
+    }
+    CHECK (rig.worker->cancels >= 1);
+    CHECK (rig.worker->destroyed);
+    CHECK (rig.worker->commits == 0);
+    CHECK_FALSE (rig.listed());
 }

@@ -53,6 +53,12 @@ void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y
 // Closes the open menu, as a click outside it does. False when none is open.
 bool dismissContextMenu();
 
+// Closes the menu `owner` opened with the native child host's showContextMenu, wherever
+// it sits among the open modals, as a click outside it does, without handing the
+// keyboard back: the owner calls it as it goes, or as the session under it is replaced.
+// False when none of its menus is open.
+bool dismissContextMenuFrom (const NativeChildHost& owner);
+
 // The open menu's rows in order, the submenu's while one is open: separators as
 // "-", headers by their text.
 std::vector<std::string> contextMenuItemsForScenario();

@@ -95,6 +95,15 @@ TEST_CASE ("Panel dialog: a box's list toggles, and a press X11 delivers late do
         CHECK (latch.press (Box::channel, now, closeList) == Box::channel);
         CHECK (closes == 0);
     }
+    SECTION ("a list taken down without saying so costs its box one press, not every one")
+    {
+        latch.opened (Box::mode);
+        const auto unreported = [&closes] { ++closes; };
+        CHECK_FALSE (latch.press (Box::mode, now, unreported).has_value());
+        CHECK_FALSE (latch.open().has_value());
+        CHECK (latch.press (Box::mode, now, unreported) == Box::mode);
+        CHECK (closes == 1);
+    }
     SECTION ("a list that closes late does not take down the one opened since")
     {
         latch.opened (Box::input);

@@ -395,6 +395,11 @@ HardwareInsertPanel::HardwareInsertPanel (std::shared_ptr<hw::Controller> c, boo
 {
 }
 
+HardwareInsertPanel::~HardwareInsertPanel()
+{
+    shown->stopFollowing();
+}
+
 std::shared_ptr<HardwareInsertPanel> HardwareInsertPanel::create (std::shared_ptr<hw::Controller> controller,
                                                                   bool modal, Host host)
 {

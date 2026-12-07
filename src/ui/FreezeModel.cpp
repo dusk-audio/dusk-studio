@@ -1,6 +1,7 @@
 #include "FreezeModel.h"
 #include "../foundation/MessageThread.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -136,6 +137,57 @@ void Controller::cancelRender()
     shown = Phase::cancelling;
     statusText = "Cancelling...";
     render->cancel();
+}
+
+class Retired::Poller final : public dusk::Timer
+{
+public:
+    explicit Poller (Retired& r) : owner (r) {}
+
+private:
+    void timerCallback() override { owner.poll(); }
+
+    Retired& owner;
+};
+
+Retired::Retired() = default;
+Retired::~Retired() = default;
+
+void Retired::keep (std::shared_ptr<Controller> controller, std::unique_ptr<HostedRender> listing)
+{
+    if (controller == nullptr)
+        return;
+    controller->cancelRender();
+    controller->poll();
+    if (! controller->hasUnfinishedRender())
+        return;
+    kept.push_back ({ std::move (controller), std::move (listing) });
+}
+
+void Retired::poll()
+{
+    for (auto& entry : kept)
+        entry.controller->poll();
+    kept.erase (std::remove_if (kept.begin(), kept.end(),
+                                [] (const Kept& entry) { return ! entry.controller->hasUnfinishedRender(); }),
+                kept.end());
+    if (kept.empty() && poller != nullptr)
+        poller->stopTimer();
+}
+
+void Retired::pollOnTimer()
+{
+    if (kept.empty())
+        return;
+    if (poller == nullptr)
+        poller = std::make_unique<Poller> (*this);
+    if (! poller->isTimerRunning())
+        poller->startTimerHz (20);
+}
+
+bool Retired::stopping() const
+{
+    return ! kept.empty();
 }
 
 Layout layout()

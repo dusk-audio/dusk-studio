@@ -3,7 +3,6 @@
 #include "EditorShell.h"
 
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -20,66 +19,6 @@ namespace imgui { class DuskPanelView; class DuskPanelWindow; }
 
 namespace console
 {
-// The list a dialog's box last dropped, and the race X11 runs around it: the window's
-// watch for presses outside a menu closes the list before the press on its box reaches
-// the dialog, which must not open it again. A press that went down this soon after the
-// list closed with nothing picked counts as one made while it was open.
-template <typename Box>
-class DropListLatch
-{
-public:
-    using Clock = std::chrono::steady_clock;
-    static constexpr auto kSeenLate = std::chrono::milliseconds (250);
-
-    std::optional<Box> open() const noexcept { return shown; }
-
-    // A press on a box, or elsewhere in the dialog (none): a click with when its button
-    // went down, a key or an assistive technology press without. Closes the open list
-    // through closeList, and returns the box whose list opens now.
-    template <typename CloseList>
-    std::optional<Box> press (std::optional<Box> box, std::optional<Clock::time_point> downAt, CloseList&& closeList)
-    {
-        auto wasOpen = shown;
-        if (wasOpen.has_value())
-            closeList();
-        else if (downAt.has_value() && dismissed.has_value() && dismissedAt + kSeenLate >= *downAt)
-            wasOpen = dismissed;
-        dismissed.reset();
-        if (box.has_value() && box != wasOpen)
-            return box;
-        return std::nullopt;
-    }
-
-    // The box's list is up.
-    void opened (Box box)
-    {
-        shown = box;
-        dismissed.reset();
-    }
-
-    // The box's list closed, with a pick or without one.
-    void closed (Box box, bool picked, Clock::time_point at = Clock::now())
-    {
-        if (shown == box)
-            shown.reset();
-        if (! picked)
-        {
-            dismissed = box;
-            dismissedAt = at;
-        }
-    }
-
-    void reset()
-    {
-        shown.reset();
-        dismissed.reset();
-    }
-
-private:
-    std::optional<Box> shown, dismissed;
-    Clock::time_point dismissedAt {};
-};
-
 // Where a point given in design pixels from a plate's top-left lands in an area of the
 // shell window, in the shell's own coordinates from the area's top-left. Both are placed
 // in the window's physical pixels: the plate's at its scale, the area's at the shell's.

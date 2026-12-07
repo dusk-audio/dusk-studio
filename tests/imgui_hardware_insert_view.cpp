@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "engine/device/DeviceManager.h"
 #include "ui/imgui/DuskTheme.h"
 #include "ui/imgui/HardwareInsertView.h"
 #include <DearImGui/imgui_internal.h>
@@ -442,4 +443,25 @@ TEST_CASE ("Hardware insert panel reads to assistive technology as levels, boxes
     CHECK (find ("hw.mono") == nodes.end());
     CHECK (find ("hw.done") != nodes.end());
     CHECK (find ("hw.status") == nodes.end());
+}
+
+TEST_CASE ("A hardware insert panel that goes stops its controller following the devices")
+{
+    duskstudio::device::DeviceManager devices;
+    HardwareInsertParams params;
+    int reads = 0;
+    auto controller = std::make_shared<hw::Controller> (params, [&reads] { ++reads; return twoByTwo(); }, false);
+    controller->follow (devices);
+    auto panel = duskstudio::imgui::HardwareInsertPanel::create (controller, true, {});
+    const auto view = panel->makeView();
+    controller.reset();
+    REQUIRE (devices.changeListenerCount() == 1);
+    devices.notifyChange();
+    CHECK (reads == 2);
+
+    // The view keeps the controller, as the window holding it does until its deletion.
+    panel.reset();
+    CHECK (devices.changeListenerCount() == 0);
+    devices.notifyChange();
+    CHECK (reads == 2);
 }

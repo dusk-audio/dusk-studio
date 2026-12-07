@@ -791,6 +791,8 @@ public:
     // A part of the strip's open freeze panel, by freeze::controlNamed or "focus" for its
     // button while the focus ring is on it; as ioControlPoint.
     virtual std::vector<int> freezePoint (int index, const std::string& control) const = 0;
+    // A press on the strip's PRINT, handled at once rather than on a later turn.
+    virtual void pressStripPrint (int index) = 0;
 
     virtual bool groupChipView (int index, std::string& text, int& master, bool& filled) = 0;
 
@@ -972,6 +974,8 @@ public:
     virtual bool mixdownRunning() const = 0;
     // Whether any modal's render is still running: bounce, mixdown, master export or freeze.
     virtual bool renderRunning() const = 0;
+    // The renders hostedRenders lists, a freeze whose panel has gone included.
+    virtual int hostedRenderCount() const = 0;
     virtual std::string statusMessage() const = 0;
     // The status bar's tooltip, the full path of the file a message names.
     virtual std::string statusTooltip() const = 0;

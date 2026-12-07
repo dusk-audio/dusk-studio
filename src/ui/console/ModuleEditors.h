@@ -116,6 +116,8 @@ private:
     std::unique_ptr<imgui::DafEditorHost> masterTape;
     bool masterEqGraphShown = false;
     int tapeVuL = -1, tapeVuR = -1;
+    DropListLatch<EditorRef> sidechainList;
+    std::shared_ptr<char> alive = std::make_shared<char>();
 };
 } // namespace console
 } // namespace duskstudio

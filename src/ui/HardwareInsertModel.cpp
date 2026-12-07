@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace duskstudio::hwinsert
 {
@@ -196,8 +197,7 @@ Controller::Controller (HardwareInsertParams& p, std::function<DeviceChannels()>
 
 Controller::~Controller()
 {
-    if (followed != nullptr)
-        followed->removeChangeListener (this);
+    stopFollowing();
 }
 
 void Controller::refreshDevice()
@@ -207,10 +207,15 @@ void Controller::refreshDevice()
 
 void Controller::follow (device::DeviceManager& devices)
 {
-    if (followed != nullptr)
-        followed->removeChangeListener (this);
+    stopFollowing();
     followed = &devices;
     devices.addChangeListener (this, [this] { refreshDevice(); });
+}
+
+void Controller::stopFollowing()
+{
+    if (auto* devices = std::exchange (followed, nullptr))
+        devices->removeChangeListener (this);
 }
 
 HardwareInsertRouting Controller::routing() const { return params.routing.current(); }

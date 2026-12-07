@@ -173,6 +173,7 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
 
 ConsoleView::~ConsoleView()
 {
+    dismissMenu();
     controller.stop();
     // The strips go after the editors their hooks reach.
     for (auto& strip : strips)
@@ -246,9 +247,7 @@ console::StripServices ConsoleView::makeStripServices()
             {
                 case console::StripPress::io:    editors.toggle ({ console::EditorKind::channelInput, track }); break;
                 case console::StripPress::arm:   stripActions.toggleArm (track); break;
-                case console::StripPress::print:
-                    if (freeze.pressPrint (track)) editors.open ({ console::EditorKind::channelFreeze, track });
-                    break;
+                case console::StripPress::print: pressPrint (track); break;
                 case console::StripPress::insert:
                     if (insertOpensUnit (track)) editors.toggle ({ console::EditorKind::channelUnit, track });
                     else target->pressInsert();
@@ -465,6 +464,11 @@ bool ConsoleView::insertOpensUnit (int track) const
         && ! strip.isNativeMultisampleLoaded();
 }
 
+void ConsoleView::pressPrint (int track)
+{
+    if (freeze.pressPrint (track)) editors.open ({ console::EditorKind::channelFreeze, track });
+}
+
 console::EditorBackend ConsoleView::makeEditorBackend()
 {
     using console::EditorKind;
@@ -671,7 +675,7 @@ console::EditorShell ConsoleView::makeEditorShell()
         showContextMenu (std::move (menu), *this, x, boxBottom + 2, std::move (picked), boxTop - 2);
         editors.keepUnderList (std::nullopt);
     };
-    shell.closeList = [] { dismissContextMenu(); };
+    shell.closeList = [this] { dismissContextMenuFrom (*this); };
     shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
     shell.sfzLibraryView = [this] (int track)
     {
@@ -778,10 +782,12 @@ void ConsoleView::closeForSessionReplace()
     dismissMenu();
 }
 
+// Every menu and list the console, its editors and its dialogs open goes through
+// showContextMenu over this view, and their rows reach its controller and strips.
 void ConsoleView::dismissMenu()
 {
-    if (std::exchange (menuOpen, false))
-        dismissContextMenu();
+    menuOpen = false;
+    dismissContextMenuFrom (*this);
 }
 
 bool ConsoleView::surfaceUncovered() const

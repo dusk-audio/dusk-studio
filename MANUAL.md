@@ -3137,6 +3137,20 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **Buttons**: OK.
 - **Action**: Stop the transport, or unfreeze the track, then clone again. Nothing was copied.
 
+### Transport is rolling
+
+- **When**: You press **PRINT** to freeze or unfreeze a track while the transport is playing or recording.
+- **Text**: "Stop playback or recording before freezing or unfreezing a track."
+- **Buttons**: OK.
+- **Action**: Stop the transport, then press **PRINT** again.
+
+### Freeze
+
+- **When**: You press **PRINT** while a freeze that was cancelled, or whose panel closed, is still stopping.
+- **Text**: "The cancelled freeze is still stopping. Try again in a moment."
+- **Buttons**: OK.
+- **Action**: Wait a moment, then try again. A render that had already finished when it was cancelled is kept as the track's freeze.
+
 ## Tape strip
 
 ### Can't move tracks

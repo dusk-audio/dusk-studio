@@ -3085,6 +3085,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             return {};
         return owner.consoleView->freezeForScenario().pointForScenario (control);
     }
+    void pressStripPrint (int index) override
+    {
+        if (owner.consoleView != nullptr && index >= 0 && index < Session::kNumTracks)
+            owner.consoleView->pressPrintForScenario (index);
+    }
 
     bool meterClip (int index) override
     {
@@ -4613,6 +4618,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 return true;
         return false;
     }
+    int hostedRenderCount() const override { return (int) hostedRenders().size(); }
     std::string statusMessage() const override { return owner.statusLabel.getText().toStdString(); }
     std::string statusTooltip() const override { return owner.statusLabel.getTooltip().toStdString(); }
 

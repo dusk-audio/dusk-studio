@@ -152,8 +152,8 @@ public:
     // A modal is about to show, or the stage changes. The dialogs stay up under it.
     void closeEditorsForModal() { editors.closeForModal(); }
     // Before a session load or a template apply builds this view again: the editors
-    // close, and so does the menu the native console has up, whose actions reach
-    // this view's strips.
+    // close, and so does any menu or list the console, an editor or a dialog has up,
+    // whose rows reach this view's controller and strips.
     void closeForSessionReplace();
     // A key the shell got while a field of the native console or of its panel types,
     // which on Windows is every key and elsewhere one the child was not focused to take:
@@ -168,6 +168,8 @@ public:
     console::IoPanel& ioPanelForScenario() noexcept { return ioPanel; }
     console::HardwareInsertDialog& hardwareInsertForScenario() noexcept { return hardwareInsert; }
     console::FreezePanel& freezeForScenario() noexcept { return freeze; }
+    // A press on the track's PRINT, handled at once rather than on a later turn.
+    void pressPrintForScenario (int track) { pressPrint (track); }
     // Puts the track in mode (0 mono, 1 stereo, 2 MIDI) as a pick does, then opens its
     // input settings. False when they did not open.
     bool openInputSettingsForScenario (int track, int mode);
@@ -247,6 +249,7 @@ private:
     // A click on the insert slot opens the built-in unit's editor, not the hosted
     // plug-in's.
     bool insertOpensUnit (int track) const;
+    void pressPrint (int track);
    #if DUSKSTUDIO_HAS_DUSK_DSP
     void* channelCompressor (int track);
    #endif

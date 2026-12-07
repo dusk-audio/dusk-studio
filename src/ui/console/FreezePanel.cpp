@@ -92,6 +92,8 @@ bool FreezePanel::pressPrint (int track)
             shell.alert ("Transport is rolling", "Stop playback or recording before freezing or unfreezing a track.");
         return false;
     }
+    if (refusedWhileStopping())
+        return false;
     if (frozen)
     {
         engine.unfreezeTrack (track);
@@ -104,6 +106,8 @@ bool FreezePanel::open (int track)
 {
     if (track < 0 || track >= Session::kNumTracks || isOpen (track)) return false;
     close();
+    if (refusedWhileStopping())
+        return false;
 
     const std::string name = session.track (track).name;
     run = std::make_shared<freeze::Controller> (
@@ -156,9 +160,19 @@ void FreezePanel::close()
 {
     shownTrack.reset();
     dialog.close();
-    listed.reset();
-    // Cancels a render still running and joins its worker.
-    run.reset();
+    retired.keep (std::move (run), std::move (listed));
+    retired.pollOnTimer();
+}
+
+// The worker of a render a closed panel cancelled still owns the engine and the
+// track's freeze file until it has handed them back.
+bool FreezePanel::refusedWhileStopping()
+{
+    if (! retired.stopping())
+        return false;
+    if (shell.alert)
+        shell.alert ("Freeze", "The cancelled freeze is still stopping. Try again in a moment.");
+    return true;
 }
 
 bool FreezePanel::isOpen (int track) const

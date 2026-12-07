@@ -3,9 +3,13 @@
 #include "../../engine/builtin/DafPlugin.h"
 #include "../../foundation/MessageThread.h"
 
+#include <DearImGui/imgui.h>
+
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace duskstudio::imgui
@@ -142,10 +146,23 @@ struct CompEditorHost::Impl final : private dusk::Timer
         const auto g = self.callbacks.geometry ? self.callbacks.geometry() : DafEditorHost::Geometry {};
         const int px = g.x + (int) std::lround ((double) x / width * g.width);
         const int py = g.y + (int) std::lround ((double) y / height * g.height);
-        dusk::callAsync ([guard = std::weak_ptr<char> (self.alive), &self, px, py]
+        const auto at = buttonWentDown();
+        dusk::callAsync ([guard = std::weak_ptr<char> (self.alive), &self, px, py, at]
         {
-            if (! guard.expired() && self.button.pressed) self.button.pressed (px, py);
+            if (! guard.expired() && self.button.pressed) self.button.pressed (px, py, at);
         });
+    }
+
+    // The editor calls pressed on the button's release, inside its frame with its Dear
+    // ImGui context current: the press went down as long before as the button was held.
+    // None for a press that was not a click.
+    static std::optional<std::chrono::steady_clock::time_point> buttonWentDown()
+    {
+        if (ImGui::GetCurrentContext() == nullptr || ! ImGui::IsMouseReleased (ImGuiMouseButton_Left))
+            return std::nullopt;
+        const double held = std::max (0.0, ImGui::GetTime() - ImGui::GetIO().MouseClickedTime[ImGuiMouseButton_Left]);
+        return std::chrono::steady_clock::now()
+             - std::chrono::duration_cast<std::chrono::steady_clock::duration> (std::chrono::duration<double> (held));
     }
 
     void setCallbacks (DafEditorHost::Callbacks given)

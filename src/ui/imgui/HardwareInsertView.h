@@ -57,6 +57,10 @@ public:
 
     static std::shared_ptr<HardwareInsertPanel> create (std::shared_ptr<hwinsert::Controller> controller,
                                                         bool modal, Host host);
+    // Stops the controller following the devices. The view keeps the controller, and the
+    // window that holds the view is deleted on a later turn of the message loop, which
+    // at quit comes after the device manager has gone.
+    ~HardwareInsertPanel();
 
     // The view the native child draws. It keeps the controller alive, and reaches the
     // panel only while the panel lives.

@@ -76,7 +76,11 @@ reasoning; where it says the JUCE strips still do something, this section wins.
   - **Renders.** The freeze panel owns its `freeze::Controller` and lists it in
     `hostedRenders`, so a quit, a session switch, a save, an autosave or a track
     move sees the running freeze as it saw one in the modal stack. Closing the
-    panel cancels the render and joins its worker on the message thread.
+    panel before the render was taken in hands it to `freeze::Retired`, which
+    cancels it and keeps it listed until its worker has handed the engine back
+    through the message thread, commits a render that wrote its file first, and
+    then lets it go. Nothing joins the worker on the message thread while it can
+    still need that thread.
 
   The engine's freeze API takes `std::filesystem::path` and `std::string`, and
   `Track::midiInputIdentifier` and `midiOutputIdentifier` are `std::string`.

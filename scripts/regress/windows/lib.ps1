@@ -300,7 +300,7 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # The ordinary GUI scenarios every build registers. Only a package run reaches
 # the phase that checks it, so the Linux windows-gui-catalog leg compares it
 # with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 417 }
+function Get-RegressWindowsGuiCatalogCount { return 428 }
 
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
@@ -312,6 +312,7 @@ function Get-RegressWindowsGuiSkips {
         'gui.comp_editor_bus_face' = 'reads the editor window back through the X server'
         'gui.comp_editor_sidechain_button' = 'reads the editor window back through the X server'
         'gui.comp_editor_sidechain_real_input' = 'requires a driver sending real pointer input'
+        'gui.comp_editor_sidechain_session_switch' = 'reads the editor window back through the X server'
         'gui.comp_editor_strip_face' = 'reads the editor window back through the X server'
         'gui.console_real_input_menus' = 'requires a driver sending real pointer input'
         'gui.console_real_input_record' = 'requires a driver sending real pointer input'

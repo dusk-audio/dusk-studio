@@ -5,12 +5,17 @@
 #include "../../../engine/builtin/BuiltinRegistry.h"
 #include "../../PluginPickerModel.h"
 
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -87,7 +92,13 @@ std::optional<ScenarioResult> runDialogRealPicks (GuiHost& host, ScenarioContext
 
     steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && ! host.ioControlPoint (0, "button").empty(); },
                         "the window did not go full screen with the I/O button on screen", {}, kBoundMs });
-    pushRealPointerAlignment (host, ctx, *steps, io ("button"), kBoundMs);
+    // Under native Wayland the shell window never sees the pointer over the console's
+    // child, where the I/O button is, so the driver lines up on the transport row.
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    }, kBoundMs);
 
     input ("click", io ("button"), "press the I/O button", dialogUp);
     input ("click", io ("mode"), "open the Mode list", listUp ("Mono"));
@@ -347,6 +358,29 @@ std::optional<ScenarioResult> runHardwareInsertRealPicks (GuiHost& host, Scenari
    #endif
 }
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+constexpr int kFreezeBoundMs = 30000;
+constexpr const char* kStoppingAlert = "Freeze\nThe cancelled freeze is still stopping. Try again in a moment.";
+constexpr const char* kRollingAlert = "Transport is rolling\nStop playback or recording before freezing or unfreezing a track.";
+
+std::filesystem::path freezeFile (ScenarioContext& ctx)
+{
+    return currentSessionDirectory (ctx.session()) / "audio" / "freeze" / "freeze_track01.wav";
+}
+
+// A freeze whose panel the drain closes over its render still owns the engine and the
+// track's freeze file until its worker stops, and can still commit, so what the case
+// changed goes back only once that has let go. The cleanups registered before this
+// call run after it.
+void drainThenAwaitStoppedFreeze (GuiHost& host, ScenarioContext& ctx)
+{
+    ctx.cleanupOnceSettled ([&host] { return host.hostedRenderCount() == 0; }, kFreezeBoundMs,
+                            "a cancelled freeze was still stopping " + std::to_string (kFreezeBoundMs)
+                                + " ms after the case ended, and track 1 was put back under it");
+    ctx.cleanup ([&host] { drainModals (host); });
+}
+#endif
+
 // A track freeze's progress panel, worked with real pointer and keyboard input on a
 // MIDI track. A long render: a press on Cancel stops it, the panel says nothing was
 // written, and a press on Close takes the panel down with the track unfrozen. A short
@@ -382,13 +416,13 @@ std::optional<ScenarioResult> runFreezeRealPicks (GuiHost& host, ScenarioContext
     ctx.cleanup ([&host, &engine, &track, strip, size, mode = track.mode.load(),
                   regions = track.midiRegions.current()]
     {
-        drainModals (host);
         if (track.frozen.load()) engine.unfreezeTrack (0);
         track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (regions));
         strip->restoreTrackMode (mode);
         if (host.fullScreen()) host.pressKey ("F11");
         host.resizeMainWindow (size[0], size[1]);
     });
+    drainThenAwaitStoppedFreeze (host, ctx);
     strip->restoreTrackMode ((int) Track::Mode::Midi);
     host.switchToStage (GuiHost::Stage::Recording);
     if (! host.fullScreen()) host.pressKey ("F11");
@@ -476,6 +510,178 @@ std::optional<ScenarioResult> runFreezeRealPicks (GuiHost& host, ScenarioContext
     input ("key", {}, "Escape", gone);
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
+   #endif
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_UI
+// Track 1 as a MIDI track holding one region that many seconds long, which PRINT
+// freezes behind its panel, put back when the case ends.
+std::optional<ScenarioResult> beginFreezeCase (GuiHost& host, ScenarioContext& ctx, double seconds)
+{
+    auto& engine = ctx.engine();
+    if (! host.modalStackEmpty() || ! engine.getTransport().isStopped() || host.hostedRenderCount() != 0)
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    const double rate = engine.getCurrentSampleRate();
+    if (! engine.isAudioCallbackRegistered() || rate <= 0.0)
+        return ScenarioResult::skip ("requires a running audio device");
+    auto* strip = host.strip (0);
+    if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
+    auto& track = ctx.session().track (0);
+    if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
+    std::error_code ignored;
+    if (std::filesystem::exists (freezeFile (ctx), ignored))
+        return ScenarioResult::skip ("requires no freeze file for the first track");
+    ctx.cleanup ([&engine, &track, strip, mode = track.mode.load(), regions = track.midiRegions.current()]
+    {
+        if (track.frozen.load()) engine.unfreezeTrack (0);
+        track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (regions));
+        strip->restoreTrackMode (mode);
+    });
+    drainThenAwaitStoppedFreeze (host, ctx);
+    strip->restoreTrackMode ((int) Track::Mode::Midi);
+    MidiRegion region;
+    region.lengthInSamples = static_cast<std::int64_t> (rate * seconds);
+    region.lengthInTicks = static_cast<std::int64_t> (seconds * 960.0);
+    track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (std::vector<MidiRegion> { region }));
+    return std::nullopt;
+}
+#endif
+
+// A freeze panel closed over its running render, as draining the modals after a case
+// closes it or as its child going by itself takes it down. The close returns at once,
+// the render cancelled and still listed while its worker hands the engine back
+// through this thread, which a close that waited for the worker would have held. PRINT
+// pressed then says the cancelled freeze is still stopping and starts nothing. The
+// listing then goes, the audio callback is attached again and no freeze file is left.
+std::optional<ScenarioResult> runFreezeCloseMidRender (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    static constexpr double kSeconds = 1200.0;
+    if (auto early = beginFreezeCase (host, ctx, kSeconds)) return early;
+    auto& engine = ctx.engine();
+    auto& track = ctx.session().track (0);
+    const auto file = freezeFile (ctx);
+
+    const console::EditorRef panel { console::EditorKind::channelFreeze, 0 };
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 100, [&host, &ctx, panel]
+    { ctx.expect (host.toggleConsoleEditor (panel), "the freeze panel did not open"); } });
+    steps->push_back ({ 0, [&host, &ctx, &engine, panel]
+    {
+        host.closeTopModal();
+        ctx.expect (! host.consoleEditorOpen (panel), "the freeze panel stayed up");
+        ctx.expect (host.renderRunning() && host.hostedRenderCount() == 1,
+                    "closing the freeze panel waited for its worker, or stopped listing the render before it stopped");
+        // The cancelled worker puts the transport back, then waits on this thread to
+        // attach the audio callback again: until this step returns it is still stopping.
+        auto& transport = engine.getTransport();
+        const auto bound = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+        while (! transport.isStopped() && std::chrono::steady_clock::now() < bound)
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        ctx.expect (transport.isStopped(), "the cancelled freeze did not put the transport back");
+        host.pressStripPrint (0);
+        ctx.expect (host.modalText() == kStoppingAlert,
+                    "PRINT over a stopping freeze raised \"" + host.modalText() + "\", not the still-stopping alert");
+        ctx.expect (! host.consoleEditorOpen (panel) && host.hostedRenderCount() == 1,
+                    "PRINT over a stopping freeze started another");
+        host.closeTopModal();
+        ctx.expect (host.modalStackEmpty(), "the still-stopping alert did not close");
+    }, [&host, &engine] { return host.renderRunning() && ! engine.isAudioCallbackRegistered(); },
+       "the freeze never took the audio callback over", {}, kFreezeBoundMs });
+    steps->push_back ({ 0, [&ctx, &engine, &track, file]
+    {
+        ctx.expect (engine.isAudioCallbackRegistered(), "the audio callback was not attached again after the freeze stopped");
+        std::error_code missing;
+        ctx.expect (! std::filesystem::exists (file, missing), "the cancelled freeze left " + file.string());
+        ctx.expect (! track.frozen.load(), "the cancelled freeze froze the track");
+    }, [&host] { return host.hostedRenderCount() == 0 && ! host.renderRunning(); },
+       "the cancelled freeze was never let go", {}, kFreezeBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// PRINT while the transport rolls says to stop it first, and neither opens the freeze
+// panel nor starts a render.
+std::optional<ScenarioResult> runFreezeRefusedWhileRolling (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (auto early = beginFreezeCase (host, ctx, 60.0)) return early;
+    auto& engine = ctx.engine();
+    auto& transport = engine.getTransport();
+    auto& track = ctx.session().track (0);
+    ctx.cleanup ([&engine, &transport, playhead = transport.getPlayhead()]
+    {
+        engine.stop();
+        transport.setPlayhead (playhead);
+    });
+
+    const console::EditorRef panel { console::EditorKind::channelFreeze, 0 };
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 100, [&engine, &transport]
+    {
+        transport.setPlayhead (0);
+        engine.play();
+    } });
+    steps->push_back ({ 0, [&host, &ctx, &track, file = freezeFile (ctx), panel]
+    {
+        host.pressStripPrint (0);
+        ctx.expect (host.modalText() == kRollingAlert,
+                    "PRINT while rolling raised \"" + host.modalText() + "\", not the transport alert");
+        ctx.expect (! host.consoleEditorOpen (panel), "PRINT while rolling opened the freeze panel");
+        ctx.expect (! host.renderRunning() && host.hostedRenderCount() == 0, "PRINT while rolling started a render");
+        std::error_code missing;
+        ctx.expect (! track.frozen.load() && ! std::filesystem::exists (file, missing), "PRINT while rolling froze the track");
+        host.closeTopModal();
+        ctx.expect (host.modalStackEmpty(), "the transport alert did not close");
+    }, [&transport] { return transport.isPlaying(); }, "the transport did not roll", {}, kFreezeBoundMs });
+    steps->push_back ({ 0, [&engine] { engine.stop(); } });
+    steps->push_back ({ 0, [&ctx, &track]
+    { ctx.expect (! track.frozen.load(), "the track froze after the transport stopped"); },
+       [&transport] { return transport.isStopped(); }, "the transport did not stop", {}, kFreezeBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// A track's hardware insert panel closed as draining the modals or a session replace
+// closes it stops following the device manager there and then. The window that keeps
+// its view, and the view's controller, is deleted on a later turn of the loop, which at
+// quit comes after the device manager has gone.
+ScenarioResult runHardwareInsertCloseStopsFollowing (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.modalStackEmpty()) return ScenarioResult::skip ("requires no modal");
+    auto* strip = host.strip (0);
+    if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
+    auto& engine = ctx.engine();
+    auto& insert = ctx.session().track (0).hardwareInsert;
+    ctx.keep (engine.getChannelStrip (0).insertMode);
+    ctx.keep (insert.enabled);
+    keepStage (host, ctx);
+    ctx.cleanup ([&host] { drainModals (host); });
+    host.switchToStage (GuiHost::Stage::Recording);
+
+    auto& devices = engine.getDeviceManager();
+    const auto before = devices.changeListenerCount();
+    if (! strip->openHardwareInsert()) return ScenarioResult::fail ("the hardware insert panel did not open");
+    ctx.expect (devices.changeListenerCount() == before + 1, "the open hardware insert panel does not follow the devices");
+    host.closeTopModal();
+    ctx.expect (! strip->hardwareInsertOpen(), "the hardware insert panel stayed up");
+    ctx.expect (devices.changeListenerCount() == before, "the closed hardware insert panel still follows the devices");
+    return ctx.verdict();
    #endif
 }
 
@@ -746,6 +952,24 @@ const ScenarioRegistrar freezeRealPicks { Scenario {
     "gui.freeze_real_picks", { "gui", "mixer", "keyboard" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runFreezeRealPicks (host, ctx); }
+} };
+
+const ScenarioRegistrar freezeCloseMidRender { Scenario {
+    "gui.freeze_close_mid_render", { "gui", "mixer", "freeze" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runFreezeCloseMidRender (host, ctx); }
+} };
+
+const ScenarioRegistrar freezeRefusedWhileRolling { Scenario {
+    "gui.freeze_refused_while_rolling", { "gui", "mixer", "freeze", "transport" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runFreezeRefusedWhileRolling (host, ctx); }
+} };
+
+const ScenarioRegistrar hardwareInsertCloseStopsFollowing { Scenario {
+    "gui.hardware_insert_close_stops_following", { "gui", "mixer", "hardware" }, Needs::Engine | Needs::Gui,
+    {}, {}, 10000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runHardwareInsertCloseStopsFollowing (host, ctx); }
 } };
 
 const ScenarioRegistrar auxReturnRealInput { Scenario {

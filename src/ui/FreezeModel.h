@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 // A track freeze as its progress panel runs it: the render on its worker, what the
 // panel reads while it runs and once it stops, the commit, and where everything sits,
@@ -94,6 +95,46 @@ private:
     Phase shown = Phase::rendering;
     std::string titleText, statusText;
     float shownProgress = 0.0f;
+};
+
+// The freezes whose panel went before their render had been taken in: its child closed
+// by itself, or something closed it over a running render. Each one still running is
+// cancelled, and kept, still listed in hostedRenders, until its worker has stopped and
+// handed the engine back, so a quit, a save, an autosave, a session switch and a track
+// move wait for it as they did while the panel was up. A render that wrote its file
+// before the cancel landed still commits. It then goes on the message thread, which its
+// worker no longer waits on. Message thread only.
+class Retired final
+{
+public:
+    Retired();
+    // A kept render still running is cancelled and its worker joined here; every path
+    // that destroys the keeper waits for hostedRenders to finish first.
+    ~Retired();
+
+    Retired (const Retired&) = delete;
+    Retired& operator= (const Retired&) = delete;
+
+    // Cancels the render if it still runs, and takes it in if it has stopped; keeps it
+    // until it has been taken in.
+    void keep (std::shared_ptr<Controller> controller, std::unique_ptr<HostedRender> listing);
+    // Takes in the kept renders that have stopped and lets them go.
+    void poll();
+    // Calls poll twenty times a second on the message thread until none is kept.
+    void pollOnTimer();
+    // A render it keeps has not been let go yet, and may still own the engine.
+    bool stopping() const;
+
+private:
+    class Poller;
+    struct Kept
+    {
+        std::shared_ptr<Controller> controller;
+        std::unique_ptr<HostedRender> listing;
+    };
+
+    std::vector<Kept> kept;
+    std::unique_ptr<Poller> poller;
 };
 
 struct Rect
