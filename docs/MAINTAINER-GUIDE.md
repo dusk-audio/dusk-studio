@@ -135,7 +135,8 @@ That round-trip — **UI writes atom → audio reads atom → audio writes meter
 | Mastering phase analysis and live Mono | [src/dsp/PhaseAnalysisFeed.h](../src/dsp/PhaseAnalysisFeed.h), [src/dsp/PhaseAnalyzer.cpp](../src/dsp/PhaseAnalyzer.cpp), [src/ui/MasteringView.cpp](../src/ui/MasteringView.cpp), [src/ui/imgui/MasteringPhaseView.cpp](../src/ui/imgui/MasteringPhaseView.cpp) |
 | What gets saved/loaded | [src/session/Session.h](../src/session/Session.h) (the data) + [src/session/SessionSerializer.cpp](../src/session/SessionSerializer.cpp) (the JSON) |
 | A mixer strip's look or controls | [src/ui/console/](../src/ui/console/): `ChannelStripView`, `BusStripView`, `MasterStripView` and their sections, laid out by `StripLayout` |
-| A channel's insert slot, plug-in editor hosting, or its I/O, hardware insert and freeze dialogs | [src/ui/ChannelStripComponent.cpp](../src/ui/ChannelStripComponent.cpp), an invisible JUCE residue the console reaches through [src/ui/console/InsertHosting.h](../src/ui/console/InsertHosting.h) |
+| A channel's insert slot or plug-in editor hosting | [src/ui/ChannelStripComponent.cpp](../src/ui/ChannelStripComponent.cpp), an invisible JUCE residue the console reaches through [src/ui/console/InsertHosting.h](../src/ui/console/InsertHosting.h) |
+| A channel's input settings, hardware insert panel or freeze panel | [src/ui/console/IoPanel.cpp](../src/ui/console/IoPanel.cpp), [src/ui/console/HardwareInsertDialog.cpp](../src/ui/console/HardwareInsertDialog.cpp), [src/ui/console/FreezePanel.cpp](../src/ui/console/FreezePanel.cpp), each hosted by [src/ui/console/PanelDialog.cpp](../src/ui/console/PanelDialog.cpp) |
 | The overall window layout / view switching | [src/ui/MainComponent.cpp](../src/ui/MainComponent.cpp) |
 | The arrangement / timeline / regions | [src/ui/TapeStrip.cpp](../src/ui/TapeStrip.cpp) |
 | The MIDI piano-roll editor | [src/ui/imgui/PianoRollView.cpp](../src/ui/imgui/PianoRollView.cpp) (native view) + [src/ui/PianoRollEdit.cpp](../src/ui/PianoRollEdit.cpp) (edit logic) |
@@ -160,6 +161,7 @@ DuskStudioApp (JUCE app)              src/DuskStudioApp.cpp
               ├── Session   session   ← the data model (plain object, owns all state)
               ├── AudioEngine engine{session}  ← takes a reference to the session
               ├── ConsoleView         → native DAF console (ConsoleSurface), ModuleEditors, StripActions,
+              │                         IoPanel, HardwareInsertDialog, FreezePanel,
               │                         24× hidden ChannelStripComponent (insert residue, via InsertHosting)
               ├── AuxView             → 4× AuxLaneComponent
               ├── MasteringView

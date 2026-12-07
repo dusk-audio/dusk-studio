@@ -693,11 +693,13 @@ fallback, and the app needs the native UI to build. `BusComponent`,
 `MasterStripComponent`, `AnalogVuMeter`, `CompMeterStrip`, `SplitModuleButton`
 and `CompBypassLed` are deleted. `ChannelStripComponent` is a hidden JUCE
 residue per track, reached through the JUCE-free `console/InsertHosting.h`: the
-insert slot and loaders, plug-in editor hosting, the multisample editor, and the
-input settings, hardware insert and freeze dialogs, which stay in their
-`EmbeddedModal` stand-ins until H6/G5 (option B). It and `AuxLaneComponent`'s
+insert slot and loaders, plug-in editor hosting and the multisample editor. The
+input settings, hardware insert and freeze dialogs left it (option A). They are
+JUCE-free console classes, `console/IoPanel`, `console/HardwareInsertDialog` and
+`console/FreezePanel`, each a native `DuskPanelWindow` hosted by
+`console/PanelDialog` under the console's dim. It and `AuxLaneComponent`'s
 editor well leave the allowlist at H6/G5. The gate stood at 135 files and 4,636
-uses after C2.
+uses after C2, and at 135 files and 4,617 uses once the dialogs moved.
 
 The preparation that came before it: PRs #511-#513 removed
 unused master/bus metering, channel drawing helpers and obsolete console layout

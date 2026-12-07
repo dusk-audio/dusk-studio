@@ -938,8 +938,8 @@ Dusk Studio/
 │   └── ui/
 │       ├── DuskStudioLookAndFeel.h/cpp  # Dark console aesthetic
 │       ├── ConsoleView.h/cpp             # Hosts the native console window
-│       ├── console/                      # The console, a native DAF view: channel, bus and master strips
-│       ├── ChannelStripComponent.h/cpp   # Hidden per-track insert residue (slot, plug-in editors, dialogs)
+│       ├── console/                      # The console, a native DAF view: strips, editors and strip dialogs
+│       ├── ChannelStripComponent.h/cpp   # Hidden per-track insert residue (slot, plug-in editors)
 │       ├── TapeStrip.h/cpp               # Arrangement / timeline view
 │       ├── MarkerLane.h/cpp              # Marker display + interaction
 │       ├── TransportBar.h/cpp            # Transport controls + BPM + position

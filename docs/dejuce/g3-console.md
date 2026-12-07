@@ -40,14 +40,43 @@ reasoning; where it says the JUCE strips still do something, this section wins.
   `console/StripActions` handles ARM and its refusal alerts, track colour and
   clone. Item 2005 (MIDI Learn on the insert menu) is the console's own learn
   menu.
-- **Residue (9.2 widened, option B).** `ChannelStripComponent` is an invisible
-  JUCE child per track that keeps the insert slot and its loaders, plug-in
-  editor hosting for every format with the peer-recreation reopen, the
-  multisample editor, and three dialogs: the input settings, the hardware
-  insert panel and freeze. Those three stay hosted in JUCE's `EmbeddedModal`
-  stand-in for 0.18 and leave with `EmbeddedModal` at H6/G5. Its 30 Hz timer
-  keeps its order: crash cleanup, editor close, reopen, then the MIDI activity
-  lamp.
+- **Residue (9.2, option A).** `ChannelStripComponent` is an invisible JUCE
+  child per track that keeps only the insert slot and its loaders, plug-in
+  editor hosting for every format with the peer-recreation reopen, and the
+  multisample editor. Its 30 Hz timer keeps its order: crash cleanup, editor
+  close, then the reopen.
+- **Strip dialogs (option A).** The input settings, the hardware insert panel
+  and the freeze panel left the residue and its `EmbeddedModal` stand-ins. Each
+  is a JUCE-free console class over `console/PanelDialog`, which hosts one
+  native `DuskPanelWindow` under the console's dim: `console/IoPanel`,
+  `console/HardwareInsertDialog` and `console/FreezePanel`. `ConsoleEditors`
+  opens them as the editor kinds `channelInput`, `channelHardwareInsert` and
+  `channelFreeze`, one up at a time with the module editors. What the modal
+  stack gave them, they now get from the console:
+  - **Lists.** A box drops its list through the shell's native menus, placed
+    from the panel's geometry. `DropListLatch` keeps the X11 rule that a press
+    landing just after the window's own watch closed a list does not open it
+    again.
+  - **Modal behaviour.** A dialog uses the dialog shell keys. A modal opening
+    over it, or a stage change, leaves it up (`ConsoleEditors::closeForModal`),
+    and it steps aside while the modal covers the window, following the console
+    surface proxy. A new session closes it. A press outside closes the input
+    settings, and keeps the hardware insert's changes as Done does. Escape
+    closes the input settings and cancels the hardware insert through
+    `EditorBackend::cancel`. The freeze panel ends only on its own button.
+  - **Accessibility.** Each window's bridge carries the dialog's title and
+    scale, with the same action handlers as before.
+  - **Renders.** The freeze panel owns its `freeze::Controller` and lists it in
+    `hostedRenders`, so a quit, a session switch, a save, an autosave or a track
+    move sees the running freeze as it saw one in the modal stack. Closing the
+    panel cancels the render and joins its worker on the message thread.
+
+  The engine's freeze API takes `std::filesystem::path` and `std::string`, and
+  `Track::midiInputIdentifier` and `midiOutputIdentifier` are `std::string`.
+  `AudioEngine::commitFreeze` still builds the JUCE `File` that
+  `AudioRegion::file` holds. After A3 (2db91ccb) the gate reports 135 files and
+  4,617 uses; `ChannelStripComponent` is listed at 62 + 15 and `ConsoleView` at
+  2 + 1.
 - **C2.** `BusComponent`, `MasterStripComponent`, `AnalogVuMeter`,
   `CompMeterStrip`, `SplitModuleButton.h`, `CompBypassLed.h` and
   `imgui/ChannelEqLegend.h` are deleted, with everything the channel strip
@@ -874,16 +903,16 @@ parallel, each chunk in its own files.
 
 ### 9.2 Residue
 
-`ChannelStripComponent` becomes an invisible JUCE child per track that keeps
-only the insert loaders, third-party and JUCE plug-in editor hosting, and the
+`ChannelStripComponent` is an invisible JUCE child per track that keeps only
+the insert loaders, third-party and JUCE plug-in editor hosting, and the
 multisample editor. `AuxLaneComponent` keeps the editor well. Both leave the
 allowlist at H6/G5, not in G3.
 
-As landed in R1 (option B), the residue also keeps the input settings, hardware
-insert and freeze dialogs in their `EmbeddedModal` stand-ins. They depend on
-its drop list, its place on the modal stack and its accessibility handler, and
-freeze's dialog owns the render worker's lifetime. They leave with
-`EmbeddedModal` at H6/G5. The console reaches the residue only through
+R1 first landed with option B, which left the input settings, hardware insert
+and freeze dialogs in the residue's `EmbeddedModal` stand-ins. Option A then
+moved them into the console (A1 to A3): `console/IoPanel`,
+`console/HardwareInsertDialog` and `console/FreezePanel`, each over
+`console/PanelDialog`. The console reaches the residue only through
 `console/InsertHosting.h`.
 
 ### 9.3 What leaves the allowlist
