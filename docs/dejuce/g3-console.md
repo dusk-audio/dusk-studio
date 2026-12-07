@@ -14,6 +14,49 @@ chunk's row in section 8, then the files that row names.
 Source references name functions and blocks rather than line numbers, which
 drift with every edit. Counts and sizes are as of commit f2b44092.
 
+## Status
+
+R1, C1 and C2 have landed on the 0.18 milestone branch. The DAF console is the
+only console. The rest of this spec is the plan as it was written, kept for its
+reasoning; where it says the JUCE strips still do something, this section wins.
+
+- **C1.** Every build with the native UI shows the DAF console, and
+  `DUSKSTUDIO_NATIVE_CONSOLE` is gone from the app, the GUI cases and the
+  regression scripts. There is no JUCE fallback: when the console's window
+  cannot open, or closes by itself on a parent that is still there, the console
+  logs why and raises a "Console unavailable" alert once per parent. It tries
+  the same parent again after its area is resized, at most once a second
+  through a drag and once more after the drag ends. An app tree needs DAF and
+  `DUSKSTUDIO_ENABLE_NATIVE_UI=ON`; configure stops with an error that names
+  the fix (D8). A tree configured with `DUSKSTUDIO_BUILD_TESTS=ON` may turn the
+  native UI off, and leaves the `DuskStudio` target out of its default build.
+  `ConsoleView.cpp` refuses to compile without the native UI. The three-platform
+  prepush and Marc's manual pass are the release gate and are not recorded here.
+- **R1.** `console/InsertHosting.h` is the JUCE-free interface through which the
+  console, the GUI harness and the screenshot run reach one track's insert.
+  `console/ModuleEditors` opens the channel EQ, COMP and built-in unit editors,
+  the SFZ Manager, the bus compressor and the master Tube EQ, compressor and
+  tape editors. The bus EQ is the console's own panel (`imgui/BusEqView`).
+  `console/StripActions` handles ARM and its refusal alerts, track colour and
+  clone. Item 2005 (MIDI Learn on the insert menu) is the console's own learn
+  menu.
+- **Residue (9.2 widened, option B).** `ChannelStripComponent` is an invisible
+  JUCE child per track that keeps the insert slot and its loaders, plug-in
+  editor hosting for every format with the peer-recreation reopen, the
+  multisample editor, and three dialogs: the input settings, the hardware
+  insert panel and freeze. Those three stay hosted in JUCE's `EmbeddedModal`
+  stand-in for 0.18 and leave with `EmbeddedModal` at H6/G5. Its 30 Hz timer
+  keeps its order: crash cleanup, editor close, reopen, then the MIDI activity
+  lamp.
+- **C2.** `BusComponent`, `MasterStripComponent`, `AnalogVuMeter`,
+  `CompMeterStrip`, `SplitModuleButton.h`, `CompBypassLed.h` and
+  `imgui/ChannelEqLegend.h` are deleted, with everything the channel strip
+  drew. `ConsoleView` lost its JUCE-console branches and the focus ring it
+  painted over the JUCE strips. The hidden JUCE in `ChannelStripComponent`,
+  `ScreenshotCapture` and `GuiScenarios.cpp` is spelled out and counted. At
+  e064550e the gate reports 135 files and 4,636 uses; `ChannelStripComponent`
+  is listed at 67 + 15 and `ConsoleView` at 2 + 1.
+
 ## 1. Decisions
 
 Marc decided these on 2026-12-04. They override anything older in
@@ -478,10 +521,9 @@ The contract a section keeps:
   editor's dim (never under 0.82) and takes no input, and a press on it closes
   the editor. The bus EQ is the console's own panel (`imgui/BusEqView`), which
   `ConsoleView` hosts as it does the AUX sends panel, so Escape, a modal and a
-  new session close it like the other native editors; the JUCE bus EQ, which
-  only the JUCE strips open, still takes its own Escape. The other editors are
-  still opened by the hidden JUCE strips, through `ConsoleView`; R1 moves them
-  behind the same calls.
+  new session close it like the other native editors. Since R1 the other
+  editors open from `console/ModuleEditors`, which `ConsoleView` owns, behind
+  the same calls.
 - **Borrowed features.** A section that needs something still on the JUCE
   strip (an editor, a picker, a value text from the engine) adds a field to
   `StripServices`, which the host fills; the view never calls into JUCE.
@@ -700,8 +742,9 @@ cites the cases as evidence.
 
 ### 7.3 Two paths until cutover
 
-`DUSKSTUDIO_NATIVE_CONSOLE=1` selects the native console, and the harness
-dispatches on it. The GUI suite runs in both modes through
+Until C1, `DUSKSTUDIO_NATIVE_CONSOLE=1` selected the native console and the
+harness dispatched on it. Since C1 there is one path: the harness drives the
+native console only, and the GUI suite runs through
 `scripts/regress.sh --gui-scenarios`, on a private Xvfb only, never on a live
 desktop session.
 
@@ -735,7 +778,8 @@ Reports state which checks used injected input and which used real input.
 ## 8. Chunks
 
 Each chunk touches at most 5 primary files, plus CMake lines, the allowlist and
-docs. Everything stays behind `DUSKSTUDIO_NATIVE_CONSOLE` until cutover.
+docs. Everything stayed behind `DUSKSTUDIO_NATIVE_CONSOLE` until cutover (C1),
+which removed the flag.
 
 ### 8.1 Wave 0, serial
 
@@ -834,6 +878,13 @@ parallel, each chunk in its own files.
 only the insert loaders, third-party and JUCE plug-in editor hosting, and the
 multisample editor. `AuxLaneComponent` keeps the editor well. Both leave the
 allowlist at H6/G5, not in G3.
+
+As landed in R1 (option B), the residue also keeps the input settings, hardware
+insert and freeze dialogs in their `EmbeddedModal` stand-ins. They depend on
+its drop list, its place on the modal stack and its accessibility handler, and
+freeze's dialog owns the render worker's lifetime. They leave with
+`EmbeddedModal` at H6/G5. The console reaches the residue only through
+`console/InsertHosting.h`.
 
 ### 9.3 What leaves the allowlist
 

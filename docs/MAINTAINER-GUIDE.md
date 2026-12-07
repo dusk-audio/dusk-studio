@@ -73,9 +73,9 @@ You do not need all of JUCE. You need these pieces, in roughly this order:
 
 | JUCE concept | Why it matters here | Where to see it in this repo |
 |---|---|---|
-| `Component`, `paint()`, `resized()` | Every UI widget is a `Component`. Layout is manual in `resized()`. | [src/ui/ChannelStripComponent.cpp](../src/ui/ChannelStripComponent.cpp) |
-| `Timer` / `timerCallback()` | UI polls the engine ~30 Hz for meters; nothing pushes. | `ChannelStripComponent::timerCallback()` |
-| `Slider`, `Button`, `Label`, `ComboBox` + `onValueChange` lambdas | How controls send values to the engine. | fader wiring in `ChannelStripComponent.cpp` (~line 759) |
+| `Component`, `paint()`, `resized()` | Every JUCE UI widget is a `Component`. Layout is manual in `resized()`. The console is not one: it is a native DAF view (Part 2). | [src/ui/TransportBar.cpp](../src/ui/TransportBar.cpp) |
+| `Timer` / `timerCallback()` | UI polls the engine ~30 Hz for meters; nothing pushes. New code uses `dusk::Timer`, which has the same shape. | `TransportBar::timerCallback()`, `console::ConsoleController::tick()` |
+| `Slider`, `Button`, `Label`, `ComboBox` + `onValueChange` / `onClick` lambdas | How the remaining JUCE controls send values to the engine. | button wiring in [src/ui/AuxLaneComponent.cpp](../src/ui/AuxLaneComponent.cpp) and [src/ui/TransportBar.cpp](../src/ui/TransportBar.cpp) |
 | `LookAndFeel` | All custom drawing (faders, knobs, VU) routes through here. | [src/ui/DuskStudioLookAndFeel.h](../src/ui/DuskStudioLookAndFeel.h) |
 | `AudioDeviceManager` + `AudioIODeviceCallback` | The audio entry point. | [src/engine/AudioEngine.cpp](../src/engine/AudioEngine.cpp) |
 | `AudioBuffer<float>`, `dsp::ProcessSpec`, `dsp::IIR`, `dsp::Oversampling` | The DSP vocabulary. | [src/dsp/](../src/dsp/) |
@@ -98,11 +98,11 @@ Read Part 3's thread table until you can recite it. Then read the actual callbac
 
 When you can do this from memory, you can maintain the app. Trace a fader move:
 
-1. User drags the channel fader → `Slider::onValueChange` lambda fires (message thread) → `track.strip.faderDb.store(db, relaxed)` writes an atomic in the `Session`.
+1. User drags the channel fader → the native console's `ChannelStripView` sends the control to `console::ConsoleController` (message thread) → `track.strip.faderDb.store(db, relaxed)` writes an atomic in the `Session`.
 2. Next audio block: `AudioEngine::audioDeviceIOCallback` runs (audio thread). For that track it calls `ChannelStrip::processAndAccumulate(...)`.
 3. `ChannelStrip` reads `faderDb` (lock-free), feeds a `SmoothedValue` (so the change ramps over ~20 ms, no click), applies gain, accumulates into the master mix buffer.
 4. The master mix is copied to the device output; the strip writes a peak value into a meter atom.
-5. `ChannelStripComponent::timerCallback` (message thread, 30 Hz) reads the meter atom and repaints the meter.
+5. `console::ConsoleController::tick` (message thread, 30 Hz) samples the meter atom into `ConsoleModel`, and the console draws the meter on its next frame.
 
 That round-trip — **UI writes atom → audio reads atom → audio writes meter atom → UI reads meter atom** — is the entire nervous system of the app. Every feature is a variation on it.
 
@@ -134,7 +134,8 @@ That round-trip — **UI writes atom → audio reads atom → audio writes meter
 | The mastering chain (EQ/comp/limiter/LUFS) | [src/dsp/MasteringChain.cpp](../src/dsp/MasteringChain.cpp), [src/dsp/BrickwallLimiter.cpp](../src/dsp/BrickwallLimiter.cpp) |
 | Mastering phase analysis and live Mono | [src/dsp/PhaseAnalysisFeed.h](../src/dsp/PhaseAnalysisFeed.h), [src/dsp/PhaseAnalyzer.cpp](../src/dsp/PhaseAnalyzer.cpp), [src/ui/MasteringView.cpp](../src/ui/MasteringView.cpp), [src/ui/imgui/MasteringPhaseView.cpp](../src/ui/imgui/MasteringPhaseView.cpp) |
 | What gets saved/loaded | [src/session/Session.h](../src/session/Session.h) (the data) + [src/session/SessionSerializer.cpp](../src/session/SessionSerializer.cpp) (the JSON) |
-| A mixer strip's look or controls | [src/ui/ChannelStripComponent.cpp](../src/ui/ChannelStripComponent.cpp) (5000 lines — the biggest file) |
+| A mixer strip's look or controls | [src/ui/console/](../src/ui/console/): `ChannelStripView`, `BusStripView`, `MasterStripView` and their sections, laid out by `StripLayout` |
+| A channel's insert slot, plug-in editor hosting, or its I/O, hardware insert and freeze dialogs | [src/ui/ChannelStripComponent.cpp](../src/ui/ChannelStripComponent.cpp), an invisible JUCE residue the console reaches through [src/ui/console/InsertHosting.h](../src/ui/console/InsertHosting.h) |
 | The overall window layout / view switching | [src/ui/MainComponent.cpp](../src/ui/MainComponent.cpp) |
 | The arrangement / timeline / regions | [src/ui/TapeStrip.cpp](../src/ui/TapeStrip.cpp) |
 | The MIDI piano-roll editor | [src/ui/imgui/PianoRollView.cpp](../src/ui/imgui/PianoRollView.cpp) (native view) + [src/ui/PianoRollEdit.cpp](../src/ui/PianoRollEdit.cpp) (edit logic) |
@@ -145,7 +146,7 @@ That round-trip — **UI writes atom → audio reads atom → audio writes meter
 | Plugin loading / scanning / crash isolation | [src/engine/PluginManager.cpp](../src/engine/PluginManager.cpp), [src/engine/PluginSlot.cpp](../src/engine/PluginSlot.cpp), [src/engine/ipc/](../src/engine/ipc/) |
 | MCU / Mackie control surface | [src/engine/McuController.cpp](../src/engine/McuController.cpp), [src/engine/McuReceiver.cpp](../src/engine/McuReceiver.cpp) |
 | MIDI clock / MTC sync | [src/engine/Midi*Emitter.cpp / Midi*Receiver.cpp](../src/engine/) |
-| Custom fader/knob/VU drawing | [src/ui/DuskStudioLookAndFeel.h](../src/ui/DuskStudioLookAndFeel.h), [src/ui/AnalogVuMeter.cpp](../src/ui/AnalogVuMeter.cpp), [src/ui/SteppedKnob.h](../src/ui/SteppedKnob.h) |
+| Custom fader/knob/VU drawing | The console's own: [src/ui/console/VuNeedle.h](../src/ui/console/VuNeedle.h), [src/ui/console/CompFacePalette.h](../src/ui/console/CompFacePalette.h) and DAF's DuskWidgets. The remaining JUCE views: [src/ui/DuskStudioLookAndFeel.h](../src/ui/DuskStudioLookAndFeel.h) |
 | In-window modal dialogs | [src/ui/EmbeddedModal.h](../src/ui/EmbeddedModal.h) |
 | App startup / lifecycle | [src/Main.cpp](../src/Main.cpp), [src/DuskStudioApp.cpp](../src/DuskStudioApp.cpp) |
 | Build / dependency discovery | [CMakeLists.txt](../CMakeLists.txt) |
@@ -158,7 +159,8 @@ DuskStudioApp (JUCE app)              src/DuskStudioApp.cpp
         └── MainComponent             src/ui/MainComponent.cpp
               ├── Session   session   ← the data model (plain object, owns all state)
               ├── AudioEngine engine{session}  ← takes a reference to the session
-              ├── ConsoleView         → 24× ChannelStripComponent, 4× BusComponent, 1× MasterStripComponent
+              ├── ConsoleView         → native DAF console (ConsoleSurface), ModuleEditors, StripActions,
+              │                         24× hidden ChannelStripComponent (insert residue, via InsertHosting)
               ├── AuxView             → 4× AuxLaneComponent
               ├── MasteringView
               ├── TransportBar

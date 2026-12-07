@@ -22,13 +22,11 @@ Dusk Studio registers with GNOME Software / KDE Discover and double-clicking
 
 - A Release build in `build-linux/` with both the `DuskStudio` and
   `dusk-studio-plugin-host` artefacts present.
-- The DAF stack discoverable at configure time — a `../DAF` checkout with
-  its in-tree `widgets/` kit, or `-DDAF_PATH=/path/to/DAF`. Without it,
-  the native notepad is compiled out of the binary you are about to
-  ship, announced by nothing louder than a
-  `Native UI: DAF / DAF widgets not found - disabled` line in the
-  configure log. Clone instructions and the pinned revisions are in
-  `docs/BUILDING-LINUX.md` under "The native notepad".
+- The DAF stack discoverable at configure time: a `../DAF` checkout with
+  its in-tree `widgets/` kit, or `-DDAF_PATH=/path/to/DAF`. The console
+  is a native DAF view, so an app tree cannot build without it: configure
+  stops with an error that names the fix. Clone instructions and the
+  pinned revision are in `docs/BUILDING-LINUX.md`.
 - The committed 256×256 icon at `packaging/DuskStudio.png` — the size the
   desktop entry's `Icon=DuskStudio` key resolves. Edit the master
   `assets/ds-icon.png` and you must regenerate it by hand with
@@ -42,13 +40,12 @@ Done outside CMake by `scripts/package-tarball.sh`, which stages the program
 directory, copies the integration assets, and packs everything with `tar`. Run
 from a clean Ubuntu 22.04 build.
 
-Configure into a fresh `build-linux/`. `DUSKSTUDIO_ENABLE_NATIVE_UI` is a
-cached option: a directory first configured without the DAF checkouts keeps the
-native UI off after you clone them, and drops its STATUS line too, so a release
-built in a reused directory can ship without any of the native views - notepad,
-startup dialog, compressor editor, virtual keyboard - and without saying so.
-Pass it explicitly below: for a release the silent downgrade is the failure
-worth converting into a configure error, which is what naming it ON does.
+Configure into a fresh `build-linux/`. The native UI is not optional for the
+app: configuring it with `-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF`, or without a DAF
+checkout, is a configure error. Only a tree configured with
+`-DDUSKSTUDIO_BUILD_TESTS=ON` may turn it off, and that tree leaves the
+`DuskStudio` target out of its default build, so never package from one. Naming
+the option ON below keeps a reused directory from carrying an old OFF.
 
 ```bash
 # 1. Build Dusk Studio as usual.

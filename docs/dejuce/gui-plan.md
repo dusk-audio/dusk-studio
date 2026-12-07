@@ -385,7 +385,9 @@ Detail on the ones that change the plan:
   exposure; the G3 cutover waits for implementation, parity and desktop checks. The
   [accessibility plan](accessibility-plan.md) records the source inventory,
   the distinction between current semantics and new Linux AT-SPI support, and
-  the first native control slice. The framework/ImGui bridge is still unbuilt.
+  the first native control slice. The bridge is now AccessKit over
+  `ConsoleSemantics`, built in G3 (decision D1 in
+  [g3-console.md](g3-console.md)).
 - **Headless automation (10).** The backend hard-fails without a compositor and
   has no screenshot hook. This is workable and already solved twice over: run
   under a private headless `mutter` as this gate did, and let the application
@@ -679,11 +681,23 @@ application reads its own steady frame back as a PPM and
 
 ### G3 — The console
 
-**Under way for milestone 0.18, per [g3-console.md](g3-console.md).** That spec
+**Cut over for milestone 0.18, per [g3-console.md](g3-console.md).** That spec
 is the execution plan for this phase: the architecture, the feature inventory,
 accessibility, the scenario harness migration, the chunk order and lanes, the
 gate rules and the verification bar, with Marc's decisions of 2026-12-04. Where
-this section and that spec disagree, the spec wins.
+this section and that spec disagree, the spec wins; its Status section says
+what has landed.
+
+R1, C1 and C2 have landed. The DAF console is the only console, with no JUCE
+fallback, and the app needs the native UI to build. `BusComponent`,
+`MasterStripComponent`, `AnalogVuMeter`, `CompMeterStrip`, `SplitModuleButton`
+and `CompBypassLed` are deleted. `ChannelStripComponent` is a hidden JUCE
+residue per track, reached through the JUCE-free `console/InsertHosting.h`: the
+insert slot and loaders, plug-in editor hosting, the multisample editor, and the
+input settings, hardware insert and freeze dialogs, which stay in their
+`EmbeddedModal` stand-ins until H6/G5 (option B). It and `AuxLaneComponent`'s
+editor well leave the allowlist at H6/G5. The gate stood at 135 files and 4,636
+uses after C2.
 
 The preparation that came before it: PRs #511-#513 removed
 unused master/bus metering, channel drawing helpers and obsolete console layout
@@ -721,9 +735,9 @@ area; the AUX stage keeps a JUCE editor well between two native columns until
 H6/G5. The 24-strip CPU prerequisite is satisfied by G1's baked domes and
 30 Hz idle redraw (§2.2); draw-list caching was not needed for that budget.
 
-Owns: about 19,400 lines of console code today. The JUCE console is deleted in
-0.18 after Marc's manual pass on the native one. Verify: the budgets and checks
-in the spec's verification bar.
+Owned about 19,400 lines of console code at the start. The JUCE console is
+deleted in 0.18 (C2). Verify: the budgets and checks in the spec's verification
+bar.
 
 ### G4 — The arrangement
 
@@ -813,8 +827,8 @@ Owed to Marc's bench, and not inferable from this gate:
   needs, but neither has been built. If the shell's portability is in question
   before G5, build `dusk-gui-spike` on both.
 - **Accessibility bridge parity and desktop checks** (§3, row 9). The bridge
-  decision is made; implementation and screen-reader verification still gate the
-  G3 cutover.
+  decision is made and the G3 cutover has landed; hands-on screen-reader
+  verification on the three platforms is still owed.
 
 ## 7. Naming
 

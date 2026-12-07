@@ -11,8 +11,9 @@
 #
 # Runs the app on an ISOLATED Xvfb display (X11 backend), NOT your live
 # session — the harness drives heavy stage switches + modal teardown that can
-# crash a real Wayland compositor. createComponentSnapshot is software raster,
-# so no GPU / Wayland surface is needed.
+# crash a real Wayland compositor. The JUCE views snapshot in software and the
+# console and other native views draw through Mesa's software GL on the Xvfb
+# display, so no GPU / Wayland surface is needed.
 #
 # Requires: Xvfb  (openSUSE: sudo zypper install xorg-x11-server-Xvfb)
 #           ImageMagick and PipeWire, for native captures and a private null graph

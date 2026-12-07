@@ -191,7 +191,8 @@ platform.
 
 ## Status, 2026-12-05: the native console
 
-Under `DUSKSTUDIO_NATIVE_CONSOLE=1` the console's window publishes
+The console's window (the only console since the G3 cutover; until then it
+needed `DUSKSTUDIO_NATIVE_CONSOLE=1`) publishes
 `ConsoleSemantics` through its bridge
 ([ConsoleAccessibility](../../src/ui/console/ConsoleAccessibility.h)):
 

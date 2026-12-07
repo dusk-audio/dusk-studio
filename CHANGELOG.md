@@ -15,11 +15,6 @@ canonical source.
   moves leave the key level alone. Choices that would create a loop are
   unavailable. The **K** badge shows the source track, and **SC Listen** plays
   what the engaged compressor hears.
-- **DAF console preview.** Launch with `DUSKSTUDIO_NATIVE_CONSOLE=1` to use
-  the DAF channel, bus and master strips. Opto, FET and VCA have their own
-  faces, and buses and the master show the Bus face. The console scrolls
-  horizontally when the strips need more room and exposes its controls to
-  screen readers through AccessKit.
 - **Playing the piano roll keyboard.** Clicking a key on the keyboard at the
   left of the piano roll plays it on the region's track, at velocity 100 and
   on the channel the status bar shows. Holding the button sustains the note,
@@ -89,6 +84,13 @@ canonical source.
   readouts, target picker and export menu use the same UI framework as the
   processing panels. Lists stay over the panels and close together when a
   press lands outside them.
+- **The console draws in DAF.** The channel, bus and master strips are one
+  DAF view, and the old console is gone. Opto, FET and VCA have their own
+  faces, and buses and the master show the Bus face. The console scrolls
+  horizontally when the strips need more room and exposes its controls to
+  screen readers through AccessKit. If its window cannot open, Dusk Studio
+  says so once with **Console unavailable** and tries again when you resize
+  the window. Building the app now needs DAF and the native UI.
 - **VST3 uses Dusk Studio's own host.** Opening an older session migrates VST3
   inserts and their saved component and controller state, on tracks and on
   AUX lanes. **Browse file...** opens VST3 plug-ins in the same host. A slot

@@ -125,7 +125,8 @@ On disk, not referenced: the harness still writes this figure, and no
 ## Compact-mode strips (captured, not yet referenced by `MANUAL.md`)
 
 The harness collapses the channel, bus, and master strips into compact mode
-(EQ / COMP — plus TAPE / AUX — become split buttons) and snapshots each. Each
+(EQ / COMP, plus TAPE / AUX, become split buttons) and crops each from the
+console's frame readback. Each
 split button keeps the two hitboxes of the full headers — the status box toggles
 bypass, the label opens the editor, and a right-click anywhere opens the section
 menu; these figures document that collapsed presentation.

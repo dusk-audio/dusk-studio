@@ -937,10 +937,9 @@ Dusk Studio/
 │   │
 │   └── ui/
 │       ├── DuskStudioLookAndFeel.h/cpp  # Dark console aesthetic
-│       ├── ConsoleView.h/cpp             # The mixer (16 ch + 4 aux + master)
-│       ├── ChannelStripComponent.h/cpp   # Single channel strip widget
-│       ├── AuxBusComponent.h/cpp         # Aux bus strip widget
-│       ├── MasterBusComponent.h/cpp      # Master strip widget
+│       ├── ConsoleView.h/cpp             # Hosts the native console window
+│       ├── console/                      # The console, a native DAF view: channel, bus and master strips
+│       ├── ChannelStripComponent.h/cpp   # Hidden per-track insert residue (slot, plug-in editors, dialogs)
 │       ├── TapeStrip.h/cpp               # Arrangement / timeline view
 │       ├── MarkerLane.h/cpp              # Marker display + interaction
 │       ├── TransportBar.h/cpp            # Transport controls + BPM + position
@@ -1093,4 +1092,4 @@ The reusable DSP cores live in a new subfolder of the existing Dusk Audio plugin
 * **Buffer sizes**: 64, 128, 256, 512, 1024, 2048. Default 256.
 * **File format**: WAV for audio, JSON for session (including inline MIDI data).
 * **Threading**: real-time audio thread (JUCE callback), disk I/O thread (`TimeSliceThread`), UI thread (JUCE message thread). Lock-free communication between audio and disk threads via `AbstractFifo`.
-* **Dependencies**: JUCE only. No other libraries. All DSP is internal.
+* **Dependencies**: JUCE, and DAF for the native UI. The console is a native DAF view, so the app does not build without DAF and the native UI (`DUSKSTUDIO_ENABLE_NATIVE_UI`); only a tests-only tree may turn it off. All DSP is internal.

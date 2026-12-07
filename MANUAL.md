@@ -201,11 +201,11 @@ In compact mode (window narrower than 1850 px) labels shorten: `TIMELINE` become
 | 13  | Mute / Solo / Phase | M (red), S (blue), Ø (yellow). Solo is solo-in-place and additive.                                          |
 | 14  | Bus assigns         | Right-click the fader area for the bus menu.                                                                |
 | 15  | Meters              | Level meter (right of the fader): pre-fader input while monitoring (IN), post-fader output on playback. GR meter with the threshold handle (right of the level meter). |
-| 16  | Fader group         | Right-click the strip → **Fader group…** to join one of 8 groups. A coloured **G1…G8** chip appears in the name row.  |
+| 16  | Fader group         | Right-click the strip → **Fader group...** to join one of 8 groups. A coloured **G1…G8** chip appears in the name row.  |
 
 ### Fader groups
 
-Assign a strip to one of eight fader groups (right-click the strip → **Fader group…** → *Group 1–8*, or *None* to leave). Members of a group move together: dragging any member's fader — or moving it from a control surface or MIDI — shifts every other member by the same dB amount, so the group's relative balance is preserved. The lowest-numbered track in a group is the **master** and shows a filled chip; the rest show an outlined chip in the same colour. Moving tracks in the tape strip can make another member the lowest-numbered one, and so the master. Groups link the **fader only** — mute, solo, and pan stay per-track — and a group can span banks and buses. Group membership is saved with the session.
+Assign a strip to one of eight fader groups (right-click the strip → **Fader group...** → *Group 1–8*, or *None* to leave). Members of a group move together: dragging any member's fader — or moving it from a control surface or MIDI — shifts every other member by the same dB amount, so the group's relative balance is preserved. The lowest-numbered track in a group is the **master** and shows a filled chip; the rest show an outlined chip in the same colour. Moving tracks in the tape strip can make another member the lowest-numbered one, and so the master. Groups link the **fader only** — mute, solo, and pan stay per-track — and a group can span banks and buses. Group membership is saved with the session.
 
 ## The channel strip — RECORDING stage
 
@@ -822,7 +822,7 @@ Sessions saved by earlier versions are converted when they open. Each filter kee
 
 ![The channel EQ editor — HPF, LPF, and four parametric bands.](docs/images/fx-01-eq.png)
 
-A four-band EQ with Digital and two British console types. Click the header's left status light to bypass or engage it. Click **EQ** to open the native Multi-Q 2 editor. Right-click the header for the EQ type, **Reset EQ**, and **Open editor…**. Pick a type just below the header. The light beside its name marks the selection. The three buttons stay available in narrow strips and shorten their labels to fit.
+A four-band EQ with Digital and two British console types. Click the header's left status light to bypass or engage it. Click **EQ** to open the native Multi-Q 2 editor. Right-click the header for the EQ type, **Reset EQ**, and **Open editor...**. Pick a type just below the header. The light beside its name marks the selection. The three buttons stay available in narrow strips and shorten their labels to fit.
 
 - **Digital** uses Multi-Q 2's Digital processing for the four shared bands and HP/LP. The frequency readouts give the filters' actual frequencies in Hz.
 - **E-Type** has the brown character and a slightly more aggressive midrange. This is the default.
@@ -919,7 +919,7 @@ The gain-reduction meter (the thin vertical bar beside the fader, right of the l
 In the MIXING stage the input block is replaced by four send knobs, one per aux lane. Each knob is colour-matched to its destination aux.
 
 - **Range**: **OFF**, then −59.9 to +6 dB. The bottom of the knob's travel, where it would read −60 dB, is OFF: the send is silent, its caption shows `−` and a screen reader reads `OFF`.
-- **Pre / post fader**: right-click the knob to toggle. Post-fader is the default. In compact mode, click the **AUX** button's left status light to bypass/restore all four sends without losing their levels, click the **AUX** label to open the editor, or right-click anywhere on it for the per-send pre/post toggles plus **Reset sends** and **Open AUX editor…**.
+- **Pre / post fader**: right-click the knob to toggle. Post-fader is the default. In compact mode, click the **AUX** button's left status light to bypass/restore all four sends without losing their levels, click the **AUX** label to open the editor, or right-click anywhere on it for the per-send pre/post toggles plus **Reset sends** and **Open AUX editor...**.
 
 Pre-fader sends are used for headphone cue mixes: the singer can hear their voice at the same level even when you pull their fader down. Post-fader sends are used for effects: when you pull the channel fader down, the reverb level falls with it.
 
@@ -1037,7 +1037,7 @@ The master tape is Dusk Audio's Tape Machine 2 plug-in, compiled into Dusk Studi
 
 - **Bypass / engage**: click the left status light to toggle the tape stage in or out of the signal path. The editor's **BYPASS** switch is the same switch.
 - **Strip controls**. Click **+** at the right of **TAPE** in the regular master strip to expand the controls. Click **-** to collapse them. Select **SWISS** or **AMERICAN** in the radio row above the left and right VUs. **INPUT** sets input drive and **OUTPUT** sets playback gain. Click the lock to link the gain knobs so turning either moves the other by the same amount in the opposite direction. Unlocking restores the independent output setting. The **SPEED (IPS)** dropdown selects tape speed. The Swiss deck shows **15\*** when it runs at 15 IPS with 3.75 IPS saved. Switch **AUTO BIAS** off to adjust the center **BIAS** dial by hand. Compact mode folds the controls away.
-- **Open the editor**: click the **TAPE** label, or right-click anywhere on the split button and choose **Open editor…**. The tape editor opens over a dimmed window. Its toolbar is labeled **MASTER** and holds the preset browser, bypass and advanced controls. The editor scales down to fit the window. Click outside it, click **TAPE** again or press **Escape** to dismiss it. It holds the machine (Swiss or American), tape speed and formulation, signal path, EQ standard and calibration, input drive, bias, high/low-pass filters, wow, flutter, noise and output level, **Auto cal**, the editor's **AUTO BIAS** (calibrates bias for the selected tape type and speed; disables the Bias knob), and **Auto comp**, its **GAIN LINK** (sets Output to the exact opposite of Input, so the gain added going in is taken off coming out; what the tape itself does to the level stays, so a loud source driven hard comes out lower as the tape compresses; overrides Output). The American deck adds its head width and its crosstalk, wow-and-flutter and transformer switches, and the **ADVANCED** page holds the repro-head EQ. Touching any control engages the tape stage.
+- **Open the editor**: click the **TAPE** label, or right-click anywhere on the split button and choose **Open editor...**. The tape editor opens over a dimmed window. Its toolbar is labeled **MASTER** and holds the preset browser, bypass and advanced controls. The editor scales down to fit the window. Click outside it, click **TAPE** again or press **Escape** to dismiss it. It holds the machine (Swiss or American), tape speed and formulation, signal path, EQ standard and calibration, input drive, bias, high/low-pass filters, wow, flutter, noise and output level, **Auto cal**, the editor's **AUTO BIAS** (calibrates bias for the selected tape type and speed; disables the Bias knob), and **Auto comp**, its **GAIN LINK** (sets Output to the exact opposite of Input, so the gain added going in is taken off coming out; what the tape itself does to the level stays, so a loud source driven hard comes out lower as the tape compresses; overrides Output). The American deck adds its head width and its crosstalk, wow-and-flutter and transformer switches, and the **ADVANCED** page holds the repro-head EQ. Touching any control engages the tape stage.
 - **Presets**: the editor's preset bar holds the plug-in's factory presets and any you save yourself. Every setting, a preset's included, is saved with the session.
 - **VU meters**. Both views show the left and right record level after **INPUT** gain. A sine reaching the tape at −12 dBFS peak reads 0 VU. The needles return to rest when the Master tape stage is bypassed.
 
@@ -1051,7 +1051,7 @@ Tape saturation is the right tool to glue a mix together. A light application th
 
 The program EQ uses the Multi-Q 2 Tube core. The regular master strip groups the low-frequency controls in the top row and the high-frequency controls in the row below. **HF BST** is paired with **+ FREQ** for high boost, and **HF CUT** is paired with **- FREQ** for high attenuation. Compact mode shows the EQ header. Click its status light to bypass or engage the EQ. Click **EQ** to open Multi-Q 2's Tube editor with the Program and Midrange modules, **HF Bandwidth**, and **Output** trim. Click **SHOW GRAPH** to open the response graph, which starts hidden each time the editor opens. The editor uses the same Program EQ settings as the strip.
 
-Right-click the EQ header for **Reset EQ** and **Open editor…**. **Reset EQ** leaves the status light as it is. In the experimental native console (`DUSKSTUDIO_NATIVE_CONSOLE=1`), **Reset EQ** and a double-click on a knob put the boost and cut amounts at 0 and the frequencies at 60 Hz, 8k and 10k, and **Reset EQ** also returns the Midrange module and **Output** to their defaults. There a right-click on **LF BOOST** or **HF BST** offers MIDI Learn, as it does on the fader.
+Right-click the EQ header for **Reset EQ** and **Open editor...**. **Reset EQ** puts the boost and cut amounts at 0 and the frequencies at 60 Hz, 8k and 10k, returns the Midrange module and **Output** to their defaults, and leaves the status light as it is. A double-click on a knob returns it to the same default. A right-click on **LF BOOST** or **HF BST** offers MIDI Learn, as it does on the fader.
 
 - **LF Boost** and **LF Atten**: a low shelf with separately controllable boost and cut. The classic boost-and-cut trick — boosting and cutting at the same low frequency — creates a notch above the boost band and a slight bass lift.
 - **LF Boost Freq**: 20, 30, 60, or 100 Hz.
@@ -1803,7 +1803,7 @@ In the MIXING stage, each channel's four send knobs appear where the input block
 - **Post-fader** (default): pulling the channel fader down also pulls the send level down. Use for effects (reverb, delay) so the wet level stays proportional to the dry.
 - **Pre-fader**: the send is independent of the channel fader. Use for cue mixes (you can mute the channel in the main mix while still sending it to the headphone aux).
 
-Right-click a send knob to toggle pre/post. In compact mode the aux sends collapse into a single **AUX** pill — right-click it for the same per-send pre/post toggles, plus **Reset sends** and **Open AUX editor…**.
+Right-click a send knob to toggle pre/post. In compact mode the aux sends collapse into a single **AUX** pill — right-click it for the same per-send pre/post toggles, plus **Reset sends** and **Open AUX editor...**.
 
 ## Bus routing
 
@@ -2903,7 +2903,7 @@ Dusk Studio targets functional accessibility for screen reader users. The 24-cha
 - Aux return faders, aux mute buttons and aux plugin slots have lane-specific names. Transport buttons are named Play, Stop, Record, Rewind and Fast forward. Standard sliders and buttons expose their tooltip text as accessible help.
 - The popup menu exposes its active option and an activation action. Keyboard navigation updates the active-option announcement; this is not a separately navigable accessible item for every painted row.
 - macOS and Windows have platform accessibility support for the existing component controls. The native panels, among them the console and the AUX stage's return strip and Sources panel, publish their controls to the platform's accessibility API through AccessKit in builds made with it. Coverage and focus behavior still need hands-on screen-reader verification.
-- In the native console, screen readers can adjust the **Console horizontal scrollbar** when the console is wider than the view.
+- In the console, screen readers can adjust the **Console horizontal scrollbar** when the console is wider than the view.
 - On Linux, the native panels reach AT-SPI screen readers such as Orca through the same bridge. The remaining component controls do not, so the Linux application is not yet accessible as a whole.
 
 ## What's still rough
