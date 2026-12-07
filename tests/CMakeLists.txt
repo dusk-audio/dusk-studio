@@ -331,6 +331,8 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleMenus.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleEditors.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/StripActions.cpp
+    console_tooltips.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleTooltips.cpp
     aux_lane_model.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/console/AuxLaneModel.cpp
     console_accessibility.cpp
@@ -548,6 +550,7 @@ if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
         imgui_panel_text.cpp
         imgui_panel_text_items.cpp
         imgui_console_master.cpp
+        imgui_console_tooltips.cpp
         startup_recent_dates.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/AlertLayout.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/AlertView.cpp

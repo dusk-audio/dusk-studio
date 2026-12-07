@@ -53,6 +53,8 @@ struct ShellServices
     // the shell's native menus, keeping the console up behind it. Posted, so it runs
     // after the console's frame.
     std::function<void (dusk::MenuModel menu, float x, float y)> showMenu;
+    // A menu showMenu opened is still up.
+    std::function<bool()> menuUp;
     // The console's window could not open, or closed by itself on a parent that is
     // still there. The console tries again on the shell's next parent, or after its
     // area is resized.

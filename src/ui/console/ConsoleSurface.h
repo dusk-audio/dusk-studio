@@ -5,6 +5,7 @@
 #include "ConsoleAccessibility.h"
 #include "ConsoleController.h"
 #include "ConsoleModel.h"
+#include "ConsoleTooltips.h"
 #include "MasterStripView.h"
 #include "ShellServices.h"
 #include "StripLayout.h"
@@ -19,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace duskstudio::console
@@ -63,6 +65,8 @@ public:
     // before the press reaches a control. A press that ends with no field open hands
     // the keyboard back to the shell.
     void pressed();
+    // Hides the tooltip and drops the hover, as when the console's window steps aside.
+    void hideTooltip();
     // How far the view is scrolled across the console, in design pixels, as drawn.
     float scrollOffset() const noexcept { return drawnScroll; }
     ImVec2 drawnSize() const noexcept { return size; }
@@ -90,6 +94,13 @@ private:
     void followFocus (float viewWidth, float contentWidth);
     void countMeterFrameForScenario();
     void drawScrollBar (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds, float contentWidth, bool interactive);
+    void updateTooltip (ImVec2 at, bool interactive);
+    // The smallest control the last frame drew under a point in console design pixels,
+    // by its ConsoleSemantics id, spelled into `key` for a channel's; empty over none.
+    // `track` is the channel's, -1 for any other.
+    std::string_view controlAt (ImVec2 point, std::array<char, 64>& key, int& track) const;
+    TooltipView tooltipView (int track) const;
+    void showTooltip (const std::string& text, float x, float y) const;
     std::optional<Rect> frameFor (const std::string& control) const;
     ImVec2 toWindow (float x, float y) const;
     float coverDim() const;
@@ -118,6 +129,7 @@ private:
     TapeModule* tapeModule = nullptr;
     ControlBounds drawn;
     ChannelControlBounds channelBounds;
+    TooltipHover tooltip;
     DuskWidgets::EntryState entry;
     ConsoleAccessibility* accessibility = nullptr;
     bool pressOpen = false, pressDown = false, pressCovered = false;

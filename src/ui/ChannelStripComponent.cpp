@@ -606,6 +606,7 @@ console::StripResidue ChannelStripComponent::residue() const
     menu.lastTouched = st.insertLastTouchedParamIndex() >= 0;
    #if DUSKSTUDIO_HAS_MULTISAMPLE
     menu.multisample = true;
+    shown.insertLoading = engine.hasPendingMultisampleLoad (trackIndex);
    #endif
     return shown;
 }

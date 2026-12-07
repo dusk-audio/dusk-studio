@@ -32,6 +32,9 @@ public:
     // it lands in one of them.
     virtual bool nativeChildrenFill() const { return false; }
 
+    // The text of the tooltip the child has up beside it; empty while none is.
+    const std::string& shellTooltipForScenario() const noexcept { return shownTooltip; }
+
 protected:
     // Posts a key the child received, described as the shell's key handler reads
     // one, to the shell. Dropped while a covering surface is up.

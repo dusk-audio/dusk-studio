@@ -609,6 +609,12 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             onMouse (button);
         }
 
+        void hoverForScenario (ImVec2 point)
+        {
+            noteScenarioInput();
+            movePointerForScenario (point);
+        }
+
         bool dragForScenario (ImVec2 point, int pixelsUp)
         {
             if (scenarioDrag || releasePending || owner.coverDim() > 0.0f
@@ -1769,6 +1775,14 @@ bool DuskPanelWindow::scrollForScenario (float wheel)
 {
     if (! isOpen() || impl->panelWidget == nullptr) return false;
     impl->panelWidget->scrollForScenario (wheel);
+    return true;
+}
+bool DuskPanelWindow::hoverControlForScenario (const std::string& control)
+{
+    ImVec2 point;
+    if (! isOpen() || impl->view == nullptr || impl->panelWidget == nullptr
+        || ! impl->view->controlPointForScenario (control, point)) return false;
+    impl->panelWidget->hoverForScenario (point);
     return true;
 }
 bool DuskPanelWindow::pointerControlForScenario (const std::string& control, float position, bool pressed,

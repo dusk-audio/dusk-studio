@@ -34,6 +34,7 @@ struct StripResidue
     std::string insert;         // the slot button's label
     bool insertOccupied = false;
     bool insertLed = false;     // engaged: occupied, routed and not bypassed
+    bool insertLoading = false; // a soundfont is still loading into the slot
     InsertMenuState insertMenu;
 };
 

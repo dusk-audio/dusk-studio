@@ -2731,6 +2731,20 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return false;
        #endif
     }
+    bool hoverConsoleControl (const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = consolePointerWindow (control);
+        return window != nullptr && window->hoverControlForScenario (control);
+       #else
+        (void) control;
+        return false;
+       #endif
+    }
+    std::string consoleTooltip() const override
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->shellTooltipForScenario() : std::string();
+    }
     static std::optional<console::EditorRef> compEditorRef (StripKind kind, int index)
     {
         if (kind == StripKind::Channel && index >= 0 && index < Session::kNumTracks)

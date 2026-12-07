@@ -378,6 +378,8 @@ public:
     bool scrollForScenario (float wheel);
     bool pointerControlForScenario (const std::string& control, float position, bool pressed,
                                     int modifiers = 0);
+    // The pointer moved onto the control's drawn centre with no button held.
+    bool hoverControlForScenario (const std::string& control);
     // Tells the child it gained or lost the keyboard, as the platform does when the
     // focus moves.
     bool keyboardFocusForScenario (bool focused);

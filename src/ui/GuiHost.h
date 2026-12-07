@@ -595,6 +595,11 @@ public:
     virtual bool consoleAccessibleAction (const std::string& id, const std::string& action) = 0;
     // Whether a field of the native console holds the keyboard.
     virtual bool consoleCapturesKeyboard() const = 0;
+    // The pointer moved onto a control of the native console with no button held;
+    // false while the console does not show it or something covers it.
+    virtual bool hoverConsoleControl (const std::string& control) = 0;
+    // The tooltip the native console has the window show; empty while none shows.
+    virtual std::string consoleTooltip() const = 0;
     // The COMP header's label on a channel strip, as the strip shows it.
     virtual std::string stripCompLabel (int track) const = 0;
     // A compressor control on the face of a channel strip, a bus or the master,

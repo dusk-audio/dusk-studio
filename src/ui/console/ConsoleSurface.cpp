@@ -8,7 +8,9 @@
 #include "../RepaintGate.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
+#include <cstdio>
 #include <exception>
 #include <utility>
 
@@ -76,6 +78,7 @@ bool ConsoleSurface::capturesKeyboard() const
 
 void ConsoleSurface::sessionReplaced()
 {
+    hideTooltip();
     entry = {};
     for (auto& strip : channelStrips)
         strip.sessionReplaced();
@@ -93,7 +96,9 @@ void ConsoleSurface::tracksMoving (const TrackMovePlan& plan)
             channelStrips[(size_t) t].sessionReplaced();
             moved = true;
         }
-    if (moved) entry = {};
+    if (! moved) return;
+    entry = {};
+    hideTooltip();
 }
 
 ImVec2 ConsoleSurface::preferredSize() const
@@ -118,7 +123,8 @@ std::optional<std::uint64_t> ConsoleSurface::liveStamp()
     imgui::StampHash hash;
     hash.add (input.width).add (input.height).add (input.page).add (input.showAll)
         .add (model.focusedStrip()).add (model.compact()).add (model.userCompact).add (model.mixing)
-        .add (coverStep (coverDim())).add (static_cast<int> (std::lround (scroll * scale)));
+        .add (coverStep (coverDim())).add (static_cast<int> (std::lround (scroll * scale)))
+        .add (tooltip.due (TooltipHover::Clock::now()));
     const auto shownFrames = layoutConsoleFrames (input);
     for (int t = 0; t < SessionLayout::kNumTracks; ++t)
         if (shownFrames.shown[(size_t) t])
@@ -263,6 +269,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
         else if (pressDown) pressEnded = true;
     }
     if (pressEnded) pressOpen = pressCovered = false;
+    updateTooltip (at, dim <= 0.0f && ! pressCovered);
     if (accessibility != nullptr)
     {
         if (accessibility->isActive())
@@ -295,6 +302,89 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     if (! capturing && (typing || pressEnded) && shell.returnFocus)
         shell.returnFocus();
     capturedLastFrame = capturing;
+}
+
+void ConsoleSurface::showTooltip (const std::string& text, float x, float y) const
+{
+    if (shell.tooltip) shell.tooltip (text, x, y);
+}
+
+void ConsoleSurface::hideTooltip()
+{
+    tooltip.forget ([this] (const std::string& text, float x, float y) { showTooltip (text, x, y); });
+}
+
+std::string_view ConsoleSurface::controlAt (ImVec2 point, std::array<char, 64>& key, int& track) const
+{
+    const auto inside = [point] (const Rect& r)
+    {
+        return point.x >= static_cast<float> (r.x) && point.y >= static_cast<float> (r.y)
+            && point.x < static_cast<float> (r.right()) && point.y < static_cast<float> (r.bottom());
+    };
+    // The innermost control wins: a knob over the panel it sits on. Of two the same
+    // size, the later drawn, which is on top.
+    long long best = LLONG_MAX;
+    std::string_view found;
+    track = -1;
+    channelBounds.forEach ([&] (int t, std::string_view control, const Rect& r)
+    {
+        const auto area = static_cast<long long> (r.w) * r.h;
+        if (! inside (r) || area > best) return;
+        best = area;
+        found = control;
+        track = t;
+    });
+    for (const auto& [id, r] : drawn)
+    {
+        const auto area = static_cast<long long> (r.w) * r.h;
+        if (! inside (r) || area > best) continue;
+        best = area;
+        found = id;
+        track = -1;
+    }
+    if (track < 0 || found.empty()) return found;
+    const int length = std::snprintf (key.data(), key.size(), "track.%d.%.*s", track, static_cast<int> (found.size()),
+                                      found.data());
+    return length > 0 && static_cast<std::size_t> (length) < key.size()
+         ? std::string_view (key.data(), static_cast<std::size_t> (length)) : std::string_view();
+}
+
+TooltipView ConsoleSurface::tooltipView (int track) const
+{
+    TooltipView view;
+    view.timelineShown = model.userCompact;
+    if (track >= 0 && track < SessionLayout::kNumTracks)
+        if (const auto* eq = dynamic_cast<const EqSection*> (channelStrips[(size_t) track].section (StripSlot::eq)))
+        {
+            view.eqGraphShown = eq->graphShown();
+            view.eqControlsExpanded = eq->controlsExpanded();
+        }
+    const auto master = masterStrip.layoutFor (model, controller, frames.master);
+    view.tapeCanExpand = master.tapeExpandEnabled;
+    view.tapeControlsShown = master.tapeControlsShown;
+    return view;
+}
+
+// Under the frame floor the console draws only on input and when its stamp moves; the
+// stamp folds in tooltip.due, so the frame that shows a tooltip comes on time.
+void ConsoleSurface::updateTooltip (ImVec2 at, bool interactive)
+{
+    const auto& io = ImGui::GetIO();
+    TooltipHover::Input input;
+    input.covered = ! interactive || (shell.menuUp && shell.menuUp());
+    input.pressed = pressOpen || ImGui::IsAnyMouseDown();
+    input.scrolled = wheel::isNonZero (io.MouseWheel) || wheel::isNonZero (io.MouseWheelH);
+    std::array<char, 64> key {};
+    int track = -1;
+    if (! input.covered && ImGui::IsMousePosValid (&io.MousePos))
+    {
+        input.control = controlAt ({ (io.MousePos.x - origin.x) / scale, (io.MousePos.y - origin.y) / scale }, key, track);
+        input.x = (io.MousePos.x - at.x) / scale;
+        input.y = (io.MousePos.y - at.y) / scale;
+    }
+    tooltip.update (input, TooltipHover::Clock::now(),
+                    [this, track] (std::string_view id) { return tooltipText (id, session, stripServices, tooltipView (track)); },
+                    [this] (const std::string& text, float x, float y) { showTooltip (text, x, y); });
 }
 
 void ConsoleSurface::countMeterFrameForScenario()
@@ -426,7 +516,11 @@ void ConsoleSurfaceHost::sync()
         }
         if (window->isShown() != wanted)
         {
-            if (surface != nullptr) surface->invalidateDrawnStateForScenario();
+            if (surface != nullptr)
+            {
+                surface->invalidateDrawnStateForScenario();
+                if (! wanted) surface->hideTooltip();
+            }
             window->setShown (wanted);
         }
         return;
@@ -520,6 +614,7 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
     callbacks.closed = [this]
     {
         surface = nullptr;
+        if (shell.tooltip) shell.tooltip ({}, 0.0f, 0.0f);
         latch.closed (std::exchange (closing, false), platform::isEmbeddedParentAlive (latch.parent()));
         if (latch.isLatched() && shell.unavailable)
             shell.unavailable();

@@ -1140,6 +1140,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_console_native.cpp
     src/ui/scenario/cases/gui_console_real_input.cpp
     src/ui/scenario/cases/gui_console_sends.cpp
+    src/ui/scenario/cases/gui_console_tooltips.cpp
     src/ui/scenario/cases/gui_dialogs.cpp
     src/ui/scenario/cases/gui_editor_frames.cpp
     src/ui/scenario/cases/gui_idle_window.cpp
@@ -1196,7 +1197,8 @@ set(DUSK_CONSOLE_SOURCES
     src/ui/console/ConsoleMenus.cpp
     src/ui/console/ConsoleEditors.cpp
     src/ui/console/AuxLaneModel.cpp
-    src/ui/console/StripActions.cpp)
+    src/ui/console/StripActions.cpp
+    src/ui/console/ConsoleTooltips.cpp)
 if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     list(APPEND DUSK_CONSOLE_SOURCES
         src/ui/console/ConsoleSurface.cpp

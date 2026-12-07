@@ -39,6 +39,16 @@ public:
     std::optional<Rect> find (std::string_view id) const noexcept;
     void appendTo (ControlBounds& bounds) const;
 
+    // visit (track, control, rect) for each control the frame recorded, in the order drawn.
+    template <typename Visit>
+    void forEach (Visit&& visit) const
+    {
+        for (std::size_t track = 0; track < tracks.size(); ++track)
+            for (std::size_t i = 0; i < tracks[track].used; ++i)
+                visit (static_cast<int> (track), std::string_view (tracks[track].entries[i].control),
+                       tracks[track].entries[i].rect);
+    }
+
 private:
     struct Entry
     {
