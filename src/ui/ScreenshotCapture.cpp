@@ -1136,19 +1136,24 @@ void MainComponent::captureNativePanels (std::string outDir)
         const std::string figure = kIoFigures[mode];
         steps->push_back ({ 400, [outDir, awaited, mode, figure] (MainComponent& self)
         {
-            auto* const strip0 = self.consoleView != nullptr ? self.consoleView->insertHosting (0) : nullptr;
-            if (strip0 == nullptr || ! strip0->openIoConfigPopupForCapture (mode))
+            auto* const shownConsole = self.consoleView.get();
+            if (shownConsole == nullptr || ! shownConsole->openInputSettingsForScenario (0, mode))
                 return;
-            requestFrame (*awaited, outDir, figure, "the input settings",
-                          [strip0] (const std::string& path) { return strip0->captureIoConfigPopup (path); });
+            requestFrame (*awaited, outDir, figure, "the input settings", [shownConsole] (const std::string& path)
+            {
+                auto* window = shownConsole->ioPanelForScenario().windowForScenario();
+                if (window == nullptr) return false;
+                window->captureNextFrameTo (path);
+                return true;
+            });
         } });
         steps->push_back ({ 1000, [mode] (MainComponent& self)
         {
-            if (auto* strip0 = self.consoleView != nullptr ? self.consoleView->insertHosting (0) : nullptr)
+            if (auto* shownConsole = self.consoleView.get())
             {
-                strip0->closeIoConfigPopupForCapture();
+                shownConsole->closeEditor ({ console::EditorKind::channelInput, 0 });
                 if (mode == 2)
-                    strip0->chooseTrackModeForScenario (0);
+                    shownConsole->ioPanelForScenario().chooseMode (0, 0);
             }
         } });
     }

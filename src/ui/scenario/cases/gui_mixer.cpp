@@ -1139,11 +1139,11 @@ std::optional<ScenarioResult> runMidiSelectors (GuiHost& host, ScenarioContext& 
     auto heard = std::make_shared<std::pair<bool, bool>> (false, false);
     steps->push_back ({ 0, [&host, &track, &engine, &ctx, keyboard, keyboardId, destination, destinationId]
     {
-        ctx.expect (track.midiInputIndex.load() == keyboard() && track.midiInputIdentifier.toStdString() == keyboardId,
+        ctx.expect (track.midiInputIndex.load() == keyboard() && track.midiInputIdentifier == keyboardId,
                     "input picker did not select and identify the virtual keyboard");
         ctx.expect (host.midiSelectorText (0, 0) == "Virtual Keyboard (Dusk Studio)", "input picker displayed the wrong port");
         ctx.expect (track.midiChannel.load() == 3 && host.midiSelectorText (0, 1) == "Ch 3", "channel picker did not select channel 3");
-        ctx.expect (track.midiOutputIndex.load() == destination() && track.midiOutputIdentifier.toStdString() == destinationId,
+        ctx.expect (track.midiOutputIndex.load() == destination() && track.midiOutputIdentifier == destinationId,
                     "output picker did not select and identify the destination");
         const std::uint8_t rejected[] = { 0xb1, 74, 100 };
         const std::uint8_t accepted[] = { 0xb2, 74, 101 };
@@ -1170,10 +1170,10 @@ std::optional<ScenarioResult> runMidiSelectors (GuiHost& host, ScenarioContext& 
     pick (*steps, 2, [] { return 0; }, [&track] { return track.midiOutputIndex.load() == -1; }, "output None did not clear the route");
     steps->push_back ({ 0, [&host, &track, &ctx]
     {
-        ctx.expect (track.midiInputIndex.load() == -1 && track.midiInputIdentifier.isEmpty()
+        ctx.expect (track.midiInputIndex.load() == -1 && track.midiInputIdentifier.empty()
                     && host.midiSelectorText (0, 0) == "None", "input None did not clear the route");
         ctx.expect (track.midiChannel.load() == 0 && host.midiSelectorText (0, 1) == "Omni", "Omni did not clear the channel filter");
-        ctx.expect (track.midiOutputIndex.load() == -1 && track.midiOutputIdentifier.isEmpty()
+        ctx.expect (track.midiOutputIndex.load() == -1 && track.midiOutputIdentifier.empty()
                     && host.midiSelectorText (0, 2) == "None", "output None did not clear the route");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });

@@ -3,6 +3,7 @@
 #include "../foundation/MenuModel.h"
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,40 @@ int portFor (int id) noexcept;
 // reordered list; a track that never chose by identifier keeps its index while the
 // list still has it. -1 when the port is gone.
 int resolvePort (const std::string& identifier, int index, const std::vector<std::string>& identifiers);
+
+// A track's input settings as the dialog and the strip's I/O button read them.
+struct TrackIo
+{
+    int track = 0;
+    int mode = kMono;
+    int source = -2;
+    int sourceR = -2;
+    int midiInput = -1;
+    int midiChannel = 0;
+    int midiOutput = -1;
+};
+
+// The dialog's title: the track's name, or its number while it has none.
+std::string title (const std::string& trackName, int track);
+// What a row's box reads, with the MIDI ports named from the current device lists.
+std::string fieldText (const TrackIo& io, Field field, const std::vector<std::string>& inputPorts,
+                       const std::vector<std::string>& outputPorts);
+// What the strip's I/O button reads for the track.
+std::string summary (const TrackIo& io, const std::vector<std::string>& inputPorts);
+// The list a row opens, the current choice ticked.
+dusk::MenuModel menu (const TrackIo& io, Field field, int trackCount, int captureWidth,
+                      const std::vector<std::string>& inputPorts, const std::vector<std::string>& outputPorts);
+
+// Why a mode pick is turned down, as the alert that says so.
+struct Refusal
+{
+    std::string title, message;
+};
+// Empty when the pick may change the mode: none is taken while recording or frozen.
+std::optional<Refusal> modeRefusal (int current, int mode, bool recording, bool frozen);
+// A plug-in of the other kind in the insert unloads on a mode change: an effect cannot
+// ride a MIDI track, nor an instrument an audio one.
+bool modeUnloadsInsert (int mode, bool insertIsInstrument) noexcept;
 
 struct Rect
 {

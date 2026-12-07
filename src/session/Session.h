@@ -1179,13 +1179,13 @@ struct Track
     std::atomic<int>  midiInputIndex { -1 };
     // Stable identifier so saved sessions resolve correctly after
     // USB-MIDI replug. Message thread only.
-    juce::String      midiInputIdentifier;
+    std::string       midiInputIdentifier;
 
     // External MIDI out - drives a hardware synth/drum machine in
     // parallel with the loaded instrument plugin. Synth's audio
     // returns on a separate audio track.
     std::atomic<int>  midiOutputIndex { -1 };
-    juce::String      midiOutputIdentifier;
+    std::string       midiOutputIdentifier;
     // 0 = omni, 1..16 = filter to that channel only.
     std::atomic<int>  midiChannel    { 0 };
 

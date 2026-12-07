@@ -2,7 +2,6 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <filesystem>
@@ -11,7 +10,6 @@
 #include <string>
 #include <vector>
 #include "EmbeddedModal.h"
-#include "IoConfigModel.h"
 #include "NativeEditorOwner.h"
 #include "console/InsertHosting.h"
 #include "../session/Session.h"
@@ -23,34 +21,23 @@ class AudioEngine;
 
 namespace imgui { class HardwareInsertPanel; }
 namespace freeze { class Controller; }
-namespace console { class ConsoleModel; }
 
 // One per track, invisible: what the native console's strip still borrows from the
-// shell. It holds the insert slot's loaders and plug-in editors, the input settings,
-// the hardware insert panel and freeze.
+// shell. It holds the insert slot's loaders and plug-in editors, the hardware insert
+// panel and freeze.
 class ChannelStripComponent final : public juce::Component,
                                        public console::InsertHosting,
                                        private dusk::Timer
 {
 public:
     ChannelStripComponent (int trackIndex, Track& trackRef, Session& sessionRef,
-                            class PluginSlot& slotRef, AudioEngine& engineRef,
-                            const console::ConsoleModel& consoleModel);
+                            class PluginSlot& slotRef, AudioEngine& engineRef);
     ~ChannelStripComponent() override;
 
     // Screenshot-harness only: re-read the insert slot's state (the 30 Hz timer
     // doesn't fire during the harness's synchronous settle()). Used after
     // PluginSlot::setOfflineForCapture.
     void refreshInsertButtonForCapture() override;
-
-    // Screenshot and scenario harness only: put the track in the given mode (0=mono,
-    // 1=stereo, 2=MIDI) as a pick from the dialog would, then open the input
-    // settings. False when the native dialog is not up. Pair with
-    // closeIoConfigPopupForCapture().
-    bool openIoConfigPopupForCapture (int mode) override;
-    // Writes the open dialog's next frame to a PPM. False when it is not open.
-    bool captureIoConfigPopup (const std::string& capturePath) override;
-    void closeIoConfigPopupForCapture() override;
 
     // Scenario-harness only: drive the insert's plugin editor without a mouse.
     // The open call reports whether an editor is actually up afterwards.
@@ -63,20 +50,7 @@ public:
     // open, and whether the X server holds it inside the open editor's window.
     std::uint64_t remoteEditorReportedWindowForScenario() const noexcept override;
     bool remoteEditorWindowEmbeddedForScenario() const override;
-    // The lamp the input settings draw in MIDI mode, and whether it is lit.
-    bool midiActivityVisibleForScenario() const override;
-    bool midiActivityLitForScenario() const override { return midiActivityFired; }
-    bool inputSettingsOpenForScenario() const override { return ioConfigModal.isOpen(); }
     void loadBuiltinForScenario (const std::string& id) override { loadBuiltinForChannel (id); }
-    std::string ioSummaryForScenario() const override { return ioSummary(); }
-    // Sets the mode as a pick from the input settings does, refusals included.
-    void chooseTrackModeForScenario (int mode) override { chooseTrackMode (mode); }
-    bool clickIoFieldForScenario (ioconfig::Field field) override;
-    std::string ioFieldTextForScenario (ioconfig::Field field) const override { return ioFieldText (field); }
-    // Where a press lands, x then y in the top-level window's pixels: "title" the open
-    // input settings' title at its left end, clear of a list, and a row's control name
-    // the middle of its box. Empty when not showing.
-    std::vector<int> ioPointForScenario (const std::string& control) const override;
     // The hardware insert panel, opened as the slot's menu opens it, and a control in
     // it ("title", "focus" or a hwinsert::controlName) in the main window's coordinates.
     bool openHardwareInsertForScenario() override;
@@ -90,13 +64,9 @@ public:
     bool captureHardwareInsert (const std::string& capturePath) override;
     void closeHardwareInsertForCapture() override;
     std::string insertLabelForScenario() const override { return lastSlotName.toStdString(); }
-    std::string inputTextForScenario() const override { return ioFieldText (ioconfig::Field::input); }
     const PluginSlot* pluginSlotForScenario() const noexcept override { return &pluginSlot; }
 
     void parentHierarchyChanged() override;
-
-    // The input settings show no inputs in the Mixing stage.
-    void setMixingMode (bool mixing) noexcept { mixingMode = mixing; }
 
     void dropPluginEditor (NativeEditorTeardown teardown) override;
     std::unique_ptr<imgui::DuskPanelView> makeSfzLibraryView() override;
@@ -108,21 +78,17 @@ public:
     void pressInsert() override;
     bool toggleInsertBypass() override;
     void runInsertItem (int item) override;
-    void toggleInputSettings() override;
+    void unloadInsert() override { unloadPluginSlot(); }
     void pressPrint() override;
 
 private:
     void timerCallback() override;
-    // Re-finds each MIDI port the track names by identifier in the engine's current
-    // lists, after a hot-plug or a session load.
-    void resolveMidiPorts();
 
     int trackIndex;
     Track& track;
     Session& session;
     class PluginSlot& pluginSlot;
     AudioEngine& engine;
-    const console::ConsoleModel& consoleModel;
 
     // What the native strip's insert slot reads.
     juce::String lastSlotName;
@@ -130,40 +96,8 @@ private:
     // The hardware insert is on but patched to nothing.
     bool hardwareInsertUnrouted() const;
 
-    void openIoConfigPopup();
-    void closeIoConfigPopup();
-    std::string ioTitle() const;
-    std::string ioFieldText (ioconfig::Field field) const;
-    std::string ioSummary() const;
-    // A click on a row comes with when its button went down, a key or an assistive
-    // technology press without.
-    void pressIoField (std::optional<ioconfig::Field> field,
-                       std::optional<std::chrono::steady_clock::time_point> downAt);
-    void openIoList (ioconfig::Field field);
-    void chooseIoValue (ioconfig::Field field, int id);
-    std::optional<ioconfig::Field> ioListOpen;
-    // The list that last closed without a pick, and when: on X11 the window's watch for
-    // presses outside a menu closes the list before the click on its row reaches the
-    // dialog, which must not open it again.
-    std::optional<ioconfig::Field> ioListDismissed;
-    std::chrono::steady_clock::time_point ioListDismissedAt;
     // FREEZE renders the track to audio and bypasses the instrument (or unfreezes).
     void handleFreezeClick();
-    // The input settings dialog (mode and input routing), a native view over a centred
-    // EmbeddedModal stand-in.
-    EmbeddedModal ioConfigModal { EmbeddedModal::SafeAcrossTrackMove {} };
-    // What the dialog's MIDI activity lamp shows, from the 30 Hz timer.
-    bool midiActivityFired = false;
-    bool mixingMode = false;
-
-    // A mode picked in the input settings: refused while recording or frozen, and a
-    // plug-in of the other kind unloads.
-    void chooseTrackMode (int mode);
-    // The dialog and everything else that reads the mode, set to mode without
-    // storing it.
-    void showTrackMode (int mode);
-    int shownTrackMode = 0;
-
     void openPluginPicker();
     void unloadPluginSlot();
     void removeHardwareInsert();
@@ -214,6 +148,8 @@ private:
 #endif
     bool loadBuiltinForChannel (const std::string& unitId);
     void openEditorForPick();
+    // An instrument just loaded: the track takes the instrument's defaults.
+    void instrumentLoaded() { if (hooks.instrumentLoaded) hooks.instrumentLoaded (trackIndex); }
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     std::unique_ptr<class DuskMultisampleEditor> multisampleEditor;
     class DuskMultisampleProcessor* multisampleEditorOwner = nullptr;
@@ -225,8 +161,6 @@ private:
                                           bool openEditor = false);
     void drainMultisampleLoads();
 #endif
-
-    void adoptInstrumentTrackDefaults();
 
    #if JUCE_LINUX && DUSKSTUDIO_HAS_OOP_PLUGINS
     std::unique_ptr<juce::XEmbedComponent> remoteEditorEmbed;

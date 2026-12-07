@@ -1213,7 +1213,8 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/console/AuxReturnView.cpp
         src/ui/console/AuxSourcesView.cpp
         src/ui/console/ModuleEditors.cpp
-        src/ui/console/PanelDialog.cpp)
+        src/ui/console/PanelDialog.cpp
+        src/ui/console/IoPanel.cpp)
 endif()
 target_sources(DuskStudio PRIVATE ${DUSK_CONSOLE_SOURCES})
 

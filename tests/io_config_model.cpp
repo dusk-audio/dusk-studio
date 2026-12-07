@@ -173,3 +173,68 @@ TEST_CASE ("Input settings grow a row at a time and keep their boxes in one colu
     REQUIRE_FALSE (channel->box.contains (static_cast<float> (channel->box.x + channel->box.width),
                                           static_cast<float> (channel->box.y)));
 }
+
+TEST_CASE ("Input settings read a track's own settings, with its MIDI ports named from the device lists")
+{
+    using F = io::Field;
+    const std::vector<std::string> ins { "Keystation 49", "Virtual Keyboard" };
+    const std::vector<std::string> outs { "TR-8S" };
+
+    io::TrackIo track;
+    track.track = 4;
+    REQUIRE (io::title ("", 4) == "Track 5 \xe2\x80\x94 Input");
+    REQUIRE (io::title ("Bass DI", 4) == "Bass DI \xe2\x80\x94 Input");
+    REQUIRE (io::fieldText (track, F::mode, ins, outs) == "Mono");
+    REQUIRE (io::fieldText (track, F::input, ins, outs) == "In 5 (follow)");
+    REQUIRE (io::summary (track, ins) == "Mono In 5 (follow)");
+
+    track.mode = io::kStereo;
+    REQUIRE (io::fieldText (track, F::inputR, ins, outs) == "In 6 (follow)");
+    REQUIRE (io::summary (track, ins) == "Stereo In 5 (follow) / In 6 (follow)");
+
+    track.mode = io::kMidi;
+    track.midiInput = 1;
+    track.midiChannel = 10;
+    track.midiOutput = 0;
+    REQUIRE (io::fieldText (track, F::midiInput, ins, outs) == "Virtual Keyboard");
+    REQUIRE (io::fieldText (track, F::midiChannel, ins, outs) == "Ch 10");
+    REQUIRE (io::fieldText (track, F::midiOutput, ins, outs) == "TR-8S");
+    REQUIRE (io::summary (track, ins) == "MIDI Virtual Keyboard \xc2\xb7 Ch 10");
+
+    // A port the list no longer has reads None, as an unplugged device does.
+    track.midiInput = 5;
+    REQUIRE (io::fieldText (track, F::midiInput, ins, outs) == "None");
+    REQUIRE (io::summary (track, ins) == "MIDI None \xc2\xb7 Ch 10");
+}
+
+TEST_CASE ("Input settings drop the list of the row pressed, ticked at the track's choice")
+{
+    using F = io::Field;
+    const std::vector<std::string> ins { "Keystation 49", "Virtual Keyboard" };
+    io::TrackIo track;
+    track.mode = io::kMidi;
+    track.midiInput = 1;
+    const auto ports = io::menu (track, F::midiInput, 24, 8, ins, {});
+    REQUIRE (texts (ports) == texts (io::portMenu (ins, 1)));
+    REQUIRE (item (ports, "Virtual Keyboard").ticked);
+    REQUIRE (texts (io::menu (track, F::mode, 24, 8, ins, {})) == texts (io::modeMenu (io::kMidi)));
+    REQUIRE (texts (io::menu (track, F::midiOutput, 24, 8, ins, {})) == texts (io::portMenu ({}, -1)));
+}
+
+TEST_CASE ("A mode pick is turned down while recording or frozen, and unloads an insert of the other kind")
+{
+    REQUIRE_FALSE (io::modeRefusal (io::kMono, io::kMidi, false, false).has_value());
+    REQUIRE_FALSE (io::modeRefusal (io::kMidi, io::kMidi, true, true).has_value());
+    const auto recording = io::modeRefusal (io::kMono, io::kStereo, true, true);
+    REQUIRE (recording.has_value());
+    REQUIRE (recording->title == "Recording in progress");
+    const auto frozen = io::modeRefusal (io::kMidi, io::kMono, false, true);
+    REQUIRE (frozen.has_value());
+    REQUIRE (frozen->title == "Track is frozen");
+    REQUIRE (frozen->message == "Unfreeze this track before changing its mode.");
+
+    REQUIRE (io::modeUnloadsInsert (io::kMidi, false));
+    REQUIRE_FALSE (io::modeUnloadsInsert (io::kMidi, true));
+    REQUIRE (io::modeUnloadsInsert (io::kStereo, true));
+    REQUIRE_FALSE (io::modeUnloadsInsert (io::kMono, false));
+}

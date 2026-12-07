@@ -1,7 +1,6 @@
 #pragma once
 
 #include "StripServices.h"
-#include "../IoConfigModel.h"
 #include "../NativeEditorOwner.h"
 
 #include <cstdint>
@@ -25,12 +24,14 @@ struct InsertHooks
     std::function<void (int track)> openSfzLibrary;
     std::function<void (int track)> closeSfzLibrary;
     std::function<bool (int track)> sfzLibraryOpen;
+    // An instrument loaded into the insert: the track takes the instrument's defaults.
+    std::function<void (int track)> instrumentLoaded;
 };
 
 // What a channel's insert needs from the shell and the native console never draws:
 // the loaders and the picker, the plug-in and multisample editors in their own
-// windows, and the dialogs that still sit in the shell's modal stack (input
-// settings, hardware insert, freeze). One per track. Message thread only.
+// windows, and the dialogs that still sit in the shell's modal stack (hardware
+// insert, freeze). One per track. Message thread only.
 class InsertHosting
 {
 public:
@@ -46,6 +47,8 @@ public:
     virtual bool toggleInsertBypass() = 0;
     // An insert menu item, by the id ConsoleMenus gives it.
     virtual void runInsertItem (int item) = 0;
+    // Unloads whatever the slot holds, its editor first.
+    virtual void unloadInsert() = 0;
     // Every console tick, shown or hidden: the slot's state, and any editor whose
     // instance a clone, an undo or a crash replaced.
     virtual void refreshInsert() = 0;
@@ -58,7 +61,6 @@ public:
     // in a build without multisample support.
     virtual std::unique_ptr<imgui::DuskPanelView> makeSfzLibraryView() = 0;
 
-    virtual void toggleInputSettings() = 0;
     // FREEZE, or unfreeze, on a track that freezes; PRINT's switch on one that prints.
     virtual void pressPrint() = 0;
 
@@ -72,23 +74,6 @@ public:
     virtual bool pluginWindowMissingForScenario() const = 0;
     virtual std::uint64_t remoteEditorReportedWindowForScenario() const = 0;
     virtual bool remoteEditorWindowEmbeddedForScenario() const = 0;
-
-    virtual bool inputSettingsOpenForScenario() const = 0;
-    // Puts the track in mode (0 mono, 1 stereo, 2 MIDI) as a pick does, then opens
-    // the input settings. False when they did not open.
-    virtual bool openIoConfigPopupForCapture (int mode) = 0;
-    virtual void closeIoConfigPopupForCapture() = 0;
-    // Writes the open input settings' next frame to a PPM. False when they are not open.
-    virtual bool captureIoConfigPopup (const std::string& capturePath) = 0;
-    virtual void chooseTrackModeForScenario (int mode) = 0;
-    virtual std::string ioSummaryForScenario() const = 0;
-    virtual std::string inputTextForScenario() const = 0;
-    virtual std::string ioFieldTextForScenario (ioconfig::Field field) const = 0;
-    virtual bool clickIoFieldForScenario (ioconfig::Field field) = 0;
-    // x then y in the top-level window; empty when not showing.
-    virtual std::vector<int> ioPointForScenario (const std::string& control) const = 0;
-    virtual bool midiActivityVisibleForScenario() const = 0;
-    virtual bool midiActivityLitForScenario() const = 0;
 
     virtual bool openHardwareInsertForScenario() = 0;
     virtual bool hardwareInsertOpenForScenario() const = 0;

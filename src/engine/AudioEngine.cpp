@@ -1233,10 +1233,10 @@ void AudioEngine::refreshMidiInputs()
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& track = session.track (t);
-        if (track.midiInputIdentifier.isNotEmpty())
+        if (! track.midiInputIdentifier.empty())
         {
             track.midiInputIndex.store (
-                midiIn.resolveIndex (track.midiInputIdentifier.toStdString()),
+                midiIn.resolveIndex (track.midiInputIdentifier),
                 std::memory_order_relaxed);
         }
         else
@@ -1245,10 +1245,10 @@ void AudioEngine::refreshMidiInputs()
             if (cur >= (int) midiIn.getDevices().size())
                 track.midiInputIndex.store (-1, std::memory_order_relaxed);
         }
-        if (track.midiOutputIdentifier.isNotEmpty())
+        if (! track.midiOutputIdentifier.empty())
         {
             track.midiOutputIndex.store (
-                midiOut.resolveIndex (track.midiOutputIdentifier.toStdString()),
+                midiOut.resolveIndex (track.midiOutputIdentifier),
                 std::memory_order_relaxed);
         }
         else
@@ -1857,16 +1857,16 @@ void AudioEngine::reresolveTrackMidiFromSession()
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& track = session.track (t);
-        if (track.midiInputIdentifier.isNotEmpty())
+        if (! track.midiInputIdentifier.empty())
             track.midiInputIndex.store (
-                midiIn.resolveIndex (track.midiInputIdentifier.toStdString()),
+                midiIn.resolveIndex (track.midiInputIdentifier),
                 std::memory_order_relaxed);
         else if (track.midiInputIndex.load (std::memory_order_relaxed) >= (int) midiIn.getDevices().size())
             track.midiInputIndex.store (-1, std::memory_order_relaxed);
 
-        if (track.midiOutputIdentifier.isNotEmpty())
+        if (! track.midiOutputIdentifier.empty())
             track.midiOutputIndex.store (
-                midiOut.resolveIndex (track.midiOutputIdentifier.toStdString()),
+                midiOut.resolveIndex (track.midiOutputIdentifier),
                 std::memory_order_relaxed);
         else if (track.midiOutputIndex.load (std::memory_order_relaxed) >= (int) midiOut.getDevices().size())
             track.midiOutputIndex.store (-1, std::memory_order_relaxed);

@@ -494,7 +494,8 @@ TEST_CASE ("a legacy MIDI index survives the default fill", "[session][serialize
 
     REQUIRE (s.track (0).midiInputIndex.load (std::memory_order_acquire)  == 2);
     REQUIRE (s.track (0).midiOutputIndex.load (std::memory_order_acquire) == 3);
-    REQUIRE (s.track (0).midiInputIdentifier.isEmpty());
+    REQUIRE (s.track (0).midiInputIdentifier.empty());
+    REQUIRE (s.track (0).midiOutputIdentifier.empty());
 }
 
 // plugin_slots is an array, so it replaces the default wholesale. Stopping the

@@ -108,9 +108,9 @@ void fillTrack (Track& t, int k)
     t.inputSource = odd (k) ? k : kInputFollowsTrack;
     t.inputSourceR = odd (k) ? kInputFollowsTrack : 30 + k;
     t.midiInputIndex = k;
-    t.midiInputIdentifier = text ("midi-in");
+    t.midiInputIdentifier = text ("midi-in").toStdString();
     t.midiOutputIndex = k + 1;
-    t.midiOutputIdentifier = text ("midi-out");
+    t.midiOutputIdentifier = text ("midi-out").toStdString();
     t.midiChannel = (k % 16) + 1;
     t.mode = k % 3;
 

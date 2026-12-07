@@ -46,8 +46,8 @@ src/session/MidiBindings.h	8
 src/session/RegionEditActions.cpp	17
 src/session/RegionEditActions.h	2
 src/session/Session.cpp	6
-src/session/Session.h	55
-src/session/SessionSerializer.cpp	70
+src/session/Session.h	53
+src/session/SessionSerializer.cpp	68
 src/session/SessionSerializer.h	13
 src/ui/AuxLaneComponent.cpp	84
 src/ui/AuxLaneComponent.h	23
@@ -55,7 +55,7 @@ src/ui/AuxView.cpp	60
 src/ui/AuxView.h	5
 src/ui/BounceDialog.cpp	47
 src/ui/BounceDialog.h	10
-src/ui/ChannelStripComponent.cpp	67
+src/ui/ChannelStripComponent.cpp	65
 src/ui/ChannelStripComponent.h	15
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8

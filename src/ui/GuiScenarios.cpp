@@ -403,14 +403,12 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     bool inputSettingsOpen() const override
     {
-        auto* component = insert();
-        return component != nullptr && component->inputSettingsOpenForScenario();
+        return owner.consoleView != nullptr && owner.consoleView->editorOpen ({ console::EditorKind::channelInput, index });
     }
 
     bool openInputSettings (int mode) override
     {
-        auto* component = insert();
-        return component != nullptr && component->openIoConfigPopupForCapture (mode);
+        return owner.consoleView != nullptr && owner.consoleView->openInputSettingsForScenario (index, mode);
     }
 
     bool openHardwareInsert() override
@@ -431,9 +429,13 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
     }
 
     bool midiActivityVisible() const override
-    { auto* component = insert(); return component != nullptr && component->midiActivityVisibleForScenario(); }
+    {
+        return inputSettingsOpen() && owner.consoleView->ioPanelForScenario().activityVisibleForScenario();
+    }
     bool midiActivityLit() const override
-    { auto* component = insert(); return component != nullptr && component->midiActivityLitForScenario(); }
+    {
+        return owner.consoleView != nullptr && owner.consoleView->ioPanelForScenario().activityLitForScenario (index);
+    }
 
     void clickMonitor() override
     {
@@ -446,8 +448,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     void restoreTrackMode (int mode) override
     {
-        if (auto* component = insert())
-            component->chooseTrackModeForScenario (mode);
+        if (owner.consoleView != nullptr) owner.consoleView->ioPanelForScenario().chooseMode (index, mode);
     }
 
     bool instrumentControlsMatch (int input, bool monitor) const override
@@ -498,8 +499,8 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     bool drawnModeMatches (const console::ChannelDrawnState& drawn, int mode) const
     {
-        const auto* component = insert();
-        return component != nullptr && ! drawn.ioText.empty() && drawn.ioText == component->ioSummaryForScenario()
+        return owner.consoleView != nullptr && ! drawn.ioText.empty()
+            && drawn.ioText == owner.consoleView->ioPanelForScenario().summary (index)
             && owner.session.track (index).mode.load (std::memory_order_relaxed) == mode;
     }
    #endif
@@ -2994,8 +2995,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool openMidiIo (int index) override
     {
-        auto* strip = owner.consoleView->insertHosting (index);
-        return strip != nullptr && strip->openIoConfigPopupForCapture ((int) Track::Mode::Midi);
+        return owner.consoleView != nullptr
+            && owner.consoleView->openInputSettingsForScenario (index, (int) Track::Mode::Midi);
     }
     static ioconfig::Field midiField (int kind)
     {
@@ -3004,13 +3005,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickMidiSelector (int index, int kind) override
     {
-        auto* strip = owner.consoleView->insertHosting (index);
-        return strip != nullptr && strip->clickIoFieldForScenario (midiField (kind));
+        return owner.consoleView != nullptr
+            && owner.consoleView->editorOpen ({ console::EditorKind::channelInput, index })
+            && owner.consoleView->ioPanelForScenario().clickFieldForScenario (midiField (kind));
     }
     std::string midiSelectorText (int index, int kind) const override
     {
-        auto* strip = owner.consoleView->insertHosting (index);
-        return strip != nullptr ? strip->ioFieldTextForScenario (midiField (kind)) : std::string {};
+        return owner.consoleView != nullptr ? owner.consoleView->ioPanelForScenario().fieldText (index, midiField (kind))
+                                            : std::string {};
     }
     std::vector<int> ioControlPoint (int index, const std::string& control) const override
     {
@@ -3020,9 +3022,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             const auto id = "track." + std::to_string (index) + ".io";
             return consoleDrew (id) ? consoleControlPoint (id) : std::vector<int> {};
         }
-        auto* strip = owner.consoleView != nullptr ? owner.consoleView->insertHosting (index) : nullptr;
-        if (strip == nullptr) return {};
-        return strip->ioPointForScenario (control);
+        if (owner.consoleView == nullptr || ! owner.consoleView->editorOpen ({ console::EditorKind::channelInput, index }))
+            return {};
+        return owner.consoleView->ioPanelForScenario().pointForScenario (control);
     }
     std::vector<int> hardwareInsertPoint (int index, const std::string& control) const override
     {
@@ -3250,6 +3252,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (owner.pianoRollShowing() && owner.pianoRoll->popupForScenario()) return false;
        #endif
+        if (owner.consoleView != nullptr && owner.consoleView->dialogForScenario().has_value()) return false;
         return EmbeddedModal::activeModalStack().empty();
     }
     int modalCount() const override
@@ -3258,6 +3261,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (owner.pianoRollShowing() && owner.pianoRoll->popupForScenario()) ++count;
        #endif
+        if (owner.consoleView != nullptr && owner.consoleView->dialogForScenario().has_value()) ++count;
         return count;
     }
 
@@ -3482,6 +3486,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         auto& stack = EmbeddedModal::activeModalStack();
         if (! stack.empty()) stack.back()->close();
+        else if (const auto dialog = owner.consoleView != nullptr ? owner.consoleView->dialogForScenario() : std::nullopt)
+            owner.consoleView->closeEditor (*dialog);
     }
 
     void raiseAlert (const std::string& title, const std::string& message) override
@@ -4073,11 +4079,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::string stripInputText (int track) const override
     {
-        if (nativeConsoleActive())
-            return owner.consoleView != nullptr && track >= 0 && track < Session::kNumTracks
-                ? ioconfig::inputText (owner.session.track (track).inputSource.load(), track) : std::string();
-        auto* component = owner.consoleView != nullptr ? owner.consoleView->insertHosting (track) : nullptr;
-        return component != nullptr ? component->inputTextForScenario() : std::string();
+        return owner.consoleView != nullptr ? owner.consoleView->ioPanelForScenario().fieldText (track, ioconfig::Field::input)
+                                            : std::string();
     }
     std::vector<int> consoleStripsOffTheirSlot() const override
     {

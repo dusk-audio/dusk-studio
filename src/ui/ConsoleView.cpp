@@ -58,8 +58,7 @@ void ConsoleView::dropAllPluginEditors (NativeEditorTeardown teardown)
 std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
 {
     auto strip = std::make_unique<ChannelStripComponent> (track, sessionRef.track (track), sessionRef,
-                                                          engineRef.getStrip (track).getPluginSlot(), engineRef,
-                                                          model);
+                                                          engineRef.getStrip (track).getPluginSlot(), engineRef);
     console::InsertHooks hooks;
     hooks.toggleUnitEditor = [this] (int t) { editors.toggle ({ console::EditorKind::channelUnit, t }); };
     hooks.closeUnitEditor = [this] (int t) { editors.close ({ console::EditorKind::channelUnit, t }); };
@@ -67,6 +66,7 @@ std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
     hooks.openSfzLibrary = [this] (int t) { editors.open ({ console::EditorKind::sfzLibrary, t }); };
     hooks.closeSfzLibrary = [this] (int t) { editors.close ({ console::EditorKind::sfzLibrary, t }); };
     hooks.sfzLibraryOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::sfzLibrary, t }); };
+    hooks.instrumentLoaded = [this] (int t) { ioPanel.adoptInstrumentDefaults (t); };
     strip->setHooks (std::move (hooks));
     return strip;
 }
@@ -86,12 +86,6 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
     {
         repaint();
         if (select && stripFocusCb) stripFocusCb (track);
-    };
-    hooks.mixingChanged = [this]
-    {
-        for (auto& strip : strips)
-            if (strip != nullptr)
-                strip->setMixingMode (model.mixing);
     };
     hooks.refreshInsert = [this] (int track)
     {
@@ -152,7 +146,11 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
             builtUnder.emplace_back (modal, modal->showGeneration());
         addAndMakeVisible (surfaceProxy);
         surfaceProxy.getProperties().set (kConsoleSurfaceTag, true);
-        surfaceProxy.onVisibilityChanged = [this] { syncSurface(); };
+        surfaceProxy.onVisibilityChanged = [this]
+        {
+            syncSurface();
+            ioPanel.setShown (surfaceUncovered());
+        };
         surfaceHost = std::make_unique<console::ConsoleSurfaceHost> (session, model, controller, makeStripServices(),
                                                                      makeShellServices());
         hooks.ticked = [this]
@@ -183,7 +181,7 @@ console::ShellServices ConsoleView::makeShellServices()
     shell.nativeParent = [this] { return nativeParent(); };
     shell.wanted = [this]
     {
-        return isShowing() && ! getLocalBounds().isEmpty() && surfaceProxy.isVisible() && ! coveredSinceBuilt();
+        return isShowing() && ! getLocalBounds().isEmpty() && surfaceUncovered();
     };
     shell.coverDim = [this] { return consoleDim(); };
     shell.coverJustPressed = [] { return DimOverlay::pressJustTaken(); };
@@ -227,7 +225,10 @@ console::StripServices ConsoleView::makeStripServices()
     services.residue = [this] (int track)
     {
         const auto* insert = insertHosting (track);
-        return insert != nullptr ? insert->residue() : console::StripResidue {};
+        auto shown = insert != nullptr ? insert->residue() : console::StripResidue {};
+        // The Mixing stage shows no inputs.
+        if (! model.mixing) shown.io = ioPanel.summary (track);
+        return shown;
     };
     services.press = [this] (int track, console::StripPress press)
     {
@@ -238,7 +239,7 @@ console::StripServices ConsoleView::makeStripServices()
             if (target == nullptr) return;
             switch (press)
             {
-                case console::StripPress::io:    target->toggleInputSettings(); break;
+                case console::StripPress::io:    editors.toggle ({ console::EditorKind::channelInput, track }); break;
                 case console::StripPress::arm:   stripActions.toggleArm (track); break;
                 case console::StripPress::print: target->pressPrint(); break;
                 case console::StripPress::insert:
@@ -338,10 +339,7 @@ console::StripActionHooks ConsoleView::makeStripActionHooks()
             if (! guard.expired() && onDismiss) onDismiss();
         });
     };
-    hooks.openInputSettings = [this] (int track)
-    {
-        if (auto* insert = insertHosting (track)) insert->toggleInputSettings();
-    };
+    hooks.openInputSettings = [this] (int track) { editors.open ({ console::EditorKind::channelInput, track }); };
     hooks.cloneRefusal = [this] (int source, int destination)
     {
         return CloneTrackAction::refusalFor (sessionRef, engineRef, source, destination);
@@ -356,6 +354,37 @@ console::StripActionHooks ConsoleView::makeStripActionHooks()
         undo.beginNewTransaction (transaction);
         undo.perform (action.release());
     };
+    return hooks;
+}
+
+bool ConsoleView::openInputSettingsForScenario (int track, int mode)
+{
+    const console::EditorRef settings { console::EditorKind::channelInput, track };
+    editors.close (settings);
+    ioPanel.chooseMode (track, mode);
+    return editors.open (settings) && ioPanel.windowForScenario() != nullptr;
+}
+
+std::optional<console::EditorRef> ConsoleView::dialogForScenario() const
+{
+    const auto top = editors.top();
+    if (top.has_value() && console::isDialog (top->kind)) return top;
+    return std::nullopt;
+}
+
+console::IoPanelHooks ConsoleView::makeIoPanelHooks()
+{
+    console::IoPanelHooks hooks;
+    hooks.midiActivity = [this] (int track) { return model.channel (track).midiActivity; };
+    hooks.unloadInsert = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track)) insert->unloadInsert();
+    };
+    hooks.modeChanged = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track)) insert->refreshInsert();
+    };
+    hooks.dismissed = [this] (int track) { editors.close ({ console::EditorKind::channelInput, track }); };
     return hooks;
 }
 
@@ -374,6 +403,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
     backend.isOpen = [this] (console::EditorRef e)
     {
         if (e.kind == EditorKind::channelSends || e.kind == EditorKind::busEq) return panelOpen (e);
+        if (e.kind == EditorKind::channelInput) return ioPanel.isOpen (e.index);
         return console::ModuleEditors::handles (e.kind) && moduleEditors.isOpen (e);
     };
     backend.open = [this, isOpen = backend.isOpen] (console::EditorRef e)
@@ -391,6 +421,9 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::channelSends:
             case EditorKind::busEq: openPanel (e); break;
             case EditorKind::channelInput:
+                // Opened from under a modal, as from an alert's button, it waits for the modal to go.
+                if (ioPanel.open (e.index)) ioPanel.setShown (surfaceUncovered());
+                break;
             case EditorKind::channelHardwareInsert:
             case EditorKind::channelFreeze: break;
         }
@@ -410,7 +443,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterTape:  moduleEditors.close (e); break;
             case EditorKind::channelSends:
             case EditorKind::busEq: if (panelOpen (e)) closePanel(); break;
-            case EditorKind::channelInput:
+            case EditorKind::channelInput: ioPanel.close(); break;
             case EditorKind::channelHardwareInsert:
             case EditorKind::channelFreeze: break;
         }
@@ -663,6 +696,11 @@ void ConsoleView::dismissMenu()
         dismissContextMenu();
 }
 
+bool ConsoleView::surfaceUncovered() const
+{
+    return surfaceProxy.isVisible() && ! coveredSinceBuilt();
+}
+
 bool ConsoleView::coveredSinceBuilt() const
 {
     const auto& stack = EmbeddedModal::activeModalStack();
@@ -680,8 +718,9 @@ bool ConsoleView::offerKey (const std::string& description, std::uint32_t charac
         if (panelWindow != nullptr && panelWindow->offerShellKey (description, character)) return true;
         if (surfaceHost != nullptr && surfaceHost->offerKey (description, character)) return true;
     }
-    // The SFZ Manager can be open over another stage, so its keys do not wait on the console.
-    return moduleEditors.offerKey (description, character);
+    // The SFZ Manager and the dialogs can be open over another stage, so their keys do
+    // not wait on the console.
+    return ioPanel.offerKey (description, character) || moduleEditors.offerKey (description, character);
 }
 
 std::uintptr_t ConsoleView::nativeParent() const
@@ -750,6 +789,7 @@ void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
 bool ConsoleView::followTrackMove (const TrackMovePlan& plan)
 {
     const bool focusLost = rebuildTrackStrips (plan);
+    ioPanel.resolvePorts();
     controller.followTrackMove (plan);
     if (const int focused = model.focusedStrip(); focused >= 0 && focused < Session::kNumTracks)
         model.setFocusedStrip (plan.oldToNew[(size_t) focused]);
@@ -774,7 +814,6 @@ bool ConsoleView::rebuildTrackStrips (const TrackMovePlan& plan)
         strip.reset();
         strip = makeStrip (t);
         addChildComponent (strip.get());
-        strip->setMixingMode (model.mixing);
     }
     resized();
     return focusLost;

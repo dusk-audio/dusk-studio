@@ -1114,10 +1114,10 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     // an index on load. Older sessions without the id field fall through
     // to the int.
     obj["midi_input_idx"]  = t.midiInputIndex.load();
-    obj["midi_input_id"]   = toStd (t.midiInputIdentifier);
+    obj["midi_input_id"]   = t.midiInputIdentifier;
     // External-MIDI-output side. Same shape as the input fields above.
     obj["midi_output_idx"] = t.midiOutputIndex.load();
-    obj["midi_output_id"]  = toStd (t.midiOutputIdentifier);
+    obj["midi_output_id"]  = t.midiOutputIdentifier;
     obj["midi_channel"]    = t.midiChannel.load();
     obj["track_mode"]      = t.mode.load();
     // Never write frozen=true without a restorable capture - a frozen flag with no
@@ -1711,7 +1711,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     else
     {
         setInt (t.midiInputIndex, "midi_input_idx");
-        t.midiInputIdentifier = juce::String();
+        t.midiInputIdentifier.clear();
     }
     // Same shape on the external-MIDI-output side.
     if (auto id = json::getString (v, "midi_output_id"); ! id.empty())
@@ -1722,7 +1722,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     else
     {
         setInt (t.midiOutputIndex, "midi_output_idx");
-        t.midiOutputIdentifier = juce::String();
+        t.midiOutputIdentifier.clear();
     }
     setInt   (t.midiChannel,        "midi_channel");
     setInt   (t.mode,               "track_mode");

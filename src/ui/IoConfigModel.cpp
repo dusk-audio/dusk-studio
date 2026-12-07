@@ -204,6 +204,68 @@ int portFor (int id) noexcept
     return id <= 1 ? -1 : id - 2;
 }
 
+std::string title (const std::string& trackName, int track)
+{
+    return (trackName.empty() ? "Track " + number (track + 1) : trackName) + " \xe2\x80\x94 Input";
+}
+
+std::string fieldText (const TrackIo& io, Field field, const std::vector<std::string>& inputPorts,
+                       const std::vector<std::string>& outputPorts)
+{
+    switch (field)
+    {
+        case Field::mode:        return modeText (io.mode);
+        case Field::input:       return inputText (io.source, io.track);
+        case Field::inputR:      return inputRText (io.sourceR, resolvedLeft (io.source, io.track));
+        case Field::midiInput:   return portText (inputPorts, io.midiInput);
+        case Field::midiChannel: return channelText (io.midiChannel);
+        case Field::midiOutput:  return portText (outputPorts, io.midiOutput);
+    }
+    return {};
+}
+
+std::string summary (const TrackIo& io, const std::vector<std::string>& inputPorts)
+{
+    const int mode = clampMode (io.mode);
+    if (mode == kMidi)
+        return summary (mode, {}, {}, portText (inputPorts, io.midiInput), channelText (io.midiChannel));
+    return summary (mode, fieldText (io, Field::input, inputPorts, {}),
+                    mode == kStereo ? fieldText (io, Field::inputR, inputPorts, {}) : std::string {}, {}, {});
+}
+
+dusk::MenuModel menu (const TrackIo& io, Field field, int trackCount, int captureWidth,
+                      const std::vector<std::string>& inputPorts, const std::vector<std::string>& outputPorts)
+{
+    switch (field)
+    {
+        case Field::mode:        return modeMenu (io.mode);
+        case Field::input:       return inputMenu (io.source, io.track, trackCount, captureWidth);
+        case Field::inputR:
+            return inputRMenu (io.sourceR, resolvedLeft (io.source, io.track), trackCount, captureWidth);
+        case Field::midiInput:   return portMenu (inputPorts, io.midiInput);
+        case Field::midiChannel: return channelMenu (io.midiChannel);
+        case Field::midiOutput:  return portMenu (outputPorts, io.midiOutput);
+    }
+    return {};
+}
+
+std::optional<Refusal> modeRefusal (int current, int mode, bool recording, bool frozen)
+{
+    if (mode == current)
+        return std::nullopt;
+    if (recording)
+        return Refusal { "Recording in progress", "Stop recording before changing this track's mode." };
+    // Its rendered file and bypassed DSP assume the mode it froze in.
+    if (frozen)
+        return Refusal { "Track is frozen", "Unfreeze this track before changing its mode." };
+    return std::nullopt;
+}
+
+bool modeUnloadsInsert (int mode, bool insertIsInstrument) noexcept
+{
+    return (clampMode (mode) == kMidi) != insertIsInstrument;
+}
+
 int resolvePort (const std::string& identifier, int index, const std::vector<std::string>& identifiers)
 {
     if (! identifier.empty())

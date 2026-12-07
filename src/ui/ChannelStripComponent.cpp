@@ -1,5 +1,4 @@
 #include "ChannelStripComponent.h"
-#include "console/ConsoleModel.h"
 #include "DuskContextMenu.h"
 #include "DuskFileBrowser.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -8,7 +7,6 @@
  #include "imgui/DuskPanelWindow.h"
  #include "imgui/FreezeView.h"
  #include "imgui/HardwareInsertView.h"
- #include "imgui/IoConfigView.h"
  #include "imgui/SfzRepositoryView.h"
 #endif
 #include "EmbeddedModal.h"
@@ -61,10 +59,6 @@ namespace
 constexpr const char* kPeerBoundStandardVst3EditorTag =
     "dusk_peerBoundStandardVst3Editor";
 
-// clamp with jlimit's argument order (lo, hi, value).
-template <typename T>
-inline T jlimit (T lo, T hi, T value) noexcept { return std::clamp (value, lo, std::max (lo, hi)); }
-
 template <typename Editor, typename Instance>
 bool attachNativePluginEditor (Editor& editor,
                                Instance& instance,
@@ -91,15 +85,9 @@ bool attachNativePluginEditor (Editor& editor,
 
 } // namespace
 
-ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s, PluginSlot& slot, AudioEngine& eng,
-                                              const console::ConsoleModel& model)
-    : trackIndex (idx), track (t), session (s), pluginSlot (slot), engine (eng), consoleModel (model)
+ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s, PluginSlot& slot, AudioEngine& eng)
+    : trackIndex (idx), track (t), session (s), pluginSlot (slot), engine (eng)
 {
-    // Listen for engine-side MIDI device-list rebuilds (USB hot-plug refresh) so
-    // the input settings follow the live device list.
-    engine.addChangeCallback (this, [this] { resolveMidiPorts(); });
-    shownTrackMode = std::clamp (track.mode.load (std::memory_order_relaxed), 0, 2);
-    resolveMidiPorts();
     refreshPluginSlotButton();
     startTimerHz (30);
 }
@@ -107,15 +95,10 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s, Plu
 ChannelStripComponent::~ChannelStripComponent()
 {
     stopTimer();   // before derived members destruct (base Timer::~Timer is too late)
-    engine.removeChangeCallback (this);
 
     // A dialog still open when the strip dies loses its body now rather than on
     // close()'s deferred callAsync: on the quit path the message loop has already
-    // exited. The input settings read this strip's members every frame.
-    if (ioListOpen.has_value())
-        dismissContextMenu();
-    ioConfigModal.closeAndDeleteBodyNow();
-    // The freeze panel's body cancels its render against the engine as it goes,
+    // exited. The freeze panel's body cancels its render against the engine as it goes,
     // and the HW-insert panel talks to the strip - both must go now, not on a
     // deferred message-loop tick after members are gone.
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -129,25 +112,6 @@ ChannelStripComponent::~ChannelStripComponent()
     // since the editor's destructor calls editorBeingDeleted on its
     // owning AudioProcessor. dropPluginEditor() also closes the modal.
     dropPluginEditor (NativeEditorTeardown::Destroy);
-}
-
-void ChannelStripComponent::resolveMidiPorts()
-{
-    const auto identifiers = [] (const std::vector<midi::MidiDeviceInfo>& devices)
-    {
-        std::vector<std::string> ids;
-        for (const auto& device : devices)
-            ids.push_back (device.identifier);
-        return ids;
-    };
-    track.midiInputIndex.store (ioconfig::resolvePort (track.midiInputIdentifier.toStdString(),
-                                                       track.midiInputIndex.load (std::memory_order_relaxed),
-                                                       identifiers (engine.getMidiInputDevices())),
-                                std::memory_order_relaxed);
-    track.midiOutputIndex.store (ioconfig::resolvePort (track.midiOutputIdentifier.toStdString(),
-                                                        track.midiOutputIndex.load (std::memory_order_relaxed),
-                                                        identifiers (engine.getMidiOutputDevices())),
-                                 std::memory_order_relaxed);
 }
 
 // Click semantics for the compact-mode placeholder buttons:
@@ -261,7 +225,7 @@ void ChannelStripComponent::openPluginPicker()
                                         // handler which publishes the new mode atomically and
                                         // refreshes I/O / slot button visibility consistently.
                                         if (self->pluginSlot.isLoadedPluginInstrument())
-                                            self->adoptInstrumentTrackDefaults();
+                                            self->instrumentLoaded();
 
                                         // Close the modal synchronously so the cached editor
                                         // (still bound to the just-replaced processor) gets
@@ -588,8 +552,6 @@ console::StripResidue ChannelStripComponent::residue() const
     const bool native = st.isNativeClapLoaded() || st.isNativeLv2Loaded() || st.isNativeVst3Loaded()
                      || st.isNativeAuLoaded() || st.isNativeMultisampleLoaded() || st.isBuiltinLoaded();
     console::StripResidue shown;
-    if (! mixingMode)
-        shown.io = ioSummary();
     shown.insert = lastSlotName.toStdString();
     shown.insertOccupied = insertSlotOccupied();
     shown.insertLed = shown.insertOccupied && ! hardwareInsertUnrouted()
@@ -625,8 +587,6 @@ void ChannelStripComponent::pressInsert()
     else
         openPluginPicker();
 }
-
-void ChannelStripComponent::toggleInputSettings() { openIoConfigPopup(); }
 
 // The console presses this only while it reads FREEZE: any MIDI track or a
 // recorded audio track. PRINT itself is a session switch.
@@ -1198,7 +1158,7 @@ void ChannelStripComponent::openPluginEditor()
                 {
                     if (auto* self = editorOwner.getComponent())
                     {
-                        self->adoptInstrumentTrackDefaults();
+                        self->instrumentLoaded();
                         self->refreshPluginSlotButton();
                         self->openEditorForPick();
                     }
@@ -1537,9 +1497,6 @@ void ChannelStripComponent::resetRemoteEditorEmbed()
 
 void ChannelStripComponent::closeEditorsForTrackMove()
 {
-    if (ioListOpen.has_value())
-        dismissContextMenu();
-    ioConfigModal.closeAndDeleteBodyNow();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (hardwareInsertPanel != nullptr && hardwareInsertPanel->listOpen().has_value())
         dismissContextMenu();
@@ -1626,28 +1583,6 @@ void ChannelStripComponent::dropPluginEditor (NativeEditorTeardown teardown)
    #endif
 }
 
-void ChannelStripComponent::adoptInstrumentTrackDefaults()
-{
-    if (track.mode.load (std::memory_order_relaxed) != (int) Track::Mode::Midi)
-        chooseTrackMode ((int) Track::Mode::Midi);
-
-    // No MIDI input bound yet? Route the Virtual Keyboard so the user can
-    // immediately audition the freshly loaded instrument without hunting
-    // through the input list.
-    if (track.midiInputIndex.load (std::memory_order_relaxed) < 0)
-    {
-        const int vkbIdx = engine.getVirtualKeyboardInputIndex();
-        if (vkbIdx >= 0)
-        {
-            chooseIoValue (ioconfig::Field::midiInput, 2 + vkbIdx);
-            // IN defaults off so a live audio input cannot feed back through the
-            // master. A MIDI track's live input cannot, and without IN the
-            // keyboard just bound here plays nothing.
-            track.inputMonitor.store (true, std::memory_order_relaxed);
-        }
-    }
-}
-
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
 bool ChannelStripComponent::loadNativeClapForChannel (const juce::File& clapFile,
                                                        const juce::String& pluginId)
@@ -1711,7 +1646,7 @@ bool ChannelStripComponent::loadNativeClapForChannel (const juce::File& clapFile
     }
 
     if (strip.getNativeClapSlot().isLoadedInstrument())
-        adoptInstrumentTrackDefaults();
+        instrumentLoaded();
     track.nativeClapPath     = clapFile.getFullPathName();
     track.nativeClapPluginId = strip.getNativeClapSlot().getPluginId();
     // Fresh bundle: don't reuse the previous plugin's state blob. The next save
@@ -1791,7 +1726,7 @@ bool ChannelStripComponent::loadNativeLv2ForChannel (const juce::File& bundleDir
     }
 
     if (strip.getNativeLv2Slot().isLoadedInstrument())
-        adoptInstrumentTrackDefaults();
+        instrumentLoaded();
     track.nativeLv2Path     = bundleDir.getFullPathName();
     track.nativeLv2PluginId = strip.getNativeLv2Slot().getPluginId();
     track.nativeLv2StateBase64 = {};
@@ -1868,7 +1803,7 @@ bool ChannelStripComponent::loadNativeVst3ForChannel (const juce::File& vst3File
     }
 
     if (strip.getNativeVst3Slot().isLoadedInstrument())
-        adoptInstrumentTrackDefaults();
+        instrumentLoaded();
     track.nativeVst3Path     = vst3File.getFullPathName();
     track.nativeVst3PluginId = strip.getNativeVst3Slot().getPluginId();
     track.nativeVst3StateBase64 = {};
@@ -1954,7 +1889,7 @@ bool ChannelStripComponent::loadNativeAuForChannel (const juce::String& componen
     }
 
     if (strip.getNativeAuSlot().isLoadedInstrument())
-        adoptInstrumentTrackDefaults();
+        instrumentLoaded();
     track.nativeAuIdentifier = juce::String::fromUTF8 (
         strip.getNativeAuSlot().getPluginId().c_str());
     track.nativeAuStateBase64 = {};
@@ -2050,7 +1985,7 @@ bool ChannelStripComponent::loadBuiltinForChannel (const std::string& unitId)
     }
 
     if (strip.getBuiltinSlot().isLoadedInstrument())
-        adoptInstrumentTrackDefaults();
+        instrumentLoaded();
     track.builtinUnitId = strip.getBuiltinSlot().getPluginId();
     refreshPluginSlotButton();
     return true;
@@ -2137,7 +2072,7 @@ bool ChannelStripComponent::loadNativeMultisampleForChannel (const std::filesyst
                 return;
             }
             self->dropPluginEditor (NativeEditorTeardown::Destroy);
-            self->adoptInstrumentTrackDefaults();
+            self->instrumentLoaded();
             self->refreshPluginSlotButton();
             if (openEditor)
             {
@@ -2166,347 +2101,6 @@ NativeDialogBody* nativeDialogOf (const EmbeddedModal& modal)
 }
 } // namespace
 #endif
-
-std::string ChannelStripComponent::ioTitle() const
-{
-    const std::string name = track.name;
-    return (name.empty() ? "Track " + std::to_string (trackIndex + 1) : name) + " \xe2\x80\x94 Input";
-}
-
-std::string ChannelStripComponent::ioFieldText (ioconfig::Field field) const
-{
-    const auto names = [] (const std::vector<midi::MidiDeviceInfo>& devices)
-    {
-        std::vector<std::string> shown;
-        for (const auto& device : devices)
-            shown.push_back (device.name);
-        return shown;
-    };
-    const int source = track.inputSource.load (std::memory_order_relaxed);
-    switch (field)
-    {
-        case ioconfig::Field::mode:
-            return ioconfig::modeText (shownTrackMode);
-        case ioconfig::Field::input:
-            return ioconfig::inputText (source, trackIndex);
-        case ioconfig::Field::inputR:
-            return ioconfig::inputRText (track.inputSourceR.load (std::memory_order_relaxed),
-                                         ioconfig::resolvedLeft (source, trackIndex));
-        case ioconfig::Field::midiInput:
-            return ioconfig::portText (names (engine.getMidiInputDevices()),
-                                       track.midiInputIndex.load (std::memory_order_relaxed));
-        case ioconfig::Field::midiChannel:
-            return ioconfig::channelText (track.midiChannel.load (std::memory_order_relaxed));
-        case ioconfig::Field::midiOutput:
-            return ioconfig::portText (names (engine.getMidiOutputDevices()),
-                                       track.midiOutputIndex.load (std::memory_order_relaxed));
-    }
-    return {};
-}
-
-std::string ChannelStripComponent::ioSummary() const
-{
-    const int mode = ioconfig::clampMode (track.mode.load (std::memory_order_relaxed));
-    if (mode == ioconfig::kMidi)
-    {
-        const int input = track.midiInputIndex.load (std::memory_order_relaxed);
-        const auto& devices = engine.getMidiInputDevices();
-        const std::string port = input >= 0 && static_cast<std::size_t> (input) < devices.size()
-            ? devices[static_cast<std::size_t> (input)].name : "None";
-        return ioconfig::summary (mode, {}, {}, port, ioFieldText (ioconfig::Field::midiChannel));
-    }
-    return ioconfig::summary (mode, ioFieldText (ioconfig::Field::input),
-                              mode == ioconfig::kStereo ? ioFieldText (ioconfig::Field::inputR) : std::string {},
-                              {}, {});
-}
-
-void ChannelStripComponent::openIoConfigPopup()
-{
-    if (ioConfigModal.isOpen()) { closeIoConfigPopup(); return; }
-
-    auto* topLevel = getTopLevelComponent();
-    if (topLevel == nullptr) topLevel = this;
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    juce::Component::SafePointer<ChannelStripComponent> safe (this);
-    imgui::IoConfigContent content;
-    content.state = [safe]
-    {
-        imgui::IoConfigState state;
-        auto* self = safe.getComponent();
-        if (self == nullptr)
-            return state;
-        state.title = self->ioTitle();
-        state.mode = self->shownTrackMode;
-        for (const auto field : ioconfig::kAllFields)
-            state.values[(std::size_t) field] = self->ioFieldText (field);
-        state.activityLit = self->midiActivityFired;
-        state.listOpen = self->ioListOpen;
-        return state;
-    };
-    content.pressed = [safe] (std::optional<ioconfig::Field> field,
-                              std::optional<std::chrono::steady_clock::time_point> downAt)
-    {
-        dusk::callAsync ([safe, field, downAt]
-        {
-            if (auto* self = safe.getComponent()) self->pressIoField (field, downAt);
-        });
-    };
-    NativeDialogBody::Spec spec;
-    spec.className = "dusk-studio-io-config";
-    spec.logTag = "io-config";
-    spec.title = "Input settings";
-    spec.dismissed = [safe] { if (auto* self = safe.getComponent()) self->closeIoConfigPopup(); };
-    auto body = std::make_unique<NativeDialogBody> (std::move (spec), imgui::makeIoConfigView (std::move (content)));
-    auto* shown = body.get();
-    shown->accessibility().setActionHandler ([safe] (const std::string& id, std::uint64_t, a11y::Action action,
-                                                     double, const std::string&)
-    {
-        const auto field = imgui::ioConfigFieldForNode (id);
-        if (! field.has_value())
-            return a11y::ActionResult::unknownNode;
-        if (action != a11y::Action::press && action != a11y::Action::showMenu)
-            return a11y::ActionResult::unsupported;
-        dusk::callAsync ([safe, field]
-        {
-            if (auto* self = safe.getComponent()) self->pressIoField (field, std::nullopt);
-        });
-        return a11y::ActionResult::done;
-    });
-    ioConfigModal.show (*topLevel, std::move (body), [safe] { if (auto* self = safe.getComponent()) self->closeIoConfigPopup(); },
-                        /*dismissOnClickOutside*/ true, /*dismissOnEscape*/ true, kEditorDimAlpha);
-    if (! shown->present())
-    {
-        const auto why = shown->openFailure();
-        ioConfigModal.close();
-        showDuskAlert (*topLevel, "Input settings",
-                       why.empty() ? "The input settings cannot open: the main window is not ready." : why);
-        return;
-    }
-   #else
-    showDuskAlert (*topLevel, "Input settings", "This build leaves out the native UI the input settings draw in.");
-   #endif
-}
-
-void ChannelStripComponent::closeIoConfigPopup()
-{
-    if (ioListOpen.has_value())
-        dismissContextMenu();
-    ioConfigModal.close();
-}
-
-void ChannelStripComponent::pressIoField (std::optional<ioconfig::Field> field,
-                                          std::optional<std::chrono::steady_clock::time_point> downAt)
-{
-    // The dialog sees a press a little after the window's watch for presses outside the
-    // menu has, so the list can have closed just before the press that closed it.
-    static constexpr auto kSeenLate = std::chrono::milliseconds (250);
-    auto open = ioListOpen;
-    if (open.has_value())
-        dismissContextMenu();
-    else if (downAt.has_value() && ioListDismissed.has_value() && ioListDismissedAt + kSeenLate >= *downAt)
-        open = ioListDismissed;
-    ioListDismissed.reset();
-    if (field.has_value() && field != open)
-        openIoList (*field);
-}
-
-void ChannelStripComponent::openIoList (ioconfig::Field field)
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    auto* body = nativeDialogOf (ioConfigModal);
-    const auto laid = ioconfig::layout (shownTrackMode);
-    const auto* row = laid.row (field);
-    if (body == nullptr || row == nullptr)
-        return;
-
-    const int source = track.inputSource.load (std::memory_order_relaxed);
-    const int captureWidth = session.deviceCaptureChannels.load (std::memory_order_relaxed);
-    const auto names = [] (const std::vector<midi::MidiDeviceInfo>& devices)
-    {
-        std::vector<std::string> shown;
-        for (const auto& device : devices)
-            shown.push_back (device.name);
-        return shown;
-    };
-    dusk::MenuModel menu;
-    switch (field)
-    {
-        case ioconfig::Field::mode:
-            menu = ioconfig::modeMenu (shownTrackMode);
-            break;
-        case ioconfig::Field::input:
-            menu = ioconfig::inputMenu (source, trackIndex, Session::kNumTracks, captureWidth);
-            break;
-        case ioconfig::Field::inputR:
-            menu = ioconfig::inputRMenu (track.inputSourceR.load (std::memory_order_relaxed),
-                                         ioconfig::resolvedLeft (source, trackIndex), Session::kNumTracks, captureWidth);
-            break;
-        case ioconfig::Field::midiInput:
-            menu = ioconfig::portMenu (names (engine.getMidiInputDevices()),
-                                       track.midiInputIndex.load (std::memory_order_relaxed));
-            break;
-        case ioconfig::Field::midiChannel:
-            menu = ioconfig::channelMenu (track.midiChannel.load (std::memory_order_relaxed));
-            break;
-        case ioconfig::Field::midiOutput:
-            menu = ioconfig::portMenu (names (engine.getMidiOutputDevices()),
-                                       track.midiOutputIndex.load (std::memory_order_relaxed));
-            break;
-    }
-
-    ioListOpen = field;
-    juce::Component::SafePointer<ChannelStripComponent> safe (this);
-    body->dropList (std::move (menu), row->box.x, row->box.y, row->box.y + row->box.height, [safe, field] (int id)
-    {
-        auto* self = safe.getComponent();
-        if (self == nullptr)
-            return;
-        self->ioListOpen.reset();
-        if (id != 0)
-        {
-            self->chooseIoValue (field, id);
-            return;
-        }
-        self->ioListDismissed = field;
-        self->ioListDismissedAt = std::chrono::steady_clock::now();
-    });
-   #else
-    (void) field;
-   #endif
-}
-
-void ChannelStripComponent::chooseIoValue (ioconfig::Field field, int id)
-{
-    switch (field)
-    {
-        case ioconfig::Field::mode:
-            chooseTrackMode (ioconfig::modeFor (id));
-            break;
-        case ioconfig::Field::input:
-            track.inputSource.store (ioconfig::sourceFor (id), std::memory_order_relaxed);
-            break;
-        case ioconfig::Field::inputR:
-            track.inputSourceR.store (ioconfig::sourceFor (id), std::memory_order_relaxed);
-            break;
-        case ioconfig::Field::midiInput:
-        {
-            // The identifier goes with the index, so a saved session records which
-            // device this was rather than where it sat in the list.
-            const int index = ioconfig::portFor (id);
-            const auto& inputs = engine.getMidiInputDevices();
-            track.midiInputIndex.store (index, std::memory_order_relaxed);
-            if (index >= 0 && index < (int) inputs.size())
-                track.midiInputIdentifier = inputs[(std::size_t) index].identifier;
-            else
-                track.midiInputIdentifier.clear();
-            break;
-        }
-        case ioconfig::Field::midiChannel:
-            track.midiChannel.store (ioconfig::channelFor (id), std::memory_order_relaxed);
-            break;
-        case ioconfig::Field::midiOutput:
-        {
-            const int index = ioconfig::portFor (id);
-            const auto& outputs = engine.getMidiOutputDevices();
-            track.midiOutputIndex.store (index, std::memory_order_relaxed);
-            if (index >= 0 && index < (int) outputs.size())
-            {
-                track.midiOutputIdentifier = outputs[(std::size_t) index].identifier;
-                // Opened now, so the first audio-thread emission does not race a
-                // synchronous ALSA snd_seq_connect.
-                engine.ensureMidiOutputOpen (index);
-            }
-            else
-            {
-                track.midiOutputIdentifier.clear();
-            }
-            break;
-        }
-    }
-}
-
-bool ChannelStripComponent::openIoConfigPopupForCapture (int mode)
-{
-    closeIoConfigPopup();
-    chooseTrackMode (std::clamp (mode, 0, 2));
-    openIoConfigPopup();
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    return nativeDialogOf (ioConfigModal) != nullptr && nativeDialogOf (ioConfigModal)->nativeWindow() != nullptr;
-   #else
-    return false;
-   #endif
-}
-
-bool ChannelStripComponent::captureIoConfigPopup (const std::string& capturePath)
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (auto* body = nativeDialogOf (ioConfigModal))
-        if (auto* window = body->nativeWindow())
-        {
-            window->captureNextFrameTo (capturePath);
-            return true;
-        }
-   #else
-    (void) capturePath;
-   #endif
-    return false;
-}
-
-void ChannelStripComponent::closeIoConfigPopupForCapture()
-{
-    closeIoConfigPopup();
-}
-
-bool ChannelStripComponent::midiActivityVisibleForScenario() const
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (auto* body = nativeDialogOf (ioConfigModal))
-        if (auto* window = body->nativeWindow(); window != nullptr && window->isShown())
-            return window->controlRectForScenario ("activity").has_value();
-   #endif
-    return false;
-}
-
-bool ChannelStripComponent::clickIoFieldForScenario (ioconfig::Field field)
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (auto* body = nativeDialogOf (ioConfigModal))
-        if (auto* window = body->nativeWindow())
-            return window->clickControlForScenario (ioconfig::controlName (field));
-   #else
-    (void) field;
-   #endif
-    return false;
-}
-
-std::vector<int> ChannelStripComponent::ioPointForScenario (const std::string& control) const
-{
-    auto* top = getTopLevelComponent();
-    if (top == nullptr)
-        return {};
-    if (control == "button")
-        return {};
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    auto* body = nativeDialogOf (ioConfigModal);
-    if (body == nullptr || ! body->isShowing() || body->nativeWindow() == nullptr)
-        return {};
-    const auto laid = ioconfig::layout (shownTrackMode);
-    std::optional<ioconfig::Rect> target;
-    if (control == "title")
-        target = ioconfig::Rect { laid.title.x, laid.title.y, std::min (20, laid.title.width), laid.title.height };
-    for (const auto& row : laid.rows)
-        if (ioconfig::controlName (row.field) == control)
-            target = row.box;
-    if (! target.has_value())
-        return {};
-    const auto at = top->getLocalPoint (body, body->getLocalBounds().getTopLeft()
-                                                  .translated (target->x + target->width / 2,
-                                                               target->y + target->height / 2));
-    return { at.x, at.y };
-   #else
-    return {};
-   #endif
-}
 
 void ChannelStripComponent::showHardwareInsertPanel()
 {
@@ -2973,88 +2567,5 @@ void ChannelStripComponent::timerCallback()
         nativeEditorReopenPending = false;
         openPluginEditor();
     }
-
-    midiActivityFired = consoleModel.channel (trackIndex).midiActivity;
 }
-
-void ChannelStripComponent::chooseTrackMode (int chosen)
-{
-    // Stored as an int on the Track so the audio thread can read it lock-free.
-    const int mode = jlimit (0, 2, chosen);
-
-    const int currentMode = track.mode.load (std::memory_order_relaxed);
-    if (engine.getTransport().isRecording() && mode != currentMode)
-    {
-        showTrackMode (currentMode);
-        showDuskAlert (*this, "Recording in progress",
-                        "Stop recording before changing this track's mode.");
-        return;
-    }
-
-    // A frozen track is locked to its current mode - its baked WAV + bypassed
-    // DSP assume it. Block ANY change until the user unfreezes. Audio tracks freeze too now, so this
-    // must restore Mono/Stereo, not hardcode MIDI.
-    if (track.frozen.load (std::memory_order_relaxed) && mode != currentMode)
-    {
-        showTrackMode (currentMode);
-        showDuskAlert (*this, "Track is frozen",
-                        "Unfreeze this track before changing its mode.");
-        return;
-    }
-
-    // Auto-unload a mode-mismatched plugin: the picker filter prevents
-    // loading the wrong type in the first place, but flipping a track's
-    // mode after-the-fact bypasses that gate and would leave the strip
-    // with a plugin that's silent (effect on a MIDI strip ignores MIDI
-    // and processes silence; instrument on an audio strip ignores audio
-    // input). Unloading here keeps the rule consistent and avoids the
-    // confusing-silence trap. Editor goes with the slot via
-    // unloadPluginSlot, which closes the modal first.
-    if (pluginSlot.isLoaded())
-    {
-        const bool willBeMidi   = (mode == (int) Track::Mode::Midi);
-        const bool isInstrument = pluginSlot.isLoadedPluginInstrument();
-        if (willBeMidi != isInstrument)
-            unloadPluginSlot();
-    }
-    else if (engine.getChannelStrip (trackIndex).isNativeClapLoaded()
-              || engine.getChannelStrip (trackIndex).isNativeLv2Loaded()
-              || engine.getChannelStrip (trackIndex).isNativeVst3Loaded()
-              || engine.getChannelStrip (trackIndex).isNativeAuLoaded()
-              || engine.getChannelStrip (trackIndex).isNativeMultisampleLoaded()
-              || engine.getChannelStrip (trackIndex).isBuiltinLoaded())
-    {
-        // Same mode/kind matching as the JUCE slot above: a native EFFECT can't
-        // ride a MIDI strip, a native INSTRUMENT can't ride an audio strip.
-        const bool willBeMidi   = (mode == (int) Track::Mode::Midi);
-        const bool isInstrument = engine.getChannelStrip (trackIndex).insertIsNativeInstrument();
-        if (willBeMidi != isInstrument)
-            unloadPluginSlot();
-    }
-
-    track.mode.store (mode, std::memory_order_relaxed);
-    showTrackMode (mode);
-}
-
-void ChannelStripComponent::showTrackMode (int mode)
-{
-    shownTrackMode = mode;
-    refreshPluginSlotButton();
-    // The open input settings grow or shrink with the rows the mode shows, then
-    // re-centre: EmbeddedModal centres only at show() time. A list open for a row
-    // the new mode may not have closes.
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (auto* body = nativeDialogOf (ioConfigModal))
-    {
-        if (ioListOpen.has_value())
-            dismissContextMenu();
-        if (body->followView())
-            ioConfigModal.recenterBody();
-    }
-   #endif
-    resized();
-    repaint();
-}
-
-
 } // namespace duskstudio

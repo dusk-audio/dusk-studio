@@ -190,6 +190,45 @@ TEST_CASE ("SessionSerializer round-trips the clock sync settings",
     CHECK_FALSE (b.syncOutputEmitClock.load (std::memory_order_relaxed));
 }
 
+// A track's MIDI ports are saved by the identifier the device layer gives them and
+// resolved back to an index once the devices are listed.
+TEST_CASE ("SessionSerializer round-trips a track's MIDI port identifiers", "[session][serializer][midi]")
+{
+    using duskstudio::Session;
+    using duskstudio::SessionSerializer;
+
+    const auto dir = makeTempSessionDir();
+    const struct ScopedDir { juce::File d; ~ScopedDir() { d.deleteRecursively(); } } scopedDir { dir };
+    const auto target = dir.getChildFile ("session.json");
+
+    Session a;
+    a.setSessionDirectory (dir);
+    a.track (3).midiInputIdentifier = "alsa:Keystation 49:0";
+    a.track (3).midiInputIndex.store (4, std::memory_order_relaxed);
+    a.track (3).midiOutputIdentifier = "alsa:TR-8S MIDI 1";
+    a.track (3).midiOutputIndex.store (1, std::memory_order_relaxed);
+    REQUIRE (SessionSerializer::save (a, target));
+
+    const auto document = nlohmann::json::parse (target.loadFileAsString().toStdString());
+    const auto& saved = document.at ("tracks").at (3);
+    CHECK (saved.at ("midi_input_id") == "alsa:Keystation 49:0");
+    CHECK (saved.at ("midi_input_idx") == 4);
+    CHECK (saved.at ("midi_output_id") == "alsa:TR-8S MIDI 1");
+    CHECK (saved.at ("midi_output_idx") == 1);
+    CHECK (document.at ("tracks").at (0).at ("midi_input_id") == "");
+
+    Session b;
+    b.setSessionDirectory (dir);
+    REQUIRE (SessionSerializer::load (b, target));
+    CHECK (b.track (3).midiInputIdentifier == "alsa:Keystation 49:0");
+    CHECK (b.track (3).midiOutputIdentifier == "alsa:TR-8S MIDI 1");
+    // The identifier wins over the saved index, which the device list resolves later.
+    CHECK (b.track (3).midiInputIndex.load (std::memory_order_relaxed) == -1);
+    CHECK (b.track (3).midiOutputIndex.load (std::memory_order_relaxed) == -1);
+    CHECK (b.track (0).midiInputIdentifier.empty());
+    CHECK (b.track (0).midiOutputIdentifier.empty());
+}
+
 TEST_CASE ("SessionSerializer save is atomic - tmp file gone after success",
            "[session][serializer]")
 {

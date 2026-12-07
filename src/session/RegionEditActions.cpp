@@ -1105,9 +1105,9 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.inputSourceR   = t.inputSourceR.load   (std::memory_order_relaxed);
     s.midiInputIndex = t.midiInputIndex.load (std::memory_order_relaxed);
     s.midiChannel    = t.midiChannel.load    (std::memory_order_relaxed);
-    s.midiInputIdentifier  = t.midiInputIdentifier.toStdString();
+    s.midiInputIdentifier  = t.midiInputIdentifier;
     s.midiOutputIndex      = t.midiOutputIndex.load (std::memory_order_relaxed);
-    s.midiOutputIdentifier = t.midiOutputIdentifier.toStdString();
+    s.midiOutputIdentifier = t.midiOutputIdentifier;
 
     s.insertMode = engine.getStrip (idx).insertMode.load (std::memory_order_acquire);
     s.hardwareInsertEnabled      = t.hardwareInsert.enabled.load      (std::memory_order_relaxed);

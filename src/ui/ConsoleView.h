@@ -18,6 +18,7 @@
 #include "console/ConsoleController.h"
 #include "console/ConsoleEditors.h"
 #include "console/ConsoleModel.h"
+#include "console/IoPanel.h"
 #include "console/ModuleEditors.h"
 #include "console/ShellServices.h"
 #include "console/StripActions.h"
@@ -162,6 +163,12 @@ public:
     // A request to the native console as assistive technology makes it.
     bool accessibleActionForScenario (const std::string& id, const std::string& action);
     console::ModuleEditors& moduleEditorsForScenario() noexcept { return moduleEditors; }
+    console::IoPanel& ioPanelForScenario() noexcept { return ioPanel; }
+    // Puts the track in mode (0 mono, 1 stereo, 2 MIDI) as a pick does, then opens its
+    // input settings. False when they did not open.
+    bool openInputSettingsForScenario (int track, int mode);
+    // The dialog up over the console, which the shell's modal stack held before.
+    std::optional<console::EditorRef> dialogForScenario() const;
     // The shell's dim is up for that editor.
     bool coveredForScenario (console::EditorRef editor) const noexcept { return coveredFor == editor; }
     console::ConsoleSurfaceHost* consoleSurfaceForScenario() const noexcept { return surfaceHost.get(); }
@@ -207,6 +214,7 @@ private:
     console::StripServices makeStripServices();
     console::StripActionHooks makeStripActionHooks();
     console::EditorBackend makeEditorBackend();
+    console::IoPanelHooks makeIoPanelHooks();
     // The native console's own panel: the AUX sends its compact AUX pill opens,
     // or a bus's tone EQ. One is up at a time, as ConsoleEditors has it.
     bool openPanel (console::EditorRef editor);
@@ -240,6 +248,8 @@ private:
     void retryConsoleIfDue();
     void dismissMenu();
     bool coveredSinceBuilt() const;
+    // Not stepped aside for a surface the shell put over the window.
+    bool surfaceUncovered() const;
 
     // Declared after the strips so the controller, whose hooks reach them, goes first.
     console::ConsoleModel model;
@@ -254,6 +264,7 @@ private:
     std::optional<console::EditorRef> coveredFor;
     // Declared after the dim, which the editors' closing takes down.
     console::ModuleEditors moduleEditors { sessionRef, engineRef, makeEditorShell() };
+    console::IoPanel ioPanel { sessionRef, engineRef, makeEditorShell(), makeIoPanelHooks() };
 
     // The native console. The proxy carries the plug-in editor tag, so a covering
     // surface that hides editors takes the console down with them.
