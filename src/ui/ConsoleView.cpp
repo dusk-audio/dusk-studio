@@ -59,7 +59,7 @@ std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
 {
     auto strip = std::make_unique<ChannelStripComponent> (track, sessionRef.track (track), sessionRef,
                                                           engineRef.getStrip (track).getPluginSlot(), engineRef,
-                                                          model, controller);
+                                                          model);
     console::InsertHooks hooks;
     hooks.toggleUnitEditor = [this] (int t) { editors.toggle ({ console::EditorKind::channelUnit, t }); };
     hooks.closeUnitEditor = [this] (int t) { editors.close ({ console::EditorKind::channelUnit, t }); };
@@ -78,12 +78,7 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
     {
         strips[(size_t) i] = makeStrip (i);
         addChildComponent (strips[(size_t) i].get());
-        strips[(size_t) i]->setVisible (! nativeSurface);
     }
-
-    // The BANK A/B controls live in MainComponent (under the stage selector) so
-    // the channel strips get the full vertical body for taller faders.
-    updateBankVisibility();
 
     console::ConsoleHooks hooks;
     hooks.pageMoved = [this] { applyBankChange(); };
@@ -92,7 +87,6 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
         repaint();
         if (select && stripFocusCb) stripFocusCb (track);
     };
-    hooks.compactChanged = [this] { applyCompactState(); };
     hooks.mixingChanged = [this]
     {
         for (auto& strip : strips)
@@ -813,12 +807,8 @@ bool ConsoleView::rebuildTrackStrips (const TrackMovePlan& plan)
         strip.reset();
         strip = makeStrip (t);
         addChildComponent (strip.get());
-        strip->setCompactMode (model.timelineOrAutoCompact(), model.userCompact);
         strip->setMixingMode (model.mixing);
-        if (stripFocusCb)
-            strip->onTrackFocusRequested = [this] (int track) { focusStrip (track); };
     }
-    updateBankVisibility();
     resized();
     return focusLost;
 }
@@ -885,23 +875,12 @@ void ConsoleView::setBank (int bankIndex)
 
 void ConsoleView::applyBankChange()
 {
-    updateBankVisibility();
     resized();
 
     // The MainComponent owns the bank-button row; ask the parent chain
     // to refresh its layout so the toggle states stay in sync.
     if (auto* parent = getParentComponent())
         parent->resized();
-}
-
-void ConsoleView::updateBankVisibility()
-{
-    const int stride = bankStride();
-    for (int i = 0; i < Session::kNumTracks; ++i)
-    {
-        const int bank = (stride > 0) ? (i / stride) : 0;
-        strips[(size_t) i]->setVisible (! nativeSurface && (model.showsAllTracks() || bank == model.page()));
-    }
 }
 
 void ConsoleView::paint (juce::Graphics& g)
@@ -916,31 +895,20 @@ void ConsoleView::resized()
     // storing mcu.bank here would swallow a Bank Left/Right press.
     model.setWidth (getWidth());
     synchroniseBankStateForWidth (getWidth());
-    updateBankVisibility();
 
     // The native console scrolls rather than take its strips under their full face.
     const int layoutWidth = nativeSurface ? console::consoleContentWidth (getWidth()) : getWidth();
     const auto frames = console::layoutConsoleFrames ({ layoutWidth, getHeight(), model.page(), model.showsAllTracks() });
-    for (int t = 0; t < Session::kNumTracks; ++t)
-        if (const auto& r = frames.channel[(size_t) t]; frames.shown[(size_t) t])
-            strips[(size_t) t]->setBounds (r.x, r.y, r.w, r.h);
     surfaceProxy.setBounds (getLocalBounds());
     if (surfaceHost != nullptr && ! surfaceHost->isOpen()) retryPending = true;
 
     // Auto-engage TIMELINE when the strip's vertical space is too short for
     // the fader (EQ + COMP eat fixed pixels), or when the strip width has
     // been pushed well below the kMin floor by the secondary scaling pass.
-    // Recomputed every layout pass; fires only when the auto flag actually
-    // changes so we don't thrash applyCompactState() (which calls
-    // setCompactMode on every strip) each resize. Visibility of EQ/COMP
-    // children is an internal detail of ChannelStripComponent.
+    // Recomputed every layout pass.
     const bool wantAutoCompact = (frames.master.h < kAutoCompactStripHeight)
                               || (frames.channelWidth < kAutoCompactChannelWidth);
-    if (model.autoCompact != wantAutoCompact)
-    {
-        model.autoCompact = wantAutoCompact;
-        applyCompactState();
-    }
+    model.autoCompact = wantAutoCompact;
     syncSurface();
 }
 
@@ -949,20 +917,9 @@ void ConsoleView::setStripsCompactMode (bool compact)
     controller.submit ({ console::Command::Kind::setUserCompact, 0, compact });
 }
 
-void ConsoleView::applyCompactState()
-{
-    const bool compact = model.timelineOrAutoCompact();
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->setCompactMode (compact, model.userCompact);
-}
-
 void ConsoleView::visibilityChanged()
 {
     syncSurface();
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->refreshForShowState();
 }
 
 void ConsoleView::parentHierarchyChanged()
@@ -977,13 +934,9 @@ void ConsoleView::setStripsMixingMode (bool mixing)
 
 void ConsoleView::setOnStripFocusRequested (std::function<void (int)> cb)
 {
-    // Route every strip's focus request through focusStrip so a click updates
-    // the focus ring the same way an arrow-key move does, then forward to the
-    // external callback (which sets the A/S/X target selection).
+    // A focus change that selects forwards to the external callback, which sets
+    // the A/S/X target selection.
     stripFocusCb = std::move (cb);
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->onTrackFocusRequested = [this] (int t) { focusStrip (t); };
 }
 
 void ConsoleView::focusStrip (int track, bool select)

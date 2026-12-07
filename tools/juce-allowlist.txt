@@ -57,8 +57,8 @@ src/ui/AuxView.cpp	60
 src/ui/AuxView.h	5
 src/ui/BounceDialog.cpp	47
 src/ui/BounceDialog.h	10
-src/ui/ChannelStripComponent.cpp	480
-src/ui/ChannelStripComponent.h	87
+src/ui/ChannelStripComponent.cpp	60
+src/ui/ChannelStripComponent.h	16
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8
 src/ui/CompBypassLed.h	10
@@ -88,7 +88,7 @@ src/ui/EditModeToolbar.cpp	48
 src/ui/EditModeToolbar.h	10
 src/ui/EmbeddedModal.h	65
 src/ui/FadeCurve.h	10
-src/ui/GuiScenarios.cpp	102
+src/ui/GuiScenarios.cpp	100
 src/ui/ImportTargetPicker.cpp	93
 src/ui/ImportTargetPicker.h	11
 src/ui/Lv2PluginEditorComponent.cpp	3

@@ -348,15 +348,6 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
     }
     if (! captureConsole)
     {
-        if (consoleView != nullptr)
-        {
-            auto* strip = consoleView->getStripComponent (0);
-            snapshotComponent (strip, outDir, "np-04-channel-strip-recording.png");
-            stageArmMeter (session);
-            strip->refreshMetersForCapture();
-            snapshotComponent (strip, outDir, "qg-03-arm-track.png");
-        }
-
         stageRecordingMeters (session);
         resized();
         snapshotComponent (this, outDir, "qg-04-record-rolling.png", 120);
@@ -370,41 +361,6 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
     settle (300);
     if (! captureConsole)
         snapshotComponent (this, outDir, "qg-06-mixing-stage.png");
-    if (! captureConsole && consoleView != nullptr)
-    {
-        snapshotComponent (consoleView->getStripComponent (0), outDir, "np-03-channel-strip-mixing.png");
-
-        // The compact channel strip, then full mode again so later shots aren't
-        // collapsed.
-        consoleView->setStripsCompactMode (true);
-        resized();
-        settle (300);
-        snapshotComponent (consoleView->getStripComponent (0),     outDir, "cs-01-channel-compact.png");
-        consoleView->setStripsCompactMode (false);
-        resized();
-        settle (200);
-
-        // Automation-mode label in WRITE.
-        session.track (0).automationMode.store ((int) AutomationMode::Write, std::memory_order_relaxed);
-        resized();
-        snapshotComponent (consoleView->getStripComponent (0), outDir, "mm-01-automation-modes.png", 120);
-        session.track (0).automationMode.store ((int) AutomationMode::Off, std::memory_order_relaxed);
-
-        // Offline-plugin slot: force track 2's insert into the offline display
-        // state, snapshot the strip, then clear it so later full-window shots
-        // stay clean.
-        stageOfflineInsert (engine, true);
-        if (auto* s2 = consoleView->getStripComponent (2))
-        {
-            s2->refreshInsertButtonForCapture();
-            settle (60);
-            snapshotComponent (s2, outDir, "ts-02-plugin-offline.png");
-        }
-        stageOfflineInsert (engine, false);
-        if (auto* s2 = consoleView->getStripComponent (2))
-            s2->refreshInsertButtonForCapture();
-    }
-
     // np-07 is the AUX stage and np-08 / mm-02 the mastering stage, whose columns and
     // module panels are framework children: those figures are taken in
     // captureNativePanels below, from the running message loop, because a child cannot

@@ -206,13 +206,11 @@ public:
     void setOnStripFocusRequested (std::function<void (int)> cb);
 
 private:
-    void applyCompactState();
     bool rebuildTrackStrips (const TrackMovePlan& plan);
 
 
     std::function<void (int)> stripFocusCb;
 
-    void updateBankVisibility();
     void applyBankChange();
     std::unique_ptr<ChannelStripComponent> makeStrip (int track);
 
