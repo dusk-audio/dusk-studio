@@ -1114,7 +1114,6 @@ target_sources(DuskStudio PRIVATE
     src/ui/FileBrowserChoice.cpp
     src/ui/EditCursors.cpp
     src/ui/AuxView.cpp
-    src/ui/BusComponent.cpp
     src/ui/BounceDialog.cpp
     src/ui/ChannelStripComponent.cpp
     src/ui/CompMeterStrip.cpp

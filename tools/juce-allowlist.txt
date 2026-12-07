@@ -19,8 +19,8 @@ src/engine/FileImporter.h	4
 src/engine/JuceCompat.h	8
 src/engine/PluginManager.cpp	97
 src/engine/PluginManager.h	27
-src/engine/PluginSlot.cpp	68
-src/engine/PluginSlot.h	39
+src/engine/PluginSlot.cpp	67
+src/engine/PluginSlot.h	38
 src/engine/RecordManager.cpp	3
 src/engine/RecordManager.h	2
 src/engine/device/DeviceManager.h	3
@@ -49,7 +49,7 @@ src/session/Session.cpp	6
 src/session/Session.h	55
 src/session/SessionSerializer.cpp	70
 src/session/SessionSerializer.h	13
-src/ui/AnalogVuMeter.cpp	111
+src/ui/AnalogVuMeter.cpp	96
 src/ui/AnalogVuMeter.h	7
 src/ui/AuxLaneComponent.cpp	84
 src/ui/AuxLaneComponent.h	23
@@ -57,8 +57,6 @@ src/ui/AuxView.cpp	60
 src/ui/AuxView.h	5
 src/ui/BounceDialog.cpp	47
 src/ui/BounceDialog.h	10
-src/ui/BusComponent.cpp	224
-src/ui/BusComponent.h	43
 src/ui/ChannelStripComponent.cpp	480
 src/ui/ChannelStripComponent.h	87
 src/ui/ClapPluginEditorComponent.cpp	18
@@ -118,7 +116,7 @@ src/ui/ScreenshotCapture.cpp	29
 src/ui/SelfTestPanel.cpp	10
 src/ui/SelfTestPanel.h	7
 src/ui/ShortcutsPanel.h	36
-src/ui/SplitModuleButton.h	41
+src/ui/SplitModuleButton.h	31
 src/ui/SupportersPanel.h	41
 src/ui/SystemStatusBar.cpp	28
 src/ui/SystemStatusBar.h	11

@@ -11,7 +11,6 @@
 #include <vector>
 #include "BankMapping.h"
 #include "ConsoleLayout.h"
-#include "BusComponent.h"
 #include "ChannelStripComponent.h"
 #include "EmbeddedModal.h"
 #include "MasterStripComponent.h"
@@ -128,8 +127,6 @@ public:
     // in isolation. nullptr if out of range.
     ChannelStripComponent* getStripComponent (int track) noexcept
     { return (track >= 0 && track < Session::kNumTracks) ? strips[(size_t) track].get() : nullptr; }
-    BusComponent* getBusComponent (int bus) noexcept
-    { return (bus >= 0 && bus < Session::kNumBuses) ? busStrips[(size_t) bus].get() : nullptr; }
     MasterStripComponent* getMasterStripComponent() noexcept { return masterStrip.get(); }
     // A track's insert, its loaders and the editors and dialogs the shell still
     // hosts for it; null out of range.
@@ -214,7 +211,6 @@ private:
     void applyCompactState();
     bool rebuildTrackStrips (const TrackMovePlan& plan);
 
-    std::array<std::unique_ptr<BusComponent>,       Session::kNumBuses> busStrips;
     std::unique_ptr<MasterStripComponent> masterStrip;
 
     std::function<void (int)> stripFocusCb;

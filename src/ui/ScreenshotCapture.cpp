@@ -373,17 +373,15 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
     if (! captureConsole && consoleView != nullptr)
     {
         snapshotComponent (consoleView->getStripComponent (0), outDir, "np-03-channel-strip-mixing.png");
-        snapshotComponent (consoleView->getBusComponent (0),   outDir, "np-05-bus-strip.png");
         snapshotComponent (consoleView->getMasterStripComponent(), outDir, "np-06-master-strip.png");
 
         // Compact-mode strips: EQ / COMP / AUX / TAPE use split buttons.
-        // Capture channel, bus, and master compacted,
+        // Capture channel and master compacted,
         // then restore full mode so later shots aren't collapsed.
         consoleView->setStripsCompactMode (true);
         resized();
         settle (300);
         snapshotComponent (consoleView->getStripComponent (0),     outDir, "cs-01-channel-compact.png");
-        snapshotComponent (consoleView->getBusComponent (0),       outDir, "cs-02-bus-compact.png");
         snapshotComponent (consoleView->getMasterStripComponent(), outDir, "cs-03-master-compact.png");
         consoleView->setStripsCompactMode (false);
         resized();

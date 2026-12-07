@@ -80,13 +80,6 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
         addChildComponent (strips[(size_t) i].get());
         strips[(size_t) i]->setVisible (! nativeSurface);
     }
-    for (int i = 0; i < Session::kNumBuses; ++i)
-    {
-        busStrips[(size_t) i] = std::make_unique<BusComponent> (
-            session.bus (i), session, engine, i, controller);
-        addChildComponent (busStrips[(size_t) i].get());
-        busStrips[(size_t) i]->setVisible (! nativeSurface);
-    }
     masterStrip = std::make_unique<MasterStripComponent> (
         session.master(),
         session,
@@ -395,32 +388,19 @@ bool ConsoleView::insertOpensUnit (int track) const
         && ! strip.isNativeMultisampleLoaded();
 }
 
-// A JUCE bus strip still owns the bus EQ popup the native surface does not use.
 console::EditorBackend ConsoleView::makeEditorBackend()
 {
     using console::EditorKind;
-    const auto bus = [this] (const console::EditorRef& e)
-    {
-        return e.index >= 0 && e.index < Session::kNumBuses ? busStrips[(size_t) e.index].get() : nullptr;
-    };
     console::EditorBackend backend;
-    backend.isOpen = [this, bus] (console::EditorRef e)
+    backend.isOpen = [this] (console::EditorRef e)
     {
-        if (e.kind == EditorKind::channelSends) return panelOpen (e);
-        if (e.kind == EditorKind::busEq && panelOpen (e)) return true;
-        if (console::ModuleEditors::handles (e.kind)) return moduleEditors.isOpen (e);
-        const auto* b = bus (e);
-        return b != nullptr && b->isEqEditorOpen();
+        if (e.kind == EditorKind::channelSends || e.kind == EditorKind::busEq) return panelOpen (e);
+        return console::ModuleEditors::handles (e.kind) && moduleEditors.isOpen (e);
     };
-    backend.open = [this, bus, isOpen = backend.isOpen] (console::EditorRef e)
+    backend.open = [this, isOpen = backend.isOpen] (console::EditorRef e)
     {
-        auto* b = bus (e);
         switch (e.kind)
         {
-            case EditorKind::busEq:
-                if (nativeSurface) openPanel (e);
-                else if (b != nullptr) b->openEqEditorPopup();
-                break;
             case EditorKind::channelEq:
             case EditorKind::channelComp:
             case EditorKind::channelUnit:
@@ -429,19 +409,15 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterEq:
             case EditorKind::masterComp:
             case EditorKind::masterTape:  moduleEditors.open (e); break;
-            case EditorKind::channelSends: openPanel (e); break;
+            case EditorKind::channelSends:
+            case EditorKind::busEq: openPanel (e); break;
         }
         return isOpen (e);
     };
-    backend.close = [this, bus] (console::EditorRef e)
+    backend.close = [this] (console::EditorRef e)
     {
-        auto* b = bus (e);
         switch (e.kind)
         {
-            case EditorKind::busEq:
-                if (panelOpen (e)) closePanel();
-                if (b != nullptr) b->closeEqEditor();
-                break;
             case EditorKind::channelEq:
             case EditorKind::channelComp:
             case EditorKind::channelUnit:
@@ -450,7 +426,8 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterEq:
             case EditorKind::masterComp:
             case EditorKind::masterTape:  moduleEditors.close (e); break;
-            case EditorKind::channelSends: if (panelOpen (e)) closePanel(); break;
+            case EditorKind::channelSends:
+            case EditorKind::busEq: if (panelOpen (e)) closePanel(); break;
         }
     };
     backend.busEqNative = [this]
@@ -954,11 +931,6 @@ void ConsoleView::resized()
     for (int t = 0; t < Session::kNumTracks; ++t)
         if (const auto& r = frames.channel[(size_t) t]; frames.shown[(size_t) t])
             strips[(size_t) t]->setBounds (r.x, r.y, r.w, r.h);
-    for (int b = 0; b < Session::kNumBuses; ++b)
-    {
-        const auto& r = frames.bus[(size_t) b];
-        busStrips[(size_t) b]->setBounds (r.x, r.y, r.w, r.h);
-    }
     masterStrip->setBounds (frames.master.x, frames.master.y, frames.master.w, frames.master.h);
     surfaceProxy.setBounds (getLocalBounds());
     if (surfaceHost != nullptr && ! surfaceHost->isOpen()) retryPending = true;
@@ -991,16 +963,8 @@ void ConsoleView::applyCompactState()
     for (auto& strip : strips)
         if (strip != nullptr)
             strip->setCompactMode (compact, model.userCompact);
-    // Bus + master strips collapse their EQ + COMP sections AND shrink
-    // their VU meters when the tape TIMELINE consumes vertical room, so
-    // the whole console reads as a single compact-state grammar across
-    // channels / buses / master.
-    for (auto& bus : busStrips)
-        if (bus != nullptr)
-        {
-            bus->setCompactVu  (compact);
-            bus->setCompactMode (compact);
-        }
+    // The master strip collapses its EQ + COMP sections AND shrinks its VU
+    // meters when the tape TIMELINE consumes vertical room.
     if (masterStrip != nullptr)
     {
         masterStrip->setCompactVu  (compact);
@@ -1014,9 +978,6 @@ void ConsoleView::visibilityChanged()
     for (auto& strip : strips)
         if (strip != nullptr)
             strip->refreshForShowState();
-    for (auto& bus : busStrips)
-        if (bus != nullptr)
-            bus->refreshForShowState();
     if (masterStrip != nullptr)
         masterStrip->refreshForShowState();
 }

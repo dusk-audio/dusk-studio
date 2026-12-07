@@ -18,7 +18,6 @@
 #include "PianoRollEdit.h"
 #include "PluginPickerHelpers.h"
 #include "TapeStrip.h"
-#include "BusComponent.h"
 #include "ChannelStripComponent.h"
 #include "ConsoleView.h"
 #include "EmbeddedModal.h"
@@ -1904,9 +1903,6 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             if (auto* strip = console->getStripComponent (track);
                 strip == nullptr || (strip->isVisible() && ! strip->grMeterShownForScenario()))
                 return false;
-        for (int bus = 0; bus < Session::kNumBuses; ++bus)
-            if (auto* busStrip = console->getBusComponent (bus); busStrip == nullptr || ! busStrip->grMeterShownForScenario())
-                return false;
         auto* master = console->getMasterStripComponent();
         return master != nullptr && master->grMeterShownForScenario();
     }
@@ -2065,7 +2061,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             case StripKind::Channel:
                 return read (console != nullptr ? console->getStripComponent (index) : nullptr);
             case StripKind::Bus:
-                return read (console != nullptr ? console->getBusComponent (index) : nullptr);
+                return false;
             case StripKind::Master:
                 return read (console != nullptr ? console->getMasterStripComponent() : nullptr);
             case StripKind::Aux:
@@ -2912,11 +2908,6 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         {
             auto* strip = console->getStripComponent (index);
             return strip != nullptr && centre (strip, strip->compControlAreaForScenario (control));
-        }
-        if (kind == StripKind::Bus)
-        {
-            auto* bus = console->getBusComponent (index);
-            return bus != nullptr && centre (bus, bus->compControlAreaForScenario (control));
         }
         auto* master = kind == StripKind::Master ? console->getMasterStripComponent() : nullptr;
         return master != nullptr && centre (master, master->compControlAreaForScenario (control));
@@ -4046,13 +4037,6 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         {
             auto* lane = owner.auxView != nullptr ? owner.auxView->getLaneComponent (index) : nullptr;
             return lane != nullptr && click (lane, lane->insertPointForScenario());
-        }
-        if (kind == StripKind::Bus && (control == "eq" || control == "comp"))
-        {
-            auto* bus = owner.consoleView != nullptr ? owner.consoleView->getBusComponent (index) : nullptr;
-            auto* header = bus == nullptr ? nullptr
-                         : control == "eq" ? bus->eqHeaderForScenario() : bus->compHeaderForScenario();
-            return header != nullptr && click (header, header->getLocalBounds().getRelativePoint (0.6f, 0.5f));
         }
         if (kind == StripKind::Master && control == "comp")
         {
