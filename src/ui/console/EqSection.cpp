@@ -14,6 +14,7 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -85,6 +86,37 @@ bool parseNumber (const char* text, float& value, void* user)
     if (end == text || ! std::isfinite (number)) return false;
     value = std::clamp (static_cast<float> (number), limits.lo, limits.hi);
     return true;
+}
+
+// What a band's knobs and shape switch are known by, built once: the console draws
+// every band of every strip each frame.
+struct BandNames
+{
+    std::array<std::string, 3> control, id, entry; // frequency, gain, Q
+    std::string shape, shapeId;
+};
+
+const BandNames& bandNames (int band)
+{
+    static const auto table = []
+    {
+        static constexpr const char* kRows[] { ".frequency", ".gain", ".q" };
+        std::array<BandNames, 4> result;
+        for (std::size_t b = 0; b < result.size(); ++b)
+        {
+            const std::string prefix = std::string ("eq.") + kBandIds[b];
+            for (std::size_t row = 0; row < 3; ++row)
+            {
+                result[b].control[row] = prefix + kRows[row];
+                result[b].id[row] = "##" + result[b].control[row];
+                result[b].entry[row] = result[b].id[row] + ".value";
+            }
+            result[b].shape = prefix + ".shape";
+            result[b].shapeId = "##" + result[b].shape + ".cell";
+        }
+        return result;
+    }();
+    return table[static_cast<std::size_t> (band)];
 }
 
 dw::ValueCodec codec (bool (*parse) (const char*, float&, void*), const Limits& limits)
@@ -167,24 +199,41 @@ constexpr ImU32 kRowLabelInk = IM_COL32 (0xe4, 0xe8, 0xe5, 0xff);
 
 // A dark dial inside a 270 degree ring. The ring lights from `origin` to the value in
 // `arc`, and a white line points at the value.
-void drawArcFace (const dw::Context& ctx, ImVec2 c, float radius, float norm, float origin, ImU32 arc)
+// The ring, the dial and its rim never change with the value, so they are recorded once
+// for each size and copied after that: a strip draws twelve of these, every frame.
+dw::GeometryStamp& faceStamp (const dw::Context& ctx, ImVec2 origin, std::uint64_t key)
+{
+    static std::array<dw::GeometryStamp, 16> stamps;
+    static std::size_t next = 0;
+    for (auto& stamp : stamps)
+        if (stamp.holds (ctx, origin, key)) return stamp;
+    auto& stamp = stamps[next];
+    next = (next + 1) % stamps.size();
+    return stamp;
+}
+
+void drawArcFace (dw::Context& ctx, ImVec2 c, float radius, float norm, float origin, ImU32 arc)
 {
     static constexpr float kStart = 0.75f * 3.14159265f;
     static constexpr float kSweep = 1.5f * 3.14159265f;
     const float thick = std::max (ctx.s (1.7f), radius * 0.14f);
     const float ring = radius - thick * 0.5f - ctx.s (0.5f);
-    ctx.dl->PathArcTo (c, ring, kStart, kStart + kSweep, 32);
-    ctx.dl->PathStroke (kArcTrack, 0, thick);
+    const float body = ring - thick * 0.5f - ctx.s (1.5f);
+    const auto key = dw::GeometryStamp::keyOf ({ radius, ctx.scale });
+    faceStamp (ctx, c, key).draw (ctx, c, key, [&] (dw::Context& face, ImVec2 centre)
+    {
+        face.dl->PathArcTo (centre, ring, kStart, kStart + kSweep);
+        face.dl->PathStroke (kArcTrack, 0, thick);
+        face.dl->AddCircleFilled (centre, body, kKnobBody);
+        face.dl->PathArcTo (centre, body - face.s (0.5f), 3.5f, 5.9f);
+        face.dl->PathStroke (kKnobRim, 0, face.s (1.1f));
+    });
     const float from = kStart + kSweep * std::min (norm, origin), to = kStart + kSweep * std::max (norm, origin);
     if (to - from > 0.01f)
     {
-        ctx.dl->PathArcTo (c, ring, from, to, std::max (3, static_cast<int> ((to - from) * 8.0f)));
+        ctx.dl->PathArcTo (c, ring, from, to);
         ctx.dl->PathStroke (arc, 0, thick);
     }
-    const float body = ring - thick * 0.5f - ctx.s (1.5f);
-    ctx.dl->AddCircleFilled (c, body, kKnobBody, 24);
-    ctx.dl->PathArcTo (c, body - ctx.s (0.5f), 3.5f, 5.9f, 16);
-    ctx.dl->PathStroke (kKnobRim, 0, ctx.s (1.1f));
     const float angle = kStart + kSweep * norm;
     const ImVec2 dir { std::cos (angle), std::sin (angle) };
     ctx.dl->AddLine ({ c.x + dir.x * body * 0.26f, c.y + dir.y * body * 0.26f },
@@ -196,9 +245,22 @@ void drawArcFace (const dw::Context& ctx, ImVec2 c, float radius, float norm, fl
 dw::KnobResult arcKnob (dw::Context& ctx, const char* id, ImVec2 centre, float radius, float value,
                         const dw::Range& range, float defaultValue, float origin, ImU32 arc)
 {
-    ctx.dl->PushClipRect (centre, centre, false);
-    const auto r = dw::knob (ctx, id, centre, radius, value, range, defaultValue);
-    ctx.dl->PopClipRect();
+    // dw::knob draws a whole knob of its own, which the empty clip hides but still
+    // builds, for every knob on every strip each frame. Only a knob under the pointer,
+    // or one a drag that began on it still holds, needs its interaction.
+    dw::KnobResult r;
+    r.value = value;
+    auto* storage = ImGui::GetStateStorage();
+    const ImGuiID held = ImGui::GetID (id) + 1;
+    const ImVec2 lo { centre.x - radius - 1.0f, centre.y - radius - 1.0f };
+    const ImVec2 hi { centre.x + radius + 1.0f, centre.y + radius + 1.0f };
+    if (storage->GetBool (held, false) || ImGui::IsMouseHoveringRect (lo, hi, false))
+    {
+        ctx.dl->PushClipRect (centre, centre, false);
+        r = dw::knob (ctx, id, centre, radius, value, range, defaultValue);
+        ctx.dl->PopClipRect();
+        storage->SetBool (held, r.dragging);
+    }
     drawArcFace (ctx, centre, radius, range.toNorm (r.value), range.toNorm (origin), arc);
     return r;
 }
@@ -448,6 +510,14 @@ void EqSection::drawGraph (StripContext& strip)
     const auto trace = [&] (const ChannelEqResponse::Curve& points, ImU32 colour, float fillAlpha, float lineAlpha,
                             float width)
     {
+        const ImU32 stroke = dw::withAlpha (colour, lineAlpha * opacity);
+        // A flat curve, as on most strips, is one line with nothing under it.
+        if (std::all_of (points.begin(), points.end(), [] (float db) { return std::abs (db) < 0.01f; }))
+        {
+            const float y = yAt (0.0f);
+            ctx.dl->AddLine ({ plotTl.x, y }, { plotTl.x + plotW, y }, stroke, ctx.s (width));
+            return;
+        }
         for (std::size_t i = 0; i < points.size(); ++i)
         {
             const float fraction = static_cast<float> (i) / static_cast<float> (points.size() - 1);
@@ -464,6 +534,7 @@ void EqSection::drawGraph (StripContext& strip)
             {
                 const ImVec2 a = line[i - 1], b = line[i];
                 const float da = a.y - zero, db = b.y - zero;
+                if (std::abs (da) < 0.25f && std::abs (db) < 0.25f) continue;
                 if (da * db < 0.0f)
                 {
                     const ImVec2 cross { a.x + (b.x - a.x) * da / (da - db), zero };
@@ -478,8 +549,7 @@ void EqSection::drawGraph (StripContext& strip)
             }
             ctx.dl->Flags = savedFlags;
         }
-        ctx.dl->AddPolyline (line.data(), static_cast<int> (line.size()), dw::withAlpha (colour, lineAlpha * opacity), 0,
-                             ctx.s (width));
+        ctx.dl->AddPolyline (line.data(), static_cast<int> (line.size()), stroke, 0, ctx.s (width));
     };
     for (std::size_t i = 0; i < ChannelEqResponse::kBandCount; ++i)
         if (response.bandActive (i))
@@ -569,10 +639,10 @@ void EqSection::drawBands (StripContext& strip)
 
     for (int b = 0; b < 4; ++b)
     {
-        const std::string prefix = std::string ("eq.") + kBandIds[b];
+        const auto& names = bandNames (b);
         const int learnBand = packTrackEqBand (track, 3 - b);
 
-        const auto knobCell = [&] (const Rect& cell, const std::string& control, Kind kind, float value,
+        const auto knobCell = [&] (const Rect& cell, std::size_t row, Kind kind, float value,
                                    const dw::Range& range, float defaultValue, float origin, const std::string& text,
                                    const dw::ValueCodec& valueCodec, MidiBindingTarget learn)
         {
@@ -581,7 +651,7 @@ void EqSection::drawBands (StripContext& strip)
             const float readout = ctx.s (kEqReadoutHeight);
             const float radius = std::max (ctx.s (4.0f), std::min (br.x - tl.x, br.y - tl.y - readout) * 0.5f);
             const ImVec2 centre { (tl.x + br.x) * 0.5f, tl.y + (br.y - tl.y - readout) * 0.5f };
-            const std::string id = "##" + control;
+            const auto& id = names.id[row];
             const auto r = arcKnob (ctx, id.c_str(), centre, radius, value, range, defaultValue, origin, kBandColours[b]);
             if (live && r.changed) send (strip, kind, b, r.value);
             if (live && r.rightClicked) strip.showMenu (menus::learnMenu (session, learn, learnBand));
@@ -592,7 +662,7 @@ void EqSection::drawBands (StripContext& strip)
             entryStyle.minFit = kValueTextMinFit;
             entryStyle.font = ctx.fonts->valueBold;
             entryStyle.colour = dw::brighter (kBandColours[b], 0.22f);
-            const std::string entryId = id + ".value";
+            const auto& entryId = names.entry[row];
             ImVec2 entryTl { tl.x, br.y - readout }, entryBr = br;
             const auto& units = layout.eqLegend[0];
             if (inlineUnits)
@@ -603,23 +673,39 @@ void EqSection::drawBands (StripContext& strip)
             const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), entryTl, entryBr, value,
                                                text.c_str(), valueCodec, entryStyle);
             if (live && typed.committed) send (strip, kind, b, typed.value);
-            strip.note (control, cell);
+            strip.note (names.control[row], cell);
         };
 
+        const auto readout = [this, b] (std::size_t row, float value, auto format) -> const std::string&
+        {
+            auto& cached = readouts[static_cast<std::size_t> (b)][row];
+            if (cached.value < value || cached.value > value)
+            {
+                cached.value = value;
+                cached.text = format (value);
+            }
+            return cached.text;
+        };
         const float freq = readParameter (session, { Kind::eqBandFreq, track, b });
-        knobCell (layout.eqFreq[(size_t) b], prefix + ".frequency", Kind::eqBandFreq, freq, frequencyRange (b),
-                  frequencyDefault (b), kFreqLimits[b].lo, valuetext::frequency (freq),
+        knobCell (layout.eqFreq[(size_t) b], 0, Kind::eqBandFreq, freq, frequencyRange (b),
+                  frequencyDefault (b), kFreqLimits[b].lo,
+                  readout (0, freq, [] (float v) { return valuetext::frequency (v); }),
                   codec (parseFrequency, kFreqLimits[b]), MidiBindingTarget::TrackEqFreq);
         const float gain = readParameter (session, { Kind::eqBandGain, track, b });
-        knobCell (layout.eqGain[(size_t) b], prefix + ".gain", Kind::eqBandGain, gain,
+        knobCell (layout.eqGain[(size_t) b], 1, Kind::eqBandGain, gain,
                   dw::Range (P::kBandGainMin, P::kBandGainMax).withInterval (0.1f), 0.0f, 0.0f,
-                  valuetext::bandGain (gain), codec (parseNumber, kGainLimits), MidiBindingTarget::TrackEqGain);
+                  readout (1, gain, [] (float v) { return valuetext::bandGain (v); }), codec (parseNumber, kGainLimits),
+                  MidiBindingTarget::TrackEqGain);
         if (hasQ (b))
         {
             const float q = readParameter (session, { Kind::eqBandQ, track, b });
-            char text[16];
-            std::snprintf (text, sizeof (text), "%.1f", static_cast<double> (q));
-            knobCell (layout.eqQ[(size_t) b], prefix + ".q", Kind::eqBandQ, q, qRange(), kEqBandQDefault, P::kBandQMin,
+            const auto& text = readout (2, q, [] (float v)
+            {
+                char formatted[16];
+                std::snprintf (formatted, sizeof (formatted), "%.1f", static_cast<double> (v));
+                return std::string (formatted);
+            });
+            knobCell (layout.eqQ[(size_t) b], 2, Kind::eqBandQ, q, qRange(), kEqBandQDefault, P::kBandQMin,
                       text, codec (parseNumber, kQLimits), MidiBindingTarget::TrackEqQ);
             continue;
         }
@@ -630,7 +716,7 @@ void EqSection::drawBands (StripContext& strip)
         const int shape = shapeOf (source, high);
         const int width = layout.hpfSwitch.isEmpty() ? std::min (cell.w, 24) : layout.hpfSwitch.w * 2 / 3;
         const auto face = cell.withSizeKeepingCentre (std::min (width, cell.w), std::min (kShapeHeight, cell.h));
-        const std::string id = "##" + prefix + ".shape.cell";
+        const auto& id = names.shapeId;
         const bool on = shape == 1;
         const auto faceTl = strip.topLeft (face), faceBr = strip.bottomRight (face);
         // The whole cell switches, not just the face.
@@ -646,7 +732,7 @@ void EqSection::drawBands (StripContext& strip)
         shapeGlyph (ctx, { faceTl.x + padX, faceTl.y + padY }, { faceBr.x - padX, faceBr.y - padY }, shape, high,
                     on ? kDarkInk : kQuietInk);
         if (live && clicked) send (strip, Kind::eqBandBell, b, shape == 0 ? 1.0f : 0.0f);
-        strip.note (prefix + ".shape", face);
+        strip.note (names.shape, face);
     }
 }
 

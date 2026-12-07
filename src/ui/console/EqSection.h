@@ -3,7 +3,10 @@
 #include "ChannelStripView.h"
 #include "../ChannelEqResponse.h"
 
+#include <array>
+#include <cfloat>
 #include <memory>
+#include <string>
 
 namespace duskstudio::console
 {
@@ -39,6 +42,13 @@ private:
     void send (StripContext& strip, Parameter::Kind kind, int sub, float amount) const;
 
     ChannelEqResponse response;
+    // Each knob's readout, formatted again only when its value moves.
+    struct Readout
+    {
+        float value = -FLT_MAX;
+        std::string text;
+    };
+    std::array<std::array<Readout, 3>, 4> readouts;
     bool showGraph = true;
     bool expanded = false;
     int band = 3; // LF, the leftmost

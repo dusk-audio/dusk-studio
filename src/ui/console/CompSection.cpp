@@ -192,9 +192,15 @@ void paintCoat (const Pen& pen, const Box& panel, CompressorFace face, bool comp
     if (! compact && (face == CompressorFace::opto || face == CompressorFace::fet))
     {
         const int step = face == CompressorFace::opto ? 2 : 4;
-        for (int y = static_cast<int> (panel.y) + step; y < static_cast<int> (panel.bottom()); y += step)
-            pen.fill ({ panel.x + 2.0f, static_cast<float> (y), panel.w - 4.0f, 1.0f },
-                      rgba (y % (step * 2) == 0 ? 0x13ffffff : 0x14000000));
+        const int first = static_cast<int> (panel.y) + step;
+        const int count = std::max (0, (static_cast<int> (panel.bottom()) - first + step - 1) / step);
+        // One reservation for every line: a face draws about a hundred on each strip.
+        auto* dl = pen.dl();
+        dl->PrimReserve (count * 6, count * 4);
+        for (int i = 0, y = first; i < count; ++i, y += step)
+            dl->PrimRect (pen.tl ({ panel.x + 2.0f, static_cast<float> (y), panel.w - 4.0f, 1.0f }),
+                          pen.br ({ panel.x + 2.0f, static_cast<float> (y), panel.w - 4.0f, 1.0f }),
+                          rgba (y % (step * 2) == 0 ? 0x13ffffff : 0x14000000));
     }
 
     if (face == CompressorFace::vca)
@@ -236,14 +242,7 @@ void paintNeedleMeter (const Pen& pen, const Box& bezel, CompressorFace face, bo
 {
     if (bezel.w < 26.0f || bezel.h < 20.0f) return;
     const auto colours = compFaceColours (face);
-    pen.fill (bezel, rgba (0xff151713), 2.0f);
-    pen.stroke (bezel.reduced (0.5f), rgba (face == CompressorFace::opto ? 0xff56564d : 0xff717467), 1.8f, 0.9f);
-
     const auto glass = bezel.reduced (2.5f);
-    const float light = bypassed ? 0.82f : 1.0f;
-    pen.gradient (glass, true, dimmed (colours.glassTop, light), dimmed (colours.glassBottom, light), 1.0f);
-    pen.stroke (glass.reduced (0.45f), rgba (0x45473622), 0.8f, 0.7f);
-
     const ImVec2 pivot { glass.centreX(), glass.bottom() - 3.2f };
     const float halfSweep = compressorNeedleHalfSweep (face) * 0.01745329252f;
     const float spread = glass.w * 0.39f / std::sin (halfSweep);
@@ -254,42 +253,64 @@ void paintNeedleMeter (const Pen& pen, const Box& bezel, CompressorFace face, bo
         return ImVec2 { pivot.x + std::sin (angle) * spread * radius, pivot.y - std::cos (angle) * height * radius };
     };
 
-    const ImU32 scaleColour = rgba (colours.scale);
-    auto previous = point (0.0f, 1.0f);
-    for (int i = 1; i <= 20; ++i)
+    // Everything but the needle is the same frame after frame for a face of one size:
+    // recorded once and copied after that.
+    static std::array<dw::GeometryStamp, 16> stamps;
+    static std::size_t next = 0;
+    const auto origin = pen.at (bezel.x, bezel.y);
+    const auto key = dw::GeometryStamp::keyOf ({ static_cast<float> (face), bypassed ? 1.0f : 0.0f, bezel.w, bezel.h,
+                                                 pen.scale });
+    auto* stamp = &stamps[next];
+    for (auto& candidate : stamps)
+        if (candidate.holds (pen.ctx, origin, key)) stamp = &candidate;
+    if (! stamp->holds (pen.ctx, origin, key)) next = (next + 1) % stamps.size();
+    stamp->draw (pen.ctx, origin, key, [&] (dw::Context& recording, ImVec2 at)
     {
-        const auto p = point (static_cast<float> (i) / 20.0f, 1.0f);
-        pen.line (previous.x, previous.y, p.x, p.y, scaleColour, 0.7f);
-        previous = p;
-    }
+        const Pen plate { recording, { at.x - bezel.x * pen.scale, at.y - bezel.y * pen.scale }, pen.scale };
+        plate.fill (bezel, rgba (0xff151713), 2.0f);
+        plate.stroke (bezel.reduced (0.5f), rgba (face == CompressorFace::opto ? 0xff56564d : 0xff717467), 1.8f, 0.9f);
 
-    const float tickFont = std::clamp (glass.w * 0.085f, 5.0f, 7.0f);
-    const auto tick = [&] (float db, const char* caption)
-    {
-        const auto p = point (compressorNeedlePosition (face, db), 1.0f);
-        const float length = caption != nullptr ? 3.1f : 1.7f;
-        pen.line (p.x, p.y, p.x, p.y - length, scaleColour, 0.7f);
-        if (caption != nullptr)
-            pen.text (pen.ctx.fonts->pillBold, tickFont, { p.x - 5.5f, p.y - 10.0f, 11.0f, 7.0f }, scaleColour, caption,
-                      kDefaultSquash);
-    };
-    if (face == CompressorFace::bus)
-    {
-        tick (0, "0"); tick (4, "4"); tick (8, "8"); tick (12, "12"); tick (16, "16"); tick (20, "20");
-    }
-    else if (face == CompressorFace::vca)
-    {
-        tick (-40, "-40"); tick (-30, nullptr); tick (-20, "-20"); tick (-10, nullptr);
-        tick (0, "0"); tick (10, nullptr); tick (20, "+20");
-    }
-    else
-    {
-        tick (-20, "-20"); tick (-10, nullptr); tick (-5, "-5"); tick (-3, nullptr);
-        tick (0, "0"); tick (1, nullptr); tick (3, "+3");
-    }
+        const float light = bypassed ? 0.82f : 1.0f;
+        plate.gradient (glass, true, dimmed (colours.glassTop, light), dimmed (colours.glassBottom, light), 1.0f);
+        plate.stroke (glass.reduced (0.45f), rgba (0x45473622), 0.8f, 0.7f);
 
-    pen.text (pen.ctx.fonts->pillBold, 7.0f, { glass.x, pivot.y - 9.5f, glass.w, 7.0f }, rgba (colours.scale, 0.82f), "GR",
-              kDefaultSquash);
+        const ImU32 scaleColour = rgba (colours.scale);
+        auto previous = point (0.0f, 1.0f);
+        for (int i = 1; i <= 20; ++i)
+        {
+            const auto p = point (static_cast<float> (i) / 20.0f, 1.0f);
+            plate.line (previous.x, previous.y, p.x, p.y, scaleColour, 0.7f);
+            previous = p;
+        }
+
+        const float tickFont = std::clamp (glass.w * 0.085f, 5.0f, 7.0f);
+        const auto tick = [&] (float db, const char* caption)
+        {
+            const auto p = point (compressorNeedlePosition (face, db), 1.0f);
+            const float length = caption != nullptr ? 3.1f : 1.7f;
+            plate.line (p.x, p.y, p.x, p.y - length, scaleColour, 0.7f);
+            if (caption != nullptr)
+                plate.text (plate.ctx.fonts->pillBold, tickFont, { p.x - 5.5f, p.y - 10.0f, 11.0f, 7.0f }, scaleColour,
+                            caption, kDefaultSquash);
+        };
+        if (face == CompressorFace::bus)
+        {
+            tick (0, "0"); tick (4, "4"); tick (8, "8"); tick (12, "12"); tick (16, "16"); tick (20, "20");
+        }
+        else if (face == CompressorFace::vca)
+        {
+            tick (-40, "-40"); tick (-30, nullptr); tick (-20, "-20"); tick (-10, nullptr);
+            tick (0, "0"); tick (10, nullptr); tick (20, "+20");
+        }
+        else
+        {
+            tick (-20, "-20"); tick (-10, nullptr); tick (-5, "-5"); tick (-3, nullptr);
+            tick (0, "0"); tick (1, nullptr); tick (3, "+3");
+        }
+
+        plate.text (plate.ctx.fonts->pillBold, 7.0f, { glass.x, pivot.y - 9.5f, glass.w, 7.0f },
+                    rgba (colours.scale, 0.82f), "GR", kDefaultSquash);
+    });
 
     const auto needle = point (static_cast<float> (needleStep) / kCompNeedleSteps, 0.93f);
     pen.line (pivot.x, pivot.y, needle.x, needle.y, rgba (colours.needle), 1.1f);
