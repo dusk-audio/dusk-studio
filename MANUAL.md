@@ -739,7 +739,7 @@ This is the order the audio actually flows. On screen, controls are arranged for
 
 EQ, COMP, and compact AUX controls are split buttons. The left 20% contains the status light; click it to bypass or engage the section without opening anything. The right 80% contains the label; click it once to open the editor. Right-click anywhere on the unified button for the section menu. Engaged sections have a solid green light and bypassed sections have a dark, hollow light. Track, bus, and master compressors use that same round lamp. The compact AUX bypass mutes all four sends without changing their individual levels, so engaging it restores the previous send mix.
 
-Rest the pointer on a control of a channel, bus or master strip and after a moment a tooltip says what it does. It shows outside the strips, above or below the console. It goes when the pointer moves to another part of the console, when you press a mouse button or turn the wheel, while an editor or a menu is open over the console, and by itself after about ten seconds, a little longer for a long one.
+Rest the pointer on a control of a channel, bus or master strip and after a moment a tooltip says what it does. It shows outside the strips, above or below the console. It goes when the pointer moves to another part of the console or leaves the console, when you press a mouse button or turn the wheel, while an editor or a menu is open over the console, and by itself after about ten seconds, a little longer for a long one.
 
 The channel EQ toolbar shows the track name and follows a rename while the editor is open. The AUX editor puts the track name at the top. **COMP** opens Multi-Comp 2's own editor.
 
