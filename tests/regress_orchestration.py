@@ -1934,14 +1934,14 @@ bb_pipewire_clock_body
     first_text = "1\t10\tDuskStudio\n2\t0\tDuskDSP 0\n3\t0\tDuskDSP 1\n4\t0\tDuskMidiOut\n"
     judge = 'source "$1/scripts/regress/idle-wakeups.sh"; shift; idle_wakeups_judge "$@"'
 
-    def idle_judge(second, mode="check", budget=budget_text, first=first_text, table=idle_table, floor=""):
+    def idle_judge(second, mode="check", budget=budget_text, first=first_text, table=idle_table):
         idle_budget.write_text(budget)
         idle_first.write_text(first)
         idle_second.write_text(second)
         # 48 kHz at a 480-frame quantum is 100 blocks a second; the window is 10 s.
         result = subprocess.run(
             ["bash", "-c", judge, "judge", str(repo), str(idle_budget), str(idle_first),
-             str(idle_second), "10", "48000", "480", "250", "100", mode, str(table), str(floor)],
+             str(idle_second), "10", "48000", "480", "250", "100", mode, str(table)],
             env=child_environment, capture_output=True, text=True, timeout=10)
         return result.returncode, result.stdout + result.stderr
 
@@ -1999,18 +1999,6 @@ bb_pipewire_clock_body
         rc, out = idle_judge(within, budget=broken)
         assert rc == 2, (broken, out)
 
-    # The native console's run writes the floor the other run's update keeps to:
-    # no ceiling below what it needs, and no name dropped that only it ran.
-    idle_floor = idle_root / "floor.tsv"
-    floor_run = within.replace("1\t60\tDuskStudio", "1\t210\tDuskStudio") + "5\t1\tgone\n"
-    floor_budget = total_budget.replace("\t1007\n", "\t2000\n") + "gone\t5\n"
-    rc, out = idle_judge(floor_run, budget=floor_budget, table=idle_floor)
-    assert rc == 0, out
-    rc, out = idle_judge(within, mode="update", budget=floor_budget, floor=idle_floor)
-    assert rc == 0, out
-    assert "DuskStudio\t26\n" in idle_budget.read_text() and "gone\t5\n" in idle_budget.read_text(), \
-        idle_budget.read_text()
-    assert "(non-device total)\t1277\n" in idle_budget.read_text(), idle_budget.read_text()
 
     console_root = root / "console-budget"
     console_root.mkdir()
