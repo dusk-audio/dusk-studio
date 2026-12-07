@@ -68,7 +68,7 @@ struct ChannelLayout
     float peakReductionScale = 1.0f;      // horizontal scale of the caption font
     KnobCell fetAttack, fetRelease, fetOutput, fetRatio;
     KnobCell vcaRatio, vcaOutput;
-    Rect compKey; // the key-source indicator's place, at the end of the face's footer
+    Rect compKey; // the sidechain badge's place, the top right corner of the face
 
     // Sends, or in compact mode one pill.
     Rect auxCompactPill, auxRow;

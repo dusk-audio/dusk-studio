@@ -753,7 +753,7 @@ The copy carries everything the session saves for the track, so it sounds and be
 
 - The mode and colour, and the name with **(copy)** after it.
 - The fader, pan, mute, solo, phase, fader group, bus assigns, and aux sends with their pre/post taps and bypass. The copy joins the source's fader group.
-- The HPF, LPF, EQ and compressor, including the compressor type, **Key source** and **SC Listen**. If the key would point to the destination itself or form a loop through other tracks, the copy uses **None**.
+- The HPF, LPF, EQ and compressor, including the compressor type, **Sidechain** and **SC Listen**. If the sidechain would point to the destination itself or form a loop through other tracks, the copy uses **None**.
 - The insert: the plugin or built-in unit with its settings, the insert bypass, or a hardware insert with its settings. A hardware insert keeps the same interface outputs and inputs, so both tracks feed the same outboard gear and each hears what comes back. Give the copy its own pair in **Edit hardware insert...** if you have one to spare.
 - The inputs, ARM, IN and PRINT, and on a MIDI track the MIDI port, channel and MIDI out.
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.
@@ -863,9 +863,9 @@ The channel compressor is Dusk Audio's Multi-Comp 2 plug-in, compiled into Dusk 
 
 The compressor face and its **OPTO**, **FET** or **VCA** title identify the mode in Regular and Compact, including when bypassed. Click the title to open the editor and the left status light to bypass or engage the compressor. Right-click the header to choose a mode, **Reset comp**, or **Open editor...**. **Reset comp** returns every compressor setting of the strip, in all three modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
 
-**Key source.** Right-click a channel or bus compressor's header and open **Key source**. **None** uses the compressor's own input. Choose **Track** and its number to use another track's signal. Choices that would create a loop are unavailable. The **K** badge shows the source track number on the face or compact header. With the compressor engaged, **SC Listen** plays what its detector hears. The badge lights green while Listen is on.
+**Sidechain.** Click the **SC** badge in the top right corner of a channel or bus compressor's face, or right-click the compressor's header and open **Sidechain**. **None** uses the compressor's own input. Choose **Track** and its number to feed the detector from another track. Choices that would create a loop are unavailable. While a track feeds the sidechain the badge turns red and shows its number, **SC2** for Track 2; the compact header shows the badge only then. With the compressor engaged, **SC Listen** plays what its detector hears. The badge is outlined in white while Listen is on.
 
-The key is taken after the source track's insert, EQ and compressor, before its fader, pan, mute and solo. You can ride the source fader or mute the source while it continues to drive the detector. A frozen source supplies its printed audio. Delay compensation aligns the key and the destination signal. The session saves the key and Listen switch, follows a moved source and returns the key to **None** if the source is deleted.
+The sidechain signal is taken after the source track's insert, EQ and compressor, before its fader, pan, mute and solo. You can ride the source fader or mute the source while it continues to drive the detector. A frozen source supplies its printed audio. Delay compensation aligns the sidechain and the destination signal. The session saves the sidechain source and Listen switch, follows a moved source and returns the sidechain to **None** if the source is deleted.
 
 Each full face uses the same gain-reduction needle movement and scale as the compressor editor's **GR** display. The compact header shows a gain-reduction bar and a dB readout. The triangle handle beside the fader shares its setting with **PEAK REDUCTION** in Opto, **INPUT** in FET, or **THRESH** in VCA.
 

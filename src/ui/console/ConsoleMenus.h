@@ -13,6 +13,7 @@ namespace duskstudio::console
 {
 class ConsoleController;
 class ConsoleModel;
+enum class Strip;
 struct TapeBinding;
 } // namespace duskstudio::console
 
@@ -132,6 +133,10 @@ inline constexpr int kCompEditor = 11;
 inline constexpr int kCompKeyNone = 20;
 inline constexpr int kCompKeyTrack = 21;
 inline constexpr int kCompKeyListen = kCompKeyTrack + SessionLayout::kNumTracks;
+
+// A channel or bus compressor's sidechain source, None or a track, then SC Listen: the
+// face's sidechain badge opens it, and the COMP menu carries the same list.
+dusk::MenuModel sidechainMenu (const Session& session, ConsoleController& controller, Strip strip, int index);
 
 struct CompMenuActions
 {

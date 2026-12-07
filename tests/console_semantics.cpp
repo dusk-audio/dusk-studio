@@ -113,7 +113,7 @@ TEST_CASE ("Console semantics: each compressor face has its own controls, by sta
             if (node.id.rfind ("track.0.comp.", 0) == 0) out.insert (node.id);
         return out;
     };
-    const std::set<std::string> header { "track.0.comp.enabled", "track.0.comp.editor" };
+    const std::set<std::string> header { "track.0.comp.enabled", "track.0.comp.editor", "track.0.comp.key" };
     const auto with = [&header] (std::set<std::string> controls)
     {
         controls.insert (header.begin(), header.end());

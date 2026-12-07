@@ -9,12 +9,13 @@ canonical source.
 
 ### Added
 
-- **External compressor keys.** Right-click a channel or bus **COMP** header
-  and choose **Key source**. A track feeds the detector after its insert, EQ
-  and compressor, so it can key another compressor while muted and its fader
-  moves leave the key level alone. Choices that would create a loop are
-  unavailable. The **K** badge shows the source track, and **SC Listen** plays
-  what the engaged compressor hears.
+- **Compressor sidechain.** Click the **SC** badge at the top right of a
+  channel or bus compressor, or right-click its **COMP** header and choose
+  **Sidechain**. A track feeds the detector after its insert, EQ and
+  compressor, so it can drive another compressor while muted and its fader
+  moves leave the sidechain level alone. Choices that would create a loop are
+  unavailable. The badge turns red with the source track's number, and
+  **SC Listen** plays what the engaged compressor hears.
 - **DAF console preview.** Launch with `DUSKSTUDIO_NATIVE_CONSOLE=1` to use
   the DAF channel, bus and master strips. Opto, FET and VCA have their own
   faces, and buses and the master show the Bus face. The console scrolls

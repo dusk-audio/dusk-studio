@@ -337,9 +337,8 @@ void channelEq (Builder& b, const Session& session, const std::string& p, const 
 
 void compKey (Builder& b, const std::string& strip, const std::string& name, int source, bool listen)
 {
-    if (source == ChannelStripParams::kNoKeySource && ! listen) return;
     const auto module = strip + ".comp";
-    auto& key = b.add (module + ".key", module, Role::text, name + " compressor key source",
+    auto& key = b.add (module + ".key", module, Role::text, name + " compressor sidechain",
                        listen ? "SC Listen on" : "SC Listen off", {}, static_cast<unsigned> (Action::showMenu));
     key.valueText = source == ChannelStripParams::kNoKeySource ? "None" : "Track " + std::to_string (source + 1);
 }

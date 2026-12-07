@@ -66,12 +66,13 @@ Rect compControlCell (const Rect& plate, int column, int columns) noexcept
     return { row.x + start, row.y, end - start, row.h };
 }
 
-constexpr int kCompKeyWidth = 14;
+constexpr int kCompKeyWidth = 20;
 
+// The top right corner of the face, at the end of its header.
 Rect compKeyBounds (const Rect& plate) noexcept
 {
-    auto row = compFooterBounds (plate);
-    return row.removeFromRight (std::min (kCompKeyWidth, row.w));
+    auto header = compHeaderBounds (plate);
+    return header.removeFromRight (std::min (kCompKeyWidth, header.w)).reduced (1, 2);
 }
 
 // Every face knob but the ratio bank has a 10 px value box under its dial.
