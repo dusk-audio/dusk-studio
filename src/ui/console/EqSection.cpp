@@ -178,6 +178,19 @@ constexpr ImU32 kRowLabelInk = IM_COL32 (0xe4, 0xe8, 0xe5, 0xff);
 // the dark panel.
 ImU32 bandInk (int band) { return dw::brighter (accent (band), 0.35f); }
 
+// A band's name and readouts, lifted further than its arcs so small text reads at 8:1 or
+// better on the panel while staying red, green, blue or grey.
+ImU32 bandText (int band)
+{
+    switch (band)
+    {
+        case 0: return IM_COL32 (0xff, 0x8c, 0x82, 0xff);
+        case 1: return IM_COL32 (0x8c, 0xd2, 0x8c, 0xff);
+        case 2: return IM_COL32 (0x82, 0xb4, 0xf0, 0xff);
+        default: return IM_COL32 (0xb8, 0xb8, 0xc2, 0xff);
+    }
+}
+
 // A dark dial inside a 270 degree ring. The ring lights from `origin` to the value in
 // `arc`, and a white line points at the value.
 void drawArcFace (const dw::Context& ctx, ImVec2 c, float radius, float norm, float origin, ImU32 arc)
@@ -561,7 +574,7 @@ void EqSection::drawBands (StripContext& strip)
         // The band's name in its own colour. In Compact the band shown is underlined and the
         // others are dimmed.
         const bool shown = ! compact || i == band;
-        const ImU32 ink = shown ? bandInk (i) : dw::withAlpha (bandInk (i), 0.45f);
+        const ImU32 ink = shown ? bandText (i) : dw::withAlpha (bandText (i), 0.45f);
         const ImVec2 textTl { tl.x + ctx.s (2.0f), tl.y + ctx.s (1.0f) }, textBr { br.x - ctx.s (2.0f), br.y - ctx.s (1.0f) };
         fittedText (ctx, ctx.fonts->pillBold, ctx.s (11.0f), textTl, textBr, ink, kBandNames[i]);
         if (compact && shown)
@@ -619,7 +632,8 @@ void EqSection::drawBands (StripContext& strip)
             dw::ValueEntryStyle entryStyle;
             entryStyle.fontSize = kValueTextSize;
             entryStyle.minFit = kValueTextMinFit;
-            entryStyle.colour = bandInk (b);
+            entryStyle.font = ctx.fonts->valueBold;
+            entryStyle.colour = bandText (b);
             const std::string entryId = id + ".value";
             const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), { tl.x, br.y - readout }, br, value,
                                                text.c_str(), valueCodec, entryStyle);
@@ -762,8 +776,6 @@ void EqSection::openMenu (StripContext& strip)
 
     menus::EqMenuState state;
     state.mode = source.eqMode();
-    state.lfBell = shapeOf (source, false) == 1;
-    state.hfBell = shapeOf (source, true) == 1;
     state.bandChoice = strip.frame.model.compact() && ! strip.layout.eqBandArea.isEmpty();
     state.band = band;
 
@@ -771,11 +783,6 @@ void EqSection::openMenu (StripContext& strip)
     actions.type = [&controller, track] (Mode mode)
     {
         controller.submit (Command::setParameterOf ({ Kind::eqType, track, 0 }, static_cast<float> (static_cast<int> (mode))));
-    };
-    actions.shape = [&controller, &session, track] (bool high)
-    {
-        const Parameter bell { Kind::eqBandBell, track, high ? 0 : 3 };
-        controller.submit (Command::setParameterOf (bell, readParameter (session, bell) > 0.5f ? 0.0f : 1.0f));
     };
     actions.band = [this, guard = std::weak_ptr<char> (alive)] (int picked)
     {

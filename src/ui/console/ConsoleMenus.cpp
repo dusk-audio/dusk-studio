@@ -217,15 +217,6 @@ dusk::MenuModel eqMenu (const EqMenuState& state, const EqMenuActions& actions)
     type (kEqDigital, "Clean - Multi-Q 2", Mode::Digital);
     type (kEqEType, "Brown - E-series, classic", Mode::EType);
     type (kEqGType, "Black - G-series, modern", Mode::GType);
-    menu.addSeparator();
-    const auto shape = [&] (int id, const char* text, bool high, bool bell)
-    {
-        auto run = bind (actions.shape, high);
-        const bool pickable = static_cast<bool> (run);
-        menu.addItem (id, text, pickable, bell, std::move (run));
-    };
-    shape (kEqLfBell, "LF bell", false, state.lfBell);
-    shape (kEqHfBell, "HF bell", true, state.hfBell);
     if (state.bandChoice)
     {
         static constexpr const char* kBands[] { "HF", "HM", "LM", "LF" };
