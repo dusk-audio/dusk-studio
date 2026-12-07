@@ -292,6 +292,11 @@ canonical source.
   pill they drew inside their section's own box. At the eight-strip width
   the Opto and VCA controls sit in the middle of the compressor section,
   where they sat at its top.
+- **The channel EQ panel.** Its bands read **Low**, **Lo Mid**, **Hi Mid**
+  and **High** in red, amber, green and cyan, shortened to **LF**, **LM**,
+  **HM** and **HF** when space is tight, with larger readouts. The response
+  graph starts open wherever the strip has room; the curve button in the EQ
+  header hides it.
 - **Section names line up.** The EQ, COMP and AUX headers of a strip, and
   TAPE on the master, start their names at one point just right of the
   status light, in the regular and compact views. A compact compressor with

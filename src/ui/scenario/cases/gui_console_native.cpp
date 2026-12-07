@@ -193,6 +193,8 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
     auto& strip = ctx.session().track (0).strip;
     keepChannelEq (ctx, strip);
     strip.eqLfBell.store (false);
+    strip.lfGainDb.store (4.0f);
+    strip.hmGainDb.store (-3.0f);
     strip.setEqMode (EqMode::EType);
     const auto originalScale = static_cast<float> (host.uiScale());
     ctx.cleanup ([&host, originalScale, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
@@ -223,11 +225,8 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
         return strip.eqLfBell.load (std::memory_order_relaxed) && strip.eqEnabled.load (std::memory_order_relaxed);
     }, "a click on the LF SHELF switch did not make the band a bell and engage the EQ" });
 
-    steps->push_back ({ 0, [&host, &ctx, markFrames]
-    {
-        ctx.expect (host.panelClick ("console", "track.0.eq.graph"), "the console has no EQ graph button");
-        markFrames();
-    }, [&strip] { return strip.eqMode() == EqMode::GType; }, "a click on G-Type did not pick the G voicing" });
+    steps->push_back ({ 0, markFrames, [&strip] { return strip.eqMode() == EqMode::GType; },
+                        "a click on G-Type did not pick the G voicing" });
 
     static constexpr float kFactors[] { 1.0f, 1.5f, 2.0f };
     for (std::size_t i = 0; i < std::size (kFactors); ++i)
@@ -244,14 +243,20 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
 
     steps->push_back ({ 200, [&host, &ctx, markFrames]
     {
-        ctx.expect (host.panelClick ("console", "track.0.eq.graph"), "the EQ graph button went away");
+        ctx.expect (host.panelClick ("console", "track.0.eq.graph"), "the console has no EQ graph button");
         markFrames();
     }, drewSince, "the console did not draw again at its own scale" });
+
+    steps->push_back ({ 200, [&host, &ctx, markFrames]
+    {
+        ctx.expect (host.panelClick ("console", "track.0.eq.graph"), "the EQ graph button went away");
+        markFrames();
+    }, drewSince, "the console did not draw with the EQ graph hidden" });
 
     steps->push_back ({ 600, [&host, &ctx]
     {
         ctx.expect (host.panelRightClick ("console", "track.0.eq.editor"), "the console has no EQ header on track 1");
-    }, drewSince, "the console did not draw with the EQ graph hidden" });
+    }, drewSince, "the console did not draw with the EQ graph restored" });
 
     steps->push_back ({ 0, [&host, &ctx]
     {

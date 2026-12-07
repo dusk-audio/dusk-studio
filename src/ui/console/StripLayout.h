@@ -12,6 +12,8 @@
 // JUCE console's, so the native console draws its strips on the same pixels.
 namespace duskstudio::console
 {
+constexpr int kEqReadoutHeight = 14;
+
 // The face's knob and its caption above it.
 struct KnobCell
 {

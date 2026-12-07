@@ -242,7 +242,6 @@ TEST_CASE ("Native EQ section: every control it draws is a console semantics nod
            "[console][imgui][eq]")
 {
     EqRig rig;
-    rig.eq->toggleGraph (false);
     rig.frame();
     REQUIRE_FALSE (rig.vertices.empty());
 
@@ -292,6 +291,16 @@ TEST_CASE ("Native EQ section: knobs and their readouts write through the contro
         rig.type ("eq.hf.frequency", "5k");
         CHECK_THAT (strip.hfFreq.load(), WithinAbs (5000.0, 1.0e-3));
     }
+    for (const int width : { consolelayout::kMinChannelWidth, consolelayout::kEightUpChannelWidth })
+        DYNAMIC_SECTION ("both mid-band readouts take input at " << width << " px")
+        {
+            rig.area.w = width;
+            rig.frame();
+            rig.type ("eq.lm.frequency", "480");
+            rig.type ("eq.hm.frequency", "2.4k");
+            CHECK_THAT (strip.lmFreq.load(), WithinAbs (480.0, 1.0e-3));
+            CHECK_THAT (strip.hmFreq.load(), WithinAbs (2400.0, 1.0e-3));
+        }
     SECTION ("a band gain takes a signed number, clamped to its range")
     {
         rig.type ("eq.lf.gain", "+40");
@@ -433,12 +442,13 @@ TEST_CASE ("Native EQ section: the graph button shows the graph, or under the ti
 {
     EqRig rig;
     rig.frame();
+    CHECK_FALSE (rig.layout().eqGraph.isEmpty());
+    rig.click ("eq.graph");
+    CHECK_FALSE (rig.eq->graphShown());
     CHECK (rig.layout().eqGraph.isEmpty());
     rig.click ("eq.graph");
     CHECK (rig.eq->graphShown());
     CHECK_FALSE (rig.layout().eqGraph.isEmpty());
-    rig.click ("eq.graph");
-    CHECK_FALSE (rig.eq->graphShown());
 
     rig.model.userCompact = true;
     rig.frame();
@@ -448,7 +458,7 @@ TEST_CASE ("Native EQ section: the graph button shows the graph, or under the ti
     rig.click ("eq.graph");
     CHECK (rig.eq->controlsExpanded());
     CHECK (rig.layout().eqPanelShown);
-    CHECK_FALSE (rig.eq->graphShown());
+    CHECK (rig.eq->graphShown());
 }
 
 TEST_CASE ("Native EQ section: compact mode shows the band its heading or the menu picks",
@@ -488,7 +498,6 @@ TEST_CASE ("Native EQ section: the legends are text at the window's scale, not a
     {
         INFO (scale);
         EqRig rig (scale);
-        rig.eq->toggleGraph (false);
         rig.frame();
         CHECK (rig.textures == std::set<ImTextureID> { static_cast<ImTextureID> (1) });
         const auto legend = rig.layout().eqLegend[0];

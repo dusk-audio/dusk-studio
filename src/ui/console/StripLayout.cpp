@@ -106,8 +106,7 @@ void layoutOutputComp (const Rect& plate, Rect& header, KnobCell& threshold, Kno
 }
 
 constexpr int kEqBandHeadingHeight = 16;
-constexpr int kEqRegularBandControlHeight = 34;
-constexpr int kEqCompactBandControlHeight = 47;
+constexpr int kEqBandRowHeight = 47;
 constexpr int kEqLegendHeight = 13;
 constexpr int kEqFilterHeight = 36;
 constexpr int kConsoleToggleHeight = 21;
@@ -132,8 +131,7 @@ void layoutEq (Rect& stripArea, const ChannelLayoutInput& in, ChannelLayout& out
     static constexpr int kModeHeight = 16;
     static constexpr int kPanelPadding = 3;
     const bool compact = in.compact;
-    const int bandControlHeight = compact ? kEqCompactBandControlHeight : kEqRegularBandControlHeight;
-    const int bandHeight = kEqBandHeadingHeight + (compact ? 1 : 3) * (bandControlHeight + kEqLegendHeight);
+    const int bandHeight = kEqBandHeadingHeight + (compact ? kEqLegendHeight + kEqBandRowHeight : 3 * kEqBandRowHeight);
     const int graphHeight = std::clamp ((stripArea.w - 8) * 5 / 11, 52, compact ? 72 : 76);
     const int panelHeight = kHeaderHeight + kModeHeight + bandHeight + kEqFilterHeight + kPanelPadding;
     static constexpr int kCompactSpaceForFaderAndOtherModules = 290;
@@ -199,15 +197,19 @@ void layoutEq (Rect& stripArea, const ChannelLayoutInput& in, ChannelLayout& out
     {
         for (size_t axis = 0; axis < out.eqLegend.size(); ++axis)
         {
-            out.eqLegend[axis] = controls.removeFromTop (kEqLegendHeight);
-            auto cells = controls.removeFromTop (bandControlHeight);
-            for (int i = 4; i > 0; --i)
+            auto row = controls.removeFromTop (kEqBandRowHeight);
+            // At 32 px per band the two mid readouts have room for a unit between them.
+            if (row.w >= 4 * 32)
+                out.eqLegend[axis] = { out.eqBandLabel[1].x - 8, row.bottom() - kEqReadoutHeight, 16, kEqReadoutHeight };
+            else
+                out.eqLegend[axis] = row.removeFromTop (10);
+            for (size_t band = 0; band < out.eqBandLabel.size(); ++band)
             {
-                const auto band = (size_t) (i - 1);
-                const auto cell = cells.removeFromLeft (cells.w / i);
+                const auto& column = out.eqBandLabel[band];
+                const Rect cell { column.x, row.y, column.w, row.h };
                 if (axis == 0) out.eqFreq[band] = cell;
                 else if (axis == 2) out.eqGain[band] = cell;
-                else (bandHasQ (i - 1) ? out.eqQ : out.eqShape)[band] = cell;
+                else (bandHasQ (static_cast<int> (band)) ? out.eqQ : out.eqShape)[band] = cell;
             }
         }
     }

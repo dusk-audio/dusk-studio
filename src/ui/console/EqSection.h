@@ -39,7 +39,7 @@ private:
     void send (StripContext& strip, Parameter::Kind kind, int sub, float amount) const;
 
     ChannelEqResponse response;
-    bool showGraph = false;
+    bool showGraph = true;
     bool expanded = false;
     int band = 3; // LF, the leftmost
     float drawnRate = 0.0f;
