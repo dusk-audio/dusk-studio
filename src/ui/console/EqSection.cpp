@@ -36,7 +36,7 @@ constexpr P::EqFreq kBandFreqs[] { P::EqFreq::Hf, P::EqFreq::Hm, P::EqFreq::Lm, 
 constexpr float kReadoutHeight = 12.0f;
 constexpr float kValueTextSize = 10.5f;
 constexpr float kValueTextMinFit = 0.45f;
-constexpr int kToggleHeight = 21;
+constexpr int kShapeHeight = 15;
 
 constexpr bool hasQ (int band) noexcept { return band == 1 || band == 2; }
 
@@ -172,19 +172,11 @@ constexpr ImU32 kQuietFill = IM_COL32 (0x20, 0x24, 0x26, 0xff);
 constexpr ImU32 kQuietEdge = IM_COL32 (0x5a, 0x62, 0x5e, 0xff);
 constexpr ImU32 kQuietInk = IM_COL32 (0xa8, 0xb0, 0xac, 0xff);
 constexpr ImU32 kDarkInk = IM_COL32 (0x12, 0x16, 0x18, 0xff);
-constexpr ImU32 kRowLabelInk = IM_COL32 (0x85, 0x8d, 0x88, 0xff);
+constexpr ImU32 kRowLabelInk = IM_COL32 (0xe4, 0xe8, 0xe5, 0xff);
 
 // A band's arcs and values: its accent lifted so the graphite low band still reads on
 // the dark panel.
 ImU32 bandInk (int band) { return dw::brighter (accent (band), 0.35f); }
-
-bool lightColour (ImU32 colour)
-{
-    const float r = static_cast<float> ((colour >> IM_COL32_R_SHIFT) & 0xff);
-    const float g = static_cast<float> ((colour >> IM_COL32_G_SHIFT) & 0xff);
-    const float b = static_cast<float> ((colour >> IM_COL32_B_SHIFT) & 0xff);
-    return 0.299f * r + 0.587f * g + 0.114f * b > 140.0f;
-}
 
 // A dark dial inside a 270 degree ring. The ring lights from `origin` to the value in
 // `arc`, and a white line points at the value.
@@ -566,12 +558,18 @@ void EqSection::drawBands (StripContext& strip)
         const auto& heading = layout.eqBandLabel[(size_t) i];
         if (heading.isEmpty()) continue;
         const auto tl = strip.topLeft (heading), br = strip.bottomRight (heading);
-        const ImU32 colour = accent (i);
-        // A filled pill in the band's colour; in Compact the bands not shown are outlined.
-        const bool filled = ! compact || i == band;
-        const ImVec2 pillTl { tl.x + ctx.s (2.0f), tl.y + ctx.s (2.0f) }, pillBr { br.x - ctx.s (2.0f), br.y - ctx.s (2.0f) };
-        pill (ctx, pillTl, pillBr, filled ? colour : 0, filled ? 0 : dw::withAlpha (colour, 0.8f),
-              filled ? (lightColour (colour) ? kDarkInk : IM_COL32_WHITE) : bandInk (i), kBandNames[i], ctx.s (10.0f));
+        // The band's name in its own colour. In Compact the band shown is underlined and the
+        // others are dimmed.
+        const bool shown = ! compact || i == band;
+        const ImU32 ink = shown ? bandInk (i) : dw::withAlpha (bandInk (i), 0.45f);
+        const ImVec2 textTl { tl.x + ctx.s (2.0f), tl.y + ctx.s (1.0f) }, textBr { br.x - ctx.s (2.0f), br.y - ctx.s (1.0f) };
+        fittedText (ctx, ctx.fonts->pillBold, ctx.s (11.0f), textTl, textBr, ink, kBandNames[i]);
+        if (compact && shown)
+        {
+            const float half = ctx.fonts->pillBold->CalcTextSizeA (ctx.s (11.0f), FLT_MAX, 0.0f, kBandNames[i]).x * 0.5f;
+            const float mid = (tl.x + br.x) * 0.5f, y = textBr.y - ctx.s (0.5f);
+            ctx.dl->AddLine ({ mid - half, y }, { mid + half, y }, ink, ctx.s (1.5f));
+        }
         if (compact)
         {
             const std::string id = std::string ("##band") + kBandIds[i];
@@ -594,7 +592,7 @@ void EqSection::drawBands (StripContext& strip)
         else if (axis == 2) text = compact ? "GAIN" : "GAIN  dB";
         else if (compact) text = hasQ (band) ? "Q" : "SHAPE";
         const auto tl = strip.topLeft (cell), br = strip.bottomRight (cell);
-        fittedText (ctx, ctx.fonts->band, ctx.s (9.0f), { tl.x + ctx.s (1.0f), tl.y }, { br.x - ctx.s (1.0f), br.y },
+        fittedText (ctx, ctx.fonts->labelBold, ctx.s (10.0f), { tl.x + ctx.s (1.0f), tl.y }, { br.x - ctx.s (1.0f), br.y },
                     kRowLabelInk, text);
     }
 
@@ -651,8 +649,8 @@ void EqSection::drawBands (StripContext& strip)
         if (cell.isEmpty()) continue;
         const bool high = b == 0;
         const int shape = shapeOf (source, high);
-        const int width = layout.hpfSwitch.isEmpty() ? std::min (cell.w, 36) : layout.hpfSwitch.w;
-        const auto face = cell.withSizeKeepingCentre (std::min (width, cell.w), std::min (kToggleHeight, cell.h));
+        const int width = layout.hpfSwitch.isEmpty() ? std::min (cell.w, 24) : layout.hpfSwitch.w * 2 / 3;
+        const auto face = cell.withSizeKeepingCentre (std::min (width, cell.w), std::min (kShapeHeight, cell.h));
         const std::string id = "##" + prefix + ".shape.cell";
         const bool on = shape == 1;
         const auto faceTl = strip.topLeft (face), faceBr = strip.bottomRight (face);
@@ -665,7 +663,7 @@ void EqSection::drawBands (StripContext& strip)
         if (hovered)
             ctx.dl->AddRectFilled (faceTl, faceBr, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16), rounding);
         if (! on) insetOutline (ctx, faceTl, faceBr, 0.5f, kQuietEdge, 4.0f, 1.0f);
-        const float padX = ctx.s (5.0f), padY = ctx.s (4.0f);
+        const float padX = ctx.s (4.0f), padY = ctx.s (3.0f);
         shapeGlyph (ctx, { faceTl.x + padX, faceTl.y + padY }, { faceBr.x - padX, faceBr.y - padY }, shape, high,
                     on ? kDarkInk : kQuietInk);
         if (live && clicked) send (strip, Kind::eqBandBell, b, shape == 0 ? 1.0f : 0.0f);
