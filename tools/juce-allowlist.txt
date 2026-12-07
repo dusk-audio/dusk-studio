@@ -95,8 +95,6 @@ src/ui/Lv2PluginEditorComponent.cpp	3
 src/ui/Lv2PluginEditorComponent.h	4
 src/ui/MainComponent.cpp	412
 src/ui/MainComponent.h	54
-src/ui/MasterStripComponent.cpp	170
-src/ui/MasterStripComponent.h	55
 src/ui/MidiBindingsPanel.cpp	46
 src/ui/MidiBindingsPanel.h	15
 src/ui/MiniTimelineStrip.cpp	19

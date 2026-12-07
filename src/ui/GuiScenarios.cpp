@@ -30,7 +30,6 @@
 #include "DuskAlerts.h"
 #include "MiniTimelineStrip.h"
 #include "GuiHost.h"
-#include "MasterStripComponent.h"
 #include "MasteringView.h"
 #include "RepaintGate.h"
 #include "PlatformWindowing.h"
@@ -1899,12 +1898,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 if (! consoleDrew ("bus." + std::to_string (bus) + ".gr")) return false;
             return consoleDrew ("master.gr");
         }
-        for (int track = 0; track < Session::kNumTracks; ++track)
-            if (auto* strip = console->getStripComponent (track);
-                strip == nullptr || (strip->isVisible() && ! strip->grMeterShownForScenario()))
-                return false;
-        auto* master = console->getMasterStripComponent();
-        return master != nullptr && master->grMeterShownForScenario();
+        return false;
     }
 
     std::string stripSendLabel (int track, int send) const override
@@ -2063,7 +2057,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             case StripKind::Bus:
                 return false;
             case StripKind::Master:
-                return read (console != nullptr ? console->getMasterStripComponent() : nullptr);
+                return false;
             case StripKind::Aux:
                 return read (owner.auxView != nullptr ? owner.auxView->getLaneComponent (index) : nullptr);
         }
@@ -2684,12 +2678,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             // The covered label receives an outside press that dismisses its editor.
             return clickConsoleControl (control, 1, false, label && masterTapeEditorOpen());
         }
-        auto* master = owner.consoleView->getMasterStripComponent();
-        auto* button = master != nullptr ? master->tapeButtonForScenario() : nullptr;
-        if (button == nullptr || ! button->isShowing()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (button,
-            button->getLocalBounds().getRelativePoint (label ? 0.6f : 0.1f, 0.5f)).toFloat();
-        return clickAt (point.x, point.y, 1);
+        return false;
     }
     bool masterTapeEditorOpen() const override
     {
@@ -2909,8 +2898,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             auto* strip = console->getStripComponent (index);
             return strip != nullptr && centre (strip, strip->compControlAreaForScenario (control));
         }
-        auto* master = kind == StripKind::Master ? console->getMasterStripComponent() : nullptr;
-        return master != nullptr && centre (master, master->compControlAreaForScenario (control));
+        return false;
     }
     static std::string drawnCompControl (StripKind kind, int index, const std::string& control)
     {
@@ -4037,12 +4025,6 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         {
             auto* lane = owner.auxView != nullptr ? owner.auxView->getLaneComponent (index) : nullptr;
             return lane != nullptr && click (lane, lane->insertPointForScenario());
-        }
-        if (kind == StripKind::Master && control == "comp")
-        {
-            auto* master = owner.consoleView != nullptr ? owner.consoleView->getMasterStripComponent() : nullptr;
-            auto* header = master != nullptr ? master->compButtonForScenario() : nullptr;
-            return header != nullptr && click (header, header->getLocalBounds().getRelativePoint (0.6f, 0.5f));
         }
         return false;
     }

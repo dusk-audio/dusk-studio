@@ -13,7 +13,6 @@
 #include "ConsoleLayout.h"
 #include "ChannelStripComponent.h"
 #include "EmbeddedModal.h"
-#include "MasterStripComponent.h"
 #include "MiniTimelineStrip.h"
 #include "NativeEmbeddedParent.h"
 #include "console/ConsoleController.h"
@@ -127,7 +126,6 @@ public:
     // in isolation. nullptr if out of range.
     ChannelStripComponent* getStripComponent (int track) noexcept
     { return (track >= 0 && track < Session::kNumTracks) ? strips[(size_t) track].get() : nullptr; }
-    MasterStripComponent* getMasterStripComponent() noexcept { return masterStrip.get(); }
     // A track's insert, its loaders and the editors and dialogs the shell still
     // hosts for it; null out of range.
     console::InsertHosting* insertHosting (int track) const noexcept
@@ -211,7 +209,6 @@ private:
     void applyCompactState();
     bool rebuildTrackStrips (const TrackMovePlan& plan);
 
-    std::unique_ptr<MasterStripComponent> masterStrip;
 
     std::function<void (int)> stripFocusCb;
 

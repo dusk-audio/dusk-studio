@@ -1174,7 +1174,6 @@ target_sources(DuskStudio PRIVATE
     src/ui/MultiImportTargetPicker.cpp
     src/ui/MasteringView.cpp
     src/ui/mastering/MasteringPageModel.cpp
-    src/ui/MasterStripComponent.cpp
     src/ui/MidiBindingsPanel.cpp
     src/ui/PianoRollEdit.cpp
     src/ui/PluginPickerHelpers.cpp

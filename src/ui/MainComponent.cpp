@@ -39,6 +39,7 @@
 #endif
 #include "NativeEditorEmbedScale.h"
 #include "DuskContextMenu.h"
+#include "DuskComboBox.h"
 #include "../session/MidiBindings.h"
 #include "ConsoleView.h"
 #include "EditModeToolbar.h"   // EditModeToolbar::labelFor for the snap-resolution label

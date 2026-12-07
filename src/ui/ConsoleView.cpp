@@ -80,13 +80,6 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
         addChildComponent (strips[(size_t) i].get());
         strips[(size_t) i]->setVisible (! nativeSurface);
     }
-    masterStrip = std::make_unique<MasterStripComponent> (
-        session.master(),
-        session,
-        engine,
-        controller);
-    addChildComponent (masterStrip.get());
-    masterStrip->setVisible (! nativeSurface);
 
     // The BANK A/B controls live in MainComponent (under the stage selector) so
     // the channel strips get the full vertical body for taller faders.
@@ -931,7 +924,6 @@ void ConsoleView::resized()
     for (int t = 0; t < Session::kNumTracks; ++t)
         if (const auto& r = frames.channel[(size_t) t]; frames.shown[(size_t) t])
             strips[(size_t) t]->setBounds (r.x, r.y, r.w, r.h);
-    masterStrip->setBounds (frames.master.x, frames.master.y, frames.master.w, frames.master.h);
     surfaceProxy.setBounds (getLocalBounds());
     if (surfaceHost != nullptr && ! surfaceHost->isOpen()) retryPending = true;
 
@@ -963,13 +955,6 @@ void ConsoleView::applyCompactState()
     for (auto& strip : strips)
         if (strip != nullptr)
             strip->setCompactMode (compact, model.userCompact);
-    // The master strip collapses its EQ + COMP sections AND shrinks its VU
-    // meters when the tape TIMELINE consumes vertical room.
-    if (masterStrip != nullptr)
-    {
-        masterStrip->setCompactVu  (compact);
-        masterStrip->setCompactMode (compact);
-    }
 }
 
 void ConsoleView::visibilityChanged()
@@ -978,8 +963,6 @@ void ConsoleView::visibilityChanged()
     for (auto& strip : strips)
         if (strip != nullptr)
             strip->refreshForShowState();
-    if (masterStrip != nullptr)
-        masterStrip->refreshForShowState();
 }
 
 void ConsoleView::parentHierarchyChanged()
