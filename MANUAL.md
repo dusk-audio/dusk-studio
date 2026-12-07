@@ -838,7 +838,7 @@ With the timeline closed, the response graph starts open wherever the strip has 
 
 The four columns run from **Low** (red) through **Lo Mid** (amber) and **Hi Mid** (green) to **High** (cyan). A heading shortens to **LF**, **LM**, **HM**, or **HF** when space is tight. Frequency is on the top row and gain on the bottom. The middle row sets Q for the two mid bands. On the outer bands, click the curve button in that row to switch between shelf and bell. The bell lights green. Each dial has a colored ring and a matching value below it. The ring starts at the center for gain and at the minimum for frequency and Q.
 
-In Compact, click a band heading or choose a band from the header menu. The filled heading marks the band you are editing. Both pass filters stay below it. Their **HP** and **LP** switches light green while engaged, and each cutoff reads **OFF** while its filter is out.
+In Compact, click a band heading or choose a band from the header menu. The underlined heading marks the band you are editing, and the others are dimmed. Both pass filters stay below it. Their **HP** and **LP** switches light green while engaged, and each cutoff reads **OFF** while its filter is out.
 
 The four bands are:
 

@@ -523,13 +523,23 @@ void EqSection::drawBands (StripContext& strip)
         const auto colour = kBandColours[i];
         const ImVec2 faceTl { tl.x + ctx.s (1.0f), tl.y + ctx.s (1.0f) };
         const ImVec2 faceBr { br.x - ctx.s (1.0f), br.y - ctx.s (1.0f) };
-        ctx.dl->AddRectFilled (faceTl, faceBr, shown ? colour : kQuietFill, ctx.s (2.0f));
-        if (! shown) insetOutline (ctx, faceTl, faceBr, 0.5f, dw::withAlpha (colour, 0.6f), 2.0f, 1.0f);
         const float size = ctx.s (12.0f);
-        const bool nameFits = ctx.fonts->pillBold->CalcTextSizeA (ctx.s (10.5f), FLT_MAX, 0.0f, kBandNames[i]).x
+        auto* font = ctx.fonts->pillBold;
+        const bool nameFits = font->CalcTextSizeA (ctx.s (10.5f), FLT_MAX, 0.0f, kBandNames[i]).x
                               <= faceBr.x - faceTl.x - ctx.s (2.0f);
-        fittedText (ctx, ctx.fonts->pillBold, size, faceTl, faceBr, shown ? kDarkInk : colour,
-                    nameFits ? kBandNames[i] : kShortBandNames[i]);
+        const char* name = nameFits ? kBandNames[i] : kShortBandNames[i];
+        // Coloured text, no field: in compact the band being edited is underlined and
+        // the others dimmed.
+        const ImU32 ink = shown ? dw::brighter (colour, 0.15f) : dw::withAlpha (colour, 0.45f);
+        fittedText (ctx, font, size, faceTl, faceBr, ink, name);
+        if (compact && i == band)
+        {
+            const float width = std::min (faceBr.x - faceTl.x - ctx.s (2.0f),
+                                          font->CalcTextSizeA (size, FLT_MAX, 0.0f, name).x);
+            const float middle = (faceTl.x + faceBr.x) * 0.5f;
+            const float y = faceBr.y - ctx.s (0.5f);
+            ctx.dl->AddLine ({ middle - width * 0.5f, y }, { middle + width * 0.5f, y }, ink, ctx.s (1.0f));
+        }
         if (compact)
         {
             const std::string id = std::string ("##band") + kBandIds[i];
