@@ -38,6 +38,7 @@ struct ConsolePalette
     unsigned int lfGreen;
     unsigned int panRed;
     unsigned int panCyan;
+    unsigned int panCaption;
 
     unsigned int auxFill[4];
     unsigned int auxPreOutline;

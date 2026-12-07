@@ -18,6 +18,7 @@
 #include <src/Resources.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
@@ -438,8 +439,8 @@ TEST_CASE ("Native channel strip: the name and the fader readout are set bold, a
         rig.frame();
         CHECK (quad (rig.fonts.titleBold, 'K').has_value());
         CHECK_FALSE (quad (rig.fonts.title, 'K').has_value());
-        CHECK (quad (rig.fonts.valueBold, '6').has_value());
-        CHECK_FALSE (quad (rig.fonts.value, '6').has_value());
+        CHECK (quad (rig.fonts.titleBold, '6').has_value());
+        CHECK_FALSE (quad (rig.fonts.title, '6').has_value());
     }
 
     SECTION ("a grouped stereo strip has room for its name, fader and meter labels")
@@ -450,7 +451,7 @@ TEST_CASE ("Native channel strip: the name and the fader readout are set bold, a
         track.strip.faderGroupId.store (2);
         auto& shown = rig.model.channel (kTrack);
         shown.meterStereo = true;
-        shown.faderDb = -89.9f;
+        shown.faderDb = -89.5f;
         rig.frame();
 
         const auto& name = rig.bounds.at ("track.2.name");
@@ -460,13 +461,13 @@ TEST_CASE ("Native channel strip: the name and the fader readout are set bold, a
 
         const auto& value = rig.bounds.at ("track.2.fader.value");
         REQUIRE (value.w <= 26);
-        const auto sign = quad (rig.fonts.valueBold, '-');
-        const auto unit = quad (rig.fonts.valueBold, 'B');
+        const auto sign = quad (rig.fonts.titleBold, '-');
+        const auto last = quad (rig.fonts.titleBold, '5');
         REQUIRE (sign.has_value());
-        REQUIRE (unit.has_value());
+        REQUIRE (last.has_value());
         // Centring the text rounds its origin to the nearest pixel.
         CHECK (sign->first.x >= static_cast<float> (value.x) - 0.5f);
-        CHECK (unit->second.x <= static_cast<float> (value.right()) + 0.5f);
+        CHECK (last->second.x <= static_cast<float> (value.right()) + 0.5f);
 
         CHECK (quad (rig.fonts.captionBold, 'L').has_value());
         CHECK (quad (rig.fonts.captionBold, 'R').has_value());
@@ -478,6 +479,46 @@ TEST_CASE ("Native channel strip: the name and the fader readout are set bold, a
         rig.frame();
         CHECK (quad (rig.fonts.textEntry, 0x0416).has_value());
     }
+}
+
+TEST_CASE ("Native channel strip: pan is a red dial in a 26 px cell under a red PAN", "[console][imgui]")
+{
+    StripRig rig;
+    rig.frame();
+    const auto& palette = imgui::consolePalette();
+    const auto& dome = rig.bounds.at ("track.2.pan");
+    CHECK (dome.w == 56);
+    CHECK (dome.h == 26);
+
+    const ImVec2 centre { static_cast<float> (dome.x) + static_cast<float> (dome.w) * 0.5f,
+                          static_cast<float> (dome.y) + static_cast<float> (dome.h) * 0.5f };
+    const auto channel = [] (ImU32 c, int shift) { return static_cast<int> ((c >> shift) & 0xff); };
+    int red = 0, cyan = 0, caption = 0;
+    float reach = 0.0f;
+    const auto* data = ImGui::GetDrawData();
+    for (int list = 0; list < data->CmdListsCount; ++list)
+        for (const auto& v : data->CmdLists[list]->VtxBuffer)
+        {
+            if (v.col == palette.panCaption) ++caption;
+            if (v.pos.x < static_cast<float> (dome.x) || v.pos.x > static_cast<float> (dome.right())
+                || v.pos.y < static_cast<float> (dome.y) || v.pos.y > static_cast<float> (dome.bottom())
+                || channel (v.col, IM_COL32_A_SHIFT) != 255)
+                continue;
+            const int r = channel (v.col, IM_COL32_R_SHIFT), g = channel (v.col, IM_COL32_G_SHIFT),
+                      b = channel (v.col, IM_COL32_B_SHIFT);
+            if (r > g + 40 && r > b + 40)
+            {
+                ++red;
+                reach = std::max (reach, std::hypot (v.pos.x - centre.x, v.pos.y - centre.y));
+            }
+            if (g > r + 40 && b > r + 40) ++cyan;
+        }
+    CHECK (red > 0);
+    CHECK (cyan == 0);
+    // An 11 px well round the dome, which takes 0.94 of it.
+    CHECK (reach > 9.0f);
+    CHECK (reach < 11.0f);
+    CHECK (caption > 0);
 }
 
 TEST_CASE ("Native strip: a fader prints DAF's scale less the labels a short fader has no room for",

@@ -83,17 +83,20 @@ void TapeModule::drawPanel (MasterContext& master)
     const int railHeight = layout.tapeControlsShown ? kHeaderHeight + kDeckRowHeight + 5 : kHeaderHeight;
     for (int y = layout.tapeArea.y + railHeight + 3; y < layout.tapeArea.bottom() - 2; y += 3)
     {
-        const float top = master.topLeft ({ 0, y, 0, 0 }).y;
+        const float top = master.topLeft ({ 0, y, 0, 0 }).y + ctx.s (0.5f);
         ctx.dl->AddLine ({ tl.x + ctx.s (2.0f), top }, { br.x - ctx.s (2.0f), top }, IM_COL32 (0x72, 0x72, 0x70, 0x16),
                          ctx.s (1.0f));
         ctx.dl->AddLine ({ tl.x + ctx.s (2.0f), top + ctx.s (1.0f) }, { br.x - ctx.s (2.0f), top + ctx.s (1.0f) },
                          IM_COL32 (0xf6, 0xf5, 0xef, 0x26), ctx.s (1.0f));
     }
     const auto rail = layout.tapeArea.withHeight (railHeight).reduced (1);
+    // Unsmoothed, so the light panel shows round the rail as a single pixel line rather
+    // than a blurred pair.
+    const auto flags = ctx.dl->Flags;
+    ctx.dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
     ctx.dl->AddRectFilled (master.topLeft (rail), master.bottomRight (rail), kRail, ctx.s (2.5f));
-    const float inset = ctx.s (0.6f);
-    ctx.dl->AddRect ({ tl.x + inset, tl.y + inset }, { br.x - inset, br.y - inset },
-                     IM_COL32 (0xed, 0xed, 0xdf, 0xb8), ctx.s (2.5f), 0, ctx.s (0.8f));
+    ctx.dl->Flags = flags;
+    insetOutline (ctx, tl, br, 0.6f, IM_COL32 (0xed, 0xed, 0xdf, 0xb8), 2.5f, 0.8f);
 }
 
 void TapeModule::drawHeader (MasterContext& master)
@@ -109,8 +112,10 @@ void TapeModule::drawHeader (MasterContext& master)
     dw::PillStyle style;
     style.framed = compact;
     style.font = ctx.fonts->pillBold;
-    const auto r = dw::modulePill (ctx, "##tapePill", master.topLeft (pill), master.bottomRight (pill), "TAPE", on, 0,
-                                   style);
+    const auto ptl = master.topLeft (pill), pbr = master.bottomRight (pill);
+    const float labelCentre = (ptl.x + pbr.x) * 0.5f + ctx.s (static_cast<float> (layout.tapeHeaderLabelOffset));
+    const auto r = compact ? dw::modulePill (ctx, "##tapePill", ptl, pbr, "TAPE", on, 0, style)
+                           : headerPill (ctx, "##tapePill", ptl, pbr, "TAPE", on, style, labelCentre);
     if (live)
     {
         if (r.toggled)
@@ -127,10 +132,10 @@ void TapeModule::drawHeader (MasterContext& master)
     if (layout.tapeExpandShown && ! layout.tapeExpand.isEmpty())
     {
         dw::ButtonStyle button;
-        button.offFill = IM_COL32 (0x3a, 0x3b, 0x3e, 0xff);
-        button.offText = layout.tapeExpandEnabled ? IM_COL32 (0xe6, 0xe4, 0xdc, 0xff) : IM_COL32 (0x6a, 0x6a, 0x6c, 0xff);
-        button.fontSize = 11.0f;
-        const auto clicked = dw::textButton (ctx, "##tapeExpand", master.topLeft (layout.tapeExpand),
+        button.offFill = kSwitchOffFill;
+        button.offText = layout.tapeExpandEnabled ? kSwitchLegend : IM_COL32 (0x6a, 0x6a, 0x6c, 0xff);
+        button.fontSize = buttonLegendSize (layout.tapeExpand.h);
+        const auto clicked = outlinedButton (ctx, "##tapeExpand", master.topLeft (layout.tapeExpand),
                                              master.bottomRight (layout.tapeExpand),
                                              layout.tapeControlsShown ? "-" : "+", false, button);
         if (live && layout.tapeExpandEnabled && clicked.clicked) isExpanded = ! isExpanded;

@@ -501,29 +501,31 @@ TEST_CASE ("Native EQ section: the legends are text at the window's scale, not a
     }
 }
 
-TEST_CASE ("Native EQ section: on the narrowest full-face strip the shelf/bell label stays on its plate",
-           "[console][imgui][eq]")
+namespace
 {
-    for (const float scale : { 1.0f, 1.5f, 2.0f })
+// Vertices in the "in" green that a control's bounds hold, and whether any of them
+// sample a glyph.
+std::pair<int, bool> litAndLabelled (const EqRig& rig, const char* control)
+{
+    const auto r = rig.boundsOf (control);
+    const auto tl = rig.window ((float) r.x, (float) r.y), br = rig.window ((float) r.right(), (float) r.bottom());
+    const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+    const ImU32 green = imgui::consolePalette().widgets.lampOn;
+    int lit = 0;
+    bool labelled = false;
+    for (const auto& v : rig.vertices)
     {
-        INFO (scale);
-        EqRig rig (scale);
-        rig.area.w = duskstudio::consolelayout::kFullFaceChannelWidth;
-        rig.frame();
-        for (const char* control : { "eq.lf.shape", "eq.hf.shape" })
-        {
-            INFO (control);
-            const auto face = rig.boundsOf (control);
-            const Rect local { face.x - rig.area.x, face.y - rig.area.y, face.w, face.h };
-            const auto [lo, hi] = rig.glyphExtent (local.expanded (3, 0));
-            REQUIRE (hi.x > lo.x);
-            CHECK (lo.x >= (float) (rig.area.x + local.x) * scale);
-            CHECK (hi.x <= (float) (rig.area.x + local.right()) * scale);
-        }
+        if (v.pos.x < tl.x || v.pos.x > br.x || v.pos.y < tl.y || v.pos.y > br.y) continue;
+        const bool glyph = std::abs (v.uv.x - white.x) > 1.0e-7f || std::abs (v.uv.y - white.y) > 1.0e-7f;
+        labelled = labelled || glyph;
+        if (! glyph && v.col == green) ++lit;
     }
+    return { lit, labelled };
 }
+} // namespace
 
-TEST_CASE ("Native EQ section: on a narrow strip SHELF stands as tall as BELL", "[console][imgui][eq]")
+TEST_CASE ("Native EQ section: a shelf/bell switch draws its shape, and only BELL lights green",
+           "[console][imgui][eq]")
 {
     for (const int width : { duskstudio::consolelayout::kFullFaceChannelWidth, 114 })
         for (const float scale : { 1.0f, 1.5f, 2.0f })
@@ -534,16 +536,29 @@ TEST_CASE ("Native EQ section: on a narrow strip SHELF stands as tall as BELL", 
             rig.strip().eqLfBell.store (false);
             rig.strip().eqHfBell.store (true);
             rig.frame();
-            const auto height = [&rig] (const char* control)
-            {
-                const auto face = rig.boundsOf (control);
-                const Rect local { face.x - rig.area.x, face.y - rig.area.y, face.w, face.h };
-                const auto [lo, hi] = rig.glyphExtent (local);
-                REQUIRE (hi.y > lo.y);
-                return hi.y - lo.y;
-            };
-            CHECK (height ("eq.lf.shape") >= height ("eq.hf.shape") * 0.95f);
+            const auto [shelfLit, shelfLabel] = litAndLabelled (rig, "eq.lf.shape");
+            const auto [bellLit, bellLabel] = litAndLabelled (rig, "eq.hf.shape");
+            CHECK (shelfLit == 0);
+            CHECK (bellLit > 0);
+            CHECK_FALSE (shelfLabel);
+            CHECK_FALSE (bellLabel);
         }
+}
+
+TEST_CASE ("Native EQ section: a pass filter's switch lights green only while the filter is in",
+           "[console][imgui][eq]")
+{
+    for (const float scale : { 1.0f, 1.5f })
+    {
+        INFO (scale);
+        EqRig rig (scale);
+        rig.strip().hpfEnabled.store (true);
+        rig.strip().lpfEnabled.store (false);
+        rig.frame();
+        CHECK (litAndLabelled (rig, "eq.hpf.enabled").first > 0);
+        CHECK (litAndLabelled (rig, "eq.lpf.enabled").first == 0);
+        CHECK (litAndLabelled (rig, "eq.lpf.enabled").second);
+    }
 }
 
 TEST_CASE ("Console parameters: Reset EQ flattens every control and leaves the engage switch",

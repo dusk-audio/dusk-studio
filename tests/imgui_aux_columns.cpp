@@ -326,6 +326,16 @@ TEST_CASE ("Aux return view: the fader rides the return level", "[console][imgui
         CHECK_FALSE (rig.params().faderTouched.load());
         rig.headless.button (false);
     }
+    SECTION ("the strip going with the field open and nothing typed keeps the level the readout rounds")
+    {
+        rig.params().returnLevelDb.store (-6.04f);
+        rig.headless.frames (2);
+        rig.headless.click ("fader.value");
+        REQUIRE (rig.view->capturesKeyboard());
+        rig.headless.frames (2);
+        rig.view->commitEdits();
+        CHECK_THAT (rig.params().returnLevelDb.load(), WithinAbs (-6.04, 1.0e-4));
+    }
     SECTION ("right-click offers MIDI learn")
     {
         rig.headless.click ("fader", ImGuiMouseButton_Right);

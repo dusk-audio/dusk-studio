@@ -474,6 +474,11 @@ TEST_CASE ("Native master strip: every control is in the registry where the layo
                 CHECK (r.y >= rig.bound ("eq").y);
                 CHECK (r.bottom() <= rig.bound ("eq").bottom());
             }
+            // The dial: the square over a 14 px value line.
+            CHECK (rig.bound (name).w == 24);
+            CHECK (rig.bound (name).h == 24);
+            CHECK (rig.bound (name + ".value").h == 14);
+            CHECK (rig.bound (name + ".value").y == rig.bound (name).bottom());
         }
         CHECK (rig.bound ("eq.lfBoost").y < rig.bound ("eq.hfBoost").y);
         CHECK_FALSE (rig.has ("tape.input"));

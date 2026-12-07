@@ -166,10 +166,8 @@ void SendsSection::drawRow (StripContext& strip)
     auto& ctx = strip.ctx();
     const auto& row = strip.layout.auxRow;
     const auto tl = strip.topLeft (row), br = strip.bottomRight (row);
-    const float half = ctx.s (0.5f);
     ctx.dl->AddRectFilled (tl, br, palette.sendFill, ctx.s (3.0f));
-    ctx.dl->AddRect ({ tl.x + half, tl.y + half }, { br.x - half, br.y - half }, dw::withAlpha (palette.sendPurple, 0.4f),
-                     ctx.s (3.0f), 0, ctx.s (0.8f));
+    insetOutline (ctx, tl, br, 0.5f, dw::withAlpha (palette.sendPurple, 0.4f), 3.0f, 0.8f);
     for (int send = 0; send < P::kNumAuxSends; ++send)
     {
         drawName (strip, send);
@@ -278,6 +276,14 @@ void SendsSection::drawSend (StripContext& strip, int send)
     entryStyle.fontSize = 9.0f;
     entryStyle.minFit = 0.5f;
     entryStyle.colour = sends::captionColour (send);
+    // The value keeps 5 px clear at each side, so "-20 PRE" sets smaller than a plain number.
+    if (entryStyle.font != nullptr)
+    {
+        const float room = ctx.s (static_cast<float> (valueCell.w) - 10.0f);
+        const float natural = entryStyle.font->CalcTextSizeA (ctx.s (entryStyle.fontSize), FLT_MAX, 0.0f,
+                                                              caption.c_str()).x;
+        if (room > 0.0f && natural > room) entryStyle.fontSize *= std::max (0.7f, room / natural);
+    }
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;
     const auto valueId = id + ".value";

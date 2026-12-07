@@ -42,6 +42,29 @@ namespace
 {
 constexpr int kBus = 2;
 
+// How far from the middle of `r` the opaque vertices reddish enough to be the pan
+// dial's body reach.
+float redReach (const Rect& r)
+{
+    const ImVec2 centre { static_cast<float> (r.x) + static_cast<float> (r.w) * 0.5f,
+                          static_cast<float> (r.y) + static_cast<float> (r.h) * 0.5f };
+    const auto channel = [] (ImU32 c, int shift) { return static_cast<int> ((c >> shift) & 0xff); };
+    float reach = 0.0f;
+    const auto* data = ImGui::GetDrawData();
+    for (int list = 0; list < data->CmdListsCount; ++list)
+        for (const auto& v : data->CmdLists[list]->VtxBuffer)
+        {
+            if (v.pos.x < static_cast<float> (r.x) || v.pos.x > static_cast<float> (r.right())
+                || v.pos.y < static_cast<float> (r.y) || v.pos.y > static_cast<float> (r.bottom())
+                || channel (v.col, IM_COL32_A_SHIFT) != 255)
+                continue;
+            const int red = channel (v.col, IM_COL32_R_SHIFT);
+            if (red > channel (v.col, IM_COL32_G_SHIFT) + 40 && red > channel (v.col, IM_COL32_B_SHIFT) + 40)
+                reach = std::max (reach, std::hypot (v.pos.x - centre.x, v.pos.y - centre.y));
+        }
+    return reach;
+}
+
 struct ShownMenu
 {
     dusk::MenuModel menu;
@@ -294,6 +317,19 @@ TEST_CASE ("Native bus strip: every control is in the registry where the layout 
             CHECK (r.bottom() <= rig.area.bottom());
         }
         CHECK (rig.bound ("eq.lf").getUnion (rig.bound ("eq.hf")).y >= rig.bound ("eq").y);
+
+        // The dials: the square over a 14 px value line, the well 2 px inside it and
+        // the dome 0.94 of the well.
+        for (const char* control : { "eq.hpf", "eq.lf", "eq.mid", "eq.hf" })
+        {
+            INFO (control);
+            CHECK (rig.bound (control).w == 28);
+            CHECK (rig.bound (control).h == 28);
+        }
+        CHECK (rig.bound ("pan").w == 26);
+        CHECK (rig.bound ("pan").h == 26);
+        CHECK (redReach (rig.bound ("pan")) > 9.5f);
+        CHECK (redReach (rig.bound ("pan")) < 10.5f);
     }
     SECTION ("compact: the EQ and COMP are pills and the knobs are gone")
     {

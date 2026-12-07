@@ -2,6 +2,7 @@
 
 #include "ConsoleMenus.h"
 #include "ConsoleParameters.h"
+#include "SendsSection.h"
 #include "ValueText.h"
 #include "../imgui/DuskTheme.h"
 #include "../../foundation/Text.h"
@@ -28,8 +29,8 @@ constexpr ImU32 kTubeEdge = IM_COL32 (0x90, 0xc0, 0xd0, 0xff);
 constexpr ImU32 kBakelite = IM_COL32 (0x1a, 0x1a, 0x1c, 0xff);
 constexpr ImU32 kCream = IM_COL32 (0xf0, 0xe8, 0xd0, 0xff);
 constexpr ImU32 kMonoOn = IM_COL32 (0x80, 0x60, 0x20, 0xff);
-constexpr int kEqValueHeight = 12;
-const char* const kAutoLabels[] = { "OFF", "READ", "WRITE", "TOUCH" };
+constexpr int kEqValueHeight = 14;
+const char* const kAutoLabels[] = { "Off", "R", "W", "T" };
 
 const dw::Range& faderRange()
 {
@@ -40,8 +41,10 @@ const dw::Range& faderRange()
 
 bool parseFader (const char* text, float& value, void*)
 {
-    value = static_cast<float> (valuetext::faderFromText (text));
-    return std::isfinite (value);
+    const auto typed = text != nullptr ? valuetext::typedFader (text) : std::nullopt;
+    if (! typed || ! std::isfinite (*typed)) return false;
+    value = static_cast<float> (*typed);
+    return true;
 }
 
 bool parseEqKnob (const char* text, float& value, void* user)
@@ -60,11 +63,12 @@ Rect rightPart (const Rect& r, float fraction)
     return { r.x + left.w, r.y, r.w - left.w, r.h };
 }
 
-// The dome of a Tube EQ cell, over its value line.
+// A Tube EQ cell's dial: the square above its value line.
 Rect eqDome (const Rect& cell)
 {
-    const int size = std::max (0, std::min (cell.w, cell.h - kEqValueHeight - 1));
-    return { cell.x + (cell.w - size) / 2, cell.y, size, size };
+    const auto well = cell.withTrimmedBottom (kEqValueHeight);
+    const int size = std::min (well.w, well.h);
+    return { well.x + (well.w - size) / 2, well.y + (well.h - size) / 2, size, size };
 }
 
 Rect eqValue (const Rect& cell)
@@ -108,12 +112,6 @@ float defaultKnob (int control)
                                        : stored;
 }
 
-ImU32 peakColour (float db)
-{
-    return db >= -3.0f ? IM_COL32 (0xff, 0x50, 0x50, 0xff)
-         : db >= -12.0f ? IM_COL32 (0xe0, 0xc0, 0x50, 0xff)
-                        : IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
-}
 } // namespace
 
 namespace mastereq
@@ -294,7 +292,7 @@ void MasterStripView::drawBody (MasterContext& master)
     const auto tl = master.topLeft (card), br = master.bottomRight (card);
     ctx.dl->AddRectFilled (tl, br, kBodyFill, ctx.s (5.0f));
     ctx.dl->AddRectFilled (tl, { br.x, tl.y + ctx.s (4.0f) }, kMasterGold, ctx.s (2.0f));
-    ctx.dl->AddRect (tl, br, dw::withAlpha (kMasterGold, 0.55f), ctx.s (5.0f), 0, ctx.s (2.0f));
+    insetOutline (ctx, tl, br, 0.0f, dw::withAlpha (kMasterGold, 0.55f), 5.0f, 2.0f);
 
     const auto& r = master.layout.name;
     const auto ntl = master.topLeft (r), nbr = master.bottomRight (r);
@@ -332,16 +330,16 @@ void MasterStripView::drawEq (MasterContext& master)
     if (! compact)
     {
         const auto tl = master.topLeft (layout.eqArea), br = master.bottomRight (layout.eqArea);
-        const float half = ctx.s (0.5f);
         ctx.dl->AddRectFilled (tl, br, kTubeBlue, ctx.s (3.0f));
-        ctx.dl->AddRect ({ tl.x + half, tl.y + half }, { br.x - half, br.y - half }, dw::withAlpha (kTubeEdge, 0.45f),
-                         ctx.s (3.0f), 0, ctx.s (0.8f));
+        insetOutline (ctx, tl, br, 0.5f, dw::withAlpha (kTubeEdge, 0.45f), 3.0f, 0.8f);
     }
 
     dw::PillStyle style;
     style.framed = compact;
     style.font = ctx.fonts->pillBold;
-    const auto r = dw::modulePill (ctx, "##eqPill", master.topLeft (pill), master.bottomRight (pill), "EQ", on, 0, style);
+    const auto ptl = master.topLeft (pill), pbr = master.bottomRight (pill);
+    const auto r = compact ? dw::modulePill (ctx, "##eqPill", ptl, pbr, "EQ", on, 0, style)
+                           : headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style, (ptl.x + pbr.x) * 0.5f);
     if (master.frame.interactive)
     {
         if (r.toggled) sendParameter (master, Parameter::Kind::masterEqEnabled, 0, on ? 0.0f : 1.0f);
@@ -369,7 +367,10 @@ void MasterStripView::drawEqKnob (MasterContext& master, int control)
     if (! cell.label.isEmpty())
     {
         const auto tl = master.topLeft (cell.label), br = master.bottomRight (cell.label);
-        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br.x - tl.x, kCream, mastereq::caption (control));
+        // The caption squeezes inside 5 px side borders.
+        const float border = ctx.s (5.0f);
+        sends::fittedText (ctx, ctx.fonts->pillBold, ctx.s (10.5f), { tl.x + border, tl.y }, { br.x - border, br.y }, kCream,
+                           mastereq::caption (control));
     }
 
     const float value = mastereq::knobValue (master.frame.session, control);
@@ -377,10 +378,9 @@ void MasterStripView::drawEqKnob (MasterContext& master, int control)
     const auto tl = master.topLeft (dome), br = master.bottomRight (dome);
     dw::KnobStyle style;
     style.fill = kBakelite;
-    style.outline = dw::withAlpha (kCream, 0.35f);
     const auto id = "##" + name;
     const auto r = dw::knob (ctx, id.c_str(), { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f },
-                             std::max (ctx.s (4.0f), (br.x - tl.x) * 0.5f - ctx.s (1.0f)), value,
+                             std::max (ctx.s (4.0f), (br.x - tl.x) * 0.5f), value,
                              mastereq::range (control), defaultKnob (control), style);
     if (live && r.changed)
         sendParameter (master, Parameter::Kind::masterEqControl, control, mastereq::sessionValue (control, r.value));
@@ -401,8 +401,9 @@ void MasterStripView::drawEqKnob (MasterContext& master, int control)
     codec.parse = parseEqKnob;
     codec.user = reinterpret_cast<void*> (static_cast<std::intptr_t> (control));
     dw::ValueEntryStyle entryStyle;
-    entryStyle.font = ctx.fonts->label;
-    entryStyle.fontSize = 9.0f;
+    entryStyle.font = ctx.fonts->valueLarge;
+    entryStyle.fontSize = 15.0f;
+    entryStyle.minFit = 0.7f;
     entryStyle.colour = mastereq::stepped (control) ? kCream : IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;
@@ -464,7 +465,11 @@ void MasterStripView::drawSwitches (MasterContext& master)
         const bool mute = params.mute.load (kRelaxed);
         dw::ButtonStyle style;
         style.onFill = palette.muteOn;
-        const auto r = dw::textButton (ctx, "##mute", master.topLeft (layout.mute), master.bottomRight (layout.mute),
+        style.offFill = kSwitchOffFill;
+        style.offText = kSwitchLegend;
+        style.onText = kSwitchLegend;
+        style.fontSize = buttonLegendSize (layout.mute.h);
+        const auto r = outlinedButton (ctx, "##mute", master.topLeft (layout.mute), master.bottomRight (layout.mute),
                                        "M", mute, style);
         if (live && r.clicked) sendParameter (master, Parameter::Kind::masterMute, 0, mute ? 0.0f : 1.0f);
         master.note ("mute", layout.mute);
@@ -472,19 +477,10 @@ void MasterStripView::drawSwitches (MasterContext& master)
     if (! layout.autoMode.isEmpty())
     {
         dw::ButtonStyle style;
-        style.fontSize = 9.0f;
-        switch (mode)
-        {
-            case 1: style.offFill = palette.autoReadOn; style.offText = palette.autoReadText; break;
-            case 2: style.offFill = IM_COL32 (0x80, 0x30, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xd0, 0xc8, 0xff); break;
-            case 3: style.offFill = IM_COL32 (0x80, 0x60, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xe0, 0xc0, 0xff); break;
-            default:
-                style.offFill = IM_COL32 (0, 0, 0, 0);
-                style.offText = IM_COL32 (0x90, 0x90, 0x94, 0xff);
-                style.border = false;
-                break;
-        }
-        const auto r = dw::textButton (ctx, "##automation", master.topLeft (layout.autoMode),
+        style.fontSize = buttonLegendSize (layout.autoMode.h);
+        style.offFill = kClearFill;
+        style.offText = IM_COL32 (0x90, 0x90, 0x94, 0xff);
+        const auto r = outlinedButton (ctx, "##automation", master.topLeft (layout.autoMode),
                                        master.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
         if (live && (r.clicked || r.rightClicked))
         {
@@ -501,9 +497,11 @@ void MasterStripView::drawSwitches (MasterContext& master)
         const bool mono = params.monoSum.load (kRelaxed);
         dw::ButtonStyle style;
         style.onFill = kMonoOn;
-        style.onText = IM_COL32 (0xf0, 0xe6, 0xd0, 0xff);
-        style.fontSize = 9.0f;
-        const auto r = dw::textButton (ctx, "##mono", master.topLeft (layout.monoStereo),
+        style.offFill = kSwitchOffFill;
+        style.offText = kSwitchLegend;
+        style.onText = kSwitchLegend;
+        style.fontSize = buttonLegendSize (layout.monoStereo.h);
+        const auto r = outlinedButton (ctx, "##mono", master.topLeft (layout.monoStereo),
                                        master.bottomRight (layout.monoStereo), mono ? "MONO" : "STEREO", mono, style);
         if (live && r.clicked) sendParameter (master, Parameter::Kind::masterMono, 0, mono ? 0.0f : 1.0f);
         master.note ("mono", layout.monoStereo);
@@ -522,9 +520,11 @@ void MasterStripView::drawFader (MasterContext& master)
         const auto text = valuetext::fader (shown.faderDb);
         dw::FaderStyle style;
         style.valueText = text.c_str();
-        style.gutterLeft = master.topLeft ({ 8, 0, 0, 0 }).x;
+        const auto scale = takeFaderScale (style);
         const auto r = dw::fader (ctx, "##fader", master.topLeft (layout.fader), master.bottomRight (layout.fader),
                                   shown.faderDb, faderRange(), 0.0f, style);
+        drawOutputFaderScale (ctx, master.topLeft (layout.fader), master.bottomRight (layout.fader), faderRange(), style,
+                              scale, r.value);
         if (live)
         {
             if (r.dragging && ! faderHeld)
@@ -551,14 +551,15 @@ void MasterStripView::drawFader (MasterContext& master)
 
     if (! layout.faderValue.isEmpty())
     {
-        const auto text = valuetext::fader (shown.faderDb);
+        const auto text = valuetext::faderReadout (shown.faderDb);
         dw::ValueCodec codec;
         codec.parse = parseFader;
         auto readoutCtx = ctx;
         if (! live) readoutCtx.entry = nullptr;
         // The JUCE readout squeezes a long value to three quarters; this one sets it smaller.
         dw::ValueEntryStyle style;
-        style.font = ctx.fonts->valueBold;
+        style.font = ctx.fonts->titleBold;
+        style.fontSize = kFaderReadoutSize;
         style.minFit = 0.75f;
         const auto r = dw::valueEntry (readoutCtx, "##faderValue", master.topLeft (layout.faderValue),
                                        master.bottomRight (layout.faderValue), shown.faderDb, text.c_str(), codec,
@@ -592,7 +593,7 @@ void MasterStripView::drawMeter (MasterContext& master)
     {
         const auto tl = master.topLeft (layout.peakReadout), br = master.bottomRight (layout.peakReadout);
         const float hold = std::max (shown.meterL.peak, shown.meterR.peak);
-        dw::text (ctx, ctx.fonts->valueBold, ctx.s (9.0f), tl, br.x - tl.x, peakColour (hold), shown.peakReadout.text);
+        drawPeakReadout (ctx, tl, br, 11.0f, hold, shown.peakReadout.text);
         master.note ("peak", layout.peakReadout);
     }
 }
