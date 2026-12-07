@@ -95,6 +95,13 @@ dusk::MenuModel colourItems (const StripMenuActions& actions)
     return menu;
 }
 
+std::string trackMenuLabel (const Session& session, int track)
+{
+    const auto number = std::to_string (track + 1);
+    const auto& source = session.track (track);
+    return source.hasDefaultName (track) ? "Track " + number : number + ": " + source.name;
+}
+
 dusk::MenuModel cloneMenu (const Session& session, int track, const StripMenuActions& actions)
 {
     dusk::MenuModel menu;
@@ -103,8 +110,7 @@ dusk::MenuModel cloneMenu (const Session& session, int track, const StripMenuAct
         if (t == track) continue;
         auto run = bind (actions.cloneTo, t);
         const bool pickable = static_cast<bool> (run);
-        menu.addItem (kCloneFirst + t, std::to_string (t + 1) + ": " + session.track (t).name, pickable, false,
-                      std::move (run));
+        menu.addItem (kCloneFirst + t, trackMenuLabel (session, t), pickable, false, std::move (run));
     }
     return menu;
 }
@@ -346,7 +352,7 @@ void addSidechainSources (dusk::MenuModel& menu, const Session& session, Console
     static constexpr int kNone = ChannelStripParams::kNoKeySource;
     menu.addItem (kCompKeyNone, "None", true, selected == kNone, [pick] { pick (kNone); });
     for (int track = 0; track < SessionLayout::kNumTracks; ++track)
-        menu.addItem (kCompKeyTrack + track, "Track " + std::to_string (track + 1),
+        menu.addItem (kCompKeyTrack + track, trackMenuLabel (session, track),
                       ! channel || session.canKeyTrackFrom (index, track), selected == track,
                       [pick, track] { pick (track); });
 }

@@ -1,5 +1,6 @@
 #include "../GuiScenarioSupport.h"
 #include "../../FourKColours.h"
+#include "../../console/ConsoleMenus.h"
 #include "../../../engine/PluginSlot.h"
 #include "../../../engine/scenario/cases/OopStubHarness.h"
 #include "../../../dsp/ChannelStrip.h"
@@ -1120,7 +1121,7 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
     });
     const auto destName = dest.name;
     auto steps = std::make_shared<std::vector<Step>>();
-    const auto clone = [&host, &ctx, steps, destName] (const std::string& how)
+    const auto clone = [&host, &ctx, steps] (const std::string& how)
     {
         steps->push_back ({ 300, [&host, &ctx, how]
         {
@@ -1133,9 +1134,9 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
             ctx.expect (host.clickContextMenuItem ("Clone to track..."),
                         how + ": the strip menu has no Clone to track...");
         } });
-        steps->push_back ({ 200, [&host, &ctx, how, destName]
+        steps->push_back ({ 200, [&host, &ctx, how]
         {
-            ctx.expect (host.clickContextMenuItem ("2: " + destName),
+            ctx.expect (host.clickContextMenuItem (console::menus::trackMenuLabel (ctx.session(), 1)),
                         how + ": the Clone to track... submenu has no track 2");
         } });
     };

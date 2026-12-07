@@ -749,7 +749,7 @@ Double-click the name label at the top of the strip to rename the track, or doub
 
 ## Clone to track
 
-Right-click the name, or any empty part of the strip, and choose **Clone to track...** and then a destination track. The destination becomes a copy of this track, and one undo puts back everything it held before.
+Right-click the name, or any empty part of the strip, and choose **Clone to track...** and then a destination track. The list shows each track's number and name, such as **6: Drumloop**, or **Track 6** while the track keeps its default name. The destination becomes a copy of this track, and one undo puts back everything it held before.
 
 The copy carries everything the session saves for the track, so it sounds and behaves like the source and still does after a save and reopen:
 
@@ -865,7 +865,7 @@ The channel compressor is Dusk Audio's Multi-Comp 2 plug-in, compiled into Dusk 
 
 The compressor face and its **OPTO**, **FET** or **VCA** title identify the mode in Regular and Compact, including when bypassed. Click the title to open the editor and the left status light to bypass or engage the compressor. Right-click the header to choose a mode, **Reset comp**, or **Open editor...**. **Reset comp** returns every compressor setting of the strip, in all three modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
 
-**Sidechain.** Click the **SC** badge in the top right corner of a channel or bus compressor's face, or right-click the compressor's header and open **Sidechain**. **None** uses the compressor's own input. Choose **Track** and its number to feed the detector from another track. Choices that would create a loop are unavailable. While a track feeds the sidechain the badge turns red and shows its number, **SC2** for Track 2; the compact header shows the badge only then. With the compressor engaged, **SC Listen** plays what its detector hears. The badge is outlined in white while Listen is on.
+**Sidechain.** Click the **SC** badge in the top right corner of a channel or bus compressor's face, or right-click the compressor's header and open **Sidechain**. **None** uses the compressor's own input. Choose a track to feed the detector from it. The list shows each track's number and name, such as **6: Drumloop**, or **Track 6** while the track keeps its default name. Choices that would create a loop are unavailable. While a track feeds the sidechain the badge turns red and shows its number, **SC2** for Track 2; the compact header shows the badge only then. With the compressor engaged, **SC Listen** plays what its detector hears. The badge is outlined in white while Listen is on.
 
 The sidechain signal is taken after the source track's insert, EQ and compressor, before its fader, pan, mute and solo. You can ride the source fader or mute the source while it continues to drive the detector. A frozen source supplies its printed audio. Delay compensation aligns the sidechain and the destination signal. The session saves the sidechain source and Listen switch, follows a moved source and returns the sidechain to **None** if the source is deleted.
 

@@ -668,3 +668,14 @@ TEST_CASE ("Console menus: automation and learn", "[console][menu]")
     const auto learn = menus::learnMenu (session, MidiBindingTarget::TrackMute, 5);
     CHECK (learn.findText ("MIDI Learn (this track)...") != nullptr);
 }
+
+TEST_CASE ("Console menus: a track is listed by number and name, or as Track and number while unnamed",
+           "[console][menu]")
+{
+    Session session;
+    CHECK (menus::trackMenuLabel (session, 5) == "Track 6");
+    session.track (5).name = "Drumloop";
+    CHECK (menus::trackMenuLabel (session, 5) == "6: Drumloop");
+    session.track (5).name = "  ";
+    CHECK (menus::trackMenuLabel (session, 5) == "Track 6");
+}

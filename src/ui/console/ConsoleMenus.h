@@ -134,6 +134,10 @@ inline constexpr int kCompKeyNone = 20;
 inline constexpr int kCompKeyTrack = 21;
 inline constexpr int kCompKeyListen = kCompKeyTrack + SessionLayout::kNumTracks;
 
+// A track as the track menus list it: "6: Drumloop" once it has a name, "Track 6" while
+// it keeps its default one.
+std::string trackMenuLabel (const Session& session, int track);
+
 // A channel or bus compressor's sidechain source, None or a track, then SC Listen: the
 // face's sidechain badge opens it, and the COMP menu carries the same list.
 dusk::MenuModel sidechainMenu (const Session& session, ConsoleController& controller, Strip strip, int index);

@@ -1,4 +1,5 @@
 #include "../GuiScenarioSupport.h"
+#include "../../console/ConsoleMenus.h"
 #include "../../../engine/CompModeMap.h"
 
 #include <algorithm>
@@ -378,9 +379,12 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
     });
 
     auto steps = std::make_shared<std::vector<Step>>();
-    const auto drawn = [&host] (const char* panel, const char* item)
+    const auto drawn = [&host] (const char* panel, std::string item)
     {
-        return [&host, panel, item] { return menuHas (host, item) && host.panelFrames (panel).value_or (0) > 0; };
+        return [&host, panel, item = std::move (item)]
+        {
+            return menuHas (host, item) && host.panelFrames (panel).value_or (0) > 0;
+        };
     };
     const auto open = [&] (const std::string& header)
     {
@@ -402,10 +406,13 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
     open ("track.0.comp.editor");
     steps->push_back ({ 0, [&host, &ctx]
     {
-        ctx.expect (! host.contextMenuItemEnabled ("Track 1"), "the channel offered itself as a sidechain source");
-        ctx.expect (! host.contextMenuItemEnabled ("Track 3"), "the channel offered a key loop");
-        ctx.expect (host.clickContextMenuItem ("Track 2"), "could not pick Track 2");
-    }, drawn ("context-submenu", "Track 2"), "the sidechain list did not open" });
+        const auto& session = ctx.session();
+        ctx.expect (! host.contextMenuItemEnabled (console::menus::trackMenuLabel (session, 0)),
+                    "the channel offered itself as a sidechain source");
+        ctx.expect (! host.contextMenuItemEnabled (console::menus::trackMenuLabel (session, 2)),
+                    "the channel offered a key loop");
+        ctx.expect (host.clickContextMenuItem (console::menus::trackMenuLabel (session, 1)), "could not pick Track 2");
+    }, drawn ("context-submenu", console::menus::trackMenuLabel (ctx.session(), 1)), "the sidechain list did not open" });
     steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.consoleAccessibleAction ("track.0.comp.key", "showMenu"), "the badge has no accessible COMP menu");
@@ -434,8 +441,10 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
     open ("bus.0.comp.editor");
     steps->push_back ({ 0, [&host, &ctx]
     {
-        ctx.expect (host.clickContextMenuItem ("Track 1"), "could not key bus 1 from Track 1");
-    }, drawn ("context-submenu", "Track 1"), "the bus sidechain list did not open" });
+        ctx.expect (host.clickContextMenuItem (console::menus::trackMenuLabel (ctx.session(), 0)),
+                    "could not key bus 1 from Track 1");
+    }, drawn ("context-submenu", console::menus::trackMenuLabel (ctx.session(), 0)),
+       "the bus sidechain list did not open" });
     steps->push_back ({ 0, [] {}, [&host, &bus]
     {
         return bus.compKeySource.load() == 0 && ! host.consoleControlPoint ("bus.0.comp.key").empty();
