@@ -531,6 +531,15 @@ std::optional<ScenarioResult> beginFreezeCase (GuiHost& host, ScenarioContext& c
     std::error_code ignored;
     if (std::filesystem::exists (freezeFile (ctx), ignored))
         return ScenarioResult::skip ("requires no freeze file for the first track");
+    // A render makes the session's freeze folder; one the session did not have goes with
+    // the case, once the render has let go and the track is unfrozen.
+    const auto folder = freezeFile (ctx).parent_path();
+    if (! std::filesystem::exists (folder, ignored))
+        ctx.cleanup ([folder]
+        {
+            std::error_code kept;
+            std::filesystem::remove (folder, kept);
+        });
     ctx.cleanup ([&engine, &track, strip, mode = track.mode.load(), regions = track.midiRegions.current()]
     {
         if (track.frozen.load()) engine.unfreezeTrack (0);
