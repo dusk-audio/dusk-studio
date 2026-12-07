@@ -54,18 +54,14 @@ namespace duskstudio
 {
 namespace shell
 {
-using Graphics = juce::Graphics;
-
 class RasterImage
 {
-    using Image = juce::Image;
-
 public:
     RasterImage (const unsigned char* data, int width, int height, bool hasAlpha)
-        : frame (hasAlpha ? Image::ARGB : Image::RGB, width, height, false)
+        : frame (hasAlpha ? juce::Image::ARGB : juce::Image::RGB, width, height, false)
     {
         const std::size_t channels = hasAlpha ? 4u : 3u;
-        const Image::BitmapData pixels (frame, Image::BitmapData::writeOnly);
+        const juce::Image::BitmapData pixels (frame, juce::Image::BitmapData::writeOnly);
         for (int y = 0; y < height; ++y)
         {
             const auto* row = data + static_cast<std::size_t> (y) * static_cast<std::size_t> (width) * channels;
@@ -74,7 +70,7 @@ public:
         }
     }
 
-    Image frame;
+    juce::Image frame;
 };
 
 std::shared_ptr<const RasterImage> makeRgbRaster (const unsigned char* rgb, int width, int height)
@@ -87,10 +83,9 @@ std::shared_ptr<const RasterImage> makeRgbaRaster (const unsigned char* rgba, in
     return std::make_shared<RasterImage> (rgba, width, height, true);
 }
 
-void paintRaster (void* target, const RasterImage& raster, float x, float y, float width, float height)
+void paintRaster (juce::Graphics& target, const RasterImage& raster, float x, float y, float width, float height)
 {
-    static_cast<Graphics*> (target)->drawImage (raster.frame, { x, y, width, height },
-                                               juce::RectanglePlacement::centred);
+    target.drawImage (raster.frame, { x, y, width, height }, juce::RectanglePlacement::centred);
 }
 } // namespace shell
 
@@ -544,10 +539,10 @@ std::optional<PpmFrame> readPpm (const std::filesystem::path& ppm)
 // Painted through `graphics` at the rectangle the child covers. Under the harness the
 // window is unscaled, so the two are the same pixels; a scaled run is letterboxed
 // rather than skewed.
-void pastePpm (shell::Graphics& graphics, const PpmFrame& frame, const mastering::Rect& at)
+void pastePpm (juce::Graphics& graphics, const PpmFrame& frame, const mastering::Rect& at)
 {
     const auto raster = shell::makeRgbRaster (frame.rgb.data(), frame.width, frame.height);
-    shell::paintRaster (&graphics, *raster, static_cast<float> (at.x), static_cast<float> (at.y),
+    shell::paintRaster (graphics, *raster, static_cast<float> (at.x), static_cast<float> (at.y),
                         static_cast<float> (at.w), static_cast<float> (at.h));
 }
 
@@ -811,7 +806,7 @@ void MainComponent::captureNativePanels (std::string outDir)
         auto image = self.auxView->createComponentSnapshot (self.auxView->getLocalBounds(), true);
         bool complete = auxCaptures->size() == 2;
         {
-            shell::Graphics graphics (image);
+            juce::Graphics graphics (image);
             for (const auto& capture : *auxCaptures)
             {
                 const auto& b = capture.bounds;
@@ -874,7 +869,7 @@ void MainComponent::captureNativePanels (std::string outDir)
             if (complete)
             {
                 {
-                    shell::Graphics graphics (image);
+                    juce::Graphics graphics (image);
                     for (std::size_t i = 0; i < frames.size(); ++i)
                         pastePpm (graphics, frames[i], (*masteringCaptures)[i].bounds);
                 }
@@ -1141,7 +1136,7 @@ void MainComponent::captureNativePanels (std::string outDir)
         const std::string figure = kIoFigures[mode];
         steps->push_back ({ 400, [outDir, awaited, mode, figure] (MainComponent& self)
         {
-            auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
+            auto* const strip0 = self.consoleView != nullptr ? self.consoleView->insertHosting (0) : nullptr;
             if (strip0 == nullptr || ! strip0->openIoConfigPopupForCapture (mode))
                 return;
             requestFrame (*awaited, outDir, figure, "the input settings",
@@ -1149,7 +1144,7 @@ void MainComponent::captureNativePanels (std::string outDir)
         } });
         steps->push_back ({ 1000, [mode] (MainComponent& self)
         {
-            if (auto* strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr)
+            if (auto* strip0 = self.consoleView != nullptr ? self.consoleView->insertHosting (0) : nullptr)
             {
                 strip0->closeIoConfigPopupForCapture();
                 if (mode == 2)
@@ -1160,7 +1155,7 @@ void MainComponent::captureNativePanels (std::string outDir)
     // The hardware insert panel, over strip 1 without putting its slot in hardware mode.
     steps->push_back ({ 400, [outDir, awaited] (MainComponent& self)
     {
-        auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
+        auto* const strip0 = self.consoleView != nullptr ? self.consoleView->insertHosting (0) : nullptr;
         if (strip0 == nullptr || ! strip0->openHardwareInsertForCapture())
             return;
         requestFrame (*awaited, outDir, "pl-04-hw-insert", "the hardware insert panel",
@@ -1168,7 +1163,7 @@ void MainComponent::captureNativePanels (std::string outDir)
     } });
     steps->push_back ({ 1000, [] (MainComponent& self)
     {
-        if (auto* strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr)
+        if (auto* strip0 = self.consoleView != nullptr ? self.consoleView->insertHosting (0) : nullptr)
             strip0->closeHardwareInsertForCapture();
     } });
     // The plug-in picker on a made-up effect list, capture mode scanning nothing.

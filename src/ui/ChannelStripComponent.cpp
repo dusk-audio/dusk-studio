@@ -943,26 +943,23 @@ void ChannelStripComponent::parentHierarchyChanged()
     const auto& modalStack = EmbeddedModal::activeModalStack();
     const bool pluginEditorModalIsTopmost = ! modalStack.empty()
         && modalStack.back() == &pluginEditorModal;
-    auto* peer = getPeer();
-    const auto transition = observeNativeEditorPeer (
-        lastSeenPeerId,
-        peer != nullptr ? peer->getUniqueID() : 0,
-        static_cast<const void*> (pluginEditorModal.getBody()),
-        pluginEditorModalIsTopmost,
-        {
+    const bool modalBorrowsNativeEditor = pluginEditorModal.getBody() != nullptr && (false
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
-            static_cast<const void*> (clapEditor.get()),
+        || pluginEditorModal.getBody() == clapEditor.get()
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
-            static_cast<const void*> (lv2Editor.get()),
+        || pluginEditorModal.getBody() == lv2Editor.get()
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
-            static_cast<const void*> (vst3Editor.get()),
+        || pluginEditorModal.getBody() == vst3Editor.get()
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
-            static_cast<const void*> (auEditor.get()),
+        || pluginEditorModal.getBody() == auEditor.get()
 #endif
-        });
+        );
+    auto* peer = getPeer();
+    const auto transition = observeNativeEditorPeer (lastSeenPeerId, peer != nullptr ? peer->getUniqueID() : 0,
+                                                     modalBorrowsNativeEditor, pluginEditorModalIsTopmost);
     const bool isPeerBoundStandardVst3 = pluginEditor != nullptr
         && (bool) pluginEditor->getProperties().getWithDefault (
             kPeerBoundStandardVst3EditorTag, false);
@@ -1193,7 +1190,7 @@ void ChannelStripComponent::openPluginEditor()
         if (inst == nullptr) return;
         if (multisampleEditor == nullptr)
         {
-            StripSafePointer editorOwner (this);
+            juce::Component::SafePointer<ChannelStripComponent> editorOwner (this);
             multisampleEditor = std::make_unique<DuskMultisampleEditor> (*inst,
                 [editorOwner] { if (auto* self = editorOwner.getComponent()) self->openSfzLibrary(); },
                 [editorOwner]
@@ -2127,7 +2124,7 @@ void ChannelStripComponent::drainMultisampleLoads()
 bool ChannelStripComponent::loadNativeMultisampleForChannel (const std::filesystem::path& soundfont,
     std::optional<sfz::ManagedSfzLocator> locator, bool openEditor)
 {
-    StripSafePointer safe (this);
+    juce::Component::SafePointer<ChannelStripComponent> safe (this);
     const bool started = engine.requestNativeMultisampleLoad (trackIndex, soundfont, std::move (locator),
         [safe, openEditor] (bool success, const std::string& error)
         {
@@ -2229,7 +2226,7 @@ void ChannelStripComponent::openIoConfigPopup()
     auto* topLevel = getTopLevelComponent();
     if (topLevel == nullptr) topLevel = this;
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    StripSafePointer safe (this);
+    juce::Component::SafePointer<ChannelStripComponent> safe (this);
     imgui::IoConfigContent content;
     content.state = [safe]
     {
@@ -2357,7 +2354,7 @@ void ChannelStripComponent::openIoList (ioconfig::Field field)
     }
 
     ioListOpen = field;
-    StripSafePointer safe (this);
+    juce::Component::SafePointer<ChannelStripComponent> safe (this);
     body->dropList (std::move (menu), row->box.x, row->box.y, row->box.y + row->box.height, [safe, field] (int id)
     {
         auto* self = safe.getComponent();
@@ -2523,7 +2520,7 @@ void ChannelStripComponent::showHardwareInsertPanel()
         track.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Mono);
     controller->follow (devices);
 
-    StripSafePointer safe (this);
+    juce::Component::SafePointer<ChannelStripComponent> safe (this);
     const auto close = [safe] { if (auto* self = safe.getComponent()) self->closeHardwareInsertPanel(); };
     imgui::HardwareInsertPanel::Host host;
     host.dropList = [safe] (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> picked)
@@ -2724,7 +2721,7 @@ void ChannelStripComponent::showFreezePanel()
     run->pollOnTimer();
     freezeRun = run;
 
-    StripSafePointer safe (this);
+    juce::Component::SafePointer<ChannelStripComponent> safe (this);
     const auto pressed = [safe]
     {
         dusk::callAsync ([safe] { if (auto* self = safe.getComponent()) self->pressFreezeButton(); });
@@ -2854,7 +2851,7 @@ std::unique_ptr<imgui::DuskPanelView> ChannelStripComponent::makeSfzLibraryView(
    #else
     closePluginEditor();
     pluginEditorModal.closeAndDeleteBodyNow();
-    StripSafePointer safe (this);
+    juce::Component::SafePointer<ChannelStripComponent> safe (this);
     auto offlineLocator = engine.getSession().track (trackIndex).nativeMultisampleLocator;
     if (const auto* instance = engine.getChannelStrip (trackIndex).getNativeMultisampleSlot().getInstance();
         instance != nullptr && instance->hasLoadedRuntime()) offlineLocator.reset();

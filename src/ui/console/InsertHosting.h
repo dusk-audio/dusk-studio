@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+namespace duskstudio { class PluginSlot; }
 namespace duskstudio::imgui { class DuskPanelView; }
 
 namespace duskstudio::console
@@ -77,6 +78,8 @@ public:
     // the input settings. False when they did not open.
     virtual bool openIoConfigPopupForCapture (int mode) = 0;
     virtual void closeIoConfigPopupForCapture() = 0;
+    // Writes the open input settings' next frame to a PPM. False when they are not open.
+    virtual bool captureIoConfigPopup (const std::string& capturePath) = 0;
     virtual void chooseTrackModeForScenario (int mode) = 0;
     virtual std::string ioSummaryForScenario() const = 0;
     virtual std::string inputTextForScenario() const = 0;
@@ -91,6 +94,15 @@ public:
     virtual bool hardwareInsertOpenForScenario() const = 0;
     virtual std::vector<int> hardwareInsertPointForScenario (const std::string& control) const = 0;
     virtual std::vector<int> freezePointForScenario (const std::string& control) const = 0;
+    // The hardware insert panel over the strip for a figure, without putting the slot
+    // in hardware mode.
+    virtual bool openHardwareInsertForCapture() = 0;
+    virtual bool captureHardwareInsert (const std::string& capturePath) = 0;
+    virtual void closeHardwareInsertForCapture() = 0;
+    // What the SFZ Manager does with a source link, in place of opening a browser.
+    virtual void setSfzSourceOpenForScenario (std::function<void (std::string)> callback) = 0;
+    // The engine slot the insert hosts plug-ins from, which follows a track move.
+    virtual const PluginSlot* pluginSlotForScenario() const noexcept = 0;
 
 protected:
     InsertHooks hooks;

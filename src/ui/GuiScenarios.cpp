@@ -486,7 +486,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     bool usesNativeConsole() const noexcept
     {
-        return owner.consoleView != nullptr && owner.consoleView->usesNativeSurfaceForScenario();
+        return owner.consoleView != nullptr;
     }
 
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -795,7 +795,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void captureSfzSources (int track, bool enabled) override
     {
         if (track < 0 || track >= Session::kNumTracks) return;
-        auto* strip = owner.consoleView->getStripComponent (track);
+        auto* strip = owner.consoleView->insertHosting (track);
         if (strip == nullptr) return;
         auto& requests = sfzSources[static_cast<std::size_t> (track)];
         if (! enabled)
@@ -3636,7 +3636,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool nativeConsoleActive() const noexcept
     {
-        return owner.consoleView != nullptr && owner.consoleView->usesNativeSurfaceForScenario();
+        return owner.consoleView != nullptr;
     }
 
     // The native console's window is up and shown, as it is while its stage is.
@@ -4070,7 +4070,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         std::vector<int> off;
         for (int track = 0; track < Session::kNumTracks; ++track)
         {
-            auto* component = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
+            auto* component = owner.consoleView != nullptr ? owner.consoleView->insertHosting (track) : nullptr;
             if (component == nullptr
                 || component->pluginSlotForScenario() != &owner.engine.getChannelStrip (track).getPluginSlot())
                 off.push_back (track);

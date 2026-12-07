@@ -147,8 +147,6 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
         return multiCompGetInputLevel (instance);
     };
    #endif
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (nativeSurface)
     {
         for (const auto* modal : EmbeddedModal::activeModalStack())
             builtUnder.emplace_back (modal, modal->showGeneration());
@@ -165,7 +163,6 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
             if (surfaceHost->isOpen()) failedParent = {};
         };
     }
-   #endif
     controller.setHooks (std::move (hooks));
     // Fires on the message loop, after this constructor.
     controller.start();
@@ -417,10 +414,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::busEq: if (panelOpen (e)) closePanel(); break;
         }
     };
-    backend.busEqNative = [this]
-    {
-        return nativeSurface || (panelEditor && panelEditor->kind == EditorKind::busEq);
-    };
+    backend.busEqNative = [] { return true; };
     return backend;
 }
 
@@ -428,7 +422,6 @@ console::EditorBackend ConsoleView::makeEditorBackend()
 // strip; each open builds a new window, as the one closing may still be going.
 bool ConsoleView::openPanel (console::EditorRef editor)
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     using console::EditorKind;
     closePanel();
     auto* const top = getTopLevelComponent();
@@ -493,34 +486,22 @@ bool ConsoleView::openPanel (console::EditorRef editor)
     panelEditor.reset();
     uncoverFor (editor);
     return false;
-   #else
-    (void) editor;
-    return false;
-   #endif
 }
 
 void ConsoleView::closePanel()
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     if (panelWindow == nullptr) return;
     imgui::DuskPanelWindow::retire (std::move (panelWindow));
     if (const auto editor = std::exchange (panelEditor, std::nullopt)) uncoverFor (*editor);
-   #endif
 }
 
 bool ConsoleView::panelOpen (console::EditorRef editor) const
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     return panelWindow != nullptr && panelWindow->isOpen() && panelEditor == editor;
-   #else
-    (void) editor;
-    return false;
-   #endif
 }
 
 std::vector<int> ConsoleView::panelControlPointForScenario (const std::string& control) const
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     auto* const shell = getTopLevelComponent();
     if (shell == nullptr || panelWindow == nullptr || ! panelWindow->isOpen()) return {};
     const auto at = panelWindow->controlAtForScenario (control);
@@ -528,48 +509,27 @@ std::vector<int> ConsoleView::panelControlPointForScenario (const std::string& c
     const auto plate = panelWindow->plateSize();
     const auto bounds = embedscale::centredChildBounds (*shell, plate.width, plate.height);
     return { bounds.getX() + (int) std::lround (at->x), bounds.getY() + (int) std::lround (at->y) };
-   #else
-    (void) control;
-    return {};
-   #endif
 }
 
 void ConsoleView::observeMeterFramesForScenario() const
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (nativeSurface && surfaceHost != nullptr)
+    if (surfaceHost != nullptr)
         surfaceHost->observeMeterFramesForScenario();
-   #endif
 }
 
 console::ConsoleAccessibility* ConsoleView::consoleAccessibilityForScenario()
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    return nativeSurface && surfaceHost != nullptr ? surfaceHost->accessibilityForScenario() : nullptr;
-   #else
-    return nullptr;
-   #endif
+    return surfaceHost != nullptr ? surfaceHost->accessibilityForScenario() : nullptr;
 }
 
 std::optional<console::ChannelLayout> ConsoleView::channelLayoutForScenario (int track) const
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     return surfaceHost != nullptr ? surfaceHost->channelLayoutForScenario (track) : std::nullopt;
-   #else
-    (void) track;
-    return std::nullopt;
-   #endif
 }
 
 bool ConsoleView::accessibleActionForScenario (const std::string& id, const std::string& action)
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     return surfaceHost != nullptr && surfaceHost->accessibleActionForScenario (id, action);
-   #else
-    (void) id;
-    (void) action;
-    return false;
-   #endif
 }
 
 console::EditorShell ConsoleView::makeEditorShell()
@@ -650,10 +610,8 @@ void ConsoleView::later (std::function<void()> work)
 
 void ConsoleView::syncSurface()
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (nativeSurface && surfaceHost != nullptr)
+    if (surfaceHost != nullptr)
         surfaceHost->sync();
-   #endif
 }
 
 // The darkest dim the shell has up over the console. Each one is the shell's own
@@ -702,19 +660,13 @@ bool ConsoleView::coveredSinceBuilt() const
 
 bool ConsoleView::offerKey (const std::string& description, std::uint32_t character)
 {
-    if (nativeSurface && isShowing())
+    if (isShowing())
     {
-       #if DUSKSTUDIO_HAS_NATIVE_UI
         if (panelWindow != nullptr && panelWindow->offerShellKey (description, character)) return true;
-       #endif
         if (surfaceHost != nullptr && surfaceHost->offerKey (description, character)) return true;
     }
     // The SFZ Manager can be open over another stage, so its keys do not wait on the console.
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     return moduleEditors.offerKey (description, character);
-   #else
-    return false;
-   #endif
 }
 
 std::uintptr_t ConsoleView::nativeParent() const
@@ -770,7 +722,7 @@ void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
     controller.finishPassesBeforeTrackMove (plan);
     editors.closeForTrackMove (plan);
     dismissMenu();
-    if (nativeSurface && surfaceHost != nullptr)
+    if (surfaceHost != nullptr)
         surfaceHost->tracksMoving (plan);
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
@@ -897,7 +849,7 @@ void ConsoleView::resized()
     synchroniseBankStateForWidth (getWidth());
 
     // The native console scrolls rather than take its strips under their full face.
-    const int layoutWidth = nativeSurface ? console::consoleContentWidth (getWidth()) : getWidth();
+    const int layoutWidth = console::consoleContentWidth (getWidth());
     const auto frames = console::layoutConsoleFrames ({ layoutWidth, getHeight(), model.page(), model.showsAllTracks() });
     surfaceProxy.setBounds (getLocalBounds());
     if (surfaceHost != nullptr && ! surfaceHost->isOpen()) retryPending = true;
@@ -947,18 +899,5 @@ void ConsoleView::focusStrip (int track, bool select)
 void ConsoleView::moveFocus (int delta)
 {
     controller.submit ({ console::Command::Kind::moveFocus, delta });
-}
-
-void ConsoleView::paintOverChildren (juce::Graphics& g)
-{
-    if (nativeSurface) return;
-    const int focusedStrip = model.focusedStrip();
-    if (focusedStrip < 0 || focusedStrip >= Session::kNumTracks) return;
-    auto* strip = strips[(size_t) focusedStrip].get();
-    if (strip == nullptr || ! strip->isVisible()) return;
-
-    // Gold ring around the focused strip - the keyboard "I am here" signal.
-    g.setColour (juce::Colour (0xffd0a050));
-    g.drawRoundedRectangle (strip->getBounds().toFloat().reduced (1.0f), 4.0f, 2.0f);
 }
 } // namespace duskstudio

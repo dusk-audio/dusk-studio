@@ -381,7 +381,7 @@ private:
             totalRasterBytes += bytes;
         }
         at->second.used = frame;
-        shell::paintRaster (&g, *at->second.image, static_cast<float> (box.x), static_cast<float> (box.y),
+        shell::paintRaster (g, *at->second.image, static_cast<float> (box.x), static_cast<float> (box.y),
                             static_cast<float> (box.width), static_cast<float> (box.height));
     }
 

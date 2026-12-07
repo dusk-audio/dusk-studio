@@ -55,13 +55,12 @@ src/ui/AuxView.cpp	60
 src/ui/AuxView.h	5
 src/ui/BounceDialog.cpp	47
 src/ui/BounceDialog.h	10
-src/ui/ChannelStripComponent.cpp	60
-src/ui/ChannelStripComponent.h	16
+src/ui/ChannelStripComponent.cpp	67
+src/ui/ChannelStripComponent.h	15
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8
-src/ui/CompBypassLed.h	10
-src/ui/ConsoleView.cpp	4
-src/ui/ConsoleView.h	2
+src/ui/ConsoleView.cpp	2
+src/ui/ConsoleView.h	1
 src/ui/CursorOverlay.cpp	18
 src/ui/CursorOverlay.h	13
 src/ui/DimOverlay.cpp	4
@@ -98,6 +97,7 @@ src/ui/MiniTimelineStrip.h	3
 src/ui/MultiImportTargetPicker.cpp	72
 src/ui/MultiImportTargetPicker.h	11
 src/ui/NativeEditorEmbedScale.h	14
+src/ui/NativeRasterShell.h	1
 src/ui/PlatformWindowing.h	14
 src/ui/PlatformWindowing_Linux.cpp	17
 src/ui/PlatformWindowing_Mac.mm	19
@@ -106,7 +106,7 @@ src/ui/PluginPickerHelpers.cpp	134
 src/ui/PluginPickerHelpers.h	23
 src/ui/PluginScanModal.cpp	32
 src/ui/PluginScanModal.h	11
-src/ui/ScreenshotCapture.cpp	29
+src/ui/ScreenshotCapture.cpp	36
 src/ui/SelfTestPanel.cpp	10
 src/ui/SelfTestPanel.h	7
 src/ui/ShortcutsPanel.h	36

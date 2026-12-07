@@ -45,7 +45,6 @@ public:
     ~ConsoleView() override;
 
     void paint (juce::Graphics&) override;
-    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
     void parentHierarchyChanged() override;
@@ -121,11 +120,6 @@ public:
     void setBank (int bankIndex);
     int  getBank() const noexcept { return model.page(); }
 
-    // Component accessors for the screenshot-capture harness. Return the
-    // realised strip components so the capture pass can snapshot one strip
-    // in isolation. nullptr if out of range.
-    ChannelStripComponent* getStripComponent (int track) noexcept
-    { return (track >= 0 && track < Session::kNumTracks) ? strips[(size_t) track].get() : nullptr; }
     // A track's insert, its loaders and the editors and dialogs the shell still
     // hosts for it; null out of range.
     console::InsertHosting* insertHosting (int track) const noexcept
@@ -166,16 +160,10 @@ public:
     std::vector<int> panelControlPointForScenario (const std::string& control) const;
     // A request to the native console as assistive technology makes it.
     bool accessibleActionForScenario (const std::string& id, const std::string& action);
-    bool usesNativeSurfaceForScenario() const noexcept { return nativeSurface; }
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     console::ModuleEditors& moduleEditorsForScenario() noexcept { return moduleEditors; }
     // The shell's dim is up for that editor.
     bool coveredForScenario (console::EditorRef editor) const noexcept { return coveredFor == editor; }
-   #endif
-    console::ConsoleSurfaceHost* consoleSurfaceForScenario() const noexcept
-    {
-        return nativeSurface ? surfaceHost.get() : nullptr;
-    }
+    console::ConsoleSurfaceHost* consoleSurfaceForScenario() const noexcept { return surfaceHost.get(); }
     // Closes the native console's window, and its next count opens fail; zero cancels.
     bool failConsoleOpensForScenario (int count);
     int consoleOpenAttemptsForScenario() const;
@@ -256,7 +244,6 @@ private:
                                             [this] { return engineRef.getCurrentSampleRate(); } };
     console::ConsoleEditors editors { makeEditorBackend() };
 
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     std::unique_ptr<imgui::DuskPanelWindow> panelWindow;
     std::optional<console::EditorRef> panelEditor;
     std::unique_ptr<DimOverlay> editorDim;
@@ -264,11 +251,9 @@ private:
     std::optional<console::EditorRef> coveredFor;
     // Declared after the dim, which the editors' closing takes down.
     console::ModuleEditors moduleEditors { sessionRef, engineRef, makeEditorShell() };
-   #endif
 
     // The native console. The proxy carries the plug-in editor tag, so a covering
     // surface that hides editors takes the console down with them.
-    bool nativeSurface = true;
     platform::NativeEmbeddedParent failedParent;
     bool retryPending = false;
     std::chrono::steady_clock::time_point lastRetry {};

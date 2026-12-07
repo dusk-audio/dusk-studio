@@ -33,7 +33,6 @@ class ChannelStripComponent final : public juce::Component,
                                        private dusk::Timer
 {
 public:
-    using StripSafePointer = juce::Component::SafePointer<ChannelStripComponent>;
     ChannelStripComponent (int trackIndex, Track& trackRef, Session& sessionRef,
                             class PluginSlot& slotRef, AudioEngine& engineRef,
                             const console::ConsoleModel& consoleModel);
@@ -50,7 +49,7 @@ public:
     // closeIoConfigPopupForCapture().
     bool openIoConfigPopupForCapture (int mode) override;
     // Writes the open dialog's next frame to a PPM. False when it is not open.
-    bool captureIoConfigPopup (const std::string& capturePath);
+    bool captureIoConfigPopup (const std::string& capturePath) override;
     void closeIoConfigPopupForCapture() override;
 
     // Scenario-harness only: drive the insert's plugin editor without a mouse.
@@ -87,12 +86,12 @@ public:
     // while the focus ring is on it) in the main window's coordinates; empty when not showing.
     std::vector<int> freezePointForScenario (const std::string& control) const override;
     // The panel over the strip for a figure, without putting the slot in hardware mode.
-    bool openHardwareInsertForCapture();
-    bool captureHardwareInsert (const std::string& capturePath);
-    void closeHardwareInsertForCapture();
+    bool openHardwareInsertForCapture() override;
+    bool captureHardwareInsert (const std::string& capturePath) override;
+    void closeHardwareInsertForCapture() override;
     std::string insertLabelForScenario() const override { return lastSlotName.toStdString(); }
     std::string inputTextForScenario() const override { return ioFieldText (ioconfig::Field::input); }
-    const class PluginSlot* pluginSlotForScenario() const noexcept { return &pluginSlot; }
+    const PluginSlot* pluginSlotForScenario() const noexcept override { return &pluginSlot; }
 
     void parentHierarchyChanged() override;
 
@@ -101,7 +100,7 @@ public:
 
     void dropPluginEditor (NativeEditorTeardown teardown) override;
     std::unique_ptr<imgui::DuskPanelView> makeSfzLibraryView() override;
-    void setSfzSourceOpenForScenario (std::function<void (std::string)> callback)
+    void setSfzSourceOpenForScenario (std::function<void (std::string)> callback) override
     { sfzSourceOpenForScenario = std::move (callback); }
     void closeEditorsForTrackMove() override;
     void refreshInsert() override { refreshPluginSlotButton(); }
