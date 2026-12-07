@@ -20,7 +20,12 @@ enum class EditorKind
     masterEq,    // the Tube EQ
     masterComp,
     masterTape,
-    channelSends // the AUX sends panel compact mode opens from the strip's AUX pill
+    channelSends, // the AUX sends panel compact mode opens from the strip's AUX pill
+    // The dialogs over a track, which sit in the shell's modal stack: a press outside
+    // and a modal opening over one leave it up.
+    channelInput,          // the input settings
+    channelHardwareInsert, // the hardware insert panel
+    channelFreeze          // a freeze's progress, which only its own button ends
 };
 
 // One editor: a channel kind's index is its track, a bus kind's its bus, and the
@@ -35,6 +40,7 @@ struct EditorRef
 };
 
 bool isChannelEditor (EditorKind kind) noexcept;
+bool isDialog (EditorKind kind) noexcept;
 
 // What the host does for each editor: its window, the dim over the shell around
 // it, and the alert a failed open raises.
@@ -46,6 +52,9 @@ struct EditorBackend
     // The editor's own word: one closes itself on a press on its dim, on its own
     // Escape, or when its unit goes.
     std::function<bool (EditorRef)> isOpen;
+    // Escape on an editor that keeps its own Cancel: puts back what it changed and
+    // closes. Unset, Escape closes.
+    std::function<void (EditorRef)> cancel;
     // True while the bus EQ is the native panel, which Escape and a modal close
     // as they do the AUX sends panel. Unset, it is the JUCE modal, left alone.
     std::function<bool()> busEqNative;
@@ -72,11 +81,18 @@ public:
     // then any other in the order Escape takes them.
     std::optional<EditorRef> top() const;
     // Escape. The JUCE bus EQ and the SFZ Manager are left alone: each takes its
-    // own Escape, before the shell sees the key.
+    // own Escape, before the shell sees the key. So is the freeze panel, which only
+    // its own button ends.
     bool closeTopEditor();
-    // A modal is about to show, or the session is being replaced. The JUCE bus EQ
-    // is a modal itself, so it is left to the modal stack.
+    // A press outside the editor, on the shell's dim or on the console under it.
+    // Every editor closes but the freeze panel.
+    void pressOutside (EditorRef editor);
+    // The session is being replaced. The JUCE bus EQ is a modal itself, so it is
+    // left to the modal stack.
     void closeAll();
+    // A modal is about to show over the window, or the stage changes. As closeAll,
+    // but the dialogs stay up under the modal, as they did in the modal stack.
+    void closeForModal();
     // Before a track move: the editors over every strip whose track changes slot.
     void closeForTrackMove (const TrackMovePlan& plan);
     // The strip has gone.
@@ -86,6 +102,7 @@ private:
     bool shown (EditorRef editor) const;
     bool escapeCloses (EditorKind kind) const;
     bool modalOwns (EditorKind kind) const;
+    void closeEvery (bool keepDialogs);
     void forget (EditorRef editor);
 
     EditorBackend backend;

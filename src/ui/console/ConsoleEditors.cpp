@@ -21,7 +21,8 @@ const std::vector<EditorRef>& everyEditor()
             all.push_back ({ EditorKind::busComp, b });
         for (int t = 0; t < SessionLayout::kNumTracks; ++t)
             for (const auto kind : { EditorKind::channelEq, EditorKind::channelUnit, EditorKind::channelComp,
-                                     EditorKind::channelSends })
+                                     EditorKind::channelSends, EditorKind::channelInput,
+                                     EditorKind::channelHardwareInsert, EditorKind::channelFreeze })
                 all.push_back ({ kind, t });
         for (int t = 0; t < SessionLayout::kNumTracks; ++t)
             all.push_back ({ EditorKind::sfzLibrary, t });
@@ -36,7 +37,13 @@ const std::vector<EditorRef>& everyEditor()
 bool isChannelEditor (EditorKind kind) noexcept
 {
     return kind == EditorKind::channelEq || kind == EditorKind::channelComp || kind == EditorKind::channelUnit
-        || kind == EditorKind::sfzLibrary || kind == EditorKind::channelSends;
+        || kind == EditorKind::sfzLibrary || kind == EditorKind::channelSends || isDialog (kind);
+}
+
+bool isDialog (EditorKind kind) noexcept
+{
+    return kind == EditorKind::channelInput || kind == EditorKind::channelHardwareInsert
+        || kind == EditorKind::channelFreeze;
 }
 
 ConsoleEditors::ConsoleEditors (EditorBackend b) : backend (std::move (b)) {}
@@ -48,7 +55,7 @@ bool ConsoleEditors::modalOwns (EditorKind kind) const
 
 bool ConsoleEditors::escapeCloses (EditorKind kind) const
 {
-    return kind != EditorKind::sfzLibrary && ! modalOwns (kind);
+    return kind != EditorKind::sfzLibrary && kind != EditorKind::channelFreeze && ! modalOwns (kind);
 }
 
 bool ConsoleEditors::shown (EditorRef editor) const
@@ -117,15 +124,36 @@ bool ConsoleEditors::closeTopEditor()
     for (auto it = everyEditor().begin(); it != everyEditor().end() && ! target; ++it)
         if (escapeCloses (it->kind) && shown (*it)) target = *it;
     if (! target) return false;
-    close (*target);
+    forget (*target);
+    if (backend.cancel) backend.cancel (*target);
+    else if (backend.close) backend.close (*target);
     return true;
+}
+
+void ConsoleEditors::pressOutside (EditorRef editor)
+{
+    if (editor.kind != EditorKind::channelFreeze)
+        close (editor);
 }
 
 void ConsoleEditors::closeAll()
 {
-    opened.clear();
+    closeEvery (false);
+}
+
+void ConsoleEditors::closeForModal()
+{
+    closeEvery (true);
+}
+
+void ConsoleEditors::closeEvery (bool keepDialogs)
+{
+    std::vector<EditorRef> kept;
+    for (const auto& editor : opened)
+        if (keepDialogs && isDialog (editor.kind)) kept.push_back (editor);
+    opened = std::move (kept);
     for (const auto& editor : everyEditor())
-        if (! modalOwns (editor.kind) && shown (editor))
+        if (! modalOwns (editor.kind) && ! (keepDialogs && isDialog (editor.kind)) && shown (editor))
             close (editor);
 }
 

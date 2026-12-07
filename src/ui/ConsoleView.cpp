@@ -179,13 +179,7 @@ ConsoleView::~ConsoleView()
 console::ShellServices ConsoleView::makeShellServices()
 {
     console::ShellServices shell;
-    shell.geometry = [this]
-    {
-        auto* top = getTopLevelComponent();
-        if (top == nullptr) return console::ChildGeometry {};
-        const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, getLocalBounds()));
-        return console::ChildGeometry { g.x, g.y, g.width, g.height, g.scale };
-    };
+    shell.geometry = [this] { return consoleGeometry(); };
     shell.nativeParent = [this] { return nativeParent(); };
     shell.wanted = [this]
     {
@@ -207,7 +201,7 @@ console::ShellServices ConsoleView::makeShellServices()
             dismissContextMenu();
         });
         if (const auto covering = editors.top())
-            later ([this, editor = *covering] { editors.close (editor); });
+            later ([this, editor = *covering] { editors.pressOutside (editor); });
     };
     shell.showMenu = [this] (dusk::MenuModel menu, float x, float y)
     {
@@ -396,6 +390,9 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterTape:  moduleEditors.open (e); break;
             case EditorKind::channelSends:
             case EditorKind::busEq: openPanel (e); break;
+            case EditorKind::channelInput:
+            case EditorKind::channelHardwareInsert:
+            case EditorKind::channelFreeze: break;
         }
         return isOpen (e);
     };
@@ -413,6 +410,9 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterTape:  moduleEditors.close (e); break;
             case EditorKind::channelSends:
             case EditorKind::busEq: if (panelOpen (e)) closePanel(); break;
+            case EditorKind::channelInput:
+            case EditorKind::channelHardwareInsert:
+            case EditorKind::channelFreeze: break;
         }
     };
     backend.busEqNative = [] { return true; };
@@ -545,6 +545,12 @@ console::EditorShell ConsoleView::makeEditorShell()
     shell.uncover = [this] (console::EditorRef editor) { uncoverFor (editor); };
     shell.place = [this] (int width, int height) { return placeChild (width, height, true); };
     shell.placePanel = [this] (int width, int height) { return placeChild (width, height, false); };
+    shell.consoleGeometry = [this] { return consoleGeometry(); };
+    shell.dropList = [this] (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> picked)
+    {
+        showContextMenu (std::move (menu), *this, x, boxBottom + 2, std::move (picked), boxTop - 2);
+    };
+    shell.closeList = [] { dismissContextMenu(); };
     shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
     shell.sfzLibraryView = [this] (int track)
     {
@@ -566,7 +572,7 @@ void ConsoleView::coverFor (console::EditorRef editor, float alpha)
     coveredFor = editor;
     editorDim = std::make_unique<DimOverlay> (alpha);
     editorDim->setBounds (top->getLocalBounds());
-    editorDim->onClick = [this, editor] { editors.close (editor); };
+    editorDim->onClick = [this, editor] { editors.pressOutside (editor); };
     top->addAndMakeVisible (editorDim.get());
     editorHider.hideUnder (*top, { editorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
 }
@@ -578,6 +584,14 @@ void ConsoleView::uncoverFor (console::EditorRef editor)
     editorDim.reset();
     editorHider.restore();
     restoreModalFocus();
+}
+
+console::ChildGeometry ConsoleView::consoleGeometry() const
+{
+    auto* top = getTopLevelComponent();
+    if (top == nullptr) return console::ChildGeometry {};
+    const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, getLocalBounds()));
+    return console::ChildGeometry { g.x, g.y, g.width, g.height, g.scale };
 }
 
 console::ChildGeometry ConsoleView::placeChild (int width, int height, bool fit)

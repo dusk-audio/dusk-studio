@@ -18,12 +18,16 @@ constexpr EditorRef kTrackComp { EditorKind::channelComp, 0 };
 constexpr EditorRef kBusComp { EditorKind::busComp, 1 };
 constexpr EditorRef kBusEq { EditorKind::busEq, 2 };
 constexpr EditorRef kMasterTape { EditorKind::masterTape, 0 };
+constexpr EditorRef kInput { EditorKind::channelInput, 3 };
+constexpr EditorRef kHardwareInsert { EditorKind::channelHardwareInsert, 3 };
+constexpr EditorRef kFreeze { EditorKind::channelFreeze, 3 };
 
 // The editors the host has up, and what the service asked of it.
 struct Rig
 {
     std::vector<EditorRef> up;
     std::vector<EditorRef> refused;
+    std::vector<EditorRef> cancelled;
     int opens = 0;
     // The shell's modal hook, which every editor's own open runs.
     std::function<void()> beforeOpen;
@@ -49,6 +53,11 @@ struct Rig
                           up.end());
         };
         b.isOpen = [this] (EditorRef editor) { return std::find (up.begin(), up.end(), editor) != up.end(); };
+        b.cancel = [this, close = b.close] (EditorRef editor)
+        {
+            cancelled.push_back (editor);
+            close (editor);
+        };
         return b;
     }
 };
@@ -179,7 +188,66 @@ TEST_CASE ("Console editors: a strip that goes takes its editors with it", "[con
 {
     Rig rig;
     rig.up = { { EditorKind::channelEq, 4 }, { EditorKind::sfzLibrary, 4 }, { EditorKind::channelUnit, 4 },
-               { EditorKind::channelSends, 4 }, { EditorKind::channelComp, 6 }, kBusComp };
+               { EditorKind::channelSends, 4 }, { EditorKind::channelInput, 4 }, { EditorKind::channelComp, 6 },
+               kBusComp };
     rig.editors.closeTrack (4);
     CHECK (rig.up == std::vector<EditorRef> { { EditorKind::channelComp, 6 }, kBusComp });
+}
+
+TEST_CASE ("Console editors: a dialog stays up under a modal and goes with the session", "[console][editors]")
+{
+    Rig rig;
+    for (const auto dialog : { kInput, kHardwareInsert, kFreeze })
+    {
+        REQUIRE (rig.editors.open (dialog));
+        rig.up.push_back (kMasterTape);
+        rig.editors.closeForModal();
+        CHECK (rig.up == std::vector<EditorRef> { dialog });
+        CHECK (rig.editors.top() == dialog);
+        rig.editors.closeAll();
+        CHECK (rig.up.empty());
+    }
+
+    SECTION ("opening a dialog closes the editor that was up, as any editor does")
+    {
+        REQUIRE (rig.editors.open (kTrackEq));
+        REQUIRE (rig.editors.open (kInput));
+        CHECK (rig.up == std::vector<EditorRef> { kInput });
+    }
+    SECTION ("the shell's modal hook inside a dialog's open keeps it")
+    {
+        rig.beforeOpen = [&rig] { rig.editors.closeForModal(); };
+        REQUIRE (rig.editors.open (kHardwareInsert));
+        CHECK (rig.editors.top() == kHardwareInsert);
+    }
+}
+
+TEST_CASE ("Console editors: a press outside closes every dialog but the freeze panel", "[console][editors]")
+{
+    Rig rig;
+    for (const auto closes : { kTrackEq, kInput, kHardwareInsert })
+    {
+        REQUIRE (rig.editors.open (closes));
+        rig.editors.pressOutside (closes);
+        CHECK (rig.up.empty());
+    }
+    REQUIRE (rig.editors.open (kFreeze));
+    rig.editors.pressOutside (kFreeze);
+    CHECK (rig.up == std::vector<EditorRef> { kFreeze });
+    CHECK (rig.cancelled.empty());
+}
+
+TEST_CASE ("Console editors: Escape cancels a dialog and leaves the freeze panel to its button", "[console][editors]")
+{
+    Rig rig;
+    REQUIRE (rig.editors.open (kHardwareInsert));
+    CHECK (rig.editors.closeTopEditor());
+    CHECK (rig.up.empty());
+    CHECK (rig.cancelled == std::vector<EditorRef> { kHardwareInsert });
+    CHECK_FALSE (rig.editors.top().has_value());
+
+    REQUIRE (rig.editors.open (kFreeze));
+    CHECK_FALSE (rig.editors.closeTopEditor());
+    CHECK (rig.up == std::vector<EditorRef> { kFreeze });
+    CHECK (rig.editors.top() == kFreeze);
 }

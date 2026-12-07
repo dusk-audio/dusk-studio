@@ -139,14 +139,15 @@ public:
     void closeTrackEditors (const TrackMovePlan& plan);
     bool followTrackMove (const TrackMovePlan& plan);
 
-    // The module editors over the console, the JUCE one's included: Escape closes
-    // the top one, and a modal or a new session closes them all.
+    // The module editors and dialogs over the console: Escape closes the top one, a
+    // modal closes the editors, and a new session closes them all.
     bool openEditor (console::EditorRef editor) { return editors.open (editor); }
     bool toggleEditor (console::EditorRef editor) { return editors.toggle (editor); }
     bool editorOpen (console::EditorRef editor) const { return editors.isOpen (editor); }
     void closeEditor (console::EditorRef editor) { editors.close (editor); }
     bool closeTopEditor() { return editors.closeTopEditor(); }
-    void closeAllEditors() { editors.closeAll(); }
+    // A modal is about to show, or the stage changes. The dialogs stay up under it.
+    void closeEditorsForModal() { editors.closeForModal(); }
     // Before a session load or a template apply builds this view again: the editors
     // close, and so does the menu the native console has up, whose actions reach
     // this view's strips.
@@ -219,6 +220,8 @@ private:
     // Where a child of this design size sits over the window, centred, and scaled down
     // to fit when `fit` says so; the dim leaves that area to it.
     console::ChildGeometry placeChild (int width, int height, bool fit);
+    // Where the console's own child sits in the window.
+    console::ChildGeometry consoleGeometry() const;
     void restoreModalFocus();
     // A click on the insert slot opens the built-in unit's editor, not the hosted
     // plug-in's.

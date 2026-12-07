@@ -3673,13 +3673,16 @@ void MainComponent::guardUnsavedThen (const juce::String& title,
 
 namespace
 {
-// Every render still running from a modal, whichever view opened it.
+// Every render still running from a dialog, whichever view opened it.
 std::vector<RenderInProgress*> runningRenders()
 {
     std::vector<RenderInProgress*> running;
     for (auto* modal : EmbeddedModal::activeModalStack())
         if (auto* render = modal->render();
             render != nullptr && render->hasUnfinishedRender())
+            running.push_back (render);
+    for (auto* render : hostedRenders())
+        if (render->hasUnfinishedRender())
             running.push_back (render);
     return running;
 }
@@ -6943,7 +6946,7 @@ void MainComponent::closeNativePanelsForModal (bool keepPianoRoll)
 
 void MainComponent::closeConsoleEditors()
 {
-    if (consoleView != nullptr) consoleView->closeAllEditors();
+    if (consoleView != nullptr) consoleView->closeEditorsForModal();
 }
 #endif
 
@@ -7514,6 +7517,8 @@ std::string MainComponent::openRenderDialog() const
     for (auto* modal : EmbeddedModal::activeModalStack())
         if (auto* render = modal->render())
             return render->renderName();
+    if (! hostedRenders().empty())
+        return hostedRenders().front()->renderName();
     return {};
 }
 

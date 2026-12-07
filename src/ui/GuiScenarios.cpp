@@ -4556,6 +4556,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             if (auto* render = modal->render();
                 render != nullptr && render->isRenderRunning())
                 return true;
+        for (auto* render : hostedRenders())
+            if (render->isRenderRunning())
+                return true;
         return false;
     }
     std::string statusMessage() const override { return owner.statusLabel.getText().toStdString(); }
@@ -4838,6 +4841,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         for (auto* modal : EmbeddedModal::activeModalStack())
             if (auto* render = modal->render();
                 render != nullptr && render->hasUnfinishedRender())
+                return;
+        for (auto* render : hostedRenders())
+            if (render->hasUnfinishedRender())
                 return;
         owner.engine.publishPluginStateForSave (false);
     }

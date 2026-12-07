@@ -235,6 +235,7 @@ add_executable(dusk-studio-tests
     console_semantics.cpp
     console_menu_model.cpp
     console_editors.cpp
+    console_panel_dialog.cpp
     console_automation_capture.cpp
     console_strip_actions.cpp
     track_meter_source.cpp
