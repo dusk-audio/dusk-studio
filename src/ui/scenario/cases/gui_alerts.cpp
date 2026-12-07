@@ -294,10 +294,13 @@ std::optional<ScenarioResult> runAlertRealPicks (GuiHost& host, ScenarioContext&
     };
 
     steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen(); }, "the window did not go full screen", {}, kBoundMs });
+    // Under native Wayland the shell window never sees the pointer over the console's
+    // child, which fills the middle of the window, so the driver lines up on the
+    // transport row.
     pushRealPointerAlignment (host, ctx, *steps, [&host]
     {
         const auto bounds = host.mainWindowBounds();
-        return bounds.size() >= 4 ? std::vector<int> { bounds[2] / 2, bounds[3] / 2 } : std::vector<int> {};
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
     }, kBoundMs);
 
     raise ([answers] { raiseConfirm (answers, false); }, "the confirm");

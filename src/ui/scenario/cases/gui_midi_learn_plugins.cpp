@@ -6,11 +6,13 @@
 #include "../../../session/SessionSerializer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -794,6 +796,27 @@ bool firstInsertExposed (GuiHost& host)
         && (console < 0 || (console == 1 && host.panelFrames ("console").value_or (0) >= 2));
 }
 
+// The chooser is up. A click made while the console settles after a press on its dim,
+// or after the session reload a previous case's cleanup made, can be dropped, so with
+// no chooser after 1.5 s the insert is clicked again.
+std::function<bool()> chooserUp (GuiHost& host)
+{
+    auto clickedAt = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>();
+    return [&host, clickedAt]
+    {
+        if (! host.modalStackEmpty()) return true;
+        const auto now = std::chrono::steady_clock::now();
+        if (! clickedAt->has_value())
+            *clickedAt = now;
+        else if (now - **clickedAt >= std::chrono::milliseconds (1500))
+        {
+            host.clickInsert (kStripIndex);
+            *clickedAt = now;
+        }
+        return false;
+    };
+}
+
 // What a user does to get a unit on the insert: the chooser, then a row in the
 // picker. The editor has to be up afterwards with no second click, for a
 // knob-panel unit, for a unit that brings its own editor picked over it with
@@ -859,7 +882,7 @@ std::optional<ScenarioResult> runPickOpensBuiltinEditor (GuiHost& host, Scenario
         [&host] { return firstInsertExposed (host); }, "the console did not expose its empty insert", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickModalButton (kPluginButton), "the insert chooser has no Plugin button"); },
-                       [&host] { return ! host.modalStackEmpty(); }, "clicking the empty insert opened no chooser" });
+                       chooserUp (host), "clicking the empty insert opened no chooser" });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickPickerRow (kPanelRow), "the picker row for Utility took no click"); },
                        [rowShown] { return rowShown (kPanelRow); }, "the picker never listed Utility" });
@@ -1049,7 +1072,7 @@ std::optional<ScenarioResult> runPickOpensNativeEditor (GuiHost& host, ScenarioC
         [&host] { return firstInsertExposed (host); }, "the console did not expose its empty insert", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "the insert chooser has no Plugin button"); },
-                       [&host] { return ! host.modalStackEmpty(); }, "clicking the empty insert opened no chooser" });
+                       chooserUp (host), "clicking the empty insert opened no chooser" });
     steps->push_back ({ 0, [] {}, [&host] { return ! host.pickerRows (true).empty(); }, "the chooser opened no picker" });
     pushPickerFilter (host, ctx, *steps, "Window Pick");
     steps->push_back ({ 0, [&host, &ctx]

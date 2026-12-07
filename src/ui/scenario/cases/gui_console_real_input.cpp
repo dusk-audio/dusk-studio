@@ -386,6 +386,7 @@ std::optional<ScenarioResult> runConsoleRealInputMenus (GuiHost& host, ScenarioC
     const auto cyan = presetColour ("Cyan");
     const auto sourceName = session.track (0).name;
     const auto destination = session.track (1).name;
+    const auto destinationRow = console::menus::trackMenuLabel (session, 1);
     const auto stripMenu = [&host] { return host.contextMenuNative() && menuHas (host, "Rename track..."); };
 
     auto steps = std::make_shared<std::vector<Step>>();
@@ -403,8 +404,8 @@ std::optional<ScenarioResult> runConsoleRealInputMenus (GuiHost& host, ScenarioC
     pushRealInput (ctx, *steps, "rclick", at (host, "track.0.name"), "open track 1's strip menu again", stripMenu,
                    kBoundMs);
     pushRealInput (ctx, *steps, "click", row (host, "Clone to track..."), "open Clone to track...",
-                   [&host, destination] { return menuHas (host, "2: " + destination); }, kBoundMs);
-    pushRealInput (ctx, *steps, "click", row (host, "2: " + destination), "clone track 1 onto track 2",
+                   [&host, destinationRow] { return menuHas (host, destinationRow); }, kBoundMs);
+    pushRealInput (ctx, *steps, "click", row (host, destinationRow), "clone track 1 onto track 2",
                    [&host, &session, sourceName]
     { return host.modalStackEmpty() && session.track (1).name == sourceName + " (copy)"; }, kBoundMs);
     steps->push_back ({ 300, [&ctx, &engine, &session, destination]
