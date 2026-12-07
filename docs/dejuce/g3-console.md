@@ -66,6 +66,13 @@ reasoning; where it says the JUCE strips still do something, this section wins.
     `EditorBackend::cancel`. The freeze panel ends only on its own button.
   - **Accessibility.** Each window's bridge carries the dialog's title and
     scale, with the same action handlers as before.
+  - **Still JUCE on this path.** The dialog classes are JUCE-free, the path is
+    not: a box's list opens through `showContextMenu` in the shared JUCE
+    `EmbeddedModal` that `DuskContextMenu` keeps, the dim under a dialog is
+    `ConsoleView`'s JUCE `DimOverlay` with `PluginEditorHider`, and
+    `placeChild` and `consoleGeometry` place the window through JUCE's
+    `getTopLevelComponent` and `getLocalArea`. They leave with the console's
+    menus and dim.
   - **Renders.** The freeze panel owns its `freeze::Controller` and lists it in
     `hostedRenders`, so a quit, a session switch, a save, an autosave or a track
     move sees the running freeze as it saw one in the modal stack. Closing the
