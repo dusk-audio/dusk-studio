@@ -473,14 +473,18 @@ std::optional<ScenarioResult> runNativeConsoleCompKey (GuiHost& host, ScenarioCo
                     "the channel offered a key loop");
         ctx.expect (host.clickContextMenuItem (console::menus::trackMenuLabel (live, 1)), "could not pick Track 2");
     }, drawn ("context-submenu", console::menus::trackMenuLabel (ctx.session(), 1)), "the sidechain list did not open" });
-    steps->push_back ({ 0, [&host, &ctx]
-    {
-        ctx.expect (host.consoleAccessibleAction ("track.0.comp.key", "showMenu"), "the badge has no accessible COMP menu");
-    }, [&host, &track]
+    steps->push_back ({ 0, [] {}, [&host, &track]
     {
         return track.compKeySource.load() == 1 && host.contextMenuItems().empty()
             && ! host.consoleControlPoint ("track.0.comp.key").empty();
     }, "the channel did not draw its Track 2 sidechain badge" });
+    // The console refuses an accessible action while a dim covers it, and its
+    // accessible tree catches up with a newly drawn badge only on its next
+    // rebuild. A refused action changes nothing, so it is tried until the menu opens.
+    steps->push_back ({ 0, [] {}, [&host]
+    {
+        return host.consoleAccessibleAction ("track.0.comp.key", "showMenu");
+    }, "the badge has no accessible COMP menu" });
     steps->push_back ({ 0, [] {}, [&host]
     {
         return menuHas (host, "SC Listen") && host.clickContextMenuItem ("SC Listen");
