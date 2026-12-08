@@ -318,6 +318,14 @@ if(MSVC)
     # The app links the static C runtime (/MT, CMAKE_MSVC_RUNTIME_LIBRARY above);
     # Rust's MSVC targets default to the DLL runtime.
     set(_dusk_ak_rustflags "-Ctarget-feature=+crt-static")
+    # Under a developer environment (VCINSTALLDIR set) rustc runs whichever
+    # link.exe is first on PATH, and in Git's bash that is coreutils' link, not
+    # MSVC's. Cargo applies this to build scripts too when host and target match.
+    if(CMAKE_LINKER)
+        string(TOUPPER "${DUSKSTUDIO_ACCESSKIT_RUST_TARGET}" _dusk_ak_triple)
+        string(REPLACE "-" "_" _dusk_ak_triple "${_dusk_ak_triple}")
+        set(_dusk_ak_target_env "CARGO_TARGET_${_dusk_ak_triple}_LINKER=${CMAKE_LINKER}")
+    endif()
 elseif(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
     set(_dusk_ak_target_env "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
 endif()
