@@ -2512,8 +2512,14 @@ std::optional<ScenarioResult> runMidiActivityLed (GuiHost& host, ScenarioContext
             ctx.expect (*seen == matching, matching ? "matching MIDI traffic never lit the activity LED"
                                                     : "the activity LED accepted a filtered MIDI channel");
         } });
-        steps->push_back ({ 100, [strip, &ctx]
-        { ctx.expect (! strip->midiActivityLit(), "the activity LED stayed lit after traffic stopped"); } });
+        // The LED goes dark on the second console tick after the block that carried
+        // the last event, so it waits on that rather than on a fixed delay a busy
+        // message thread can stretch past.
+        Step dark { 0, [] {} };
+        dark.until = [strip] { return ! strip->midiActivityLit(); };
+        dark.timeout = "the activity LED stayed lit after traffic stopped";
+        dark.boundMs = 1000;
+        steps->push_back (std::move (dark));
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
