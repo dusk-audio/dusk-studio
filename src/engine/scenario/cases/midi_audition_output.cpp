@@ -34,6 +34,16 @@ std::optional<ScenarioResult> runAuditionOutput (ScenarioContext& ctx)
         engine.releaseAuditions();
         track.midiOutputIndex.store (-1);
     });
+    ctx.cleanup ([&ctx, &engine, recorder]
+    {
+        std::string seen;
+        for (const auto& message : recorder->captured())
+            seen += " " + std::to_string (message.port) + ":" + std::to_string (message.bytes[0]) + "/"
+                  + std::to_string (message.bytes[1]) + "/" + std::to_string (message.bytes[2]);
+        ctx.note ("the output recorded " + std::to_string (recorder->count()) + " messages" + seen
+                  + "; the callback took in " + std::to_string (engine.auditionMessagesDelivered())
+                  + " audition messages");
+    });
     const auto before = track.midiRegions.edits();
     ctx.expect (engine.auditionNoteOn (0, 3, 60, 100), "the audition onset was rejected");
     ctx.pump (1);
