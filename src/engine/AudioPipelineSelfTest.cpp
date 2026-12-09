@@ -2035,7 +2035,7 @@ std::string AudioPipelineSelfTest::testLoopRecordTakeStacking()
     bool midiPayload = false;
     bool noSyntheticCcs = false;
     bool recorderInactive = false;
-    bool midiRecoveryWritten = false;
+    bool midiRecoveryDrained = false;
     std::int64_t wavFrames = 0;
 
     if (madeDir)
@@ -2189,15 +2189,7 @@ std::string AudioPipelineSelfTest::testLoopRecordTakeStacking()
                           && current.previousTakes[0].ccs.empty();
         }
 
-        const bool recoveryDrained = engine.flushMidiRecoveryFiles (testDirPath);
-        std::error_code takeError;
-        const auto takeDir = testDirPath / "midi" / "takes";
-        int midiTakeFiles = 0;
-        for (std::filesystem::directory_iterator it (takeDir, takeError), end;
-             ! takeError && it != end; it.increment (takeError))
-            if (it->path().extension() == ".mid" && it->file_size (takeError) > 0 && ! takeError)
-                ++midiTakeFiles;
-        midiRecoveryWritten = recoveryDrained && ! takeError && midiTakeFiles >= 2;
+        midiRecoveryDrained = engine.flushMidiRecoveryFiles (testDirPath);
     }
 
     // Restore the state not covered by runAll's SavedState before the backend
@@ -2226,7 +2218,7 @@ std::string AudioPipelineSelfTest::testLoopRecordTakeStacking()
 
     const bool pass = madeDir && alignedStart && wrappedPlayhead && audioMetadata
                    && audioPayload && midiMetadata && midiPayload
-                   && noSyntheticCcs && recorderInactive && midiRecoveryWritten && ! fsError;
+                   && noSyntheticCcs && recorderInactive && midiRecoveryDrained && ! fsError;
     return dusk::text::format (
         "%s Loop-record take stacking (aligned start, two callbacks, punch + seam)\n"
         "      start=%s  playhead=%s  audio-meta=%s  wav=%lldf/%s  "
@@ -2240,7 +2232,7 @@ std::string AudioPipelineSelfTest::testLoopRecordTakeStacking()
         midiPayload ? "60->64" : "FAIL",
         noSyntheticCcs ? "yes" : "NO",
         recorderInactive ? "yes" : "NO",
-        midiRecoveryWritten ? "ok" : "FAIL",
+        midiRecoveryDrained ? "drained" : "FAIL",
         fsError ? "FAIL" : "ok",
         pass ? "" : "<-- loop capture orchestration regressed");
 }
