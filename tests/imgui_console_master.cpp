@@ -784,7 +784,8 @@ TEST_CASE ("Native master strip: the tape controls", "[console][imgui][master][t
         }
         const auto header = rig.bound ("tape.enabled").getUnion (rig.bound ("tape.editor"));
         const auto swiss = rig.bound ("tape.swiss"), american = rig.bound ("tape.american");
-        CHECK (swiss.y >= header.bottom());
+        CHECK (swiss.centreY() == header.centreY());
+        CHECK (swiss.x >= header.right());
         CHECK (american.y == swiss.y);
         CHECK (american.x >= swiss.right());
         CHECK (rig.bound ("tape.recordL").y > swiss.bottom());

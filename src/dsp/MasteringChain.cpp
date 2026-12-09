@@ -1,6 +1,7 @@
 #include "MasteringChain.h"
 #include "../foundation/Decibels.h"
 #include "../foundation/ScopedNoDenormals.h"
+#include "../foundation/VectorOps.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -8,6 +9,22 @@
 
 namespace duskstudio
 {
+namespace
+{
+float blockPeakDb (const float* samples, int count) noexcept
+{
+    const auto range = dusk::audio::findSignedMinMax (samples, count);
+    return dusk::audio::gainToDecibels (std::max (std::abs (range.min), std::abs (range.max)));
+}
+
+void holdMaximum (std::atomic<float>& held, float value) noexcept
+{
+    // Only the audio thread raises the maximum. The panel can clear it.
+    if (value > held.load (std::memory_order_relaxed))
+        held.store (value, std::memory_order_relaxed);
+}
+}
+
 void MasteringChain::bind (const MasteringParams& params) noexcept
 {
     paramsRef = &params;
@@ -82,6 +99,8 @@ void MasteringChain::resetLoudness()
     // thread may be inside loudnessMeter.process() - defer, never reset
     // directly.
     loudnessMeter.requestReset();
+    if (paramsRef != nullptr)
+        paramsRef->clearLimiterPeaks();
 }
 
 void MasteringChain::restoreLoudnessHistory (const LoudnessMeter::History& history) noexcept
@@ -163,6 +182,14 @@ void MasteringChain::processInPlace (float* L, float* R, int numSamples, bool ca
 #endif
 
     updateLimiterParameters();
+    if (paramsRef != nullptr)
+    {
+        const float inputL = blockPeakDb (L, numSamples);
+        const float inputR = blockPeakDb (R, numSamples);
+        paramsRef->meterLimiterInputLDb.store (inputL, std::memory_order_relaxed);
+        paramsRef->meterLimiterInputRDb.store (inputR, std::memory_order_relaxed);
+        holdMaximum (paramsRef->heldLimiterInputDb, std::max (inputL, inputR));
+    }
     limiter.processInPlace (L, R, numSamples);
 
     if (capturePhase)
@@ -170,12 +197,7 @@ void MasteringChain::processInPlace (float* L, float* R, int numSamples, bool ca
     else
         phaseFeed.markDiscontinuity();
 
-    if (paramsRef != nullptr)
-        paramsRef->meterLimiterGrDb.store (limiter.getCurrentGrDb(),
-                                            std::memory_order_relaxed);
-
-    // Output meters - peak per channel post-limiter (equivalent to "true
-    // peak" at sample resolution; ISP is a follow-up).
+    // Sample peaks and RMS at the limiter output.
     float peakL = 0.0f, peakR = 0.0f;
     float sumSqL = 0.0f, sumSqR = 0.0f;
     for (int i = 0; i < numSamples; ++i)
@@ -191,8 +213,13 @@ void MasteringChain::processInPlace (float* L, float* R, int numSamples, bool ca
     {
         const auto toDb = [] (float a) { return a > 1.0e-5f
             ? dusk::audio::gainToDecibels (a, -100.0f) : -100.0f; };
-        paramsRef->meterPostMasterLDb.store (toDb (peakL), std::memory_order_relaxed);
-        paramsRef->meterPostMasterRDb.store (toDb (peakR), std::memory_order_relaxed);
+        const float outputL = toDb (peakL), outputR = toDb (peakR);
+        const float gr = limiter.getCurrentGrDb();
+        paramsRef->meterPostMasterLDb.store (outputL, std::memory_order_relaxed);
+        paramsRef->meterPostMasterRDb.store (outputR, std::memory_order_relaxed);
+        paramsRef->meterLimiterGrDb.store (gr, std::memory_order_relaxed);
+        holdMaximum (paramsRef->heldLimiterOutputDb, std::max (outputL, outputR));
+        holdMaximum (paramsRef->heldLimiterReductionDb, -gr);
 
         const float invN    = 1.0f / (float) std::max (1, numSamples);
         const float rmsBlkL = std::sqrt (sumSqL * invN);

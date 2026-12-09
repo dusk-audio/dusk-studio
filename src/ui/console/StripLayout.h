@@ -123,12 +123,10 @@ struct MasterLayout
     Rect compCompactPill, compArea, compHeader, compKey;
     KnobCell threshold, attack, release, makeup, ratio;
 
-    // TAPE: one pill in compact mode, otherwise a header, the SWISS | AMERICAN row
-    // under it, and the controls, which the header's "-" folds away and its "+"
-    // opens again when the strip is tall enough to keep the fader usable.
+    // The deck selectors stay in the regular header when the tape controls fold.
     Rect tapeCompactPill, tapeArea, tapeHeader, tapeExpand;
     bool tapeExpandShown = false, tapeExpandEnabled = false, tapeControlsShown = false;
-    Rect tapeTypeRow, tapeSwiss, tapeAmerican;
+    Rect tapeSwiss, tapeAmerican;
     Rect tapeControls;
     // Relative to tapeControls.
     Rect tapeVuL, tapeVuR;

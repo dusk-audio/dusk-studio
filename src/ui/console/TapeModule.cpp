@@ -17,7 +17,6 @@ constexpr auto kRelaxed = std::memory_order_relaxed;
 
 constexpr ImU32 kInk = IM_COL32 (0x28, 0x28, 0x24, 0xff);
 constexpr ImU32 kRail = IM_COL32 (0x24, 0x25, 0x28, 0xff);
-constexpr int kHeaderHeight = 24;
 constexpr int kDialValueHeight = 11;
 
 ImU32 accent (bool american)
@@ -68,7 +67,6 @@ void TapeModule::draw (MasterContext& master)
     typing = false;
     drawPanel (master);
     drawHeader (master);
-    drawTypeRow (master);
     if (master.layout.tapeControlsShown) drawControls (master);
 }
 
@@ -80,9 +78,9 @@ void TapeModule::drawPanel (MasterContext& master)
     const auto tl = master.topLeft (layout.tapeArea), br = master.bottomRight (layout.tapeArea);
     ctx.dl->AddRectFilledMultiColor (tl, br, IM_COL32 (0xd6, 0xd4, 0xce, 0xff), IM_COL32 (0xd6, 0xd4, 0xce, 0xff),
                                      IM_COL32 (0xa7, 0xa5, 0xa0, 0xff), IM_COL32 (0xa7, 0xa5, 0xa0, 0xff));
-    const int railHeight = layout.tapeTypeRow.isEmpty() ? kHeaderHeight
-                                                        : layout.tapeTypeRow.bottom() + 2 - layout.tapeArea.y;
-    for (int y = layout.tapeArea.y + railHeight + 3; y < layout.tapeArea.bottom() - 2; y += 3)
+    const int railBottom = layout.tapeControlsShown ? layout.tapeControls.y : layout.tapeArea.bottom();
+    const auto rail = layout.tapeArea.withBottom (railBottom).reduced (1);
+    for (int y = railBottom + 3; y < layout.tapeArea.bottom() - 2; y += 3)
     {
         const float top = master.topLeft ({ 0, y, 0, 0 }).y + ctx.s (0.5f);
         ctx.dl->AddLine ({ tl.x + ctx.s (2.0f), top }, { br.x - ctx.s (2.0f), top }, IM_COL32 (0x72, 0x72, 0x70, 0x16),
@@ -90,7 +88,6 @@ void TapeModule::drawPanel (MasterContext& master)
         ctx.dl->AddLine ({ tl.x + ctx.s (2.0f), top + ctx.s (1.0f) }, { br.x - ctx.s (2.0f), top + ctx.s (1.0f) },
                          IM_COL32 (0xf6, 0xf5, 0xef, 0x26), ctx.s (1.0f));
     }
-    const auto rail = layout.tapeArea.withHeight (railHeight).reduced (1);
     // Unsmoothed, so the light panel shows round the rail as a single pixel line rather
     // than a blurred pair.
     const auto flags = ctx.dl->Flags;
@@ -128,6 +125,7 @@ void TapeModule::drawHeader (MasterContext& master)
     master.note ("tape.enabled", leftPart (pill, 0.2f));
     master.note ("tape.editor", rightPart (pill, 0.2f));
 
+    if (! layout.tapeSwiss.isEmpty()) drawDeckSelector (master);
     if (layout.tapeExpandShown && ! layout.tapeExpand.isEmpty())
     {
         dw::ButtonStyle button;
@@ -142,10 +140,10 @@ void TapeModule::drawHeader (MasterContext& master)
     }
 }
 
-void TapeModule::drawTypeRow (MasterContext& master)
+void TapeModule::drawDeckSelector (MasterContext& master)
 {
     const auto& layout = master.layout;
-    if (layout.tapeTypeRow.isEmpty()) return;
+    auto& ctx = master.ctx();
     const auto& binding = master.frame.controller.tape();
     const bool isAmerican = binding.american (read (master.frame.session, binding, binding.machine));
     const auto machine = [&] (const Rect& cell, bool wantAmerican, const char* control, const char* label)
@@ -153,8 +151,20 @@ void TapeModule::drawTypeRow (MasterContext& master)
         if (cell.isEmpty()) return;
         const auto id = std::string ("##") + control;
         const bool picked = isAmerican == wantAmerican;
-        if (typeSegment (master.ctx(), id.c_str(), master.topLeft (cell), master.bottomRight (cell), label, picked)
-            && master.frame.interactive && ! picked)
+        const ImU32 deck = accent (wantAmerican);
+        dw::ButtonStyle style;
+        style.rounding = 3.0f;
+        style.onFill = deck;
+        style.offFill = dw::darker (deck, 0.9f);
+        style.border = ! picked;
+
+        const auto tl = master.topLeft (cell), br = master.bottomRight (cell);
+        const auto button = dw::textButton (ctx, id.c_str(), tl, br, "", picked, style);
+        if (picked)
+            insetOutline (ctx, tl, br, 0.5f, dw::brighter (deck, 0.7f), style.rounding, 1.0f);
+        fittedLegend (ctx, ctx.fonts->pillBold, ctx.s (9.0f), (tl.x + br.x) * 0.5f, tl.y, br.y,
+                      br.x - tl.x - ctx.s (4.0f), picked ? IM_COL32 (0, 0, 0, 0xff) : kSwitchLegend, label);
+        if (button.clicked && master.frame.interactive && ! picked)
             send (master, binding.machine, binding.params[(std::size_t) binding.machine].enumValues[wantAmerican ? 1u : 0u]);
         master.note (control, cell);
     };
@@ -171,16 +181,29 @@ void TapeModule::drawControls (MasterContext& master)
     const auto& controls = layout.tapeControls;
     const bool live = master.frame.interactive;
 
+    static constexpr dw::NeedleTick ticks[] {
+        { -20.0f, nullptr, false }, { -10.0f, nullptr, false }, { -7.0f, nullptr, false },
+        { -5.0f, nullptr, false }, { -3.0f, nullptr, false }, { -1.0f, nullptr, false },
+        { 0.0f, nullptr, false }, { 1.0f, nullptr, false }, { 2.0f, nullptr, false }, { 3.0f, nullptr, false }
+    };
+    auto scale = dw::tapeMachineVuScale();
+    scale.ticks = ticks;
+    scale.tickCount = static_cast<int> (std::size (ticks));
+    auto meterStyle = dw::consoleVuStyle();
+    meterStyle.kind = dw::NeedleFace::plain;
+    meterStyle.startAngle = -62.0f;
+    meterStyle.endAngle = 62.0f;
+    meterStyle.legend = nullptr;
+    meterStyle.sublegend = nullptr;
+    meterStyle.peakLed = false;
+
     const auto& shown = master.frame.model.tape();
     const auto vu = [&] (const Rect& local, const VuNeedle& needle, const char* control)
     {
         const auto r = within (controls, local);
         if (r.isEmpty()) return;
-        auto style = dw::tapeMachineVuStyle();
-        style.labelMinWidth = 88.0f;
-        style.font = ctx.fonts->captionBold;
         dw::needleMeter (ctx, master.topLeft (r), master.bottomRight (r), (needle.position + 1.0f) * 0.5f,
-                         dw::tapeMachineVuScale(), style);
+                         scale, meterStyle);
         master.note (control, r);
     };
     vu (layout.tapeVuL, shown.recordL, "tape.recordL");

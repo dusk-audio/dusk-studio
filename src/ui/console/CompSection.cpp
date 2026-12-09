@@ -482,7 +482,11 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
 
     if (pill) paintCoat (pen, bounds, face.face, true);
 
-    const float indicatorWidth = std::max (1.0f, std::round (local.w * 0.2f));
+    const float labelPad = stacked ? 1.5f : 3.0f;
+    const float defaultIndicatorWidth = std::max (1.0f, std::round (local.w * 0.2f));
+    const float indicatorWidth = face.editor == EditorKind::masterComp && ! pill
+        ? std::clamp (static_cast<float> (face.labelX) - local.x - labelPad, 1.0f, defaultIndicatorWidth)
+        : defaultIndicatorWidth;
     // The full face's sidechain badge takes the header's right end.
     const float keyCut = ! pill && face.sidechain() && ! face.keyArea.isEmpty()
         ? std::max (0.0f, local.right() - static_cast<float> (face.keyArea.x)) : 0.0f;
@@ -512,7 +516,8 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
     const Box indicatorRow = stacked ? Box { indicatorArea.x, indicatorArea.y, indicatorArea.w, kStackedHeader } : indicatorArea;
     float size = std::clamp (std::min (indicatorRow.w - 8.0f, indicatorRow.h - 6.0f), 5.0f, 9.0f);
     if (stacked) size = std::min (size, std::max (1.0f, indicatorRow.w - 2.0f));
-    const float cx = indicatorRow.centreX(), cy = indicatorRow.centreY();
+    const float cx = indicatorRow.centreX() + (defaultIndicatorWidth - indicatorWidth) * 0.5f;
+    const float cy = indicatorRow.centreY();
     pen.disc (cx, cy, size * 0.5f + 1.0f, rgba (0xff09090b));
     if (face.enabled)
     {
@@ -526,7 +531,7 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
         ctx.dl->AddCircle (pen.at (cx, cy), pen.s (size * 0.5f - 0.5f), rgba (0xff66666e), 16, pen.s (1.0f));
     }
 
-    auto labelSpace = editorArea.reduced (stacked ? 1.5f : 3.0f, 0.0f);
+    auto labelSpace = editorArea.reduced (labelPad, 0.0f);
     if (stacked)
     {
         labelSpace.h = kStackedHeader;

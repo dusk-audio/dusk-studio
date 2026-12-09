@@ -576,9 +576,8 @@ BusLayout layoutBus (const BusLayoutInput& in)
 
 namespace
 {
-constexpr int kTapeBodyHeight = 123;
-constexpr int kMinTapeBodyHeight = 115;
-constexpr int kTapeTypeRowHeight = 20;
+constexpr int kTapeBodyHeight = 139;
+constexpr int kMinTapeBodyHeight = 135;
 constexpr int kTapeSettingsRowHeight = 31;
 constexpr int kTapeHeaderHeight = 24;
 
@@ -587,10 +586,10 @@ void layoutTapeControls (MasterLayout& out)
     auto body = Rect { 0, 0, out.tapeControls.w, out.tapeControls.h }.reduced (8, 3);
     auto settings = body.removeFromBottom (kTapeSettingsRowHeight);
     const int deficit = kTapeBodyHeight - out.tapeControls.h;
-    auto meters = body.removeFromTop (37 - deficit);
-    const int width = (meters.w - 6) / 2;
+    auto meters = body.removeFromTop (53 - deficit).expanded (4, 0);
+    const int width = (meters.w - 4) / 2;
     out.tapeVuL = meters.removeFromLeft (width);
-    meters.removeFromLeft (6);
+    meters.removeFromLeft (4);
     out.tapeVuR = meters;
     body.removeFromTop (3);
     const int dialWidth = body.w / 3;
@@ -603,13 +602,11 @@ void layoutTapeControls (MasterLayout& out)
     layoutGain (body.removeFromLeft (dialWidth), out.tapeBias);
     layoutGain (body, out.tapeOutput);
 
-    static constexpr int kLinkWidth = 24;
-    const int speedWidth = std::min (84, (settings.w - kLinkWidth) * 3 / 5);
-    auto speed = settings.removeFromLeft (speedWidth);
-    auto link = settings.removeFromLeft (kLinkWidth).reduced (1, 0);
+    auto speed = settings.removeFromLeft (dialWidth);
+    auto link = settings.removeFromLeft (dialWidth);
     out.tapeSpeed.label = speed.removeFromTop (11);
-    out.tapeSpeed.knob = speed;
-    out.tapeLink = link.removeFromBottom (speed.h);
+    out.tapeSpeed.knob = speed.withSizeKeepingCentre (std::min (44, speed.w), speed.h);
+    out.tapeLink = link.removeFromBottom (speed.h).withSizeKeepingCentre (std::min (22, link.w), speed.h);
     out.tapeAutoBias = settings.reduced (1, 0).removeFromBottom (speed.h);
 }
 } // namespace
@@ -682,7 +679,6 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
 
     const auto tapeRow = area.removeFromTop (in.compact ? 20 : kTapeHeaderHeight);
     const bool hasTapeControls = ! in.compact && in.hasTapeControls;
-    const auto typeRow = hasTapeControls ? area.removeFromTop (kTapeTypeRowHeight) : Rect {};
     // Leave room for the fader's scale, cap and readout even just above the
     // automatic compact threshold.
     static constexpr int kMinFaderSpace = 145;
@@ -698,17 +694,15 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
     {
         out.tapeArea = tapeRow;
         auto header = tapeRow.reduced (4, 2);
-        static constexpr int kExpandWidth = 22;
+        out.tapeHeader = header;
         if (hasTapeControls)
         {
-            out.tapeExpand = header.removeFromRight (kExpandWidth).reduced (1);
-            out.tapeArea = out.tapeArea.getUnion (typeRow);
-            out.tapeTypeRow = typeRow.reduced (4, 2);
-            auto cells = out.tapeTypeRow.reduced (1, 0);
-            out.tapeSwiss = cells.removeFromLeft (cells.w / 2);
-            out.tapeAmerican = cells;
+            out.tapeExpand = header.removeFromRight (18).reduced (1);
+            const int titleEnd = headerLabelX ({ out.eqHeader, out.compHeader }) + 26;
+            out.tapeHeader = header.removeFromLeft (std::max (0, titleEnd - header.x)).withTrimmedLeft (9);
+            out.tapeSwiss = header.removeFromLeft (header.w * 2 / 5).reduced (1, 2);
+            out.tapeAmerican = header.reduced (1, 2);
         }
-        out.tapeHeader = header;
         if (out.tapeControlsShown)
         {
             out.tapeControls = area.removeFromTop (std::min (kTapeBodyHeight, availableTapeHeight));
@@ -740,8 +734,7 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
     out.faderValue = { out.fader.x, out.fader.bottom() + 6, out.fader.w, kFaderValueH };
     out.peakReadout = { out.meter.x, out.meter.bottom() + 4, compMeterCol.right() - out.meter.x, kFaderValueH };
     out.compMeter = compMeterBounds (compMeterCol, out.meter);
-    out.headerLabelX = headerLabelX ({ out.eqCompactPill, out.eqHeader, out.compCompactPill, out.compHeader,
-                                       out.tapeCompactPill, out.tapeHeader });
+    out.headerLabelX = headerLabelX ({ out.tapeCompactPill, out.tapeHeader });
     return out;
 }
 ConsoleFrames layoutConsoleFrames (const ConsoleFramesInput& input)

@@ -309,6 +309,50 @@ TEST_CASE ("MasteringChain: hot input stays finite and at/below the ceiling",
     REQUIRE (steadyPeakR <= ceiling * 1.04f);
 }
 
+TEST_CASE ("MasteringChain: limiter meters distinguish stereo input, output and held reduction", "[MasteringChain]")
+{
+    duskstudio::MasteringParams params;
+    params.limiterCeilingDb.store (-6.0f);
+    duskstudio::MasteringChain chain;
+    chain.bind (params);
+    chain.prepare (kSr, kBlock);
+
+    std::array<float, kBlock> left, right;
+    float inputPeakDb = -100.0f, outputPeak = 0.0f, deepestReduction = 0.0f;
+    const auto process = [&] (float l, float r)
+    {
+        left.fill (l);
+        right.fill (r);
+        chain.processInPlace (left.data(), right.data(), kBlock);
+        inputPeakDb = std::max ({ inputPeakDb, params.meterLimiterInputLDb.load(), params.meterLimiterInputRDb.load() });
+        outputPeak = std::max ({ outputPeak, peak (left.data(), kBlock), peak (right.data(), kBlock) });
+        deepestReduction = std::max (deepestReduction, -chain.getLimiter().getCurrentGrDb());
+    };
+    for (int block = 0; block < 24; ++block)
+        process (-2.0f, 0.5f);
+
+    REQUIRE_THAT (params.meterLimiterInputLDb.load(), WithinAbs (6.02, 0.05));
+    REQUIRE_THAT (params.meterLimiterInputRDb.load(), WithinAbs (-6.02, 0.05));
+    REQUIRE_THAT (params.meterPostMasterLDb.load(), WithinAbs (20.0 * std::log10 (peak (left.data(), kBlock)), 0.001));
+    REQUIRE_THAT (params.meterPostMasterRDb.load(), WithinAbs (20.0 * std::log10 (peak (right.data(), kBlock)), 0.001));
+    REQUIRE (deepestReduction >= 11.9f);
+
+    for (int block = 0; block < 32; ++block)
+        process (0.0f, 0.0f);
+
+    REQUIRE (params.meterLimiterInputLDb.load() < -90.0f);
+    REQUIRE (params.meterPostMasterRDb.load() < -90.0f);
+    chain.prepare (kSr, kBlock);
+    REQUIRE_THAT (params.heldLimiterInputDb.load(), WithinAbs (inputPeakDb, 0.001));
+    REQUIRE_THAT (params.heldLimiterOutputDb.load(), WithinAbs (20.0 * std::log10 (outputPeak), 0.001));
+    REQUIRE_THAT (params.heldLimiterReductionDb.load(), WithinAbs (deepestReduction, 0.001));
+
+    chain.resetLoudness();
+    REQUIRE (params.heldLimiterInputDb.load() < -90.0f);
+    REQUIRE (params.heldLimiterOutputDb.load() < -90.0f);
+    REQUIRE_THAT (params.heldLimiterReductionDb.load(), WithinAbs (0.0, 0.001));
+}
+
 TEST_CASE ("MasteringChain: phase capture observes the stereo output without changing it",
            "[MasteringChain][phase]")
 {

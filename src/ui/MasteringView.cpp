@@ -992,15 +992,13 @@ void MasteringView::updateLabels (const std::string& rejectedPick)
 bool MasteringView::loadSessionSource (AudioEngine& engine, const std::filesystem::path& source)
 {
     auto& player = engine.getMasteringPlayer();
+    bool loaded = true;
     if (source.empty())
-    {
         player.unloadFile();
-        return true;
-    }
-    if (! player.loadFile (source)) return false;
-    // The integrated reading is of the loaded mix alone, not of every mix auditioned.
+    else
+        loaded = player.loadFile (source);
     engine.getMasteringChain().resetLoudness();
-    return true;
+    return loaded;
 }
 
 bool MasteringView::loadFile (const std::filesystem::path& file)

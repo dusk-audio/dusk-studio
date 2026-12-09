@@ -408,6 +408,46 @@ TEST_CASE ("a scenario press at either end of a limiter column takes that column
     REQUIRE_THAT (params.limiterCeilingDb.load(), Catch::Matchers::WithinAbs (-12.0, 1.0e-4));
 }
 
+TEST_CASE ("the limiter peak readouts flank the faders and clear independently", "[mastering][imgui]")
+{
+    Session session;
+    auto& params = session.mastering();
+    BrickwallLimiter limiter;
+    HeadlessPanel panel;
+    panel.setSize ({ 230.0f, 340.0f });
+    auto view = imgui::makeMasteringLimiterView (params, limiter);
+    panel.frame (*view);
+    ImVec2 input, threshold, gr, ceiling, output, release;
+    REQUIRE (view->controlPointForScenario ("limiter_input_peak", input));
+    REQUIRE (view->controlPointForScenario ("limiter_drive_db", threshold));
+    REQUIRE (view->controlPointForScenario ("limiter_gr_peak", gr));
+    REQUIRE (view->controlPointForScenario ("limiter_ceiling_db", ceiling));
+    REQUIRE (view->controlPointForScenario ("limiter_output_peak", output));
+    REQUIRE (view->controlPointForScenario ("limiter_release_ms", release));
+    REQUIRE (input.x < threshold.x);
+    REQUIRE (threshold.x < gr.x);
+    REQUIRE (gr.x < ceiling.x);
+    REQUIRE (ceiling.x < output.x);
+    REQUIRE (release.y > threshold.y);
+
+    params.heldLimiterInputDb.store (2.0f);
+    params.heldLimiterOutputDb.store (-0.3f);
+    params.heldLimiterReductionDb.store (3.0f);
+    const auto clearPeak = [&] (const char* name)
+    {
+        panel.clickControl (*view, name);
+        panel.clickControl (*view, name);
+    };
+    clearPeak ("limiter_input_peak");
+    REQUIRE (params.heldLimiterInputDb.load() < -90.0f);
+    REQUIRE_THAT (params.heldLimiterOutputDb.load(), Catch::Matchers::WithinAbs (-0.3, 0.001));
+    REQUIRE_THAT (params.heldLimiterReductionDb.load(), Catch::Matchers::WithinAbs (3.0, 0.001));
+    clearPeak ("limiter_gr_peak");
+    clearPeak ("limiter_output_peak");
+    REQUIRE (params.heldLimiterOutputDb.load() < -90.0f);
+    REQUIRE_THAT (params.heldLimiterReductionDb.load(), Catch::Matchers::WithinAbs (0.0, 0.001));
+}
+
 TEST_CASE ("the mastering Phase view preserves parameters and held analysis across recreation", "[mastering][phase][imgui]")
 {
     MasteringPhaseParams params;
