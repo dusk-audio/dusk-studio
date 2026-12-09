@@ -1060,6 +1060,9 @@ std::optional<ScenarioResult> runMidiMergeLoops (GuiHost& host, ScenarioContext&
     auto& track = session.track (0);
     const bool originalMonitor = track.inputMonitor.load();
     ctx.keep (track.inputMonitor);
+    ctx.cleanup (host.preserveKeyboardFocus());
+    ctx.cleanup ([&host, trackIndex = host.tapeSelectedTrack(), stripIndex = host.consoleFocusedStrip()]
+                 { host.restoreTrackFocus (trackIndex, stripIndex); });
     auto* strip = host.strip (0);
     if (! ctx.expect (strip != nullptr, "the MIDI Merge track has no strip")) return ctx.verdict();
     bool hasProbe = false;
@@ -1130,15 +1133,22 @@ std::optional<ScenarioResult> runMidiMergeLoops (GuiHost& host, ScenarioContext&
         }
         if (passes > 0) ctx.expect (region.lengthInTicks >= 3840, "MIDI Merge did not grow the seed region");
     };
+    const auto canClickIn = [&host]
+    {
+        const int console = host.panelShown ("console");
+        return ! host.pianoNativeWindowOpen() && host.consoleCover() <= 0.0f
+            && (console < 0 || (console == 1 && ! host.consoleControlPoint ("track.0.monitor").empty()
+                               && host.panelFrames ("console").value_or (0) >= 2));
+    };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 0, [strip] { strip->clickMonitor(); } });
-    steps->push_back ({ 700, [&track, strip]
-    { if (! track.inputMonitor.load()) strip->clickMonitor(); } });
+    steps->push_back ({ 0, [&track, strip]
+    { if (! track.inputMonitor.load()) strip->clickMonitor(); }, canClickIn,
+        "the recording console did not show IN", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&ctx, &host, &session]
     {
         ctx.expect (! session.midiMergeEnabled.load(), "MIDI Merge did not start off");
         ctx.expect (host.clickMidiMerge(), "the MIDI Merge toggle is unavailable");
-    } });
+    }, [&track] { return track.inputMonitor.load(); }, "IN did not turn on before recording", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&ctx, &host, &session]
     {
         ctx.expect (session.midiMergeEnabled.load(), "the MIDI Merge toggle did not enable merging");
@@ -1150,7 +1160,15 @@ std::optional<ScenarioResult> runMidiMergeLoops (GuiHost& host, ScenarioContext&
         const int ordinal = index + 1;
         const int pitch = std::array<int, 3> { 64, 67, 69 }[(std::size_t) index];
         if (index > 0)
-            steps->push_back ({ 0, [strip] { strip->clickMonitor(); } });
+        {
+            steps->push_back ({ 0, [&host] { host.closeRegionEditors(); } });
+            steps->push_back ({ 0, [strip] { strip->clickMonitor(); }, canClickIn,
+                "closing the piano roll did not expose IN", {}, kSettleBoundMs });
+            steps->push_back ({ 0, [&host, &ctx]
+            { ctx.expect (host.openRegionEditor (0, 0, true), "the piano roll did not reopen during recording"); },
+                [&track, index] { return track.inputMonitor.load() == (index != 1); },
+                "IN did not change on the recording console", {}, kSettleBoundMs });
+        }
         steps->push_back ({ 100, [&ctx, &engine, &transport, &host, &track, send, ordinal, pitch, index]
         {
             ctx.expect (transport.isRecording(), "loop passes stopped the transport");
@@ -1213,8 +1231,10 @@ std::optional<ScenarioResult> runMidiMergeLoops (GuiHost& host, ScenarioContext&
             check (restored);
         }
     } });
+    steps->push_back ({ 0, [&host] { host.closeRegionEditors(); } });
     steps->push_back ({ 0, [&track, strip, originalMonitor]
-    { if (track.inputMonitor.load() != originalMonitor) strip->clickMonitor(); } });
+    { if (track.inputMonitor.load() != originalMonitor) strip->clickMonitor(); }, canClickIn,
+        "the recording console did not return after closing the piano roll", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, [&track, originalMonitor]
     { return track.inputMonitor.load() == originalMonitor; }, "IN did not return to its initial state", {}, 3000 });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
@@ -2492,8 +2512,14 @@ std::optional<ScenarioResult> runMidiActivityLed (GuiHost& host, ScenarioContext
             ctx.expect (*seen == matching, matching ? "matching MIDI traffic never lit the activity LED"
                                                     : "the activity LED accepted a filtered MIDI channel");
         } });
-        steps->push_back ({ 100, [strip, &ctx]
-        { ctx.expect (! strip->midiActivityLit(), "the activity LED stayed lit after traffic stopped"); } });
+        // The LED goes dark on the second console tick after the block that carried
+        // the last event, so it waits on that rather than on a fixed delay a busy
+        // message thread can stretch past.
+        Step dark { 0, [] {} };
+        dark.until = [strip] { return ! strip->midiActivityLit(); };
+        dark.timeout = "the activity LED stayed lit after traffic stopped";
+        dark.boundMs = 1000;
+        steps->push_back (std::move (dark));
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

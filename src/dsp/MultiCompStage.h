@@ -11,7 +11,7 @@
 
 namespace duskstudio
 {
-namespace builtin { class DafPlugin; }
+namespace builtin { class DafPlugin; struct MultiComp2HostButton; }
 
 // One compressor of the mixer: Multi-Comp 2 run in process as one of Dusk's own
 // DAF plug-ins, in the mode its kind plays. The session's CompParams hold the
@@ -30,18 +30,30 @@ public:
     // channels is the layout the plug-in runs: 1 (mono) or 2 (stereo). The
     // plug-in keeps its own Oversampling, 2x, whatever the engine's factor:
     // its reference parity was established there. Latency is resolved here, so
-    // latencySamples() is correct once this returns.
+    // latencySamples() is correct once this returns. A Strip or Bus stage also
+    // declares the plug-in's stereo external key, which processKeyed feeds.
     void prepare (double sampleRate, int blockSize, int channels);
 
     // The delay the stage adds while it runs, in every mode.
     int latencySamples() const noexcept;
 
     // The mode is stripMode clamped to 0..2 on a Strip and the kind's own on
-    // the others; the plug-in's bypass is !enabled.
-    void pushParameters (const CompParams& comp, bool enabled, int stripMode) noexcept;
+    // the others; the plug-in's bypass is !enabled and its SC Listen, which
+    // plays what its detector hears in place of the programme, is listen.
+    void pushParameters (const CompParams& comp, bool enabled, int stripMode,
+                         bool listen = false) noexcept;
 
     // In place. R is null on a mono layout and required on a stereo one.
     void process (float* L, float* R, int numSamples) noexcept override;
+
+    // The same with the detector keyed from keyL / keyR, sample for sample
+    // with L and R; keyR is null for a mono key, which keys both detector
+    // inputs. A stereo key keys a mono layout by its mid, as the plug-in
+    // takes one. The plug-in's External Sidechain is switched on for a block
+    // fed a key and off for one that is not, so process() keys it from its
+    // own input again. A Multiband stage takes no key.
+    void processKeyed (float* L, float* R, const float* keyL, const float* keyR,
+                       int numSamples) noexcept override;
 
     // Back to the rest the plug-in's activation leaves, every delay, filter
     // and envelope included, keeping its parameters; its next block runs as
@@ -66,7 +78,10 @@ public:
     // Whether pushParameters would send the plug-in anything: a setting that
     // moved since it last took them, which it takes in over a ramp or, for a
     // mode, a duck that mutes it for a few milliseconds. Audio thread.
-    bool settingsMoved (const CompParams& comp, int stripMode) const noexcept;
+    bool settingsMoved (const CompParams& comp, int stripMode, bool listen = false) const noexcept;
+
+    // Whether the last block it ran took an external key. Audio thread.
+    bool keyedLastBlock() const noexcept;
 
     // Where the Bus mode's FADE stands, 0 (none) to 1 (faded out), and
     // whether it is still on its way to the end `fadeOn` points it at. The
@@ -84,6 +99,10 @@ public:
 
     // The plug-in, for building its editor. Message thread.
     builtin::DafPlugin& plugin() noexcept;
+
+    // The button the plug-in's editor adds to its mode row, or none for a null
+    // button (builtin::setMultiComp2HostButton). Message thread.
+    void setEditorButton (const builtin::MultiComp2HostButton* button) noexcept;
 
     // What Multi-Comp 2 prints for a value, in the host domain, of one of the
     // kind's parameters: the plug-in's own text where it has some, otherwise

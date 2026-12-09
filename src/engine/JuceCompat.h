@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "JuceLv2TempFolders.h"
 #include "PluginSearchPaths.h"
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace duskstudio::juce_compat
@@ -98,41 +100,6 @@ void copyMidiInOrder (const Source& source, Buffer& destination)
         fill.add (meta.data, meta.numBytes, meta.samplePosition);
 }
 
-// One-call shim hiding the AudioPluginFormatManager::addDefaultFormats
-// vs the wayland fork's free addDefaultFormatsToManager() split.
-// DUSKSTUDIO_JUCE_HAS_FREE_ADD_FORMATS is set by CMake at configure time
-// (CMakeLists.txt scans the JUCE source for the free function symbol)
-// so this picks the right API for any combination of platform + JUCE
-// version. No __linux__ branch at the call site.
-//
-// Why CMake-time detection over SFINAE: the plugdata-team fork marks
-// the member `= delete`, which passes SFINAE then fails at the call
-// site. The upstream JUCE lacks the free function entirely, so
-// `decltype(addDefaultFormatsToManager(...))` fails lookup at
-// template definition time rather than substitution - also unusable
-// for SFINAE. CMake-time text scan is the only clean cross-shape
-// detection.
-inline void addDefaultFormats (juce::AudioPluginFormatManager& fm)
-{
-   #if DUSKSTUDIO_JUCE_HAS_FREE_ADD_FORMATS
-    // The fork's LV2 format rebuilds its class table itself, and only when its
-    // first search found no specifications: a rebuild re-creates every class the
-    // table holds, and the system lilv 0.24.12 its format runs leaks each duplicate.
-    juce::addDefaultFormatsToManager (fm);
-   #else
-    fm.addDefaultFormats();
-    for (auto* format : fm.getFormats())
-        if (format != nullptr && format->getName() == "LV2")
-        {
-            // JUCE loads embedded LV2 specifications after its initial class table.
-            // Its constructor already loaded the default folders, and searching
-            // them again reloads every bundle; an empty search only rebuilds
-            // the table.
-            format->searchPathsForPlugins ({}, true, false);
-        }
-   #endif
-}
-
 // JUCE's VST3 and LV2 hosts cache a host-side parameter change and write it into
 // the plug-in only inside the next process call, so state read before that call
 // lacks it. Its AudioUnit host sets the parameter on the unit at once.
@@ -197,8 +164,28 @@ inline std::vector<std::string> bundleIdentifiers (const pluginpaths::Roots& bun
     return identifiers;
 }
 
+enum class Lv2Specs { none, mayCreate };
+
 class FormatManager : public juce::AudioPluginFormatManager
 {
+public:
+    // Adds formats through `build` and records as this process's the LV2 temp
+    // folder the build leaves. The records go before the formats do, as members
+    // of this class go before its base.
+    template <typename Build>
+    void buildFormats (Lv2Specs specs, Build&& build)
+    {
+        if (specs == Lv2Specs::none)
+        {
+            build();
+            return;
+        }
+        auto owned = lv2temp::buildOwned (lv2temp::juceTempDirectory(), std::forward<Build> (build));
+        if (owned.owns()) lv2TempFolders.push_back (std::move (owned));
+    }
+
+private:
+    std::vector<lv2temp::OwnedFolder> lv2TempFolders;
     struct PrimedRoots
     {
         pluginpaths::Roots roots;
@@ -214,21 +201,67 @@ class FormatManager : public juce::AudioPluginFormatManager
     friend void restoreCustomLv2Bundles (FormatManager&, pluginpaths::Roots);
 };
 
+// One-call shim hiding the AudioPluginFormatManager::addDefaultFormats
+// vs the wayland fork's free addDefaultFormatsToManager() split.
+// DUSKSTUDIO_JUCE_HAS_FREE_ADD_FORMATS is set by CMake at configure time
+// (CMakeLists.txt scans the JUCE source for the free function symbol)
+// so this picks the right API for any combination of platform + JUCE
+// version. No __linux__ branch at the call site.
+//
+// Why CMake-time detection over SFINAE: the plugdata-team fork marks
+// the member `= delete`, which passes SFINAE then fails at the call
+// site. The upstream JUCE lacks the free function entirely, so
+// `decltype(addDefaultFormatsToManager(...))` fails lookup at
+// template definition time rather than substitution - also unusable
+// for SFINAE. CMake-time text scan is the only clean cross-shape
+// detection.
+inline void addDefaultFormats (FormatManager& fm)
+{
+   #if JUCE_PLUGINHOST_LV2
+    static constexpr auto lv2Specs = Lv2Specs::mayCreate;
+   #else
+    static constexpr auto lv2Specs = Lv2Specs::none;
+   #endif
+    fm.buildFormats (lv2Specs, [&fm]
+    {
+       #if DUSKSTUDIO_JUCE_HAS_FREE_ADD_FORMATS
+        // The fork's LV2 format rebuilds its class table itself, and only when its
+        // first search found no specifications: a rebuild re-creates every class the
+        // table holds, and the system lilv 0.24.12 its format runs leaks each duplicate.
+        juce::addDefaultFormatsToManager (fm);
+       #else
+        fm.addDefaultFormats();
+        for (auto* format : fm.getFormats())
+            if (format != nullptr && format->getName() == "LV2")
+            {
+                // JUCE loads embedded LV2 specifications after its initial class table.
+                // Its constructor already loaded the default folders, and searching
+                // them again reloads every bundle; an empty search only rebuilds
+                // the table.
+                format->searchPathsForPlugins ({}, true, false);
+            }
+       #endif
+    });
+}
+
 // Adds one format, for a child that needs only that one: building the LV2
 // format loads every installed LV2 bundle and writes JUCE's embedded LV2
 // specifications to a folder in the temp folder. The fork's manager takes a
 // unique_ptr, upstream's a raw pointer it then owns.
 template <typename Format>
-void addFormat (FormatManager& manager)
+void addFormat (FormatManager& manager, Lv2Specs specs)
 {
-   #if DUSKSTUDIO_JUCE_HAS_FREE_ADD_FORMATS
-    manager.addFormat (std::make_unique<Format>());
-   #else
-    auto* format = new Format();
-    manager.addFormat (format);
-    // As in addDefaultFormats: an empty search rebuilds the LV2 class table.
-    if (format->getName() == "LV2") format->searchPathsForPlugins ({}, true, false);
-   #endif
+    manager.buildFormats (specs, [&manager]
+    {
+       #if DUSKSTUDIO_JUCE_HAS_FREE_ADD_FORMATS
+        manager.addFormat (std::make_unique<Format>());
+       #else
+        auto* format = new Format();
+        manager.addFormat (format);
+        // As in addDefaultFormats: an empty search rebuilds the LV2 class table.
+        if (format->getName() == "LV2") format->searchPathsForPlugins ({}, true, false);
+       #endif
+    });
 }
 
 // False when cancelled or when the folder walk hit an error. Neither records

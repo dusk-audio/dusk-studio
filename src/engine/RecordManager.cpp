@@ -672,7 +672,7 @@ void RecordManager::beginMidiJournals (midirecovery::Journal& journal, const std
         if (midiCaptures[(size_t) track])
         {
             midiJournalHandles[(size_t) track] = journal.begin ({ folder, made, track + 1,
-                session.track (track).nameUtf8(), timing, midiCaptureTimelineStart(),
+                session.track (track).name, timing, midiCaptureTimelineStart(),
                 loopPlan.enabled ? loopPlan.captureEndSample - loopPlan.captureStartSample : 0 });
             if (midiJournalHandles[(size_t) track].id == 0)
                 std::fprintf (stderr, "[Dusk Studio/RecordManager] track %d: live MIDI recovery could not start.\n", track + 1);

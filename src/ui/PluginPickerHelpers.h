@@ -1,9 +1,11 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "PluginPickerModel.h"
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace duskstudio
 {
@@ -18,34 +20,14 @@ class PluginSlot;
 // code.
 namespace pluginpicker
 {
-// Filter applied to the installed-plugin list before the picker is
-// shown. Effect slots (channel strip in Mono/Stereo mode, aux send-FX
-// slots) want Effects only - instrument plugins need MIDI input to
-// produce sound and render as no-op or unstable when loaded as audio
-// inserts. Instrument slots (channel strip in MIDI mode) want
-// Instruments only.
-enum class PluginKind { Effects, Instruments };
-
-// Open a popup menu of installed plugins anchored on `target`. On selection:
-//   - 1..N -> resolves to cached descriptors and loads the selected plugin.
-//   - "Scan plugins" -> runs the synchronous scan + reopens the picker.
-//   - "Browse for file..." -> opens the in-window DuskFileBrowser.
-// `onChange` runs on every successful change to the slot.
-//
-// `kind` filters the visible list: Effects hides instruments,
-// Instruments hides effects. The Browse-for-file path is unfiltered -
-// if the user explicitly browses to a file we trust their choice.
-//
-// `screenPosition` overrides the menu anchor. Pass the cursor's screen
-// position when `target` is a large click-target (full-slot placeholder)
-// so the menu appears at the click rather than at the component's
-// top-left. Default {-1,-1} means "use target component bounds".
-// `onPickHardwareInsert`, when set, adds a top-of-menu "External
-// Hardware Insert..." item. Selection invokes the callback - the caller
-// is expected to flip the strip's insertMode to Hardware and open the
-// HardwareInsertEditor modal. Empty/null callback hides the menu entry
-// (preserves the existing menu shape for surfaces that don't support
-// hardware inserts).
+// Opens the plug-in picker over the window holding `target`, a native panel listing
+// the installed plug-ins of `kind`. A picked row loads into the slot, Scan plugins
+// scans and reopens the picker, and Browse file... opens the in-window file browser,
+// whose pick is not filtered by kind beyond the load-time check. `onChange` runs on
+// every successful change to the slot. `screenPosition` is unused: the picker is
+// centred over the window.
+// `onPickHardwareInsert`, when set, adds the Hardware Insert button, which hands the
+// slot to the caller to switch to a hardware insert.
 // `onPickNativeClap`, when set, MERGES native-CLAP plugins (PluginManager's CLAP
 // scan) into the list tagged "(CLAP)" and routes a CLAP selection here (the .clap
 // bundle path) instead of the JUCE loader. Used by every surface with a native CLAP
@@ -59,7 +41,7 @@ enum class PluginKind { Effects, Instruments };
 // paths), hides the JUCE-format "VST3" effect rows, and routes selection here.
 // `onPickNativeAu` is the macOS AU twin: merges registry rows, hides JUCE AU
 // duplicates, and routes the stable component identifier here.
-// `onPickSoundfont`, when set, adds the "Soundfont" button to an instrument
+// `onPickSoundfont`, when set, adds the "Load Soundfont" button to an instrument
 // picker and hands the chosen .sfz / .sf2 to the caller's multisample rung.
 // `onPickBuiltin` routes the built-in suite. Its rows come from the compiled-in
 // registry rather than a scan and always appear (there is nothing to install),
@@ -114,6 +96,20 @@ void runScanModal (PluginManager& manager, juce::Component* parent = nullptr,
 // Message-thread shutdown only: cancel and join before destroying the manager.
 void closeForShutdown();
 
+// Closes the picker, if one is up.
+void closePicker();
+// The picker up on screen, or null.
+const Model* shownPickerForScenario();
+// A control of the picker up on screen, as Model::controlArea names it, as a point in
+// the main window; empty while there is none.
+std::vector<int> pickerPointForScenario (const std::string& control);
+// A picker over the main window on `rows`, with no slot behind it: a pick or any
+// action only closes it. For a scenario that needs rows the machine has not scanned,
+// and for the manual's figure. False, with nothing left up, when it could not open.
+bool openStandInPicker (std::vector<PluginDescriptor> rows);
+// Writes the picker's next frame to `path`.
+bool capturePickerFrame (const std::string& path);
+
 // Open the in-window DuskFileBrowser to pick a plugin file (.vst3 / .so /
 // .lv2), loading on selection. `onChange` runs on successful load. `expectedKind`
 // gates the load: if the picked plugin's effect/instrument flag doesn't
@@ -123,9 +119,13 @@ void closeForShutdown();
 // `parentForLifetime` is a SafePointer to the UI component hosting the
 // browser. The async callback captures it and bails if the parent is
 // destroyed while the dialog is still open (user switches stages, quits).
+//
+// `onPickNativeVst3Row`, when set, takes a picked .vst3 instead of `slot`: the
+// file's class of the expected kind goes to it as a native picker row would.
 void openFileChooser (PluginSlot& slot,
                        std::function<void()> onChange,
                        juce::Component::SafePointer<juce::Component> parentForLifetime,
-                       PluginKind expectedKind = PluginKind::Effects);
+                       PluginKind expectedKind = PluginKind::Effects,
+                       std::function<void (const PluginDescriptor&)> onPickNativeVst3Row = {});
 }
 } // namespace duskstudio

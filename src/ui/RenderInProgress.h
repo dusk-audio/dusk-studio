@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <vector>
+
 namespace duskstudio
 {
 // A modal body whose render runs on a worker thread that owns the transport
@@ -19,5 +22,32 @@ struct RenderInProgress
     virtual void cancelRender() = 0;
     // Fills "finish or cancel the <name> first" when something is refused.
     virtual const char* renderName() const = 0;
+};
+
+// The renders run from a dialog outside the shell's modal stack, such as the
+// console's freeze panel, so the paths that look for renders there find these too.
+// Message thread only.
+inline std::vector<RenderInProgress*>& hostedRenders()
+{
+    // Leaked on purpose, as the modal stack is: a host may unregister during static teardown.
+    static auto* renders = new std::vector<RenderInProgress*>();
+    return *renders;
+}
+
+// Lists a render in hostedRenders for as long as it lives.
+class HostedRender final
+{
+public:
+    explicit HostedRender (RenderInProgress& render) : listed (&render) { hostedRenders().push_back (listed); }
+    ~HostedRender()
+    {
+        auto& renders = hostedRenders();
+        renders.erase (std::remove (renders.begin(), renders.end(), listed), renders.end());
+    }
+    HostedRender (const HostedRender&) = delete;
+    HostedRender& operator= (const HostedRender&) = delete;
+
+private:
+    RenderInProgress* listed;
 };
 } // namespace duskstudio

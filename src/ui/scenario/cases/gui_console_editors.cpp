@@ -1,0 +1,491 @@
+#include "../GuiScenarioSupport.h"
+#include "../../../session/SessionSerializer.h"
+#include "../../../session/TrackMove.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace duskstudio::scenario::gui
+{
+namespace
+{
+using console::EditorKind;
+using console::EditorRef;
+
+constexpr const char* kUnit = "dusk.builtin.utility";
+constexpr int kBus = 1;
+constexpr int kStays = 5;
+// The shell's dim floor, which every editor's dim keeps to.
+constexpr float kEditorDim = 0.82f;
+
+// Puts Utility in track 1's insert; the cleanup closes whatever editor the case
+// left up and takes the unit out again.
+std::optional<ScenarioResult> beginConsoleEditorCase (GuiHost& host, ScenarioContext& ctx)
+{
+    if (! host.canEmbedPluginEditors() || ! host.modalStackEmpty() || host.startupDialogOpen()
+        || ! ctx.engine().getTransport().isStopped())
+        return ScenarioResult::skip ("requires an embeddable window with no modal and the transport stopped");
+    auto& engine = ctx.engine();
+    auto& strip = engine.getChannelStrip (kStripIndex);
+    if (strip.isBuiltinLoaded() || strip.getPluginSlot().isLoaded())
+        return ScenarioResult::skip ("requires an empty insert on track 1");
+
+    keepCarriedInsert (ctx, ctx.session().track (kStripIndex));
+    std::string error;
+    engine.suspendProcessing();
+    const bool loaded = strip.loadBuiltin (kUnit, error);
+    engine.resumeProcessing();
+    if (! loaded) return ScenarioResult::fail ("could not load Utility: " + error);
+    ctx.cleanup ([&host, &engine, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    {
+        drainModals (host);
+        host.closeStripModuleEditors (kStripIndex);
+        host.restoreTrackFocus (tapeTrack, focused);
+        auto& slot = engine.getChannelStrip (kStripIndex);
+        engine.suspendProcessing();
+        slot.unloadBuiltin();
+        engine.resumeProcessing();
+    });
+    return std::nullopt;
+}
+
+bool consoleUp (GuiHost& host)
+{
+    return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0;
+}
+
+std::string named (EditorRef editor)
+{
+    static const std::array<const char*, 10> names { "the channel EQ", "the channel COMP", "the unit editor",
+                                                     "the SFZ Manager", "the bus COMP", "the bus EQ",
+                                                     "the master Tube EQ", "the master COMP", "the master TAPE",
+                                                     "the AUX sends panel" };
+    return names[(size_t) editor.kind];
+}
+
+// Swaps tracks 1 and 2, which the second call puts back.
+bool swapFirstTracks (AudioEngine& engine)
+{
+    std::array<int, Session::kNumTracks> newToOld {};
+    for (int t = 0; t < Session::kNumTracks; ++t) newToOld[(size_t) t] = t;
+    std::swap (newToOld[0], newToOld[1]);
+    const auto plan = trackMoveFromNewToOld (newToOld);
+    return plan && engine.moveTracks (*plan);
+}
+
+// Every editor the native console opens comes up over it while it stays up and
+// dims itself, and goes on Escape, on a press on the console, on a modal, on a
+// track move that takes its strip and on a new session; one on a strip that stays
+// put survives the move.
+std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    const auto originalDir = currentSessionDirectory (session);
+    const auto restore = ctx.tempDir() / "restore.json";
+    if (! SessionSerializer::save (session, restore)) return ScenarioResult::fail ("could not save the session");
+    if (auto early = beginConsoleEditorCase (host, ctx)) return early;
+    ctx.cleanup ([&session, originalDir] { applySessionDirectory (session, originalDir); });
+    ctx.cleanup ([&engine] { engine.getUndoManager().clearUndoHistory(); });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto open = [&host] (EditorRef editor) { return [&host, editor] { return host.consoleEditorOpen (editor); }; };
+    const auto closed = [&host] (EditorRef editor)
+    { return [&host, editor] { return ! host.consoleEditorOpen (editor) && host.panelShown ("console") == 1; }; };
+    const auto expectCovered = [&host, &ctx] (EditorRef editor)
+    {
+        ctx.expect (host.panelShown ("console") == 1, "the console stepped aside for " + named (editor));
+        ctx.expect (host.consoleCover() >= kEditorDim - 1.0e-3f, "the console did not dim under " + named (editor));
+    };
+
+    steps->push_back ({ 0, [] {}, [&host] { return consoleUp (host); }, "the native console never opened and drew" });
+
+    const std::vector<EditorRef> byEscape { { EditorKind::channelEq, kStripIndex }, { EditorKind::channelComp, kStripIndex },
+                                            { EditorKind::busComp, kBus }, { EditorKind::busEq, kBus },
+                                            { EditorKind::masterEq, 0 },
+                                            { EditorKind::masterComp, 0 }, { EditorKind::masterTape, 0 } };
+    for (const auto editor : byEscape)
+    {
+        steps->push_back ({ 100, [&host, editor] { host.toggleConsoleEditor (editor); }, [&host] { return consoleUp (host); },
+                            "the console did not come back" });
+        steps->push_back ({ 100, [&host, &ctx, editor, expectCovered]
+        {
+            expectCovered (editor);
+            ctx.expect (host.pressPeerKey ("escape"), "the window did not handle Escape");
+        }, open (editor), named (editor) + " did not open from the console" });
+        steps->push_back ({ 0, [] {}, closed (editor), "Escape did not close " + named (editor) });
+    }
+
+    // The insert slot's own click, and a press on the console beside the editor.
+    const EditorRef unit { EditorKind::channelUnit, kStripIndex };
+    steps->push_back ({ 100, [&host, &ctx]
+    { ctx.expect (host.panelClick ("console", "track.0.insert"), "the console has no insert on track 1"); } });
+    steps->push_back ({ 100, [&host, &ctx, unit, expectCovered]
+    {
+        expectCovered (unit);
+        ctx.expect (host.panelClick ("console", "bus:3"), "the console did not take a press on bus 4");
+    }, open (unit), "a click on the insert did not open the unit's editor" });
+    steps->push_back ({ 0, [] {}, closed (unit), "a press on the console did not close the unit's editor" });
+
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    const EditorRef library { EditorKind::sfzLibrary, kStripIndex };
+    steps->push_back ({ 100, [&host, library] { host.toggleConsoleEditor (library); } });
+    steps->push_back ({ 100, [&host, &ctx, library, expectCovered]
+    {
+        expectCovered (library);
+        ctx.expect (host.panelClick ("console", "bus:3"), "the console did not take a press on bus 4");
+    }, open (library), "the SFZ Manager did not open from the console" });
+    steps->push_back ({ 0, [] {}, closed (library), "a press on the console did not close the SFZ Manager" });
+   #endif
+
+    const EditorRef comp { EditorKind::channelComp, kStripIndex };
+    const EditorRef tape { EditorKind::masterTape, 0 };
+    steps->push_back ({ 100, [&host, comp] { host.toggleConsoleEditor (comp); } });
+    steps->push_back ({ 100, [&host, tape] { host.toggleConsoleEditor (tape); }, open (comp), "the COMP editor did not open" });
+    steps->push_back ({ 100, [&host] { host.raiseAlert ("Audio device lost", "The audio device went away."); },
+                        [&host, comp, tape] { return host.consoleEditorOpen (tape) && ! host.consoleEditorOpen (comp); },
+                        "opening the TAPE editor did not close the COMP editor" });
+    steps->push_back ({ 100, [&host] { dismissAlert (host); }, [&host, tape]
+    { return ! host.consoleEditorOpen (tape) && host.modalText().rfind ("Audio device lost", 0) == 0; },
+       "the alert opened with the TAPE editor still up" });
+
+    const EditorRef moving { EditorKind::channelComp, 1 };
+    const EditorRef staying { EditorKind::channelComp, kStays };
+    steps->push_back ({ 100, [&host, moving] { host.toggleConsoleEditor (moving); },
+                        [&host] { return host.modalStackEmpty() && consoleUp (host); }, "the alert did not close" });
+    steps->push_back ({ 100, [&ctx, &engine] { ctx.expect (swapFirstTracks (engine), "tracks 1 and 2 did not swap"); },
+                        open (moving), "the COMP editor on track 2 did not open" });
+    steps->push_back ({ 100, [&ctx, &engine, &host, staying]
+    {
+        ctx.expect (swapFirstTracks (engine), "tracks 1 and 2 did not swap back");
+        host.toggleConsoleEditor (staying);
+    }, [&host, moving] { return ! host.consoleEditorOpen (moving); }, "the move left the COMP editor on track 2 up" });
+    steps->push_back ({ 100, [&ctx, &engine] { ctx.expect (swapFirstTracks (engine), "tracks 1 and 2 did not swap"); },
+                        open (staying), "the COMP editor on track 6 did not open" });
+    steps->push_back ({ 300, [&ctx, &engine, &host, staying, tape]
+    {
+        ctx.expect (host.consoleEditorOpen (staying), "a move of tracks 1 and 2 closed the editor on track 6");
+        ctx.expect (swapFirstTracks (engine), "tracks 1 and 2 did not swap back");
+        host.toggleConsoleEditor (tape);
+    } });
+
+    steps->push_back ({ 100, [&host, &ctx, restore] { ctx.expect (host.openSession (restore), "the saved session did not open"); },
+                        open (tape), "the TAPE editor did not open over the editor on track 6" });
+    steps->push_back ({ 0, [] {}, [&host, tape] { return ! host.consoleEditorOpen (tape) && consoleUp (host); },
+                        "opening a session left the TAPE editor up" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// An editor opened by a click on the console and dismissed by a press on the
+// console beside it, both with the window system's own pointer, which a native
+// console gets the way the user's press reaches it. Runs only with a driver sending
+// the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+std::optional<ScenarioResult> runNativeConsoleEditorRealInput (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    if (auto early = beginConsoleEditorCase (host, ctx)) return early;
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    ctx.cleanup ([&host, size]
+    {
+        if (host.fullScreen()) host.pressKey ("F11");
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Recording);
+    if (! host.fullScreen()) host.pressKey ("F11");
+
+    static constexpr int kBoundMs = 30000;
+    const EditorRef unit { EditorKind::channelUnit, kStripIndex };
+    const auto at = [&host] (std::string control) { return [&host, control] { return host.consoleControlPoint (control); }; };
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && consoleUp (host); },
+                        "the window did not go full screen with the console up", {}, kBoundMs });
+    // Under native Wayland the shell window never sees the pointer over the console's
+    // child, so the driver lines up on the transport row, which is JUCE's however far
+    // the first move lands from it.
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    }, kBoundMs);
+    pushRealInput (ctx, *steps, "click", at ("track.0.insert"), "the insert slot on track 1",
+                   [&host, unit] { return host.consoleEditorOpen (unit); }, kBoundMs);
+    steps->push_back ({ 300, [&host, &ctx]
+    {
+        ctx.expect (host.panelShown ("console") == 1, "the console stepped aside for the unit's editor");
+        ctx.expect (host.consoleCover() >= kEditorDim - 1.0e-3f, "the console did not dim under the unit's editor");
+    } });
+    pushRealInput (ctx, *steps, "click", at ("bus:3"), "bus 4 on the console, beside the editor",
+                   [&host, unit] { return ! host.consoleEditorOpen (unit) && host.panelShown ("console") == 1; }, kBoundMs);
+    steps->push_back ({ 300, [&host, &ctx]
+    { ctx.expect (host.consoleCover() < 1.0e-3f, "the console kept its dim after the editor closed"); } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+bool menuShows (const GuiHost& host, const std::string& text)
+{
+    const auto items = host.contextMenuItems();
+    return std::find (items.begin(), items.end(), text) != items.end();
+}
+
+// A session load builds the console again: the menu the old one had up goes with
+// it, and the new one stays stepped aside under an alert that was up before it
+// existed until the alert goes.
+std::optional<ScenarioResult> runNativeConsoleSessionReplace (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.canEmbedPluginEditors() || ! host.modalStackEmpty() || host.startupDialogOpen()
+        || ! ctx.engine().getTransport().isStopped())
+        return ScenarioResult::skip ("requires an embeddable window with no modal and the transport stopped");
+    auto& session = ctx.session();
+    const auto originalDir = currentSessionDirectory (session);
+    const auto restore = ctx.tempDir() / "restore.json";
+    if (! SessionSerializer::save (session, restore)) return ScenarioResult::fail ("could not save the session");
+    ctx.cleanup ([&host, &session, originalDir]
+    {
+        drainModals (host);
+        applySessionDirectory (session, originalDir);
+    });
+    ctx.cleanup ([&engine = ctx.engine()] { engine.getUndoManager().clearUndoHistory(); });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelRightClick ("console", "track.0.name"), "the console has no name on track 1");
+    }, [&host] { return consoleUp (host); }, "the native console never opened and drew" });
+
+    steps->push_back ({ 0, [&host, &ctx, restore]
+    {
+        reopenSavedSession (host, restore);
+        ctx.expect (host.contextMenuItems().empty(), "opening a session left the old console's menu up");
+    }, [&host] { return menuShows (host, "Rename track..."); }, "a right-click on track 1's name opened no menu" });
+
+    steps->push_back ({ 0, [&host] { host.raiseAlert ("Audio device lost", "The audio device went away."); },
+                        [&host] { return consoleUp (host); }, "the console did not come back after the session opened" });
+
+    steps->push_back ({ 100, [&host, &ctx, restore]
+    {
+        ctx.expect (host.panelShown ("console") != 1, "the console stayed up under the alert");
+        reopenSavedSession (host, restore);
+    }, [&host] { return host.modalText().rfind ("Audio device lost", 0) == 0; }, "the alert did not open" });
+
+    steps->push_back ({ 400, [&host, &ctx]
+    {
+        ctx.expect (host.modalText().rfind ("Audio device lost", 0) == 0, "opening the session closed the alert");
+        ctx.expect (host.panelShown ("console") != 1, "the console built under the alert drew over it");
+        dismissAlert (host);
+    } });
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty() && consoleUp (host); },
+                        "the console did not come back once the alert closed" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// A console whose window cannot open says so once and draws nothing. A resize
+// brings it back, trying at most once a second through a drag and once more after
+// the drag's last change.
+std::optional<ScenarioResult> runNativeConsoleUnavailable (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.canEmbedPluginEditors() || ! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires an embeddable window with no modal");
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4 || size[0] - 80 < size[2])
+        return ScenarioResult::skip ("requires a main window wider than its minimum");
+    ctx.cleanup ([&host, size]
+    {
+        host.failConsoleOpens (0);
+        drainModals (host);
+        host.resizeMainWindow (size[0] - 1, size[1]);
+        host.resizeMainWindow (size[0], size[1]);
+    });
+
+    struct Run
+    {
+        int attempts = 0;
+        std::chrono::steady_clock::time_point dragStart {};
+    };
+    auto run = std::make_shared<Run>();
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx, run]
+    {
+        run->attempts = host.consoleOpenAttempts();
+        ctx.expect (host.failConsoleOpens (2), "the console has no window to fail");
+    }, [&host] { return consoleUp (host); }, "the native console never opened and drew" });
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.modalText().rfind ("Console unavailable", 0) == 0; },
+                        "no alert said the console could not open" });
+
+    steps->push_back ({ 1500, [&host, &ctx, run]
+    {
+        ctx.expect (host.modalCount() == 1, "the failed open raised more than one alert");
+        ctx.expect (host.panelShown ("console") != 1, "the console drew although its window failed");
+        ctx.expect (host.consoleOpenAttempts() == run->attempts + 1, "the console tried again without a resize");
+        dismissAlert (host);
+    } });
+
+    steps->push_back ({ 400, [&host, &ctx, run]
+    {
+        ctx.expect (host.panelShown ("console") != 1, "the console drew once the alert closed, with no resize");
+        ctx.expect (host.consoleOpenAttempts() == run->attempts + 1, "the console tried again when the alert closed");
+    }, [&host] { return host.modalStackEmpty(); }, "the alert did not close" });
+
+    for (int i = 0; i < 4; ++i)
+        steps->push_back ({ i == 0 ? 0 : 150, [&host, run, size, i]
+        {
+            if (i == 0) run->dragStart = std::chrono::steady_clock::now();
+            host.resizeMainWindow (size[0] - (i % 2 == 0 ? 40 : 80), size[1]);
+        } });
+
+    steps->push_back ({ 100, [&host, &ctx, run]
+    {
+        ctx.expect (host.modalStackEmpty(), "a failed retry raised a second alert");
+        if (host.panelShown ("console") != 1)
+            ctx.expect (host.consoleOpenAttempts() == run->attempts + 2,
+                        "the drag's first second did not make exactly one attempt");
+    } });
+
+    steps->push_back ({ 0, [&host, &ctx, run]
+    {
+        ctx.expect (std::chrono::steady_clock::now() - run->dragStart >= std::chrono::milliseconds (900),
+                    "the console opened sooner than its retry interval allows");
+        ctx.expect (host.consoleOpenAttempts() == run->attempts + 3, "the console did not open on its third attempt");
+        ctx.expect (host.modalStackEmpty(), "the console opened with an alert up");
+    }, [&host] { return consoleUp (host); }, "the console did not open after the drag ended" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// A track move closes the name being typed on a strip whose track moves, so it
+// cannot land on the track that takes the slot, and the menu the console has up,
+// whose items act on a track by its slot; the shell gets the keyboard back.
+std::optional<ScenarioResult> runNativeConsoleTrackMove (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.modalStackEmpty() || host.startupDialogOpen() || ! ctx.engine().getTransport().isStopped())
+        return ScenarioResult::skip ("requires a window with no modal and the transport stopped");
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    ctx.cleanup ([&host, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    {
+        drainModals (host);
+        if (host.consoleCapturesKeyboard()) host.panelInput ("console", "escape");
+        host.restoreTrackFocus (tapeTrack, focused);
+    });
+    const auto names = std::make_shared<std::array<std::string, 2>> (
+        std::array<std::string, 2> { session.track (0).name, session.track (1).name });
+    const auto namesKept = [&session, names]
+    { return session.track (0).name == (*names)[0] && session.track (1).name == (*names)[1]; };
+    // Both moves run in one step, so the case never ends with the tracks swapped.
+    const auto swapAndBack = [&ctx, &engine, namesKept] (const std::string& what, std::function<bool()> closed)
+    {
+        ctx.expect (swapFirstTracks (engine), "tracks 1 and 2 did not swap");
+        ctx.expect (closed(), "the move left " + what + " up");
+        ctx.expect (swapFirstTracks (engine), "tracks 1 and 2 did not swap back");
+        ctx.expect (namesKept(), "the move changed the tracks' names");
+    };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.consoleAccessibleAction ("track.0.name", "press"), "the console refused a press on track 1's name");
+    }, [&host] { return consoleUp (host); }, "the native console never opened and drew" });
+
+    steps->push_back ({ 100, [&host, swapAndBack]
+    {
+        swapAndBack ("the name being typed on track 1", [&host] { return ! host.consoleCapturesKeyboard(); });
+    }, [&host] { return host.consoleCapturesKeyboard(); }, "a press on track 1's name did not open it for typing" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelRightClick ("console", "track.0.name"), "the console has no name on track 1");
+    }, [&host] { return ! host.panelHasKeyboard ("console"); }, "the console kept the keyboard after the move" });
+
+    steps->push_back ({ 0, [&host, swapAndBack]
+    {
+        swapAndBack ("the console's strip menu", [&host] { return host.contextMenuItems().empty(); });
+    }, [&host] { return menuShows (host, "Rename track..."); }, "a right-click on track 1's name opened no menu" });
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty() && consoleUp (host); },
+                        "the console did not come back after its menu closed" });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar nativeConsoleEditors { Scenario {
+    "gui.native_console_editors", { "gui", "console", "editors" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleEditors (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleEditorRealInput { Scenario {
+    "gui.native_console_editor_real_input", { "gui", "console", "editors" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleEditorRealInput (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleSessionReplace { Scenario {
+    "gui.native_console_session_replace", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleSessionReplace (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleUnavailable { Scenario {
+    "gui.native_console_unavailable", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleUnavailable (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleTrackMove { Scenario {
+    "gui.native_console_track_move", { "gui", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleTrackMove (host, ctx); }
+} };
+} // namespace
+} // namespace duskstudio::scenario::gui

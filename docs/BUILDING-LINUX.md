@@ -56,6 +56,28 @@ read it, or pass `-DDUSKSTUDIO_REQUIRE_PIPEWIRE=ON`,
 `-DDUSKSTUDIO_REQUIRE_NATIVE_LV2=ON` and `-DDUSKSTUDIO_REQUIRE_LAME=ON`, as CI
 and the release builds do, to make each miss a configure error.
 
+### Rust (AccessKit)
+
+AccessKit, the bridge that exposes the console to screen readers over AT-SPI,
+is written in Rust. Configure downloads its pinned source and the crates its
+`Cargo.lock` names into the build tree, and the build compiles it with cargo
+into a static library linked into the app. It needs the Rust release named in
+`RUST_TOOLCHAIN`; distribution packages are usually older, so install it with
+rustup, as your user:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+  | sh -s -- -y --profile minimal --default-toolchain none
+~/.cargo/bin/rustup toolchain install "$(cat RUST_TOOLCHAIN)" --profile minimal
+```
+
+Configure looks in `~/.cargo/bin` before `PATH` and selects that release
+through rustup; a cargo and rustc of that release or newer without rustup also
+do. Cargo runs with its own `CARGO_HOME` inside the build tree and never
+touches `~/.cargo`. Without a usable toolchain AccessKit drops out with one
+configure line; pass `-DDUSKSTUDIO_WITH_ACCESSKIT=ON`, as CI and the release
+builds do, to make that a configure error.
+
 ## Repository layout
 
 Dusk Studio expects two sibling repositories alongside its own checkout:
@@ -77,7 +99,7 @@ Stock JUCE on Linux uses X11 for top-level windows, which under GNOME / Wayland 
 
 Cross-platform Dusk Studio source compiles against either upstream JUCE or the fork; the wayland fork is required at runtime on Linux desktops. Mac dev uses upstream JUCE.
 
-`wayland-juce8` is a third-party branch head that moves under you, so the clone below is a dev convenience, not a reproducible input. CI and every release build the Dusk-owned mirror at an immutable tag instead - `dusk-audio/JUCE-wayland`, tag `dusk-wayland-v13`, rev `a98216e1c77af332045165d8415055728aee1826` ([release.yml](../.github/workflows/release.yml)). Match a release exactly by cloning that tag rather than the branch.
+`wayland-juce8` is a third-party branch head that moves under you, so the clone below is a dev convenience, not a reproducible input. CI and every release build the Dusk-owned mirror at an immutable tag instead - `dusk-audio/JUCE-wayland`, tag `dusk-wayland-v14`, rev `9812d10cd5f41b1a44ec69d643cb4ebac86b01f5` ([release.yml](../.github/workflows/release.yml)). Match a release exactly by cloning that tag rather than the branch.
 
 ### Clone everything
 
@@ -97,7 +119,7 @@ If you also keep an upstream `JUCE/` sibling for cross-OS dev, CMake prefers `JU
 
 ### The native notepad (DAF + Dear ImGui)
 
-The session notepad is Dusk Studio's first native UI window: DAF/DGL for the OpenGL surface and DAF's in-tree `widgets/` kit for the Dear ImGui layer.
+The console, the session notepad and the ported dialogs and panels are native UI: DAF/DGL for the OpenGL surface and DAF's in-tree `widgets/` kit for the Dear ImGui layer.
 
 ```bash
 cd ~/projects
@@ -107,20 +129,15 @@ git -C DAF checkout --detach "$(tr -d '[:space:]' < dusk-studio/DAF_REV)"
 
 Build against the DAF commit named in [DAF_REV](../DAF_REV), the one CI and release builds use; the checkout above assumes Dusk Studio is cloned as `dusk-studio/` next to it. When `DAF_REV` moves, check the new commit out the same way (`git -C DAF fetch` first). Configure warns, naming both commits, when the DAF checkout is at a different commit, and builds anyway. Pugl and the widget kit are vendored in the DAF checkout.
 
-Without DAF and its in-tree widgets, `DUSKSTUDIO_ENABLE_NATIVE_UI` defaults to **OFF** and configure says so once, quietly:
+The app needs DAF and its in-tree widgets, because the console is a native view. Without a DAF checkout, configure stops with an error that begins *"Dusk Studio's console needs DAF, and no DAF checkout was found"* and says how to supply one: set `-DDAF_PATH=/path/to/DAF`, clone DAF to `../DAF` as above, or initialise `external/DAF`. A checkout without `widgets/imgui/DearImGui.hpp` stops configure the same way and names the checkout. An app tree configured with `-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF` stops too: *"Dusk Studio's console is a native DAF view, so the app cannot build with -DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF."*
+
+Only a tree that builds just the tests may go without DAF. Configure it with `-DDUSKSTUDIO_BUILD_TESTS=ON`, and `DUSKSTUDIO_ENABLE_NATIVE_UI` follows whether DAF is found. With it OFF, configure says:
 
 ```text
--- Native UI: DAF / DAF widgets not found - disabled
+-- Native UI: off - this tree builds the tests; the DuskStudio target is left out of the default build
 ```
 
-The rest of the app builds and runs normally, but every native view is gone: opening the notepad reports *"Notepad unavailable: built without the native notepad UI"*, the compressor editor, the virtual keyboard and the audio settings panel say the same of themselves, and the startup dialog does not appear. Passing `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` with a checkout missing turns that into a configure error instead of a silent downgrade.
-
-That OFF is sticky, because `DUSKSTUDIO_ENABLE_NATIVE_UI` is a **cached** CMake option — the one dependency here that a later reconfigure won't pick up on its own. Configure `build-linux/` before cloning DAF and cloning it afterwards changes nothing on the next configure, and the "not found" line stops printing too, so nothing hints that the notepad is still off. Either configure into a fresh build directory or force the cache, keeping the rest of the flags from [Configure + build](#configure--build) below:
-
-```bash
-cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DDUSKSTUDIO_ENABLE_NATIVE_UI=ON
-```
+The tests then build without the native views, and the app target is left out of the default build. That OFF is a **cached** CMake option, so cloning DAF later does not turn it on. Configure a fresh tests tree, or pass `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` to that tree.
 
 #### Windowing backend
 

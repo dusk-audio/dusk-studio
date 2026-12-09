@@ -223,7 +223,8 @@ void CompStageAlign::pushAndRead (const float* L, const float* R, float* outL, f
 }
 
 void CompStageAlign::process (float* L, float* R, int numSamples, const CompStageBlock& stage,
-                              bool engaged, CompStageProcessor* compressor) noexcept
+                              bool engaged, CompStageProcessor* compressor,
+                              const float* keyL, const float* keyR) noexcept
 {
     if (numSamples <= 0 || L == nullptr) return;
 
@@ -322,7 +323,9 @@ void CompStageAlign::process (float* L, float* R, int numSamples, const CompStag
     for (int offset = 0; offset < numSamples; offset += maxBlock)
     {
         const int n = std::min (maxBlock, numSamples - offset);
-        runChunk (L + offset, R != nullptr ? R + offset : nullptr, n, offset, stage);
+        runChunk (L + offset, R != nullptr ? R + offset : nullptr, n, offset, stage,
+                  keyL != nullptr ? keyL + offset : nullptr,
+                  keyL != nullptr && keyR != nullptr ? keyR + offset : nullptr);
     }
 
     if (running != nullptr) runSamples = std::min (latency, runSamples + numSamples);
@@ -331,7 +334,14 @@ void CompStageAlign::process (float* L, float* R, int numSamples, const CompStag
     if (mixAt == 0 && ! wantsCompressor) stop();
 }
 
-void CompStageAlign::runChunk (float* L, float* R, int n, int offset, const CompStageBlock& stage) noexcept
+void CompStageAlign::runCompressor (float* L, float* R, const float* keyL, const float* keyR, int n) noexcept
+{
+    if (keyL != nullptr) running->processKeyed (L, R, keyL, keyR, n);
+    else                 running->process (L, R, n);
+}
+
+void CompStageAlign::runChunk (float* L, float* R, int n, int offset, const CompStageBlock& stage,
+                               const float* keyL, const float* keyR) noexcept
 {
     const int latency = stage.latency;
     const int ramp = stage.rampSamples;
@@ -348,7 +358,7 @@ void CompStageAlign::runChunk (float* L, float* R, int n, int offset, const Comp
     {
         // Fully compressed: the plug-in's output as it is, the dry kept warm.
         push (L, R, n);
-        running->process (L, R, n);
+        runCompressor (L, R, keyL, keyR, n);
         silenceHeld (L, R, n);
         return;
     }
@@ -359,7 +369,7 @@ void CompStageAlign::runChunk (float* L, float* R, int n, int offset, const Comp
     {
         std::copy (L, L + n, wetL.begin());
         if (R != nullptr) std::copy (R, R + n, wetR.begin());
-        running->process (wetL.data(), R != nullptr ? wetR.data() : nullptr, n);
+        runCompressor (wetL.data(), R != nullptr ? wetR.data() : nullptr, keyL, keyR, n);
         silenceHeld (wetL.data(), R != nullptr ? wetR.data() : nullptr, n);
     }
 

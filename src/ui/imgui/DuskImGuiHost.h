@@ -73,6 +73,23 @@ public:
     // whatever held the keyboard gets it back.
     void setTakesKeyboardOnOpen (bool takes) noexcept;
 
+    // Keeps the child under every other child of the host window, set again after each
+    // open and after the rebuild a scale change forces, so a panel opened later always
+    // shows over it. False (the default) puts a new child over its siblings. Set before
+    // open().
+    void setKeepAtBottom (bool keep) noexcept;
+
+    // Keeps the child over every other child of the host window: a sibling that opens
+    // or shows again later goes under it, so a menu stays above a panel its owner
+    // reopens while the menu is up. Set before open().
+    void setKeepOnTop (bool keep);
+
+    // Hides or shows the open child without closing it: its graphics context, its fonts
+    // and the view keep their state, so it comes back at once. False when no child is
+    // open or the platform refused.
+    bool setShown (bool shown);
+    bool isShown() const noexcept;
+
     // False when the embedded native child could not be created - no usable GL context,
     // a display backend that cannot embed a foreign surface, or a previous run that
     // never came back from its first frame. The host owns nothing afterwards.
@@ -95,6 +112,8 @@ public:
     // True from a successful open() until the closed callback has run, so a toggle
     // during that deferred teardown cannot restart the window underneath it.
     bool isOpen() const noexcept;
+    // True between close() and the closed callback.
+    bool isClosing() const noexcept;
 
     // Null once the window is gone. For the things only the caller knows to ask for:
     // focus, the cursor, the portal parent handle.

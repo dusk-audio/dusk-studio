@@ -26,6 +26,13 @@ std::string shownText (GuiHost& host, Kind kind, int index, const std::string& s
     return shown ? std::to_string (*shown) : std::string ("nothing");
 }
 
+// A press anywhere on a channel strip selects its track and focuses the strip.
+void keepTrackFocus (GuiHost& host, ScenarioContext& ctx)
+{
+    ctx.cleanup ([&host, track = host.tapeSelectedTrack(), strip = host.consoleFocusedStrip()]
+                 { host.restoreTrackFocus (track, strip); });
+}
+
 void keepComp (ScenarioContext& ctx, CompParams& comp)
 {
     for (std::size_t i = 0; i < kCompParamCount; ++i)
@@ -59,6 +66,7 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
     if (host.compEditorOpen (Kind::Channel, kStripIndex))
         return ScenarioResult::skip ("requires a closed compressor editor");
     if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
+    keepTrackFocus (host, ctx);
     auto* strip = readyStrip (host, ctx);
     if (strip == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
 
@@ -122,7 +130,7 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
     }, drawn, "the strip's compressor editor never drew a frame" });
     steps->push_back ({ 300, [&host, &ctx, &track]
     {
-        ctx.expect (host.stripCompLabel (kStripIndex) == "COMP - FET",
+        ctx.expect (host.stripCompLabel (kStripIndex) == "FET",
                     "the strip face shows '" + host.stripCompLabel (kStripIndex) + "' after the editor's FET tab and edit");
         ctx.expect (shows (host, Kind::Channel, kStripIndex, "daf_bypass", 0.0f), "BYPASS did not follow the engage");
         ctx.expect (host.compEditorEdit (Kind::Channel, kStripIndex, "daf_bypass", 1.0f), "the editor took no BYPASS edit");
@@ -139,7 +147,7 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
                     "a face mode change shows " + shownText (host, Kind::Channel, kStripIndex, "mode") + " in the editor");
         ctx.expect (shows (host, Kind::Channel, kStripIndex, "vca_output", -6.0f),
                     "a session Output change shows " + shownText (host, Kind::Channel, kStripIndex, "vca_output"));
-        ctx.expect (host.stripCompLabel (kStripIndex) == "COMP - VCA",
+        ctx.expect (host.stripCompLabel (kStripIndex) == "VCA",
                     "the strip face shows '" + host.stripCompLabel (kStripIndex) + "' for VCA");
         // As an undo of a mode change or a session load turns it, with no
         // dialog opened over the editor.
@@ -155,11 +163,10 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
         return ! host.compEditorOpen (Kind::Channel, kStripIndex)
             || (host.compEditorStage (Kind::Channel, kStripIndex) == expected (true) && drawn());
     }, "the editor did not follow the strip onto the stereo track's compressor" });
-    steps->push_back ({ 600, [&host, &ctx]
-    {
-        ctx.expect (! host.compEditorOpen (Kind::Channel, kStripIndex), "Escape left the compressor editor open");
-        ctx.expect (host.clickStripModule (kStripIndex, 1, true, false), "the strip's COMP label is not on screen");
-    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickStripModule (kStripIndex, 1, true, false), "the strip's COMP label is not on screen"); },
+        [&host] { return ! host.compEditorOpen (Kind::Channel, kStripIndex) && host.consoleCover() <= 0.0f; },
+        "Escape left the compressor editor or its cover open", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickCompEditorDim(), "the dim behind the compressor editor took no click"); },
       drawn, "the strip's compressor editor did not reopen" });
@@ -439,13 +446,6 @@ const ScenarioRegistrar compEditorBusMaster { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runCompEditorBusMaster (host, ctx); }
 } };
 
-// A press anywhere on a channel strip selects its track and focuses the strip.
-void keepTrackFocus (GuiHost& host, ScenarioContext& ctx)
-{
-    ctx.cleanup ([&host, track = host.tapeSelectedTrack(), strip = host.consoleFocusedStrip()]
-                 { host.restoreTrackFocus (track, strip); });
-}
-
 // Every value a strip stores away from its default, the handle's and knobs'
 // included, so a reset that misses one shows.
 void moveEveryStripValue (CompParams& comp)
@@ -495,27 +495,26 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
 
     // One knob a mode on the face, then every other value as the editor, MIDI
     // or a loaded session leaves it.
-    const auto moved = [&host, &ctx, &strip] (CompParamId id)
-    {
-        ctx.expect (host.dragStripComp (Kind::Channel, kStripIndex, symbolOf (id), 60),
-                    "the strip's " + symbolOf (id) + " knob is not on screen");
-        ctx.expect (std::abs (strip.comp.get (id) - compParamSpec (id).hostDefault) > 1.0e-6f,
-                    "a drag on the strip's " + symbolOf (id) + " knob left it at its default");
-    };
+    struct Move { CompParamId id; std::optional<int> nextMode; };
+    const Move moves[] { { CompParamId::OptoGain, 2 }, { CompParamId::VcaOutput, 1 },
+                         { CompParamId::FetAttack, std::nullopt } };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 300, [moved, &strip]
+    for (const auto move : moves)
     {
-        moved (CompParamId::OptoGain);
-        strip.compMode.store (2);
-    } });
-    steps->push_back ({ 300, [moved, &strip]
+        steps->push_back ({ 300, [&host, &ctx, move]
+        {
+            ctx.expect (host.dragStripComp (Kind::Channel, kStripIndex, symbolOf (move.id), 60),
+                        "the strip's " + symbolOf (move.id) + " knob is not on screen");
+        } });
+        steps->push_back ({ 0, [&ctx, &strip, move]
+        {
+            ctx.expect (std::abs (strip.comp.get (move.id) - compParamSpec (move.id).hostDefault) > 1.0e-6f,
+                        "a drag on the strip's " + symbolOf (move.id) + " knob left it at its default");
+            if (move.nextMode) strip.compMode.store (*move.nextMode);
+        } });
+    }
+    steps->push_back ({ 0, [&host, &ctx, &strip]
     {
-        moved (CompParamId::VcaOutput);
-        strip.compMode.store (1);
-    } });
-    steps->push_back ({ 300, [&host, &ctx, &strip, moved]
-    {
-        moved (CompParamId::FetAttack);
         CompParams faceMoves;
         faceMoves.copyFrom (strip.comp);
         moveEveryStripValue (strip.comp);
@@ -525,15 +524,17 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
                     "the strip is not an engaged FET strip with its mode picked before the reset");
         ctx.expect (host.clickStripModule (kStripIndex, 1, true, true), "the strip's COMP header took no right-click");
     } });
+    const auto resetReady = [&host]
+    { return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled ("Reset comp"); };
     steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickContextMenuItem ("Reset comp"), "the COMP menu has no Reset comp"); },
-        [&host] { return ! host.contextMenuItems().empty(); }, "the COMP menu did not open" });
+        resetReady, "the COMP menu did not open" });
     steps->push_back ({ 300, [&host, &ctx, &strip]
     {
         expectStripDefaults (ctx, strip.comp, "Reset comp on an engaged FET strip");
         ctx.expect (strip.compEnabled.load(), "Reset comp bypassed the compressor");
         ctx.expect (strip.compMode.load() == 1, "Reset comp moved the mode to " + std::to_string (strip.compMode.load()));
         ctx.expect (strip.compModePicked.load(), "Reset comp cleared the mode the user picked");
-        ctx.expect (host.stripCompLabel (kStripIndex) == "COMP - FET",
+        ctx.expect (host.stripCompLabel (kStripIndex) == "FET",
                     "the strip face shows '" + host.stripCompLabel (kStripIndex) + "' after Reset comp");
         // And from the other side: a bypassed VCA strip whose mode was never picked.
         moveEveryStripValue (strip.comp);
@@ -544,7 +545,7 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (host.clickStripModule (kStripIndex, 1, true, true), "the strip's COMP header took no second right-click"); } });
     steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickContextMenuItem ("Reset comp"), "the COMP menu has no Reset comp"); },
-        [&host] { return ! host.contextMenuItems().empty(); }, "the COMP menu did not open again" });
+        resetReady, "the COMP menu did not open again" });
     steps->push_back ({ 300, [&ctx, &strip]
     {
         expectStripDefaults (ctx, strip.comp, "Reset comp on a bypassed VCA strip");
@@ -660,6 +661,21 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
         othersKept ("a double-click on the bypassed strip's handle");
         ctx.expect (! strip.compEnabled.load(), "a double-click on the bypassed strip's handle engaged the compressor");
     } });
+    for (const bool compact : { false, true })
+    {
+        steps->push_back ({ 0, [&host, compact] { host.setStripCompact (kStripIndex, compact); } });
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            static constexpr const char* kFaceTitles[] { "OPTO", "FET", "VCA" };
+            steps->push_back ({ 0, [&strip, mode] { strip.compMode.store (mode); } });
+            steps->push_back ({ 100, [&host, &ctx, compact, mode]
+            {
+                const auto title = host.stripCompLabel (kStripIndex);
+                ctx.expect (title == kFaceTitles[mode], std::string (compact ? "Compact" : "Regular")
+                            + " bypassed strip showed '" + title + "' instead of " + kFaceTitles[mode]);
+            } });
+        }
+    }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -705,7 +721,18 @@ std::optional<ScenarioResult> runCompBusMasterFace (GuiHost& host, ScenarioConte
     auto steps = std::make_shared<std::vector<Step>>();
     for (const auto& face : faces)
     {
-        for (const auto id : { CompParamId::BusRatio, CompParamId::BusAttack, CompParamId::BusRelease, CompParamId::BusMakeup })
+        steps->push_back ({ 300, [&host, &ctx, face]
+        {
+            ctx.expect (host.clickStripComp (face.kind, face.index, symbolOf (CompParamId::BusRatio), 1),
+                        std::string ("the ") + face.name + "'s ratio bank is not on screen");
+        } });
+        steps->push_back ({ 100, [&ctx, face]
+        {
+            ctx.expect (std::abs (face.comp->get (CompParamId::BusRatio) - 1.0f) < 1.0e-6f,
+                        std::string ("the ") + face.name + "'s middle ratio key did not select 4:1");
+            ctx.expect (! face.engaged->load(), std::string ("selecting 4:1 on the ") + face.name + " engaged the compressor");
+        } });
+        for (const auto id : { CompParamId::BusAttack, CompParamId::BusRelease, CompParamId::BusMakeup })
         {
             const auto before = std::make_shared<float> (0.0f);
             steps->push_back ({ 300, [&host, &ctx, face, id, before]
@@ -795,6 +822,7 @@ std::optional<ScenarioResult> runEditorsCloseOnStageChange (GuiHost& host, Scena
         || dsp.isNativeLv2Loaded() || dsp.isNativeVst3Loaded() || dsp.isNativeAuLoaded()
         || dsp.isNativeMultisampleLoaded() || dsp.builtinReloadFailed())
         return ScenarioResult::skip ("requires an empty first insert");
+    keepTrackFocus (host, ctx);
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     keepCarriedInsert (ctx, session.track (kStripIndex));
     ctx.cleanup ([&host, &engine, &dsp, mode = dsp.insertMode.load()]
@@ -829,7 +857,9 @@ std::optional<ScenarioResult> runEditorsCloseOnStageChange (GuiHost& host, Scena
 
     const auto pageClear = [&host] (Stage stage)
     {
-        if (! host.stageViewMatches (stage) || host.windowDimmed()) return false;
+        if (! host.stageViewMatches (stage) || host.windowDimmed() || host.consoleCover() > 0.0f) return false;
+        if (stage == Stage::Mixing && host.panelShown ("console") >= 0)
+            return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) >= 2;
         const int modules = host.masteringPanelsExpected();
         return stage != Stage::Mastering || modules <= 0 || host.masteringPanelsOpen() == modules;
     };

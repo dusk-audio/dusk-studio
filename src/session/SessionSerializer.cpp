@@ -22,9 +22,11 @@
 #endif
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -85,7 +87,7 @@ inline std::optional<PluginDescriptor> descriptorFromObject (
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 12;
+constexpr int kFormatVersion = 14;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
@@ -240,6 +242,18 @@ inline void storeFiniteClampedFloat (std::atomic<float>& dst,
 {
     dst.store (std::clamp (json::getFiniteFloat (parent, key, fallback), minimum, maximum),
                std::memory_order_relaxed);
+}
+
+// A compressor's key source: a track slot, or none for one absent, not a
+// whole number or out of range.
+int loadKeySource (const nlohmann::json& comp)
+{
+    static constexpr int kNone = ChannelStripParams::kNoKeySource;
+    if (! json::has (comp, "key_source")) return kNone;
+    const auto& v = comp["key_source"];
+    if (! v.is_number_integer()) return kNone;
+    const auto slot = v.get<std::int64_t>();
+    return slot >= 0 && slot < Session::kNumTracks ? (int) slot : kNone;
 }
 
 // Every parameter the stage stores, under the plug-in's symbol and in its host
@@ -831,6 +845,18 @@ bool migrateSession (nlohmann::json& root, int from)
                 ++v;
                 break;
 
+            case 12:
+                if (root.is_object()) root["version"] = 13;
+                ++v;
+                break;
+
+            case 13:
+                // The six matched filters keep their settings. The two
+                // Digital-only bands from format 13 have no strip counterpart.
+                if (root.is_object()) root["version"] = 14;
+                ++v;
+                break;
+
             default:
                 std::fprintf (stderr,
                               "[Dusk Studio/SessionSerializer] no migrator from v%d to v%d\n",
@@ -896,16 +922,28 @@ void fsyncFile (const juce::File& path)
    #endif
 }
 
-juce::String colourToHex (juce::Colour c)
+std::string argbToHex (std::uint32_t argb)
 {
-    return juce::String::toHexString ((int) c.getARGB()).paddedLeft ('0', 8);
+    char text[9] {};
+    std::snprintf (text, sizeof (text), "%08x", static_cast<unsigned> (argb));
+    return text;
 }
 
-juce::Colour hexToColour (const juce::String& s, juce::Colour fallback)
+// Every hex digit counts and anything else is skipped, so "#ff8040" and a stray
+// space still read, and of more than eight digits the last eight win: the
+// reading every session written so far was loaded with.
+std::uint32_t hexToArgb (const std::string& s, std::uint32_t fallback)
 {
-    if (s.isEmpty()) return fallback;
-    auto v = (std::uint32_t) s.getHexValue64();
-    return juce::Colour (v);
+    if (s.empty()) return fallback;
+    std::uint64_t v = 0;
+    for (const char c : s)
+    {
+        const int digit = c >= '0' && c <= '9' ? c - '0'
+                        : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                        : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (digit >= 0) v = (v << 4) | static_cast<std::uint64_t> (digit);
+    }
+    return static_cast<std::uint32_t> (v);
 }
 
 // JSON key for each automation parameter. Stable across spec evolution -
@@ -1009,8 +1047,8 @@ juce::File resolvePortablePath (const juce::String& stored,
 JObj trackToObject (const Track& t, const juce::File& sessionDir)
 {
     JObj obj;
-    obj["name"]   = toStd (t.name);
-    obj["colour"] = toStd (colourToHex (t.colour));
+    obj["name"]   = t.name;
+    obj["colour"] = argbToHex (t.colour);
 
     if (t.pluginDescriptor.has_value())
         obj["plugin_descriptor"] = descriptorToObject (*t.pluginDescriptor);
@@ -1076,10 +1114,10 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     // an index on load. Older sessions without the id field fall through
     // to the int.
     obj["midi_input_idx"]  = t.midiInputIndex.load();
-    obj["midi_input_id"]   = toStd (t.midiInputIdentifier);
+    obj["midi_input_id"]   = t.midiInputIdentifier;
     // External-MIDI-output side. Same shape as the input fields above.
     obj["midi_output_idx"] = t.midiOutputIndex.load();
-    obj["midi_output_id"]  = toStd (t.midiOutputIdentifier);
+    obj["midi_output_id"]  = t.midiOutputIdentifier;
     obj["midi_channel"]    = t.midiChannel.load();
     obj["track_mode"]      = t.mode.load();
     // Never write frozen=true without a restorable capture - a frozen flag with no
@@ -1118,7 +1156,8 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     obj["aux_send_db"]        = std::move (auxLevels);
     obj["aux_send_pre_fader"] = std::move (auxPrePost);
 
-    const bool eqBlack = t.strip.eqBlackMode.load();
+    const bool eqDigital = t.strip.eqDigitalMode.load (std::memory_order_acquire);
+    const bool eqBlack = t.strip.eqBlackMode.load (std::memory_order_relaxed);
     // A filter's format-7 dial goes out while its frequency has not moved,
     // with the voicing it plays in: one a voicing switch suspended plays again
     // when the reopened session switches back (LegacyEqDial).
@@ -1148,6 +1187,7 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     JObj eq;
     eq["enabled"] = t.strip.eqEnabled.load();
     eq["type"]    = eqBlack ? "black" : "brown";
+    if (eqDigital) eq["digital"] = true;
     auto bandObj = [] (float gain, float freq, float q = -1.0f)
     {
         JObj b;
@@ -1157,15 +1197,29 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
         return b;
     };
     eq["lf"] = bandObj (t.strip.lfGainDb.load(), t.strip.lfFreq.load());
+    if (t.strip.eqLfBell.load()) eq["lf"]["bell"] = true;
     eq["lm"] = bandObj (t.strip.lmGainDb.load(), t.strip.lmFreq.load(), t.strip.lmQ.load());
     eq["hm"] = bandObj (t.strip.hmGainDb.load(), t.strip.hmFreq.load(), t.strip.hmQ.load());
     eq["hf"] = bandObj (t.strip.hfGainDb.load(), t.strip.hfFreq.load());
+    if (t.strip.eqHfBell.load()) eq["hf"]["bell"] = true;
+    auto controls = JObj::object();
+    const auto digitalValues = t.strip.digitalEq.snapshot();
+    for (std::size_t i = 0; i < digitalValues.size(); ++i)
+        if (std::isfinite (digitalValues[i]))
+            controls[std::to_string (i)] = digitalValues[i];
+    if (! controls.empty())
+        eq["digital_controls"] = std::move (controls);
+    const auto& presets = t.strip.digitalEq.presets;
+    if (std::any_of (presets.begin(), presets.end(), [] (int i) { return i >= 0; }))
+        eq["digital_presets"] = presets;
     obj["eq"] = std::move (eq);
 
     JObj comp;
     comp["enabled"]     = t.strip.compEnabled.load();
     comp["mode_picked"] = t.strip.compModePicked.load();
     comp["mode"]        = t.strip.compMode.load();
+    comp["key_source"]  = t.strip.compKeySource.load();
+    comp["key_listen"]  = t.strip.compKeyListen.load();
     putCompParams (comp, t.strip.comp, CompStage::Strip);
     obj["comp"] = std::move (comp);
 
@@ -1407,8 +1461,8 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
 JObj busToObject (const Bus& a)
 {
     JObj obj;
-    obj["name"]     = toStd (a.name);
-    obj["colour"]   = toStd (colourToHex (a.colour));
+    obj["name"]     = a.name;
+    obj["colour"]   = argbToHex (a.colour);
     obj["fader_db"] = a.strip.faderDb.load();
     obj["pan"]      = a.strip.pan.load();
     obj["mute"]     = a.strip.mute.load();
@@ -1423,6 +1477,8 @@ JObj busToObject (const Bus& a)
 
     JObj comp;
     comp["enabled"] = a.strip.compEnabled.load();
+    comp["key_source"] = a.strip.compKeySource.load();
+    comp["key_listen"] = a.strip.compKeyListen.load();
     putCompParams (comp, a.strip.comp, CompStage::Bus);
     obj["comp"] = std::move (comp);
 
@@ -1574,7 +1630,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
 {
     if (! v.is_object()) return;
     if (auto s = json::getString (v, "name");   ! s.empty()) t.name = s;
-    if (auto s = json::getString (v, "colour"); ! s.empty()) t.colour = hexToColour (s, t.colour);
+    if (auto s = json::getString (v, "colour"); ! s.empty()) t.colour = hexToArgb (s, t.colour);
 
     t.pluginDescriptor.reset();
     if (const auto it = v.find ("plugin_descriptor");
@@ -1655,7 +1711,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     else
     {
         setInt (t.midiInputIndex, "midi_input_idx");
-        t.midiInputIdentifier = juce::String();
+        t.midiInputIdentifier.clear();
     }
     // Same shape on the external-MIDI-output side.
     if (auto id = json::getString (v, "midi_output_id"); ! id.empty())
@@ -1666,7 +1722,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     else
     {
         setInt (t.midiOutputIndex, "midi_output_idx");
-        t.midiOutputIdentifier = juce::String();
+        t.midiOutputIdentifier.clear();
     }
     setInt   (t.midiChannel,        "midi_channel");
     setInt   (t.mode,               "track_mode");
@@ -1777,11 +1833,10 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
                                      ChannelStripParams::kLpfMaxHz);
     }
 
+    const auto& eq = json::child (v, "eq");
     {
-        const auto& eq = json::child (v, "eq");
-        if (json::has (eq, "enabled")) t.strip.eqEnabled.store (json::getBool (eq, "enabled", false));
         if (auto type = json::getString (eq, "type"); ! type.empty())
-            t.strip.eqBlackMode.store (type == "black");
+            t.strip.eqBlackMode.store (type == "black", std::memory_order_relaxed);
 
         auto restoreBand = [&eq] (const char* key, std::atomic<float>* gain,
                                    std::atomic<float>* freq, std::atomic<float>* q,
@@ -1807,6 +1862,29 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
                      ChannelStripParams::kHmFreqMin, ChannelStripParams::kHmFreqMax);
         restoreBand ("hf", &t.strip.hfGainDb, &t.strip.hfFreq, nullptr, ChannelStripParams::kHfFreqDefault,
                      ChannelStripParams::kHfFreqMin, ChannelStripParams::kHfFreqMax);
+        t.strip.eqLfBell.store (json::getBool (json::child (eq, "lf"), "bell", false), std::memory_order_relaxed);
+        t.strip.eqHfBell.store (json::getBool (json::child (eq, "hf"), "bell", false), std::memory_order_relaxed);
+    }
+
+    {
+        auto& digital = t.strip.digitalEq;
+        digital.reset();
+        const auto& controls = json::child (eq, "digital_controls");
+        for (auto it = controls.begin(); it != controls.end(); ++it)
+        {
+            const auto& key = it.key();
+            const auto* end = key.data() + key.size();
+            std::size_t slot = 0;
+            const auto parsed = std::from_chars (key.data(), end, slot);
+            if (parsed.ec != std::errc {} || parsed.ptr != end || slot >= digital.values.size())
+                continue;
+            const float value = json::finiteFloat (it.value(), ChannelDigitalEqState::kDefault);
+            if (std::isfinite (value))
+                digital.values[slot].store (value, std::memory_order_relaxed);
+        }
+        const auto& presets = json::array (eq, "digital_presets");
+        for (std::size_t i = 0; i < std::min (presets.size(), digital.presets.size()); ++i)
+            digital.presets[i] = static_cast<int> (std::clamp (json::finiteFloat (presets[i], -1.0f), -1.0f, 16383.0f));
     }
 
     {
@@ -1837,6 +1915,10 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
         }
     }
 
+    t.strip.eqDigitalMode.store (json::getBool (eq, "digital", false), std::memory_order_release);
+    if (json::has (eq, "enabled"))
+        t.strip.eqEnabled.store (json::getBool (eq, "enabled", false), std::memory_order_release);
+
     {
         const auto& comp = json::child (v, "comp");
         auto loadI = [&] (const char* key, std::atomic<int>& dst,
@@ -1853,6 +1935,11 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
         loadB ("mode_picked", t.strip.compModePicked);
         loadI ("mode", t.strip.compMode, 0, 0, 2);
         loadCompParams (t.strip.comp, CompStage::Strip, comp);
+        // Sessions before the external key have neither: the compressor keys
+        // itself. Session::repairKeySources settles the sources once every
+        // track is in.
+        t.strip.compKeySource.store (loadKeySource (comp));
+        t.strip.compKeyListen.store (json::getBool (comp, "key_listen", false));
     }
 
     // Enabled is stored unconditionally: load() reuses the live Session,
@@ -2139,7 +2226,7 @@ void restoreBus (Bus& a, const nlohmann::json& v, double defaultRecordBpm)
 {
     if (! v.is_object()) return;
     if (auto s = json::getString (v, "name");   ! s.empty()) a.name = s;
-    if (auto s = json::getString (v, "colour"); ! s.empty()) a.colour = hexToColour (s, a.colour);
+    if (auto s = json::getString (v, "colour"); ! s.empty()) a.colour = hexToArgb (s, a.colour);
     if (json::has (v, "fader_db"))
         storeFiniteClampedFloat (a.strip.faderDb, v["fader_db"], 0.0f, -100.0f, 12.0f);
     if (json::has (v, "pan"))
@@ -2165,6 +2252,8 @@ void restoreBus (Bus& a, const nlohmann::json& v, double defaultRecordBpm)
         const auto& comp = json::child (v, "comp");
         if (json::has (comp, "enabled")) a.strip.compEnabled.store (json::getBool (comp, "enabled", false));
         loadCompParams (a.strip.comp, CompStage::Bus, comp);
+        a.strip.compKeySource.store (loadKeySource (comp));
+        a.strip.compKeyListen.store (json::getBool (comp, "key_listen", false));
     }
 
     // Automation - mirror restoreTrack: exactly one publish per lane (empty
@@ -2217,8 +2306,8 @@ juce::String SessionSerializer::serialize (const Session& s)
     {
         const auto& lane = s.auxLane (i);
         JObj obj;
-        obj["name"]   = toStd (lane.name);
-        obj["colour"] = toStd (colourToHex (lane.colour));
+        obj["name"]   = lane.name;
+        obj["colour"] = argbToHex (lane.colour);
         obj["return_level_db"] = lane.params.returnLevelDb.load();
         obj["mute"]            = lane.params.mute.load();
         obj["output_pair"]     = lane.params.outputPair.load();
@@ -2320,7 +2409,7 @@ juce::String SessionSerializer::serialize (const Session& s)
         JObj obj;
         obj["name"]   = toStd (m.name);
         obj["time"]   = (std::int64_t) m.timelineSamples;
-        obj["colour"] = toStd (colourToHex (m.colour));
+        obj["colour"] = argbToHex (m.colour.getARGB());
         markersArr.push_back (std::move (obj));
     }
     root["markers"] = std::move (markersArr);
@@ -2369,6 +2458,10 @@ juce::String SessionSerializer::serialize (const Session& s)
         tape["prog_hf_trim_db"]   = t.progHfTrimDb.load();
         tape["repro_sub_bell_db"] = t.reproSubBellDb.load();
         tape["prog_lf_trim_db"]   = t.progLfTrimDb.load();
+        tape["playback_trim_db"]     = t.playbackTrimDb.load();
+        tape["sustain_presence_db"]  = t.sustainPresenceDb.load();
+        tape["sustain_upper_mid_db"] = t.sustainUpperMidDb.load();
+        tape["sustain_air_db"]       = t.sustainAirDb.load();
         master["tape"] = std::move (tape);
     }
 
@@ -2383,6 +2476,17 @@ juce::String SessionSerializer::serialize (const Session& s)
     master["eq_hf_atten"]           = s.master().eqHfAtten.load();
     master["eq_hf_atten_freq"]      = s.master().eqHfAttenFreq.load();
     master["eq_output_gain_db"]     = s.master().eqOutputGainDb.load();
+
+    master["eq_mid"] = {
+        { "enabled",   s.master().eqMidEnabled.load() },
+        { "in",        s.master().eqMidIn.load() },
+        { "low_freq",  s.master().eqMidLowFreq.load() },
+        { "low_peak",  s.master().eqMidLowPeak.load() },
+        { "dip_freq",  s.master().eqMidDipFreq.load() },
+        { "dip",       s.master().eqMidDip.load() },
+        { "high_freq", s.master().eqMidHighFreq.load() },
+        { "high_peak", s.master().eqMidHighPeak.load() },
+    };
 
     {
         JObj comp;
@@ -2757,6 +2861,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
         for (int i = 0; i < Session::kNumBuses; ++i)
             restoreBus (s.bus (i), slotWithDefaults (busDefaults, busesArr, i),
                         sessionLoadBpm);
+        s.repairKeySources();
     }
     {
         const auto& auxLanesArr  = ! json::array (root, "aux_lanes").empty()
@@ -2767,7 +2872,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
             const auto v = slotWithDefaults (auxDefaults, auxLanesArr, i);
             auto& lane = s.auxLane (i);
             if (auto str = json::getString (v, "name");   ! str.empty()) lane.name   = str;
-            if (auto str = json::getString (v, "colour"); ! str.empty()) lane.colour = hexToColour (str, lane.colour);
+            if (auto str = json::getString (v, "colour"); ! str.empty()) lane.colour = hexToArgb (str, lane.colour);
             if (json::has (v, "return_level_db"))
                 storeFiniteClampedFloat (lane.params.returnLevelDb, v["return_level_db"], 0.0f,
                                          ChannelStripParams::kFaderMinDb,
@@ -2891,7 +2996,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
             const auto idx = s.addMarker (json::getInt64 (v, "time", 0),
                                           juce::String (json::getString (v, "name")).substring (0, 256));
             if (auto col = json::getString (v, "colour"); ! col.empty())
-                s.getMarkers()[(size_t) idx].colour = hexToColour (col, juce::Colour (0xffe0a050));
+                s.getMarkers()[(size_t) idx].colour = juce::Colour (hexToArgb (col, 0xffe0a050));
         }
     }
     {
@@ -2960,6 +3065,10 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
             t.progHfTrimDb.store   (tapeFloat ("prog_hf_trim_db",    0.0f, -24.0f, 24.0f));
             t.reproSubBellDb.store (tapeFloat ("repro_sub_bell_db",  0.0f, -12.0f, 12.0f));
             t.progLfTrimDb.store   (tapeFloat ("prog_lf_trim_db",    0.0f, -24.0f, 24.0f));
+            t.playbackTrimDb.store    (tapeFloat ("playback_trim_db",     0.0f, -12.0f, 12.0f));
+            t.sustainPresenceDb.store (tapeFloat ("sustain_presence_db",  0.0f, -24.0f, 24.0f));
+            t.sustainUpperMidDb.store (tapeFloat ("sustain_upper_mid_db", 0.0f, -24.0f, 24.0f));
+            t.sustainAirDb.store      (tapeFloat ("sustain_air_db",       0.0f, -24.0f, 24.0f));
 
             // Sessions written before the "tape" object carry the settings in
             // the legacy plugin-state blob. Migrate once; the next save drops
@@ -2973,8 +3082,8 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
         // value instead of resetting to the model default - the clamp tests
         // pin that retention. Only a wholly absent section resets every field,
         // so nothing inherits the previously loaded session's master chain.
-        // Present-but-invalid values fall to the default too. The compressor
-        // is the exception: its comp object resets whatever it omits.
+        // Present-but-invalid values fall to the default too. The midrange and
+        // compressor objects reset whatever they omit.
         // Mirror json::child's resolution above: it yields the shared empty
         // object unless "master" is an object, so a non-object must count as
         // absent here or every field silently inherits.
@@ -3010,6 +3119,19 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
         loadMasterFloat (s.master().eqHfAtten,           kMasterDefaults.eqHfAtten,           "eq_hf_atten",           0.0f, 10.0f);
         loadMasterFloat (s.master().eqHfAttenFreq,       kMasterDefaults.eqHfAttenFreq,       "eq_hf_atten_freq",   5000.0f, 20000.0f);
         loadMasterFloat (s.master().eqOutputGainDb,      kMasterDefaults.eqOutputGainDb,      "eq_output_gain_db",   -12.0f, 12.0f);
+
+        {
+            const auto& mid = json::child (master, "eq_mid");
+            auto& m = s.master();
+            storeFiniteClampedFloat (m.eqMidLowFreq,  mid, "low_freq",  kMasterDefaults.eqMidLowFreq.load(),    200.0f, 1000.0f);
+            storeFiniteClampedFloat (m.eqMidLowPeak,  mid, "low_peak",  kMasterDefaults.eqMidLowPeak.load(),      0.0f,   10.0f);
+            storeFiniteClampedFloat (m.eqMidDipFreq,  mid, "dip_freq",  kMasterDefaults.eqMidDipFreq.load(),    200.0f, 7000.0f);
+            storeFiniteClampedFloat (m.eqMidDip,      mid, "dip",       kMasterDefaults.eqMidDip.load(),          0.0f,   10.0f);
+            storeFiniteClampedFloat (m.eqMidHighFreq, mid, "high_freq", kMasterDefaults.eqMidHighFreq.load(),  1500.0f, 5000.0f);
+            storeFiniteClampedFloat (m.eqMidHighPeak, mid, "high_peak", kMasterDefaults.eqMidHighPeak.load(),     0.0f,   10.0f);
+            m.eqMidIn.store (json::getBool (mid, "in", kMasterDefaults.eqMidIn.load()));
+            m.eqMidEnabled.store (json::getBool (mid, "enabled", kMasterDefaults.eqMidEnabled.load()));
+        }
 
         {
             const auto& comp = json::child (master, "comp");

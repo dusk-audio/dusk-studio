@@ -27,8 +27,8 @@
 # per second, so everything the audio clock does not drive. A thread that ends
 # inside the window is judged by its name too: an unlisted one fails. --update lowers ceilings to this run plus headroom and
 # drops names that did not run, and leaves the budget alone (status 3) when a
-# thread ended inside the window. It never raises a ceiling or adds a name;
-# that is a hand edit.
+# thread ended inside the window. It never raises a ceiling or adds a name; that
+# is a hand edit.
 
 IDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "${IDLE_DIR}/../.." && pwd)}"
@@ -93,8 +93,9 @@ idle_wakeups_now() {
 # idle_wakeups_judge <budget> <first> <second> <seconds> <rate> <quantum>
 #                    <cpu ticks> <ticks per second> <check|update> [tsv]
 # Prints the table and checks it against the budget, rewriting the budget in
-# update mode. Returns 0 within budget, 1 over it, 2 for a budget that does not
-# parse, 3 when update mode will not rewrite from this sample.
+# update mode. Returns 0 within budget, 1 over it, 2 for
+# a budget that does not parse, 3 when update mode will not rewrite from this
+# sample.
 idle_wakeups_judge() {
     python3 -I - "$@" <<'PY'
 import math
@@ -279,6 +280,7 @@ sys.exit(1 if failed else 3 if refused else 0)
 PY
 }
 
+# idle_wakeups_body: one measured run.
 idle_wakeups_body() {
     local session pid line rate quantum settle window
     local first="$BB_SDIR/first.tsv" second="$BB_SDIR/second.tsv"
@@ -321,7 +323,7 @@ idle_wakeups_body() {
     if ((IDLE_UPDATE)); then mode=update; fi
     seconds="$(awk -v a="$start" -v b="$end" 'BEGIN { printf "%.3f", b - a }')"
     idle_wakeups_judge "$IDLE_BUDGET" "$first" "$second" "$seconds" "$rate" "$quantum" \
-        "$((cpu1 - cpu0))" "$ticks" "$mode" ${IDLE_TSV:+"$IDLE_TSV"} || verdict=$?
+        "$((cpu1 - cpu0))" "$ticks" "$mode" "$IDLE_TSV" || verdict=$?
 
     # SIGTERM takes the quit path a desktop logout does; an unchanged session
     # has nothing to prompt for.
@@ -355,11 +357,12 @@ leg_bb_idle_wakeups() {
         own_display=1
     fi
     if ((rc == 0)); then
-        bb_begin bb-idle-wakeups 120 || rc=1
-    fi
-    if ((rc == 0)); then
-        idle_wakeups_body || rc=$?
-        bb_end "$rc" || rc=$?
+        if bb_begin bb-idle-wakeups 120; then
+            idle_wakeups_body || rc=$?
+            bb_end "$rc" || rc=$?
+        else
+            rc=1
+        fi
     fi
     if ((own_display)); then xvfb_session_stop; fi
     if ((own_audio)); then null_audio_stop; fi

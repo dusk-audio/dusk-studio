@@ -495,7 +495,7 @@ std::optional<PendingFile> pendingTakeFile (const std::filesystem::path& session
 {
     if (trackIndex < 0 || trackIndex >= Session::kNumTracks || (pass.notes.empty() && pass.ccs.empty()))
         return std::nullopt;
-    const auto name = session.track (trackIndex).nameUtf8();
+    const auto name = session.track (trackIndex).name;
     return PendingFile { sessionDir, made, trackIndex + 1, sanitizeName (name), TrackFile::Playing, Folder::Takes,
                          buildTakeFile (timingOf (session, sampleRate), pass, name) };
 }
@@ -512,7 +512,7 @@ std::vector<PendingFile> pendingTrackFiles (const std::filesystem::path& session
         const auto& regions = track.midiRegions.current();
         if (regions.empty()) continue;
 
-        const auto name = track.nameUtf8();
+        const auto name = track.name;
         for (const auto kind : { TrackFile::Playing, TrackFile::Takes })
         {
             const auto tracks = tracksFor (timing, regions, kind);

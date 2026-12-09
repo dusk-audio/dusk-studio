@@ -37,6 +37,69 @@ inline std::string toUpperCase (std::string s)
     return s;
 }
 
+// Case over ASCII, Latin-1 Supplement and Latin Extended-A, one character for one;
+// sharp s (U+00DF), every other script and malformed bytes stay as they are.
+inline char32_t lowerLatin (char32_t c) noexcept
+{
+    if (c < 0x80) return static_cast<char32_t> (lowerAscii (static_cast<char> (c)));
+    if (c >= 0xC0 && c <= 0xDE && c != 0xD7) return c + 0x20;
+    if (c == 0x130) return U'i';
+    if (c == 0x178) return 0xFF;
+    if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return c | 1u;
+    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return (c & 1u) != 0 ? c + 1 : c;
+    return c;
+}
+
+inline char32_t upperLatin (char32_t c) noexcept
+{
+    if (c < 0x80) return static_cast<char32_t> (upperAscii (static_cast<char> (c)));
+    if (c >= 0xE0 && c <= 0xFE && c != 0xF7) return c - 0x20;
+    if (c == 0xFF) return 0x178;
+    if (c == 0x131) return U'I';
+    if (c == 0x17F) return U'S';
+    if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return c & ~char32_t (1);
+    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return (c & 1u) != 0 ? c : c - 1;
+    return c;
+}
+
+template <typename Map>
+std::string mapLatinCase (std::string_view s, Map map)
+{
+    std::string out;
+    out.reserve (s.size());
+    for (std::size_t i = 0; i < s.size();)
+    {
+        const auto lead = static_cast<unsigned char> (s[i]);
+        if (lead < 0x80)
+        {
+            out += static_cast<char> (map (lead));
+            ++i;
+            continue;
+        }
+        const auto next = i + 1 < s.size() ? static_cast<unsigned char> (s[i + 1]) : 0u;
+        const char32_t code = static_cast<char32_t> (((lead & 0x1Fu) << 6) | (next & 0x3Fu));
+        if ((lead & 0xE0u) == 0xC0u && (next & 0xC0u) == 0x80u && code >= 0x80)
+        {
+            const char32_t mapped = map (code);
+            if (mapped < 0x80)
+                out += static_cast<char> (mapped);
+            else
+            {
+                out += static_cast<char> (0xC0u | (mapped >> 6));
+                out += static_cast<char> (0x80u | (mapped & 0x3Fu));
+            }
+            i += 2;
+            continue;
+        }
+        out += s[i];
+        ++i;
+    }
+    return out;
+}
+
+inline std::string toLowerCaseLatin (std::string_view s) { return mapLatinCase (s, lowerLatin); }
+inline std::string toUpperCaseLatin (std::string_view s) { return mapLatinCase (s, upperLatin); }
+
 inline bool contains (std::string_view s, std::string_view sub) noexcept
 {
     return s.find (sub) != std::string_view::npos;

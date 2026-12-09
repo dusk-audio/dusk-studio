@@ -28,6 +28,7 @@
 #include "SelfTestPanel.h"
 #include "UpdateChecker.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "AuxLaneComponent.h"
  #include "imgui/AudioEditorView.h"
  #include "imgui/PianoRollView.h"
  #include "imgui/AudioSettingsView.h"
@@ -38,6 +39,7 @@
 #endif
 #include "NativeEditorEmbedScale.h"
 #include "DuskContextMenu.h"
+#include "DuskComboBox.h"
 #include "../session/MidiBindings.h"
 #include "ConsoleView.h"
 #include "EditModeToolbar.h"   // EditModeToolbar::labelFor for the snap-resolution label
@@ -615,6 +617,156 @@ private:
 };
 } // namespace
 
+// The MASTERING page's place in the window. The page and its modules are native
+// children over it; the proxy is what a covering surface takes down to step them
+// aside, as it does the plug-in editors.
+class MasteringPageHost final : public NativeChildHost
+{
+public:
+    MasteringPageHost()
+    {
+        proxy.onVisibilityChanged = [this] { notify(); };
+        addAndMakeVisible (proxy);
+    }
+
+    using NativeChildHost::forwardKeyToShell;
+
+    // The page window fills it, and the modules sit over the page.
+    bool nativeChildrenFill() const override { return true; }
+
+    void resized() override
+    {
+        // A partial popup's hide tokens describe the geometry at opening.
+        if (PluginEditorHider::hasActiveSurface() && proxy.getBounds() != getLocalBounds())
+            proxy.setVisible (false);
+        proxy.setBounds (getLocalBounds());
+        notify();
+    }
+    void visibilityChanged() override { notify(); }
+    void parentHierarchyChanged() override { notify(); }
+
+    // Puts the proxy back once the surface that stepped it aside on a resize has gone.
+    // One a surface holds a hide token on comes back when that surface closes.
+    bool uncovered()
+    {
+        const bool held = static_cast<int> (proxy.getProperties().getWithDefault ("dusk_modalHideCount", 0)) > 0;
+        if (! held && ! proxy.isVisible() && ! PluginEditorHider::hasActiveSurface())
+            proxy.setVisible (true);
+        return proxy.isVisible();
+    }
+
+    // The darkest dim the shell has up over the page.
+    float coverDim() const
+    {
+        juce::Component* top = getTopLevelComponent();
+        if (top == nullptr) return 0.0f;
+        const juce::Rectangle<int> area = top->getLocalArea (this, getLocalBounds());
+        float alpha = 0.0f;
+        for (juce::Component* child : top->getChildren())
+            if (const auto* dim = dynamic_cast<const DimOverlay*> (child);
+                dim != nullptr && dim->isVisible() && dim->getBounds().intersects (area))
+                alpha = std::max (alpha, dim->alpha());
+        return alpha;
+    }
+
+    console::ChildGeometry geometryOf (const mastering::Rect& r) const
+    {
+        juce::Component* top = getTopLevelComponent();
+        if (top == nullptr) return {};
+        const juce::Rectangle<int> area = getLocalBounds().withPosition (r.x, r.y).withSize (r.w, r.h);
+        const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, area));
+        return { g.x, g.y, g.width, g.height, g.scale };
+    }
+
+    std::function<void()> changed;
+    NativePanelProxy proxy;
+
+private:
+    void notify()
+    {
+        if (changed) changed();
+    }
+};
+
+MasteringShell MainComponent::makeMasteringShell()
+{
+    auto* host = masteringHost.get();
+    MasteringShell shell;
+    shell.size = [host] { return std::array<int, 2> { host->getWidth(), host->getHeight() }; };
+    shell.geometry = [host] (const mastering::Rect& r) { return host->geometryOf (r); };
+    shell.nativeParent = [host]
+    {
+        juce::Component* top = host->getTopLevelComponent();
+        return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
+    };
+    shell.shown = [host] { return shownInLayout (*host); };
+    shell.uncovered = [host] { return host->uncovered(); };
+    shell.coverDim = [host] { return host->coverDim(); };
+    shell.windowFocused = [host]
+    {
+        juce::ComponentPeer* peer = host->getPeer();
+        return peer != nullptr && peer->isFocused();
+    };
+    shell.forwardKey = [host] (const std::string& description) { host->forwardKeyToShell (description); };
+    shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
+    shell.showMenu = [host] (dusk::MenuModel menu, float x, float y)
+    {
+        showContextMenu (std::move (menu), *host, static_cast<int> (std::lround (x)), static_cast<int> (std::lround (y)));
+    };
+    // Closing a list puts back the surfaces it hid, which must not happen inside the
+    // frame of the window that was pressed.
+    shell.pressed = []
+    {
+        dusk::callAsync ([]
+        {
+            DuskComboBox::dismissOpenListForOutsidePress();
+            dismissContextMenu();
+        });
+    };
+    // Native teardown can leave OS focus empty while the framework still reports the
+    // covering popup as focused.
+    shell.panelClosed = []
+    {
+        const auto& modals = EmbeddedModal::activeModalStack();
+        if (modals.empty()) return;
+        if (juce::Component* body = modals.back()->getBody())
+        {
+            if (juce::ComponentPeer* peer = body->getPeer(); peer != nullptr && ! peer->isFocused())
+                peer->grabFocus();
+            if (! body->hasKeyboardFocus (true))
+                body->grabKeyboardFocus();
+        }
+    };
+    shell.sessionDirectory = [this] { return toPath (session.getSessionDirectory()); };
+    shell.source = [this] { return toPath (session.mastering().sourceFile); };
+    shell.setSource = [this] (const std::filesystem::path& file) { session.mastering().sourceFile = toFile (file); };
+    shell.exportMaster = [this] (const std::filesystem::path& target, int preset)
+    {
+        const auto spec = BounceEngine::masterExportPreset (preset);
+        auto panel = std::make_unique<BounceDialog> (engine, session, target, BounceEngine::Mode::MasteringChain,
+                                                     spec.format, spec.mp3Kbps, spec.sampleRate, spec.wavBitDepth);
+        panel->setSize (520, 200);
+        panel->onRequestClose = [this] { masterExportModal.close(); };
+        auto* shown = panel.get();
+        // A render in progress is dismissed only by the dialog's own Cancel and Close.
+        masterExportModal.show (*masteringHost, std::move (panel), {}, false, false);
+        shown->present();
+    };
+    shell.exporting = [this] { return masterExportModal.isOpen(); };
+    return shell;
+}
+
+std::array<int, 4> MainComponent::masteringPageArea() const
+{
+    if (masteringHost == nullptr) return {};
+    return { masteringHost->getX(), masteringHost->getY(), masteringHost->getWidth(), masteringHost->getHeight() };
+}
+
+bool MainComponent::masteringPageShowing() const
+{
+    return masteringHost != nullptr && masteringHost->isShowing();
+}
+
 MainComponent::MainComponent()
 {
     // Accessibility floor - screen readers announce the root view as
@@ -839,7 +991,7 @@ MainComponent::MainComponent()
         (void) doubleClickMs;
        #endif
     };
-    // consoleView is rebuilt on session load and template apply, so look it up per click.
+    // consoleView is rebuilt on session load, so look it up per click.
     tapeStrip->onTrackLabelClicked = [this] (int t) { if (consoleView != nullptr) consoleView->focusStrip (t); };
     tapeStrip->onTrackMoveDropped = [this] (const TrackMovePlan& plan, int dragged) { dropTrackMove (plan, dragged); };
     engine.onBeforeTracksMove = [this] (const TrackMovePlan& plan) { closeForTrackMove (plan); };
@@ -1322,6 +1474,7 @@ MainComponent::~MainComponent()
     midiBindingsModal    .closeAndDeleteBodyNow();
     selfTestModal        .closeAndDeleteBodyNow();
     mixdownModal         .closeAndDeleteBodyNow();
+    masterExportModal    .closeAndDeleteBodyNow();
     bounceModal          .closeAndDeleteBodyNow();
     scanModal            .closeAndDeleteBodyNow();
     quitModal            .closeAndDeleteBodyNow();
@@ -1370,7 +1523,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
     auto& um = engine.getUndoManager();
     const auto mods    = key.getModifiers();
-    int        code    = key.getKeyCode();
+    const int keyCode  = key.getKeyCode();
+    int        code    = keyCode;
     // On this Linux/X11 (JUCE-wayland) build getKeyCode() returns the actual
     // XLookupString glyph, so unmodified letters arrive lowercase ('m', not
     // 'M') and every uppercase comparison below would silently miss. Normalise
@@ -1386,6 +1540,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (escape && tapeStrip != nullptr && tapeStrip->cancelTrackMoveDrag())
         return true;
 
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    const auto description = key.getTextDescription().toStdString();
+    const auto character = static_cast<std::uint32_t> (key.getTextCharacter());
+    auto* const nativeDialog = EmbeddedModal::topNativeDialog();
+    if (nativeDialog != nullptr && nativeDialog->offerKey (description, character, keyCode))
+        return true;
+   #endif
+
     // Should an open modal's body lose the keyboard to this canvas, Escape
     // still closes it, taken bare as the modal's own handler takes it.
     if (escape && ! mods.isAnyModifierKeyDown() && EmbeddedModal::escapeTopModal())
@@ -1396,8 +1558,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // its child does not have the keyboard, and on macOS for every command chord,
     // which reaches the window before the child.
     if (virtualKeyboardWindow != nullptr
-        && virtualKeyboardWindow->takeKeptKey (key.getTextDescription().toStdString(),
-                                               static_cast<std::uint32_t> (key.getTextCharacter())))
+        && virtualKeyboardWindow->takeKeptKey (description, character))
         return true;
    #endif
 
@@ -1414,21 +1575,19 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
    #endif
     const bool modalUp = ! EmbeddedModal::activeModalStack().empty();
    #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (! modalUp && auxView != nullptr && engine.getStage() == AudioEngine::Stage::Aux)
+        if (auto* lane = auxView->getLaneComponent (auxView->getActiveLane());
+            lane != nullptr && lane->offerPanelKey (description, character, keyCode))
+            return true;
     if (! modalUp && audioSettingsWindow != nullptr
-        && audioSettingsWindow->offerShellKey (key.getTextDescription().toStdString(),
-            static_cast<std::uint32_t> (key.getTextCharacter())))
+        && audioSettingsWindow->offerShellKey (description, character))
         return true;
-    if (! modalUp && masteringView != nullptr && masteringView->isShowing()
-        && masteringView->offerPanelKey (key.getTextDescription().toStdString(),
-                                        static_cast<std::uint32_t> (key.getTextCharacter())))
+    if (! modalUp && masteringView != nullptr && masteringPageShowing()
+        && masteringView->offerPanelKey (description, character))
         return true;
-    if (! modalUp && consoleView != nullptr)
-        for (int track = 0; track < Session::kNumTracks; ++track)
-            if (auto* strip = consoleView->getStripComponent (track);
-                strip != nullptr && strip->isSfzLibraryOpen()
-                    && strip->offerSfzLibraryKey (key.getTextDescription().toStdString(),
-                    static_cast<std::uint32_t> (key.getTextCharacter())))
-                return true;
+    if (! modalUp && consoleView != nullptr
+        && consoleView->offerKey (description, character))
+        return true;
    #endif
     // The tuner and the virtual keyboard cover the window as a dialog does and keep
     // the same keys, each closing on the key that opened it, U or K, or Escape.
@@ -1449,8 +1608,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         && ! modalUp && (panelKeys == imgui::PanelShellKeys::all
             || (virtualKeyboardWindow != nullptr && virtualKeyboardWindow->isOpen())))
     {
-        const auto description = key.getTextDescription().toStdString();
-        if (pianoRollWindow->offerShellKey (description, static_cast<std::uint32_t> (key.getTextCharacter())))
+        if (pianoRollWindow->offerShellKey (description, character))
             return true;
         const auto now = std::chrono::steady_clock::now();
         const bool repeat = description == editorKeyHeld && now - editorKeyHeldAt < std::chrono::seconds (1);
@@ -1487,15 +1645,16 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // nothing.
     if (audioEditorShowing() && audioEditorView != nullptr)
     {
-        const auto description = key.getTextDescription().toStdString();
-        if (audioEditorWindow->offerShellKey (description, static_cast<std::uint32_t> (key.getTextCharacter())))
+        if (audioEditorWindow->offerShellKey (description, character))
             return true;
         // A lost release costs at most a second of presses read as repeats.
         const auto now = std::chrono::steady_clock::now();
         const bool repeat = description == editorKeyHeld && now - editorKeyHeldAt < std::chrono::seconds (1);
         editorKeyHeld = description;
         editorKeyHeldAt = now;
-        if (audioEditorView->handleShellKey (description, repeat))
+        const bool handled = audioEditorView->handleShellKey (description, repeat);
+        audioEditorWindow->wake();
+        if (handled)
             return true;
         const auto chord = imgui::parseKeyDescription (description);
         const auto shortcut = chord ? imgui::shellShortcutFor (*chord) : std::nullopt;
@@ -1525,41 +1684,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             closeAudioEditor();
             return true;
         }
-        if (consoleView != nullptr)
-        {
-            if (auto* const master = consoleView->getMasterStripComponent();
-                master != nullptr && master->isTapeEditorOpen())
-            {
-                master->closeTapeEditor();
-                return true;
-            }
-            if (auto* const master = consoleView->getMasterStripComponent();
-                master != nullptr && master->isCompEditorOpen())
-            {
-                master->closeCompEditorPopup();
-                return true;
-            }
-            for (int b = 0; b < Session::kNumBuses; ++b)
-                if (auto* const bus = consoleView->getBusComponent (b); bus != nullptr && bus->isCompEditorOpen())
-                {
-                    bus->closeCompEditorPopup();
-                    return true;
-                }
-            for (int t = 0; t < Session::kNumTracks; ++t)
-            {
-                auto* const strip = consoleView->getStripComponent (t);
-                if (strip != nullptr && strip->isBuiltinEditorOpen())
-                {
-                    strip->closeBuiltinEditorPopup();
-                    return true;
-                }
-                if (strip != nullptr && strip->isCompEditorOpen())
-                {
-                    strip->closeCompEditorPopup();
-                    return true;
-                }
-            }
-        }
+        if (consoleView != nullptr && consoleView->closeTopEditor())
+            return true;
     }
    #endif
 
@@ -2425,7 +2551,7 @@ void MainComponent::resized()
     }
     else if (inMastering)
     {
-        if (masteringView != nullptr) masteringView->setBounds (area);
+        if (masteringHost != nullptr) masteringHost->setBounds (area);
     }
     else if (inAux)
     {
@@ -2948,14 +3074,16 @@ void MainComponent::syncStageUi (AudioEngine::Stage s)
     {
         if (masteringView == nullptr)
         {
-            masteringView = std::make_unique<MasteringView> (session, engine);
-            addAndMakeVisible (masteringView.get());
+            masteringHost = std::make_unique<MasteringPageHost>();
+            masteringView = std::make_unique<MasteringView> (session, engine, makeMasteringShell());
+            masteringHost->changed = [view = masteringView.get()] { view->shellChanged(); };
+            addAndMakeVisible (masteringHost.get());
         }
-        masteringView->setVisible (true);
+        masteringHost->setVisible (true);
     }
-    else if (masteringView != nullptr)
+    else if (masteringHost != nullptr)
     {
-        masteringView->setVisible (false);
+        masteringHost->setVisible (false);
     }
 
     if (wantAux)
@@ -3003,7 +3131,7 @@ void MainComponent::askBounceRealtime (std::function<void (bool realtime)> launc
 void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
 {
     auto& player = engine.getMasteringPlayer();
-    if (! savecheck::isSameLocation (toPath (player.getLoadedFile()), target)) return;
+    if (! savecheck::isSameLocation (player.getLoadedFile(), target)) return;
     player.unloadFile();
     if (masteringView != nullptr) masteringView->followSource();
 }
@@ -3013,9 +3141,9 @@ void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
 void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& target)
 {
     const auto& source = session.mastering().sourceFile;
-    if (! savecheck::isSameLocation (target, toPath (source)) || engine.getMasteringPlayer().getLoadedFile() == source)
+    if (! savecheck::isSameLocation (target, toPath (source)) || engine.getMasteringPlayer().getLoadedFile() == toPath (source))
         return;
-    MasteringView::loadSessionSource (engine, session);
+    MasteringView::loadSessionSource (engine, toPath (session.mastering().sourceFile));
     if (masteringView != nullptr) masteringView->followSource();
 }
 
@@ -3030,7 +3158,7 @@ void MainComponent::doMixdown()
     askBounceRealtime ([this, target] (bool realtime)
     {
         auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                       target,
+                                                       toPath (target),
                                                        BounceEngine::Mode::MasterMix,
                                                        BounceEngine::Format::Wav, 320, 0.0, 24,
                                                        realtime,
@@ -3054,8 +3182,8 @@ void MainComponent::doMixdown()
                 if (safeThis == nullptr) return;
                 safeThis->switchToStage (AudioEngine::Stage::Mastering);
                 if (safeThis->masteringView != nullptr
-                    && safeThis->engine.getMasteringPlayer().getLoadedFile() != rendered)
-                    safeThis->masteringView->loadFile (rendered);
+                    && safeThis->engine.getMasteringPlayer().getLoadedFile() != toPath (rendered))
+                    safeThis->masteringView->loadFile (toPath (rendered));
             });
         };
 
@@ -3545,13 +3673,16 @@ void MainComponent::guardUnsavedThen (const juce::String& title,
 
 namespace
 {
-// Every render still running from a modal, whichever view opened it.
+// Every render still running from a dialog, whichever view opened it.
 std::vector<RenderInProgress*> runningRenders()
 {
     std::vector<RenderInProgress*> running;
     for (auto* modal : EmbeddedModal::activeModalStack())
-        if (auto* render = dynamic_cast<RenderInProgress*> (modal->getBody());
+        if (auto* render = modal->render();
             render != nullptr && render->hasUnfinishedRender())
+            running.push_back (render);
+    for (auto* render : hostedRenders())
+        if (render->hasUnfinishedRender())
             running.push_back (render);
     return running;
 }
@@ -3596,7 +3727,7 @@ void MainComponent::guardSessionSwitchThen (const char* title,
         const char* render = "render";
         if (mixdownModal.isOpen())
             render = "mixdown";
-        else if (auto* bounce = dynamic_cast<RenderInProgress*> (bounceModal.getBody()))
+        else if (auto* bounce = bounceModal.render())
             render = bounce->renderName();
         else if (! renders.empty())
             render = renders.front()->renderName();
@@ -3958,11 +4089,11 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
             // loadSessionSource: that also clears the loudness history, and the
             // copy is the same audio.
             auto& mastering = engine.getMasteringPlayer();
-            if (mastering.getLoadedFile() != session.mastering().sourceFile)
+            if (mastering.getLoadedFile() != toPath (session.mastering().sourceFile))
             {
                 const auto position = mastering.getPlayhead();
                 const bool wasPlaying = mastering.isPlaying();
-                if (mastering.loadFile (session.mastering().sourceFile))
+                if (mastering.loadFile (toPath (session.mastering().sourceFile)))
                 {
                     mastering.setPlayhead (position);
                     if (wasPlaying) mastering.play();
@@ -5023,6 +5154,7 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     // A key held on the piano roll's keyboard ends with the session it was
     // played in: its note-off is queued now, not sent into the next session.
     engine.releaseAuditions();
+    if (consoleView != nullptr) consoleView->closeForSessionReplace();
 
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
 
@@ -5245,7 +5377,7 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     // outgoing mix is closed either way. A saved mix that has gone missing
     // leaves the player empty, the page reports it as failing to load, and
     // the load above already listed it with the missing audio files.
-    MasteringView::loadSessionSource (engine, session);
+    MasteringView::loadSessionSource (engine, toPath (session.mastering().sourceFile));
     if (masteringView != nullptr)
     {
         masteringView->sessionReplaced();
@@ -5433,7 +5565,7 @@ void MainComponent::openBounceDialog()
             auto launchBounce = [this, target, format, realtime]
             {
                 auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                               target,
+                                                               toPath (target),
                                                                BounceEngine::Mode::MasterMix, format,
                                                                320, 0.0, 24, realtime,
                                                                [this, target] { releaseMasteringMixFor (toPath (target)); });
@@ -5508,7 +5640,7 @@ void MainComponent::openBounceStemsDialog()
         auto launch = [this, outFile] (bool realtime)
         {
             auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                           outFile,
+                                                           toPath (outFile),
                                                            BounceEngine::Mode::Stems,
                                                            BounceEngine::Format::Wav,
                                                            320, 0.0, 24, realtime,
@@ -5575,7 +5707,7 @@ static void commitImport (Session& session, AudioEngine& engine, int trackIndex,
     um.perform (addRegion);
     if (! session.track (trackIndex).hasDefaultName (trackIndex)) return;
     const auto before = session.track (trackIndex).name;
-    const auto after = source.getFileNameWithoutExtension();
+    const auto after = source.getFileNameWithoutExtension().toStdString();
     um.perform (new ParamEditAction ([&session, trackIndex, after]  { session.track (trackIndex).name = after; },
                                      [&session, trackIndex, before] { session.track (trackIndex).name = before; }));
 }
@@ -5993,20 +6125,28 @@ void MainComponent::finishDpImport()
 
             // Map the DP 3-band EQ onto Dusk's 4-band: Low->LF, High->HF, and
             // Mid->LM or HM by frequency (the unused band stays flat). The DP
-            // gives each band in Hz; it takes the marking that plays there.
+            // gives each band in Hz; the console EQ needs the corresponding dial marking.
             using EqFreq = ChannelStripParams::EqFreq;
+            using EqMode = ChannelStripParams::EqMode;
             const auto& m = it.mixer;
-            const bool black = s.eqBlackMode.load (std::memory_order_relaxed);
+            const auto mode = s.eqMode();
+            const auto knobFrequency = [mode] (EqFreq band, float hz, float lo, float hi)
+            {
+                return mode == EqMode::Digital ? (std::isfinite (hz) ? std::clamp (hz, lo, hi) : lo)
+                                               : channelEqMarkingForHz (band, hz, mode == EqMode::GType);
+            };
             s.eqEnabled.store (m.eqOn, std::memory_order_relaxed);
             s.lfGainDb.store (jlimit (-15.0f, 15.0f, m.lowGainDb), std::memory_order_relaxed);
-            s.setEqFreq (EqFreq::Lf, channelEqMarkingForHz (EqFreq::Lf, m.lowFreqHz, black));
+            s.setEqFreq (EqFreq::Lf, knobFrequency (EqFreq::Lf, m.lowFreqHz,
+                                                   ChannelStripParams::kLfFreqMin, ChannelStripParams::kLfFreqMax));
             // DP has one mid band -> Dusk has two (LM/HM). Drive the band that
             // matches the frequency and reset the other to flat defaults, so an
             // import into a non-empty session doesn't leave stale EQ behind.
             if (m.midFreqHz < 1500.0f)
             {
                 s.lmGainDb.store (jlimit (-15.0f, 15.0f, m.midGainDb), std::memory_order_relaxed);
-                s.setEqFreq (EqFreq::Lm, channelEqMarkingForHz (EqFreq::Lm, m.midFreqHz, black));
+                s.setEqFreq (EqFreq::Lm, knobFrequency (EqFreq::Lm, m.midFreqHz,
+                                                       ChannelStripParams::kLmFreqMin, ChannelStripParams::kLmFreqMax));
                 s.lmQ     .store (jlimit (0.4f, 4.0f, m.midQ), std::memory_order_relaxed);
                 s.hmGainDb.store (0.0f, std::memory_order_relaxed);
                 s.setEqFreq (EqFreq::Hm, ChannelStripParams::kHmFreqDefault);
@@ -6015,14 +6155,16 @@ void MainComponent::finishDpImport()
             else
             {
                 s.hmGainDb.store (jlimit (-15.0f, 15.0f, m.midGainDb), std::memory_order_relaxed);
-                s.setEqFreq (EqFreq::Hm, channelEqMarkingForHz (EqFreq::Hm, m.midFreqHz, black));
+                s.setEqFreq (EqFreq::Hm, knobFrequency (EqFreq::Hm, m.midFreqHz,
+                                                       ChannelStripParams::kHmFreqMin, ChannelStripParams::kHmFreqMax));
                 s.hmQ     .store (jlimit (0.4f, 4.0f, m.midQ), std::memory_order_relaxed);
                 s.lmGainDb.store (0.0f, std::memory_order_relaxed);
                 s.setEqFreq (EqFreq::Lm, ChannelStripParams::kLmFreqDefault);
                 s.lmQ     .store (0.7f, std::memory_order_relaxed);
             }
             s.hfGainDb.store (jlimit (-15.0f, 15.0f, m.highGainDb), std::memory_order_relaxed);
-            s.setEqFreq (EqFreq::Hf, channelEqMarkingForHz (EqFreq::Hf, m.highFreqHz, black));
+            s.setEqFreq (EqFreq::Hf, knobFrequency (EqFreq::Hf, m.highFreqHz,
+                                                   ChannelStripParams::kHfFreqMin, ChannelStripParams::kHfFreqMax));
         }
         ++imported;
     }
@@ -6406,10 +6548,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int topLevelMenuIndex,
         addAccel (kMenuFileNew, "New session...", 'N',
                   juce::ModifierKeys::commandModifier);
 
-        // New From Template submenu - drops opinionated track names /
-        // colours / modes onto the live session so the user is one
-        // arm-click from recording. Iterates the SessionTemplate enum so
-        // a new template appears here automatically.
+        // Iterates the SessionTemplate enum so a new template appears here
+        // automatically.
         juce::PopupMenu templates;
         for (int i = 0; i < (int) SessionTemplate::kCount; ++i)
             templates.addItem (kMenuFileTemplateBase + i,
@@ -6671,35 +6811,7 @@ void MainComponent::menuItemSelected (int menuItemID, int /*topLevelMenuIndex*/)
             if (menuItemID >= kMenuFileTemplateBase
                 && menuItemID < kMenuFileTemplateBase + (int) SessionTemplate::kCount)
             {
-                const auto tmpl = (SessionTemplate) (menuItemID - kMenuFileTemplateBase);
-                // Applying a template rewrites the current session in place -
-                // guard unsaved work first (mirrors New / Open).
-                guardSessionSwitchThen (
-                    "Save changes before applying a template?",
-                    "Your current session has unsaved changes. If you don't save, "
-                    "those changes are discarded when the template is applied.",
-                    [this, tmpl]
-                {
-                    applyTemplate (session, tmpl);
-                    // Rebuild the console view so the new track names / colours
-                    // / modes propagate into existing strip components - the
-                    // simplest way to pick up name + colour + mode in one shot.
-                    consoleView.reset();
-                    consoleView = std::make_unique<ConsoleView> (session, engine);
-                    addAndMakeVisible (consoleView.get());
-                    consoleView->setOnStripFocusRequested ([this] (int t)
-                    {
-                        if (tapeStrip != nullptr) tapeStrip->setSelectedTrack (t);
-                    });
-                    consoleView->setStripsMixingMode (
-                        engine.getStage() == AudioEngine::Stage::Mixing);
-                    // Re-apply the compact/expanded strip mode the rebuilt view
-                    // would otherwise default away from (mirrors the ctor + load).
-                    consoleView->setStripsCompactMode (tapeStripExpanded);
-                    EmbeddedModal::raiseOpenModals();
-                    if (tapeStrip != nullptr) tapeStrip->repaint();
-                    resized();
-                });
+                newSessionPrompt ((SessionTemplate) (menuItemID - kMenuFileTemplateBase));
             }
             break;
     }
@@ -6834,20 +6946,7 @@ void MainComponent::closeNativePanelsForModal (bool keepPianoRoll)
 
 void MainComponent::closeConsoleEditors()
 {
-    if (consoleView == nullptr) return;
-    for (int t = 0; t < Session::kNumTracks; ++t)
-        if (auto* strip = consoleView->getStripComponent (t))
-        {
-            strip->closeCompEditorPopup();
-            strip->closeBuiltinEditorPopup();
-        }
-    for (int b = 0; b < Session::kNumBuses; ++b)
-        if (auto* bus = consoleView->getBusComponent (b)) bus->closeCompEditorPopup();
-    if (auto* master = consoleView->getMasterStripComponent())
-    {
-        master->closeTapeEditor();
-        master->closeCompEditorPopup();
-    }
+    if (consoleView != nullptr) consoleView->closeEditorsForModal();
 }
 #endif
 
@@ -7416,8 +7515,10 @@ std::string MainComponent::openRenderDialog() const
 {
     if (mixdownModal.isOpen()) return "mixdown";
     for (auto* modal : EmbeddedModal::activeModalStack())
-        if (auto* render = dynamic_cast<RenderInProgress*> (modal->getBody()))
+        if (auto* render = modal->render())
             return render->renderName();
+    if (! hostedRenders().empty())
+        return hostedRenders().front()->renderName();
     return {};
 }
 

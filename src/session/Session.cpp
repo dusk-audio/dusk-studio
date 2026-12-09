@@ -1,5 +1,7 @@
 #include "Session.h"
 #include "TrackMove.h"
+#include "../foundation/Argb.h"
+#include "../foundation/Text.h"
 
 #include <algorithm>
 #include <map>
@@ -47,6 +49,7 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (d.lpfFreq, s.lpfFreq);
     f.atomic (d.lfGainDb, s.lfGainDb);
     f.atomic (d.lfFreq, s.lfFreq);
+    f.atomic (d.eqLfBell, s.eqLfBell);
     f.atomic (d.lmGainDb, s.lmGainDb);
     f.atomic (d.lmFreq, s.lmFreq);
     f.atomic (d.lmQ, s.lmQ);
@@ -55,9 +58,14 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (d.hmQ, s.hmQ);
     f.atomic (d.hfGainDb, s.hfGainDb);
     f.atomic (d.hfFreq, s.hfFreq);
+    f.atomic (d.eqHfBell, s.eqHfBell);
+    for (std::size_t i = 0; i < d.digitalEq.values.size(); ++i)
+        f.atomic (d.digitalEq.values[i], s.digitalEq.values[i]);
+    f.value (d.digitalEq.presets, s.digitalEq.presets);
     f.atomic (d.eqBlackMode, s.eqBlackMode);
     f.dial (d.hpfDial, s.hpfDial);
     f.dial (d.lpfDial, s.lpfDial);
+    f.atomic (d.eqDigitalMode, s.eqDigitalMode, std::memory_order_release);
     f.atomic (d.eqEnabled, s.eqEnabled, std::memory_order_release);
 
     f.atomic (d.compEnabled, s.compEnabled);
@@ -65,6 +73,8 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (d.compModePicked, s.compModePicked);
     for (std::size_t i = 0; i < kCompParamCount; ++i)
         f.atomic (d.comp.atom ((CompParamId) i), s.comp.atom ((CompParamId) i));
+    f.atomic (d.compKeySource, s.compKeySource);
+    f.atomic (d.compKeyListen, s.compKeyListen);
 
     f.atomic (d.liveFaderDb, s.liveFaderDb);
     f.atomic (d.livePan, s.livePan);
@@ -73,6 +83,7 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (d.liveMute, s.liveMute);
     f.atomic (d.liveSolo, s.liveSolo);
     f.gesture (d.faderTouched);
+    f.gesture (d.surfaceFaderTouched);
     f.gesture (d.panTouched);
     for (auto& touched : d.auxSendTouched)
         f.gesture (touched);
@@ -216,8 +227,8 @@ struct Land
 
 bool Track::hasDefaultName (int slot) const
 {
-    const auto trimmed = name.trim();
-    return trimmed.isEmpty() || trimmed.toStdString() == defaultName (slot);
+    const auto trimmed = dusk::text::trim (name);
+    return trimmed.empty() || trimmed == defaultName (slot);
 }
 
 Session::Session()
@@ -225,14 +236,14 @@ Session::Session()
     for (int i = 0; i < kNumTracks; ++i)
     {
         tracks[(size_t) i].name = Track::defaultName (i);
-        tracks[(size_t) i].colour = juce::Colour::fromHSV (i / (float) kNumTracks, 0.45f, 0.75f, 1.0f);
+        tracks[(size_t) i].colour = dusk::argb::fromHsv ((float) i / (float) kNumTracks, 0.45f, 0.75f, 1.0f);
     }
 
     static const char* defaultBusNames[] = { "BUS 1", "BUS 2", "BUS 3", "BUS 4" };
     for (int i = 0; i < kNumBuses; ++i)
     {
         buses[(size_t) i].name = defaultBusNames[i];
-        buses[(size_t) i].colour = juce::Colour::fromHSV (0.55f + i * 0.07f, 0.35f, 0.72f, 1.0f);
+        buses[(size_t) i].colour = dusk::argb::fromHsv (0.55f + (float) i * 0.07f, 0.35f, 0.72f, 1.0f);
     }
 
     static const char* defaultLaneNames[] = { "AUX 1", "AUX 2", "AUX 3", "AUX 4" };
@@ -241,7 +252,7 @@ Session::Session()
         auxLanes[(size_t) i].name = defaultLaneNames[i];
         // Different hue band so the AUX UI reads differently from the bus
         // strips and the track palette.
-        auxLanes[(size_t) i].colour = juce::Colour::fromHSV (0.78f + i * 0.05f, 0.40f, 0.78f, 1.0f);
+        auxLanes[(size_t) i].colour = dusk::argb::fromHsv (0.78f + (float) i * 0.05f, 0.40f, 0.78f, 1.0f);
     }
 }
 
@@ -489,9 +500,98 @@ void Session::landTrackMove (StagedTrackMove& staged)
             eachTrackField (tracks[(size_t) to], stage->fields, land);
         }
 
+    // A key names its source by slot, so every key follows its source.
+    const auto followKey = [&staged] (std::atomic<int>& source)
+    {
+        const int was = source.load (kRelaxed);
+        if (was >= 0 && was < kNumTracks)
+            source.store (staged.plan.oldToNew[(size_t) was], kRelaxed);
+    };
+    for (auto& t : tracks)
+        followKey (t.strip.compKeySource);
+    for (auto& b : buses)
+        followKey (b.strip.compKeySource);
+
     if (auto& audition = takeAudition; audition.trackIdx >= 0 && audition.trackIdx < kNumTracks)
         audition.trackIdx = staged.plan.oldToNew[(size_t) audition.trackIdx];
     noteRegionsEdited();
+}
+
+bool Session::canKeyTrackFrom (int trackIndex, int sourceTrack) const noexcept
+{
+    if (trackIndex < 0 || trackIndex >= kNumTracks) return false;
+    if (sourceTrack == ChannelStripParams::kNoKeySource) return true;
+    if (sourceTrack < 0 || sourceTrack >= kNumTracks || sourceTrack == trackIndex) return false;
+    // Follow the source's own key upstream: reaching this track is a loop.
+    int at = sourceTrack;
+    for (int step = 0; step < kNumTracks; ++step)
+    {
+        const int next = tracks[(size_t) at].strip.compKeySource.load (kRelaxed);
+        if (next == trackIndex) return false;
+        if (next < 0 || next >= kNumTracks) return true;
+        at = next;
+    }
+    return false;
+}
+
+bool Session::setTrackKeySource (int trackIndex, int sourceTrack) noexcept
+{
+    if (! canKeyTrackFrom (trackIndex, sourceTrack)) return false;
+    tracks[(size_t) trackIndex].strip.compKeySource.store (sourceTrack, kRelaxed);
+    return true;
+}
+
+bool Session::setBusKeySource (int busIndex, int sourceTrack) noexcept
+{
+    if (busIndex < 0 || busIndex >= kNumBuses) return false;
+    if (sourceTrack != ChannelStripParams::kNoKeySource && (sourceTrack < 0 || sourceTrack >= kNumTracks))
+        return false;
+    buses[(size_t) busIndex].strip.compKeySource.store (sourceTrack, kRelaxed);
+    return true;
+}
+
+int Session::repairKeySources() noexcept
+{
+    static constexpr int kNone = ChannelStripParams::kNoKeySource;
+    int changed = 0;
+    std::array<int, kNumTracks> source {};
+    for (int t = 0; t < kNumTracks; ++t)
+    {
+        const int s = tracks[(size_t) t].strip.compKeySource.load (kRelaxed);
+        source[(size_t) t] = s >= 0 && s < kNumTracks && s != t ? s : kNone;
+    }
+    // A strip on a loop meets itself again within kNumTracks steps upstream.
+    std::array<bool, kNumTracks> onLoop {};
+    for (int t = 0; t < kNumTracks; ++t)
+    {
+        int at = source[(size_t) t];
+        for (int step = 0; step < kNumTracks && at != kNone; ++step)
+        {
+            if (at == t) { onLoop[(size_t) t] = true; break; }
+            at = source[(size_t) at];
+        }
+    }
+    for (int t = 0; t < kNumTracks; ++t)
+    {
+        auto& atom = tracks[(size_t) t].strip.compKeySource;
+        const int kept = onLoop[(size_t) t] ? kNone : source[(size_t) t];
+        if (atom.load (kRelaxed) != kept)
+        {
+            atom.store (kept, kRelaxed);
+            ++changed;
+        }
+    }
+    for (auto& b : buses)
+    {
+        auto& atom = b.strip.compKeySource;
+        const int s = atom.load (kRelaxed);
+        if (s != kNone && (s < 0 || s >= kNumTracks))
+        {
+            atom.store (kNone, kRelaxed);
+            ++changed;
+        }
+    }
+    return changed;
 }
 
 void Session::reclaimTrackSnapshots() noexcept

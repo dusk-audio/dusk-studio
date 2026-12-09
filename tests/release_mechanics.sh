@@ -985,6 +985,55 @@ assert recorded_juce.group(2) == juce_pinned_rev.group(1), (
     f"{juce_pinned_rev.group(1)}"
 )
 
+# AccessKit is built from the archive cmake/DuskAccessKit.cmake pins, with the
+# Rust release in RUST_TOOLCHAIN. LICENSES.txt carries notices generated for
+# exactly that pair, and every CI configure that requires LAME, which is every
+# configure of the app or the tests, also requires AccessKit and runs after the
+# pinned Rust is installed.
+accesskit_cmake = (source_root / "cmake" / "DuskAccessKit.cmake").read_text(encoding="utf-8")
+accesskit_pin = {
+    name: re.search(rf'set\(DUSKSTUDIO_ACCESSKIT_{name} "([^"]+)"\)', accesskit_cmake)
+    for name in ("VERSION", "COMMIT", "SHA256")
+}
+assert all(accesskit_pin.values()), "cmake/DuskAccessKit.cmake lost its pin"
+accesskit_version, accesskit_commit, accesskit_sha = (
+    accesskit_pin[name].group(1) for name in ("VERSION", "COMMIT", "SHA256")
+)
+rust_toolchain = (source_root / "RUST_TOOLCHAIN").read_text(encoding="utf-8").strip()
+assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", rust_toolchain), (
+    f"RUST_TOOLCHAIN must hold one Rust release, not {rust_toolchain!r}"
+)
+assert re.search(
+    rf"accesskit-c {re.escape(accesskit_version)}, commit\s+{accesskit_commit}, "
+    rf"source archive SHA-256\s+{accesskit_sha}",
+    licenses,
+), "LICENSES.txt must name the AccessKit version, commit and archive hash that are pinned"
+assert f"built with Rust {rust_toolchain}" in licenses, (
+    f"LICENSES.txt must name Rust {rust_toolchain}, the release in RUST_TOOLCHAIN"
+)
+assert "AccessKit crate inventory" in licenses and "End of the AccessKit notices." in licenses, (
+    "LICENSES.txt lost the AccessKit notices block"
+)
+accesskit_notices = licenses.split("AccessKit crate inventory", 1)[1].split(
+    "End of the AccessKit notices.", 1)[0]
+assert f"library/Cargo.lock of Rust {rust_toolchain}." in accesskit_notices, (
+    "the AccessKit notices in LICENSES.txt must be generated for RUST_TOOLCHAIN"
+)
+assert re.search(rf"^  accesskit-c {re.escape(accesskit_version)} ", accesskit_notices, re.M), (
+    "the AccessKit notices in LICENSES.txt must be generated for the pinned accesskit-c"
+)
+for workflow_path in sorted((source_root / ".github" / "workflows").glob("*.yml")):
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    configures = workflow_text.count("-DDUSKSTUDIO_REQUIRE_LAME=ON")
+    assert workflow_text.count("-DDUSKSTUDIO_WITH_ACCESSKIT=ON") == configures, (
+        f"{workflow_path.name}: every app or test configure must pass "
+        "-DDUSKSTUDIO_WITH_ACCESSKIT=ON"
+    )
+    if configures:
+        assert "uses: ./.github/actions/rust-toolchain" in workflow_text, (
+            f"{workflow_path.name} configures AccessKit without installing RUST_TOOLCHAIN"
+        )
+
 windows_pr_workflow = (
     source_root / ".github" / "workflows" / "windows-tests.yml"
 ).read_text(encoding="utf-8")

@@ -94,6 +94,10 @@ void reopenSavedSession (GuiHost& host, const std::filesystem::path& sessionJson
 
 std::string fileBytes (const std::filesystem::path& path);
 
+// Descriptors this process holds on `file`; 0 where they can't be counted
+// (only Linux lists them), so callers pair it with a rename check.
+int openHandlesInProcess (const std::filesystem::path& file);
+
 std::string commandChord (char letter);
 
 // Replaces whatever the focused text field holds, a key at a time.
@@ -177,6 +181,11 @@ bool expectBrowserInHome (GuiHost& host, ScenarioContext& ctx, const std::string
 // A rising mono ramp, so a reversed copy reads back in the opposite order.
 bool writeRampFixture (const std::filesystem::path& path, double sampleRate, std::int64_t frames);
 
+// Load a mono region through the session reader using the case's scratch directory.
+std::optional<AudioRegion> loadMonoFixtureRegion (ScenarioContext& ctx,
+                                                  const std::filesystem::path& audio,
+                                                  std::int64_t frames);
+
 // The tape-strip region cases start alike: stopped transport, the timeline
 // shown and fitted, snap off, no markers, a session folder under the case's
 // temp dir, and track 0 holding one mono region over a ramp twice its length.
@@ -186,4 +195,26 @@ std::optional<ScenarioResult> seedTapeRegion (GuiHost& host, ScenarioContext& ct
 bool writeBytes (const std::filesystem::path& path, std::size_t size, char fill);
 
 std::string joinedLines (const std::vector<std::string>& lines);
+
+// What the regress runner's driver does with the window system's own pointer and
+// keyboard, at x, y in the main window's pixels: "click" and "rclick" press the left
+// and right buttons, "dclick" presses the left one twice, "down" presses it and "up"
+// glides there and lets go, "wheel" turns the wheel by the count that follows x, y,
+// "key" taps a key by its X keysym name, "type" taps the rest of the line a character
+// at a time, "clip" puts the rest of the line on the clipboard. A pointer kind may
+// carry held modifiers, "shift+down" or "alt+click"; a down's are let go with its up.
+// A line on stderr is the whole protocol, as in gui.mastering_real_list_picks;
+// scripts/regress/native_real_input.py answers it.
+void requestRealInput (const std::string& kind, const std::vector<int>& at, const std::string& what);
+
+// Waits for the window and `aim` to hold still, says where the window is on screen,
+// then moves the driver's pointer onto `aim`; where the window saw it land lines the
+// driver's later presses up with the window, wherever the compositor put it.
+void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
+                               std::function<std::vector<int>()> aim, int boundMs);
+
+// One real input, then a wait of up to boundMs for `done`. `where` is empty for a key.
+void pushRealInput (ScenarioContext& ctx, std::vector<Step>& steps, const std::string& kind,
+                    std::function<std::vector<int>()> where, const std::string& what,
+                    std::function<bool()> done, int boundMs);
 } // namespace duskstudio::scenario::gui

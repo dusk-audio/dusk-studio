@@ -106,7 +106,7 @@ To punch in over a specific section of an already-recorded track, set the punch 
 
 ## Mix
 
-Switch to **MIXING** stage. The input block on each strip collapses into a small `I/O` button, and the aux send knobs replace it. Now you have full visibility of:
+Switch to **MIXING** stage. Each strip's `I/O` button gives way to its aux send knobs. Now you have full visibility of:
 
 - Insert slot (one plugin or one hardware insert per channel).
 - HPF / LPF.
@@ -190,8 +190,8 @@ In compact mode (window narrower than 1850 px) labels shorten: `TIMELINE` become
 | 2   | Insert slot         | One plugin or one hardware insert. 20 ms crossfade between modes.                                           |
 | 3   | HPF                 | High-pass filter, 20–300 Hz. LED green when on.                                                             |
 | 4   | LPF                 | Low-pass filter, 3 kHz–20 kHz.                                                                              |
-| 5   | 4-band EQ           | LF (shelf) / LM (peak) / HM (peak) / HF (shelf). Click the header's left status light to bypass/engage, click the **EQ** label to open the editor, or right-click anywhere on it for the EQ menu (E / G character, reset, open editor). |
-| 6   | Compressor          | Multi-Comp 2's Opto / FET / VCA. Click the header's left status light to bypass/engage, click the **COMP** label to open Multi-Comp 2's editor, or right-click anywhere on it for the COMP menu (mode, reset, open editor). |
+| 5   | 4-band EQ           | LF and HF switch between shelf and bell. LM and HM are bell bands. Click the left status light to bypass or engage, click **EQ** to open Multi-Q 2, or right-click the header for the EQ menu. |
+| 6   | Compressor          | Multi-Comp 2's Opto / FET / VCA. Click the header's left status light to bypass or engage, click the mode title to open Multi-Comp 2's editor, or right-click the header for the COMP menu (mode, reset, open editor). |
 | 7   | Aux 1 send          | Post-fader by default; right-click to flip pre-fader.                                                       |
 | 8   | Aux 2 send          |                                                                                                             |
 | 9   | Aux 3 send          |                                                                                                             |
@@ -201,11 +201,11 @@ In compact mode (window narrower than 1850 px) labels shorten: `TIMELINE` become
 | 13  | Mute / Solo / Phase | M (red), S (blue), Ø (yellow). Solo is solo-in-place and additive.                                          |
 | 14  | Bus assigns         | Right-click the fader area for the bus menu.                                                                |
 | 15  | Meters              | Level meter (right of the fader): pre-fader input while monitoring (IN), post-fader output on playback. GR meter with the threshold handle (right of the level meter). |
-| 16  | Fader group         | Right-click the strip → **Fader group…** to join one of 8 groups. A coloured **G1…G8** chip appears in the name row.  |
+| 16  | Fader group         | Right-click the strip → **Fader group...** to join one of 8 groups. A coloured **G1…G8** chip appears in the name row.  |
 
 ### Fader groups
 
-Assign a strip to one of eight fader groups (right-click the strip → **Fader group…** → *Group 1–8*, or *None* to leave). Members of a group move together: dragging any member's fader — or moving it from a control surface or MIDI — shifts every other member by the same dB amount, so the group's relative balance is preserved. The lowest-numbered track in a group is the **master** and shows a filled chip; the rest show an outlined chip in the same colour. Moving tracks in the tape strip can make another member the lowest-numbered one, and so the master. Groups link the **fader only** — mute, solo, and pan stay per-track — and a group can span banks and buses. Group membership is saved with the session.
+Assign a strip to one of eight fader groups (right-click the strip → **Fader group...** → *Group 1–8*, or *None* to leave). Members of a group move together: dragging any member's fader — or moving it from a control surface or MIDI — shifts every other member by the same dB amount, so the group's relative balance is preserved. The lowest-numbered track in a group is the **master** and shows a filled chip; the rest show an outlined chip in the same colour. Moving tracks in the tape strip can make another member the lowest-numbered one, and so the master. Groups link the **fader only** — mute, solo, and pan stay per-track — and a group can span banks and buses. Group membership is saved with the session.
 
 ## The channel strip — RECORDING stage
 
@@ -213,10 +213,9 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 
 | #   | Name             | Description                                                                                                   |
 | --- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| 1   | Mode             | **Mono**, **Stereo**, or **MIDI**.                                                                            |
-| 2   | Input picker     | Audio device input (mono / stereo), or MIDI port (MIDI). `−2: follow track index` matches input N to track N. |
-| 3   | ARM / IN / PRINT&nbsp;·&nbsp;FREEZE | ARM marks for record. IN enables input monitoring. PRINT (empty audio track) commits EQ + comp + insert to the recorded file; once a track has a take — and on MIDI tracks — the button is FREEZE: render to audio + bypass the DSP to save CPU. |
-| 4   | Activity LED     | Blinks green when MIDI arrives on the chosen channel (MIDI mode only).                                        |
+| 1   | I/O button       | The track's mode and inputs. Click it for the input settings: **Mode** (**Mono**, **Stereo** or **MIDI**), then the audio inputs, or the MIDI port, channel and output. **In N (follow)** matches input N to track N. |
+| 2   | ARM / IN / PRINT&nbsp;·&nbsp;FREEZE | ARM marks for record. IN enables input monitoring. PRINT (empty audio track) commits EQ + comp + insert to the recorded file; once a track has a take — and on MIDI tracks — the button is FREEZE: render to audio + bypass the DSP to save CPU. |
+| 3   | Activity lamp    | In a MIDI track's input settings: blinks green when MIDI arrives on the chosen channel.                       |
 
 ## The bus strip
 
@@ -231,7 +230,7 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 | 5   | Fader          | −∞ to +12 dB.                                                            |
 | 6   | Mute / Solo    | Same additive solo-in-place rule as channels.                            |
 | 7   | Peak meter     | Post-fader L/R.                                                          |
-| 8   | VU meter       | 300 ms RMS, matched to the tape sat's internal VU integrator.            |
+| 8   | VU meter       | Post-fader stereo RMS with a 300 ms time constant and 0 VU at −18 dBFS RMS. |
 
 ## The master strip
 
@@ -245,7 +244,7 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 | 4   | Master fader          | −∞ to +12 dB.                                                                                    |
 | 5   | Mono                  | Sums L+R to mono on both legs for phase / single-speaker checks.                                 |
 | 6   | Peak meters           | Post-output L/R.                                                                                 |
-| 7   | VU meters             | Post-output 300 ms RMS.                                                                          |
+| 7   | VU meters             | Post-output stereo RMS with a 300 ms time constant and 0 VU at −18 dBFS RMS.                          |
 | 8   | GR meter              | Master compressor gain reduction.                                                                |
 
 ## The AUX view
@@ -259,22 +258,22 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 | 3   | Mute / Return fader | Mute the entire lane; fader sets return-into-master level.                          |
 | 4   | Insert slot         | One plugin or one hardware insert per lane.                                         |
 | 5   | Output meter        | Pre-master return level.                                                            |
-| 6   | Sources panel       | Every channel currently sending to this aux, with its send level and a small meter. |
+| 6   | Sources panel       | Every channel's send to this aux, with its level and a small meter; ones not sending dim. |
 
 ## The MASTERING view
 
-![Mastering chain.](docs/images/np-08-mastering-view.png)
+![The MASTERING page: the loading buttons, the transport and loudness row, the waveform and the four modules.](docs/images/np-08-mastering-view.png)
 
 | #   | Name              | Description                                                                                 |
 | --- | ----------------- | ------------------------------------------------------------------------------------------- |
 | 1   | File picker       | Load a stereo WAV, AIFF, or FLAC; **Load latest mixdown** loads `mixdown.wav` from the session folder, or `bounce.wav` if there is none. |
-| 2   | Transport         | Play / stop / loop on the loaded file. Recording is disabled in this stage.                 |
+| 2   | Transport         | Rewind, **Play** and **Stop** for the loaded file, and its clock. Recording is disabled in this stage. |
 | 3   | Waveform          | Stereo overview with the playhead.                                                          |
 | 4   | 5-band digital EQ | Low shelf / 3 peaks / high shelf, ±12 dB per band.                                          |
 | 5   | Multiband compressor | Multi-Comp 2's Multiband mode: four bands with independent dynamics controls. |
 | 6   | Brickwall limiter | True-peak, 4× oversampled lookahead (see the mastering chapter).                            |
 | 7   | Phase module     | Post-limiter correlation, coherence, timing and mono compatibility by frequency band.       |
-| 8   | Loudness panel    | Momentary / short-term / integrated LUFS + True Peak (4× oversampled, BS.1770).             |
+| 8   | Loudness readouts | True Peak (4× oversampled) and momentary, short-term and integrated LUFS (BS.1770), with **Reset I** and the loudness **Target** beside them. |
 | 9   | Export master…    | Renders the chain offline to a stereo file.                                                 |
 
 ## The tape strip
@@ -346,7 +345,7 @@ chapter. Everything below is the long form.
   restores the software fallback.
 - **If the notepad ever takes Dusk Studio down with it**, it will not do so twice. A graphics driver that ends the application while the notepad is drawing its first frame leaves a marker behind, and the next launch refuses the notepad and names the renderer that did it. Upgrading to the packaged llvmpipe renderer automatically clears a marker written by an older release; markers created afterward remain guarded even if the renderer changes again. After any other graphics-driver change, delete the `notepad-first-frame` file in Dusk Studio's configuration folder to retry. Any build that encounters Mesa's GL-on-D3D12 OpenGL Compatibility Pack refuses it because it is known to end the application; install the graphics vendor's OpenGL driver instead. To keep the notepad switched off permanently, set `notepad_enabled=0` in `app-config.properties` in that same folder.
 
-Any modern multi-core CPU (Intel, AMD, or Apple Silicon) is sufficient for a 24-track session at 48 kHz. With **Multicore DSP** set to Auto (the default — see the *Audio* tab under *Settings → Settings...*), the channel-strip work is shared across the available cores, so lower-power multi-core machines handle larger sessions more comfortably. The EQ on every channel and the master EQ are oversampled when **Effect Oversampling** is raised, which costs CPU, most at 4× (keep it at 1× on low-power machines). The compressors always run at their own 2×.
+Any modern multi-core CPU (Intel, AMD, or Apple Silicon) is sufficient for a 24-track session at 48 kHz. With **Multicore DSP** set to Auto (the default — see the *Audio* tab under *Settings → Settings...*), the channel-strip work is shared across the available cores, so lower-power multi-core machines handle larger sessions more comfortably. The EQ on every channel and the master EQ are oversampled when **Effect Oversampling** is raised, which costs CPU, most at 4× (keep it at 1× on low-power machines). The master EQ runs oversampled at 1× too below 88.2 kHz, and the compressors always run at their own 2×.
 
 ## Installing Dusk Studio
 
@@ -487,7 +486,7 @@ Open **Settings → Settings...**, then select the **Audio** tab to choose your 
 - **Rescan devices**: re-enumerates every backend and every MIDI port, useful if you plugged in a USB interface after launch. MIDI port enumeration waits until the transport stops. MIDI controllers on Linux do not need it; see [MIDI hot-plug](#midi-hot-plug).
 - **First launch only**: with nothing saved yet, Dusk Studio picks an input device alongside the output when the backend offers one, so recording works without a trip to this panel first. It never touches a configuration you have already made: if you chose no input on purpose, it stays that way. If the device will not open with that input (a capture device on another card can refuse the output's sample rate, or be busy), Dusk Studio reopens the output on its own so playback keeps working, and when that output has no inputs of its own the transport bar says **No input device. Choose one in Settings > Audio.** until you pick one here. If even the output will not reopen, you get the same warning as when [no audio device opens at startup](#audio-device-in-use-or-wont-open-at-startup). At startup, when an open that pairs the output with an input fails as a whole, Dusk Studio opens that output on its own rather than leaving you with no device. On macOS the input waits for the microphone prompt: the output opens first, and the input follows once you click **Allow** (see the macOS steps under [Installing Dusk Studio](#installing-dusk-studio)).
 
-- **Effect Oversampling**: 1×, 2×, or 4×. Defaults to 1× (native). Raises the internal sample rate of every channel EQ and of the master EQ. Reduces aliasing on saturation stages at the cost of CPU, most at 4×. Each oversampled stage adds about half a millisecond of delay at 2× and 4×; delay compensation keeps tracks, buses and aux returns lined up, bounces trim it out, and a take recorded with **PRINT** on is placed without it. The compressors, the bus EQ, the master tape and the mastering chain ignore this setting: every compressor is Multi-Comp 2 and always runs at the plug-in's own 2× (see *Compressor* under The channel strip), the bus EQ is never oversampled, the tape anti-aliases locally at a fixed internal rate, and the mastering EQ and limiter always run at 4×.
+- **Effect Oversampling**: 1×, 2×, or 4×. Defaults to 1× (native). Raises the internal sample rate of every channel EQ and of the master EQ. The master EQ's modelled networks run at 88.2 kHz or more whatever **Effect Oversampling** is set to: at 44.1 and 48 kHz they run at 2× at the 1× setting as well, so there only 4× raises them. Reduces aliasing on saturation stages at the cost of CPU, most at 4×. Each oversampled channel EQ stage adds about half a millisecond of delay at 2× and 4×. The master EQ delays the mix by 69 samples at 44.1 and 48 kHz at every setting, and from 88.2 kHz by 11 samples at 1× and 69 at 2× and 4×. Delay compensation is told of every one of these delays: it keeps tracks, buses and aux returns lined up, bounces trim them out, and a take recorded with **PRINT** on is placed without them. The compressors, the bus EQ, the master tape and the mastering chain ignore this setting: every compressor is Multi-Comp 2 and always runs at the plug-in's own 2× (see *Compressor* under The channel strip), the bus EQ is never oversampled, the tape anti-aliases locally at a fixed internal rate, and the mastering EQ and limiter always run at 4×.
 - **Render quality**: **High (4× oversampling)** is the default for offline bounces, mixdowns, stem bounces, master exports and track freezes. **Match playback (faster)** uses the session's current **Effect Oversampling** setting instead, reducing work at 1× or 2×; at 4× it is the same quality. Render speed still depends on the processors in the session. Saved per-machine. Realtime hardware bounces always use the playback settings.
 - **Multicore DSP**: spreads the per-block DSP of the 24 channel strips across several CPU cores instead of running them all on the single audio thread. **Auto** (default) uses *cores − 2* worker threads on machines with 4 or more cores — leaving one core for the interface and one for the operating system — and falls back to single-core on smaller machines. **Off** forces the single-core path; you can also pin an explicit worker count. This is a **per-machine** setting: it is stored on this computer and is **not** saved in the session, so a project made on a many-core workstation will not overload a smaller machine (a 4-core Raspberry Pi 5, say) when you open it there. The bus, aux, and master stages always run on the audio thread; only the channel strips fan out, and on a quad-core machine that heavy strip work runs roughly three times faster. Hosted plugins on those strips process on the worker threads too; in the unlikely event a specific plugin misbehaves with this enabled, switch it Off. In each block the strips with work to do are shared out over the audio thread and the worker threads, one thread per strip until every thread has some, and a worker thread left without one stays asleep. A block in which only one strip has work to do, or none has, runs on the audio thread alone, and every worker thread stays asleep. With the transport stopped, a strip has work when its track monitors input that is not silent or has just fallen silent, while a filter's tail or the compressor's release runs out, and in every block when it is a MIDI track with a plug-in loaded or a monitored audio track with a plug-in in its insert.
 - **Recording offset**: a manual correction, in samples, subtracted from where each newly recorded audio take is placed on the timeline. Use it when your monitoring path adds a round-trip delay that isn't already reported — analog converters, an external effects loop, or a plugin that under-reports its latency — so what you played lands back in time instead of slightly late. A positive value pulls takes earlier; the take is never moved before sample 0 — a take that would land entirely before it is discarded with a warning. It affects **audio** takes only — MIDI is captured with no converter delay and is left where it was played. **To calibrate**: route your interface's output back into an input (a physical loopback cable, or the same converter you monitor through), record the metronome click for a few bars, then open the take in the audio editor and read off, in samples, how far the recorded click sits after the beat it should land on. Type that number and press Enter, or use **-** and **+** to change it one sample at a time. Values are limited to -192,000 through 192,000 samples. The value is **per-machine** — it describes this desk's I/O latency, not the session — and applies to the next take, no restart needed.
@@ -555,7 +554,7 @@ The bank selector appears only when the window is too narrow for all 24 strips, 
 
 A control surface's bank is a separate, fixed axis: eight strips at a time, tracks 1–8, 9–16, or 17–24. In EightUp the screen pages and hardware banks align exactly. At other window widths they remain separate axes but stay in step: picking a page moves the surface to the bank holding that page's first track, and **Bank Left** / **Bank Right** on the surface moves the page to the one holding that bank's first track. When every strip fits on screen there is no page to pick, so the surface — and the bank-relative MIDI bindings that follow it — stays where you left it.
 
-Modal dialogs (audio settings, plugin picker, region editor, piano roll, import target picker) appear centered with a dimmed backdrop behind them. Press **Esc** or click outside the modal to dismiss.
+Modal dialogs (audio settings, plugin picker, region editor, piano roll, import target picker) appear centered over a darkened workspace. Press **Esc** or click outside the modal to dismiss.
 
 The Startup dialog, audio editor, piano roll, Settings, SFZ Manager and Notepad can display Chinese, Japanese and Korean text using fonts installed on your computer. If a character has no available font, it appears as a replacement mark. Hebrew and Arabic names read right to left in the Startup dialog, audio editor, piano roll, mini timeline strip and SFZ Manager, with Arabic letters joined. A name too long for its space keeps its first letters. Text fields and the Notepad keep the order you typed.
 
@@ -738,9 +737,11 @@ Mute, Solo, and the input-monitor (IN) toggle gate the entire accumulation — w
 
 This is the order the audio actually flows. On screen, controls are arranged for ergonomics — the fader is at the bottom, the EQ in the middle — but the underlying chain never changes.
 
-EQ, COMP, and compact AUX controls are split buttons. The left 20% contains the status light; click it to bypass or engage the section without opening anything. The right 80% contains the label; click it once to open the editor. Right-click anywhere on the unified button for the section menu. Engaged sections have a solid green light, the same green on every section, and a bright label; bypassed sections have a dark, hollow light and dim label. The compact AUX bypass mutes all four sends without changing their individual levels, so engaging it restores the previous send mix.
+EQ, COMP, and compact AUX controls are split buttons. The left 20% contains the status light; click it to bypass or engage the section without opening anything. The right 80% contains the label; click it once to open the editor. Right-click anywhere on the unified button for the section menu. Each label starts just right of the light half, at the same point on every header of a strip, so the EQ, COMP and AUX names, and **TAPE** on the master, line up one above the other in the regular and compact views. Engaged sections have a solid green light and bypassed sections have a dark, hollow light. Track, bus, and master compressors use that same round lamp. The compact AUX bypass mutes all four sends without changing their individual levels, so engaging it restores the previous send mix.
 
-Every EQ or AUX editor a strip opens carries that strip's name centred at the top of the editor, so you can always tell which strip the modal belongs to: the track name on a channel strip, the bus name on a bus, **MASTER** on the master strip. Rename a strip while its editor is open and the title follows; a name too long for the row is shortened with an ellipsis rather than widening the editor. **COMP** opens Multi-Comp 2's own editor, which shows the plug-in's face and no strip name.
+Rest the pointer on a control of a channel, bus or master strip and after a moment a tooltip says what it does. It shows outside the strips, above or below the console. It goes when the pointer moves to another part of the console or leaves the console, when you press a mouse button or turn the wheel, while an editor or a menu is open over the console, and by itself after about ten seconds, a little longer for a long one.
+
+The channel EQ toolbar shows the track name and follows a rename while the editor is open. The AUX editor puts the track name at the top. **COMP** opens Multi-Comp 2's own editor.
 
 ## Track name and colour
 
@@ -748,13 +749,13 @@ Double-click the name label at the top of the strip to rename the track, or doub
 
 ## Clone to track
 
-Right-click the name, or any empty part of the strip, and choose **Clone to track...** and then a destination track. The destination becomes a copy of this track, and one undo puts back everything it held before.
+Right-click the name, or any empty part of the strip, and choose **Clone to track...** and then a destination track. The list shows each track's number and name, such as **6: Drumloop**, or **Track 6** while the track keeps its default name. The destination becomes a copy of this track, and one undo puts back everything it held before.
 
 The copy carries everything the session saves for the track, so it sounds and behaves like the source and still does after a save and reopen:
 
 - The mode and colour, and the name with **(copy)** after it.
 - The fader, pan, mute, solo, phase, fader group, bus assigns, and aux sends with their pre/post taps and bypass. The copy joins the source's fader group.
-- The HPF, LPF, EQ and compressor, including the compressor type.
+- The HPF, LPF, EQ and compressor, including the compressor type, **Sidechain** and **SC Listen**. If the sidechain would point to the destination itself or form a loop through other tracks, the copy uses **None**.
 - The insert: the plugin or built-in unit with its settings, the insert bypass, or a hardware insert with its settings. A hardware insert keeps the same interface outputs and inputs, so both tracks feed the same outboard gear and each hears what comes back. Give the copy its own pair in **Edit hardware insert...** if you have one to spare.
 - The inputs, ARM, IN and PRINT, and on a MIDI track the MIDI port, channel and MIDI out.
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.
@@ -764,15 +765,19 @@ A clone waits for the transport to stop, and a frozen track cannot be cloned or 
 
 ## Input block (RECORDING stage)
 
-This block is visible in the RECORDING stage, alongside a small **I/O** button that opens the same controls as a popup titled with the track name. In the MIXING stage the block and the button give way to the four AUX send knobs — switch back to RECORDING to change a track's inputs. Each row carries an on-screen caption (**Mode**, **Input**, **MIDI port**, **Channel**, **MIDI out**).
+In the RECORDING stage each strip shows a small **I/O** button that reads the track's mode and inputs, for example `Mono In 1 (follow)`, `Stereo In 1 (follow) / In 2 (follow)` or `MIDI Keystation · Ch 3`. Click it to open the track's input settings, a dialog titled with the track name and **Input**, such as **Vox — Input**. It has a row for each setting the mode uses, each with its caption: **Mode**, then **Input** in Mono mode, **Input L** and **Input R** in Stereo mode, or **MIDI port**, **Channel** and **MIDI out** in MIDI mode. The dialog grows or shrinks to the rows the mode you pick uses.
+
+Click a row to open its list, click a choice to pick it, and click the row again to close the list; the current choice has a green dot. Tab moves between the rows, and Return, Up or Down opens the list of the row Tab moved to, or of **Mode** before you press Tab, where Up, Down and Return pick as in any menu. A click elsewhere in the dialog closes an open list. Escape, or a click outside the dialog, closes it. A list taller than the window takes the window's height and scrolls with the mouse wheel or the arrow keys.
+
+In the MIXING stage the button gives way to the four AUX send knobs. Switch back to RECORDING to change a track's inputs.
 
 - **Mode**: **Mono**, **Stereo**, or **MIDI**. Determines whether the track records one audio channel, two audio channels, or MIDI events.
-- **Input** (Mono mode): the audio device input to record from. The default, shown as **In N (follow)** (e.g. `In 1 (follow)` on track 1), means track 1 reads device input 1, track 2 reads device input 2, and so on. Choose a specific input to override, or **None** for no input.
-- **Input L / Input R** (Stereo mode): the left and right device inputs.
+- **Input** (Mono mode): the audio device input to record from. The default, shown as **In N (follow)** (e.g. `In 1 (follow)` on track 1), means track 1 reads device input 1, track 2 reads device input 2, and so on. Choose a specific input, shown as **In N (fixed)**, to override, or **None** for no input. An input the audio device does not have stays in the list, greyed, so a session made on a bigger interface still shows what it was set to.
+- **Input L / Input R** (Stereo mode): the left and right device inputs. **Input R**'s follow choice reads the input after the one **Input L** resolves to.
 - **MIDI port** (MIDI mode): which MIDI input to record from, or **None**.
 - **Channel** (MIDI mode): **Omni** (all 16 channels) or a single channel filter.
 - **MIDI out** (MIDI mode): optional external MIDI output to drive a hardware synth as you play, or **None**.
-- **Activity LED**: blinks green when MIDI arrives on the chosen channel.
+- **Activity** lamp (MIDI mode): at the dialog's top right, blinks green when MIDI arrives on the chosen channel.
 
 A note you are holding ends when the track stops listening to it: choosing another **MIDI port**, setting **Channel** to one the note is not on, turning **IN** off while the transport rolls, or disarming a track that plays the on-screen keyboard sends the track's instrument all notes off. Notes the timeline is holding sound again at once. Opening the channel up to **Omni** leaves held notes alone. The same goes for a plug-in that stops getting the track's MIDI at all: switched to **Mono** or **Stereo** with the plug-in still loaded, it gets all notes off the first time it runs as an effect, or when the track goes back to MIDI if it never ran, and a frozen track's plug-in gets it when you unfreeze. With **IN** on, a loop wrap, a seek or scrub while the transport rolls, and pressing **Play** leave a note you hold, and your sustain pedal, alone, unless a region plays the same key or holds the pedal on the same channel, or more than 48 of the regions' notes and pedals have to end at once (see **Loop recording**); **Stop** ends them. With **IN** off the track stops listening to its input once the transport rolls, so pressing **Play** ends a held note as turning **IN** off does.
 
@@ -783,7 +788,7 @@ A note you are holding ends when the track stops listening to it: choosing anoth
   - ARM also refuses on an audio track whose input the device does not have, or that is set to **None**. A new session routes each track to the input with its own number, so on a device with one input (a laptop microphone, say) every track after the first starts out pointing at an input that is not there. Clicking ARM on such a track says which input is missing and opens the track's input settings; choose an input, then arm it again. Inputs the current device does not offer are greyed out in that list. Switching to a device with fewer inputs disarms the tracks it cannot feed.
 - **IN**: input monitor, green when on. When on, you hear the live input through the channel strip. Useful for tracking with effects.
 - **PRINT** (empty audio track): green when on, when the channel's EQ, compressor, and insert are committed to the recorded file as you record. When off (the default), they are kept live, so you can tweak them after the take.
-- **FREEZE** (MIDI tracks, and audio tracks once recorded): the same button reads **FREEZE**. Click it to render the track to an audio file and bypass the DSP that produced it, to reclaim CPU — the frozen track plays back from the rendered audio with the fader, pan, and aux sends still live so you can keep mixing. The button turns to a snowflake while frozen; click it again to unfreeze (the rendered file is discarded). Frozen state is saved with the session, and a frozen track is locked — unfreeze first to edit, re-record, or change its mode.
+- **FREEZE** (MIDI tracks, and audio tracks once recorded): the same button reads **FREEZE**. Click it to render the track to an audio file and bypass the DSP that produced it, to reclaim CPU — the frozen track plays back from the rendered audio with the fader, pan, and aux sends still live so you can keep mixing. While it renders, a panel shows its progress. **Cancel** stops the render and writes nothing; once the render has stopped the button reads **Close**, and a successful freeze is already in place when it does. Tab puts the keyboard on the button, Return or Space presses it, and Esc presses it from anywhere in the panel. A click outside the panel does not close it. The button turns to a snowflake while frozen; click it again to unfreeze (the rendered file is discarded). Frozen state is saved with the session, and a frozen track is locked — unfreeze first to edit, re-record, or change its mode.
   - On a **MIDI track** freeze bakes the instrument plugin plus the channel EQ and compressor — the way to reclaim CPU from a heavy synth or sample library once you're happy with a part.
   - On an **audio track** the PRINT button becomes FREEZE once the track holds a recorded take. Freeze bakes the recorded audio through its insert, EQ, and compressor — a large CPU saving when you run high effect oversampling, since the oversampled processing no longer runs on playback.
   - A frozen track still accepts a **hardware insert**: the baked audio is a source like any other, so you can route it through outboard gear (its measured loop latency is compensated as usual). The insert picker on a frozen MIDI track offers effects rather than instruments — the instrument is baked into the audio. A plugin insert added while frozen doesn't process until you unfreeze (the frozen audio plays through untouched).
@@ -801,15 +806,15 @@ The insert sits **before** the HPF, so any plugin you load drives the rest of th
 
 ## HPF (high-pass filter)
 
-- **Enable**: click the label to toggle. The LED lights green when on.
-- **Frequency**: 20 to 300 Hz, the frequency where the filter is 3 dB down. At 20 Hz the filter is effectively bypassed (the LED stays unlit until you drag above 20 Hz). The E character's HPF rolls off at 12 dB per octave, the G character's at 18.
+- **Enable**. Click **HP** beside its cutoff knob at the bottom left of the track EQ. Like **LP**, it sits recessed and lights green when on. Click again to release it and retain the cutoff frequency. Switching **HP** on also engages the EQ section.
+- **Frequency**. 20 to 300 Hz, the frequency where the filter is 3 dB down. Turning the knob down to 20 Hz switches the filter off. The HPF rolls off at 12 dB per octave in **E-Type** and 18 in **G-Type**. In **Clean** it starts at 12, and Multi-Q 2's slope control sets it from 6 to 96.
 
 A modest HPF (60–80 Hz on vocals, 100 Hz on most instruments, 30 Hz on bass) cleans up rumble before it hits the EQ.
 
 ## LPF (low-pass filter)
 
-- **Enable**: toggle as for HPF.
-- **Frequency**: 3 kHz to 20 kHz, again the 3 dB point. At 20 kHz the filter is effectively bypassed.
+- **Enable**. Click **LP** beside its cutoff knob at the bottom right of the track EQ. This works like **HP**.
+- **Frequency**. 3 kHz to 20 kHz, again the 3 dB point. Turning the knob up to 20 kHz switches the filter off. The LPF rolls off at 12 dB per octave, and in **Clean** Multi-Q 2's slope control sets it as for the HPF.
 
 Useful for taming hi-hat bleed, cymbal harshness on a mic that's picking up too much top, or muffling a track you want pushed to the back of the mix.
 
@@ -819,31 +824,42 @@ Sessions saved by earlier versions are converted when they open. Each filter kee
 
 ![The channel EQ editor — HPF, LPF, and four parametric bands.](docs/images/fx-01-eq.png)
 
-A British console-style 4-band EQ. Click the header's left status light to bypass or engage it; click the **EQ** label once to open the editor. Right-click anywhere on the header for the EQ menu — the saturation character, **Reset EQ**, and **Open editor…**. The saturation character:
+A four-band EQ with a clean type and two British console types. Click the header's left status light to bypass or engage it. Click **EQ** to open the native Multi-Q 2 editor. Right-click the header for the EQ type, **Reset EQ**, and **Open editor...**. Pick a type just below the header. The light beside its name marks the selection. The three buttons stay available in narrow strips and shorten their labels to fit.
 
-- **E** (brown, default): brown character — slightly more aggressive midrange.
-- **G** (black): black character — smoother high band.
+- **Clean** uses Multi-Q 2's clean digital processing for the four shared bands and HP/LP. The frequency readouts give the filters' actual frequencies in Hz.
+- **E-Type** has the brown character and a slightly more aggressive midrange. This is the default.
+- **G-Type** has the black character and a smoother high band.
+
+Multi-Q 2 opens to **BRIT** for either console voicing or **CLEAN** for the clean strip EQ. Click **CLEAN** or **BRIT** at the top left to switch types. In **BRIT**, choose **BROWN (E)** or **BLACK (G)**. Selecting **BRIT** recalls the last console voicing. Switching modes preserves the shared frequencies, gains, Q settings, pass-filter switches and shelf/bell settings for comparison. The Brit graph starts collapsed. Click **SHOW GRAPH** to open it. The Clean graph stays open with its input and output meters. Both graphs preview the current settings while the EQ is bypassed. Click outside the editor or press **Escape** to close it.
+
+Select one of the six bands below the Clean graph to open its detail controls. Each maps to the corresponding strip filter. Clean settings such as band routing, dynamics, and pass-filter slope remain saved when you switch to **BRIT**. The oversampling indicator follows the global **Effect Oversampling** setting. **Reset EQ** resets both the Clean settings and the shared strip controls.
+
+With the timeline closed, the response graph starts open wherever the strip has room. Click the curve button in the EQ header to hide or show it. The white line is the combined response. Each adjusted band has a shaded curve in its own color and a dot at its frequency. The grid covers -18 to +18 dB in 6 dB steps, with a brighter line at 0 dB.
+
+The four columns run from **Low** (red) through **Lo Mid** (amber) and **Hi Mid** (green) to **High** (cyan). A heading shortens to **LF**, **LM**, **HM**, or **HF** when space is tight. Frequency is on the top row and gain on the bottom. The middle row sets Q for the two mid bands. On the outer bands, click the curve button in that row to switch between shelf and bell. The bell lights green. Each dial has a colored ring and a matching value below it. The ring starts at the center for gain and at the minimum for frequency and Q.
+
+In Compact, click a band heading or choose a band from the header menu. The underlined heading marks the band you are editing, and the others are dimmed. Both pass filters stay below it. Their **HP** and **LP** switches light green while engaged, and each cutoff reads **OFF** while its filter is out.
 
 The four bands are:
 
 | Band   | Type       | Freq range     | Default freq | Gain   | Q range |
 | ------ | ---------- | -------------- | ------------ | ------ | ------- |
-| **LF** | Low shelf  | 30–450 Hz      | 200 Hz       | ±15 dB | n/a     |
+| **LF** | Shelf or bell | 30–450 Hz      | 200 Hz       | ±15 dB | n/a     |
 | **LM** | Peaking    | 200 Hz–2.5 kHz | 1 kHz        | ±15 dB | 0.4–4.0 |
 | **HM** | Peaking    | 600 Hz–7 kHz   | 3 kHz        | ±15 dB | 0.4–4.0 |
-| **HF** | High shelf | 1.5–16 kHz     | 8 kHz        | ±15 dB | n/a     |
+| **HF** | Shelf or bell | 1.5–16 kHz     | 8 kHz        | ±15 dB | n/a     |
 
-The frequency knobs carry the console's frequency markings, as the knobs of the 4K EQ 2 plug-in do: a knob turned to the same place reads the same and sounds the same on both. The frequency a band plays is not the one its knob reads. The strip plays each marking where measurements of the console put it, and that differs with the saturation character: with **E**, LM at 1 kHz peaks near 800 Hz and HF at 8 kHz has its corner near 2.7 kHz; with **G**, LM at 1 kHz peaks near 590 Hz. Switching between **E** and **G** moves where each band plays, not its knob or what the knob reads. From 3 dB of boost or cut, roughly half to two-thirds of a shelf's boost or cut is in at its corner, and nearly all of it two octaves further out. As on the console, gain moves a peaking band's centre, by up to about 2.5%.
+In **E-Type** and **G-Type**, the frequency knobs use the measured 4K EQ 2 console markings. In **E-Type**, LM at 1 kHz peaks near 800 Hz and HF at 8 kHz has its corner near 2.7 kHz. In **G-Type**, LM at 1 kHz peaks near 590 Hz. Mode changes preserve the knob settings and crossfade the sound between Digital and the console EQ. From 3 dB of boost or cut, roughly half to two-thirds of a console shelf's boost or cut is in at its corner, and nearly all of it two octaves further out. As on the console, gain moves a peaking band's centre, by up to about 2.5%.
 
 Sessions saved by earlier versions are converted when they open. A band saved by 0.14 to 0.16 moves to the marking that plays where it played, with the track's saturation character, so it keeps its frequency. A band that played further out than any marking on its knob reaches, such as an **E** HF shelf with its corner above about 6 kHz, moves to that end of the knob, the nearest it can play. A band saved before 0.14 keeps its setting, at the end of its knob if it was further out, and plays as it did, apart from the very top of the audio band at 1× and 2× **Effect oversampling**, where the EQ no longer cramps (below).
 
-Each knob is a rotary slider. Drag up to turn it clockwise, down to turn it back. Use a vertical drag for gain, a horizontal drag for frequency. There are no numeric text boxes on the knobs; the values display below.
+Each knob is a rotary slider. Drag up to turn it clockwise, down to turn it back. Use a vertical drag for gain or a horizontal drag for frequency. Click the value below a knob to enter a precise setting.
 
 Gain and frequency rise clockwise. A Q knob runs the other way: 3, its narrowest, at the left end and 0.5, its broadest, at the right, so turning it clockwise widens the band. The frequency and Q knobs pass through the settings the console was measured at, one at every twentieth of their travel, and sweep evenly between them, on the strip and in the editor alike, as the knobs of the 4K EQ 2 plug-in do. Pointing straight up, LF reads 200 Hz, LM 1 kHz, HM 3 kHz, HF 8 kHz and a Q knob 1.5. A Q below 0.5 or above 3, set by MIDI, a control surface or an earlier version, keeps playing while its knob rests at the nearer end, until the knob is turned.
 
 The EQ does not cramp near Nyquist at any **Effect oversampling** setting, the default 1× included: a band set high keeps its shape up to 20 kHz. At a 44.1 kHz session rate, 2× and 4× take about 1 dB off the very top of the band, around 20 kHz, in each oversampled stage, whatever the EQ is set to; at 48 kHz they do not.
 
-The band shapes, the way gain lands, the filter slopes and the console character are calibrated against measurements of the hardware, so a setting reads as the console's own rather than as a textbook filter at the same frequency. The console character is always on, at a fixed light amount, whether the EQ section is engaged or not; a silent channel stays silent through it.
+The E-Type and G-Type shapes and console character are calibrated against measurements of the hardware. That light console color stays active when the EQ bands are bypassed in either console mode. Digital uses the clean filter path.
 
 ## Compressor
 
@@ -851,17 +867,21 @@ The band shapes, the way gain lands, the filter slopes and the console character
 
 The channel compressor is Dusk Audio's Multi-Comp 2 plug-in, compiled into Dusk Studio and running the plug-in's own DSP, so a setting sounds the same here as in the plug-in. A channel strip offers three of its modes, **Opto**, **FET** and **VCA**, one at a time. Settings are remembered per mode: switch from FET back to Opto and your Opto settings are exactly as you left them.
 
-Click the header's left status light to bypass or engage the compressor; click the **COMP** label once to open the editor. Right-click anywhere on the header for the COMP menu: the mode (**OPTO**, **FET** or **VCA**), **Reset comp**, and **Open editor...**. **Reset comp** returns every compressor setting of the strip, in all three modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
+The compressor face and its **OPTO**, **FET** or **VCA** title identify the mode in Regular and Compact, including when bypassed. Click the title to open the editor and the left status light to bypass or engage the compressor. Right-click the header to choose a mode, **Reset comp**, or **Open editor...**. **Reset comp** returns every compressor setting of the strip, in all three modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
 
-The strip shows the mode's controls. The triangle handle on the right edge of the gain-reduction meter strip sets the mode's main control: **PEAK REDUCTION** in Opto, **INPUT** in FET and the threshold in VCA. The knobs below the header hold the rest:
+**Sidechain.** Click the **SC** badge in the top right corner of a channel or bus compressor's face, click **SIDECHAIN** in the compressor's editor, or right-click the compressor's header and open **Sidechain**. **None** uses the compressor's own input. Choose a track to feed the detector from it. The list shows each track's number and name, such as **6: Drumloop**, or **Track 6** while the track keeps its default name. Choices that would create a loop are unavailable. While a track feeds the sidechain the badge turns red and shows its number, **SC2** for Track 2; the compact header shows the badge only then, between the mode title and the dB readout, and the title stays readable beside it. The editor's button turns red too and names the track, such as **SC 6: Drumloop**. With the compressor engaged, **SC Listen** plays what its detector hears. The badge is outlined in white while Listen is on.
 
-- **Opto**: **MAK**, the gain after the optical cell, and **LIMIT**.
-- **FET**: **RATIO**, **ATK**, **REL** and **MAK**, its output.
-- **VCA**: **RAT**, its compression, and **MAK**, its output.
+The sidechain signal is taken after the source track's insert, EQ and compressor, before its fader, pan, mute and solo. You can ride the source fader or mute the source while it continues to drive the detector. A frozen source supplies its printed audio. Delay compensation aligns the sidechain and the destination signal. The session saves the sidechain source and Listen switch and follows a moved source.
+
+Each full face uses the same gain-reduction needle movement and scale as the compressor editor's **GR** display. The compact header shows a gain-reduction bar and a dB readout. The triangle handle beside the fader shares its setting with **PEAK REDUCTION** in Opto, **INPUT** in FET, or **THRESH** in VCA.
+
+- **Opto** has **GAIN** and the **COMPRESS** / **LIMIT** switch.
+- **FET** has **INPUT**, **ATTACK**, **RELEASE**, and **OUTPUT** in one row. Click a ratio in the **RATIO** bank below to select it.
+- **VCA** has **COMPRESSION** and **OUTPUT**.
 
 Each of these is one of Multi-Comp 2's own controls: it travels the plug-in's whole range, reads as the plug-in prints it, and a double-click returns it to the plug-in's default. Every knob takes a vertical drag; hold **Shift** while dragging for fine adjustment, and use the scroll wheel for small steps. Dragging the handle or moving a knob engages the compressor, and so does switching **LIMIT** on; switching it off does not. A double-click on the handle returns only that control to its default and leaves the status light alone. Right-click the handle to MIDI Learn it.
 
-**The editor.** **COMP** opens Multi-Comp 2's own editor over a dimmed window, scaled down if the window is too small to hold it. The tabs along its top, **OPTO**, **FET BLACK** and **VCA**, pick the mode as the COMP menu does. **AUTO MAKEUP** replaces the face's own make-up or output control with an automatic one: it matches the output's level to the input's, measured over about two seconds, by as much as 24 dB either way, and reaches that level within about a second of playback starting. **BYPASS** is the same switch as the status light. The editor opens on the compressor's settings as they stand, **BYPASS** included, whether or not the track has played since they changed. The face holds the mode's controls the strip has no room for as well, among them **MIX**, the sidechain filter (**SC HP** on Opto, **PULL/SC** on VCA) and the meter switches. A tab leaves the status light alone; any other control engages the compressor, as on the strip. Click outside the editor or press **Escape** to close it. The plug-in's settings drawer is not offered: stereo link, drive, the sidechain EQ and listen, true peak, analog noise and the FET's threshold, transient and curve stay at the plug-in's defaults, and a FET threshold carried over from an older session keeps playing with no control of its own.
+**The editor.** The compressor title opens Multi-Comp 2's own editor over a dimmed window, scaled down if the window is too small to hold it. The tabs along its top, **OPTO**, **FET BLACK** and **VCA**, pick the mode as the COMP menu does. **AUTO MAKEUP** replaces the face's own make-up or output control with an automatic one, and that control dims and stops turning while it is on: it matches the output's level to the input's, measured over about two seconds, by as much as 24 dB either way, and reaches that level within about a second of playback starting. **BYPASS** is the same switch as the status light. On a channel or bus compressor, **SIDECHAIN**, left of **AUTO MAKEUP**, opens the same sidechain list as the face's **SC** badge where you click it, over the editor, which stays open; see **Sidechain** above. The editor opens on the compressor's settings as they stand, **BYPASS** included, whether or not the track has played since they changed. The face holds the mode's controls the strip has no room for as well, among them **MIX**, the sidechain filter (**SC HP** on Opto, **PULL/SC** on VCA) and the meter switches. A tab leaves the status light alone; any other control engages the compressor, as on the strip. Click outside the editor or press **Escape** to close it. The plug-in's settings drawer is not offered: stereo link, drive, the sidechain EQ, true peak, analog noise and the FET's threshold, transient and curve stay at the plug-in's defaults, and a FET threshold carried over from an older session keeps playing with no control of its own.
 
 **Oversampling and latency.** The compressor always runs at Multi-Comp 2's own 2× oversampling, whatever **Effect Oversampling** is set to: that is the setting its sound was matched to the plug-in at. A bypassed compressor is not run at all. While any channel's compressor is engaged, every channel carries the compressor's delay, about 73 samples at 44.1 and 48 kHz and 79 at 96 kHz, so the tracks stay lined up whichever of them are compressed. The delay stays until the transport is stopped with every channel's compressor bypassed, so switching one in or out while playing never moves the timing; the first compressor engaged fades in once the delay is in place. Delay compensation covers it, bounces and freezes trim it out, and a take recorded with **PRINT** on is placed without it (see *Print mode* under Recording).
 
@@ -871,8 +891,8 @@ Sessions saved by earlier versions are converted when they open: each compressor
 
 A program-dependent optical compressor.
 
-- **PEAK REDUCTION** (the handle): 0 to 100, from no reduction at the top of the meter strip to the most at the bottom. 0 by default.
-- **MAK**: the gain after the optical cell, on the plug-in's 0 to 100 scale. Unity reads 20, the default.
+- **PEAK REDUCTION**: 0 to 100, from no reduction at the top of the fader-side handle's travel to the most at the bottom. 0 by default.
+- **GAIN**: the gain after the optical cell, on the plug-in's 0 to 100 scale. Unity reads 20, the default.
 - **LIMIT**: switches the cell from compressing to limiting, a firmer action. Off by default.
 
 Opto has no ratio, attack or release: the optical model sets them, and its attack and release follow the program. Good on vocals, bass, and any source where you want compression to be felt but not heard.
@@ -881,20 +901,20 @@ Opto has no ratio, attack or release: the optical model sets them, and its attac
 
 A fast solid-state compressor, shown as **FET BLACK** in the editor.
 
-- **INPUT** (the handle): −20 to +40 dB of drive into the compressor, −20 dB at the top of the meter strip and +40 dB at the bottom; more input compresses harder. 0 dB by default.
+- **INPUT**: −20 to +40 dB of drive into the compressor, from −20 dB at the top of the fader-side handle's travel to +40 dB at the bottom. More input compresses harder. 0 dB by default.
 - **RATIO**: a stepped selector, **4:1**, **8:1**, **12:1**, **20:1** or **All** (the all-ratios-engaged "all-in" mode, extremely aggressive, almost a distortion effect). 4:1 by default.
-- **ATK** and **REL**: the plug-in's numbered dials, 1.0 to 7.0; higher is faster. Attack reads 2.0 and release 3.0 by default.
-- **MAK**: the output level, −20 to +20 dB. 0 dB by default.
+- **ATTACK** and **RELEASE**: the plug-in's numbered dials, 1.0 to 7.0, with higher values acting faster. Attack reads 2.0 and release 3.0 by default.
+- **OUTPUT**: −20 to +20 dB. 0 dB by default.
 
-The FET has no threshold control: drive it with **INPUT** and set its level with **MAK**. The FET is the right tool for drums, electric guitar, and anything where you want compression to be heard. The "All" setting is famously useful on parallel drum buses.
+Drive the FET with **INPUT** and set its level with **OUTPUT**. The FET is the right tool for drums, electric guitar, and anything where you want compression to be heard. The "All" setting is famously useful on parallel drum buses.
 
 ### VCA
 
 A clean, predictable compressor.
 
-- **Threshold** (the handle): −55 to 0 dB, read on the level meter's scale beside it. −27 dB by default. Above this, compression begins.
-- **RAT**: the compression, read as the ratio it sets, from 1.0:1 to **INF**. About 4.2:1 by default.
-- **MAK**: the output level, −20 to +20 dB. 0 dB by default.
+- **THRESH**: −55 to 0 dB, also read on the level scale next to the fader-side handle. −27 dB by default. Above this, compression begins.
+- **COMPRESSION**: the ratio from 1.0:1 to **INF**. About 4.2:1 by default.
+- **OUTPUT**: −20 to +20 dB. 0 dB by default.
 
 The VCA has no attack or release control. The VCA face in the editor has a **PULL/SC** switch under its threshold, out by default. Out, the compressor hears lows and mids alike. In, it tilts the sidechain so lows drive the compressor less and mids and highs drive it more, which keeps bass from pumping it.
 
@@ -905,7 +925,7 @@ The gain-reduction meter (the thin vertical bar beside the fader, right of the l
 In the MIXING stage the input block is replaced by four send knobs, one per aux lane. Each knob is colour-matched to its destination aux.
 
 - **Range**: **OFF**, then −59.9 to +6 dB. The bottom of the knob's travel, where it would read −60 dB, is OFF: the send is silent, its caption shows `−` and a screen reader reads `OFF`.
-- **Pre / post fader**: right-click the knob to toggle. Post-fader is the default. In compact mode, click the **AUX** button's left status light to bypass/restore all four sends without losing their levels, click the **AUX** label to open the editor, or right-click anywhere on it for the per-send pre/post toggles plus **Reset sends** and **Open AUX editor…**.
+- **Pre / post fader**: right-click the knob to toggle. Post-fader is the default. In compact mode, click the **AUX** button's left status light to bypass/restore all four sends without losing their levels, click the **AUX** label to open the editor, or right-click anywhere on it for the per-send pre/post toggles plus **Reset sends** and **Open AUX editor...**.
 
 Pre-fader sends are used for headphone cue mixes: the singer can hear their voice at the same level even when you pull their fader down. Post-fader sends are used for effects: when you pull the channel fader down, the reverb level falls with it.
 
@@ -979,15 +999,15 @@ The EQ's status light bypasses the HPF with the bands, and moving any band knob 
 
 ## Bus compressor
 
-A console-style glue compressor: Multi-Comp 2's Bus mode, compiled into Dusk Studio as on the channel strips.
+The bus and master strips run Multi-Comp 2's Bus mode. The regular **COMP** face puts the same gain-reduction needle as the editor above Threshold, Attack, Release, and Makeup, with clickable ratio buttons below the dials. The compact header shows a bar and a dB readout. The bus output VU above the EQ shows the output level.
 
-- **Threshold**: −30 to +15 dB, set with the handle on the gain-reduction meter beside the fader. The handle spans that range over its full height, so its 0 dB default is not the level meter's 0 dB tick. Dragging it engages the compressor.
+- **THRESH**: −30 to +15 dB on the face and the handle beside the fader. The handle spans that range over its full height. Dragging either control engages the compressor. The default is 0 dB.
 - **RAT**: 2:1, 4:1 or 10:1. 2:1 by default.
 - **ATK**: 0.1ms, 0.3ms, 1ms, 3ms, 10ms or 30ms. 1ms by default.
 - **REL**: 0.1s, 0.3s, 0.6s, 1.2s or Auto, a program-dependent release. 0.3s by default.
 - **MAK**: make-up gain, 0.0 dB to 20.0 dB. 0.0 dB by default.
 
-Only the threshold engages the bus compressor: its knobs, on the strip and in the editor, leave the status light as it is. A double-click returns a knob or the handle to the plug-in's default. Right-click the header for the COMP menu: **Reset comp** and **Open editor...**. Click the **COMP** label to open Multi-Comp 2's Bus face over a dimmed window. Besides the controls above it holds **SC FILTER**, **MIX**, the **HR** headroom trim and **AUTO FADE** with its **RATE**, and its **IN** switch is the status light. Click outside it or press **Escape** to close it.
+Adjusting ratio, attack, release, and make-up leaves the status light as it is. A double-click returns a knob or the handle to the plug-in's default. Right-click the header for **Reset comp** and **Open editor...**. Click the **COMP** label to open Multi-Comp 2's Bus face over a dimmed window. Besides the controls above it holds **SC FILTER**, **MIX**, the **HR** headroom trim and **AUTO FADE** with its **RATE**, and its **IN** switch is the status light. Click outside it or press **Escape** to close it.
 
 As on the channel strips, the bus compressors run at Multi-Comp 2's own 2× whatever **Effect Oversampling** is set to, and a bypassed one is not run. While any bus compressor is engaged, every bus carries its delay, and so do the tracks and aux returns that reach the master directly, until the transport is stopped with every bus compressor bypassed.
 
@@ -999,13 +1019,13 @@ Identical in function to the channel strip versions. Bus solos follow the same a
 
 ## Meters
 
-Each bus shows a post-bus peak meter (L and R) plus a slim VU-style RMS meter integrated at 300 ms, matched to the tape saturation's internal VU integrator. The compressor's gain-reduction meter sits beside the fader, right of the level meter.
+Each bus shows post-fader stereo peak and RMS. The analog VU uses a 300 ms RMS time constant, with 0 VU at −18 dBFS RMS. The compressor's gain-reduction meter sits beside the fader, right of the level meter.
 
 \newpage
 
 # The master strip
 
-The rightmost strip. Receives the sum of every channel that is not routed exclusively through a bus, plus every bus's output, plus every aux return.
+The rightmost strip is the same width as a bus strip. It receives the sum of every channel that is not routed exclusively through a bus, plus every bus's output and every aux return.
 
 ## Signal flow
 
@@ -1022,8 +1042,10 @@ master input → program EQ → master bus compressor → tape saturation → ma
 The master tape is Dusk Audio's Tape Machine 2 plug-in, compiled into Dusk Studio and running the plug-in's own DSP, so a setting sounds the same here as in the plug-in.
 
 - **Bypass / engage**: click the left status light to toggle the tape stage in or out of the signal path. The editor's **BYPASS** switch is the same switch.
-- **Open the editor**: click the **TAPE** label, or right-click anywhere on the split button and choose **Open editor…**. Tape Machine 2's own editor opens over a dimmed window, the same editor its VST3, CLAP and AU builds show, scaled down if the window is too small to hold it. Click outside it, click **TAPE** again or press **Escape** to dismiss it. It holds the machine (Swiss or American), tape speed and formulation, signal path, EQ standard and calibration, input drive, bias, high/low-pass filters, wow, flutter, noise and output level, **Auto cal**, the editor's **AUTO BIAS** (calibrates bias for the selected tape type and speed; disables the Bias knob), and **Auto comp**, its **GAIN LINK** (sets Output to the exact opposite of Input, so the gain added going in is taken off coming out; what the tape itself does to the level stays, so a loud source driven hard comes out lower as the tape compresses; overrides Output). The American deck adds its head width and its crosstalk, wow-and-flutter and transformer switches, and the **ADVANCED** page holds the repro-head EQ. Touching any control engages the tape stage.
+- **Strip controls**. The regular master strip shows the tape controls under the **TAPE** header from the start. Select **SWISS** or **AMERICAN** in the row directly under the header, as the EQ type sits under a track's EQ header; the row stays when the controls are folded away. Click **-** at the right of **TAPE** to fold the controls away and **+** to show them again. **+** is greyed out when the strip is too short to show them and still leave the fader its room. **INPUT** sets input drive and **OUTPUT** sets playback gain. Click the lock to link the gain knobs so turning either moves the other by the same amount in the opposite direction. Unlocking restores the independent output setting. The **SPEED (IPS)** dropdown selects tape speed. The Swiss deck shows **15\*** when it runs at 15 IPS with 3.75 IPS saved. Switch **AUTO BIAS** off to adjust the center **BIAS** dial by hand. Compact mode folds the controls away.
+- **Open the editor**: click the **TAPE** label, or right-click anywhere on the split button and choose **Open editor...**. The tape editor opens over a dimmed window. Its toolbar is labeled **MASTER** and holds the preset browser, bypass and advanced controls. The editor scales down to fit the window. Click outside it, click **TAPE** again or press **Escape** to dismiss it. It holds the machine (Swiss or American), tape speed and formulation, signal path, EQ standard and calibration, input drive, bias, high/low-pass filters, wow, flutter, noise and output level, **Auto cal**, the editor's **AUTO BIAS** (calibrates bias for the selected tape type and speed; disables the Bias knob), and **Auto comp**, its **GAIN LINK** (sets Output to the exact opposite of Input, so the gain added going in is taken off coming out; what the tape itself does to the level stays, so a loud source driven hard comes out lower as the tape compresses; overrides Output). The American deck adds its head width and its crosstalk, wow-and-flutter and transformer switches, and the **ADVANCED** page holds the repro-head EQ. Touching any control engages the tape stage.
 - **Presets**: the editor's preset bar holds the plug-in's factory presets and any you save yourself. Every setting, a preset's included, is saved with the session.
+- **VU meters**. Both views show the left and right record level after **INPUT** gain. A sine reaching the tape at −12 dBFS peak reads 0 VU. The needles return to rest when the Master tape stage is bypassed.
 
 - **Oversampling**: the tape engine anti-aliases locally around each of its nonlinear stages and runs a fixed internal rate, so the engine-wide **Effect Oversampling** setting in the Audio Device panel no longer changes it. That setting still drives every other oversampled stage. The tape stage reports a constant 87 samples of latency at 44.1 and 48 kHz (a few more at higher sample rates), the same on every signal path, Thru included, which delay compensation covers.
 
@@ -1033,22 +1055,27 @@ Tape saturation is the right tool to glue a mix together. A light application th
 
 ## Program EQ
 
-A passive-style tube program equaliser.
+The program EQ uses the Multi-Q 2 Tube core. The regular master strip groups the low-frequency controls in the top row and the high-frequency controls in the row below. **HF BST** is paired with **+ FREQ** for high boost, and **HF CUT** is paired with **- FREQ** for high attenuation. Compact mode shows the EQ header. Click its status light to bypass or engage the EQ. Click **EQ** to open Multi-Q 2's Tube editor with the Program and Midrange modules, **HF Bandwidth**, and **Output** trim. Click **SHOW GRAPH** to open the response graph, which starts hidden each time the editor opens. The editor uses the same Program EQ settings as the strip.
+
+Right-click the EQ header for **Reset EQ** and **Open editor...**. **Reset EQ** puts the boost and cut amounts at 0 and the frequencies at 60 Hz, 8k and 10k, returns the Midrange module and **Output** to their defaults, and leaves the status light as it is. A double-click on a knob returns it to the same default. A right-click on **LF BOOST** or **HF BST** offers MIDI Learn, as it does on the fader.
 
 - **LF Boost** and **LF Atten**: a low shelf with separately controllable boost and cut. The classic boost-and-cut trick — boosting and cutting at the same low frequency — creates a notch above the boost band and a slight bass lift.
 - **LF Boost Freq**: 20, 30, 60, or 100 Hz.
 - **HF Boost**: a peaking boost band, 0–10 scale.
 - **HF Boost Freq**: 3, 4, 5, 8, 10, 12, or 16 kHz.
-- **HF Bandwidth**: Sharp (0) to Broad (10). 0.5 is the default.
+- **HF Bandwidth**: Sharp (0) to Broad (1). 0.5 is the default. A saved value above 1 remains in effect until the knob is edited.
 - **HF Atten**: a high-shelf cut, 0–10 scale.
 - **HF Atten Freq**: 5, 10, or 20 kHz.
 - **Output**: ±12 dB.
+- **Midrange**: use **POWER** to engage the second module, then choose frequencies and amounts for the low peak, dip, and high peak. It starts powered off in new and older sessions. In the rack editor, **IN** switches the Midrange filter network independently of the module's amplifier.
 
-The program EQ is tube-saturated; pushing the boosts harder adds harmonic content rather than just a clean gain change.
+The program EQ is tube-saturated; pushing the boosts harder adds harmonic content rather than just a clean gain change. Its tubes run at the modelled unit's own drive, which has no control of its own. Engaged with every knob at 0, it plays 1.15 dB louder than bypassed, as Multi-Q 2's Tube mode does.
+
+The EQ's modelled networks run at 88.2 kHz or more whatever **Effect Oversampling** is set to, so at 44.1 and 48 kHz they are oversampled even at 1×. The EQ delays the mix by 69 samples at 44.1 and 48 kHz, engaged or bypassed, and reports that delay to delay compensation, so switching it never moves the timing and bounces trim it out. Engaging or bypassing it crossfades over 20 ms, so the switch never clicks. Engaged after it has been out for longer than that fade, it waits out its own delay before it fades in.
 
 ## Master bus compressor
 
-Multi-Comp 2's Bus mode, the same compressor with the same controls, ranges and defaults as the bus strips (see *Bus compressor*), typically used with slower settings: a 10ms attack, Auto release, a 2:1 or 4:1 ratio, and 1–3 dB of gain reduction on peaks. Click the left status light to bypass/engage, click the **COMP** label to open Multi-Comp 2's Bus face, or right-click anywhere for the COMP menu. Only the threshold handle, on the strip or in the editor, engages it. While it is engaged the master carries its delay, until the transport is stopped with it bypassed.
+Multi-Comp 2's Bus mode uses the same face, controls, ranges and defaults as the bus strips (see *Bus compressor*). A 10 ms attack, Auto release, a 2:1 or 4:1 ratio, and 1–3 dB of gain reduction on peaks are typical slower settings. Click the left status light to bypass or engage, click the **COMP** label to open the editor, or right-click the header for the COMP menu. Moving the threshold engages the compressor from its knob or the fader-side handle. While it is engaged the master carries its delay, until the transport is stopped with it bypassed.
 
 ## Master fader
 
@@ -1060,7 +1087,7 @@ A small **MONO/STEREO** button below the master fader. When pushed, the master o
 
 ## Output meters
 
-Two peak meters (L and R) plus two RMS VU meters. The compressor's gain-reduction meter sits beside the fader, right of the level meter.
+The peak and RMS VUs read the left and right master outputs after the fader and mono sum. The analog VU uses a 300 ms RMS time constant, with 0 VU at −18 dBFS RMS. The compressor's gain-reduction meter sits beside the fader, right of the level meter.
 
 \newpage
 
@@ -1082,11 +1109,13 @@ Each lane is divided into three columns:
 
 ### Return strip (left column)
 
-- **Name** label. Double-click the lane's top title to rename.
+- **Name** label. Double-click the lane's top title to rename, type the new name (up to 12 characters) and press Return; Escape keeps the old one.
 - **Mute** button.
-- **Return fader**: −∞ to +12 dB. This is the level of the aux's processed output into the master.
+- **Return fader**: −∞ to +12 dB. This is the level of the aux's processed output into the master. Double-click it to return to 0 dB. Click the readout under it to type a level, then press Return.
 - **Output meter**: pre-master return level.
-- **Automation mode**: the same OFF / READ / WRITE / TOUCH menu as the channel faders.
+- **Automation mode**: the same OFF / READ / WRITE / TOUCH button and menu as the channel faders. READ locks the return fader and Mute to the lane's automation.
+- Right-click the return fader or Mute for **MIDI Learn**.
+- **Keyboard**: Tab moves between the name, Mute, the automation mode, Output and the return fader, and Return or Space presses the control ringed. On the return fader, Up and Down move it by 0.5 dB, 0.1 dB with Shift, and Space still starts and stops playback.
 - **Output**: where this aux lane's processed mix is sent. **Master only** (default) folds it into the main mix as usual. Pick a hardware pair (Out 1-2, Out 3-4, …) to also send the lane to that physical output — a headphone / cue feed. The hardware tap is taken *before* the return fader and Mute, so those still govern only the fold into the master while the cue keeps playing. Build the cue from each channel's **pre-fader** aux send (right-click a send knob to flip it pre-fader) so riding the main mix doesn't change what the performer hears. Enable the extra outputs first in **Audio settings** (the Output menu lists whatever output pairs the device currently has open).
 
 ### Plugin chain (centre column)
@@ -1106,36 +1135,36 @@ Common uses:
 
 ### Sources panel (right column)
 
-Lists every channel that is sending to this aux, with its send level and a small meter. Useful for debugging "where is that signal coming from?" and for adjusting cue mixes in one place.
+Lists all 24 channels with their send to this aux. A channel that sends shows its send level and a small meter of its input; a channel whose send is off dims and reads **-inf**. Useful for debugging "where is that signal coming from?" and for adjusting cue mixes in one place.
 
 \newpage
 
 # The mastering stage
 
-![The mastering chain: the EQ, the multiband compressor, the limiter and Phase, every control on the page.](docs/images/mm-02-mastering-chain.png)
+![The mastering chain: the EQ, the multiband compressor, the limiter and Phase, each with every control on show.](docs/images/mm-02-mastering-chain.png)
 
 The **MASTERING** stage is a separate signal path. It does not play your tracks; it plays a single stereo audio file through a dedicated mastering chain. Switching into or out of MASTERING force-stops the transport, because the mix engine and the mastering engine cannot run simultaneously.
 
 ## Loading a mix
 
-- **Load mix...**: opens a file chooser for WAV, AIFF, or FLAC files.
-- **Load latest mixdown**: loads `mixdown.wav` from the session folder (what **Mixdown** writes), or `bounce.wav`, the bounce dialog's default name, if there is no mixdown.
+- **Load mix...**: opens the file browser, **Load mix to master**, in the window, listing WAV, AIFF and FLAC files. It starts in the folder of the mix the session names, or in the session folder.
+- **Load latest mixdown**: loads `mixdown.wav` from the session folder (what **Mixdown** writes), or `bounce.wav`, the bounce dialog's default name, if there is no mixdown. With neither there, the line beside the buttons reads "No mixdown.wav or bounce.wav in session dir".
 
-The source file path is displayed beside the loading buttons. A file that will not load leaves the mix you had loaded in place, still playing if it was, and the line reads "Failed to load: [path]" with the file you picked until the source changes.
+The line beside the buttons names the loaded file and its folder, such as `mixdown.wav  (My Song/)`, or reads "No mix loaded". A file that will not load leaves the mix you had loaded in place, still playing if it was, and the line reads "Failed to load: [path]" with the file you picked until the source changes.
 
 ## Transport
 
-A miniature transport bar with **Play**, **Stop**, **Rewind**, a clock display, and a gain-reduction readout summing the compressor and limiter. The **spacebar** toggles play/stop of the loaded mix (it drives the mastering player here, not the multitrack transport).
+A row under the buttons with **|<<**, which goes back to the start, **Play** and **Stop**, a clock in minutes, seconds and milliseconds, and the gain reduction of the multiband compressor and of the limiter, each in dB: **Comp GR** and **Lim GR**. **Play** is greyed out until a mix is loaded and while it plays, and **Stop** while it is stopped. The **spacebar** toggles play/stop of the loaded mix (it drives the mastering player here, not the multitrack transport).
 
 ## Waveform
 
-A full-width audio thumbnail of the loaded file. Click anywhere on the waveform to seek. The playhead is a vertical line.
+A full-width overview of the loaded file, one lane per channel, with a time ruler along its bottom. The part already played is drawn brighter, up to the playhead, a red line. Click anywhere on the waveform to move the playhead there; a stopped mix stays stopped.
 
 ## Mastering chain
 
 The digital EQ, the multiband compressor, the limiter and the **PHASE** panel each switch on and off from the status light in their header. **PHASE** measures the stereo output after the limiter. Every control of every module is on the page; none of them waits behind a click. In a compact window, the picker above the panels shows one full-width module at a time: **Digital EQ**, **Multiband compressor**, **Limiter** or **Phase**.
 
-An open dropdown never takes a module off the page. The lists of the multiband presets, the limiter's mode and the Phase display open inside their own panel. A click anywhere else on the page closes such a list without picking from it, and the keys go back to the transport, so **Space** plays. The loudness target list and the compact picker's list open above their picker, or over it, when a list below it would lie over a module. A list that opens over its picker puts the current choice on the picker, so a second click there keeps that choice and closes the list. A click in a module's panel closes either list too, without picking from it.
+An open list never takes a module off the page. The lists of the multiband presets, the limiter's **Mode** and the Phase display open inside their own panel, and the other modules stay as they are. A click anywhere else on the page closes such a list without picking from it, and the keys go back to the transport, so **Space** plays. **Target**, the compact picker and **Export master...** open a menu under the button. The modules stay on the page under that menu, dimmed, and take no click or scroll while it is open. A click anywhere on the page, in a module included, closes the menu without picking from it and does nothing else, so a second click on **Target** or the compact picker keeps the current choice.
 
 Wide windows give the EQ and the compressor's four band columns most of the width, and share the rest between the limiter meters and the Phase frequency display. The panels share header height and spacing.
 
@@ -1212,14 +1241,14 @@ Choose **Coherence / time** for magnitude-squared coherence bars from 0 to 1; ex
 
 ## Loudness metering
 
-The transport row above the chain shows four loudness readouts:
+The right of the transport row shows four loudness readouts, each a dash until there is a reading:
 
-- **Momentary LUFS** (400 ms window).
-- **Short-Term LUFS** (3 second window).
-- **Integrated LUFS** (entire program, gated per BS.1770).
-- **True Peak (dBTP)** (4× oversampled).
+- **TP**: True Peak in dBTP (4× oversampled).
+- **M**: Momentary LUFS (400 ms window).
+- **S**: Short-Term LUFS (3 second window).
+- **I**: Integrated LUFS (entire program, gated per BS.1770).
 
-The target picker offers one row per loudness target: Off, **Spotify / YouTube / Tidal** (−14 LUFS / −1 dBTP), **Apple Music** (−16 LUFS / −1 dBTP), and **Broadcast (EBU R128)** (−23 LUFS / −1 dBTP). It colour-codes integrated LUFS and true peak against the selected target; Off leaves both neutral. Pressing **Reset I** clears the integrated reading so you can re-measure from a known point.
+The **Target** picker beside them offers one row per loudness target: **Off**, **Spotify / YouTube / Tidal** (−14 LUFS / −1 dBTP), **Apple Music** (−16 LUFS / −1 dBTP), and **Broadcast (EBU R128)** (−23 LUFS / −1 dBTP). With a target picked, the **I** cell turns green within 0.5 LU of it, yellow within 2 LU and red beyond, and the **TP** cell turns green at or under the target's ceiling and red over it. **Off** leaves both neutral. Pressing **Reset I** clears the integrated reading so you can re-measure from a known point.
 
 The integrated reading measures up to an hour of material loud enough to count. Silence and anything below −70 LUFS is discarded by the standard's gate and does not use up that hour, so leaving the meter running between takes costs you nothing. Past the hour it holds where it is rather than continuing to absorb material, so for anything longer, reset it and measure the section you actually care about.
 
@@ -1227,7 +1256,7 @@ Saving the session, with **Save** or **Save As…**, leaves all four readings as
 
 ## Exporting the master
 
-**Export master…** renders the mastering chain offline. Pick a delivery preset first — **WAV 24-bit at the session rate** (archive/streaming), **WAV 16-bit 44.1 kHz with TPDF dither** (CD spec), or **MP3 320 kbps** — then a destination (defaults to `master.wav` / `master.mp3` in the session folder), which asks before replacing a file that is already there. The one file it will not replace is the mix it is rendering from, since the export reads the mix while it writes: a destination that is the loaded mix, by its name, without its extension, through a link, or in another case where the filesystem ignores case, is refused before anything asks, with the alert "File is the loaded mix": "This file is the mix the master is rendered from: [file name]. Exporting over it would destroy the mix, so nothing was exported and nothing was changed. Choose another name for the master." The mix stays loaded, untouched. A progress dialog shows the output path and a bar; the render runs as fast as the CPU allows and you can cancel mid-render.
+**Export master…** renders the mastering chain offline. With no mix loaded it only puts "Load a mix first, then export." on the line beside the buttons. Otherwise it opens the **Export master as** menu under the button: pick a delivery preset first, **WAV 24-bit — session rate** (archive/streaming), **WAV 16-bit 44.1 kHz — dithered (CD)**, with TPDF dither, or **MP3 320 kbps**, then a destination (defaults to `master.wav` / `master.mp3` in the session folder), which asks before replacing a file that is already there. The one file it will not replace is the mix it is rendering from, since the export reads the mix while it writes: a destination that is the loaded mix, by its name, without its extension, through a link, or in another case where the filesystem ignores case, is refused before anything asks, with the alert "File is the loaded mix": "This file is the mix the master is rendered from: [file name]. Exporting over it would destroy the mix, so nothing was exported and nothing was changed. Choose another name for the master." The mix stays loaded, untouched. A progress dialog, **Exporting master...**, shows the output path and a bar; the render runs as fast as the CPU allows, and **Cancel** stops it with no file written. When it is done, the dialog names the file it wrote, **Copy path** puts its full path on the clipboard, and **Close** puts the dialog away.
 
 \newpage
 
@@ -1245,11 +1274,11 @@ The recording workflow in Dusk Studio is intentionally simple. There are five st
 
 ## Setting the input
 
-For an audio track, the **Input** dropdown lists every input channel on your audio device, plus the special default `−2: follow track index`. The default makes track 1 read input 1, track 2 read input 2, and so on — useful when you're tracking a band live and you have wired the patch bay one-for-one.
+For an audio track, the **Input** list in the input settings holds **In N (follow)**, **None**, and **In 1 (fixed)** to **In 24 (fixed)**; inputs your audio device does not have are greyed. The default, **In N (follow)**, makes track 1 read input 1, track 2 read input 2, and so on — useful when you're tracking a band live and you have wired the patch bay one-for-one.
 
 For a stereo track, you select two inputs (left and right) independently.
 
-For a MIDI track, you select a MIDI input port and a channel filter. The activity LED next to the input blinks each time a MIDI message arrives, so you can confirm your controller is talking to the right track.
+For a MIDI track, you select a MIDI input port and a channel filter. The activity lamp at the input settings' top right blinks each time a MIDI message arrives, so you can confirm your controller is talking to the right track.
 
 ### MIDI hot-plug
 
@@ -1361,7 +1390,7 @@ A region that names no take (an imported file, a reversed or rendered region, or
 
 With **MIDI Merge** off, MIDI tracks keep their own take history. Each MIDI region holds up to **8 previous takes**; see *Take count and MIDI take cycling* under The tape strip. Merging preserves that history while adding to the current performance.
 
-Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions are saved in format 12, which holds Multi-Comp 2's settings for every compressor along with the full MIDI channel performance and managed SFZ references. Dusk Studio 0.16 and earlier cannot open them, so keep a copy before saving if you still need an older version.
+Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions are saved in format 14, which stores the Digital controls for the six filters matched to the console. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that supports up to format 13.
 
 Opening a newer format leaves the current session in place and raises the **Session needs a newer Dusk Studio** alert. The status bar reports **Session format [file version] is newer than supported format [supported version]. Upgrade Dusk Studio to open: [session name]**.
 
@@ -1383,7 +1412,7 @@ A loop take keeps up to 1,024 passes per track. Passes past that are not recorde
 
 The tape strip is Dusk Studio's timeline view. It is collapsed by default. Click **▾ TIMELINE** at the top right of the transport bar (or the small drawer-handle below the bar) to expand it.
 
-When expanded, the channel strips automatically compact so that the timeline gets vertical space. EQ and compressor controls collapse into header buttons; click a header to open a modal editor with the full controls. The GR meter and threshold handle beside each fader stay on every channel strip, bus, and the master.
+When expanded, the channel strips automatically compact so that the timeline gets vertical space. The channel EQ starts with its header, mode selectors, and response graph. Click **EQ** or the graph to open the full editor. Click the down arrow to show the band selectors and inline controls when the strip has room. Click the up arrow to return to the graph preview. The channel compressor collapses to a header with a gain-reduction bar and dB value. Click its header title to open its full editor. The GR meter and threshold handle beside each fader stay on every channel strip, bus, and the master.
 
 ## Layout
 
@@ -1417,7 +1446,7 @@ Click the ruler to seek the playhead. Drag across the ruler, then choose **Set l
 
 ## Regions
 
-Each region is drawn as a rounded coloured rectangle. Audio regions show a waveform thumbnail; MIDI regions show a piano-keyboard glyph and the first few notes. The region's left edge is its start position; the right edge is start + length.
+Audio regions show the waveform of the source audio inside the region's trim. MIDI regions draw notes at their positions and pitches, with each mark spanning the note's duration inside the region. The left edge of each region is its start and the right edge is its end.
 
 A MIDI region plays only what lies inside it. A note that runs past the right edge stops at the edge, and a note that starts after it does not play. A note still sounding at a loop end stops there, without cutting the notes you play live.
 
@@ -1780,7 +1809,7 @@ In the MIXING stage, each channel's four send knobs appear where the input block
 - **Post-fader** (default): pulling the channel fader down also pulls the send level down. Use for effects (reverb, delay) so the wet level stays proportional to the dry.
 - **Pre-fader**: the send is independent of the channel fader. Use for cue mixes (you can mute the channel in the main mix while still sending it to the headphone aux).
 
-Right-click a send knob to toggle pre/post. In compact mode the aux sends collapse into a single **AUX** pill — right-click it for the same per-send pre/post toggles, plus **Reset sends** and **Open AUX editor…**.
+Right-click a send knob to toggle pre/post. In compact mode the aux sends collapse into a single **AUX** pill — right-click it for the same per-send pre/post toggles, plus **Reset sends** and **Open AUX editor...**.
 
 ## Bus routing
 
@@ -1803,7 +1832,7 @@ Each channel strip, each bus, each aux return, and the master strip have an auto
 - **OFF**: the fader does what you do. No recording, no playback of past rides.
 - **READ**: previously recorded automation drives the fader during playback. The automated controls are locked, and nothing you do is recorded.
 - **WRITE**: every fader movement is recorded for as long as playback runs. Existing automation in the region played over is overwritten.
-- **TOUCH**: while you are touching the fader during playback, your movement is recorded. When you let go, the automation reverts to the previously recorded value via a short ramp.
+- **TOUCH**: while you are touching the fader during playback, your movement is recorded. When you let go, the automation reverts to the previously recorded value via a short ramp. A value you type into a readout, a click on a send knob or a **Reset to off** is a touch that lets go at once: it is recorded where you make it, then ramps back the same way.
 
 The same modes apply to pan, mute, and solo. Pan rides like the fader; mute and solo are discrete on/off toggles, so they record only in WRITE (in READ/TOUCH the recorded lane drives them). On a bus the automatable controls are the fader, pan, and mute (bus solo is manual-only).
 
@@ -1831,13 +1860,13 @@ A few rules:
 
 # Plugins
 
-![Plugin picker mid-scan.](docs/images/pl-01-plugin-picker.png)
+![The plugin picker on an effect slot, with the built-in units on top.](docs/images/pl-01-plugin-picker.png)
 
 ## Plugin formats
 
 Dusk Studio scans and hosts:
 
-- **VST3** on Linux, macOS, and Windows. Effects AND instruments load through Dusk Studio's own native VST3 host (rows tagged **VST3-Native**) on all three.
+- **VST3** on Linux, macOS, and Windows. Effects AND instruments load through Dusk Studio's own native VST3 host (rows tagged **VST3-Native**) on all three. VST3 never loads through the standard plugin host: a session that saved a VST3 there reopens it in the native host, and **Browse file...** loads a `.vst3` through the native host too.
 - **LV2** on Linux, macOS, and Windows. On Linux and macOS, effects and instruments load through Dusk Studio's own native LV2 host (rows tagged **LV2-Native**). On Windows there is no native LV2 host, so LV2 plugins load through the standard plugin host as rows tagged **LV2**. If a plugin update adds new instruments, run **Scan plugins** for them to appear.
 - **CLAP** on Linux, macOS, and Windows, through the native host — effects and instruments.
 - **AU** on macOS only, through Dusk Studio's native Audio Unit host — effects and instruments.
@@ -1869,6 +1898,8 @@ In the **plugin picker** modal:
 - The list is grouped under manufacturer headings. Click **Group: Maker** to switch to grouping by plugin type; click **Group: Type** to return to manufacturer grouping. The **Built-In** section stays at the top.
 - Each row shows the plugin name and its format (VST3 / LV2 / AudioUnit / CLAP / LV2-Native / VST3-Native / Built-In).
 - Click a row to load it. The picker closes and the loaded plugin or built-in unit opens its editor straight away, whatever its format, so there is no second click. On an aux lane the editor is the one under the slot header. A plugin that has no editor still loads.
+- Scroll the list with the mouse wheel or a trackpad.
+- Press **Esc**, click outside the picker or click **Close** to close it without loading anything. While you are typing in the filter, **Esc** leaves the filter and keeps what you typed; a second **Esc** closes the picker. **Tab** moves between the filter and the buttons, and **Return** or **Space** presses the button with the focus ring.
 
 Both the effect and instrument pickers list VST3 plugins as **VST3-Native** rows on every OS, and LV2 plugins as **LV2-Native** rows on Linux and macOS — the same plugins, hosted by Dusk Studio's native hosts instead of the standard one. On macOS, Audio Units appear once as native **AudioUnit** rows. There are no duplicate standard-host rows for these formats. On Windows, LV2 plugins appear as standard-host **LV2** rows.
 
@@ -1880,9 +1911,9 @@ A **Built-In** section sits at the top of the list, above the manufacturer group
 
 The insert chooser and the bottom of the picker also provide these actions where applicable:
 
-- **Hardware insert**: configure the slot as an external hardware insert instead of a plugin.
+- **Hardware Insert**: configure the slot as an external hardware insert instead of a plugin.
 - **SFZ Manager...**: browse downloaded instruments, online repositories and local soundfont files. Loading an instrument on an audio track converts the track to MIDI; see *Multi-sample instruments*.
-- **Browse file…**: load a plugin by file path (useful for plugins not yet in the scan cache).
+- **Browse file...**: load a plugin by file path (useful for plugins not yet in the scan cache). A `.vst3` loads through the native VST3 host: the first effect in it on an effect slot, the first instrument on an instrument slot.
 - **Scan plugins**: re-scan.
 
 ## Built-in insert units
@@ -2002,7 +2033,7 @@ It responds to note velocity, pitch bend, the mod wheel, the sustain pedal and c
 
 Picking a unit from the picker opens its editor. After that, on a channel insert, click the loaded unit's slot, or right-click it and choose **Open editor**. The editor opens over a dimmed window. Click outside it, click the slot again or press **Escape** to dismiss it.
 
-**DuskVerb 2, Tape Echo 2, Tape Machine 2 and Sunset open their plug-ins' own editors**, the same editors their VST3, CLAP and AU builds show, at the size each plug-in asks for, scaled down if the window is too small to hold it. Utility has no editor of its own, so Dusk Studio draws it from its parameter table as a panel of knobs and toggles.
+**DuskVerb 2, Tape Echo 2, Tape Machine 2 and Sunset open their plug-ins' own editors**, the same editors their VST3, CLAP and AU builds show, at the size each plug-in asks for, scaled down if the window is too small to hold it. Utility has no editor of its own, so Dusk Studio draws it from its parameter table as a panel of knobs and toggles. The panel closes when another unit takes the slot, or Utility is loaded into it again, as an undo or redo behind the panel can do.
 
 On an aux lane there is nothing to open: the unit's controls are always on screen, filling the lane under the slot header. DuskVerb 2, Tape Echo 2 and Tape Machine 2 sit there as their own editors, centred and scaled down to fit the lane while keeping their shape, the way a plug-in's editor does. The knob panels are grouped the way the unit's front panel would be: Utility shows Level and Image. Their knobs grow with the lane, and in a smaller window the sections stack into more rows to keep them as large as the space allows. Only a lane too small for the smallest knobs scales the whole panel down.
 
@@ -2032,7 +2063,7 @@ In practice the differences are small:
 - Insert latency reported by a native-hosted plugin feeds plugin delay compensation like any other insert.
 - A slot holds one plugin regardless of host: loading a CLAP, an LV2-Native, a VST3-Native, an AudioUnit, or a standard-host plugin into the same slot replaces whatever was there.
 
-One caveat: a plugin's saved state does not generally transfer between hosting layers. If a session carried a plugin under the standard LV2 or VST3 host and you load the same plugin as a native row (or vice versa), it starts from its defaults — set it up once and save. Legacy sessions containing a JUCE-hosted Audio Unit are the exception: Dusk Studio migrates the component identifier and property-list state to the native AU slot on first load, and the next save writes only the native form.
+One caveat: a plugin's saved state does not generally transfer between hosting layers. If a session carried a plugin under the standard LV2 host and you load the same plugin as a native row (or vice versa), it starts from its defaults — set it up once and save. Sessions that carried a VST3 or an Audio Unit under the standard host are the exception: Dusk Studio moves the plugin to the native host on first load, with the component and controller state the standard host saved for a VST3 and the component identifier and property-list state for an Audio Unit, and the next save writes only the native form. A VST3 whose saved state cannot be read stays offline instead, its reference and state kept for the next save.
 
 **LV2-Native** file-backed state (a sampler's loaded bank, a convolution reverb's impulse response) is snapshotted into the session's `state/lv2/` folder on save and travels with the session — including through **Save As**. The folder keeps the previous save as a fallback generation; treat it as part of the session like `audio/`.
 
@@ -2046,7 +2077,7 @@ OOP is supported on:
 - **Windows**: always.
 - **macOS**: always. The plugin **editor** is hosted in-process via a shell instance and embeds as a centred modal like the other platforms — see *Opening the editor* above.
 
-Plugins run **in-process by default** — it gives the most responsive plugin editors and the lowest CPU cost. To run third-party binary plugins in the OOP sandbox instead, launch with `DUSKSTUDIO_USE_OOP_PLUGINS=1`; a plugin that crashes or hangs then takes down only the host child, not Dusk Studio. The switch reaches standard-host rows only. Native rows — **CLAP** and **VST3-Native** on every OS, **LV2-Native** on Linux and macOS, plus **AudioUnit** on macOS — always run in-process and ignore it, as *Native plugin hosting* above says. If the `dusk-studio-plugin-host` binary is missing the loader falls back to in-process automatically. Standard-host plugin **scanning** runs in the sandboxed child, so a plugin that crashes while being probed is blacklisted instead of crashing the app; native scanning follows the format-specific rules described under *Scanning*. The released macOS DMG includes the child, so standard-host scanning is sandboxed there too. (Dusk Studio's own bundled plugins always run in-process.)
+Plugins run **in-process by default** — it gives the most responsive plugin editors and the lowest CPU cost. To run third-party binary plugins in the OOP sandbox instead, launch with `DUSKSTUDIO_USE_OOP_PLUGINS=1`; a plugin that crashes or hangs then takes down only the host child, not Dusk Studio. The switch reaches standard-host rows only. Native rows — **CLAP** and **VST3-Native** on every OS, **LV2-Native** on Linux and macOS, plus **AudioUnit** on macOS — always run in-process and ignore it, as *Native plugin hosting* above says. VST3 plug-ins never run in the sandbox, including a VST3 a session saved from the standard host: they load through the native VST3 host. If the `dusk-studio-plugin-host` binary is missing the loader falls back to in-process automatically. Standard-host plugin **scanning** runs in the sandboxed child, so a plugin that crashes while being probed is blacklisted instead of crashing the app; native scanning follows the format-specific rules described under *Scanning*. The released macOS DMG includes the child, so standard-host scanning is sandboxed there too. (Dusk Studio's own bundled plugins always run in-process.)
 
 The sandbox child runs the plugin on one audio thread for as long as the child lives, and asks for that thread the realtime scheduling Dusk Studio's own DSP threads get:
 
@@ -2160,23 +2191,26 @@ If a soundfont can't be loaded — a corrupt file, or an `.sfz` whose `sample=` 
 
 # Hardware inserts
 
-![Hardware insert editor with input/output pickers and the Ping button.](docs/images/pl-04-hw-insert.png)
+![Hardware insert panel with the input and output pickers, the Ping button, and Cancel and Done.](docs/images/pl-04-hw-insert.png)
 
 A hardware insert routes a channel or aux's signal out through one of your audio interface's outputs, into an external piece of gear (a compressor, EQ, tape echo, guitar pedalboard, anything), and back in through one of the interface's inputs. The returned signal continues through the channel's chain as if the hardware were a plugin.
 
 ## Configuring an insert
 
-Right-click any insert slot (channel or aux) → **Configure as hardware insert**, or click **Hardware insert** in the plugin picker.
+Right-click any insert slot (channel or aux) → **Configure as hardware insert**, or click **Hardware Insert** in the plugin picker.
 
-The configuration panel has seven controls:
+On a channel the panel opens as a dialog over the window, with **Cancel**, which puts back everything you changed since it opened, and **Done**. **Escape** is **Cancel**; a click outside the dialog closes it as **Done** does. On an aux lane the panel sits in the lane's slot area instead, with no **Cancel** or **Done**, and Escape leaves it alone: the slot's remove button takes the insert out. Every control acts as you move it. The panel's controls:
 
-- **Output channel**: which audio device output the channel's pre-insert signal is sent to. Stereo and Mid/Side send to an output pair; Mono sends to a single output (see **Format** below).
-- **Output volume**: a level trim on the send side, 0.0 to 1.0 (linear).
-- **Input channel**: which audio device input the returned signal is read from.
-- **Input volume**: a level trim on the return side, 0.0 to 1.0.
-- **Latency samples**: the round-trip delay through the external gear, in samples. Determines the dry-path delay applied to the rest of the mix so the hardware insert remains time-aligned.
-- **Dry/Wet**: 0.0 plays only the dry signal (insert bypassed), 1.0 plays only the returned wet signal. Useful for parallel processing.
-- **Format**: **Stereo** or **Mid/Side**. Mid/Side encodes the signal so that the hardware EQ processes the mid and side components independently. On a **mono track** a third option, **Mono**, patches a single output and a single return — the natural hookup for one-channel outboard like a mono compressor or a pedal — and the channel dropdowns list individual channels instead of pairs.
+- **Output Volume**: a level trim on the send side, -24 to +12 dB in 0.1 dB steps. Double-click it to return to 0 dB.
+- **Output**: which audio device output the channel's pre-insert signal is sent to. Stereo and Mid/Side send to an output pair; Mono sends to a single output (see **Format** below).
+- **Input**: which audio device input the returned signal is read from.
+- **Input Volume**: a level trim on the return side, -24 to +12 dB. Double-click it to return to 0 dB.
+- **Latency Detection**: the **Ping** button and the line that reports its result (see [Auto-measuring latency](#auto-measuring-latency)).
+- **Latency Offset**: the round-trip delay through the external gear, 0 to 16384 samples. Determines the dry-path delay applied to the rest of the mix so the hardware insert remains time-aligned. Double-click it to return to 0.
+- **Dry/Wet**: 0 % plays only the dry signal (insert bypassed), 100 % plays only the returned wet signal. Useful for parallel processing.
+- **Format**: **Stereo** or **Mid/Side**. Mid/Side encodes the signal so that the hardware EQ processes the mid and side components independently. On a **mono track** a third option, **Mono**, patches a single output and a single return — the natural hookup for one-channel outboard like a mono compressor or a pedal — and the channel lists offer individual channels instead of pairs. Switching format keeps a patch the new format can use and clears one it cannot.
+
+A click on **Output** or **Input** drops its list, with a dot on the current patch; a click on the box again closes it. Ctrl-click a slider to type its value. Tab and Shift+Tab move through every control, **Ping**, **Cancel** and **Done** included, and a ring marks the one the keyboard is on once you have pressed a key. On a level Tab selects the value for you to type over; Return or Space opens a box's list or presses a button. A box whose patch the current audio device does not have reads, for example, `3-4  (not on this device)`, and keeps that patch until you pick another; with no audio device open both boxes read `(no audio device)`.
 
 ## Auto-measuring latency
 
@@ -2264,7 +2298,7 @@ Once connected:
 - In **compressor** assign mode the encoders act on the *selected* channel: 1 = threshold, 2 = ratio, 3 = attack, 4 = release, 5 = makeup. Each moves the control the active mode plays for that role across the plug-in's whole range: the threshold is Opto's peak reduction, FET's input or VCA's threshold, and turning it right means less compression in every mode; the ratio is FET's ratio or VCA's compression. Turning an encoder engages the compressor if it was bypassed, as the strip's knobs and threshold handle do. Pushing an encoder returns its control to the plug-in's default without engaging the compressor. Opto has no ratio, attack or release, and VCA no attack or release, so those encoders do nothing in those modes. A continuous control moves a hundredth of its range per detent. The FET ratio is a five-position switch, so its encoder moves one position per turn of the wrist however fast you spin it.
 - **Transport buttons** map to Play, Stop, Record, Rewind, Forward, Loop.
 - **Jog wheel** scrubs the playhead.
-- **Touch sense** drives Touch automation: touching a fader on the surface puts it into touch-write mode while you hold it.
+- **Touch sense** drives Touch automation: touching a fader on the surface puts it into touch-write mode while you hold it. Grabbing and letting go of the same fader on screen meanwhile does not end it; the pass ends when both have let go.
 
 **Prefer MCU mode over manual MIDI mapping.** Mixer-style controllers with an
 MCU or "Mackie Control" emulation mode (Tascam Model 12, Behringer X-Touch,
@@ -2293,7 +2327,7 @@ In addition to MCU support, any control in Dusk Studio can be bound to a MIDI CC
 
 The binding is captured and immediately active. The next time that CC arrives, the control responds.
 
-A bound EQ or compressor control acts as its knob does: moving a channel or bus EQ band, or turning a highpass up off OFF, engages that EQ if it was bypassed, and moving a channel compressor's threshold or makeup engages that compressor. Each moves the control the strip's mode plays for it, as the strip's handle and **MAK** knob do, across the plug-in's whole range. The master compressor's threshold, makeup and ratio bindings move Multi-Comp 2's Bus-mode controls across their ranges and leave the master compressor's status light as it is.
+A bound EQ or compressor control acts as its knob does. Moving a channel or bus EQ band, or turning a highpass up off OFF, engages that EQ if it was bypassed, and moving a channel compressor's threshold or makeup engages that compressor. Each moves the control for the active mode across the plug-in's whole range, just like the strip's handle and its **GAIN** or **OUTPUT** knob. The master compressor's threshold, makeup and ratio bindings move Multi-Comp 2's Bus-mode controls across their ranges and leave the master compressor's status light as it is.
 
 **Plugin parameters**: right-click a loaded insert slot and choose **MIDI Learn last-touched parameter**. Move the target knob in the plugin's own editor first, then trigger your controller — the binding targets whichever parameter you touched last. This works for standard-host plugins and for every native host (CLAP and VST3-Native on every OS, LV2-Native on Linux and macOS, and AudioUnit on macOS), including LV2 plugins whose parameters are atom "patch" properties (JUCE-built LV2s, notably).
 
@@ -2380,7 +2414,7 @@ Because the session is a folder, you can copy or back up a session by copying th
 - **File → Save** (or **Cmd+S**): write the current session over the existing `session.json`. The write is atomic — a temporary file is written and fsynced to disk, then renamed over the target. A crash during a save never produces a corrupted file. The audio pauses for a moment while Dusk Studio reads each plug-in's settings, then carries on where it was: playback keeps rolling, every compressor keeps the gain reduction it had, and the loudness readings on the **MASTERING** stage are left as they were. **Save As…** does the same. A session that has never been saved or opened, such as the `Untitled` session Dusk Studio starts with, has no `session.json` of its own yet, so Save opens the Save As browser instead, even when a session you once saved as `Untitled` already sits in that folder.
 - **File → Save As…** (or **Cmd+Shift+S**): pick a new session directory. The audio files are copied to the new directory's `audio/` folder. A mastering mix kept in the session folder is copied along, and the **MASTERING** stage carries on with the copy from where it was, still playing if it was playing. If the Save As fails partway, for example when the notes or `session.json` cannot be written, the session stays in its old folder exactly as it was, and the copies already made in the new folder are removed again.
 - **File → Open…** (or **Cmd+O**): load a session by choosing its `session.json` file.
-- **File → New from template**: start a fresh session with tracks pre-named and colour-coded for a common workflow. The built-in templates are **Blank** (numbered tracks), **Band** (Kick / Snare / Drums OH / Bass / Gtr 1 / Gtr 2 / Keys / Lead Vox / BG Vox), **Beats** (Kick / Snare / Hat / Perc / 808 / Pad / Lead / Vox), and **Singer-Songwriter** (Vocal / Ac Gtr L / Ac Gtr R / Bass / Synth / Drums). Templates set each track's name, colour and type (mono, stereo or MIDI); they don't add plugins or audio. A new session needs a folder that holds no session's files, so **New** refuses one with a `session.json`, an autosave, notes, a `midi/` or a `backups/` folder in it, or whose contents cannot be checked; nothing is changed and the status bar says "A session already exists at: [folder name]".
+- **File → New from template**: start a new session with tracks pre-named and colour-coded for a common workflow. It works like **File → New session...** and **New** in the Startup dialog: if the open session has unsaved changes, "Save changes before starting a new session?" comes first, then the "Name your new session" browser asks for the new session's folder. Dusk Studio creates the session there and opens it, and leaves the session you had open in its folder as it was. The built-in templates are **Blank** (numbered tracks), **Band** (Kick / Snare / Drums OH / Bass / Gtr 1 / Gtr 2 / Keys / Lead Vox / BG Vox), **Beats** (Kick / Snare / Hat / Perc / 808 / Pad / Lead / Vox), and **Singer-Songwriter** (Vocal / Ac Gtr L / Ac Gtr R / Bass / Synth / Drums). Templates set each track's name, colour and type (mono, stereo or MIDI); they don't add plugins or audio. A new session needs a folder that holds no session's files, so **New** refuses one with a `session.json`, an autosave, notes, a `midi/` or a `backups/` folder in it, or whose contents cannot be checked; nothing is changed and the status bar says "A session already exists at: [folder name]".
 
 ## Autosave
 
@@ -2678,6 +2712,32 @@ An open chord slot takes the keys instead:
 | **Cmd+\\**     | Show / hide the tape strip (TIMELINE) |
 | **Esc**        | Close current modal             |
 
+## Menus
+
+A right-click menu or a menu-bar menu takes these keys while it is open. The keys every menu lets through, listed under the notes below, still reach the window.
+
+| Shortcut         | Action                                          |
+| ---------------- | ----------------------------------------------- |
+| **Up / Down**    | Move through the menu's rows                    |
+| **Return**       | Pick the highlighted row, or open its submenu   |
+| **Right**        | Open the highlighted submenu                    |
+| **Left**         | Close the submenu, back to the menu it came from |
+| **Esc**          | Close the submenu, or the menu                  |
+
+A click outside a menu closes it. With a submenu open, the click closes the submenu and leaves its menu up.
+
+## Alerts
+
+An alert or a confirmation takes these keys while it is up. The keys every dialog lets through, listed under the notes below, still reach the window unless the alert decides what happens to your session.
+
+| Shortcut              | Action                                                                          |
+| --------------------- | ------------------------------------------------------------------------------- |
+| **Return**            | Press the button **Tab** moved to; otherwise **OK**, or the action on the right |
+| **Tab / Shift+Tab**   | Move between the buttons                                                        |
+| **Esc**               | Press the leftmost button, **OK** or **Cancel**                                 |
+
+A click outside the alert does what **Esc** does. An alert that asks you to choose between several actions, such as the unsaved-changes prompt, and a confirmation of something that cannot be undone, such as replacing a file, take neither **Esc** nor a click outside, and **Return** presses only a button **Tab** has moved to. A text prompt, such as a rename, opens with its text selected, so typing replaces it. Every key types into it, **Space** included, and **Cmd+C**, **Cmd+X** and **Cmd+V** copy, cut and paste. **Return** accepts what you typed, with any spaces at either end removed, and **Esc** cancels.
+
 ## Notes on shortcut design
 
 - Shortcuts that would conflict with a focused text field always defer to the text field. You can edit a track label or type into the BPM spinner without accidentally arming a track or starting playback. An open dropdown keeps its navigation keys too: Home and End highlight its first and last choices, and Enter selects the highlighted choice. Audio settings dropdowns also keep session shortcuts until the dropdown closes.
@@ -2708,10 +2768,10 @@ An open chord slot takes the keys instead:
 ## Mastering for streaming
 
 1. Switch to the **MASTERING** stage and **Load latest mixdown**.
-2. Enable all three stages: **EQ**, **Comp**, **Limiter**.
+2. Switch on **MASTERING EQ**, **MULTIBAND COMP** and **LIMITER** from the lights in their headers.
 3. On the EQ, a 1–2 dB shelf boost at 10 kHz and a 0.5–1 dB cut at 250 Hz is a safe starting point.
 4. On the multiband compressor, aim for 0.5–1 dB of reduction on peaks in each band. Slow attack (30 ms), slow release (250 ms), 2:1.
-5. On the limiter, leave the ceiling at **−1.0 dB**, the true-peak ceiling of every streaming target. Push the **Drive** until the integrated LUFS reads −14 (Spotify and YouTube) or −16 (Apple Music) — but stop pushing as soon as the limiter is regularly pulling more than 2 dB.
+5. On the limiter, leave the ceiling at **−1.0 dB**, the true-peak ceiling of every streaming target. Pull the **Threshold** handle down until the integrated LUFS reads −14 (Spotify and YouTube) or −16 (Apple Music), but stop as soon as the limiter is regularly pulling more than 2 dB.
 6. Use the **loudness target** picker to colour-code the readouts and confirm you're within target.
 
 ## Headphone cue mix for tracking
@@ -2848,8 +2908,9 @@ Dusk Studio targets functional accessibility for screen reader users. The 24-cha
 - Channel faders, pan, HPF/LPF, mute, solo, record arm, input monitor, insert slots and aux sends have track-specific accessible names. Several continuous controls report formatted values such as `-4.2 dB`, `L42`, `OFF` and `4:1`. Channel faders report `-INF dB` throughout the hard-mute range, at or below −90 dB. An aux send turned fully down reports `OFF`, and its text-value action accepts `OFF` or a level in dB. A screen reader's text-value action can send `-INF` or `-INF dB` to set the fader to its muted minimum; the fader has no editable text box.
 - Aux return faders, aux mute buttons and aux plugin slots have lane-specific names. Transport buttons are named Play, Stop, Record, Rewind and Fast forward. Standard sliders and buttons expose their tooltip text as accessible help.
 - The popup menu exposes its active option and an activation action. Keyboard navigation updates the active-option announcement; this is not a separately navigable accessible item for every painted row.
-- macOS and Windows have platform accessibility support for the existing component controls. Coverage and focus behavior still need hands-on screen-reader verification. Native panels need the accessibility bridge that is currently being developed.
-- Linux screen-reader support through AT-SPI, including Orca, is not yet implemented. The existing control names and values do not by themselves make the Linux application accessible.
+- macOS and Windows have platform accessibility support for the existing component controls. The native panels, among them the console and the AUX stage's return strip and Sources panel, publish their controls to the platform's accessibility API through AccessKit in builds made with it. Coverage and focus behavior still need hands-on screen-reader verification.
+- In the console, screen readers can adjust the **Console horizontal scrollbar** when the console is wider than the view.
+- On Linux, the native panels reach AT-SPI screen readers such as Orca through the same bridge. The remaining component controls do not, so the Linux application is not yet accessible as a whole.
 
 ## What's still rough
 
@@ -3080,6 +3141,20 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **Buttons**: OK.
 - **Action**: Stop the transport, or unfreeze the track, then clone again. Nothing was copied.
 
+### Transport is rolling
+
+- **When**: You press **PRINT** to freeze or unfreeze a track while the transport is playing or recording.
+- **Text**: "Stop playback or recording before freezing or unfreezing a track."
+- **Buttons**: OK.
+- **Action**: Stop the transport, then press **PRINT** again.
+
+### Freeze
+
+- **When**: You press **PRINT** while a freeze that was cancelled, or whose panel closed, is still stopping.
+- **Text**: "The cancelled freeze is still stopping. Try again in a moment."
+- **Buttons**: OK.
+- **Action**: Wait a moment, then try again. A render that had already finished when it was cancelled is kept as the track's freeze.
+
 ## Tape strip
 
 ### Can't move tracks
@@ -3096,6 +3171,13 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **When**: First launch or after the recents list has been cleared.
 - **Text**: "No recent sessions yet." (inline label in the Startup dialog, not a modal).
 - **Action**: Choose **New** or **Open** from the same dialog.
+
+### Console unavailable
+
+- **When**: The console's window cannot open, for example when the display cannot give it a graphics surface. Dusk Studio shows this once for each failure and prints the reason to the terminal.
+- **Text**: "The console's window could not open. Dusk Studio tries again when you resize the window."
+- **Buttons**: OK.
+- **Action**: Resize the window to try again. If the console still does not open, check the graphics driver.
 
 ## Audio device
 

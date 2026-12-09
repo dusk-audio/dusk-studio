@@ -133,6 +133,97 @@ commit first. It should produce a working, limited native slice and deterministi
 tests together. Completing those three controls alone does not make the whole
 settings panel accessible or unblock the console port.
 
+## Status, 2026-12-05: the bridge and its adapters
+
+AccessKit is adopted. `cmake/DuskAccessKit.cmake` builds accesskit-c 0.23.2
+from source on Linux, macOS and Windows, and five of its crates carry Dusk's
+patches (below). The bridge in [src/ui/a11y](../../src/ui/a11y/) is
+framework-free:
+
+- `AccessibleTree.h` is the node model, in the terms of
+  `console::ConsoleSemantics`: a stable string id, parent, role, label, help,
+  value text, a numeric value with its range and step, enabled, checked,
+  focused, bounds (empty while not showing), clips-children for a scrolled
+  list, and the action mask (press, toggle, setValue, setValueText,
+  increment, decrement, showMenu, focus).
+- `AccessibilityBridge` publishes a whole tree when the producer sets one,
+  refuses a request for an unknown or disabled node, an action the node does
+  not offer, a stale generation, a value that is not finite or text cut
+  short, and hands the rest to the producer's handler on the message thread.
+- `AccessibilityRegistry` is where AccessKit's callbacks land. A callback
+  carries a token, never a pointer; tokens only grow and a retired one finds
+  nothing, so a Linux adapter that keeps calling after it is freed is
+  harmless. Requests are copied into fixed per-window queues, so no callback
+  allocates. Activation returns no tree and asks the next pump for one.
+- One adapter file per platform: the Linux unix adapter (screen position from
+  a private X11 connection; none on native Wayland), the regular Windows
+  adapter behind an app-owned `SetWindowSubclass` (the framework's child is
+  visible before the bridge can attach, which AccessKit's own subclassing
+  adapter refuses), and the macOS subclassing adapter on pugl's view (refused
+  for a view that key-value observing has subclassed, where AccessKit would
+  abort).
+- `DuskPanelWindow::accessibility()` turns the bridge on for a window. It
+  attaches on the child's first pump, follows its focus and visibility, is
+  invalidated by `close()` before the host's deferred close, and detaches
+  before the widget and its native child go.
+
+The AT-SPI patches give the Value interface its `Text` property, emit an
+accessible-value change when only the text changes, and keep a control that
+is clipped or scrolled out of view in the tree with Showing off, where stock
+AccessKit drops it. The Windows and macOS patches use the same filter, so a
+strip off the console's page or a row scrolled out of a list stays in the
+tree there too; UI Automation reports it with `IsOffscreen`, as it does
+anything with empty bounds, and neither platform's hit test finds what cannot
+be seen. The consumer and AT-SPI patches' unit tests run as the
+`accesskit-patched-crates` ctest; the Windows and macOS crates are checked by
+the probes below. All five are candidates for upstream AccessKit; nothing has
+been sent.
+
+Proof so far: Catch2 tests of the tree mapping, token and generation
+rejection and action routing; the `a11y-probe` regression leg, which reads and
+drives a fixture panel through AT-SPI under native Wayland and X11; an
+in-process macOS check that the subclassing adapter exposes the fixture's
+roles, labels, values and frames and routes a press (an outside AX client
+needs the accessibility permission, which automation on the build node does
+not have); and a UI Automation probe of the Windows adapter in the test guest.
+Screen-reader use (Orca, VoiceOver, Narrator or NVDA) is still owed on every
+platform.
+
+## Status, 2026-12-05: the native console
+
+The console's window (the only console since the G3 cutover; until then it
+needed `DUSKSTUDIO_NATIVE_CONSOLE=1`) publishes
+`ConsoleSemantics` through its bridge
+([ConsoleAccessibility](../../src/ui/console/ConsoleAccessibility.h)):
+
+- The tree is model-driven: all 24 strips, the buses, the master and the aux
+  lanes, with the ids, titles and value strings of `ConsoleSemantics`. It is
+  built only while assistive technology reads the window (the bridge's
+  refresh runs from activation to deactivation), at most ten times a second,
+  and sent only when it differs from the last; a meter's reading never sends
+  a tree of its own.
+- Bounds come from the frame's control registry (see
+  [g3-console.md](g3-console.md) section 4.5), plus the strip, bus and
+  master frames. Whatever the frame did not draw, a strip off the page among
+  it, has empty bounds and reads as not Showing.
+- Every request goes through `ConsoleSemantics::perform`: setValue as begin,
+  value and end, as a drag does; a stale window generation, a control locked
+  by READ and anything under a surface that dims the console are refused.
+  Record arm, I/O, the insert, freeze and the name go to the strip's
+  services; the right-click menus of the name, the insert, the automation
+  label and the learnable controls (fader, pan, mute, solo, arm, high-pass,
+  aux sends) open through the shell's native menu. Other controls report
+  showMenu as unsupported until their section offers a menu.
+- Focus follows the strip focus ring, or the control a focus request named
+  while its strip keeps the ring.
+
+Proof: Catch2 cases on the producer (titles, values, bounds, generation,
+covered and locked refusals, presses, menus, focus, and a request through the
+bridge to the session); the `a11y-probe` leg's console pass under native
+Wayland and X11, which pages the console, finds all 24 tracks, checks Showing
+on and off the page, and sets values on both; and UI Automation and macOS
+in-process probes of the patched adapters with a paged console-shaped tree.
+
 ## Support floor and proof required before replacement
 
 | Platform | Required bridge outcome | Proof still owed |
@@ -163,7 +254,10 @@ parity, platform integration and outstanding desktop checks have passed.
 
 ## Resume
 
-Issue #305 first phase is the fader correction and this inventory. Next: review
-the adapter/embedded-host dependency decision, then implement the three real
-Audio Settings controls with semantic/action tests and isolated platform proof.
+Issue #305 first phase is the fader correction and this inventory. The
+adapter dependency is decided and the bridge is built (see the status above).
+The native console publishes through it. Next: the sections still landing
+(EQ, COMP, sends, bus, master) note their controls in the registry as
+g3-console.md section 4.5 asks, then the real Audio Settings controls, each
+with semantic/action tests and platform proof.
 The GUI tower's G3 replacement remains gated.

@@ -3,7 +3,6 @@
 #include "../../Transport.h"
 
 #include <array>
-#include <cmath>
 #include <initializer_list>
 #include <memory>
 #include <sstream>
@@ -14,46 +13,28 @@ namespace duskstudio::scenario
 {
 namespace
 {
-#if DUSKSTUDIO_HAS_NATIVE_LV2 || DUSKSTUDIO_HAS_NATIVE_VST3
+#if DUSKSTUDIO_HAS_NATIVE_LV2
 enum Counter { Held, Offs, Panics, Retriggers, Sustained, Pedals, Lifts, Tails, TailsCut };
 using Counters = std::array<int, 9>;
 constexpr int kTrack = 0;
 
-Counters counters (ScenarioContext& ctx, bool legacy)
+Counters counters (ScenarioContext& ctx)
 {
     auto& strip = ctx.engine().getChannelStrip (kTrack);
     Counters values;
     values.fill (-1);
-    if (legacy)
+    std::vector<std::uint8_t> state;
+    ctx.engine().suspendProcessing();
+    const bool saved = strip.getNativeLv2Slot().saveState (state);
+    ctx.engine().resumeProcessing();
+    const std::string text (state.begin(), state.end());
+    const auto at = text.find ("DUSK-MIDI-PROBE ");
+    if (saved && at != std::string::npos)
     {
-        const std::array<const char*, 9> names {
-            "Held Notes", "Note Offs Seen", "Panic Points Seen", "Retriggers", "Sustained Notes",
-            "Pedal Down Channels", "Pedal Lifts Seen", "Tails Ringing", "Tails Cut"
-        };
-        auto* instance = strip.getPluginSlot().getInstance();
-        if (instance)
-            for (auto* parameter : instance->getParameters())
-                for (std::size_t index = 0; index < names.size(); ++index)
-                    if (parameter->getName (64).toStdString() == names[index])
-                        values[index] = (int) std::lround (parameter->getValue() * (index == Held ? 16.0 : 65535.0));
+        std::istringstream numbers (text.substr (at + std::string ("DUSK-MIDI-PROBE ").size()));
+        for (auto& value : values) numbers >> value;
+        ctx.expect (! numbers.fail(), "the LV2 probe did not expose every diagnostic counter");
     }
-   #if DUSKSTUDIO_HAS_NATIVE_LV2
-    else
-    {
-        std::vector<std::uint8_t> state;
-        ctx.engine().suspendProcessing();
-        const bool saved = strip.getNativeLv2Slot().saveState (state);
-        ctx.engine().resumeProcessing();
-        const std::string text (state.begin(), state.end());
-        const auto at = text.find ("DUSK-MIDI-PROBE ");
-        if (saved && at != std::string::npos)
-        {
-            std::istringstream numbers (text.substr (at + std::string ("DUSK-MIDI-PROBE ").size()));
-            for (auto& value : values) numbers >> value;
-            ctx.expect (! numbers.fail(), "the LV2 probe did not expose every diagnostic counter");
-        }
-    }
-   #endif
     for (const auto value : values) ctx.expect (value >= 0, "a host probe counter was unavailable");
     return values;
 }
@@ -85,7 +66,7 @@ void publish (Track& track, bool dense = false)
     track.midiRegions.publish (std::move (regions));
 }
 
-ScenarioResult runOtherHostSeams (ScenarioContext& ctx, bool legacy)
+ScenarioResult runLv2Seams (ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
     auto& session = ctx.session();
@@ -98,38 +79,13 @@ ScenarioResult runOtherHostSeams (ScenarioContext& ctx, bool legacy)
     ctx.keep (session.tempoBpm);
     session.tempoBpm.store (120.0f, std::memory_order_release);
     session.recomputeRtCounters();
-    auto& manager = engine.getPluginManager();
-    ctx.cleanup ([&engine, &transport, &track, &strip, &manager, oop = manager.isOopEnabled()]
+    ctx.cleanup ([&engine, &transport, &track, &strip]
     {
         engine.stop();
         transport.setLoopEnabled (false);
         track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>>());
-        strip.getPluginSlot().unload();
         strip.unloadNativeLv2();
-        manager.setOopEnabled (oop);
     });
-    if (legacy)
-    {
-        manager.setOopEnabled (false);
-        PluginDescriptor descriptor;
-        descriptor.name = "Dusk Every-CC Probe Fixture";
-        descriptor.descriptiveName = descriptor.name;
-        descriptor.formatName = "VST3";
-        descriptor.backend = PluginBackend::JuceLegacy;
-        descriptor.location = ctx.fixture ("panic_probe.vst3")->u8string();
-        // JUCE's hash of the Every-CC instrument class ID.
-        descriptor.uniqueId = -426199743;
-        descriptor.isInstrument = true;
-        descriptor.numOutputChannels = 2;
-        auto& slot = strip.getPluginSlot();
-        decltype (slot.getLoadedName()) error;
-        const bool loaded = slot.loadFromDescriptor (descriptor, error);
-        if (! ctx.expect (loaded, "standard VST3 load failed: " + error.toStdString()))
-            return ctx.verdict();
-        ctx.expect (slot.isLoadedStandardVst3(), "the standard hosting path was not selected");
-    }
-   #if DUSKSTUDIO_HAS_NATIVE_LV2
-    else
     {
         std::string error;
         const bool loaded = strip.getNativeLv2Slot().load (*ctx.fixture ("midi_seam_probe.lv2"),
@@ -137,13 +93,12 @@ ScenarioResult runOtherHostSeams (ScenarioContext& ctx, bool legacy)
         if (! ctx.expect (loaded, "LV2 load failed: " + error))
             return ctx.verdict();
     }
-   #endif
 
     const auto stop = [&]
     {
         engine.pressStop();
         ctx.pump (3);
-        const auto after = counters (ctx, legacy);
+        const auto after = counters (ctx);
         ctx.expect (after[Held] == 0 && after[Sustained] == 0 && after[Pedals] == 0,
                     "Stop left held or sustained notes on the instrument");
         track.inputMonitor.store (true, std::memory_order_relaxed);
@@ -156,7 +111,7 @@ ScenarioResult runOtherHostSeams (ScenarioContext& ctx, bool legacy)
         transport.setPlayhead (32500);
         engine.play();
         ctx.pump (1);
-        const auto started = counters (ctx, legacy);
+        const auto started = counters (ctx);
         ctx.expect (started[Held] == 2 && started[Pedals] == 1,
                     "starting inside the region did not chase its held notes and pedal");
         send (ctx, input, { { 0x91, 72, 100 }, { 0xb1, 64, 127 }, { 0x91, 74, 100 } });
@@ -164,9 +119,9 @@ ScenarioResult runOtherHostSeams (ScenarioContext& ctx, bool legacy)
         for (int block = 0; block < 32 && transport.getPlayhead() < 38976; ++block) ctx.pump (1);
         send (ctx, input, { { 0x92, 76, 100 } });
         send (ctx, input, { { 0x82, 76, 0 } });
-        const auto before = counters (ctx, legacy);
+        const auto before = counters (ctx);
         for (int block = 0; block < 8 && transport.getPlayhead() > 20000; ++block) ctx.pump (1);
-        const auto after = counters (ctx, legacy);
+        const auto after = counters (ctx);
         ctx.note ("loop target " + std::to_string (destination) + ": held " + std::to_string (after[Held])
                   + ", sustained " + std::to_string (after[Sustained]) + ", pedals " + std::to_string (after[Pedals]));
         ctx.expect (before[Sustained] == 2, "the loop test never held its sustained voices");
@@ -178,12 +133,6 @@ ScenarioResult runOtherHostSeams (ScenarioContext& ctx, bool legacy)
         ctx.expect (after[Tails] > 0 && after[TailsCut] == before[TailsCut] && after[Panics] == before[Panics],
                     "the loop used a blanket panic or cut a live release tail");
         ctx.expect (after[Retriggers] == before[Retriggers], "the loop retriggered an already held note");
-        if (legacy && destination == 100)
-        {
-            engine.suspendProcessing();
-            strip.getPluginSlot().prepareToPlay (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
-            engine.resumeProcessing();
-        }
         stop();
     }
 
@@ -196,11 +145,11 @@ ScenarioResult runOtherHostSeams (ScenarioContext& ctx, bool legacy)
         send (ctx, input, { { 0x91, 72, 100 }, { 0xb1, 64, 127 }, { 0x91, 74, 100 } });
         send (ctx, input, { { 0x81, 74, 0 }, { 0x92, 76, 100 } });
         send (ctx, input, { { 0x82, 76, 0 } });
-        const auto before = counters (ctx, legacy);
+        const auto before = counters (ctx);
         if (scrub)
             for (int step = 1; step <= 6; ++step) { transport.locate (32500 - step * 5250); ctx.pump (1); }
         else { transport.locate (1000); ctx.pump (3); }
-        const auto after = counters (ctx, legacy);
+        const auto after = counters (ctx);
         ctx.expect (after[Held] == 1 && after[Sustained] == 1 && after[Pedals] == 2,
                     "seek or scrub left timeline voices or cut live keys");
         ctx.expect (after[Tails] > 0 && after[TailsCut] == before[TailsCut] && after[Panics] == before[Panics],
@@ -212,19 +161,19 @@ ScenarioResult runOtherHostSeams (ScenarioContext& ctx, bool legacy)
     transport.setPlayhead (32500);
     engine.play();
     ctx.pump (3);
-    ctx.expect (counters (ctx, legacy)[Held] > 0, "IN-off playback never started the timeline notes");
+    ctx.expect (counters (ctx)[Held] > 0, "IN-off playback never started the timeline notes");
     stop();
     send (ctx, input, { { 0x91, 72, 100 } });
     track.midiChannel.store (1, std::memory_order_relaxed);
     ctx.pump (3);
-    ctx.expect (counters (ctx, legacy)[Held] == 0, "narrowing the input route left a live key held");
+    ctx.expect (counters (ctx)[Held] == 0, "narrowing the input route left a live key held");
     track.midiChannel.store (0, std::memory_order_relaxed);
     send (ctx, input, { { 0x91, 72, 100 } });
     publish (track, true);
     transport.setPlayhead (0);
     engine.play();
     ctx.pump (1);
-    ctx.expect (counters (ctx, legacy)[Held] == 0, "an overflowing timeline left a live key held");
+    ctx.expect (counters (ctx)[Held] == 0, "an overflowing timeline left a live key held");
     stop();
     return ctx.verdict();
 }
@@ -236,21 +185,9 @@ const ScenarioRegistrar lv2Seams { Scenario {
     [] (ScenarioContext& ctx) -> std::optional<ScenarioResult>
     {
        #if DUSKSTUDIO_HAS_NATIVE_LV2
-        return runOtherHostSeams (ctx, false);
+        return runLv2Seams (ctx);
        #else
         (void) ctx; return ScenarioResult::skip ("built without native LV2");
-       #endif
-    }
-} };
-const ScenarioRegistrar standardSeams { Scenario {
-    "vst3.standard_midi_seams_keep_live_keys", { "vst3", "midi", "transport" }, Needs::Engine,
-    { "panic_probe.vst3" },
-    [] (ScenarioContext& ctx) -> std::optional<ScenarioResult>
-    {
-       #if DUSKSTUDIO_HAS_NATIVE_VST3
-        return runOtherHostSeams (ctx, true);
-       #else
-        (void) ctx; return ScenarioResult::skip ("built without the VST3 fixture");
        #endif
     }
 } };

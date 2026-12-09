@@ -105,7 +105,7 @@ std::optional<ScenarioResult> runKilledChild (ScenarioContext& ctx)
     state->manager = std::make_unique<PluginManager>();
     // The only stub mode that answers the load RPC, so the only one that leaves
     // a slot genuinely out of process with a child to kill.
-    oopstub::useStub (*state->manager, *host, "--ipc-load-reply-stub");
+    oopstub::useStub (ctx, *state->manager, *host, "--ipc-load-reply-stub");
 
     state->slot = std::make_unique<PluginSlot>();
     state->slot->setManager (*state->manager);
@@ -264,6 +264,7 @@ std::optional<ScenarioResult> runCrashReopen (ScenarioContext& ctx)
     if (state->descriptor.backend != PluginBackend::JuceLegacy
         || state->gainIndex < 0 || state->terminateIndex < 0)
         return ScenarioResult::fail ("the legacy fixture lacks State Gain or Terminate Child");
+    oopstub::allowStandardVst3 (ctx, manager);
     const bool wasOop = manager.isOopEnabled();
     ctx.cleanup ([&manager, &slot, wasOop] { slot.unload(); manager.setOopEnabled (wasOop); });
     ctx.keep (ctx.session().track (0).strip.insertBypassed);

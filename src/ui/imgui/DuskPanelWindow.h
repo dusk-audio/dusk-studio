@@ -6,6 +6,7 @@
 
 #include <DuskWidgets.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -13,6 +14,12 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <vector>
+
+namespace duskstudio::a11y
+{
+class AccessibilityBridge;
+}
 
 namespace duskstudio::imgui
 {
@@ -37,6 +44,10 @@ std::optional<KeyChord> parseKeyDescription (const std::string& description);
 // Shell names differ from ImGui's debug names. Empty for modifiers and unmapped keys.
 std::string shellKeyName (ImGuiKey key);
 
+// Every key pressed this frame that has a shell name, described as JUCE's KeyPress
+// describes it with the modifiers held. For a view that passes keys on to the shell.
+std::vector<std::string> pressedShellKeys();
+
 // The character a chord types on a US layout, which a platform key event carries
 // beside its key code. Zero with Ctrl, Cmd or Alt held and for a key that types nothing.
 std::uint32_t shellKeyText (const KeyChord& chord);
@@ -54,6 +65,8 @@ class DuskPanelView
 public:
     virtual ~DuskPanelView() = default;
     virtual bool controlPointForScenario (const std::string&, ImVec2&, float = 0.5f) const { return false; }
+    // Where the last frame drew the control, in the window's pixels.
+    virtual bool controlRectForScenario (const std::string&, ImVec2& /*min*/, ImVec2& /*max*/) const { return false; }
     virtual bool inputSettledForScenario() const { return true; }
 
     // The body's size in design pixels, before the window's scale. Read every frame,
@@ -115,6 +128,11 @@ public:
     // atlas is built.
     virtual bool marksMissingGlyphs() const { return false; }
 
+    // True for a view that sets captions in the bold roles, which then get faces of
+    // their own. Read when the atlas is built; any other view's bold roles are its
+    // regular faces, so its atlas does not carry five faces it never draws.
+    virtual bool drawsBoldCaptions() const { return false; }
+
     // The names the last whole frame drew: track, region, take and session names.
     virtual GlyphTally nameGlyphsForScenario() const { return {}; }
 
@@ -140,6 +158,11 @@ public:
     // frame whenever the window can draw one: what a view that cannot say gets,
     // and what one in the middle of an animation returns.
     virtual std::optional<std::uint64_t> liveStamp() { return std::nullopt; }
+
+    // The slowest the window draws whatever else happens, so a change the stamp
+    // misses is late rather than lost. A view whose stamp folds in everything it
+    // draws can rest longer, sparing an idle desktop the wake-ups.
+    virtual std::chrono::milliseconds frameFloor() const { return std::chrono::milliseconds (250); }
 };
 
 // Folds values into a liveStamp.
@@ -216,6 +239,11 @@ public:
         // resized underneath it follows without every caller having to listen for
         // one; leaving it empty pins the child to the geometry open() was given.
         std::function<Geometry()> geometry;
+
+        // How dark a surface its owner put over the panel makes it, 0 for none. The
+        // panel draws that dim over itself and its controls ignore presses and the
+        // wheel, as the owner's own do under that surface.
+        std::function<float()> coverDim;
     };
 
     // `logTag` prefixes this window's diagnostics and names its first-frame marker,
@@ -250,6 +278,14 @@ public:
     // native panel reaches the manual's figures: the JUCE screenshot harness cannot
     // snapshot a framework child, so the application reads its own frame back.
     void captureNextFrameTo (std::string path);
+    // A rectangle of the very next frame, in the window's pixels from its top-left, to
+    // `path` as a PPM, once. Asks for that frame.
+    void captureNextFrameRegionTo (std::string path, int x, int y, int width, int height);
+
+    // See DuskImGuiHost::setKeepAtBottom.
+    void setKeepAtBottom (bool keep) noexcept;
+    // See DuskImGuiHost::setKeepOnTop.
+    void setKeepOnTop (bool keep);
 
     bool open (std::uintptr_t nativeParent, Geometry geometry);
 
@@ -265,7 +301,8 @@ public:
 
     // The user turned away from this child: a press in the host window outside it,
     // which the child never hears of, or the host window losing the keyboard. A
-    // list or menu the view has open closes on its next frame.
+    // list or menu the view has open closes on its next frame; a view with none
+    // open draws nothing for it.
     void closeLists();
 
     // Another session replaced the one the view shows. The view drops what it
@@ -273,7 +310,23 @@ public:
     void sessionReplaced();
 
     void close();
+
+    // The window's bridge to assistive technology; the first call turns it on.
+    // It attaches to each native child the window opens and lets go of it as
+    // the child goes. The caller feeds it a tree and handles its requests.
+    a11y::AccessibilityBridge& accessibility();
     bool isOpen() const noexcept;
+
+    // Closes a window whose panel is already gone for the user and deletes it once the
+    // close completes, which takes a framework child two event-pump ticks. Meanwhile it
+    // holds no shell key back.
+    static void retire (std::unique_ptr<DuskPanelWindow> window);
+
+    // Hides or shows the open window without closing it, as a stage switch or a JUCE
+    // modal over it wants: its graphics, fonts and view keep their state, and showing
+    // it draws a frame at once. A hidden window draws nothing.
+    bool setShown (bool shown);
+    bool isShown() const noexcept;
 
     // A key the shell received, as JUCE's KeyPress describes it, with the character it
     // types (0 for none). True when the view captures the keyboard (capturesKeyboard),
@@ -281,11 +334,17 @@ public:
     // before the native first responder, so claimed keys always need replay there.
     // Other platforms replay only while the child does not hold the keyboard.
     bool offerShellKey (const std::string& description, std::uint32_t character);
+    // The open view takes the keyboard (capturesKeyboard), so offerShellKey keeps every key.
+    bool capturesKeyboard() const noexcept;
 
     // A key the shell received that the view keeps (keepsKey), replayed into the child.
     // True when the shell must not act on it. A command chord is replayed even into a
     // child holding the keyboard: macOS hands those to the shell first.
     bool takeKeptKey (const std::string& description, std::uint32_t character);
+
+    // Whether the view claims the shell shortcut the key is bound to, the key described as
+    // for offerShellKey. The shell then leaves the key to the panel.
+    bool claimsShellKey (const std::string& description) const;
 
     // GuiHost's pointer modifier bits.
     enum ScenarioModifier : int
@@ -303,8 +362,13 @@ public:
     // Where the view's last frame put the control, in the window's pixels; empty
     // where the view reports none.
     std::optional<ImVec2> controlAtForScenario (const std::string& control, float position = 0.5f) const;
+    // The control's drawn rectangle as min x, min y, max x, max y in the window's
+    // pixels; empty where the view reports none.
+    std::optional<ImVec4> controlRectForScenario (const std::string& control) const;
     // Two clicks the view reads as a double-click at any frame rate.
     bool doubleClickControlForScenario (const std::string& control);
+    // Queues a drag from the control's drawn centre. Positive window pixels move up.
+    bool dragControlForScenario (const std::string& control, int pixelsUp);
     // "scroll-down", "focus-out", "hover" or "shift + hover" (the pointer moving over the
     // middle), or a key as parseKeyDescription reads it.
     bool inputForScenario (const std::string& input);
@@ -314,20 +378,30 @@ public:
     bool scrollForScenario (float wheel);
     bool pointerControlForScenario (const std::string& control, float position, bool pressed,
                                     int modifiers = 0);
+    // The pointer moved onto the control's drawn centre with no button held.
+    bool hoverControlForScenario (const std::string& control);
     // Tells the child it gained or lost the keyboard, as the platform does when the
     // focus moves.
     bool keyboardFocusForScenario (bool focused);
     bool focusForScenario();
     bool hasKeyboardForScenario() const noexcept;
     std::uint64_t completedFramesForScenario() const noexcept;
-    // What the newest frame was drawn for: the kind of input that reached the
-    // panel, what else changed, the periodic frame, or a repaint the system
-    // asked for. Empty before the first.
-    std::string frameCauseForScenario() const;
+    // The message thread's CPU time in the window's frames so far: whole frames, the
+    // view's draw and the GL calls that render it, and the view's draw alone. Zero
+    // where the platform keeps no thread clock.
+    struct FrameCpu
+    {
+        std::chrono::nanoseconds frames {}, views {};
+    };
+    FrameCpu frameCpuForScenario() const noexcept;
+    std::uint64_t observeFramesForScenario() noexcept;
+    std::string frameCausesForScenario() const;
     void pauseFramesForScenario (bool paused) noexcept;
     bool capturesKeyboardForScenario() const noexcept;
     // How often a field or menu opening has asked the system to focus the child.
     int keyboardRequestsForScenario() const noexcept;
+    // The cover dim the last frame drew over the panel, 0 for none.
+    float coverDimDrawnForScenario() const noexcept;
     std::uintptr_t nativeWindowHandleForScenario() const noexcept;
     // Empty while no view is set.
     std::optional<GlyphTally> nameGlyphsForScenario() const;
@@ -336,6 +410,9 @@ public:
     // Counts input that reached the panel by another road, a key the shell passed
     // on, as input still to be drawn.
     void expectInputForScenario();
+    // Input an owner keeps back until its panel can take it counts as input still to
+    // be drawn: +1 for each queued, -1 for each handed on or dropped.
+    static void holdInputForScenario (int count) noexcept;
     // Whether every open panel has drawn the input its ...ForScenario calls queued.
     static bool inputSeenForScenario() noexcept;
     // Whether any panel is inside its own frame now.
@@ -350,6 +427,12 @@ public:
     std::optional<float> takeClockAfterRestForScenario();
     // The open panel with this log tag; null when none is open.
     static DuskPanelWindow* openForScenario (const std::string& logTag) noexcept;
+    // The log tags of the panels still being torn down after a close.
+    static std::vector<std::string> closingForScenario();
+    // The log tags of the shown panels whose last frame does not show what their view
+    // shows now. A control looked up on one of those is where it was drawn, which a
+    // change made since, such as a new stage, may have moved.
+    static std::vector<std::string> behindForScenario();
 
 private:
     struct Impl;

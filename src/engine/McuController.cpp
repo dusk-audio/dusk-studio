@@ -296,10 +296,8 @@ dusk::MidiBuffer McuController::buildEmitBuffer (bool forceAll)
         const auto& trk = session.track (t);
 
         // Row 0: track name. Empty / default-numeric -> "TRK N".
-        const auto rawName = trk.name.trim();
-        const std::string displayName = rawName.isNotEmpty()
-                                            ? rawName.toStdString()
-                                            : "TRK " + std::to_string (t + 1);
+        const auto rawName = dusk::text::trim (trk.name);
+        const std::string displayName = ! rawName.empty() ? rawName : "TRK " + std::to_string (t + 1);
         writeStripField (row0, strip, displayName);
 
         // Row 1: value depends on assign mode.

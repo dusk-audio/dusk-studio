@@ -705,18 +705,12 @@ std::optional<ScenarioResult> runAudioEditorHoldsTimelineKeys (GuiHost& host, Sc
 
     const auto markers = session.getMarkers().size();
     const auto page = std::make_shared<int> (-1);
-    const auto pageShown = [&host]
-    {
-        for (int index = 0; index < host.consolePageCount(); ++index)
-            if (host.consolePageMatches (index)) return index;
-        return -1;
-    };
-    const auto untouched = [&ctx, &session, &track, before, markers, page, pageShown] (const std::string& what)
+    const auto untouched = [&host, &ctx, &session, &track, before, markers, page] (const std::string& what)
     {
         ctx.expect (! track.strip.solo.load() && ! track.strip.mute.load(), what + " soloed or muted the selected track");
         ctx.expect (session.getMarkers().size() == markers, what + " dropped a marker");
         ctx.expect (sameRegions (track.regions, before), what + " changed the track's regions");
-        ctx.expect (pageShown() == *page, what + " switched the console page");
+        ctx.expect (host.consoleBank() == *page, what + " switched the console page");
     };
     const auto divider = std::make_shared<std::vector<int>>();
     const bool loop = transport.isLoopEnabled();
@@ -740,10 +734,10 @@ std::optional<ScenarioResult> runAudioEditorHoldsTimelineKeys (GuiHost& host, Sc
         ctx.expect (host.tapeSelectedTracks() == std::vector<int> { 0 }, "the timeline click did not select the track");
         ctx.expect (host.openAudioEditor (0, 0), "audio editor unavailable");
     } });
-    steps->push_back ({ 100, [&host, &ctx, page, pageShown, divider]
+    steps->push_back ({ 100, [&host, &ctx, page, divider]
     {
         ctx.expect (host.tapeSelectedTracks() == std::vector<int> { 0 }, "opening the editor dropped the timeline's selection");
-        *page = pageShown();
+        *page = host.consoleBank();
         *divider = host.audioEditorPoint ("divider", 0);
         ctx.expect (host.audioEditorPointer ((*divider)[0], (*divider)[1], true), "the divider did not take the press");
     }, [&host] { return host.audioEditorPoint ("divider", 0).size() == 2; }, "the editor never laid out its take lanes" });

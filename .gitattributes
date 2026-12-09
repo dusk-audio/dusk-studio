@@ -1,0 +1,2 @@
+# Applied with git apply to crates whose files end lines in LF.
+cmake/accesskit-*.patch -text

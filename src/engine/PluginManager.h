@@ -24,6 +24,21 @@ public:
     void setOopEnabled (bool enable) noexcept { oopEnabled = enable; }
     bool isOopEnabled() const noexcept       { return oopEnabled; }
 
+    // Whether a PluginSlot may host VST3, in process or in its sandbox child.
+    // Not where the native VST3 host is built: JUCE's VST3 host locks and
+    // allocates on the audio thread every block. The tests and scenarios that
+    // drive the standard host and the sandbox through VST3 fixtures turn it on
+    // for themselves; nothing else does.
+    void allowStandardHostVst3ForTests (bool allow) noexcept { standardHostVst3Allowed = allow; }
+    bool standardHostRunsVst3() const noexcept
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_VST3
+        return standardHostVst3Allowed;
+       #else
+        return true;
+       #endif
+    }
+
     int getLastScanSandboxSkips() const noexcept
     { return lastScanSandboxSkips.load (std::memory_order_relaxed); }
 
@@ -124,6 +139,7 @@ private:
     std::vector<PluginDescriptor> vst3NativeDescriptions;
     std::vector<PluginDescriptor> auDescriptions;
     bool oopEnabled { false };
+    bool standardHostVst3Allowed { false };
     std::atomic<int> lastScanSandboxSkips { 0 };
 
     std::string hostExecutableOverride;

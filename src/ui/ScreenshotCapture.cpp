@@ -11,18 +11,20 @@
 #include "MainComponent.h"
 
 #include "ConsoleView.h"
+#include "NativeRasterShell.h"
 #include "TransportBar.h"
 #include "TapeStrip.h"
 #include "AuxLaneComponent.h"
 #include "AuxView.h"
 #include "MasteringView.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "PlatformWindowing.h"
+ #include "console/ConsoleSurface.h"
+ #include "imgui/DafEditorHost.h"
  #include "imgui/DuskPanelWindow.h"
 #endif
-#include "ChannelEqEditor.h"
 #include "MidiBindingsPanel.h"
-#include "HardwareInsertEditor.h"
-#include "PluginPickerPanel.h"
+#include "PluginPickerHelpers.h"
 #include "../engine/builtin/BuiltinScanRows.h"
 #include "multisample/SfzLibraryPanel.h"
 #include "BounceDialog.h"
@@ -35,15 +37,58 @@
 #include "../engine/AudioEngine.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
+#include <optional>
 #include <system_error>
+#include <vector>
 
 namespace duskstudio
 {
+namespace shell
+{
+class RasterImage
+{
+public:
+    RasterImage (const unsigned char* data, int width, int height, bool hasAlpha)
+        : frame (hasAlpha ? juce::Image::ARGB : juce::Image::RGB, width, height, false)
+    {
+        const std::size_t channels = hasAlpha ? 4u : 3u;
+        const juce::Image::BitmapData pixels (frame, juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < height; ++y)
+        {
+            const auto* row = data + static_cast<std::size_t> (y) * static_cast<std::size_t> (width) * channels;
+            for (int x = 0; x < width; ++x, row += channels)
+                pixels.setPixelColour (x, y, juce::Colour (row[0], row[1], row[2], hasAlpha ? row[3] : (unsigned char) 255));
+        }
+    }
+
+    juce::Image frame;
+};
+
+std::shared_ptr<const RasterImage> makeRgbRaster (const unsigned char* rgb, int width, int height)
+{
+    return std::make_shared<RasterImage> (rgb, width, height, false);
+}
+
+std::shared_ptr<const RasterImage> makeRgbaRaster (const unsigned char* rgba, int width, int height)
+{
+    return std::make_shared<RasterImage> (rgba, width, height, true);
+}
+
+void paintRaster (juce::Graphics& target, const RasterImage& raster, float x, float y, float width, float height)
+{
+    target.drawImage (raster.frame, { x, y, width, height }, juce::RectanglePlacement::centred);
+}
+} // namespace shell
+
 namespace
 {
 void writePng (const juce::Image& img, const juce::File& f)
@@ -91,6 +136,48 @@ void snapshotComponent (juce::Component* c, const juce::File& outDir,
     settle (settleMs);
     auto img = c->createComponentSnapshot (c->getLocalBounds(), true);
     writePng (img, outDir.getChildFile (name));
+}
+
+bool wantsX11ConsoleCapture()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI && defined (__linux__)
+    return ! platform::hasUsableWaylandDisplay();
+   #else
+    return false;
+   #endif
+}
+
+#if DUSKSTUDIO_HAS_NATIVE_UI
+std::optional<console::ConsoleSurfaceHost::CaptureTarget> consoleCaptureTarget (const ConsoleView* view)
+{
+    const auto* surface = view != nullptr ? view->consoleSurfaceForScenario() : nullptr;
+    return surface != nullptr ? surface->x11CaptureTarget() : std::nullopt;
+}
+#endif
+
+void stageArmMeter (Session& session)
+{
+    auto& track = session.track (0);
+    track.meterInputDb.store (-7.0f, std::memory_order_relaxed);
+    track.meterOutLDb.store (-100.0f, std::memory_order_relaxed);
+    track.meterOutRDb.store (-100.0f, std::memory_order_relaxed);
+    track.inputMonitor.store (false, std::memory_order_relaxed);
+}
+
+void stageRecordingMeters (Session& session)
+{
+    for (int t = 0; t < 8; ++t)
+    {
+        auto& track = session.track (t);
+        track.meterInputDb.store (-7.0f - static_cast<float> (t % 4) * 2.0f, std::memory_order_relaxed);
+        track.meterInputRDb.store (-8.0f - static_cast<float> (t % 4) * 2.0f, std::memory_order_relaxed);
+        track.inputMonitor.store (true, std::memory_order_relaxed);
+    }
+}
+
+void stageOfflineInsert (AudioEngine& engine, bool offline)
+{
+    engine.getStrip (2).getPluginSlot().setOfflineForCapture (offline ? "Vintage Reverb" : "");
 }
 
 // Generate a short stereo WAV so audio regions have a real file for the
@@ -228,8 +315,12 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
     resized();
     settle (400);
 
-    snapshotComponent (this, outDir, "np-01-main-window.png");
-    snapshotComponent (this, outDir, "rec-01-arm-multiple.png");
+    const bool captureConsole = wantsX11ConsoleCapture();
+    if (! captureConsole)
+    {
+        snapshotComponent (this, outDir, "np-01-main-window.png");
+        snapshotComponent (this, outDir, "rec-01-arm-multiple.png");
+    }
     snapshotComponent (transportBar.get(), outDir, "np-02-transport-bar.png");
     {
         // The no-input notice: staged by publishing a zero capture width, the
@@ -250,117 +341,30 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
         // next figure rather than leaving every later snapshot shifted down.
         transportBar->refreshDeviceNotice();
     }
-    if (consoleView != nullptr)
+    if (! captureConsole)
     {
-        snapshotComponent (consoleView->getStripComponent (0), outDir, "np-04-channel-strip-recording.png");
-
-        auto& tr = session.track (0);
-        tr.meterInputDb.store (-7.0f, std::memory_order_relaxed);
-        tr.meterOutLDb .store (-100.0f, std::memory_order_relaxed);
-        tr.meterOutRDb .store (-100.0f, std::memory_order_relaxed);
-        tr.inputMonitor.store (false, std::memory_order_relaxed);
-        auto* strip = consoleView->getStripComponent (0);
-        strip->refreshMetersForCapture();
-        snapshotComponent (strip, outDir, "qg-03-arm-track.png");
+        stageRecordingMeters (session);
+        resized();
+        snapshotComponent (this, outDir, "qg-04-record-rolling.png", 120);
+        snapshotComponent (this, outDir, "qg-05-overdub.png", 60);
     }
-
-    // Lit input meters -> "record rolling" / "overdub".
-    for (int t = 0; t < 8; ++t)
-    {
-        auto& tr = session.track (t);
-        tr.meterInputDb .store (-7.0f - (float) (t % 4) * 2.0f, std::memory_order_relaxed);
-        tr.meterInputRDb.store (-8.0f - (float) (t % 4) * 2.0f, std::memory_order_relaxed);
-        tr.inputMonitor.store (true, std::memory_order_relaxed);
-    }
-    resized();
-    snapshotComponent (this, outDir, "qg-04-record-rolling.png", 120);
-    snapshotComponent (this, outDir, "qg-05-overdub.png", 60);
 
     // MIXING stage
     switchToStage (AudioEngine::Stage::Mixing);
     if (consoleView != nullptr) consoleView->setStripsMixingMode (true);
     resized();
     settle (300);
-    snapshotComponent (this, outDir, "qg-06-mixing-stage.png");
-    if (consoleView != nullptr)
-    {
-        snapshotComponent (consoleView->getStripComponent (0), outDir, "np-03-channel-strip-mixing.png");
-        snapshotComponent (consoleView->getBusComponent (0),   outDir, "np-05-bus-strip.png");
-        snapshotComponent (consoleView->getMasterStripComponent(), outDir, "np-06-master-strip.png");
-
-        // Compact-mode strips: EQ / COMP / AUX / TAPE use split buttons.
-        // Capture channel, bus, and master compacted,
-        // then restore full mode so later shots aren't collapsed.
-        consoleView->setStripsCompactMode (true);
-        resized();
-        settle (300);
-        snapshotComponent (consoleView->getStripComponent (0),     outDir, "cs-01-channel-compact.png");
-        snapshotComponent (consoleView->getBusComponent (0),       outDir, "cs-02-bus-compact.png");
-        snapshotComponent (consoleView->getMasterStripComponent(), outDir, "cs-03-master-compact.png");
-        consoleView->setStripsCompactMode (false);
-        resized();
-        settle (200);
-
-        // Automation-mode label in WRITE.
-        session.track (0).automationMode.store ((int) AutomationMode::Write, std::memory_order_relaxed);
-        resized();
-        snapshotComponent (consoleView->getStripComponent (0), outDir, "mm-01-automation-modes.png", 120);
-        session.track (0).automationMode.store ((int) AutomationMode::Off, std::memory_order_relaxed);
-
-        // Offline-plugin slot: force track 2's insert into the offline display
-        // state, snapshot the strip, then clear it so later full-window shots
-        // stay clean.
-        engine.getStrip (2).getPluginSlot().setOfflineForCapture ("Vintage Reverb");
-        if (auto* s2 = consoleView->getStripComponent (2))
-        {
-            s2->refreshInsertButtonForCapture();
-            settle (60);
-            snapshotComponent (s2, outDir, "ts-02-plugin-offline.png");
-        }
-        engine.getStrip (2).getPluginSlot().setOfflineForCapture ({});
-        if (auto* s2 = consoleView->getStripComponent (2))
-            s2->refreshInsertButtonForCapture();
-    }
-
-    // AUX stage
-    switchToStage (AudioEngine::Stage::Aux);
-    resized();
-    if (auxView != nullptr)
-        for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
-            if (auto* component = auxView->getLaneComponent (lane))
-                component->refreshMetersForCapture();
-    settle (300);
-    snapshotComponent (auxView.get(), outDir, "np-07-aux-view.png");
-
-    // np-08 / mm-02 are the mastering stage, whose module panels are framework
-    // children: that figure is taken in captureNativePanels below, from the running
-    // message loop, because a child cannot draw while settle() holds the loop.
+    if (! captureConsole)
+        snapshotComponent (this, outDir, "qg-06-mixing-stage.png");
+    // np-07 is the AUX stage and np-08 / mm-02 the mastering stage, whose columns and
+    // module panels are framework children: those figures are taken in
+    // captureNativePanels below, from the running message loop, because a child cannot
+    // draw while settle() holds the loop.
 
     // Back to a normal stage before modal shots.
     switchToStage (AudioEngine::Stage::Mixing);
     resized();
     settle (200);
-
-    // I/O config popup (three mode variants). The popup borrows a strip's
-    // live combos, so drive it through a real strip and snapshot the modal
-    // body. Restored to mono afterwards.
-    if (consoleView != nullptr)
-    {
-        if (auto* s0 = consoleView->getStripComponent (0))
-        {
-            const char* ioNames[3] = { "io-01-input-config-mono.png",
-                                       "io-02-input-config-stereo.png",
-                                       "io-03-input-config-midi.png" };
-            for (int m = 0; m < 3; ++m)
-            {
-                if (auto* body = s0->openIoConfigPopupForCapture (m))
-                    snapshotComponent (body, outDir, ioNames[m], 200);
-                s0->closeIoConfigPopupForCapture();
-            }
-            s0->openIoConfigPopupForCapture (0);
-            s0->closeIoConfigPopupForCapture();
-        }
-    }
 
     // Modal panels (standalone, snapshot directly)
     auto modalShot = [&] (juce::Component& m, int w, int h, const juce::String& name, int settleMs)
@@ -380,52 +384,8 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
         MidiBindingsPanel p (session, engine, [] {});
         modalShot (p, MidiBindingsPanel::kPanelW, MidiBindingsPanel::kPanelH, "sync-01-mcu-bindings.png", 300);
     }
-    {
-        HardwareInsertEditor p (session.track (0).hardwareInsert, engine.getDeviceManager(), [] {}, true);
-        modalShot (p, 480, 520, "pl-04-hw-insert.png", 300);
-    }
-    {
-        // Channel EQ editor - the 4-band EQ the strip's EQ button opens. Give
-        // it a few non-flat bands so the curve reads.
-        auto& s = session.track (0).strip;
-        s.eqEnabled.store (true, std::memory_order_relaxed);
-        s.lfGainDb.store (3.0f, std::memory_order_relaxed);
-        s.lmGainDb.store (-4.0f, std::memory_order_relaxed);
-        s.hmGainDb.store (2.5f, std::memory_order_relaxed);
-        s.hfGainDb.store (4.0f, std::memory_order_relaxed);
-        ChannelEqEditor eq (session.track (0));
-        const int w = eq.getWidth()  > 0 ? eq.getWidth()  : 560;
-        const int h = eq.getHeight() > 0 ? eq.getHeight() : 360;
-        modalShot (eq, w, h, "fx-01-eq.png", 300);
-    }
-    // fx-03-tape is Tape Machine 2's own editor, read back in captureNativePanels.
     // qg-01-startup and qg-02-audio-settings are native panels now, captured with
     // the other framework children in captureNativePanels below.
-    {
-        // Plugin picker with a synthetic effect list (no real scan in capture mode).
-        auto mk = [] (const char* n, const char* mfr, const char* cat)
-        {
-            PluginDescriptor d;
-            d.name = n; d.manufacturer = mfr; d.category = cat;
-            d.formatName = "VST3"; d.version = "1.0";
-            return d;
-        };
-        std::vector<PluginDescriptor> descs {
-            mk ("Ambience",        "Smartelectronix", "Reverb"),
-            mk ("TAL-Chorus-LX",   "TAL",             "Modulation"),
-            mk ("Dragonfly Hall",  "Michael Willis",  "Reverb"),
-            mk ("Calf Vintage Delay", "Calf",         "Delay"),
-            mk ("ZamComp",         "Zam Audio",       "Dynamics"),
-            mk ("x42 Convolver",   "Robin Gareus",    "Reverb")
-        };
-        auto builtinRows = builtin::descriptorRows (/*instruments*/ false);
-        descs.insert (descs.end(),
-                      std::make_move_iterator (builtinRows.begin()),
-                      std::make_move_iterator (builtinRows.end()));
-        PluginPickerPanel::Callbacks cb;   // all null - display only
-        PluginPickerPanel pp (descs, PluginPickerPanel::Kind::Effects, cb);
-        modalShot (pp, 480, 560, "pl-01-plugin-picker.png", 300);
-    }
     {
         // Soundfont library. Scans a fixture tree rather than the machine's
         // own roots so the figure is the same everywhere it is regenerated.
@@ -461,7 +421,7 @@ void MainComponent::captureScreenshots (const juce::File& outDir)
                             .getChildFile ("2026 Sessions")
                             .getChildFile ("Album Takes")
                             .getChildFile ("bounce.wav");
-        BounceDialog bd (engine, session, target,
+        BounceDialog bd (engine, session, std::filesystem::u8path (target.getFullPathName().toStdString()),
                          BounceEngine::Mode::MasterMix);
         modalShot (bd, 520, 200, "qg-07-bounce-dialog.png", 200);
     }
@@ -489,6 +449,7 @@ struct AwaitedFrame
     std::string figure;
     std::string path;
     std::chrono::steady_clock::time_point deadline;
+    bool required = false;
 };
 
 using AwaitedFrames = std::vector<AwaitedFrame>;
@@ -499,70 +460,144 @@ bool frameWritten (const std::string& path)
     return std::filesystem::exists (path, error);
 }
 
-void awaitFrame (AwaitedFrames& awaited, std::string figure, std::string path)
+void awaitFrame (AwaitedFrames& awaited, std::string figure, std::string path, bool required = false)
 {
     awaited.push_back ({ std::move (figure), std::move (path),
-                         std::chrono::steady_clock::now() + kFrameTimeout });
+                         std::chrono::steady_clock::now() + kFrameTimeout, required });
 }
 
 // `ask` asks `panel` for its next steady frame and reports whether it was showing to
 // take the request. The file goes first, so one left by an earlier run cannot stand in
 // for the frame.
-void requestFrame (AwaitedFrames& awaited, const std::string& outDir, const std::string& figure,
-                   const char* panel, const std::function<bool (const std::string&)>& ask)
+bool requestFrame (AwaitedFrames& awaited, const std::string& outDir, const std::string& figure,
+                   const char* panel, const std::function<bool (const std::string&)>& ask, bool required = false)
 {
     const auto path = outDir + "/" + figure + ".ppm";
-    std::remove (path.c_str());
+    if (std::remove (path.c_str()) != 0 && required && errno != ENOENT)
+    {
+        std::fprintf (stderr, "[Dusk Studio/capture] %s: could not clear a previous frame at %s\n",
+                      figure.c_str(), path.c_str());
+        return false;
+    }
     if (ask (path))
-        awaitFrame (awaited, figure, path);
-    else
-        std::fprintf (stderr, "[Dusk Studio/capture] %s: %s is not showing, so no frame was asked for\n",
-                      figure.c_str(), panel);
+    {
+        awaitFrame (awaited, figure, path, required);
+        return true;
+    }
+    std::fprintf (stderr, required ? "[Dusk Studio/capture] %s: could not capture %s\n"
+                                   : "[Dusk Studio/capture] %s: %s is not showing, so no frame was asked for\n",
+                  figure.c_str(), panel);
+    return false;
 }
 
-// One PPM a framework child read its own frame back into, pasted into a JUCE snapshot
-// at the rectangle the child covers. Under the harness the window is unscaled, so the
-// two are the same pixels; a scaled run is letterboxed rather than skewed.
-bool pastePpm (juce::Image& into, const juce::File& ppm, juce::Rectangle<int> at)
+#if DUSKSTUDIO_HAS_NATIVE_UI
+bool captureConsoleStrip (const console::ConsoleSurfaceHost::CaptureTarget& target,
+                          const char* control, const std::string& path)
 {
-    juce::FileInputStream stream (ppm);
-    if (! stream.openedOk())
+    const auto rect = target.window.controlRectForScenario (control);
+    if (! rect || rect->x < 0.0f || rect->y < 0.0f
+        || rect->z > target.drawnSize.x || rect->w > target.drawnSize.y)
         return false;
 
-    if (stream.readNextLine().trim() != "P6")
-        return false;
-    const auto dimensions = juce::StringArray::fromTokens (stream.readNextLine().trim(),
-                                                           true);
-    if (dimensions.size() < 2 || stream.readNextLine().trim() != "255")
-        return false;
+    const int left = static_cast<int> (std::floor (rect->x));
+    const int top = static_cast<int> (std::floor (rect->y));
+    const int width = static_cast<int> (std::ceil (rect->z)) - left;
+    const int height = static_cast<int> (std::ceil (rect->w)) - top;
+    if (width <= 0 || height <= 0) return false;
+    target.window.captureNextFrameRegionTo (path, left, top, width, height);
+    return true;
+}
+#endif
 
-    const int width = dimensions[0].getIntValue();
-    const int height = dimensions[1].getIntValue();
-    if (width < 1 || height < 1)
-        return false;
+// The frame a framework child read back into a PPM, which is removed once read.
+struct PpmFrame
+{
+    int width = 0, height = 0;
+    std::vector<unsigned char> rgb;
+};
 
-    std::vector<unsigned char> rgb (static_cast<std::size_t> (width)
-                                    * static_cast<std::size_t> (height) * 3u);
-    if (stream.read (rgb.data(), static_cast<int> (rgb.size()))
-        != static_cast<int> (rgb.size()))
-        return false;
+std::optional<PpmFrame> readPpm (const std::filesystem::path& ppm)
+{
+    std::ifstream stream (ppm, std::ios::binary);
+    std::string magic;
+    PpmFrame frame;
+    int maximum = 0;
+    if (! (stream >> magic >> frame.width >> frame.height >> maximum) || magic != "P6" || maximum != 255
+        || frame.width < 1 || frame.height < 1)
+        return std::nullopt;
+    stream.get();
 
-    juce::Image frame (juce::Image::RGB, width, height, false);
+    frame.rgb.resize (static_cast<std::size_t> (frame.width) * static_cast<std::size_t> (frame.height) * 3u);
+    if (! stream.read (reinterpret_cast<char*> (frame.rgb.data()), static_cast<std::streamsize> (frame.rgb.size())))
+        return std::nullopt;
+    stream.close();
+    std::error_code ignored;
+    std::filesystem::remove (ppm, ignored);
+    return frame;
+}
+
+// Painted through `graphics` at the rectangle the child covers. Under the harness the
+// window is unscaled, so the two are the same pixels; a scaled run is letterboxed
+// rather than skewed.
+void pastePpm (juce::Graphics& graphics, const PpmFrame& frame, const mastering::Rect& at)
+{
+    const auto raster = shell::makeRgbRaster (frame.rgb.data(), frame.width, frame.height);
+    shell::paintRaster (graphics, *raster, static_cast<float> (at.x), static_cast<float> (at.y),
+                        static_cast<float> (at.w), static_cast<float> (at.h));
+}
+
+// The mastering chain's figure: the four modules and the page between them, cut from
+// the frames rather than the page's snapshot, as a PPM the capture script converts.
+// The first capture is the page; each later one is drawn over it.
+bool writeModuleRow (const std::vector<MasteringView::NativePanelCapture>& captures,
+                     const std::vector<PpmFrame>& frames, const std::filesystem::path& ppm)
+{
+    if (captures.size() < 2 || frames.size() != captures.size()) return false;
+    int left = captures[1].bounds.x, top = captures[1].bounds.y;
+    int right = captures[1].bounds.right(), bottom = captures[1].bounds.bottom();
+    for (std::size_t i = 2; i < captures.size(); ++i)
     {
-        const juce::Image::BitmapData pixels (frame, juce::Image::BitmapData::writeOnly);
-        for (int y = 0; y < height; ++y)
-        {
-            const unsigned char* row = rgb.data()
-                                     + static_cast<std::size_t> (y)
-                                           * static_cast<std::size_t> (width) * 3u;
-            for (int x = 0; x < width; ++x, row += 3)
-                pixels.setPixelColour (x, y, juce::Colour (row[0], row[1], row[2]));
-        }
+        const auto& b = captures[i].bounds;
+        left = std::min (left, b.x);
+        top = std::min (top, b.y);
+        right = std::max (right, b.right());
+        bottom = std::max (bottom, b.bottom());
     }
+    const int width = right - left, height = bottom - top;
+    if (width < 1 || height < 1) return false;
 
-    juce::Graphics g (into);
-    g.drawImage (frame, at.toFloat(), juce::RectanglePlacement::centred);
-    ppm.deleteFile();
+    std::vector<unsigned char> rgb (static_cast<std::size_t> (width) * static_cast<std::size_t> (height) * 3u);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            const int px = left + x, py = top + y;
+            for (std::size_t i = captures.size(); i-- > 0;)
+            {
+                const auto& b = captures[i].bounds;
+                if (b.isEmpty() || px < b.x || px >= b.right() || py < b.y || py >= b.bottom()) continue;
+                const auto& frame = frames[i];
+                const auto sx = static_cast<std::size_t> ((px - b.x) * frame.width / b.w);
+                const auto sy = static_cast<std::size_t> ((py - b.y) * frame.height / b.h);
+                const auto from = (sy * static_cast<std::size_t> (frame.width) + sx) * 3u;
+                const auto to = (static_cast<std::size_t> (y) * static_cast<std::size_t> (width)
+                                 + static_cast<std::size_t> (x)) * 3u;
+                std::copy_n (frame.rgb.begin() + static_cast<std::ptrdiff_t> (from), 3,
+                             rgb.begin() + static_cast<std::ptrdiff_t> (to));
+                break;
+            }
+        }
+
+    std::ofstream stream (ppm, std::ios::binary | std::ios::trunc);
+    stream << "P6\n" << width << ' ' << height << "\n255\n";
+    stream.write (reinterpret_cast<const char*> (rgb.data()), static_cast<std::streamsize> (rgb.size()));
+    stream.close();
+    if (! stream)
+    {
+        std::error_code ignored;
+        std::filesystem::remove (ppm, ignored);
+        return false;
+    }
+    std::fprintf (stderr, "[Dusk Studio/capture] wrote %s\n", ppm.filename().u8string().c_str());
     return true;
 }
 } // namespace
@@ -580,56 +615,269 @@ void MainComponent::captureNativePanels (std::string outDir)
         // Polled once the delay is up, until true or kFrameTimeout passes: a readback
         // of a window that has to have drawn first.
         std::function<bool (MainComponent&)> ready {};
+        const char* requiredFigure = nullptr;
+    };
+
+    struct ConsoleCaptureProgress
+    {
+        std::uintptr_t stagedWindow = 0;
+        std::uint64_t stagedFrame = 0;
+        bool suspendedProcessing = false;
+        bool failed = false;
     };
 
     auto masteringCaptures =
         std::make_shared<std::vector<MasteringView::NativePanelCapture>>();
     auto awaited = std::make_shared<AwaitedFrames>();
+    auto consoleCapture = std::make_shared<ConsoleCaptureProgress>();
     const juce::File dir { juce::String (outDir) };
 
     auto steps = std::make_shared<std::vector<Step>>();
 
-    // The mastering stage's module panels are framework children inside a JUCE view, so
-    // its figure is the JUCE snapshot with each child's own frame pasted back in.
-    steps->push_back ({ 0, [dir] (MainComponent& self)
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (wantsX11ConsoleCapture())
+    {
+        const auto stageConsole = [&] (std::function<void (MainComponent&)> stage)
+        {
+            steps->push_back ({ 0, [applyStage = std::move (stage), consoleCapture] (MainComponent& self)
+            {
+                applyStage (self);
+                consoleCapture->stagedWindow = 0;
+                consoleCapture->stagedFrame = 0;
+                if (self.consoleView != nullptr)
+                    if (auto* host = self.consoleView->consoleSurfaceForScenario())
+                        host->observeDrawnStateForScenario();
+                if (const auto target = consoleCaptureTarget (self.consoleView.get()))
+                {
+                    consoleCapture->stagedWindow = target->window.nativeWindowHandleForScenario();
+                    consoleCapture->stagedFrame = target->window.completedFramesForScenario();
+                    target->window.wake();
+                }
+            } });
+        };
+        using ExpectedConsole = std::function<bool (const console::ConsoleSurfaceHost&)>;
+        const auto consoleShot = [&] (const char* figure, const char* control = nullptr,
+                                     ExpectedConsole expected = {})
+        {
+            steps->push_back ({ 0, [outDir, awaited, consoleCapture, figure, control] (MainComponent& self)
+            {
+                const auto target = consoleCaptureTarget (self.consoleView.get());
+                if (! target)
+                {
+                    std::fprintf (stderr, "[Dusk Studio/capture] %s: the X11 console went away\n", figure);
+                    consoleCapture->failed = true;
+                    return;
+                }
+                consoleCapture->failed = ! requestFrame (*awaited, outDir, figure, "the console capture area",
+                                                        [&] (const std::string& path)
+                {
+                    if (control != nullptr)
+                        return captureConsoleStrip (*target, control, path);
+                    const bool written = platform::captureNativeWindowToPpm (target->parent, path);
+                    if (written)
+                        std::fprintf (stderr, "[Dusk Studio/capture] wrote %s.ppm\n", figure);
+                    return written;
+                }, true);
+            }, [consoleCapture, control, matchesDrawn = std::move (expected)] (MainComponent& self)
+            {
+                const auto* host = self.consoleView != nullptr ? self.consoleView->consoleSurfaceForScenario() : nullptr;
+                const auto target = host != nullptr ? host->x11CaptureTarget() : std::nullopt;
+                if (! target) return false;
+                const auto handle = target->window.nativeWindowHandleForScenario();
+                const auto frame = target->window.completedFramesForScenario();
+                const bool consoleReady = handle != 0 && frame != 0
+                    && (handle != consoleCapture->stagedWindow || frame != consoleCapture->stagedFrame)
+                    && (! matchesDrawn || matchesDrawn (*host));
+                if (! consoleReady || control != nullptr) return consoleReady;
+
+                // A preceding modal can leave the song map closing while the console draws again.
+                const auto closing = imgui::DuskPanelWindow::closingForScenario();
+                if (std::find (closing.begin(), closing.end(), "mini-timeline") != closing.end()) return false;
+                const auto* timeline = imgui::DuskPanelWindow::openForScenario ("mini-timeline");
+                return timeline != nullptr && timeline->isShown() && timeline->completedFramesForScenario() != 0;
+            }, figure });
+        };
+        const auto recordingMeter = [] (bool monitor)
+        {
+            return [monitor] (const console::ConsoleSurfaceHost& host)
+            {
+                const auto* strip = host.channelDrawnStateForScenario (0);
+                return strip != nullptr && strip->armLit && strip->monitorLit == monitor && strip->meterDb > -20.0f;
+            };
+        };
+
+        stageConsole ([consoleCapture] (MainComponent& self)
+        {
+            self.switchToStage (AudioEngine::Stage::Recording);
+            // The device would overwrite the staged levels before the UI could sample them.
+            consoleCapture->suspendedProcessing = ! self.engine.isProcessingSuspended();
+            if (consoleCapture->suspendedProcessing) self.engine.suspendProcessing();
+        });
+        consoleShot ("np-01-main-window");
+        consoleShot ("rec-01-arm-multiple");
+        consoleShot ("np-04-channel-strip-recording", "strip:0");
+
+        stageConsole ([] (MainComponent& self) { stageArmMeter (self.session); });
+        consoleShot ("qg-03-arm-track", "strip:0", recordingMeter (false));
+        stageConsole ([] (MainComponent& self) { stageRecordingMeters (self.session); });
+        consoleShot ("qg-04-record-rolling", nullptr, recordingMeter (true));
+        consoleShot ("qg-05-overdub", nullptr, recordingMeter (true));
+
+        stageConsole ([consoleCapture] (MainComponent& self)
+        {
+            if (consoleCapture->suspendedProcessing)
+            {
+                self.engine.resumeProcessing();
+                consoleCapture->suspendedProcessing = false;
+            }
+            self.switchToStage (AudioEngine::Stage::Mixing);
+        });
+        consoleShot ("qg-06-mixing-stage");
+        consoleShot ("np-03-channel-strip-mixing", "strip:0");
+        consoleShot ("np-05-bus-strip", "bus:0");
+        consoleShot ("np-06-master-strip", "master");
+
+        stageConsole ([] (MainComponent& self)
+        {
+            self.consoleView->setStripsCompactMode (true);
+            self.resized();
+        });
+        consoleShot ("cs-01-channel-compact", "strip:0");
+        consoleShot ("cs-02-bus-compact", "bus:0");
+        consoleShot ("cs-03-master-compact", "master");
+
+        stageConsole ([] (MainComponent& self)
+        {
+            self.consoleView->setStripsCompactMode (false);
+            self.resized();
+            self.session.track (0).automationMode.store ((int) AutomationMode::Write, std::memory_order_relaxed);
+        });
+        consoleShot ("mm-01-automation-modes", "strip:0");
+        stageConsole ([] (MainComponent& self)
+        {
+            self.session.track (0).automationMode.store ((int) AutomationMode::Off, std::memory_order_relaxed);
+            stageOfflineInsert (self.engine, true);
+        });
+        consoleShot ("ts-02-plugin-offline", "strip:2", [] (const console::ConsoleSurfaceHost& host)
+        {
+            const auto* strip = host.channelDrawnStateForScenario (2);
+            return strip != nullptr && strip->insertText.find ("(offline)") != std::string::npos;
+        });
+        steps->push_back ({ 0, [] (MainComponent& self) { stageOfflineInsert (self.engine, false); } });
+    }
+   #endif
+
+    // The AUX stage's return strip and Sources panel are framework children, pasted
+    // into the snapshot of the stage as the mastering page's are below.
+    auto auxCaptures = std::make_shared<std::vector<AuxLaneComponent::ColumnCapture>>();
+    const auto shownLane = [] (MainComponent& self)
+    {
+        return self.auxView != nullptr ? self.auxView->getLaneComponent (self.auxView->getActiveLane()) : nullptr;
+    };
+    steps->push_back ({ 0, [] (MainComponent& self)
+    {
+        self.switchToStage (AudioEngine::Stage::Aux);
+        self.resized();
+        if (self.auxView != nullptr)
+            for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
+                if (auto* component = self.auxView->getLaneComponent (lane))
+                    component->refreshMetersForCapture();
+    } });
+    steps->push_back ({ 900, [auxCaptures, awaited, outDir, shownLane] (MainComponent& self)
+    {
+        if (auto* lane = shownLane (self))
+            *auxCaptures = lane->captureColumnsForCapture (std::filesystem::u8path (outDir));
+        for (const auto& capture : *auxCaptures)
+        {
+            std::error_code ignored;
+            std::filesystem::remove (capture.file, ignored);
+            awaitFrame (*awaited, "np-07-aux-view", capture.file.u8string());
+        }
+    }, [shownLane] (MainComponent& self)
+    {
+        auto* lane = shownLane (self);
+        return lane == nullptr || lane->columnsOpenForCapture();
+    } });
+    steps->push_back ({ 1500, [auxCaptures, dir, shownLane] (MainComponent& self)
+    {
+        auto* lane = shownLane (self);
+        if (lane == nullptr || self.auxView->getLocalBounds().isEmpty())
+            return;
+        auto image = self.auxView->createComponentSnapshot (self.auxView->getLocalBounds(), true);
+        bool complete = auxCaptures->size() == 2;
+        {
+            juce::Graphics graphics (image);
+            for (const auto& capture : *auxCaptures)
+            {
+                const auto& b = capture.bounds;
+                const auto frame = readPpm (capture.file);
+                if (frame)
+                    pastePpm (graphics, *frame, mastering::Rect { lane->getX() + b[0], lane->getY() + b[1], b[2], b[3] });
+                complete = frame.has_value() && complete;
+            }
+        }
+        if (complete)
+            writePng (image, dir.getChildFile ("np-07-aux-view.png"));
+        else
+            std::fprintf (stderr, "[Dusk Studio/capture] np-07-aux-view: an aux column's frame is missing, "
+                                  "so the figure was not written\n");
+    } });
+
+    // The mastering page and its modules are framework children, so its figure is each
+    // child's own frame pasted into the snapshot of the place the page takes.
+    steps->push_back ({ 0, [outDir] (MainComponent& self)
     {
         self.switchToStage (AudioEngine::Stage::Mastering);
         self.resized();
         if (self.masteringView != nullptr)
-            self.masteringView->loadFile (dir.getChildFile ("_demo").getChildFile ("demo-take.wav"));
+            self.masteringView->loadFile (std::filesystem::u8path (outDir) / "_demo" / "demo-take.wav");
     } });
-    steps->push_back ({ 900, [masteringCaptures, awaited, dir] (MainComponent& self)
+    steps->push_back ({ 900, [masteringCaptures, awaited, outDir] (MainComponent& self)
     {
         if (self.masteringView != nullptr)
-            *masteringCaptures = self.masteringView->captureNativePanels (dir);
+            *masteringCaptures = self.masteringView->captureNativePanels (std::filesystem::u8path (outDir));
         if (masteringCaptures->empty())
-            std::fprintf (stderr, "[Dusk Studio/capture] np-08-mastering-view: the mastering panels "
-                                  "are not showing, so no frame was asked for\n");
+            std::fprintf (stderr, "[Dusk Studio/capture] np-08-mastering-view: the mastering page "
+                                  "is not showing, so no frame was asked for\n");
         // The frames are written from a later pass of the message loop, so a file there
         // now is left from an earlier run.
         for (const auto& capture : *masteringCaptures)
         {
-            capture.file.deleteFile();
-            awaitFrame (*awaited, "np-08-mastering-view", capture.file.getFullPathName().toStdString());
+            std::error_code ignored;
+            std::filesystem::remove (capture.file, ignored);
+            awaitFrame (*awaited, "np-08-mastering-view", capture.file.u8string());
         }
     }, [] (MainComponent& self)
     {
         return self.masteringView == nullptr || self.masteringView->nativePanelsOpenForCapture();
     } });
-    steps->push_back ({ 1500, [masteringCaptures, dir] (MainComponent& self)
+    steps->push_back ({ 1500, [masteringCaptures, dir, outDir] (MainComponent& self)
     {
-        auto* const view = self.masteringView.get();
-        if (view != nullptr && view->getWidth() > 0 && view->getHeight() > 0)
+        const auto area = self.masteringPageArea();
+        if (self.masteringView != nullptr && area[2] > 0 && area[3] > 0)
         {
-            auto image = view->createComponentSnapshot (view->getLocalBounds(), true);
+            auto image = self.createComponentSnapshot ({ area[0], area[1], area[2], area[3] }, true);
             // A figure with a panel missing would pass for a complete one.
             bool complete = ! masteringCaptures->empty();
+            std::vector<PpmFrame> frames;
             for (const auto& capture : *masteringCaptures)
-                complete = pastePpm (image, capture.file, capture.bounds) && complete;
+            {
+                auto frame = readPpm (capture.file);
+                complete = complete && frame.has_value();
+                frames.push_back (frame.value_or (PpmFrame {}));
+            }
             if (complete)
             {
+                {
+                    juce::Graphics graphics (image);
+                    for (std::size_t i = 0; i < frames.size(); ++i)
+                        pastePpm (graphics, frames[i], (*masteringCaptures)[i].bounds);
+                }
                 writePng (image, dir.getChildFile ("np-08-mastering-view.png"));
-                writePng (image, dir.getChildFile ("mm-02-mastering-chain.png"));
+                if (! writeModuleRow (*masteringCaptures, frames,
+                                      std::filesystem::u8path (outDir) / "mm-02-mastering-chain.ppm"))
+                    std::fprintf (stderr, "[Dusk Studio/capture] mm-02-mastering-chain: the mastering modules' "
+                                          "frames did not make a figure\n");
             }
             else
             {
@@ -641,68 +889,91 @@ void MainComponent::captureNativePanels (std::string outDir)
         self.resized();
     } });
 
-    // The compressor editor is Multi-Comp 2's own, a window the panel capture cannot
-    // reach, so it is read back once painted, as the tape editor below is.
-    steps->push_back ({ 600, [] (MainComponent& self)
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    // Each editor opens over the console as the user opens it, one at a time. One that
+    // draws its own window, which the panel capture cannot reach, is read back once it
+    // has painted.
+    const auto drawnWindow = [] (MainComponent& self, console::EditorRef editor) -> std::uintptr_t
     {
-        auto* const strip0 = self.consoleView != nullptr
-                           ? self.consoleView->getStripComponent (0) : nullptr;
-        if (strip0 == nullptr)
+        return self.consoleView != nullptr
+            ? self.consoleView->moduleEditorsForScenario().drawnWindowForScenario (editor) : 0;
+    };
+    const auto readBack = [drawnWindow] (MainComponent& self, console::EditorRef editor, const std::string& path)
+    {
+        // A partial file, or one left by an earlier run, would still be converted into
+        // a manual figure.
+        std::remove (path.c_str());
+        const auto window = drawnWindow (self, editor);
+        if (window != 0 && platform::captureNativeWindowToPpm (window, path))
             return;
+        std::remove (path.c_str());
+        std::fprintf (stderr, "[capture] the editor gave no frame for %s\n", path.c_str());
+    };
+    const auto settled = [drawnWindow] (MainComponent& self, console::EditorRef editor)
+    {
+        return self.consoleView == nullptr || ! self.consoleView->editorOpen (editor)
+            || drawnWindow (self, editor) != 0;
+    };
+    const auto closeEditor = [] (MainComponent& self, console::EditorRef editor)
+    {
+        if (self.consoleView != nullptr) self.consoleView->closeEditor (editor);
+    };
+
+    const console::EditorRef channelEq { console::EditorKind::channelEq, 0 };
+    steps->push_back ({ 600, [channelEq] (MainComponent& self)
+    {
+        if (self.consoleView == nullptr) return;
+        auto& strip = self.session.track (0).strip;
+        strip.eqEnabled.store (true, std::memory_order_relaxed);
+        strip.lfGainDb.store (3.0f, std::memory_order_relaxed);
+        strip.lmGainDb.store (-4.0f, std::memory_order_relaxed);
+        strip.hmGainDb.store (2.5f, std::memory_order_relaxed);
+        strip.hfGainDb.store (4.0f, std::memory_order_relaxed);
+        self.consoleView->moduleEditorsForScenario().showChannelEqGraphForScenario (0);
+        self.consoleView->openEditor (channelEq);
+    } });
+    steps->push_back ({ 1200, [outDir, channelEq, readBack] (MainComponent& self)
+    {
+        readBack (self, channelEq, outDir + "/fx-01-eq.ppm");
+    }, [channelEq, settled] (MainComponent& self) { return settled (self, channelEq); } });
+    steps->push_back ({ 300, [channelEq, closeEditor] (MainComponent& self) { closeEditor (self, channelEq); } });
+
+    const console::EditorRef channelComp { console::EditorKind::channelComp, 0 };
+    steps->push_back ({ 600, [channelComp] (MainComponent& self)
+    {
+        if (self.consoleView == nullptr) return;
         auto& strip = self.session.track (0).strip;
         strip.compEnabled.store (true, std::memory_order_relaxed);
         strip.compMode.store (2, std::memory_order_relaxed);   // VCA
-        strip0->openCompEditorForCapture();
+        self.consoleView->openEditor (channelComp);
     } });
-    steps->push_back ({ 1200, [outDir] (MainComponent& self)
+    steps->push_back ({ 1200, [outDir, channelComp, readBack] (MainComponent& self)
     {
-        if (self.consoleView != nullptr)
-            if (auto* strip0 = self.consoleView->getStripComponent (0))
-                strip0->captureCompEditor (outDir + "/fx-02-comp.ppm");
-    }, [] (MainComponent& self)
-    {
-        auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
-        return strip0 == nullptr || ! strip0->isCompEditorOpen() || strip0->compEditorDrawnForCapture();
-    } });
-    // One editor at a time: each is a modal surface, and two open at once would put one
-    // child over the other.
-    steps->push_back ({ 300, [] (MainComponent& self)
-    {
-        if (self.consoleView != nullptr)
-            if (auto* strip0 = self.consoleView->getStripComponent (0))
-                strip0->closeCompEditorForCapture();
-    } });
-    // The master tape's editor is Tape Machine 2's own, a window the panel capture
-    // cannot reach, so it is read back once painted.
+        readBack (self, channelComp, outDir + "/fx-02-comp.ppm");
+    }, [channelComp, settled] (MainComponent& self) { return settled (self, channelComp); } });
+    steps->push_back ({ 300, [channelComp, closeEditor] (MainComponent& self) { closeEditor (self, channelComp); } });
+
+    const console::EditorRef masterTape { console::EditorKind::masterTape, 0 };
     auto tapeWasEnabled = std::make_shared<bool> (false);
-    steps->push_back ({ 400, [tapeWasEnabled] (MainComponent& self)
+    steps->push_back ({ 400, [tapeWasEnabled, masterTape] (MainComponent& self)
     {
         auto& m = self.session.master();
         *tapeWasEnabled = m.tapeEnabled.load (std::memory_order_relaxed);
         m.tapeEnabled.store (true, std::memory_order_relaxed);
-        if (self.consoleView != nullptr)
-            if (auto* master = self.consoleView->getMasterStripComponent())
-                master->openTapeEditor();
+        if (self.consoleView != nullptr) self.consoleView->openEditor (masterTape);
     } });
-    steps->push_back ({ 1200, [outDir] (MainComponent& self)
+    steps->push_back ({ 1200, [outDir, masterTape, readBack] (MainComponent& self)
     {
-        if (self.consoleView != nullptr)
-            if (auto* master = self.consoleView->getMasterStripComponent())
-                master->captureTapeEditor (outDir + "/fx-03-tape.ppm");
-    }, [] (MainComponent& self)
+        readBack (self, masterTape, outDir + "/fx-03-tape.ppm");
+    }, [masterTape, settled] (MainComponent& self) { return settled (self, masterTape); } });
+    steps->push_back ({ 300, [tapeWasEnabled, masterTape, closeEditor] (MainComponent& self)
     {
-        auto* const master = self.consoleView != nullptr ? self.consoleView->getMasterStripComponent() : nullptr;
-        return master == nullptr || ! master->isTapeEditorOpen() || master->tapeEditorDrawnForScenario();
-    } });
-    steps->push_back ({ 300, [tapeWasEnabled] (MainComponent& self)
-    {
-        if (self.consoleView != nullptr)
-            if (auto* master = self.consoleView->getMasterStripComponent())
-                master->closeTapeEditor();
+        closeEditor (self, masterTape);
         self.session.master().tapeEnabled.store (*tapeWasEnabled, std::memory_order_relaxed);
     } });
     // One figure per built-in unit, each loaded onto track 1's insert and shot
-    // through the same panel window the user opens.
+    // through the editor the user opens: the panel drawn from its parameter table,
+    // or the unit's own plug-in editor.
     {
         static const char* const kUnits[][2] =
         {
@@ -712,11 +983,18 @@ void MainComponent::captureNativePanels (std::string outDir)
             { "dusk.builtin.tape",    "bi-04-tape"    },
             { "dusk.builtin.synth",   "bi-05-sunset"  },
         };
+        const console::EditorRef unitEditor { console::EditorKind::channelUnit, 0 };
+        const auto pluginEditorOpen = [] (MainComponent& self)
+        {
+            const auto* editor = self.consoleView != nullptr
+                ? self.consoleView->moduleEditorsForScenario().unitPluginEditorForScenario (0) : nullptr;
+            return editor != nullptr && editor->isOpen();
+        };
         for (const auto& unit : kUnits)
         {
             const std::string id = unit[0];
             const std::string name = unit[1];
-            steps->push_back ({ 400, [outDir, id] (MainComponent& self)
+            steps->push_back ({ 400, [id] (MainComponent& self)
             {
                 std::string err;
                 self.engine.suspendProcessing();
@@ -726,32 +1004,26 @@ void MainComponent::captureNativePanels (std::string outDir)
                     std::fprintf (stderr, "[capture] built-in %s: %s\n",
                                   id.c_str(), err.c_str());
             } });
-            steps->push_back ({ 400, [outDir, name, awaited] (MainComponent& self)
+            steps->push_back ({ 400, [outDir, name, awaited, unitEditor] (MainComponent& self)
             {
                 const auto path = outDir + "/" + name + ".ppm";
                 std::remove (path.c_str());
-                if (auto* strip0 = self.consoleView != nullptr
-                                 ? self.consoleView->getStripComponent (0) : nullptr)
-                    if (strip0->openBuiltinEditorForCapture (path))
-                        awaitFrame (*awaited, name, path);
+                if (self.consoleView == nullptr || ! self.consoleView->openEditor (unitEditor))
+                    return;
+                if (self.consoleView->moduleEditorsForScenario().captureUnitPanelForScenario (0, path))
+                    awaitFrame (*awaited, name, path);
             } });
-            // A unit with its own plug-in editor draws through a window the
-            // panel capture cannot reach, so that one is read back once painted.
-            steps->push_back ({ 1200, [outDir, name] (MainComponent& self)
+            steps->push_back ({ 1200, [outDir, name, unitEditor, readBack, pluginEditorOpen] (MainComponent& self)
             {
-                if (auto* strip0 = self.consoleView != nullptr
-                                 ? self.consoleView->getStripComponent (0) : nullptr)
-                    strip0->captureBuiltinPluginEditor (outDir + "/" + name + ".ppm");
-            }, [] (MainComponent& self)
+                if (pluginEditorOpen (self))
+                    readBack (self, unitEditor, outDir + "/" + name + ".ppm");
+            }, [unitEditor, settled, pluginEditorOpen] (MainComponent& self)
             {
-                auto* const strip0 = self.consoleView != nullptr ? self.consoleView->getStripComponent (0) : nullptr;
-                return strip0 == nullptr || strip0->builtinPluginEditorReadyForCapture();
+                return ! pluginEditorOpen (self) || settled (self, unitEditor);
             } });
-            steps->push_back ({ 300, [] (MainComponent& self)
+            steps->push_back ({ 300, [unitEditor, closeEditor] (MainComponent& self)
             {
-                if (auto* strip0 = self.consoleView != nullptr
-                                 ? self.consoleView->getStripComponent (0) : nullptr)
-                    strip0->closeBuiltinEditorPopup();
+                closeEditor (self, unitEditor);
             } });
         }
         steps->push_back ({ 400, [] (MainComponent& self)
@@ -762,7 +1034,6 @@ void MainComponent::captureNativePanels (std::string outDir)
         } });
     }
 
-   #if DUSKSTUDIO_HAS_NATIVE_UI
     steps->push_back ({ 400, [] (MainComponent& self) { self.openPianoRoll (8, 0); } });
     steps->push_back ({ 1000, [outDir, awaited] (MainComponent& self)
     {
@@ -856,6 +1127,82 @@ void MainComponent::captureNativePanels (std::string outDir)
                       [&self] (const std::string& path) { return self.openVirtualKeyboardForCapture (path); });
     } });
     steps->push_back ({ 1500, [] (MainComponent& self) { self.closeVirtualKeyboard(); } });
+    // The input settings in each mode, drawn by a native child of strip 1, which is
+    // put back to mono afterwards.
+    static constexpr const char* kIoFigures[] { "io-01-input-config-mono", "io-02-input-config-stereo",
+                                                "io-03-input-config-midi" };
+    for (int mode = 0; mode < 3; ++mode)
+    {
+        const std::string figure = kIoFigures[mode];
+        steps->push_back ({ 400, [outDir, awaited, mode, figure] (MainComponent& self)
+        {
+            auto* const shownConsole = self.consoleView.get();
+            if (shownConsole == nullptr || ! shownConsole->openInputSettingsForScenario (0, mode))
+                return;
+            requestFrame (*awaited, outDir, figure, "the input settings", [shownConsole] (const std::string& path)
+            {
+                auto* window = shownConsole->ioPanelForScenario().windowForScenario();
+                if (window == nullptr) return false;
+                window->captureNextFrameTo (path);
+                return true;
+            });
+        } });
+        steps->push_back ({ 1000, [mode] (MainComponent& self)
+        {
+            if (auto* shownConsole = self.consoleView.get())
+            {
+                shownConsole->closeEditor ({ console::EditorKind::channelInput, 0 });
+                if (mode == 2)
+                    shownConsole->ioPanelForScenario().chooseMode (0, 0);
+            }
+        } });
+    }
+    // The hardware insert panel, over strip 1 without putting its slot in hardware mode.
+    steps->push_back ({ 400, [outDir, awaited] (MainComponent& self)
+    {
+        auto* const shownConsole = self.consoleView.get();
+        if (shownConsole == nullptr || ! shownConsole->openHardwareInsertForCapture (0))
+            return;
+        requestFrame (*awaited, outDir, "pl-04-hw-insert", "the hardware insert panel",
+                      [shownConsole] (const std::string& path)
+        {
+            auto* window = shownConsole->hardwareInsertForScenario().windowForScenario();
+            if (window == nullptr) return false;
+            window->captureNextFrameTo (path);
+            return true;
+        });
+    } });
+    steps->push_back ({ 1000, [] (MainComponent& self)
+    {
+        if (auto* shownConsole = self.consoleView.get())
+            shownConsole->closeHardwareInsertForCapture (0);
+    } });
+    // The plug-in picker on a made-up effect list, capture mode scanning nothing.
+    steps->push_back ({ 400, [outDir, awaited] (MainComponent&)
+    {
+        const auto row = [] (const char* name, const char* maker, const char* category)
+        {
+            PluginDescriptor d;
+            d.name = name; d.manufacturer = maker; d.category = category;
+            d.formatName = "VST3"; d.version = "1.0";
+            return d;
+        };
+        std::vector<PluginDescriptor> rows {
+            row ("Ambience",           "Smartelectronix", "Reverb"),
+            row ("TAL-Chorus-LX",      "TAL",             "Modulation"),
+            row ("Dragonfly Hall",     "Michael Willis",  "Reverb"),
+            row ("Calf Vintage Delay", "Calf",            "Delay"),
+            row ("ZamComp",            "Zam Audio",       "Dynamics"),
+            row ("x42 Convolver",      "Robin Gareus",    "Reverb")
+        };
+        auto builtinRows = builtin::descriptorRows (/*instruments*/ false);
+        rows.insert (rows.end(), std::make_move_iterator (builtinRows.begin()), std::make_move_iterator (builtinRows.end()));
+        if (! pluginpicker::openStandInPicker (std::move (rows)))
+            return;
+        requestFrame (*awaited, outDir, "pl-01-plugin-picker", "the plugin picker",
+                      [] (const std::string& path) { return pluginpicker::capturePickerFrame (path); });
+    } });
+    steps->push_back ({ 1000, [] (MainComponent&) { pluginpicker::closePicker(); } });
     steps->push_back ({ 400, [outDir, awaited] (MainComponent& self)
     {
         requestFrame (*awaited, outDir, "qg-02-audio-settings", "the audio settings panel",
@@ -878,13 +1225,25 @@ void MainComponent::captureNativePanels (std::string outDir)
     // would be a cycle that never frees.
     std::weak_ptr<std::function<void (std::size_t)>> weakRunner = runFrom;
     auto readyDeadline = std::make_shared<std::chrono::steady_clock::time_point>();
-    *runFrom = [safeThis, steps, awaited, readyDeadline, weakRunner] (std::size_t index)
+    *runFrom = [safeThis, steps, awaited, consoleCapture, readyDeadline, weakRunner] (std::size_t index)
     {
         auto* const self = safeThis.getComponent();
+        const auto finish = [&]
+        {
+            if (self != nullptr && consoleCapture->suspendedProcessing)
+                self->engine.resumeProcessing();
+           #if DUSKSTUDIO_HAS_NATIVE_UI
+            if (self != nullptr && consoleCapture->failed)
+                if (const auto target = consoleCaptureTarget (self->consoleView.get()))
+                    target->window.captureNextFrameTo ({});
+           #endif
+            if (! consoleCapture->failed)
+                std::fprintf (stderr, "[Dusk Studio/capture] done\n");
+            juce::JUCEApplication::getInstance()->quit();
+        };
         if (self == nullptr || index >= steps->size())
         {
-            std::fprintf (stderr, "[Dusk Studio/capture] done\n");
-            juce::JUCEApplication::getInstance()->quit();
+            finish();
             return;
         }
         if (! awaited->empty())
@@ -902,9 +1261,17 @@ void MainComponent::captureNativePanels (std::string outDir)
             }
             for (const auto& frame : *awaited)
                 if (! frameWritten (frame.path))
+                {
                     std::fprintf (stderr, "[Dusk Studio/capture] %s: no frame within %d seconds\n",
                                   frame.figure.c_str(), static_cast<int> (kFrameTimeout.count()));
+                    if (frame.required) consoleCapture->failed = true;
+                }
             awaited->clear();
+            if (consoleCapture->failed)
+            {
+                finish();
+                return;
+            }
         }
         const auto& step = (*steps)[index];
         if (step.ready && ! step.ready (*self))
@@ -918,9 +1285,22 @@ void MainComponent::captureNativePanels (std::string outDir)
                     dusk::Timer::callAfterDelay (kFramePollMs, [runner, index] { (*runner) (index); });
                 return;
             }
+            if (step.requiredFigure != nullptr)
+            {
+                std::fprintf (stderr, "[Dusk Studio/capture] %s: the expected X11 console frame did not draw within %d seconds\n",
+                              step.requiredFigure, static_cast<int> (kFrameTimeout.count()));
+                consoleCapture->failed = true;
+                finish();
+                return;
+            }
         }
         *readyDeadline = {};
         step.run (*self);
+        if (consoleCapture->failed)
+        {
+            finish();
+            return;
+        }
         const auto next = index + 1;
         const int delay = next < steps->size() ? (*steps)[next].delayMs : 0;
         if (auto runner = weakRunner.lock())

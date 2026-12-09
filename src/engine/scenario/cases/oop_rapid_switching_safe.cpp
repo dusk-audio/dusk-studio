@@ -122,7 +122,7 @@ std::optional<ScenarioResult> runRapidSwitching (ScenarioContext& ctx)
     // that puts a slot out of process is the one that answers control messages.
     // It does not service audio blocks, so a block through the recovered slot
     // exercises the timeout -> dry-passthrough fallback rather than a round trip.
-    oopstub::useStub (*state->manager, *host, "--ipc-load-reply-stub");
+    oopstub::useStub (ctx, *state->manager, *host, "--ipc-load-reply-stub");
 
     state->slot = std::make_unique<PluginSlot>();
     state->slot->setManager (*state->manager);

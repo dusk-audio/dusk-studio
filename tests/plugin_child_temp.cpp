@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "TestProcessEnvironment.h"
 #include "TestTempDirectory.h"
+#include "engine/JuceCompat.h"
 #include "engine/ScanProcess.h"
 #include "engine/ipc/PluginScanProtocol.h"
 #include "engine/ipc/RemotePluginConnection.h"
@@ -10,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -41,6 +44,7 @@ std::array<bool, 3> driveSandboxedScanForTest (
 namespace
 {
 constexpr const char* kScanTempFixture = "plugin scan child temp folder fixture";
+constexpr const char* kLv2TempFixture = "LV2 format temp folder fixture";
 
 class ScopedTempDirVariable
 {
@@ -75,11 +79,101 @@ bool startsWithTemp (const std::string& name)
     return name.rfind ("temp_", 0) == 0;
 }
 
+std::string lv2BuildLockName()
+{
+    return ".dusk-lv2-build-" + std::to_string (::geteuid()) + ".lock";
+}
+
+std::vector<std::string> tempFoldersIn (const std::filesystem::path& directory)
+{
+    std::vector<std::string> found;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator (directory, error))
+        if (entry.is_directory() && startsWithTemp (entry.path().filename().string()))
+            found.push_back (entry.path().filename().string());
+    return found;
+}
+
 struct Descriptor
 {
     int value = -1;
     ~Descriptor() { if (value >= 0) ::close (value); }
 };
+
+class Lv2Builder
+{
+public:
+    explicit Lv2Builder (const char* mode)
+    {
+        const duskstudio::test::ScopedEnvironmentVariable fixtureMode ("DUSK_TEST_LV2_BUILDER", mode);
+        int ends[2] { -1, -1 };
+        REQUIRE (::pipe2 (ends, O_CLOEXEC) == 0);
+        output.value = ends[0];
+        Descriptor childOutput { ends[1] };
+        REQUIRE (::pipe2 (ends, O_CLOEXEC) == 0);
+        Descriptor childInput { ends[0] };
+        input.value = ends[1];
+
+        posix_spawn_file_actions_t actions;
+        REQUIRE (::posix_spawn_file_actions_init (&actions) == 0);
+        const auto outputAction = ::posix_spawn_file_actions_adddup2 (&actions, childOutput.value, STDOUT_FILENO);
+        const auto inputAction = ::posix_spawn_file_actions_adddup2 (&actions, childInput.value, STDIN_FILENO);
+        std::string self = dusk::fs::currentExecutablePath().string(), fixture = kLv2TempFixture;
+        char* arguments[] { self.data(), fixture.data(), nullptr };
+        const auto spawned = outputAction == 0 && inputAction == 0
+            ? ::posix_spawn (&pid, self.c_str(), &actions, nullptr, arguments, environ) : EINVAL;
+        ::posix_spawn_file_actions_destroy (&actions);
+        REQUIRE (spawned == 0);
+    }
+
+    ~Lv2Builder() { (void) stop(); }
+
+    bool heard (const char* marker, int timeoutMs = 30000)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (timeoutMs);
+        while (received.find (marker) == std::string::npos)
+        {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds> (deadline - std::chrono::steady_clock::now());
+            if (left.count() <= 0) return false;
+            pollfd ready { output.value, POLLIN, 0 };
+            if (::poll (&ready, 1, static_cast<int> (left.count())) <= 0) continue;
+            char chunk[256];
+            const auto bytes = ::read (output.value, chunk, sizeof (chunk));
+            if (bytes <= 0) return false;
+            received.append (chunk, static_cast<std::size_t> (bytes));
+        }
+        return true;
+    }
+
+    void releaseBuild()
+    {
+        const char release = 'x';
+        REQUIRE (::write (input.value, &release, sizeof (release)) == 1);
+    }
+
+    bool stop()
+    {
+        if (pid <= 0) return false;
+        ::kill (pid, SIGKILL);
+        pid_t waited;
+        do waited = ::waitpid (pid, nullptr, 0);
+        while (waited < 0 && errno == EINTR);
+        const bool stopped = waited == pid;
+        pid = -1;
+        return stopped;
+    }
+
+private:
+    Descriptor input, output;
+    pid_t pid = -1;
+    std::string received;
+};
+
+void announceBuild (const char* text)
+{
+    const auto size = std::strlen (text);
+    REQUIRE (::write (STDOUT_FILENO, text, size) == static_cast<ssize_t> (size));
+}
 
 struct ScanRun
 {
@@ -235,6 +329,100 @@ TEST_CASE ("A plug-in host child that is killed leaves nothing in the temp folde
     CHECK (left.empty());
 }
 
+// The race fixture holds the first builder between creating and claiming its
+// folder so the second tries to start during that interval.
+TEST_CASE (kLv2TempFixture, "[.][lv2-temp-fixture]")
+{
+    const auto* setting = std::getenv ("DUSK_TEST_LV2_BUILDER");
+    const std::string mode = setting != nullptr ? setting : "";
+    if (mode == "race-first" || mode == "race-second")
+    {
+        namespace lv2temp = duskstudio::lv2temp;
+        const auto directory = lv2temp::juceTempDirectory();
+        const bool first = mode == "race-first";
+        const auto ownFolder = directory / (first ? "temp_a" : "temp_b");
+        announceBuild ("waiting\n");
+        auto owned = lv2temp::buildOwned (directory, [&]
+        {
+            if (! first)
+                REQUIRE (std::filesystem::is_regular_file (lv2temp::recordFor (directory / "temp_a")));
+            REQUIRE (std::filesystem::create_directories (ownFolder / "core.lv2"));
+            REQUIRE (dusk::fs::writeStringToFile (ownFolder / "core.lv2" / "manifest.ttl", "@prefix lv2: <x> ."));
+            announceBuild ("creating\n");
+            if (first)
+            {
+                char token = 0;
+                REQUIRE (::read (STDIN_FILENO, &token, 1) == 1);
+            }
+        });
+        REQUIRE (owned.owns());
+        announceBuild ("claimed\n");
+        char stop = 0;
+        (void) ::read (STDIN_FILENO, &stop, 1);
+        return;
+    }
+    duskstudio::juce_compat::FormatManager manager;
+    duskstudio::juce_compat::addFormat<juce::LV2PluginFormat> (manager, duskstudio::juce_compat::Lv2Specs::mayCreate);
+    announceBuild ("built\n");
+    char stop = 0;
+    (void) ::read (STDIN_FILENO, &stop, 1);
+}
+
+// Here the killed process shares its temp folder with the next one, as the app
+// does from run to run everywhere and a plug-in host child does on macOS and
+// Windows.
+TEST_CASE ("An LV2 temp folder a killed process left goes when the next process builds the format",
+           "[ipc][plugin][lv2][regression][issue-1023]")
+{
+    duskstudio::test::TempDirectory root ("dusk-tmpdir-test-");
+    const ScopedTempDirVariable redirect (root.path());
+    const duskstudio::test::ScopedEnvironmentVariable home ("HOME", root.path().string());
+
+    SECTION ("a successor sweeps a killed format owner's folder")
+    {
+        Lv2Builder child ("real");
+        REQUIRE (child.heard ("built\n"));
+        REQUIRE (child.stop());
+
+        const auto leftBehind = tempFoldersIn (root.path());
+        REQUIRE (leftBehind.size() == 1);
+        {
+            duskstudio::juce_compat::FormatManager next;
+            duskstudio::juce_compat::addDefaultFormats (next);
+            const auto during = tempFoldersIn (root.path());
+            CAPTURE (during);
+            CHECK (during.size() == 1);
+            CHECK (std::find (during.begin(), during.end(), leftBehind.front()) == during.end());
+        }
+    }
+    SECTION ("overlapping producers serialize through aliases of the same root")
+    {
+        namespace lv2temp = duskstudio::lv2temp;
+        const duskstudio::test::TempDirectory aliases ("dusk-tmpdir-alias-");
+        const auto alias = aliases.path() / "shared";
+        std::filesystem::create_directory_symlink (root.path(), alias);
+
+        Lv2Builder first ("race-first");
+        REQUIRE (first.heard ("creating\n"));
+        const ScopedTempDirVariable redirectAlias (alias);
+        Lv2Builder second ("race-second");
+        REQUIRE (second.heard ("waiting\n"));
+        CHECK_FALSE (second.heard ("creating\n", 250));
+
+        first.releaseBuild();
+        REQUIRE (first.heard ("claimed\n"));
+        REQUIRE (second.heard ("claimed\n"));
+        CHECK (std::filesystem::is_regular_file (lv2temp::recordFor (root.path() / "temp_a")));
+        CHECK (std::filesystem::is_regular_file (lv2temp::recordFor (root.path() / "temp_b")));
+        REQUIRE (first.stop());
+        REQUIRE (second.stop());
+        lv2temp::sweep (root.path());
+    }
+    const auto left = entriesUnder (root.path());
+    CAPTURE (left);
+    CHECK (left == std::vector<std::string> { lv2BuildLockName() });
+}
+
 #if defined (DUSKSTUDIO_SPLIT_STATE_VST3_FIXTURE_PATH)
 // The child exits by itself here, and the LV2 format would remove its folder on
 // the way out, so only the folder's creation can show.
@@ -248,6 +436,7 @@ TEST_CASE ("A scan child builds only the format it is asked to scan", "[ipc][plu
     CHECK (rows->size() == 1);
     CAPTURE (run.created);
     CHECK (std::none_of (run.created.begin(), run.created.end(), startsWithTemp));
+    CHECK (std::find (run.created.begin(), run.created.end(), lv2BuildLockName()) == run.created.end());
 }
 #endif
 
@@ -267,6 +456,6 @@ TEST_CASE ("An LV2 scan child has removed its temp folder by the time its payloa
     CHECK (std::any_of (run.created.begin(), run.created.end(), startsWithTemp));
     const auto left = entriesUnder (root.path());
     CAPTURE (left);
-    CHECK (left.empty());
+    CHECK (left == std::vector<std::string> { lv2BuildLockName() });
 }
 #endif

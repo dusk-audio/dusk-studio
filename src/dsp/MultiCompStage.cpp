@@ -21,6 +21,8 @@ namespace
 constexpr const char* kBypassSymbol        = "daf_bypass";
 constexpr const char* kModeSymbol          = "mode";
 constexpr const char* kGainReductionSymbol = "gr_meter";
+constexpr const char* kKeyEnableSymbol     = "sidechain_enable";
+constexpr const char* kListenSymbol        = "global_sidechain_listen";
 constexpr const char* kBandGainReductionSymbols[kCompBandCount] = { "gr_low", "gr_lowmid", "gr_highmid", "gr_high" };
 
 // Multi-Comp 2's modes (its duskaudio::MultiCompMode): Opto, FET Black and VCA
@@ -158,8 +160,10 @@ struct MultiCompStage::Impl
     std::vector<int> idByIndex;
 
     int modeIndex = -1, bypassIndex = -1, grIndex = -1;
+    int keyEnableIndex = -1, listenIndex = -1;
     std::array<int, kCompBandCount> bandGrIndex { -1, -1, -1, -1 };
     float pushedMode = kUnsent, pushedBypass = kUnsent;
+    float pushedKeyEnable = kUnsent, pushedListen = kUnsent;
     // The plug-in's own bypass as the last push asked for it.
     float wantBypass = 0.0f;
     // The editor seeds the audio thread has taken into account.
@@ -167,6 +171,7 @@ struct MultiCompStage::Impl
     const char* unresolved = nullptr;
 
     int channels = 2;
+    int keyChannels = 0;
     int maxBlock = 0;
     int latency = 0;
     double sampleRate = 48000.0;
@@ -218,9 +223,10 @@ struct MultiCompStage::Impl
         plugin->setParameterValue ((std::uint32_t) bypassIndex, wantBypass);
     }
 
-    void run (const float* L, const float* R, float* outL, float* outR, int numSamples) noexcept
+    void run (const float* L, const float* R, float* outL, float* outR,
+              const float* keyL, const float* keyR, int numSamples) noexcept
     {
-        const float* inputs[4] = { L, R, nullptr, nullptr };
+        const float* inputs[4] = { L, R, keyL, keyR };
         float* outputs[2] = { outL, outR };
         plugin->run (inputs, outputs, (std::uint32_t) numSamples, nullptr, 0);
     }
@@ -256,6 +262,8 @@ MultiCompStage::MultiCompStage (CompStage kind) : impl (std::make_unique<Impl> (
     impl->modeIndex   = resolve (kModeSymbol);
     impl->bypassIndex = resolve (kBypassSymbol);
     impl->grIndex     = resolve (kGainReductionSymbol);
+    impl->keyEnableIndex = resolve (kKeyEnableSymbol);
+    impl->listenIndex    = resolve (kListenSymbol);
     if (kind == CompStage::Multiband)
         for (int band = 0; band < kCompBandCount; ++band)
             impl->bandGrIndex[(std::size_t) band] = resolve (kBandGainReductionSymbols[band]);
@@ -274,7 +282,8 @@ void MultiCompStage::prepare (double sampleRate, int blockSize, int channels)
 
     plugin.deactivate();
     impl->channels = channels == 1 ? 1 : 2;
-    builtin::setMultiComp2Channels (impl->instance, impl->channels);
+    impl->keyChannels = impl->kind == CompStage::Multiband ? 0 : 2;
+    builtin::setMultiComp2Layout (impl->instance, impl->channels, impl->keyChannels);
 
     // A fixed mode is in place before the plug-in prepares, so its first block
     // runs it from rest, and so is its own bypass, which an editor's seed may
@@ -292,6 +301,8 @@ void MultiCompStage::prepare (double sampleRate, int blockSize, int channels)
     impl->prepared = true;
     impl->forgetValues();
     impl->pushedBypass = kUnsent;
+    impl->pushedKeyEnable = kUnsent;
+    impl->pushedListen = kUnsent;
 }
 
 int MultiCompStage::latencySamples() const noexcept
@@ -299,7 +310,8 @@ int MultiCompStage::latencySamples() const noexcept
     return impl->latency;
 }
 
-void MultiCompStage::pushParameters (const CompParams& comp, bool enabled, int stripMode) noexcept
+void MultiCompStage::pushParameters (const CompParams& comp, bool enabled, int stripMode,
+                                     bool listen) noexcept
 {
     auto& s = *impl;
     const float bypass = enabled ? 0.0f : 1.0f;
@@ -320,14 +332,25 @@ void MultiCompStage::pushParameters (const CompParams& comp, bool enabled, int s
     }
     s.send (s.modeIndex, s.modeFor (stripMode), s.pushedMode);
     s.send (s.bypassIndex, bypass, s.pushedBypass);
+    s.send (s.listenIndex, listen ? 1.0f : 0.0f, s.pushedListen);
 }
 
 void MultiCompStage::process (float* L, float* R, int numSamples) noexcept
+{
+    processKeyed (L, R, nullptr, nullptr, numSamples);
+}
+
+void MultiCompStage::processKeyed (float* L, float* R, const float* keyL, const float* keyR,
+                                   int numSamples) noexcept
 {
     auto& s = *impl;
     if (numSamples <= 0 || ! s.prepared || L == nullptr) return;
     assert (s.channels == 1 || R != nullptr);
     if (s.channels == 2 && R == nullptr) return;
+    if (s.keyChannels == 0) keyL = nullptr;
+    if (keyL == nullptr) keyR = nullptr;
+    else if (keyR == nullptr) keyR = keyL;
+    s.send (s.keyEnableIndex, keyL != nullptr ? 1.0f : 0.0f, s.pushedKeyEnable);
 
     if (! s.held)
     {
@@ -342,7 +365,8 @@ void MultiCompStage::process (float* L, float* R, int numSamples) noexcept
         const int n = std::min (s.maxBlock, numSamples - offset);
         float* l = L + offset;
         float* r = s.channels == 2 ? R + offset : nullptr;
-        s.run (l, r, l, r, n);
+        s.run (l, r, l, r, keyL != nullptr ? keyL + offset : nullptr,
+               keyR != nullptr ? keyR + offset : nullptr, n);
     }
 }
 
@@ -374,13 +398,20 @@ int MultiCompStage::restSettleSamples() const noexcept
     return (int) std::ceil (restSettleSecondsFor (mode) * s.sampleRate);
 }
 
-bool MultiCompStage::settingsMoved (const CompParams& comp, int stripMode) const noexcept
+bool MultiCompStage::settingsMoved (const CompParams& comp, int stripMode, bool listen) const noexcept
 {
     const auto& s = *impl;
     for (std::size_t i = 0; i < s.boundCount; ++i)
         if (! sameBits (comp.get (s.bound[i].id), s.bound[i].pushed))
             return true;
+    if (s.listenIndex >= 0 && ! sameBits (listen ? 1.0f : 0.0f, s.pushedListen))
+        return true;
     return s.modeIndex >= 0 && ! sameBits (s.modeFor (stripMode), s.pushedMode);
+}
+
+bool MultiCompStage::keyedLastBlock() const noexcept
+{
+    return sameBits (impl->pushedKeyEnable, 1.0f);
 }
 
 float MultiCompStage::busFadePosition() const noexcept
@@ -405,6 +436,11 @@ float MultiCompStage::bandGainReductionDb (int band) const noexcept
 builtin::DafPlugin& MultiCompStage::plugin() noexcept
 {
     return *impl->plugin;
+}
+
+void MultiCompStage::setEditorButton (const builtin::MultiComp2HostButton* button) noexcept
+{
+    builtin::setMultiComp2HostButton (impl->instance, button);
 }
 
 std::string MultiCompStage::valueText (CompParamId id, float value) const

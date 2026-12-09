@@ -2,6 +2,8 @@
 
 #include "../../foundation/TransportPosition.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -67,6 +69,7 @@ struct DafEditorCallbacks
     std::function<void (std::uint8_t channel, std::uint8_t note, std::uint8_t velocity)> noteSent;
     // Aliases the host application and retains its display owner through editor teardown.
     std::shared_ptr<void> hostApplication;
+    bool usePluginDirectAccess = true;
 };
 
 // A plug-in's own editor, embedded in a native parent the host owns. Every call is
@@ -182,6 +185,9 @@ std::unique_ptr<DafPlugin> createDuskVerb2();
 std::unique_ptr<DafPlugin> createTapeMachine2();
 std::unique_ptr<DafPlugin> createSunset();
 
+// The linear stereo record-level envelope displayed by the Tape Machine 2 editor.
+std::array<float, 2> tapeMachineInputVu (const DafPlugin& tape) noexcept;
+
 // Multi-Comp 2, the compressor the mixer's strips, buses and master each hold;
 // not an insertable unit. Bit n of faceMask lets its editor's mode row offer
 // mode n.
@@ -193,10 +199,13 @@ std::unique_ptr<DafPlugin> createMultiComp2 (std::uint32_t faceMask);
 // object lives as long as the plug-in.
 void* multiComp2Instance (DafPlugin& multiComp2) noexcept;
 
-// Gives that plug-in a mono (1) or stereo (2) main layout and no sidechain:
-// run() then reads inputs[0 .. channels - 1] and writes outputs[0 .. channels
-// - 1] only. Message thread, plug-in deactivated. Nothing for a null instance.
-void setMultiComp2Channels (void* instance, int channels) noexcept;
+// Gives that plug-in a mono (1) or stereo (2) main layout and an external key
+// of keyChannels (0 to 2): run() reads inputs[0 .. channels - 1] and writes
+// outputs[0 .. channels - 1], and takes the key from inputs[2] (and inputs[3]
+// on a stereo key) in a block that passes them non-null while the plug-in's
+// External Sidechain is on; with them null it keys itself. Message thread,
+// plug-in deactivated. Nothing for a null instance.
+void setMultiComp2Layout (void* instance, int channels, int keyChannels) noexcept;
 
 // Puts that plug-in back to the rest its activation leaves, parameters,
 // layout and latency kept, without deactivating it. Audio thread, between two
@@ -213,4 +222,22 @@ float multiComp2EditorValue (void* instance, std::uint32_t index) noexcept;
 // Where that plug-in's Bus FADE stands, 0 (none) to 1 (faded out). Any
 // thread; 0 for a null instance.
 float multiComp2BusFadePosition (void* instance) noexcept;
+
+// A button that plug-in's editor adds to its mode row, left of AUTO MAKEUP, as
+// Multi-Comp 2's MultiCompHostButton. The editor calls state as it draws: it
+// writes the caption, NUL-terminated within captionSize bytes, and returns true
+// while the button is lit; an empty caption hides the button. pressed gets the
+// press point and the window's size, all in the editor window's pixels. Both
+// run on the editor's thread with context handed back unchanged.
+struct MultiComp2HostButton
+{
+    void* context = nullptr;
+    bool (*state) (void* context, char* caption, std::size_t captionSize) = nullptr;
+    void (*pressed) (void* context, float x, float y, float width, float height) = nullptr;
+};
+
+// Gives that plug-in's editor the button, copied, or takes it away for a null
+// button. The caller keeps context valid until it takes the button away with
+// no editor frame running. Message thread; nothing for a null instance.
+void setMultiComp2HostButton (void* instance, const MultiComp2HostButton* button) noexcept;
 } // namespace duskstudio::builtin

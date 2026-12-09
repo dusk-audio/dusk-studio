@@ -134,18 +134,40 @@ public:
         return true;
     }
 
+    // While the library works or an operation the view started has not come back, the
+    // view draws every frame: the work moves its pages, its pack and its progress. At
+    // rest the library's pages, pack and installed list change only by starting work,
+    // which moves its generation.
+    std::optional<std::uint64_t> liveStamp() override
+    {
+        if (pendingIntent != Intent::None)
+            return std::nullopt;
+        pollService();
+        const auto& snapshot = cachedSnapshot;
+        if (snapshot.busy)
+            return std::nullopt;
+        const auto artwork = service.artwork().snapshot();
+        StampHash hash;
+        hash.add (snapshot.generation).add (snapshot.state).add (snapshot.failureKind).add (snapshot.cachedResponse)
+            .add (snapshot.error).add (snapshot.progress.completedBytes).add (snapshot.progress.totalBytes)
+            .add (snapshot.locations.active.root.u8string()).add (artwork.generation).add (artwork.key)
+            .add (artwork.pixels.get()).add (artwork.sourceImage).add (artwork.busy).add (previewPixels.get())
+            .add (preview.ready()).add (onlineTab).add (forceInstalled).add (showAllFiles).add (sourceIndex)
+            .add (onlineCategory).add (installedCategory).add (installedGeneration).add (results.size())
+            .add (currentPage).add (nextPage).add (selectedInstalled).add (selectedInstrument).add (notice)
+            .add (artworkRequest).add (selectedSummary.has_value()).add (resolved.has_value());
+        for (const auto& locator : cachedInUse)
+            hash.add (locator.sourceId).add (locator.packId).add (locator.releaseId).add (locator.archiveSha256)
+                .add (locator.instrumentId).add (locator.relativePath);
+        return hash.value;
+    }
+
     void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override
     {
         keyboardWasActive = keyboardActive;
         frameMutation = false;
         controls.clear();
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= nextSnapshotPoll)
-        {
-            cachedSnapshot = service.snapshot();
-            cachedInUse = inUse ? inUse() : std::vector<sfz::ManagedSfzLocator> {};
-            nextSnapshotPoll = now + std::chrono::milliseconds (100);
-        }
+        pollService();
         const auto& snapshot = cachedSnapshot;
         synchronize (snapshot);
         std::function<void()> deferred;
@@ -216,6 +238,17 @@ private:
         std::vector<sfz::InstrumentCategory> categories {};
         bool mixedArtwork = false;
     };
+
+    // The stamp and the frame read one copy, so a frame shows what its stamp saw.
+    void pollService()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < nextSnapshotPoll)
+            return;
+        cachedSnapshot = service.snapshot();
+        cachedInUse = inUse ? inUse() : std::vector<sfz::ManagedSfzLocator> {};
+        nextSnapshotPoll = now + std::chrono::milliseconds (100);
+    }
 
     void rebuildInstalledRows (const sfz::LibrarySnapshot& snapshot)
     {

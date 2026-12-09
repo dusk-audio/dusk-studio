@@ -245,8 +245,7 @@ std::optional<ScenarioResult> runMasteringCompControls (GuiHost& host, ScenarioC
         reopenSavedSession (host, restore);
         applySessionDirectory (session, originalDir);
         mastering.sourceFile = originalSource;
-        if (originalMix.existsAsFile()) player.loadFile (originalMix);
-        else player.unloadFile();
+        player.loadFile (originalMix);
         player.setPlayhead (originalPosition);
         host.refreshMasteringSource();
         host.resizeMainWindow (size[0], size[1]);
@@ -517,8 +516,7 @@ std::optional<ScenarioResult> runMasteringCompMeters (GuiHost& host, ScenarioCon
     {
         player.stop();
         drainModals (host);
-        if (originalFile.existsAsFile()) player.loadFile (originalFile);
-        else player.unloadFile();
+        player.loadFile (originalFile);
         player.setPlayhead (originalPosition);
         params.sourceFile = originalSource;
         host.refreshMasteringSource();

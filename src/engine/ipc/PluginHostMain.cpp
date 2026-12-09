@@ -1232,26 +1232,27 @@ private:
 // False for a format this build does not host.
 bool addFormatNamed (duskstudio::juce_compat::FormatManager& manager, const std::string& name)
 {
+    using duskstudio::juce_compat::Lv2Specs;
     for (auto* format : manager.getFormats())
         if (format->getName().toStdString() == name) return true;
    #if JUCE_PLUGINHOST_AU && JUCE_MAC
     if (name == "AudioUnit")
     {
-        duskstudio::juce_compat::addFormat<juce::AudioUnitPluginFormat> (manager);
+        duskstudio::juce_compat::addFormat<juce::AudioUnitPluginFormat> (manager, Lv2Specs::none);
         return true;
     }
    #endif
    #if JUCE_PLUGINHOST_VST3
     if (name == "VST3")
     {
-        duskstudio::juce_compat::addFormat<juce::VST3PluginFormat> (manager);
+        duskstudio::juce_compat::addFormat<juce::VST3PluginFormat> (manager, Lv2Specs::none);
         return true;
     }
    #endif
    #if JUCE_PLUGINHOST_LV2
     if (name == "LV2")
     {
-        duskstudio::juce_compat::addFormat<juce::LV2PluginFormat> (manager);
+        duskstudio::juce_compat::addFormat<juce::LV2PluginFormat> (manager, Lv2Specs::mayCreate);
         return true;
     }
    #endif

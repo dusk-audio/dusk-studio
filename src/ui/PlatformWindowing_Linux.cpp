@@ -520,6 +520,7 @@ double nativeViewBackingScale (void*) { return 1.0; }
 KeyboardFocusKeeper::KeyboardFocusKeeper (std::uintptr_t) {}
 KeyboardFocusKeeper::~KeyboardFocusKeeper() = default;
 void releaseKeyboardFromChild (std::uintptr_t, std::uintptr_t) {}
+bool keyboardFocusInNativeChild (std::uintptr_t) { return false; }
 
 bool sendEscapeThroughDisplayServer (std::uintptr_t nativeWindow)
 {
@@ -988,6 +989,29 @@ void clearXInputFocus()
         ::XSetInputFocus (d, None, RevertToNone, CurrentTime);
         ::XSync (d, False);
     }
+}
+
+void reclaimKeyboardFromChildren (std::uintptr_t peerWindow)
+{
+    const auto parent = describeEmbeddedParent (peerWindow);
+    if (parent.backend == NativeEmbeddedParent::Backend::wayland)
+    {
+       #if DUSKSTUDIO_HAS_SHARED_WAYLAND
+        imgui::SharedWaylandApplication::releaseKeyboard (parent);
+       #endif
+        return;
+    }
+    if (parent.backend != NativeEmbeddedParent::Backend::platform)
+        return;
+    auto* d = juceDisplay();
+    if (d == nullptr) return;
+    ::Window focused = 0;
+    int revert = 0;
+    ::XGetInputFocus (d, &focused, &revert);
+    if (focused == None || focused == PointerRoot || ! x11WindowIsInside (focused, peerWindow))
+        return;
+    ::XSetInputFocus (d, (::Window) peerWindow, RevertToParent, CurrentTime);
+    ::XFlush (d);
 }
 
 // These helpers touch the plugdata-team JUCE-wayland fork's

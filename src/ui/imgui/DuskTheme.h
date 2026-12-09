@@ -38,6 +38,7 @@ struct ConsolePalette
     unsigned int lfGreen;
     unsigned int panRed;
     unsigned int panCyan;
+    unsigned int panCaption;
 
     unsigned int auxFill[4];
     unsigned int auxPreOutline;
@@ -58,4 +59,8 @@ struct ConsolePalette
 };
 
 const ConsolePalette& consolePalette();
+
+// A strip's automation mode switch, the same on every strip: OFF reads as a plain
+// label, so the foot of the strip stays uncrowded, and the other modes fill.
+DuskWidgets::ButtonStyle automationModeStyle (int mode);
 } // namespace duskstudio::imgui

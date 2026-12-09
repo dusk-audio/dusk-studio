@@ -67,7 +67,7 @@ std::optional<ScenarioResult> runProbe (ScenarioContext& ctx)
     // A child that completes the handshake and then never answers the load RPC:
     // the load's own deadline is tens of seconds, so a load that ran on the
     // message thread would freeze the UI for that long.
-    oopstub::useStub (*state->manager, *host, "--ipc-stub-timeout");
+    oopstub::useStub (ctx, *state->manager, *host, "--ipc-stub-timeout");
 
     state->slot = std::make_unique<PluginSlot>();
     state->slot->setManager (*state->manager);

@@ -87,12 +87,14 @@ TEST_CASE ("the master tape's output arrives where its reported latency says", "
 
     const int reported = master.getTapeLatencySamples();
     REQUIRE (reported > 0);
+    // The program EQ is out, and holds its own delay ahead of the tape.
+    const int ahead = master.getOversamplingLatencySamples();
 
     SECTION ("disengaged, the master still holds the compensation")
     {
         params.tapeEnabled.store (false);
         const auto arrival = impulseArrival (master);
-        REQUIRE (arrival.index == reported);
+        REQUIRE (arrival.index == ahead + reported);
         REQUIRE (arrival.value == 1.0f);
     }
 
@@ -108,7 +110,7 @@ TEST_CASE ("the master tape's output arrives where its reported latency says", "
         for (int b = 0; b < 40; ++b)
             master.processInPlace (l.data(), r.data(), kBlock);
         const auto arrival = impulseArrival (master);
-        REQUIRE (arrival.index == reported);
+        REQUIRE (arrival.index == ahead + reported);
         REQUIRE (arrival.value == 1.0f);
     }
 
@@ -119,7 +121,7 @@ TEST_CASE ("the master tape's output arrives where its reported latency says", "
         // by design. The peak is what delay compensation lines up.
         params.tapeEnabled.store (true);
         params.tape.signalPath.store (0);
-        REQUIRE (impulsePeak (master) == reported);
+        REQUIRE (impulsePeak (master) == ahead + reported);
     }
 }
 
@@ -137,7 +139,7 @@ TEST_CASE ("the master tape comes back on Thru with the input, not what it held"
     MasterBus master;
     master.bind (params);
     master.prepare (kSampleRate, kBlock, 1);
-    const int latency = master.getTapeLatencySamples();
+    const int latency = master.getOversamplingLatencySamples() + master.getTapeLatencySamples();
     REQUIRE (latency > 0);
 
     static constexpr int kOnBlocks = 40, kOffBlocks = 20, kBackBlocks = 20;

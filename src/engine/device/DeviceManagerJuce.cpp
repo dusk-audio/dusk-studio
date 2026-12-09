@@ -425,6 +425,8 @@ void DeviceManager::addChangeListener (void* owner, std::function<void()> onChan
 
 void DeviceManager::removeChangeListener (void* owner) { impl->listeners.erase (owner); }
 
+std::size_t DeviceManager::changeListenerCount() const { return impl->listeners.size(); }
+
 void DeviceManager::notifyChange() { impl->fireListeners(); }
 
 // The native mock suite is Linux-only; off Linux this seam is never referenced.

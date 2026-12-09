@@ -300,16 +300,30 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # The ordinary GUI scenarios every build registers. Only a package run reaches
 # the phase that checks it, so the Linux windows-gui-catalog leg compares it
 # with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 360 }
+function Get-RegressWindowsGuiCatalogCount { return 429 }
 
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
+        'gui.a11y_console' = 'runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR'
+        'gui.a11y_fixture' = 'runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR'
+        'gui.alert_real_picks' = 'requires a driver sending real pointer input'
+        'gui.aux_return_real_input' = 'requires a driver sending real pointer input'
         'gui.clap_no_window_message' = 'only the Linux host looks for a plug-in window in the container'
         'gui.comp_editor_bus_face' = 'reads the editor window back through the X server'
+        'gui.comp_editor_sidechain_button' = 'reads the editor window back through the X server'
+        'gui.comp_editor_sidechain_real_input' = 'requires a driver sending real pointer input'
+        'gui.comp_editor_sidechain_session_switch' = 'reads the editor window back through the X server'
         'gui.comp_editor_strip_face' = 'reads the editor window back through the X server'
+        'gui.console_real_input_menus' = 'requires a driver sending real pointer input'
+        'gui.console_real_input_record' = 'requires a driver sending real pointer input'
+        'gui.console_real_input_strip' = 'requires a driver sending real pointer input'
+        'gui.context_menu_real_picks' = 'requires a driver sending real pointer input'
+        'gui.dialog_real_picks' = 'requires a driver sending real pointer input'
         'gui.dp_stereo_finalization_failure' = 'requires the native finalization fault fixture'
         'gui.dsp_readout_realtime_count' = 'the realtime CPU-time guard is Linux-only'
         'gui.fresh_sandbox_crash_saves_clean' = 'needs sandboxed plug-ins and a child that can be killed by pid'
+        'gui.freeze_real_picks' = 'requires a driver sending real pointer input'
+        'gui.hardware_insert_real_picks' = 'requires a driver sending real pointer input'
         'gui.lv2_editor_reflects_state' = 'missing fixture: file_state.lv2'
         'gui.lv2_midi_learn' = 'missing fixture: file_state.lv2'
         'gui.mastering_comp_panel_painted' = 'reads the editor window back through the X server'
@@ -317,6 +331,13 @@ function Get-RegressWindowsGuiSkips {
         'gui.mastering_real_list_picks' = 'requires a driver sending real pointer input'
         'gui.midi_io_selectors' = 'virtual MIDI destination fixture requires ALSA sequencer'
         'gui.piano_keyboard_midi_output' = 'virtual MIDI destination fixture requires ALSA sequencer'
+        'gui.native_console_bus_real_input' = 'requires a driver sending real pointer input'
+        'gui.native_console_editor_real_input' = 'requires a driver sending real pointer input'
+        'gui.native_console_master_real_input' = 'requires a driver sending real pointer input'
+        'gui.native_console_rename_real_input' = 'requires a driver sending real pointer input'
+        'gui.native_console_rename_keys_real_input' = 'requires a driver sending real pointer input'
+        'gui.native_console_scroll_real_input' = 'requires a driver sending real pointer input'
+        'gui.native_console_sends_real_input' = 'requires a driver sending real pointer input'
         'gui.native_wayland_foreign_editors' = 'requires a native Wayland main window'
         'gui.oop_editor_closes_before_child' = 'Windows tracks the child by handle, not by pid'
         'gui.oop_editor_failure_no_strand' = 'the sandbox stub children are driven on POSIX only'
@@ -327,6 +348,7 @@ function Get-RegressWindowsGuiSkips {
         'gui.piano_roll_shows_each_take' = 'reads the window back through the X server'
         'gui.plugin_editor_tab_left_alone' = 'needs the Linux CLAP fixture'
         'gui.plugin_edits_prompt_lv2' = 'missing fixture: state_probe.lv2'
+        'gui.plugin_picker_real_picks' = 'requires a driver sending real pointer input'
         'gui.settings_rescan_devices' = 'requires native settings and ALSA sequencer'
         'gui.slot_health_labels' = 'the sandbox stub children are driven on POSIX only'
         'gui.unreadable_session_alert' = 'file permissions do not stop a read on Windows'

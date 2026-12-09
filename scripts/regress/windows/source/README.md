@@ -23,7 +23,7 @@ the host side is the only place that names it.
 | `cancel.ps1` | sent inline on a timeout or interrupt: ends every process whose command line names the tree, since closing the ssh session leaves them running |
 | `tidy.ps1` | sent inline at the end of every run past its preflight, pass or fail: removes `regress\head.bundle` and `tmp\`, then prints the tree's size by part and the drive's free space for the `footprint` row |
 | `clean.ps1` | sent inline by `scripts/regress.sh clean windows`: removes the tree (only with its marker, only when nothing runs in it) and the package runs' `%LOCALAPPDATA%\dusk-regress-*` folders (only with their `.dusk-regress-run` marker), and names everything it leaves |
-| `env.cmd` | the tree root and the guest's tool paths, each overridable through its `DUSK_WIN_*` variable; `toolchain` adds the MSVC environment and the private Python |
+| `env.cmd` | the tree root and the guest's tool paths, each overridable through its `DUSK_WIN_*` variable, and `CARGO_BUILD_JOBS=2` for the AccessKit build; `toolchain` adds the MSVC environment, the private Python and rustup's `cargo` folder |
 
 `configure.cmd` repeats the configure step of
 `.github/workflows/windows-tests.yml`; change the two together.
@@ -33,7 +33,9 @@ the host side is the only place that names it.
 The guest needs, outside the tree: Visual Studio 2022 Build Tools with the C++
 workload (`vcvars64.bat`, CMake and Ninja come with it), Git for Windows, 7-Zip,
 a vcpkg clone at `C:\Users\marc\vcpkg` new enough for the `builtin-baseline` in
-`vcpkg.json`, JUCE 8.0.4 at `C:\Users\marc\JUCE-8.0.4`, the Steinberg ASIO SDK
+`vcpkg.json`, rustup in `%USERPROFILE%\.cargo` and `%USERPROFILE%\.rustup` (from
+`rustup-init.exe`, MSVC host) with the Rust release in `RUST_TOOLCHAIN` installed
+by `rustup toolchain install <release> --profile minimal`, JUCE 8.0.4 at `C:\Users\marc\JUCE-8.0.4`, the Steinberg ASIO SDK
 at `C:\Users\marc\SDKs\asiosdk`, and OpenSSH Server with this box's
 `~/.ssh/dusk_winvm.pub` authorized for the account. None of it needs Program
 Files beyond what those installers put there.

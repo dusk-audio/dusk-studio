@@ -1,0 +1,14 @@
+# The native console's rendering budget (docs/dejuce/g3-console.md, decision
+# D9), checked by scripts/regress/console-budget.sh (the console-budget leg,
+# scripts/regress.sh linux --perf). One state<TAB>ceiling<TAB>rate record per
+# line: the ceiling in percent of one core, the rate in frames a second.
+# full is every strip, the four buses and the master at 5120 x 1200, bank one
+# bank of eight at 1920 x 1200, both with every meter moving, and interact the
+# full console with a fader dragged. A state's figure is the message thread's
+# time outside the console's frames plus the view's draw at the rate here, so
+# the renderer is not in it: these are a GPU's budgets, and llvmpipe on Xvfb
+# rasterises a frame many times slower than the console builds it.
+# The values are the spec's and move only with it.
+full	8	30
+bank	5	30
+interact	12	60

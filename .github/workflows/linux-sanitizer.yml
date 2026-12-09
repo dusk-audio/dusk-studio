@@ -106,8 +106,8 @@ jobs:
         # Linux workflows.
         env:
           JUCE_MIRROR: https://github.com/dusk-audio/JUCE-wayland.git
-          JUCE_TAG: dusk-wayland-v13
-          JUCE_REV: a98216e1c77af332045165d8415055728aee1826
+          JUCE_TAG: dusk-wayland-v14
+          JUCE_REV: 9812d10cd5f41b1a44ec69d643cb4ebac86b01f5
         run: |
           set -euo pipefail
           git init -q "${RUNNER_TEMP}/JUCE-wayland"
@@ -120,6 +120,9 @@ jobs:
           grep -q "SIMDNativeOps<long long>" \
             modules/juce_dsp/native/juce_SIMDNativeOps_sse.h || {
             echo "ERROR: pinned JUCE missing the SIMDNativeOps<long long> alias." >&2; exit 1; }
+
+      - name: Install the pinned Rust toolchain
+        uses: ./.github/actions/rust-toolchain
 
       - name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
@@ -142,6 +145,7 @@ jobs:
             -DDUSKSTUDIO_REQUIRE_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_PIPEWIRE=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
             -DJUCE_PATH="${RUNNER_TEMP}/JUCE-wayland" \
             -DDUSK_PLUGINS_PATH="${RUNNER_TEMP}/plugins" \
             -DDAF_PATH="${RUNNER_TEMP}/DAF"
@@ -234,8 +238,8 @@ jobs:
       - name: Clone JUCE (Dusk-owned Wayland mirror, pinned)
         env:
           JUCE_MIRROR: https://github.com/dusk-audio/JUCE-wayland.git
-          JUCE_TAG: dusk-wayland-v13
-          JUCE_REV: a98216e1c77af332045165d8415055728aee1826
+          JUCE_TAG: dusk-wayland-v14
+          JUCE_REV: 9812d10cd5f41b1a44ec69d643cb4ebac86b01f5
         run: |
           set -euo pipefail
           git init -q "${RUNNER_TEMP}/JUCE-wayland"
@@ -248,6 +252,9 @@ jobs:
           grep -q "SIMDNativeOps<long long>" \
             modules/juce_dsp/native/juce_SIMDNativeOps_sse.h || {
             echo "ERROR: pinned JUCE missing the SIMDNativeOps<long long> alias." >&2; exit 1; }
+
+      - name: Install the pinned Rust toolchain
+        uses: ./.github/actions/rust-toolchain
 
       - name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
@@ -265,6 +272,7 @@ jobs:
             -DDUSKSTUDIO_REQUIRE_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_PIPEWIRE=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
             -DJUCE_PATH="${RUNNER_TEMP}/JUCE-wayland" \
             -DDUSK_PLUGINS_PATH="${RUNNER_TEMP}/plugins" \
             -DDAF_PATH="${RUNNER_TEMP}/DAF" \
@@ -368,8 +376,8 @@ jobs:
       - name: Clone JUCE (Dusk-owned Wayland mirror, pinned)
         env:
           JUCE_MIRROR: https://github.com/dusk-audio/JUCE-wayland.git
-          JUCE_TAG: dusk-wayland-v13
-          JUCE_REV: a98216e1c77af332045165d8415055728aee1826
+          JUCE_TAG: dusk-wayland-v14
+          JUCE_REV: 9812d10cd5f41b1a44ec69d643cb4ebac86b01f5
         run: |
           set -euo pipefail
           git init -q "${RUNNER_TEMP}/JUCE-wayland"
@@ -379,6 +387,9 @@ jobs:
           git checkout -q FETCH_HEAD
           [[ "$(git rev-parse HEAD)" == "${JUCE_REV}" ]] || {
             echo "ERROR: JUCE checkout $(git rev-parse HEAD) != pinned ${JUCE_REV}" >&2; exit 1; }
+
+      - name: Install the pinned Rust toolchain
+        uses: ./.github/actions/rust-toolchain
 
       - name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
@@ -401,6 +412,7 @@ jobs:
             -DDUSKSTUDIO_REQUIRE_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_PIPEWIRE=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
             -DJUCE_PATH="${RUNNER_TEMP}/JUCE-wayland" \
             -DDUSK_PLUGINS_PATH="${RUNNER_TEMP}/plugins" \
             -DDAF_PATH="${RUNNER_TEMP}/DAF"

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -224,6 +225,34 @@ public:
     bool escapeDismisses() const override { return ! popupWasOpen && ! keyboardWasActive; }
     bool marksMissingGlyphs() const override { return true; }
     GlyphTally nameGlyphsForScenario() const override { return drawnNameGlyphs; }
+
+    // The device lists and the plug-in folders change from outside a frame, through
+    // the change listeners and the actions deferred past one; the SFZ page's library
+    // through its worker.
+    std::optional<std::uint64_t> liveStamp() override
+    {
+        StampHash hash;
+        hash.add (selectedTab).add (pendingTab).add (oversampling).add (renderQuality).add (frameRate)
+            .add (stopBehavior).add (autosave).add (chaseClock).add (emitClock).add (chaseTimeCode)
+            .add (emitTimeCode).add (tapeStripExpanded).add (followPlayhead).add (softTakeover)
+            .add (scanOnStartup).add (uiScale).add (recordOffset).add (moveLibraryPacks).add (selector->stamp());
+       #if defined(__linux__)
+        hash.add (periods);
+       #endif
+        for (const auto* combo : { &mainOutput, &mcuInput, &mcuOutput, &syncSource, &syncOutput, &multicore })
+            hash.add (combo->stamp());
+        for (const auto& folder : pluginFolders)
+            hash.add (folder.u8string());
+        if (selectedTab == 5)
+        {
+            pollLibrary();
+            hash.add (librarySnapshot.locations.active.root.u8string()).add (librarySnapshot.busy)
+                .add (librarySnapshot.state).add (librarySnapshot.progress.completedBytes).add (librarySnapshot.error);
+            for (const auto& location : librarySnapshot.locations.previous)
+                hash.add (location.root.u8string());
+        }
+        return hash.value;
+    }
 
     void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override
     {
@@ -785,12 +814,7 @@ private:
     void drawSfzLibrary (dw::Context& ctx, ImVec2 at)
     {
         ImGui::PushStyleVar (ImGuiStyleVar_ItemSpacing, { ctx.s (8), ctx.s (8) });
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= nextLibraryPoll)
-        {
-            librarySnapshot = engine.getSfzLibrary().snapshot();
-            nextLibraryPoll = now + std::chrono::milliseconds (100);
-        }
+        pollLibrary();
         ImGui::SetCursorScreenPos (at);
         ImGui::PushFont (ctx.fonts->textEntry != nullptr ? ctx.fonts->textEntry : ImGui::GetFont());
         ImGui::TextUnformatted ("SFZ download location");
@@ -850,6 +874,16 @@ private:
         ImGui::PopTextWrapPos();
         ImGui::PopFont();
         ImGui::PopStyleVar();
+    }
+
+    // The stamp and the page read one copy, so a frame shows what its stamp saw.
+    void pollLibrary()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < nextLibraryPoll)
+            return;
+        librarySnapshot = engine.getSfzLibrary().snapshot();
+        nextLibraryPoll = now + std::chrono::milliseconds (100);
     }
 
     void drawHint (const dw::Context& ctx, ImVec2 at, float width, const char* text)

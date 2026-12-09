@@ -37,6 +37,9 @@
 #if DUSKSTUDIO_HAS_NATIVE_AU
  #include "au/AuBundle.h"
 #endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+ #include "vst3/Vst3StandardHostState.h"
+#endif
 #if ! defined(__linux__) && ! DUSKSTUDIO_HAS_NATIVE_COREMIDI
  #include "midi/JuceMidiBackend.h"
 #endif
@@ -52,6 +55,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -414,6 +418,46 @@ static void migrateLegacyAuSlot (
     nativeState = transcoded;
 
     nativeIdentifier = id.toString();
+    descriptor.reset();
+    legacyXml.clear();
+    legacyState.clear();
+}
+#endif
+
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+// VST3 runs only in the native host: JUCE's VST3 host locks on the audio thread
+// every block. A slot the standard host saved moves onto the native keys once,
+// its state converted, and the next save writes only the native form. A slot
+// whose saved state does not read back stays as it is; PluginSlot will not host
+// it, so it restores offline and keeps the bytes for the next save. Where the
+// standard host has been let run VST3 (PluginManager::standardHostRunsVst3) the
+// slot stays with it.
+static void migrateStandardVst3Slot (
+    std::optional<PluginDescriptor>& descriptor,
+    juce::String& legacyXml,
+    juce::String& legacyState,
+    juce::String& nativePath,
+    juce::String& nativePluginId,
+    juce::String& nativeState,
+    PluginManager& manager)
+{
+    if (nativePath.isNotEmpty() || manager.standardHostRunsVst3()) return;
+
+    auto candidate = descriptor;
+    if (! candidate.has_value() && legacyXml.isNotEmpty())
+    {
+        PluginDescriptor converted;
+        if (manager.descriptorFromLegacyXml (legacyXml, converted))
+            candidate = std::move (converted);
+    }
+    if (! candidate.has_value()) return;
+
+    vst3::standardhost::NativeReference moved;
+    if (! vst3::standardhost::migrate (*candidate, legacyState.toStdString(), moved)) return;
+
+    nativePath = moved.path;
+    nativePluginId = moved.pluginId;
+    nativeState = moved.stateBase64;
     descriptor.reset();
     legacyXml.clear();
     legacyState.clear();
@@ -1190,10 +1234,10 @@ void AudioEngine::refreshMidiInputs()
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& track = session.track (t);
-        if (track.midiInputIdentifier.isNotEmpty())
+        if (! track.midiInputIdentifier.empty())
         {
             track.midiInputIndex.store (
-                midiIn.resolveIndex (track.midiInputIdentifier.toStdString()),
+                midiIn.resolveIndex (track.midiInputIdentifier),
                 std::memory_order_relaxed);
         }
         else
@@ -1202,10 +1246,10 @@ void AudioEngine::refreshMidiInputs()
             if (cur >= (int) midiIn.getDevices().size())
                 track.midiInputIndex.store (-1, std::memory_order_relaxed);
         }
-        if (track.midiOutputIdentifier.isNotEmpty())
+        if (! track.midiOutputIdentifier.empty())
         {
             track.midiOutputIndex.store (
-                midiOut.resolveIndex (track.midiOutputIdentifier.toStdString()),
+                midiOut.resolveIndex (track.midiOutputIdentifier),
                 std::memory_order_relaxed);
         }
         else
@@ -1314,6 +1358,8 @@ void AudioEngine::setTempoPoints (std::vector<TempoPoint> pts)
 void AudioEngine::recomputePdc() noexcept
 {
     int latency[Session::kNumTracks];
+    int keySource[Session::kNumTracks];
+    bool frozenTrack[Session::kNumTracks];
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& strip = *strips[(size_t) t];
@@ -1340,13 +1386,29 @@ void AudioEngine::recomputePdc() noexcept
                 lat = strip.getInsertPluginLatencySamples();
         }
         latency[t] = std::clamp (lat, 0, ChannelStrip::kMaxPdcSamples);
+        keySource[t] = session.track (t).strip.compKeySource.load (std::memory_order_relaxed);
+        frozenTrack[t] = frozen;
     }
+    int busKeySource[Session::kNumBuses];
+    for (int b = 0; b < Session::kNumBuses; ++b)
+        busKeySource[b] = session.bus (b).strip.compKeySource.load (std::memory_order_relaxed);
+
+    // A compressor keyed from another strip waits for the key, which that
+    // strip's compressor has delayed, and every strip waits with it.
+    keyrouting::Routing keys;
+    keyrouting::resolve (keySource, frozenTrack, busKeySource, keys);
+    const int keyLatency = stripKeyLatency.load (std::memory_order_relaxed);
 
     int comp[Session::kNumTracks];
     const int deepest = pdc::computeCompensations (latency, comp, Session::kNumTracks);
     for (int t = 0; t < Session::kNumTracks; ++t)
+    {
         strips[(size_t) t]->setPdcCompensationSamples (comp[t]);
-    aggregatePdcLatencySamples.store (deepest, std::memory_order_relaxed);
+        const auto delays = keyrouting::delaysFor (keys, t, keyLatency);
+        strips[(size_t) t]->setKeyDelays (delays.compensation, delays.pre, delays.post);
+    }
+    aggregatePdcLatencySamples.store (deepest + keyrouting::extraLatency (keys, keyLatency),
+                                      std::memory_order_relaxed);
 
     // Aux-lane (send-effect) latency delays only the wet return. Master-stage
     // targets: dry mix waits for the deepest lane, each return for
@@ -1561,7 +1623,7 @@ void AudioEngine::applyMasterPdcTargetsNow() noexcept
     }
 }
 
-bool AudioEngine::freezePrepare (int trackIndex, juce::File& outFile, std::int64_t& lenSamples)
+bool AudioEngine::freezePrepare (int trackIndex, std::filesystem::path& outFile, std::int64_t& lenSamples)
 {
     lastFreezeError.clear();
     if (trackIndex < 0 || trackIndex >= Session::kNumTracks)
@@ -1592,20 +1654,24 @@ bool AudioEngine::freezePrepare (int trackIndex, juce::File& outFile, std::int64
     constexpr double kFreezeTailSeconds = 5.0;
     lenSamples = contentEnd + (std::int64_t) (sr * kFreezeTailSeconds);
 
-    auto audioDir = session.getAudioDirectory();
-    if (audioDir.createDirectory().failed())
+    const auto audioDir = std::filesystem::u8path (session.getAudioDirectory().getFullPathName().toStdString());
+    std::error_code made;
+    std::filesystem::create_directories (audioDir, made);
+    if (! std::filesystem::is_directory (audioDir, made))
         { lastFreezeError = "Could not create audio directory"; return false; }
     // Freeze WAVs live in a dedicated subdir so they can never overwrite (and later be
     // deleted by unfreezeTrack) a user file that happens to share the freeze name.
-    auto freezeDir = audioDir.getChildFile ("freeze");
-    if (freezeDir.createDirectory().failed())
+    const auto freezeDir = audioDir / "freeze";
+    std::filesystem::create_directories (freezeDir, made);
+    if (! std::filesystem::is_directory (freezeDir, made))
         { lastFreezeError = "Could not create freeze directory"; return false; }
-    outFile = freezeDir.getChildFile (
-        "freeze_track" + juce::String (trackIndex + 1).paddedLeft ('0', 2) + ".wav");
+    char name[32] {};
+    std::snprintf (name, sizeof name, "freeze_track%02d.wav", trackIndex + 1);
+    outFile = freezeDir / name;
     return true;
 }
 
-void AudioEngine::commitFreeze (int trackIndex, const juce::File& outFile, std::int64_t lenSamples)
+void AudioEngine::commitFreeze (int trackIndex, const std::filesystem::path& outFile, std::int64_t lenSamples)
 {
     if (trackIndex < 0 || trackIndex >= Session::kNumTracks)
         return;
@@ -1615,13 +1681,13 @@ void AudioEngine::commitFreeze (int trackIndex, const juce::File& outFile, std::
     // from timeline 0 at unity, no fades.
     auto& fr = track.frozenRegion;
     fr = AudioRegion {};
-    fr.file            = outFile;
+    fr.file            = juce::File (juce::String::fromUTF8 (outFile.u8string().c_str()));
     fr.timelineStart   = 0;
     fr.lengthInSamples = lenSamples;
     fr.sourceOffset    = 0;
     fr.numChannels     = 2;
     fr.gainDb          = 0.0f;
-    track.frozenAudioPath = outFile.getFullPathName();
+    track.frozenAudioPath = fr.file.getFullPathName();
 
     // A frozen track can't record (playback is the baked WAV), so it must not stay
     // record-armed - disarm via setTrackArmed so armedTrackCount stays consistent
@@ -1796,16 +1862,16 @@ void AudioEngine::reresolveTrackMidiFromSession()
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& track = session.track (t);
-        if (track.midiInputIdentifier.isNotEmpty())
+        if (! track.midiInputIdentifier.empty())
             track.midiInputIndex.store (
-                midiIn.resolveIndex (track.midiInputIdentifier.toStdString()),
+                midiIn.resolveIndex (track.midiInputIdentifier),
                 std::memory_order_relaxed);
         else if (track.midiInputIndex.load (std::memory_order_relaxed) >= (int) midiIn.getDevices().size())
             track.midiInputIndex.store (-1, std::memory_order_relaxed);
 
-        if (track.midiOutputIdentifier.isNotEmpty())
+        if (! track.midiOutputIdentifier.empty())
             track.midiOutputIndex.store (
-                midiOut.resolveIndex (track.midiOutputIdentifier.toStdString()),
+                midiOut.resolveIndex (track.midiOutputIdentifier),
                 std::memory_order_relaxed);
         else if (track.midiOutputIndex.load (std::memory_order_relaxed) >= (int) midiOut.getDevices().size())
             track.midiOutputIndex.store (-1, std::memory_order_relaxed);
@@ -4305,6 +4371,15 @@ void AudioEngine::consumePluginStateAfterLoad()
                              track.nativeAuStateBase64,
                              pluginManager);
 #endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+        migrateStandardVst3Slot (track.pluginDescriptor,
+                                 track.pluginLegacyDescriptionXml,
+                                 track.pluginStateBase64,
+                                 track.nativeVst3Path,
+                                 track.nativeVst3PluginId,
+                                 track.nativeVst3StateBase64,
+                                 pluginManager);
+#endif
 
         // Native CLAP insert (takes precedence over the JUCE plugin). load() needs the
         // sample rate: load directly when prepared (device running), else stash a
@@ -4697,6 +4772,15 @@ void AudioEngine::consumePluginStateAfterLoad()
                                  lane.nativeAuIdentifier[(size_t) s],
                                  lane.nativeAuStateBase64[(size_t) s],
                                  pluginManager);
+#endif
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+            migrateStandardVst3Slot (lane.pluginDescriptor[(size_t) s],
+                                     lane.pluginLegacyDescriptionXml[(size_t) s],
+                                     lane.pluginStateBase64[(size_t) s],
+                                     lane.nativeVst3Path[(size_t) s],
+                                     lane.nativeVst3PluginId[(size_t) s],
+                                     lane.nativeVst3StateBase64[(size_t) s],
+                                     pluginManager);
 #endif
 
             // Native CLAP slot (takes precedence over the JUCE plugin). load() needs
@@ -5390,6 +5474,7 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
 #else
     const int stripCompLatency = 0, busCompLatency = 0, masterCompLatency = 0;
 #endif
+    stripKeyLatency.store (stripCompLatency, std::memory_order_relaxed);
     stripCompStage.prepare (sr, stripCompLatency);
     busCompStage.prepare (sr, busCompLatency);
     masterCompStage.prepare (sr, masterCompLatency);
@@ -5481,6 +5566,7 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
     midiClockOutScratch.reserveBytes (dusk::kMidiBlockBytes);
     midiOutTrackScratch.reserveBytes (dusk::kMidiRoutingBlockBytes);
     silentInputScratch.assign ((size_t) bs, 0.0f);
+    keySilence.assign ((size_t) bs, 0.0f);
 
     for (auto& a : laneAccum)
     {
@@ -5821,20 +5907,39 @@ void AudioEngine::accumulateStrip (int t, float* mL, float* mR,
                                              job.frozen);
 }
 
-int AudioEngine::planStripLanes (int numSamples) noexcept
+void AudioEngine::resolveBlockKeys() noexcept
 {
-    numBusyStrips = 0;
+    int source[Session::kNumTracks];
+    bool frozen[Session::kNumTracks];
+    int busSource[Session::kNumBuses];
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        source[t] = session.track (t).strip.compKeySource.load (std::memory_order_relaxed);
+        frozen[t] = trackJobs[(size_t) t].frozen;
+    }
+    for (int b = 0; b < Session::kNumBuses; ++b)
+        busSource[b] = session.bus (b).strip.compKeySource.load (std::memory_order_relaxed);
+    keyrouting::resolve (source, frozen, busSource, blockKeys);
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        const int from = blockKeys.source[(size_t) t];
+        strips[(size_t) t]->setKeySource (from != keyrouting::kNone ? strips[(size_t) from] : nullptr);
+        strips[(size_t) t]->setKeyTapWanted (blockKeys.keysStrip[(size_t) t] || blockKeys.keysBus[(size_t) t]);
+    }
+}
+
+int AudioEngine::planStripLanes (int numSamples, bool fixed) noexcept
+{
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         const auto& job = trackJobs[(size_t) t];
-        const bool busy = ! job.hardwareInsert
+        stripHardware[(size_t) t] = job.hardwareInsert;
+        stripBusy[(size_t) t] = ! fixed && ! job.hardwareInsert
             && strips[(size_t) t]->willRunChain (job.monoIn, job.monoInR, job.isMidi,
                                                  numSamples, job.passes, job.frozen);
-        stripBusy[(size_t) t] = busy;
-        if (busy)
-            busyStrips[(size_t) numBusyStrips++] = t;
     }
-    return std::min (numBusyStrips, workerPool.laneCount());
+    return keyrouting::planLanes (blockKeys, stripHardware.data(), stripBusy.data(),
+                                  workerPool.laneCount(), fixed, lanePlan);
 }
 
 void AudioEngine::processStripLane (int lane) noexcept DUSK_RT_NONBLOCKING
@@ -5864,28 +5969,17 @@ void AudioEngine::processStripLane (int lane) noexcept DUSK_RT_NONBLOCKING
         aR[(size_t) a] = acc.auxR[(size_t) a].data();
     }
 
-    // Hardware-insert strips write the SHARED device-output buffer; a worker
-    // lane can't do that concurrently, so they're skipped here and summed on
-    // the audio thread after the reduce.
-    if (fixedLanes)
+    // The busy key groups split into one share per running lane, each group
+    // whole and in order, so a strip keyed from another runs after it on the
+    // same lane. The audio thread's lane takes the first share, and with it
+    // every group predicted not to run a chain, so one predicted wrongly
+    // still runs, inline. Groups with a hardware insert write the SHARED
+    // device-output buffer; a worker lane can't do that concurrently, so
+    // they're skipped here and run on the audio thread after the reduce.
+    keyrouting::forEachInLane (blockKeys, lanePlan, lane, lanes, [&] (int t)
     {
-        for (int t = dspLaneFirstTrack (lane, lanes); t < dspLaneFirstTrack (lane + 1, lanes); ++t)
-            if (! trackJobs[(size_t) t].hardwareInsert)
-                accumulateStrip (t, acc.mixL.data(), acc.mixR.data(), bL, bR, aL, aR, n);
-        return;
-    }
-
-    // The busy strips split into one share per running lane. The audio
-    // thread's lane takes the first share, and with it every strip predicted
-    // not to run its chain, so one predicted wrongly still runs, inline.
-    const bool onCaller = lane == lanes - 1;
-    const int share = onCaller ? 0 : lane + 1;
-    for (int i = numBusyStrips * share / plannedLanes; i < numBusyStrips * (share + 1) / plannedLanes; ++i)
-        accumulateStrip (busyStrips[(size_t) i], acc.mixL.data(), acc.mixR.data(), bL, bR, aL, aR, n);
-    if (onCaller)
-        for (int t = 0; t < Session::kNumTracks; ++t)
-            if (! stripBusy[(size_t) t] && ! trackJobs[(size_t) t].hardwareInsert)
-                accumulateStrip (t, acc.mixL.data(), acc.mixR.data(), bL, bR, aL, aR, n);
+        accumulateStrip (t, acc.mixL.data(), acc.mixR.data(), bL, bR, aL, aR, n);
+    });
 }
 
 void AudioEngine::reduceLaneAccum (int numSamples) noexcept
@@ -7399,12 +7493,19 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             // unconditionally; Touch pulls from the lane only while the
             // user is NOT grabbing that specific control; Off / Write
             // always pass the manual setpoint through. Per-control
-            // `touched` flags so a grab on the fader doesn't release pan.
+            // `touched` flags so a grab on the fader doesn't release pan;
+            // the fader's also counts a control surface's touch.
             auto routeContinuous = [&] (AutomationParam param,
                                           const std::atomic<float>& manual,
                                           const std::atomic<bool>* touched,
+                                          const std::atomic<bool>* surfaceTouched,
                                           std::atomic<float>& live)
             {
+                const auto held = [touched, surfaceTouched]
+                {
+                    return touched->load (std::memory_order_acquire)
+                        || (surfaceTouched != nullptr && surfaceTouched->load (std::memory_order_acquire));
+                };
                 // passOpen first: once it reads down, the acquire makes the
                 // splice the recorder published before lowering it visible.
                 const auto& lane = session.track (t).automationLanes[(size_t) param];
@@ -7412,7 +7513,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                        (amode == (int) AutomationMode::Read
                         || (amode == (int) AutomationMode::Touch
                             && touched != nullptr
-                            && ! touched->load (std::memory_order_acquire)))
+                            && ! held()))
                     && ! lane.passOpen.load (std::memory_order_acquire);
                 const auto& pts = lane.pointsForRead();
                 const float v = (readsLane && ! pts.empty())
@@ -7423,16 +7524,16 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
 
             routeContinuous (AutomationParam::FaderDb,
                               trackParams.faderDb, &trackParams.faderTouched,
-                              trackParams.liveFaderDb);
+                              &trackParams.surfaceFaderTouched, trackParams.liveFaderDb);
             routeContinuous (AutomationParam::Pan,
-                              trackParams.pan, &trackParams.panTouched,
+                              trackParams.pan, &trackParams.panTouched, nullptr,
                               trackParams.livePan);
             for (int i = 0; i < ChannelStripParams::kNumAuxSends; ++i)
             {
                 const auto param = (AutomationParam) ((int) AutomationParam::AuxSend1 + i);
                 routeContinuous (param,
                                   trackParams.auxSendDb[(size_t) i],
-                                  &trackParams.auxSendTouched[(size_t) i],
+                                  &trackParams.auxSendTouched[(size_t) i], nullptr,
                                   trackParams.liveAuxSendDb[(size_t) i]);
             }
 
@@ -8444,12 +8545,14 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // worker it holds; the others sleep through the block. With none or one,
     // the audio thread runs the block's strips itself and no worker wakes.
     // willRunChain only steers the plan: every strip runs exactly once either
-    // way, so a wrong guess costs time, not correctness.
+    // way, so a wrong guess costs time, not correctness. A strip whose
+    // compressor is keyed from another runs after it, on its lane.
+    resolveBlockKeys();
     int poolLanes = 0;
     if (workerPool.isActive())
     {
         fixedLanes = poolDispatchForced.load (std::memory_order_relaxed);
-        poolLanes = fixedLanes ? workerPool.laneCount() : planStripLanes (numSamples);
+        poolLanes = planStripLanes (numSamples, fixedLanes);
     }
 
     if (poolLanes >= 2)
@@ -8460,20 +8563,24 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         currentBlockSamples = numSamples;
         workerPool.runBlock (poolLanes - 1);
         reduceLaneAccum (numSamples);
-        // Hardware-insert strips were skipped in the lanes (processStripLane)
-        // because their send writes the shared device-output buffer; sum them
-        // here on the audio thread, where that write is single-threaded.
-        for (int t = 0; t < Session::kNumTracks; ++t)
-            if (trackJobs[(size_t) t].hardwareInsert)
-                accumulateStrip (t, mixL.data(), mixR.data(),
-                                 busLPtrs, busRPtrs, auxLanePtrsL, auxLanePtrsR, numSamples);
+        // Groups with a hardware insert were skipped in the lanes
+        // (processStripLane) because its send writes the shared device-output
+        // buffer; sum them here on the audio thread, where that write is
+        // single-threaded.
+        keyrouting::forEachHeld (blockKeys, lanePlan, [&] (int t)
+        {
+            accumulateStrip (t, mixL.data(), mixR.data(),
+                             busLPtrs, busRPtrs, auxLanePtrsL, auxLanePtrsR, numSamples);
+        });
     }
     else
     {
         lastPoolLanes.store (0, std::memory_order_relaxed);
-        for (int t = 0; t < Session::kNumTracks; ++t)
+        keyrouting::forEachInOrder (blockKeys, [&] (int t)
+        {
             accumulateStrip (t, mixL.data(), mixR.data(),
                              busLPtrs, busRPtrs, auxLanePtrsL, auxLanePtrsR, numSamples);
+        });
     }
 
     perfLap (PerfSections::kStrips);
@@ -8712,6 +8819,27 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             continue;
         }
 
+        // A bus keyed from a track reads that strip's key in time with the
+        // strips' outputs, or silence when the strip published none.
+        const float* keyL = nullptr;
+        const float* keyR = nullptr;
+        bool keySounds = false;
+        if (const int from = blockKeys.busSource[(size_t) a]; from != keyrouting::kNone)
+        {
+            const auto& keyStrip = *strips[(size_t) from];
+            const bool published = keyStrip.keyTapSamples() == numSamples
+                                && keyStrip.busKeyTapL() != nullptr;
+            keyL = published ? keyStrip.busKeyTapL() : keySilence.data();
+            keyR = published ? keyStrip.busKeyTapR() : keySilence.data();
+            if (published && params.compEnabled.load (std::memory_order_relaxed))
+            {
+                const auto kL = findSignedMinMax (keyL, numSamples);
+                const auto kR = findSignedMinMax (keyR, numSamples);
+                keySounds = std::max ({ std::abs (kL.min), std::abs (kL.max),
+                                        std::abs (kR.min), std::abs (kR.max) }) > 1e-6f;
+            }
+        }
+
         // Let held DSP output drain before sleeping an input-silent subgroup.
         {
             const auto rngL = findSignedMinMax (busL[(size_t) a].data(), numSamples);
@@ -8719,7 +8847,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             const float peak = std::max (
                 std::max (std::abs (rngL.min), std::abs (rngL.max)),
                 std::max (std::abs (rngR.min), std::abs (rngR.max)));
-            if (peak <= 1e-6f && ! busStrips[(size_t) a].hasPendingDrain())
+            if (peak <= 1e-6f && ! keySounds && ! busStrips[(size_t) a].hasPendingDrain())
             {
                 // Bus pass is being skipped (no audio routed). Reset the
                 // post-bus meter to silence so the UI doesn't keep showing
@@ -8737,7 +8865,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
 
         busStrips[(size_t) a].processInPlace (busL[(size_t) a].data(),
                                               busR[(size_t) a].data(),
-                                              numSamples);
+                                              numSamples, keyL, keyR);
         auto* capBusL = stemBusCapL[(size_t) a].load (std::memory_order_acquire);
         auto* capBusR = stemBusCapR[(size_t) a].load (std::memory_order_relaxed);
         if (capBusL != nullptr && capBusR != nullptr)
@@ -8837,7 +8965,8 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         auto& mparams = session.master();
         const int amode = mparams.automationMode.load (std::memory_order_acquire);
         const auto& lane = mparams.automationLanes[(size_t) AutomationParam::FaderDb];
-        const bool touched = mparams.faderTouched.load (std::memory_order_acquire);
+        const bool touched = mparams.faderTouched.load (std::memory_order_acquire)
+                          || mparams.surfaceFaderTouched.load (std::memory_order_acquire);
         const bool readsLane = (amode == (int) AutomationMode::Read
                                 || (amode == (int) AutomationMode::Touch && ! touched))
                              && ! lane.passOpen.load (std::memory_order_acquire);

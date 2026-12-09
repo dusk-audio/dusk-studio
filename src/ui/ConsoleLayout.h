@@ -10,19 +10,22 @@ namespace duskstudio::consolelayout
 {
 constexpr int kMinChannelWidth       = 154;
 constexpr int kMinBusWidth           = 172;
-constexpr int kMinMasterWidth        = 210;
+constexpr int kMinMasterWidth        = kMinBusWidth;
 constexpr int kEightUpChannelWidth   = 116;
+// A channel strip narrower than this shows its compact face.
+constexpr int kFullFaceChannelWidth  = 110;
 constexpr int kEightUpThresholdWidth = 1902;
 constexpr int kEightUpChannelCount   = SessionLayout::kBankSize;
 constexpr int kRefChannelWidth       = 188;
 constexpr int kRefBusWidth           = 192;
-constexpr int kRefMasterWidth        = 260;
+constexpr int kRefMasterWidth        = kRefBusWidth;
 constexpr int kStripGap              = 4;
 constexpr int kSectionGap            = 12;
 constexpr int kComponentInset        = 6;
 constexpr int kOuterPadding          = kComponentInset * 2;
 constexpr int kMainPadding           = 8;
 constexpr int kMaxScreenPages        = 8;
+constexpr int kNumOutputStrips       = SessionLayout::kNumBuses + 1;
 constexpr int kMinStride = (SessionLayout::kNumTracks + kMaxScreenPages - 1)
                          / kMaxScreenPages;
 constexpr int kMinPageButtonWidth = 32;
@@ -42,14 +45,13 @@ struct ChannelFit
 
 constexpr int rightColumnWidth() noexcept
 {
-    return SessionLayout::kNumBuses * kMinBusWidth
+    return kNumOutputStrips * kMinBusWidth
          + (SessionLayout::kNumBuses - 1) * kStripGap
-         + kSectionGap * 2
-         + kMinMasterWidth;
+         + kSectionGap * 2;
 }
 
 static_assert (kEightUpThresholdWidth
-               == kEightUpChannelCount * kEightUpChannelWidth
+               >= kEightUpChannelCount * kEightUpChannelWidth
                 + (kEightUpChannelCount - 1) * kStripGap
                 + rightColumnWidth()
                 + kOuterPadding);
@@ -148,8 +150,7 @@ inline int channelsThatFitForWidth (int componentWidth) noexcept
 inline ChannelFit channelFitForWidth (int componentWidth) noexcept
 {
     const int channels = channelsThatFitForWidth (componentWidth);
-    // At 2206 px the comfortable eight-strip floor becomes available and
-    // supersedes EightUp; below that, 1902..2205 px uses the 116 px tier.
+    // The comfortable eight-strip floor supersedes the EightUp density.
     const bool eightUp = componentWidth >= kEightUpThresholdWidth
                       && channels == kEightUpChannelCount
                       && componentWidth < fullFloorContentWidthForStride (kEightUpChannelCount);
@@ -216,8 +217,7 @@ inline StripGeometry makeStripGeometry (int componentWidth,
     const int initialGapWidth = fixedGapCount * g.stripGap + 2 * g.sectionGap;
     const int availableForStrips = std::max (0, areaWidth - initialGapWidth);
     const int refTotal = g.budgetedChannels * kRefChannelWidth
-                       + SessionLayout::kNumBuses * kRefBusWidth
-                       + kRefMasterWidth;
+                       + kNumOutputStrips * kRefBusWidth;
     const double scale = refTotal > 0
                        ? std::min (1.0, static_cast<double> (availableForStrips)
                                        / static_cast<double> (refTotal))
@@ -229,14 +229,11 @@ inline StripGeometry makeStripGeometry (int componentWidth,
                                static_cast<int> (std::lround (kRefChannelWidth * scale)));
     g.busWidth = std::max (kMinBusWidth,
                            static_cast<int> (std::lround (kRefBusWidth * scale)));
-    g.masterWidth = std::max (kMinMasterWidth,
-                              static_cast<int> (std::lround (kRefMasterWidth * scale)));
 
     const auto totalWidth = [&]
     {
         return g.budgetedChannels * g.channelWidth
-             + SessionLayout::kNumBuses * g.busWidth
-             + g.masterWidth
+             + kNumOutputStrips * g.busWidth
              + fixedGapCount * g.stripGap
              + 2 * g.sectionGap;
     };
@@ -251,20 +248,18 @@ inline StripGeometry makeStripGeometry (int componentWidth,
 
     // Normal fit: retain all control-size floors.
     reduceRepeated (g.channelWidth, g.budgetedChannels, channelFloor);
-    reduceRepeated (g.busWidth, SessionLayout::kNumBuses, kMinBusWidth);
-    reduceRepeated (g.masterWidth, 1, kMinMasterWidth);
+    reduceRepeated (g.busWidth, kNumOutputStrips, kMinBusWidth);
 
     // Defensive fit for native or scripted resizes that bypass the window
     // constraint. Compact mode engages when the channel falls below its normal
     // floor; preserving separation is more important than clipping controls.
     reduceRepeated (g.channelWidth, g.budgetedChannels, 1);
-    reduceRepeated (g.busWidth, SessionLayout::kNumBuses, 1);
-    reduceRepeated (g.masterWidth, 1, 1);
+    reduceRepeated (g.busWidth, kNumOutputStrips, 1);
     reduceRepeated (g.sectionGap, 2, 0);
     reduceRepeated (g.stripGap, fixedGapCount, 0);
     reduceRepeated (g.channelWidth, g.budgetedChannels, 0);
-    reduceRepeated (g.busWidth, SessionLayout::kNumBuses, 0);
-    reduceRepeated (g.masterWidth, 1, 0);
+    reduceRepeated (g.busWidth, kNumOutputStrips, 0);
+    g.masterWidth = g.busWidth;
 
     const int busColumnWidth = SessionLayout::kNumBuses * g.busWidth
                              + (SessionLayout::kNumBuses - 1) * g.stripGap;

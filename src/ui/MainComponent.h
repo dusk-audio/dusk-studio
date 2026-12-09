@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -437,7 +438,14 @@ private:
     // Every dialog opens via DuskFileBrowser (in-window EmbeddedModal)
     // which owns its own lifetime - no caller-side keep-alive. Standalone
     // juce::FileChooser had X11/Wayland positioning + stacking issues.
+    // The MASTERING page's place in the window. Declared before the page, whose
+    // windows reach it through their callbacks, so it goes after them.
+    std::unique_ptr<class MasteringPageHost> masteringHost;
     std::unique_ptr<class MasteringView> masteringView;
+    struct MasteringShell makeMasteringShell();
+    // x, y, width and height of the page in this component; zero while it has none.
+    std::array<int, 4> masteringPageArea() const;
+    bool masteringPageShowing() const;
     std::unique_ptr<class AuxView>       auxView;
 
    #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -460,6 +468,7 @@ private:
     EmbeddedModal midiBindingsModal;
     EmbeddedModal selfTestModal;
     EmbeddedModal mixdownModal;
+    EmbeddedModal masterExportModal;
     EmbeddedModal bounceModal;
     EmbeddedModal quitModal;
     // Replaces juce::AlertWindow so styling matches the rest of the app.

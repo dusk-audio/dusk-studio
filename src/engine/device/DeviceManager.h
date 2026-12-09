@@ -4,6 +4,7 @@
 #include "IODevice.h"
 #include "IODeviceType.h"
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
@@ -116,6 +117,7 @@ public:
     // pointer - each subscriber passes `this` and removes by the same identity.
     void addChangeListener (void* owner, std::function<void()> onChange);
     void removeChangeListener (void* owner);
+    std::size_t changeListenerCount() const;
     // Force-fire every listener (the dusk replacement for a manual JUCE
     // sendChangeMessage()) - used after a rescan where the backend's own diff
     // check may swallow the notification.

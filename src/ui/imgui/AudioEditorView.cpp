@@ -770,6 +770,76 @@ public:
         finishFrame();
     }
 
+    // The view's own state is in it too: a frame that moves the view (a fit, a chased
+    // playhead, a selection found again) leaves a stamp other than the one it was drawn
+    // from, so the next frame settles the view without waiting for the safety frame.
+    std::optional<std::uint64_t> liveStamp() override
+    {
+        // The promote waits out the double-click time on Dear ImGui's clock.
+        if (pendingPromoteTake != 0)
+            return std::nullopt;
+        StampHash hash;
+        hash.add (trackIdx).add (regionIdx).add (available.x).add (available.y).add (chase).add (pixelsPerSample)
+            .add (scrollSamples).add (anchorStart).add (anchorLength).add (viewWidth).add (cursorSample())
+            .add (rangeActive).add (rangeStartSample).add (rangeEndSample).add (laneScroll).add (laneShare)
+            .add (revealPending).add (revealTake).add (drag).add (snapGuide).add (editing).add (confirmingDelete)
+            .add (renamingTake).add (automationParam).add (additional.size());
+        for (const int index : additional)
+            hash.add (index);
+        const bool noticeUp = noticeShowing();
+        hash.add (noticeUp);
+        if (noticeUp)
+            hash.add (notice);
+
+        if (trackIdx >= 0 && trackIdx < Session::kNumTracks)
+        {
+            const auto& track = session.track (trackIdx);
+            hash.add (track.name).add (track.colour).add (track.frozen.load (std::memory_order_relaxed));
+            for (const auto& r : track.regions)
+                hash.add (r.filePath().u8string()).add (r.timelineStart).add (r.lengthInSamples).add (r.sourceOffset)
+                    .add (r.numChannels).add (r.fadeInSamples).add (r.fadeOutSamples).add (r.fadeInShape)
+                    .add (r.fadeOutShape).add (r.gainDb).add (r.customArgb()).add (r.labelUtf8()).add (r.muted)
+                    .add (r.locked).add (r.takeId).add (r.reversedFrom.has_value());
+            for (const auto& take : track.takes)
+                hash.add (take.id).add (take.name).add (take.filePath().u8string()).add (take.timelineStart)
+                    .add (take.lengthInSamples).add (take.sourceOffset).add (take.numChannels);
+            if (automationEntry() != nullptr)
+            {
+                const auto [first, last] = shownAutomationRange();
+                for (auto point = first; point != last; ++point)
+                    hash.add (point->timeSamples).add (point->value);
+            }
+        }
+
+        hash.add (session.takeAudition.trackIdx).add (session.takeAudition.takeId).add (session.editMode)
+            .add (session.audioEditorSnap).add (session.snapResolution)
+            .add (session.timeDisplayMode.load (std::memory_order_relaxed))
+            .add (session.beatsPerBar.load (std::memory_order_relaxed)).add (tempo());
+        for (const auto& point : session.tempoMap.points())
+            hash.add (point.timelineSamples).add (point.bpm);
+
+        // The playhead at the pixel its line is drawn on, so a rolling transport draws
+        // a frame only when the line moves.
+        auto& undo = engine.getUndoManager();
+        const auto& transport = engine.getTransport();
+        const float playhead = playheadX();
+        hash.add (undo.canUndo()).add (undo.canRedo()).add (engine.getTimelineSampleRate())
+            .add (transport.isLoopEnabled()).add (transport.getLoopStart()).add (transport.getLoopEnd())
+            .add (transport.isPunchEnabled()).add (transport.getPunchIn()).add (transport.getPunchOut())
+            .add (playhead < 0.0f ? -1.0f : std::floor (playhead)).add (playheadToChase());
+
+        // The waveforms the last frame drew, which their workers fill in later.
+        for (const auto& source : sources)
+        {
+            if (source->lastUsed != frame)
+                continue;
+            const auto snapshot = source->source->snapshot();
+            hash.add (source.get()).add (snapshot.state).add (snapshot.detailState).add (snapshot.peaks.get())
+                .add (snapshot.details.get()).add (snapshot.info ? snapshot.info->sampleRate : 0.0);
+        }
+        return hash.value;
+    }
+
 private:
     Session& session;
     AudioEngine& engine;
@@ -2331,15 +2401,21 @@ private:
             0, std::max<std::int64_t> (0, anchorLength - 1));
     }
 
+    bool playheadToChase() const
+    {
+        const auto& transport = engine.getTransport();
+        if (! chase || ! transport.isPlaying() || pixelsPerSample <= 0.0f || anchorLength <= 0)
+            return false;
+        const auto rel = transport.getPlayhead() - anchorStart;
+        return rel >= 0 && rel < anchorLength && playheadX() < 0.0f;
+    }
+
     // Keeps a playing playhead in view by jumping it to the left quarter once it leaves.
     void followPlayhead()
     {
-        auto& transport = engine.getTransport();
-        if (! chase || ! transport.isPlaying() || pixelsPerSample <= 0.0f || anchorLength <= 0)
+        if (! playheadToChase())
             return;
-        const auto rel = transport.getPlayhead() - anchorStart;
-        if (rel < 0 || rel >= anchorLength || playheadX() >= 0.0f)
-            return;
+        const auto rel = engine.getTransport().getPlayhead() - anchorStart;
         scrollSamples = std::clamp<std::int64_t> (rel - viewSamples() / 4, 0, maxScroll());
     }
 
@@ -3381,8 +3457,8 @@ private:
             const auto nameBox = inner.takeLeft (std::min (ctx.s (130.0f), inner.width() * 0.5f))
                                      .reduced (ctx.s (8.0f), ctx.s (2.0f));
             nameGlyphs.add (nameFace (*ctx.fonts), clippedName (ctx, nameBox, nameFace (*ctx.fonts), 12.5f,
-                                                                dw::brighter (argb (track.colourArgb()), 0.3f),
-                                                                track.nameUtf8()));
+                                                                dw::brighter (argb (track.colour), 0.3f),
+                                                                track.name));
 
             // Read again: the buttons above may have split or undone the region.
             const auto titleBox = inner.reduced (ctx.s (8.0f), ctx.s (2.0f));
@@ -4506,6 +4582,19 @@ private:
         ImGui::EndPopup();
     }
 
+    // The points in view and one either side of them.
+    std::pair<std::vector<AutomationPoint>::const_iterator, std::vector<AutomationPoint>::const_iterator>
+    shownAutomationRange() const
+    {
+        const auto& points = shownAutomationPoints();
+        const auto byTime = [] (const AutomationPoint& point, std::int64_t t) { return point.timeSamples < t; };
+        auto first = std::lower_bound (points.begin(), points.end(), timelineForX (layout.wave.x0), byTime);
+        auto last = std::lower_bound (first, points.end(), timelineForX (layout.wave.x1), byTime);
+        if (first != points.begin()) --first;
+        if (last != points.end()) ++last;
+        return { first, last };
+    }
+
     // The lane over the waveform: its name, the points joined as the engine plays
     // them - held for Mute and Solo, ramped otherwise - and a dot on each point. Only
     // the points around the view are drawn, which a long Write pass needs.
@@ -4521,19 +4610,13 @@ private:
         dw::text (ctx, ctx.fonts->value, ctx.s (11.0f), ImVec2 (layout.wave.x0 + ctx.s (20.0f), layout.wave.y0 + ctx.s (2.0f)),
                   layout.wave.width() - ctx.s (26.0f), argb (entry->colour, 0.85f), header.c_str(), dw::Align::left);
 
-        const auto& points = shownAutomationPoints();
-        if (points.empty())
+        if (shownAutomationPoints().empty())
         {
             hline (dl, lanes.at (0.0f, 0.5f).y, lanes.x0, lanes.x1, argb (entry->colour, 0.25f), ctx.s (1.0f));
             return;
         }
 
-        const auto byTime = [] (const AutomationPoint& point, std::int64_t t) { return point.timeSamples < t; };
-        auto first = std::lower_bound (points.begin(), points.end(), timelineForX (layout.wave.x0), byTime);
-        auto last = std::lower_bound (first, points.end(), timelineForX (layout.wave.x1), byTime);
-        if (first != points.begin()) --first;
-        if (last != points.end()) ++last;
-
+        const auto [first, last] = shownAutomationRange();
         const bool stepped = ! isContinuousParam (entry->param);
         std::vector<ImVec2> line;
         line.reserve (static_cast<std::size_t> (std::distance (first, last)) * (stepped ? 2u : 1u));

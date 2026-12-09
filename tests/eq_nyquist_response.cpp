@@ -2,6 +2,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "dsp/ChannelStrip.h"
+#include "session/ChannelDigitalControls.h"
+#include "ui/ChannelEqResponse.h"
 
 #include <FourKEQDSP.hpp>
 
@@ -9,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -35,6 +38,9 @@ struct Boost
     float frequency = 0.0f;
     float hpf = 0.0f, lpf = 0.0f; // switched in when set
     bool black = false;
+    bool digital = false, enabled = true;
+    bool outerBell = false;
+    int disabledBand = -1;
 };
 
 // A strip's settings for boost: by default the band under test is boosted
@@ -44,7 +50,8 @@ struct Boost
 void setUp (duskstudio::ChannelStripParams& params, const Boost& boost)
 {
     using duskstudio::ChannelStripParams;
-    params.eqEnabled.store (true);
+    params.eqEnabled.store (boost.enabled);
+    params.eqDigitalMode.store (boost.digital);
     const auto gain = [&boost] (Band band) { return boost.band == band ? boost.gainDb : 0.0f; };
     const auto freq = [&boost] (Band band, float fallback)
     {
@@ -52,17 +59,21 @@ void setUp (duskstudio::ChannelStripParams& params, const Boost& boost)
     };
     params.lfGainDb.store (gain (Band::Low));
     params.lfFreq.store (freq (Band::Low, 100.0f));
+    params.eqLfBell.store (boost.band == Band::Low && boost.outerBell);
     params.lmGainDb.store (gain (Band::LowMid));
     params.lmFreq.store (freq (Band::LowMid, 600.0f));
     params.hmGainDb.store (gain (Band::HighMid));
     params.hmFreq.store (freq (Band::HighMid, ChannelStripParams::kHmFreqMax));
     params.hfGainDb.store (gain (Band::High));
     params.hfFreq.store (freq (Band::High, 16000.0f));
+    params.eqHfBell.store (boost.band == Band::High && boost.outerBell);
     params.hpfEnabled.store (boost.hpf > 0.0f);
     params.hpfFreq.store (boost.hpf > 0.0f ? boost.hpf : ChannelStripParams::kHpfOffHz);
     params.lpfEnabled.store (boost.lpf > 0.0f);
     params.lpfFreq.store (boost.lpf > 0.0f ? boost.lpf : ChannelStripParams::kLpfOffHz);
     params.eqBlackMode.store (boost.black);
+    if (boost.disabledBand >= 0)
+        params.digitalEq.values[static_cast<std::size_t> (mqidx::enabled (boost.disabledBand))].store (0.0f);
 }
 
 int toneLength (double sampleRate)
@@ -97,7 +108,7 @@ double gainDb (const std::vector<float>& in, const std::vector<float>& out, doub
 }
 
 // Steady-state gain of a mono strip at its default fader and pan.
-double stripGainDb (double sampleRate, int oversampling, Boost boost, float frequency)
+double stripGainDb (double sampleRate, int oversampling, Boost boost, float frequency, bool stereo = false)
 {
     using duskstudio::ChannelStrip;
     duskstudio::ChannelStripParams params;
@@ -122,7 +133,8 @@ double stripGainDb (double sampleRate, int oversampling, Boost boost, float freq
     {
         masterL.fill (0.0f);
         masterR.fill (0.0f);
-        strip->processAndAccumulate (in.data() + offset, nullptr, midi, false,
+        const auto* input = in.data() + offset;
+        strip->processAndAccumulate (input, stereo ? input : nullptr, midi, false,
                                      masterL.data(), masterR.data(),
                                      busLPtrs, busRPtrs, auxLPtrs, auxRPtrs, kBlock, true);
         std::copy (masterL.begin(), masterL.end(), out.begin() + offset);
@@ -177,6 +189,110 @@ double boostDb (double sampleRate, int oversampling, Band band, float frequency)
     return boostDb (sampleRate, oversampling, Boost { band }, frequency);
 }
 } // namespace
+
+TEST_CASE ("Channel Digital EQ renders its Multi-Q 2 filter response", "[dsp][eq]")
+{
+    using duskstudio::ChannelDigitalEq;
+    static constexpr double rate = 48000.0;
+
+    Boost settings { Band::LowMid, 12.0f, 1000.0f, 120.0f, 9000.0f };
+    settings.digital = true;
+    Boost bypass = settings;
+    bypass.enabled = false;
+    Boost flat;
+    flat.digital = true;
+
+    duskstudio::ChannelStripParams params;
+    setUp (params, settings);
+    const auto snapshot = ChannelDigitalEq::settingsFor (params);
+    const auto nativeCurve = ChannelDigitalEq::design (snapshot, rate);
+    CHECK_THAT (nativeCurve.bandDbAt (2, 1000.0f), WithinAbs (12.0f, 0.001f));
+    CHECK_THAT (nativeCurve.bandDbAt (0, 120.0f), WithinAbs (-3.0f, 0.05f));
+    CHECK_THAT (nativeCurve.bandDbAt (7, 9000.0f), WithinAbs (-3.0f, 0.05f));
+
+    for (const auto factor : { 1, 2, 4 })
+    {
+        const auto curve = ChannelDigitalEq::design (snapshot, rate * factor);
+        for (const bool stereo : { false, true })
+            for (const auto frequency : { 60.0f, 1000.0f, 12000.0f })
+            {
+                CAPTURE (factor, stereo, frequency);
+                const auto baseline = stripGainDb (rate, factor, flat, frequency, stereo);
+                CHECK_THAT (stripGainDb (rate, factor, settings, frequency, stereo) - baseline,
+                            WithinAbs (curve.dbAt (frequency), 0.08));
+                CHECK_THAT (stripGainDb (rate, factor, bypass, frequency, stereo), WithinAbs (baseline, 1.0e-7));
+            }
+    }
+
+    namespace controls = duskstudio::channelDigitalControls;
+    ChannelDigitalEq digital;
+    digital.prepare (rate, kBlock);
+    const auto renderDigital = [&] (float frequency, bool enabled)
+    {
+        digital.apply (params, enabled);
+        digital.reset();
+        const auto in = tone (rate, frequency);
+        auto out = in;
+        auto right = in;
+        for (std::size_t offset = 0; offset < out.size(); offset += kBlock)
+            digital.process (out.data() + offset, right.data() + offset, kBlock);
+        return gainDb (in, out, rate, frequency);
+    };
+
+    setUp (params, flat);
+    for (const int hidden : { 3, 5 })
+    {
+        CHECK_FALSE (controls::edit (params, mqidx::enabled (hidden), 1.0f));
+        params.digitalEq.values[static_cast<std::size_t> (mqidx::enabled (hidden))].store (1.0f);
+        params.digitalEq.values[static_cast<std::size_t> (mqidx::gain (hidden))].store (24.0f);
+    }
+    CHECK_THAT (renderDigital (500.0f, true), WithinAbs (0.0f, 0.002f));
+    CHECK_THAT (renderDigital (2000.0f, true), WithinAbs (0.0f, 0.002f));
+
+    REQUIRE (controls::edit (params, kParamMasterGain, 6.0f));
+    CHECK_THAT (renderDigital (1000.0f, true), WithinAbs (6.0f, 0.002f));
+    CHECK_THAT (renderDigital (1000.0f, false), WithinAbs (0.0f, 0.002f));
+    params.digitalEq.reset();
+
+    Boost shared { Band::LowMid, 12.0f, 1000.0f };
+    shared.digital = true;
+    setUp (params, shared);
+    CHECK_THAT (renderDigital (1000.0f, true), WithinAbs (12.0f, 0.01f));
+    REQUIRE (controls::edit (params, mqidx::enabled (2), 0.0f));
+    CHECK_THAT (renderDigital (1000.0f, true), WithinAbs (0.0f, 0.002f));
+    CHECK_THAT (params.lmGainDb.load(), WithinAbs (12.0f, 0.0f));
+    shared.digital = false;
+    shared.disabledBand = 2;
+    CHECK_THAT (stripGainDb (rate, 1, shared, 1000.0f, true),
+                WithinAbs (stripGainDb (rate, 1, {}, 1000.0f, true), 1e-7));
+
+    // At 192 kHz with 4x oversampling, the donor's float coefficients for
+    // this LF shelf can round one pole outside the unit circle.
+    static constexpr double highRate = 192000.0 * 4.0;
+    digital.prepare (highRate);
+    ChannelDigitalEq::Settings lowShelf;
+    lowShelf.freq[1] = 30.0f;
+    lowShelf.gain[0] = 13.7f;
+    digital.setSettings (lowShelf);
+    digital.reset();
+    std::array<float, kBlock> tail {};
+    tail[0] = 0.01f;
+    float peak = 0.0f;
+    for (int block = 0; block < 1024; ++block)
+    {
+        digital.process (tail.data(), nullptr, kBlock);
+        for (const float value : tail)
+            peak = std::max (peak, std::abs (value));
+        tail.fill (0.0f);
+    }
+    CHECK (peak < 0.02f);
+
+    digital.setSettings ({});
+    digital.reset();
+    tail[0] = std::numeric_limits<float>::quiet_NaN();
+    digital.process (tail.data(), nullptr, kBlock);
+    CHECK_THAT (tail[0], WithinAbs (0.0f, 0.0f));
+}
 
 TEST_CASE ("Channel EQ at 2x oversampling holds the HM bell's 4x curve up to 20 kHz", "[dsp][eq]")
 {
@@ -266,19 +382,54 @@ TEST_CASE ("Channel EQ centres a bell where the dial law plays its marking", "[d
 {
     using duskstudio::ChannelStripParams;
     using EQ = duskaudio::FourKEQDSP;
-    for (const Boost boost : { Boost { Band::LowMid, EQ::kEqReferenceGainDb, 600.0f },
-                               Boost { Band::HighMid, EQ::kEqReferenceGainDb, ChannelStripParams::kHmFreqMax } })
+    SECTION ("The two mid bands are centred on the calibrated dial")
     {
-        const auto core = boost.band == Band::LowMid ? EQ::Band::LM : EQ::Band::HM;
-        const float played = EQ::calibratedEqFrequency (boost.frequency, boost.gainDb, core, false, true);
-        CAPTURE (boost.frequency, played);
-        const double centre = boostDb (48000.0, 1, boost, played);
-        const double below  = boostDb (48000.0, 1, boost, played / 1.41421356f);
-        const double above  = boostDb (48000.0, 1, boost, played * 1.41421356f);
-        CHECK (centre > 3.0);
-        CHECK (centre > below);
-        CHECK (centre > above);
-        CHECK_THAT (below, WithinAbs (above, 0.3));
+        for (const Boost boost : { Boost { Band::LowMid, EQ::kEqReferenceGainDb, 600.0f },
+                                   Boost { Band::HighMid, EQ::kEqReferenceGainDb, ChannelStripParams::kHmFreqMax } })
+        {
+            const auto core = boost.band == Band::LowMid ? EQ::Band::LM : EQ::Band::HM;
+            const float played = EQ::calibratedEqFrequency (boost.frequency, boost.gainDb, core, false, true);
+            CAPTURE (boost.frequency, played);
+            const double centre = boostDb (48000.0, 1, boost, played);
+            const double below  = boostDb (48000.0, 1, boost, played / 1.41421356f);
+            const double above  = boostDb (48000.0, 1, boost, played * 1.41421356f);
+            CHECK (centre > 3.0);
+            CHECK (centre > below);
+            CHECK (centre > above);
+            CHECK_THAT (below, WithinAbs (above, 0.3));
+        }
+    }
+
+    SECTION ("LF and HF switch from shelf to bell in the audio and strip graph")
+    {
+        using duskstudio::ChannelEqResponse;
+        using Mode = ChannelStripParams::EqMode;
+        static constexpr double rate = 48000.0;
+        for (const auto mode : { Mode::EType, Mode::GType, Mode::Digital })
+            for (const bool high : { false, true })
+            {
+                CAPTURE (mode, high);
+                const std::size_t point = high ? ChannelEqResponse::kPointCount - 1 : 0;
+                const float frequency = ChannelEqResponse::frequencyAt (point);
+                Boost shelf { high ? Band::High : Band::Low, 12.0f, high ? 3000.0f : 400.0f };
+                shelf.black = mode == Mode::GType;
+                shelf.digital = mode == Mode::Digital;
+                Boost bell = shelf;
+                bell.outerBell = true;
+
+                ChannelStripParams params;
+                ChannelEqResponse response;
+                setUp (params, shelf);
+                REQUIRE (response.update (params, rate));
+                const double shelfResponse = response.total()[point];
+                setUp (params, bell);
+                REQUIRE (response.update (params, rate));
+                const double graphDifference = shelfResponse - response.total()[point];
+                const double audioDifference = stripGainDb (rate, 1, shelf, frequency)
+                                             - stripGainDb (rate, 1, bell, frequency);
+                CHECK (graphDifference > 4.0);
+                CHECK_THAT (audioDifference, WithinAbs (graphDifference, 0.2));
+            }
     }
 }
 

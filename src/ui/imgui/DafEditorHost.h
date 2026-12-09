@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace duskstudio::imgui
 {
@@ -55,6 +56,7 @@ public:
         std::function<float (int index)> paramValue;
         std::function<void (int index, float value)> setParam;
         std::function<void (int index)> noteTouched;
+        bool reflectConformedEdits = false;
     };
 
     struct Callbacks
@@ -118,6 +120,15 @@ public:
     // gesture start, edit and gesture end, as a drag in the editor would. False
     // while no editor is open.
     bool editForScenario (int index, float value);
+
+    // Frames the open editor has completed; zero while none is open, and always
+    // zero on a backend that does not count them.
+    std::uint64_t completedFramesForScenario() const noexcept;
+
+    // The host with this log tag whose editor is open; null when none is.
+    static const DafEditorHost* openForScenario (const std::string& logTag) noexcept;
+    // The log tags of the hosts whose editor is still being torn down after a close.
+    static std::vector<std::string> closingForScenario();
 
     // The value the open editor was last handed, or taken from it, for that
     // parameter. Empty while no editor is open or before its first push.

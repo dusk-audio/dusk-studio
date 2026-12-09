@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 #include "AtomicSnapshot.h"
+#include "ChannelDigitalEqState.h"
 #include "CompParams.h"
 #include "MidiEvents.h"
 #include "MidiPlayback.h"
@@ -289,7 +290,9 @@ struct ChannelStripParams
     };
     std::array<std::atomic<bool>, kNumAuxSends> auxSendPreFader {};
 
-    // 4K-style EQ: HPF + 4-band parametric + LPF + Brown/Black mode.
+    // HPF + four shared bands + LPF. Digital plays frequency markings
+    // directly in Hz. The E- and G-type modes use the
+    // 4K console dial law.
     // A filter's frequency is the Hz it plays, its -3 dB point. A band's is
     // the console's frequency marking, the number 4K EQ 2's knob reads, which
     // the core plays through its measured dial law, as the plug-in does: the
@@ -304,6 +307,7 @@ struct ChannelStripParams
     std::atomic<float> lpfFreq    { 20000.0f };
     std::atomic<float> lfGainDb   { 0.0f };
     std::atomic<float> lfFreq     { kLfFreqDefault };
+    std::atomic<bool>  eqLfBell   { false };
     std::atomic<float> lmGainDb   { 0.0f };
     std::atomic<float> lmFreq     { kLmFreqDefault };
     std::atomic<float> lmQ        { 0.7f };
@@ -312,9 +316,31 @@ struct ChannelStripParams
     std::atomic<float> hmQ        { 0.7f };
     std::atomic<float> hfGainDb   { 0.0f };
     std::atomic<float> hfFreq     { kHfFreqDefault };
-    std::atomic<bool>  eqBlackMode { false };  // false = Brown (E-series), true = Black (G-series)
+    std::atomic<bool>  eqHfBell   { false };
+
+    ChannelDigitalEqState digitalEq;
+
+    // Keep the last analog voicing while Digital is selected so that a
+    // legacy filter dial can resume in the voicing it was saved with.
+    std::atomic<bool>  eqBlackMode { false };
+    std::atomic<bool>  eqDigitalMode { false };
     // Auto-arms on first knob adjustment.
     std::atomic<bool>  eqEnabled   { false };
+
+    enum class EqMode { EType, GType, Digital };
+
+    EqMode eqMode() const noexcept
+    {
+        if (eqDigitalMode.load (std::memory_order_acquire)) return EqMode::Digital;
+        return eqBlackMode.load (std::memory_order_relaxed) ? EqMode::GType : EqMode::EType;
+    }
+
+    void setEqMode (EqMode mode) noexcept
+    {
+        if (mode != EqMode::Digital)
+            eqBlackMode.store (mode == EqMode::GType, std::memory_order_relaxed);
+        eqDigitalMode.store (mode == EqMode::Digital, std::memory_order_release);
+    }
 
     // The frequencies above by index.
     enum class EqFreq : int { Hpf = 0, Lpf, Lf, Lm, Hm, Hf };
@@ -399,6 +425,16 @@ struct ChannelStripParams
 
     CompParams comp;
 
+    // The track whose signal keys the compressor's detector (its external
+    // sidechain), 0 to kNumTracks - 1, or kNoKeySource when it listens to its
+    // own. The key is the source track after its insert, EQ and compressor,
+    // before its fader, pan, mute and solo. Set it through
+    // Session::setTrackKeySource, which refuses a loop.
+    static constexpr int kNoKeySource = -1;
+    std::atomic<int>  compKeySource { kNoKeySource };
+    // Multi-Comp 2's SC Listen: the strip plays what the detector hears.
+    std::atomic<bool> compKeyListen { false };
+
     // Engine writes liveFaderDb at the top of every block: Off mode
     // mirrors faderDb; Read mode carries lane value. ChannelStrip
     // reads liveFaderDb, not faderDb, so Off/Read hand-off lives in
@@ -411,6 +447,10 @@ struct ChannelStripParams
     // faderDb when faderTouched. On release the smoother's 20 ms
     // ramp glides back to lane value.
     std::atomic<bool> faderTouched { false };
+    // The same for a control surface's touch-sensitive fader, which the
+    // surface raises and lowers on its own: the fader is held while
+    // either is up, so letting go of one leaves the other's hold.
+    std::atomic<bool> surfaceFaderTouched { false };
 
     mutable std::atomic<float> livePan { 0.0f };
     std::atomic<bool> panTouched { false };
@@ -1116,13 +1156,11 @@ struct Track
     // Midi   : MIDI in -> .mid -> drives the strip's hosted plugin
     enum class Mode : int { Mono = 0, Stereo = 1, Midi = 2 };
 
-    juce::String name;
-    juce::Colour colour;
-    std::string nameUtf8() const { return name.toStdString(); }
+    std::string name;          // UTF-8
+    std::uint32_t colour = 0;  // 0xAARRGGBB
     // A track never named carries its slot's number, empty reading the same.
     static std::string defaultName (int slot) { return std::to_string (slot + 1); }
     bool hasDefaultName (int slot) const;
-    std::uint32_t colourArgb() const noexcept { return colour.getARGB(); }
     ChannelStripParams strip;
 
     // The slot's audio mode (Plugin vs Hardware) lives on the strip;
@@ -1145,13 +1183,13 @@ struct Track
     std::atomic<int>  midiInputIndex { -1 };
     // Stable identifier so saved sessions resolve correctly after
     // USB-MIDI replug. Message thread only.
-    juce::String      midiInputIdentifier;
+    std::string       midiInputIdentifier;
 
     // External MIDI out - drives a hardware synth/drum machine in
     // parallel with the loaded instrument plugin. Synth's audio
     // returns on a separate audio track.
     std::atomic<int>  midiOutputIndex { -1 };
-    juce::String      midiOutputIdentifier;
+    std::string       midiOutputIdentifier;
     // 0 = omni, 1..16 = filter to that channel only.
     std::atomic<int>  midiChannel    { 0 };
 
@@ -1296,6 +1334,11 @@ struct BusParams
 
     CompParams comp;
 
+    // A track that keys the bus compressor, as on a channel strip
+    // (ChannelStripParams::compKeySource); buses key from tracks only.
+    std::atomic<int>  compKeySource { ChannelStripParams::kNoKeySource };
+    std::atomic<bool> compKeyListen { false };
+
     // Audio reads THESE (post-automation) so the Off/Read/Write/Touch
     // hand-off lives in the engine; BusStrip::updateGainTargets and the
     // engine's mute gate stay lane-agnostic. Only FaderDb / Pan / Mute are
@@ -1326,8 +1369,8 @@ struct BusParams
 
 struct Bus
 {
-    juce::String name;
-    juce::Colour colour;
+    std::string name;          // UTF-8
+    std::uint32_t colour = 0;  // 0xAARRGGBB
     BusParams strip;
 };
 
@@ -1378,8 +1421,8 @@ struct Marker
 
 struct AuxLane
 {
-    juce::String name;
-    juce::Colour colour;
+    std::string name;          // UTF-8
+    std::uint32_t colour = 0;  // 0xAARRGGBB
     AuxLaneParams params;
 
     // Per-slot plugin state. Slot's audio mode (Plugin vs Hardware)
@@ -1457,6 +1500,10 @@ struct TapeParams
     std::atomic<float> progHfTrimDb   { 0.0f };    // -24..+24
     std::atomic<float> reproSubBellDb { 0.0f };    // -12..+12
     std::atomic<float> progLfTrimDb   { 0.0f };    // -24..+24
+    std::atomic<float> playbackTrimDb    { 0.0f }; // -12..+12
+    std::atomic<float> sustainPresenceDb { 0.0f }; // -24..+24
+    std::atomic<float> sustainUpperMidDb { 0.0f }; // -24..+24
+    std::atomic<float> sustainAirDb      { 0.0f }; // -24..+24
 };
 
 struct MasterBusParams
@@ -1478,7 +1525,9 @@ struct MasterBusParams
     std::atomic<bool>  monoSum     { false };
 
     mutable std::atomic<float> liveFaderDb { 0.0f };
+    // Held on screen, and on a control surface, as a channel strip's are.
     std::atomic<bool> faderTouched { false };
+    std::atomic<bool> surfaceFaderTouched { false };
 
     // Spec lists only the master fader as automatable; lanes array
     // reuses the per-track shape for symmetry but only FaderDb is
@@ -1493,9 +1542,7 @@ struct MasterBusParams
 
     TapeParams tape;
 
-    // Pultec-style Tube EQ. Minimal control surface: LF boost, HF
-    // boost, drive, output gain. Frequencies + bandwidth are musical
-    // defaults internally.
+    // Pultec-style Tube EQ program section.
     std::atomic<bool>  eqEnabled       { false };
     std::atomic<float> eqLfBoost       { 0.0f };   // 0..10
     std::atomic<float> eqLfAtten       { 0.0f };   // 0..10 (LF cut shelf)
@@ -1506,6 +1553,16 @@ struct MasterBusParams
     std::atomic<float> eqHfAtten       { 0.0f };   // 0..10 (HF cut shelf)
     std::atomic<float> eqHfAttenFreq   { 10000.0f }; // discrete: 5k/10k/20k Hz
     std::atomic<float> eqOutputGainDb  { 0.0f };
+
+    // Keep the midrange stage out of sessions saved before it was exposed.
+    std::atomic<bool>  eqMidEnabled   { false };
+    std::atomic<bool>  eqMidIn        { true };
+    std::atomic<float> eqMidLowFreq   { 500.0f };
+    std::atomic<float> eqMidLowPeak   { 0.0f };
+    std::atomic<float> eqMidDipFreq   { 700.0f };
+    std::atomic<float> eqMidDip       { 0.0f };
+    std::atomic<float> eqMidHighFreq  { 3000.0f };
+    std::atomic<float> eqMidHighPeak  { 0.0f };
 
     std::atomic<bool>  compEnabled    { false };
 
@@ -1902,6 +1959,20 @@ public:
         TakeId takeId   = 0;
     };
     TakeAudition takeAudition;
+
+    // Compressor key sources. A strip's or bus's compressor is keyed from a
+    // track (ChannelStripParams::compKeySource) or from its own input. A
+    // strip may not key, directly or through other strips, from itself:
+    // canKeyTrackFrom says whether the choice would make such a loop, and
+    // setTrackKeySource refuses it, a source out of range or the track itself,
+    // returning false with nothing changed. kNoKeySource is always accepted.
+    // A bus takes any track. Message thread.
+    bool canKeyTrackFrom (int trackIndex, int sourceTrack) const noexcept;
+    bool setTrackKeySource (int trackIndex, int sourceTrack) noexcept;
+    bool setBusKeySource (int busIndex, int sourceTrack) noexcept;
+    // After a load: a source out of range, a track keyed from itself and every
+    // strip on a loop fall back to their own input. Returns how many changed.
+    int repairKeySources() noexcept;
 
     // -2 = follow track index, -1 = no input.
     int resolveInputForTrack (int trackIndex) const noexcept;

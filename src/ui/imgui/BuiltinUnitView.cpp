@@ -85,6 +85,15 @@ public:
     float dimAlpha() const override { return 0.28f; }
     bool  takeDismissRequest() override { return std::exchange (dismissRequested, false); }
 
+    std::optional<std::uint64_t> liveStamp() override
+    {
+        StampHash hash;
+        for (const auto& section : sections)
+            for (const int index : section.params)
+                hash.add (slot.getParamValue (index));
+        return hash.value;
+    }
+
     void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override;
 
 private:

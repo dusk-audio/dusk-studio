@@ -369,19 +369,20 @@ void McuReceiver::handleNotePress (int noteNumber, bool pressed) noexcept
     }
 
     // Fader touch sense (per strip + master). Drives the strip's
-    // faderTouched latch so Write / Touch automation behaves on
-    // hardware moves the same way it does on on-screen drags.
+    // surfaceFaderTouched latch so Write / Touch automation behaves on
+    // hardware moves the same way it does on on-screen drags, which
+    // hold the fader through their own latch.
     if (noteNumber >= mcu::btn::FaderTouchBase
         && noteNumber <  mcu::btn::FaderTouchBase + mcu::kStripsPerBank)
     {
         const int t = stripToTrack (noteNumber - mcu::btn::FaderTouchBase);
         if (t < 0 || t >= Session::kNumTracks) return;
-        session.track (t).strip.faderTouched.store (pressed, std::memory_order_release);
+        session.track (t).strip.surfaceFaderTouched.store (pressed, std::memory_order_release);
         return;
     }
     if (noteNumber == mcu::btn::FaderTouchMaster)
     {
-        session.master().faderTouched.store (pressed, std::memory_order_release);
+        session.master().surfaceFaderTouched.store (pressed, std::memory_order_release);
         return;
     }
 }

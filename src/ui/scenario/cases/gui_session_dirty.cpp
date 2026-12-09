@@ -146,6 +146,7 @@ std::optional<HostedFixture> inspectHostedFixture (ScenarioContext& ctx, std::st
         error = "the state fixture is unavailable";
         return std::nullopt;
     }
+    oopstub::allowStandardVst3 (ctx, manager);
     using File = std::decay_t<decltype (ctx.session().getSessionDirectory())>;
     using Text = std::decay_t<decltype (ctx.session().getSessionDirectory().getFullPathName())>;
     Text loadError;

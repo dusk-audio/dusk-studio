@@ -1,0 +1,83 @@
+diff --git a/src/filters.rs b/src/filters.rs
+index e8614e8..ee5b3ce 100644
+--- a/src/filters.rs
++++ b/src/filters.rs
+@@ -2,7 +2,24 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: a child scrolled out of view stays in the tree and
++// reads as offscreen, and hit testing skips what cannot be seen.
+ 
+-pub(crate) use accesskit_consumer::{
+-    common_filter as filter, common_filter_with_root_exception as filter_with_root_exception,
+-};
++use accesskit_consumer::{FilterResult, NodeRef};
++
++pub(crate) use accesskit_consumer::{common_filter_keeping_clipped as filter, is_clipped_out};
++
++pub(crate) fn filter_with_root_exception(node: &NodeRef) -> FilterResult {
++    if node.is_root() {
++        return FilterResult::Include;
++    }
++    filter(node)
++}
++
++pub(crate) fn hit_test_filter(node: &NodeRef) -> FilterResult {
++    if is_clipped_out(node) {
++        return FilterResult::ExcludeNode;
++    }
++    filter(node)
++}
+diff --git a/src/node.rs b/src/node.rs
+index f4a97e3..d12070f 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -2,6 +2,9 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: reports UIA_IsOffscreenPropertyId, and hit tests
++// with the filter that skips what cannot be seen.
+ 
+ // Derived from Chromium's accessibility abstraction.
+ // Copyright 2021 The Chromium Authors. All rights reserved.
+@@ -30,7 +33,7 @@ use windows::{
+ 
+ use crate::{
+     context::Context,
+-    filters::{filter, filter_with_root_exception},
++    filters::{filter, filter_with_root_exception, hit_test_filter, is_clipped_out},
+     text::PlatformRange as PlatformTextRange,
+     util::*,
+ };
+@@ -539,6 +542,10 @@ impl NodeWrapper<'_> {
+         self.node.is_focusable(&filter)
+     }
+ 
++    fn is_offscreen(&self) -> bool {
++        is_clipped_out(self.node)
++    }
++
+     fn is_focused(&self) -> bool {
+         self.node.is_focused()
+     }
+@@ -1151,7 +1158,7 @@ impl IRawElementProviderFragmentRoot_Impl for PlatformNode_Impl {
+             let client_top_left = context.client_top_left();
+             let point = Point::new(x - client_top_left.x, y - client_top_left.y);
+             let point = node.transform().inverse() * point;
+-            node.node_at_point(point, &filter).map_or_else(
++            node.node_at_point(point, &hit_test_filter).map_or_else(
+                 || Err(Error::empty()),
+                 |node| {
+                     Ok(context
+@@ -1314,6 +1321,7 @@ properties! {
+     (UIA_IsContentElementPropertyId, is_content_element),
+     (UIA_IsControlElementPropertyId, is_content_element),
+     (UIA_IsEnabledPropertyId, is_enabled),
++    (UIA_IsOffscreenPropertyId, is_offscreen),
+     (UIA_IsKeyboardFocusablePropertyId, is_focusable),
+     (UIA_HasKeyboardFocusPropertyId, is_focused),
+     (UIA_LiveSettingPropertyId, live_setting),

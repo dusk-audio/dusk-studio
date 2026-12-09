@@ -284,7 +284,15 @@ void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t native
         ::SetFocus (parent);
 }
 
+bool keyboardFocusInNativeChild (std::uintptr_t nativeWindow)
+{
+    auto* const window = reinterpret_cast<HWND> (nativeWindow);
+    auto* const focus = ::GetFocus();
+    return window != nullptr && focus != nullptr && ::IsChild (window, focus) != FALSE;
+}
+
 void clearXInputFocus() {}                 // X-only; no-op on Windows
+void reclaimKeyboardFromChildren (std::uintptr_t) {}
 void requestFocusOnMainWaylandSurface() {} // Wayland-only; no-op on Windows
 void preferX11ForNextNativeWindow() {}     // Linux-only; no-op on Windows
 void withX11PeerCreation (const std::function<void()>& create) { create(); }

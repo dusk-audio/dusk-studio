@@ -8,31 +8,35 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include "../session/AutomationRecorder.h"
 #include "../session/Session.h"
-#include "DuskComboBox.h"
 #include "EmbeddedModal.h"
 #include "imgui/DafEditorHost.h"
 #include "NativeEditorOwner.h"
-#include "../engine/device/ChannelSet.h"
 
 namespace duskstudio
 {
-namespace imgui { class DuskPanelWindow; }
+namespace imgui { class DuskPanelWindow; class HardwareInsertPanel; }
+namespace console
+{
+class AuxReturnView;
+class AuxSourcesView;
+namespace auxlane { class ReturnController; class SourcesModel; }
+}
 
 class AuxLaneStrip;
 class AudioEngine;
-class HardwareInsertEditor;
 class ClapPluginEditorComponent;
 
-// AUX return lane. Three-column layout: aux-return strip (name, mute,
-// return fader, output meter) on the left, plugin slot in the center,
-// send-source panel showing every channel's send-to-this-lane level on
-// the right. The plugin editor embeds inline in the center area below
-// the slot header (DuskStudioApp forces the main window peer to X11 on
-// Linux so OOP plugin X11 sub-windows can reparent into the lane).
+// AUX return lane. Three-column layout: the return strip (name, mute, return
+// fader, output meter) on the left and the Sources panel, every channel's send to
+// this lane, on the right, both native columns; the plugin slot in the center.
+// The plugin editor embeds inline in the center area below the slot header
+// (DuskStudioApp forces the main window peer to X11 on Linux so OOP plugin X11
+// sub-windows can reparent into the lane).
 class AuxLaneComponent final : public juce::Component, private dusk::Timer
 {
 public:
@@ -60,6 +64,9 @@ public:
     // change here so the active lane (re)builds its inline editors on first
     // show and hides them when the stage goes away.
     void refreshEditorsForShowState();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    bool offerPanelKey (const std::string& description, std::uint32_t character, int keyCode);
+   #endif
 
     // Scenario-harness only: rebuild the lane's slot row, unload a slot the way
     // its remove button does, embed a loaded slot's editor, and load a native
@@ -71,31 +78,39 @@ public:
     void refreshSlotForScenario (int slotIdx);
     std::string slotLabelForScenario (int slotIdx) const;
     // The mode label and whether the return fader takes input.
-    std::string autoModeLabelForScenario() const { return autoModeButton.getButtonText().toStdString(); }
-    bool faderEnabledForScenario() const { return returnFader.isEnabled(); }
-    auto controlPointForScenario (const std::string& control) const
-    {
-        return (control == "mute" ? muteButton.getBounds()
-                : control == "fader" ? returnFader.getBounds()
-                : control == "insert" ? slots[0].openOrAddButton.getBounds() : nameLabel.getBounds()).getCentre();
-    }
-    std::vector<double> returnRangeForScenario() const { return { returnFader.getMinimum(), returnFader.getMaximum() }; }
+    std::string autoModeLabelForScenario() const;
+    bool faderEnabledForScenario() const;
+    // The centre of the slot's header button, in the lane.
+    juce::Point<int> insertPointForScenario() const { return slots[0].openOrAddButton.getBounds().getCentre(); }
+    std::vector<double> returnRangeForScenario() const;
+    // The log tags of the return strip's and the Sources panel's native windows.
+    std::string returnPanelTag() const;
+    std::string sourcesPanelTag() const;
+    // A return strip control's value text and help, by its accessible title, and a
+    // value set on it as assistive technology sets one. Nothing while the lane is hidden.
+    std::optional<std::string> accessibleControlForScenario (const std::string& title, std::string& help) const;
+    bool setAccessibleValueForScenario (const std::string& title, const std::string& value);
     bool attachEditorForSlotForScenario (int slotIdx);
     bool captureSourcesForScenario (bool enabled);
     // The strip meter's bounds in the top-level window, as x, y, width, height.
     std::array<int, 4> stripMeterBoundsForScenario() const;
-    // Samples the lane's meters and a track's input meter at `db`, drops the
-    // meters to silence without a tick, and reports whether the strip meter and
-    // that track's Sources row still draw the sample: 1 drawn, 0 not, -1 not
-    // laid out to tell. The audio thread may overwrite a meter between the
-    // store and the sample, so a caller retries a miss.
-    std::array<int, 2> metersDrawSampleForScenario (int track, float db);
-    // Screenshot-harness only: sample the meters and Sources rows the timer
-    // would, since the harness blocks its ticks.
+    // Whether the last frame lit the strip meter and that track's Sources row: 1 lit,
+    // 0 dark, -1 when a column is not up or its meter not laid out.
+    std::array<int, 2> metersDrawnForScenario (int track) const;
+    // Screenshot-harness only: sample the meters and Sources rows the columns
+    // would before their next frame.
     void refreshMetersForCapture();
+    // Screenshot-harness only: asks each native column for its next frame as a file in
+    // `dir`, and says where in the lane it goes, as x, y, width and height. A column
+    // whose window is not open keeps its entry, so the figure reads incomplete.
+    struct ColumnCapture
+    {
+        std::array<int, 4> bounds;
+        std::filesystem::path file;
+    };
+    std::vector<ColumnCapture> captureColumnsForCapture (const std::filesystem::path& dir);
+    bool columnsOpenForCapture() const;
     std::vector<std::string> sourceRowsForScenario() const;
-    // The Sources rows as a paint now draws them, without sampling first.
-    std::vector<std::string> drawnSourceRowsForScenario();
     // Load a built-in unit the way the picker's row does, and read back what the
     // slot's inline editor is: the unit it was built for, or empty when no
     // editor is up. A built-in that brings its own editor never shares a slot
@@ -103,6 +118,12 @@ public:
     // lane is showing and for what.
     bool loadBuiltinForSlotForScenario (int slotIdx, const std::string& unitId);
     std::string builtinEditorUnitForScenario (int slotIdx) const;
+    // The slot made a hardware insert, as its menu does, and a control of its inline
+    // panel as ChannelStripComponent::hardwareInsertPointForScenario reads one.
+    void openHardwareInsertForScenario (int slotIdx) { openHardwareInsertEditor (slotIdx); }
+    std::vector<int> hardwareInsertPointForScenario (int slotIdx, const std::string& control) const;
+    // A return strip control in the window, as AuxLaneHandle::returnPoint reads one.
+    std::vector<int> returnPointForScenario (const std::string& control) const;
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     bool loadNativeClapForSlotForScenario (int slotIdx,
                                            const std::filesystem::path& clapFile,
@@ -115,8 +136,6 @@ public:
     static constexpr int kSlotHeaderH     = 24;
 
 private:
-    class SendSourcePanel;
-
     void timerCallback() override;
 
     void syncShownView();
@@ -182,60 +201,35 @@ private:
     juce::Rectangle<int> getCenterArea() const noexcept;
     juce::Rectangle<int> getSendPanelArea() const noexcept;
 
-    void showAutoModeMenu();
-    void setAutoMode (AutomationMode m);
-    // Shows mode on the label and locks the return fader and mute in READ.
-    // The timer calls it too, so a mode set anywhere else (a session load,
-    // which does not rebuild the aux lanes) shows up here.
-    void applyAutoMode (int mode);
-    int appliedAutoMode = -1;
+    // The columns are native children, so they go while the lane is hidden and are
+    // built again when it shows; their models stay.
+    void attachColumns();
+    void detachColumns();
     // Feeds param's WRITE / TOUCH pass while recording is true; the first
     // call with it false splices the pass into the lane.
     void recordAutomation (AutomationParam param, bool recording, float value);
     AutomationPassRecorders passRecorders = makeAutomationPassRecorders();
-
-    // Cue/headphone output-pair picker. Rebuilt from the live device's output
-    // channels (so it tracks outputs the user enables in Audio settings).
-    void populateOutputPairCombo();
 
     AuxLane& lane;
     AuxLaneStrip& strip;
     AudioEngine& engine;
     int laneIndex;
 
-    juce::Label   nameLabel;
-    juce::Slider  returnFader { juce::Slider::LinearVertical, juce::Slider::TextBoxBelow };
-    juce::TextButton muteButton { "M" };
-    juce::TextButton autoModeButton { "Off" };
-    DuskComboBox  outputPairCombo;
-
-    // Active-output channel mask the combo was last built for; the timer
-    // rebuilds it when the device's active-output set changes. A bitmask (not
-    // just a set-bit count) so swapping which pair is active - same count,
-    // different channels - still triggers a repopulate.
-    device::ChannelSet lastOutputChannelMask;
-    // Output channel count the combo was last built for. The mask alone can
-    // match across two devices (both stereo -> bits 0,1) while the physical
-    // output count - which drives how many pairs the menu lists - differs, so
-    // a device swap with the same active mask still needs a repopulate.
-    int lastOutputChannelCount { -1 };
-
-    // Throttle motor-fader setValue() to changes >0.05 dB so the slider
-    // doesn't churn every timer tick when the value is effectively
-    // stable. Mirrors the per-channel pattern.
-    float displayedLiveReturnLevelDb { 0.0f };
+    std::shared_ptr<console::auxlane::ReturnController> returnController;
+    std::shared_ptr<console::auxlane::SourcesModel> sourcesModel;
+#if DUSKSTUDIO_HAS_NATIVE_UI
+    std::unique_ptr<NativeDialogBody> returnBody, sourcesBody;
+    console::AuxReturnView* returnView = nullptr;
+    console::AuxSourcesView* sourcesView = nullptr;
+#endif
+    // What the columns' models call back into: they can outlive the lane in a menu.
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 
     // Top-level peer the kept-alive plugin editors were built against. A peer
     // change (fullscreen toggle recreates the X11 peer) orphans their embedded
     // windows on the dead peer, so parentHierarchyChanged tears them down to
     // force a rebuild rather than the cheap same-peer keep-alive remap.
     juce::ComponentPeer* lastSeenPeer = nullptr;
-
-    // Repainted by timer for the return-fader meter bar.
-    class StripMeter;
-    std::unique_ptr<StripMeter> stripMeter;
-
-    std::unique_ptr<SendSourcePanel> sendPanel;
 
     struct SlotUI
     {
@@ -249,9 +243,12 @@ private:
         // Exactly one of these is attached at a time, gated by
         // strip.insertMode[i]:
         //   kInsertPlugin   -> `editor` (plugin's AudioProcessorEditor)
-        //   kInsertHardware -> `hwInsertEditor` (HardwareInsertEditor panel)
+        //   kInsertHardware -> `hwInsertBody`, the hardware insert panel's native child
         std::unique_ptr<juce::AudioProcessorEditor> editor;
-        std::unique_ptr<HardwareInsertEditor>       hwInsertEditor;
+#if DUSKSTUDIO_HAS_NATIVE_UI
+        std::unique_ptr<NativeDialogBody> hwInsertBody;
+        std::shared_ptr<imgui::HardwareInsertPanel> hwInsertPanel;
+#endif
         // Native CLAP editor (when strip.isNativeClapLoaded(i)); shares the lane's
         // NativeClapSlot instance. Mutually exclusive with `editor` above. Linux-only.
 #if DUSKSTUDIO_HAS_NATIVE_CLAP

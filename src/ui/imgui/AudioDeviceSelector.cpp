@@ -1,4 +1,5 @@
 #include "AudioDeviceSelector.h"
+#include "DuskPanelWindow.h"
 #include "../../engine/device/ClockChoice.h"
 #include "../../engine/device/DeviceManager.h"
 #include "../../engine/device/IODevice.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <utility>
 
 namespace duskstudio::imgui
@@ -240,6 +242,15 @@ void AudioDeviceSelector::applySetupChange (Pick pick)
 
     // Revert on failure, refresh the rate and buffer lists on success.
     rebuildFromManager();
+}
+
+std::uint64_t AudioDeviceSelector::stamp() const noexcept
+{
+    StampHash hash;
+    hash.add (haveDevice);
+    for (const auto* combo : { &types, &outputs, &inputs, &rates, &buffers })
+        hash.add (combo->stamp());
+    return hash.value;
 }
 
 void AudioDeviceSelector::draw (dw::Context& ctx, ImVec2 at, float width)

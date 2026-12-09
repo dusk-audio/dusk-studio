@@ -1,58 +1,893 @@
 #include "ConsoleView.h"
 
+#include "Alerts.h"
+#include "DimOverlay.h"
+#include "DuskComboBox.h"
+#include "DuskContextMenu.h"
+#include "NativeEditorEmbedScale.h"
+#include "console/ConsoleMenus.h"
+#include "console/StripLayout.h"
+#include "CompressorNeedle.h"
+#include "../dsp/MasterTape.h"
+#include "../engine/builtin/DafPlugin.h"
+#include "../session/ParamEditAction.h"
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "console/ConsoleSurface.h"
+ #include "imgui/AuxSendsView.h"
+ #include "imgui/BusEqView.h"
+ #include "imgui/DuskPanelWindow.h"
+#else
+ #error "The console is a native DAF view: configure with DAF (-DDAF_PATH or ../DAF) and DUSKSTUDIO_ENABLE_NATIVE_UI=ON"
+#endif
+
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+
+#if DUSKSTUDIO_HAS_DUSK_DSP
+DUSK_ACCESS_DECL (float, multiCompGetInputLevel);
+#endif
 
 namespace duskstudio
 {
+#if DUSKSTUDIO_HAS_DUSK_DSP
+// The Multi-Comp 2 a track's face reads: the one its strip last ran, or before it
+// has run, the one the track's width calls for.
+void* ConsoleView::channelCompressor (int track)
+{
+    const auto& source = sessionRef.track (track);
+    const bool stereo = source.mode.load (std::memory_order_relaxed) != (int) Track::Mode::Mono
+                     || source.frozen.load (std::memory_order_relaxed);
+    return builtin::multiComp2Instance (engineRef.getChannelStrip (track).getEditorCompressor (stereo).plugin());
+}
+#endif
+
 void ConsoleView::dropAllPluginEditors (NativeEditorTeardown teardown)
 {
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->dropPluginEditor (teardown);
+    for (int t = 0; t < Session::kNumTracks; ++t)
+        if (auto* insert = insertHosting (t))
+            insert->dropPluginEditor (teardown);
 }
 
-ConsoleView::ConsoleView (Session& session, AudioEngine& engine) : sessionRef (session), engineRef (engine)
+std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
 {
-    // Follow the MCU surface's bank (set on the audio thread by the Bank
-    // Left/Right buttons). Fires on the message loop, after this ctor.
-    startTimerHz (20);
+    auto strip = std::make_unique<ChannelStripComponent> (track, sessionRef.track (track), sessionRef,
+                                                          engineRef.getStrip (track).getPluginSlot(), engineRef);
+    console::InsertHooks hooks;
+    hooks.toggleUnitEditor = [this] (int t) { editors.toggle ({ console::EditorKind::channelUnit, t }); };
+    hooks.closeUnitEditor = [this] (int t) { editors.close ({ console::EditorKind::channelUnit, t }); };
+    hooks.unitEditorOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::channelUnit, t }); };
+    hooks.openSfzLibrary = [this] (int t) { editors.open ({ console::EditorKind::sfzLibrary, t }); };
+    hooks.closeSfzLibrary = [this] (int t) { editors.close ({ console::EditorKind::sfzLibrary, t }); };
+    hooks.sfzLibraryOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::sfzLibrary, t }); };
+    hooks.instrumentLoaded = [this] (int t) { ioPanel.adoptInstrumentDefaults (t); };
+    hooks.openHardwareInsert = [this] (int t)
+    {
+        hardwareInsert.engage (t);
+        editors.open ({ console::EditorKind::channelHardwareInsert, t });
+    };
+    strip->setHooks (std::move (hooks));
+    return strip;
+}
 
+ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
+    : sessionRef (session), engineRef (engine)
+{
     for (int i = 0; i < Session::kNumTracks; ++i)
     {
-        strips[(size_t) i] = std::make_unique<ChannelStripComponent> (
-            i, session.track (i), session, engine.getStrip (i).getPluginSlot(), engine);
-        addAndMakeVisible (strips[(size_t) i].get());
+        strips[(size_t) i] = makeStrip (i);
+        addChildComponent (strips[(size_t) i].get());
     }
-    for (int i = 0; i < Session::kNumBuses; ++i)
-    {
-        busStrips[(size_t) i] = std::make_unique<BusComponent> (
-            session.bus (i), session, engine, i);
-        addAndMakeVisible (busStrips[(size_t) i].get());
-    }
-    masterStrip = std::make_unique<MasterStripComponent> (
-        session.master(),
-        session,
-        engine);
-    addAndMakeVisible (masterStrip.get());
 
-    // ConsoleView owns only the bank-state model + visibility. The BANK A/B
-    // controls live in MainComponent (under the stage selector) so the channel
-    // strips get the full vertical body for taller faders.
-    updateBankVisibility();
+    console::ConsoleHooks hooks;
+    hooks.pageMoved = [this] { applyBankChange(); };
+    hooks.focusMoved = [this] (int track, bool select)
+    {
+        repaint();
+        if (select && stripFocusCb) stripFocusCb (track);
+    };
+    hooks.refreshInsert = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track))
+            insert->refreshInsert();
+    };
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    hooks.tape = console::bindTape (engine.getMasterBus().getTape().plugin().params());
+    hooks.tape.read = [this] (const MasterBusParams& master, int index)
+    {
+        return engineRef.getMasterBus().getTape().sessionValue (master, index);
+    };
+    hooks.tape.write = [this] (MasterBusParams& master, int index, float value)
+    {
+        engineRef.getMasterBus().getTape().setSessionValue (master, index, value);
+    };
+    hooks.tape.text = [this] (int index, float value)
+    {
+        const auto& plugin = engineRef.getMasterBus().getTape().plugin();
+        char text[64] {};
+        if (! plugin.getParameterValueText ((std::uint32_t) index, value, text, sizeof text)) return std::string();
+        return std::string (text);
+    };
+    hooks.tape.parse = [this] (int index, const std::string& text, float& value)
+    {
+        const auto& plugin = engineRef.getMasterBus().getTape().plugin();
+        return plugin.getParameterValueFromText ((std::uint32_t) index, text.c_str(), value);
+    };
+    hooks.needles.tapeRecord = [this]
+    {
+        return builtin::tapeMachineInputVu (engineRef.getMasterBus().getTape().plugin());
+    };
+    hooks.needles.channel = [this] (int track, CompressorFace face)
+    {
+        return readCompressorNeedle (face, channelCompressor (track));
+    };
+    hooks.needles.bus = [this] (int bus)
+    {
+        return readCompressorNeedle (CompressorFace::bus,
+                                     builtin::multiComp2Instance (engineRef.getBusStrip (bus).getCompressor().plugin()));
+    };
+    hooks.needles.master = [this]
+    {
+        return readCompressorNeedle (CompressorFace::bus,
+                                     builtin::multiComp2Instance (engineRef.getMasterBus().getCompressor().plugin()));
+    };
+    hooks.needles.vcaInput = [this] (int track) -> std::optional<float>
+    {
+        auto* instance = channelCompressor (track);
+        if (instance == nullptr || multiCompGetInputLevel == nullptr
+            || engineRef.getChannelStrip (track).compressorRunWidth() == 0)
+            return std::nullopt;
+        return multiCompGetInputLevel (instance);
+    };
+   #endif
+    {
+        for (const auto* modal : EmbeddedModal::activeModalStack())
+            builtUnder.emplace_back (modal, modal->showGeneration());
+        addAndMakeVisible (surfaceProxy);
+        surfaceProxy.getProperties().set (kConsoleSurfaceTag, true);
+        surfaceProxy.onVisibilityChanged = [this]
+        {
+            syncSurface();
+            showDialogs (surfaceUncovered());
+        };
+        surfaceHost = std::make_unique<console::ConsoleSurfaceHost> (session, model, controller, makeStripServices(),
+                                                                     makeShellServices());
+        hooks.ticked = [this]
+        {
+            coverAlpha = coverOverConsole();
+            retryConsoleIfDue();
+            syncSurface();
+            if (surfaceHost->isOpen()) failedParent = {};
+        };
+    }
+    controller.setHooks (std::move (hooks));
+    // Fires on the message loop, after this constructor.
+    controller.start();
+}
+
+ConsoleView::~ConsoleView()
+{
+    dismissMenu();
+    controller.stop();
+    // The strips go after the editors their hooks reach.
+    for (auto& strip : strips)
+        if (strip != nullptr) strip->setHooks ({});
+}
+
+console::ShellServices ConsoleView::makeShellServices()
+{
+    console::ShellServices shell;
+    shell.geometry = [this] { return consoleGeometry(); };
+    shell.nativeParent = [this] { return nativeParent(); };
+    shell.wanted = [this]
+    {
+        return isShowing() && ! getLocalBounds().isEmpty() && surfaceUncovered();
+    };
+    shell.coverDim = [this] { return consoleDim(); };
+    shell.coverJustPressed = [] { return DimOverlay::pressJustTaken(); };
+    shell.forwardKey = [this] (const std::string& description) { forwardKeyToShell (description); };
+    shell.returnFocus = [this] { returnFocusToShell(); };
+    shell.tooltip = [this] (const std::string& text, float x, float y) { showShellTooltip (text, x, y); };
+    // Closing the list puts back the surfaces it hid, which must not happen inside the console's frame.
+    // A press on the console while an editor covers it is a press outside that editor. Under X11
+    // the editor's dim may get its own copy of the press, so only the editor up at the press closes.
+    shell.pressed = [this]
+    {
+        dusk::callAsync ([]
+        {
+            DuskComboBox::dismissOpenListForOutsidePress();
+            dismissContextMenu();
+        });
+        if (const auto covering = editors.top())
+            later ([this, editor = *covering] { editors.pressOutside (editor); });
+    };
+    shell.showMenu = [this] (dusk::MenuModel menu, float x, float y)
+    {
+        later ([this, pendingMenu = std::move (menu), x, y]
+        {
+            menuOpen = true;
+            showContextMenu (pendingMenu, *this, static_cast<int> (std::lround (x)),
+                             static_cast<int> (std::lround (y)),
+                             [this, guard = std::weak_ptr<char> (alive)] (int)
+                             {
+                                 if (! guard.expired()) menuOpen = false;
+                             });
+        });
+    };
+    shell.menuUp = [this] { return menuOpen; };
+    shell.unavailable = [this] { consoleUnavailable(); };
+    return shell;
+}
+
+console::StripServices ConsoleView::makeStripServices()
+{
+    console::StripServices services;
+    services.residue = [this] (int track)
+    {
+        const auto* insert = insertHosting (track);
+        auto shown = insert != nullptr ? insert->residue() : console::StripResidue {};
+        // The Mixing stage shows no inputs.
+        if (! model.mixing) shown.io = ioPanel.summary (track);
+        return shown;
+    };
+    services.press = [this] (int track, console::StripPress press)
+    {
+        if (insertHosting (track) == nullptr) return false;
+        later ([this, track, press]
+        {
+            auto* target = insertHosting (track);
+            if (target == nullptr) return;
+            switch (press)
+            {
+                case console::StripPress::io:    editors.toggle ({ console::EditorKind::channelInput, track }); break;
+                case console::StripPress::arm:   stripActions.toggleArm (track); break;
+                case console::StripPress::print: pressPrint (track); break;
+                case console::StripPress::insert:
+                    if (insertOpensUnit (track)) editors.toggle ({ console::EditorKind::channelUnit, track });
+                    else target->pressInsert();
+                    break;
+                case console::StripPress::insertLed: target->toggleInsertBypass(); break;
+            }
+        });
+        return true;
+    };
+    services.insertItem = [this] (int track, int item)
+    {
+        later ([this, track, item]
+        {
+            if (item == console::menus::kInsertEditor && insertOpensUnit (track))
+                editors.toggle ({ console::EditorKind::channelUnit, track });
+            else if (item == console::menus::kInsertSfzManager)
+                editors.open ({ console::EditorKind::sfzLibrary, track });
+            else if (auto* insert = insertHosting (track))
+                insert->runInsertItem (item);
+        });
+    };
+    services.rename = [this] (int track, const std::string& name)
+    {
+        later ([this, track, name]
+        {
+            const auto previous = sessionRef.track (track).name;
+            if (name == previous) return;
+            auto& undo = engineRef.getUndoManager();
+            undo.beginNewTransaction ("Track name");
+            undo.perform (new ParamEditAction ([&s = sessionRef, track, name] { s.track (track).name = name; },
+                                               [&s = sessionRef, track, previous] { s.track (track).name = previous; }));
+        });
+    };
+    services.colour = [this] (int track, std::uint32_t argb)
+    {
+        later ([this, track, argb] { stripActions.colour (track, argb); });
+    };
+    services.renameBus = [this] (int bus, const std::string& name)
+    {
+        later ([this, bus, name]
+        {
+            const auto previous = sessionRef.bus (bus).name;
+            if (name == previous) return;
+            auto& undo = engineRef.getUndoManager();
+            undo.beginNewTransaction ("Bus name");
+            undo.perform (new ParamEditAction ([&s = sessionRef, bus, name] { s.bus (bus).name = name; },
+                                               [&s = sessionRef, bus, previous] { s.bus (bus).name = previous; }));
+        });
+    };
+    services.busColour = [this] (int bus, std::uint32_t argb)
+    {
+        later ([this, bus, argb]
+        {
+            const auto previous = sessionRef.bus (bus).colour;
+            if (argb == previous) return;
+            auto& undo = engineRef.getUndoManager();
+            undo.beginNewTransaction ("Bus colour");
+            undo.perform (new ParamEditAction ([&s = sessionRef, bus, argb] { s.bus (bus).colour = argb; },
+                                               [&s = sessionRef, bus, previous] { s.bus (bus).colour = previous; }));
+        });
+    };
+    // Global and not undoable, as the JUCE strip's aux name label has it.
+    services.renameAux = [this] (int lane, const std::string& name)
+    {
+        later ([this, lane, name] { sessionRef.auxLane (lane).name = name; });
+    };
+    services.clone = [this] (int source, int destination)
+    {
+        later ([this, source, destination] { stripActions.clone (source, destination); });
+    };
+    services.toggleEditor = [this] (console::EditorRef editor) { later ([this, editor] { editors.toggle (editor); }); };
+    services.editorOpen = [this] (console::EditorRef editor) { return editors.isOpen (editor); };
+    services.eqRate = [this]
+    {
+        return engineRef.getTimelineSampleRate() * sessionRef.oversamplingFactor.load (std::memory_order_relaxed);
+    };
+    services.compText.text = [this] (CompStage stage, CompParamId id, float value)
+    {
+        return engineRef.compValueText (stage, id, value);
+    };
+    services.compText.parse = [this] (CompStage stage, CompParamId id, const std::string& text, float& value)
+    {
+        return engineRef.compValueFromText (stage, id, text, value);
+    };
+    return services;
+}
+
+console::StripActionHooks ConsoleView::makeStripActionHooks()
+{
+    console::StripActionHooks hooks;
+    hooks.alert = [this] (const std::string& title, const std::string& message, std::function<void()> onDismiss)
+    {
+        alerts::info (title, message, [guard = std::weak_ptr<char> (alive), onDismiss = std::move (onDismiss)]
+        {
+            if (! guard.expired() && onDismiss) onDismiss();
+        });
+    };
+    hooks.openInputSettings = [this] (int track) { editors.open ({ console::EditorKind::channelInput, track }); };
+    hooks.cloneRefusal = [this] (int source, int destination)
+    {
+        return CloneTrackAction::refusalFor (sessionRef, engineRef, source, destination);
+    };
+    hooks.makeClone = [this] (int source, int destination) -> std::unique_ptr<dusk::UndoableAction>
+    {
+        return std::make_unique<CloneTrackAction> (sessionRef, engineRef, source, destination);
+    };
+    hooks.perform = [this] (const std::string& transaction, std::unique_ptr<dusk::UndoableAction> action)
+    {
+        auto& undo = engineRef.getUndoManager();
+        undo.beginNewTransaction (transaction);
+        undo.perform (action.release());
+    };
+    return hooks;
+}
+
+bool ConsoleView::openHardwareInsertForScenario (int track)
+{
+    hardwareInsert.engage (track);
+    return editors.open ({ console::EditorKind::channelHardwareInsert, track })
+        && hardwareInsert.windowForScenario() != nullptr;
+}
+
+bool ConsoleView::openHardwareInsertForCapture (int track)
+{
+    hardwareInsert.keepEnabledForCapture (track);
+    return editors.open ({ console::EditorKind::channelHardwareInsert, track })
+        && hardwareInsert.windowForScenario() != nullptr;
+}
+
+void ConsoleView::closeHardwareInsertForCapture (int track)
+{
+    editors.close ({ console::EditorKind::channelHardwareInsert, track });
+    hardwareInsert.restoreEnabledAfterCapture (track);
+}
+
+bool ConsoleView::openInputSettingsForScenario (int track, int mode)
+{
+    const console::EditorRef settings { console::EditorKind::channelInput, track };
+    editors.close (settings);
+    ioPanel.chooseMode (track, mode);
+    return editors.open (settings) && ioPanel.windowForScenario() != nullptr;
+}
+
+std::optional<console::EditorRef> ConsoleView::dialogForScenario() const
+{
+    const auto top = editors.top();
+    if (top.has_value() && console::isDialog (top->kind)) return top;
+    return std::nullopt;
+}
+
+console::IoPanelHooks ConsoleView::makeIoPanelHooks()
+{
+    console::IoPanelHooks hooks;
+    hooks.midiActivity = [this] (int track) { return model.channel (track).midiActivity; };
+    hooks.unloadInsert = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track)) insert->unloadInsert();
+    };
+    hooks.modeChanged = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track)) insert->refreshInsert();
+    };
+    hooks.dismissed = [this] (int track)
+    {
+        editors.close ({ console::EditorKind::channelInput, track });
+        ioPanel.close();
+    };
+    return hooks;
+}
+
+console::HardwareInsertHooks ConsoleView::makeHardwareInsertHooks()
+{
+    console::HardwareInsertHooks hooks;
+    hooks.unloadInsert = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track)) insert->unloadInsert();
+    };
+    hooks.insertChanged = [this] (int track)
+    {
+        if (auto* insert = insertHosting (track)) insert->refreshInsert();
+    };
+    // The panel may have closed under the service already, when its child went by itself.
+    hooks.finished = [this] (int track)
+    {
+        editors.close ({ console::EditorKind::channelHardwareInsert, track });
+        hardwareInsert.close();
+    };
+    return hooks;
+}
+
+console::FreezeHooks ConsoleView::makeFreezeHooks()
+{
+    console::FreezeHooks hooks;
+    hooks.finished = [this] (int track)
+    {
+        editors.close ({ console::EditorKind::channelFreeze, track });
+        freeze.close();
+    };
+    return hooks;
+}
+
+void ConsoleView::showDialogs (bool shown)
+{
+    ioPanel.setShown (shown);
+    hardwareInsert.setShown (shown);
+    freeze.setShown (shown);
+}
+
+bool ConsoleView::insertOpensUnit (int track) const
+{
+    const auto& strip = engineRef.getChannelStrip (track);
+    return strip.isBuiltinLoaded() && ! strip.getPluginSlot().isLoaded() && ! strip.isNativeClapLoaded()
+        && ! strip.isNativeLv2Loaded() && ! strip.isNativeVst3Loaded() && ! strip.isNativeAuLoaded()
+        && ! strip.isNativeMultisampleLoaded();
+}
+
+void ConsoleView::pressPrint (int track)
+{
+    if (freeze.pressPrint (track)) editors.open ({ console::EditorKind::channelFreeze, track });
+}
+
+console::EditorBackend ConsoleView::makeEditorBackend()
+{
+    using console::EditorKind;
+    console::EditorBackend backend;
+    backend.isOpen = [this] (console::EditorRef e)
+    {
+        if (e.kind == EditorKind::channelSends || e.kind == EditorKind::busEq) return panelOpen (e);
+        if (e.kind == EditorKind::channelInput) return ioPanel.isOpen (e.index);
+        if (e.kind == EditorKind::channelHardwareInsert) return hardwareInsert.isOpen (e.index);
+        if (e.kind == EditorKind::channelFreeze) return freeze.isOpen (e.index);
+        return console::ModuleEditors::handles (e.kind) && moduleEditors.isOpen (e);
+    };
+    backend.open = [this, isOpen = backend.isOpen] (console::EditorRef e)
+    {
+        switch (e.kind)
+        {
+            case EditorKind::channelEq:
+            case EditorKind::channelComp:
+            case EditorKind::channelUnit:
+            case EditorKind::sfzLibrary:
+            case EditorKind::busComp:
+            case EditorKind::masterEq:
+            case EditorKind::masterComp:
+            case EditorKind::masterTape:  moduleEditors.open (e); break;
+            case EditorKind::channelSends:
+            case EditorKind::busEq: openPanel (e); break;
+            // A dialog opened from under a modal, as from an alert's button, waits for the modal to go.
+            case EditorKind::channelInput:
+                if (ioPanel.open (e.index)) ioPanel.setShown (surfaceUncovered());
+                break;
+            case EditorKind::channelHardwareInsert:
+                if (hardwareInsert.open (e.index)) hardwareInsert.setShown (surfaceUncovered());
+                break;
+            case EditorKind::channelFreeze:
+                if (freeze.open (e.index)) freeze.setShown (surfaceUncovered());
+                break;
+        }
+        return isOpen (e);
+    };
+    backend.close = [this] (console::EditorRef e)
+    {
+        switch (e.kind)
+        {
+            case EditorKind::channelEq:
+            case EditorKind::channelComp:
+            case EditorKind::channelUnit:
+            case EditorKind::sfzLibrary:
+            case EditorKind::busComp:
+            case EditorKind::masterEq:
+            case EditorKind::masterComp:
+            case EditorKind::masterTape:  moduleEditors.close (e); break;
+            case EditorKind::channelSends:
+            case EditorKind::busEq: if (panelOpen (e)) closePanel(); break;
+            case EditorKind::channelInput: ioPanel.close(); break;
+            case EditorKind::channelHardwareInsert: hardwareInsert.close(); break;
+            case EditorKind::channelFreeze: freeze.close(); break;
+        }
+    };
+    // The hardware insert's Escape is its Cancel.
+    backend.cancel = [this, close = backend.close] (console::EditorRef e)
+    {
+        if (e.kind == EditorKind::channelHardwareInsert) hardwareInsert.cancel();
+        else close (e);
+    };
+    backend.busEqNative = [] { return true; };
+    return backend;
+}
+
+// The panel is the console's own, so it lives here rather than on a hidden JUCE
+// strip; each open builds a new window, as the one closing may still be going.
+bool ConsoleView::openPanel (console::EditorRef editor)
+{
+    using console::EditorKind;
+    closePanel();
+    auto* const top = getTopLevelComponent();
+    const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
+    const bool sends = editor.kind == EditorKind::channelSends;
+    const int count = sends ? Session::kNumTracks : Session::kNumBuses;
+    if (parent == 0 || (! sends && editor.kind != EditorKind::busEq) || editor.index < 0 || editor.index >= count)
+        return false;
+    if (auto hook = EmbeddedModal::beforeModalShown()) hook();
+
+    panelWindow = sends ? std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-aux-sends", "aux-sends", "AUX sends")
+                        : std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-bus-eq", "bus-eq", "Bus EQ");
+    panelWindow->setShellKeys (imgui::PanelShellKeys::dialog);
+    // Raw `this`: this view owns the window, whose teardown drops these first.
+    imgui::DuskPanelWindow::Callbacks callbacks;
+    callbacks.dismissed = [this, editor] { later ([this, editor] { editors.close (editor); }); };
+    callbacks.closed = [this, editor]
+    {
+        panelEditor.reset();
+        uncoverFor (editor);
+    };
+    callbacks.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
+    callbacks.geometry = [this]
+    {
+        if (panelWindow == nullptr) return imgui::DuskPanelWindow::Geometry {};
+        const auto plate = panelWindow->plateSize();
+        const auto g = placeChild (plate.width, plate.height, false);
+        return imgui::DuskPanelWindow::Geometry { g.x, g.y, g.width, g.height, g.scaleFactor };
+    };
+    panelWindow->setCallbacks (std::move (callbacks));
+
+    if (sends)
+    {
+        const int track = editor.index;
+        imgui::AuxSendsActions actions;
+        actions.send = [this, track] (int send, console::Gesture gesture, float db)
+        {
+            controller.submit (console::Command::setControlOf (
+                console::Strip::channel, track, (AutomationParam) ((int) AutomationParam::AuxSend1 + send), gesture, db));
+        };
+        actions.rename = [this] (int lane, const std::string& name)
+        {
+            later ([this, lane, name] { sessionRef.auxLane (lane).name = name; });
+        };
+        panelWindow->setView (std::make_unique<imgui::AuxSendsView> (sessionRef, track, std::move (actions)));
+    }
+    else
+    {
+        imgui::BusEqActions actions;
+        actions.set = [this] (const console::Parameter& parameter, float amount)
+        {
+            controller.submit (console::Command::setParameterOf (parameter, amount));
+        };
+        panelWindow->setView (std::make_unique<imgui::BusEqView> (sessionRef, editor.index, std::move (actions)));
+    }
+
+    coverFor (editor, panelWindow->dimAlpha());
+    panelEditor = editor;
+    const auto plate = panelWindow->plateSize();
+    const auto g = placeChild (plate.width, plate.height, false);
+    if (panelWindow->open (parent, { g.x, g.y, g.width, g.height, g.scaleFactor })) return true;
+    panelEditor.reset();
+    uncoverFor (editor);
+    return false;
+}
+
+void ConsoleView::closePanel()
+{
+    if (panelWindow == nullptr) return;
+    imgui::DuskPanelWindow::retire (std::move (panelWindow));
+    if (const auto editor = std::exchange (panelEditor, std::nullopt)) uncoverFor (*editor);
+}
+
+bool ConsoleView::panelOpen (console::EditorRef editor) const
+{
+    return panelWindow != nullptr && panelWindow->isOpen() && panelEditor == editor;
+}
+
+std::vector<int> ConsoleView::panelControlPointForScenario (const std::string& control) const
+{
+    auto* const shell = getTopLevelComponent();
+    if (shell == nullptr || panelWindow == nullptr || ! panelWindow->isOpen()) return {};
+    const auto at = panelWindow->controlAtForScenario (control);
+    if (! at) return {};
+    const auto plate = panelWindow->plateSize();
+    const auto bounds = embedscale::centredChildBounds (*shell, plate.width, plate.height);
+    return { bounds.getX() + (int) std::lround (at->x), bounds.getY() + (int) std::lround (at->y) };
+}
+
+void ConsoleView::observeMeterFramesForScenario() const
+{
+    if (surfaceHost != nullptr)
+        surfaceHost->observeMeterFramesForScenario();
+}
+
+console::ConsoleAccessibility* ConsoleView::consoleAccessibilityForScenario()
+{
+    return surfaceHost != nullptr ? surfaceHost->accessibilityForScenario() : nullptr;
+}
+
+std::optional<console::ChannelLayout> ConsoleView::channelLayoutForScenario (int track) const
+{
+    return surfaceHost != nullptr ? surfaceHost->channelLayoutForScenario (track) : std::nullopt;
+}
+
+bool ConsoleView::accessibleActionForScenario (const std::string& id, const std::string& action)
+{
+    return surfaceHost != nullptr && surfaceHost->accessibleActionForScenario (id, action);
+}
+
+console::EditorShell ConsoleView::makeEditorShell()
+{
+    console::EditorShell shell;
+    shell.nativeParent = [this] { return nativeParent(); };
+    shell.beforeModal = []
+    {
+        if (auto hook = EmbeddedModal::beforeModalShown()) hook();
+    };
+    shell.cover = [this] (console::EditorRef editor, float alpha) { coverFor (editor, alpha); };
+    shell.uncover = [this] (console::EditorRef editor) { uncoverFor (editor); };
+    shell.place = [this] (int width, int height) { return placeChild (width, height, true); };
+    shell.placePanel = [this] (int width, int height) { return placeChild (width, height, false); };
+    shell.consoleGeometry = [this] { return consoleGeometry(); };
+    shell.dropList = [this] (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> picked)
+    {
+        showContextMenu (std::move (menu), *this, x, boxBottom + 2, std::move (picked), boxTop - 2);
+    };
+    shell.dropListOver = [this] (console::EditorRef editor, dusk::MenuModel menu, int x, int boxTop, int boxBottom,
+                                 std::function<void (int)> picked)
+    {
+        editors.keepUnderList (editor);
+        showContextMenu (std::move (menu), *this, x, boxBottom + 2, std::move (picked), boxTop - 2);
+        editors.keepUnderList (std::nullopt);
+    };
+    shell.closeList = [this] { dismissContextMenuFrom (*this); };
+    shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
+    shell.sfzLibraryView = [this] (int track)
+    {
+        auto* insert = insertHosting (track);
+        return insert != nullptr ? insert->makeSfzLibraryView() : nullptr;
+    };
+    shell.returnFocus = [this] { restoreModalFocus(); };
+    shell.alert = [] (const std::string& title, const std::string& message) { alerts::info (title, message); };
+    return shell;
+}
+
+void ConsoleView::coverFor (console::EditorRef editor, float alpha)
+{
+    editorDim.reset();
+    editorHider.restore();
+    coveredFor.reset();
+    auto* const top = getTopLevelComponent();
+    if (top == nullptr) return;
+    coveredFor = editor;
+    editorDim = std::make_unique<DimOverlay> (alpha);
+    editorDim->setBounds (top->getLocalBounds());
+    editorDim->onClick = [this, editor] { editors.pressOutside (editor); };
+    top->addAndMakeVisible (editorDim.get());
+    editorHider.hideUnder (*top, { editorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
+}
+
+void ConsoleView::uncoverFor (console::EditorRef editor)
+{
+    if (coveredFor != editor) return;
+    coveredFor.reset();
+    editorDim.reset();
+    editorHider.restore();
+    restoreModalFocus();
+}
+
+console::ChildGeometry ConsoleView::consoleGeometry() const
+{
+    auto* top = getTopLevelComponent();
+    if (top == nullptr) return console::ChildGeometry {};
+    const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, getLocalBounds()));
+    return console::ChildGeometry { g.x, g.y, g.width, g.height, g.scale };
+}
+
+console::ChildGeometry ConsoleView::placeChild (int width, int height, bool fit)
+{
+    auto* const top = getTopLevelComponent();
+    if (top == nullptr || width < 2 || height < 2) return {};
+    const auto child = fit ? embedscale::fittedChildGeometry (*top, width, height)
+                           : embedscale::pinnedChildGeometry (*top, width, height, embedscale::globalScale());
+    if (editorDim != nullptr)
+    {
+        editorDim->setBounds (top->getLocalBounds());
+        editorDim->setNativeChildArea (child.logical.expanded (1));
+    }
+    const auto& g = child.geometry;
+    return { g.x, g.y, g.width, g.height, g.scale };
+}
+
+void ConsoleView::restoreModalFocus()
+{
+    if (auto* target = EmbeddedModal::focusRestoreTarget().getComponent())
+        target->grabKeyboardFocus();
+}
+
+void ConsoleView::later (std::function<void()> work)
+{
+    dusk::callAsync ([guard = std::weak_ptr<char> (alive), callback = std::move (work)]
+    {
+        if (! guard.expired()) callback();
+    });
+}
+
+void ConsoleView::syncSurface()
+{
+    if (surfaceHost != nullptr)
+        surfaceHost->sync();
+}
+
+// The darkest dim the shell has up over the console. Each one is the shell's own
+// surface, which paints only around the console's opaque child.
+float ConsoleView::coverOverConsole() const
+{
+    auto* top = getTopLevelComponent();
+    if (top == nullptr) return 0.0f;
+    const auto area = top->getLocalArea (this, getLocalBounds());
+    float alpha = 0.0f;
+    for (auto* child : top->getChildren())
+        if (const auto* dim = dynamic_cast<const DimOverlay*> (child);
+            dim != nullptr && dim->isVisible() && dim->getBounds().intersects (area))
+            alpha = std::max (alpha, dim->alpha());
+    return alpha;
+}
+
+// An editor's own dim reaches the console on the next tick; the console takes no
+// input from the moment the editor is up.
+float ConsoleView::consoleDim() const
+{
+    return editors.top() ? std::max (coverAlpha, kEditorDimAlpha) : coverAlpha;
+}
+
+void ConsoleView::closeForSessionReplace()
+{
+    editors.closeAll();
+    dismissMenu();
+}
+
+// Every menu and list the console, its editors and its dialogs open goes through
+// showContextMenu over this view, and their rows reach its controller and strips.
+void ConsoleView::dismissMenu()
+{
+    menuOpen = false;
+    dismissContextMenuFrom (*this);
+}
+
+bool ConsoleView::surfaceUncovered() const
+{
+    return surfaceProxy.isVisible() && ! coveredSinceBuilt();
+}
+
+bool ConsoleView::coveredSinceBuilt() const
+{
+    const auto& stack = EmbeddedModal::activeModalStack();
+    return std::any_of (builtUnder.begin(), builtUnder.end(), [&stack] (const auto& built)
+    {
+        return std::find (stack.begin(), stack.end(), built.first) != stack.end()
+            && built.first->showGeneration() == built.second;
+    });
+}
+
+bool ConsoleView::offerKey (const std::string& description, std::uint32_t character)
+{
+    if (isShowing())
+    {
+        if (panelWindow != nullptr && panelWindow->offerShellKey (description, character)) return true;
+        if (surfaceHost != nullptr && surfaceHost->offerKey (description, character)) return true;
+    }
+    // The SFZ Manager and the dialogs can be open over another stage, so their keys do
+    // not wait on the console.
+    return ioPanel.offerKey (description, character) || hardwareInsert.offerKey (description, character)
+        || freeze.offerKey (description, character) || moduleEditors.offerKey (description, character);
+}
+
+std::uintptr_t ConsoleView::nativeParent() const
+{
+    auto* top = getTopLevelComponent();
+    return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
+}
+
+// One alert per parent until the console opens again, so the retries a resize makes
+// on the same parent stay quiet.
+void ConsoleView::consoleUnavailable()
+{
+    const auto handle = nativeParent();
+    const auto parent = platform::describeEmbeddedParent (handle);
+    std::fprintf (stderr, "[console] the console's window could not open, or closed by itself, on parent 0x%llx\n",
+                  (unsigned long long) handle);
+    if (failedParent == parent) return;
+    failedParent = parent;
+    later ([]
+    {
+        alerts::info ("Console unavailable",
+                      "The console's window could not open. Dusk Studio tries again when you resize the window.");
+    });
+}
+
+// A resize sends many geometry changes; a display that cannot carry the window
+// gets one attempt a second, and the last change of a drag still gets one.
+void ConsoleView::retryConsoleIfDue()
+{
+    static constexpr auto kRetryInterval = std::chrono::seconds (1);
+    if (! retryPending) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastRetry < kRetryInterval) return;
+    retryPending = false;
+    lastRetry = now;
+    surfaceHost->retry();
+}
+
+bool ConsoleView::failConsoleOpensForScenario (int count)
+{
+    if (surfaceHost == nullptr) return false;
+    surfaceHost->failOpensForScenario (count);
+    return true;
+}
+
+int ConsoleView::consoleOpenAttemptsForScenario() const
+{
+    return surfaceHost != nullptr ? surfaceHost->openAttemptsForScenario() : 0;
 }
 
 void ConsoleView::closeTrackEditors (const TrackMovePlan& plan)
 {
+    controller.finishPassesBeforeTrackMove (plan);
+    editors.closeForTrackMove (plan);
+    dismissMenu();
+    if (surfaceHost != nullptr)
+        surfaceHost->tracksMoving (plan);
     for (int t = 0; t < Session::kNumTracks; ++t)
-        if (auto& strip = strips[(size_t) t]; strip != nullptr && plan.newToOld[(size_t) t] != t)
-            strip->closeEditorsForTrackMove();
+    {
+        if (plan.newToOld[(size_t) t] == t) continue;
+        moduleEditors.dropTrack (t);
+        if (auto* insert = insertHosting (t)) insert->closeEditorsForTrackMove();
+    }
 }
 
 bool ConsoleView::followTrackMove (const TrackMovePlan& plan)
 {
     const bool focusLost = rebuildTrackStrips (plan);
-    if (focusedStrip >= 0 && focusedStrip < Session::kNumTracks)
-        focusedStrip = plan.oldToNew[(size_t) focusedStrip];
+    ioPanel.resolvePorts();
+    controller.followTrackMove (plan);
+    if (const int focused = model.focusedStrip(); focused >= 0 && focused < Session::kNumTracks)
+        model.setFocusedStrip (plan.oldToNew[(size_t) focused]);
     repaint();
     return focusLost;
 }
@@ -72,15 +907,9 @@ bool ConsoleView::rebuildTrackStrips (const TrackMovePlan& plan)
             removeChildComponent (strip.get());
         }
         strip.reset();
-        strip = std::make_unique<ChannelStripComponent> (
-            t, sessionRef.track (t), sessionRef, engineRef.getStrip (t).getPluginSlot(), engineRef);
+        strip = makeStrip (t);
         addChildComponent (strip.get());
-        strip->setCompactMode (userWantsCompact || autoCompact);
-        strip->setMixingMode (stripsMixing);
-        if (stripFocusCb)
-            strip->onTrackFocusRequested = [this] (int track) { focusStrip (track); };
     }
-    updateBankVisibility();
     resized();
     return focusLost;
 }
@@ -121,8 +950,7 @@ int ConsoleView::numBanks() const noexcept
 
 void ConsoleView::synchroniseBankStateForWidth (int componentWidth) noexcept
 {
-    bankState.resize (numBanksForWidth (componentWidth),
-                      channelsThatFitForWidth (componentWidth));
+    model.bankState().resize (numBanksForWidth (componentWidth), channelsThatFitForWidth (componentWidth));
 }
 
 int ConsoleView::bankStride() const noexcept
@@ -143,57 +971,17 @@ std::pair<int, int> ConsoleView::rangeForBank (int bankIndex) const noexcept
 
 void ConsoleView::setBank (int bankIndex)
 {
-    applyBankTransition (bankState.selectScreenBank (bankIndex, numBanks(), bankStride()));
-}
-
-void ConsoleView::applyBankTransition (const BankTransition& transition)
-{
-    if (transition.publishActiveBank)
-        sessionRef.activeBank.store (transition.hardwareBank, std::memory_order_relaxed);
-    if (transition.publishSurfaceBank)
-        sessionRef.mcu.bank.store (transition.hardwareBank, std::memory_order_release);
-    if (transition.pageMoved)
-        applyBankChange();
+    controller.submit ({ console::Command::Kind::selectPage, bankIndex });
 }
 
 void ConsoleView::applyBankChange()
 {
-    updateBankVisibility();
     resized();
 
     // The MainComponent owns the bank-button row; ask the parent chain
     // to refresh its layout so the toggle states stay in sync.
     if (auto* parent = getParentComponent())
         parent->resized();
-}
-
-void ConsoleView::timerCallback()
-{
-    // The MCU Bank Left/Right buttons write session.mcu.bank on the audio
-    // thread. This tick is the only place that reads it, and - together with an
-    // explicit page press - the only place that writes it, so a surface press
-    // always gets seen before any screen-derived move goes out. A press landing
-    // between the load and the exchange wins it: the exchange fails, the
-    // surface keeps its position, and the next tick follows it.
-    const int mcuBank = sessionRef.mcu.bank.load (std::memory_order_acquire);
-    applyBankTransition (bankState.pollTick (
-        mcuBank, numBanks(), bankStride(),
-        [this] (int expected, int desired)
-        {
-            return sessionRef.mcu.bank.compare_exchange_strong (expected, desired,
-                                                                std::memory_order_release,
-                                                                std::memory_order_relaxed);
-        }));
-}
-
-void ConsoleView::updateBankVisibility()
-{
-    const int stride = bankStride();
-    for (int i = 0; i < Session::kNumTracks; ++i)
-    {
-        const int bank = (stride > 0) ? (i / stride) : 0;
-        strips[(size_t) i]->setVisible (showingAllTracks || bank == bankState.screenBank);
-    }
 }
 
 void ConsoleView::paint (juce::Graphics& g)
@@ -203,189 +991,62 @@ void ConsoleView::paint (juce::Graphics& g)
 
 void ConsoleView::resized()
 {
-    auto area = getLocalBounds().reduced (6);
-
-    // "Show all" trigger: window wide enough to seat every channel
-    // strip at kMinChannelWidth alongside the always-anchored bus +
-    // master column. Below this we fall back to dynamic banking - bank
-    // stride = channelsThatFit().
-    showingAllTracks = (getWidth() >= allTracksContentWidth());
-
-    const auto channelFit = consolelayout::channelFitForWidth (getWidth());
-    const int stride = channelFit.channels;
     // Re-derives the page against the new width and queues any surface move it
     // implies for the poll tick. Publishes nothing itself - a drag-resize
     // storing mcu.bank here would swallow a Bank Left/Right press.
+    model.setWidth (getWidth());
     synchroniseBankStateForWidth (getWidth());
-    updateBankVisibility();
 
-    int visibleChannels;
-    if (showingAllTracks)
-    {
-        visibleChannels = Session::kNumTracks;
-    }
-    else
-    {
-        // Sparse last bank gets only the remainder; non-final banks get
-        // the full stride.
-        const int firstIdx = bankState.screenBank * stride;
-        visibleChannels = std::min (stride, Session::kNumTracks - firstIdx);
-    }
-
-    // Channels stay at *reference* width unless even that won't fit. The shared
-    // geometry then compacts them as needed, including below the documented
-    // per-strip floor at legal responsive widths. We do not scale up: extra
-    // horizontal space stays as whitespace on the right.
-    //
-    // Scale based on the FULL-BANK width (stride * kRefChannelWidth) rather
-    // than visibleChannels - so a sparse last bank uses the SAME channel
-    // width as a full bank. Without this, bank 2 with only 2 strips would
-    // be wider than bank 1 with 14 strips on the same window: bank 2's
-    // refTotal would fit and skip the scale-down branch.
-    const int widthRefChannels = showingAllTracks ? Session::kNumTracks : stride;
-    const auto geometry = consolelayout::makeStripGeometry (
-        getWidth(), widthRefChannels, visibleChannels, channelFit.density);
-    const int channelW = geometry.channelWidth;
-    const int busW     = geometry.busWidth;
-    const int masterW  = geometry.masterWidth;
-
-    const int y = area.getY();
-    const int h = area.getHeight();
-
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->setHorizontalDensity (channelFit.density);
-
-    // Buses + master ANCHORED to the right edge. Channel strips fill
-    // from the left up to `visibleChannels`; any leftover horizontal
-    // room sits as a flex gap between the channel column and the bus
-    // column. Sparse last banks therefore show the strips left-aligned
-    // (visible space to the right) rather than stretching widths.
-    int x = geometry.contentLeft;
-    for (int i = 0; i < visibleChannels; ++i)
-    {
-        const int trackIdx = showingAllTracks
-                              ? i
-                              : (bankState.screenBank * stride + i);
-        if (trackIdx >= Session::kNumTracks) break;
-        strips[(size_t) trackIdx]->setBounds (x, y, channelW, h);
-        x += channelW + (i + 1 < visibleChannels ? geometry.stripGap : 0);
-    }
-
-    x = geometry.busColumnLeft;
-    for (int i = 0; i < Session::kNumBuses; ++i)
-    {
-        busStrips[(size_t) i]->setBounds (x, y, busW, h);
-        x += busW + (i + 1 < Session::kNumBuses ? geometry.stripGap : 0);
-    }
-    x += geometry.sectionGap;
-    masterStrip->setBounds (x, y, masterW, h);
+    // The native console scrolls rather than take its strips under their full face.
+    const int layoutWidth = console::consoleContentWidth (getWidth());
+    const auto frames = console::layoutConsoleFrames ({ layoutWidth, getHeight(), model.page(), model.showsAllTracks() });
+    surfaceProxy.setBounds (getLocalBounds());
+    if (surfaceHost != nullptr && ! surfaceHost->isOpen()) retryPending = true;
 
     // Auto-engage TIMELINE when the strip's vertical space is too short for
     // the fader (EQ + COMP eat fixed pixels), or when the strip width has
     // been pushed well below the kMin floor by the secondary scaling pass.
-    // Recomputed every layout pass; fires only when the auto flag actually
-    // changes so we don't thrash applyCompactState() (which calls
-    // setCompactMode on every strip) each resize. Visibility of EQ/COMP
-    // children is an internal detail of ChannelStripComponent.
-    const bool wantAutoCompact = (h < kAutoCompactStripHeight)
-                              || (channelW < kAutoCompactChannelWidth);
-    if (autoCompact != wantAutoCompact)
-    {
-        autoCompact = wantAutoCompact;
-        applyCompactState();
-    }
+    // Recomputed every layout pass.
+    const bool wantAutoCompact = (frames.master.h < kAutoCompactStripHeight)
+                              || (frames.channelWidth < kAutoCompactChannelWidth);
+    model.autoCompact = wantAutoCompact;
+    syncSurface();
 }
 
 void ConsoleView::setStripsCompactMode (bool compact)
 {
-    userWantsCompact = compact;
-    applyCompactState();
-}
-
-void ConsoleView::applyCompactState()
-{
-    const bool compact = userWantsCompact || autoCompact;
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->setCompactMode (compact);
-    // Bus + master strips collapse their EQ + COMP sections AND shrink
-    // their VU meters when the tape TIMELINE consumes vertical room, so
-    // the whole console reads as a single compact-state grammar across
-    // channels / buses / master.
-    for (auto& bus : busStrips)
-        if (bus != nullptr)
-        {
-            bus->setCompactVu  (compact);
-            bus->setCompactMode (compact);
-        }
-    if (masterStrip != nullptr)
-    {
-        masterStrip->setCompactVu  (compact);
-        masterStrip->setCompactMode (compact);
-    }
+    controller.submit ({ console::Command::Kind::setUserCompact, 0, compact });
 }
 
 void ConsoleView::visibilityChanged()
 {
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->refreshForShowState();
-    for (auto& bus : busStrips)
-        if (bus != nullptr)
-            bus->refreshForShowState();
-    if (masterStrip != nullptr)
-        masterStrip->refreshForShowState();
+    syncSurface();
+}
+
+void ConsoleView::parentHierarchyChanged()
+{
+    syncSurface();
 }
 
 void ConsoleView::setStripsMixingMode (bool mixing)
 {
-    stripsMixing = mixing;
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->setMixingMode (mixing);
+    controller.submit ({ console::Command::Kind::setMixing, 0, mixing });
 }
 
 void ConsoleView::setOnStripFocusRequested (std::function<void (int)> cb)
 {
-    // Route every strip's focus request through focusStrip so a click updates
-    // the focus ring the same way an arrow-key move does, then forward to the
-    // external callback (which sets the A/S/X target selection).
+    // A focus change that selects forwards to the external callback, which sets
+    // the A/S/X target selection.
     stripFocusCb = std::move (cb);
-    for (auto& strip : strips)
-        if (strip != nullptr)
-            strip->onTrackFocusRequested = [this] (int t) { focusStrip (t); };
 }
 
 void ConsoleView::focusStrip (int track, bool select)
 {
-    if (track < 0 || track >= Session::kNumTracks) return;
-    focusedStrip = track;
-
-    // Bring the focused strip's bank into view when banking is active.
-    if (! showingAllTracks)
-    {
-        const int stride = bankStride();
-        if (stride > 0) setBank (screenBankForTrack (track, stride, numBanks()));
-    }
-    repaint();
-    if (select && stripFocusCb) stripFocusCb (track);
+    controller.submit ({ console::Command::Kind::focusStrip, track, select });
 }
 
 void ConsoleView::moveFocus (int delta)
 {
-    const int start = focusedStrip >= 0 ? focusedStrip : 0;
-    focusStrip (std::clamp (start + delta, 0, Session::kNumTracks - 1));
-}
-
-void ConsoleView::paintOverChildren (juce::Graphics& g)
-{
-    if (focusedStrip < 0 || focusedStrip >= Session::kNumTracks) return;
-    auto* strip = strips[(size_t) focusedStrip].get();
-    if (strip == nullptr || ! strip->isVisible()) return;
-
-    // Gold ring around the focused strip - the keyboard "I am here" signal.
-    g.setColour (juce::Colour (0xffd0a050));
-    g.drawRoundedRectangle (strip->getBounds().toFloat().reduced (1.0f), 4.0f, 2.0f);
+    controller.submit ({ console::Command::Kind::moveFocus, delta });
 }
 } // namespace duskstudio

@@ -152,6 +152,9 @@ jobs:
             https://github.com/juce-framework/JUCE.git \
             "${RUNNER_TEMP}/JUCE"
 
+      - name: Install the pinned Rust toolchain
+        uses: ./.github/actions/rust-toolchain
+
       - name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
 
@@ -174,6 +177,8 @@ jobs:
             -DDUSKSTUDIO_NATIVE_CLAP=ON \
             -DDUSKSTUDIO_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RUNNER_TEMP}/accesskit-c" \
             -DDUSKSTUDIO_NATIVE_VST3=ON
           for option in DUSKSTUDIO_NATIVE_CLAP DUSKSTUDIO_NATIVE_LV2 DUSKSTUDIO_NATIVE_VST3; do
             grep -q "^${option}:BOOL=ON$" build/CMakeCache.txt || {
@@ -230,6 +235,8 @@ jobs:
             -DDUSKSTUDIO_NATIVE_CLAP=ON \
             -DDUSKSTUDIO_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RUNNER_TEMP}/accesskit-c" \
             -DDUSKSTUDIO_NATIVE_VST3=ON
           for option in DUSKSTUDIO_NATIVE_CLAP DUSKSTUDIO_NATIVE_LV2 DUSKSTUDIO_NATIVE_VST3; do
             grep -q "^${option}:BOOL=ON$" build-tests/CMakeCache.txt || {

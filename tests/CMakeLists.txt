@@ -70,6 +70,8 @@ add_executable(dusk-studio-tests
     plugin_slot_lifecycle.cpp
     plugin_slot_live_latency.cpp
     plugin_state_manifest.cpp
+    lv2_temp_folders.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/JuceLv2TempFolders.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/PluginManager.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/ScanProcess.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/PluginSlot.cpp
@@ -100,6 +102,8 @@ add_executable(dusk-studio-tests
     audio_worker_pool_inline_blocks.cpp
     audio_worker_pool_partial_dispatch.cpp
     rt_priority.cpp
+    key_routing.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/KeyRouting.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/AudioWorkerPool.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/RealtimeScheduling.cpp
     foundation_rt_wake_event.cpp
@@ -127,7 +131,6 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/dsp/CompStageAlign.cpp
     insert_mode_defaults.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/AuxLaneStrip.cpp
-    channel_strip_context_rename.cpp
     shortcuts_reference.cpp
     snap_helpers.cpp
     fade_shapes.cpp
@@ -139,6 +142,7 @@ add_executable(dusk-studio-tests
     hardware_insert.cpp
     base64_decode.cpp
     legacy_state_base64.cpp
+    vst3_standard_host_state.cpp
     session_round_trip.cpp
     session_unreferenced_audio.cpp
     session_builtin_insert_roundtrip.cpp
@@ -147,6 +151,7 @@ add_executable(dusk-studio-tests
     session_region_bounds.cpp
     session_takes.cpp
     session_field_accessors.cpp
+    session_names_colours.cpp
     take_comp.cpp
     take_lane_layout.cpp
     region_trim.cpp
@@ -222,6 +227,17 @@ add_executable(dusk-studio-tests
     midi_button_edges.cpp
     session_mcu_roundtrip.cpp
     console_bank_mapping.cpp
+    console_comp_face_palette.cpp
+    console_model.cpp
+    console_strip_layout.cpp
+    mastering_page_model.cpp
+    console_value_text.cpp
+    console_semantics.cpp
+    console_menu_model.cpp
+    console_editors.cpp
+    console_panel_dialog.cpp
+    console_automation_capture.cpp
+    console_strip_actions.cpp
     track_meter_source.cpp
     repaint_gate.cpp
     level_meter_draw.cpp
@@ -292,6 +308,7 @@ add_executable(dusk-studio-tests
     mastering_player_file_release.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/MasteringPlayer.cpp
     session_missing_sections.cpp
+    session_key_source.cpp
     session_save_as_consolidation.cpp
     session_automation_load_publish.cpp
     session_notepad_sidecar.cpp
@@ -305,6 +322,31 @@ add_executable(dusk-studio-tests
     appconfig_store.cpp
     filebrowser_choice.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/FileBrowserChoice.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleController.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/StripLayout.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/mastering/MasteringPageModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleParameters.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleSemantics.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ValueText.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleMenus.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleEditors.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/StripActions.cpp
+    console_tooltips.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleTooltips.cpp
+    aux_lane_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/AuxLaneModel.cpp
+    console_accessibility.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/console/ConsoleAccessibility.cpp
+    io_config_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/IoConfigModel.cpp
+    hardware_insert_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/HardwareInsertModel.cpp
+    freeze_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/FreezeModel.cpp
+    plugin_picker_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/PluginPickerModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/session/AutomationRecorder.cpp
     save_target_checks.cpp
     dropped_files_filter.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/AppConfig.cpp
@@ -320,6 +362,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/session/SessionSerializer.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/MidiSyncReceiver.cpp
     ${CMAKE_SOURCE_DIR}/src/session/MidiBindingsPreset.cpp
+    ${CMAKE_SOURCE_DIR}/src/session/MidiLearnMenu.cpp
     ${CMAKE_SOURCE_DIR}/src/session/UnreferencedAudio.cpp
     ${CMAKE_SOURCE_DIR}/src/session/TakeComp.cpp
     region_join.cpp
@@ -490,23 +533,61 @@ endif()
 if(EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.h")
     target_sources(dusk-studio-tests PRIVATE
         imgui_widget_kit.cpp
+        imgui_alert_view.cpp
+        imgui_context_menu.cpp
+        imgui_io_config_view.cpp
+        imgui_hardware_insert_view.cpp
+        imgui_freeze_view.cpp
+        imgui_plugin_picker_view.cpp
+        imgui_console_strip.cpp
+        imgui_console_sends.cpp
+        imgui_mastering_page.cpp
+        imgui_render_progress.cpp
+        imgui_console_comp.cpp
+        imgui_console_eq.cpp
+        imgui_console_bus.cpp
+        imgui_aux_columns.cpp
         imgui_panel_controls.cpp
         imgui_panel_text.cpp
         imgui_panel_text_items.cpp
+        imgui_console_master.cpp
+        imgui_console_tooltips.cpp
         startup_recent_dates.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/AlertLayout.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/AlertView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/ContextMenuView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/IoConfigView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/MasteringPageView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/RenderProgressView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/HardwareInsertView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/FreezeView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/PluginPickerView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/ChannelStripView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/SendsSection.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/AuxSendsView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/BusStripView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/BusEqView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/AuxReturnView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/AuxSourcesView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelMeasure.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/CompSection.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/EqSection.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/DuskTheme.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelControls.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelText.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelFontFallback.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelTextItems.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/StartupView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/MasterStripView.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/console/TapeModule.cpp
         ${CMAKE_SOURCE_DIR}/tools/gui-spike/ChannelStripView.cpp
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/dusk/DuskWidgets.cpp
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui.cpp
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui_draw.cpp
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui_tables.cpp
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui/imgui_widgets.cpp
-        ${DUSKSTUDIO_DAF_SOURCE_DIR}/dgl/src/Resources.cpp)
+        ${DUSKSTUDIO_DAF_SOURCE_DIR}/dgl/src/Resources.cpp
+        ${DUSKSTUDIO_DAF_SOURCE_DIR}/dgl/src/ResourcesBold.cpp)
     target_include_directories(dusk-studio-tests SYSTEM PRIVATE
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui
         ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/dusk
@@ -1063,6 +1144,7 @@ if(DUSKSTUDIO_NATIVE_VST3)
         vst3_instance_process.cpp
         vst3_native_slot.cpp
         vst3_scanner.cpp
+        vst3_standard_host_migration.cpp
         vst3_state_revision.cpp
         ${CMAKE_SOURCE_DIR}/src/engine/vst3/Vst3Bundle.cpp
         ${CMAKE_SOURCE_DIR}/src/engine/vst3/Vst3HostContext.cpp
@@ -1210,6 +1292,7 @@ if(DUSK_PLUGINS_PATH)
         comp_editor_host.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/imgui/CompEditorHost.cpp
         comp_stage_strips.cpp
+        sidechain_strips.cpp
         comp_rest_release.cpp
         comp_donor_guards.cpp
         tape_core_regression.cpp
@@ -1241,6 +1324,7 @@ if(DUSK_PLUGINS_PATH)
         master_tape_alignment.cpp
         master_tape_session.cpp
         master_strip_chain.cpp
+        ${CMAKE_SOURCE_DIR}/src/dsp/ChannelDigitalEq.cpp
         ${CMAKE_SOURCE_DIR}/src/dsp/MasterBus.cpp
         ${CMAKE_SOURCE_DIR}/src/dsp/MasterTape.cpp
         ${CMAKE_SOURCE_DIR}/src/dsp/MultiCompStage.cpp
@@ -1261,15 +1345,11 @@ if(DUSK_PLUGINS_PATH)
     # tape core tape_core_regression.cpp measures. The strips, buses and
     # master compress through the Multi-Comp 2 built-in.
     target_link_libraries(dusk-studio-tests PRIVATE
+        dusk_multi_q_digital_dsp
         dusk_daf_tape_machine_2
         dusk_daf_multi_comp_2)
 
-    # projucer-shim satisfies TubeEQProcessor.h's `#include <JuceHeader.h>`
-    # (the donor EQ under A/B test in tube_multiq_ab.cpp); the shim pulls in a
-    # few JUCE modules the base test link is missing, added below.
     target_include_directories(dusk-studio-tests SYSTEM PRIVATE
-        "${CMAKE_SOURCE_DIR}/external/projucer-shim"
-        "${DUSK_PLUGINS_PATH}/plugins/shared"
         "${DUSKSTUDIO_DONOR_SHARED_DIR}"
         "${DUSK_PLUGINS_PATH}/plugins/shared/AnalogEmulation"
         "${DUSK_PLUGINS_PATH}/plugins/multi-q"
@@ -1278,12 +1358,6 @@ if(DUSK_PLUGINS_PATH)
         "${DUSK_PLUGINS_PATH}/plugins/multi-comp"
         "${DUSKSTUDIO_DONOR_DSP_DIR}"
         "${DUSK_PLUGINS_PATH}/plugins/TapeMachine")
-
-    # Modules referenced only transitively by the projucer-shim umbrella header.
-    target_link_libraries(dusk-studio-tests PRIVATE
-        juce::juce_data_structures
-        juce::juce_events
-        juce::juce_gui_extra)
 
     target_compile_definitions(dusk-studio-tests PRIVATE DUSKSTUDIO_HAS_DUSK_DSP=1)
 endif()
@@ -1295,6 +1369,20 @@ target_sources(dusk-studio-tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/engine/LameMp3Writer.cpp)
 if(DUSKSTUDIO_HAS_LAME)
     target_link_libraries(dusk-studio-tests PRIVATE dusk_lame)
+endif()
+
+target_sources(dusk-studio-tests PRIVATE accessibility_bridge.cpp)
+target_link_libraries(dusk-studio-tests PRIVATE dusk_a11y)
+
+if(DUSKSTUDIO_WITH_ACCESSKIT)
+    target_sources(dusk-studio-tests PRIVATE accesskit_link.cpp)
+    target_link_libraries(dusk-studio-tests PRIVATE dusk_accesskit)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # The tests the AT-SPI patches add to the crates they change
+        # (cmake/accesskit-*.patch); the first run compiles those crates.
+        add_test(NAME accesskit-patched-crates COMMAND ${DUSKSTUDIO_ACCESSKIT_CRATE_TESTS})
+        set_tests_properties(accesskit-patched-crates PROPERTIES TIMEOUT 900)
+    endif()
 endif()
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)

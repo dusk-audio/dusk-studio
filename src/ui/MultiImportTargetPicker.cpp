@@ -1,5 +1,6 @@
 #include "MultiImportTargetPicker.h"
 #include "DuskComboBox.h"
+#include "../foundation/Text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,12 +21,13 @@ constexpr int kPanelMinH = 240;
 // height becomes the ceiling. Up to 16 rows = ~880 px, fits comfortably on
 // any reasonable display.
 
-juce::String trackDisplayName (const Track& t, int idx)
+std::string trackDisplayName (const Track& t, int idx)
 {
-    const auto raw = t.name.trim();
-    if (raw.isEmpty() || raw == juce::String (idx + 1))
-        return juce::String ("Track ") + juce::String (idx + 1);
-    return juce::String ("Track ") + juce::String (idx + 1) + ": " + raw;
+    const auto raw = dusk::text::trim (t.name);
+    const auto number = std::to_string (idx + 1);
+    if (raw.empty() || raw == number)
+        return "Track " + number;
+    return "Track " + number + ": " + raw;
 }
 
 juce::String modeBadge (Track::Mode m)
@@ -119,7 +121,8 @@ struct MultiImportTargetPicker::Row : public juce::Component
 
             const auto& t = session.track (i);
             const auto mode = (Track::Mode) t.mode.load (std::memory_order_relaxed);
-            juce::String label = trackDisplayName (t, i) + "  (" + modeBadge (mode) + ")";
+            juce::String label (trackDisplayName (t, i));
+            label += "  (" + modeBadge (mode) + ")";
             if (mode != fileSummary.trackMode()) label += "  - mode will flip";
             trackPicker.addItem (label, i + 2);
         }

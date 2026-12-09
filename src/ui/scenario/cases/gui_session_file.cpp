@@ -343,7 +343,7 @@ std::optional<ScenarioResult> runAutosave (GuiHost& host, ScenarioContext& ctx)
     session.track (0).name = "BB";
     host.autosaveTick();
     auto renamed = std::make_unique<Session>();
-    ctx.expect (SessionSerializer::load (*renamed, autosave) && renamed->track (0).nameUtf8() == "BB",
+    ctx.expect (SessionSerializer::load (*renamed, autosave) && renamed->track (0).name == "BB",
                 "a track rename colliding with the previous autosave hash was not written");
     session.track (0).name = "Aa";
     host.autosaveTick();
@@ -1121,7 +1121,7 @@ std::optional<ScenarioResult> runOpenSessionFolder (GuiHost& host, ScenarioConte
         ctx.expect (currentSessionDirectory (session) == target,
                     "Open left '" + currentSessionDirectory (session).string() + "' open; status '"
                         + host.statusMessage() + "'");
-        ctx.expect (session.track (0).name.toStdString() == "Opened" && nearly (session.track (0).strip.faderDb.load(), -13.0f),
+        ctx.expect (session.track (0).name == "Opened" && nearly (session.track (0).strip.faderDb.load(), -13.0f),
                     "the window does not hold the chosen session's track 1");
         ctx.expect (! engine.isAudioCallbackRegistered() && engine.getCurrentSampleRate() <= 0.0,
                     "opening a session reattached the deliberately detached audio callback");
@@ -2226,6 +2226,7 @@ std::optional<ScenarioResult> runOopCaptureFailureSave (GuiHost& host, ScenarioC
         return ScenarioResult::skip ("requires stopped live audio and no modal");
     const auto fixture = ctx.fixture ("crash_state.vst3");
     if (! fixture) return ScenarioResult::fail ("the state fixture is unavailable");
+    oopstub::allowStandardVst3 (ctx, manager);
     const auto originalDir = currentSessionDirectory (session);
     const auto restore = ctx.tempDir() / "restore.json";
     engine.publishPluginStateForSave (true);

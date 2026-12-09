@@ -166,6 +166,31 @@ if(MSVC)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
 endif()
 
+include(cmake/DuskAccessKit.cmake)
+
+# What a native window offers assistive technology (src/ui/a11y). Without
+# AccessKit the bridge builds as a stub that publishes nothing.
+add_library(dusk_a11y STATIC
+    src/ui/a11y/AccessibilityRegistry.cpp
+    src/ui/a11y/AccessibilityBridge.cpp)
+target_compile_features(dusk_a11y PUBLIC cxx_std_17)
+target_compile_options(dusk_a11y PRIVATE
+    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wall;-Wextra;-Wshadow;-Wfloat-equal>)
+if(DUSKSTUDIO_WITH_ACCESSKIT)
+    target_sources(dusk_a11y PRIVATE src/ui/a11y/AccessKitTree.cpp)
+    if(APPLE)
+        target_sources(dusk_a11y PRIVATE src/ui/a11y/AccessKitAdapterMac.cpp)
+    elseif(WIN32)
+        target_sources(dusk_a11y PRIVATE src/ui/a11y/AccessKitAdapterWindows.cpp)
+        target_link_libraries(dusk_a11y PRIVATE comctl32)
+        target_compile_definitions(dusk_a11y PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    else()
+        target_sources(dusk_a11y PRIVATE src/ui/a11y/AccessKitAdapterUnix.cpp)
+        target_link_libraries(dusk_a11y PRIVATE xcb)
+    endif()
+    target_link_libraries(dusk_a11y PUBLIC dusk_accesskit)
+endif()
+
 # Emit compile_commands.json so clangd / editor tooling resolves JUCE +
 # donor include paths. Symlink it to the repo root once (see
 # scripts/dev.sh) and clangd picks it up automatically.
@@ -659,21 +684,32 @@ if(DUSKSTUDIO_PIN_CHECK AND DUSKSTUDIO_PIN_BASH AND NOT CMAKE_HOST_WIN32
     add_dependencies(DuskStudio duskstudio-pin-check)
 endif()
 
-# OFF drops every native view - the notepad and the GUI tower's ported dialogs and
-# panels (DUSKSTUDIO_HAS_NATIVE_UI guards their call sites) - so a configure without
-# the framework checkouts - a test-only tree, say - is still possible. The default follows the checkouts, same as the native LV2
-# host follows its dev libs: a machine without them still configures, while an
-# EXPLICIT -DDUSKSTUDIO_ENABLE_NATIVE_UI=ON with them missing (what CI
-# effectively exercises by passing DAF_PATH) stays a configure error.
+# The console and the GUI tower's ported dialogs and panels are native DAF views, so
+# the app needs the native UI. OFF is for a tree that builds only the tests: it may
+# lack the DAF checkout, and its DuskStudio target leaves the default build. Only
+# such a tree defaults to whether DAF is there; an app tree without DAF fails below,
+# naming what is missing.
 set(DUSKSTUDIO_NATIVE_UI_DEPS_FOUND OFF)
 if(DUSKSTUDIO_DAF_SOURCE_DIR AND EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui.hpp")
     set(DUSKSTUDIO_NATIVE_UI_DEPS_FOUND ON)
 endif()
+set(_duskstudio_native_ui_default ON)
+if(DUSKSTUDIO_BUILD_TESTS)
+    set(_duskstudio_native_ui_default ${DUSKSTUDIO_NATIVE_UI_DEPS_FOUND})
+endif()
 option(DUSKSTUDIO_ENABLE_NATIVE_UI
-       "Build the native DAF/DGL + Dear ImGui views (notepad, dialogs and panels)"
-       ${DUSKSTUDIO_NATIVE_UI_DEPS_FOUND})
-if(NOT DUSKSTUDIO_ENABLE_NATIVE_UI AND NOT DUSKSTUDIO_NATIVE_UI_DEPS_FOUND)
-    message(STATUS "Native UI: DAF / DAF widgets not found - disabled")
+       "Build the native DAF/DGL + Dear ImGui views (console, notepad, dialogs and panels)"
+       ${_duskstudio_native_ui_default})
+if(NOT DUSKSTUDIO_ENABLE_NATIVE_UI)
+    if(NOT DUSKSTUDIO_BUILD_TESTS)
+        message(FATAL_ERROR
+            "Dusk Studio's console is a native DAF view, so the app cannot build with "
+            "-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF. Configure with it ON and DAF from "
+            "-DDAF_PATH=/path/to/DAF or a clone at ../DAF, or add "
+            "-DDUSKSTUDIO_BUILD_TESTS=ON for a tree that builds only the tests.")
+    endif()
+    set_target_properties(DuskStudio PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    message(STATUS "Native UI: off - this tree builds the tests; the DuskStudio target is left out of the default build")
 endif()
 
 if(DUSKSTUDIO_ENABLE_NATIVE_UI OR DUSKSTUDIO_BUILD_TESTS)
@@ -714,15 +750,19 @@ endif()
 if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     if(NOT DUSKSTUDIO_DAF_SOURCE_DIR)
         message(FATAL_ERROR
-            "DAF is required for the native UI. Set -DDAF_PATH=/path/to/DAF, "
-            "clone it to ../DAF, initialise external/DAF, or configure with "
-            "-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF.")
+            "Dusk Studio's console needs DAF, and no DAF checkout was found: "
+            "-DDAF_PATH is not set and neither ../DAF nor external/DAF holds one. "
+            "Set -DDAF_PATH=/path/to/DAF, clone DAF to ../DAF, or initialise "
+            "external/DAF. A tree that builds only the tests can instead configure "
+            "with -DDUSKSTUDIO_BUILD_TESTS=ON -DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF.")
     endif()
     if(NOT EXISTS "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui/DearImGui.hpp")
         message(FATAL_ERROR
-            "DAF's widgets/ tree is required for the native UI. Set "
-            "-DDAF_PATH=/path/to/DAF, or configure with "
-            "-DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF.")
+            "Dusk Studio's console needs DAF's widgets/ tree, and the DAF at "
+            "${DUSKSTUDIO_DAF_SOURCE_DIR} has no widgets/imgui/DearImGui.hpp. "
+            "Set -DDAF_PATH to a full DAF checkout or update ../DAF. A tree that "
+            "builds only the tests can instead configure with "
+            "-DDUSKSTUDIO_BUILD_TESTS=ON -DDUSKSTUDIO_ENABLE_NATIVE_UI=OFF.")
     endif()
 
     message(STATUS "Using DAF from: ${DUSKSTUDIO_DAF_SOURCE_DIR}")
@@ -756,6 +796,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/SharedWaylandApplication.cpp
         src/ui/imgui/DuskTheme.cpp
         src/ui/imgui/DuskPanelWindow.cpp
+        src/ui/a11y/AccessibilityFixture.cpp
         src/ui/imgui/PanelText.cpp
         src/ui/imgui/PanelFontFallback.cpp
         src/ui/NotepadDocument.cpp
@@ -774,7 +815,8 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         dgl-opengl3-definitions
         dgl-system-libs-definitions
         daf-widgets-imgui
-        daf-widgets-dusk)
+        daf-widgets-dusk
+        dusk_a11y)
     target_compile_features(dusk_native_ui PUBLIC cxx_std_17)
     target_compile_definitions(dusk_native_ui PUBLIC
         $<$<BOOL:${DUSKSTUDIO_HAS_SHARED_WAYLAND}>:DUSKSTUDIO_HAS_SHARED_WAYLAND=1>)
@@ -820,15 +862,26 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/AudioDeviceSelector.cpp
         src/ui/imgui/AudioSettingsView.cpp
         src/ui/imgui/CompEditorHost.cpp
+        src/ui/imgui/AlertView.cpp
+        src/ui/imgui/AuxSendsView.cpp
+        src/ui/imgui/BusEqView.cpp
+        src/ui/imgui/ContextMenuView.cpp
+        src/ui/imgui/FreezeView.cpp
+        src/ui/imgui/HardwareInsertView.cpp
+        src/ui/imgui/IoConfigView.cpp
+        src/ui/imgui/PluginPickerView.cpp
+        src/ui/imgui/PanelMeasure.cpp
         src/ui/imgui/MasteringCompView.cpp
         src/ui/imgui/MasteringEqView.cpp
         src/ui/imgui/BuiltinLaneView.cpp
         src/ui/imgui/BuiltinUnitView.cpp
         src/ui/imgui/DafEditorHost.cpp
         src/ui/imgui/MasteringLimiterView.cpp
+        src/ui/imgui/MasteringPageView.cpp
         src/ui/imgui/MasteringPhaseView.cpp
         src/ui/imgui/PanelControls.cpp
         src/ui/imgui/PanelTextItems.cpp
+        src/ui/imgui/RenderProgressView.cpp
         src/ui/imgui/SfzRepositoryView.cpp
         src/ui/imgui/SfzArtwork.cpp
         src/ui/imgui/StartupView.cpp
@@ -914,6 +967,7 @@ target_sources(DuskStudio PRIVATE
     # Native CLAP sources are added below, gated by DUSKSTUDIO_HAS_NATIVE_CLAP.
     src/engine/AudioEngine.cpp
     src/engine/AudioWorkerPool.cpp
+    src/engine/KeyRouting.cpp
     src/engine/RealtimeScheduling.cpp
     src/engine/BounceEngine.cpp
     src/engine/DpAligner.cpp
@@ -942,6 +996,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/NativePluginCache.cpp
     src/engine/PlaybackEngine.cpp
     src/engine/PluginDescriptor.cpp
+    src/engine/JuceLv2TempFolders.cpp
     src/engine/PluginManager.cpp
     src/engine/ScanProcess.cpp
     src/engine/PluginSlot.cpp
@@ -964,6 +1019,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/comp_stage_latency.cpp
     src/engine/scenario/cases/comp_stage_suspension.cpp
     src/engine/scenario/cases/comp_strip_unmute.cpp
+    src/engine/scenario/cases/sidechain_key.cpp
     src/engine/scenario/cases/device_clock_follow.cpp
     src/engine/scenario/cases/device_loss.cpp
     src/engine/scenario/cases/engine_muted_midi_track_skips_chain.cpp
@@ -1010,6 +1066,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/transport.cpp
     src/engine/scenario/cases/vst3_io_restart.cpp
     src/engine/scenario/cases/vst3_noteoff_fallback.cpp
+    src/engine/scenario/cases/vst3_standard_session_migration.cpp
     src/engine/scenario/cases/vst3_stop_ends_mapped_synth_notes.cpp
     src/dsp/AuxLaneStrip.cpp
     src/dsp/BusStrip.cpp
@@ -1033,6 +1090,7 @@ target_sources(DuskStudio PRIVATE
     src/session/TakeComp.cpp
     src/dsp/ChordAnalyzer.cpp
     src/session/MidiBindings.cpp
+    src/session/MidiLearnMenu.cpp
     src/session/MidiBindingsPreset.cpp
     src/session/CompMigration.cpp
     src/session/CompParams.cpp
@@ -1044,9 +1102,9 @@ target_sources(DuskStudio PRIVATE
     src/util/HostInfo.cpp
     src/util/LogFile.cpp
     src/util/SingleInstance.cpp
-    src/ui/AnalogVuMeter.cpp
     src/ui/AppConfig.cpp
     src/ui/AuxLaneComponent.cpp
+    src/ui/AlertLayout.cpp
     src/ui/DuskAlerts.cpp
     src/ui/DuskComboBox.cpp
     src/ui/DuskContextMenu.cpp
@@ -1055,30 +1113,42 @@ target_sources(DuskStudio PRIVATE
     src/ui/FileBrowserChoice.cpp
     src/ui/EditCursors.cpp
     src/ui/AuxView.cpp
-    src/ui/BusComponent.cpp
     src/ui/BounceDialog.cpp
-    src/ui/FreezeDialog.cpp
-    src/ui/ChannelEqEditor.cpp
     src/ui/ChannelStripComponent.cpp
-    src/ui/CompMeterStrip.cpp
     src/ui/SelfTestPanel.cpp
     src/engine/AudioPipelineSelfTest.cpp
     src/ui/ConsoleView.cpp
     src/ui/DimOverlay.cpp
-    src/ui/HardwareInsertEditor.cpp
+    src/ui/FreezeModel.cpp
+    src/ui/HardwareInsertModel.cpp
     src/ui/ImportTargetPicker.cpp
+    src/ui/IoConfigModel.cpp
     src/ui/GuiScenarios.cpp
     src/ui/scenario/GuiScenarioSupport.cpp
+    src/ui/scenario/cases/gui_alerts.cpp
+    src/ui/scenario/cases/gui_accessibility.cpp
     src/ui/scenario/cases/gui_audio_editor.cpp
     src/ui/scenario/cases/gui_audio_editor_keys.cpp
     src/ui/scenario/cases/gui_audio_takes.cpp
     src/ui/scenario/cases/gui_comp_editors.cpp
     src/ui/scenario/cases/gui_comp_faces.cpp
+    src/ui/scenario/cases/gui_console_bench.cpp
+    src/ui/scenario/cases/gui_console_bus.cpp
+    src/ui/scenario/cases/gui_console_editors.cpp
+    src/ui/scenario/cases/gui_console_master.cpp
+    src/ui/scenario/cases/gui_console_comp.cpp
+    src/ui/scenario/cases/gui_console_native.cpp
+    src/ui/scenario/cases/gui_console_real_input.cpp
+    src/ui/scenario/cases/gui_console_sends.cpp
+    src/ui/scenario/cases/gui_console_tooltips.cpp
+    src/ui/scenario/cases/gui_dialogs.cpp
+    src/ui/scenario/cases/gui_editor_frames.cpp
     src/ui/scenario/cases/gui_idle_window.cpp
     src/ui/scenario/cases/gui_import_browser.cpp
     src/ui/scenario/cases/gui_keyboard_transport.cpp
     src/ui/scenario/cases/gui_mastering_bounce.cpp
     src/ui/scenario/cases/gui_mastering_comp.cpp
+    src/ui/scenario/cases/gui_mastering_export.cpp
     src/ui/scenario/cases/gui_mastering_guards.cpp
     src/ui/scenario/cases/gui_meters.cpp
     src/ui/scenario/cases/gui_midi_learn_plugins.cpp
@@ -1102,11 +1172,11 @@ target_sources(DuskStudio PRIVATE
     src/ui/ScreenshotCapture.cpp
     src/ui/MultiImportTargetPicker.cpp
     src/ui/MasteringView.cpp
-    src/ui/MasterStripComponent.cpp
+    src/ui/mastering/MasteringPageModel.cpp
     src/ui/MidiBindingsPanel.cpp
     src/ui/PianoRollEdit.cpp
     src/ui/PluginPickerHelpers.cpp
-    src/ui/PluginPickerPanel.cpp
+    src/ui/PluginPickerModel.cpp
     src/ui/PluginScanModal.cpp
     src/ui/SystemStatusBar.cpp
     src/ui/EditModeToolbar.cpp
@@ -1114,6 +1184,41 @@ target_sources(DuskStudio PRIVATE
     src/ui/MiniTimelineStrip.cpp
     src/ui/TransportBar.cpp
     src/ui/WindowState.cpp)
+
+# The console. Its model, controller and layout build in every configuration;
+# its views draw through the native UI. Console chunks add their sources here.
+set(DUSK_CONSOLE_SOURCES
+    src/ui/console/ConsoleController.cpp
+    src/ui/console/ConsoleModel.cpp
+    src/ui/console/StripLayout.cpp
+    src/ui/console/ConsoleParameters.cpp
+    src/ui/console/ConsoleSemantics.cpp
+    src/ui/console/ValueText.cpp
+    src/ui/console/ConsoleMenus.cpp
+    src/ui/console/ConsoleEditors.cpp
+    src/ui/console/AuxLaneModel.cpp
+    src/ui/console/StripActions.cpp
+    src/ui/console/ConsoleTooltips.cpp)
+if(DUSKSTUDIO_ENABLE_NATIVE_UI)
+    list(APPEND DUSK_CONSOLE_SOURCES
+        src/ui/console/ConsoleSurface.cpp
+        src/ui/console/MasterStripView.cpp
+        src/ui/console/TapeModule.cpp
+        src/ui/console/ConsoleAccessibility.cpp
+        src/ui/console/ChannelStripView.cpp
+        src/ui/console/SendsSection.cpp
+        src/ui/console/CompSection.cpp
+        src/ui/console/EqSection.cpp
+        src/ui/console/BusStripView.cpp
+        src/ui/console/AuxReturnView.cpp
+        src/ui/console/AuxSourcesView.cpp
+        src/ui/console/ModuleEditors.cpp
+        src/ui/console/PanelDialog.cpp
+        src/ui/console/IoPanel.cpp
+        src/ui/console/HardwareInsertDialog.cpp
+        src/ui/console/FreezePanel.cpp)
+endif()
+target_sources(DuskStudio PRIVATE ${DUSK_CONSOLE_SOURCES})
 
 # libsndfile backs all audio file I/O and is required on every platform. The
 # exported config package is preferred because a static libsndfile (the vcpkg
@@ -1666,6 +1771,7 @@ if(_duskstudio_oop_enabled)
     target_sources(dusk-studio-plugin-host PRIVATE
         src/engine/ipc/PluginHostMain.cpp
         src/engine/ipc/PluginHostXErrors.cpp
+        src/engine/JuceLv2TempFolders.cpp
         src/engine/PluginDescriptor.cpp
         src/engine/RealtimeScheduling.cpp
         src/foundation/MessageThread.cpp
@@ -1768,7 +1874,7 @@ if(DEFINED DUSK_PLUGINS_PATH)
     # plugin owns its DSP; Dusk Studio vendors:
     #   - shared-daf/dsp (FourKEQDSP, the 4K EQ 2 core every channel EQ
     #                 runs)
-    #   - multi-q    (MultiQTube, the master program EQ core)
+    #   - multi-q    (the channel Digital EQ and the master program EQ)
     # Every compressor is the Multi-Comp 2 built-in below.
     # SYSTEM include — vendored DSP headers carry benign warnings
     # (shadows, sign conversions) we don't own. Marking them SYSTEM
@@ -1786,10 +1892,43 @@ if(DEFINED DUSK_PLUGINS_PATH)
     # rather than in the main source list: they run the Tape Machine 2 and
     # Multi-Comp 2 built-ins below, which exist only under DUSK_PLUGINS_PATH.
     target_sources(DuskStudio PRIVATE
+        src/dsp/ChannelDigitalEq.cpp
         src/dsp/MasterTape.cpp
         src/dsp/MultiCompStage.cpp
         src/dsp/MultibandCompPresets.cpp
         "${DUSKSTUDIO_DONOR_DSP_DIR}/FourKEQDSP.cpp")
+
+    set(_multi_q_core "${DUSK_PLUGINS_PATH}/plugins/multi-q/core")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_multi_q_core}/MultiQDSP.cpp")
+    file(READ "${_multi_q_core}/MultiQDSP.cpp" _channel_q_dsp)
+    string(REPLACE "\r\n" "\n" _channel_q_dsp "${_channel_q_dsp}")
+    foreach(_anchor
+            "    matchProc.reset();"
+            "            svfFilters[(size_t)(band - 1)].setCoeffs(c);"
+            "        hpfFilter.co[(size_t)stage] = c;"
+            "        lpfFilter.co[(size_t)stage] = c;")
+        string(FIND "${_channel_q_dsp}" "${_anchor}" _found)
+        if(_found LESS 0)
+            message(FATAL_ERROR "The Multi-Q 2 core no longer matches its channel DSP profile: ${_anchor}")
+        endif()
+        # The channel never uses Match, which resets under a lock. The strip's
+        # global oversampling can round low-frequency poles outside stability.
+        if(_anchor STREQUAL "    matchProc.reset();")
+            string(REPLACE "${_anchor}\n" "" _channel_q_dsp "${_channel_q_dsp}")
+        else()
+            string(REPLACE "${_anchor}" "        duskstudio::stabilizeDigitalEqFilter(c);\n${_anchor}"
+                   _channel_q_dsp "${_channel_q_dsp}")
+        endif()
+    endforeach()
+    set(_channel_q_source "${CMAKE_CURRENT_BINARY_DIR}/generated/channel-eq/MultiQDSP.cpp")
+    file(CONFIGURE OUTPUT "${_channel_q_source}" CONTENT
+        "#include \"dsp/ChannelDigitalEqStability.h\"\n${_channel_q_dsp}" @ONLY)
+    add_library(dusk_multi_q_digital_dsp STATIC "${_channel_q_source}" "${_multi_q_core}/MultiQMatch.cpp")
+    target_compile_features(dusk_multi_q_digital_dsp PRIVATE cxx_std_17)
+    target_include_directories(dusk_multi_q_digital_dsp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(dusk_multi_q_digital_dsp SYSTEM PRIVATE
+        "${_multi_q_core}" "${_multi_q_core}/.." "${DUSKSTUDIO_DONOR_DSP_DIR}")
+    target_link_libraries(DuskStudio PRIVATE dusk_multi_q_digital_dsp)
 
     # DUSKSTUDIO_HAS_DUSK_DSP gates the donor's framework-era processors as
     # well as its cores.
@@ -1835,12 +1974,12 @@ if(DEFINED DUSK_PLUGINS_PATH)
                 "Dusk plugins donor lacks the Sunset Circuits plug-in; "
                 "use the revision pinned by the build workflows")
         endif()
-        # The mixer's compressors set each instance's channel layout and reset it
-        # on the audio thread through the plug-in's host access, which older
-        # Multi-Comp 2 releases lack.
+        # The mixer's compressors set each instance's channel layout and its
+        # external key, and reset it on the audio thread, through the plug-in's
+        # host access, which older Multi-Comp 2 releases lack.
         if(EXISTS "${_duskstudio_multi_comp_2_dir}/MultiCompAccess.hpp")
             file(STRINGS "${_duskstudio_multi_comp_2_dir}/MultiCompAccess.hpp"
-                 _duskstudio_multi_comp_2_host_access REGEX "multiCompSetHostChannels")
+                 _duskstudio_multi_comp_2_host_access REGEX "multiCompSetHostLayout")
             file(STRINGS "${_duskstudio_multi_comp_2_dir}/MultiCompAccess.hpp"
                  _duskstudio_multi_comp_2_host_reset REGEX "multiCompResetHost")
         endif()
@@ -1848,7 +1987,7 @@ if(DEFINED DUSK_PLUGINS_PATH)
            OR NOT _duskstudio_multi_comp_2_host_access
            OR NOT _duskstudio_multi_comp_2_host_reset)
             message(FATAL_ERROR
-                "Dusk plugins donor lacks the Multi-Comp 2 plug-in with host channel "
+                "Dusk plugins donor lacks the Multi-Comp 2 plug-in with host layout "
                 "access and reset; use the revision pinned by the build workflows")
         endif()
 
@@ -1876,17 +2015,20 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
 
         function(duskstudio_add_daf_builtin_library
                  target withEditor pluginNamespace pluginDir bridgeSource)
-            cmake_parse_arguments(BUILTIN "" "UI_SOURCE"
+            cmake_parse_arguments(BUILTIN "UI_ONLY" "UI_SOURCE"
                 "DSP_SOURCES;INCLUDE_DIRS;COMPILE_DEFINITIONS" ${ARGN})
             if(BUILTIN_UNPARSED_ARGUMENTS)
                 message(FATAL_ERROR
                     "duskstudio_add_daf_builtin_library(${target}): unknown arguments: "
                     "${BUILTIN_UNPARSED_ARGUMENTS}")
             endif()
-            add_library("${target}" STATIC
-                "${DUSKSTUDIO_DAF_SOURCE_DIR}/daf/DafPluginMain.cpp"
-                ${BUILTIN_DSP_SOURCES}
-                "${bridgeSource}")
+            add_library("${target}" STATIC)
+            if(NOT BUILTIN_UI_ONLY)
+                target_sources("${target}" PRIVATE
+                    "${DUSKSTUDIO_DAF_SOURCE_DIR}/daf/DafPluginMain.cpp"
+                    ${BUILTIN_DSP_SOURCES}
+                    "${bridgeSource}")
+            endif()
             target_include_directories("${target}" SYSTEM PRIVATE
                 "${pluginDir}"
                 "${DUSK_PLUGINS_PATH}/plugins/shared-daf"
@@ -1948,6 +2090,161 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
                 ${prefix}_VERSION_MINOR=${CMAKE_MATCH_2}
                 ${prefix}_VERSION_PATCH=${CMAKE_MATCH_3}
                 PARENT_SCOPE)
+        endfunction()
+
+        function(duskstudio_replace_master_tube_text old new)
+            string(FIND "${source}" "${old}" found)
+            if(found LESS 0)
+                message(FATAL_ERROR "The Multi-Q 2 editor no longer matches its Master Tube profile: ${old}")
+            endif()
+            string(REPLACE "${old}" "${new}" source "${source}")
+            set(source "${source}" PARENT_SCOPE)
+        endfunction()
+
+        function(duskstudio_master_tube_ui out plugin_dir)
+            set(input "${plugin_dir}/MultiQUI.cpp")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
+            file(READ "${input}" source)
+            string(REPLACE "\r\n" "\n" source "${source}")
+            # Build a restricted profile of the donor editor. Studio owns the
+            # Master DSP, so only expose parameters with a live Master binding.
+            duskstudio_replace_master_tube_text("#if DAF_PLUGIN_WANT_DIRECT_ACCESS" "#if 0")
+            duskstudio_replace_master_tube_text(
+                "#include \"MultiQAccess.hpp\"   // same-process meter/analyzer bridge (weak accessors)\n" "")
+            duskstudio_replace_master_tube_text(
+                "            values[i] = kMqParams[i].def;"
+                "            values[i] = kMqParams[i].def;\n        values[kParamEqType] = kTubeModeIndex;")
+            duskstudio_replace_master_tube_text(
+                "if (index >= kParamCount) return;"
+                "if (index >= kParamCount || index == kParamEqType) return;")
+            duskstudio_replace_master_tube_text("bool tubeAnalyzer_ = true;" "bool tubeAnalyzer_ = false;")
+            duskstudio_replace_master_tube_text(
+                "        // analyzer HUD toggles (top-left interior, clear of the dB label column)."
+                "#if 0\n        // analyzer HUD toggles (top-left interior, clear of the dB label column).")
+            duskstudio_replace_master_tube_text(
+                "        setGeometryConstraints(kMinWidth, kMinHeight, false);\n" "")
+            duskstudio_replace_master_tube_text(
+                "        drawEdgeMeters(dl, TGY0 + 2.f, kTrimStrip[3] - offset);"
+                "")
+            duskstudio_replace_master_tube_text(
+                "    }\n\n    void drawTubeRack(ImDrawList* dl, bool progIn, bool midOn)"
+                "#endif\n    }\n\n    void drawTubeRack(ImDrawList* dl, bool progIn, bool midOn)")
+            duskstudio_replace_master_tube_text(
+                [=[            tubeToggle(dl, "tprgin", 205.f, 414.f, "IN", progIn, true, [this] { toggleParam(kParamTubeEqProgramIn); });]=]
+                "")
+            duskstudio_replace_master_tube_text(
+                [=[            static const char* const kDrive[] = { "0", "50", "100" };
+            const float cx = 0.5f * (kTrimStrip[0] + kTrimStrip[2]);
+            tubeKnob(dl, "tin",  kParamTubeEqInputGain,  cx, 306.f, kTubeTrimR, "INPUT",  kTrim, 3, 1.f, true, TubeKnobLook::nub);
+            tubeKnob(dl, "tdrv", kParamTubeEqTubeDrive,  cx, 447.f, kTubeTrimR, "DRIVE",  kDrive, 3, 100.f, true, TubeKnobLook::nub);
+            tubeKnob(dl, "tout", kParamTubeEqOutputGain, cx, 588.f, kTubeTrimR, "OUTPUT", kTrim, 3, 1.f, true, TubeKnobLook::nub);]=]
+                [=[            const float cx = 0.5f * (kTrimStrip[0] + kTrimStrip[2]);
+            tubeKnob(dl, "tout", kParamTubeEqOutputGain, cx, 355.f, kTubeTrimR, "OUTPUT", kTrim, 3, 1.f, true, TubeKnobLook::nub);]=])
+
+            duskstudio_replace_master_tube_text(
+                "class MultiQUI : public duskdaf::RestingEditor<UI>, public duskdaf::ParamHost"
+                [=[namespace
+{
+    constexpr float kMasterTubeTopTrim = 44.f;
+    constexpr float kMasterTubeBottomMargin = 12.f;
+    constexpr float kMasterTubeControlBottom = kMidPlate[3];
+    constexpr float kMasterTubeGraphBand = kTubeGraphBand;
+
+    float masterTubeDesignHeight(bool graphShown)
+    {
+        const float bottom = kMasterTubeControlBottom - (graphShown ? 0.f : kMasterTubeGraphBand);
+        return bottom - kMasterTubeTopTrim + kMasterTubeBottomMargin;
+    }
+}
+
+class MultiQUI : public duskdaf::RestingEditor<UI>, public duskdaf::ParamHost]=])
+
+            string(FIND "${source}" "    void onImGuiDisplay() override" frame_begin)
+            string(FIND "${source}" "    // Control-area vertical remap" frame_end)
+            if(frame_begin LESS 0 OR frame_end LESS_EQUAL frame_begin)
+                message(FATAL_ERROR "The Multi-Q 2 editor no longer matches its Master Tube frame profile")
+            endif()
+            math(EXPR frame_length "${frame_end} - ${frame_begin}")
+            string(SUBSTRING "${source}" ${frame_begin} ${frame_length} donor_frame)
+            duskstudio_replace_master_tube_text("${donor_frame}" [=[    void onImGuiDisplay() override
+    {
+        auto* graphShown = static_cast<bool*>(getPluginInstancePointer());
+        const bool graphVisible = graphShown != nullptr && *graphShown;
+        const float h = masterTubeDesignHeight(graphVisible);
+        const float winW = static_cast<float>(getWidth()), winH = static_cast<float>(getHeight());
+        const float s = std::min(winW / kDesignW, winH / h);
+        const ImVec2 origin((winW - kDesignW * s) * 0.5f, (winH - h * s) * 0.5f - kMasterTubeTopTrim * s);
+        panel.begin(s, origin, labelFont, this);
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(winW, winH));
+        ImGui::Begin("Master Tube", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(winW, winH), IM_COL32(30, 30, 33, 255));
+
+        constexpr float toolbarBottom = kMasterTubeTopTrim + 38.f;
+        dl->AddRectFilled(panel.P(0, kMasterTubeTopTrim), panel.P(kDesignW, toolbarBottom), IM_COL32(16, 17, 20, 255));
+        dl->AddLine(panel.P(0, toolbarBottom), panel.P(kDesignW, toolbarBottom), IM_COL32(60, 64, 72, 255), s);
+        panel.text(dl, 16.f, kMasterTubeTopTrim + 10.f, 16.f, IM_COL32(222, 225, 231, 255), "MASTER", -1, true);
+
+        const float right = kDesignW - 16.f;
+        const float buttonTop = kMasterTubeTopTrim + 6.f, buttonBottom = kMasterTubeTopTrim + 32.f;
+        const char* graphLabel = graphVisible ? "HIDE GRAPH" : "SHOW GRAPH";
+        const bool bypassed = values[kBypass] > 0.5f;
+        const char* bypassLabel = bypassed ? "BYPASSED" : "BYPASS";
+        const auto toggleGraphVisibility = [&]
+        {
+            if (graphShown != nullptr)
+                *graphShown = !graphVisible;
+        };
+        if (rackButton(dl, "hidegraph", right - 276.f, right - 140.f, buttonTop, buttonBottom,
+                       graphLabel, headerTheme::textSize))
+            toggleGraphVisibility();
+        if (rackButton(dl, "rackbypass", right - 92.f, right, buttonTop, buttonBottom,
+                       bypassLabel, headerTheme::textSize, true, false, bypassed))
+            toggleParam(kBypass);
+        drawTube(dl, graphVisible);
+        if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_B, false))
+            toggleParam(kBypass);
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        textInputFocus.update(*this);
+    }
+
+]=])
+
+            set(directory "${CMAKE_CURRENT_BINARY_DIR}/generated/master-tube-eq")
+            file(MAKE_DIRECTORY "${directory}")
+            set(output "${directory}/MultiQUI.cpp")
+            file(WRITE "${output}.tmp" "${source}\n" [=[
+#include "DafExporterBridge.hpp"
+
+namespace duskstudio::builtin
+{
+std::pair<int, int> masterTubeEditorDesignSize (bool graphShown)
+{
+    return { static_cast<int> (DAF_NAMESPACE::kDesignW),
+             static_cast<int> (DAF_NAMESPACE::masterTubeDesignHeight (graphShown)) };
+}
+
+std::unique_ptr<DafEditor> createMasterTubeEditor (
+    std::uintptr_t parent, std::uint32_t width, std::uint32_t height,
+    double scale, double sampleRate, bool& graphShown, DafEditorCallbacks callbacks)
+{
+    return std::make_unique<DAF_NAMESPACE::ExporterEditor> (
+        std::move (callbacks), parent, sampleRate, &graphShown, width, height, scale);
+}
+}
+]=])
+            file(COPY_FILE "${output}.tmp" "${output}" ONLY_IF_DIFFERENT)
+            file(REMOVE "${output}.tmp")
+
+            configure_file("${plugin_dir}/DafPluginInfo.h" "${directory}/DafPluginInfo.h" COPYONLY)
+            set(${out} "${output}" PARENT_SCOPE)
         endfunction()
 
         duskstudio_donor_project_version(_duskstudio_tape_echo_2_definitions
@@ -2112,6 +2409,30 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
         endif()
 
         if(TARGET dusk_native_ui)
+            set(_multi_q_dir "${DUSK_PLUGINS_PATH}/plugins/multi-q")
+            duskstudio_donor_project_version(_multi_q_version
+                "${_multi_q_dir}/daf-plugin" MultiQ2DAF MQ2)
+            include(cmake/MultiQChannelEditor.cmake)
+            duskstudio_channel_eq_ui(_channel_eq_ui "${_multi_q_dir}/daf-plugin")
+            duskstudio_add_daf_builtin_library(
+                dusk_daf_channel_eq_ui ON DuskChannelEq
+                "${_multi_q_dir}/daf-plugin" "" UI_ONLY
+                INCLUDE_DIRS "${_multi_q_dir}" "${_multi_q_dir}/core" "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/builtin/daf"
+                COMPILE_DEFINITIONS ${_multi_q_version}
+                UI_SOURCE "${_channel_eq_ui}")
+            target_include_directories(DuskStudio SYSTEM PRIVATE "${_multi_q_dir}/daf-plugin")
+            target_link_libraries(DuskStudio PRIVATE dusk_daf_channel_eq_ui)
+
+            duskstudio_master_tube_ui(_master_tube_ui "${_multi_q_dir}/daf-plugin")
+            get_filename_component(_master_tube_include "${_master_tube_ui}" DIRECTORY)
+            duskstudio_add_daf_builtin_library(
+                dusk_daf_master_tube_ui ON DuskMasterTube
+                "${_master_tube_include}" "" UI_ONLY
+                INCLUDE_DIRS "${_multi_q_dir}/daf-plugin" "${_multi_q_dir}/core"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/builtin/daf"
+                COMPILE_DEFINITIONS ${_multi_q_version}
+                UI_SOURCE "${_master_tube_ui}")
+            target_link_libraries(DuskStudio PRIVATE dusk_daf_master_tube_ui)
             duskstudio_add_daf_builtin_library(
                 dusk_daf_tape_echo_2_ui ON DuskTapeEcho2
                 "${_duskstudio_tape_echo_2_dir}"
@@ -2129,14 +2450,17 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
                 COMPILE_DEFINITIONS ${_duskstudio_duskverb_2_definitions}
                 UI_SOURCE "${_duskstudio_duskverb_2_dir}/DuskVerbUI.cpp")
             set_target_properties(dusk_daf_duskverb_2_ui PROPERTIES UNITY_BUILD OFF)
+            include(cmake/MasterTapeEditor.cmake)
+            duskstudio_master_tape_editor_ui(_master_tape_ui "${_duskstudio_tape_machine_2_dir}")
             duskstudio_add_daf_builtin_library(
                 dusk_daf_tape_machine_2_ui ON DuskTapeMachine2
                 "${_duskstudio_tape_machine_2_dir}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/builtin/daf/TapeMachine2.cpp"
                 DSP_SOURCES ${_duskstudio_tape_machine_2_dsp_sources}
                 INCLUDE_DIRS ${_duskstudio_tape_machine_2_includes}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/builtin/daf"
                 COMPILE_DEFINITIONS ${_duskstudio_tape_machine_2_definitions}
-                UI_SOURCE "${_duskstudio_tape_machine_2_dir}/TapeMachineUI.cpp")
+                UI_SOURCE "${_master_tape_ui}")
             duskstudio_add_daf_builtin_library(
                 dusk_daf_sunset_ui ON DuskSunset
                 "${_duskstudio_sunset_dir}"
@@ -2364,6 +2688,10 @@ if(WIN32)
     # and token checks used by the single-instance named pipe; bcrypt:
     # BCryptGenRandom for the unguessable IPC pipe name.
     target_link_libraries(DuskStudio PRIVATE shell32 ole32 advapi32 bcrypt)
+endif()
+
+if(DUSKSTUDIO_WITH_ACCESSKIT)
+    target_link_libraries(DuskStudio PRIVATE dusk_accesskit)
 endif()
 
 # LTO is on by default for release builds (5-10% smaller binary, slight perf

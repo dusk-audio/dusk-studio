@@ -1,10 +1,13 @@
 #include "MainComponent.h"
 #include "BounceDialog.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "console/ConsoleSurface.h"
  #include "imgui/AudioEditorView.h"
+ #include "imgui/CompEditorHost.h"
  #include "imgui/PianoRollView.h"
  #include "imgui/DuskPanelWindow.h"
  #include "imgui/StartupView.h"
+ #include "a11y/AccessibilityFixture.h"
 #endif
 #if defined (_WIN32) && DUSKSTUDIO_HAS_NATIVE_UI
  #include "NativeWindowVisibilityProbe.h"
@@ -14,9 +17,8 @@
 #include "DimOverlay.h"
 #include "AuxView.h"
 #include "PianoRollEdit.h"
-#include "PluginPickerPanel.h"
+#include "PluginPickerHelpers.h"
 #include "TapeStrip.h"
-#include "BusComponent.h"
 #include "ChannelStripComponent.h"
 #include "ConsoleView.h"
 #include "EmbeddedModal.h"
@@ -29,7 +31,6 @@
 #include "DuskAlerts.h"
 #include "MiniTimelineStrip.h"
 #include "GuiHost.h"
-#include "MasterStripComponent.h"
 #include "MasteringView.h"
 #include "RepaintGate.h"
 #include "PlatformWindowing.h"
@@ -38,6 +39,11 @@
 #include "TransportBar.h"
 #include "SaveTargetChecks.h"
 #include "ShortcutsPanel.h"
+#include "AuxSendText.h"
+#include "EqKnobTravel.h"
+#include "IoConfigModel.h"
+#include "console/AuxLaneModel.h"
+#include "console/ConsoleAccessibility.h"
 #include "../engine/scenario/ScenarioContext.h"
 #include "../engine/scenario/SuiteRunner.h"
 #include "../session/TrackMove.h"
@@ -55,7 +61,6 @@
 #include <optional>
 #include <string>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -67,18 +72,9 @@ namespace duskstudio
 {
 namespace
 {
-// The engine's plug-in loaders take the framework's file and string types.
-// Naming them through Session's own getter keeps this file free of the
-// framework header, the way the headless cases do it.
-using HostFile   = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
-using HostString = std::decay_t<decltype (std::declval<const Session&>()
-                                              .getSessionDirectory().getFullPathName())>;
-
-// The framework's slider, named through the fader helper that takes one.
-template <typename> struct FirstParameter;
-template <typename Result, typename Parameter, typename... Rest>
-struct FirstParameter<Result (*) (Parameter&, Rest...)> { using Type = Parameter; };
-using Knob = FirstParameter<decltype (&faderYForDb)>::Type;
+// The engine's plug-in loaders take JUCE's File and String.
+constexpr std::array kStripModuleEditors { console::EditorKind::channelEq, console::EditorKind::channelComp,
+                                           console::EditorKind::channelSends };
 
 struct ScenarioInputScope
 {
@@ -88,9 +84,9 @@ struct ScenarioInputScope
     bool previous;
 };
 
-HostFile hostFile (const std::filesystem::path& path)
+juce::File hostFile (const std::filesystem::path& path)
 {
-    return HostFile (HostString::fromUTF8 (path.u8string().c_str()));
+    return juce::File (juce::String::fromUTF8 (path.u8string().c_str()));
 }
 
 const char* stageName (AudioEngine::Stage stage)
@@ -104,84 +100,104 @@ const char* stageName (AudioEngine::Stage stage)
     }
     return "unknown";
 }
-template <typename Owner, typename Key>
-bool dispatchKey (Owner& owner, bool (Owner::*handler) (const Key&),
+template <typename Owner>
+bool dispatchKey (Owner& owner, bool (Owner::*handler) (const juce::KeyPress&),
                   const std::string& description, char text)
 {
-    const auto key = Key::createFromDescription (HostString (description.c_str()));
-    return (owner.*handler) (Key (key.getKeyCode(), key.getModifiers(), text));
+    const juce::KeyPress key = juce::KeyPress::createFromDescription (juce::String (description.c_str()));
+    return (owner.*handler) (juce::KeyPress (key.getKeyCode(), key.getModifiers(), text));
 }
 
-template <typename Peer, typename Source, typename Point, typename Modifiers, typename... Rest>
-void dispatchMouseButton (Peer& peer, void (Peer::*handler) (Source, Point, Modifiers, Rest...),
-                          float x, float y, bool down, std::int64_t time, int modifiers = 0)
+void dispatchMouseButton (juce::ComponentPeer& peer, float x, float y, bool down, std::int64_t time,
+                          int modifiers = 0)
 {
-    const int flags = (down ? ((modifiers & 4) != 0 ? Modifiers::rightButtonModifier : Modifiers::leftButtonModifier) : 0)
-                    | ((modifiers & 1) != 0 ? Modifiers::shiftModifier : 0)
-                    | ((modifiers & 2) != 0 ? Modifiers::commandModifier : 0)
-                    | ((modifiers & 8) != 0 ? Modifiers::altModifier : 0);
-    const auto saved = Modifiers::currentModifiers;
-    Modifiers::currentModifiers = Modifiers (flags);
-    (peer.*handler) (Source::mouse, Point (x, y) * peer.getComponent().getDesktopScaleFactor(), Modifiers (flags),
-                    1.0f, 0.0f, time, {}, 0);
-    Modifiers::currentModifiers = saved;
+    const int flags = (down ? ((modifiers & 4) != 0 ? juce::ModifierKeys::rightButtonModifier
+                                                    : juce::ModifierKeys::leftButtonModifier) : 0)
+                    | ((modifiers & 1) != 0 ? juce::ModifierKeys::shiftModifier : 0)
+                    | ((modifiers & 2) != 0 ? juce::ModifierKeys::commandModifier : 0)
+                    | ((modifiers & 8) != 0 ? juce::ModifierKeys::altModifier : 0);
+    const juce::ModifierKeys saved = juce::ModifierKeys::currentModifiers;
+    juce::ModifierKeys::currentModifiers = juce::ModifierKeys (flags);
+    peer.handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse,
+                           juce::Point<float> (x, y) * peer.getComponent().getDesktopScaleFactor(),
+                           juce::ModifierKeys (flags), 1.0f, 0.0f, time, {}, 0);
+    juce::ModifierKeys::currentModifiers = saved;
 }
 
-template <typename Peer, typename Source, typename Point, typename Modifiers, typename... Rest,
-          typename Time, typename Wheel>
-void dispatchMouseWheel (Peer& peer, void (Peer::*mouse) (Source, Point, Modifiers, Rest...),
-                         void (Peer::*wheel) (Source, Point, Time, const Wheel&, int),
-                         float x, float y, float delta, bool command, bool shift, bool smooth, std::int64_t time)
+void dispatchMouseWheel (juce::ComponentPeer& peer, float x, float y, float delta, bool command, bool shift,
+                         bool smooth, std::int64_t time)
 {
-    const auto point = Point (x, y) * peer.getComponent().getDesktopScaleFactor();
-    const int flags = (command ? Modifiers::commandModifier : 0) | (shift ? Modifiers::shiftModifier : 0);
-    const auto saved = Modifiers::currentModifiers;
-    Modifiers::currentModifiers = Modifiers (flags);
-    (peer.*mouse) (Source::mouse, point, Modifiers (flags), 1.0f, 0.0f, time, {}, 0);
-    (peer.*wheel) (Source::mouse, point, static_cast<Time> (time), Wheel { 0.0f, delta, false, smooth, false }, 0);
-    Modifiers::currentModifiers = saved;
+    const juce::Point<float> point = juce::Point<float> (x, y) * peer.getComponent().getDesktopScaleFactor();
+    const int flags = (command ? juce::ModifierKeys::commandModifier : 0)
+                    | (shift ? juce::ModifierKeys::shiftModifier : 0);
+    const juce::ModifierKeys saved = juce::ModifierKeys::currentModifiers;
+    juce::ModifierKeys::currentModifiers = juce::ModifierKeys (flags);
+    peer.handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, point, juce::ModifierKeys (flags),
+                           1.0f, 0.0f, time, {}, 0);
+    peer.handleMouseWheel (juce::MouseInputSource::InputSourceType::mouse, point, time,
+                           juce::MouseWheelDetails { 0.0f, delta, false, smooth, false }, 0);
+    juce::ModifierKeys::currentModifiers = saved;
 }
 
-template <typename Component, typename Files>
-bool dispatchFileDrop (Component& component, void (Component::*handler) (const Files&, int, int),
-                       const std::vector<std::filesystem::path>& files, int x, int y)
+juce::StringArray dropNames (const std::vector<std::filesystem::path>& files)
 {
-    Files names;
-    for (const auto& path : files) names.add (HostString::fromUTF8 (path.u8string().c_str()));
-    if (! component.isInterestedInFileDrag (names)) return false;
-    component.fileDragEnter (names, x, y);
-    (component.*handler) (names, x, y);
+    juce::StringArray names;
+    for (const auto& path : files) names.add (juce::String::fromUTF8 (path.u8string().c_str()));
+    return names;
+}
+
+bool dispatchFileDrop (TapeStrip& tape, const std::vector<std::filesystem::path>& files, int x, int y)
+{
+    const juce::StringArray names = dropNames (files);
+    if (! tape.isInterestedInFileDrag (names)) return false;
+    tape.fileDragEnter (names, x, y);
+    tape.filesDropped (names, x, y);
     return true;
 }
 
 // Enters the drag, reads what it shows, and leaves without dropping.
-template <typename Component, typename Files, typename Read>
-auto dispatchFileHover (Component& component, void (Component::*leave) (const Files&),
-                        const std::vector<std::filesystem::path>& files, int x, int y, Read read)
+template <typename Read>
+auto dispatchFileHover (TapeStrip& tape, const std::vector<std::filesystem::path>& files, int x, int y, Read read)
 {
-    Files names;
-    for (const auto& path : files) names.add (HostString::fromUTF8 (path.u8string().c_str()));
-    component.fileDragEnter (names, x, y);
+    const juce::StringArray names = dropNames (files);
+    tape.fileDragEnter (names, x, y);
     const auto shown = read();
-    (component.*leave) (names);
+    tape.fileDragExit (names);
     return shown;
 }
 
 // Enters the drag and leaves the files held there, until dispatchFileLeave.
-template <typename Component, typename Files>
-void dispatchFileHold (Component& component, void (Component::*enter) (const Files&, int, int),
-                       const std::vector<std::filesystem::path>& files, int x, int y)
+void dispatchFileHold (TapeStrip& tape, const std::vector<std::filesystem::path>& files, int x, int y)
 {
-    Files names;
-    for (const auto& path : files) names.add (HostString::fromUTF8 (path.u8string().c_str()));
-    (component.*enter) (names, x, y);
+    tape.fileDragEnter (dropNames (files), x, y);
 }
 
-template <typename Component, typename Files>
-void dispatchFileLeave (Component& component, void (Component::*leave) (const Files&))
+void dispatchFileLeave (TapeStrip& tape)
 {
-    (component.*leave) (Files {});
+    tape.fileDragExit (juce::StringArray {});
 }
+
+#if DUSKSTUDIO_HAS_NATIVE_UI
+imgui::DuskPanelWindow* scenarioConsolePointerWindow (const ConsoleView* view, const std::string& control,
+                                                     bool allowCovered = false)
+{
+    auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+    if (view == nullptr || window == nullptr || ! window->isShown() || ! window->takesPointerForScenario()
+        || (! allowCovered && view->consoleCoverForScenario() > 0.0f))
+        return nullptr;
+    const auto point = window->controlAtForScenario (control);
+    return point && point->x >= 0.0f && point->y >= 0.0f ? window : nullptr;
+}
+
+const console::ConsoleSurfaceHost* observeScenarioConsoleDraws (const ConsoleView* view)
+{
+    const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+    if (view == nullptr || window == nullptr || ! window->isShown()) return nullptr;
+    auto* surface = view->consoleSurfaceForScenario();
+    if (surface != nullptr) surface->observeDrawnStateForScenario();
+    return surface;
+}
+#endif
 
 } // namespace
 
@@ -208,7 +224,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
        #if DUSKSTUDIO_HAS_NATIVE_CLAP
         const ProcessGate gate (owner.engine);
         return owner.engine.getChannelStrip (index)
-            .loadNativeClap (hostFile (file), errorOut, HostString (pluginId.c_str()));
+            .loadNativeClap (hostFile (file), errorOut, juce::String (pluginId.c_str()));
        #else
         (void) file; (void) pluginId;
         errorOut = "built without native CLAP hosting";
@@ -222,7 +238,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
        #if DUSKSTUDIO_HAS_NATIVE_LV2
         const ProcessGate gate (owner.engine);
         return owner.engine.getChannelStrip (index)
-            .loadNativeLv2 (hostFile (file), errorOut, HostString (pluginId.c_str()));
+            .loadNativeLv2 (hostFile (file), errorOut, juce::String (pluginId.c_str()));
        #else
         (void) file; (void) pluginId;
         errorOut = "built without native LV2 hosting";
@@ -236,7 +252,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
        #if DUSKSTUDIO_HAS_NATIVE_VST3
         const ProcessGate gate (owner.engine);
         return owner.engine.getChannelStrip (index)
-            .loadNativeVst3 (hostFile (file), errorOut, HostString (pluginId.c_str()));
+            .loadNativeVst3 (hostFile (file), errorOut, juce::String (pluginId.c_str()));
        #else
         (void) file; (void) pluginId;
         errorOut = "built without native VST3 hosting";
@@ -268,45 +284,45 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     void refreshInsertButton() override
     {
-        if (auto* component = strip()) component->refreshInsertButtonForCapture();
+        if (auto* component = insert()) component->refreshInsertButtonForCapture();
     }
 
     std::string insertLabel() const override
     {
-        auto* component = strip();
+        auto* component = insert();
         return component != nullptr ? component->insertLabelForScenario() : std::string();
     }
 
     bool openEditor() override
     {
-        auto* component = strip();
+        auto* component = insert();
         return component != nullptr && component->openPluginEditorForScenario();
     }
 
     void closeEditor() override
     {
-        if (auto* component = strip()) component->closePluginEditorForScenario();
+        if (auto* component = insert()) component->closePluginEditorForScenario();
     }
 
     bool hasOpenEditor() const override
     {
-        auto* component = strip();
+        auto* component = insert();
         return component != nullptr && component->hasOpenPluginEditorForScenario();
     }
 
     bool hasOpenBuiltinEditor() const override
     {
-        auto* component = strip();
-        return component != nullptr && component->hasOpenBuiltinEditorForScenario();
+        return owner.consoleView != nullptr
+            && owner.consoleView->editorOpen ({ console::EditorKind::channelUnit, index });
     }
 
    #if defined (_WIN32) && DUSKSTUDIO_HAS_NATIVE_UI
     std::function<bool()> captureBuiltinEditorHiddenProbe() const override
     {
-        const auto* component = strip();
-        if (component == nullptr) return {};
-        const auto* panel = component->builtinPanelForScenario();
-        const auto* plugin = component->builtinPluginEditorForScenario();
+        if (owner.consoleView == nullptr) return {};
+        const auto& editors = owner.consoleView->moduleEditorsForScenario();
+        const auto* panel = editors.unitPanelForScenario (index);
+        const auto* plugin = editors.unitPluginEditorForScenario (index);
         const auto panelWindow = panel != nullptr ? panel->nativeWindowHandleForScenario() : 0;
         const auto pluginWindow = plugin != nullptr ? plugin->nativeWindow() : 0;
         if ((panel != nullptr && panel->isOpen() && panelWindow == 0)
@@ -316,26 +332,27 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     bool builtinEditorDisposed() const override
     {
-        const auto* component = strip();
-        return component != nullptr && component->builtinEditorDisposedForScenario();
+        const console::EditorRef unit { console::EditorKind::channelUnit, index };
+        return owner.consoleView != nullptr && ! owner.consoleView->editorOpen (unit)
+            && ! owner.consoleView->coveredForScenario (unit);
     }
    #endif
 
     bool pluginWindowMissing() const override
     {
-        auto* component = strip();
+        auto* component = insert();
         return component != nullptr && component->pluginWindowMissingForScenario();
     }
 
     std::uint64_t remoteEditorReportedWindow() const override
     {
-        auto* component = strip();
+        auto* component = insert();
         return component != nullptr ? component->remoteEditorReportedWindowForScenario() : 0;
     }
 
     bool remoteEditorWindowEmbedded() const override
     {
-        auto* component = strip();
+        auto* component = insert();
         return component != nullptr && component->remoteEditorWindowEmbeddedForScenario();
     }
 
@@ -359,82 +376,151 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
 
     void clickMute() override
     {
-        if (auto* component = strip()) component->clickMuteForScenario();
+        if (usesNativeConsole()) clickDrawnControl (".mute");
     }
 
     void clickSolo() override
     {
-        if (auto* component = strip()) component->clickSoloForScenario();
+        if (usesNativeConsole()) clickDrawnControl (".solo");
     }
 
     bool clickArm() override
     {
-        auto* component = strip();
-        return component != nullptr && component->clickArmForScenario();
+        return usesNativeConsole() && clickDrawnControl (".arm");
     }
 
     bool armLit() const override
     {
-        auto* component = strip();
-        return component != nullptr && component->armLitForScenario();
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (usesNativeConsole())
+        {
+            const auto* drawn = drawnState();
+            return drawn != nullptr && drawn->armLit;
+        }
+       #endif
+        return false;
     }
 
     bool inputSettingsOpen() const override
     {
-        auto* component = strip();
-        return component != nullptr && component->inputSettingsOpenForScenario();
+        return owner.consoleView != nullptr && owner.consoleView->editorOpen ({ console::EditorKind::channelInput, index });
+    }
+
+    bool inputSettingsShown() const override
+    {
+        if (! inputSettingsOpen()) return false;
+        const auto* window = owner.consoleView->ioPanelForScenario().windowForScenario();
+        return window != nullptr && window->isShown();
     }
 
     bool openInputSettings (int mode) override
     {
-        auto* component = strip();
-        return component != nullptr && component->openIoConfigPopupForCapture (mode) != nullptr;
+        return owner.consoleView != nullptr && owner.consoleView->openInputSettingsForScenario (index, mode);
+    }
+
+    bool openHardwareInsert() override
+    {
+        return owner.consoleView != nullptr && owner.consoleView->openHardwareInsertForScenario (index);
+    }
+
+    bool hardwareInsertOpen() const override
+    {
+        return owner.consoleView != nullptr
+            && owner.consoleView->editorOpen ({ console::EditorKind::channelHardwareInsert, index });
     }
 
     void loadBuiltin (const std::string& id) override
     {
-        if (auto* component = strip()) component->loadBuiltinForScenario (id);
+        if (auto* component = insert()) component->loadBuiltinForScenario (id);
     }
 
     bool midiActivityVisible() const override
-    { auto* component = strip(); return component != nullptr && component->midiActivityVisibleForScenario(); }
+    {
+        return inputSettingsOpen() && owner.consoleView->ioPanelForScenario().activityVisibleForScenario();
+    }
     bool midiActivityLit() const override
-    { auto* component = strip(); return component != nullptr && component->midiActivityLitForScenario(); }
+    {
+        return owner.consoleView != nullptr && owner.consoleView->ioPanelForScenario().activityLitForScenario (index);
+    }
 
     void clickMonitor() override
     {
-        if (auto* component = strip()) component->clickMonitorForScenario();
+        if (usesNativeConsole()) clickDrawnControl (".monitor");
     }
     void clickAutomationMode() override
     {
-        if (auto* component = strip()) component->clickAutoModeForScenario();
+        if (usesNativeConsole()) clickDrawnControl (".automation");
     }
 
     void restoreTrackMode (int mode) override
     {
-        if (auto* component = strip())
-        {
-            component->openIoConfigPopupForCapture (mode);
-            component->closeIoConfigPopupForCapture();
-        }
+        if (owner.consoleView != nullptr) owner.consoleView->ioPanelForScenario().chooseMode (index, mode);
     }
 
     bool instrumentControlsMatch (int input, bool monitor) const override
     {
-        auto* component = strip();
-        return component != nullptr && component->instrumentControlsMatchForScenario (input, monitor);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (usesNativeConsole())
+        {
+            const auto* drawn = drawnState();
+            return drawn != nullptr && drawn->monitorLit == monitor
+                && owner.session.track (index).midiInputIndex.load (std::memory_order_relaxed) == input
+                && drawnModeMatches (*drawn, static_cast<int> (Track::Mode::Midi));
+        }
+       #endif
+        (void) input; (void) monitor;
+        return false;
     }
 
     bool modeControlsMatch (int mode) const override
     {
-        auto* component = strip();
-        return component != nullptr && component->modeControlsMatchForScenario (mode);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (usesNativeConsole())
+        {
+            const auto* drawn = drawnState();
+            return drawn != nullptr && drawnModeMatches (*drawn, mode);
+        }
+       #endif
+        (void) mode;
+        return false;
     }
 
-    ChannelStripComponent* strip() const
+
+    console::InsertHosting* insert() const
     {
-        return owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index)
-                                            : nullptr;
+        return owner.consoleView != nullptr ? owner.consoleView->insertHosting (index) : nullptr;
+    }
+
+    bool usesNativeConsole() const noexcept
+    {
+        return owner.consoleView != nullptr;
+    }
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    const console::ChannelDrawnState* drawnState() const
+    {
+        const auto* surface = observeScenarioConsoleDraws (owner.consoleView.get());
+        return surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+    }
+
+    bool drawnModeMatches (const console::ChannelDrawnState& drawn, int mode) const
+    {
+        return owner.consoleView != nullptr && ! drawn.ioText.empty()
+            && drawn.ioText == owner.consoleView->ioPanelForScenario().summary (index)
+            && owner.session.track (index).mode.load (std::memory_order_relaxed) == mode;
+    }
+   #endif
+
+    bool clickDrawnControl (const char* suffix)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto control = "track." + std::to_string (index) + suffix;
+        auto* window = scenarioConsolePointerWindow (owner.consoleView.get(), control);
+        return window != nullptr && window->clickControlForScenario (control);
+       #else
+        (void) suffix;
+        return false;
+       #endif
     }
 
     MainComponent& owner;
@@ -483,6 +569,25 @@ struct MainComponent::ScenarioAuxLaneHandle final : scenario::AuxLaneHandle
                                     : std::string();
     }
 
+    void openHardwareInsert (int slot) override
+    {
+        if (slot < 0 || slot >= AuxLaneParams::kMaxLanePlugins) return;
+        if (auto* component = laneComponent()) component->openHardwareInsertForScenario (slot);
+    }
+
+    std::vector<int> hardwareInsertPoint (int slot, const std::string& control) const override
+    {
+        auto* component = laneComponent();
+        return component != nullptr ? component->hardwareInsertPointForScenario (slot, control)
+                                    : std::vector<int> {};
+    }
+
+    std::vector<int> returnPoint (const std::string& control) const override
+    {
+        auto* component = laneComponent();
+        return component != nullptr ? component->returnPointForScenario (control) : std::vector<int> {};
+    }
+
     void rebuildSlots() override
     {
         if (auto* component = laneComponent()) component->rebuildSlotsForScenario();
@@ -517,17 +622,10 @@ struct MainComponent::ScenarioAuxLaneHandle final : scenario::AuxLaneHandle
         return component != nullptr ? component->sourceRowsForScenario() : std::vector<std::string>();
     }
 
-    std::vector<std::string> drawnSourceRows() override
+    std::array<int, 2> metersDrawn (int track) const override
     {
         auto* component = laneComponent();
-        return component != nullptr ? component->drawnSourceRowsForScenario() : std::vector<std::string>();
-    }
-
-    std::array<int, 2> metersDrawSample (int track, float db) override
-    {
-        auto* component = laneComponent();
-        return component != nullptr ? component->metersDrawSampleForScenario (track, db)
-                                    : std::array<int, 2> { -1, -1 };
+        return component != nullptr ? component->metersDrawnForScenario (track) : std::array<int, 2> { -1, -1 };
     }
 
     AuxLaneComponent* laneComponent() const
@@ -593,7 +691,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             launch.consoleBank = owner.consoleView->getBank();
             launch.consoleFocus = owner.consoleView->getFocusedStrip();
         }
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
         {
             const auto bounds = peer->getBounds();
             launch.window = { bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight() };
@@ -643,47 +741,68 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool builtinPointer (int track, const std::string& control, float position, bool pressed) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->builtinPointerForScenario (control, position, pressed);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().unitPointerForScenario (track, control, position, pressed);
+       #else
+        (void) track; (void) control; (void) position; (void) pressed;
+        return false;
+       #endif
     }
     void closeBuiltin (int track) override
     {
-        if (auto* strip = owner.consoleView->getStripComponent (track)) strip->closeBuiltinForScenario();
+        if (owner.consoleView == nullptr) return;
+        owner.consoleView->closeEditor ({ console::EditorKind::sfzLibrary, track });
+        owner.consoleView->closeEditor ({ console::EditorKind::channelUnit, track });
     }
     bool openSfzLibrary (int track) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        if (strip == nullptr) return false;
-        strip->openSfzLibrary();
-        return strip->isSfzLibraryOpen();
+        return owner.consoleView != nullptr
+            && owner.consoleView->openEditor ({ console::EditorKind::sfzLibrary, track });
     }
     void closeSfzLibrary (int track) override
     {
-        if (auto* strip = owner.consoleView->getStripComponent (track)) strip->closeSfzLibrary();
+        if (owner.consoleView != nullptr) owner.consoleView->closeEditor ({ console::EditorKind::sfzLibrary, track });
     }
     bool sfzLibraryOpen (int track) const override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->isSfzLibraryOpen();
+        return owner.consoleView != nullptr
+            && owner.consoleView->editorOpen ({ console::EditorKind::sfzLibrary, track });
     }
     bool sfzLibraryPointer (int track, const std::string& control, float position, bool pressed) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->sfzLibraryPointerForScenario (control, position, pressed);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().sfzLibraryPointerForScenario (track, control, position,
+                                                                                          pressed);
+       #else
+        (void) track; (void) control; (void) position; (void) pressed;
+        return false;
+       #endif
     }
     bool sfzLibraryInput (int track, const std::string& input) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->sfzLibraryInputForScenario (input);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().sfzLibraryInputForScenario (track, input);
+       #else
+        (void) track; (void) input;
+        return false;
+       #endif
     }
     void captureSfzLibrary (int track, const std::filesystem::path& path) override
     {
-        if (auto* strip = owner.consoleView->getStripComponent (track)) strip->captureSfzLibrary (path.string());
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (owner.consoleView != nullptr)
+            owner.consoleView->moduleEditorsForScenario().captureSfzLibraryForScenario (track, path.string());
+       #else
+        (void) track; (void) path;
+       #endif
     }
     void captureSfzSources (int track, bool enabled) override
     {
         if (track < 0 || track >= Session::kNumTracks) return;
-        auto* strip = owner.consoleView->getStripComponent (track);
+        auto* strip = owner.consoleView->insertHosting (track);
         if (strip == nullptr) return;
         auto& requests = sfzSources[static_cast<std::size_t> (track)];
         if (! enabled)
@@ -704,14 +823,13 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool pressEscapeThroughDisplayServer() override
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         return peer != nullptr
             && platform::sendEscapeThroughDisplayServer (reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()));
     }
     bool clickBuiltinEditorDim (int track) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        if (strip == nullptr || ! strip->hasOpenBuiltinEditorForScenario()) return false;
+        if (! owner.consoleView->editorOpen ({ console::EditorKind::channelUnit, track })) return false;
         const auto corner = owner.getTopLevelComponent()->getLocalBounds().getTopLeft().translated (4, 4).toFloat();
         return clickAt (corner.x, corner.y, 1);
     }
@@ -926,21 +1044,22 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         if (owner.masteringView != nullptr && owner.masteringView->panelKeyForScenario (description))
             return true;
+        if (alertKeyForScenario (description, text))
+            return true;
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (owner.pianoRollShowing() && owner.pianoRoll->capturesKeyboard()
             && owner.pianoRollWindow->hasKeyboardForScenario())
             return owner.pianoRollWindow->inputForScenario (description);
        #endif
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
-        const bool handled = dispatchKey (*peer, &Peer::handleKeyPress, description, text);
+        const bool handled = dispatchKey (*peer, &juce::ComponentPeer::handleKeyPress, description, text);
         expectAudioEditorShellKey();
         return handled;
     }
     void releasePeerKey() override
     {
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
             peer->handleKeyUpOrDown (false);
     }
     std::function<void()> unfocusWindow() override
@@ -952,12 +1071,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool pointerAt (float x, float y, bool down, int modifiers = 0)
     {
         const ScenarioInputScope input (owner.guiScenarioPointerInput);
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, x, y, down, time, modifiers);
+        dispatchMouseButton (*peer, x, y, down, time, modifiers);
         return true;
     }
     bool pianoPointer (float x, float y, bool down, int modifiers = 0)
@@ -1026,14 +1144,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool tapeWheel (float fraction, float delta, bool command, bool shift) override
     {
         auto* tape = owner.tapeStrip.get();
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (tape == nullptr || peer == nullptr || ! tape->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (tape, tape->rulerPointForScenario (fraction)).toFloat();
-        using Peer = std::remove_pointer_t<decltype (peer)>;
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
-        dispatchMouseWheel (*peer, &Peer::handleMouseEvent, &Peer::handleMouseWheel,
-                            point.x, point.y, delta, command, shift, false, time);
+        dispatchMouseWheel (*peer, point.x, point.y, delta, command, shift, false, time);
         return true;
     }
     bool tapeRulerPointer (float fraction, bool down, bool shift) override
@@ -1053,7 +1169,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (tape == nullptr || ! tape->isShowing()) return false;
         const auto point = tape->dropPointForScenario (track);
         if (! tape->getLocalBounds().contains (point)) return false;
-        return dispatchFileDrop (*tape, &TapeStrip::filesDropped, files, point.x, point.y);
+        return dispatchFileDrop (*tape, files, point.x, point.y);
     }
     std::vector<int> tapeDropHover (int track, const std::vector<std::filesystem::path>& files) override
     {
@@ -1061,7 +1177,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (tape == nullptr || ! tape->isShowing()) return {};
         const auto point = tape->dropPointForScenario (track);
         if (! tape->getLocalBounds().contains (point)) return {};
-        const int line = dispatchFileHover (*tape, &TapeStrip::fileDragExit, files, point.x, point.y,
+        const int line = dispatchFileHover (*tape, files, point.x, point.y,
                                             [tape] { return tape->dropLineXForScenario(); });
         return { line, point.x };
     }
@@ -1071,7 +1187,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (tape == nullptr || ! tape->isShowing()) return {};
         const auto point = tape->dropPointForScenario (track);
         if (! tape->getLocalBounds().contains (point)) return {};
-        dispatchFileHold (*tape, &TapeStrip::fileDragEnter, files, point.x, point.y);
+        dispatchFileHold (*tape, files, point.x, point.y);
         return { tape->dropLineXForScenario(), point.x };
     }
     int tapeDropLine() const override
@@ -1080,7 +1196,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     void tapeDropLeave() override
     {
-        if (owner.tapeStrip != nullptr) dispatchFileLeave (*owner.tapeStrip, &TapeStrip::fileDragExit);
+        if (owner.tapeStrip != nullptr) dispatchFileLeave (*owner.tapeStrip);
     }
     int tapePaints() const override
     {
@@ -1148,11 +1264,51 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #endif
         return std::nullopt;
     }
-    std::string panelFrameCause (const std::string& logTag) const override
+    std::vector<std::string> nativePanelsClosing() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto tags = imgui::DuskPanelWindow::closingForScenario();
+        for (auto& tag : imgui::DafEditorHost::closingForScenario())
+            tags.push_back (std::move (tag));
+        return tags;
+       #else
+        return {};
+       #endif
+    }
+    std::vector<std::string> nativePanelsBehind() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return imgui::DuskPanelWindow::behindForScenario();
+       #else
+        return {};
+       #endif
+    }
+    std::optional<std::uint64_t> dafEditorFrames (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* editor = imgui::DafEditorHost::openForScenario (logTag);
+        const auto frames = editor != nullptr ? editor->completedFramesForScenario() : 0;
+        return frames > 0 ? std::optional<std::uint64_t> (frames) : std::nullopt;
+       #else
+        (void) logTag;
+        return std::nullopt;
+       #endif
+    }
+    std::uint64_t observePanelFrames (const std::string& logTag) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (auto* window = imgui::DuskPanelWindow::openForScenario (logTag))
+            return window->observeFramesForScenario();
+       #else
+        (void) logTag;
+       #endif
+        return 0;
+    }
+    std::string panelFrameCauses (const std::string& logTag) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (const auto* window = imgui::DuskPanelWindow::openForScenario (logTag))
-            return window->frameCauseForScenario();
+            return window->frameCausesForScenario();
        #else
         (void) logTag;
        #endif
@@ -1177,22 +1333,154 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) logTag; (void) input; return false;
        #endif
     }
+    bool panelClick (const std::string& logTag, const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->clickControlForScenario (control);
+       #else
+        (void) logTag; (void) control; return false;
+       #endif
+    }
+    bool panelDoubleClick (const std::string& logTag, const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->doubleClickControlForScenario (control);
+       #else
+        (void) logTag; (void) control; return false;
+       #endif
+    }
+    bool panelRightClick (const std::string& logTag, const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        using Window = imgui::DuskPanelWindow;
+        auto* window = Window::openForScenario (logTag);
+        return window != nullptr && window->focusForScenario()
+            && window->pointerControlForScenario (control, 0.5f, true, Window::scenarioRightButton)
+            && window->pointerControlForScenario (control, 0.5f, false, Window::scenarioRightButton);
+       #else
+        (void) logTag; (void) control; return false;
+       #endif
+    }
+    bool panelPointer (const std::string& logTag, const std::string& control, float position, bool pressed) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->focusForScenario()
+            && window->pointerControlForScenario (control, position, pressed);
+       #else
+        (void) logTag; (void) control; (void) position; (void) pressed; return false;
+       #endif
+    }
+    bool panelType (const std::string& logTag, const std::string& text) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->typeForScenario (text);
+       #else
+        (void) logTag; (void) text; return false;
+       #endif
+    }
+    int panelShown (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window == nullptr ? -1 : window->isShown() ? 1 : 0;
+       #else
+        (void) logTag; return -1;
+       #endif
+    }
+    bool panelCapturesKeyboard (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->capturesKeyboardForScenario();
+       #else
+        (void) logTag; return false;
+       #endif
+    }
+    bool panelHasKeyboard (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->hasKeyboardForScenario();
+       #else
+        (void) logTag; return false;
+       #endif
+    }
+    bool openAccessibilityFixture (const std::filesystem::path& directory) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_ACCESSKIT
+        closeAccessibilityFixture();
+        auto* const topLevel = owner.getTopLevelComponent();
+        const auto parentHandle = topLevel != nullptr ? embedscale::nativeParentHandle (*topLevel) : 0;
+        if (parentHandle == 0)
+            return false;
+        auto fixture = std::make_unique<a11y::AccessibilityFixture> (directory);
+        const auto geometryNow = [this, fixtureAt = fixture.get()]
+        {
+            auto* const top = owner.getTopLevelComponent();
+            if (top == nullptr)
+                return imgui::DuskPanelWindow::Geometry {};
+            const auto plate = fixtureAt->plateSize();
+            const auto g = embedscale::childGeometryFor (
+                *top, embedscale::centredChildBounds (*top, plate.width, plate.height));
+            return imgui::DuskPanelWindow::Geometry { g.x, g.y, g.width, g.height, g.scale };
+        };
+        if (! fixture->open (parentHandle, geometryNow(), geometryNow))
+            return false;
+        accessibilityFixture = std::move (fixture);
+        return true;
+       #else
+        (void) directory;
+        return false;
+       #endif
+    }
+    void closeAccessibilityFixture() override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        accessibilityFixture.reset();
+       #endif
+    }
+    bool accessibilityFixtureReady() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return accessibilityFixture != nullptr && accessibilityFixture->attached();
+       #else
+        return false;
+       #endif
+    }
+    bool accessibilityProbeFinished() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return accessibilityFixture != nullptr && accessibilityFixture->probeFinished();
+       #else
+        return false;
+       #endif
+    }
+    std::vector<std::string> accessibilityFixtureActions() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (accessibilityFixture != nullptr)
+            return accessibilityFixture->actions();
+       #endif
+        return {};
+    }
     void refreshMasteringSource() override
     {
         if (owner.masteringView != nullptr) owner.masteringView->followSource();
     }
     bool clickMasteringButton (const std::string& label) override
     {
-        if (owner.masteringView == nullptr) return false;
-        for (auto* child : owner.masteringView->getChildren())
-            if (auto* button = dynamic_cast<decltype (owner.recordingStageBtn)*> (child);
-                button != nullptr && button->isShowing() && button->isEnabled()
-                && button->getButtonText().toStdString() == label)
-            {
-                const auto point = owner.getTopLevelComponent()->getLocalPoint (
-                    button, button->getLocalBounds().getCentre()).toFloat();
-                return pointerAt (point.x, point.y, true) && pointerAt (point.x, point.y, false);
-            }
+        static const std::pair<const char*, const char*> controls[] = {
+            { "Load mix...", "load" }, { "Load latest mixdown", "load-latest" }, { "Export master...", "export" },
+            { "|<<", "rewind" }, { "Play", "play" }, { "Stop", "stop" }, { "Reset I", "reset-loudness" }
+        };
+        if (owner.masteringView == nullptr || ! owner.masteringPageShowing()) return false;
+        for (const auto& control : controls)
+            if (label == control.first)
+                return owner.masteringView->clickPageControlForScenario (control.second);
         return false;
     }
     bool clickFileMenu() override
@@ -1217,8 +1505,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (owner.pianoRollShowing() && owner.pianoRoll->controlPointForScenario ("menu:" + text, point, 0.5f))
             return true;
        #endif
-        int x = 0, y = 0;
-        return contextMenuItemPointForScenario (text, x, y);
+        return contextMenuItemEnabledForScenario (text);
     }
     std::filesystem::path quickstartDocument() const override
     {
@@ -1230,23 +1517,20 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickFileBrowserControl (bool path) override
     {
-        return clickFileBrowserChild ([path] (const auto& child)
+        return clickFileBrowserChild ([path] (const juce::Component& child)
         { return path ? child.getName() == "path" : child.getTitle() == "Files"; }, true);
     }
     bool clickFileBrowserUp() override
     {
-        return clickFileBrowserChild ([] (const auto& child) { return child.getName() == "up"; }, false);
+        return clickFileBrowserChild ([] (const juce::Component& child) { return child.getName() == "up"; }, false);
     }
     bool clickFileBrowserFileField() override
     {
-        using Editor = std::remove_pointer_t<decltype (owner.statusLabel.getCurrentTextEditor())>;
-        return clickFileBrowserChild ([] (const auto& child) { return dynamic_cast<const Editor*> (&child) != nullptr; },
-                                      false);
+        return clickFileBrowserChild ([] (const juce::Component& child)
+                                      { return dynamic_cast<const juce::TextEditor*> (&child) != nullptr; }, false);
     }
     std::string fileBrowserFocus() const override
     {
-        using Editor = std::remove_pointer_t<decltype (owner.statusLabel.getCurrentTextEditor())>;
-        using Button = std::remove_pointer_t<decltype (&owner.recordingStageBtn)>;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || stack.back()->getBody() == nullptr) return {};
         for (auto* child : stack.back()->getBody()->getChildren())
@@ -1258,10 +1542,10 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 if (inner->getName() == "path") return "path";
                 if (inner->getName() == "up") return "up";
                 if (inner->getTitle() == "Files") return "Files";
-                if (dynamic_cast<const Editor*> (inner) != nullptr) return "file";
+                if (dynamic_cast<const juce::TextEditor*> (inner) != nullptr) return "file";
                 return "other";
             }
-            if (const auto* button = dynamic_cast<const Button*> (child))
+            if (const auto* button = dynamic_cast<const juce::TextButton*> (child))
                 return button->getButtonText().toStdString();
             return "other";
         }
@@ -1283,20 +1567,39 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 }
         return false;
     }
-    bool clickModalButton (const std::string& label) override
+    // The newest modal's showing, enabled button reading `label`, or null.
+    juce::TextButton* modalButtonLabelled (const std::string& label) const
     {
+        juce::TextButton* found = nullptr;
         const auto& stack = EmbeddedModal::activeModalStack();
-        if (stack.empty() || stack.back()->getBody() == nullptr) return false;
+        if (stack.empty() || stack.back()->getBody() == nullptr) return found;
         for (auto* child : stack.back()->getBody()->getChildren())
-            if (auto* button = dynamic_cast<decltype (owner.recordingStageBtn)*> (child);
+            if (auto* button = dynamic_cast<juce::TextButton*> (child);
                 button != nullptr && button->isShowing() && button->isEnabled()
                 && button->getButtonText().toStdString() == label)
-            {
-                const auto point = owner.getTopLevelComponent()->getLocalPoint (
-                    button, button->getLocalBounds().getCentre()).toFloat();
-                return pointerAt (point.x, point.y, true) && pointerAt (point.x, point.y, false);
-            }
-        return false;
+                return button;
+        return found;
+    }
+    std::vector<int> modalButtonPoint (const std::string& label) const override
+    {
+        auto* button = modalButtonLabelled (label);
+        if (button == nullptr) return {};
+        const auto point = owner.getTopLevelComponent()->getLocalPoint (button, button->getLocalBounds().getCentre());
+        return { point.x, point.y };
+    }
+    bool clickModalButton (const std::string& label) override
+    {
+        if (clickAlertButtonForScenario (label)) return true;
+        const auto& stack = EmbeddedModal::activeModalStack();
+        if (stack.empty() || stack.back()->getBody() == nullptr) return false;
+        if (auto* render = dynamic_cast<BounceDialog*> (stack.back()->getBody()))
+            if (const auto clicked = render->clickNativeButtonForScenario (label))
+                return *clicked;
+        auto* button = modalButtonLabelled (label);
+        if (button == nullptr) return false;
+        const auto point = owner.getTopLevelComponent()->getLocalPoint (
+            button, button->getLocalBounds().getCentre()).toFloat();
+        return pointerAt (point.x, point.y, true) && pointerAt (point.x, point.y, false);
     }
     std::vector<std::string> multiImportRows() const override
     {
@@ -1433,19 +1736,19 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto& toggle = owner.transportBar->midiMergeButtonForScenario();
         if (! toggle.isShowing()) return { "the toggle is not showing" };
         std::vector<std::string> found;
-        const auto name = [] (const auto& button)
+        const auto name = [] (const juce::TextButton& button)
         {
             const auto text = button.getButtonText().toStdString();
             return "\"" + (text.empty() ? button.getName().toStdString() : text) + "\"";
         };
         const auto area = owner.getLocalArea (&toggle, toggle.getLocalBounds());
-        const auto overlaps = [this, &found, &name, area] (const auto& button)
+        const auto overlaps = [this, &found, &name, area] (const juce::TextButton& button)
         {
             if (button.isShowing() && owner.getLocalArea (&button, button.getLocalBounds()).intersects (area))
                 found.push_back ("the " + name (button) + " button is laid over it");
         };
         for (const auto& bank : owner.bankButtons) overlaps (*bank);
-        for (const auto* button : { &owner.hdrSnapBtn, &owner.hdrSnapResBtn, &owner.hdrZoomOutBtn,
+        for (const juce::TextButton* button : { &owner.hdrSnapBtn, &owner.hdrSnapResBtn, &owner.hdrZoomOutBtn,
                                     &owner.hdrZoomInBtn, &owner.hdrZoomFitBtn, &owner.hdrChaseBtn,
                                     &owner.recordingStageBtn, &owner.mixingStageBtn,
                                     &owner.masteringStageBtn, &owner.auxStageBtn })
@@ -1455,7 +1758,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto* shown = top->getComponentAt (centre);
         if (shown != &toggle)
         {
-            const auto* button = dynamic_cast<const decltype (owner.hdrChaseBtn)*> (shown);
+            const auto* button = dynamic_cast<const juce::TextButton*> (shown);
             found.push_back ("a click on its centre lands on "
                              + (shown == nullptr ? std::string ("nothing")
                                 : button != nullptr ? "the " + name (*button) + " button"
@@ -1475,11 +1778,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::array<int, 4> midiMergeControls() const override
     {
         std::array<int, 4> states { -1, -1, -1, -1 };
-        const auto inspect = [&states, this] (const auto* parent, std::size_t offset, int minimumWidth)
+        const auto inspect = [&states, this] (const juce::Component* parent, std::size_t offset, int minimumWidth)
         {
             if (parent == nullptr) return;
             for (const auto* child : parent->getChildren())
-                if (const auto* button = dynamic_cast<const decltype (owner.hdrChaseBtn)*> (child);
+                if (const auto* button = dynamic_cast<const juce::TextButton*> (child);
                     button != nullptr && button->getButtonText() == "MIDI Merge")
                 {
                     if (! button->isShowing() || button->getWidth() < minimumWidth
@@ -1539,13 +1842,21 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         auto* view = owner.consoleView.get();
         if (view == nullptr || ! view->isShowing() || view->getBank() != index) return false;
         const auto range = view->rangeForBank (index);
-        for (int track = 0; track < Session::kNumTracks; ++track)
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
         {
-            auto* strip = view->getStripComponent (track);
-            if (strip == nullptr || strip->isShowing() != (track + 1 >= range.first && track + 1 <= range.second))
-                return false;
+            const auto* surface = observeConsoleDraws();
+            if (surface == nullptr || surface->drawnPageForScenario() != index) return false;
+            const bool allTracks = view->consoleModelForScenario().showsAllTracks();
+            for (int track = 0; track < Session::kNumTracks; ++track)
+            {
+                const bool expected = allTracks || (track + 1 >= range.first && track + 1 <= range.second);
+                if ((surface->channelDrawnStateForScenario (track) != nullptr) != expected) return false;
+            }
+            return true;
         }
-        return true;
+       #endif
+        return false;
     }
 
     bool timelineViewMatches (bool expanded) const override
@@ -1556,36 +1867,55 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool stripCompact (int index) const override
     {
-        auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
-        return strip != nullptr && strip->isCompactMode();
+        if (nativeConsoleActive())
+            return owner.consoleView != nullptr && index >= 0 && index < Session::kNumTracks
+                && owner.consoleView->consoleModelForScenario().compact();
+        return false;
     }
 
     bool grMetersShown() const override
     {
         auto* console = owner.consoleView.get();
         if (console == nullptr) return false;
-        for (int track = 0; track < Session::kNumTracks; ++track)
-            if (auto* strip = console->getStripComponent (track);
-                strip == nullptr || (strip->isVisible() && ! strip->grMeterShownForScenario()))
-                return false;
-        for (int bus = 0; bus < Session::kNumBuses; ++bus)
-            if (auto* busStrip = console->getBusComponent (bus); busStrip == nullptr || ! busStrip->grMeterShownForScenario())
-                return false;
-        auto* master = console->getMasterStripComponent();
-        return master != nullptr && master->grMeterShownForScenario();
+        if (nativeConsoleActive())
+        {
+            for (int track = 0; track < Session::kNumTracks; ++track)
+                if (consoleDrew ("strip:" + std::to_string (track))
+                    && ! consoleDrew ("track." + std::to_string (track) + ".gr"))
+                    return false;
+            for (int bus = 0; bus < Session::kNumBuses; ++bus)
+                if (! consoleDrew ("bus." + std::to_string (bus) + ".gr")) return false;
+            return consoleDrew ("master.gr");
+        }
+        return false;
     }
 
     std::string stripSendLabel (int track, int send) const override
     {
-        auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
-        return strip != nullptr ? strip->auxSendLabelForScenario (send) : std::string {};
+        if (nativeConsoleActive())
+        {
+            if (owner.consoleView == nullptr || track < 0 || track >= Session::kNumTracks || send < 0
+                || send >= ChannelStripParams::kNumAuxSends)
+                return {};
+            const auto db = owner.consoleView->consoleModelForScenario().channel (track).auxSendDb[(std::size_t) send];
+            return auxSendCaption (db, owner.session.track (track).strip.auxSendPreFader[(std::size_t) send].load());
+        }
+        return {};
     }
 
     std::optional<std::string> stripFilterText (int track, bool highPass) override
     {
-        auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
-        if (strip == nullptr || ! strip->isShowing()) return std::nullopt;
-        return strip->filterTextForScenario (highPass);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto* surface = observeConsoleDraws();
+            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (track) : nullptr;
+            if (drawn == nullptr) return std::nullopt;
+            const auto& text = highPass ? drawn->highPassText : drawn->lowPassText;
+            return text.empty() ? std::nullopt : std::optional<std::string> (text);
+        }
+       #endif
+        return std::nullopt;
     }
 
     std::string clockText() const override
@@ -1631,7 +1961,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return showing (owner.consoleView) == console
             && showing (owner.transportBar) == console
             && showing (owner.auxView) == (stage == Stage::Aux)
-            && showing (owner.masteringView) == (stage == Stage::Mastering)
+            && owner.masteringPageShowing() == (stage == Stage::Mastering)
             && owner.recordingStageBtn.getToggleState() == (stage == Stage::Recording)
             && owner.mixingStageBtn.getToggleState() == (stage == Stage::Mixing)
             && owner.auxStageBtn.getToggleState() == (stage == Stage::Aux)
@@ -1642,16 +1972,19 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         auto* console = owner.consoleView.get();
         if (console == nullptr || index < 0 || index >= Session::kNumTracks) return false;
-        const int page = console->getBank();
-        const int activeBank = owner.session.activeBank.load();
-        const int surfaceBank = owner.session.mcu.bank.load();
-        console->setBank (index / std::max (1, console->bankStride()));
-        const auto* component = console->getStripComponent (index);
-        const bool matches = component != nullptr && component->stageControlsMatchForScenario (mixing);
-        console->setBank (page);
-        owner.session.activeBank.store (activeBank);
-        owner.session.mcu.bank.store (surfaceBank);
-        return matches;
+        if (nativeConsoleActive())
+        {
+            // The layout the strip gets wherever its page is, as the JUCE path pages to it.
+            const auto& model = console->consoleModelForScenario();
+            const auto layout = console->channelLayoutForScenario (index);
+            if (! consoleShown() || ! layout || model.mixing != mixing) return false;
+            for (const auto* rect : { &layout->ioConfig, &layout->monitor, &layout->arm, &layout->print })
+                if (rect->isEmpty() != mixing) return false;
+            if (model.compact()) return ! layout->auxCompactPill.isEmpty();
+            return std::none_of (layout->auxKnob.begin(), layout->auxKnob.end(),
+                                 [] (const auto& knob) { return knob.isEmpty(); });
+        }
+        return false;
     }
 
     scenario::StripHandle* strip (int index) override
@@ -1660,7 +1993,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         auto& handle = strips[(std::size_t) index];
         if (handle == nullptr)
             handle = std::make_unique<ScenarioStripHandle> (owner, index);
-        return handle->strip() != nullptr ? handle.get() : nullptr;
+        return handle->insert() != nullptr ? handle.get() : nullptr;
     }
 
     scenario::AuxLaneHandle* auxLane (int index) override
@@ -1682,15 +2015,23 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             faderEnabled = component->faderEnabledForScenario();
             return true;
         };
-        auto* console = owner.consoleView.get();
+        if (nativeConsoleActive() && kind != StripKind::Aux)
+        {
+            const auto id = kind == StripKind::Channel ? "track." + std::to_string (index)
+                          : kind == StripKind::Bus ? "bus." + std::to_string (index) : std::string ("master");
+            const auto mode = consoleNodeById (id + ".automation");
+            const auto fader = consoleNodeById (id + ".fader");
+            if (! mode || ! fader) return false;
+            label = console::auxlane::automationLabel ((int) mode->value);
+            faderEnabled = fader->enabled;
+            return true;
+        }
         switch (kind)
         {
             case StripKind::Channel:
-                return read (console != nullptr ? console->getStripComponent (index) : nullptr);
             case StripKind::Bus:
-                return read (console != nullptr ? console->getBusComponent (index) : nullptr);
             case StripKind::Master:
-                return read (console != nullptr ? console->getMasterStripComponent() : nullptr);
+                return false;
             case StripKind::Aux:
                 return read (owner.auxView != nullptr ? owner.auxView->getLaneComponent (index) : nullptr);
         }
@@ -1704,12 +2045,32 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             return true;
         if (clickPianoControl ("menu:" + text)) return true;
        #endif
+        return clickContextMenuItemForScenario (text);
+    }
+    bool contextMenuKey (const std::string& description) override
+    {
+        return contextMenuKeyForScenario (description);
+    }
+    bool contextMenuNative() const override { return contextMenuNativeForScenario(); }
+    std::vector<int> contextMenuItemPoint (const std::string& text) const override
+    {
         int x = 0, y = 0;
-        if (! contextMenuItemPointForScenario (text, x, y)) return false;
-        auto* body = EmbeddedModal::activeModalStack().back()->getBody();
-        const auto local = body->getLocalBounds().getTopLeft().translated (x, y);
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (body, local).toFloat();
-        return clickAt (point.x, point.y, 1);
+        const auto& stack = EmbeddedModal::activeModalStack();
+        if (stack.empty() || ! contextMenuItemPointForScenario (text, x, y)) return {};
+        auto* body = stack.back()->getBody();
+        const auto at = owner.getTopLevelComponent()->getLocalPoint (body, body->getLocalBounds().getTopLeft().translated (x, y));
+        return { at.x, at.y };
+    }
+
+    bool alertNative() const override { return alertNativeForScenario(); }
+    std::vector<int> alertControlPoint (const std::string& control) const override
+    {
+        int x = 0, y = 0;
+        const auto& stack = EmbeddedModal::activeModalStack();
+        if (stack.empty() || ! alertControlPointForScenario (control, x, y)) return {};
+        auto* body = stack.back()->getBody();
+        const auto at = owner.getTopLevelComponent()->getLocalPoint (body, body->getLocalBounds().getTopLeft().translated (x, y));
+        return { at.x, at.y };
     }
 
     std::vector<std::string> midiBindingRows() const override
@@ -1781,6 +2142,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickModalAt (float xFraction, float yFraction) override
     {
+        if (clickContextMenuAtForScenario (xFraction, yFraction)) return true;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || stack.back()->getBody() == nullptr) return false;
         auto* body = stack.back()->getBody();
@@ -1791,21 +2153,35 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickFader (int index, bool readout, bool right) override
     {
-        auto* strip = owner.consoleView->getStripComponent (index);
-        if (strip == nullptr || ! strip->isShowing()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (strip, strip->faderPointForScenario (readout)).toFloat();
-        return clickAt (point.x, point.y, 1, right);
+        if (nativeConsoleActive())
+            return index >= 0 && index < Session::kNumTracks
+                && clickConsoleControl ("track." + std::to_string (index) + (readout ? ".fader.value" : ".fader"), 1, right);
+        return false;
     }
 
     bool faderEditing (int index) const override
     {
-        auto* strip = owner.consoleView->getStripComponent (index);
-        return strip != nullptr && strip->faderEditingForScenario();
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto* surface = observeConsoleDraws();
+            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+            return drawn != nullptr && drawn->faderEditing;
+        }
+       #endif
+        return false;
     }
     double faderValue (int index) const override
     {
-        auto* strip = owner.consoleView->getStripComponent (index);
-        return strip != nullptr ? strip->faderValueForScenario() : 0.0;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto* surface = observeConsoleDraws();
+            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+            return drawn != nullptr ? static_cast<double> (drawn->faderDb) : 0.0;
+        }
+       #endif
+        return 0.0;
     }
 
     bool virtualKeyboardOpen() const override
@@ -2026,7 +2402,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         if (panel == "main")
         {
-            auto* peer = owner.getTopLevelComponent() != nullptr ? owner.getTopLevelComponent()->getPeer() : nullptr;
+            juce::ComponentPeer* peer = owner.getTopLevelComponent() != nullptr
+                                      ? owner.getTopLevelComponent()->getPeer() : nullptr;
             return peer != nullptr && ! nativeWaylandWindow()
                 && platform::captureNativeWindowToPpm (reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()),
                                                        path.u8string());
@@ -2046,7 +2423,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::vector<int> mainWindowBounds() const override
     {
         const auto* window = owner.getTopLevelComponent();
-        const auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        const juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         if (peer == nullptr) return {};
         const auto bounds = peer->getBounds();
         return { bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(), peer->isFullScreen() ? 1 : 0 };
@@ -2059,7 +2436,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void restoreMainWindowBounds (const std::vector<int>& saved) override
     {
         auto* window = owner.getTopLevelComponent();
-        auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         if (peer == nullptr || saved.size() != 5) return;
         auto bounds = peer->getBounds();
         bounds.setPosition (saved[0], saved[1]);
@@ -2069,7 +2446,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::vector<int> mainWindowSize() const override
     {
         auto* window = owner.getTopLevelComponent();
-        auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         auto* limits = peer != nullptr ? peer->getConstrainer() : nullptr;
         if (limits == nullptr) return {};
         return { window->getWidth(), window->getHeight(), limits->getMinimumWidth(), limits->getMinimumHeight() };
@@ -2077,7 +2454,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool resizeMainWindow (int width, int height) override
     {
         auto* window = owner.getTopLevelComponent();
-        auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         if (peer == nullptr) return false;
        #if defined (_WIN32)
         const auto position = peer->getBounds().getPosition();
@@ -2094,7 +2471,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool setMainWindowMinimumWidth (int width) override
     {
         auto* window = owner.getTopLevelComponent();
-        auto* peer = window != nullptr ? window->getPeer() : nullptr;
+        juce::ComponentPeer* peer = window != nullptr ? window->getPeer() : nullptr;
         auto* limits = peer != nullptr ? peer->getConstrainer() : nullptr;
         if (limits == nullptr) return false;
         limits->setMinimumWidth (std::max (1, width));
@@ -2165,40 +2542,81 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void closeRegionEditors() override { owner.destroyPianoRoll(); owner.destroyAudioEditor(); }
     bool setStripCompact (int track, bool compact) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        if (strip == nullptr) return false;
-        const bool original = strip->isCompactMode();
-        strip->setCompactMode (compact);
-        return original;
+        if (nativeConsoleActive())
+            return track >= 0 && track < Session::kNumTracks
+                && owner.consoleView->forceCompactForScenario (compact);
+        return false;
     }
     bool clickStripModule (int track, int module, bool label, bool right) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        auto* button = strip != nullptr ? strip->moduleButtonForScenario (module) : nullptr;
-        if (button == nullptr || ! button->isShowing()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (button,
-            button->getLocalBounds().getRelativePoint (label ? 0.6f : 0.1f, 0.5f)).toFloat();
-        return clickAt (point.x, point.y, 1, right);
+        if (nativeConsoleActive())
+        {
+            static constexpr std::array modules { ".eq", ".comp", ".aux" };
+            if (track < 0 || track >= Session::kNumTracks || module < 0 || module >= static_cast<int> (modules.size()))
+                return false;
+            return clickConsoleControl ("track." + std::to_string (track) + modules[static_cast<std::size_t> (module)]
+                                        + (label ? ".editor" : ".enabled"), 1, right);
+        }
+        return false;
     }
     bool stripModuleEditorOpen (int track, int module) const override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->moduleEditorOpenForScenario (module);
+        if (nativeConsoleActive() || module != 2)
+            return module >= 0 && module < static_cast<int> (kStripModuleEditors.size())
+                && owner.consoleView->editorOpen ({ kStripModuleEditors[static_cast<std::size_t> (module)], track });
+        return false;
     }
     std::string stripModuleEditorTitle (int track, int module) const override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip == nullptr ? std::string {} : strip->moduleEditorTitleForScenario (module);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (module == 0 && owner.consoleView != nullptr)
+            return owner.consoleView->moduleEditorsForScenario().channelEqTitleForScenario (track);
+       #else
+        (void) track; (void) module;
+       #endif
+        return {};
+    }
+    bool stripEqEditorDrawn (int track) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr && owner.consoleView->moduleEditorsForScenario().channelEqDrawnForScenario (track);
+       #else
+        (void) track; return false;
+       #endif
+    }
+    bool stripEqEditorEdit (int track, const std::string& symbol, float value) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().channelEqEditForScenario (track, symbol, value);
+       #else
+        (void) track; (void) symbol; (void) value; return false;
+       #endif
+    }
+    std::optional<float> stripEqEditorShows (int track, const std::string& symbol) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (owner.consoleView != nullptr)
+            return owner.consoleView->moduleEditorsForScenario().channelEqShowsForScenario (track, symbol);
+       #else
+        (void) track; (void) symbol;
+       #endif
+        return std::nullopt;
     }
     void closeStripModuleEditors (int track) override
     {
-        if (auto* strip = owner.consoleView->getStripComponent (track))
-            strip->closeModuleEditorsForScenario();
+        for (const auto kind : kStripModuleEditors)
+            owner.consoleView->closeEditor ({ kind, track });
     }
     bool inputStripPanel (int track, const std::string& input) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        return strip != nullptr && strip->inputPanelForScenario (input);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().unitInputForScenario (track, input);
+       #else
+        (void) track; (void) input;
+        return false;
+       #endif
     }
     bool panelFrameDrawing() const override
     {
@@ -2210,32 +2628,43 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickMasterTape (bool label) override
     {
-        auto* master = owner.consoleView->getMasterStripComponent();
-        auto* button = master != nullptr ? master->tapeButtonForScenario() : nullptr;
-        if (button == nullptr || ! button->isShowing()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (button,
-            button->getLocalBounds().getRelativePoint (label ? 0.6f : 0.1f, 0.5f)).toFloat();
-        return clickAt (point.x, point.y, 1);
+        if (nativeConsoleActive())
+        {
+            const auto* control = label ? "master.tape.editor" : "master.tape.enabled";
+            // The covered label receives an outside press that dismisses its editor.
+            return clickConsoleControl (control, 1, false, label && masterTapeEditorOpen());
+        }
+        return false;
     }
     bool masterTapeEditorOpen() const override
     {
-        auto* master = owner.consoleView->getMasterStripComponent();
-        return master != nullptr && master->isTapeEditorOpen();
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().isOpen ({ console::EditorKind::masterTape, 0 });
+       #else
+        return false;
+       #endif
     }
     bool masterTapeEditorDrawn() const override
     {
-        auto* master = owner.consoleView->getMasterStripComponent();
-        return master != nullptr && master->tapeEditorDrawnForScenario();
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr && owner.consoleView->moduleEditorsForScenario().tapeDrawnForScenario();
+       #else
+        return false;
+       #endif
     }
     bool masterTapeEdit (const std::string& paramSymbol, float value) override
     {
-        auto* master = owner.consoleView->getMasterStripComponent();
-        return master != nullptr && master->tapeEditForScenario (paramSymbol, value);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().tapeEditForScenario (paramSymbol, value);
+       #else
+        (void) paramSymbol; (void) value; return false;
+       #endif
     }
     void closeMasterTape() override
     {
-        if (auto* master = owner.consoleView->getMasterStripComponent())
-            master->closeTapeEditor();
+        if (owner.consoleView != nullptr) owner.consoleView->closeEditor ({ console::EditorKind::masterTape, 0 });
     }
    #if DUSKSTUDIO_HAS_NATIVE_UI
     imgui::CompEditorHost* compEditorHost (StripKind kind, int index) const
@@ -2244,36 +2673,105 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         switch (kind)
         {
             case StripKind::Channel:
-                if (auto* strip = owner.consoleView->getStripComponent (index)) return strip->compEditorForScenario();
-                break;
+                return owner.consoleView->moduleEditorsForScenario().compEditorForScenario (
+                    { console::EditorKind::channelComp, index });
             case StripKind::Bus:
-                if (auto* bus = owner.consoleView->getBusComponent (index)) return bus->compEditorForScenario();
-                break;
+                return owner.consoleView->moduleEditorsForScenario().compEditorForScenario (
+                    { console::EditorKind::busComp, index });
             case StripKind::Master:
-                if (auto* master = owner.consoleView->getMasterStripComponent()) return master->compEditorForScenario();
-                break;
+                return owner.consoleView->moduleEditorsForScenario().compEditorForScenario (
+                    { console::EditorKind::masterComp, 0 });
             case StripKind::Aux: break;
         }
         return nullptr;
     }
    #endif
+    bool toggleConsoleEditor (console::EditorRef editor) override
+    {
+        return owner.consoleView != nullptr && owner.consoleView->toggleEditor (editor);
+    }
+    bool consoleEditorOpen (console::EditorRef editor) const override
+    {
+        return owner.consoleView != nullptr && owner.consoleView->editorOpen (editor);
+    }
+    float consoleCover() const override
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->consoleCoverForScenario() : 0.0f;
+    }
+    bool failConsoleOpens (int count) override
+    {
+        return owner.consoleView != nullptr && owner.consoleView->failConsoleOpensForScenario (count);
+    }
+    int consoleOpenAttempts() const override
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->consoleOpenAttemptsForScenario() : 0;
+    }
+    std::vector<int> consoleControlPoint (const std::string& control) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+        auto* top = owner.getTopLevelComponent();
+        if (window == nullptr || top == nullptr || owner.consoleView == nullptr) return {};
+        const auto at = window->controlAtForScenario (control);
+        if (! at) return {};
+        const auto origin = top->getLocalArea (owner.consoleView.get(), owner.consoleView->getLocalBounds()).getTopLeft();
+        return { origin.x + (int) std::lround (at->x), origin.y + (int) std::lround (at->y) };
+       #else
+        (void) control;
+        return {};
+       #endif
+    }
+    std::string consoleControlValue (const std::string& control) const override
+    {
+        const auto node = consoleNodeById (control);
+        return node ? node->valueText : std::string();
+    }
+    std::vector<int> consolePanelControlPoint (const std::string& control) const override
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->panelControlPointForScenario (control) : std::vector<int> {};
+    }
+    bool consoleAccessibleAction (const std::string& id, const std::string& action) override
+    {
+        return owner.consoleView != nullptr && owner.consoleView->accessibleActionForScenario (id, action);
+    }
+    bool consoleCapturesKeyboard() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+        return window != nullptr && window->capturesKeyboardForScenario();
+       #else
+        return false;
+       #endif
+    }
+    bool hoverConsoleControl (const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = consolePointerWindow (control);
+        return window != nullptr && window->hoverControlForScenario (control);
+       #else
+        (void) control;
+        return false;
+       #endif
+    }
+    std::string consoleTooltip() const override
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->shellTooltipForScenario() : std::string();
+    }
+    static std::optional<console::EditorRef> compEditorRef (StripKind kind, int index)
+    {
+        if (kind == StripKind::Channel && index >= 0 && index < Session::kNumTracks)
+            return console::EditorRef { console::EditorKind::channelComp, index };
+        if (kind == StripKind::Bus && index >= 0 && index < Session::kNumBuses)
+            return console::EditorRef { console::EditorKind::busComp, index };
+        if (kind == StripKind::Master)
+            return console::EditorRef { console::EditorKind::masterComp, 0 };
+        return std::nullopt;
+    }
     bool openCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return false;
-        switch (kind)
-        {
-            case StripKind::Channel:
-                if (auto* strip = owner.consoleView->getStripComponent (index)) { strip->openCompEditorPopup(); return true; }
-                break;
-            case StripKind::Bus:
-                if (auto* bus = owner.consoleView->getBusComponent (index)) { bus->openCompEditorPopup(); return true; }
-                break;
-            case StripKind::Master:
-                if (auto* master = owner.consoleView->getMasterStripComponent()) { master->openCompEditorPopup(); return true; }
-                break;
-            case StripKind::Aux: break;
-        }
-        return false;
+        const auto editor = compEditorRef (kind, index);
+        return editor && owner.consoleView->openEditor (*editor);
     }
     bool compEditorOpen (StripKind kind, int index) const override
     {
@@ -2315,6 +2813,41 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return std::nullopt;
        #endif
     }
+    std::string compEditorButton (StripKind kind, int index) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* editor = compEditorHost (kind, index);
+        const auto button = editor != nullptr ? editor->buttonForScenario() : std::nullopt;
+        return button ? button->first : std::string();
+       #else
+        (void) kind; (void) index;
+        return {};
+       #endif
+    }
+    bool compEditorButtonLit (StripKind kind, int index) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* editor = compEditorHost (kind, index);
+        const auto button = editor != nullptr ? editor->buttonForScenario() : std::nullopt;
+        return button && button->second;
+       #else
+        (void) kind; (void) index;
+        return false;
+       #endif
+    }
+    std::vector<int> compEditorBounds (StripKind kind, int index) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* editor = compEditorHost (kind, index);
+        const auto g = editor != nullptr ? editor->geometryForScenario() : std::nullopt;
+        if (! g || g->scaleFactor <= 0.0) return {};
+        const auto px = [&g] (double units) { return (int) std::lround (units / g->scaleFactor); };
+        return { px (g->x), px (g->y), px (g->width), px (g->height) };
+       #else
+        (void) kind; (void) index;
+        return {};
+       #endif
+    }
     const MultiCompStage* compEditorStage (StripKind kind, int index) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -2328,19 +2861,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void closeCompEditor (StripKind kind, int index) override
     {
         if (owner.consoleView == nullptr) return;
-        switch (kind)
-        {
-            case StripKind::Channel:
-                if (auto* strip = owner.consoleView->getStripComponent (index)) strip->closeCompEditorPopup();
-                break;
-            case StripKind::Bus:
-                if (auto* bus = owner.consoleView->getBusComponent (index)) bus->closeCompEditorPopup();
-                break;
-            case StripKind::Master:
-                if (auto* master = owner.consoleView->getMasterStripComponent()) master->closeCompEditorPopup();
-                break;
-            case StripKind::Aux: break;
-        }
+        if (const auto editor = compEditorRef (kind, index)) owner.consoleView->closeEditor (*editor);
     }
     bool anyCompEditorOpen() const
     {
@@ -2352,44 +2873,61 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::string stripCompLabel (int track) const override
     {
-        auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
-        return strip != nullptr ? strip->compLabelForScenario() : std::string {};
+        if (nativeConsoleActive())
+        {
+            if (owner.consoleView == nullptr || track < 0 || track >= Session::kNumTracks
+                || ! consoleDrew ("track." + std::to_string (track) + ".comp"))
+                return {};
+            switch (owner.consoleView->consoleModelForScenario().channel (track).compFace)
+            {
+                case CompressorFace::opto: return "OPTO";
+                case CompressorFace::fet: return "FET";
+                case CompressorFace::vca: return "VCA";
+                case CompressorFace::bus: break;
+            }
+            return {};
+        }
+        return {};
     }
-    // The centre of a strip face's compressor control, in the window's coordinates.
-    bool stripCompPoint (StripKind kind, int index, const std::string& control, float& x, float& y)
+    static std::string drawnCompControl (StripKind kind, int index, const std::string& control)
     {
-        auto* console = owner.consoleView.get();
-        const auto centre = [this, &x, &y] (auto* strip, auto area)
-        {
-            if (area.isEmpty()) return false;
-            const auto at = owner.getTopLevelComponent()->getLocalPoint (strip, area.getCentre()).toFloat();
-            x = at.x;
-            y = at.y;
-            return true;
+        std::string prefix;
+        if (kind == StripKind::Channel && index >= 0 && index < Session::kNumTracks)
+            prefix = "track." + std::to_string (index);
+        else if (kind == StripKind::Bus && index >= 0 && index < Session::kNumBuses)
+            prefix = "bus." + std::to_string (index);
+        else if (kind == StripKind::Master && index == 0)
+            prefix = "master";
+        else
+            return {};
+
+        static constexpr std::pair<std::string_view, std::string_view> controls[] {
+            { "handle", ".gr.handle" }, { "opto_gain", ".comp.optoGain" }, { "opto_limit", ".comp.limit" },
+            { "fet_attack", ".comp.fetAttack" }, { "vca_output", ".comp.vcaOutput" }, { "bus_attack", ".comp.attack" },
+            { "bus_release", ".comp.release" }, { "bus_makeup", ".comp.makeup" }, { "bus_ratio", ".comp.ratio" },
         };
-        if (console == nullptr) return false;
-        if (kind == StripKind::Channel)
-        {
-            auto* strip = console->getStripComponent (index);
-            return strip != nullptr && centre (strip, strip->compControlAreaForScenario (control));
-        }
-        if (kind == StripKind::Bus)
-        {
-            auto* bus = console->getBusComponent (index);
-            return bus != nullptr && centre (bus, bus->compControlAreaForScenario (control));
-        }
-        auto* master = kind == StripKind::Master ? console->getMasterStripComponent() : nullptr;
-        return master != nullptr && centre (master, master->compControlAreaForScenario (control));
+        for (const auto& [symbol, id] : controls)
+            if (symbol == control) return prefix.append (id);
+        return {};
     }
+
     bool dragStripComp (StripKind kind, int index, const std::string& control, int pixels) override
     {
-        float x = 0.0f, y = 0.0f;
-        return stripCompPoint (kind, index, control, x, y) && dragAt (x, y, x, y - (float) pixels);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto id = drawnCompControl (kind, index, control);
+            auto* window = consolePointerWindow (id);
+            return window != nullptr && window->dragControlForScenario (id, pixels);
+        }
+       #endif
+        return false;
     }
     bool clickStripComp (StripKind kind, int index, const std::string& control, int clicks) override
     {
-        float x = 0.0f, y = 0.0f;
-        return stripCompPoint (kind, index, control, x, y) && clickAt (x, y, clicks);
+        if (nativeConsoleActive())
+            return clickConsoleControl (drawnCompControl (kind, index, control), clicks, false);
+        return false;
     }
     bool clickCompEditorDim() override
     {
@@ -2399,7 +2937,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool windowDimmed() const override
     {
-        const auto dimmed = [] (const auto& parent)
+        const auto dimmed = [] (const juce::Component& parent)
         {
             for (const auto* child : parent.getChildren())
                 if (dynamic_cast<const DimOverlay*> (child) != nullptr && child->isVisible())
@@ -2411,35 +2949,23 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickInsert (int track, bool right) override
     {
-        auto* strip = owner.consoleView->getStripComponent (track);
-        if (strip == nullptr || ! strip->isShowing()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (strip, strip->insertPointForScenario()).toFloat();
-        return clickAt (point.x, point.y, 1, right);
+        if (nativeConsoleActive())
+            return track >= 0 && track < Session::kNumTracks
+                && clickConsoleControl ("track." + std::to_string (track) + ".insert", 1, right);
+        return false;
     }
     std::vector<std::string> pickerRows (bool headers) const override
     {
         std::vector<std::string> rows;
-        const auto& stack = EmbeddedModal::activeModalStack();
-        for (const auto* modal : stack)
-            if (const auto* picker = dynamic_cast<PluginPickerPanel*> (modal->getBody()))
-                for (const auto& row : picker->rowsForScenario())
-                    if (row.header == headers) rows.push_back (row.text);
+        if (const auto* picker = pluginpicker::shownPickerForScenario())
+            for (const auto& placed : picker->whole())
+                if (const auto& entry = picker->shown()[placed.index]; entry.header == headers)
+                    rows.push_back (entry.text);
         return rows;
     }
     bool clickPickerRow (const std::string& text) override
     {
-        const auto& stack = EmbeddedModal::activeModalStack();
-        if (stack.empty()) return false;
-        if (auto* picker = dynamic_cast<PluginPickerPanel*> (stack.back()->getBody()))
-            for (const auto& row : picker->rowsForScenario())
-                if (! row.header && row.text == text)
-                {
-                    auto local = picker->getLocalBounds().getCentre();
-                    local.setXY (row.x, row.y);
-                    const auto point = owner.getTopLevelComponent()->getLocalPoint (picker, local).toFloat();
-                    return clickAt (point.x, point.y, 1);
-                }
-        return false;
+        return pluginpicker::shownPickerForScenario() != nullptr && panelClick ("plugin-picker", "row:" + text);
     }
     bool openScrollingPicker (int rows) override
     {
@@ -2454,37 +2980,42 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             row.backend = PluginBackend::Native;
             descriptions.push_back (std::move (row));
         }
-        scrollingPickerModal.show (owner, std::make_unique<PluginPickerPanel> (std::move (descriptions),
-                                       PluginPickerPanel::Kind::Effects, PluginPickerPanel::Callbacks {}),
-                                   [this] { scrollingPickerModal.close(); });
-        return true;
+        return pluginpicker::openStandInPicker (std::move (descriptions));
     }
     std::array<int, 2> pickerScroll() const override
     {
-        const auto& stack = EmbeddedModal::activeModalStack();
-        if (stack.empty()) return {};
-        const auto* picker = dynamic_cast<const PluginPickerPanel*> (stack.back()->getBody());
-        if (picker == nullptr) return {};
-        const auto scroll = picker->scrollForScenario();
-        return { scroll[0], scroll[1] };
+        const auto* picker = pluginpicker::shownPickerForScenario();
+        return picker != nullptr ? std::array<int, 2> { picker->scroll(), picker->maxScroll() } : std::array<int, 2> {};
     }
-    bool wheelPicker (float delta, bool smooth) override
+    bool wheelPicker (float units) override
     {
-        const auto& stack = EmbeddedModal::activeModalStack();
-        auto* peer = owner.getPeer();
-        if (stack.empty() || peer == nullptr) return false;
-        const auto* picker = dynamic_cast<const PluginPickerPanel*> (stack.back()->getBody());
-        if (picker == nullptr || ! picker->isShowing()) return false;
-        const auto scroll = picker->scrollForScenario();
-        auto local = picker->getLocalBounds().getCentre();
-        local.setXY (scroll[2], scroll[3]);
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (picker, local).toFloat();
-        using Peer = std::remove_pointer_t<decltype (peer)>;
-        const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
-            std::chrono::system_clock::now().time_since_epoch()).count();
-        dispatchMouseWheel (*peer, &Peer::handleMouseEvent, &Peer::handleMouseWheel,
-                            point.x, point.y, delta, false, false, smooth, time);
-        return true;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        // The window scrolls at its centre, which is over the list.
+        auto* window = imgui::DuskPanelWindow::openForScenario ("plugin-picker");
+        return pluginpicker::shownPickerForScenario() != nullptr && window != nullptr
+            && window->scrollForScenario (units);
+       #else
+        (void) units; return false;
+       #endif
+    }
+    std::vector<int> pickerPoint (const std::string& control) const override
+    {
+        return pluginpicker::pickerPointForScenario (control);
+    }
+    std::string pickerGrouping() const override
+    {
+        const auto* picker = pluginpicker::shownPickerForScenario();
+        return picker != nullptr ? picker->groupingText() : std::string {};
+    }
+    std::vector<int> insertPoint (int track) const override
+    {
+        if (nativeConsoleActive())
+        {
+            if (track < 0 || track >= Session::kNumTracks) return {};
+            const auto control = "track." + std::to_string (track) + ".insert";
+            return consoleDrew (control) ? consoleControlPoint (control) : std::vector<int> {};
+        }
+        return {};
     }
     bool focusFileName() override
     {
@@ -2492,7 +3023,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (stack.empty() || stack.back()->getBody() == nullptr) return false;
         for (auto* container : stack.back()->getBody()->getChildren())
             for (auto* child : container->getChildren())
-                if (auto* editor = dynamic_cast<decltype (owner.statusLabel.getCurrentTextEditor())> (child);
+                if (auto* editor = dynamic_cast<juce::TextEditor*> (child);
                     editor != nullptr && editor->isShowing() && ! editor->isReadOnly())
                 {
                     const auto point = owner.getTopLevelComponent()->getLocalPoint (
@@ -2510,40 +3041,77 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool openMidiIo (int index) override
     {
-        auto* strip = owner.consoleView->getStripComponent (index);
-        return strip != nullptr
-            && strip->openIoConfigPopupForCapture ((int) Track::Mode::Midi) != nullptr;
+        return owner.consoleView != nullptr
+            && owner.consoleView->openInputSettingsForScenario (index, (int) Track::Mode::Midi);
+    }
+    static ioconfig::Field midiField (int kind)
+    {
+        return kind == 0 ? ioconfig::Field::midiInput : kind == 1 ? ioconfig::Field::midiChannel
+                                                                  : ioconfig::Field::midiOutput;
     }
     bool clickMidiSelector (int index, int kind) override
     {
-        auto* strip = owner.consoleView->getStripComponent (index);
-        if (strip == nullptr) return false;
-        auto* combo = strip->midiSelectorForScenario (kind);
-        if (combo == nullptr || ! combo->isShowing()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (combo, combo->getLocalBounds().getCentre()).toFloat();
-        return clickAt (point.x, point.y, 1);
+        return owner.consoleView != nullptr
+            && owner.consoleView->editorOpen ({ console::EditorKind::channelInput, index })
+            && owner.consoleView->ioPanelForScenario().clickFieldForScenario (midiField (kind));
     }
     std::string midiSelectorText (int index, int kind) const override
     {
-        auto* strip = owner.consoleView->getStripComponent (index);
-        if (strip == nullptr) return {};
-        auto* combo = strip->midiSelectorForScenario (kind);
-        return combo != nullptr ? combo->getText().toStdString() : std::string {};
+        return owner.consoleView != nullptr ? owner.consoleView->ioPanelForScenario().fieldText (index, midiField (kind))
+                                            : std::string {};
+    }
+    std::vector<int> ioControlPoint (int index, const std::string& control) const override
+    {
+        if (nativeConsoleActive() && control == "button")
+        {
+            if (index < 0 || index >= Session::kNumTracks) return {};
+            const auto id = "track." + std::to_string (index) + ".io";
+            return consoleDrew (id) ? consoleControlPoint (id) : std::vector<int> {};
+        }
+        if (owner.consoleView == nullptr || ! owner.consoleView->editorOpen ({ console::EditorKind::channelInput, index }))
+            return {};
+        return owner.consoleView->ioPanelForScenario().pointForScenario (control);
+    }
+    std::vector<int> hardwareInsertPoint (int index, const std::string& control) const override
+    {
+        if (owner.consoleView == nullptr
+            || ! owner.consoleView->editorOpen ({ console::EditorKind::channelHardwareInsert, index }))
+            return {};
+        return owner.consoleView->hardwareInsertForScenario().pointForScenario (control);
+    }
+    std::vector<int> freezePoint (int index, const std::string& control) const override
+    {
+        if (owner.consoleView == nullptr || ! owner.consoleView->editorOpen ({ console::EditorKind::channelFreeze, index }))
+            return {};
+        return owner.consoleView->freezeForScenario().pointForScenario (control);
+    }
+    void pressStripPrint (int index) override
+    {
+        if (owner.consoleView != nullptr && index >= 0 && index < Session::kNumTracks)
+            owner.consoleView->pressPrintForScenario (index);
     }
 
     bool meterClip (int index) override
     {
-        auto* strip = owner.consoleView->getStripComponent (index);
-        return strip != nullptr && strip->meterClipForScenario();
+        if (nativeConsoleActive())
+            return index >= 0 && index < Session::kNumTracks && owner.consoleView != nullptr
+                && consoleDrew ("track." + std::to_string (index) + ".meter")
+                && owner.consoleView->consoleModelForScenario().channel (index).clipLit;
+        return false;
     }
 
     std::uint64_t meterRepaintRequests() const override
     {
+        if (nativeConsoleActive())
+            owner.consoleView->observeMeterFramesForScenario();
         return gatedRepaintRequests.load (std::memory_order_relaxed);
     }
     int meterTimersRunning() const override
     {
-        return runningMeterTimers.load (std::memory_order_relaxed);
+        // The controller samples even when the native console is hidden. Its
+        // meter display updates through one shared frame loop while shown.
+        const int nativeDisplays = nativeConsoleActive() && consoleShown() ? 1 : 0;
+        return runningMeterTimers.load (std::memory_order_relaxed) + nativeDisplays;
     }
     bool viewRefreshRunning (const std::string& view) const override
     {
@@ -2553,14 +3121,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             return owner.miniTimeline != nullptr && owner.miniTimeline->refreshRunningForScenario();
         if (owner.masteringView == nullptr)
             return false;
-        return view == "waveform" ? owner.masteringView->waveformRefreshRunningForScenario()
-                                  : owner.masteringView->refreshRunningForScenario();
+        return owner.masteringView->refreshRunningForScenario();
     }
     std::optional<bool> stripMeterTimerRunning (int track) const override
     {
-        auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
-        if (strip == nullptr) return std::nullopt;
-        return strip->meterTimerRunningForScenario();
+        if (nativeConsoleActive())
+        {
+            if (track < 0 || track >= Session::kNumTracks) return std::nullopt;
+            return consolePageShows (track);
+        }
+        return std::nullopt;
     }
 
     MeterRest meterRestPixels (StripKind kind, int index, const std::filesystem::path& ppm) override
@@ -2569,61 +3139,71 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #if defined (__linux__)
         if (nativeWaylandWindow()) return rest;
         auto* top = owner.getTopLevelComponent();
-        auto* peer = top != nullptr ? top->getPeer() : nullptr;
+        juce::ComponentPeer* peer = top != nullptr ? top->getPeer() : nullptr;
         rest.status = MeterRest::Status::notShown;
         if (peer == nullptr || top->getWidth() <= 0) return rest;
 
-        std::array<int, 4> meter {};
+        auto window = reinterpret_cast<std::uintptr_t> (peer->getNativeHandle());
+        const bool childMeter = kind == StripKind::Channel && nativeConsoleActive();
+        std::array<double, 4> meter {};
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (childMeter)
+        {
+            const auto* panel = imgui::DuskPanelWindow::openForScenario ("console");
+            if (panel == nullptr || ! panel->isShown()) return rest;
+            const auto rect = panel->controlRectForScenario ("track." + std::to_string (index) + ".meter");
+            if (! rect) return rest;
+            meter = { rect->x, rect->y, rect->z - rect->x, rect->w - rect->y };
+            window = panel->nativeWindowHandleForScenario();
+        }
+        else
+       #endif
         if (kind == StripKind::Channel)
         {
-            auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
-            if (strip == nullptr || ! strip->isShowing()) return rest;
-            meter = strip->inputMeterBoundsForScenario();
+            return rest;
         }
         else if (kind == StripKind::Aux)
         {
             auto* lane = owner.auxView != nullptr ? owner.auxView->getLaneComponent (index) : nullptr;
             if (lane == nullptr || ! lane->isShowing()) return rest;
-            meter = lane->stripMeterBoundsForScenario();
+            const auto bounds = lane->stripMeterBoundsForScenario();
+            std::copy (bounds.begin(), bounds.end(), meter.begin());
         }
         else
         {
             return rest;
         }
-        rest.height = meter[3];
-        if (meter[2] <= 4 || meter[3] <= 4) return rest;
+        rest.height = static_cast<int> (std::lround (meter[3]));
+        if (window == 0 || meter[2] <= 4 || meter[3] <= 4) return rest;
 
-        rest.status = MeterRest::Status::captureFailed;
-        const auto file = ppm.u8string();
-        if (! platform::captureNativeWindowToPpm (reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()), file))
+        const auto face = readFace (window, ppm);
+        if (face.status != FacePixels::Status::read)
+        {
+            rest.status = MeterRest::Status::captureFailed;
             return rest;
-        std::FILE* in = std::fopen (file.c_str(), "rb");
-        if (in == nullptr) return rest;
-        int width = 0, height = 0, maxValue = 0;
-        const bool header = std::fscanf (in, "P6 %d %d %d", &width, &height, &maxValue) == 3
-                         && std::fgetc (in) != EOF && width > 0 && height > 0 && maxValue == 255;
-        std::vector<unsigned char> pixels (header ? (std::size_t) width * (std::size_t) height * 3 : 0);
-        const bool read = header && std::fread (pixels.data(), 1, pixels.size(), in) == pixels.size();
-        std::fclose (in);
-        if (! read) return rest;
+        }
+        if (childMeter && (meter[0] < 0 || meter[1] < 0
+            || meter[0] + meter[2] > face.width || meter[1] + meter[3] > face.height))
+            return rest;
 
-        // The window holds device pixels; the bounds are interface units.
-        const double scale = (double) width / (double) top->getWidth();
+        const double scale = childMeter ? 1.0 : static_cast<double> (face.width) / top->getWidth();
         const auto device = [scale] (double v) { return (int) std::lround (v * scale); };
+        rest.height = device (meter[3]);
         // A channel decay ends at the bar's foot, below the clip bar and the
         // scale. The aux meter's 0 and -20 dB ticks are drawn across it, so
         // only the part below the -20 dB tick is read there.
         const double top0 = kind == StripKind::Channel ? meter[1] + meter[3] * 0.6
                                                        : meter[1] + meter[3] * (1.0 - 40.0 / 66.0) + 3.0;
         const int x0 = std::max (0, device (meter[0] + 2.0));
-        const int x1 = std::min (width, device (meter[0] + meter[2] - 2.0));
+        const int x1 = std::min (face.width, device (meter[0] + meter[2] - 2.0));
         const int y0 = std::max (0, device (top0));
-        const int y1 = std::min (height, device (meter[1] + meter[3] - 1.0));
+        const int y1 = std::min (face.height, device (meter[1] + meter[3] - 1.0));
+        if (x0 >= x1 || y0 >= y1) return rest;
         int lit = 0;
         for (int y = y0; y < y1; ++y)
             for (int x = x0; x < x1; ++x)
             {
-                const auto* p = &pixels[((std::size_t) y * (std::size_t) width + (std::size_t) x) * 3];
+                const auto* p = &face.rgb[((std::size_t) y * (std::size_t) face.width + (std::size_t) x) * 3];
                 const int high = std::max ({ p[0], p[1], p[2] });
                 const int low  = std::min ({ p[0], p[1], p[2] });
                 // Fills and their glow are saturated; the channel peak line is
@@ -2644,20 +3224,31 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool groupChipView (int index, std::string& text, int& master, bool& filled) override
     {
-        auto* strip = owner.consoleView->getStripComponent (index);
-        return strip != nullptr && strip->groupChipViewForScenario (text, master, filled);
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (nativeConsoleActive())
+        {
+            const auto* surface = observeConsoleDraws();
+            const auto* drawn = surface != nullptr ? surface->channelDrawnStateForScenario (index) : nullptr;
+            if (drawn == nullptr) return false;
+            text = drawn->groupLabel;
+            master = drawn->groupMaster;
+            filled = drawn->groupFilled;
+            return true;
+        }
+       #endif
+        return false;
     }
 
     bool canEmbedPluginEditors() const override
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         return peer != nullptr && peer->getNativeHandle() != nullptr
             && platform::hasUsableDisplay();
     }
 
     bool nativeWaylandWindow() const override
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         return peer != nullptr && platform::describeEmbeddedParent (
             reinterpret_cast<std::uintptr_t> (peer->getNativeHandle())).backend
                 == platform::NativeEmbeddedParent::Backend::wayland;
@@ -2669,7 +3260,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || ! nativeWaylandWindow()) return false;
         auto* body = stack.back()->getBody();
-        auto* peer = body != nullptr ? body->getPeer() : nullptr;
+        juce::ComponentPeer* peer = body != nullptr ? body->getPeer() : nullptr;
         return peer != nullptr && peer != owner.getPeer() && stack.back()->hasSeparatePeer()
             && platform::describeEmbeddedParent (
                 reinterpret_cast<std::uintptr_t> (peer->getNativeHandle())).backend
@@ -2681,7 +3272,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     std::uint64_t windowFramesPainted() const override
     {
-        const auto* peer = owner.getPeer();
+        const juce::ComponentPeer* peer = owner.getPeer();
         return peer != nullptr ? (std::uint64_t) peer->getNumFramesPainted() : 0;
     }
     bool hoverForTooltip (bool withTip) override
@@ -2715,6 +3306,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (owner.pianoRollShowing() && owner.pianoRoll->popupForScenario()) return false;
        #endif
+        if (owner.consoleView != nullptr && owner.consoleView->dialogForScenario().has_value()) return false;
         return EmbeddedModal::activeModalStack().empty();
     }
     int modalCount() const override
@@ -2723,15 +3315,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (owner.pianoRollShowing() && owner.pianoRoll->popupForScenario()) ++count;
        #endif
+        if (owner.consoleView != nullptr && owner.consoleView->dialogForScenario().has_value()) ++count;
         return count;
     }
 
     bool clickMasteringTarget() override
     {
-        auto* view = owner.masteringView.get();
-        if (view == nullptr || ! view->isShowing()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (view, view->targetPointForScenario()).toFloat();
-        return clickAt (point.x, point.y, 1);
+        return owner.masteringView != nullptr && owner.masteringPageShowing()
+            && owner.masteringView->clickPageControlForScenario ("target");
     }
     bool masteringPhasePointer (const std::string& control, float position, bool pressed, int modifiers) override
     {
@@ -2760,10 +3351,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickMasteringModulePicker() override
     {
-        auto* view = owner.masteringView.get();
-        if (view == nullptr || ! view->compactModuleShownForScenario()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (view, view->compactModulePointForScenario()).toFloat();
-        return clickAt (point.x, point.y, 1);
+        return owner.masteringView != nullptr && owner.masteringView->compactModuleShownForScenario()
+            && owner.masteringView->clickPageControlForScenario ("compact-picker");
     }
     bool masteringModulePickerShown() const override
     {
@@ -2785,9 +3374,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return MasteringView::nativePanelsExpectedForScenario();
     }
+    bool closeMasteringPanelLists() override
+    {
+        return owner.masteringView != nullptr && owner.masteringView->closePanelListsForScenario();
+    }
     int masteringSideBySideWidth() const override
     {
-        return owner.masteringView != nullptr ? owner.masteringView->sideBySideWindowWidthForScenario() : 0;
+        if (owner.masteringView == nullptr) return 0;
+        return mastering::sideBySideWindowWidth (owner.getTopLevelComponent()->getWidth()
+                                                 - owner.masteringPageArea()[2]);
     }
     bool masteringPanelPointer (const std::string& panel, const std::string& control, float position, bool pressed,
                                 int modifiers) override
@@ -2799,19 +3394,24 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return owner.masteringView != nullptr && owner.masteringView->panelCapturesKeyboardForScenario (panel);
     }
-    std::vector<int> masteringPickerPoint (bool target) const override
+    std::vector<int> masteringPagePoint (const std::string& control) const override
     {
         auto* view = owner.masteringView.get();
-        if (view == nullptr || ! view->isShowing() || (! target && ! view->compactModuleShownForScenario()))
-            return {};
-        const auto point = owner.getLocalPoint (view, target ? view->targetPointForScenario()
-                                                             : view->compactModulePointForScenario());
-        return { point.x, point.y };
+        if (view == nullptr || ! owner.masteringPageShowing()) return {};
+        const auto point = view->pageControlForScenario (control);
+        if (! point) return {};
+        const auto page = owner.masteringPageArea();
+        return { page[0] + (int) std::lround ((*point)[0]), page[1] + (int) std::lround ((*point)[1]) };
     }
     std::vector<int> masteringPanelArea (const std::string& panel) const override
     {
-        return owner.masteringView != nullptr ? owner.masteringView->panelAreaForScenario (panel, owner)
-                                              : std::vector<int> {};
+        if (owner.masteringView == nullptr) return {};
+        auto area = owner.masteringView->panelAreaForScenario (panel);
+        if (area.size() < 4) return area;
+        const auto page = owner.masteringPageArea();
+        area[0] += page[0];
+        area[1] += page[1];
+        return area;
     }
     int masteringCompPreset() const override
     {
@@ -2940,11 +3540,13 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         auto& stack = EmbeddedModal::activeModalStack();
         if (! stack.empty()) stack.back()->close();
+        else if (const auto dialog = owner.consoleView != nullptr ? owner.consoleView->dialogForScenario() : std::nullopt)
+            owner.consoleView->closeEditor (*dialog);
     }
 
     void raiseAlert (const std::string& title, const std::string& message) override
     {
-        showDuskAlert (owner, HostString::fromUTF8 (title.c_str()), HostString::fromUTF8 (message.c_str()));
+        showDuskAlert (owner, juce::String::fromUTF8 (title.c_str()), juce::String::fromUTF8 (message.c_str()));
     }
 
     void autosaveTick() override { owner.writeAutosave(); }
@@ -2999,11 +3601,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool focusModalTextInput() override
     {
+        if (focusAlertTextInputForScenario()) return true;
         const auto& stack = EmbeddedModal::activeModalStack();
         if (stack.empty() || stack.back()->getBody() == nullptr) return false;
         for (auto* child : stack.back()->getBody()->getChildren())
             if (auto* handler = child->getAccessibilityHandler(); handler != nullptr && child->isShowing()
-                && handler->getRole() == decltype (handler->getRole())::editableText)
+                && handler->getRole() == juce::AccessibilityRole::editableText)
             {
                 const auto point = owner.getTopLevelComponent()->getLocalPoint (child, child->getLocalBounds().getCentre()).toFloat();
                 return clickAt (point.x, point.y, 1);
@@ -3028,17 +3631,182 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool fullScreen() const override
     { return owner.getPeer() != nullptr && owner.getPeer()->isFullScreen(); }
 
-    using Component = std::remove_pointer_t<decltype (std::declval<MainComponent&>().getChildComponent (0))>;
-    Component* findTitledControl (Component& root, const std::string& title)
+    // With the native console up, the JUCE strips stay behind it, hidden: a title
+    // found there is not on screen, so the walk leaves them out.
+    juce::Component* findTitledControl (juce::Component& root, const std::string& title)
     {
+        if (nativeConsoleActive() && &root == owner.consoleView.get()) return nullptr;
         if (root.getTitle().toStdString() == title) return &root;
         for (auto* child : root.getChildren())
             if (auto* found = findTitledControl (*child, title)) return found;
         return nullptr;
     }
 
+    console::ConsoleAccessibility* consoleTree() const
+    {
+        return owner.consoleView != nullptr ? owner.consoleView->consoleAccessibilityForScenario() : nullptr;
+    }
+
+    std::optional<console::SemanticNode> consoleNodeById (const std::string& id) const
+    {
+        auto* tree = consoleTree();
+        return tree != nullptr ? tree->semantics().find (id) : std::nullopt;
+    }
+
+    // A native console control by its accessible title. The AUX lanes answer
+    // for their own controls, through auxLaneShowing.
+    std::optional<console::SemanticNode> consoleNode (const std::string& title) const
+    {
+        if (! nativeConsoleActive()) return std::nullopt;
+        auto* tree = consoleTree();
+        auto node = tree != nullptr ? tree->semantics().findByTitle (title) : std::nullopt;
+        if (! node || node->id.rfind ("aux.", 0) == 0) return std::nullopt;
+        return node;
+    }
+
+    std::optional<console::SemanticNode> consolePointerNode (const std::string& title) const
+    {
+        static constexpr std::string_view expand = " Expand EQ controls", collapse = " Collapse EQ controls";
+        const auto suffix = dusk::text::endsWith (title, expand) ? expand : collapse;
+        if (! dusk::text::startsWith (title, "Track ") || ! dusk::text::endsWith (title, suffix))
+            return consoleNode (title);
+        auto node = consoleNode (title.substr (0, title.size() - suffix.size()) + " EQ graph");
+        if (node) node->id.replace (node->id.rfind ('.'), std::string::npos, suffix == expand ? ".expand" : ".collapse");
+        return node;
+    }
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    imgui::DuskPanelWindow* consolePointerWindow (const std::string& control, bool allowCovered = false) const
+    {
+        return scenarioConsolePointerWindow (owner.consoleView.get(), control, allowCovered);
+    }
+   #endif
+
+    bool clickConsoleControl (const std::string& control, int clicks, bool right, bool allowCovered = false)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = consolePointerWindow (control, allowCovered);
+        if (window == nullptr) return false;
+        if (right) return clicks == 1 && panelRightClick ("console", control);
+        if (clicks == 1) return window->clickControlForScenario (control);
+        if (clicks == 2) return window->doubleClickControlForScenario (control);
+       #else
+        (void) control; (void) clicks; (void) right; (void) allowCovered;
+       #endif
+        return false;
+    }
+
+    bool consoleAct (const std::string& id, a11y::Action action, double value, const std::string& text)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* tree = consoleTree();
+        return tree != nullptr
+            && tree->perform (id, tree->semantics().generation(), action, value, text) == a11y::ActionResult::done;
+       #else
+        (void) id; (void) action; (void) value; (void) text;
+        return false;
+       #endif
+    }
+
+    bool nativeConsoleActive() const noexcept
+    {
+        return owner.consoleView != nullptr;
+    }
+
+    // The native console's window is up and shown, as it is while its stage is.
+    static bool consoleShown()
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+        return window != nullptr && window->isShown();
+       #else
+        return false;
+       #endif
+    }
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    const console::ConsoleSurfaceHost* observeConsoleDraws() const
+    {
+        return observeScenarioConsoleDraws (owner.consoleView.get());
+    }
+   #endif
+
+    // Whether the native console's last frame drew a control, by its
+    // ConsoleSemantics id or as "strip:<track>".
+    static bool consoleDrew (const std::string& control)
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario ("console");
+        return window != nullptr && window->isShown() && window->controlRectForScenario (control).has_value();
+       #else
+        (void) control;
+        return false;
+       #endif
+    }
+
+    // A strip on the page the console's model shows, which the native console
+    // draws on its next frame.
+    bool consolePageShows (int track) const
+    {
+        auto* view = owner.consoleView.get();
+        if (view == nullptr || ! consoleShown()) return false;
+        if (view->consoleModelForScenario().showsAllTracks()) return true;
+        const auto range = view->rangeForBank (view->getBank());
+        return track + 1 >= range.first && track + 1 <= range.second;
+    }
+
+    // How a native console knob turns: the channel EQ's band frequency and Q knobs
+    // as 4K EQ 2's do. Empty for a control whose travel the harness does not model.
+    static std::optional<EqKnobTravel> consoleKnobTravel (const console::SemanticNode& node)
+    {
+        static constexpr std::array<std::pair<const char*, EqKnob>, 4> kBands {
+            { { ".eq.hf.", EqKnob::HfFreq }, { ".eq.hm.", EqKnob::HmFreq },
+              { ".eq.lm.", EqKnob::LmFreq }, { ".eq.lf.", EqKnob::LfFreq } } };
+        static constexpr std::array<double, 4> kDefaults {
+            ChannelStripParams::kHfFreqDefault, ChannelStripParams::kHmFreqDefault,
+            ChannelStripParams::kLmFreqDefault, ChannelStripParams::kLfFreqDefault };
+        if (node.id.rfind ("track.", 0) != 0) return std::nullopt;
+        for (std::size_t band = 0; band < kBands.size(); ++band)
+        {
+            const auto at = node.id.find (kBands[band].first);
+            if (at == std::string::npos) continue;
+            const auto control = node.id.substr (at + std::char_traits<char>::length (kBands[band].first));
+            if (control == "frequency")
+                return EqKnobTravel { kBands[band].second, node.minimum, node.maximum, kDefaults[band] };
+            if (control == "q")
+                return EqKnobTravel { EqKnob::Q, node.minimum, node.maximum, 1.0 };
+        }
+        return std::nullopt;
+    }
+
+    // A value on the knob's own steps, as the console's knob holds it.
+    static double onKnobStep (const console::SemanticNode& node, double value)
+    {
+        return node.step > 0.0 ? node.minimum + node.step * std::round ((value - node.minimum) / node.step) : value;
+    }
+
+    AuxLaneComponent* auxLaneShowing()
+    {
+        for (int lane = 0; owner.auxView != nullptr && lane < Session::kNumAuxLanes; ++lane)
+            if (auto* component = owner.auxView->getLaneComponent (lane); component != nullptr && component->isShowing())
+                return component;
+        return nullptr;
+    }
+
     bool accessibleControl (const std::string& title, std::string& value, std::string& help) override
     {
+        if (auto* lane = auxLaneShowing())
+            if (const auto shown = lane->accessibleControlForScenario (title, help))
+            {
+                value = *shown;
+                return true;
+            }
+        if (const auto node = consoleNode (title))
+        {
+            value = node->valueText;
+            help = node->help;
+            return true;
+        }
         auto* control = findTitledControl (owner, title);
         auto* handler = control != nullptr ? control->getAccessibilityHandler() : nullptr;
         if (handler == nullptr || handler->getTitle().toStdString() != title) return false;
@@ -3050,34 +3818,45 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool setAccessibleValue (const std::string& title, const std::string& value) override
     {
+        if (auto* lane = auxLaneShowing(); lane != nullptr && lane->setAccessibleValueForScenario (title, value))
+            return true;
+        if (const auto node = consoleNode (title))
+            return consoleAct (node->id, a11y::Action::setValueText, 0.0, value);
         // From the window, as valueBoxText does: an embedded modal's controls
         // hang off it rather than off the main component.
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
         auto* handler = control != nullptr ? control->getAccessibilityHandler() : nullptr;
         auto* valueInterface = handler != nullptr ? handler->getValueInterface() : nullptr;
         if (valueInterface == nullptr || valueInterface->isReadOnly()) return false;
-        valueInterface->setValueAsString (HostString (value.c_str()));
+        valueInterface->setValueAsString (juce::String (value.c_str()));
         return true;
     }
 
     std::string valueBoxText (const std::string& title) override
     {
-        using ValueBox = std::remove_reference_t<decltype (owner.statusLabel)>;
+        // A native console knob draws its value text under it.
+        if (const auto node = consoleNode (title))
+            return node->role == console::Role::slider ? node->valueText : std::string ("<no value box>");
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
         if (control == nullptr) return "<missing>";
         for (auto* child : control->getChildren())
-            if (auto* box = dynamic_cast<ValueBox*> (child))
+            if (auto* box = dynamic_cast<juce::Label*> (child))
                 return box->getText().toStdString();
         return "<no value box>";
     }
 
-    Knob* findTitledKnob (const std::string& title)
+    juce::Slider* findTitledKnob (const std::string& title)
     {
-        return dynamic_cast<Knob*> (findTitledControl (*owner.getTopLevelComponent(), title));
+        return dynamic_cast<juce::Slider*> (findTitledControl (*owner.getTopLevelComponent(), title));
     }
 
     std::optional<double> knobTravelPosition (const std::string& title) override
     {
+        if (const auto node = consoleNode (title))
+        {
+            const auto travel = consoleKnobTravel (*node);
+            return travel ? std::optional<double> (travel->positionOf (onKnobStep (*node, node->value))) : std::nullopt;
+        }
         auto* knob = findTitledKnob (title);
         if (knob == nullptr) return std::nullopt;
         return knob->valueToProportionOfLength (knob->getValue());
@@ -3085,6 +3864,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool turnKnobTo (const std::string& title, double position) override
     {
+        if (const auto node = consoleNode (title))
+        {
+            const auto travel = consoleKnobTravel (*node);
+            return travel && consoleAct (node->id, a11y::Action::setValue, onKnobStep (*node, travel->valueAt (position)), {});
+        }
         auto* knob = findTitledKnob (title);
         auto* handler = knob != nullptr ? knob->getAccessibilityHandler() : nullptr;
         auto* valueInterface = handler != nullptr ? handler->getValueInterface() : nullptr;
@@ -3095,6 +3879,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickTitledControl (const std::string& title, bool right) override
     {
+        if (const auto node = consolePointerNode (title))
+            return node->enabled && clickConsoleControl (node->id, 1, right);
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
         if (control == nullptr || ! control->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (control, control->getLocalBounds().getCentre()).toFloat();
@@ -3103,6 +3889,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool pressTitledControl (const std::string& title, bool down) override
     {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (const auto node = consolePointerNode (title))
+        {
+            auto* window = node->enabled ? consolePointerWindow (node->id) : nullptr;
+            return window != nullptr && window->focusForScenario()
+                && window->pointerControlForScenario (node->id, 0.5f, down);
+        }
+       #endif
         auto* control = findTitledControl (*owner.getTopLevelComponent(), title);
         if (control == nullptr || ! control->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (control, control->getLocalBounds().getCentre()).toFloat();
@@ -3142,15 +3936,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool clickWith (float x, float y, int count, int modifiers)
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
         for (int click = 0; click < count; ++click)
         {
-            dispatchMouseButton (*peer, &Peer::handleMouseEvent, x, y, true, time + click * 40, modifiers);
-            dispatchMouseButton (*peer, &Peer::handleMouseEvent, x, y, false, time + click * 40 + 20, modifiers);
+            dispatchMouseButton (*peer, x, y, true, time + click * 40, modifiers);
+            dispatchMouseButton (*peer, x, y, false, time + click * 40 + 20, modifiers);
         }
         return true;
     }
@@ -3166,36 +3959,38 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickStripControl (StripKind kind, int index, const std::string& control, int clicks, bool right) override
     {
-        const auto click = [this, clicks, right] (auto* component, auto point)
+        if (nativeConsoleActive() && kind == StripKind::Channel && (control == "name" || control == "print"))
+            return index >= 0 && index < Session::kNumTracks
+                && clickConsoleControl ("track." + std::to_string (index) + "." + control, clicks, right);
+        if (nativeConsoleActive() && kind == StripKind::Channel && control.rfind ("eq-", 0) == 0)
+        {
+            if (index < 0 || index >= Session::kNumTracks) return false;
+            const auto prefix = "track." + std::to_string (index) + ".eq.";
+            if (control == "eq-graph") return clickConsoleControl (prefix + "preview", clicks, right);
+            static constexpr std::array bands { "HF", "HM", "LM", "LF" };
+            const bool shape = dusk::text::startsWith (control, "eq-shape-");
+            const std::string_view action = shape ? "eq-shape-" : "eq-tab-";
+            if (! dusk::text::startsWith (control, action)) return false;
+            const auto band = std::find (bands.begin(), bands.end(), std::string_view (control).substr (action.size()));
+            if (band == bands.end()) return false;
+            return clickConsoleControl (prefix + dusk::text::toLowerCase (*band) + (shape ? ".shape" : ".tab"),
+                                        clicks, right);
+        }
+        if (nativeConsoleActive() && kind == StripKind::Bus && (control == "eq" || control == "comp"))
+            return index >= 0 && index < Session::kNumBuses
+                && clickConsoleControl ("bus." + std::to_string (index) + "." + control + ".editor", clicks, right);
+        if (nativeConsoleActive() && kind == StripKind::Master && control == "comp")
+            return index == 0 && clickConsoleControl ("master.comp.editor", clicks, right);
+        const auto click = [this, clicks, right] (const juce::Component* component, juce::Point<int> point)
         {
             if (component == nullptr || ! component->isShowing()) return false;
             const auto at = owner.getTopLevelComponent()->getLocalPoint (component, point).toFloat();
             return clickAt (at.x, at.y, clicks, right);
         };
-        if (kind == StripKind::Channel && (control == "name" || control == "print"))
-        {
-            auto* strip = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (index) : nullptr;
-            return strip != nullptr
-                && click (strip, control == "name" ? strip->namePointForScenario() : strip->printPointForScenario());
-        }
-        if (kind == StripKind::Aux && (control == "name" || control == "mute" || control == "fader"
-                                       || control == "insert"))
+        if (kind == StripKind::Aux && control == "insert")
         {
             auto* lane = owner.auxView != nullptr ? owner.auxView->getLaneComponent (index) : nullptr;
-            return lane != nullptr && click (lane, lane->controlPointForScenario (control));
-        }
-        if (kind == StripKind::Bus && (control == "eq" || control == "comp"))
-        {
-            auto* bus = owner.consoleView != nullptr ? owner.consoleView->getBusComponent (index) : nullptr;
-            auto* header = bus == nullptr ? nullptr
-                         : control == "eq" ? bus->eqHeaderForScenario() : bus->compHeaderForScenario();
-            return header != nullptr && click (header, header->getLocalBounds().getRelativePoint (0.6f, 0.5f));
-        }
-        if (kind == StripKind::Master && control == "comp")
-        {
-            auto* master = owner.consoleView != nullptr ? owner.consoleView->getMasterStripComponent() : nullptr;
-            auto* header = master != nullptr ? master->compButtonForScenario() : nullptr;
-            return header != nullptr && click (header, header->getLocalBounds().getRelativePoint (0.6f, 0.5f));
+            return lane != nullptr && click (lane, lane->insertPointForScenario());
         }
         return false;
     }
@@ -3294,6 +4089,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto at = owner.getTopLevelComponent()->getLocalPoint (tape, point).toFloat();
         return clickWith (at.x, at.y, clicks, modifiers);
     }
+    std::vector<int> tapeTrackNamePoint (int track) const override
+    {
+        auto* tape = owner.tapeStrip.get();
+        if (tape == nullptr || ! tape->isShowing()) return {};
+        const auto point = tape->labelPointForScenario (track);
+        if (! tape->getLocalBounds().withTrimmedTop (TapeStrip::kRulerH).contains (point)) return {};
+        const auto at = owner.getTopLevelComponent()->getLocalPoint (tape, point);
+        return { at.x, at.y };
+    }
     int tapeNameEditorTrack() const override
     {
         return owner.tapeStrip != nullptr ? owner.tapeStrip->nameEditorTrackForScenario() : -1;
@@ -3329,15 +4133,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     std::string stripInputText (int track) const override
     {
-        auto* component = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
-        return component != nullptr ? component->inputTextForScenario() : std::string();
+        return owner.consoleView != nullptr ? owner.consoleView->ioPanelForScenario().fieldText (track, ioconfig::Field::input)
+                                            : std::string();
     }
     std::vector<int> consoleStripsOffTheirSlot() const override
     {
         std::vector<int> off;
         for (int track = 0; track < Session::kNumTracks; ++track)
         {
-            auto* component = owner.consoleView != nullptr ? owner.consoleView->getStripComponent (track) : nullptr;
+            auto* component = owner.consoleView != nullptr ? owner.consoleView->insertHosting (track) : nullptr;
             if (component == nullptr
                 || component->pluginSlotForScenario() != &owner.engine.getChannelStrip (track).getPluginSlot())
                 off.push_back (track);
@@ -3347,8 +4151,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     // A point in the tape strip's name column, in window coordinates, when it
     // is on screen below the ruler.
-    template <typename LocalPoint>
-    bool tapeNameColumnPoint (LocalPoint point, float& x, float& y) const
+    bool tapeNameColumnPoint (juce::Point<int> point, float& x, float& y) const
     {
         auto* tape = owner.tapeStrip.get();
         if (tape == nullptr || ! tape->isShowing()
@@ -3360,10 +4163,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool tapePointer (float x, float y, bool down, std::int64_t time)
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, x, y, down, time);
+        dispatchMouseButton (*peer, x, y, down, time);
         return true;
     }
     static std::int64_t pointerTime()
@@ -3426,14 +4228,13 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool dragAt (float startX, float startY, float endX, float endY)
     {
-        auto* peer = owner.getPeer();
+        juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
-        using Peer = std::remove_pointer_t<decltype (peer)>;
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, startX, startY, true, time);
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, endX, endY, true, time + 40);
-        dispatchMouseButton (*peer, &Peer::handleMouseEvent, endX, endY, false, time + 80);
+        dispatchMouseButton (*peer, startX, startY, true, time);
+        dispatchMouseButton (*peer, endX, endY, true, time + 40);
+        dispatchMouseButton (*peer, endX, endY, false, time + 80);
         return true;
     }
 
@@ -3759,7 +4560,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #if DUSKSTUDIO_HAS_NATIVE_UI
         const auto* window = panel == "piano-roll"       ? owner.pianoRollWindow.get()
                            : panel == "virtual-keyboard" ? owner.virtualKeyboardWindow.get()
-                                                         : nullptr;
+                                                         : imgui::DuskPanelWindow::openForScenario (panel);
         const auto handle = window != nullptr ? window->nativeWindowHandleForScenario() : 0;
         if (handle == 0) return -1;
         const auto topmost = platform::topmostSiblingAtCentre (handle);
@@ -3768,6 +4569,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #else
         (void) panel;
         return -1;
+       #endif
+    }
+    float panelCoverDim (const std::string& panel) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = imgui::DuskPanelWindow::openForScenario (panel);
+        return window != nullptr ? window->coverDimDrawnForScenario() : -1.0f;
+       #else
+        (void) panel;
+        return -1.0f;
        #endif
     }
     bool pianoNativeWindowOpen() const override
@@ -3781,20 +4592,14 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool loadMasteringFile (const std::filesystem::path& path) override
     {
-        return owner.masteringView != nullptr && owner.masteringView->loadFile (hostFile (path));
+        return owner.masteringView != nullptr && owner.masteringView->loadFile (path);
     }
 
     bool clickMasteringWaveform (float fraction) override
     {
-        if (owner.masteringView == nullptr) return false;
-        for (auto* child : owner.masteringView->getChildren())
-            if (auto* waveform = dynamic_cast<WaveformDisplay*> (child); waveform != nullptr && waveform->isShowing())
-            {
-                const auto local = waveform->getLocalBounds().getRelativePoint (fraction, 0.5f);
-                const auto point = owner.getTopLevelComponent()->getLocalPoint (waveform, local).toFloat();
-                return clickAt (point.x, point.y, 1);
-            }
-        return false;
+        auto* view = owner.masteringView.get();
+        return view != nullptr && owner.masteringPageShowing() && view->pagePointerForScenario ("waveform", fraction, true)
+            && view->pagePointerForScenario ("waveform", fraction, false);
     }
 
     bool mixdownRunning() const override
@@ -3805,11 +4610,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool renderRunning() const override
     {
         for (auto* modal : EmbeddedModal::activeModalStack())
-            if (auto* render = dynamic_cast<RenderInProgress*> (modal->getBody());
+            if (auto* render = modal->render();
                 render != nullptr && render->isRenderRunning())
+                return true;
+        for (auto* render : hostedRenders())
+            if (render->isRenderRunning())
                 return true;
         return false;
     }
+    int hostedRenderCount() const override { return (int) hostedRenders().size(); }
     std::string statusMessage() const override { return owner.statusLabel.getText().toStdString(); }
     std::string statusTooltip() const override { return owner.statusLabel.getTooltip().toStdString(); }
 
@@ -3969,7 +4778,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             lines.push_back ("ui scale is " + std::to_string (uiScale())
                              + ", launched " + std::to_string (launch.uiScale));
 
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
         {
             if (peer->isFullScreen()) lines.push_back ("window is full screen");
             const auto bounds = peer->getBounds();
@@ -3993,7 +4802,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         // A focused native child can make the peer report focus until teardown
         // leaves the keyboard at the pointer root. Transfer it to the parent first.
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
             platform::bringWindowToFront (*peer);
 
         auto& stack = EmbeddedModal::activeModalStack();
@@ -4014,6 +4823,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (heldTapePress) releaseTapeTrackName (-1);
         faceButtonHeld = false;
         closeStartupDialog();
+        closeAccessibilityFixture();
         owner.closeVirtualKeyboard();
         owner.closeTuner();
         closeMasterTape();
@@ -4021,12 +4831,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         for (int b = 0; b < Session::kNumBuses; ++b)
             closeCompEditor (StripKind::Bus, b);
         for (int track = 0; track < Session::kNumTracks; ++track)
-            if (auto* component = owner.consoleView != nullptr
-                                      ? owner.consoleView->getStripComponent (track) : nullptr)
-            {
-                component->closeModuleEditorsForScenario();
-                component->closeBuiltinForScenario();
-            }
+        {
+            if (owner.consoleView == nullptr) continue;
+            closeStripModuleEditors (track);
+            closeBuiltin (track);
+        }
 
         owner.stopTransportForSessionSwitch();
         owner.engine.flushMidiRecoveryFiles();
@@ -4075,9 +4884,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
         // Leaving full screen can recreate the peer, so it is fetched again
         // before the launch bounds go back.
-        if (auto* peer = owner.getPeer(); peer != nullptr && peer->isFullScreen())
+        if (juce::ComponentPeer* peer = owner.getPeer(); peer != nullptr && peer->isFullScreen())
             owner.toggleFullScreen();
-        if (auto* peer = owner.getPeer())
+        if (juce::ComponentPeer* peer = owner.getPeer())
         {
             auto bounds = peer->getBounds();
             bounds.setBounds (launch.window[0], launch.window[1], launch.window[2], launch.window[3]);
@@ -4088,8 +4897,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void publishAsAutosave() override
     {
         for (auto* modal : EmbeddedModal::activeModalStack())
-            if (auto* render = dynamic_cast<RenderInProgress*> (modal->getBody());
+            if (auto* render = modal->render();
                 render != nullptr && render->hasUnfinishedRender())
+                return;
+        for (auto* render : hostedRenders())
+            if (render->hasUnfinishedRender())
                 return;
         owner.engine.publishPluginStateForSave (false);
     }
@@ -4147,13 +4959,18 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     std::array<std::unique_ptr<ScenarioStripHandle>, Session::kNumTracks> strips;
     std::array<std::unique_ptr<ScenarioAuxLaneHandle>, Session::kNumAuxLanes> lanes;
     std::array<std::shared_ptr<std::vector<std::string>>, Session::kNumTracks> sfzSources;
-    EmbeddedModal scrollingPickerModal;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    std::unique_ptr<a11y::AccessibilityFixture> accessibilityFixture;
+   #endif
 };
 
 namespace scenario
 {
 std::vector<std::string> guiLaunchStateDiff (GuiHost& host) { return host.launchStateDiff(); }
 void guiResetForScenario (GuiHost& host) { host.resetForScenario(); }
+std::vector<std::string> guiNativePanelsClosing (GuiHost& host) { return host.nativePanelsClosing(); }
+std::vector<std::string> guiNativePanelsBehind (GuiHost& host) { return host.nativePanelsBehind(); }
+bool guiDimPressSettling (GuiHost&) { return DimOverlay::pressJustTaken(); }
 void guiPublishAsAutosave (GuiHost& host) { host.publishAsAutosave(); }
 } // namespace scenario
 
@@ -4185,7 +5002,7 @@ void MainComponent::runGuiScenarios (std::string spec)
     // Injected input is dispatched through the window, and on macOS a window that
     // is not the active app's frontmost one has no keyboard focus and loses
     // clicks to whatever covers it.
-    if (auto* peer = getPeer())
+    if (juce::ComponentPeer* peer = getPeer())
         platform::bringWindowToFront (*peer);
 
     run.reset (new GuiRun);

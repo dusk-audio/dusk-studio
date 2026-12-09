@@ -172,6 +172,8 @@ void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t native
         [window makeFirstResponder:parent];
 }
 
+bool keyboardFocusInNativeChild (std::uintptr_t) { return false; }
+
 bool bringWindowToFront (juce::ComponentPeer& peer, const std::string&)
 {
     auto* const view = static_cast<NSView*> (peer.getNativeHandle());
@@ -212,6 +214,7 @@ void prepareForTopLevelDestruction (juce::Component& topLevel)
     topLevel.giveAwayKeyboardFocus();
 }
 void clearXInputFocus() {}                 // X-only; no-op on macOS
+void reclaimKeyboardFromChildren (std::uintptr_t) {}
 void requestFocusOnMainWaylandSurface() {} // Wayland-only; no-op on macOS
 void preferX11ForNextNativeWindow() {}     // Wayland-only; no-op on macOS
 void withX11PeerCreation (const std::function<void()>& create) { create(); }

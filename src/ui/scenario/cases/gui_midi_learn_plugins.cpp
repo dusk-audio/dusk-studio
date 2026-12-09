@@ -1,5 +1,4 @@
 #include "../GuiScenarioSupport.h"
-#include "../../WheelScroll.h"
 #include "../../../foundation/Fs.h"
 #include "../../../engine/builtin/BuiltinRegistry.h"
 #include "../../../engine/PluginSlot.h"
@@ -7,11 +6,13 @@
 #include "../../../session/SessionSerializer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +24,20 @@ namespace duskstudio::scenario::gui
 {
 namespace
 {
+// Replaces what the picker's filter holds with `text`: a press on the field, then,
+// once the field keeps the keys, select-all, Backspace and the text.
+void pushPickerFilter (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& text)
+{
+    steps.push_back ({ 150, [&host, &ctx]
+    { ctx.expect (host.panelClick ("plugin-picker", "filter"), "the picker filter took no click"); } });
+    steps.push_back ({ 0, [&host, text]
+    {
+        host.panelInput ("plugin-picker", commandChord ('A'));
+        host.panelInput ("plugin-picker", "Backspace");
+        if (! text.empty()) host.panelType ("plugin-picker", text);
+    }, [&host] { return host.panelCapturesKeyboard ("plugin-picker"); }, "the picker filter did not take the keys" });
+}
+
 std::optional<ScenarioResult> runBuiltinMidiLearn (GuiHost& host, ScenarioContext& ctx, const std::string& unitId,
                                                    const std::string& control, float position, bool ownEditor = false)
 {
@@ -39,6 +54,7 @@ std::optional<ScenarioResult> runBuiltinMidiLearn (GuiHost& host, ScenarioContex
         || strip.isNativeLv2Loaded() || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
         || strip.isNativeMultisampleLoaded() || strip.builtinReloadFailed())
         return ScenarioResult::skip ("requires an empty first insert");
+    ctx.cleanup (host.preserveKeyboardFocus());
     const bool hardwareInputs = engine.setHardwareMidiInputsEnabledForScenario (false);
     ctx.cleanup ([&engine, hardwareInputs] { engine.setHardwareMidiInputsEnabledForScenario (hardwareInputs); });
     keepCarriedInsert (ctx, session.track (0));
@@ -249,6 +265,7 @@ std::optional<ScenarioResult> runNativeMidiLearn (GuiHost& host, ScenarioContext
     if (! fixture)
         return ScenarioResult::skip (std::string ("missing fixture: ") + spec.fixture);
 
+    ctx.cleanup (host.preserveKeyboardFocus());
     auto* handle = readyStrip (host, ctx);
     if (handle == nullptr)
         return ScenarioResult::skip ("the console has no strip to drive");
@@ -602,8 +619,10 @@ std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContex
     auto& engine = ctx.engine();
     if (! engine.getTransport().isStopped()) return ScenarioResult::skip ("requires stopped transport");
     auto& session = ctx.session();
-    auto& slot = engine.getChannelStrip (0).getPluginSlot();
-    if (slot.isLoaded()) return ScenarioResult::skip ("requires an empty standard plugin slot");
+    auto& channel = engine.getChannelStrip (0);
+    auto& slot = channel.getPluginSlot();
+    if (slot.isLoaded() || channel.isNativeVst3Loaded())
+        return ScenarioResult::skip ("requires an empty plugin slot");
     const auto originalDir = currentSessionDirectory (session);
     const auto originalStage = engine.getStage();
     const auto restore = ctx.tempDir() / "restore.json";
@@ -624,7 +643,7 @@ std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContex
     steps->push_back ({ 150, [&host, &ctx]
     { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "insert chooser did not open"); } });
     steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Browse file..."), "picker did not offer Browse file"); } });
+    { ctx.expect (host.panelClick ("plugin-picker", "browse"), "picker did not offer Browse file"); } });
     steps->push_back ({ 150, [&host, &ctx, fixture]
     {
         ctx.expect (host.focusFileName(), "file browser filename entry was not available");
@@ -638,13 +657,17 @@ std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContex
     } });
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the fixture path"); } });
-    steps->push_back ({ 1200, [&host, &ctx, &slot]
+    steps->push_back ({ 1200, [&host, &ctx, &slot, &channel, fixture]
     {
-        ctx.expect (slot.isLoaded(), "Browse file did not load a plugin");
-        ctx.expect (slot.isLoadedStandardVst3(), "Browse file did not use the VST3 loader");
-        ctx.expect (slot.getLoadedName().toStdString() == "Dusk Runtime Relayout Fixture",
+        ctx.expect (channel.isNativeVst3Loaded(), "Browse file did not load the VST3 through the native host");
+        ctx.expect (! slot.isLoaded(), "Browse file loaded the VST3 into the standard host");
+       #if DUSKSTUDIO_HAS_NATIVE_VST3
+        const auto& native = channel.getNativeVst3Slot();
+        ctx.expect (std::filesystem::u8path (native.getPath()).filename() == fixture->filename()
+                        && ! native.getPluginId().empty(),
                     "Browse file loaded a different plugin");
-        ctx.expect (! slot.isLoadedPluginInstrument(), "effect Browse loaded an instrument");
+        ctx.expect (! native.isLoadedInstrument(), "effect Browse loaded an instrument");
+       #endif
         ctx.expect (! host.focusFileName(), "file browser remained open after accepting the path");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
@@ -680,66 +703,69 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
         host.switchToStage (guiStage (originalStage));
     });
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
-    const auto filter = [&host, &ctx] (const std::string& value)
-    {
-        ctx.expect (host.clickModalAt (0.3f, 0.1f), "picker filter did not receive focus");
-       #if defined (__APPLE__)
-        host.pressPeerKey ("command + A", 'a');
-       #else
-        host.pressPeerKey ("ctrl + A", 'a');
-       #endif
-        host.pressPeerKey ("Backspace");
-        for (const char ch : value) host.pressPeerKey (std::string (1, ch), ch);
-    };
     auto steps = std::make_shared<std::vector<Step>>();
+    const auto filter = [&host, &ctx, steps] (const std::string& value) { pushPickerFilter (host, ctx, *steps, value); };
     steps->push_back ({ 150, [&host, &ctx]
     { ctx.expect (host.clickInsert (0), "insert button did not receive a click"); } });
     steps->push_back ({ 150, [&host, &ctx]
     { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "insert chooser did not open"); } });
-    steps->push_back ({ 150, [&host, &ctx, filter]
+    steps->push_back ({ 0, [&host, &ctx]
     {
         const auto headers = host.pickerRows (true);
         ctx.expect (! headers.empty() && headers.front() == "BUILT-IN", "built-in group was not first");
-        filter ("picker");
-    } });
-    steps->push_back ({ 150, [&host, &ctx, filter]
+    }, [&host] { return ! host.pickerRows (true).empty(); }, "the chooser opened no picker" });
+    filter ("picker");
+    steps->push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (host.pickerRows (true) == std::vector<std::string> { "SCENARIO MAKER A", "SCENARIO MAKER B" },
                     "manufacturer headings did not group the matching plugins");
        #if DUSKSTUDIO_HAS_NATIVE_LV2
-        constexpr const char* betaRow = "Picker Beta  (LV2-Native)";
+        static constexpr const char* betaRow = "Picker Beta  (LV2-Native)";
        #else
-        constexpr const char* betaRow = "Picker Beta  (CLAP)";
+        static constexpr const char* betaRow = "Picker Beta  (CLAP)";
        #endif
         ctx.expect (host.pickerRows (false) == std::vector<std::string> { "Picker Alpha  (CLAP)", betaRow },
                     "filtered plugin rows omitted names or format labels");
-        filter ("pIcKeR aLpHa");
     } });
-    steps->push_back ({ 150, [&host, &ctx, filter]
+    filter ("pIcKeR aLpHa");
+    steps->push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (host.pickerRows (false) == std::vector<std::string> { "Picker Alpha  (CLAP)" },
                     "name filter was not case insensitive");
-        filter ("no-such-picker-plugin");
     } });
-    steps->push_back ({ 150, [&host, &ctx, filter]
+    filter ("no-such-picker-plugin");
+    steps->push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (host.pickerRows (true).empty() && host.pickerRows (false).empty(),
                     "unmatched filter retained rows or empty groups");
-        filter ("picker");
-        ctx.expect (host.clickModalButton ("Group: Maker"), "grouping button was missing");
     } });
-    steps->push_back ({ 150, [&host, &ctx, filter]
+    filter ("picker");
+    steps->push_back ({ 150, [&host, &ctx]
+    { ctx.expect (host.panelClick ("plugin-picker", "group"), "grouping button was missing"); } });
+    steps->push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (host.pickerRows (true) == std::vector<std::string> { "DELAY", "EQ" },
                     "type grouping did not use plugin categories");
-        filter ("");
     } });
-    steps->push_back ({ 150, [&host, &ctx, filter]
+    filter ("");
+    steps->push_back ({ 150, [&host, &ctx]
     {
         const auto headers = host.pickerRows (true);
         ctx.expect (! headers.empty() && headers.front() == "BUILT-IN", "type grouping displaced built-in units");
-        filter ("Picker Alpha");
     } });
+    // While the filter types, a key that reaches the shell's body is the filter's: L
+    // toggles no loop, and Escape leaves the picker up.
+    const bool loopWas = engine.getTransport().isLoopEnabled();
+    steps->push_back ({ 150, [&host, &ctx]
+    { ctx.expect (host.pressPeerKey ("L", 'l'), "the picker did not take L"); } });
+    steps->push_back ({ 150, [&host, &ctx, &engine, loopWas]
+    {
+        ctx.expect (engine.getTransport().isLoopEnabled() == loopWas, "L typed in the filter toggled the loop");
+        ctx.expect (host.pressPeerKey ("escape"), "the picker did not take Escape");
+    } });
+    steps->push_back ({ 300, [&host, &ctx]
+    { ctx.expect (! host.modalStackEmpty() && ! host.pickerRows (true).empty(), "Escape in the filter closed the picker"); } });
+    filter ("Picker Alpha");
     steps->push_back ({ 150, [&host, &ctx]
     { ctx.expect (host.clickPickerRow ("Picker Alpha  (CLAP)"), "plugin row did not receive a click"); } });
     steps->push_back ({ 500, [&host, &ctx, &engine, &session, fixture]
@@ -762,6 +788,34 @@ const ScenarioRegistrar pluginPicker { Scenario {
 } };
 
 // ------------------------------------------------ a pick opens the editor
+
+bool firstInsertExposed (GuiHost& host)
+{
+    const int console = host.panelShown ("console");
+    return host.consoleCover() <= 0.0f && ! host.insertPoint (kStripIndex).empty()
+        && (console < 0 || (console == 1 && host.panelFrames ("console").value_or (0) >= 2));
+}
+
+// The chooser is up. A click made while the console settles after a press on its dim,
+// or after the session reload a previous case's cleanup made, can be dropped, so with
+// no chooser after 1.5 s the insert is clicked again.
+std::function<bool()> chooserUp (GuiHost& host)
+{
+    auto clickedAt = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>();
+    return [&host, clickedAt]
+    {
+        if (! host.modalStackEmpty()) return true;
+        const auto now = std::chrono::steady_clock::now();
+        if (! clickedAt->has_value())
+            *clickedAt = now;
+        else if (now - **clickedAt >= std::chrono::milliseconds (1500))
+        {
+            host.clickInsert (kStripIndex);
+            *clickedAt = now;
+        }
+        return false;
+    };
+}
 
 // What a user does to get a unit on the insert: the chooser, then a row in the
 // picker. The editor has to be up afterwards with no second click, for a
@@ -794,6 +848,7 @@ std::optional<ScenarioResult> runPickOpensBuiltinEditor (GuiHost& host, Scenario
     std::filesystem::create_directories (picked.parent_path(), ec);
     if (! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
+    ctx.cleanup (host.preserveKeyboardFocus());
     auto* strip = readyStrip (host, ctx);
     if (strip == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     if (dsp.getPluginSlot().isLoaded() || dsp.isBuiltinLoaded() || dsp.isNativeClapLoaded()
@@ -823,10 +878,11 @@ std::optional<ScenarioResult> runPickOpensBuiltinEditor (GuiHost& host, Scenario
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickInsert (kStripIndex), "the empty insert did not take a click"); } });
+    { ctx.expect (host.clickInsert (kStripIndex), "the empty insert did not take a click"); },
+        [&host] { return firstInsertExposed (host); }, "the console did not expose its empty insert", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickModalButton (kPluginButton), "the insert chooser has no Plugin button"); },
-                       [&host] { return ! host.modalStackEmpty(); }, "clicking the empty insert opened no chooser" });
+                       chooserUp (host), "clicking the empty insert opened no chooser" });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickPickerRow (kPanelRow), "the picker row for Utility took no click"); },
                        [rowShown] { return rowShown (kPanelRow); }, "the picker never listed Utility" });
@@ -839,7 +895,8 @@ std::optional<ScenarioResult> runPickOpensBuiltinEditor (GuiHost& host, Scenario
 
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickInsert (kStripIndex, true), "the loaded insert took no right-click"); },
-                       [editorUp] { return ! editorUp(); }, "Utility's editor did not close" });
+                       [&host, editorUp] { return ! editorUp() && firstInsertExposed (host); },
+                       "Utility's editor or its cover did not close", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickContextMenuItem ("Replace insert..."), "the insert menu has no Replace insert..."); },
                        [&host] { return ! host.contextMenuItems().empty(); }, "the right-click opened no menu" });
@@ -998,6 +1055,7 @@ std::optional<ScenarioResult> runPickOpensNativeEditor (GuiHost& host, ScenarioC
     const auto restore = ctx.tempDir() / "restore.json";
     if (! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
+    ctx.cleanup (host.preserveKeyboardFocus());
     auto* strip = readyStrip (host, ctx);
     if (strip == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     ctx.cleanup ([&host, &session, originalDir, restore]
@@ -1010,15 +1068,13 @@ std::optional<ScenarioResult> runPickOpensNativeEditor (GuiHost& host, ScenarioC
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickInsert (kStripIndex), "the empty insert did not take a click"); } });
+    { ctx.expect (host.clickInsert (kStripIndex), "the empty insert did not take a click"); },
+        [&host] { return firstInsertExposed (host); }, "the console did not expose its empty insert", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "the insert chooser has no Plugin button"); },
-                       [&host] { return ! host.modalStackEmpty(); }, "clicking the empty insert opened no chooser" });
-    steps->push_back ({ 0, [&host, &ctx]
-    {
-        ctx.expect (host.clickModalAt (0.3f, 0.1f), "the picker filter took no click");
-        typeReplacing (host, "Window Pick");
-    }, [&host] { return ! host.pickerRows (true).empty(); }, "the chooser opened no picker" });
+                       chooserUp (host), "clicking the empty insert opened no chooser" });
+    steps->push_back ({ 0, [] {}, [&host] { return ! host.pickerRows (true).empty(); }, "the chooser opened no picker" });
+    pushPickerFilter (host, ctx, *steps, "Window Pick");
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickPickerRow (kRow), "the picker row for the CLAP fixture took no click"); },
                        [&host]
@@ -1044,51 +1100,45 @@ const ScenarioRegistrar pickOpensNativeEditor { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runPickOpensNativeEditor (host, ctx); }
 } };
 
-// macOS reports a wheel click at a fifth of an X11 one and a trackpad point at
-// a fraction of that, which the list used to truncate to a pixel or to nothing.
+// The picker's window hands its view a notch as one unit on every platform, and a
+// macOS trackpad point as a twentieth of one, which the list used to truncate to a
+// pixel or to nothing.
 std::optional<ScenarioResult> runPluginPickerWheel (GuiHost& host, ScenarioContext& ctx)
 {
     static constexpr int kRowH = 22;
-    ctx.cleanup ([&host]
-    {
-        wheel::setProfileForScenario (wheel::kPlatformProfile);
-        drainModals (host);
-    });
+    static constexpr int kNotchPixels = 2 * kRowH;
+    static constexpr int kTrackpadPointsPerUnit = 20;
+    static constexpr int kTrackpadPixels = kRowH * kNotchPixels / kTrackpadPointsPerUnit;
+    ctx.cleanup ([&host] { drainModals (host); });
     const auto offset = [&host] { return host.pickerScroll()[0]; };
     const auto before = std::make_shared<int> (0);
-    const auto wheelOf = [&host, &ctx, offset, before] (float delta, bool smooth, int events)
+    const auto wheelOf = [&host, &ctx, offset, before] (float units, int events)
     {
         *before = offset();
         for (int i = 0; i < events; ++i)
-            ctx.expect (host.wheelPicker (delta, smooth), "the picker list did not take the wheel");
+            ctx.expect (host.wheelPicker (units), "the picker list did not take the wheel");
     };
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.openScrollingPicker (60), "the picker did not open"); } });
-    steps->push_back ({ 0, [wheelOf]
-    {
-        wheel::setProfileForScenario (wheel::kMacProfile);
-        wheelOf (-wheel::kMacProfile.lineNotchDelta, false, 1);
-    }, [&host] { return host.pickerScroll()[1] > 10 * kRowH; }, "the picker list was not long enough to scroll" });
+    steps->push_back ({ 0, [wheelOf] { wheelOf (-1.0f, 1); },
+      [&host] { return host.pickerScroll()[1] > 10 * kRowH; }, "the picker list was not long enough to scroll" });
     steps->push_back ({ 0, [&ctx, offset, before, wheelOf]
     {
-        ctx.expect (offset() - *before >= kRowH, "a macOS wheel click scrolled the picker less than a row");
-        wheelOf (-wheel::kSmoothDeltaPerPoint, true, kRowH);
-    }, [offset, before] { return offset() > *before; }, "a macOS wheel click did not scroll the picker" });
+        const int moved = offset() - *before;
+        ctx.expect (moved == kNotchPixels, "a wheel notch scrolled " + std::to_string (moved) + " px instead of two rows");
+        wheelOf (-1.0f / static_cast<float> (kTrackpadPointsPerUnit), kRowH);
+    }, [offset, before] { return offset() > *before; }, "a wheel notch did not scroll the picker" });
     steps->push_back ({ 0, [&ctx, offset, before, wheelOf]
     {
-        ctx.expect (offset() - *before >= kRowH - 1, "a row of single trackpad points did not scroll the picker a row");
-        wheelOf (wheel::kMacProfile.lineNotchDelta, false, 1);
+        const int moved = offset() - *before;
+        ctx.expect (moved == kTrackpadPixels, "single trackpad points scrolled " + std::to_string (moved)
+                    + " px, expected " + std::to_string (kTrackpadPixels));
+        wheelOf (1.0f, 1);
     }, [offset, before] { return offset() > *before; }, "single trackpad points did not scroll the picker" });
-    steps->push_back ({ 0, [&ctx, offset, before, wheelOf]
-    {
-        ctx.expect (*before - offset() >= kRowH, "a macOS wheel click up scrolled the picker less than a row");
-        wheel::setProfileForScenario (wheel::kPlatformProfile);
-        wheelOf (notch (-1.0f), false, 1);
-    }, [offset, before] { return offset() < *before; }, "a macOS wheel click up did not scroll the picker" });
     steps->push_back ({ 0, [&ctx, offset, before]
-    { ctx.expect (offset() - *before >= kRowH, "a wheel notch on this platform scrolled the picker less than a row"); },
-      [offset, before] { return offset() > *before; }, "a wheel notch on this platform did not scroll the picker" });
+    { ctx.expect (*before - offset() == kNotchPixels, "a wheel notch up did not scroll the picker by two rows"); },
+      [offset, before] { return offset() < *before; }, "a wheel notch up did not scroll the picker" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -1152,7 +1202,7 @@ std::optional<ScenarioResult> runPluginKindMismatch (GuiHost& host, ScenarioCont
         steps->push_back ({ 150, [&host, &ctx]
         { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "insert chooser did not open"); } });
         steps->push_back ({ 150, [&host, &ctx]
-        { ctx.expect (host.clickModalButton ("Browse file..."), "picker did not offer Browse file"); } });
+        { ctx.expect (host.panelClick ("plugin-picker", "browse"), "picker did not offer Browse file"); } });
         steps->push_back ({ 150, [&host, &ctx, leg]
         {
             ctx.expect (host.focusFileName(), "file browser filename entry was not available");

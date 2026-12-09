@@ -1,14 +1,18 @@
 #include "../GuiScenarioSupport.h"
 #include "../../FourKColours.h"
+#include "../../console/ConsoleMenus.h"
 #include "../../../engine/PluginSlot.h"
+#include "../../../engine/scenario/cases/OopStubHarness.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../session/ParamEditAction.h"
 #include "../../../session/RegionEditActions.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -27,6 +31,7 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
     AudioRegion region;
     if (auto early = seedTapeRegion (host, ctx, region)) return early;
     keepStage (host, ctx);
+    ctx.cleanup (host.preserveKeyboardFocus());
     host.switchToStage (GuiHost::Stage::Mixing);
     auto& track = ctx.session().track (0);
     auto steps = std::make_shared<std::vector<Step>>();
@@ -37,10 +42,29 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
     } });
     steps->push_back ({ 200, [&host, &ctx]
     {
-        ctx.expect (host.pressPeerKey ("command + A"), "the name editor did not accept Select All");
-        for (const char character : std::string ("vox"))
-            ctx.expect (host.pressPeerKey (std::string (1, character), character), "the name editor rejected a character");
-        ctx.expect (host.pressPeerKey ("return"), "the name editor did not accept Return");
+        const bool console = host.panelShown ("console") == 1;
+       #if defined (__APPLE__)
+        static constexpr auto kSelectAll = "command + A";
+       #else
+        static constexpr auto kSelectAll = "ctrl + A";
+       #endif
+        ctx.expect (console ? host.panelInput ("console", kSelectAll) : host.pressPeerKey ("command + A"),
+                    "the name editor did not accept Select All");
+    }, [&host] { return host.panelShown ("console") < 0 || host.consoleCapturesKeyboard(); },
+        "the console did not draw the name field", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        if (host.panelShown ("console") == 1)
+            ctx.expect (host.panelType ("console", "vox"), "the name field did not take its new text");
+        else
+            for (const char character : std::string ("vox"))
+                ctx.expect (host.pressPeerKey (std::string (1, character), character), "the name editor rejected a character");
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        const bool console = host.panelShown ("console") == 1;
+        ctx.expect (console ? host.panelInput ("console", "return") : host.pressPeerKey ("return"),
+                    "the name editor did not accept Return");
     } });
     steps->push_back ({ 200, [&host, &ctx, &track]
     {
@@ -48,7 +72,7 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
         ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "name", 1, true),
                     "the strip name did not take a right-click");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
+    steps->push_back ({ 0, [&host, &ctx]
     {
         const std::vector<std::string> colours { "Red", "Orange", "Amber", "Green", "Cyan", "Blue", "Purple", "Tan" };
         const auto items = host.contextMenuItems();
@@ -57,10 +81,11 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
                     && header[9] == "-",
                     "the colour menu does not offer exactly the eight track colours");
         ctx.expect (host.clickContextMenuItem ("Blue"), "the track colour menu has no Blue");
-    } });
+    }, [&host] { return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled ("Blue"); },
+        "the track colour menu did not draw", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx, &track]
     {
-        ctx.expect (track.colour.getARGB() == fourKColors::kHpfBlue, "Blue did not colour the track");
+        ctx.expect (track.colour == fourKColors::kHpfBlue, "Blue did not colour the track");
         ctx.expect (host.tapeRegionColour (0, 0) == fourKColors::kHpfBlue, "the track's region did not take its colour");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
@@ -100,7 +125,7 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
     session.track (first).regions = { region };
     session.track (last).regions = { region };
     session.track (first).name = "keys";
-    const auto lastName = session.track (last).name.toStdString();
+    const auto lastName = session.track (last).name;
     auto view = host.tapeView();
     if (view.size() != 7) return ScenarioResult::fail ("the tape strip is missing");
     view[5] = 0.0;
@@ -113,26 +138,30 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
         // Content set straight into the session reaches the strip's rows on its
         // next poll, but its height only on the window's next layout, which a
         // page change runs.
-        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1') && host.consolePageMatches (0),
-                    "the console did not go to its first page");
+        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1'),
+                    "the console did not take its page digits");
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
         ctx.expect (host.clickTapeTrackName (first, 1), "the track's name is not in the tape strip");
         ctx.expect (host.tapeSelectedTrack() == first, "clicking the name did not select the track");
-        ctx.expect (host.consolePageMatches (0), "the click paged the console before it could become a double-click");
-    } });
-    steps->push_back ({ 700, [&host, &ctx, pages, firstPageY]
+        ctx.expect (host.consoleBank() == 0, "the click paged the console before it could become a double-click");
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
+    steps->push_back ({ 700, [&host, &ctx]
     {
-        ctx.expect (host.consolePageMatches (pages - 1), "clicking the name did not show the track's console page");
         ctx.expect (host.consoleFocusedStrip() == first, "clicking the name did not focus the track's strip");
         ctx.expect (host.tapeNameEditorTrack() < 0, "a single click opened the name editor");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
-        *firstPageY = host.tapeTrackRowY (last);
-    } });
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickTapeTrackName (last, 2), "the name did not take a double-click"); } });
-    steps->push_back ({ 200, [&host, &ctx, pages, firstPageY]
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
+    }, [&host, pages] { return host.consolePageMatches (pages - 1); },
+        "clicking the name did not show the track's console page", {}, kSettleBoundMs });
+    steps->push_back ({ 700, [&host, &ctx, firstPageY]
     {
-        ctx.expect (host.tapeSelectedTrack() == last && host.consolePageMatches (pages - 1)
-                    && host.consoleFocusedStrip() == last,
+        *firstPageY = host.tapeTrackRowY (last);
+        ctx.expect (host.clickTapeTrackName (last, 2), "the name did not take a double-click");
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [&host, &ctx, firstPageY]
+    {
+        ctx.expect (host.tapeSelectedTrack() == last && host.consoleFocusedStrip() == last,
                     "the double-click did not select the track and page the console to it");
         ctx.expect (*firstPageY >= 0 && host.tapeTrackRowY (last) >= 0 && host.tapeTrackRowY (last) != *firstPageY,
                     "paging did not move the double-clicked row, so the layout proves nothing");
@@ -141,7 +170,8 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
         for (const char character : std::string ("bass"))
             ctx.expect (host.pressPeerKey (std::string (1, character), character), "the name editor rejected a character");
         ctx.expect (host.clickTapeTrackName (first, 1), "another name did not take a click during the edit");
-    } });
+    }, [&host, pages] { return host.consolePageMatches (pages - 1); },
+        "double-clicking the name did not show the track's console page", {}, kSettleBoundMs });
     // Checked before the click pages the console, whose focus would select
     // the track again and hide a selection the rename's undo step dropped.
     steps->push_back ({ 200, [&host, &ctx, &session]
@@ -157,7 +187,7 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
     } });
     steps->push_back ({ 200, [&host, &ctx, &session, lastName]
     {
-        ctx.expect (session.track (last).name.toStdString() == lastName, "Undo did not restore the track name");
+        ctx.expect (session.track (last).name == lastName, "Undo did not restore the track name");
         ctx.expect (host.tapeSelectedTrack() == first, "Undo dropped the selected track");
         ctx.expect (host.clickTapeTrackName (first, 2), "the name did not take a double-click");
     } });
@@ -185,17 +215,17 @@ std::optional<ScenarioResult> runTimelineTrackName (GuiHost& host, ScenarioConte
         ctx.expect (host.tapeNameEditorTrack() < 0, "Return left the name editor open");
         ctx.expect (session.track (first).name == std::to_string (first + 1).c_str(),
                     "an emptied name did not fall back to the track number");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
     } });
     steps->push_back ({ 700, [&host, &ctx]
     {
         ctx.expect (host.clickTapeTrackName (first, 1), "the track's name is not in the tape strip");
         ctx.expect (host.clickAudioRegion (last, 0), "the other track's region did not take a click");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 700, [&host, &ctx]
     {
         ctx.expect (host.tapeSelectedTrack() == last, "a name click still waiting to page took the selection back");
-        ctx.expect (host.consolePageMatches (0), "a name click paged the console after another track was picked");
+        ctx.expect (host.consoleBank() == 0, "a name click paged the console after another track was picked");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
@@ -312,8 +342,8 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
 
     steps->push_back ({ 300, [&host, &ctx]
     {
-        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1') && host.consolePageMatches (0),
-                    "the console did not go to its first page");
+        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1'),
+                    "the console did not take its page digits");
     } });
     steps->push_back ({ 300, [&host, &ctx, picked]
     {
@@ -325,7 +355,7 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
         picked ({ first, second, midi }, "Shift did not select the shown rows from the anchor");
         ctx.expect (host.clickTapeTrackName (second, 1, 2), "the name did not take a Cmd-click");
         picked ({ first, midi }, "Cmd did not take its track out of the selection");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     // Past the double-click window: a second press on the same name inside it
     // is a double-click, not another toggle.
     steps->push_back ({ 700, [&host, &ctx, picked]
@@ -335,7 +365,7 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
         ctx.expect (host.tapeSelectedTrack() == second, "the last clicked name is not the primary selection");
     } });
     steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.consolePageMatches (0), "a modified name click paged the console"); } });
+    { ctx.expect (host.consoleBank() == 0, "a modified name click paged the console"); } });
     // A track lit by its selected region carries into a Cmd-click selection.
     steps->push_back ({ 300, [&host, &ctx, picked]
     {
@@ -696,8 +726,8 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         slotBindings.push_back (binding);
     }
     session.midiBindings.publish (std::make_unique<std::vector<MidiBinding>> (slotBindings));
-    // The group master is the member in the lowest slot, so a move can change it.
-    static constexpr int groupMate = 5;
+    // Both chips need to be on the first page after the move.
+    static constexpr int groupMate = 1;
     session.track (groupMate).strip.faderGroupId.store (1);
     session.track (kick).strip.faderGroupId.store (1);
     const auto groupMaster = [&host] (int strip)
@@ -705,8 +735,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         std::string text;
         int master = -1;
         bool filled = false;
-        host.groupChipView (strip, text, master, filled);
-        return master;
+        return host.groupChipView (strip, text, master, filled) ? master : -1;
     };
 
     // from[t] is the slot the track now at t launched in: its name and its strip.
@@ -718,10 +747,10 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         {
             const int was = t < (int) from.size() ? from[(std::size_t) t] : t;
             const auto expected = was == kick ? std::string ("kick") : was < kick ? "T" + std::to_string (was + 1)
-                                                                                  : session.track (t).name.toStdString();
-            held = held && session.track (t).name.toStdString() == expected
+                                                                                  : session.track (t).name;
+            held = held && session.track (t).name == expected
                         && &engine.getChannelStrip (t) == launched[(std::size_t) was];
-            if (t <= kick) got += " " + session.track (t).name.toStdString();
+            if (t <= kick) got += " " + session.track (t).name;
         }
         ctx.expect (held, failure + " (tracks from 1:" + got + ")");
     };
@@ -740,12 +769,6 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         ctx.expect (tracks == expected && host.tapeSelectedTrack() == primary,
                     failure + " (selected:" + got + ", primary " + std::to_string (host.tapeSelectedTrack()) + ")");
     };
-    const auto pageShown = [&host, pages]
-    {
-        for (int p = 0; p < pages; ++p)
-            if (host.consolePageMatches (p)) return p;
-        return -1;
-    };
     const auto kickPage = std::make_shared<int> (-1);
     auto steps = std::make_shared<std::vector<Step>>();
     const auto alerted = [&host, &ctx, steps] (const std::string& how, const std::string& expected)
@@ -762,21 +785,23 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     // on the window's next layout, which a page change runs.
     steps->push_back ({ 300, [&host, &ctx]
     {
-        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1') && host.consolePageMatches (0),
-                    "the console did not go to its first page");
+        ctx.expect (host.pressKey ("2", '2') && host.pressKey ("1", '1'),
+                    "the console did not take its page digits");
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
         ctx.expect (host.tapeTrackRowY (kick) >= 0, "the kick's row is not in the tape strip");
         ctx.expect (host.nudgeTapeTrackName (kick, 2), "the kick's name did not take a click");
-    } });
-    steps->push_back ({ 700, [&host, &ctx, order, identity, picked, pageShown, kickPage, groupMaster]
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
+    steps->push_back ({ 700, [&host, &ctx, order, identity, picked, kickPage, groupMaster]
     {
         order (identity(), "a click moved the tracks");
         ctx.expect (groupMaster (kick) == groupMate, "the kick's fader group is not mastered by its lowest member");
         picked ({ kick }, kick, "a click did not select its track");
-        *kickPage = pageShown();
-        ctx.expect (*kickPage >= 0 && host.consoleFocusedStrip() == kick,
-                    "a click that drifted a little did not page the console to its track");
+        *kickPage = host.consoleBank();
         if (*kickPage == 0) ctx.note ("the kick's strip is on the first page, so the drop's paging proves less");
-    } });
+    }, [&host] { return host.consoleFocusedStrip() == kick && host.consolePageMatches (host.consoleBank()); },
+        "a click that drifted a little did not page the console to its track", {}, kSettleBoundMs });
 
     // The kick from the last shown row to the top.
     steps->push_back ({ 700, [&host, &ctx]
@@ -795,8 +820,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         const auto off = host.consoleStripsOffTheirSlot();
         ctx.expect (off.empty(), "the console still drives the old insert on " + std::to_string (off.size()) + " strips");
         picked ({ 0 }, 0, "the selection did not follow the moved track");
-        ctx.expect (host.consolePageMatches (0) && host.consoleFocusedStrip() == 0,
-                    "the drop did not page the console to the moved track");
+        ctx.expect (host.consoleFocusedStrip() == 0, "the drop did not focus the moved track");
         ctx.expect (session.track (0).inputSource.load() == kick && host.stripInputText (0) == "In 18 (fixed)",
                     "the moved track did not keep its input: the strip shows '" + host.stripInputText (0) + "'");
         ctx.expect (engine.getUndoManager().getUndoDescription() == kMoveTracksTransaction,
@@ -806,7 +830,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         const auto& bindings = session.midiBindings.current();
         ctx.expect (bindings.size() == 2 && bindings[0].targetIndex == 0 && bindings[1].targetIndex == 0,
                     "the move took the MIDI bindings off track 1's slot");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
 
     // Undo is refused while playing, and the history stays.
     steps->push_back ({ 300, [&host, &ctx, &transport]
@@ -862,7 +886,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         ctx.expect (host.modalStackEmpty(), "the undo raised '" + host.modalText() + "'");
         ctx.expect (host.consoleStripsOffTheirSlot().empty(), "the console drives the wrong inserts after the undo");
         picked ({ kick }, kick, "the selection did not follow the track back");
-        ctx.expect (host.consolePageMatches (0), "the undo paged the console");
+        ctx.expect (host.consoleBank() == 0, "the undo paged the console");
         ctx.expect (host.pressKey ("command + shift + Z"), "Redo was not handled");
     } });
     steps->push_back ({ 300, [&host, &ctx, order, moved]
@@ -884,11 +908,10 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     {
         order (moved ({ 2, kick }, 0), "the two picked tracks did not move to the top in their order");
         picked ({ 0, 1 }, 0, "the selection did not follow the block");
-        ctx.expect (host.consolePageMatches (0) && host.consoleFocusedStrip() == 0,
-                    "the block drop did not page the console to the dragged track");
+        ctx.expect (host.consoleFocusedStrip() == 0, "the block drop did not focus the dragged track");
         ctx.expect (host.consoleStripsOffTheirSlot().empty(), "the console drives the wrong inserts after the block move");
         ctx.expect (host.pressKey ("command + Z"), "Undo was not handled");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 300, [order, identity, picked]
     {
         order (identity(), "Undo did not take the block back");
@@ -897,13 +920,13 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     // A plain click on one of several picked names narrows the pick to it.
     steps->push_back ({ 700, [&host, &ctx]
     { ctx.expect (host.nudgeTapeTrackName (kick, 1), "the kick's name did not take a click"); } });
-    steps->push_back ({ 700, [&host, &ctx, order, identity, picked, kickPage]
+    steps->push_back ({ 700, [&host, &ctx, order, identity, picked]
     {
         order (identity(), "a click on a picked name moved the tracks");
         picked ({ kick }, kick, "a click on a picked name did not narrow the selection to it");
-        ctx.expect (host.consolePageMatches (*kickPage), "a click on a picked name did not page the console to it");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
-    } });
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
+    }, [&host, kickPage] { return host.consolePageMatches (*kickPage); },
+        "a click on a picked name did not page the console to it", {}, kSettleBoundMs });
 
     // With empty rows hidden, a drop right after a shown row keeps the hidden
     // tracks under that row below the moved one. The first page is narrower
@@ -922,7 +945,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         ctx.expect (host.dragTapeTrackName (0, shown, false), "track 1's name did not take a drag");
         ctx.expect (host.tapeMoveLineY() >= 0, "no drop line shows between the last row before the hidden tracks and the kick");
         ctx.expect (host.releaseTapeTrackName (shown), "the drag could not be released");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, order, moved, rowsAbove]
     {
         if (*rowsAbove < 0) return;
@@ -932,7 +955,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     steps->push_back ({ 300, [&host, &ctx, &engine, order, identity]
     {
         order (identity(), "Undo did not take the hidden-row drop back");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
         ctx.expect (engine.getUndoManager().getRedoDescription() == kMoveTracksTransaction,
                     "the undone move is not the redo step");
     } });
@@ -940,14 +963,15 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     // above it, drops the kick where it is: not after the shown row above, which
     // would move it over the hidden tracks, and not a step that clears history.
     steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.nudgeTapeTrackName (kick, -4), "the kick's name did not take a press"); } });
+    { ctx.expect (host.nudgeTapeTrackName (kick, -4), "the kick's name did not take a press"); },
+        [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &engine, order, identity]
     {
         order (identity(), "a drift into the gap above the kick moved it past the hidden tracks");
         ctx.expect (host.modalStackEmpty(), "the drift raised '" + host.modalText() + "'");
         ctx.expect (engine.getUndoManager().getRedoDescription() == kMoveTracksTransaction,
                     "the drift cleared the undo history");
-        ctx.expect (host.pressKey ("1", '1') && host.consolePageMatches (0), "the console did not go back to its first page");
+        ctx.expect (host.pressKey ("1", '1'), "the console did not take the first page digit");
     } });
 
     // Escape drops the drag; a drop that moves nothing shows no line and does nothing.
@@ -958,7 +982,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
         ctx.expect (host.pressKey ("escape"), "Escape was not handled during the drag");
         ctx.expect (host.tapeMoveLineY() < 0, "the drop line stayed after Escape");
         ctx.expect (host.releaseTapeTrackName (0), "the drag could not be released");
-    } });
+    }, [&host] { return host.consolePageMatches (0); }, "the console did not draw its first page", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, order, identity]
     {
         order (identity(), "a drag dropped by Escape moved the tracks");
@@ -984,6 +1008,8 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     steps->push_back ({ 700, [&host, &ctx, &engine]
     {
         auto& slot = engine.getChannelStrip (0).getPluginSlot();
+        // A standard-host VST3 load stays pending until JUCE has looked for it.
+        oopstub::allowStandardVst3 (ctx, engine.getPluginManager());
         PluginDescriptor missing;
         missing.name = "Missing";
         missing.formatName = "VST3";
@@ -1038,16 +1064,23 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
     {
         ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, renderTrack, "print", 1, false),
                     "the rendered track has no FREEZE button to click");
-    } });
+    }, [&host]
+    {
+        return host.panelShown ("console") < 0
+            || (host.consoleFocusedStrip() == renderTrack
+                && ! host.consoleControlPoint ("track." + std::to_string (renderTrack) + ".print").empty());
+    }, "the console did not draw the rendered track's FREEZE button", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.pressKey ("command + Z"), "Undo was not handled over the freeze dialog"); } });
+    { ctx.expect (host.pressKey ("command + Z"), "Undo was not handled over the freeze dialog"); },
+        [&host] { return host.panelShown ("freeze") == 1; }, "the FREEZE click did not open its dialog",
+        {}, kSettleBoundMs });
     alerted ("undo over the freeze dialog", "Can't move tracks\nClose the freeze dialog, then undo the move again.");
     steps->push_back ({ 100, [&host, order, moved]
     {
         order (moved ({ kick }, 0), "the undo ran over the freeze dialog");
-        if (host.renderRunning()) host.clickModalButton ("Cancel");
+        if (host.renderRunning()) host.panelClick ("freeze", "cancel");
     } });
-    Step closed { 300, [&host, &ctx] { ctx.expect (host.clickModalButton ("Close"), "the freeze dialog did not offer Close"); } };
+    Step closed { 300, [&host, &ctx] { ctx.expect (host.panelClick ("freeze", "close"), "the freeze dialog did not offer Close"); } };
     closed.until = [&host] { return ! host.renderRunning(); };
     closed.timeout = "the freeze did not stop";
     steps->push_back (std::move (closed));
@@ -1086,9 +1119,9 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
         transport.setPlayhead (0);
         engine.getUndoManager().clearUndoHistory();
     });
-    const auto destName = dest.name.toStdString();
+    const auto destName = dest.name;
     auto steps = std::make_shared<std::vector<Step>>();
-    const auto clone = [&host, &ctx, steps, destName] (const std::string& how)
+    const auto clone = [&host, &ctx, steps] (const std::string& how)
     {
         steps->push_back ({ 300, [&host, &ctx, how]
         {
@@ -1101,9 +1134,9 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
             ctx.expect (host.clickContextMenuItem ("Clone to track..."),
                         how + ": the strip menu has no Clone to track...");
         } });
-        steps->push_back ({ 200, [&host, &ctx, how, destName]
+        steps->push_back ({ 200, [&host, &ctx, how]
         {
-            ctx.expect (host.clickContextMenuItem ("2: " + destName),
+            ctx.expect (host.clickContextMenuItem (console::menus::trackMenuLabel (ctx.session(), 1)),
                         how + ": the Clone to track... submenu has no track 2");
         } });
     };
@@ -1114,7 +1147,7 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
         {
             ctx.expect (host.modalText() == expected, how + ": the alert read '" + host.modalText() + "'");
             ctx.expect (host.clickModalButton ("OK"), how + ": the alert has no OK button");
-            ctx.expect (dest.name.toStdString() == destName, how + ": the clone ran anyway");
+            ctx.expect (dest.name == destName, how + ": the clone ran anyway");
         } });
     };
 
@@ -1136,7 +1169,7 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
     {
         ctx.expect (host.modalStackEmpty(), "a clone with both clear still raised an alert");
         ctx.expect (dest.name == session.track (0).name + " (copy)", "a clone with both clear did not run");
-        ctx.expect (engine.getUndoManager().undo() && dest.name.toStdString() == destName,
+        ctx.expect (engine.getUndoManager().undo() && dest.name == destName,
                     "undo did not put the destination back");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
@@ -1159,6 +1192,13 @@ std::optional<ScenarioResult> runTrackMoveUndoUnderMenu (GuiHost& host, Scenario
     if (auto early = seedTapeRegion (host, ctx, region)) return early;
     auto& session = ctx.session();
     auto& engine = ctx.engine();
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    ctx.cleanup ([&engine]
+    {
+        for (int t = 0; t < Session::kNumTracks; ++t)
+            engine.getChannelStrip (t).getDigitalEq().setSolo (-1, false);
+    });
+   #endif
     for (const int t : { 1, 2 })
     {
         if (session.track (t).frozen.load() || ! session.track (t).midiRegions.current().empty())
@@ -1246,15 +1286,27 @@ std::optional<ScenarioResult> runTrackMoveUndoUnderMenu (GuiHost& host, Scenario
     // An editor holds its strip, not a row, and the move closes it with the strip.
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (host.clickStripModule (0, 0, true, false), "the moved track's EQ label is not on screen"); } });
-    steps->push_back ({ 300, [&host, &ctx]
+    steps->push_back ({ 300, [&host, &ctx, &engine]
     {
         ctx.expect (host.stripModuleEditorOpen (0, 0), "the EQ label did not open its editor");
+       #if DUSKSTUDIO_HAS_DUSK_DSP
+        // As the editor solos a band.
+        engine.getChannelStrip (0).getDigitalEq().setSolo (2, false);
+       #else
+        (void) engine;
+       #endif
         ctx.expect (host.pressPeerKey ("command + Z"), "the window did not take the undo key over the EQ editor");
     } });
-    steps->push_back ({ 300, [&host, &ctx, inPlace]
+    steps->push_back ({ 300, [&host, &ctx, inPlace, launched]
     {
         ctx.expect (inPlace(), "the undo over the EQ editor did not run ('" + host.modalText() + "')");
         ctx.expect (host.modalStackEmpty(), "the undo left '" + host.modalText() + "' up over the moved strip");
+        ctx.expect (! host.stripModuleEditorOpen (0, 0), "the undo left the EQ editor open");
+       #if DUSKSTUDIO_HAS_DUSK_DSP
+        ctx.expect (launched[2]->getDigitalEq().getSoloBand() < 0, "the undo closed the EQ editor with its band solo left on");
+       #else
+        (void) launched;
+       #endif
         ctx.expect (host.clickStripModule (2, 0, true, false), "track 3's EQ label is not on screen after the undo");
     } });
     steps->push_back ({ 300, [&host, &ctx]
@@ -1268,6 +1320,7 @@ std::optional<ScenarioResult> runTrackMoveUndoUnderMenu (GuiHost& host, Scenario
     {
         ctx.expect (movedUp(), "the redo over the EQ editor did not run ('" + host.modalText() + "')");
         ctx.expect (host.modalStackEmpty(), "the redo left '" + host.modalText() + "' up over the moved strip");
+        ctx.expect (! host.stripModuleEditorOpen (2, 0), "the redo left the EQ editor open");
         const auto fixture = ctx.fixture ("no_window.clap");
         auto* strip = host.strip (0);
         std::string error;
@@ -1465,6 +1518,191 @@ const ScenarioRegistrar trackMoveUndoFromPanel { Scenario {
     "gui.track_move_undo_from_panel", { "gui", "region", "undo", "keyboard" }, Needs::Engine | Needs::Gui,
     {}, {}, 15000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runTrackMoveUndoFromPanel (host, ctx); }
+} };
+
+// The track name menu, drawn by the native menu view, walked from the keyboard: Up
+// wraps to the last row and lands on Color past the separator, Right opens its submenu and Left closes
+// it, Return opens it on its first row and picks from it. Escape and a click outside
+// close the menu having changed nothing, and with the submenu open a click outside
+// closes the submenu alone.
+std::optional<ScenarioResult> runContextMenuKeys (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    AudioRegion seeded;
+    if (auto early = seedTapeRegion (host, ctx, seeded)) return early;
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Recording);
+    auto& region = ctx.session().track (0).regions;
+    const auto regionColour = [&region] { return region.empty() ? 0u : region.front().customColour.getARGB(); };
+    const auto rootRead = [&host]
+    {
+        const auto items = host.contextMenuItems();
+        return items.size() > 2 && items.front() == "Track 1" && items[1] == "Loop region span";
+    };
+    const auto submenuRead = [&host]
+    {
+        const auto items = host.contextMenuItems();
+        return items.size() == 9 && items.front() == "Reset to track colour" && items[1] == "Red";
+    };
+    const auto key = [&host, &ctx] (const std::string& description)
+    { ctx.expect (host.contextMenuKey (description), "the menu did not take " + description); };
+    const auto open = [&host, &ctx]
+    { ctx.expect (host.clickTapeTrackName (0, 1, 4), "the track's name did not take a right-click"); };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    // One key a step: a key's release reaches the view a frame after its press.
+    const auto keys = [steps, key] (std::vector<std::string> names)
+    {
+        for (const auto& name : names)
+            steps->push_back ({ 100, [key, name] { key (name); } });
+    };
+    steps->push_back ({ 300, open });
+    steps->push_back ({ 200, [&host, &ctx, rootRead]
+    {
+        ctx.expect (host.contextMenuNative(), "the native view does not draw the track name menu");
+        ctx.expect (rootRead(), "the track name menu does not read as it should");
+    } });
+    keys ({ "cursor up", "cursor up", "cursor right" });
+    steps->push_back ({ 300, [&host, &ctx, submenuRead]
+    {
+        ctx.expect (submenuRead(), "Right on Color did not open the Color submenu");
+        ctx.expect (host.contextMenuNative(), "the native view does not draw the submenu");
+    } });
+    keys ({ "cursor left" });
+    steps->push_back ({ 300, [&ctx, rootRead]
+    { ctx.expect (rootRead(), "Left did not close the submenu back to the menu"); } });
+    keys ({ "return" });
+    steps->push_back ({ 300, [&ctx, submenuRead]
+    { ctx.expect (submenuRead(), "Return on Color did not open the Color submenu"); } });
+    keys ({ "cursor down", "return" });
+    steps->push_back ({ 300, [&host, &ctx, regionColour]
+    {
+        ctx.expect (regionColour() == 0xffd05f5fu, "Return in the submenu did not colour the region red");
+        ctx.expect (host.modalStackEmpty(), "the menu stayed up after the pick");
+    } });
+    steps->push_back ({ 200, open });
+    steps->push_back ({ 300, [key] { key ("escape"); } });
+    steps->push_back ({ 300, [&host, &ctx, regionColour]
+    {
+        ctx.expect (host.modalStackEmpty(), "Escape did not close the menu");
+        ctx.expect (regionColour() == 0xffd05f5fu, "Escape changed the region");
+    } });
+    steps->push_back ({ 200, open });
+    steps->push_back ({ 300, [&host, &ctx] { ctx.expect (host.clickContextMenuItem ("Color"), "the menu has no Color"); } });
+    steps->push_back ({ 300, [&host, &ctx, submenuRead]
+    {
+        ctx.expect (submenuRead(), "clicking Color did not open its submenu");
+        ctx.expect (host.clickModalBackdrop(), "the window had no backdrop to click");
+    } });
+    steps->push_back ({ 300, [&host, &ctx, rootRead]
+    {
+        ctx.expect (rootRead(), "a click outside the submenu did not leave the menu up");
+        ctx.expect (host.clickModalBackdrop(), "the window had no backdrop to click");
+    } });
+    steps->push_back ({ 300, [&host, &ctx, regionColour]
+    {
+        ctx.expect (host.modalStackEmpty(), "a click outside did not close the menu");
+        ctx.expect (regionColour() == 0xffd05f5fu, "closing the menu changed the region");
+    } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar contextMenuKeys { Scenario {
+    "gui.context_menu_keys", { "gui", "region", "keyboard" }, Needs::Engine | Needs::Gui,
+    {}, {}, 15000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runContextMenuKeys (host, ctx); }
+} };
+
+// The track name menu and its Color submenu, opened, walked and closed with real
+// pointer and keyboard input, which reaches the native menu the way the user's does
+// - under X11 with a copy of each press for the window behind it - rather than
+// straight into its widget. Runs only with a driver sending the input, which
+// DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    AudioRegion seeded;
+    if (auto early = seedTapeRegion (host, ctx, seeded)) return early;
+    keepStage (host, ctx);
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    ctx.cleanup ([&host, size]
+    {
+        drainModals (host);
+        if (host.fullScreen()) host.pressKey ("F11");
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    host.switchToStage (GuiHost::Stage::Recording);
+    if (! host.fullScreen()) host.pressKey ("F11");
+
+    auto& regions = ctx.session().track (0).regions;
+    const auto regionColour = [&regions] { return regions.empty() ? 0u : regions.front().customColour.getARGB(); };
+    const auto menuUp = [&host]
+    {
+        const auto items = host.contextMenuItems();
+        return host.contextMenuNative() && items.size() > 2 && items.front() == "Track 1";
+    };
+    const auto submenuUp = [&host]
+    {
+        const auto items = host.contextMenuItems();
+        return host.contextMenuNative() && items.size() == 9 && items.front() == "Reset to track colour";
+    };
+    static constexpr int kBoundMs = 30000;
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto input = [&ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
+                                      std::string what, std::function<bool()> done)
+    { pushRealInput (ctx, *steps, kind, std::move (where), what, std::move (done), kBoundMs); };
+    const auto name = [&host] { return host.tapeTrackNamePoint (0); };
+    const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
+
+    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && ! host.tapeTrackNamePoint (0).empty(); },
+                        "the window did not go full screen with the track name on screen", {}, kBoundMs });
+    pushRealPointerAlignment (host, ctx, *steps, name, kBoundMs);
+
+    input ("rclick", name, "open the track name menu", menuUp);
+    input ("click", row ("Color"), "open the Color submenu", submenuUp);
+    input ("click", row ("Red"), "colour the region red",
+           [&host, regionColour] { return regionColour() == 0xffd05f5fu && host.modalStackEmpty(); });
+    input ("rclick", name, "open the track name menu again", menuUp);
+    input ("key", {}, "Escape", [&host] { return host.modalStackEmpty(); });
+    input ("rclick", name, "open the track name menu a third time", menuUp);
+    for (const auto* key : { "Up", "Up" })
+        steps->push_back ({ 300, [key] { requestRealInput ("key", {}, key); } });
+    input ("key", {}, "Return", submenuUp);
+    for (const auto* key : { "Down", "Down" })
+        steps->push_back ({ 300, [key] { requestRealInput ("key", {}, key); } });
+    input ("key", {}, "Return",
+           [&host, regionColour] { return regionColour() == 0xffd09060u && host.modalStackEmpty(); });
+    input ("rclick", name, "open the track name menu once more", menuUp);
+    input ("click", [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 60, bounds[3] - 60 } : std::vector<int> {};
+    }, "close the menu with a click outside it", [&host] { return host.modalStackEmpty(); });
+    steps->push_back ({ 300, [&ctx, regionColour]
+    { ctx.expect (regionColour() == 0xffd09060u, "closing the menu changed the region"); } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar contextMenuRealPicks { Scenario {
+    "gui.context_menu_real_picks", { "gui", "region", "keyboard" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runContextMenuRealPicks (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

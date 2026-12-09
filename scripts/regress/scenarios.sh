@@ -1079,7 +1079,8 @@ leg_bb_oop_child_kill() {
     bb_end "$rc"
 }
 
-# Mints a session holding one sandboxable plugin insert. Echoes its session.json.
+# Mints a session holding one sandboxable plugin insert, an LV2 the standard
+# host loads. Echoes its session.json.
 bb_mint_oop_session() {
     local name="$1"
     local dir="$BB_SDIR/$name"
@@ -1096,12 +1097,29 @@ bb_mint_oop_session() {
         return 1
     fi
     [[ -f "$dir/session.json" ]] || { bb_fail "the mint scenario wrote no session"; return 1; }
+    [[ -s "$dir/plugin-folder" ]] || { bb_fail "the mint scenario named no plugin folder"; return 1; }
     printf '%s' "$dir/session.json"
+}
+
+# The minted plugin's folder becomes a custom plugin folder in the leg's
+# private profile, which the sandbox child loads LV2 bundles from; JUCE's LV2
+# world reads no LV2_PATH.
+bb_oop_plugin_folder() {
+    local entry config="" folder
+    for entry in "${SANDBOX_ENV[@]}"; do
+        [[ "$entry" == DUSKSTUDIO_CONFIG_DIR=* ]] && config="${entry#*=}"
+    done
+    [[ -n "$config" ]] || { bb_fail "the leg has no private config folder"; return 1; }
+    folder="$(cat "$(dirname "$1")/plugin-folder")" || return 1
+    folder="${folder//\\/\\\\}"
+    folder="${folder//\"/\\\"}"
+    mkdir -p "$config" && printf '["%s"]\n' "$folder" >"$config/plugin-search-paths.json"
 }
 
 bb_oop_child_kill_body() {
     local session child
     session="$(bb_mint_oop_session oop-kill)" || return 1
+    bb_oop_plugin_folder "$session" || return 1
 
     bb_spawn A DUSKSTUDIO_USE_OOP_PLUGINS=1 "DUSKSTUDIO_LOAD_SESSION=$session" \
         "DUSKSTUDIO_QUIT_AFTER_MS=25000" -- || return 1
@@ -1139,6 +1157,7 @@ leg_bb_oop_quit_during_load() {
 bb_oop_quit_during_load_body() {
     local session
     session="$(bb_mint_oop_session oop-quit)" || return 1
+    bb_oop_plugin_folder "$session" || return 1
 
     # The timer is short enough that the quit lands while the sandboxed child is
     # still coming up, which is the case that used to hang until the IPC timeout.
@@ -1276,11 +1295,16 @@ scenarios_gui_sharded_leg() {
     shards="$(scenarios_gui_shard_count)"
     dir="$(mktemp -d "${TMPDIR:-/tmp}/duskstudio-${name}.XXXXXX")" || return 1
 
-    # Every case the gui selector would run: Needs::Gui, so tagged gui, and not
-    # a helper.
-    scenarios_list | awk '$1 ~ /^gui\./ && $0 !~ /[[,]helper[],]/ { print $1 }' >"$dir/cases"
+    # Editor frame rates on software GL depend on how many instances render at once.
+    : >"$dir/timed-cases"
+    scenarios_list | awk -v shards="$shards" -v timed="$dir/timed-cases" '
+        $1 ~ /^gui\./ && $0 !~ /[[,]helper[],]/ {
+            if (shards > 1 && $0 ~ /[[,]renderer-budget[],]/) print $1 > timed
+            else print $1
+        }
+    ' >"$dir/cases"
     local total
-    total="$(wc -l <"$dir/cases")"
+    total="$(cat "$dir/cases" "$dir/timed-cases" | wc -l)"
     if ((total == 0)); then
         rm -rf "$dir"
         regress_skip "$name" "gui scenarios not in this binary"
@@ -1311,6 +1335,7 @@ scenarios_gui_sharded_leg() {
     local spec idx
     local -a pids=()
     for spec in "$dir"/shard*.spec; do
+        [[ -f "$spec" ]] || continue
         idx="${spec##*/shard}"
         idx="${idx%.spec}"
         (
@@ -1336,6 +1361,7 @@ scenarios_gui_sharded_leg() {
     # case that fails in a started instance is never retried.
     local retried=""
     for spec in "$dir"/shard*.spec; do
+        [[ -f "$spec" ]] || continue
         idx="${spec##*/shard}"
         idx="${idx%.spec}"
         if [[ "$(cat "$dir/shard${idx}.rc" 2>/dev/null)" != 0 ]] \
@@ -1348,15 +1374,26 @@ scenarios_gui_sharded_leg() {
         fi
     done
 
+    if [[ -s "$dir/timed-cases" ]]; then
+        spec="$dir/shard${shards}.spec"
+        paste -sd, "$dir/timed-cases" >"$spec"
+        local timed_rc=0
+        LP_NUM_THREADS=2 sandboxed_app_run "$budget" "gui:$(cat "$spec")" >"$dir/shard${shards}.log" 2>&1 \
+            || timed_rc=$?
+        echo "$timed_rc" >"$dir/shard${shards}.rc"
+    fi
+
     # One log for the verdict. Each instance's own summary line is kept but
     # renamed, so the leg passes only if every instance reached its summary.
     local log="$dir/all.log" rc=0 shard_rc complete=1 pass=0 fail=0 skip=0 counts p f k
+    local -a specs=("$dir"/shard*.spec)
+    local instance=0
     : >"$log"
-    for spec in "$dir"/shard*.spec; do
+    for spec in "${specs[@]}"; do
         idx="${spec##*/shard}"
         idx="${idx%.spec}"
         shard_rc="$(cat "$dir/shard${idx}.rc" 2>/dev/null || echo 1)"
-        printf '### gui instance %s of %s (rc %s)\n' "$((idx + 1))" "$shards" "$shard_rc" >>"$log"
+        printf '### gui instance %s of %s (rc %s)\n' "$((++instance))" "${#specs[@]}" "$shard_rc" >>"$log"
         sed 's/^=== scenarios: /    instance summary: /' "$dir/shard${idx}.log" >>"$log"
         ((shard_rc != 0 && rc == 0)) && rc="$shard_rc"
         counts="$(sed -n 's/^=== scenarios: \([0-9]*\) pass, \([0-9]*\) fail, \([0-9]*\) skip ===$/\1 \2 \3/p' "$dir/shard${idx}.log" | tail -1)"
@@ -1375,7 +1412,7 @@ scenarios_gui_sharded_leg() {
     fi
     cat "$log"
     regress_scenario_leg "$name" "$((SECONDS - start))" "$log" "$rc"
-    regress_note "${name}: ${total} cases in ${shards} instances"
+    regress_note "${name}: ${total} cases in ${#specs[@]} instances"
     [[ -z "$retried" ]] || regress_record "${name}:restart" WARN 0 "instance ${retried} ran no case; run again alone"
 
     mkdir -p "${GUI_TIMES_FILE%/*}" 2>/dev/null || true

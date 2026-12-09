@@ -36,7 +36,7 @@ class Session;
 //     via the existing pendingTransportPlayhead path)
 //   - Note On 0x5D / 0x5E / 0x5F - stop / play / record
 //   - Note On 0x68..0x70 - fader touch sense (drives the strip's
-//     faderTouched latch so write/touch automation behaves)
+//     surfaceFaderTouched latch so write/touch automation behaves)
 //   - CC 0x10..0x17 - V-pot rotation (signed 7-bit delta)
 //   - CC 0x3C       - jog wheel rotation (signed 7-bit delta;
 //     drives the playhead while transport is stopped)

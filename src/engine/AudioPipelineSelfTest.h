@@ -94,6 +94,10 @@ private:
         // runPerfBenchmark overwrites the global oversampling factor; capture
         // it so a perf run doesn't leak its last (4x) setting into the session.
         int   oversamplingFactor = 1;
+        // prepareCleanState keys every compressor from its own input, which
+        // the sidechain perf rows then change.
+        std::array<int, Session::kNumTracks> keySource {};
+        std::array<int, Session::kNumBuses>  busKeySource {};
     };
 
     SavedState saveState() const;
@@ -149,7 +153,8 @@ private:
                                     int workerCount = -1,
                                     bool everyBlockToPool = false,
                                     int firstActiveTrack = 0,
-                                    bool instrumentTracks = false);
+                                    bool instrumentTracks = false,
+                                    bool keyedPairs = false);
 
     struct PerfRow
     {

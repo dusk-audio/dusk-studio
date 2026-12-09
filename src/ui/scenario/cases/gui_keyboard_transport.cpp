@@ -705,6 +705,7 @@ std::optional<ScenarioResult> runArmInputRefusal (GuiHost& host, ScenarioContext
         track.inputSource.store (input);
         session.setTrackArmed (0, armed);
     });
+    ctx.cleanup (host.preserveKeyboardFocus());
     const auto stage = ctx.engine().getStage();
     ctx.cleanup ([&host, stage]
     {
@@ -724,6 +725,16 @@ std::optional<ScenarioResult> runArmInputRefusal (GuiHost& host, ScenarioContext
     session.setTrackArmed (0, false);
     auto* strip = host.strip (0);
     if (! ctx.expect (strip != nullptr, "the recording strip is missing")) return ctx.verdict();
+    const auto settingsClosed = [&host, strip]
+    { return host.modalStackEmpty() && ! strip->inputSettingsOpen(); };
+    const auto armReady = [&host, settingsClosed]
+    {
+        if (! settingsClosed() || host.consoleCover() > 0.0f
+            || ! host.consolePageMatches (host.consoleBank()))
+            return false;
+        const int shown = host.panelShown ("console");
+        return shown < 0 || (shown == 1 && ! host.consoleControlPoint ("track.0.arm").empty());
+    };
     auto steps = std::make_shared<std::vector<Step>>();
     for (const int input : { 7, -1 })
     {
@@ -731,23 +742,22 @@ std::optional<ScenarioResult> runArmInputRefusal (GuiHost& host, ScenarioContext
         {
             track.inputSource.store (input);
             ctx.expect (strip->clickArm(), "ARM is not visible");
-        } });
+        }, armReady, "ARM is not visible", {}, kSettleBoundMs });
         steps->push_back ({ 100, [&host, &ctx, &track, strip, input]
         {
             ctx.expect (! track.recordArmed.load() && ! strip->armLit(),
                         "a refused input left ARM enabled");
             const auto text = host.modalText();
-            ctx.expect (text.find ("No input for " + track.name.toStdString()) != std::string::npos,
+            ctx.expect (text.find ("No input for " + track.name) != std::string::npos,
                         "the refusal did not name the track");
             const auto reason = input == -1 ? "has no input selected" : "records from In 8, and the audio device has 1 input(s)";
             ctx.expect (text.find (reason) != std::string::npos, "the refusal did not explain the missing input");
             ctx.expect (host.clickModalButton ("OK"), "the refusal has no usable OK button");
-        } });
-        steps->push_back ({ 100, [&host, &ctx, strip]
-        {
-            ctx.expect (strip->inputSettingsOpen(), "acknowledging the refusal did not open input settings");
-            host.closeTopModal();
-        } });
+        }, [&host] { return ! host.modalStackEmpty(); }, "ARM did not show an input refusal", {}, kSettleBoundMs });
+        steps->push_back ({ 100, [&host] { host.closeTopModal(); },
+            [strip] { return strip->inputSettingsOpen(); },
+            "acknowledging the refusal did not open input settings", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [] {}, settingsClosed, "the input settings stayed open after closing", {}, kSettleBoundMs });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
@@ -758,6 +768,45 @@ const ScenarioRegistrar armInputRefusal { Scenario {
     {}, {}, 15000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runArmInputRefusal (host, ctx); }
 } };
+// The input settings sit under an alert raised over them as they did in the modal
+// stack: they step aside while it is up, keep their place, and come back once it goes.
+std::optional<ScenarioResult> runInputSettingsUnderAlert (GuiHost& host, ScenarioContext& ctx)
+{
+    auto& track = ctx.session().track (0);
+    if (! host.modalStackEmpty() || track.frozen.load())
+        return ScenarioResult::skip ("requires no modal and an unfrozen first track");
+    auto* strip = host.strip (0);
+    if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
+    keepStage (host, ctx);
+    ctx.cleanup ([&host] { drainModals (host); });
+    host.switchToStage (GuiHost::Stage::Recording);
+    if (! ctx.expect (strip->openInputSettings (track.mode.load()), "the input settings did not open"))
+        return ctx.verdict();
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 100, [&host] { host.raiseAlert ("Over the input settings", "An alert over the dialog."); },
+                        [strip] { return strip->inputSettingsShown(); },
+                        "the input settings did not show", {}, kSettleBoundMs });
+    steps->push_back ({ 100, [&host, &ctx]
+    {
+        ctx.expect (host.clickModalButton ("OK"), "the alert has no usable OK button");
+    }, [&host, strip] { return host.modalCount() == 2 && strip->inputSettingsOpen() && ! strip->inputSettingsShown(); },
+       "the input settings did not step aside for the alert", {}, kSettleBoundMs });
+    steps->push_back ({ 100, [&host] { host.closeTopModal(); },
+                        [&host, strip] { return host.modalCount() == 1 && strip->inputSettingsShown(); },
+                        "the input settings did not come back after the alert", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, [&host, strip] { return host.modalStackEmpty() && ! strip->inputSettingsOpen(); },
+                        "the input settings stayed open after closing", {}, kSettleBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar inputSettingsUnderAlert { Scenario {
+    "gui.input_settings_under_alert", { "gui", "recording" }, Needs::Engine | Needs::Gui,
+    {}, {}, 15000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runInputSettingsUnderAlert (host, ctx); }
+} };
+
 std::optional<ScenarioResult> runAboutDetails (GuiHost& host, ScenarioContext& ctx)
 {
     ctx.cleanup ([&host] { if (! host.modalStackEmpty()) host.closeTopModal(); });

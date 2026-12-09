@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DspReadout.h"
+#include "console/ConsoleEditors.h"
 #include "../dsp/PhaseAnalyzer.h"
 
 #include <cstdint>
@@ -84,7 +85,12 @@ public:
     virtual bool midiActivityVisible() const = 0;
     virtual bool midiActivityLit() const = 0;
     virtual bool inputSettingsOpen() const = 0;
+    // Open, and drawn rather than stepped aside for a modal over the window.
+    virtual bool inputSettingsShown() const = 0;
     virtual bool openInputSettings (int mode) = 0;
+    // The insert's hardware panel, opened as the slot's menu opens it.
+    virtual bool openHardwareInsert() = 0;
+    virtual bool hardwareInsertOpen() const = 0;
     virtual void loadBuiltin (const std::string& id) = 0;
     virtual void clickMonitor() = 0;
     virtual void clickAutomationMode() = 0;
@@ -114,6 +120,16 @@ public:
     virtual bool loadBuiltin (int slot, const std::string& unitId) = 0;
     virtual std::string builtinEditorUnit (int slot) const = 0;
 
+    // The slot made a hardware insert, and a control of its inline panel as
+    // GuiHost::hardwareInsertPoint reads one.
+    virtual void openHardwareInsert (int slot) = 0;
+    virtual std::vector<int> hardwareInsertPoint (int slot, const std::string& control) const = 0;
+    // A control of the lane's native return strip in the main window's pixels:
+    // "name", "mute", "automation", "output", "fader" or "fader.value", with
+    // "@0.3" for a place along it, up the fader from its foot. Empty until the
+    // strip's window is up.
+    virtual std::vector<int> returnPoint (const std::string& control) const = 0;
+
     // The lane embeds a native editor from its slot row rather than from a
     // modal, so rebuilding the row is what tries the attach.
     virtual void rebuildSlots() = 0;
@@ -121,17 +137,14 @@ public:
     // Repaint one slot row, and the text its header button then carries.
     virtual void refreshSlot (int slot) = 0;
     virtual std::string slotLabel (int slot) const = 0;
+    // On, the Sources panel keeps the rows each frame draws, which sourceRows reads
+    // back; false while the panel is not showing.
     virtual bool captureSources (bool enabled) = 0;
     virtual std::vector<std::string> sourceRows() const = 0;
-    // The Sources rows as the lane's next paint draws them, taken without
-    // sampling the session first.
-    virtual std::vector<std::string> drawnSourceRows() = 0;
-    // Samples the lane's meters and a track's input meter at `db`, drops them
-    // to silence without a meter tick, and reports whether the lane's strip
-    // meter and that track's Sources row still draw the sample: 1 drawn, 0
-    // not, -1 when either is not laid out to tell. The audio thread can write
-    // a meter between the store and the sample, so retry a miss.
-    virtual std::array<int, 2> metersDrawSample (int track, float db) = 0;
+    // Whether the last frame drew a level on the lane's strip meter and on that
+    // track's Sources row: 1 lit, 0 dark, -1 when either window is not up or the
+    // meter not laid out to tell.
+    virtual std::array<int, 2> metersDrawn (int track) const = 0;
 };
 
 class GuiHost
@@ -244,6 +257,18 @@ public:
     virtual bool clickMenuBar (const std::string& name) = 0;
     // True when the open menu has that row and it can be chosen; clicks nothing.
     virtual bool contextMenuItemEnabled (const std::string& text) const = 0;
+    // A key at the open menu's native view: "cursor down", "return", "escape"...
+    virtual bool contextMenuKey (const std::string& description) = 0;
+    // True while the open menu is drawn by the native view rather than its stand-in.
+    virtual bool contextMenuNative() const = 0;
+    // The middle of the open menu's row reading `text`, x then y in the main window's
+    // pixels; empty when it has none that can be picked.
+    virtual std::vector<int> contextMenuItemPoint (const std::string& text) const = 0;
+    // True while the top modal is an alert drawn by its native view.
+    virtual bool alertNative() const = 0;
+    // The middle of the top alert's button by its label, or of its text field
+    // ("##field"), x then y in the main window's pixels; empty when it has none.
+    virtual std::vector<int> alertControlPoint (const std::string& control) const = 0;
     // What Settings > Quickstart would hand to the desktop; empty when absent.
     virtual std::filesystem::path quickstartDocument() const = 0;
     // The directory the running executable sits in; empty if the platform would not say.
@@ -308,19 +333,55 @@ public:
     // draw on demand as they do outside a run, and with `floor` off they also skip the
     // periodic frame. Every case that turns this on turns it off in its cleanup.
     virtual void panelFramesOnDemand (bool onDemand, bool floor) = 0;
+    // Frames the open DAF editor with this log tag ("comp-editor", "channel-eq-editor",
+    // "builtin-plugin-editor", ...) has completed; empty while none is open or where
+    // its backend counts none.
+    virtual std::optional<std::uint64_t> dafEditorFrames (const std::string& logTag) const = 0;
     // Frames the open native panel with this log tag ("mini-timeline", "piano-roll",
     // "mastering-eq", ...) has completed; empty while none is open.
     virtual std::optional<std::uint64_t> panelFrames (const std::string& logTag) const = 0;
-    // What that panel's newest frame was drawn for, in a few words: the kind of
-    // input that reached it, what else changed, or a repaint the system asked
-    // for. Empty without one.
-    virtual std::string panelFrameCause (const std::string& logTag) const = 0;
+    // Return the frame count and begin recording causes for the next observation.
+    virtual std::uint64_t observePanelFrames (const std::string& logTag) = 0;
+    // The first and latest frame causes in the observation, if it drew anything.
+    virtual std::string panelFrameCauses (const std::string& logTag) const = 0;
     // How far that panel's last frame drawn after a rest moved Dear ImGui's clock, in
     // seconds. Cleared by the call; empty when it drew none since, or none is open.
     virtual std::optional<float> panelClockAfterRest (const std::string& logTag) = 0;
     // Input for that panel as DuskPanelWindow::inputForScenario reads it: a key,
     // "hover", "shift + hover" or "scroll-down".
     virtual bool panelInput (const std::string& logTag, const std::string& input) = 0;
+    // A click on a control the open panel with this log tag reports, as its view
+    // names it, after focusing its window as a press there does. False when no
+    // such panel is open or it reports no such control.
+    virtual bool panelClick (const std::string& logTag, const std::string& control) = 0;
+    // The same with the right button, pressed and released there.
+    virtual bool panelRightClick (const std::string& logTag, const std::string& control) = 0;
+    // Two left clicks there, close enough together to count as a double-click.
+    virtual bool panelDoubleClick (const std::string& logTag, const std::string& control) = 0;
+    // A left press or release at `position` down that control, the window focused
+    // first as a press there does; a press while one is held moves the pointer.
+    virtual bool panelPointer (const std::string& logTag, const std::string& control, float position,
+                               bool pressed) = 0;
+    // Characters typed into whatever field of that panel holds the keyboard.
+    virtual bool panelType (const std::string& logTag, const std::string& text) = 0;
+    // 1 while that panel's window is open and shown, 0 while it is open and hidden,
+    // -1 while none is open.
+    virtual int panelShown (const std::string& logTag) const = 0;
+    // Whether that panel's native window holds the keyboard.
+    virtual bool panelHasKeyboard (const std::string& logTag) const = 0;
+    // Whether a field in that panel is open for typing.
+    virtual bool panelCapturesKeyboard (const std::string& logTag) const = 0;
+    // The accessibility fixture (src/ui/a11y/AccessibilityFixture.h) centred over
+    // the main window, writing into `directory`, under the panel tag "a11y-fixture".
+    // False where the native UI or AccessKit is off or no native child can open.
+    virtual bool openAccessibilityFixture (const std::filesystem::path& directory) = 0;
+    virtual void closeAccessibilityFixture() = 0;
+    // Its tree is up for assistive technology to read.
+    virtual bool accessibilityFixtureReady() const = 0;
+    // The probe outside the process wrote "done" into the directory.
+    virtual bool accessibilityProbeFinished() const = 0;
+    // What it acted on, "id<TAB>action<TAB>value" each.
+    virtual std::vector<std::string> accessibilityFixtureActions() const = 0;
     virtual bool clickTimeFormat() = 0;
     // The menu bar's DSP segment, and a double-click on it.
     virtual std::string dspReadout() const = 0;
@@ -364,13 +425,14 @@ public:
     enum class StripKind { Channel, Bus, Master, Aux };
     virtual bool automationView (StripKind kind, int index,
                                  std::string& label, bool& faderEnabled) = 0;
-    // A named control on a strip: "name" on a channel strip or an aux lane,
+    // A named control on a strip: "name" on a channel strip,
     // "print" (PRINT / FREEZE, shown outside MIXING) on a channel strip,
-    // "mute", "fader" (its return fader) or "insert" (the slot's header
-    // button) on an aux lane, "eq" (the EQ header's label) on a bus strip,
+    // "insert" (the slot's header button) on an aux lane, "eq" (the EQ header's label) on a bus strip,
     // "comp" (the COMP header's label) on a bus strip or the master.
     virtual bool clickStripControl (StripKind kind, int index, const std::string& control,
                                     int clicks, bool right) = 0;
+    // The lane's return fader's foot and top in dB, as its last frame drew it; empty
+    // before one.
     virtual std::vector<double> auxReturnRange (int lane) const = 0;
     virtual std::uint32_t tapeRegionColour (int track, int region) const = 0;
     // True when the tape strip is up and lays that audio region out on its
@@ -474,6 +536,10 @@ public:
     virtual bool stripModuleEditorOpen (int track, int module) const = 0;
     // The strip name the open EQ editor is titled with.
     virtual std::string stripModuleEditorTitle (int track, int module) const = 0;
+    // The native channel EQ's first frame and host parameter exchange.
+    virtual bool stripEqEditorDrawn (int track) const = 0;
+    virtual bool stripEqEditorEdit (int track, const std::string& symbol, float value) = 0;
+    virtual std::optional<float> stripEqEditorShows (int track, const std::string& symbol) const = 0;
     virtual void closeStripModuleEditors (int track) = 0;
     // A key into the compressor editor or built-in unit editor the strip has open.
     virtual bool inputStripPanel (int track, const std::string& input) = 0;
@@ -502,6 +568,14 @@ public:
                                                   const std::string& paramSymbol) const = 0;
     // The compressor stage the open editor draws; null while none is open.
     virtual const MultiCompStage* compEditorStage (StripKind kind, int index) const = 0;
+    // The caption the open editor's own button (SIDECHAIN on a channel or a bus) was
+    // last given and whether it was lit; empty and unlit while no editor is open or it
+    // has not asked.
+    virtual std::string compEditorButton (StripKind kind, int index) const = 0;
+    virtual bool compEditorButtonLit (StripKind kind, int index) const = 0;
+    // The open editor's window in the main window's pixels: x, y, width, height. Empty
+    // while none is open.
+    virtual std::vector<int> compEditorBounds (StripKind kind, int index) const = 0;
     virtual void closeCompEditor (StripKind kind, int index) = 0;
     // A press on the dim behind whichever compressor editor is up, in the
     // window's corner, which the centred editor never covers. False when none
@@ -509,6 +583,36 @@ public:
     virtual bool clickCompEditorDim() = 0;
     // Whether any editor's or panel's dim is up over the window.
     virtual bool windowDimmed() const = 0;
+    // A module editor through the call the native console's sections make, which
+    // toggles as the module's label does; false with no editor up afterwards.
+    virtual bool toggleConsoleEditor (console::EditorRef editor) = 0;
+    virtual bool consoleEditorOpen (console::EditorRef editor) const = 0;
+    // How dark the native console draws itself under what covers it.
+    virtual float consoleCover() const = 0;
+    // Closes the native console's window, and its next count opens fail as on a
+    // display that cannot carry it; zero cancels. False without a native console.
+    virtual bool failConsoleOpens (int count) = 0;
+    // How many times the native console has tried to open its window.
+    virtual int consoleOpenAttempts() const = 0;
+    // Where the native console's last frame drew a control ("track.0.insert",
+    // "bus:0"), in the main window's pixels: x, y; empty while it drew none.
+    virtual std::vector<int> consoleControlPoint (const std::string& control) const = 0;
+    // What the native console's control with this id reads out as its accessible value,
+    // "None" or "Track 2" for a sidechain badge; empty when the console has no such control.
+    virtual std::string consoleControlValue (const std::string& control) const = 0;
+    // The same for a control on the panel the console has up ("hpf" on the bus
+    // EQ, "send2" on the AUX sends).
+    virtual std::vector<int> consolePanelControlPoint (const std::string& control) const = 0;
+    // A request to the native console's tree as a screen reader makes it, "press"
+    // or "showMenu" on a ConsoleSemantics id; false when the console refused it.
+    virtual bool consoleAccessibleAction (const std::string& id, const std::string& action) = 0;
+    // Whether a field of the native console holds the keyboard.
+    virtual bool consoleCapturesKeyboard() const = 0;
+    // The pointer moved onto a control of the native console with no button held;
+    // false while the console does not show it or something covers it.
+    virtual bool hoverConsoleControl (const std::string& control) = 0;
+    // The tooltip the native console has the window show; empty while none shows.
+    virtual std::string consoleTooltip() const = 0;
     // The COMP header's label on a channel strip, as the strip shows it.
     virtual std::string stripCompLabel (int track) const = 0;
     // A compressor control on the face of a channel strip, a bus or the master,
@@ -528,8 +632,16 @@ public:
     // The insert picker list's scroll offset and the most it can scroll; zeros
     // when no picker is up.
     virtual std::array<int, 2> pickerScroll() const = 0;
-    // A raw wheel delta over the picker list, precise when smooth.
-    virtual bool wheelPicker (float delta, bool smooth) = 0;
+    // A wheel over the picker list in the units its window hands the view: one a
+    // notch on every platform, a twentieth for each point of a macOS trackpad.
+    virtual bool wheelPicker (float units) = 0;
+    // A control of the picker, as PluginPickerModel's controlArea names it, in the main
+    // window's pixels; empty while no picker shows it.
+    virtual std::vector<int> pickerPoint (const std::string& control) const = 0;
+    // What the picker's grouping button reads; empty while no picker is up.
+    virtual std::string pickerGrouping() const = 0;
+    // A strip's insert button in the main window's pixels; empty while it is not on screen.
+    virtual std::vector<int> insertPoint (int track) const = 0;
     virtual bool clickMasteringButton (const std::string& label) = 0;
     virtual bool clickMasteringTarget() = 0;
     virtual bool masteringPhasePointer (const std::string& control, float position, bool pressed, int modifiers = 0) = 0;
@@ -548,6 +660,10 @@ public:
     // How many the stage shows side by side in this build: four, three in a build
     // without the Dusk DSP, -1 in one without native panels.
     virtual int masteringPanelsExpected() const = 0;
+    // What the mastering stage does to its native panels on a press outside them
+    // or the window losing the keyboard: each closes a list left open. False while
+    // the stage is not up.
+    virtual bool closeMasteringPanelLists() = 0;
     // The narrowest main window width at which the stage shows every module side by
     // side rather than one at a time; 0 before the stage is built.
     virtual int masteringSideBySideWidth() const = 0;
@@ -558,11 +674,14 @@ public:
     virtual bool masteringPanelPointer (const std::string& panel, const std::string& control, float position,
                                         bool pressed, int modifiers = 0) = 0;
     virtual bool masteringPanelCapturesKeyboard (const std::string& panel) const = 0;
-    // Where clickMasteringTarget (true) or clickMasteringModulePicker (false) presses,
-    // in modalLayout's coordinates: x, y; empty while that picker is not shown.
-    virtual std::vector<int> masteringPickerPoint (bool target) const = 0;
+    // Where a press on a control of the MASTERING page lands, in modalLayout's
+    // coordinates: x, y; empty while the page does not show it. The controls are
+    // "load", "load-latest", "export", "rewind", "play", "stop", "reset-loudness",
+    // "target", "compact-picker" and "waveform".
+    virtual std::vector<int> masteringPagePoint (const std::string& control) const = 0;
     // Where that panel sits, shown or not, in modalLayout's coordinates: x, y,
     // width, height; empty for an unknown panel or a build without them.
+    // "mastering-page" is the page the panels sit on.
     virtual std::vector<int> masteringPanelArea (const std::string& panel) const = 0;
     // The multiband preset the picker shows: 0 for "Select preset...", n for the
     // n-th preset.
@@ -646,7 +765,7 @@ public:
     // The window as the display server holds it, read back into `ppm`: of a
     // Channel strip's input meter (its lower part, where a decay ends) or an
     // Aux lane's strip meter (below its -20 dB tick), how many pixels are lit,
-    // and the meter's height in interface units. Only noCapture means the
+    // and the meter's height in pixels. Only noCapture means the
     // platform cannot read a window back (anything but an X11 window on
     // Linux); notShown and captureFailed are failures wherever it can.
     struct MeterRest
@@ -660,6 +779,20 @@ public:
     virtual bool openMidiIo (int index) = 0;
     virtual bool clickMidiSelector (int index, int kind) = 0;
     virtual std::string midiSelectorText (int index, int kind) const = 0;
+    // The middle of the strip's I/O button ("button"), the left end of its open input
+    // settings' title ("title"), or a row's box by control name ("mode", "input",
+    // "input_r", "midi_port", "channel", "midi_out"), x then y in the main window's
+    // pixels; empty when it is not showing.
+    virtual std::vector<int> ioControlPoint (int index, const std::string& control) const = 0;
+    // A control of the strip's open hardware insert panel, by hwinsert::controlName,
+    // "title", or "focus" for the one the keyboard focus ring is on, with "@<fraction>"
+    // for a point at that fraction across it; as ioControlPoint.
+    virtual std::vector<int> hardwareInsertPoint (int index, const std::string& control) const = 0;
+    // A part of the strip's open freeze panel, by freeze::controlNamed or "focus" for its
+    // button while the focus ring is on it; as ioControlPoint.
+    virtual std::vector<int> freezePoint (int index, const std::string& control) const = 0;
+    // A press on the strip's PRINT, handled at once rather than on a later turn.
+    virtual void pressStripPrint (int index) = 0;
 
     virtual bool groupChipView (int index, std::string& text, int& master, bool& filled) = 0;
 
@@ -677,6 +810,8 @@ public:
     virtual int modalCount() const = 0;
     virtual std::string modalText() const = 0;
     virtual bool clickModalButton (const std::string& label) = 0;
+    // That button of the top modal in the main window's pixels; empty while there is none.
+    virtual std::vector<int> modalButtonPoint (const std::string& label) const = 0;
     virtual void openAbout() = 0;
     virtual bool shortcutsOpen() const = 0;
     // The open Keyboard Shortcuts panel's width and height, the row height it drew
@@ -738,8 +873,13 @@ public:
     virtual int panelKeyRepeat (const std::string& panel) const = 0;
     // Whether the display server stacks that panel's native window topmost at its own
     // centre: 1 when it does, 0 when another window covers it there, -1 when that
-    // panel has no window up, -2 when the platform cannot say.
+    // panel has no window up, -2 when the platform cannot say. "piano-roll",
+    // "virtual-keyboard" or the log tag of any other open native panel.
     virtual int panelTopmostAtCentre (const std::string& panel) const = 0;
+    // The dim the last frame of the open native panel with this log tag drew over
+    // itself for a surface its owner put over it: 0 for none, -1 when no such panel
+    // is open.
+    virtual float panelCoverDim (const std::string& panel) const = 0;
     virtual bool doubleClickAudioRegion (int track, int region) = 0;
     // Modifiers as pianoNotePointer takes them: 1 Shift, 2 Cmd/Ctrl.
     virtual bool clickAudioRegion (int track, int region, bool right = false, int modifiers = 0) = 0;
@@ -760,6 +900,9 @@ public:
     // double-clicked, with modifiers as pianoNotePointer takes them (1 Shift,
     // 2 Cmd/Ctrl, 4 right button). False when that row is not on screen.
     virtual bool clickTapeTrackName (int track, int clicks, int modifiers = 0) = 0;
+    // Where clickTapeTrackName clicks, x then y in the main window's pixels; empty
+    // when that row is not on screen.
+    virtual std::vector<int> tapeTrackNamePoint (int track) const = 0;
     // The track whose row the open name editor sits on; -1 when none is open.
     virtual int tapeNameEditorTrack() const = 0;
     virtual int tapeSelectedTrack() const = 0;
@@ -831,6 +974,8 @@ public:
     virtual bool mixdownRunning() const = 0;
     // Whether any modal's render is still running: bounce, mixdown, master export or freeze.
     virtual bool renderRunning() const = 0;
+    // The renders hostedRenders lists, a freeze whose panel has gone included.
+    virtual int hostedRenderCount() const = 0;
     virtual std::string statusMessage() const = 0;
     // The status bar's tooltip, the full path of the file a message names.
     virtual std::string statusTooltip() const = 0;
@@ -853,6 +998,16 @@ public:
     // launch values. What a scenario owns - its regions, its loaded plug-ins -
     // is left alone; launchStateDiff() names those instead.
     virtual void resetForScenario() = 0;
+
+    // The log tags of the native panels and DAF editors whose close is still in
+    // progress. Each keeps whatever it put over the window until its closed
+    // callback, so the runner waits for this to empty before the next case.
+    virtual std::vector<std::string> nativePanelsClosing() const = 0;
+
+    // The log tags of the shown native panels that have not yet drawn what they show
+    // now. Their controls are still where the last frame put them, so the runner waits
+    // for this to empty before the next case reads one.
+    virtual std::vector<std::string> nativePanelsBehind() const = 0;
 
     // What an autosave tick does to the session before it writes, under the
     // same guard.

@@ -488,11 +488,8 @@ protected:
 
         // A popup id is derived from the id stack of the window that is current when it is
         // opened, so both halves have to happen inside this window: the selftest runs before
-        // the console is begun and can only ask for a popup, never open one itself. Both
-        // requests are taken here rather than inside the conditions below, which would leave
-        // one of them set whenever the strip asks for the same popup on the same frame.
+        // the console is begun and can only request the insert menu.
         const bool insertMenuRequested = std::exchange (requestInsertMenu, false);
-        const bool ioModalRequested = std::exchange (requestIoModal, false);
 
         if (firstResult.openInsertMenu || insertMenuRequested
             || (options.demo == 2 && frames == 30))
@@ -510,7 +507,7 @@ protected:
             ImGui::EndPopup();
         }
 
-        if (firstResult.openIoModal || ioModalRequested
+        if (firstResult.openIoModal
             || (options.demo == 1 && frames == 30))
             ImGui::OpenPopup ("Channel input");
         ioModalUp = drawIoModal (w, h, scale);
@@ -545,68 +542,103 @@ private:
         auto note = [this] (const char* what, bool ok)
         { selftestLog.emplace_back (std::string (ok ? "pass  " : "FAIL  ") + what); };
 
-        // HF gain knob, centre of the first EQ band row's GAIN column.
-        const ImVec2 hfGain (6.0f * scale + (4.0f + 3.0f + 28.0f + (182.0f - 34.0f) / 6.0f) * scale,
-                             6.0f * scale + (4.0f + 6.0f + 20.0f + 2.0f + 18.0f + 3.0f + 18.0f
-                                             + 18.0f + 2.0f + 16.0f + 10.0f + 40.0f + 5.0f
-                                             + 10.0f + 13.0f) * scale);
+        namespace layout = duskspike::layout;
+        const float eqLeft = 6.0f + layout::kOuterInset + 3.0f;
+        const float eqWidth = layout::kStripWidth - 2.0f * (layout::kOuterInset + 3.0f);
+        const float eqTop = 6.0f + layout::kOuterInset + layout::kTopPad + layout::kNameH
+                            + 2.0f + layout::kIoButtonH + 3.0f + 2.0f * layout::kRowH + 2.0f;
+        const float hfY = eqTop + layout::kEqHeaderH + layout::kEqHpfRowH
+                          + layout::kFilterBandGap + layout::kColumnHeaderH
+                          + layout::kKnobSize * 0.5f;
+        const float columnWidth = (eqWidth - layout::kRowLabelW) / 3.0f;
+        const float shapeX = eqLeft + layout::kRowLabelW + 2.5f * columnWidth;
+        const ImVec2 hfGain ((eqLeft + layout::kRowLabelW + 0.5f * columnWidth) * scale,
+                             hfY * scale);
+        auto movePointer = [&io, scale] (float x, float y)
+        {
+            io.AddMousePosEvent (x * scale, y * scale);
+        };
 
         switch (selftestStep++)
         {
-            case 10: io.AddMousePosEvent (hfGain.x, hfGain.y); break;
-            case 12: selftestBefore = p.hfGainDb.load(); io.AddMouseButtonEvent (0, true); break;
-            case 14: io.AddMousePosEvent (hfGain.x, hfGain.y - 40.0f * scale); break;
-            case 16: io.AddMouseButtonEvent (0, false); break;
-            case 18: note ("knob drag changes value", p.hfGainDb.load() > selftestBefore + 0.5f);
+            case 1: note ("EQ outer bands start as shelves", ! p.hfBell.load() && ! p.lfBell.load()); break;
+            case 2: movePointer (shapeX, hfY); break;
+            case 4: io.AddMouseButtonEvent (0, true); break;
+            case 6: io.AddMouseButtonEvent (0, false); break;
+            case 8: note ("HF switches to Bell independently", p.hfBell.load() && ! p.lfBell.load()); break;
+
+            case 10: movePointer (shapeX, hfY + 3.0f * (layout::kEqBandRowH + layout::kEqBandGap)); break;
+            case 12: io.AddMouseButtonEvent (0, true); break;
+            case 14: io.AddMouseButtonEvent (0, false); break;
+            case 16: note ("LF switches to Bell independently", p.hfBell.load() && p.lfBell.load()); break;
+
+            case 18: movePointer (shapeX, hfY); break;
+            case 20: io.AddMouseButtonEvent (0, true); break;
+            case 22: io.AddMouseButtonEvent (0, false); break;
+            case 24: note ("HF can return to Shelf", ! p.hfBell.load() && p.lfBell.load()); break;
+
+            case 26: movePointer (eqLeft + eqWidth - 48.0f, eqTop + layout::kEqHeaderH * 0.5f); break;
+            case 28: io.AddMouseButtonEvent (0, true); break;
+            case 30: io.AddMouseButtonEvent (0, false); break;
+            case 32: note ("Digital radio selects the EQ mode",
+                           p.eqMode.load() == duskspike::StripParams::EqMode::Digital && p.lfBell.load()); break;
+
+            case 36: io.AddMousePosEvent (hfGain.x, hfGain.y); break;
+            case 38: selftestBefore = p.hfGainDb.load(); io.AddMouseButtonEvent (0, true); break;
+            case 40: io.AddMousePosEvent (hfGain.x, hfGain.y - 40.0f * scale); break;
+            case 42: io.AddMouseButtonEvent (0, false); break;
+            case 44: note ("knob drag changes value", p.hfGainDb.load() > selftestBefore + 0.5f);
                      note ("knob drag floats a value bubble", bubbleSeen); break;
 
-            case 22: io.AddMouseWheelEvent (0.0f, 3.0f); break;
-            case 24: note ("knob wheel changes value", p.hfGainDb.load() != selftestBefore); break;
+            case 48: io.AddMouseWheelEvent (0.0f, 3.0f); break;
+            case 50: note ("knob wheel changes value", p.hfGainDb.load() != selftestBefore); break;
 
-            case 28: io.AddMousePosEvent (hfGain.x, hfGain.y); break;
-            case 30: io.AddMouseButtonEvent (0, true); break;
-            case 31: io.AddMouseButtonEvent (0, false); break;
-            case 32: io.AddMouseButtonEvent (0, true); break;
-            case 33: io.AddMouseButtonEvent (0, false); break;
-            case 36: note ("knob double-click resets", std::fabs (p.hfGainDb.load()) < 0.01f); break;
+            case 54: io.AddMousePosEvent (hfGain.x, hfGain.y); break;
+            case 56: io.AddMouseButtonEvent (0, true); break;
+            case 57: io.AddMouseButtonEvent (0, false); break;
+            case 58: io.AddMouseButtonEvent (0, true); break;
+            case 59: io.AddMouseButtonEvent (0, false); break;
+            case 62: note ("knob double-click resets", std::fabs (p.hfGainDb.load()) < 0.01f); break;
 
-            case 40: io.AddKeyEvent (ImGuiKey_M, true); break;
-            case 41: io.AddKeyEvent (ImGuiKey_M, false); break;
-            case 44: note ("shell keyboard shortcut", p.mute.load()); break;
+            case 66: io.AddKeyEvent (ImGuiKey_M, true); break;
+            case 67: io.AddKeyEvent (ImGuiKey_M, false); break;
+            case 70: note ("shell keyboard shortcut", p.mute.load()); break;
 
-            case 48: views[0].setEditingName (true); break;
-            case 52: io.AddInputCharacter ('Z'); break;
-            case 54: note ("an open text field withholds the shortcut",
+            case 74: views[0].setEditingName (true); break;
+            case 78: io.AddInputCharacter ('Z'); break;
+            case 80: note ("an open text field withholds the shortcut",
                            ! shortcutsWereAvailable); break;
-            case 56: io.AddKeyEvent (ImGuiKey_Enter, true); break;
-            case 57: io.AddKeyEvent (ImGuiKey_Enter, false); break;
-            case 62: note ("text entry commits", ! views[0].isEditingName()
+            case 82: io.AddKeyEvent (ImGuiKey_Enter, true); break;
+            case 83: io.AddKeyEvent (ImGuiKey_Enter, false); break;
+            case 88: note ("text entry commits", ! views[0].isEditingName()
                                                  && p.name.find ('Z') != std::string::npos); break;
 
-            case 64: io.AddMousePosEvent (2.0f, 2.0f); io.AddMouseButtonEvent (0, false); break;
-            case 66: requestIoModal = true; break;
-            case 70: note ("modal is open", ioModalUp); break;
+            case 90: movePointer (eqLeft + eqWidth * 0.5f,
+                                  eqTop - 5.0f - 2.0f * layout::kRowH - layout::kIoButtonH * 0.5f); break;
+            case 92: io.AddMouseButtonEvent (0, true); break;
+            case 94: io.AddMouseButtonEvent (0, false); break;
+            case 96: note ("Recording input button opens its modal", ioModalUp); break;
             // What has to hold for an embedded modal: the strip underneath stops taking
             // the pointer while it is up.
-            case 72: io.AddMousePosEvent (hfGain.x, hfGain.y); break;
-            case 74: selftestBefore = p.hfGainDb.load(); io.AddMouseButtonEvent (0, true); break;
-            case 76: io.AddMousePosEvent (hfGain.x, hfGain.y - 40.0f * scale); break;
-            case 78: io.AddMouseButtonEvent (0, false); break;
-            case 80: note ("modal blocks the strip underneath",
+            case 98: io.AddMousePosEvent (hfGain.x, hfGain.y); break;
+            case 100: selftestBefore = p.hfGainDb.load(); io.AddMouseButtonEvent (0, true); break;
+            case 102: io.AddMousePosEvent (hfGain.x, hfGain.y - 40.0f * scale); break;
+            case 104: io.AddMouseButtonEvent (0, false); break;
+            case 106: note ("modal blocks the strip underneath",
                            std::fabs (p.hfGainDb.load() - selftestBefore) < 0.01f); break;
 
-            case 84: requestInsertMenu = true; break;
-            case 88: note ("context menu is open", insertMenuUp); break;
+            case 110: requestInsertMenu = true; break;
+            case 114: note ("context menu is open", insertMenuUp); break;
 
             // A key held while the window loses the focus must not stay down. The compositor
             // this runs under has no seat, so the focus change is delivered through the
             // framework's own callback rather than through a real one.
-            case 90: io.AddKeyEvent (ImGuiKey_M, true); break;
-            case 92: keyWasHeld = ImGui::IsKeyDown (ImGuiKey_M);
+            case 116: io.AddKeyEvent (ImGuiKey_M, true); break;
+            case 118: keyWasHeld = ImGui::IsKeyDown (ImGuiKey_M);
                      onFocusChanged (DGL::Widget::FocusEvent()); break;
-            case 94: note ("focus loss clears a held key",
+            case 120: note ("focus loss clears a held key",
                            keyWasHeld && ! ImGui::IsKeyDown (ImGuiKey_M)); break;
-            case 96: application.quit(); break;
+            case 122: application.quit(); break;
             default: break;
         }
     }
@@ -691,7 +723,7 @@ private:
     std::string renderer;
     std::string menuChoice;
     int modeIndex = 0, inputIndex = 0, inputRIndex = 1;
-    bool requestIoModal = false, requestInsertMenu = false;
+    bool requestInsertMenu = false;
     bool ioModalUp = false, insertMenuUp = false;
     bool pointerHidden = false;
     bool bubbleSeen = false;

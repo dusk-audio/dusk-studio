@@ -76,17 +76,63 @@ TEST_CASE ("the master tape pushes the session into the plug-in", "[tape][sessio
 {
     MasterTape tape;
     MasterBusParams params;
-    tape.prepare (48000.0, 256);
 
-    params.tape.inputGainDb.store (5.0f);
-    params.tape.headWidth.store (2);
-    params.tape.reproHfDb.store (-3.0f);
-    tape.pushParameters (params.tape);
+    SECTION ("the plug-in receives the session controls")
+    {
+        tape.prepare (48000.0, 256);
 
-    auto& plugin = tape.plugin();
-    REQUIRE_THAT (plugin.getParameterValue ((std::uint32_t) indexOf (tape, "inputGain")), WithinAbs (5.0, 1e-6));
-    REQUIRE_THAT (plugin.getParameterValue ((std::uint32_t) indexOf (tape, "headWidth")), WithinAbs (2.0, 1e-6));
-    REQUIRE_THAT (plugin.getParameterValue ((std::uint32_t) indexOf (tape, "reproHF")),   WithinAbs (-3.0, 1e-6));
+        params.tape.inputGainDb.store (5.0f);
+        params.tape.headWidth.store (2);
+        params.tape.reproHfDb.store (-3.0f);
+        tape.pushParameters (params.tape);
+
+        auto& plugin = tape.plugin();
+        REQUIRE_THAT (plugin.getParameterValue ((std::uint32_t) indexOf (tape, "inputGain")), WithinAbs (5.0, 1e-6));
+        REQUIRE_THAT (plugin.getParameterValue ((std::uint32_t) indexOf (tape, "headWidth")), WithinAbs (2.0, 1e-6));
+        REQUIRE_THAT (plugin.getParameterValue ((std::uint32_t) indexOf (tape, "reproHF")),   WithinAbs (-3.0, 1e-6));
+    }
+
+    SECTION ("the record VUs read the stereo inputs after linked input trim")
+    {
+        static constexpr int kBlock = 480;
+        static constexpr int kBlocks = 60;
+        static constexpr double kSineStep = 6.283185307179586 / 48.0;
+        std::vector<float> left (kBlock), right (kBlock);
+
+        params.tapeEnabled.store (true);
+        params.tape.inputGainDb.store (-12.0f);
+        params.tape.outputGainDb.store (12.0f);
+        params.tape.autoComp.store (true);
+        params.tape.wow.store (0.0f);
+        params.tape.flutter.store (0.0f);
+        params.tape.crosstalk.store (false);
+
+        for (int machine = 0; machine < 2; ++machine)
+        {
+            CAPTURE (machine);
+            params.tape.machine.store (machine);
+            tape.prepare (48000.0, kBlock);
+            tape.pushParameters (params.tape);
+
+            for (int block = 0; block < kBlocks; ++block)
+            {
+                for (std::size_t sample = 0; sample < left.size(); ++sample)
+                {
+                    left[sample] = (float) std::sin (kSineStep * (double) sample);
+                    right[sample] = 0.125f * left[sample];
+                }
+                tape.processInPlace (left.data(), right.data(), kBlock);
+            }
+
+            const auto recordVu = builtin::tapeMachineInputVu (tape.plugin());
+            const auto asVu = [] (float linear) { return 20.0 * std::log10 (linear) + 15.92; };
+            REQUIRE_THAT (asVu (recordVu[0]), WithinAbs (0.0, 0.08));
+            REQUIRE_THAT (asVu (recordVu[1]), WithinAbs (-18.06, 0.08));
+
+            const auto outIndex = (std::uint32_t) indexOf (tape, "vuR");
+            REQUIRE (tape.plugin().getParameterValue (outIndex) > 2.0f * recordVu[1]);
+        }
+    }
 }
 
 TEST_CASE ("the master tape's latency is the same on every signal path", "[tape][session]")

@@ -5,10 +5,19 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.17.0] - 2026-12-02
+## [0.18.0] - Unreleased
 
 ### Added
 
+- **Compressor sidechain.** Click the **SC** badge at the top right of a
+  channel or bus compressor, click **SIDECHAIN** in the compressor's editor,
+  or right-click its **COMP** header and choose **Sidechain**. The list names
+  each track, such as **6: Drumloop**. A track feeds the detector after its
+  insert, EQ and compressor, so it can drive another compressor while muted
+  and its fader moves leave the sidechain level alone. Choices that would
+  create a loop are unavailable. The badge turns red with the source track's
+  number, the editor's button turns red and names the track, and
+  **SC Listen** plays what the engaged compressor hears.
 - **Playing the piano roll keyboard.** Clicking a key on the keyboard at the
   left of the piano roll plays it on the region's track, at velocity 100 and
   on the channel the status bar shows. Holding the button sustains the note,
@@ -51,28 +60,16 @@ canonical source.
   `midi/` folder. The one chosen is saved as `session.json` at once, and a
   backup that fails too offers the next older one. A session saved by a
   newer Dusk Studio raises its own alert. Before, a failed open only showed
-  "Load failed" in the status bar.
+  "Load failed" in the status bar. A folder opened from the command line or
+  a file manager that holds a session's files but no `session.json` opens
+  into this alert. Any other folder without a `session.json` is still
+  ignored.
 - **Stalled plug-in count.** The DSP readout ends in `STALL n` when a plug-in
   that stopped responding held a block up for seconds: one that kept a
   Multicore DSP thread busy for more than 2 seconds, or one the audio thread
   was still running after about 3 seconds. A terminal line says which. The
   count turns the readout amber, and the double-click that resets the other
   counters resets it.
-- **The multiband compressor's panel.** On the MASTERING page every control of
-  the multiband compressor is on the page, with nothing to open. A band
-  display from 20 Hz to 20 kHz shows each band's stretch in its colour, its
-  gain reduction on a 0 to -20 dB scale and the three crossovers, which drag
-  sideways and sit where the compressor plays them. Below it the four bands
-  sit side by side, each with **ON**, **S** and **BYP** and its **THRESH**,
-  **RATIO**, **ATTACK**, **RELEASE** and **MAKEUP** dials, and **MIX**,
-  **OUTPUT** and **AUTO MAKEUP** run along the bottom. The last two bands
-  that are on stay on, and switching a band off clears its solo. **S** is
-  unavailable on a band that does not play. A double-click resets a dial or
-  a crossover, and Cmd-click on macOS or Ctrl-click elsewhere types a value.
-  Only the **MULTIBAND COMP** header engages the compressor. The **PRESET**
-  picker sits under the header, and its list opens inside the panel with
-  every preset showing. Picking the name it shows applies that preset again,
-  and it reads **Select preset...** again once another session opens.
 - **PHASE switches off.** The **PHASE** header's status light is a switch,
   on by default and saved with the session. Off, nothing is analysed, the
   readings blank and **Mono** is released and greyed out; held minima and
@@ -86,15 +83,42 @@ canonical source.
 
 ### Changed
 
+- **The MASTERING page draws in DAF.** The waveform, transport, loudness
+  readouts, target picker and export menu use the same UI framework as the
+  processing panels. Lists stay over the panels and close together when a
+  press lands outside them.
+- **The console draws in DAF.** The channel, bus and master strips are one
+  DAF view, and the old console is gone. Opto, FET and VCA have their own
+  faces, and buses and the master show the Bus face. The console scrolls
+  horizontally when the strips need more room and exposes its controls to
+  screen readers through AccessKit. Resting the pointer on a control shows a
+  tooltip that says what it does. If its window cannot open, Dusk Studio
+  says so once with **Console unavailable** and tries again when you resize
+  the window. Building the app now needs DAF and the native UI.
+- **VST3 uses Dusk Studio's own host.** Opening an older session migrates VST3
+  inserts and their saved component and controller state, on tracks and on
+  AUX lanes. **Browse file...** opens VST3 plug-ins in the same host. A slot
+  whose saved state cannot be read opens offline with its reference and state
+  available for the next save. Controller-only state written by 0.18 is
+  readable starting in 0.18.
+- **Channel and master EQ.** Channel strips offer the Clean EQ type and
+  open the corresponding Multi-Q 2 editor, which switches between **CLEAN**
+  and **BRIT** with the two buttons at its top left. The master program EQ uses
+  Multi-Q 2's Tube core and opens its Tube editor. With **Effect
+  Oversampling** at 1x or 2x it delays the master by 69 samples at 44.1 and
+  48 kHz, engaged or bypassed.
+- **File > New from template starts a new session.** It asks to save
+  unsaved changes, then for a folder, and creates the session there with the
+  template's tracks, the way **New** in the Startup dialog does. The session
+  you had open is left alone.
 - **Every compressor is Multi-Comp 2.** The channel, bus, master and
   mastering compressors run Dusk Audio's Multi-Comp 2 plug-in, compiled
   in, so a setting sounds as it does in the plug-in. A channel strip offers
   its Opto, FET and VCA modes, the buses and the master its Bus mode, and
   the mastering chain its Multiband mode. **COMP** on a strip, a bus or the
   master opens the plug-in's own editor, which replaces Dusk Studio's old
-  compressor panels. The mastering page's multiband compressor keeps every
-  control on the page in a panel of its own. The strip
-  faces keep the controls that fit: the threshold handle moves Opto's peak
+  compressor panels. The strip faces keep the controls that fit: the
+  threshold handle moves Opto's peak
   reduction, FET's input or VCA's threshold, and the knobs are the mode's
   own, with the plug-in's ranges, readouts and defaults. On a bus and the
   master only the threshold engages the compressor. VCA attack, release,
@@ -102,6 +126,21 @@ canonical source.
   negative make-up on the buses and the master, which runs from 0 to 20 dB.
   The plug-in's settings drawer is not offered, so its settings stay at the
   plug-in's defaults.
+- **The multiband compressor's panel.** On the MASTERING page the multiband
+  compressor has a panel of its own in place of the plug-in's. A band
+  display from 20 Hz to 20 kHz shows each band's stretch in its colour, its
+  gain reduction on a 0 to -20 dB scale and the three crossovers, which drag
+  sideways and sit where the compressor plays them. Below it the four bands
+  sit side by side, each with **ON**, **S** and **BYP** and its **THRESH**,
+  **RATIO**, **ATTACK**, **RELEASE** and **MAKEUP** dials, and **MIX**,
+  **OUTPUT** and **AUTO MAKEUP** run along the bottom. The last two bands
+  that are on stay on, and switching a band off clears its solo. **S** is
+  unavailable on a band that does not play. A double-click resets a dial or
+  a crossover, and Cmd-click on macOS or Ctrl-click elsewhere types a value.
+  Only the **MULTIBAND COMP** header engages the compressor. The **PRESET**
+  picker sits under the header, and its list opens inside the panel with
+  every preset showing. Picking the name it shows applies that preset again,
+  and it reads **Select preset...** again once another session opens.
 - **Compressors run at the plug-in's own 2x, and cost more.** Every
   compressor runs Multi-Comp 2's own 2x oversampling, whatever **Effect
   Oversampling** is set to, because that is where its sound was matched to
@@ -115,15 +154,16 @@ canonical source.
   stay lined up, and drop it once the transport is stopped with all of them
   off. Switching a compressor in or out while playing never moves the
   timing. Bounces and freezes trim the delay out.
-- **Session format 12.** Sessions store Multi-Comp 2's settings for every
+- **Session format 14.** Sessions store Multi-Comp 2's settings for every
   compressor, the mastering multiband's band settings included, which were
-  lost when a session was reopened before. Sessions from earlier versions
-  open with their compressor settings converted to Multi-Comp 2's controls.
-  The conversion keeps the settings as closely as the new controls allow
-  rather than matching the old sound, so an older mix can sound slightly
-  different. A channel EQ band's saved frequency is its knob's marking,
-  where it was the frequency the band played. Dusk Studio 0.16 cannot open
-  a session saved by 0.17.
+  lost when a session was reopened before, along with the channel EQ's
+  Clean controls and shelf or bell switches and the master EQ's midrange.
+  Sessions from earlier versions open with their compressor settings
+  converted to Multi-Comp 2's controls. The conversion keeps the settings as
+  closely as the new controls allow rather than matching the old sound, so
+  an older mix can sound slightly different. A channel EQ band's saved
+  frequency is its knob's marking, where it was the frequency the band
+  played. Dusk Studio 0.16 cannot open a session saved by 0.18.
 - **Strip EQ knobs as on 4K EQ 2.** The channel EQ's band frequency and Q
   knobs, on the strip and in the editor, travel as 4K EQ 2's do: they pass
   through the settings the console was measured at, one at every twentieth
@@ -140,8 +180,7 @@ canonical source.
   its knob when no marking reaches that far.
 - **Built-in units at their plug-ins' newest versions.** DuskVerb 2, Tape
   Echo 2, Tape Machine 2 and Sunset now build from DuskVerb 2 1.1.0, Tape
-  Echo 2 1.1.0, Tape Machine 2 1.0.13 with the fixes made for its next
-  release, and Sunset Circuits 1.1.0. DuskVerb 2
+  Echo 2 1.1.0, Tape Machine 2 1.0.14 and Sunset Circuits 1.1.0. DuskVerb 2
   gains nine engines, **Nonlinear**, **Room**, **Chamber II**, **Vintage
   Plate II**, **Hall II**, **Compact Plate**, **Studio Plate**, **Modulated
   Hall** and **Auditorium**, four Nonlinear presets, 21 factory programs in
@@ -170,13 +209,16 @@ canonical source.
   destination covers the plug-in's longer list of choices, so a controller
   value that picked one engine or destination in 0.16 can pick another:
   re-learn or re-map such a binding.
-- **Plug-in and DAF pins checked against what has been released.** A build
-  from a git checkout on Linux or macOS warns, when it configures and every
-  time it builds the app or the tests, if
-  `DONOR_REV` lacks the newest release tag of a plug-in built into Dusk Studio
-  or `DAF_REV` is behind DAF `main`, and names what is missing. The release
-  workflow runs the same check, `scripts/check-pins.sh`, and stops on a pin
-  that is behind. `-DDUSKSTUDIO_PIN_CHECK=OFF` turns the warning off.
+- **Plug-in and DAF pins.** CI and release builds take DAF from the commit
+  in the new `DAF_REV` file instead of the tip of DAF `main`, so a DAF merge
+  no longer changes what Dusk Studio builds. A build from a git checkout on
+  Linux or macOS warns, when it configures and every time it builds the app
+  or the tests, if `DONOR_REV` lacks the newest release tag of a plug-in
+  built into Dusk Studio or `DAF_REV` is behind DAF `main`, and names what is
+  missing. Configure also warns when the local DAF checkout is at another
+  commit. The release workflow runs the same check, `scripts/check-pins.sh`,
+  and stops on a pin that is behind. `-DDUSKSTUDIO_PIN_CHECK=OFF` turns the
+  warning off.
 - **Folders that hold a session's files.** Save As and **New** refuse a
   folder that holds a `session.json`, an autosave, notes, a `midi/` or a
   `backups/` folder, where before only a `session.json` counted, and a new
@@ -184,10 +226,6 @@ canonical source.
   already did one with a session, an autosave or notes. The first save of a
   session you had never saved moves its MIDI recovery files out of its
   `Untitled` folder.
-- **Folders opened from the command line or a file manager.** A folder that
-  holds a session's files but no `session.json` opens into the **Session
-  won't open** alert, which offers its autosave and backups. Any other folder
-  without a `session.json` is still ignored.
 - **Times in Recover from autosave?** The autosave's and the saved session's
   times are shown in local time to the minute, as in `2026-11-08 14:30`, as
   the **Session won't open** alert shows them.
@@ -227,19 +265,16 @@ canonical source.
   until it is shown again, and Dusk Studio's own timers run from one shared
   tick. The mini timeline rereads the regions twice a second, at once when a
   region is added or removed or a marker changes.
-- **Native panels draw only when something changes.** The mini timeline, the
-  mastering EQ, compressor, limiter and phase panels, the piano roll, the
-  virtual keyboard and the startup window draw when the pointer moves over
-  them, on a click, a key or a window resize, and when what they show
-  changes: the playhead, a marker, a region, a parameter, a meter, the
-  spectrum or the startup window's update banner. Otherwise they draw four
-  times a second. Before, every native panel drew 60 frames a second, so the
+- **Native panels and editors draw only when something changes.** The mini
+  timeline, the MASTERING page and its panels, the piano roll, the virtual
+  keyboard, the startup window, the audio editor, the audio settings, the
+  SFZ Manager, the aux lane's built-in unit panel and the editors of every
+  built-in plug-in draw when the pointer moves over them, on a click, a key
+  or a window resize, and when what they show changes. Otherwise they draw
+  four times a second. Before, every one drew 60 frames a second, so the
   mini timeline kept the main window rendering with the transport stopped,
   and the startup window left open took over half a CPU core on a software
-  renderer, where it now takes about a twentieth. The audio editor, the
-  audio settings, the SFZ library, the compressor editors on the strips,
-  buses and master, the built-in unit editors on the strips and the aux
-  lane's built-in unit panel still draw every frame.
+  renderer, where it now takes about a twentieth.
 - **One green for "in".** A lit status light or switch said "in" in a
   different colour on each section: gold on a strip's compressor, powder
   blue on a bus's and the master's, tan on the tape, violet on the compact
@@ -247,9 +282,9 @@ canonical source.
   header lights the same green, on the console and on the MASTERING page,
   where PHASE keeps its amber while it waits for a reading. The EQ editors'
   on/off switches and the MASTERING page's **AUTO MAKEUP** light it too, and
-  in Multi-Comp 2's editor **AUTO MAKEUP** lights green where it lit red
-  beside **BYPASS**, which stays red. **IN** and **PRINT** light that green,
-  where they lit cyan and gold; **ARM** keeps record red. Off, the three
+  in Multi-Comp 2's editor **AUTO MAKEUP** lights green and **BYPASS** red.
+  **IN** and **PRINT** light that green, where they lit cyan and gold;
+  **ARM** keeps record red. Off, the three
   read the same grey, where **ARM**'s red label looked armed. The EQ's **E**
   / **G** chip, a choice and not a switch, loses its brown fill. An insert's
   light stays dark on a hardware insert patched to no channel, where it lit
@@ -257,42 +292,50 @@ canonical source.
   pill they drew inside their section's own box. At the eight-strip width
   the Opto and VCA controls sit in the middle of the compressor section,
   where they sat at its top.
+- **The channel EQ panel.** Its bands read **Low**, **Lo Mid**, **Hi Mid**
+  and **High** in red, amber, green and cyan, shortened to **LF**, **LM**,
+  **HM** and **HF** when space is tight, with larger readouts. The response
+  graph starts open wherever the strip has room; the curve button in the EQ
+  header hides it.
+- **Section names line up.** The EQ, COMP and AUX headers of a strip, and
+  TAPE on the master, start their names at one point just right of the
+  status light, in the regular and compact views. A compact compressor with
+  a sidechain set keeps its OPTO, FET, VCA or COMP name readable beside the
+  **SC** badge.
+- **The master's tape controls open from the start.** **SWISS** and
+  **AMERICAN** sit in a row directly under the **TAPE** header, as the EQ
+  type sits under a track's EQ header, and stay there when **-** folds the
+  rest of the controls away. Compact mode is unchanged.
 - **DSP readout colours.** The readout turns red only for a backend xrun, a
   stream disruption the audio backend reported. An engine overrun on its own,
   load above 85% or a realtime warning turns it amber, since device buffering
   can absorb a late block.
-- **DAF pinned.** CI and release builds take DAF from the commit in the new
-  `DAF_REV` file instead of the tip of DAF `main`, so a DAF merge no longer
-  changes what Dusk Studio builds. Configure warns when the local DAF
-  checkout is at another commit.
 
 ### Fixed
 
+- **LV2 temporary folders after a crash.** A Dusk Studio or plug-in host
+  process that was killed or crashed left its LV2 specification folder in
+  the temporary folder. The next launch removes such folders. A folder
+  another running copy still holds, or one with no record, is left alone.
 - **A damaged session from an earlier version no longer crashes on opening.**
   A `session.json` saved by an earlier version, holding a value nested
   hundreds of thousands of levels deep inside a track, as only a damaged or
   hand-made file does, could run Dusk Studio out of stack while the session
   was converted. The track, bus or aux lane holding it now opens at its
   defaults, as it already did in a session saved in the current format.
-- **Auto makeup gives back heavy compression.** A compressor's **AUTO
-  MAKEUP** now makes up as much as 24 dB. It stopped at 12 dB, so a track,
-  bus or master compressed by more than that came out quieter than it went
-  in, by everything past 12 dB. It also reaches its level within a second
-  of playback starting, where it took 10 seconds and more under heavy
-  compression, so a bounce no longer fades in.
 - **A drop-down on the MASTERING page leaves every module up.** The loudness
   target list took the limiter and Phase off the screen while it was open,
   and in a compact window the module picker's list took the shown module off,
-  though each list covered only a sliver of them. Both lists now open above
-  their picker, or over it, where a list below it would lie over a module.
+  though each list covered only a sliver of them. The page's lists now draw
+  over the modules, which stay drawn and dim under them. Elsewhere, a list
+  that would lie over a native panel or an open plug-in editor, such as on an
+  aux lane panel, the MIXING page's mini timeline or a plug-in editor, opens
+  above its picker, or over it, where a list below it would lie over one.
   Over its picker a list puts the current choice on the picker, so a second
-  click there keeps that choice. The rule holds for every drop-down in the
-  app whose list would lie over a native panel or an open plug-in editor:
-  an aux lane panel, the MIXING page's mini timeline or a plug-in editor.
-  A list left open in the multiband, limiter or Phase panel now closes at a
-  click anywhere else on the page. It used to keep the keyboard, so
-  **Space** did nothing and Down and Return could pick an entry out of
-  sight.
+  click there keeps that choice. A list left open in the multiband, limiter
+  or Phase panel now closes at a click anywhere else on the page. It used to
+  keep the keyboard, so **Space** did nothing and Down and Return could pick
+  an entry out of sight.
 - **Editors left over another stage.** **Cmd/Ctrl+1** to **4** with the
   master's tape editor, a channel strip's DuskVerb 2, Tape Echo 2 or Sunset
   editor, or the piano roll open changed the stage and left the editor and
@@ -321,19 +364,19 @@ canonical source.
   went straight to the master instead of through the bus, uncompressed by the
   bus compressor: 7 dB over the settled level on a bus compressed by 16 dB. It
   now fades back in through its bus alone.
-- **Mastering multiband compressor on the audio thread** (#1045). It
-  allocated memory in every block it processed, which the audio thread must
-  never do. Multi-Comp 2, which replaces it, does not.
+- **Mastering multiband compressor on the audio thread.** It allocated
+  memory in every block it processed, which the audio thread must never do.
+  Multi-Comp 2, which replaces it, does not.
 - **Recording after a device stop.** Opening another session before the
   stopped device's recording cleanup runs now commits the take to its
   original session, including its MIDI recovery files.
-- **MIDI notes at playback and Stop.** Starting playback inside a region sounds
-  its held notes immediately. Standard VST3 hosting sends explicit note-offs
-  at Stop, including through the sandbox, and VST3 note tracking survives an
-  audio-device reinitialization so Stop can still release the held keys.
-- **Sustain at a loop boundary.** Even with a one-sample audio block, a pedal
-  lifted and restored at a loop boundary stays up long enough to release the
-  previous pass's notes.
+- **MIDI notes at playback and Stop.** Starting playback inside a region
+  sounds its held notes at once. VST3 note tracking survives an audio-device
+  restart, so Stop still releases the held keys.
+- **Sustain at a loop boundary.** A sustain pedal the regions hold across the
+  loop start is lifted at the wrap long enough to release the previous
+  pass's notes, even with a one-sample audio block. Before, a VST3 synth
+  could see the pedal stay down, and the notes piled up from pass to pass.
 - **VST3 synth notes at Stop, and held keys at a loop wrap.** Stop gives each
   note a MIDI region was playing its own note-off before all notes off, so an
   instrument that ignores all notes off, as some VST3 synths do, still stops.
@@ -371,36 +414,28 @@ canonical source.
   crossfade ends.
 - **Dense MIDI into a plug-in.** A block with very many MIDI messages at one
   position, as a stuck controller or a burst at a loop boundary can send, was
-  copied one message at a time into the buffer of a sandboxed plug-in or of
-  one on the standard VST3 host. At 2,048 messages that took over 4 ms, more
-  than a whole 64-sample block at 48 kHz, and now takes about 0.02 ms.
+  copied one message at a time into a sandboxed plug-in's buffer. At 2,048
+  messages that took over 4 ms, more than a whole 64-sample block at 48 kHz,
+  and now takes about 0.02 ms.
 - **PipeWire graphs that change block size or rate.** When another
   application or a PipeWire setting moved the graph to a longer block, Dusk
   Studio went silent with the playhead frozen until the device was reopened,
   and a change of rate went unnoticed. It now keeps playing through a longer
-  block and takes the new size once nothing plays or records. A new rate
+  block and takes the new size once nothing plays or records. Notes played
+  in from a MIDI keyboard and MIDI sent to other gear keep their timing to
+  the sample through such a block, and no note is left hanging. A new rate
   stops the transport, restarts the engine at that rate and raises the
   **Sample rate changed** alert. On opening, it runs at the rate the graph
   really has.
-- **Block size picked on PipeWire.** With the PipeWire graph held at another
-  block size, the block size you picked in the audio settings was not saved:
-  the graph's was, and the next launch asked for that. The rate and block
-  size you pick are now what is saved, even when the graph runs at others.
-  Opening a session updates the saved rate only if PipeWire adopts the session's rate.
-- **Saved rate and block size in the audio settings.** With the PipeWire
-  graph held at another rate or block size, the **Sample rate** and **Buffer
-  size** lists showed the running one as if you had picked it. They keep
-  showing the saved one and name the running one beside it, as in **48000 Hz
-  (saved; now running 44100 Hz)**; picking the running one saves it. **Run
-  Self-Test...** puts back the rate and block size you chose.
-- **Live MIDI on a longer PipeWire block.** While a PipeWire graph ran a
-  longer block than the one Dusk Studio started with, notes played in from a
-  MIDI keyboard all landed at the start of the graph's block, and MIDI sent
-  to other gear went out early, by about 32 ms for a 512-sample stream on a
-  graph forced to 2048 samples at 48 kHz. Both keep their timing to the
-  sample. A note-off waiting for the rest of such a block is still sent when
-  that rest never runs, and a release is kept when the output buffer is
-  full, so neither leaves a note hanging.
+- **Rate and block size picked on PipeWire.** With the PipeWire graph held
+  at another block size, the block size you picked in the audio settings was
+  not saved: the graph's was, and the next launch asked for that. The rate
+  and block size you pick are now what is saved, even when the graph runs at
+  others. The **Sample rate** and **Buffer size** lists show the saved one
+  and name the running one beside it, as in **48000 Hz (saved; now running
+  44100 Hz)**; picking the running one saves it. **Run Self-Test...** puts
+  back the rate and block size you chose. Opening a session updates the
+  saved rate only if PipeWire adopts the session's rate.
 - **A muted track's fade back in.** A muted or soloed-out track whose chain
   keeps running, as on an armed track with **PRINT** on or a MIDI track with
   an instrument, never finished its 20 ms fade to zero, so it faded back in
@@ -464,10 +499,10 @@ canonical source.
   into its own input. The lists now leave them out, and Dusk Studio opening or
   closing its own ports no longer rebuilds them. Another copy of Dusk Studio
   running at the same time is still listed.
-- **Names in other scripts.** The audio editor, piano roll, compressor
-  editor and Startup dialog drew "?" for characters outside Western European
-  Latin, such as Greek or Cyrillic, in track, region, take and session
-  names. Those names now use the font of the fields they are typed in.
+- **Names in other scripts.** The audio editor, piano roll and Startup
+  dialog drew "?" for characters outside Western European Latin, such as
+  Greek or Cyrillic, in track, region, take and session names. Those names
+  now use the font of the fields they are typed in.
 - **Chinese, Japanese and Korean text.** Native panels use installed system
   fonts for Han, kana and Hangul in names, paths and SFZ descriptions. Glyphs
   load as they appear, with a bounded cache per panel; Latin text keeps its
@@ -475,10 +510,9 @@ canonical source.
   replacement mark.
 - **Hebrew and Arabic names.** Native panels drew Hebrew and Arabic left to
   right, with Arabic letters unjoined. Names in the Startup dialog, audio
-  editor, piano roll, compressor editor, mini timeline strip and SFZ Manager
-  now read right to left, with Arabic letters joined, and a name cut to fit
-  keeps its first letters. Text fields and the Notepad keep the order you
-  typed.
+  editor, piano roll, mini timeline strip and SFZ Manager now read right to
+  left, with Arabic letters joined, and a name cut to fit keeps its first
+  letters. Text fields and the Notepad keep the order you typed.
 - **Manual figures.** `docs/capture-screenshots.sh` waits for each native
   panel's frame instead of closing the panel after a fixed delay, so the
   piano roll and audio editor figures are written again on a slow or loaded

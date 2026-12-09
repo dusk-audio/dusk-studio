@@ -1,5 +1,6 @@
 #include "ImportTargetPicker.h"
 #include "DuskAlerts.h"
+#include "../foundation/Text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,11 +45,12 @@ int regionsOn (const Track& t)
     return (int) t.regions.size() + (int) t.midiRegions.current().size();
 }
 
-juce::String trackDisplayName (const Track& t, int idx)
+std::string trackDisplayName (const Track& t, int idx)
 {
-    const auto raw = t.name.trim();
-    if (raw.isEmpty() || raw == juce::String (idx + 1))
-        return juce::String ("Trk ") + juce::String (idx + 1);
+    const auto raw = dusk::text::trim (t.name);
+    const auto number = std::to_string (idx + 1);
+    if (raw.empty() || raw == number)
+        return "Trk " + number;
     return raw;
 }
 
@@ -111,7 +113,7 @@ struct ImportTargetPicker::Row final : public juce::Component
 
         // Colour swatch on the left.
         auto swatch = bounds.removeFromLeft (5.0f).reduced (0.5f, 5.0f);
-        g.setColour (colour.withAlpha (muted ? 0.5f : 1.0f));
+        g.setColour (juce::Colour (colour).withAlpha (muted ? 0.5f : 1.0f));
         g.fillRoundedRectangle (swatch, 1.5f);
 
         auto body = bounds.reduced (8.0f, 4.0f);
@@ -168,7 +170,7 @@ struct ImportTargetPicker::Row final : public juce::Component
     int trackIndex = 0;
     Bucket bucket = Bucket::SwitchOccupied;
     bool recommended = false;
-    juce::Colour colour;
+    std::uint32_t colour = 0;
     juce::String displayName;
     juce::String badgeText;
     juce::String occupancy;

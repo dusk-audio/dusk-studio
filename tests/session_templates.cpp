@@ -30,7 +30,7 @@ TEST_CASE ("applying a template names every track", "[session][templates]")
         applyTemplate (session, (SessionTemplate) i);
 
         for (int t = 0; t < Session::kNumTracks; ++t)
-            CHECK_FALSE (session.track (t).name.isEmpty());
+            CHECK_FALSE (session.track (t).name.empty());
     }
 }
 

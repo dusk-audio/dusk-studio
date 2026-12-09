@@ -5,7 +5,7 @@
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../session/ParamEditAction.h"
 #include "../../../session/SessionSerializer.h"
-#include "../../HardwareInsertEditor.h"
+#include "../../HardwareInsertModel.h"
 
 #include <array>
 #include <chrono>
@@ -496,7 +496,7 @@ std::optional<ScenarioResult> startSandboxedRelayout (
 
     auto state = std::make_shared<SandboxState>();
     const bool oopWasEnabled = manager.isOopEnabled();
-    oopstub::useStub (manager, *childBinary, "--ipc-host");
+    oopstub::useStub (ctx, manager, *childBinary, "--ipc-host");
     keepCarriedInsert (ctx, ctx.session().track (kStripIndex));
     ctx.cleanup ([&ctx, &host, strip, &slot, oopWasEnabled]
     {
@@ -655,7 +655,7 @@ std::optional<ScenarioResult> runOopEditorFailureNoStrand (GuiHost& host, Scenar
     // The one stub mode that answers the load and then hands back a reply the
     // editor RPC cannot read, which is the failure this covers.
     const bool oopWasEnabled = manager.isOopEnabled();
-    oopstub::useStub (manager, *childBinary, "--ipc-load-reply-stub");
+    oopstub::useStub (ctx, manager, *childBinary, "--ipc-load-reply-stub");
     keepCarriedInsert (ctx, ctx.session().track (kStripIndex));
     ctx.cleanup ([&ctx, &slot, oopWasEnabled] { restoreInProcessHosting (ctx, slot, oopWasEnabled); });
 
@@ -807,12 +807,13 @@ std::optional<ScenarioResult> runSlotHealthLabels (GuiHost& host, ScenarioContex
     if (slot.isLoaded() || auxSlot.isLoaded())
         return ScenarioResult::skip ("requires an empty channel insert and aux slot");
 
+    ctx.cleanup (host.preserveKeyboardFocus());
     auto* strip = readyStrip (host, ctx);
     if (strip == nullptr)
         return ScenarioResult::skip ("the console has no strip to drive");
 
     const bool oopWasEnabled = manager.isOopEnabled();
-    oopstub::useStub (manager, *childBinary, "--ipc-load-reply-stub");
+    oopstub::useStub (ctx, manager, *childBinary, "--ipc-load-reply-stub");
     keepCarriedInsert (ctx, ctx.session().track (kStripIndex));
     keepCarriedInsert (ctx, ctx.session().auxLane (kAuxLane), kAuxSlot);
     ctx.cleanup ([&ctx, &host, &slot, &auxSlot, oopWasEnabled]
@@ -887,6 +888,13 @@ std::optional<ScenarioResult> runSlotHealthLabels (GuiHost& host, ScenarioContex
 }
 #endif
 
+bool builtinInsertReady (GuiHost& host, std::uint64_t afterFrame = 0)
+{
+    const auto frame = host.panelFrames ("console");
+    return (! frame || (*frame > afterFrame && *frame >= 2)) && host.consoleCover() <= 0.0f
+        && ! host.insertPoint (0).empty();
+}
+
 // Sunset's editor follows a MIDI program change by replaying the preset into
 // the unit. A new editor is built on every open, and one that replays the
 // change it found already applied wipes every edit made since.
@@ -911,6 +919,7 @@ std::optional<ScenarioResult> runSunsetReopenKeepsEdit (GuiHost& host, ScenarioC
         || strip.isNativeLv2Loaded() || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
         || strip.isNativeMultisampleLoaded() || strip.builtinReloadFailed())
         return ScenarioResult::skip ("requires an empty first insert");
+    ctx.cleanup (host.preserveKeyboardFocus());
     ctx.keep (track.mode);
     ctx.keep (track.midiInputIndex);
     ctx.keep (track.midiChannel);
@@ -953,6 +962,7 @@ std::optional<ScenarioResult> runSunsetReopenKeepsEdit (GuiHost& host, ScenarioC
         return ScenarioResult::fail ("Sunset did not take a filterCutoff of " + std::to_string (kUnpresetCutoffHz) + " Hz");
     auto preset = std::make_shared<float> (0.0f);
     auto edited = std::make_shared<float> (0.0f);
+    const auto previousFrame = host.panelFrames ("console").value_or (0);
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 100, [&engine]
     {
@@ -961,10 +971,12 @@ std::optional<ScenarioResult> runSunsetReopenKeepsEdit (GuiHost& host, ScenarioC
         midi.addEvent (program, 2, 0);
         engine.stageTestMidiInjection (0, std::move (midi));
     } });
+    steps->push_back ({ 0, [] {}, [cutoffHz] { return std::abs (cutoffHz() - kUnpresetCutoffHz) >= 1.0f; },
+                       "the program change did not load preset 5" });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); },
-                       [cutoffHz] { return std::abs (cutoffHz() - kUnpresetCutoffHz) >= 1.0f; },
-                       "the program change did not load preset 5" });
+                       [&host, previousFrame] { return builtinInsertReady (host, previousFrame); },
+                       "Sunset's insert was not drawn in Mixing", {}, kSettleBoundMs });
     steps->push_back ({ 500, [&host, &ctx, cutoffHz, preset, edited]
     {
         *preset = cutoffHz();
@@ -981,7 +993,8 @@ std::optional<ScenarioResult> runSunsetReopenKeepsEdit (GuiHost& host, ScenarioC
     } });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickInsert (0, false), "insert button unavailable for the reopen"); },
-                       [editorUp] { return ! editorUp(); }, "the editor did not close" });
+                       [&host, editorUp] { return ! editorUp() && builtinInsertReady (host); },
+                       "the editor did not close and expose the insert", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, editorUp, "the editor did not reopen" });
     steps->push_back ({ 1000, [&ctx, cutoffHz, edited]
     {
@@ -1020,6 +1033,7 @@ std::optional<ScenarioResult> runBuiltinEditorDismiss (GuiHost& host, ScenarioCo
         || strip.isNativeLv2Loaded() || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
         || strip.isNativeMultisampleLoaded() || strip.builtinReloadFailed())
         return ScenarioResult::skip ("requires an empty first insert");
+    ctx.cleanup (host.preserveKeyboardFocus());
     keepCarriedInsert (ctx, ctx.session().track (0));
     const auto mode = strip.insertMode.load();
     const auto stage = engine.getStage();
@@ -1046,12 +1060,16 @@ std::optional<ScenarioResult> runBuiltinEditorDismiss (GuiHost& host, ScenarioCo
 
     const auto editorUp = [&host] { auto* s = host.strip (0); return s != nullptr && s->hasOpenBuiltinEditor(); };
     const auto editorDown = [editorUp] { return ! editorUp(); };
+    const auto previousFrame = host.panelFrames ("console").value_or (0);
     // Long enough for the editor's pump to settle into its own pace, which is
     // when a pump that overruns has the message loop to itself.
     constexpr int kOpenForMs = 1500;
     constexpr int kDismissBoundMs = 5000;
+    static constexpr int kCoverPressGuardMs = 300;
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); } });
+    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); },
+        [&host, previousFrame] { return builtinInsertReady (host, previousFrame); },
+        "the built-in insert was not drawn in Mixing", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, editorUp, "the editor did not open" });
     // Not a dialog: the keyboard stays with the window, so a shortcut no modal
     // would pass on still acts.
@@ -1073,11 +1091,14 @@ std::optional<ScenarioResult> runBuiltinEditorDismiss (GuiHost& host, ScenarioCo
        #endif
     } });
     steps->push_back ({ 0, [] {}, editorDown, "Escape at the window did not close " + unitId + "'s editor", {}, kDismissBoundMs });
-    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable for the reopen"); } });
+    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable for the reopen"); },
+        [&host] { return builtinInsertReady (host); }, "the insert was still covered after Escape", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, editorUp, "the editor did not reopen" });
     steps->push_back ({ kOpenForMs, [&host, &ctx]
     { ctx.expect (host.clickBuiltinEditorDim (0), "no editor to click outside of"); } });
     steps->push_back ({ 0, [] {}, editorDown, "a click on the dim did not close " + unitId + "'s editor", {}, kDismissBoundMs });
+    // The console ignores the dim's press for this interval across scenario boundaries.
+    steps->push_back ({ kCoverPressGuardMs, [] {} });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -1092,6 +1113,83 @@ const ScenarioRegistrar duskverbEditorDismiss { Scenario {
     "gui.duskverb_editor_dismiss", { "gui" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinEditorDismiss (host, ctx, "dusk.builtin.reverb"); }
+} };
+
+// Utility's panel lays out the parameter table of the unit it opened on. Another unit
+// loaded into the slot under it, as an undo of a clone does behind the panel, closes
+// it rather than leave that table over the new unit's parameters.
+std::optional<ScenarioResult> runBuiltinPanelUnitSwap (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.canEmbedPluginEditors())
+        return ScenarioResult::skip ("requires a window the unit's panel can embed into");
+    auto& engine = ctx.engine();
+    auto& strip = engine.getChannelStrip (0);
+    if (! engine.getTransport().isStopped() || ! host.modalStackEmpty())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    if (strip.getPluginSlot().isLoaded() || strip.isBuiltinLoaded() || strip.isNativeClapLoaded()
+        || strip.isNativeLv2Loaded() || strip.isNativeVst3Loaded() || strip.isNativeAuLoaded()
+        || strip.isNativeMultisampleLoaded() || strip.builtinReloadFailed())
+        return ScenarioResult::skip ("requires an empty first insert");
+    ctx.cleanup (host.preserveKeyboardFocus());
+    keepCarriedInsert (ctx, ctx.session().track (0));
+    const auto mode = strip.insertMode.load();
+    const auto stage = engine.getStage();
+    ctx.cleanup ([&host, &engine, &strip, mode, stage]
+    {
+        drainModals (host);
+        host.closeBuiltin (0);
+        engine.suspendProcessing();
+        strip.unloadBuiltin();
+        strip.insertMode.store (mode);
+        engine.resumeProcessing();
+        if (auto* handle = host.strip (0)) handle->refreshInsertButton();
+        host.switchToStage (guiStage (stage));
+    });
+    host.switchToStage (GuiHost::Stage::Mixing);
+    std::string error;
+    engine.suspendProcessing();
+    const bool loaded = strip.loadBuiltin ("dusk.builtin.utility", error);
+    if (loaded) strip.insertMode.store (ChannelStrip::kInsertPlugin);
+    engine.resumeProcessing();
+    if (! loaded) return ScenarioResult::fail ("could not load Utility: " + error);
+    if (strip.getBuiltinSlot().hasPluginEditor()) return ScenarioResult::fail ("Utility brought an editor of its own");
+    if (auto* handle = host.strip (0)) handle->refreshInsertButton();
+
+    const auto panelUp = [&host] { auto* s = host.strip (0); return s != nullptr && s->hasOpenBuiltinEditor(); };
+    const auto previousFrame = host.panelFrames ("console").value_or (0);
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); },
+        [&host, previousFrame] { return builtinInsertReady (host, previousFrame); },
+        "the built-in insert was not drawn in Mixing", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, panelUp, "Utility's panel did not open" });
+    steps->push_back ({ 300, [&host, &ctx, &engine, &strip]
+    {
+        // DuskVerb 2 where the build has it, else Utility again: either replaces the unit.
+        const char* next = builtin::findUnit ("dusk.builtin.reverb") != nullptr ? "dusk.builtin.reverb"
+                                                                                : "dusk.builtin.utility";
+        std::string swapError;
+        engine.suspendProcessing();
+        const bool swapped = strip.loadBuiltin (next, swapError);
+        engine.resumeProcessing();
+        ctx.expect (swapped, std::string ("could not load ") + next + ": " + swapError);
+        if (auto* handle = host.strip (0)) handle->refreshInsertButton();
+    } });
+    steps->push_back ({ 0, [] {}, [panelUp] { return ! panelUp(); },
+                        "Utility's panel stayed open over the unit that replaced it", {}, kSettleBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar builtinPanelUnitSwap { Scenario {
+    "gui.builtin_panel_unit_swap", { "gui" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinPanelUnitSwap (host, ctx); }
 } };
 
 // ------------------------------------------- aux built-in editor lifetime
@@ -1245,6 +1343,7 @@ std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioCont
     const auto restore = ctx.tempDir() / "restore.json";
     if (! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
+    ctx.cleanup (host.preserveKeyboardFocus());
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     const bool originalCompact = host.setStripCompact (0, true);
     ctx.cleanup ([&host, &session, originalDir, originalStage, restore, originalCompact]
@@ -1293,10 +1392,15 @@ std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioCont
             for (const bool label : { false, true })
             {
                 steps->push_back ({ 200, [&host, &ctx, module, label]
-                { ctx.expect (host.clickStripModule (0, module, label, true), "module right-click failed"); } });
-                steps->push_back ({ 200, [&host, &ctx, module]
-                { ctx.expect (host.clickContextMenuItem (module == 2 ? "Open AUX editor..." : "Open editor..."),
-                              "section menu did not offer its editor"); } });
+                { ctx.expect (host.clickStripModule (0, module, label, true), "module right-click failed"); },
+                    [&host, module] { return ! host.stripModuleEditorOpen (0, module) && host.consoleCover() <= 0.0f; },
+                    "the section editor did not close", {}, kSettleBoundMs });
+                const auto* item = module == 2 ? "Open AUX editor..." : "Open editor...";
+                steps->push_back ({ 0, [&host, &ctx, item]
+                { ctx.expect (host.clickContextMenuItem (item), "section menu did not take its editor click"); },
+                    [&host, item] { return host.panelFrames ("context-menu").value_or (2) >= 2
+                        && host.contextMenuItemEnabled (item); },
+                    "section menu did not offer its editor", {}, kSettleBoundMs });
                 steps->push_back ({ 500, [&host, &ctx, module]
                 {
                     ctx.expect (host.stripModuleEditorOpen (0, module), "section menu did not open its editor");
@@ -1317,14 +1421,20 @@ const ScenarioRegistrar splitModuleButtons { Scenario {
 
 std::optional<ScenarioResult> runEditorTitleNamesStrip (GuiHost& host, ScenarioContext& ctx)
 {
+   #if ! (DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_DUSK_DSP)
+    return ScenarioResult::skip ("requires the native Multi-Q 2 editor");
+   #endif
     auto& engine = ctx.engine();
     auto& session = ctx.session();
     if (! engine.getTransport().isStopped()) return ScenarioResult::skip ("requires stopped transport");
+    if (! host.canEmbedPluginEditors())
+        return ScenarioResult::skip ("requires a window the Multi-Q 2 editor can embed into");
     const auto originalDir = currentSessionDirectory (session);
     const auto originalStage = engine.getStage();
     const auto restore = ctx.tempDir() / "restore.json";
     if (! SessionSerializer::save (session, restore))
         return ScenarioResult::fail ("could not save the initial session");
+    ctx.cleanup (host.preserveKeyboardFocus());
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     const bool originalCompact = host.setStripCompact (0, true);
     ctx.cleanup ([&host, &session, originalDir, originalStage, restore, originalCompact]
@@ -1336,28 +1446,66 @@ std::optional<ScenarioResult> runEditorTitleNamesStrip (GuiHost& host, ScenarioC
         applySessionDirectory (session, originalDir);
         host.switchToStage (guiStage (originalStage));
     });
+    auto& eq = session.track (0).strip;
+    eq.setEqMode (ChannelStripParams::EqMode::EType);
+    eq.eqEnabled.store (false);
+    eq.eqLfBell.store (false);
+    eq.eqHfBell.store (false);
+    const auto shows = [&host, &ctx] (const char* symbol, float expected)
+    {
+        const auto value = host.stripEqEditorShows (0, symbol);
+        ctx.expect (value && std::abs (*value - expected) < 0.005f,
+                    std::string ("the Multi-Q 2 editor showed the wrong value for ") + symbol);
+    };
     const std::string opened = "Sunburst Gtr";
     const std::string renamed = "Ribbon Room";
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&session, opened] { session.track (0).name = opened.c_str(); } });
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.clickStripModule (0, 0, true, false), "EQ module label is unavailable"); } });
-    steps->push_back ({ 500, [&host, &ctx, opened]
+    steps->push_back ({ 0, [&host, &ctx, opened, shows]
     {
-        ctx.expect (host.stripModuleEditorOpen (0, 0), "EQ label did not open its editor");
         ctx.expect (host.stripModuleEditorTitle (0, 0) == opened,
                     "EQ editor is not titled with the strip name: " + host.stripModuleEditorTitle (0, 0));
+        shows ("eq_type", 2.0f);
+        shows ("british_mode", 0.0f);
+        shows ("bypass", 1.0f);
+        ctx.expect (host.stripEqEditorEdit (0, "british_mode", 1.0f), "the editor did not take the G-Type edit");
+        ctx.expect (host.stripEqEditorEdit (0, "british_lf_bell", 1.0f), "the editor did not take the LF bell edit");
+        ctx.expect (host.stripEqEditorEdit (0, "british_hf_bell", 1.0f), "the editor did not take the HF bell edit");
+        ctx.expect (host.stripEqEditorEdit (0, "bypass", 0.0f), "the editor did not take the bypass edit");
+    }, [&host] { return host.stripEqEditorDrawn (0); }, "the EQ label did not open a drawn Multi-Q 2 editor" });
+    steps->push_back ({ 200, [&ctx, &session, &eq, renamed]
+    {
+        ctx.expect (eq.eqMode() == ChannelStripParams::EqMode::GType, "the G-Type edit did not reach the strip");
+        ctx.expect (eq.eqLfBell.load() && eq.eqHfBell.load(), "the bell edits did not reach the strip");
+        ctx.expect (eq.eqEnabled.load(), "the bypass edit did not engage the strip's EQ");
+        session.track (0).name = renamed.c_str();
+        eq.setEqMode (ChannelStripParams::EqMode::Digital);
+        eq.hfGainDb.store (-4.0f);
     } });
-    steps->push_back ({ 200, [&session, renamed] { session.track (0).name = renamed.c_str(); } });
-    steps->push_back ({ 500, [&host, &ctx, renamed]
+    steps->push_back ({ 500, [&host, &ctx, renamed, shows]
     {
         ctx.expect (host.stripModuleEditorOpen (0, 0), "the rename closed the EQ editor");
         ctx.expect (host.stripModuleEditorTitle (0, 0) == renamed,
                     "EQ editor title did not follow the rename: " + host.stripModuleEditorTitle (0, 0));
-        host.closeStripModuleEditors (0);
+        shows ("eq_type", 0.0f);
+        shows ("band7_gain", -4.0f);
+        ctx.expect (host.pressPeerKey ("escape"), "the window did not take Escape over the EQ editor");
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (! host.stripModuleEditorOpen (0, 0), "the EQ editor stayed open"); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.clickStripModule (0, 0, true, false), "the EQ label could not reopen its editor");
+    }, [&host] { return ! host.stripModuleEditorOpen (0, 0) && host.consoleCover() <= 0.0f; },
+        "Escape left the EQ editor or its cover open", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, shows]
+    {
+        shows ("eq_type", 0.0f);
+        shows ("band2_shape", 1.0f);
+        shows ("band7_shape", 1.0f);
+        host.closeStripModuleEditors (0);
+    }, [&host] { return host.stripEqEditorDrawn (0); }, "the reopened Multi-Q 2 editor did not draw" });
+    steps->push_back ({ 0, [] {}, [&host] { return ! host.stripModuleEditorOpen (0, 0); }, "the EQ editor stayed open" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -1398,35 +1546,33 @@ std::optional<ScenarioResult> runMasterTapeEditor (GuiHost& host, ScenarioContex
     });
     session.master().tapeEnabled.store (false);
     const auto stripStage = engine.getStage();
+    const auto tapeDrawn = [&host] { return host.masterTapeEditorDrawn(); };
+    const auto tapeClosed = [&host] { return ! host.masterTapeEditorOpen() && host.consoleCover() <= 0.0f; };
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.clickMasterTape (true), "the master TAPE label is unavailable"); } });
-    steps->push_back ({ 1500, [&host, &ctx, &session, &engine, stripStage]
+    steps->push_back ({ 0, [&host, &ctx, &session, &engine, stripStage]
     {
         ctx.expect (host.masterTapeEditorOpen(), "TAPE did not open the tape editor");
         ctx.expect (engine.getStage() == stripStage, "opening the tape editor changed the stage");
-        ctx.expect (host.masterTapeEditorDrawn(), "the tape editor never drew a frame");
         ctx.expect (! session.master().tapeEnabled.load(), "opening the editor engaged the tape");
         ctx.expect (host.pressPeerKey ("escape"), "the window did not handle Escape");
-    } });
+    }, tapeDrawn, "the tape editor never drew a frame", {}, kSettleBoundMs });
+    // The legacy label ignores a repeat within the double-click interval.
     steps->push_back ({ 600, [&host, &ctx]
-    {
-        ctx.expect (! host.masterTapeEditorOpen(), "Escape left the tape editor open");
-        ctx.expect (host.clickMasterTape (true), "the master TAPE label is unavailable");
-    } });
-    steps->push_back ({ 1500, [&host, &ctx, &engine, stripStage]
+    { ctx.expect (host.clickMasterTape (true), "the master TAPE label is unavailable"); },
+        tapeClosed, "Escape left the tape editor or its cover open", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, &engine, stripStage]
     {
         ctx.expect (host.masterTapeEditorOpen(), "TAPE did not reopen the tape editor");
         ctx.expect (engine.getStage() == stripStage, "reopening the tape editor changed the stage");
         ctx.expect (host.clickMasterTape (true), "the master TAPE label is unavailable over its editor");
-    } });
-    steps->push_back ({ 600, [&host, &ctx]
-    {
-        ctx.expect (! host.masterTapeEditorOpen(), "a second click on TAPE left the editor open");
-        ctx.expect (host.clickMasterTape (false), "the master TAPE status light is unavailable");
-    } });
-    steps->push_back ({ 300, [&host, &ctx, &session]
+    }, tapeDrawn, "TAPE did not draw the reopened tape editor", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickMasterTape (false), "the master TAPE status light is unavailable"); },
+        tapeClosed, "a second click on TAPE left the editor or its cover open", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, &session]
     {
         ctx.expect (session.master().tapeEnabled.load(), "the status light did not engage the tape");
         ctx.expect (! host.masterTapeEditorOpen(), "the status light opened the editor");
@@ -1435,7 +1581,7 @@ std::optional<ScenarioResult> runMasterTapeEditor (GuiHost& host, ScenarioContex
     } });
     // Working a control in the editor engages the stage; its BYPASS switch is
     // the status light's switch, and turning it on leaves the stage out.
-    steps->push_back ({ 1500, [&host, &ctx, &session]
+    steps->push_back ({ 0, [&host, &ctx, &session]
     {
         auto& tape = session.master().tape;
         ctx.expect (host.masterTapeEditorOpen(), "TAPE did not open the tape editor again");
@@ -1451,7 +1597,7 @@ std::optional<ScenarioResult> runMasterTapeEditor (GuiHost& host, ScenarioContex
         ctx.expect (host.masterTapeEdit ("daf_bypass", 0.0f), "the tape editor took no second BYPASS edit");
         ctx.expect (session.master().tapeEnabled.load(), "BYPASS off in the editor did not engage the tape");
         host.closeMasterTape();
-    } });
+    }, tapeDrawn, "TAPE did not draw the tape editor after engaging the light", {}, kSettleBoundMs });
     // The editor goes over the next two ticks, not on the close call.
     runSteps (ctx, steps, [&host, &ctx]
     {
@@ -1478,7 +1624,8 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
     auto& strip = engine.getChannelStrip (0);
     auto& slot = strip.getPluginSlot();
     if (! engine.getTransport().isStopped()) return ScenarioResult::skip ("requires stopped transport");
-    if (slot.isLoaded()) return ScenarioResult::skip ("requires an empty standard plugin slot");
+    if (slot.isLoaded() || strip.isNativeVst3Loaded())
+        return ScenarioResult::skip ("requires an empty plugin slot");
     const auto originalDir = currentSessionDirectory (session);
     const auto originalStage = engine.getStage();
     const auto restore = ctx.tempDir() / "restore.json";
@@ -1509,7 +1656,8 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
     };
     menu ("Add insert...");
     button ("Plugin (VST3 / CLAP / LV2 / AU)");
-    button ("Browse file...");
+    steps->push_back ({ 200, [&host, &ctx]
+    { ctx.expect (host.panelClick ("plugin-picker", "browse"), "the picker has no Browse file..."); } });
     steps->push_back ({ 200, [&host, &ctx, fixture]
     {
         ctx.expect (host.focusFileName(), "insert file browser did not open");
@@ -1522,36 +1670,48 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
             host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
     } });
     button ("Open");
-    steps->push_back ({ 0, [&ctx, &slot, component]
+    // The fixture's view attaches to no platform window, so the native host
+    // refuses its editor with an alert wherever one is opened.
+    const auto editorRefused = [&host, &ctx, component] (const std::string& what)
     {
-        ctx.expect (slot.isLoadedStandardVst3(), "Add insert did not load the VST3 fixture");
-        component->closeEditor();
+        ctx.expect (host.modalText().rfind ("Couldn't open VST3 editor", 0) == 0,
+                    what + " did not try the plugin's editor: '" + host.modalText() + "'");
+        dismissAlert (host);
+        ctx.expect (host.modalStackEmpty() && ! component->hasOpenEditor(),
+                    what + " left the refused editor up");
+    };
+    steps->push_back ({ 0, [&ctx, &slot, &strip, editorRefused]
+    {
+        ctx.expect (strip.isNativeVst3Loaded() && ! slot.isLoaded(),
+                    "Add insert did not load the VST3 fixture through the native host");
+        editorRefused ("Add insert");
     },
-    [&slot, component] { return slot.isLoadedStandardVst3() && component->hasOpenEditor(); },
-    "Add insert did not load the VST3 fixture and open its editor" });
+    [&host, &strip] { return strip.isNativeVst3Loaded() && ! host.modalStackEmpty(); },
+    "Add insert did not load the VST3 fixture and try its editor" });
     menu ("Open editor");
-    steps->push_back ({ 500, [&ctx, component]
-    {
-        ctx.expect (component->hasOpenEditor(), "Open editor did not open the loaded plugin");
-        component->closeEditor();
-    } });
+    steps->push_back ({ 500, [editorRefused] { editorRefused ("Open editor"); } });
     menu ("Replace insert...");
     button ("Cancel");
-    steps->push_back ({ 200, [&ctx, &slot]
-    { ctx.expect (slot.isLoadedStandardVst3(), "cancelling Replace removed the plugin"); } });
+    steps->push_back ({ 200, [&ctx, &strip]
+    { ctx.expect (strip.isNativeVst3Loaded(), "cancelling Replace removed the plugin"); } });
     menu ("Remove plugin");
-    steps->push_back ({ 300, [&ctx, &slot, component]
+    steps->push_back ({ 300, [&ctx, &slot, &strip, component]
     {
-        ctx.expect (! slot.isLoaded(), "Remove plugin left the plugin loaded");
+        ctx.expect (! strip.isNativeVst3Loaded() && ! slot.isLoaded(), "Remove plugin left the plugin loaded");
         ctx.expect (! component->hasOpenEditor(), "Remove plugin left its editor open");
     } });
     menu ("Add insert...");
     button ("Hardware Insert");
     steps->push_back ({ 300, [&ctx, &strip]
     { ctx.expect (strip.insertMode.load() == ChannelStrip::kInsertHardware, "Hardware Insert did not change the insert mode"); } });
-    button ("Done");
+    const auto hardwareDone = [&host, &ctx, steps]
+    {
+        steps->push_back ({ 300, [&host, &ctx]
+        { ctx.expect (host.panelClick ("hardware-insert", "done"), "hardware insert panel has no Done"); } });
+    };
+    hardwareDone();
     menu ("Edit hardware insert...");
-    button ("Done");
+    hardwareDone();
     menu ("Replace insert...");
     button ("Cancel");
     steps->push_back ({ 200, [&ctx, &strip]
@@ -1731,6 +1891,9 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
     if (! SessionSerializer::save (session, restore)) return ScenarioResult::fail ("could not save the initial session");
     const bool loop = transport.isLoopEnabled();
     const bool shown = host.setTimelineShown (true);
+    ctx.cleanup (host.preserveKeyboardFocus());
+    ctx.cleanup ([&host, trackIndex = host.tapeSelectedTrack(), stripIndex = host.consoleFocusedStrip()]
+                 { host.restoreTrackFocus (trackIndex, stripIndex); });
     ctx.keep (session.metronomeEnabled);
     keepStage (host, ctx);
     ctx.cleanup ([&host, &engine, &session, &transport, &dsp, originalDir, restore, loop, shown, mode = dsp.insertMode.load()]
@@ -1759,6 +1922,8 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
     if (! SessionSerializer::save (session, sessionJson) || ! host.openSession (sessionJson))
         return ScenarioResult::fail ("could not open a saved session");
     host.switchToStage (GuiHost::Stage::Mixing);
+    if (host.consoleBank() != 0)
+        ctx.expect (host.pressKey ("1", '1'), "the saved session could not show its first console page");
 
     auto edits = std::make_shared<int> (0);
     const auto newEdit = [&um, edits]
@@ -1807,14 +1972,19 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
     // The compressor editor is Multi-Comp 2's own and, like every unit's own editor,
     // leaves the shortcuts working at the window; Escape there closes it.
     steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickStripModule (0, 1, true, false), "the first strip's compressor label is not on screen"); } });
-    auto clickWas = std::make_shared<bool>();
-    steps->push_back ({ 500, [&host, &ctx, &session, clickWas]
+    { ctx.expect (host.clickStripModule (0, 1, true, false), "the first strip's compressor label took no click"); }, [&host]
     {
-        if (! ctx.expect (host.stripModuleEditorOpen (0, 1), "the compressor editor did not open")) return;
+        const int console = host.panelShown ("console");
+        return host.consolePageMatches (0) && host.consoleCover() <= 0.0f
+            && (console < 0 || (console == 1 && host.panelFrames ("console").value_or (0) >= 2
+                               && ! host.consoleControlPoint ("track.0.comp.editor").empty()));
+    }, "the saved session did not draw the first strip's compressor label", {}, kSettleBoundMs });
+    auto clickWas = std::make_shared<bool>();
+    steps->push_back ({ 500, [&host, &session, clickWas]
+    {
         *clickWas = session.metronomeEnabled.load();
         host.pressPeerKey (keyCodeDescription ('c'), 'c');
-    } });
+    }, [&host] { return host.stripModuleEditorOpen (0, 1); }, "the compressor editor did not open", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &session, &transport, clickWas, newEdit, edits]
     {
         ctx.expect (session.metronomeEnabled.load() != *clickWas,
@@ -1836,7 +2006,6 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
     { ctx.expect (host.pressPeerKey ("escape"), "Escape at the window was not handled over the compressor editor"); } });
     steps->push_back ({ 300, [&host, &ctx, &engine, &dsp]
     {
-        ctx.expect (! host.stripModuleEditorOpen (0, 1), "Escape at the window left the compressor editor open");
         std::string error;
         engine.suspendProcessing();
         const bool loaded = dsp.loadBuiltin ("dusk.builtin.utility", error);
@@ -1845,7 +2014,8 @@ std::optional<ScenarioResult> runNativeDialogKeys (GuiHost& host, ScenarioContex
         if (! ctx.expect (loaded, "could not load Utility: " + error)) return;
         if (auto* strip = host.strip (0)) strip->refreshInsertButton();
         ctx.expect (host.clickInsert (0, false), "the first strip's insert is not on screen");
-    } });
+    }, [&host] { return ! host.stripModuleEditorOpen (0, 1) && host.consoleCover() <= 0.0f; },
+        "Escape at the window left the compressor editor or its cover open", {}, kSettleBoundMs });
 
     // Utility's knob panel: every key at the window, then Save As.
     const auto utilityUp = [&host]
@@ -2008,6 +2178,7 @@ std::optional<ScenarioResult> runSunsetTrackDefaults (GuiHost& host, ScenarioCon
         return ctx.verdict();
     const int keyboard = engine.getVirtualKeyboardInputIndex();
     if (! ctx.expect (keyboard >= 0, "the virtual keyboard input is missing")) return ctx.verdict();
+    ctx.cleanup (host.preserveKeyboardFocus());
     ctx.cleanup ([&host, mode = track.mode.load()]
     {
         if (auto* strip = host.strip (0)) strip->restoreTrackMode (mode);
@@ -2049,7 +2220,9 @@ std::optional<ScenarioResult> runSunsetTrackDefaults (GuiHost& host, ScenarioCon
             if (bound) strip->clickMonitor();
             else track.inputMonitor.store (false);
         } });
-        steps->push_back ({ 100, [strip] { strip->loadBuiltin ("dusk.builtin.synth"); } });
+        steps->push_back ({ 0, [strip] { strip->loadBuiltin ("dusk.builtin.synth"); },
+            [&track] { return ! track.inputMonitor.load(); }, "IN did not switch off before loading Sunset",
+            {}, kSettleBoundMs });
         steps->push_back ({ 100, [&ctx, &track, &dsp, strip, keyboard, bound]
         {
             ctx.expect (dsp.getBuiltinSlot().isLoadedInstrument()
@@ -2059,7 +2232,8 @@ std::optional<ScenarioResult> runSunsetTrackDefaults (GuiHost& host, ScenarioCon
                         "instrument input defaults did not respect the existing binding");
             ctx.expect (strip->instrumentControlsMatch (keyboard, ! bound),
                         "the displayed mode, input or IN button disagrees with the instrument defaults");
-        } });
+        }, [strip, keyboard, bound] { return strip->instrumentControlsMatch (keyboard, ! bound); },
+            "the Sunset input controls did not settle", {}, kSettleBoundMs });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
@@ -2102,6 +2276,7 @@ std::optional<ScenarioResult> runTunerOverEditors (GuiHost& host, ScenarioContex
         || aux.nativeInsertRestoreFailed (kAuxSlot))
         return ScenarioResult::skip ("requires an empty first aux insert");
 
+    ctx.cleanup (host.preserveKeyboardFocus());
     keepStage (host, ctx);
     ctx.keep (session.metronomeEnabled);
     ctx.keep (aux.insertMode[(std::size_t) kAuxSlot]);
@@ -2237,41 +2412,39 @@ std::optional<ScenarioResult> runPluginEditorTabLeftAlone (GuiHost& host, Scenar
    #endif
 }
 
+// A hardware insert's panel opened again shows the patch it was left with, in every
+// format, and an edit that publishes the routing keeps those channels.
 ScenarioResult hardwareRoutingSurvivesReopen (GuiHost&, ScenarioContext& ctx)
 {
     auto& devices = ctx.engine().getDeviceManager();
-    auto* device = devices.getCurrentDevice();
-    if (device == nullptr || device->getOutputChannelNames().size() < 2
-                          || device->getInputChannelNames().size() < 2)
+    const auto channels = hwinsert::channelsOf (devices);
+    if (channels.outputs.size() < 2 || channels.inputs.size() < 2)
         return ScenarioResult::skip ("requires at least two input and output channels");
 
-    for (const int format : { 0, 1, 2 })
+    for (const int format : { hwinsert::kStereo, hwinsert::kMidSide, hwinsert::kMono })
     {
         HardwareInsertParams params;
         auto routing = std::make_unique<HardwareInsertRouting>();
         routing->format = format;
-        routing->outputChL = format == 2 ? 1 : 0;
-        routing->outputChR = format == 2 ? -1 : 1;
+        routing->outputChL = format == hwinsert::kMono ? 1 : 0;
+        routing->outputChR = format == hwinsert::kMono ? -1 : 1;
         routing->inputChL = 0;
-        routing->inputChR = format == 2 ? -1 : 1;
+        routing->inputChR = format == hwinsert::kMono ? -1 : 1;
         routing->latencySamples = 321;
         const auto expected = *routing;
         params.routing.publish (std::move (routing));
 
         for (int reopen = 0; reopen != 2; ++reopen)
         {
-            HardwareInsertEditor editor (params, devices, {}, false, true);
-            std::vector<DuskComboBox*> combos;
-            for (auto* child : editor.getChildren())
-                if (auto* combo = dynamic_cast<DuskComboBox*> (child))
-                    combos.push_back (combo);
-            if (! ctx.expect (combos.size() == 2, "hardware editor lost its routing controls"))
-                return ctx.verdict();
-            for (auto* combo : combos)
-                ctx.expect (combo->getSelectedId() > 1,
-                            "reopening the hardware editor displayed an unrouted channel");
+            hwinsert::Controller panel (params, [&devices] { return hwinsert::channelsOf (devices); }, true);
+            const auto mono = format == hwinsert::kMono;
+            const auto outputs = hwinsert::choices (channels.outputs, mono);
+            const auto inputs = hwinsert::choices (channels.inputs, mono);
+            ctx.expect (panel.outputText() == outputs[mono ? 2 : 1].text && panel.inputText() == inputs[1].text,
+                        "reopening the hardware panel showed " + panel.outputText() + " and " + panel.inputText());
 
-            combos.front()->onChange();
+            panel.setLatency (expected.latencySamples + 1);
+            panel.setLatency (expected.latencySamples);
             const auto actual = params.routing.current();
             ctx.expect (actual.format == expected.format
                         && actual.outputChL == expected.outputChL
@@ -2279,7 +2452,7 @@ ScenarioResult hardwareRoutingSurvivesReopen (GuiHost&, ScenarioContext& ctx)
                         && actual.inputChL == expected.inputChL
                         && actual.inputChR == expected.inputChR
                         && actual.latencySamples == expected.latencySamples,
-                        "publishing the reopened hardware editor changed its saved routing");
+                        "publishing from the reopened hardware panel changed its saved routing");
         }
     }
     return ctx.verdict();

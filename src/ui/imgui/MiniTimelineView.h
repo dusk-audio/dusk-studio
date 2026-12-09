@@ -155,25 +155,8 @@ public:
             if (hit >= 0 && ImGui::IsMouseDoubleClicked (ImGuiMouseButton_Left) && editMarker) editMarker (hit);
         }
         if (shellKey)
-        {
-            const auto& io = ImGui::GetIO();
-            for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; ++key)
-            {
-                if (! ImGui::IsKeyPressed (static_cast<ImGuiKey> (key))) continue;
-                auto description = shellKeyName (static_cast<ImGuiKey> (key));
-                if (description.empty()) continue;
-                if (io.KeyShift) description = "shift + " + description;
-                if (io.KeyAlt) description = "alt + " + description;
-               #if defined (__APPLE__)
-                if (io.KeySuper) description = "ctrl + " + description;
-                if (io.KeyCtrl) description = "command + " + description;
-               #else
-                if (io.KeyCtrl) description = "ctrl + " + description;
-                if (io.KeySuper) description = "command + " + description;
-               #endif
+            for (auto& description : pressedShellKeys())
                 shellKey (std::move (description));
-            }
-        }
         if (tooltip)
         {
             const bool help = hovered && ImGui::IsItemHovered (ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_Stationary)

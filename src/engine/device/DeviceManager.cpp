@@ -726,6 +726,8 @@ void DeviceManager::addChangeListener (void* owner, std::function<void()> onChan
 
 void DeviceManager::removeChangeListener (void* owner) { impl->listeners.erase (owner); }
 
+std::size_t DeviceManager::changeListenerCount() const { return impl->listeners.size(); }
+
 void DeviceManager::notifyChange() { impl->fireListeners(); }
 
 void DeviceManager::setDeviceTypesForTest (std::vector<std::unique_ptr<IODeviceType>> types)

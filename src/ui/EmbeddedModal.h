@@ -2,19 +2,28 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "DimOverlay.h"
+#include "MiniTimelineStrip.h"
 #include "NativeEmbeddedParent.h"
 #include "PlatformWindowing.h"
+#include "RenderInProgress.h"
 #include "imgui/ShellShortcut.h"
 #include "../foundation/MessageThread.h"
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <string>
 #include <vector>
 #include <algorithm>
 
+namespace dusk { class MenuModel; }
+
 namespace duskstudio
 {
+namespace imgui { class DuskPanelView; class DuskPanelWindow; }
+namespace a11y { class AccessibilityBridge; }
+
 // Global shortcuts that stay live while a modal / popup holds keyboard
 // focus, forwarded to the registered MainComponent. Deliberately limited to
 // transport + loop/punch + playhead navigation + window fullscreen: edit /
@@ -76,6 +85,11 @@ struct ModalKeyClaimant
 // of JUCE z-order, burying dialogs. Every editor wrapper must carry this tag.
 inline constexpr const char* kPluginEditorTag = "dusk_pluginEditor";
 
+// Also on the native console's proxy, which stays up under the console's own
+// module editors: the console dims itself beneath them and takes a press on it
+// as a press outside the editor.
+inline constexpr const char* kConsoleSurfaceTag = "dusk_consoleSurface";
+
 // Hides the plugin editors under a component tree for as long as a covering
 // surface needs the window to itself, then puts them back. Used by
 // EmbeddedModal and by the session notepad's native child - both sit above
@@ -101,6 +115,15 @@ public:
     {
         template <typename Editor>
         bool operator() (const Editor&) const noexcept { return true; }
+    };
+
+    // The filter for the console's own module editors.
+    struct EveryEditorButConsole
+    {
+        bool operator() (const juce::Component& editor) const
+        {
+            return ! (bool) editor.getProperties().getWithDefault (kConsoleSurfaceTag, false);
+        }
     };
 
     // skip: components belonging to the covering surface itself. A borrowed
@@ -237,6 +260,78 @@ private:
     }
 };
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+// The stand-in an EmbeddedModal holds for a native dialog. A native child over it draws
+// the dialog and takes its input, while the stand-in keeps what the modal stack gives
+// it: the dim, Escape and outside presses, focus, and the editors it covers. Its proxy
+// carries the plug-in editor tag, so a modal opened over the dialog hides the child
+// until it goes, and the modal's backdrop shows meanwhile.
+class NativeDialogBody final : public NativeChildHost,
+                               public ModalKeyClaimant
+{
+public:
+    struct Spec
+    {
+        std::string className, logTag, title;
+        // Escape in the child, or the child closing under the dialog.
+        std::function<void()> dismissed;
+        // A panel laid inline in a page rather than over it: it leaves the shell's
+        // shortcuts alone and takes the keyboard only for a field that wants it.
+        bool inlinePanel = false;
+        // A render the dialog runs. It goes with the dialog, and the paths that must
+        // stop a render first find it through EmbeddedModal::render.
+        std::shared_ptr<RenderInProgress> render;
+    };
+
+    NativeDialogBody (Spec shown, std::unique_ptr<imgui::DuskPanelView> view);
+    ~NativeDialogBody() override;
+
+    // The modal takes the body out of the window when it closes and destroys it a tick
+    // later; the native child goes with the first.
+    void parentHierarchyChanged() override;
+    void resized() override;
+
+    // Opens the child over the body once the modal has put it in place. False, with
+    // openFailure() saying why, where no child can open.
+    bool present();
+    // present() on a later tick, for a host laid out from inside a teardown, which is
+    // no place to build a graphics context. Does nothing once the body has gone, or
+    // while it is not showing.
+    void presentSoon();
+    std::string openFailure() const;
+
+    // Takes the size the view asks for. True when it changed.
+    bool followView();
+
+    imgui::DuskPanelWindow* nativeWindow() const noexcept;
+    a11y::AccessibilityBridge& accessibility();
+    RenderInProgress* render() const noexcept { return spec.render.get(); }
+
+    // A list dropped from a box in the body, below it or, where it does not fit,
+    // above it; the body stays up and undimmed behind it.
+    void dropList (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> onResult);
+
+    // While a field in the child types, every key is the field's: Escape only leaves
+    // it, and a transport letter is a character. Otherwise a shell shortcut the open
+    // view claims, Space on a focused button say, stays with the dialog rather than
+    // being forwarded to the shell. Claim implies consume.
+    bool claimsKeyCode (int keyCode) const override;
+
+    bool offerKey (const std::string& description, std::uint32_t character, int keyCode)
+    {
+        return takeKey (description, character) || claimsKeyCode (keyCode);
+    }
+
+private:
+    bool takeKey (const std::string& description, std::uint32_t character);
+
+    Spec spec;
+    NativePanelProxy proxy;
+    std::unique_ptr<imgui::DuskPanelWindow> window;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+};
+#endif
+
 // Wraps the "DimOverlay + centred panel" pattern used by piano roll,
 // tuner, audio settings, mixdown, bounce, plugin editor.
 //
@@ -355,7 +450,7 @@ public:
                std::function<void()> onDismiss = {},
                bool dismissOnClickOutside = true,
                bool dismissOnEscape = true,
-               float dimAlpha = 0.55f,   // processing editors pass kEditorDimAlpha
+               float dimAlpha = kEditorDimAlpha,
                bool hidePluginEditors = true,
                bool useOverlay = true,
                bool forwardShortcuts = true,
@@ -482,9 +577,7 @@ public:
         // Reset explicitly - a prior show(..., forwardShortcuts=false) on this
         // instance leaves it disabled (close() doesn't reset it).
         forwardShortcuts_ = true;
-        // showBorrowed is plugin-editors-only - use the lighter editor dim so
-        // the strip meters behind stay readable while auditioning.
-        dim_ = std::make_unique<DimOverlay> (kEditorDimAlpha);
+        dim_ = std::make_unique<DimOverlay>();
         dim_->setBounds (parent.getLocalBounds());
         userOnDismiss = std::move (onDismiss);
         borrowedHostResized = std::move (onHostResized);
@@ -773,6 +866,13 @@ public:
 
     bool isOpen() const noexcept { return body_ != nullptr || borrowedBody_ != nullptr; }
 
+    // A press on the dim inside this area, in the parent's coordinates, is one on a
+    // native child kept over it, which handles it.
+    void leaveNativeChildArea (int x, int y, int width, int height)
+    {
+        if (dim_ != nullptr) dim_->setNativeChildArea ({ x, y, width, height });
+    }
+
     bool hasSeparatePeer() const noexcept
     {
         return foreignWindow_ != nullptr && foreignWindow_->getPeer() != nullptr
@@ -783,6 +883,14 @@ public:
     // Escape for the topmost open modal, by the rule its own key handler
     // applies. For the focus-restore target, which takes the keyboard when a
     // modal's body loses it. False when no modal is open.
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    static NativeDialogBody* topNativeDialog()
+    {
+        const auto& stack = activeModalStack();
+        return stack.empty() ? nullptr : dynamic_cast<NativeDialogBody*> (stack.back()->getBody());
+    }
+   #endif
+
     static bool escapeTopModal()
     {
         auto& stack = activeModalStack();
@@ -857,6 +965,18 @@ public:
     juce::Component* getBody() const noexcept
     {
         return body_ != nullptr ? body_.get() : borrowedBody_;
+    }
+
+    // The render the body runs, whether the body is one or hosts a native dialog that does.
+    RenderInProgress* render() const
+    {
+        if (auto* own = dynamic_cast<RenderInProgress*> (getBody()))
+            return own;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (auto* native = dynamic_cast<NativeDialogBody*> (getBody()))
+            return native->render();
+       #endif
+        return nullptr;
     }
 
     // Take down only the plugin editors this modal's surface actually covers.
@@ -990,8 +1110,17 @@ private:
 
     bool keyPressed (const juce::KeyPress& k, juce::Component*) override
     {
-        if (k == juce::KeyPress::escapeKey)
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const bool nativeBody = dynamic_cast<NativeDialogBody*> (getBody()) != nullptr;
+       #else
+        const bool nativeBody = false;
+       #endif
+        if (! nativeBody && k == juce::KeyPress::escapeKey)
         {
+            // Returning false hands Escape to the claiming body, which consumes it.
+            if (auto* claimant = dynamic_cast<ModalKeyClaimant*> (getBody());
+                claimant != nullptr && claimant->claimsKeyCode (k.getKeyCode()))
+                return false;
             dismissOnEscape();
             return true;
         }
@@ -1004,7 +1133,8 @@ private:
         // handles its title-bar shortcuts. Edit/destructive keys are excluded
         // (see isModalForwardableShortcut). TextEditor children consume their
         // keys before this fires, so typing isn't affected.
-        if (forwardShortcuts_ && isModalForwardableShortcut (k))
+        // Native dialogs take shell keys before the shell acts on them.
+        if (nativeBody || (forwardShortcuts_ && isModalForwardableShortcut (k)))
         {
             // Returning false hands the key to the body's own keyPressed - and,
             // if the body declines it, on up every ancestor to MainComponent,
@@ -1012,7 +1142,7 @@ private:
             // key stays suppressed ONLY because the body consumes every code it
             // claims: claim implies consume.
             auto* claimant = dynamic_cast<ModalKeyClaimant*> (getBody());
-            if (claimant != nullptr && claimant->claimsKeyCode (k.getKeyCode()))
+            if (! nativeBody && claimant != nullptr && claimant->claimsKeyCode (k.getKeyCode()))
                 return false;
 
             if (auto* mc = focusRestoreTarget().getComponent())

@@ -190,6 +190,45 @@ TEST_CASE ("SessionSerializer round-trips the clock sync settings",
     CHECK_FALSE (b.syncOutputEmitClock.load (std::memory_order_relaxed));
 }
 
+// A track's MIDI ports are saved by the identifier the device layer gives them and
+// resolved back to an index once the devices are listed.
+TEST_CASE ("SessionSerializer round-trips a track's MIDI port identifiers", "[session][serializer][midi]")
+{
+    using duskstudio::Session;
+    using duskstudio::SessionSerializer;
+
+    const auto dir = makeTempSessionDir();
+    const struct ScopedDir { juce::File d; ~ScopedDir() { d.deleteRecursively(); } } scopedDir { dir };
+    const auto target = dir.getChildFile ("session.json");
+
+    Session a;
+    a.setSessionDirectory (dir);
+    a.track (3).midiInputIdentifier = "alsa:Keystation 49:0";
+    a.track (3).midiInputIndex.store (4, std::memory_order_relaxed);
+    a.track (3).midiOutputIdentifier = "alsa:TR-8S MIDI 1";
+    a.track (3).midiOutputIndex.store (1, std::memory_order_relaxed);
+    REQUIRE (SessionSerializer::save (a, target));
+
+    const auto document = nlohmann::json::parse (target.loadFileAsString().toStdString());
+    const auto& saved = document.at ("tracks").at (3);
+    CHECK (saved.at ("midi_input_id") == "alsa:Keystation 49:0");
+    CHECK (saved.at ("midi_input_idx") == 4);
+    CHECK (saved.at ("midi_output_id") == "alsa:TR-8S MIDI 1");
+    CHECK (saved.at ("midi_output_idx") == 1);
+    CHECK (document.at ("tracks").at (0).at ("midi_input_id") == "");
+
+    Session b;
+    b.setSessionDirectory (dir);
+    REQUIRE (SessionSerializer::load (b, target));
+    CHECK (b.track (3).midiInputIdentifier == "alsa:Keystation 49:0");
+    CHECK (b.track (3).midiOutputIdentifier == "alsa:TR-8S MIDI 1");
+    // The identifier wins over the saved index, which the device list resolves later.
+    CHECK (b.track (3).midiInputIndex.load (std::memory_order_relaxed) == -1);
+    CHECK (b.track (3).midiOutputIndex.load (std::memory_order_relaxed) == -1);
+    CHECK (b.track (0).midiInputIdentifier.empty());
+    CHECK (b.track (0).midiOutputIdentifier.empty());
+}
+
 TEST_CASE ("SessionSerializer save is atomic - tmp file gone after success",
            "[session][serializer]")
 {
@@ -721,7 +760,7 @@ TEST_CASE ("SessionSerializer round-trips the mixer", "[session][serializer]")
 
     auto& aux = a.auxLane (2);
     aux.name = "Plate";
-    aux.colour = juce::Colour (0xff3050b0);
+    aux.colour = 0xff3050b0u;
     aux.params.returnLevelDb.store (-6.0f);
     aux.params.mute.store (true);
     aux.params.outputPair.store (3);
@@ -754,7 +793,7 @@ TEST_CASE ("SessionSerializer round-trips the mixer", "[session][serializer]")
 
     const auto& auxB = b->auxLane (2);
     CHECK (auxB.name == "Plate");
-    CHECK (auxB.colour == juce::Colour (0xff3050b0));
+    CHECK (auxB.colour == 0xff3050b0u);
     CHECK_THAT (auxB.params.returnLevelDb.load(), WithinAbs (-6.0f, 1.0e-6f));
     CHECK (auxB.params.mute.load());
     CHECK (auxB.params.outputPair.load() == 3);

@@ -221,8 +221,8 @@ jobs:
         # already ships the alias — double-defining it would fail to compile.
         env:
           JUCE_MIRROR: https://github.com/dusk-audio/JUCE-wayland.git
-          JUCE_TAG: dusk-wayland-v13
-          JUCE_REV: a98216e1c77af332045165d8415055728aee1826
+          JUCE_TAG: dusk-wayland-v14
+          JUCE_REV: 9812d10cd5f41b1a44ec69d643cb4ebac86b01f5
         run: |
           set -euo pipefail
           git init -q "${RUNNER_TEMP}/JUCE-wayland"
@@ -250,6 +250,9 @@ jobs:
             grep -q "SIMDNativeOps<long long>" "$neon" || {
               echo "ERROR: NEON SIMDNativeOps<long long> alias still missing after patch (awk anchor no longer matches the mirror header)." >&2; exit 1; }
           fi
+
+      - name: Install the pinned Rust toolchain
+        uses: ./.github/actions/rust-toolchain
 
       - name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
@@ -304,6 +307,8 @@ jobs:
             -DDUSKSTUDIO_REQUIRE_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_PIPEWIRE=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RUNNER_TEMP}/accesskit-c" \
             -DDUSKSTUDIO_SODIUM_ROOT="${RUNNER_TEMP}/libsodium" \
             -DJUCE_PATH="${RUNNER_TEMP}/JUCE-wayland" \
             -DDUSK_PLUGINS_PATH="${RUNNER_TEMP}/plugins" \
@@ -367,6 +372,8 @@ jobs:
             -DDUSKSTUDIO_REQUIRE_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_PIPEWIRE=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RUNNER_TEMP}/accesskit-c" \
             -DDUSKSTUDIO_SODIUM_ROOT="${RUNNER_TEMP}/libsodium" \
             -DJUCE_PATH="${RUNNER_TEMP}/JUCE-wayland" \
             -DDUSK_PLUGINS_PATH="${RUNNER_TEMP}/plugins" \
@@ -479,6 +486,9 @@ jobs:
             https://github.com/juce-framework/JUCE.git \
             "${RUNNER_TEMP}/JUCE"
 
+      - name: Install the pinned Rust toolchain
+        uses: ./.github/actions/rust-toolchain
+
       - name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
 
@@ -570,6 +580,8 @@ jobs:
             -DDUSKSTUDIO_ENABLE_NATIVE_UI=ON \
             -DDUSKSTUDIO_NATIVE_CLAP=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RT_UNIX}/accesskit-c" \
             -DDUSKSTUDIO_NATIVE_VST3=ON
           for option in DUSKSTUDIO_ENABLE_NATIVE_UI DUSKSTUDIO_NATIVE_CLAP DUSKSTUDIO_NATIVE_VST3; do
             grep -q "^${option}:BOOL=ON$" build/CMakeCache.txt || {
@@ -612,6 +624,8 @@ jobs:
             -DCMAKE_PREFIX_PATH="${VCPKG_PREFIX}" \
             -DDUSKSTUDIO_NATIVE_CLAP=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RT_UNIX}/accesskit-c" \
             -DDUSKSTUDIO_NATIVE_VST3=ON
           for option in DUSKSTUDIO_NATIVE_CLAP DUSKSTUDIO_NATIVE_VST3; do
             grep -q "^${option}:BOOL=ON$" build-tests/CMakeCache.txt || {
@@ -950,6 +964,9 @@ jobs:
             https://github.com/juce-framework/JUCE.git \
             "${RUNNER_TEMP}/JUCE"
 
+      - name: Install the pinned Rust toolchain
+        uses: ./.github/actions/rust-toolchain
+
       - name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
 
@@ -990,6 +1007,8 @@ jobs:
             -DDUSKSTUDIO_NATIVE_CLAP=ON \
             -DDUSKSTUDIO_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RUNNER_TEMP}/accesskit-c" \
             -DDUSKSTUDIO_NATIVE_VST3=ON
           for option in DUSKSTUDIO_ENABLE_NATIVE_UI DUSKSTUDIO_NATIVE_CLAP DUSKSTUDIO_NATIVE_LV2 DUSKSTUDIO_NATIVE_VST3; do
             grep -q "^${option}:BOOL=ON$" build/CMakeCache.txt || {
@@ -1049,6 +1068,8 @@ jobs:
             -DDUSKSTUDIO_NATIVE_CLAP=ON \
             -DDUSKSTUDIO_NATIVE_LV2=ON \
             -DDUSKSTUDIO_REQUIRE_LAME=ON \
+            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
+            -DDUSKSTUDIO_ACCESSKIT_DIR="${RUNNER_TEMP}/accesskit-c" \
             -DDUSKSTUDIO_NATIVE_VST3=ON
           for option in DUSKSTUDIO_NATIVE_CLAP DUSKSTUDIO_NATIVE_LV2 DUSKSTUDIO_NATIVE_VST3; do
             grep -q "^${option}:BOOL=ON$" build-tests/CMakeCache.txt || {

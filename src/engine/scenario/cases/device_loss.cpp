@@ -414,7 +414,7 @@ ScenarioResult noDeviceExplainsPendingSoundfontRender (ScenarioContext& ctx)
     ctx.expect (! bounce.start (output, ScenarioContext::kSampleRate, 256),
                 "a mix render started with no device to load its instrument");
     ctx.expect (bounce.getLastError() == expected, "the mix refusal did not ask for a device: " + bounce.getLastError());
-    ctx.expect (! bounce.startFreeze (kTrack, output, 48000, ScenarioContext::kSampleRate, 256),
+    ctx.expect (! bounce.startFreeze (kTrack, ctx.tempDir() / "render.wav", 48000, ScenarioContext::kSampleRate, 256),
                 "a freeze started with no device to load its instrument");
     ctx.expect (bounce.getLastError() == expected, "the freeze refusal did not ask for a device: " + bounce.getLastError());
     return ctx.verdict();

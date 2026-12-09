@@ -53,6 +53,9 @@ TEST_CASE ("loading a session without section keys resets those sections",
         s.track (3).regions.push_back (r);
         s.track (3).pluginLegacyDescriptionXml = "<PLUGIN/>";
         s.track (3).pluginStateBase64    = "ABCD";
+        s.track (3).strip.setEqMode (ChannelStripParams::EqMode::Digital);
+        s.track (3).strip.eqLfBell.store (true);
+        s.track (3).strip.eqHfBell.store (true);
 
         s.bus (1).strip.faderDb.store (-12.0f);
         s.bus (1).strip.compEnabled.store (true);
@@ -84,6 +87,9 @@ TEST_CASE ("loading a session without section keys resets those sections",
     REQUIRE_FALSE (s.track (3).pluginDescriptor.has_value());
     REQUIRE (s.track (3).pluginLegacyDescriptionXml.isEmpty());
     REQUIRE (s.track (3).pluginStateBase64.isEmpty());
+    REQUIRE (s.track (3).strip.eqMode() == ChannelStripParams::EqMode::EType);
+    REQUIRE_FALSE (s.track (3).strip.eqLfBell.load());
+    REQUIRE_FALSE (s.track (3).strip.eqHfBell.load());
 
     REQUIRE_THAT (s.bus (1).strip.faderDb.load(), WithinAbs (0.0f, 1e-6f));
     REQUIRE_FALSE (s.bus (1).strip.compEnabled.load());
@@ -173,6 +179,8 @@ TEST_CASE ("loading a session with a partial track slot resets its absent keys",
     s.track (0).strip.faderDb.store (-12.0f);
     s.track (0).strip.pan.store (0.75f);
     s.track (0).strip.mute.store (true);
+    s.track (0).strip.digitalEq.values[82].store (5.0f);
+    s.track (0).strip.digitalEq.presets = { 1, 2, -1 };
     {
         auto ghostRouting = std::make_unique<HardwareInsertRouting>();
         ghostRouting->outputChL     = 6;
@@ -182,7 +190,7 @@ TEST_CASE ("loading a session with a partial track slot resets its absent keys",
     }
 
     const auto target = dir.getChildFile ("session.json");
-    target.replaceWithText (R"({"version":3,"tracks":[{"name":"A"}]})");
+    target.replaceWithText (R"({"version":13,"tracks":[{"name":"A","eq":{"digital":true,"digital_low_mid":{"enabled":true,"freq":400,"gain":12}}}]})");
 
     REQUIRE (SessionSerializer::load (s, target));
 
@@ -192,6 +200,13 @@ TEST_CASE ("loading a session with a partial track slot resets its absent keys",
     REQUIRE_THAT (s.track (0).strip.faderDb.load(), WithinAbs (0.0f, 1e-6f));
     REQUIRE_THAT (s.track (0).strip.pan.load(),     WithinAbs (0.0f, 1e-6f));
     REQUIRE_FALSE (s.track (0).strip.mute.load());
+    const auto& strip = s.track (0).strip;
+    CHECK (strip.eqMode() == ChannelStripParams::EqMode::Digital);
+    for (const auto value : strip.digitalEq.snapshot())
+        CHECK (std::isinf (value));
+    CHECK ((strip.digitalEq.presets == std::array<int, 3> { -1, -1, -1 }));
+    REQUIRE (SessionSerializer::save (s, target));
+    CHECK_FALSE (target.loadFileAsString().contains ("digital_low_mid"));
 
     const auto routing = s.track (0).hardwareInsert.routing.current();
     REQUIRE (routing.outputChL      == -1);
@@ -246,11 +261,11 @@ TEST_CASE ("an unreadable name or colour resolves to the model default",
     s.setSessionDirectory (dir);
 
     s.track (0).name     = "ghost track";
-    s.track (0).colour   = juce::Colour (0xff102030);
+    s.track (0).colour   = 0xff102030u;
     s.bus (0).name       = "ghost bus";
-    s.bus (0).colour     = juce::Colour (0xff405060);
+    s.bus (0).colour     = 0xff405060u;
     s.auxLane (0).name   = "ghost aux";
-    s.auxLane (0).colour = juce::Colour (0xff708090);
+    s.auxLane (0).colour = 0xff708090u;
 
     const auto target = dir.getChildFile ("session.json");
 
@@ -308,7 +323,11 @@ TEST_CASE ("an unreadable EQ type resolves to the model default",
 
     Session s;
     s.setSessionDirectory (dir);
-    s.track (0).strip.eqBlackMode.store (true);
+    auto& strip = s.track (0).strip;
+    strip.setEqMode (ChannelStripParams::EqMode::GType);
+    strip.setEqMode (ChannelStripParams::EqMode::Digital);
+    strip.eqLfBell.store (true);
+    strip.eqHfBell.store (true);
 
     const auto target = dir.getChildFile ("session.json");
 
@@ -324,11 +343,15 @@ TEST_CASE ("an unreadable EQ type resolves to the model default",
     // filled by the same walk that has to replace it.
     SECTION ("an object where the type belongs")
     {
-        target.replaceWithText (R"({"version":3,"tracks":[{"eq":{"type":{}}}]})");
+        target.replaceWithText (
+            R"({"version":3,"tracks":[{"eq":{"type":{},"digital":{},)"
+            R"("lf":{"bell":[]},"hf":{"bell":"yes"}}}]})");
     }
 
     REQUIRE (SessionSerializer::load (s, target));
-    REQUIRE_FALSE (s.track (0).strip.eqBlackMode.load());
+    REQUIRE (strip.eqMode() == ChannelStripParams::EqMode::EType);
+    REQUIRE_FALSE (strip.eqLfBell.load());
+    REQUIRE_FALSE (strip.eqHfBell.load());
 }
 
 // The other half of the same contract: a value the file does spell out has to
@@ -344,23 +367,63 @@ TEST_CASE ("values the file spells out still apply",
     s.setSessionDirectory (dir);
     s.track (0).name = "ghost track";
     s.bus (0).name   = "ghost bus";
+    using EqMode = ChannelStripParams::EqMode;
+    auto& strip = s.track (0).strip;
+    strip.setEqMode (EqMode::Digital);
+    strip.eqHfBell.store (true);
 
     const auto target = dir.getChildFile ("session.json");
     target.replaceWithText (
-        R"({"version":3,)"
-        R"("tracks":[{"name":"Vocals","colour":"ff112233","eq":{"type":"black"}}],)"
+        R"({"version":14,)"
+        R"("tracks":[{"name":"Vocals","colour":"ff112233","eq":{"type":"black",)"
+        R"("lf":{"bell":true},"hf":{"bell":false},)"
+        R"("digital_controls":{"82":-8,"85":2,"140":"invalid","-1":9,"9999":10},)"
+        R"("digital_presets":[3,7,-1]}}],)"
         R"("buses":[{"name":"Drums","colour":"ff445566"}],)"
         R"("aux_lanes":[{"name":"Plate","colour":"ff778899"}]})");
 
     REQUIRE (SessionSerializer::load (s, target));
 
     REQUIRE (s.track (0).name     == "Vocals");
-    REQUIRE (s.track (0).colour   == juce::Colour (0xff112233));
-    REQUIRE (s.track (0).strip.eqBlackMode.load());
+    REQUIRE (s.track (0).colour   == 0xff112233u);
+    REQUIRE (strip.eqMode() == EqMode::GType);
+    REQUIRE (strip.eqLfBell.load());
+    REQUIRE_FALSE (strip.eqHfBell.load());
+    const auto savedControls = strip.digitalEq.snapshot();
+    CHECK_THAT (savedControls[82], WithinAbs (-8.0f, 1e-6f));
+    CHECK_THAT (savedControls[85], WithinAbs (2.0f, 1e-6f));
+    CHECK (std::isinf (savedControls[140]));
+    CHECK ((strip.digitalEq.presets == std::array<int, 3> { 3, 7, -1 }));
     REQUIRE (s.bus (0).name       == "Drums");
-    REQUIRE (s.bus (0).colour     == juce::Colour (0xff445566));
+    REQUIRE (s.bus (0).colour     == 0xff445566u);
     REQUIRE (s.auxLane (0).name   == "Plate");
-    REQUIRE (s.auxLane (0).colour == juce::Colour (0xff778899));
+    REQUIRE (s.auxLane (0).colour == 0xff778899u);
+
+    strip.setEqMode (EqMode::Digital);
+    REQUIRE_FALSE (strip.eqEnabled.load());
+    auto& otherStrip = s.track (1).strip;
+    otherStrip.eqHfBell.store (true);
+    otherStrip.digitalEq.restore (savedControls);
+    REQUIRE (SessionSerializer::save (s, target));
+    strip.setEqMode (EqMode::EType);
+    strip.digitalEq.reset();
+    otherStrip.digitalEq.reset();
+    strip.eqLfBell.store (false);
+    strip.eqHfBell.store (true);
+    otherStrip.eqLfBell.store (true);
+    otherStrip.eqHfBell.store (false);
+    REQUIRE (SessionSerializer::load (s, target));
+    REQUIRE (strip.eqMode() == EqMode::Digital);
+    REQUIRE (strip.eqBlackMode.load());
+    REQUIRE (strip.eqLfBell.load());
+    REQUIRE_FALSE (strip.eqHfBell.load());
+    REQUIRE_FALSE (otherStrip.eqLfBell.load());
+    REQUIRE (otherStrip.eqHfBell.load());
+    REQUIRE_FALSE (strip.eqEnabled.load());
+    CHECK (strip.digitalEq.snapshot() == savedControls);
+    CHECK ((strip.digitalEq.presets == std::array<int, 3> { 3, 7, -1 }));
+    CHECK (otherStrip.eqMode() == EqMode::EType);
+    CHECK (otherStrip.digitalEq.snapshot() == savedControls);
 }
 
 // A section the file gives as a scalar reaches the restore path as the shared
@@ -431,7 +494,8 @@ TEST_CASE ("a legacy MIDI index survives the default fill", "[session][serialize
 
     REQUIRE (s.track (0).midiInputIndex.load (std::memory_order_acquire)  == 2);
     REQUIRE (s.track (0).midiOutputIndex.load (std::memory_order_acquire) == 3);
-    REQUIRE (s.track (0).midiInputIdentifier.isEmpty());
+    REQUIRE (s.track (0).midiInputIdentifier.empty());
+    REQUIRE (s.track (0).midiOutputIdentifier.empty());
 }
 
 // plugin_slots is an array, so it replaces the default wholesale. Stopping the

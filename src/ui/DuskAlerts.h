@@ -1,40 +1,33 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "Alerts.h"
 #include <functional>
 #include <vector>
 #include <string>
 
 namespace duskstudio
 {
-class EmbeddedModal;
 // Shared Dusk-styled in-window modal helpers. All four route through
 // EmbeddedModal so the app never spawns a top-level popup peer that
-// fights for focus on XWayland and stacks badly on small displays.
+// fights for focus on XWayland and stacks badly on small displays, and
+// draw natively over it where the window can carry a native child.
 //
 // Three modal interaction modes:
 //   - Plugin-style (default for showDuskAlert): click-outside / Esc
 //     dismiss as well as the OK button. Use for non-destructive info.
-//   - Soft-confirm (showDuskConfirm with dismissOnOutside=true): two
-//     buttons; click-outside fires the secondary (Cancel). Use for
+//   - Soft-confirm (showDuskConfirm with destructive=false): two
+//     buttons; click-outside and Esc fire the secondary (Cancel). Use for
 //     "would you like to retime?" style prompts.
-//   - Decision (showDuskConfirm with dismissOnOutside=false OR
+//   - Decision (showDuskConfirm with destructive=true OR
 //     showDuskDecision): focus-locked, no Esc / click-outside. Use for
 //     destructive deletes, save-before-quit, mandatory choices.
 //
-// `parent` should be the top-level component (typically MainComponent)
-// so the modal covers the whole window. Each helper owns a separate
-// static EmbeddedModal so multiple modal kinds can stack.
-
-// Where showDuskAlert and showDuskDecision put their panel. By default each
-// uses its own shared modal, which the next alert of its kind replaces, and app
-// shortcuts reach the window under it. A prompt deciding what happens to the
-// session passes a modal of its own and withholds the shortcuts.
-struct DuskModalPlacement
-{
-    EmbeddedModal* modal = nullptr;
-    bool forwardShortcuts = true;
-};
+// Return presses the button Tab moved to, else OK or the primary; a
+// decision has no default. `parent` should be the top-level component
+// (typically MainComponent) so the modal covers the whole window. Each
+// helper owns a separate static EmbeddedModal so multiple modal kinds can
+// stack. These adapt the JUCE-free alerts:: functions in Alerts.h.
 
 void showDuskAlert (juce::Component& parent,
                      juce::String title,
@@ -73,14 +66,12 @@ void showDuskDecision (juce::Component& parent,
                         std::vector<DuskDecisionAction> actions,
                         DuskModalPlacement placement = {});
 
-// Single text-input modal: prompt label + text editor + OK/Cancel.
-// Replaces juce::AlertWindow::addTextEditor for rename / numeric
-// prompts. onAccept fires with the trimmed text on OK; nothing fires
-// on Cancel / Esc / click-outside.
+// Single text-input modal: prompt label + text field + OK/Cancel, for
+// rename / numeric prompts. onAccept fires with the trimmed text on OK
+// or Return; nothing fires on Cancel / Esc / click-outside.
 void showDuskTextInput (juce::Component& parent,
                          juce::String title,
                          juce::String prompt,
                          juce::String initial,
                          std::function<void (const juce::String&)> onAccept);
-std::vector<std::string> confirmationTextForScenario();
 } // namespace duskstudio

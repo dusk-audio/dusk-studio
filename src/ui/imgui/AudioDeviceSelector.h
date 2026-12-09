@@ -2,6 +2,7 @@
 
 #include "PanelControls.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -35,6 +36,9 @@ public:
     static float preferredHeight() noexcept;
 
     void draw (DuskWidgets::Context& ctx, ImVec2 at, float width);
+
+    // Everything draw() shows, folded into one value, for the panel's liveStamp.
+    std::uint64_t stamp() const noexcept;
 
 private:
     void rebuildFromManager();

@@ -7,6 +7,7 @@
  #include "../../imgui/CjkFont.h"
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -917,7 +918,7 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
     { answer ("Session needs a newer Dusk Studio", "OK", "an OPEN of a newer session format"); } });
     steps->push_back ({ 700, [&host, &ctx, failed]
     {
-        failed ("Session format 9999 is newer than supported format 12. Upgrade Dusk Studio to open",
+        failed ("Session format 9999 is newer than supported format 14. Upgrade Dusk Studio to open",
                 "an OPEN of a newer session format");
         host.closeStartupDialog();
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
@@ -1231,9 +1232,9 @@ std::optional<ScenarioResult> runStartupNewCreates (GuiHost& host, ScenarioConte
             const auto& track = got.track (i);
             if (! ctx.expect (track.name == want.name && track.colour == want.colour
                                   && track.mode.load() == want.mode.load(),
-                              what + ": track " + std::to_string (i + 1) + " is '" + track.name.toStdString()
+                              what + ": track " + std::to_string (i + 1) + " is '" + track.name
                                   + "' in mode " + std::to_string (track.mode.load()) + ", the template's is '"
-                                  + want.name.toStdString() + "' in mode " + std::to_string (want.mode.load())))
+                                  + want.name + "' in mode " + std::to_string (want.mode.load())))
                 return;
         }
     };
@@ -1284,6 +1285,145 @@ const ScenarioRegistrar startupNewCreates { Scenario {
     "gui.startup_new_creates_session", { "gui", "startup" }, Needs::Engine | Needs::Gui,
     {}, {}, 15000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runStartupNewCreates (host, ctx); }
+} };
+
+// File > New from template > Band over an edited session: Don't Save, a fresh
+// folder named in the browser and Save open a new session there with Band's
+// tracks, and the session that was open keeps its folder and session.json as
+// they were. Band again into that old folder is refused.
+std::optional<ScenarioResult> runFileTemplateCreates (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    auto& session = ctx.session();
+    if (! ctx.engine().getTransport().isStopped() || ! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a stopped transport and no dialog");
+    const auto restore = ctx.tempDir() / "restore.json";
+    if (! SessionSerializer::save (session, restore)) return ScenarioResult::fail ("could not save session");
+    const auto originalDir = currentSessionDirectory (session);
+    ctx.cleanup ([&host, &session, restore, originalDir]
+    {
+        drainModals (host);
+        reopenSavedSession (host, restore);
+        applySessionDirectory (session, originalDir);
+    });
+
+    static constexpr auto kTemplate = SessionTemplate::Band;
+    std::shared_ptr<const Session> expected = []
+    {
+        auto stamped = std::make_shared<Session>();
+        applyTemplate (*stamped, kTemplate);
+        return stamped;
+    }();
+    const auto openDir = ctx.tempDir() / "Open Song";
+    const auto openJson = openDir / "session.json";
+    std::filesystem::create_directories (openDir);
+    session.track (0).name = "Old Vocal";
+    if (! SessionSerializer::save (session, openJson)) return ScenarioResult::fail ("could not save the open session");
+    reopenSavedSession (host, openJson);
+    const auto openBytes = fileBytes (openJson);
+    if (openBytes.empty()) return ScenarioResult::fail ("could not read the open session back");
+    // The autosave heartbeat may write beside the edited session; that is not the
+    // template touching it.
+    const auto listing = [openDir]
+    {
+        std::vector<std::string> names;
+        std::error_code error;
+        for (std::filesystem::recursive_directory_iterator it (openDir, error), end; ! error && it != end; it.increment (error))
+        {
+            auto name = it->path().lexically_relative (openDir).generic_string();
+            if (name.find ("autosave") == std::string::npos) names.push_back (std::move (name));
+        }
+        std::sort (names.begin(), names.end());
+        return names;
+    };
+    const auto openListing = listing();
+    const auto openUnchanged = [&ctx, listing, openListing, openJson, openBytes] (const std::string& what)
+    {
+        ctx.expect (fileBytes (openJson) == openBytes, what + " changed the session.json of the session that was open");
+        ctx.expect (listing() == openListing, what + " added or removed files in the folder of the session that was open");
+    };
+    const auto created = ctx.tempDir() / "Band Song";
+    const auto createdJson = created / "session.json";
+    const auto matches = [&ctx, expected] (const Session& got, const std::string& what)
+    {
+        for (int i = 0; i < Session::kNumTracks; ++i)
+        {
+            const auto& want = expected->track (i);
+            const auto& track = got.track (i);
+            if (! ctx.expect (track.name == want.name && track.colour == want.colour
+                                  && track.mode.load() == want.mode.load(),
+                              what + ": track " + std::to_string (i + 1) + " is '" + track.name
+                                  + "', Band's is '" + want.name + "'"))
+                return;
+        }
+    };
+    const auto modalIs = [&host] (const std::string& title) { return host.modalText().rfind (title, 0) == 0; };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto pickBand = [&host, &ctx, &steps]
+    {
+        pushFileMenuSteps (host, ctx, *steps, "New from template");
+        steps->push_back ({ 0, [&host, &ctx]
+                            { ctx.expect (host.clickContextMenuItem ("Band"), "the template submenu has no Band"); },
+                            [&host] { return host.contextMenuItemEnabled ("Band"); },
+                            "New from template opened no submenu listing Band" });
+    };
+    const auto name = [&host, &ctx, modalIs] (const std::filesystem::path& folder)
+    {
+        return Step { 0, [&host, &ctx, folder]
+        {
+            if (! ctx.expect (host.focusFileName(), "the naming prompt has no name field")) return;
+            typeReplacing (host, folder.string());
+            ctx.expect (host.clickModalButton ("Save"), "the naming prompt has no Save button");
+        }, [modalIs] { return modalIs ("Name your new session"); },
+           "Band did not ask for the new session's folder" };
+    };
+
+    steps->push_back ({ 0, [&session] { session.track (0).strip.faderDb.store (-7.0f); } });
+    pickBand();
+    steps->push_back ({ 0, [&host, &ctx]
+                        { ctx.expect (host.clickModalButton ("Don't Save"), "the unsaved-changes prompt has no Don't Save"); },
+                        [modalIs] { return modalIs ("Save changes before starting a new session?"); },
+                        "Band over unsaved changes did not ask to save them first" });
+    steps->push_back (name (created));
+    steps->push_back ({ 0, [&host, &ctx, &session, matches, createdJson, openUnchanged]
+    {
+        ctx.expect (host.modalStackEmpty(), "creating the session left '" + host.modalText() + "' up");
+        ctx.expect (host.statusMessage() == "New session: Band Song",
+                    "the status bar says '" + host.statusMessage() + "'");
+        auto written = std::make_unique<Session>();
+        if (ctx.expect (SessionSerializer::load (*written, createdJson),
+                        "the new folder holds no loadable session.json"))
+            matches (*written, "the new session.json");
+        matches (session, "the opened session");
+        openUnchanged ("Band in a new folder");
+    }, [&session, created] { return currentSessionDirectory (session) == created; },
+       "the window did not open the new session" });
+
+    pickBand();
+    steps->push_back (name (openDir));
+    steps->push_back ({ 0, [&host, &ctx, &session, created, openUnchanged]
+    {
+        ctx.expect (host.modalStackEmpty(), "the refused folder left '" + host.modalText() + "' up");
+        ctx.expect (currentSessionDirectory (session) == created,
+                    "the refused folder replaced the open session with '"
+                        + currentSessionDirectory (session).string() + "'");
+        openUnchanged ("Band into an existing session's folder");
+    }, [&host] { return host.statusMessage() == "A session already exists at: Open Song"; },
+       "Band into an existing session's folder was not refused" });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar fileTemplateCreates { Scenario {
+    "gui.file_template_creates_session", { "gui", "startup", "session" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runFileTemplateCreates (host, ctx); }
 } };
 
 std::optional<ScenarioResult> runStartupNameGlyphs (GuiHost& host, ScenarioContext& ctx, bool cjk)

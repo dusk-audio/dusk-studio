@@ -9,12 +9,17 @@
 #include "WheelScroll.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
 namespace duskstudio
 {
+#if DUSKSTUDIO_HAS_NATIVE_UI
+namespace imgui { class TapeRegionPreviews; }
+#endif
+
 // Arrangement view: one row per visible track, regions painted as
 // rounded blocks, playhead vertical line, time ruler at top.
 class TapeStrip final : public juce::Component,
@@ -265,6 +270,9 @@ public:
     }
 
 private:
+#if DUSKSTUDIO_HAS_NATIVE_UI
+    std::unique_ptr<imgui::TapeRegionPreviews> regionPreviews;
+#endif
     void timerCallback() override;
     // Everything the timer does is for what the strip draws, so it rests while
     // the strip is hidden and starts again, with a tick at once, when it shows.
@@ -497,8 +505,8 @@ private:
 
     // Without these, the strip's only repaint trigger is playhead
     // motion - renaming a track wouldn't reflect until the next play.
-    std::array<juce::String, Session::kNumTracks> lastNames;
-    std::array<juce::Colour, Session::kNumTracks> lastColours;
+    std::array<std::string, Session::kNumTracks> lastNames;
+    std::array<std::uint32_t, Session::kNumTracks> lastColours {};
     std::array<std::string, Session::kNumTracks> lastTakeBadges;
     // Regions can land with nothing announcing them, as a take committed when
     // the device stops does.
@@ -710,7 +718,7 @@ private:
     template <typename Region>
     auto regionAccent (int track, const Region& region) const
     {
-        return region.customColour.isTransparent() ? session.track (track).colour : region.customColour;
+        return region.customColour.isTransparent() ? juce::Colour (session.track (track).colour) : region.customColour;
     }
 
     // For an edit that leaves every region at its index. The undo history as

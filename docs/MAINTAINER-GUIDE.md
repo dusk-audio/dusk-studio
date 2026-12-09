@@ -73,9 +73,9 @@ You do not need all of JUCE. You need these pieces, in roughly this order:
 
 | JUCE concept | Why it matters here | Where to see it in this repo |
 |---|---|---|
-| `Component`, `paint()`, `resized()` | Every UI widget is a `Component`. Layout is manual in `resized()`. | [src/ui/ChannelStripComponent.cpp](../src/ui/ChannelStripComponent.cpp) |
-| `Timer` / `timerCallback()` | UI polls the engine ~30 Hz for meters; nothing pushes. | `ChannelStripComponent::timerCallback()` |
-| `Slider`, `Button`, `Label`, `ComboBox` + `onValueChange` lambdas | How controls send values to the engine. | fader wiring in `ChannelStripComponent.cpp` (~line 759) |
+| `Component`, `paint()`, `resized()` | Every JUCE UI widget is a `Component`. Layout is manual in `resized()`. The console is not one: it is a native DAF view (Part 2). | [src/ui/TransportBar.cpp](../src/ui/TransportBar.cpp) |
+| `Timer` / `timerCallback()` | UI polls the engine ~30 Hz for meters; nothing pushes. New code uses `dusk::Timer`, which has the same shape. | `TransportBar::timerCallback()`, `console::ConsoleController::tick()` |
+| `Slider`, `Button`, `Label`, `ComboBox` + `onValueChange` / `onClick` lambdas | How the remaining JUCE controls send values to the engine. | button wiring in [src/ui/AuxLaneComponent.cpp](../src/ui/AuxLaneComponent.cpp) and [src/ui/TransportBar.cpp](../src/ui/TransportBar.cpp) |
 | `LookAndFeel` | All custom drawing (faders, knobs, VU) routes through here. | [src/ui/DuskStudioLookAndFeel.h](../src/ui/DuskStudioLookAndFeel.h) |
 | `AudioDeviceManager` + `AudioIODeviceCallback` | The audio entry point. | [src/engine/AudioEngine.cpp](../src/engine/AudioEngine.cpp) |
 | `AudioBuffer<float>`, `dsp::ProcessSpec`, `dsp::IIR`, `dsp::Oversampling` | The DSP vocabulary. | [src/dsp/](../src/dsp/) |
@@ -98,11 +98,11 @@ Read Part 3's thread table until you can recite it. Then read the actual callbac
 
 When you can do this from memory, you can maintain the app. Trace a fader move:
 
-1. User drags the channel fader → `Slider::onValueChange` lambda fires (message thread) → `track.strip.faderDb.store(db, relaxed)` writes an atomic in the `Session`.
+1. User drags the channel fader → the native console's `ChannelStripView` sends the control to `console::ConsoleController` (message thread) → `track.strip.faderDb.store(db, relaxed)` writes an atomic in the `Session`.
 2. Next audio block: `AudioEngine::audioDeviceIOCallback` runs (audio thread). For that track it calls `ChannelStrip::processAndAccumulate(...)`.
 3. `ChannelStrip` reads `faderDb` (lock-free), feeds a `SmoothedValue` (so the change ramps over ~20 ms, no click), applies gain, accumulates into the master mix buffer.
 4. The master mix is copied to the device output; the strip writes a peak value into a meter atom.
-5. `ChannelStripComponent::timerCallback` (message thread, 30 Hz) reads the meter atom and repaints the meter.
+5. `console::ConsoleController::tick` (message thread, 30 Hz) samples the meter atom into `ConsoleModel`, and the console draws the meter on its next frame.
 
 That round-trip — **UI writes atom → audio reads atom → audio writes meter atom → UI reads meter atom** — is the entire nervous system of the app. Every feature is a variation on it.
 
@@ -134,7 +134,9 @@ That round-trip — **UI writes atom → audio reads atom → audio writes meter
 | The mastering chain (EQ/comp/limiter/LUFS) | [src/dsp/MasteringChain.cpp](../src/dsp/MasteringChain.cpp), [src/dsp/BrickwallLimiter.cpp](../src/dsp/BrickwallLimiter.cpp) |
 | Mastering phase analysis and live Mono | [src/dsp/PhaseAnalysisFeed.h](../src/dsp/PhaseAnalysisFeed.h), [src/dsp/PhaseAnalyzer.cpp](../src/dsp/PhaseAnalyzer.cpp), [src/ui/MasteringView.cpp](../src/ui/MasteringView.cpp), [src/ui/imgui/MasteringPhaseView.cpp](../src/ui/imgui/MasteringPhaseView.cpp) |
 | What gets saved/loaded | [src/session/Session.h](../src/session/Session.h) (the data) + [src/session/SessionSerializer.cpp](../src/session/SessionSerializer.cpp) (the JSON) |
-| A mixer strip's look or controls | [src/ui/ChannelStripComponent.cpp](../src/ui/ChannelStripComponent.cpp) (5000 lines — the biggest file) |
+| A mixer strip's look or controls | [src/ui/console/](../src/ui/console/): `ChannelStripView`, `BusStripView`, `MasterStripView` and their sections, laid out by `StripLayout` |
+| A channel's insert slot or plug-in editor hosting | [src/ui/ChannelStripComponent.cpp](../src/ui/ChannelStripComponent.cpp), an invisible JUCE residue the console reaches through [src/ui/console/InsertHosting.h](../src/ui/console/InsertHosting.h) |
+| A channel's input settings, hardware insert panel or freeze panel | [src/ui/console/IoPanel.cpp](../src/ui/console/IoPanel.cpp), [src/ui/console/HardwareInsertDialog.cpp](../src/ui/console/HardwareInsertDialog.cpp), [src/ui/console/FreezePanel.cpp](../src/ui/console/FreezePanel.cpp), each hosted by [src/ui/console/PanelDialog.cpp](../src/ui/console/PanelDialog.cpp) |
 | The overall window layout / view switching | [src/ui/MainComponent.cpp](../src/ui/MainComponent.cpp) |
 | The arrangement / timeline / regions | [src/ui/TapeStrip.cpp](../src/ui/TapeStrip.cpp) |
 | The MIDI piano-roll editor | [src/ui/imgui/PianoRollView.cpp](../src/ui/imgui/PianoRollView.cpp) (native view) + [src/ui/PianoRollEdit.cpp](../src/ui/PianoRollEdit.cpp) (edit logic) |
@@ -145,7 +147,7 @@ That round-trip — **UI writes atom → audio reads atom → audio writes meter
 | Plugin loading / scanning / crash isolation | [src/engine/PluginManager.cpp](../src/engine/PluginManager.cpp), [src/engine/PluginSlot.cpp](../src/engine/PluginSlot.cpp), [src/engine/ipc/](../src/engine/ipc/) |
 | MCU / Mackie control surface | [src/engine/McuController.cpp](../src/engine/McuController.cpp), [src/engine/McuReceiver.cpp](../src/engine/McuReceiver.cpp) |
 | MIDI clock / MTC sync | [src/engine/Midi*Emitter.cpp / Midi*Receiver.cpp](../src/engine/) |
-| Custom fader/knob/VU drawing | [src/ui/DuskStudioLookAndFeel.h](../src/ui/DuskStudioLookAndFeel.h), [src/ui/AnalogVuMeter.cpp](../src/ui/AnalogVuMeter.cpp), [src/ui/SteppedKnob.h](../src/ui/SteppedKnob.h) |
+| Custom fader/knob/VU drawing | The console's own: [src/ui/console/VuNeedle.h](../src/ui/console/VuNeedle.h), [src/ui/console/CompFacePalette.h](../src/ui/console/CompFacePalette.h) and DAF's DuskWidgets. The remaining JUCE views: [src/ui/DuskStudioLookAndFeel.h](../src/ui/DuskStudioLookAndFeel.h) |
 | In-window modal dialogs | [src/ui/EmbeddedModal.h](../src/ui/EmbeddedModal.h) |
 | App startup / lifecycle | [src/Main.cpp](../src/Main.cpp), [src/DuskStudioApp.cpp](../src/DuskStudioApp.cpp) |
 | Build / dependency discovery | [CMakeLists.txt](../CMakeLists.txt) |
@@ -158,7 +160,9 @@ DuskStudioApp (JUCE app)              src/DuskStudioApp.cpp
         └── MainComponent             src/ui/MainComponent.cpp
               ├── Session   session   ← the data model (plain object, owns all state)
               ├── AudioEngine engine{session}  ← takes a reference to the session
-              ├── ConsoleView         → 24× ChannelStripComponent, 4× BusComponent, 1× MasterStripComponent
+              ├── ConsoleView         → native DAF console (ConsoleSurface), ModuleEditors, StripActions,
+              │                         IoPanel, HardwareInsertDialog, FreezePanel,
+              │                         24× hidden ChannelStripComponent (insert residue, via InsertHosting)
               ├── AuxView             → 4× AuxLaneComponent
               ├── MasteringView
               ├── TransportBar
@@ -315,11 +319,39 @@ CMake auto-detects three external repos at configure time, on top of four git su
   libsodium target. Keep the package notices in LICENSES.txt synchronized;
   DEB/RPM runtime requirements come from ELF dependency discovery, while the
   portable Linux tarball needs its linked system libraries on the host.
+- **AccessKit and Rust** (the screen-reader bridge):
+  [cmake/DuskAccessKit.cmake](../cmake/DuskAccessKit.cmake) downloads the
+  accesskit-c archive it pins by version, commit and SHA-256 into
+  `<build>/_deps/accesskit-c`, fetches the crates its `Cargo.lock` names with
+  `cargo fetch --locked`, and builds one static library with
+  `cargo rustc --locked --offline --release --crate-type staticlib`, which
+  links into the app on all three platforms as the `dusk_accesskit` target
+  (`DUSKSTUDIO_HAS_ACCESSKIT=1`). Cargo's `CARGO_HOME` and target folder are in
+  that folder, so it neither reads nor changes `~/.cargo`. The toolchain is the
+  Rust release in `RUST_TOOLCHAIN`, the one file CI reads too: configure finds
+  cargo and rustc in `$CARGO_HOME/bin`, `~/.cargo/bin` or `PATH`, selects that
+  release through rustup (`RUSTUP_TOOLCHAIN`, with auto-install off), and
+  accepts a plain cargo and rustc of that release or newer when rustup is not
+  there. Cargo runs with `RUSTC` set to the rustc it probed, so a different
+  rustc on `PATH` never builds the library. On Windows the library is built with `+crt-static` to match the app's
+  `/MT`; on macOS cargo gets `MACOSX_DEPLOYMENT_TARGET` from
+  `CMAKE_OSX_DEPLOYMENT_TARGET`. `DUSKSTUDIO_WITH_ACCESSKIT` defaults to whether
+  that toolchain was found; CI, the release and the regression runner pass
+  `ON`, which makes a missing toolchain a configure error naming the rustup
+  commands. Upstream's prebuilt Linux library needs GLIBC 2.39, newer than the
+  Ubuntu 22.04 floor, which is why it is built from source.
+  `DUSKSTUDIO_ACCESSKIT_DIR` moves that folder; CI points a job's app and test
+  trees at one, so the library is compiled once per job.
 - **DAF and its in-tree widgets** (the native UI): `-DDAF_PATH=…` wins, then
-  `../DAF`, then `external/DAF`. Without DAF and `widgets/imgui/DearImGui.hpp`,
-  `DUSKSTUDIO_ENABLE_NATIVE_UI` defaults OFF and every native view is unavailable.
-  Forcing it ON makes missing dependencies a configure error. DGL, pugl and the
-  widget kit move together as one checkout, pinned by the `DAF_REV` file.
+  `../DAF`, then `external/DAF`. The console is a native view, so an app tree
+  needs DAF and `widgets/imgui/DearImGui.hpp`, and `DUSKSTUDIO_ENABLE_NATIVE_UI`
+  is ON. Without them configure stops and says which is missing and how to
+  supply it ("Dusk Studio's console needs DAF, and no DAF checkout was found:
+  ..."), and an app tree with the option OFF stops as well. Only a tree that
+  builds just the tests (`-DDUSKSTUDIO_BUILD_TESTS=ON`) may turn it OFF; there it
+  defaults to whether DAF is found, and the `DuskStudio` target leaves the
+  default build. DGL, pugl and the widget kit move together as one checkout,
+  pinned by the `DAF_REV` file.
 
 ```bash
 cd /path/to/dusk-studio
@@ -378,7 +410,7 @@ To move them:
    revisions in LICENSES.txt.
    A fix that has to reach Dusk Studio before its plug-in's next release tag
    can instead be cherry-picked onto `dusk-studio-pin`, as Tape Machine 2's
-   latency fixes were for 0.17.0. A cherry-pick has a new hash, so once that
+   latency fixes were before its 1.0.14 tag. A cherry-pick has a new hash, so once that
    plug-in's next tag lands on donor `main`, `scripts/check-pins.sh` reports
    the pin behind it and the release workflow stops until the pin moves to
    the tag by the merge above.
@@ -388,7 +420,37 @@ To move them:
    fails the test that pins the plug-in's parameter table.
 4. `scripts/check-pins.sh` must end with both pins current.
 
-`DUSKSTUDIO_ENABLE_NATIVE_UI` is a cached `option()`, which makes the OFF sticky in a nasty way: configure a build dir before the checkouts exist, add them later, and re-running CMake in that same dir leaves the notepad off — and the STATUS line above no longer prints, because its guard also requires the deps to be missing. Use a fresh build dir after cloning, or pass `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` to overwrite the cache entry.
+#### Moving the AccessKit and Rust pins
+
+AccessKit moves when a newer accesskit-c release is wanted, and Rust moves when
+that release raises its `rust-version` (1.87 for 0.23.2); `RUST_TOOLCHAIN` is
+kept at that minimum, the release accesskit-c's own CI tests its lock file
+with. To move either:
+
+1. In [cmake/DuskAccessKit.cmake](../cmake/DuskAccessKit.cmake), set
+   `DUSKSTUDIO_ACCESSKIT_VERSION`, `DUSKSTUDIO_ACCESSKIT_COMMIT` (the release
+   commit) and `DUSKSTUDIO_ACCESSKIT_SHA256` (of
+   `https://github.com/AccessKit/accesskit-c/archive/<commit>.tar.gz`); put a
+   new Rust release in `RUST_TOOLCHAIN`.
+2. Install that Rust with its `rust-src` component on this box, and on the Mac
+   node and the `win11` guest with `rustup toolchain install <release>
+   --profile minimal` (see Part 9b).
+3. Reconfigure, build, and run the suite; the `accesskit_link.cpp` cases check
+   the C API and that the platform adapter links.
+4. Regenerate the notices: run
+   `tools/accesskit-notices.py --source build-tests/_deps/accesskit-c/src
+   --toolchain "$(rustup run <release> rustc --print sysroot)"
+   --cargo-home <scratch folder>` and put its output in place of the block
+   between the AccessKit header and "End of the AccessKit notices." in
+   LICENSES.txt, then update the version, commit, hash and Rust release in
+   the AccessKit entry. `release-mechanics-contract` fails while LICENSES.txt
+   names other pins. The script needs network access, reads the standard
+   library's workspace with `RUSTC_BOOTSTRAP=1` because its manifest uses
+   unstable cargo features, and fetches the license files of crates published
+   without them from the commit their `.cargo_vcs_info.json` names (set
+   `GITHUB_TOKEN` if the GitHub API rate limit bites).
+
+In a tests-only tree, `DUSKSTUDIO_ENABLE_NATIVE_UI` is a cached `option()`, so its OFF sticks: configure the tree before DAF exists, clone DAF later, and re-running CMake in that tree leaves the native views out. Configure prints `Native UI: off` each time, so the state is visible. Use a fresh tree after cloning, or pass `-DDUSKSTUDIO_ENABLE_NATIVE_UI=ON` to overwrite the cache entry. An app tree cannot carry that OFF: configure stops with an error.
 
 The cross-OS layout (development happens on macOS, Linux testing on a separate machine — both use the same build-dir names so switching machines never needs a reconfigure):
 
@@ -556,8 +618,8 @@ table; an interrupted run keeps it too. Each run first removes the
 any that belong to a prepush still running, and the week-old `dusk-capture.*`,
 `duskstudio-gnome-activation.*`, `duskstudio-gnome-drop.*`,
 `duskstudio-gnome-native-embed.*`, `duskstudio-native-activation.*`,
-`duskstudio-native-gui.*` and `duskstudio-native-mastering-lists.*` scratch directories that failed capture and GNOME
-session legs keep. Linux options and
+`duskstudio-native-gui.*`, `duskstudio-native-mastering-lists.*`, `duskstudio-native-context-menu.*`, `duskstudio-native-alerts.*`, `duskstudio-native-console-editors.*`, `duskstudio-native-console-input.*`, `duskstudio-native-dialogs.*` and `duskstudio-a11y-probe.*` scratch directories that failed capture, GNOME
+session and X11-only console legs keep. Linux options and
 `--host` pass through; package, release-run and Windows package options are
 refused, and `--no-scenarios` goes to Linux only. Ctrl-C stops all three, the
 guest's build or test processes included. A fresh checkout needs its submodules and both
@@ -659,7 +721,9 @@ runs and are cleaned at its end (below).
 | Guest, package leg | `%LOCALAPPDATA%\dusk-regress-<timestamp>\` (marker `.dusk-regress-run`), each launch's `TEMP` and the app's log and crash reports inside it | `run-cleanup`, which first sends the folder's logs, phase 4's logs and every launch's app log and `crash-*.txt` here (`posts/guest-*`); a folder whose evidence it could not read or send (a refused read, a failed post, or more than 64 MB) is kept, named under `left in the guest:`, and fails the leg. A folder that still holds Notepad's saved session, which phase 4 did not put back, is kept the same way. A later run names an earlier run's folder under `left in the guest:` and leaves it; a clean removes it only after any saved Notepad session has been restored and its backup removed | the installed package (uninstalling needs a UAC prompt), and the `temp_*` and `dusk-*` entries that appeared in the account's `TEMP` while phase 4 ran |
 
 Phase 4 starts the app from Explorer, and Explorer hands it the account's own
-`TEMP`, so whatever temp folders the app leaves (#1003, #1023) land there. The
+`TEMP`, so whatever temp folders the app leaves land there: a launch that is
+killed leaves JUCE's LV2 `temp_<hex>` folder and its `temp_<hex>.dusk-owner`
+record until the next launch removes both (#1023). The
 account is shared with other work, which makes JUCE's `temp_<hex>` names too, so
 nothing there is removed: phase 4 counts what appeared while it ran, its row is a
 `WARN` saying so, and the trailer lists the count. Lending `TEMP` through
@@ -774,7 +838,7 @@ PipeWire.
 
 | Leg | What it proves |
 |---|---|
-| `configure-check` | both build dirs build the donor from `DONOR_REV`: no `DUSK_PLUGINS_PATH` override, and `_deps/dusk-plugins` checked out at that commit. Any other donor changes the DSP under test, and the failure then reads as a Dusk Studio regression. A mismatch aborts the run before anything is built. |
+| `configure-check` | both build dirs build the donor from `DONOR_REV`: no `DUSK_PLUGINS_PATH` override, and `_deps/dusk-plugins` checked out at that commit. Any other donor changes the DSP under test, and the failure then reads as a Dusk Studio regression. Both also build AccessKit (`DUSKSTUDIO_WITH_ACCESSKIT=ON` in the cache), as every CI tree does. A mismatch aborts the run before anything is built. |
 | `build-app` / `build-tests` | both targets compile at `-j6`. |
 | `ctest` | the Catch2 suite in `build-tests/`, `--parallel` at the build's job count; the `[ipc]` and `[alsa]` cases still run one at a time. |
 | `ctest-runner-limits` | the same suite again with `ulimit -r 0` and `ulimit -l 64`, the hosted Ubuntu runners' realtime-priority and memlock limits. A test that needs either and does not skip cleanly without it (an all-skipped Catch2 run exits 4 unless its tag is discovered with `--allow-running-no-tests`) fails here instead of in CI. |
@@ -783,6 +847,7 @@ PipeWire.
 | `ipc-selftest` | `DUSKSTUDIO_RUN_IPC_SELFTEST=1`: the shm + futex round-trip against the `dusk-studio-plugin-host` stub. |
 | `ipc-host-test` | `DUSKSTUDIO_IPC_HOST_TEST=<plugin>`: a real plugin loaded out-of-process, 1000 stereo blocks, signal asserted modified. Uses `--vst3`, else the first `~/.vst3/*.vst3`; `SKIP` when there is none. |
 | `perf-suite` | `DUSKSTUDIO_RUN_PERF_TEST=1` across the (rate, buffer, load) matrix, three runs, each row's lowest median held to `tools/perf-ratchet.tsv`. Fails on a row more than 10% and more than 5 us over its recorded value that stays there through up to two more runs, or on one the ratchet does not list. On a host other than the one the ratchet names, the suite runs once and the leg is `SKIP`. Off unless `--perf`; not in CI. See "The perf ratchet" below. |
+| `console-budget` | `scripts/regress/console-budget.sh`: `gui.native_console_bench` on a 5200 x 1400 private Xvfb and the private null PipeWire graph, two launches, every track playing a tone whose level keeps moving. Each state, the full console at 5120 x 1200, one bank of eight at 1920 x 1200 and the full console with a fader dragged, is held to `tools/console-budget.tsv`, its lowest figure over the runs. Fails on a state over its ceiling, one the budget does not list, or one a run left out. Off unless `--perf`; not in CI. See "The console budget" below. |
 | `rtsan-build`, `rtsan-selftest`, `rtsan-scenarios` | the app built with Clang's RealtimeSanitizer in `build-rtsan/`, then the self-test and `DUSKSTUDIO_RUN_SCENARIOS=all` on it, on the private null PipeWire graph when it starts. Each run leg passes as its plain twin does and adds a failing `rtsan-selftest:reports` or `rtsan-scenarios:reports` row, with the reports printed, when RTSan reported anything `tools/rtsan-suppressions.txt` does not hide. Off unless `--rtsan`; source mode only. See "The RTSan legs" below. |
 | `scenario-fixtures` | every logical fixture the scenarios name resolves under `DUSKSTUDIO_FIXTURE_DIR`; `SKIP` naming the ones that do not. |
 | `scenarios-headless` | `DUSKSTUDIO_RUN_SCENARIOS=all`: the in-app scenario suite. Passes only on exit 0, no `[FAIL]` line, and the terminal `=== scenarios: ` summary - a crash after the last case must not pass on a lucky exit code. Skipped cases go into the leg's note. |
@@ -792,8 +857,14 @@ PipeWire.
 | `window-activation:launch`, `:covered`, `:minimized`, `:handoff` | the Linux cases of [tests/window_activation_smoke_test.md](../tests/window_activation_smoke_test.md), in a private headless GNOME session as `bb-gnome-file-drop` runs: the app started, then three second launches handing it a session, with a GTK window maximized in front of it, with its window minimized, and over an unsaved edit, where the save prompt must hold the session back until Don't Save. Each passes when Mutter's active window and the X input focus are the app's one window, shown, and the GTK window lost the keyboard and no longer gets the pointer at the app window's centre. Linux only; `SKIP` without Mutter, XWayland, `dbus-run-session`, xdotool, xprop, ImageMagick's `import`, `fusermount3`, or python3 with GTK 4, NumPy and Pillow. A case with no result line fails with the reason the run gave, and a run whose cases all pass but whose session does not end cleanly adds a failed `window-activation:session` row. See "Scenario legs" below. |
 | `bb-x11-drop-input` | XDND drags and a late pointer device against the app on a private bare Xvfb: a drop whose source sends XdndLeave before it answers for the data, a source that never answers, a uri-list holding a comment, a web link and two local WAVs, a link-only drag, and a click from a pointer added after launch, judged from the autosave. Linux only; `SKIP` without Xvfb, xdotool, ImageMagick's `import`, gcc with the libX11, libXi and libXtst headers, or python3 with NumPy and Pillow. See "Scenario legs" below. |
 | `bb-idle-wakeups` | how many times a second each thread of an idle app wakes up, against the ceilings in `tools/idle-wakeup-budget.tsv`: the minimal session on a private Xvfb and the private null PipeWire graph, transport stopped, each thread's voluntary context switches read from `/proc` twice, 10 seconds apart. Fails on a thread name the budget does not list or one over its ceiling. Source mode only, after the scenario legs; `SKIP` without the private null graph. See "Scenario legs" below. |
-| `scenarios-gui` | `DUSKSTUDIO_RUN_SCENARIOS=gui:<cases>`: the scenarios that need a window, split across several app instances that run at once, each in its own sandbox on its own Xvfb display (half the cores, at most four; `DUSK_REGRESS_GUI_SHARDS=N` overrides, `1` runs them in one instance). Cases are dealt longest first by the times the last run recorded in `~/.cache/dusk-regress/gui-case-ms.tsv`. The leg passes only if every instance reaches its summary line and every case dealt out reports. Enabled by default for `prepush` and package runs; standalone Linux runs need `--gui-scenarios`. |
-| `native-mastering-lists` | `scripts/regress/native-mastering-lists.sh`: every MASTERING list picked from with the compositor's own pointer, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.mastering_real_list_picks` names each click and checks it took: a multiband preset, a limiter Mode, a Phase display and a loudness Target, a panel list closed by a press on the page, by a press on another panel and, under X11, by a GTK window taking the keyboard (the headless Mutter gives that window no keyboard over a native Wayland client), and under X11 a compact module. The scenario suite's own clicks go straight into a panel's widget and never meet the window system, which is what this leg is for. Linux source runs with GUI scenarios; `SKIP` without the shared Wayland embedding APIs, Mutter, XWayland, `dbus-run-session`, or python3 with GTK 4; a failed run keeps its `duskstudio-native-mastering-lists.*` folder. |
+| `scenarios-gui` | `DUSKSTUDIO_RUN_SCENARIOS=gui:<cases>` runs the scenarios that need a window across several app instances, each in its own sandbox on its own Xvfb display (half the cores, at most four). `DUSK_REGRESS_GUI_SHARDS=N` overrides the count and `1` runs everything in one instance. When sharding, cases tagged `renderer-budget` run together after the other app instances exit so software rendering can sustain the frame rate under test. The other cases are dealt longest first by the times from `~/.cache/dusk-regress/gui-case-ms.tsv`. The leg passes only if every instance reaches its summary and every case dealt out reports. Enabled by default for `prepush` and package runs. Standalone Linux runs need `--gui-scenarios`. |
+| `native-mastering-lists` | `scripts/regress/native-mastering-lists.sh`: every MASTERING list picked from with the compositor's own pointer, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.mastering_real_list_picks` names each click and checks it took: a multiband preset, a limiter Mode, a Phase display, a loudness Target and an Export master preset, a panel list closed by a press on the page, by a press on another panel and, under X11, by a GTK window taking the keyboard (the headless Mutter gives that window no keyboard over a native Wayland client), the Target menu closed by a second press on its picker and by a press on a module dimmed under it, and under X11, where a window out of full screen still says where it is, a compact module picked at a spot over a module, before and after the window is widened under the menu. The scenario suite's own clicks go straight into a panel's widget and never meet the window system, which is what this leg is for. Linux source runs with GUI scenarios; `SKIP` without the shared Wayland embedding APIs, Mutter, XWayland, `dbus-run-session`, or python3 with GTK 4; a failed run keeps its `duskstudio-native-mastering-lists.*` folder. |
+| `native-context-menu` | `scripts/regress/native-context-menu.sh`: the track name menu opened with the compositor's own right button, its Color submenu opened and picked from, the menu closed with Escape, walked with Up, Return and Down to a second colour, and closed with a press outside it, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.context_menu_real_picks` names each press and key and checks it took. Under X11 the window behind the menu gets a copy of every press, and the keys reach whichever of the menu and the window holds the keyboard; the scenario suite's own input goes straight into the menu's widget and meets neither. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`; a failed run keeps its `duskstudio-native-context-menu.*` folder. |
+| `native-alerts` | `scripts/regress/native-alerts.sh`: a confirm answered with a press on **Apply** and another with Escape, a decision that a press beside it and Return leave up and a press on **Save** answers, and a text prompt typed into over its selected text, with Space, then pasted into with Ctrl+V from what `wl-copy` put on the session's clipboard and accepted with Return, and one more cancelled with Escape after a press in its field, all with the compositor's own pointer and keyboard, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.alert_real_picks` names each press and key and checks it took; `scripts/regress/native_real_input.py` is the driver both this leg and `native-context-menu` use. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`, and when `wl-copy` is missing; a failed run keeps its `duskstudio-native-alerts.*` folder. |
+| `native-console-editors` | `scripts/regress/native-console-editors.sh`: a built-in unit's editor opened by a press on the native console's insert slot, the console staying up and dimmed under it, and the editor closed by a press on the console beside it, then track 1's first AUX send dragged to the top of its travel inside one automation touch and switched pre-fader by a right-click and a pick from its menu, then a strip renamed by a double-click on its name, typing and Return, then bus 2's fader dragged to the top of its travel inside one touch, the bus coloured by a right-click on its name and a pick from the menu, and the bus EQ panel opened from the strip's EQ header, its HF knob dragged up and the panel closed by a press on the console, then track 1's name opened from the strip menu's Rename track... and bus 2's name opened by a screen reader's press, each typed into and cancelled with Escape, then typed into and committed with Return, then the master fader dragged to the top of its travel inside one touch, READ picked from the master's automation menu, and AMERICAN pressed under the TAPE header to pick the American deck, then, in a window too narrow for a page of full-face strips, the console scrolled to its master by a drag on its scroll bar and back by the wheel, then the three `gui.console_real_input_*` cases of the `native-console-input` row, all with the compositor's own pointer and keyboard, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.native_console_editor_real_input`, `gui.native_console_sends_real_input`, `gui.native_console_rename_real_input`, `gui.native_console_bus_real_input`, `gui.native_console_rename_keys_real_input`, `gui.native_console_master_real_input`, `gui.native_console_scroll_real_input`, `gui.console_real_input_strip`, `gui.console_real_input_record` and `gui.console_real_input_menus` name each input and check it took; `scripts/regress/native_real_input.py` drives it, passing the `NAME=VALUE` arguments before the case into the app's environment. Case names after the binary run just those. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`; a failed run keeps its `duskstudio-native-console-editors.*` folder. |
+| `native-console-input` | `scripts/regress/native-console-input.sh`: the ten console real-input cases of the `native-console-editors` row and `gui.comp_editor_sidechain_real_input` on a private Xvfb with no Wayland compositor and no `WAYLAND_DISPLAY`, from an empty environment with a private HOME, XDG directories and runtime dir and the private null PipeWire graph, the machine that has only X11. Every press, drag, wheel turn and key goes through the X server's XTest extension: `scripts/regress/x11_real_input.c`, built at the start of the run, makes them as `scripts/regress/native_real_input.py xtest` asks. `gui.console_real_input_strip` clicks track 1's G-Type button (the bypassed EQ stays bypassed), its HP switch (the EQ engages and the cutoff stays), its LP switch and its LF shelf/bell switch, drags its HF gain knob up, double-clicks it back to 0, drags it again with Shift held for a finer step, Alt-clicks it back to 0 and turns it with the wheel, drags the fader past the top of its travel, types -6 and then -INF into the fader readout with Return, and clicks M, S and the bus 1 and 3 assigns and bus 1 again; `gui.console_real_input_record`, on RECORDING in a 1280 x 860 window with the timeline shown, clicks IN, ARM and PRINT, opens the I/O button's input settings and closes them with Escape, clicks the compact EQ pill's lamp (the EQ engages, no editor) and its label (the channel EQ opens) and closes the EQ with a press on the console beside it, presses track 1's name and pages the console with 2 and 1 and moves the focus ring with Right and Left, and closes an alert raised over the console, which steps aside under it, with a press on its OK; `gui.console_real_input_menus` picks Cyan, Clone to track... > 2 (undone straight after) and Fader group... > Group 2 from track 1's strip menu and MIDI Learn (this track)... from M's menu. `gui.comp_editor_sidechain_real_input` opens track 1's compressor editor, clicks its SIDECHAIN button, presses it again with the menu open and lets go most of a second later, which closes the menu for good, clicks it once more and picks Track 2 from the menu that opens over the editor, clicks the button again and picks None, and checks that the button's caption and the strip's SC badge follow each pick. The alert is the one input those cases raise themselves. Case names after the binary run just those. Linux source runs with GUI scenarios; `SKIP` without Xvfb, gcc or the libXtst headers, or with no PipeWire socket, and in package mode; a failed run keeps its `duskstudio-native-console-input.*` folder. |
+| `native-dialogs` | `scripts/regress/native-dialogs.sh`: a track's input settings opened with a press on its **I/O** button; **Stereo** picked from the **Mode** list and **None** from the **Input R** list with presses; Tab, Return, Down and Return picking **MIDI** from the keyboard, with the activity lamp then shown; a press on the dialog's title closing the open **Channel** list and leaving the dialog up; and Escape closing it; then a strip's hardware insert panel, with its sliders dragged, an output pair and an input picked from their lists, **Mono**, **Ping**, **Done**, **Stereo** and **Cancel** pressed and Escape closing it, and the inline panel in aux lane 1 picking an output pair; then a track's freeze panel, with **Cancel** and **Close** pressed, a press outside leaving it up, Tab and Space pressing **Close** after a freeze, and Tab and Return cancelling one before Escape closes it; then aux lane 1's return strip, with M pressed on and off, five Tabs ringing the return fader and Up raising it, **Read** and **Off** picked from its automation list, the return fader dragged up and double-clicked back to 0 dB, the name double-clicked, typed over and kept with Return, and the **Output** list opened and closed with Escape; then the plug-in picker, a stand-in list scrolled down by three wheel notches and closed with Escape, the picker opened from an empty insert through the insert chooser's **Plugin** button, **Group: Maker** pressed, `utility` typed into the filter, leaving the transport and the loop as they were, and the **Utility** row pressed, which loads the unit with its editor up, and the picker opened again and closed with Escape, then with a press outside it and then with **Close**, all with the compositor's own pointer and keyboard, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.dialog_real_picks`, `gui.hardware_insert_real_picks`, `gui.freeze_real_picks`, `gui.aux_return_real_input` and `gui.plugin_picker_real_picks` name each press, key and wheel turn and check it took; the driver is `scripts/regress/native_real_input.py`. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`; a failed run keeps its `duskstudio-native-dialogs.*` folder. |
+| `a11y-probe` | `scripts/regress/a11y-probe.sh`: the accessibility fixture and the native console read and driven through AT-SPI with Python GObject introspection, as a screen reader reaches the app, in a private headless GNOME session with its own accessibility bus, once with the app on native Wayland and once on X11 through Xwayland. `gui.a11y_fixture` opens a native panel whose tree goes out through AccessKit and holds it open; the driver checks roles, names, help, numeric values and value text, Showing for a control without bounds and for rows scrolled out of a list, and the screen position on X11, then toggles, presses, sets a value and moves the focus through AT-SPI and reads each result back, including the accessible-value event for a change of text alone. The case checks that every request reached the fixture. A second pass per backend runs `gui.a11y_console`: the case pages the console, and the driver finds all 24 tracks, checks Showing on and off the page and the titles and value text of a strip, clicks a mute and sets faders and a pan, one fader on a strip off the page, then moves the focus, then solos bus 2 and clicks its automation mode; the case checks each change in the session and that the click opened the automation menu. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`, without Python's AT-SPI bindings or `gdbus`, or when the build has no AccessKit; a failed run keeps its `duskstudio-a11y-probe.*` folder. |
 | `windows-gui-catalog` | the GUI scenarios this build lists, helpers left out, against `Get-RegressWindowsGuiCatalogCount` in `scripts/regress/windows/lib.ps1`, the count the Windows runner's GUI phase requires. Fails when they differ, so a change that adds or removes a GUI scenario changes that number with it. Source runs with GUI scenarios only, including by default for `prepush`. |
 | `capture-screenshots` | `docs/capture-screenshots.sh` against the binary in `build/` (`DUSK_CAPTURE_BIN`), writing into a scratch `dusk-capture.*` folder under `$TMPDIR` (`DUSK_CAPTURE_OUT`), never `docs/images/`. Passes when the script exits 0 after confirming every figure `docs/screenshot-list.md` marks ✅ was written; `FAIL` names the missing figures and keeps the folder, with the script's output in `capture.log`, and a pass removes it. About 60 to 90 seconds. `SKIP` without ImageMagick or PipeWire, or with `DUSK_REGRESS_REAL_AUDIO=1`, since the captures need the private null graph. On by default; `--no-capture` leaves it out. |
 | `gui-plugin-picker`, `gui-settings-defaults` | `tests/gui_plugin_picker.sh` and `tests/gui_settings_defaults.sh` against the same binary: the GUI cases that need a seeded config (the picker filter, the native-row pick and the settings defaults), which the suite runs without (the picker cases skip there). Enabled with GUI scenarios, including by default for `prepush`. |
@@ -865,6 +936,41 @@ row: that is a hand edit, and the change says why. `--app <binary>` measures
 another build, `--runs <n>` sets the run count, `--ratchet <file>` judges
 against another file, and `--save <file>` writes this run's values in the
 ratchet's format, for comparing two builds or for the hand edit.
+
+#### The console budget
+
+`console-budget` runs `scripts/regress/console-budget.sh`, which launches the
+app `DUSK_CONSOLE_BUDGET_RUNS` times (default 2) with
+`DUSKSTUDIO_RUN_SCENARIOS=gui:gui.native_console_bench`, in a `sandbox_env` profile on an Xvfb screen of
+5200 x 1400 (`XVFB_SCREEN`) and the private null PipeWire graph. The case, a
+`helper` that only this leg runs, gives every track a region of a tone whose
+level sweeps 30 dB a little more than once a second, routes six tracks to each
+bus, and lets the console draw on demand as it does outside a run. It measures
+three states for six seconds each after a settle: `full`, every strip, bus and
+the master at 5120 x 1200; `bank`, one bank of eight at 1920 x 1200; and
+`interact`, the full console with track 1's fader dragged up and down, a move
+every 16 ms. For each it prints a `CONSOLE-BENCH` line: the frames a second the
+console drew, `frame_ms`, the message thread's CPU time in each frame, the view's
+draw and the GL calls that render it, `view_ms`, the draw alone, `frames_cpu`,
+that thread's share spent in frames, and every thread's CPU time in percent of
+one core read from `/proc/self/task` (`[main]`, `llvmpipe-*`, the DSP pool and
+the rest), with `render` the message thread and llvmpipe together. A state that
+draws two frames a second or fewer fails the case: its meters or its input did
+not move it.
+
+`tools/console-budget.tsv` holds one `state<TAB>ceiling<TAB>rate` record per
+line, the ceilings of decision D9 in `docs/dejuce/g3-console.md` in percent of
+one core and the rate in frames a second: 8 at 30 for `full`, 5 at 30 for
+`bank`, 12 at 60 for `interact`. A state's figure is the message thread's time
+outside the console's frames plus `view_ms` at that rate. The renderer is left
+out: the budgets are a GPU's, and llvmpipe on Xvfb rasterises a 5120-wide frame
+in a few hundred milliseconds of CPU across its threads, so the console draws
+there at five or six frames a second; the table shows `frame_ms`, the frame
+rate and llvmpipe's share beside the figure. The lowest figure over the runs
+counts, since load only adds time. A state over its ceiling fails, as does a
+state the budget does not list or one a run left out. The ceilings are the
+spec's, so the file changes only with it. The figure on a GPU, the console's
+own frames at their real rate, is Marc's bench before the cutover.
 
 A fixture that does not resolve is reported, never passed over.
 `scenario-fixtures` reads the logical fixture table from
@@ -1134,7 +1240,10 @@ the message thread shown as `[main]`, apart from the threads that keep the
 program's name (JUCE's timer thread, Mesa's helpers), with the thread count
 and wake-ups per second, then the total and the CPU time the
 process used over the window. After the window the app gets SIGTERM and must
-quit through the shutdown phases with status 0.
+quit through the shutdown phases with status 0. The console shows in the
+Recording stage the app opens on, and at rest it draws only its safety frame, every two seconds (`DuskPanelView::frameFloor()`): on Xvfb each
+frame wakes every llvmpipe thread, about 23 wake-ups, and a frame a second took
+the run past the `llvmpipe-*` ceiling.
 
 `tools/idle-wakeup-budget.tsv` holds one `thread-name<TAB>ceiling` record per
 line, the idiom of `tools/juce-allowlist.txt`. A ceiling is wake-ups per second,
@@ -1151,7 +1260,7 @@ drives; the table shows it as the `non-device` row, and `--update` lowers it
 like any other ceiling. `bash scripts/regress/idle-wakeups.sh --update` lowers each
 ceiling to the run plus headroom and drops names that did not run, and exits
 3 without touching the budget when a thread ended inside the window, since
-that sample cannot say whether its name still runs; it never raises a ceiling
+that sample cannot say whether its name still runs. It never raises a ceiling
 or adds a name, so that is a hand edit, seen in review like an
 allowlist addition. `--app <binary>` measures another build, and `--tsv <file>`
 writes the rows for comparing runs. Wake-ups are counts, not times, so a
@@ -1309,8 +1418,12 @@ deadlines are a poll loop over a completion marker.
 
 Prerequisites: an ssh key on the node, a clean `~/src/dusk-studio` working tree
 (submodule pointers may drift; tracked files may not), `~/mac-configure.sh`
-(takes the build dir as `$1` and passes `-DDAF_PATH`, no donor flag), and a
-`~/src/DAF` clone of DAF. The donor needs no checkout of its own: configure
+(takes the build dir as `$1` and passes `-DDAF_PATH`, no donor flag), a
+`~/src/DAF` clone of DAF, and rustup in `~/.cargo` and `~/.rustup` with the
+Rust release in `RUST_TOOLCHAIN` installed (`rustup toolchain install
+<release> --profile minimal`, no sudo); its host target, `aarch64-apple-darwin`,
+is the only one the build needs. `mac-preflight` fails without that release,
+and both configure legs pass `-DDUSKSTUDIO_WITH_ACCESSKIT=ON`. The donor needs no checkout of its own: configure
 fetches `DONOR_REV` into each build tree's `_deps`.
 
 The commit under test never goes through GitHub: it is pushed straight over ssh
@@ -1322,7 +1435,7 @@ stays in `.git/modules`.
 
 | Leg | What it proves |
 |---|---|
-| `mac-preflight` | node reachable; tracked checkout and submodule worktrees clean; previous branch and commits recorded; the free space floor met (see "What a run leaves on the hosts"), the `TMPDIR` the tests get named; and the node's checkout claimed for this run (see "One source run per checkout" below). Refused, before anything is pushed or checked out, while another run holds the checkout's claim, or while a run of an older runner (which writes no claim) has a call in flight on the node. The error names that run's folder. |
+| `mac-preflight` | node reachable; tracked checkout and submodule worktrees clean; the Rust release in `RUST_TOOLCHAIN` installed through `~/.cargo/bin/rustup`; previous branch and commits recorded; the free space floor met (see "What a run leaves on the hosts"), the `TMPDIR` the tests get named; and the node's checkout claimed for this run (see "One source run per checkout" below). Refused, before anything is pushed or checked out, while another run holds the checkout's claim, or while a run of an older runner (which writes no claim) has a call in flight on the node. The error names that run's folder. |
 | `push-head` / `mac-checkout` | the node builds this exact commit. `WARN` when a submodule cannot be synced to the recorded pin. |
 | `daf-revision` | `~/src/DAF` checked out at `DAF_REV`, the commit CI builds against, fetching it from GitHub when the clone lacks it. A clone that cannot reach that commit fails the leg. DAF is left there, not put back. |
 | `configure-app` / `configure-tests` | both trees configure through `~/mac-configure.sh`. |
@@ -1719,7 +1832,7 @@ check the guest before the next run, since the preflight refuses a busy tree.
 
 | Leg | What it proves |
 |---|---|
-| `vm-preflight` | the guest answers over ssh, its clock is within 60 s of this box's (see "Guest clock" below), nothing is already running in the tree, the tree is the runner's (its `.dusk-regress-tree` marker, written when the run creates the tree or adopts one an older runner made), `<tree>\tmp` and the last run's `regress\` (with its bundle) removed, then its drive has the free space floor for a cold or a warm run, and the scripts are copied. A failure ends the run. Build outputs stamped more than 2 s (FAT's write time granularity) after the guest's now remove `src\build-tests` so the run builds from nothing, and so does a folder in or above it that the scan could not list; sources and dependencies stamped in the future are stamped back to now; any of these makes the row a `WARN`. The scan reaches paths past MAX_PATH through the `\\?\` prefix. It runs only in the guest and is checked by hand there on a scratch tree; the contract test holds only the script text to it. |
+| `vm-preflight` | the guest answers over ssh, its clock is within 60 s of this box's (see "Guest clock" below), rustup in the account's `.cargo\bin` runs the Rust release in `RUST_TOOLCHAIN`, nothing is already running in the tree, the tree is the runner's (its `.dusk-regress-tree` marker, written when the run creates the tree or adopts one an older runner made), `<tree>\tmp` and the last run's `regress\` (with its bundle) removed, then its drive has the free space floor for a cold or a warm run, and the scripts are copied. A failure ends the run. Build outputs stamped more than 2 s (FAT's write time granularity) after the guest's now remove `src\build-tests` so the run builds from nothing, and so does a folder in or above it that the scan could not list; sources and dependencies stamped in the future are stamped back to now; any of these makes the row a `WARN`. The scan reaches paths past MAX_PATH through the `\\?\` prefix. It runs only in the guest and is checked by hand there on a scratch tree; the contract test holds only the script text to it. |
 | `update` | the tree is at HEAD: the merge base with `origin/main` (and any other commit the local ones stand on) fetched from GitHub by hash, the local commits sent as a git bundle, submodules synced, the donor at `DONOR_REV`, DAF at `DAF_REV`. Mesa and Python are reinstalled when `scripts/fetch-windows-software-opengl.ps1` changed, the vcpkg packages when `vcpkg.json` did. |
 | `snapshot-check` | CI's "Check regression profile snapshots" step: its script is read from the `windows-tests.yml` at HEAD, copied to `<tree>\regress\snapshot.ps1` and run from there with `-File` (so the cancel and the busy check find it by the tree on its command line), in the guest's checkout under Windows PowerShell, with `$ErrorActionPreference` at `Stop` and the step's exit code, as the step runs, but with `TEMP` and `TMP` in the tree's `tmp\` instead of the shared account's, and `-ExecutionPolicy Bypass` (the guest's is `Restricted`, where CI's runners let a script run). An error comes back as text, not as the CLIXML a redirected error stream would carry. A workflow whose step is gone, is no longer `shell: powershell` or no longer runs `tests\windows_regress_snapshot.ps1` fails the leg rather than checking nothing. |
 | `build` | `DuskStudio`, `dusk-studio-tests` and `dusk-windows-software-opengl-probe` at `-j4`, as CI builds them, reconfiguring first when the configure script changed. A failure's note counts the compile and link errors and names the first. A build in which ninja did work records the commit in `stamps\built-commit` in the same remote call. One in which it printed `no work to do` at a commit other than the recorded one goes through `built-check.ps1` in that call: the leg fails, and the legs that would test that build are skipped, when a file that changed between the two is one the build reads by ninja's own record: `build.ninja` for sources and generated inputs, its deps log for headers, in both the absolute form and the form relative to the build folder that MSVC's deps keep. A submodule counts by the files that changed inside it. When ninja re-ran CMake first, the configure inputs on the `RERUN_CMAKE` edge compared correctly and do not count, but every other edge still does; an input-less `phony` edge, which only lets a path go missing, never counts. A change to documents, to CMake inputs alone, or to sources this platform does not compile passes and is recorded. When the old commit or a submodule's commits are not in the guest's clones, or ninja's deps log cannot be read, or nothing is recorded yet, the row is a `WARN` and nothing is recorded, so the doubt stays until a build does work. `built-check.ps1` runs only in the guest; the contract test drives the leg around it through a stand-in, and its own cases are checked by hand on the guest: a docs-only change, a CMake-only change after ninja re-ran CMake, a compiled source change, a header-only change, each against a recorded commit. |

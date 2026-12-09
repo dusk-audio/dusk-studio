@@ -176,6 +176,12 @@ count until the mac/win path is also reimplemented.
    and Dusk Studio has consumed only that repository since #598. All future
    work is on DAF. The spec's Naming section
    records the completed cleanup.
+   G3, the console, cut over in 0.18 (R1, C1 and C2 landed, see
+   [g3-console.md](g3-console.md) Status): the DAF console is the only
+   console, the JUCE bus, master, meter and split-button files are deleted,
+   and `ChannelStripComponent` stays as a hidden insert residue until H6/G5.
+   The input settings, hardware insert and freeze dialogs moved into the
+   console as native panels (option A).
 
 Done since the last queue edit: events remainder (PR #112, zero gate
 movement by design), FFT (branch dejuce/fft — DpAligner + MasteringEqEditor

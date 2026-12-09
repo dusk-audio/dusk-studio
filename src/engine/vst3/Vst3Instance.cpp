@@ -4,6 +4,7 @@
 #include "Vst3HostContext.h"
 #include "Vst3MidiNoteTracker.h"
 #include "Vst3ParameterChanges.h"
+#include "Vst3StateBlob.h"
 
 #include <public.sdk/source/vst/hosting/connectionproxy.h>
 #include <public.sdk/source/vst/hosting/eventlist.h>
@@ -1135,41 +1136,18 @@ void Vst3Instance::processBlock (const hosting::PortBuffers& io) noexcept
     impl->publishProcessedChanges (hostWritesApplied);
 }
 
-// State blob: "DV31" magic, then u32-LE-length-prefixed component and
-// controller streams. VST3 state is dual-stream - persisting only the
-// component stream loses controller-private data (UI prefs, custom curves).
 namespace
 {
-constexpr uint8_t kStateMagic[4] = { 'D', 'V', '3', '1' };
-
-void appendU32 (std::vector<uint8_t>& v, uint32_t x)
+stateblob::Streams streamsOf (MemoryStream& component, MemoryStream& controller)
 {
-    v.push_back ((uint8_t) (x & 0xffu));
-    v.push_back ((uint8_t) ((x >> 8) & 0xffu));
-    v.push_back ((uint8_t) ((x >> 16) & 0xffu));
-    v.push_back ((uint8_t) ((x >> 24) & 0xffu));
-}
-
-bool readU32 (const std::vector<uint8_t>& v, size_t& pos, uint32_t& out)
-{
-    if (v.size() - pos < 4) return false;
-    out = (uint32_t) v[pos]
-        | ((uint32_t) v[pos + 1] << 8)
-        | ((uint32_t) v[pos + 2] << 16)
-        | ((uint32_t) v[pos + 3] << 24);
-    pos += 4;
-    return true;
-}
-
-void appendStream (std::vector<uint8_t>& v, MemoryStream& stream)
-{
-    const auto size = (uint32_t) std::max<Steinberg::TSize> (0, stream.getSize());
-    appendU32 (v, size);
-    if (size > 0)
-    {
-        const auto* data = reinterpret_cast<const uint8_t*> (stream.getData());
-        v.insert (v.end(), data, data + size);
-    }
+    const auto sizeOf = [] (MemoryStream& stream)
+        { return (std::size_t) std::max<Steinberg::TSize> (0, stream.getSize()); };
+    stateblob::Streams streams;
+    streams.component = reinterpret_cast<const uint8_t*> (component.getData());
+    streams.componentSize = sizeOf (component);
+    streams.controller = reinterpret_cast<const uint8_t*> (controller.getData());
+    streams.controllerSize = sizeOf (controller);
+    return streams;
 }
 } // namespace
 
@@ -1178,49 +1156,42 @@ bool Vst3Instance::saveState (std::vector<uint8_t>& out) const
     if (! impl->created) return false;
 
     MemoryStream compStream;
-    if (impl->component->getState (&compStream) != kResultOk)
-        return false;
+    const bool hasComponent = impl->component->getState (&compStream) == kResultOk;
+    if (! hasComponent) compStream.setSize (0);
 
     MemoryStream ctrlStream;
-    if (! (impl->controller && impl->controller->getState (&ctrlStream) == kResultOk))
-        ctrlStream.setSize (0);
+    const bool hasController = impl->controller && impl->controller->getState (&ctrlStream) == kResultOk;
+    if (! hasComponent && ! hasController) return false;
+    if (! hasController) ctrlStream.setSize (0);
 
-    out.clear();
-    out.insert (out.end(), std::begin (kStateMagic), std::end (kStateMagic));
-    appendStream (out, compStream);
-    appendStream (out, ctrlStream);
-    return true;
+    auto streams = streamsOf (compStream, ctrlStream);
+    streams.hasComponent = hasComponent;
+    return stateblob::pack (streams, out);
 }
 
 bool Vst3Instance::loadState (const std::vector<uint8_t>& in)
 {
     if (! impl->created) return false;
-    if (in.size() < 12 || std::memcmp (in.data(), kStateMagic, sizeof (kStateMagic)) != 0)
-        return false;
+    stateblob::Streams streams;
+    if (! stateblob::unpack (in, streams)) return false;
 
-    size_t pos = sizeof (kStateMagic);
-    uint32_t compSize = 0, ctrlSize = 0;
-    if (! readU32 (in, pos, compSize) || in.size() - pos < compSize) return false;
-    const size_t compPos = pos;
-    pos += compSize;
-    if (! readU32 (in, pos, ctrlSize) || in.size() - pos < ctrlSize) return false;
-    const size_t ctrlPos = pos;
-
-    MemoryStream compStream (const_cast<uint8_t*> (in.data() + compPos), (TSize) compSize);
-    const bool componentOk = impl->component->setState (&compStream) == kResultOk;
-    bool controllerOk = ctrlSize == 0;
-
-    if (impl->controller)
+    bool componentOk = true;
+    if (streams.hasComponent)
     {
-        // Same order a preset load uses: mirror the component state into the
-        // controller first, then apply the controller's own stream on top.
-        compStream.seek (0, IBStream::kIBSeekSet, nullptr);
-        impl->controller->setComponentState (&compStream);
-        if (ctrlSize > 0)
+        MemoryStream compStream (const_cast<uint8_t*> (streams.component), (TSize) streams.componentSize);
+        componentOk = impl->component->setState (&compStream) == kResultOk;
+        if (impl->controller)
         {
-            MemoryStream ctrlStream (const_cast<uint8_t*> (in.data() + ctrlPos), (TSize) ctrlSize);
-            controllerOk = impl->controller->setState (&ctrlStream) == kResultOk;
+            compStream.seek (0, IBStream::kIBSeekSet, nullptr);
+            impl->controller->setComponentState (&compStream);
         }
+    }
+    const bool hasControllerState = ! streams.hasComponent || streams.controllerSize > 0;
+    bool controllerOk = ! hasControllerState;
+    if (impl->controller && hasControllerState)
+    {
+        MemoryStream ctrlStream (const_cast<uint8_t*> (streams.controller), (TSize) streams.controllerSize);
+        controllerOk = impl->controller->setState (&ctrlStream) == kResultOk;
     }
     const bool accepted = componentOk && controllerOk;
     if (accepted)

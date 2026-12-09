@@ -858,8 +858,8 @@ enum class CloneNativeKind { None, Clap, Lv2, Vst3 };
 // Plugin state is captured as one descriptor/legacy-fallback/state unit.
 struct CloneTrackAction::Impl
 {
-    juce::String name;
-    juce::Colour colour;
+    std::string name;
+    std::uint32_t colour = 0;
     int mode = 0;
 
     // ChannelStripParams.
@@ -875,10 +875,15 @@ struct CloneTrackAction::Impl
     bool  hpfEnabled = false; float hpfFreq = 20.0f;
     bool  lpfEnabled = false; float lpfFreq = 20000.0f;
     float lfGainDb = 0.0f, lfFreq = ChannelStripParams::kLfFreqDefault;
+    bool  eqLfBell = false;
     float lmGainDb = 0.0f, lmFreq = ChannelStripParams::kLmFreqDefault, lmQ = 0.7f;
     float hmGainDb = 0.0f, hmFreq = ChannelStripParams::kHmFreqDefault, hmQ = 0.7f;
     float hfGainDb = 0.0f, hfFreq = ChannelStripParams::kHfFreqDefault;
+    bool  eqHfBell = false;
+    ChannelDigitalEqState::Snapshot digitalEq {};
+    std::array<int, 3> eqPresets {};
     bool  eqBlackMode = false;
+    bool  eqDigitalMode = false;
     bool  eqEnabled = false;
     // Each filter's format-7 dial with the frequency and voicing it pairs
     // with (LegacyEqDial::raw), so a clone and its undo keep the exact sound.
@@ -887,6 +892,8 @@ struct CloneTrackAction::Impl
     bool  compEnabled = false;
     int   compMode = 2;
     bool  compModePicked = false;
+    int   compKeySource = ChannelStripParams::kNoKeySource;
+    bool  compKeyListen = false;
     CompParams::Values comp {};
 
     // Recording surface.
@@ -1066,6 +1073,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.lpfFreq    = t.strip.lpfFreq.load    (std::memory_order_relaxed);
     s.lfGainDb   = t.strip.lfGainDb.load   (std::memory_order_relaxed);
     s.lfFreq     = t.strip.lfFreq.load     (std::memory_order_relaxed);
+    s.eqLfBell   = t.strip.eqLfBell.load   (std::memory_order_relaxed);
     s.lmGainDb   = t.strip.lmGainDb.load   (std::memory_order_relaxed);
     s.lmFreq     = t.strip.lmFreq.load     (std::memory_order_relaxed);
     s.lmQ        = t.strip.lmQ.load        (std::memory_order_relaxed);
@@ -1074,6 +1082,10 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.hmQ        = t.strip.hmQ.load        (std::memory_order_relaxed);
     s.hfGainDb   = t.strip.hfGainDb.load   (std::memory_order_relaxed);
     s.hfFreq     = t.strip.hfFreq.load     (std::memory_order_relaxed);
+    s.eqHfBell   = t.strip.eqHfBell.load   (std::memory_order_relaxed);
+    s.digitalEq = t.strip.digitalEq.snapshot();
+    s.eqPresets = t.strip.digitalEq.presets;
+    s.eqDigitalMode = t.strip.eqDigitalMode.load (std::memory_order_acquire);
     s.eqBlackMode = t.strip.eqBlackMode.load (std::memory_order_relaxed);
     s.eqEnabled   = t.strip.eqEnabled.load   (std::memory_order_relaxed);
     s.hpfDial = t.strip.hpfDial.raw();
@@ -1082,6 +1094,8 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.compEnabled    = t.strip.compEnabled.load    (std::memory_order_relaxed);
     s.compMode       = t.strip.compMode.load       (std::memory_order_relaxed);
     s.compModePicked = t.strip.compModePicked.load (std::memory_order_relaxed);
+    s.compKeySource  = t.strip.compKeySource.load  (std::memory_order_relaxed);
+    s.compKeyListen  = t.strip.compKeyListen.load  (std::memory_order_relaxed);
     s.comp = t.strip.comp.values();
 
     s.recordArmed    = t.recordArmed.load    (std::memory_order_relaxed);
@@ -1091,9 +1105,9 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.inputSourceR   = t.inputSourceR.load   (std::memory_order_relaxed);
     s.midiInputIndex = t.midiInputIndex.load (std::memory_order_relaxed);
     s.midiChannel    = t.midiChannel.load    (std::memory_order_relaxed);
-    s.midiInputIdentifier  = t.midiInputIdentifier.toStdString();
+    s.midiInputIdentifier  = t.midiInputIdentifier;
     s.midiOutputIndex      = t.midiOutputIndex.load (std::memory_order_relaxed);
-    s.midiOutputIdentifier = t.midiOutputIdentifier.toStdString();
+    s.midiOutputIdentifier = t.midiOutputIdentifier;
 
     s.insertMode = engine.getStrip (idx).insertMode.load (std::memory_order_acquire);
     s.hardwareInsertEnabled      = t.hardwareInsert.enabled.load      (std::memory_order_relaxed);
@@ -1301,6 +1315,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     t.strip.lpfFreq.store    (s.lpfFreq,    std::memory_order_relaxed);
     t.strip.lfGainDb.store   (s.lfGainDb,   std::memory_order_relaxed);
     t.strip.lfFreq.store     (s.lfFreq,     std::memory_order_relaxed);
+    t.strip.eqLfBell.store   (s.eqLfBell,   std::memory_order_relaxed);
     t.strip.lmGainDb.store   (s.lmGainDb,   std::memory_order_relaxed);
     t.strip.lmFreq.store     (s.lmFreq,     std::memory_order_relaxed);
     t.strip.lmQ.store        (s.lmQ,        std::memory_order_relaxed);
@@ -1309,16 +1324,24 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     t.strip.hmQ.store        (s.hmQ,        std::memory_order_relaxed);
     t.strip.hfGainDb.store   (s.hfGainDb,   std::memory_order_relaxed);
     t.strip.hfFreq.store     (s.hfFreq,     std::memory_order_relaxed);
+    t.strip.eqHfBell.store   (s.eqHfBell,   std::memory_order_relaxed);
+    t.strip.digitalEq.restore (s.digitalEq);
+    t.strip.digitalEq.presets = s.eqPresets;
     t.strip.eqBlackMode.store (s.eqBlackMode, std::memory_order_relaxed);
     // After the frequencies and voicing they pair with.
     t.strip.hpfDial.setRaw (s.hpfDial);
     t.strip.lpfDial.setRaw (s.lpfDial);
+    t.strip.eqDigitalMode.store (s.eqDigitalMode, std::memory_order_release);
     t.strip.eqEnabled.store (s.eqEnabled, std::memory_order_release);
 
     t.strip.compEnabled.store    (s.compEnabled,    std::memory_order_relaxed);
     t.strip.compMode.store       (s.compMode,       std::memory_order_relaxed);
     t.strip.compModePicked.store (s.compModePicked, std::memory_order_relaxed);
     t.strip.comp.setValues (s.comp);
+    auto& session = engine.getSession();
+    if (! session.setTrackKeySource (idx, s.compKeySource))
+        session.setTrackKeySource (idx, ChannelStripParams::kNoKeySource);
+    t.strip.compKeyListen.store (s.compKeyListen, std::memory_order_relaxed);
 
     t.recordArmed.store    (s.recordArmed,    std::memory_order_relaxed);
     t.inputMonitor.store   (s.inputMonitor,   std::memory_order_relaxed);
@@ -1350,7 +1373,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     // anyTrackArmed() fast-path is out of sync. Resync now so a
     // subsequent engine.record() doesn't see a stale "no tracks armed"
     // and silently bail.
-    engine.getSession().recomputeRtCounters();
+    session.recomputeRtCounters();
 
     // Plugin: replay through the live slot.
     juce::String err;

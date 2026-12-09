@@ -75,8 +75,9 @@ Each line below is a check somebody can run and get a yes or a no.
 
 This table records the original 1.0 planning decisions; it is not a live list of
 open issues. GitHub milestones are authoritative. The open
-[0.17 milestone](https://github.com/dusk-audio/dusk-studio/milestone/11) tracks
+[0.18 milestone](https://github.com/dusk-audio/dusk-studio/milestone/12) tracks
 the release blockers and final validation that must finish before its tag.
+0.17 was never tagged; its work ships in 0.18.
 A row numbered `-` was triaged from an issue that no longer exists on GitHub;
 the decision it records stands. The framework-removal rows were bucketed
 post-1.0 under decision 0001; decision 0002 has since resumed that work.
@@ -184,7 +185,7 @@ the follow-ups are known before the schedule is committed.
 
 | Item | Issue | Est | Touches |
 |---|---|---|---|
-| Built-in plugin suite: slot type, picker category, serialization | 75 | 16-24 | `src/engine/PluginSlot.*`, `src/ui/PluginPickerPanel.*`, `src/session/` |
+| Built-in plugin suite: slot type, picker category, serialization | 75 | 16-24 | `src/engine/PluginSlot.*`, `src/ui/PluginPickerModel.*`, `src/ui/imgui/PluginPickerView.*`, `src/session/` |
 | Built-in plugin suite: the units and their editors | 75 | 16-24 | `src/dsp/`, `src/ui/`, donor cores |
 | Local SFZ and SF2 browser; repository library | 535, 804 | complete | `src/ui/multisample/`, `src/engine/sfz/`, `src/session/` |
 | CloneTrackAction coverage | 500 | 3-4 | `tests/`, self-test leg |

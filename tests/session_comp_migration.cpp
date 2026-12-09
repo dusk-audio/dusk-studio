@@ -180,7 +180,7 @@ TEST_CASE ("A format-11 session converts every compressor setting to Multi-Comp 
     checkDefaults (session->mastering().comp, CompStage::Multiband);
 
     const auto resaved = Json::parse (SessionSerializer::serialize (*session).toStdString());
-    CHECK (resaved["version"].get<int>() == 12);
+    CHECK (resaved["version"].get<int>() == 14);
     CHECK_THAT (resaved["tracks"][0]["comp"]["opto_gain"].get<float>(), WithinAbs (53.184524f, 1e-4));
     CHECK (resaved["buses"][0]["comp"]["bus_headroom"].get<int>() == 2);
 }
@@ -189,7 +189,7 @@ TEST_CASE ("The format 11 to 12 step leaves none of the old compressor keys", "[
 {
     auto root = readJson (fixture ("format11-compressors.json"));
     REQUIRE (migrateSession (root, 11));
-    CHECK (root["version"].get<int>() == 12);
+    CHECK (root["version"].get<int>() == 14);
 
     for (const auto& track : root["tracks"])
     {

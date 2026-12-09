@@ -33,11 +33,6 @@ std::filesystem::path writeWav (const std::filesystem::path& path, double sample
     return std::filesystem::canonical (path);
 }
 
-juce::File toFile (const std::filesystem::path& path)
-{
-    return juce::File (juce::String::fromUTF8 (path.u8string().c_str()));
-}
-
 void runBlocks (MasteringPlayer& player, int blocks)
 {
     std::vector<float> left ((size_t) kBlock), right ((size_t) kBlock);
@@ -55,7 +50,7 @@ TEST_CASE ("MasteringPlayer closes its file as soon as it is unloaded", "[master
     {
         MasteringPlayer player;
         player.prepare (kBlock, 48000.0);
-        REQUIRE (player.loadFile (toFile (wav)));
+        REQUIRE (player.loadFile (wav));
         if (canCountOpenHandles())
             REQUIRE (openHandlesTo (wav) == 1);
 
@@ -70,7 +65,7 @@ TEST_CASE ("MasteringPlayer closes its file as soon as it is unloaded", "[master
     {
         MasteringPlayer player;
         player.prepare (kBlock, 48000.0);
-        REQUIRE (player.loadFile (toFile (wav)));
+        REQUIRE (player.loadFile (wav));
         player.play();
         runBlocks (player, 8);
         REQUIRE (player.isPlaying());
@@ -87,7 +82,7 @@ TEST_CASE ("MasteringPlayer closes its file as soon as it is unloaded", "[master
         {
             MasteringPlayer player;
             player.prepare (kBlock, 48000.0);
-            REQUIRE (player.loadFile (toFile (wav)));
+            REQUIRE (player.loadFile (wav));
             player.play();
             runBlocks (player, 2);
         }
@@ -104,11 +99,11 @@ TEST_CASE ("MasteringPlayer closes the old file when a load replaces it or fails
 
     MasteringPlayer player;
     player.prepare (kBlock, 48000.0);
-    REQUIRE (player.loadFile (toFile (first)));
+    REQUIRE (player.loadFile (first));
 
     SECTION ("a load of another file")
     {
-        REQUIRE (player.loadFile (toFile (second)));
+        REQUIRE (player.loadFile (second));
         CHECK (openHandlesTo (first) == 0);
         if (canCountOpenHandles())
             CHECK (openHandlesTo (second) == 1);
@@ -117,7 +112,7 @@ TEST_CASE ("MasteringPlayer closes the old file when a load replaces it or fails
 
     SECTION ("a load that fails")
     {
-        CHECK_FALSE (player.loadFile (toFile (dir.path() / "missing.wav")));
+        CHECK_FALSE (player.loadFile (dir.path() / "missing.wav"));
         CHECK_FALSE (player.isLoaded());
         CHECK (openHandlesTo (first) == 0);
         CHECK (renamedAway (first));
@@ -130,7 +125,7 @@ TEST_CASE ("MasteringPlayer closes the old file when a load replaces it or fails
             const auto& current = (cycle % 2 == 0) ? second : first;
             player.unloadFile();
             REQUIRE (openHandlesTo (first) + openHandlesTo (second) == 0);
-            REQUIRE (player.loadFile (toFile (current)));
+            REQUIRE (player.loadFile (current));
             player.play();
             runBlocks (player, 1);
         }
@@ -159,13 +154,13 @@ TEST_CASE ("MasteringPlayer changes its source generation on every load and unlo
         return moved;
     };
 
-    REQUIRE (player.loadFile (toFile (wav)));
+    REQUIRE (player.loadFile (wav));
     CHECK (changed());
-    REQUIRE (player.loadFile (toFile (wav)));
+    REQUIRE (player.loadFile (wav));
     CHECK (changed());
     player.unloadFile();
     CHECK (changed());
-    CHECK_FALSE (player.loadFile (toFile (dir.path() / "missing.wav")));
+    CHECK_FALSE (player.loadFile (dir.path() / "missing.wav"));
     CHECK (changed());
     CHECK_FALSE (changed());
 }
@@ -221,7 +216,7 @@ TEST_CASE ("MasteringPlayer closes unloaded files while an audio thread plays", 
     for (int cycle = 0; cycle < 64; ++cycle)
     {
         const auto& source = (cycle % 2 == 0) ? exact : resampled;
-        if (! player.loadFile (toFile (source))) continue;
+        if (! player.loadFile (source)) continue;
         ++loadedCycles;
         player.play();
         const bool audioRan = waitForBlocks (2);
@@ -246,7 +241,7 @@ TEST_CASE ("MasteringPlayer reports source continuity from the block it processe
     const auto wav = writeWav (dir.path() / "mix.wav", 48000.0, kFrames);
     MasteringPlayer player;
     player.prepare (kBlock, 48000.0);
-    REQUIRE (player.loadFile (toFile (wav)));
+    REQUIRE (player.loadFile (wav));
     std::vector<float> left ((size_t) kBlock), right ((size_t) kBlock);
     const auto paused = player.process (left.data(), right.data(), kBlock);
     REQUIRE (paused.stable);
@@ -286,7 +281,7 @@ TEST_CASE ("MasteringPlayer reports source continuity from the block it processe
     REQUIRE (seek.sourceStart == 256);
     REQUIRE (seek.sourceEnd == 256 + kBlock);
     REQUIRE (seek.revision != restarted.revision);
-    REQUIRE (player.loadFile (toFile (wav)));
+    REQUIRE (player.loadFile (wav));
     player.play();
     const auto reload = nextBlock();
     REQUIRE (reload.sourceStart == 0);
@@ -307,7 +302,7 @@ TEST_CASE ("MasteringPlayer reports source continuity from the block it processe
     const auto ended = nextBlock();
     REQUIRE_FALSE (ended.playing);
     REQUIRE (ended.revision == tail.revision);
-    REQUIRE_FALSE (player.loadFile (toFile (dir.path() / "missing.wav")));
+    REQUIRE_FALSE (player.loadFile (dir.path() / "missing.wav"));
     const auto missing = player.process (left.data(), right.data(), kBlock);
     REQUIRE (missing.stable);
     REQUIRE_FALSE (missing.playing);
@@ -317,7 +312,7 @@ TEST_CASE ("MasteringPlayer reports source continuity from the block it processe
     const auto longFrames = 3 * dusk::audio::BufferedFileReader::kDefaultWindowFrames;
     const auto longWav = writeWav (dir.path() / "long.wav", 48000.0, longFrames);
     player.prepare (kBlock, 48000.0);
-    REQUIRE (player.loadFile (toFile (longWav)));
+    REQUIRE (player.loadFile (longWav));
     REQUIRE (player.primeOfflineBlock (kBlock));
     player.setPlayhead (longFrames - kBlock);
     player.play();

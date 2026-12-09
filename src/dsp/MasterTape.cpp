@@ -64,6 +64,10 @@ constexpr Binding kBindings[]
     floatParam ("progHfTrim",    &TapeParams::progHfTrimDb),
     floatParam ("reproSubBell",  &TapeParams::reproSubBellDb),
     floatParam ("progLfTrim",    &TapeParams::progLfTrimDb),
+    floatParam ("playbackTrim",    &TapeParams::playbackTrimDb),
+    floatParam ("sustainPresence", &TapeParams::sustainPresenceDb),
+    floatParam ("sustainUpperMid", &TapeParams::sustainUpperMidDb),
+    floatParam ("sustainAir",      &TapeParams::sustainAirDb),
 };
 
 // DAF's symbol for a parameter designated as the plug-in's bypass.

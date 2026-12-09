@@ -535,10 +535,19 @@ sleep 5
     shutil.copyfile(repo / "scripts/regress/common.sh", runners / "common.sh")
     (root / "DONOR_REV").write_text("0" * 40 + "\n")
     (root / "DAF_REV").write_text("2" * 40 + "\n")
+    (root / "RUST_TOOLCHAIN").write_text("1.87.0\n")
     mocks = root / "bin"
     mocks.mkdir()
     remote_home = root / "remote"
     remote_home.mkdir()
+
+    def stub_rustup(home):
+        rustup = home / ".cargo/bin/rustup"
+        rustup.parent.mkdir(parents=True)
+        rustup.write_text("#!/bin/sh\necho 'rustc 1.87.0 (17067e9ac 2025-05-09)'\n")
+        rustup.chmod(0o755)
+
+    stub_rustup(remote_home)
     mock_scripts = {
         "git": "#!/bin/bash\nprintf '0123456789abcdef\\n'\n",
         "ssh": "#!/usr/bin/python3\nimport subprocess, sys, time\n"
@@ -602,17 +611,31 @@ set -euo pipefail
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/common.sh"
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/scenarios.sh"
 GUI_TIMES_FILE="$DUSK_REGRESS_TEST_CACHE"
-DUSK_REGRESS_GUI_SHARDS=1
-scenarios_list() { printf 'gui.stub\n'; }
+DUSK_REGRESS_GUI_SHARDS=2
+scenarios_list() { printf 'gui.first\ngui.timed [gui,renderer-budget]\ngui.second\n'; }
 sandboxed_app_run() {
-    printf '[RUN] gui.stub\n[PASS] gui.stub (7 ms)\n=== scenarios: 1 pass, 0 fail, 0 skip ===\n'
+    local scenario="${2#gui:}" marker="${DUSK_REGRESS_TEST_CACHE%/*}"
+    printf '[RUN] %s\n' "$scenario"
+    mkdir -p "$marker"
+    case "$scenario" in
+        gui.first|gui.second)
+            sleep 0.1
+            touch "$marker/$scenario"
+            ;;
+        gui.timed) [[ -f "$marker/gui.first" && -f "$marker/gui.second" ]] || return 1 ;;
+        *) return 1 ;;
+    esac
+    printf '[PASS] %s (7 ms)\n=== scenarios: 1 pass, 0 fail, 0 skip ===\n' "$scenario"
 }
 scenarios_gui_sharded_leg scenarios-gui 5
+regress_summary 'GUI schedule'
 '''
     result = subprocess.run(["bash", "-c", harness], env=environment,
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, (result.stdout, result.stderr)
-    assert cache.read_text() == "gui.stub\t7\n", "fresh timing cache was not published"
+    assert "=== scenarios: 3 pass, 0 fail, 0 skip ===" in result.stdout, result.stdout
+    assert sorted(cache.read_text().splitlines()) == ["gui.first\t7", "gui.second\t7", "gui.timed\t7"], \
+        "fresh timing cache is missing a case"
 
     configured_source = remote_home / "source $literal; dedicated"
     configured_daf = remote_home / "DAF $literal; dedicated"
@@ -999,6 +1022,7 @@ claim_unlock() {
     assert not run_folders(remote_home), run_folders(remote_home)
 
     short_home = Path(tempfile.mkdtemp(prefix="d", dir="/tmp"))
+    stub_rustup(short_home)
     try:
         result, calls = configured_run({"HOME": str(short_home)})
         assert result.returncode == 0, (result.stdout, result.stderr)
@@ -1011,6 +1035,12 @@ claim_unlock() {
         assert result.returncode != 0 and "a warm run needs 999999 GB" in result.stderr, (result.stdout, result.stderr)
         assert not any(call["command"] == "cmake" for call in calls), calls
         assert not run_folders(short_home), "a refused run left its folder"
+        shutil.rmtree(short_home / ".cargo")
+        result, calls = configured_run({"HOME": str(short_home)})
+        assert result.returncode != 0 and "Rust 1.87.0 is not installed on the node" in result.stderr, \
+            (result.stdout, result.stderr)
+        assert not any(call["command"] == "cmake" for call in calls), calls
+        assert not run_folders(short_home), "a run refused for Rust left its folder"
     finally:
         shutil.rmtree(short_home)
 
@@ -1066,7 +1096,7 @@ claim_unlock() {
     linux_runners = linux_root / "scripts/regress"
     linux_runners.mkdir(parents=True)
     for name in ("linux.sh", "common.sh", "xvfb.sh", "scenarios.sh", "null-audio.sh", "capture.sh",
-                 "idle-wakeups.sh", "perf-ratchet.sh", "rtsan.sh"):
+                 "idle-wakeups.sh", "perf-ratchet.sh", "console-budget.sh", "rtsan.sh"):
         shutil.copyfile(repo / "scripts/regress" / name, linux_runners / name)
     required_tools = linux_root / "bin"
     required_tools.mkdir()
@@ -1727,6 +1757,14 @@ regress_capture_leg /opt/under-test/DuskStudio
         assert needle in walk, ("Get-RegressTree lost its long-path walk or its unlisted folders", needle)
     assert "catch { continue }" not in walk, "Get-RegressTree skips a folder it cannot list again"
     library = (repo / "scripts/regress/windows/lib.ps1").read_text()
+    # The Windows snapshot pins how many GUI skips the policy names, and only a
+    # Windows run reads it, so a skip added without it would surface there alone.
+    gui_skips = library.split("function Get-RegressWindowsGuiSkips", 1)[1].split("\n}", 1)[0]
+    gui_skip_count = len(re.findall(r"^\s+'gui\.[\w.]+' = '", gui_skips, flags=re.M))
+    pinned = re.search(r"\$allowed\.Count -eq (\d+)\)", (repo / "tests/windows_regress_snapshot.ps1").read_text())
+    assert pinned and int(pinned.group(1)) == gui_skip_count, \
+        ("windows_regress_snapshot.ps1 pins a different number of Windows GUI skips than lib.ps1 names",
+         pinned and pinned.group(1), gui_skip_count)
     snapshot = library.split("function Get-RegressSnapshotRows", 1)[1].split("\n# The Explorer launches", 1)[0]
     for needle in ("Get-RegressTree $dir", "$tree.Unlisted.Count -gt 0) { throw"):
         assert needle in snapshot, ("the profile snapshot lost its long-path walk or its unlisted folders", needle)
@@ -1896,14 +1934,14 @@ bb_pipewire_clock_body
     first_text = "1\t10\tDuskStudio\n2\t0\tDuskDSP 0\n3\t0\tDuskDSP 1\n4\t0\tDuskMidiOut\n"
     judge = 'source "$1/scripts/regress/idle-wakeups.sh"; shift; idle_wakeups_judge "$@"'
 
-    def idle_judge(second, mode="check", budget=budget_text, first=first_text):
+    def idle_judge(second, mode="check", budget=budget_text, first=first_text, table=idle_table):
         idle_budget.write_text(budget)
         idle_first.write_text(first)
         idle_second.write_text(second)
         # 48 kHz at a 480-frame quantum is 100 blocks a second; the window is 10 s.
         result = subprocess.run(
             ["bash", "-c", judge, "judge", str(repo), str(idle_budget), str(idle_first),
-             str(idle_second), "10", "48000", "480", "250", "100", mode, str(idle_table)],
+             str(idle_second), "10", "48000", "480", "250", "100", mode, str(table)],
             env=child_environment, capture_output=True, text=True, timeout=10)
         return result.returncode, result.stdout + result.stderr
 
@@ -1961,84 +1999,60 @@ bb_pipewire_clock_body
         rc, out = idle_judge(within, budget=broken)
         assert rc == 2, (broken, out)
 
-    perf_root = root / "perf-ratchet"
-    perf_runs = perf_root / "runs"
-    perf_runs.mkdir(parents=True)
-    perf_ratchet = perf_root / "ratchet.tsv"
-    perf_saved = perf_root / "saved.tsv"
-    ratchet_text = ("# header comment\n#host\tTest CPU, 8 threads\n\n48k/512 | idle (1 track)\t100.0\n"
-                    "48k/512 | full mixer\t1000.0\n48k/128 | tiny\t20.0\ngone | row\t5.0\n")
-    perf_command = 'source "$1/scripts/regress/perf-ratchet.sh"; shift; perf_ratchet_judge "$@"'
 
-    def perf_judge(runs, mode="check", ratchet=ratchet_text, save=""):
-        perf_ratchet.write_text(ratchet)
-        for stale in perf_runs.iterdir():
+    console_root = root / "console-budget"
+    console_root.mkdir()
+    console_budget = console_root / "budget.tsv"
+    console_budget_text = "# header comment\n\nfull\t8\t30\nbank\t5\t30\ninteract\t12\t60\n"
+    console_command = 'source "$1/scripts/regress/console-budget.sh"; shift; console_budget_judge "$@"'
+
+    # The judged figure is main - frames_cpu + view_ms * rate / 10: here 2 + 1.5 * 3 = 6.5.
+    def bench_line(state, view_ms=1.5, main=10.0, frames_cpu=8.0, fps=6.5):
+        return (f"CONSOLE-BENCH state={state} strips=24 size=5120x1200 seconds=6.00 frames=39 fps={fps} "
+                f"frame_ms=13.00 view_ms={view_ms} frames_cpu={frames_cpu} main={main} llvmpipe=180.00 "
+                "render=190.00 process=200.00 threads=[main]:10.00\n")
+
+    def console_judge(runs, budget=console_budget_text):
+        console_budget.write_text(budget)
+        for stale in console_root.glob("run*.txt"):
             stale.unlink()
         for index, run in enumerate(runs, 1):
-            if isinstance(run, str):
-                (perf_runs / f"run{index}.txt").write_text(run)
-                continue
-            rows = [{"section": section, "label": label, "median_us": median}
-                    for (section, label), median in run.items()]
-            (perf_runs / f"run{index}.json").write_text(json.dumps({"suite": "engine-perf", "rows": rows}))
+            (console_root / f"run{index}.txt").write_text(run)
         result = subprocess.run(
-            ["bash", "-c", perf_command, "judge", str(repo), str(perf_ratchet), "Test CPU, 8 threads",
-             mode, save, str(perf_runs), str(len(runs))],
+            ["bash", "-c", console_command, "judge", str(repo), str(console_budget), str(console_root),
+             str(len(runs))],
             env=child_environment, capture_output=True, text=True, timeout=10)
         return result.returncode, result.stdout + result.stderr
 
-    def perf_run(idle=100.0, mixer=1000.0, tiny=20.0, extra=None):
-        run = {("48k/512", "idle (1 track)"): idle, ("48k/512", "full mixer"): mixer,
-               ("48k/128", "tiny"): tiny}
-        run.update(extra or {})
-        return run
+    def bench_run(full=1.5, bank=0.9, interact=1.5, extra=""):
+        return (bench_line("full", full) + bench_line("bank", bank) + bench_line("interact", interact) + extra)
 
-    # Over by more than 10% but not 5 us, or by more than 5 us but not 10%, passes.
-    rc, out = perf_judge([perf_run(idle=104.0, mixer=1050.0, tiny=24.0)])
+    rc, out = console_judge([bench_run()])
+    assert rc == 0 and out.count(" ok") == 3 and "    6.50" in out, out
+    # 2 + 2 * 3 = 8 passes; 2 + 2.1 * 3 = 8.3 does not.
+    rc, out = console_judge([bench_run(full=2.0)])
     assert rc == 0, out
-    assert "'gone | row' is recorded but the suite did not run it" in out, out
-    assert "slowest against the ratchet: +20.0% (48k/128 | tiny)" in out, out
-    rc, out = perf_judge([perf_run(idle=110.5)])
-    assert rc == 4 and "SLOWER" in out, out
-    rc, out = perf_judge([perf_run(tiny=25.5)])
-    assert rc == 4 and "SLOWER" in out, out
-    rc, out = perf_judge([perf_run(tiny=25.5, extra={("48k/512", "stranger"): 1.0})])
-    assert rc == 1 and "SLOWER" in out and "UNLISTED" in out, out
-    # A row is the lowest of its medians, so one disturbed run does not fail it.
-    rc, out = perf_judge([perf_run(idle=130.0), perf_run(idle=101.0, mixer=1300.0)])
+    rc, out = console_judge([bench_run(full=2.1)])
+    assert rc == 1 and "OVER" in out, out
+    # interact is judged at 60 frames a second: 2 + 1.7 * 6 = 12.2.
+    rc, out = console_judge([bench_run(interact=1.7)])
+    assert rc == 1 and "OVER" in out, out
+    # A state is the lowest of its runs, so one disturbed run does not fail it.
+    rc, out = console_judge([bench_run(full=2.1), bench_run(full=1.9)])
     assert rc == 0, out
-    rc, out = perf_judge([perf_run(extra={("48k/512", "stranger"): 1.0})])
-    assert rc == 1 and "UNLISTED" in out and "'48k/512 | stranger' is not in" in out, out
-
-    # A binary that predates the JSON is read from its text table.
-    table = ("--- 48k/512  ---\n"
-             "[OK] idle (1 track)        median=99.0 us  p95=120.0 us  (budget=10666.7 us)\n"
-             "[OVER] full    mixer       median=1001.0 us  p95=1200.0 us\n"
-             "--- 48k/128  ---\n[OK] tiny  median=20.0 us\n")
-    rc, out = perf_judge([table], save=str(perf_saved))
-    assert rc == 0, out
-    assert perf_saved.read_text() == ("#host\tTest CPU, 8 threads\n#runs\t1\n48k/512 | idle (1 track)\t99.0\n"
-                                      "48k/512 | full mixer\t1001.0\n48k/128 | tiny\t20.0\n"), perf_saved.read_text()
-    rc, out = perf_judge(["no rows here\n"])
+    rc, out = console_judge([bench_run(extra=bench_line("other"))])
+    assert rc == 1 and "UNLISTED" in out, out
+    rc, out = console_judge([bench_line("full")])
+    assert rc == 1 and "MISSING" in out, out
+    rc, out = console_judge(["CONSOLE-BENCH state=full fps=30\n"])
     assert rc == 2, out
-
-    rc, out = perf_judge([perf_run(idle=90.04, mixer=1050.0)], mode="update")
-    assert rc == 0, out
-    assert perf_ratchet.read_text() == ("# header comment\n#host\tTest CPU, 8 threads\n\n"
-                                        "48k/512 | idle (1 track)\t90.1\n48k/512 | full mixer\t1000.0\n"
-                                        "48k/128 | tiny\t20.0\n"), perf_ratchet.read_text()
-    rc, out = perf_judge([perf_run(idle=200.0, extra={("48k/512", "stranger"): 1.0})], mode="update")
-    assert rc == 1, out
-    assert "\t100.0\n" in perf_ratchet.read_text(), "--update raised a value"
-    assert "stranger" not in perf_ratchet.read_text(), "--update added a row"
-
-    for broken in ("48k/512 | idle (1 track)\t08\n", "48k/512 | idle (1 track) 5\n",
-                   "row\t5\nrow\t6\n", "row\t-1\n", "row\t5us\n"):
-        rc, out = perf_judge([perf_run()], ratchet=broken)
+    for broken in ("full\t8\n", "full\t08\t30\n", "full 8 30\n", "full\t8\t30\nfull\t9\t30\n",
+                   "full\t8\t0\n"):
+        rc, out = console_judge([bench_run()], budget=broken)
         assert rc == 2, (broken, out)
 
 print("regression runner: interrupt cleanup, runtime dirs under a long TMPDIR, prepush log folders, "
       "capture leg, timing cache, Mac paths, "
       "missing app, Windows source leg, added submodule checkouts, the host locks, the host clean pass "
-      "idle wake-up budgets, the perf ratchet, and an Xvfb that ends with its shell"
+      "idle wake-up budgets, the perf ratchet, the console budget, and an Xvfb that ends with its shell"
       + ("" if shutil.which("pwsh") else "; no pwsh here, so the guest scripts were not parsed"))

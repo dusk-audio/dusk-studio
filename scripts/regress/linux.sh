@@ -24,6 +24,8 @@ source "${REPO_ROOT}/scripts/regress/capture.sh"
 source "${REPO_ROOT}/scripts/regress/idle-wakeups.sh"
 # shellcheck source=scripts/regress/perf-ratchet.sh
 source "${REPO_ROOT}/scripts/regress/perf-ratchet.sh"
+# shellcheck source=scripts/regress/console-budget.sh
+source "${REPO_ROOT}/scripts/regress/console-budget.sh"
 # shellcheck source=scripts/regress/rtsan.sh
 source "${REPO_ROOT}/scripts/regress/rtsan.sh"
 
@@ -217,6 +219,71 @@ leg_native_mastering_lists() {
     native_session_run scripts/regress/native-mastering-lists.sh "$APP_BIN"
 }
 
+# A context menu opened, walked and closed with the compositor's own pointer and
+# keyboard, under native Wayland and under X11 through Xwayland: X11 hands the window
+# behind the menu a copy of every press, and the keys reach whichever of the two
+# holds the keyboard.
+leg_native_context_menu() {
+    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
+    native_session_run scripts/regress/native-context-menu.sh "$APP_BIN"
+}
+
+# A confirm, a decision and a text input answered with the compositor's own pointer
+# and keyboard, under native Wayland and under X11 through Xwayland, with Ctrl+V
+# pasting from the session's clipboard.
+leg_native_alerts() {
+    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland wl-copy || return $?
+    native_session_run scripts/regress/native-alerts.sh "$APP_BIN"
+}
+
+# A module editor opened by a click on the native console and dismissed by a press on
+# the console beside it, with the compositor's own pointer, under native Wayland and
+# under X11 through Xwayland: the console stays up and dimmed under the editor. Then an
+# AUX send and a bus fader are dragged, a bus is coloured and its EQ panel turned, a
+# strip is renamed by a double-click on its name, typing and Return, a track's and a
+# bus's name are opened, cancelled and committed from the keyboard, and in a narrow
+# window the console's scroll bar and the wheel move it.
+leg_native_console_editors() {
+    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
+    native_session_run scripts/regress/native-console-editors.sh "$APP_BIN"
+}
+
+# The same console real-input cases on a bare X server with no Wayland compositor,
+# every press, drag, wheel turn and key made through XTest: the X11-only machine.
+leg_native_console_input() {
+    local -a needs=()
+    local tool
+    for tool in Xvfb gcc; do
+        command -v "$tool" >/dev/null 2>&1 || needs+=("$tool")
+    done
+    printf '#include <X11/extensions/XTest.h>\n' | gcc -E -x c - >/dev/null 2>&1 \
+        || needs+=("the libXtst headers")
+    if ((${#needs[@]})); then
+        REGRESS_SKIP_REASON="needs ${needs[*]}"
+        return 77
+    fi
+    native_session_run scripts/regress/native-console-input.sh "$APP_BIN"
+}
+
+# The strip dialogs opened, picked from and closed with the compositor's own
+# pointer and keyboard, under native Wayland and under X11 through Xwayland.
+leg_native_dialogs() {
+    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
+    native_session_run scripts/regress/native-dialogs.sh "$APP_BIN"
+}
+
+# The accessibility fixture read and driven through AT-SPI, the way a screen
+# reader reaches the app, under native Wayland and under X11 through Xwayland.
+leg_a11y_probe() {
+    native_leg_preflight "$NATIVE_SESSION_PATH" 'import gi; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi, GLib' \
+        mutter dbus-run-session Xwayland gdbus || return $?
+    if ! grep -qx 'DUSKSTUDIO_WITH_ACCESSKIT:BOOL=ON' build/CMakeCache.txt; then
+        REGRESS_SKIP_REASON="the app was built without AccessKit"
+        return 77
+    fi
+    native_session_run scripts/regress/a11y-probe.sh "$APP_BIN"
+}
+
 # The Windows runner refuses a GUI catalog of any size but the one lib.ps1
 # names, and only a package run reaches that phase, so a source run holds the
 # number to the registry this build lists.
@@ -263,6 +330,14 @@ check_configure() {
         if [[ -n "$cached" ]]; then
             echo "error: ${dir} builds the donor from DUSK_PLUGINS_PATH='${cached}', not DONOR_REV." >&2
             echo "       Reconfigure without it: cmake -S . -B ${dir} -UDUSK_PLUGINS_PATH" >&2
+            rc=1
+            continue
+        fi
+        # CI builds AccessKit in every tree; a tree that dropped it for want
+        # of Rust would pass here and fail there.
+        if ! grep -q '^DUSKSTUDIO_WITH_ACCESSKIT:BOOL=ON$' "${REPO_ROOT}/${dir}/CMakeCache.txt"; then
+            echo "error: ${dir} builds without AccessKit. Install the Rust release in RUST_TOOLCHAIN" >&2
+            echo "       (docs/BUILDING-LINUX.md), then: cmake -S . -B ${dir} -DDUSKSTUDIO_WITH_ACCESSKIT=ON" >&2
             rc=1
             continue
         fi
@@ -668,7 +743,7 @@ fi
 
 if [[ -x "$APP_BIN" ]]; then
     if ((SCENARIOS_ONLY)); then
-        for leg in selftest-xvfb ipc-selftest ipc-host-test perf-suite; do
+        for leg in selftest-xvfb ipc-selftest ipc-host-test perf-suite console-budget; do
             regress_skip "$leg" "not run (--scenarios-only)"
         done
     else
@@ -691,8 +766,10 @@ if [[ -x "$APP_BIN" ]]; then
 
         if ((RUN_PERF)); then
             regress_leg "perf-suite" leg_perf
+            regress_leg "console-budget" leg_console_budget
         else
             regress_skip "perf-suite" "not requested (--perf)"
+            regress_skip "console-budget" "not requested (--perf)"
         fi
     fi
 
@@ -703,11 +780,23 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_skip "native-window-activation" "source-only native Wayland opt-in"
                 regress_skip "native-gui-scenarios" "source-only native Wayland opt-in"
                 regress_skip "native-mastering-lists" "source-only native Wayland opt-in"
+                regress_skip "native-context-menu" "source-only native Wayland opt-in"
+                regress_skip "native-alerts" "source-only native Wayland opt-in"
+                regress_skip "native-console-editors" "source-only native Wayland opt-in"
+                regress_skip "native-console-input" "source-only real-input probe"
+                regress_skip "native-dialogs" "source-only native Wayland opt-in"
+                regress_skip "a11y-probe" "source-only native Wayland opt-in"
             else
                 regress_leg "native-wayland-embedding" leg_native_wayland_embedding
                 regress_leg "native-window-activation" leg_native_window_activation
                 regress_leg "native-gui-scenarios" leg_native_gui_scenarios
                 regress_leg "native-mastering-lists" leg_native_mastering_lists
+                regress_leg "native-context-menu" leg_native_context_menu
+                regress_leg "native-alerts" leg_native_alerts
+                regress_leg "native-console-editors" leg_native_console_editors
+                regress_leg "native-console-input" leg_native_console_input
+                regress_leg "native-dialogs" leg_native_dialogs
+                regress_leg "a11y-probe" leg_a11y_probe
             fi
             regress_scenarios_run "$APP_BIN" --gui
             if ((!PACKAGE_MODE)); then
@@ -738,11 +827,11 @@ if [[ -x "$APP_BIN" ]]; then
     fi
 else
     regress_record "app-binary" FAIL 0 "app binary missing: ${APP_BIN:-no package}"
-    missing_legs=(selftest-xvfb ipc-selftest ipc-host-test perf-suite)
+    missing_legs=(selftest-xvfb ipc-selftest ipc-host-test perf-suite console-budget)
     if ((RUN_SCENARIOS)); then
         missing_legs+=("${SCENARIO_LEG_NAMES[@]}")
         if ((GUI_SCENARIOS)); then
-            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists scenarios-gui gui-plugin-picker gui-settings-defaults)
+            missing_legs+=(native-wayland-embedding native-window-activation native-gui-scenarios native-mastering-lists native-context-menu native-alerts native-console-editors native-console-input native-dialogs a11y-probe scenarios-gui gui-plugin-picker gui-settings-defaults)
             ((PACKAGE_MODE)) || missing_legs+=(windows-gui-catalog)
         fi
         missing_legs+=(bb-idle-wakeups)

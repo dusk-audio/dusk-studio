@@ -179,9 +179,14 @@ void suspendWhilePlaying (ScenarioContext& ctx, Where where)
     ctx.expect (engine.getGatedBlockCount() == gated + 1,
                 leg + ": the callback during the suspension was not gated");
 
-    // Delays after the stage (the master tape's) hold audio of their own, so
-    // what the stage held reaches the output just before the mix latency.
+    // Delays around the stage hold audio of their own, which plays: the tape's
+    // after every stage, and the master EQ's after a strip or bus stage but
+    // ahead of the master's. What the stage held reaches the output once the
+    // delays after it have played theirs.
     const int mix = engine.getMixLatencySamples();
+    const int following = where == Where::Strip ? mix - engine.getTrackOutputLatencySamples()
+                        : where == Where::Bus   ? mix - engine.getBusOutputLatencySamples()
+                                                : engine.getMasterTapeLatencySamples();
     std::vector<float> after;
     for (int b = 0; (int) after.size() < mix + kMeasured; ++b)
     {
@@ -192,10 +197,11 @@ void suspendWhilePlaying (ScenarioContext& ctx, Where where)
     }
     engine.stop();
 
-    const float heldPeak = peakOf (after, (std::size_t) (mix - held), (std::size_t) mix);
+    const float heldPeak = peakOf (after, (std::size_t) following, (std::size_t) (following + held));
     const double rise = worstRiseDb (after, (std::size_t) mix, (std::size_t) (mix + kMeasured), settled);
     ctx.note (leg + ": " + db (reductionDb) + " of gain reduction when suspended; after the silence the "
-              + str (held) + " samples the stage held peak at " + std::to_string (heldPeak)
+              + str (held) + " samples the stage held, from " + str (following) + " of the mix latency "
+              + str (mix) + ", peak at " + std::to_string (heldPeak)
               + " and the loudest millisecond is " + db (rise) + " against the settled level");
     ctx.expect (heldPeak <= kHeldCeiling,
                 leg + ": what the compressor stage held from before the silence played after it, peak "

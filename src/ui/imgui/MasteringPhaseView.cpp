@@ -252,11 +252,17 @@ private:
         }
         else ImGui::TextDisabled ("No held phase warnings");
         ImGui::SetCursorScreenPos ({ left, ImGui::GetCursorScreenPos().y + ctx.s (4.0f) });
+        // A framed header and wrapped text run to the work rect's right edge, which in
+        // this padless child is the panel's own edge.
+        auto* const window = ImGui::GetCurrentWindow();
+        const float workRight = window->WorkRect.Max.x;
+        window->WorkRect.Max.x = std::min (workRight, right);
         if (ImGui::CollapsingHeader ("Details"))
         {
             if (on) drawReadings (report);
             else ImGui::TextWrapped ("PHASE is off: nothing is analysed until it is switched on.");
         }
+        window->WorkRect.Max.x = workRight;
         ImGui::Dummy ({ 0.0f, inset });
     }
 

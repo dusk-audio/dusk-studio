@@ -157,7 +157,7 @@ public:
             if (! (hasContent || armed)) continue;
 
             targets.push_back ({ StemTarget::Kind::Track, t,
-                                 stemOutputFile (base, t, tr.name.toStdString()) });
+                                 stemOutputFile (base, t, tr.name) });
 
             for (int a = 0; a < Session::kNumBuses; ++a)
                 if (tr.strip.busAssign[(size_t) a].load (std::memory_order_relaxed))
@@ -182,12 +182,12 @@ public:
             if (busActive[(size_t) a])
                 targets.push_back ({ StemTarget::Kind::Bus, a,
                                      namedStemOutputFile (base, "bus" + std::to_string (a + 1),
-                                                            session.bus (a).name.toStdString()) });
+                                                            session.bus (a).name) });
         for (int a = 0; a < Session::kNumAuxLanes; ++a)
             if (auxActive[(size_t) a])
                 targets.push_back ({ StemTarget::Kind::Aux, a,
                                      namedStemOutputFile (base, "aux" + std::to_string (a + 1),
-                                                            session.auxLane (a).name.toStdString()) });
+                                                            session.auxLane (a).name) });
         return targets;
     }
 
@@ -252,7 +252,7 @@ public:
     // tap (ChannelStrip::setFreezeCapture) instead of the master mix. Blocks
     // until done; unlike start() it does NOT spin the worker thread. Returns
     // false on failure (getLastError set); deletes a partial file on failure.
-    bool renderFreezeTrack (int trackIndex, const juce::File& outFile,
+    bool renderFreezeTrack (int trackIndex, const std::filesystem::path& outFile,
                             std::int64_t lenSamples, double sampleRate,
                             int blockSize = 1024);
 
@@ -260,7 +260,7 @@ public:
     // start()) so the message thread isn't wedged during a long render. Poll
     // isRendering()/getProgress(), cancel() to abort, onFinished fires on the
     // worker thread when done. False if a render is already in flight.
-    bool startFreeze (int trackIndex, const juce::File& outFile,
+    bool startFreeze (int trackIndex, const std::filesystem::path& outFile,
                       std::int64_t lenSamples, double sampleRate, int blockSize = 1024);
 
     bool         isRendering() const noexcept { return rendering.load (std::memory_order_acquire); }
@@ -323,6 +323,7 @@ private:
     const int    renderOversamplingFactor;
 
     juce::File   outputFile;
+    std::filesystem::path freezeOutput;
     // Mode::Stems: what collectStemTargets found when start() ran on the
     // message thread, before the worker exists. The worker only reads it.
     std::vector<StemTarget> stemTargets;
@@ -356,6 +357,8 @@ private:
     // exactly as it was.
     std::unique_ptr<dusk::audio::IFileWriteSink>
         makeWriter (const juce::File& outFile, std::string& errOut) const;
+    std::unique_ptr<dusk::audio::IFileWriteSink>
+        makeWriter (const std::filesystem::path& path, std::string& errOut) const;
 
     // Stem-tap registry plumbing shared by the offline and realtime stem
     // renders. Arm and clear must cover the same tap set or a render leaves

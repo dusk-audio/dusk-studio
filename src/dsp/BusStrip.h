@@ -31,8 +31,11 @@ public:
     void bind (const BusParams& params) noexcept;
 
     // Applies all bus DSP to L/R in place. Caller has already applied the
-    // SIP gate (mute/solo) before invoking.
-    void processInPlace (float* L, float* R, int numSamples) noexcept;
+    // SIP gate (mute/solo) before invoking. keyL / keyR, when keyL is set, key
+    // the compressor (BusParams::compKeySource), sample for sample with L and
+    // R; a key that sounds keeps the bus running as its input would.
+    void processInPlace (float* L, float* R, int numSamples,
+                         const float* keyL = nullptr, const float* keyR = nullptr) noexcept;
 
     // The engine runs the bus on silent input while this holds: its filters
     // still sound, its compressor has not let go and settled (see

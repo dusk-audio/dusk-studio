@@ -23,10 +23,10 @@ void* multiComp2Instance (DafPlugin& multiComp2) noexcept
     return bridge != nullptr ? bridge->instancePointer() : nullptr;
 }
 
-void setMultiComp2Channels (void* instance, int channels) noexcept
+void setMultiComp2Layout (void* instance, int channels, int keyChannels) noexcept
 {
     if (instance != nullptr)
-        multiCompSetHostChannels (instance, channels);
+        multiCompSetHostLayout (instance, channels, keyChannels);
 }
 
 void resetMultiComp2 (void* instance) noexcept
@@ -43,5 +43,21 @@ float multiComp2EditorValue (void* instance, std::uint32_t index) noexcept
 float multiComp2BusFadePosition (void* instance) noexcept
 {
     return instance != nullptr ? multiCompGetBusFadePosition (instance) : 0.0f;
+}
+
+void setMultiComp2HostButton (void* instance, const MultiComp2HostButton* button) noexcept
+{
+    if (instance == nullptr)
+        return;
+    if (button == nullptr)
+    {
+        multiCompSetHostButton (instance, nullptr);
+        return;
+    }
+    MultiCompHostButton given;
+    given.context = button->context;
+    given.state = button->state;
+    given.pressed = button->pressed;
+    multiCompSetHostButton (instance, &given);
 }
 } // namespace duskstudio::builtin

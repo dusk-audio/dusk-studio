@@ -15,6 +15,14 @@ public:
     virtual ~CompStageProcessor() = default;
     // In place; R is null on a mono layout.
     virtual void process (float* L, float* R, int numSamples) noexcept = 0;
+    // The same, its detector keyed from keyL / keyR (keyR null for a mono
+    // key) sample for sample with L and R. One that takes no key keys itself.
+    virtual void processKeyed (float* L, float* R, const float* keyL, const float* keyR,
+                               int numSamples) noexcept
+    {
+        (void) keyL; (void) keyR;
+        process (L, R, numSamples);
+    }
     virtual void reset() noexcept = 0;
 };
 
@@ -116,9 +124,11 @@ public:
 
     // In place on L (and R; null on a mono block). `compressor` is what runs
     // when `engaged`, null for a member that has none; a different one than
-    // last block (the strip's width flipped) restarts from rest.
+    // last block (the strip's width flipped) restarts from rest. keyL / keyR,
+    // when keyL is set, key its detector, sample for sample with L and R.
     void process (float* L, float* R, int numSamples, const CompStageBlock& stage,
-                  bool engaged, CompStageProcessor* compressor) noexcept;
+                  bool engaged, CompStageProcessor* compressor,
+                  const float* keyL = nullptr, const float* keyR = nullptr) noexcept;
 
     // The member's output was cut and what comes next is not what it was
     // playing (a strip with no input, a block it could not take): the audio it
@@ -141,7 +151,9 @@ private:
     void silenceHeld (float* L, float* R, int n) noexcept;
     void push (const float* L, const float* R, int n) noexcept;
     void pushAndRead (const float* L, const float* R, float* outL, float* outR, int n, int latency) noexcept;
-    void runChunk (float* L, float* R, int n, int offset, const CompStageBlock& stage) noexcept;
+    void runChunk (float* L, float* R, int n, int offset, const CompStageBlock& stage,
+                   const float* keyL, const float* keyR) noexcept;
+    void runCompressor (float* L, float* R, const float* keyL, const float* keyR, int n) noexcept;
 
     std::vector<float> ringL, ringR;
     int mask = 0;

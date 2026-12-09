@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -28,6 +29,7 @@
 #include "../foundation/SmoothedValue.h"
 #include "../foundation/TransportPosition.h"
 #include "../foundation/UndoManager.h"
+#include "KeyRouting.h"
 #include "MidiButtonEdges.h"
 #include "MidiSyncReceiver.h"
 #include "MidiTimeCodeReceiver.h"
@@ -225,7 +227,7 @@ public:
     // to the next lane's first.
     static constexpr int dspLaneFirstTrack (int lane, int lanes) noexcept
     {
-        return (Session::kNumTracks * lane) / lanes;
+        return keyrouting::fixedLaneFirstTrack (lane, lanes);
     }
 
     // The audio-device orchestrator. The settings UI + self-test drive it through
@@ -257,10 +259,10 @@ public:
     //     EQ/comp skipped.
     // unfreezeTrack reverts (live instrument, WAV deleted) - it's cheap, no
     // render, so it stays synchronous.
-    bool freezePrepare (int trackIndex, juce::File& outFile, std::int64_t& lenSamples);
-    void commitFreeze  (int trackIndex, const juce::File& outFile, std::int64_t lenSamples);
+    bool freezePrepare (int trackIndex, std::filesystem::path& outFile, std::int64_t& lenSamples);
+    void commitFreeze  (int trackIndex, const std::filesystem::path& outFile, std::int64_t lenSamples);
     void unfreezeTrack (int trackIndex);
-    juce::String getLastFreezeError() const { return lastFreezeError; }
+    const std::string& getLastFreezeError() const noexcept { return lastFreezeError; }
 
     // After a session load, bypass the instrument on every track restored as
     // frozen so the engine-side state matches a same-session freeze (the
@@ -715,7 +717,9 @@ public:
     // lock, or I/O - so it runs once per audio block (auto-tracks any latency
     // change: plugin load/unload, HW measure, auto-bypass) and also at prepare.
     // aggregatePdcLatencySamples exposes the deepest track latency for bounce
-    // lead-in trimming.
+    // lead-in trimming, with the delay compressor keys add to every strip
+    // (keyrouting::extraLatency). The keys' delays (keyrouting::delaysFor) are
+    // set here too, from the same pass over the session.
     void recomputePdc() noexcept;
     int  getAggregatePdcLatencySamples() const noexcept
     {
@@ -1070,7 +1074,7 @@ private:
 
     // Last freezeTrack failure reason, surfaced via getLastFreezeError().
     // Message-thread-only.
-    juce::String lastFreezeError;
+    std::string lastFreezeError;
 
     Transport       transport;
     dusk::AtomicTransportPosition hostedTransport;
@@ -1377,18 +1381,30 @@ private:
     std::atomic<std::uint64_t> poolDispatches { 0 };
     std::atomic<int>           lastPoolLanes { 0 };
 
+    // The block's compressor keys (keyrouting::Routing): which strip keys
+    // which, and the groups strips run in so a key is taken in the block it
+    // keys. The audio thread resolves it from the session at the top of the
+    // strip pass and wires the strips to it.
+    void resolveBlockKeys() noexcept;
+    keyrouting::Routing blockKeys;
+
     // The block's lane plan. The audio thread writes it before runBlock, whose
-    // dispatch publishes it to the lanes. planStripLanes lists the strips
-    // ChannelStrip::willRunChain says will run their chain, hardware inserts
-    // left out (they run on the audio thread whichever path the block takes),
-    // and returns the lanes to run them on: one each, up to every lane the
-    // pool holds.
-    int planStripLanes (int numSamples) noexcept;
+    // dispatch publishes it to the lanes. planStripLanes shares out the key
+    // groups (keyrouting::planLanes) that ChannelStrip::willRunChain says will
+    // run a chain, those with a hardware insert left out (they run on the
+    // audio thread whichever path the block takes), and returns the lanes to
+    // run them on: one group each, up to every lane the pool holds.
+    int planStripLanes (int numSamples, bool fixed) noexcept;
     bool fixedLanes   = false;    // every lane runs its dspLaneFirstTrack range
     int  plannedLanes = 0;        // the lanes running, the audio thread's included
-    int  numBusyStrips = 0;
-    std::array<int,  Session::kNumTracks> busyStrips {};
+    keyrouting::LanePlan lanePlan;
+    std::array<bool, Session::kNumTracks> stripHardware {};
     std::array<bool, Session::kNumTracks> stripBusy {};
+    // The strips' compressor plug-in latency, the unit of the keys' delays;
+    // set at prepare, read wherever delay compensation is computed.
+    std::atomic<int> stripKeyLatency { 0 };
+    // What a bus keyed from a strip that published no key reads: silence.
+    std::vector<float> keySilence;
 
     // Env DUSKSTUDIO_AUDIO_WORKERS (CI / power users) overrides desiredWorkers.
     int  resolveTargetWorkers() const noexcept;

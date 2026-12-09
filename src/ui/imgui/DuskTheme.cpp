@@ -41,6 +41,7 @@ ConsolePalette buildPalette()
     p.lfGreen     = argb (0xff5c9a5c);  // fourKColors::kLfGreen
     p.panRed      = argb (0xffc04040);
     p.panCyan     = argb (0xff70b8c0);  // fourKColors::kPanCyan
+    p.panCaption  = argb (0xffe07070);
 
     p.auxFill[0]    = argb (0xff5a8ad0);
     p.auxFill[1]    = argb (0xff9080c0);
@@ -74,7 +75,9 @@ ConsolePalette buildPalette()
 
     w.knobFill          = p.filterWhite;
     w.knobOutline       = argb (0xff404048);
-    w.knobTick          = argb (0xffc8c8d2);
+    // The tick dots render as grey specks half hidden at the dome's rim, not as the full
+    // light marker colour.
+    w.knobTick          = argb (0xff8a8a92);
     w.knobPointer       = argb (0xffffffff);
     w.knobPointerShadow = argb (0xff0c0c0e);
 
@@ -128,5 +131,25 @@ const ConsolePalette& consolePalette()
 {
     static const ConsolePalette palette = buildPalette();
     return palette;
+}
+
+DuskWidgets::ButtonStyle automationModeStyle (int mode)
+{
+    const auto& palette = consolePalette();
+    DuskWidgets::ButtonStyle style;
+    style.fontSize = 9.0f;
+    switch (mode)
+    {
+        case 1: style.offFill = palette.autoReadOn; style.offText = palette.autoReadText; break;
+        case 2: style.offFill = IM_COL32 (0x80, 0x30, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xd0, 0xc8, 0xff); break;
+        case 3: style.offFill = IM_COL32 (0x80, 0x60, 0x20, 0xff); style.offText = IM_COL32 (0xf0, 0xe0, 0xc0, 0xff); break;
+        default:
+            // Clear, not zero: zero would take the kit's default fill.
+            style.offFill = IM_COL32 (0xff, 0xff, 0xff, 0x00);
+            style.offText = IM_COL32 (0x70, 0x70, 0x74, 0xff);
+            style.border = false;
+            break;
+    }
+    return style;
 }
 } // namespace duskstudio::imgui

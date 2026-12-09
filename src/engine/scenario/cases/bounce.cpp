@@ -296,7 +296,7 @@ std::optional<ScenarioResult> finalizationFailures (ScenarioContext& ctx)
         { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
         const auto mode = stems ? BounceEngine::Mode::Stems : BounceEngine::Mode::MasterMix;
         const auto format = mp3 ? BounceEngine::Format::Mp3 : BounceEngine::Format::Wav;
-        const bool started = freeze ? run->bounce->startFreeze (0, sessionFile (out), length, kRate, 1024)
+        const bool started = freeze ? run->bounce->startFreeze (0, out, length, kRate, 1024)
             : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode, format, 320, 24, realtime);
         if (! ctx.expect (started, label + ": the render refused to start"))
         { ctx.complete (ctx.verdict()); return; }
@@ -633,7 +633,7 @@ std::optional<ScenarioResult> wholeSongIgnoresPlaybackLoop (ScenarioContext& ctx
             raw->finished.store (true, std::memory_order_release);
         };
         const bool started = mode == BounceEngine::Mode::FreezeTrack
-            ? run->bounce->startFreeze (0, sessionFile (out), length, kRate, 1024)
+            ? run->bounce->startFreeze (0, out, length, kRate, 1024)
             : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode);
         if (! ctx.expect (started, label + ": the render did not start"))
         { ctx.complete (ctx.verdict()); return; }
@@ -925,7 +925,7 @@ std::optional<ScenarioResult> offlineMidiIsolation (ScenarioContext& ctx)
         { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
         const auto missesBefore = engine.getTestMidiInjectionMisses();
         if (inject) engine.stageTestMidiInjection (input, traffic());
-        const bool started = kind == 2 ? run->bounce->startFreeze (0, sessionFile (out), length, kRate, 1024)
+        const bool started = kind == 2 ? run->bounce->startFreeze (0, out, length, kRate, 1024)
             : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode);
         if (! ctx.expect (started, label + ": render did not start")) { ctx.complete (ctx.verdict()); return; }
         auto self = weakNext.lock();
@@ -1164,7 +1164,7 @@ std::optional<ScenarioResult> offlineHardwareIsDry (ScenarioContext& ctx)
         ctx.cleanup ([run] { run->bounce.reset(); });
         run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
         { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
-        const bool started = kind == 2 ? run->bounce->startFreeze (0, sessionFile (out), length, kRate, 1024)
+        const bool started = kind == 2 ? run->bounce->startFreeze (0, out, length, kRate, 1024)
             : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode);
         if (! started) { ctx.complete (ScenarioResult::fail ("the dry hardware render did not start")); return; }
         auto self = weakNext.lock();
@@ -1342,7 +1342,7 @@ std::optional<ScenarioResult> freezeIgnoresMixGate (ScenarioContext& ctx)
         run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
         { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
         const auto out = ctx.sessionDir() / ("freeze-gate-" + std::to_string (pass) + ".wav");
-        if (! run->bounce->startFreeze (0, sessionFile (out), length, kRate, blockSize))
+        if (! run->bounce->startFreeze (0, out, length, kRate, blockSize))
         { ctx.complete (ScenarioResult::fail ("the gated freeze did not start")); return; }
         auto self = weakNext.lock();
         ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
@@ -1466,7 +1466,7 @@ std::optional<ScenarioResult> defaultRenderRateWithoutDevice (ScenarioContext& c
             { ctx.complete (ctx.verdict()); return; }
             output = pathOf (targets.front().file);
         }
-        const bool started = kind == 2 ? run->bounce->startFreeze (0, sessionFile (out), length, requestedRate, 1024)
+        const bool started = kind == 2 ? run->bounce->startFreeze (0, out, length, requestedRate, 1024)
             : run->bounce->start (sessionFile (out), requestedRate, 1024, 0.0, mode);
         if (! ctx.expect (started, label + ": render did not start")) { ctx.complete (ctx.verdict()); return; }
         auto self = weakNext.lock();
@@ -1618,7 +1618,7 @@ std::optional<ScenarioResult> refusedTargetLeftAsItWas (ScenarioContext& ctx)
             raw->error = std::move (error);
             raw->finished.store (true, std::memory_order_release);
         };
-        if (! ctx.expect (run->bounce->startFreeze (0, sessionFile (freezeTarget), kLength, kRate),
+        if (! ctx.expect (run->bounce->startFreeze (0, freezeTarget, kLength, kRate),
                           "the freeze render did not start"))
         {
             ctx.complete (ctx.verdict());
@@ -1664,7 +1664,7 @@ std::optional<ScenarioResult> refusedTargetLeftAsItWas (ScenarioContext& ctx)
     {
         auto& player = ctx.engine().getMasteringPlayer();
         const auto master = ctx.sessionDir() / "master.wav";
-        if (! player.loadFile (sessionFile (source)) || ! makeRefusedTarget (ctx, master, previous))
+        if (! player.loadFile (source) || ! makeRefusedTarget (ctx, master, previous))
         {
             ctx.complete (ScenarioResult::fail ("could not load the mix or lay out the previous master"));
             return;
@@ -1864,7 +1864,7 @@ std::optional<ScenarioResult> stemsRenderWhatStartNamed (ScenarioContext& ctx)
     ctx.expect (named == 1, "start() named " + std::to_string (named) + " stems, not one");
     placeRegion (ctx, kLateTrack, source, 0, kLength);
     const auto lateStem = pathOf (BounceEngine::stemOutputFile (
-        sessionFile (base), kLateTrack, ctx.session().track (kLateTrack).name.toStdString()));
+        sessionFile (base), kLateTrack, ctx.session().track (kLateTrack).name));
     held->signal();
 
     ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire)
@@ -2057,7 +2057,7 @@ std::optional<ScenarioResult> exportMasterInPlace (ScenarioContext& ctx, bool co
     const auto source = ctx.tempDir() / "impulse-mix.wav";
     if (! writeMono (source, impulse (48000, kAt)))
         return ScenarioResult::fail ("could not write the source mix");
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("the mastering player would not load the mix");
     const bool compWas = mastering.compEnabled.load (std::memory_order_relaxed);
     ctx.cleanup ([&player, &mastering, compWas]
@@ -3225,7 +3225,7 @@ std::optional<ScenarioResult> exportMasterPostLimiter (ScenarioContext& ctx)
         return ScenarioResult::fail ("could not write the source mix");
 
     auto& player = engine.getMasteringPlayer();
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("the mastering player would not load the mix");
     const bool limiterWas = mastering.limiterEnabled.load (std::memory_order_relaxed);
     const float driveWas = mastering.limiterDriveDb.load (std::memory_order_relaxed);
@@ -3303,7 +3303,7 @@ std::optional<ScenarioResult> masteringMonoMonitor (ScenarioContext& ctx)
     }
     engine.setStage (AudioEngine::Stage::Mastering);
     engine.setMasteringMonoMonitor (false);
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("could not load the asymmetric stereo mix");
     player.play();
     feed.discardPending();
@@ -3404,7 +3404,7 @@ std::optional<ScenarioResult> masteringPhaseContinuity (ScenarioContext& ctx)
     if (! writeMono (source, sine (440.0f, 0.1f, kFrames)))
         return ScenarioResult::fail ("could not write the continuity mix");
     engine.setStage (AudioEngine::Stage::Mastering);
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("could not load the continuity mix");
     feed.discardPending();
     std::array<float, ScenarioContext::kBlockSize> left {}, right {};
@@ -3478,7 +3478,7 @@ std::optional<ScenarioResult> exportMaster (ScenarioContext& ctx, const std::vec
     const auto source = ctx.tempDir() / "mix.wav";
     if (! writeMono (source, mix))
         return ScenarioResult::fail ("could not write the source mix");
-    if (! player.loadFile (sessionFile (source)))
+    if (! player.loadFile (source))
         return ScenarioResult::fail ("the mastering player would not load the mix");
     ctx.cleanup ([&player] { player.unloadFile(); });
 
@@ -3674,7 +3674,7 @@ std::optional<ScenarioResult> pendingInstrumentRefusesRender (ScenarioContext& c
     for (int attempt = 0; attempt < 6; ++attempt)
     {
         const bool started = attempt == 5
-            ? bounce->startFreeze (0, file, 48000, kRate, 256)
+            ? bounce->startFreeze (0, output, 48000, kRate, 256)
             : bounce->start (file, kRate, 256, 0.0,
                 attempt == 2 ? BounceEngine::Mode::MasteringChain
                     : attempt == 1 || attempt == 4 ? BounceEngine::Mode::Stems : BounceEngine::Mode::MasterMix,

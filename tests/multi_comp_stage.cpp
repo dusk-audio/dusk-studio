@@ -4,6 +4,7 @@
 #include "dsp/MultiCompStage.h"
 #include "engine/builtin/DafPlugin.h"
 #include "session/CompParams.h"
+#include "ui/CompressorNeedle.h"
 
 #include <algorithm>
 #include <atomic>
@@ -18,6 +19,7 @@ using Catch::Matchers::WithinAbs;
 using duskstudio::CompParamId;
 using duskstudio::CompParams;
 using duskstudio::CompStage;
+using duskstudio::CompressorFace;
 using duskstudio::MultiCompStage;
 
 namespace
@@ -169,14 +171,15 @@ TEST_CASE ("MultiCompStage: an engaged stage reduces a hot sine and reports it",
         const char* name;
         CompStage kind;
         int mode;
+        CompressorFace face;
         CompParamId control;
         float value;
     };
     const Case cases[] {
-        { "Opto", CompStage::Strip, 0, CompParamId::OptoPeakReduction, 80.0f },
-        { "FET",  CompStage::Strip, 1, CompParamId::FetThreshold, -30.0f },
-        { "VCA",  CompStage::Strip, 2, CompParamId::VcaThreshold, -40.0f },
-        { "Bus",  CompStage::Bus,   0, CompParamId::BusThreshold, -20.0f },
+        { "Opto", CompStage::Strip, 0, CompressorFace::opto, CompParamId::OptoPeakReduction, 80.0f },
+        { "FET",  CompStage::Strip, 1, CompressorFace::fet, CompParamId::FetThreshold, -30.0f },
+        { "VCA",  CompStage::Strip, 2, CompressorFace::vca, CompParamId::VcaThreshold, -40.0f },
+        { "Bus",  CompStage::Bus,   0, CompressorFace::bus, CompParamId::BusThreshold, -20.0f },
     };
     for (const auto& c : cases)
     {
@@ -190,7 +193,27 @@ TEST_CASE ("MultiCompStage: an engaged stage reduces a hot sine and reports it",
         const int total = (int) kSr;
         const auto in = sine (1000.0, 0.5f, total);
         std::vector<float> L = in, R = in;
-        run (stage, L, &R);
+        auto* instance = duskstudio::builtin::multiComp2Instance (stage.plugin());
+        const auto parked = duskstudio::readCompressorNeedle (c.face, instance);
+        REQUIRE (parked.has_value());
+        CHECK_THAT (*parked, WithinAbs (0.0f, 1.0e-6f));
+
+        float maxAttackDifference = 0.0f;
+        for (int offset = 0; offset < total; offset += kBlock)
+        {
+            stage.process (L.data() + offset, R.data() + offset, std::min (kBlock, total - offset));
+            if (offset < 24 * kBlock)
+            {
+                const auto needle = duskstudio::readCompressorNeedle (c.face, instance);
+                REQUIRE (needle.has_value());
+                const float raw = c.face == CompressorFace::bus ? -stage.gainReductionDb() : stage.gainReductionDb();
+                maxAttackDifference = std::max (maxAttackDifference, std::abs (*needle - raw));
+            }
+        }
+        CHECK (maxAttackDifference > 0.1f);
+        const auto moving = duskstudio::readCompressorNeedle (c.face, instance);
+        REQUIRE (moving.has_value());
+        CHECK (std::abs (*moving) > 0.25f);
 
         const auto from = (std::size_t) (total * 3 / 4);
         const double inDb  = rmsDb (in, from, (std::size_t) total);

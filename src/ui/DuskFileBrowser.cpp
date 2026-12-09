@@ -1,4 +1,5 @@
 #include "DuskFileBrowser.h"
+#include "FileBrowser.h"
 #include "DuskAlerts.h"
 #include "EmbeddedModal.h"
 #include "../foundation/Fs.h"
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -434,9 +436,11 @@ public:
     {
         auto single = resultFn;
         auto multi  = multiResultFn;
+        auto path   = opts.pathResult;
         sharedFileBrowserModal().close();
         if (single) single ({});
         if (multi)  multi  ({});
+        if (path)   path   ({});
     }
 
 private:
@@ -463,7 +467,7 @@ private:
             for (int i = 0; i < browser->getNumSelectedFiles(); ++i)
             {
                 const auto f = browser->getSelectedFile (i);
-                if (accepts (f)) files.add (f);
+                if (acceptedPath (f)) files.add (f);
             }
             if (files.isEmpty()) { dismissCancelled(); return; }
             auto cb = multiResultFn;
@@ -473,7 +477,8 @@ private:
         }
 
         const auto file = chosen.exists() ? chosen : browser->getSelectedFile (0);
-        if (! accepts (file))
+        const auto path = acceptedPath (file);
+        if (! path)
         {
             // The browser reports its own folder for an empty name box, so
             // this also covers Save with nothing typed.
@@ -493,8 +498,10 @@ private:
         }
 
         auto cb = resultFn;
+        auto pathCb = opts.pathResult;
         sharedFileBrowserModal().close();
         if (cb) cb (file);
+        if (pathCb) pathCb (std::filesystem::u8path (*path));
     }
 
     void buildBrowser()
@@ -513,10 +520,14 @@ private:
         // From $HOME (USERPROFILE on Windows), which a sandboxed run points at
         // its own folder. JUCE asks the OS for the home folder and would start
         // in the real one.
-        const juce::File home (dusk::fs::userHomeDir().u8string());
-        auto initial = opts.initialFileOrDirectory.getFullPathName().isNotEmpty()
-                           ? opts.initialFileOrDirectory
-                           : home;
+        const auto fileAtPath = [] (const std::filesystem::path& path) -> juce::File
+        {
+            return { path.u8string() };
+        };
+        const auto homePath = dusk::fs::userHomeDir();
+        juce::File initial = opts.initialFileOrDirectory.getFullPathName().isNotEmpty()
+                                ? opts.initialFileOrDirectory
+                                : fileAtPath (opts.initialPath.empty() ? homePath : opts.initialPath);
         // The browser takes a start path that isn't there as a file already
         // chosen, and keeps it after the user moves to another folder. For
         // Open, start in the nearest folder that exists instead.
@@ -525,7 +536,7 @@ private:
             while (! initial.exists() && initial.getParentDirectory() != initial)
                 initial = initial.getParentDirectory();
             if (! initial.exists())
-                initial = home;
+                initial = fileAtPath (homePath);
         }
         browser = std::make_unique<ScanBrowser> (browserFlags, initial, filter.get());
         browser->addListener (this);
@@ -564,10 +575,12 @@ private:
         }
     }
 
-    bool accepts (const juce::File& f) const
+    std::optional<std::string> acceptedPath (const juce::File& f) const
     {
-        return isAcceptableChoice (f.getFullPathName().toStdString(), opts.mode,
-                                   opts.selectDirectories, opts.saveAnswerIsFolder);
+        auto path = f.getFullPathName().toStdString();
+        if (! isAcceptableChoice (path, opts.mode, opts.selectDirectories, opts.saveAnswerIsFolder))
+            return std::nullopt;
+        return path;
     }
 
     void toggleNewFolderRow()
@@ -587,18 +600,10 @@ private:
     {
         if (browser == nullptr) return;
         const auto name = juce::File::createLegalFileName (newFolderName.getText().trim());
-        if (name.isEmpty())
-        {
-            // Same feedback as a failed create - a silent return reads as a
-            // dead Create button when the name was all whitespace.
-            newFolderName.setColour (juce::TextEditor::outlineColourId,
-                                      juce::Colour (0xffcc4444));
-            newFolderName.repaint();
-            return;
-        }
-
         const auto dir = browser->getRoot().getChildFile (name);
-        if (! dir.isDirectory() && ! dir.createDirectory())
+        // A name that is all whitespace fails as a create does: a silent return
+        // reads as a dead Create button.
+        if (name.isEmpty() || (! dir.isDirectory() && ! dir.createDirectory()))
         {
             newFolderName.setColour (juce::TextEditor::outlineColourId,
                                       juce::Colour (0xffcc4444));
@@ -711,6 +716,7 @@ void cancelShownBrowser()
         shown->dismissCancelled();
     }
 }
+
 } // namespace
 
 bool browserOnTop()
@@ -747,5 +753,20 @@ void openMulti (juce::Component& host, Options opts,
     auto* const shown = panel.get();
     sharedFileBrowserModal().show (*parent, std::move (panel),
         [shown] { shown->dismissCancelled(); });
+}
+
+bool choose (Request request, std::function<void (const std::filesystem::path&)> onResult)
+{
+    juce::Component* const host = EmbeddedModal::focusRestoreTarget().getComponent();
+    if (host == nullptr) return false;
+    Options opts;
+    opts.title = request.title;
+    opts.filePatternsAllowed = request.patterns;
+    opts.mode = request.mode;
+    opts.selectDirectories = request.selectDirectories;
+    opts.initialPath = std::move (request.initial);
+    opts.pathResult = std::move (onResult);
+    open (*host, std::move (opts), {});
+    return true;
 }
 } // namespace duskstudio::filebrowser

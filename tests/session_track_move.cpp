@@ -46,8 +46,8 @@ TakeProvenance provenanceFor (int k)
 void fillTrack (Track& t, int k)
 {
     const auto text = [k] (const char* what) { return juce::String (what) + "-" + juce::String (k); };
-    t.name = text ("Track");
-    t.colour = colourFor (k, 0);
+    t.name = text ("Track").toStdString();
+    t.colour = colourFor (k, 0).getARGB();
 
     if (odd (k))
     {
@@ -108,9 +108,9 @@ void fillTrack (Track& t, int k)
     t.inputSource = odd (k) ? k : kInputFollowsTrack;
     t.inputSourceR = odd (k) ? kInputFollowsTrack : 30 + k;
     t.midiInputIndex = k;
-    t.midiInputIdentifier = text ("midi-in");
+    t.midiInputIdentifier = text ("midi-in").toStdString();
     t.midiOutputIndex = k + 1;
-    t.midiOutputIdentifier = text ("midi-out");
+    t.midiOutputIdentifier = text ("midi-out").toStdString();
     t.midiChannel = (k % 16) + 1;
     t.mode = k % 3;
 
@@ -149,6 +149,9 @@ void fillTrack (Track& t, int k)
     s.hmQ = step (k, 0.6f, 0.1f);
     s.hfGainDb = step (k, -7.0f, 0.5f);
     s.hfFreq = step (k, 5000.0f, 50.0f);
+    s.digitalEq.values[82].store (step (k, -12.0f, 0.5f));
+    s.digitalEq.values[85].store (static_cast<float> (k % 5));
+    s.digitalEq.presets = { k, k + 1, k + 2 };
     s.hpfDial.set (step (k, 1.0f, 0.1f), s.hpfFreq.load(), odd (k));
     s.lpfDial.set (step (k, 1.01f, 0.1f), s.lpfFreq.load(), odd (k + 1));
 
@@ -162,6 +165,9 @@ void fillTrack (Track& t, int k)
         s.comp.set (id, spec.integer ? spec.hostMin + (float) (k % ((int) span + 1))
                                      : spec.hostMin + span * (0.05f + 0.035f * (float) k));
     }
+    // Keyed from the next track down, a source a move renumbers.
+    s.compKeySource = k + 1 < kN ? k + 1 : ChannelStripParams::kNoKeySource;
+    s.compKeyListen = odd (k);
 
     auto& hw = t.hardwareInsert;
     hw.enabled = odd (k);
@@ -298,6 +304,7 @@ void fillUnsaved (Track& t, int k)
     t.strip.liveMute = odd (k);
     t.strip.liveSolo = ! odd (k);
     t.strip.faderTouched = true;
+    t.strip.surfaceFaderTouched = true;
     t.strip.panTouched = true;
     for (auto& touched : t.strip.auxSendTouched) touched = true;
     t.hardwareInsert.pingPending = odd (k);
@@ -356,9 +363,13 @@ std::string joined (const std::vector<std::string>& paths)
 
 // The saved track a move should put at slot `to`: the one from `from`, with a
 // followed input made explicit and the LV2 directory it used kept.
-nlohmann::json expectedAt (const nlohmann::json& before, int to, int from)
+nlohmann::json expectedAt (const nlohmann::json& before, int to, const TrackMovePlan& plan)
 {
+    const int from = plan.newToOld[(size_t) to];
     auto expected = before["tracks"][(size_t) from];
+    // A key names its source's slot, which the move may change.
+    if (const int key = expected["comp"]["key_source"].get<int>(); key >= 0)
+        expected["comp"]["key_source"] = plan.oldToNew[(size_t) key];
     if (from == to) return expected;
     if (expected["input_source"].get<int>() == kInputFollowsTrack)
         expected["input_source"] = from;
@@ -375,7 +386,7 @@ void requireMovedAsPlanned (const nlohmann::json& before, const nlohmann::json& 
     for (int to = 0; to < kN; ++to)
     {
         std::vector<std::string> same, different;
-        compareLeaves (expectedAt (before, to, plan.newToOld[(size_t) to]),
+        compareLeaves (expectedAt (before, to, plan),
                        after["tracks"][(size_t) to], "", same, different);
         INFO ("slot " << to << " holds the wrong " << joined (different));
         CHECK (different.empty());
@@ -587,6 +598,7 @@ TEST_CASE ("Session track move: what a save leaves out travels too, bar the gest
         CHECK (t.frozenRegion.file == juce::File (juce::String ("/freeze/track-") + juce::String (from) + ".wav"));
         const bool moved = from != to;
         CHECK (t.strip.faderTouched.load() == ! moved);
+        CHECK (t.strip.surfaceFaderTouched.load() == ! moved);
         CHECK (t.strip.panTouched.load() == ! moved);
         for (const auto& touched : t.strip.auxSendTouched)
             CHECK (touched.load() == ! moved);
@@ -772,7 +784,7 @@ TEST_CASE ("Session track move: a track never named shows the number of the row 
         for (int k = 0; k < kN; ++k)
         {
             INFO (when << ", slot " << k);
-            CHECK (session.track (k).name.toStdString() == (k == bass ? std::string ("Bass") : std::to_string (k + 1)));
+            CHECK (session.track (k).name == (k == bass ? std::string ("Bass") : std::to_string (k + 1)));
         }
     };
 

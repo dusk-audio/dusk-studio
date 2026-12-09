@@ -123,19 +123,39 @@ std::weak_ptr<void> SharedWaylandApplication::Registration::lifetime() const noe
     return state->callbacks;
 }
 
+namespace
+{
+std::weak_ptr<SharedWaylandApplication>& sharedApplication()
+{
+    static std::weak_ptr<SharedWaylandApplication> shared;
+    return shared;
+}
+}
+
 std::shared_ptr<SharedWaylandApplication> SharedWaylandApplication::acquire (
     const platform::NativeEmbeddedParent& parent)
 {
     const auto connection = platform::waylandConnectionForParent (parent);
     if (connection.display == nullptr || connection.seat == nullptr)
         return {};
-    static std::weak_ptr<SharedWaylandApplication> shared;
+    auto& shared = sharedApplication();
     if (auto current = shared.lock())
         if (! current->impl->failed && current->impl->connection == connection)
             return current;
     auto result = std::shared_ptr<SharedWaylandApplication> (new SharedWaylandApplication (connection));
     shared = result;
     return result;
+}
+
+void SharedWaylandApplication::releaseKeyboard (const platform::NativeEmbeddedParent& parent)
+{
+    const auto current = sharedApplication().lock();
+    if (current == nullptr || current->impl->failed
+        || ! (current->impl->connection == platform::waylandConnectionForParent (parent)))
+        return;
+    const auto input = current->impl->app->getWaylandInput();
+    if (input.releaseFocus != nullptr && input.hasKeyboardFocus != nullptr && input.hasKeyboardFocus (input.data))
+        input.releaseFocus (input.data);
 }
 
 SharedWaylandApplication::SharedWaylandApplication (platform::NativeWaylandConnection connection)

@@ -38,7 +38,13 @@ ScenarioContext::ScenarioContext (Session& s, AudioEngine& e,
 
 ScenarioContext::~ScenarioContext()
 {
-    if (! completed) runCleanups();
+    if (! completed) pendingCleanups = std::move (cleanups);
+    while (! pendingCleanups.empty())
+    {
+        auto next = std::move (pendingCleanups.back());
+        pendingCleanups.pop_back();
+        if (next.run) next.run();
+    }
     // A take the case committed can still be waiting to be written into the
     // scratch folder.
     engineRef.flushMidiRecoveryFiles();
@@ -170,26 +176,76 @@ void ScenarioContext::waitUntil (std::function<bool()> pred, int timeoutMs,
     (*poller)();
 }
 
-void ScenarioContext::complete (ScenarioResult result)
+void ScenarioContext::complete (ScenarioResult outcome)
 {
     if (completed) return;
     completed = true;
     if (beforeCleanupsFn) beforeCleanupsFn();
-    runCleanups();
-    if (onCompleteFn) onCompleteFn (std::move (result));
+    result = std::move (outcome);
+    pendingCleanups = std::move (cleanups);
+    cleanups.clear();
+    continueCleanups();
 }
 
 void ScenarioContext::cleanup (std::function<void()> fn)
 {
-    cleanups.push_back (std::move (fn));
+    Cleanup entry;
+    entry.run = std::move (fn);
+    cleanups.push_back (std::move (entry));
 }
 
-void ScenarioContext::runCleanups()
+void ScenarioContext::cleanupOnceSettled (std::function<bool()> settled, int boundMs, std::string unsettled)
 {
-    auto pending = std::move (cleanups);
-    cleanups.clear();
-    for (auto it = pending.rbegin(); it != pending.rend(); ++it)
-        (*it)();
+    Cleanup entry;
+    entry.settled = std::move (settled);
+    entry.boundMs = boundMs;
+    entry.unsettled = std::move (unsettled);
+    cleanups.push_back (std::move (entry));
+}
+
+void ScenarioContext::continueCleanups()
+{
+    while (! pendingCleanups.empty())
+    {
+        auto next = std::move (pendingCleanups.back());
+        pendingCleanups.pop_back();
+        if (next.run)
+        {
+            next.run();
+            continue;
+        }
+        if (! next.settled || next.settled()) continue;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (next.boundMs);
+        awaitSettled (std::move (next), deadline);
+        return;
+    }
+    if (! result.has_value()) return;
+    auto outcome = std::move (*result);
+    result.reset();
+    if (onCompleteFn) onCompleteFn (std::move (outcome));
+}
+
+void ScenarioContext::awaitSettled (Cleanup wait, std::chrono::steady_clock::time_point deadline)
+{
+    std::weak_ptr<char> guard = aliveToken;
+    dusk::Timer::callAfterDelay (kPollMs, [this, guard, wait, deadline]
+    {
+        if (guard.expired()) return;
+        if (wait.settled())
+        {
+            continueCleanups();
+            return;
+        }
+        if (std::chrono::steady_clock::now() < deadline)
+        {
+            awaitSettled (wait, deadline);
+            return;
+        }
+        note (wait.unsettled);
+        if (result.has_value() && result->status != ScenarioStatus::Fail)
+            result = ScenarioResult::fail (wait.unsettled);
+        continueCleanups();
+    });
 }
 
 bool ScenarioContext::expect (bool condition, std::string message)

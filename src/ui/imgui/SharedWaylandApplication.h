@@ -66,6 +66,9 @@ public:
     };
 
     static std::shared_ptr<SharedWaylandApplication> acquire (const platform::NativeEmbeddedParent&);
+    // Gives the shell back the keys a press on a child took. Nothing when no
+    // application serves that parent.
+    static void releaseKeyboard (const platform::NativeEmbeddedParent&);
     ~SharedWaylandApplication();
     DGL::Application& application() const noexcept;
     std::unique_ptr<Registration> registerClient (platform::NativeEmbeddedParent, Callbacks);

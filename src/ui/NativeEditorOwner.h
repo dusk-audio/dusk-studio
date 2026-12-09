@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <initializer_list>
 #include <memory>
 
 namespace duskstudio
@@ -98,22 +97,19 @@ inline PeerBoundEditorReborrowDisposition decidePeerBoundEditorReborrow (
     return { reopenNow, ! reopenNow };
 }
 
+// modalBorrowsNativeEditor: the modal's body is one of the cached native wrappers.
 inline NativeEditorPeerTransition observeNativeEditorPeer (
     std::uint32_t& lastPeerId,
     std::uint32_t currentPeerId,
-    const void* modalBody,
-    bool nativeEditorModalIsTopmost,
-    std::initializer_list<const void*> nativeEditorBodies) noexcept
+    bool modalBorrowsNativeEditor,
+    bool nativeEditorModalIsTopmost) noexcept
 {
     if (currentPeerId == 0 || currentPeerId == lastPeerId)
         return {};
 
     lastPeerId = currentPeerId;
-    for (auto* nativeBody : nativeEditorBodies)
-        if (nativeBody != nullptr && modalBody == nativeBody)
-            return { true, nativeEditorModalIsTopmost,
-                     ! nativeEditorModalIsTopmost };
-
+    if (modalBorrowsNativeEditor)
+        return { true, nativeEditorModalIsTopmost, ! nativeEditorModalIsTopmost };
     return { true, false, false };
 }
 

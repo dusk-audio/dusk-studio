@@ -26,6 +26,10 @@ of `build/`'s Release one, and never builds. `scripts/regress.sh linux` and
 `prepush` run the script this way into a scratch folder, as the
 `capture-screenshots` leg (docs/MAINTAINER-GUIDE.md, Part 9b).
 
+The console's strip figures are cropped from its rendered frame. Whole-window
+figures are read from X11 with the console and song map both visible. The
+private main window is 1960×1176 so it can show all eight armed tracks.
+
 SFZ Manager's Installed and Online figures come from a separate
 `gui.sfz_repository_workflow` run with fixture responses and
 `DUSKSTUDIO_SCENARIO_CAPTURE_DIR` set. Its native PPM exports survive scenario
@@ -75,7 +79,7 @@ the other sections are reached through the tabs along the top.
 | `np-05-bus-strip.png`               | L221   | ✅   | One bus strip top-to-bottom.                                |
 | `np-06-master-strip.png`            | L236   | ✅   | Master strip top-to-bottom.                                 |
 | `np-07-aux-view.png`                | L251   | ✅   | One aux lane shown full-width.                              |
-| `np-08-mastering-view.png`          | L264   | ✅   | Mastering chain.                                            |
+| `np-08-mastering-view.png`          | L265   | ✅   | The whole MASTERING page: buttons, transport and loudness row, waveform and the four modules. |
 | `np-09-tape-strip.png`              | L279, L1260 | ✅ | Tape strip with regions, a marker, and a loop bracket. (Reused at both lines.) |
 | `np-10-region-editor.png`           | L294   | ✅   | Audio region editor modal. Native panel: the app reads its own frame back and the script converts it. |
 | `np-11-piano-roll.png`              | L307   | ✅   | Piano roll modal.                                           |
@@ -89,12 +93,12 @@ the other sections are reached through the tabs along the top.
 | `ed-04-region-editor-modal.png` | L1413  | ✅   | Region editor modal over a region with fade-in/out. Same frame as `np-10-region-editor.png`. |
 | `ed-05-piano-roll-full.png`     | L1508  | ✅   | Piano roll with MIDI notes and the velocity lane.        |
 | `ed-06-take-lanes.png`          | L1476  | ✅   | Audio editor with three take lanes under a comp drawn from all three. The harness stages three takes over the same four seconds of the Vox track, comps them (take 1, then take 3, then take 2) and opens the editor on the lanes; the takes exist only for this figure. Native panel, same route as `np-10-region-editor.png`. |
-| `fx-01-eq.png`                  | L786   | ✅   | Channel EQ editor — HPF/LPF + 4 bands, curve-shaped.      |
-| `fx-02-comp.png`                | L845   | ✅   | Channel compressor editor (VCA mode): Multi-Comp 2's own editor, 1120 × 336 at its design size, read back from its window once painted, same route as `fx-03-tape.png`. The committed figure still shows the old compressor panel and needs recapturing. |
+| `fx-01-eq.png`                  | L820   | ✅   | Channel EQ in Multi-Q 2's Brit face with the response graph expanded. |
+| `fx-02-comp.png`                | L857   | ✅   | Channel compressor editor in VCA mode. The harness reads back Multi-Comp 2's own editor at its 1120 × 336 design size after it paints. |
 | `vkb-01-virtual-keyboard.png`   | L595   | ✅   | Virtual MIDI keyboard. Native panel: the app reads its own frame back and the script converts it. |
 | `fx-03-tape.png`                | L976   | ✅   | Master tape editor: Tape Machine 2's own editor, read back from its window once painted, same route as the built-in units' plug-in editors. |
 | `mm-01-automation-modes.png`    | L1598  | ✅   | A fader's automation-mode label (READ / WRITE / TOUCH).   |
-| `mm-02-mastering-chain.png`     | L1059  | ✅   | Mastering chain with EQ, comp, limiter and Phase panels. |
+| `mm-02-mastering-chain.png`     | L1132  | ✅   | The mastering chain alone: the EQ, comp, limiter and Phase panels, cut from the same frames as `np-08-mastering-view.png`. |
 | `pl-01-plugin-picker.png`       | L1672  | ✅   | Plugin picker panel populated.                            |
 | `bi-01-utility.png`             | L1745  | ✅   | The Utility unit's editor. One figure per built-in unit: the harness loads each onto track 1's insert and shoots it through the panel window the user opens. |
 | `bi-02-reverb.png`              | L1770  | ✅   | The DuskVerb 2 unit's editor. Same route as `bi-01-utility.png`. |
@@ -104,7 +108,7 @@ the other sections are reached through the tabs along the top.
 | `ms-02-sfz-library.png`         | -      | ✅   | Local SFZ folders listing a fixture tree of soundfonts. |
 | `ms-03-sfz-installed.png`       | -      | ✅   | SFZ Manager Installed tab with the fixture pack, programs and protected used version. |
 | `ms-04-sfz-online.png`          | -      | ✅   | SFZ Manager Online tab with four fixture repositories and a selected licensed pack. |
-| `pl-04-hw-insert.png`           | L1943  | ✅   | Hardware insert editor with I/O pickers and Ping button.  |
+| `pl-04-hw-insert.png`           | L1943  | ✅   | Hardware insert panel with I/O pickers and Ping button, drawn by a native child over strip 1 and read back from its frame, as the input settings are. |
 | `sync-01-mcu-bindings.png`      | L2060  | ✅   | MIDI Bindings panel populated with a few learned bindings.|
 | `bnc-01-bounce-dialog.png`      | L2196  | ✅   | Bounce dialog (file picker + progress). (No format options — see note.) |
 | `ts-02-plugin-offline.png`      | L2476  | ✅   | A plugin slot in the `⚠ (offline)` state (the harness stages a synthetic one). |
@@ -121,7 +125,8 @@ On disk, not referenced: the harness still writes this figure, and no
 ## Compact-mode strips (captured, not yet referenced by `MANUAL.md`)
 
 The harness collapses the channel, bus, and master strips into compact mode
-(EQ / COMP — plus TAPE / AUX — become split buttons) and snapshots each. Each
+(EQ / COMP, plus TAPE / AUX, become split buttons) and crops each from the
+console's frame readback. Each
 split button keeps the two hitboxes of the full headers — the status box toggles
 bypass, the label opens the editor, and a right-click anywhere opens the section
 menu; these figures document that collapsed presentation.
@@ -139,9 +144,9 @@ The harness renders the track I/O config popup in all three modes. No
 
 | Filename                        | Manual | Auto | What to capture                                           |
 | ------------------------------- | ------ | ---- | --------------------------------------------------------- |
-| `io-01-input-config-mono.png`   | —      | ✅   | I/O popup, Mono mode: title + Mode / Input captions.      |
-| `io-02-input-config-stereo.png` | —      | ✅   | I/O popup, Stereo mode: Input L / Input R rows.           |
-| `io-03-input-config-midi.png`   | —      | ✅   | I/O popup, MIDI mode: port / channel / out + activity LED.|
+| `io-01-input-config-mono.png`   | —      | ✅   | Input settings, Mono mode: title + Mode / Input rows.      |
+| `io-02-input-config-stereo.png` | —      | ✅   | Input settings, Stereo mode: Input L / Input R rows.      |
+| `io-03-input-config-midi.png`   | —      | ✅   | Input settings, MIDI mode: port / channel / out + Activity lamp.|
 
 ---
 

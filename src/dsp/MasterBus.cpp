@@ -30,10 +30,6 @@ void MasterBus::prepare (double sampleRate, int blockSize, int oversamplingFacto
     faderGain.reset (sampleRate, 0.020);
     faderGain.setCurrentAndTargetValue (1.0f);
 
-    // Clamp to the supported set. Anything else falls back to native rate.
-    currentOxFactor = (oversamplingFactor == 2 || oversamplingFactor == 4)
-                       ? oversamplingFactor : 1;
-
 #if DUSKSTUDIO_HAS_DUSK_DSP
     // Tape Machine 2 runs its own fixed oversampling, so the global factor does
     // not reach it.
@@ -64,32 +60,30 @@ void MasterBus::prepare (double sampleRate, int blockSize, int oversamplingFacto
         tapeDryDelayR.reset();
     }
 
-    // Master oversampler around the TubeEQ, whose tube stage aliases at native
-    // rate; the wrap moves it to oversampled rate. The compressor and the tape
-    // oversample internally, so they process at native rate AFTER this wrap.
     const int bsClamped = std::max (1, blockSize);
-    oversampler.setFactor (currentOxFactor);
-    oversampler.prepare (bsClamped);
-    osLatencySamples = (currentOxFactor > 1)
-        ? std::min (kMaxOsLatency, (int) std::lround (oversampler.latency()))
-        : 0;
+    // The core never runs below 88.2 kHz inside (2x at 44.1 and 48 kHz), so
+    // Off and 2x are one rate there and the delay is the same at both.
+    const int eqMode = oversamplingFactor == 4 ? 2 : oversamplingFactor == 2 ? 1 : 0;
+    tubeEQ.prepare (sampleRate, bsClamped, 2);
+    tubeEQ.setOversampling (eqMode);
+    osLatencySamples = static_cast<int> (std::lround (tubeEQ.oversamplingDelay (eqMode)));
+    eqMix.reset (sampleRate, 0.020);
+    eqMixPrimed = false;
+    eqMissedInput = false;
+    eqHoldSamples = 0;
+    eqMaxBlock = bsClamped;
+    eqDryL.resize (static_cast<std::size_t> (eqMaxBlock));
+    eqDryR.resize (static_cast<std::size_t> (eqMaxBlock));
 
-    osSkipDelayL.setMaximumDelayInSamples (kMaxOsLatency);
-    osSkipDelayR.setMaximumDelayInSamples (kMaxOsLatency);
+    osSkipDelayL.setMaximumDelayInSamples (osLatencySamples);
+    osSkipDelayR.setMaximumDelayInSamples (osLatencySamples);
     osSkipDelayL.setDelay (osLatencySamples);
     osSkipDelayR.setDelay (osLatencySamples);
-    osSkipDelayL.reset();
-    osSkipDelayR.reset();
-
-    const double prepSr = sampleRate * (double) currentOxFactor;
-    const int    prepBs = bsClamped * currentOxFactor;
-
-    tubeEQ.prepare (prepSr, prepBs, 2);
-    tubeEQ.reset();
 
     busComp.prepare (sampleRate, bsClamped, 2);
     compAlign.prepare (bsClamped, busComp.latencySamples());
 #else
+    (void) oversamplingFactor;
     compAlign.prepare (std::max (1, blockSize), 0);
 #endif
 }
@@ -108,27 +102,82 @@ void MasterBus::updateEqParameters() noexcept
     p.hfBoostBandwidth = paramsRef->eqHfBoostBandwidth.load (std::memory_order_relaxed);
     p.hfAttenGain      = paramsRef->eqHfAtten.load (std::memory_order_relaxed);
     p.hfAttenFreq      = paramsRef->eqHfAttenFreq.load (std::memory_order_relaxed);
-    p.midEnabled       = false;  // Mid Dip/Peak section disabled at master - Pultec users
-                                  // typically reach for tube drive instead at the master bus.
-    p.midLowFreq = 500.0f;  p.midLowPeak = 0.0f;
-    p.midDipFreq = 700.0f;  p.midDip = 0.0f;
-    p.midHighFreq = 3000.0f; p.midHighPeak = 0.0f;
+    p.midEnabled       = paramsRef->eqMidEnabled.load (std::memory_order_relaxed);
+    p.midIn            = paramsRef->eqMidIn.load (std::memory_order_relaxed);
+    p.midLowFreq       = paramsRef->eqMidLowFreq.load (std::memory_order_relaxed);
+    p.midLowPeak       = paramsRef->eqMidLowPeak.load (std::memory_order_relaxed);
+    p.midDipFreq       = paramsRef->eqMidDipFreq.load (std::memory_order_relaxed);
+    p.midDip           = paramsRef->eqMidDip.load (std::memory_order_relaxed);
+    p.midHighFreq      = paramsRef->eqMidHighFreq.load (std::memory_order_relaxed);
+    p.midHighPeak      = paramsRef->eqMidHighPeak.load (std::memory_order_relaxed);
     p.inputGain  = 0.0f;
     p.outputGain = paramsRef->eqOutputGainDb.load (std::memory_order_relaxed);
-    // Fixed tube drive calibrated to ~-70 dB H2 at 0 dBFS sine input, matching
-    // a UAD EQP-1A at +0 dB. With the donor TubeEQTubeStage polynomial
-    // (H2 ≈ b·drive·DRIVE_SCALE·A/2, b=0.015, DRIVE_SCALE=2), drive=0.02 yields
-    // 0.015·0.04·0.5 = 3e-4 -> 20·log10(3e-4) ≈ -70.5 dB H2 at 0 dBFS. H3 sits
-    // ~50 dB below (polynomial physics, H3 ∝ drive²·A²). The legacy user-
-    // facing Drive knob is gone - the master tube stage is now a fixed
-    // "warm but not saturated" character, like a real EQP-1A at unity.
-    p.tubeDrive  = 0.02f;
-    p.bypass     = ! paramsRef->eqEnabled.load (std::memory_order_relaxed);
-    // The core's setParameters self-gates on operator!= (marks filters dirty
-    // only on an actual change), preserving the "updateFilters only on change"
-    // semantics that keep the end-of-block HF inductor-Q remodulation persistent
-    // - no external memcmp cache needed.
+    p.tubeDrive  = kTubeDrive;
     tubeEQ.setParameters (p);
+}
+
+void MasterBus::processTubeEq (float* left, float* right, int numSamples, bool enabled) noexcept
+{
+    const float target = enabled ? 1.0f : 0.0f;
+    if (! eqMixPrimed)
+    {
+        eqMix.setCurrentAndTargetValue (target);
+        eqMixPrimed = true;
+    }
+    eqMix.setTargetValue (target);
+
+    const bool blending = eqMix.isSmoothing();
+    const bool runEq = enabled || blending;
+    if (! runEq)
+        eqMissedInput = true;
+    else if (eqMissedInput)
+    {
+        tubeEQ.reset();
+        eqMissedInput = false;
+        eqHoldSamples = osLatencySamples;
+    }
+    if (runEq)
+        updateEqParameters();
+
+    for (int offset = 0; offset < numSamples; offset += eqMaxBlock)
+    {
+        const int n = std::min (eqMaxBlock, numSamples - offset);
+        float* l = left + offset;
+        float* r = right + offset;
+        float* dryL = eqDryL.data();
+        float* dryR = eqDryR.data();
+        for (int i = 0; i < n; ++i)
+        {
+            osSkipDelayL.pushSample (l[i]);
+            osSkipDelayR.pushSample (r[i]);
+            dryL[i] = osSkipDelayL.popSample();
+            dryR[i] = osSkipDelayR.popSample();
+        }
+
+        if (! runEq)
+        {
+            std::copy_n (dryL, n, l);
+            std::copy_n (dryR, n, r);
+            continue;
+        }
+
+        float* channels[] { l, r };
+        tubeEQ.process (channels, 2, n);
+
+        const int hold = std::min (n, eqHoldSamples);
+        eqHoldSamples -= hold;
+        if (hold > 0 || blending)
+        {
+            std::copy_n (dryL, hold, l);
+            std::copy_n (dryR, hold, r);
+            for (int i = hold; i < n; ++i)
+            {
+                const float g = eqMix.getNextValue();
+                l[i] = dryL[i] * (1.0f - g) + l[i] * g;
+                r[i] = dryR[i] * (1.0f - g) + r[i] * g;
+            }
+        }
+    }
 }
 #endif
 
@@ -156,59 +205,12 @@ void MasterBus::processInPlace (float* L, float* R, int numSamples) noexcept
     }
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
-    updateEqParameters();
-
-    // The master tube EQ is the only stage inside this wrap (the compressor and
-    // the tape core oversample internally, below). When it is bypassed the
-    // up/downsample round-trip is pure waste, so we skip the oversampler.
     const bool eqOn   = paramsRef != nullptr
                      && paramsRef->eqEnabled.load (std::memory_order_relaxed);
     const bool compOn = paramsRef != nullptr
                      && paramsRef->compEnabled.load (std::memory_order_relaxed);
 
-    const bool wrapActive = currentOxFactor > 1 && eqOn;
-    if (wrapActive && ! prevWrapActive)
-        oversampler.reset();
-    prevWrapActive = wrapActive;
-
-    if (wrapActive)
-    {
-        // Keep the skip ring warm (see header) - push the pre-wrap signal,
-        // discard the pops.
-        if (osLatencySamples > 0)
-        {
-            for (int i = 0; i < numSamples; ++i)
-            {
-                osSkipDelayL.pushSample (L[i]);  osSkipDelayL.popSample();
-                osSkipDelayR.pushSample (R[i]);  osSkipDelayR.popSample();
-            }
-        }
-
-        // Oversampled path. Wrap the TubeEQ inside the up/down so its
-        // saturation is band-limited before downsampling. It was prepped at
-        // oversampled rate / block size in prepare().
-        auto up = oversampler.processSamplesUp (L, R, numSamples);
-        float* eqPtrs[2] = { up.L, up.R };
-        tubeEQ.process (eqPtrs, 2, up.numSamples);
-        oversampler.processSamplesDown (L, R, numSamples);
-    }
-    else if (eqOn)
-    {
-        // Native-rate path (factor == 1). The tube EQ has no block-size limit.
-        float* eqPtrs[2] = { L, R };
-        tubeEQ.process (eqPtrs, 2, numSamples);
-    }
-    else if (currentOxFactor > 1 && osLatencySamples > 0)
-    {
-        // EQ bypassed -> oversampler skipped. Delay by its latency so the
-        // master's latency stays invariant to the EQ toggle.
-        for (int i = 0; i < numSamples; ++i)
-        {
-            osSkipDelayL.pushSample (L[i]);  L[i] = osSkipDelayL.popSample();
-            osSkipDelayR.pushSample (R[i]);  R[i] = osSkipDelayR.popSample();
-        }
-    }
-    // else (factor == 1, EQ off): signal passes through.
+    processTubeEq (L, R, numSamples, eqOn);
 
     if (paramsRef != nullptr && (compOn || compAlign.compressorRunning() || busComp.editorOpen()))
         busComp.pushParameters (paramsRef->comp, true, 0);

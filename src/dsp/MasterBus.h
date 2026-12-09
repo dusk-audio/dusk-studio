@@ -6,7 +6,6 @@
 #include "CompStageAlign.h"
 #include "../foundation/IntDelayLine.h"
 #include "../foundation/SmoothedValue.h"
-#include "../foundation/StereoOversampler.h"
 #include "../session/Session.h"
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
@@ -25,18 +24,22 @@ class MasterBus
 public:
     MasterBus();
 
-    // oversamplingFactor: 1 = native (default), 2 = 2× ox, 4 = 4× ox. Sets the
-    // oversampler around the tube EQ; the compressor and the tape keep their
-    // own. Other values are clamped to 1.
+    // Requested EQ oversampling factor (1, 2 or 4). The compressor and tape
+    // keep their own settings.
     void prepare (double sampleRate, int blockSize, int oversamplingFactor = 1);
     void bind (const MasterBusParams& params) noexcept;
 
     void processInPlace (float* L, float* R, int numSamples) noexcept;
 
-    // How far the EQ stage delays the master at the prepared oversampling
-    // factor, engaged or not; 0 at 1x. The tape's delay is separate, and so is
-    // the compressor stage's, which is the engine's (see setCompStage).
+    // EQ latency at the prepared oversampling factor, including during bypass.
+    // Never 0: the EQ core keeps its own minimum internal rate.
     int getOversamplingLatencySamples() const noexcept { return osLatencySamples; }
+
+    // The EQ's Tube Drive, fixed: 0.3 is the level Multi-Q 2 fits its
+    // amplifiers to the reference units at. A 0 dBFS sine then measures H3
+    // -70 dB and H2 -78 dB at 1 kHz, H2 -65 dB and H3 -66 dB at 100 Hz, with
+    // the midrange off.
+    static constexpr float kTubeDrive = 0.3f;
 
     // The master's compressor stage (see CompStageClock), which the engine
     // rewrites before each block. Unbound, the stage is off and the
@@ -68,39 +71,31 @@ private:
     std::vector<float>          tapeDryL;
     std::vector<float>          tapeDryR;
     duskaudio::MultiQTube tubeEQ;
-    // Runs after the EQ's wrap and before the tape; it oversamples itself.
     MultiCompStage busComp { CompStage::Bus };
 
     void updateEqParameters() noexcept;
+    void processTubeEq (float* left, float* right, int numSamples, bool enabled) noexcept;
 #endif
     CompStageAlign compAlign;
     const CompStageBlock* compStage = nullptr;
 
-    int currentOxFactor      = 1;     // 1, 2 or 4 - set in prepare(); drives the
-                                       // Dusk Studio-side oversampler around the
-                                       // TubeEQ.
+    // EQ in/out crossfade over 20 ms, as the tape's: the core's output against
+    // the input delayed by the core's latency, so its level at rest never
+    // steps. The core is not run once it has faded out, so when it runs again
+    // it is reset, its first latency of output is replaced by the delayed dry,
+    // and the fade in starts after it. The dry is chunked to the prepared block.
+    dusk::audio::SmoothedValue<float> eqMix { 0.0f };   // 0 = dry, 1 = EQ
+    bool eqMixPrimed = false;
+    bool eqMissedInput = false;
+    int eqHoldSamples = 0;
+    int eqMaxBlock = 1;
+    std::vector<float> eqDryL;
+    std::vector<float> eqDryR;
 
-    // Master oversampler around the TubeEQ, whose tube stage saturates and
-    // aliases at native rate; running it at oversampled rate inside this wrap
-    // suppresses it. The compressor and the tape core oversample internally, so
-    // they're processed at native rate AFTER this wrap.
-    dusk::audio::StereoOversampler oversampler;
-
-    // When the EQ is bypassed the oversampler is skipped. Its FIR round trip
-    // imposes 23 (2x) / 26.5 (4x) native samples of latency, so delay the skip
-    // path by that amount to keep the master's latency invariant to the EQ
-    // toggle. Integer delay - the 0.5-sample residual at 4x is inaudible.
-    static constexpr int kMaxOsLatency = 32;
+    // Fed every block, EQ in or out, so the dry side is always warm.
     dusk::audio::IntDelayLine osSkipDelayL;
     dusk::audio::IntDelayLine osSkipDelayR;
     int osLatencySamples = 0;
-
-    // The skip ring is fed on EVERY block at OS factors > 1 (wrap-on blocks
-    // push and discard) so toggling the EQ off emits continuous delayed dry
-    // instead of a zero-filled gap while the ring refills. The oversampler is
-    // reset on the wrap-on edge so its FIR ramps in from silence, not a stale
-    // tail from the last time the wrap ran.
-    bool prevWrapActive { false };
 
     // Dry-path PDC for the tape crossfade. Tape carries its own delay when
     // engaged; delaying the dry by the same amount keeps the on/off blend

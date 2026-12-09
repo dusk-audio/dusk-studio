@@ -34,8 +34,11 @@ struct StripParams
 
     std::atomic<float> hpfFreq { 20.0f };
     std::atomic<float> lpfFreq { 20000.0f };
-    std::atomic<bool>  eqEnabled   { true };
-    std::atomic<bool>  eqBlackMode { false };
+    enum class EqMode { EType, GType, Digital };
+    std::atomic<bool>   eqEnabled { true };
+    std::atomic<EqMode> eqMode { EqMode::EType };
+    std::atomic<bool>   hfBell { false };
+    std::atomic<bool>   lfBell { false };
     std::atomic<float> hfGainDb { 2.5f };  std::atomic<float> hfFreq { 8000.0f };
     std::atomic<float> hmGainDb { -1.5f }; std::atomic<float> hmFreq { 2000.0f }; std::atomic<float> hmQ { 0.7f };
     std::atomic<float> lmGainDb { 0.0f };  std::atomic<float> lmFreq { 600.0f };  std::atomic<float> lmQ { 1.4f };

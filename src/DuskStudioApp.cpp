@@ -960,7 +960,7 @@ static bool runHeadlessPipelineTest (const juce::String& pluginPath)
                       t0.strip.auxSendDb[2].load(), t0.strip.auxSendDb[3].load());
         std::fprintf (stdout, "  midiInputIndex=%d  midiInputId=\"%s\"  midiChannel=%d\n",
                       t0.midiInputIndex.load(),
-                      t0.midiInputIdentifier.toRawUTF8(),
+                      t0.midiInputIdentifier.c_str(),
                       t0.midiChannel.load());
         std::fprintf (stdout, "  pluginLoaded=%d  pluginAutoBypassed=%d\n",
                       (int) insertLoaded(),
@@ -2351,7 +2351,7 @@ private:
                     freezeDone.store (true, std::memory_order_release);
                 };
                 const std::int64_t freezeLen = (std::int64_t) (sr * 1.5);
-                if (bounce->startFreeze (0, freezeFile, freezeLen, sr, bs))
+                if (bounce->startFreeze (0, std::filesystem::u8path (freezeFile.getFullPathName().toStdString()), freezeLen, sr, bs))
                 {
                     phase = Phase::WaitFreeze;
                     phaseStartMs = now;

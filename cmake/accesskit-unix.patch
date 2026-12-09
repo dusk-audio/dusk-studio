@@ -1,0 +1,25 @@
+diff --git a/src/atspi/interfaces/value.rs b/src/atspi/interfaces/value.rs
+index e410acd..d69fc27 100644
+--- a/src/atspi/interfaces/value.rs
++++ b/src/atspi/interfaces/value.rs
+@@ -2,6 +2,8 @@
+ // Licensed under the Apache License, Version 2.0 (found in
+ // the LICENSE-APACHE file) or the MIT license (found in
+ // the LICENSE-MIT file), at your option.
++//
++// Modified for Dusk Studio: adds the Text property.
+ 
+ use accesskit_atspi_common::PlatformNode;
+ use zbus::{fdo, interface};
+@@ -42,6 +44,11 @@ impl ValueInterface {
+         self.node.current_value().map_err(self.map_error())
+     }
+ 
++    #[zbus(property)]
++    fn text(&self) -> fdo::Result<String> {
++        self.node.value_text().map_err(self.map_error())
++    }
++
+     #[zbus(property)]
+     fn set_current_value(&mut self, value: f64) -> fdo::Result<()> {
+         self.node.set_current_value(value).map_err(self.map_error())

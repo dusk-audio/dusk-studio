@@ -1,7 +1,10 @@
 #include "../GuiScenarioSupport.h"
+#include "../../../engine/sfz/SfzLibraryService.h"
 #include "../../../session/SessionSerializer.h"
+#include "../../../session/TakeComp.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -14,7 +17,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
-#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace duskstudio::scenario::gui
@@ -82,52 +85,60 @@ struct FrameWindow
     Clock::time_point at {};
 };
 
-// An interruption resets the phase analyzer, which redraws as it warms up again.
-// Only the mastering panels need uninterrupted audio for a no-change observation.
+// The phase analysis starts over, and PHASE redraws as it warms up again, after an
+// interruption or after the page falls so far behind the audio that the analysis
+// feed overflows. Only the mastering panels need uninterrupted audio for a
+// no-change observation. `atStart` runs as each window opens.
 std::function<bool()> idleWindow (GuiHost& host, ScenarioContext& ctx, Panels panels,
-                                  std::shared_ptr<FrameWindow> start, bool safetyFrame,
-                                  const AudioEngine* audio)
+                                  std::shared_ptr<FrameWindow> start, int windowMs, bool safetyFrame,
+                                  const AudioEngine* audio, std::function<void()> atStart = {})
 {
-    return [&host, &ctx, panels, start, safetyFrame, audio, quiet = framesQuiet (host, panels),
-            gated = std::optional<std::int64_t> {}]() mutable
+    return [&host, &ctx, panels, start, windowMs, safetyFrame, audio, atStart, quiet = framesQuiet (host, panels),
+            gated = std::optional<std::int64_t> {}, analysed = std::optional<std::uint64_t> {}]() mutable
     {
+        const bool phaseOn = audio != nullptr && audio->getCurrentSampleRate() > 0.0
+                          && ctx.session().mastering().phase.enabled.load();
+        const auto* report = phaseOn ? host.masteringPhaseReport() : nullptr;
         if (audio != nullptr)
         {
             const auto count = audio->getGatedBlockCount();
-            if (gated && count != *gated)
+            const bool interrupted = gated && count != *gated;
+            const bool restarted = analysed && report != nullptr && (report->warming || report->frames < *analysed);
+            if (interrupted || restarted)
             {
                 if (start->at != Clock::time_point {})
                 {
-                    ctx.note ("audio was interrupted during the idle frame measurement; starting a new window");
+                    ctx.note (interrupted ? "audio was interrupted during the idle frame measurement; starting a new window"
+                                          : "the phase analysis started over during the idle frame measurement; "
+                                            "starting a new window");
                     if (safetyFrame) host.panelFramesOnDemand (true, false);
                 }
                 start->at = {};
                 quiet = framesQuiet (host, panels);
             }
             gated = count;
+            analysed = report != nullptr && ! report->warming ? std::optional<std::uint64_t> (report->frames) : std::nullopt;
         }
         if (start->at == Clock::time_point {})
         {
-            if (audio != nullptr && audio->getCurrentSampleRate() > 0.0
-                && ctx.session().mastering().phase.enabled.load())
-            {
-                const auto* report = host.masteringPhaseReport();
-                if (report == nullptr || report->warming) return false;
-            }
+            if (phaseOn && (report == nullptr || report->warming)) return false;
             if (! quiet()) return false;
             if (safetyFrame) host.panelFramesOnDemand (true, true);
             start->frames.clear();
             for (const auto& tag : panels)
-                start->frames.push_back (host.panelFrames (tag).value_or (0));
+                start->frames.push_back (host.observePanelFrames (tag));
             start->at = Clock::now();
+            if (atStart) atStart();
         }
-        return Clock::now() - start->at >= std::chrono::milliseconds (safetyFrame ? kFloorWindowMs : kHoldMs);
+        return Clock::now() - start->at >= std::chrono::milliseconds (windowMs);
     };
 }
 
-// With the safety frame off, panels at rest draw nothing at all for kHoldMs.
+// With the safety frame off, panels at rest draw nothing at all for kHoldMs, from
+// the moment `atStart` runs when it is given.
 void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
-                     const Panels& panels, const std::string& what, const AudioEngine* audio = nullptr)
+                     const Panels& panels, const std::string& what, const AudioEngine* audio = nullptr,
+                     std::function<void()> atStart = {})
 {
     auto start = std::make_shared<FrameWindow>();
     steps.push_back ({ 0, [&host, &ctx, panels, start, what]
@@ -137,16 +148,17 @@ void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& ste
         for (std::size_t i = 0; i < panels.size(); ++i)
         {
             const auto frames = host.panelFrames (panels[i]);
-            if (! ctx.expect (frames.has_value(), what + " closed while it was watched")) return;
+            if (! ctx.expect (frames && *frames >= start->frames[i],
+                              panels[i] + " closed or reset its frame count while it was watched")) return;
             const auto frameCount = *frames - start->frames[i];
             if (frameCount == 0) continue;
             drawn += frameCount;
             by += (by.empty() ? ": " : ", ") + panels[i] + " " + std::to_string (frameCount)
-                  + " (the newest for " + host.panelFrameCause (panels[i]) + ")";
+                  + " (" + host.panelFrameCauses (panels[i]) + ")";
         }
         ctx.expect (drawn == 0, what + " drew " + std::to_string (drawn) + " frames in "
                                     + std::to_string (kHoldMs) + " ms with nothing changing" + by);
-    }, idleWindow (host, ctx, panels, start, false, audio),
+    }, idleWindow (host, ctx, panels, start, kHoldMs, false, audio, std::move (atStart)),
     what + " never provided a full idle observation window", {}, kDrawBoundMs + kHoldMs });
 }
 
@@ -225,31 +237,43 @@ void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
     }, what + " was not watched to its end", {}, kDrawBoundMs });
 }
 
+struct FloorWatch
+{
+    int intervalMs = kFloorMs;
+    int windowMs = kFloorWindowMs;
+    bool requirePeriodicCause = false;
+};
+
 // With the safety frame back on, each panel at rest draws at least once and never
-// more often than the floor allows.
+// more often than its safety frame interval allows.
 void pushFloor (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
-                const Panels& panels, const std::string& what, const AudioEngine* audio = nullptr)
+                const Panels& panels, const std::string& what, const AudioEngine* audio = nullptr,
+                FloorWatch watch = {})
 {
     auto start = std::make_shared<FrameWindow>();
-    steps.push_back ({ 0, [&host, &ctx, panels, start, what]
+    steps.push_back ({ 0, [&host, &ctx, panels, start, watch]
     {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - start->at).count();
-        const auto most = static_cast<std::uint64_t> (ms / kFloorMs + 1);
+        const auto most = static_cast<std::uint64_t> (ms / watch.intervalMs + 1);
         const auto in = " in " + std::to_string (ms) + " ms";
         for (std::size_t i = 0; i < panels.size(); ++i)
         {
             const auto frames = host.panelFrames (panels[i]);
-            if (! ctx.expect (frames.has_value(), panels[i] + " closed while " + what + " was watched")) continue;
+            if (! ctx.expect (frames && *frames >= start->frames[i],
+                              panels[i] + " closed or reset its frame count while it was watched")) continue;
             const auto drawn = *frames - start->frames[i];
+            const auto causes = host.panelFrameCauses (panels[i]);
             ctx.expect (drawn >= 1, panels[i] + " drew no safety frame" + in);
+            if (watch.requirePeriodicCause && drawn > 0)
+                ctx.expect (causes.find ("the periodic frame") != std::string::npos,
+                            panels[i] + " drew no periodic frame" + in + " (" + causes + ")");
             ctx.expect (drawn <= most, panels[i] + " drew " + std::to_string (drawn) + " frames" + in
                                            + " with nothing changing, more than the safety frame's "
-                                           + std::to_string (most) + " (the newest for "
-                                           + host.panelFrameCause (panels[i]) + ")");
+                                           + std::to_string (most) + " (" + causes + ")");
         }
         host.panelFramesOnDemand (false, true);
-    }, idleWindow (host, ctx, panels, start, true, audio),
-    what + " never provided a full safety frame observation window", {}, kDrawBoundMs + kFloorWindowMs });
+    }, idleWindow (host, ctx, panels, start, watch.windowMs, true, audio),
+    what + " never provided a full safety frame observation window", {}, kDrawBoundMs + watch.windowMs });
 }
 
 void pushOpened (GuiHost& host, std::vector<Step>& steps, const Panels& panels,
@@ -258,6 +282,48 @@ void pushOpened (GuiHost& host, std::vector<Step>& steps, const Panels& panels,
     steps.push_back ({ 0, [] {}, [&host, panels, ready] { return ready() && framesOf (host, panels).has_value(); },
         what + " never opened", {}, kDrawBoundMs });
     steps.push_back ({ 0, [&host] { host.panelFramesOnDemand (true, false); } });
+}
+
+struct Capture
+{
+    int width = 0, height = 0;
+    std::vector<unsigned char> rgb;
+
+    const unsigned char* pixel (int x, int y) const
+    {
+        if (x < 0 || y < 0 || x >= width || y >= height) return nullptr;
+        return &rgb[(static_cast<std::size_t> (y) * static_cast<std::size_t> (width) + static_cast<std::size_t> (x)) * 3u];
+    }
+};
+
+std::optional<Capture> readCapture (const std::filesystem::path& ppm)
+{
+    std::ifstream in (ppm, std::ios::binary);
+    std::string magic;
+    Capture capture;
+    int maxValue = 0;
+    in >> magic >> capture.width >> capture.height >> maxValue;
+    if (! in || magic != "P6" || capture.width <= 0 || capture.height <= 0 || maxValue != 255) return std::nullopt;
+    in.get();
+    capture.rgb.resize (static_cast<std::size_t> (capture.width) * static_cast<std::size_t> (capture.height) * 3u);
+    if (! in.read (reinterpret_cast<char*> (capture.rgb.data()), static_cast<std::streamsize> (capture.rgb.size())))
+        return std::nullopt;
+    return capture;
+}
+
+// The middle of the pixels along `row` that `wanted` picks; empty when there are none.
+std::optional<double> columnOf (const Capture& capture, int row, bool (*wanted) (const unsigned char*))
+{
+    double sum = 0.0;
+    int count = 0;
+    for (int x = 0; x < capture.width; ++x)
+        if (const auto* pixel = capture.pixel (x, row); pixel != nullptr && wanted (pixel))
+        {
+            sum += x;
+            ++count;
+        }
+    if (count == 0) return std::nullopt;
+    return sum / count;
 }
 
 struct DrawnPlayhead
@@ -270,28 +336,12 @@ struct DrawnPlayhead
 // empty when the capture cannot be read or shows no playhead.
 std::optional<DrawnPlayhead> playheadIn (const std::filesystem::path& ppm)
 {
-    std::ifstream in (ppm, std::ios::binary);
-    std::string magic;
-    int width = 0, height = 0, maxValue = 0;
-    in >> magic >> width >> height >> maxValue;
-    if (! in || magic != "P6" || width <= 0 || height <= 0 || maxValue != 255) return std::nullopt;
-    in.get();
-    std::vector<unsigned char> rgb (static_cast<std::size_t> (width) * static_cast<std::size_t> (height) * 3u);
-    if (! in.read (reinterpret_cast<char*> (rgb.data()), static_cast<std::streamsize> (rgb.size()))) return std::nullopt;
-    const auto row = static_cast<std::size_t> (height / 2) * static_cast<std::size_t> (width);
-    double sum = 0.0;
-    int count = 0;
-    for (int x = 0; x < width; ++x)
-    {
-        const auto* pixel = &rgb[(row + static_cast<std::size_t> (x)) * 3u];
-        if (pixel[0] > 0xc0 && pixel[1] < 0x70 && pixel[2] < 0x70)
-        {
-            sum += x;
-            ++count;
-        }
-    }
-    if (count == 0) return std::nullopt;
-    return DrawnPlayhead { sum / count, width };
+    const auto capture = readCapture (ppm);
+    if (! capture) return std::nullopt;
+    const auto x = columnOf (*capture, capture->height / 2, [] (const unsigned char* pixel)
+                             { return pixel[0] > 0xc0 && pixel[1] < 0x70 && pixel[2] < 0x70; });
+    if (! x) return std::nullopt;
+    return DrawnPlayhead { *x, capture->width };
 }
 
 // Where the mini timeline puts a sample: the song runs to the last thing on the
@@ -394,6 +444,9 @@ std::optional<ScenarioResult> runMiniTimelineOnDemand (GuiHost& host, ScenarioCo
     const auto ramp = ctx.tempDir() / "session" / "ramp.wav";
     if (! ctx.expect (writeRampFixture (ramp, rate, seconds (1.0)), "could not write the region's audio"))
         return ctx.verdict();
+    auto fixture = loadMonoFixtureRegion (ctx, ramp, seconds (1.0));
+    if (! fixture) return ctx.verdict();
+    fixture->timelineStart = seconds (120.0);
     session.getMarkers().clear();
 
     const Panels mini { "mini-timeline" };
@@ -412,13 +465,8 @@ std::optional<ScenarioResult> runMiniTimelineOnDemand (GuiHost& host, ScenarioCo
         session.addMarker (seconds (10.0));
         return true;
     });
-    pushDrawsOn (host, ctx, *steps, mini, "adding a region past the end", [&session, ramp, seconds]
+    pushDrawsOn (host, ctx, *steps, mini, "adding a region past the end", [&session, region = *fixture]
     {
-        AudioRegion region;
-        using File = std::decay_t<decltype (region.file)>;
-        region.file = File (ramp.u8string().c_str());
-        region.timelineStart = seconds (120.0);
-        region.lengthInSamples = seconds (1.0);
         session.track (0).regions.push_back (region);
         return true;
     });
@@ -468,6 +516,14 @@ std::optional<ScenarioResult> runMasteringPanelsOnDemand (GuiHost& host, Scenari
     auto steps = std::make_shared<std::vector<Step>>();
     pushOpened (host, *steps, all, [&host] { return host.masteringPanelsOpen() == host.masteringPanelsExpected(); }, "the mastering panels");
     pushStaysStill (host, ctx, *steps, all, "the idle mastering panels", &engine);
+    // The window losing the keyboard closes the panels' lists, and with none open
+    // that leaves nothing to redraw.
+    pushStaysStill (host, ctx, *steps, all, "the mastering panels told to close lists none had open", &engine,
+                    [&host, &ctx]
+                    {
+                        ctx.expect (host.closeMasteringPanelLists(),
+                                    "the mastering page could not close its panels' lists");
+                    });
     pushDrawsOn (host, ctx, *steps, { "mastering-eq" }, "an EQ band's gain changing", [&mastering]
     {
         mastering.eqBandGainDb[2].store (mastering.eqBandGainDb[2].load() + 3.0f);
@@ -618,6 +674,560 @@ std::optional<ScenarioResult> runStartupOnDemand (GuiHost& host, ScenarioContext
    #endif
 }
 
+std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext& ctx, bool inlineAux)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    (void) inlineAux;
+    return ScenarioResult::skip ("requires the native built-in panels");
+   #else
+    auto& engine = ctx.engine();
+    if (! host.canEmbedPluginEditors() || ! engine.getTransport().isStopped() || ! host.modalStackEmpty())
+        return ScenarioResult::skip ("requires a stopped transport and an embeddable window with no modal");
+
+    static constexpr const char* kUnit = "dusk.builtin.utility";
+    builtin::NativeBuiltinSlot* loadedSlot = nullptr;
+    auto steps = std::make_shared<std::vector<Step>>();
+    keepStage (host, ctx);
+    ctx.cleanup (host.preserveKeyboardFocus());
+    ctx.cleanup ([&host] { host.panelFramesOnDemand (false, true); });
+    if (inlineAux)
+    {
+        auto& aux = engine.getAuxLaneStrip (kAuxLane);
+        if (aux.insertMode[kAuxSlot].load() != AuxLaneStrip::kInsertEmpty
+            || aux.getPluginSlot (kAuxSlot).holdsPlugin() || aux.isBuiltinLoaded (kAuxSlot)
+            || aux.isNativeClapLoaded (kAuxSlot) || aux.isNativeLv2Loaded (kAuxSlot)
+            || aux.isNativeVst3Loaded (kAuxSlot) || aux.isNativeAuLoaded (kAuxSlot)
+            || aux.nativeInsertRestoreFailed (kAuxSlot))
+            return ScenarioResult::skip ("requires an empty first aux insert");
+        host.switchToStage (GuiHost::Stage::Aux);
+        auto* lane = host.auxLane (kAuxLane);
+        if (lane == nullptr) return ScenarioResult::fail ("the first aux lane is missing");
+        keepCarriedInsert (ctx, ctx.session().auxLane (kAuxLane), kAuxSlot);
+        ctx.cleanup ([&host, &engine, &aux, lane, mode = aux.insertMode[kAuxSlot].load()]
+        {
+            drainModals (host);
+            engine.suspendProcessing();
+            aux.unloadBuiltin (kAuxSlot);
+            aux.insertMode[kAuxSlot].store (mode);
+            engine.resumeProcessing();
+            lane->refreshSlot (kAuxSlot);
+            lane->rebuildSlots();
+        });
+        if (! lane->loadBuiltin (kAuxSlot, kUnit))
+            return ScenarioResult::fail ("Utility could not load in the aux lane");
+        loadedSlot = &aux.getBuiltinSlot (kAuxSlot);
+    }
+    else
+    {
+        host.switchToStage (GuiHost::Stage::Mixing);
+        bool hasVisibleTrack = false;
+        int trackIndex = 0;
+        for (; trackIndex < Session::kNumTracks; ++trackIndex)
+        {
+            if (! host.stripMeterTimerRunning (trackIndex).value_or (false)) continue;
+            hasVisibleTrack = true;
+            const auto& candidate = engine.getChannelStrip (trackIndex);
+            if (candidate.insertMode.load() != ChannelStrip::kInsertHardware
+                && ! candidate.getPluginSlot().holdsPlugin() && ! candidate.isBuiltinLoaded()
+                && ! candidate.isNativeClapLoaded() && ! candidate.isNativeLv2Loaded()
+                && ! candidate.isNativeVst3Loaded() && ! candidate.isNativeAuLoaded()
+                && ! candidate.isNativeMultisampleLoaded() && ! candidate.nativeInsertRestoreFailed())
+                break;
+        }
+        if (! hasVisibleTrack)
+            return ScenarioResult::fail ("the console has no visible channel strips");
+        if (trackIndex == Session::kNumTracks)
+            return ScenarioResult::skip ("requires an empty insert on a visible track");
+        auto& strip = engine.getChannelStrip (trackIndex);
+        auto* track = host.strip (trackIndex);
+        if (track == nullptr) return ScenarioResult::fail ("the selected track strip is missing");
+        ctx.cleanup ([&host, selected = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+        {
+            host.restoreTrackFocus (selected, focused);
+        });
+        keepCarriedInsert (ctx, ctx.session().track (trackIndex));
+        ctx.cleanup ([&host, &engine, &strip, track, trackIndex, mode = strip.insertMode.load()]
+        {
+            drainModals (host);
+            host.closeBuiltin (trackIndex);
+            engine.suspendProcessing();
+            strip.unloadBuiltin();
+            strip.insertMode.store (mode);
+            engine.resumeProcessing();
+            track->refreshInsertButton();
+        });
+        track->loadBuiltin (kUnit);
+        if (! strip.isBuiltinLoaded()) return ScenarioResult::fail ("Utility could not load on the selected track");
+        const auto previousFrame = host.panelFrames ("console");
+        steps->push_back ({ 0, [&host, &ctx, trackIndex]
+        { ctx.expect (host.clickInsert (trackIndex, false), "the selected track's Utility insert took no click"); },
+            [&host, trackIndex, previousFrame]
+            {
+                const auto shown = host.panelShown ("console");
+                const auto frame = host.panelFrames ("console");
+                return shown < 0 || (shown == 1 && frame.value_or (0) >= 2 && frame != previousFrame
+                    && ! host.consoleControlPoint ("track." + std::to_string (trackIndex) + ".insert").empty());
+            }, "the selected track's insert did not draw", {}, kDrawBoundMs });
+        loadedSlot = &strip.getBuiltinSlot();
+    }
+
+    const std::string tag = inlineAux ? "aux-builtin" : "builtin-editor";
+    const Panels panels { tag };
+    auto& slot = *loadedSlot;
+    pushOpened (host, *steps, panels, [] { return true; }, "Utility's parameter panel");
+    pushStaysStill (host, ctx, *steps, panels, "the idle Utility panel");
+    for (int index = 0; index < slot.paramCount(); ++index)
+    {
+        const auto* info = slot.paramInfo (index);
+        if (info == nullptr || info->hidden) continue;
+        const float next = info->minValue;
+        const float other = info->maxValue;
+        pushDrawsOn (host, ctx, *steps, panels, std::string ("changing Utility's ") + info->name,
+                     [&slot, index, next, other]
+        {
+            const float current = slot.getParamValue (index);
+            slot.setParamValue (index, std::abs (current - next) < 0.001f ? other : next);
+            return std::abs (slot.getParamValue (index) - current) > 0.001f;
+        });
+    }
+    pushDrawsOn (host, ctx, *steps, panels, "moving the pointer over Utility",
+                 [&host, tag] { return host.panelInput (tag, "hover"); }, Cause::input);
+    pushStaysStill (host, ctx, *steps, panels, "the Utility panel after the changes");
+    pushFloor (host, ctx, *steps, panels, "the idle Utility panel");
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// DuskPanelWindow's plate margin, in design pixels, around the body the editor's
+// points are measured from.
+constexpr double kPlateMargin = 6.0;
+constexpr int kRollMs = 1500;
+
+// A point audioEditorPoint gives, in the editor window's own pixels.
+std::optional<std::array<int, 2>> editorPixel (GuiHost& host, const std::string& kind, std::int64_t sample)
+{
+    const auto point = host.audioEditorPoint (kind, sample);
+    if (point.size() != 2) return std::nullopt;
+    const double scale = host.uiScale();
+    return std::array<int, 2> { static_cast<int> (std::lround ((kPlateMargin + point[0]) * scale)),
+                                static_cast<int> (std::lround ((kPlateMargin + point[1]) * scale)) };
+}
+
+bool isEditorPlayhead (const unsigned char* pixel)
+{
+    return pixel[0] >= 0xf0 && pixel[1] >= 0xd8 && pixel[1] <= 0xf4 && pixel[2] >= 0xb0 && pixel[2] <= 0xd0;
+}
+
+// The waveform's blue, bright on the focused region and dimmed on another.
+bool isEditorWaveform (const unsigned char* pixel)
+{
+    return pixel[2] >= 0x70 && pixel[2] >= pixel[0] + 0x30 && pixel[2] >= pixel[1];
+}
+
+// With DUSKSTUDIO_SCENARIO_CAPTURE_DIR set a capture is also kept there, for a reviewer.
+void keepCapture (const std::filesystem::path& ppm)
+{
+    const auto* destination = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR");
+    if (destination == nullptr || *destination == '\0') return;
+    const auto directory = std::filesystem::u8path (destination);
+    std::error_code error;
+    std::filesystem::create_directories (directory, error);
+    std::filesystem::copy_file (ppm, directory / ppm.filename(), std::filesystem::copy_options::overwrite_existing, error);
+}
+
+// What the audio editor shows once it comes to rest is its last frame: the capture's
+// playhead line must stand where the transport is.
+void pushEditorPlayheadShown (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& what)
+{
+    steps.push_back ({ 0, [] {}, framesQuiet (host, { "audio-editor" }),
+        "the audio editor never came to rest " + what, {}, kDrawBoundMs });
+    steps.push_back ({ 0, [&host, &ctx, what]
+    {
+        const auto ppm = ctx.tempDir() / "audio-editor-playhead.ppm";
+        if (! host.capturePanel ("audio-editor", ppm))
+        {
+            ctx.note ("this platform cannot read the audio editor back, so the playhead " + what + " is not checked");
+            return;
+        }
+        keepCapture (ppm);
+        const auto capture = readCapture (ppm);
+        const auto expected = editorPixel (host, "wave", ctx.engine().getTransport().getPlayhead());
+        if (! ctx.expect (capture && expected, "the audio editor read back " + what + " could not be placed")) return;
+        const auto drawn = columnOf (*capture, (*expected)[1], isEditorPlayhead);
+        if (! ctx.expect (drawn.has_value(), "the audio editor read back " + what + " shows no playhead")) return;
+        ctx.expect (std::abs (*drawn - (*expected)[0]) <= 3.0 + host.uiScale(),
+                    "the audio editor read back " + what + " has its playhead at x " + std::to_string (*drawn)
+                        + ", not at " + std::to_string ((*expected)[0]));
+    } });
+}
+
+std::optional<ScenarioResult> runAudioEditorOnDemand (GuiHost& host, ScenarioContext& ctx)
+{
+    if (auto early = beginTakeCase (host, ctx)) return early;
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    auto& transport = engine.getTransport();
+    auto& track = session.track (0);
+    const auto ids = addLevelTakes (ctx, track, 2);
+    if (! ids) return ScenarioResult::fail ("could not write the take fixture");
+    promoteTakeRange (session, track, track.takes[0], 0, kTakeCaseLength);
+    ctx.keep (session.tempoBpm);
+    ctx.cleanup ([&host, &session, &transport, mode = session.editMode, playhead = transport.getPlayhead(),
+                  loop = transport.isLoopEnabled(), loopStart = transport.getLoopStart(), loopEnd = transport.getLoopEnd(),
+                  size = host.mainWindowSize()]
+    {
+        host.panelFramesOnDemand (false, true);
+        if (size.size() >= 2) host.resizeMainWindow (size[0], size[1]);
+        transport.setState (Transport::State::Stopped);
+        transport.setPlayhead (playhead);
+        transport.setLoopRange (loopStart, loopEnd);
+        transport.setLoopEnabled (loop);
+        session.editMode = mode;
+    });
+    transport.setPlayhead (0);
+    if (! host.openAudioEditor (0, 0)) return ScenarioResult::fail ("the audio editor did not open");
+
+    const Panels editor { "audio-editor" };
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushOpened (host, *steps, editor, [&host] { return host.audioEditorTakeLanes().size() == 2; }, "the audio editor");
+    pushStaysStill (host, ctx, *steps, editor, "the idle audio editor");
+    pushDrawsOn (host, ctx, *steps, editor, "moving the playhead", [&transport]
+    {
+        transport.setPlayhead (transport.getPlayhead() == kTakeCaseLength * 3 / 4 ? kTakeCaseLength / 8
+                                                                               : kTakeCaseLength * 3 / 4);
+        return true;
+    });
+    pushEditorPlayheadShown (host, ctx, *steps, "after the playhead moved");
+
+    // A file the editor has not read yet: its waveform arrives from the worker after
+    // the frame the new regions drew, and only the waveform's own change can draw it.
+    pushDrawsOn (host, ctx, *steps, editor, "a new take landing on the track", [&ctx, &session, &track]
+    {
+        if (! addLevelTake (ctx, track, "New", 0, kTakeCaseLength, 0.9f)) return false;
+        promoteTakeRange (session, track, track.takes.back(), 0, kTakeCaseLength);
+        return true;
+    });
+    steps->push_back ({ 0, [] {}, framesQuiet (host, editor),
+        "the audio editor never came to rest after the new take", {}, kDrawBoundMs });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        const auto ppm = ctx.tempDir() / "audio-editor-waveform.ppm";
+        if (! host.capturePanel ("audio-editor", ppm))
+        {
+            ctx.note ("this platform cannot read the audio editor back, so the loaded waveform is not checked");
+            return;
+        }
+        keepCapture (ppm);
+        // A steady level draws as a line at that level, so the waveform's column is
+        // searched from the take stripe down to the lanes' lower quarter.
+        const auto capture = readCapture (ppm);
+        const auto top = editorPixel (host, "stripe", kTakeCaseLength * 3 / 8);
+        const auto bottom = editorPixel (host, "wave", kTakeCaseLength * 3 / 8);
+        if (! ctx.expect (capture && top && bottom, "the audio editor read back after the new take could not be placed"))
+            return;
+        bool shown = false;
+        for (int y = (*top)[1] + 4; y <= (*bottom)[1] && ! shown; ++y)
+            for (int dx = -2; dx <= 2 && ! shown; ++dx)
+                if (const auto* pixel = capture->pixel ((*bottom)[0] + dx, y))
+                    shown = isEditorWaveform (pixel);
+        ctx.expect (shown, "the new take's waveform was not drawn once it had loaded");
+    } });
+
+    auto rolled = std::make_shared<std::uint64_t> (0);
+    pushDrawsOn (host, ctx, *steps, editor, "the transport rolling", [&host, &transport, rolled]
+    {
+        transport.setPlayhead (0);
+        *rolled = host.panelFrames ("audio-editor").value_or (0);
+        transport.setState (Transport::State::Playing);
+        return true;
+    });
+    steps->push_back ({ 1000, [&host, &ctx, &transport, rolled]
+    {
+        const auto drawn = host.panelFrames ("audio-editor").value_or (0) - *rolled;
+        transport.setState (Transport::State::Stopped);
+        ctx.expect (transport.getPlayhead() > 0, "the transport did not roll");
+        ctx.expect (drawn >= 10, "the rolling playhead, moving hundreds of pixels a second, drew only "
+                                     + std::to_string (drawn) + " frames in a second");
+    } });
+    pushEditorPlayheadShown (host, ctx, *steps, "after the transport stopped");
+
+    // Zoomed all the way out the playhead crosses less than a pixel in kRollMs, so the
+    // rolling transport draws for that pixel at most rather than on every tick.
+    steps->push_back ({ 0, [&host] { host.clickAudioEditorButton ("Zoom fit"); } });
+    steps->push_back ({ 0, [&host, &transport]
+    {
+        transport.setPlayhead (0);
+        for (int i = 0; i < 80; ++i) host.pressPeerKey ("-", '-');
+    }, framesQuiet (host, editor), "the audio editor never came to rest before zooming out", {}, kDrawBoundMs });
+    steps->push_back ({ 0, [] {}, [&host]
+    {
+        const auto view = host.audioEditorView();
+        return ! view.empty() && view[0] <= 1.1e-5;
+    }, "the audio editor did not zoom all the way out", {}, kDrawBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, &transport, rolled]
+    {
+        const auto at = host.audioEditorPoint ("wave", 0);
+        ctx.expect (! at.empty() && at[0] >= 0, "zoomed out, the playhead at the start is not in view");
+        *rolled = host.panelFrames ("audio-editor").value_or (0);
+        transport.setState (Transport::State::Playing);
+    }, framesQuiet (host, editor), "the audio editor never came to rest zoomed out", {}, kDrawBoundMs });
+    steps->push_back ({ kRollMs, [&host, &ctx, &transport, rolled]
+    {
+        const auto drawn = host.panelFrames ("audio-editor").value_or (0) - *rolled;
+        transport.setState (Transport::State::Stopped);
+        ctx.expect (transport.getPlayhead() > 0, "the transport did not roll zoomed out");
+        ctx.expect (drawn <= 3, "zoomed all the way out, the rolling playhead drew " + std::to_string (drawn)
+                                    + " frames in " + std::to_string (kRollMs) + " ms ("
+                                    + host.panelFrameCauses ("audio-editor") + ")");
+    } });
+    pushDrawsOn (host, ctx, *steps, editor, "a click on Zoom fit",
+                 [&host] { return host.clickAudioEditorButton ("Zoom fit"); }, Cause::input);
+
+    pushDrawsOn (host, ctx, *steps, editor, "the region's gain changing", [&track]
+    {
+        if (track.regions.empty()) return false;
+        track.regions.front().gainDb = track.regions.front().gainDb > 0.0f ? -3.0f : 3.0f;
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "a take being renamed", [&track]
+    {
+        track.takes.front().name = track.takes.front().name == "First" ? "Second" : "First";
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "a take being soloed", [&engine, &session, take = ids->back()]
+    {
+        if (session.takeAudition.takeId == take) engine.clearTakeAudition();
+        else engine.setTakeAudition (0, take);
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "the loop range changing", [&transport]
+    {
+        transport.setLoopRange (kTakeCaseLength / 4, transport.getLoopEnd() == kTakeCaseLength / 2
+                                                         ? kTakeCaseLength * 3 / 4 : kTakeCaseLength / 2);
+        transport.setLoopEnabled (true);
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "the edit tool changing", [&session]
+    {
+        session.editMode = session.editMode == EditMode::Range ? EditMode::Grab : EditMode::Range;
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "the tempo changing", [&session]
+    {
+        session.tempoBpm.store (session.tempoBpm.load() >= 150.0f ? 100.0f : 160.0f);
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, editor, "the track freezing", [&track]
+    {
+        track.frozen.store (! track.frozen.load());
+        return true;
+    });
+    steps->push_back ({ 0, [&track] { track.frozen.store (false); } });
+    pushDrawsOn (host, ctx, *steps, editor, "the shell revealing a take",
+                 [&host, take = ids->front()] { return host.revealAudioEditorTake (take); });
+    pushDrawsOn (host, ctx, *steps, editor, "moving the pointer over it",
+                 [&host] { return host.panelInput ("audio-editor", "hover"); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, editor, "a click on the waveform",
+                 [&host] { return host.clickAudioEditorSample (kTakeCaseLength / 3); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, editor, "a key passed on by the shell",
+                 [&host] { return host.pressPeerKey ("=", '='); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, editor, "resizing the window", [&host]
+    {
+        const auto current = host.mainWindowSize();
+        if (current.size() < 4) return false;
+        const int narrower = current[0] - 60;
+        return host.resizeMainWindow (narrower >= current[2] ? narrower : current[0] + 60, current[1]);
+    }, Cause::input);
+    pushStaysStill (host, ctx, *steps, editor, "the audio editor after the changes");
+    pushFloor (host, ctx, *steps, editor, "the idle audio editor");
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+std::optional<ScenarioResult> runAudioSettingsOnDemand (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native settings panel");
+   #else
+    if (! host.modalStackEmpty() || host.audioSettingsOpen())
+        return ScenarioResult::skip ("requires no open modal");
+    ctx.cleanup ([&host] { host.closeAudioSettings(); host.panelFramesOnDemand (false, true); });
+    if (! host.openAudioSettings()) return ScenarioResult::fail ("the settings panel did not open");
+    auto& library = ctx.engine().getSfzLibrary();
+
+    const Panels settings { "audio-settings" };
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushOpened (host, *steps, settings, [&host] { return host.audioSettingsOpen(); }, "the settings panel");
+    pushStaysStill (host, ctx, *steps, settings, "the idle settings panel");
+    pushDrawsOn (host, ctx, *steps, settings, "moving the pointer over it",
+                 [&host] { return host.panelInput ("audio-settings", "hover"); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, settings, "a click on the SFZ Library tab",
+                 [&host] { return host.clickAudioSettingsControl ("tab-sfz-library"); }, Cause::input);
+    steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
+        "the SFZ library never finished its work", {}, kDrawBoundMs });
+    pushStaysStill (host, ctx, *steps, settings, "the idle SFZ Library page");
+    pushDrawsOn (host, ctx, *steps, settings, "the SFZ library reading its installed packs",
+                 [&library] { return library.requestInstalled(); });
+    steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
+        "the SFZ library never finished reading its installed packs", {}, kDrawBoundMs });
+    pushStaysStill (host, ctx, *steps, settings, "the settings panel after the changes");
+    pushFloor (host, ctx, *steps, settings, "the idle settings panel");
+    steps->push_back ({ 0, [&host] { host.closeAudioSettings(); } });
+    steps->push_back ({ 0, [] {}, [&host] { return ! host.audioSettingsOpen(); },
+        "the settings panel did not close", {}, kDrawBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+std::optional<ScenarioResult> runSfzLibraryOnDemand (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! (DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_MULTISAMPLE)
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native SFZ Manager");
+   #else
+    if (! ctx.engine().getTransport().isStopped() || ! host.modalStackEmpty())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Mixing);
+    ctx.cleanup ([&host] { host.closeSfzLibrary (kStripIndex); host.panelFramesOnDemand (false, true); });
+    if (! host.openSfzLibrary (kStripIndex)) return ScenarioResult::fail ("the SFZ Manager did not open");
+    auto& library = ctx.engine().getSfzLibrary();
+
+    const Panels manager { "sfz-library" };
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushOpened (host, *steps, manager, [&host] { return host.sfzLibraryOpen (kStripIndex); }, "the SFZ Manager");
+    steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
+        "the SFZ library never finished its work", {}, kDrawBoundMs });
+    pushStaysStill (host, ctx, *steps, manager, "the idle SFZ Manager");
+    pushDrawsOn (host, ctx, *steps, manager, "moving the pointer over it",
+                 [&host] { return host.panelInput ("sfz-library", "hover"); }, Cause::input);
+    pushDrawsOn (host, ctx, *steps, manager, "the pointer moving onto the Installed tab",
+                 [&host] { return host.sfzLibraryPointer (kStripIndex, "installed-tab", 0.5f, false); },
+                 Cause::input);
+    pushDrawsOn (host, ctx, *steps, manager, "the SFZ library reading its installed packs",
+                 [&library] { return library.requestInstalled(); });
+    steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
+        "the SFZ library never finished reading its installed packs", {}, kDrawBoundMs });
+    pushStaysStill (host, ctx, *steps, manager, "the SFZ Manager after the changes");
+    pushFloor (host, ctx, *steps, manager, "the idle SFZ Manager");
+    steps->push_back ({ 0, [&host] { host.closeSfzLibrary (kStripIndex); } });
+    steps->push_back ({ 0, [] {}, [&host] { return ! host.sfzLibraryOpen (kStripIndex); },
+        "the SFZ Manager did not close", {}, kDrawBoundMs });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+// The native console at rest, the transport stopped: it draws its safety frame
+// and nothing else, and that frame comes no more than once every two seconds, which is
+// what holds the idle wake-up ceiling. A value, a name, a meter or the pointer
+// draws it at once.
+std::optional<ScenarioResult> runNativeConsoleOnDemand (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    auto& engine = ctx.engine();
+    auto& transport = engine.getTransport();
+    auto& track = ctx.session().track (0);
+    if (! transport.isStopped() || ! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a stopped transport and no modal");
+
+    keepStage (host, ctx);
+    ctx.keep (track.mode);
+    ctx.keep (track.automationMode);
+    ctx.keep (track.strip.faderDb);
+    ctx.keep (track.strip.mute);
+    track.automationMode.store ((int) AutomationMode::Off);
+    track.strip.mute.store (false);
+    ctx.cleanup ([&host, &engine, &transport, &track, regions = track.regions, name = track.name,
+                  playhead = transport.getPlayhead()]
+    {
+        engine.stop();
+        track.regions = regions;
+        track.name = name;
+        engine.getPlaybackEngine().preparePlayback();
+        transport.setPlayhead (playhead);
+        host.panelFramesOnDemand (false, true);
+    });
+    const double rate = engine.getTimelineSampleRate();
+    const auto length = static_cast<std::int64_t> (rate * 2.0);
+    const auto ramp = ctx.tempDir() / "console-ramp.wav";
+    if (! ctx.expect (writeRampFixture (ramp, rate, length), "could not write the track's audio"))
+        return ctx.verdict();
+    const auto fixture = loadMonoFixtureRegion (ctx, ramp, length);
+    if (! fixture) return ctx.verdict();
+    host.switchToStage (GuiHost::Stage::Mixing);
+
+    const Panels console { "console" };
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushOpened (host, *steps, console, [&host] { return host.panelShown ("console") == 1; }, "the native console");
+    pushStaysStill (host, ctx, *steps, console, "the idle native console");
+    pushDrawsOn (host, ctx, *steps, console, "track 1's fader moving", [&track]
+    {
+        track.strip.faderDb.store (track.strip.faderDb.load() < -3.0f ? 0.0f : -6.0f);
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, console, "track 1 being renamed", [&track]
+    {
+        track.name = track.name == "Bench" ? "Bench 2" : "Bench";
+        return true;
+    });
+    pushDrawsOn (host, ctx, *steps, console, "a signal reaching track 1's meter",
+                 [&engine, &transport, &track, region = *fixture]
+    {
+        track.regions = { region };
+        track.mode.store ((int) Track::Mode::Mono);
+        transport.setPlayhead (0);
+        engine.play();
+        return true;
+    });
+    steps->push_back ({ 500, [&engine] { engine.stop(); } });
+    pushDrawsOn (host, ctx, *steps, console, "moving the pointer over the console",
+                 [&host] { return host.panelInput ("console", "hover"); }, Cause::input);
+    pushStaysStill (host, ctx, *steps, console, "the native console after the changes");
+    // A 1 s floor draws at least four times in this window however the first frame lands.
+    static constexpr FloorWatch kConsoleFloor { 2000, 4500, true };
+    pushFloor (host, ctx, *steps, console, "the idle native console", nullptr, kConsoleFloor);
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar audioEditor { Scenario {
+    "gui.idle_audio_editor_draws_on_demand", { "gui", "panel", "editor" }, Needs::Engine | Needs::Gui,
+    {}, {}, 180000, runAudioEditorOnDemand
+} };
+
+const ScenarioRegistrar audioSettings { Scenario {
+    "gui.idle_audio_settings_draws_on_demand", { "gui", "panel", "settings" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, runAudioSettingsOnDemand
+} };
+
+const ScenarioRegistrar sfzLibrary { Scenario {
+    "gui.idle_sfz_library_draws_on_demand", { "gui", "panel", "sfz" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, runSfzLibraryOnDemand
+} };
+
+const ScenarioRegistrar builtinUnit { Scenario {
+    "gui.idle_builtin_unit_draws_on_demand", { "gui", "panel", "strip" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinOnDemand (host, ctx, false); }
+} };
+
+const ScenarioRegistrar builtinLane { Scenario {
+    "gui.idle_builtin_lane_draws_on_demand", { "gui", "panel", "aux" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, [] (GuiHost& host, ScenarioContext& ctx) { return runBuiltinOnDemand (host, ctx, true); }
+} };
+
 const ScenarioRegistrar startupDialog { Scenario {
     "gui.idle_startup_draws_on_demand", { "gui", "panel", "startup" }, Needs::Engine | Needs::Gui,
     {}, {}, 60000, runStartupOnDemand
@@ -645,6 +1255,11 @@ const ScenarioRegistrar pianoRoll { Scenario {
     "gui.idle_piano_roll_draws_on_demand", { "gui", "panel", "piano" }, Needs::Engine | Needs::Gui,
     {}, {}, 60000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runPianoRollOnDemand (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsole { Scenario {
+    "gui.idle_native_console_draws_on_demand", { "gui", "panel", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 90000, runNativeConsoleOnDemand
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui
