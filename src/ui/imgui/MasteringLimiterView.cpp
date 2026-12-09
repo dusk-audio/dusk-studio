@@ -235,7 +235,7 @@ private:
         const float gap = std::min (ctx.s (1.5f), pitch * 0.28f);
         for (int i = 0; i < steps; ++i)
         {
-            const float y = top + (gr ? i : steps - 1 - i) * pitch;
+            const float y = top + static_cast<float> (gr ? i : steps - 1 - i) * pitch;
             const ImU32 lit = meter == Meter::input && i >= firstWhite ? kOver : kAmber;
             ctx.dl->AddRectFilled ({ x0, y }, { gr ? x1 : split - ctx.s (0.7f), y + pitch - gap },
                                    i < leftLit ? lit : kUnlit);
@@ -250,7 +250,8 @@ private:
         {
             char mark[16];
             std::snprintf (mark, sizeof mark, "%d", db);
-            dw::text (ctx, ctx.fonts->caption, ctx.s (11), { output ? x1 : box.x0, top + db * dbSpacing - ctx.s (5) },
+            const float y = top + static_cast<float> (db) * dbSpacing - ctx.s (5);
+            dw::text (ctx, ctx.fonts->caption, ctx.s (11), { output ? x1 : box.x0, y },
                       gutter, kScale, mark);
         }
         if (peak > (gr ? 0.0f : kMeterFloor))
@@ -358,7 +359,7 @@ private:
         const float y = 0.5f * (box.y0 + box.y1);
         const auto cell = [&] (int index, const char* label, float reading)
         {
-            const float x = box.x0 + index * width;
+            const float x = box.x0 + static_cast<float> (index) * width;
             if (index > 0) ctx.dl->AddLine ({ x, box.y0 + ctx.s (5) }, { x, box.y1 - ctx.s (5) }, kBezel);
             char number[16] = "--";
             if (reading > -99.0f) std::snprintf (number, sizeof number, "%.1f", static_cast<double> (reading));
