@@ -41,8 +41,6 @@ static_assert (kEventCount <= 128 * 128,
 void finish (ScenarioContext& ctx, RecordingMidiBackend& recorder)
 {
     const auto captured = recorder.captured();
-    ctx.note ("captured " + std::to_string (captured.size()) + " of "
-              + std::to_string (kEventCount) + " events");
 
     ctx.expect (! recorder.hasDropped(), "the recorder ran out of storage");
     if (ctx.expect (captured.size() == (std::size_t) kEventCount,
@@ -103,19 +101,26 @@ std::optional<ScenarioResult> runDenseBlock (ScenarioContext& ctx)
     ctx.pumpWithMidi (input, std::move (dense));
     ctx.pump (kSettleBlocks);
 
-    // The bank hands blocks to its pump thread, so the count settles a little
-    // after the last block rather than inside it.
+    ctx.cleanup ([&ctx, recorder]
+    {
+        ctx.note ("captured " + std::to_string (recorder->count()) + " of "
+                  + std::to_string (kEventCount) + " events");
+    });
+
+    // The count can stay at zero until the MIDI output pump is scheduled.
     auto drain = std::make_shared<DrainState>();
     ctx.waitUntil ([drain, recorder]
                    {
                        const auto count = recorder->count();
+                       if (recorder->hasDropped()) return true;
+                       if (count < static_cast<std::size_t> (kEventCount)) return false;
                        if (count == drain->lastCount) ++drain->stablePolls;
                        else { drain->lastCount = count; drain->stablePolls = 0; }
                        return drain->stablePolls >= kStablePolls;
                    },
                    kDrainTimeoutMs,
                    [&ctx, recorder] { finish (ctx, *recorder); },
-                   "the MIDI output recorder never stopped receiving events");
+                   "the MIDI output recorder did not receive a complete, settled block");
     return std::nullopt;
 }
 
