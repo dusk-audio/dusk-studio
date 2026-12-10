@@ -3,7 +3,11 @@
 #include <juce_core/juce_core.h>
 #include "Session.h"
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <string>
 
 namespace duskstudio
 {
@@ -58,6 +62,8 @@ public:
     // Copies happen before any model mutation: on failure the model is
     // untouched, already-copied files are removed and ok=false. Missing
     // source files are skipped (ref kept as-is) and reported.
+    enum class PluginStatePublication { Immediate, Deferred };
+
     struct ConsolidationResult
     {
         bool ok = true;
@@ -68,7 +74,6 @@ public:
         std::vector<std::filesystem::path> pathsBefore;
         std::vector<std::filesystem::path> copiedFiles;
         std::vector<std::filesystem::path> newDirectories;
-        std::vector<std::filesystem::path> copiedStateFiles;
         // Outputs the later save steps may write to previously absent paths.
         std::filesystem::path newLv2Directory;
         std::vector<std::filesystem::path> newSaveFiles;
@@ -80,6 +85,31 @@ public:
             std::filesystem::path source, copy;
         };
         std::vector<CopiedFile> copiedMidiFiles;
+
+        const std::filesystem::path& pluginStateStagingRoot() const noexcept;
+
+    private:
+        struct PluginStateStage
+        {
+            struct PublishedPath
+            {
+                std::filesystem::path relative;
+                std::array<std::uint64_t, 3> identity;
+            };
+
+            std::filesystem::path root;
+            std::filesystem::path destination;
+            std::filesystem::path ownedSourceState;
+            std::vector<PublishedPath> publishedLeaves;
+            std::vector<PublishedPath> createdDirectories;
+            std::vector<std::array<std::string, 3>> lv2ModelBefore;
+            bool reuseDirectories = false;
+
+            ~PluginStateStage();
+            void clear();
+        };
+        std::unique_ptr<PluginStateStage> pluginStateStage;
+        friend class SessionSerializer;
     };
     // ownsOldFolder says the session is the old folder's own. Only then do the
     // old folder's state/, midi/ and backups/ trees go along: each file of
@@ -89,11 +119,17 @@ public:
     // carries only that owned sidecar's midi/ tree. journalSourceFolder carries
     // a separately owned live-journal tree, including on a first save in place.
     // Source trees are read before copying, since the destination can be in them.
+    // Deferred leaves carried state in a private working folder on Save As.
     static ConsolidationResult consolidateInto (Session& session,
                                                 const juce::File& newSessionDir,
                                                 bool ownsOldFolder = true,
                                                 const std::filesystem::path& midiSourceFolder = {},
-                                                const std::filesystem::path& journalSourceFolder = {});
+                                                const std::filesystem::path& journalSourceFolder = {},
+                                                PluginStatePublication statePublication = PluginStatePublication::Immediate);
+
+    // Publish carried and newly captured state from the working folder. On
+    // failure, revertConsolidation removes any files already published.
+    static bool publishPluginState (ConsolidationResult& done);
 
     // For a Save As that fails after a successful consolidateInto: every
     // repointed path goes back to its old value, and the copies and save
@@ -110,5 +146,9 @@ public:
     // is touched.
     static void removeCopiedMidiSources (const ConsolidationResult& done,
                                          const std::filesystem::path& oldSessionDir);
+
+private:
+    static bool publishStateTree (ConsolidationResult& done);
+    static void discardConsolidatedFiles (const ConsolidationResult& done, bool saveStarted = false);
 };
 } // namespace duskstudio
