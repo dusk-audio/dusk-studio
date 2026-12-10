@@ -212,6 +212,18 @@ public:
     void startPump();
     void stopPump();
 
+    struct QueueProgress
+    {
+        std::uint32_t published, retired, generation;
+        bool portOpen;
+    };
+
+    QueueProgress queueProgressForScenario (int port) const noexcept
+    {
+        return { writeCount.load (std::memory_order_acquire), readCount.load (std::memory_order_acquire),
+                 queueGeneration.load (std::memory_order_acquire), isOpen (port) };
+    }
+
     // Test seam: runs on the pump thread each time it finds no output open,
     // just before it sleeps. Set before startPump.
     void setPumpIdleHookForTest (std::function<void()> hook) { pumpIdleHook = std::move (hook); }

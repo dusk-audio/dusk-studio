@@ -39,6 +39,7 @@ void checkHotplugWhileRolling (ScenarioContext& ctx, std::shared_ptr<snd_seq_t> 
         ctx.complete (ctx.verdict());
         return;
     }
+    ctx.cleanup ([portClient, port] { snd_seq_delete_simple_port (portClient.get(), port); });
     const std::string suffix = ":" + portName;
     const std::string clientId = "alsa-seq:dusk-hotplug-" + std::to_string (snd_seq_client_id (portClient.get()));
     const auto visible = [&engine, identifier = clientId + suffix]
@@ -68,6 +69,7 @@ void checkHotplugWhileRendering (ScenarioContext& ctx, std::shared_ptr<snd_seq_t
         ctx.complete (ctx.verdict());
         return;
     }
+    ctx.cleanup ([portClient, port] { snd_seq_delete_simple_port (portClient.get(), port); });
     const auto identifier = "alsa-seq:dusk-hotplug-" + std::to_string (snd_seq_client_id (portClient.get()))
                           + ":rendering";
     const auto visible = [&engine, identifier]
@@ -103,7 +105,14 @@ std::optional<ScenarioResult> hotplugWaitsForStop (ScenarioContext& ctx)
     session.track (0).mode.store ((int) Track::Mode::Midi);
     session.track (0).midiInputIndex.store (engine.getVirtualKeyboardInputIndex());
     session.setTrackArmed (0, true);
-    ctx.cleanup ([&engine, &session, portClient]
+    ctx.cleanupOnceSettled ([&engine, prefix = "alsa-seq:" + name + ":"]
+    {
+        const auto& devices = engine.getMidiInputDevices();
+        return engine.midiHotplugSettledForScenario()
+            && std::none_of (devices.begin(), devices.end(), [&prefix] (const auto& device)
+            { return device.identifier.compare (0, prefix.size(), prefix) == 0; });
+    }, 4000, "the virtual MIDI ports remained in the input bank after cleanup");
+    ctx.cleanup ([&engine, &session]
     {
         engine.setOfflineRenderActive (false);
         engine.stop();

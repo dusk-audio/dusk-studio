@@ -98,13 +98,33 @@ std::optional<ScenarioResult> runDenseBlock (ScenarioContext& ctx)
     dusk::MidiBuffer dense;
     for (int i = 0; i < kEventCount; ++i)
         midiprobe::addMessage (dense, 0xB0, controllerFor (i), valueFor (i), offsetFor (i));
+    const auto before = engine.midiRoutingTraceForScenario (input, kTrackIndex, 0);
+    const auto noticesBefore = engine.midiHotplugNoticesForScenario();
+    const bool settledBefore = engine.midiHotplugSettledForScenario();
     ctx.pumpWithMidi (input, std::move (dense));
+    const auto after = engine.midiRoutingTraceForScenario (input, kTrackIndex, 0);
     ctx.pump (kSettleBlocks);
 
-    ctx.cleanup ([&ctx, recorder]
+    ctx.cleanup ([&ctx, &engine, recorder, input, before, after, noticesBefore, settledBefore]
     {
         ctx.note ("captured " + std::to_string (recorder->count()) + " of "
                   + std::to_string (kEventCount) + " events");
+        const auto now = engine.midiRoutingTraceForScenario (input, kTrackIndex, 0);
+        const auto output = [] (const midi::MidiOutputBank::QueueProgress& queue)
+        {
+            return std::to_string (queue.published) + "/" + std::to_string (queue.retired)
+                + "/" + std::to_string (queue.generation) + "/" + std::to_string (queue.portOpen);
+        };
+        ctx.note ("after the injected block " + std::to_string (after.inputEvents) + " input events, "
+                  + std::to_string (after.trackEvents) + " track events, pending input "
+                  + std::to_string (after.injectionPending) + ", gated blocks "
+                  + std::to_string (after.gatedBlocks - before.gatedBlocks));
+        ctx.note ("output queue (published/retired/generation/open) " + output (before.output)
+                  + " before the block, " + output (after.output) + " after it, " + output (now.output)
+                  + " at teardown; MIDI topology notices " + std::to_string (noticesBefore)
+                  + " to " + std::to_string (engine.midiHotplugNoticesForScenario())
+                  + ", settled " + std::to_string (settledBefore)
+                  + " to " + std::to_string (engine.midiHotplugSettledForScenario()));
     });
 
     // The count can stay at zero until the MIDI output pump is scheduled.

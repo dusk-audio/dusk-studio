@@ -792,6 +792,30 @@ public:
                  testInjectUnrouted.load (std::memory_order_relaxed) };
     }
 
+    struct MidiRoutingTrace
+    {
+        midi::MidiOutputBank::QueueProgress output;
+        std::size_t inputEvents, trackEvents;
+        std::int64_t gatedBlocks;
+        bool injectionPending;
+    };
+
+    // Observe a synchronously pumped block while the hardware callback is detached.
+    MidiRoutingTrace midiRoutingTraceForScenario (int input, int track, int output) const noexcept
+    {
+        const auto count = [] (const auto& buffers, int index)
+        {
+            const auto slot = static_cast<std::size_t> (index);
+            std::size_t events = 0;
+            if (slot < buffers.size())
+                for (auto it = buffers[slot].begin(); it != buffers[slot].end(); ++it) ++events;
+            return events;
+        };
+        return { midiOut.queueProgressForScenario (output), count (perInputMidi, input),
+                 count (perTrackMidi, track), getGatedBlockCount(),
+                 testInjectReady.load (std::memory_order_acquire) };
+    }
+
     // Scenario-only, stopped transport. Changes this engine's subscriptions
     // while retaining input indices, virtual keyboard and staged MIDI input.
     bool setHardwareMidiInputsEnabledForScenario (bool enabled)

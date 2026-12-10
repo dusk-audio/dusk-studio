@@ -34,15 +34,21 @@ std::optional<ScenarioResult> runAuditionOutput (ScenarioContext& ctx)
         engine.releaseAuditions();
         track.midiOutputIndex.store (-1);
     });
-    ctx.cleanup ([&ctx, &engine, recorder]
+    const auto deliveredBefore = engine.auditionMessagesDelivered();
+    const auto hotplugBefore = engine.midiHotplugNoticesForScenario();
+    const bool settledBefore = engine.midiHotplugSettledForScenario();
+    ctx.cleanup ([&ctx, &engine, recorder, deliveredBefore, hotplugBefore, settledBefore]
     {
         std::string seen;
         for (const auto& message : recorder->captured())
             seen += " " + std::to_string (message.port) + ":" + std::to_string (message.bytes[0]) + "/"
                   + std::to_string (message.bytes[1]) + "/" + std::to_string (message.bytes[2]);
         ctx.note ("the output recorded " + std::to_string (recorder->count()) + " messages" + seen
-                  + "; the callback took in " + std::to_string (engine.auditionMessagesDelivered())
-                  + " audition messages");
+                  + "; the callback took in " + std::to_string (engine.auditionMessagesDelivered() - deliveredBefore)
+                  + " audition messages; MIDI topology notices " + std::to_string (hotplugBefore)
+                  + " to " + std::to_string (engine.midiHotplugNoticesForScenario())
+                  + ", settled " + std::to_string (settledBefore)
+                  + " to " + std::to_string (engine.midiHotplugSettledForScenario()));
     });
     const auto before = track.midiRegions.edits();
     ctx.expect (engine.auditionNoteOn (0, 3, 60, 100), "the audition onset was rejected");
