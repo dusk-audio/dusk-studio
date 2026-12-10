@@ -355,8 +355,9 @@ private:
     // names the file and the reason in errOut, and deletes the file only if
     // this call created or truncated it; a target it could not open is left
     // exactly as it was.
+    struct StagedMasterExport;
     std::unique_ptr<dusk::audio::IFileWriteSink>
-        makeWriter (const juce::File& outFile, std::string& errOut) const;
+        makeWriter (const juce::File& outFile, std::string& errOut, StagedMasterExport* staged = nullptr) const;
     std::unique_ptr<dusk::audio::IFileWriteSink>
         makeWriter (const std::filesystem::path& path, std::string& errOut) const;
 

@@ -86,7 +86,7 @@ public:
     bool controlRectForScenario (const std::string& control, ImVec2& min, ImVec2& max) const override;
     // The layout the next frame gives a track's strip, at the size the last frame
     // gave the page's strips, whether or not its page shows. Empty before a frame.
-    std::optional<ChannelLayout> channelLayoutForScenario (int track) const;
+    std::optional<ChannelLayout> channelLayout (int track) const;
     void observeMeterFramesForScenario() noexcept { observeMeterFrames = true; }
 
     void observeDrawnStateForScenario();
@@ -187,7 +187,7 @@ public:
     }
     std::optional<ChannelLayout> channelLayoutForScenario (int track) const
     {
-        return surface != nullptr ? surface->channelLayoutForScenario (track) : std::nullopt;
+        return surface != nullptr ? surface->channelLayout (track) : std::nullopt;
     }
     void observeDrawnStateForScenario();
     // Closes the window, and the next count opens fail as on a display that cannot

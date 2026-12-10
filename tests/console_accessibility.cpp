@@ -288,9 +288,19 @@ TEST_CASE ("Console accessibility hands presses, menus and focus to the strip, t
     CHECK (rig.model.focusedStrip() == 4);
     CHECK (rig.node ("track.4.fader").focused);
     CHECK_FALSE (rig.node ("track.4").focused);
+    REQUIRE (rig.act ("bus.1.pan", a11y::Action::focus) == a11y::ActionResult::done);
+    CHECK (rig.node ("bus.1.pan").focused);
+    CHECK_FALSE (rig.node ("track.4").focused);
+    REQUIRE (rig.act ("master.fader", a11y::Action::focus) == a11y::ActionResult::done);
+    CHECK (rig.node ("master.fader").focused);
+    CHECK_FALSE (rig.node ("bus.1.pan").focused);
+    REQUIRE (rig.act ("track.5.pan", a11y::Action::focus) == a11y::ActionResult::done);
+    CHECK (rig.node ("track.5.pan").focused);
+    CHECK_FALSE (rig.node ("master.fader").focused);
+    REQUIRE (rig.act ("master.fader", a11y::Action::focus) == a11y::ActionResult::done);
     rig.controller.submit ({ Command::Kind::focusStrip, 6, false });
     CHECK (rig.node ("track.6").focused);
-    CHECK_FALSE (rig.node ("track.4.fader").focused);
+    CHECK_FALSE (rig.node ("master.fader").focused);
 }
 
 TEST_CASE ("Console accessibility presses a bus's name, editors and automation as a pointer does", "[a11y][console]")

@@ -486,7 +486,7 @@ bool ConsoleSurface::controlRectForScenario (const std::string& control, ImVec2&
     return true;
 }
 
-std::optional<ChannelLayout> ConsoleSurface::channelLayoutForScenario (int track) const
+std::optional<ChannelLayout> ConsoleSurface::channelLayout (int track) const
 {
     if (track < 0 || track >= SessionLayout::kNumTracks || frames.channelWidth <= 0) return std::nullopt;
     const auto area = frames.shown[(size_t) track] ? frames.channel[(size_t) track]
@@ -674,6 +674,27 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
         {
             if (surface != nullptr) surface->toggleTapeControls();
         });
+        const auto channelEq = [this] (int track) -> EqSection*
+        {
+            return surface != nullptr ? dynamic_cast<EqSection*> (surface->strip (track).section (StripSlot::eq))
+                                      : nullptr;
+        };
+        accessibility->setChannelEqActions (
+            [this, channelEq] (int track)
+            {
+                auto* eq = channelEq (track);
+                if (eq == nullptr) return false;
+                eq->toggleGraph (model.userCompact);
+                return true;
+            },
+            [this, channelEq] (int track)
+            {
+                auto* eq = channelEq (track);
+                if (eq == nullptr) return dusk::MenuModel {};
+                const auto layout = surface->channelLayout (track);
+                const bool bandChoice = model.compact() && layout && ! layout->eqBandArea.isEmpty();
+                return eq->menu (session, controller, strips, track, bandChoice);
+            });
     }
     accessibility->attach (window->accessibility(), [w = window.get()] { w->wake(); },
                            [w = window.get()] { return w->isShown(); });

@@ -119,6 +119,7 @@ void ConsoleAccessibility::attach (a11y::AccessibilityBridge& target, std::funct
     hideScrollBar();
     scrollTo = {};
     focusedControl.clear();
+    stripAtFocusRequest = -1;
     wasActive = false;
     pending = true;
     boundsChanged = true;
@@ -202,8 +203,7 @@ bool ConsoleAccessibility::block()
 std::string ConsoleAccessibility::focusedNode() const
 {
     const int strip = model.focusedStrip();
-    if (const auto control = stripControl (focusedControl);
-        control && control->strip == Strip::channel && control->index == strip)
+    if (! focusedControl.empty() && strip == stripAtFocusRequest)
         return focusedControl;
     return strip >= 0 && strip < SessionLayout::kNumTracks ? "track." + std::to_string (strip) : std::string();
 }
@@ -284,7 +284,11 @@ a11y::ActionResult ConsoleAccessibility::perform (const std::string& id, std::ui
     const auto result = producer.perform (id, generation, (Action) (unsigned) action, value, text);
     if (result == ActionResult::done)
     {
-        if (action == a11y::Action::focus) focusedControl = id;
+        if (action == a11y::Action::focus)
+        {
+            focusedControl = id;
+            stripAtFocusRequest = model.focusedStrip();
+        }
         pending = true;
     }
     return resultFor (result);
@@ -331,6 +335,8 @@ bool ConsoleAccessibility::press (const std::string& id)
     }
     if (name == "aux.editor") return toggle (EditorKind::channelSends);
     if (name == "comp.editor") return toggle (EditorKind::channelComp);
+    if (name == "eq.editor") return toggle (EditorKind::channelEq);
+    if (name == "eq.graph") return toggleEqGraph && toggleEqGraph (index);
     if (! strips.press) return false;
     if (name == "arm") return strips.press (index, StripPress::arm);
     if (name == "io") return strips.press (index, StripPress::io);
@@ -408,6 +414,7 @@ dusk::MenuModel ConsoleAccessibility::masterMenu (const std::string& name)
 
 dusk::MenuModel ConsoleAccessibility::trackMenu (int track, const std::string& name, float x, float y)
 {
+    if (name == "eq" && channelEqMenu) return channelEqMenu (track);
     const auto residue = strips.residue ? strips.residue (track) : StripResidue {};
     const auto learn = [&] (MidiBindingTarget target) { return menus::learnMenu (session, target, track); };
 

@@ -176,12 +176,16 @@ struct BounceRun
 std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const std::filesystem::path& out,
                                         const Render& render,
                                         std::function<void()> onWorkerStarted = {},
-                                        std::function<void(float)> onProgress = {})
+                                        std::function<void (BounceEngine&, float)> onProgress = {})
 {
     auto run = std::make_shared<BounceRun>();
     run->bounce = std::make_unique<BounceEngine> (ctx.engine(), ctx.session(), render.quality);
     run->bounce->onStarted = std::move (onWorkerStarted);
-    run->bounce->onProgressUpdated = std::move (onProgress);
+    if (onProgress)
+        run->bounce->onProgressUpdated = [bounce = run->bounce.get(), update = std::move (onProgress)] (float progress)
+        {
+            update (*bounce, progress);
+        };
     // Joins the worker before the world resets, even when a wait times out.
     ctx.cleanup ([run] { run->bounce.reset(); });
     run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
@@ -1952,7 +1956,7 @@ std::optional<ScenarioResult> rendersLandOnTheTimeline (ScenarioContext& ctx)
         const auto label = std::string (pass < 2 ? "high quality, " : "match playback, ") + (stems ? "stems" : "mix");
         const int expectedLatency = pass < 2 ? highLatency : liveLatency;
         auto renderLatency = std::make_shared<std::atomic<int>> (-1);
-        auto run = startRender (ctx, stems ? base : mixPath, render, {}, [&engine, renderLatency] (float)
+        auto run = startRender (ctx, stems ? base : mixPath, render, {}, [&engine, renderLatency] (BounceEngine&, float)
         { renderLatency->store (engine.getChannelStrip (0).getOversamplingLatencySamples(), std::memory_order_relaxed); });
         if (run == nullptr) return;
         auto self = weakNext.lock();
@@ -3214,6 +3218,89 @@ std::optional<ScenarioResult> instrumentLoopOffPastTheSeam (ScenarioContext& ctx
 
 // ---------------------------------------------------------- Export master
 
+std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext& ctx, bool failFinalization)
+{
+    void (*arm) (int, const char*) = nullptr;
+    int (*hits)() = nullptr;
+    void (*disarm)() = nullptr;
+   #if defined (__linux__)
+    if (failFinalization)
+    {
+        arm = reinterpret_cast<decltype (arm)> (dlsym (RTLD_DEFAULT, "dusk_audiofile_arm"));
+        hits = reinterpret_cast<decltype (hits)> (dlsym (RTLD_DEFAULT, "dusk_audiofile_hits"));
+        disarm = reinterpret_cast<decltype (disarm)> (dlsym (RTLD_DEFAULT, "dusk_audiofile_disarm"));
+    }
+   #endif
+    if (failFinalization && (arm == nullptr || hits == nullptr || disarm == nullptr))
+        return ScenarioResult::skip ("requires the native audio file fault fixture");
+
+    static constexpr int frames = 8192;
+    const auto source = ctx.tempDir() / "master-source.wav";
+    const auto out = ctx.tempDir() / "previous-master.wav";
+    if (! writeMono (source, sine (440.0f, 0.2f, frames))
+        || ! writeMono (out, sine (121.0f, 0.1f, 1024)))
+        return ScenarioResult::fail ("could not write the export fixture");
+    const auto original = dusk::fs::loadFileAsString (out);
+    if (original.empty()) return ScenarioResult::fail ("could not read the previous master");
+
+    auto& player = ctx.engine().getMasteringPlayer();
+    if (! player.loadFile (source)) return ScenarioResult::fail ("could not load the source mix");
+    ctx.cleanup ([&player] { player.unloadFile(); });
+    if (disarm != nullptr) { disarm(); ctx.cleanup (disarm); }
+    Render render;
+    render.mode = BounceEngine::Mode::MasteringChain;
+    render.tailSeconds = 0.0;
+    auto run = startRender (ctx, out, render, {},
+        [out, arm] (BounceEngine& bounce, float progress)
+        {
+            if (arm == nullptr)
+            {
+                if (progress > 0.0f) bounce.cancel();
+            }
+            else if (progress >= 1.0f)
+            {
+                auto target = out;
+                for (const auto& entry : std::filesystem::directory_iterator (out.parent_path()))
+                {
+                    const auto staged = entry.path() / out.filename();
+                    if (entry.is_directory() && std::filesystem::is_regular_file (staged))
+                    {
+                        target = staged;
+                        break;
+                    }
+                }
+                arm (3, target.u8string().c_str());
+            }
+        });
+    if (run == nullptr) return std::nullopt;
+
+    ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
+        kRenderTimeoutMs, [&ctx, run, render, out, original, hits, disarm]
+        {
+            if (hits != nullptr)
+            {
+                ctx.expect (hits() == 1 && ! run->ok && run->error.find ("Writer flush failed") == 0,
+                            "the export did not report the injected finalization failure");
+                disarm();
+            }
+            else
+                ctx.expect (! run->ok && run->error == BounceEngine::kCancelledError
+                                && run->bounce->getRenderedSamples() > 0,
+                            "the export did not cancel after writing samples");
+            ctx.expect (dusk::fs::loadFileAsString (out) == original, "the unfinished export changed the previous master");
+            renderThen (ctx, out, render, [&ctx, out, original] (bool ok, const std::string& error)
+            {
+                ctx.expect (ok, "the replacement export failed: " + error);
+                const auto master = readBack (out);
+                ctx.expect (master && master->info.numFrames == frames && master->peak() > 0.01f,
+                            "the replacement export did not contain the rendered audio");
+                ctx.expect (dusk::fs::loadFileAsString (out) != original, "the export kept the previous master");
+                ctx.complete (ctx.verdict());
+            });
+        }, "the interrupted export never finished");
+    return std::nullopt;
+}
+
 // Export master renders the mastering chain on the loaded mix: the file is
 // captured after the limiter, and the CD preset is 16-bit at 44.1 kHz.
 std::optional<ScenarioResult> exportMasterPostLimiter (ScenarioContext& ctx)
@@ -3256,9 +3343,8 @@ std::optional<ScenarioResult> exportMasterPostLimiter (ScenarioContext& ctx)
             ctx.expect (std::abs (master->info.sampleRate - 44100.0) < 0.5, "the CD preset is not at 44.1 kHz");
             ctx.expect (master->info.bitsPerSample == 16, "the CD preset is not 16-bit");
             ctx.expect (master->peak() > 0.5f, "the export is nearly silent");
-            // A 16-bit sample and its dither add a few LSB on top of the ceiling.
-            ctx.expect (master->peak() <= ceiling + 4.0f / 32768.0f,
-                        "the export went over the limiter ceiling, so it was not captured after the limiter");
+            ctx.expect (master->peak() <= ceiling + 2.0f / 32768.0f,
+                        "a decoded CD WAV sample exceeded the ceiling plus dither and rounding tolerance");
         }
         ctx.complete (ctx.verdict());
     });
@@ -3495,12 +3581,18 @@ std::optional<ScenarioResult> exportMaster (ScenarioContext& ctx, const std::vec
 // WAV 24-bit keeps the session rate: the preset passes no rate of its own.
 std::optional<ScenarioResult> exportMasterWav24 (ScenarioContext& ctx)
 {
+    auto& mastering = ctx.session().mastering();
+    ctx.keep (mastering.limiterEnabled);
+    ctx.keep (mastering.limiterDriveDb);
+    mastering.limiterEnabled.store (true);
+    mastering.limiterDriveDb.store (6.0f);
+    const float ceiling = std::pow (10.0f, mastering.limiterCeilingDb.load() / 20.0f);
     Render render;
     render.mode = BounceEngine::Mode::MasteringChain;
     render.sampleRate = 0.0;
     render.tailSeconds = 0.5;
-    return exportMaster (ctx, sine (1000.0f, 0.25f, 48000), render, "master.wav",
-                         [&ctx] (const std::filesystem::path& out)
+    return exportMaster (ctx, sine (1000.0f, 0.9f, 48000), render, "master.wav",
+                         [&ctx, ceiling] (const std::filesystem::path& out)
     {
         const auto master = readBack (out);
         if (! ctx.expect (master.has_value(), "the export wrote no readable file"))
@@ -3511,7 +3603,9 @@ std::optional<ScenarioResult> exportMasterWav24 (ScenarioContext& ctx)
         ctx.expect (std::abs (info.sampleRate - kRate) < 0.5, "the 24-bit preset is not at the session rate");
         ctx.expect (info.bitsPerSample == 24 && ! info.isFloat, "the 24-bit preset is not 24-bit PCM");
         ctx.expect (info.numChannels == 2, "the export is not stereo");
-        ctx.expect (master->peak() > 0.1f, "the export is nearly silent");
+        ctx.expect (master->peak() > 0.5f, "the export is nearly silent");
+        ctx.expect (master->peak() <= ceiling + 1.0f / 8388608.0f,
+                    "a decoded 24-bit WAV sample exceeded the ceiling plus rounding tolerance");
     });
 }
 
@@ -3816,6 +3910,12 @@ const ScenarioRegistrar refusedRegistrar { Scenario {
 const ScenarioRegistrar exportRegistrar { Scenario {
     "bounce.export_master_post_limiter", { "bounce", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return exportMasterPostLimiter (ctx); }, 120000 } };
+const ScenarioRegistrar exportReplacementRegistrar { Scenario {
+    "bounce.export_master_replaces_only_on_success", { "bounce", "mastering" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return exportMasterReplacesOnlyOnSuccess (ctx, false); }, 120000 } };
+const ScenarioRegistrar exportFinalizationRegistrar { Scenario {
+    "bounce.export_master_finalization_failure_keeps_previous", { "bounce", "mastering" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return exportMasterReplacesOnlyOnSuccess (ctx, true); }, 120000 } };
 const ScenarioRegistrar monoMonitorRegistrar { Scenario {
     "mastering.mono_monitor_keeps_export_stereo", { "mastering", "phase", "bounce" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return masteringMonoMonitor (ctx); }, 240000 } };

@@ -1,7 +1,10 @@
 #pragma once
 
+#include "../foundation/IntDelayLine.h"
+#include "../foundation/SmoothedValue.h"
+#include "../foundation/StereoOversampler.h"
+
 #include <dsp/DuskFilters.hpp>
-#include <dsp/DuskOversampler.hpp>
 
 #include <atomic>
 #include <array>
@@ -16,7 +19,7 @@ namespace duskstudio
 //   Band 3 - High-mid bell
 //   Band 4 - High shelf (default 12 kHz, Q≈0.7)
 //
-// Implementation: each band is a duskaudio::Biquad (transposed-direct-form-II,
+// Implementation: each band is a duskaudio::DoubleBiquad (transposed-direct-form-II,
 // minimum-phase), cascaded in series per channel. The cascade runs 4x
 // OVERSAMPLED so the shelves/bells stay accurate up to 20 kHz: at the base rate
 // an RBJ high shelf/bell craps progressively toward Nyquist (the turnover
@@ -29,7 +32,7 @@ namespace duskstudio
 // Threading: the param setters are lock-free and allocation-free, so they
 // are safe to call from either thread. The chain pulls the latest param
 // atomics at block start and the audio thread re-applies any changed band's
-// coefficients in place (no heap allocation - see writeCoeffs / computeCoeffs).
+// coefficients in place without heap allocation.
 class MasteringDigitalEq
 {
 public:
@@ -57,14 +60,14 @@ public:
     float getBandGainDb (int idx) const noexcept;
     float getBandQ      (int idx) const noexcept;
 
-    // Reported in base-rate samples (the 2x oversampler's group delay) so the
+    // Reported in base-rate samples so the
     // mastering chain can fold it into its plugin-delay compensation.
     int getLatencySamples() const noexcept { return latencySamples; }
 
     // Normalized biquad coefficients (a0 == 1). Single source of truth for
     // both the audio path and the UI response curve, so the displayed curve
     // is the actual filter magnitude rather than an approximation.
-    struct Coeffs { float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f; };
+    using Coeffs = duskaudio::BiquadCoeffsDouble;
     static Coeffs computeCoeffs (int bandIdx, double sampleRate,
                                  float freq, float q, float gainDb) noexcept;
     // Magnitude (dB) of band `bandIdx` at `atHz`. Used by the editor to plot
@@ -81,8 +84,7 @@ private:
         return BandType::Peak;
     }
 
-    using Filter = duskaudio::Biquad;
-    static void writeCoeffs (Filter& f, const Coeffs& c) noexcept;
+    using Filter = duskaudio::DoubleBiquad;
 
     void rebuildIfDirty (int idx) noexcept;
 
@@ -90,6 +92,9 @@ private:
     int    latencySamples = 0;       // oversampler group delay, in base-rate samples
     duskaudio::Oversampler osL, osR; // per-channel (functor-driven, single-channel each)
     std::atomic<bool> enabled { false };
+    dusk::audio::IntDelayLine dryDelayL, dryDelayR, wetAlignL, wetAlignR;
+    dusk::audio::SmoothedValue<float> wetMix;
+    bool mixReady = false;
 
     struct Band
     {

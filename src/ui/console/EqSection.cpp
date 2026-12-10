@@ -820,14 +820,18 @@ void EqSection::drawFilters (StripContext& strip)
 
 void EqSection::openMenu (StripContext& strip)
 {
-    auto& session = strip.frame.session;
-    auto& controller = strip.frame.controller;
-    const int track = strip.track;
+    strip.showMenu (menu (strip.frame.session, strip.frame.controller, strip.frame.services, strip.track,
+                          strip.frame.model.compact() && ! strip.layout.eqBandArea.isEmpty()));
+}
+
+dusk::MenuModel EqSection::menu (const Session& session, ConsoleController& controller,
+                                 const StripServices& services, int track, bool bandChoice)
+{
     const auto& source = session.track (track).strip;
 
     menus::EqMenuState state;
     state.mode = source.eqMode();
-    state.bandChoice = strip.frame.model.compact() && ! strip.layout.eqBandArea.isEmpty();
+    state.bandChoice = bandChoice;
     state.band = band;
 
     menus::EqMenuActions actions;
@@ -843,14 +847,13 @@ void EqSection::openMenu (StripContext& strip)
     {
         controller.submit (Command::setParameterOf ({ Kind::eqReset, track, 0 }, 1.0f));
     };
-    const auto& services = strip.frame.services;
     if (services.toggleEditor)
         actions.editor = [toggle = services.toggleEditor, isOpen = services.editorOpen, track]
         {
             const EditorRef editor { EditorKind::channelEq, track };
             if (! isOpen || ! isOpen (editor)) toggle (editor);
         };
-    strip.showMenu (menus::eqMenu (state, actions));
+    return menus::eqMenu (state, actions);
 }
 
 void EqSection::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel&, int track) const

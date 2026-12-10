@@ -470,11 +470,11 @@ inline std::filesystem::path tempDir()
 // runs cases that way) never build the same one. A name that is taken - even
 // by a directory another process is removing as we look, which reports as an
 // error rather than as an existing directory - moves on to the next.
-inline std::filesystem::path createUniqueTempDirectory (std::string_view prefix)
+inline std::filesystem::path createUniqueTempDirectory (std::string_view prefix,
+                                                         const std::filesystem::path& base = tempDir())
 {
     static std::atomic<std::uint64_t> sequence { 0 };
     const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto base = tempDir();
 #if defined(_WIN32)
     const auto process = std::to_string ((unsigned long) GetCurrentProcessId());
 #else
@@ -488,7 +488,7 @@ inline std::filesystem::path createUniqueTempDirectory (std::string_view prefix)
                                         + "-" + std::to_string (ticket));
 #if defined(_WIN32)
         std::error_code error;
-        if (std::filesystem::create_directory (candidate, error)) return candidate;
+        if (std::filesystem::create_directory (nativeIOPath (candidate), error)) return candidate;
         if (error && error != std::errc::file_exists) return {};
 #else
         // Owner-only from the start: the directory sits in a shared temp root.

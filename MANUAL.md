@@ -1173,6 +1173,7 @@ Wide windows give the EQ and the compressor's four band columns most of the widt
 A clean digital mastering EQ. A real-time spectrum analyzer (FFT)
 draws the post-EQ frequency content behind the response curve; toggle it with
 the **FFT** button in the panel's top-left.
+Bypass passes the dry stereo signal at the same delay as the EQ.
 
 | Band | Type       | Default freq | Gain   | Q       |
 | ---- | ---------- | ------------ | ------ | ------- |
@@ -1205,18 +1206,20 @@ The compressor runs at Multi-Comp 2's own 2×. Its delay is part of the chain's 
 
 ### Brickwall limiter
 
-The limiter is on by default. Click the **LIMITER** header to bypass or engage it.
+The limiter is on by default. Click the **LIMITER** header to bypass or engage it. Bypass passes the dry stereo signal at the same delay, including lookahead. Live transitions blend the dry and limited signals.
 
 The outside meters show left and right sample peaks at the **INPUT** and **OUTPUT**. The input LEDs turn from amber to white above the threshold. The red **CLIP** light holds when an input sample exceeds 0 dBFS. The centre **GR** meter fills downwards as the limiter reduces gain. A number and a pale line hold each meter’s maximum. Double-click a number to clear that meter’s peak. Clearing the input peak also clears **CLIP**. **Reset I** clears all three peaks.
 
 - Drag **Thresh** from 0 to −20 dB to add up to 20 dB of input gain. Lower settings drive more of the signal into limiting.
-- Drag **Ceiling** to set the output ceiling from −12 to 0 dB. The default is **−0.3 dB**. The limiter runs at 4× oversampling. Waveform peaks reconstructed at higher resolution can exceed the selected ceiling.
+- Drag **Ceiling** to set the output sample ceiling from −12 to 0 dB. The default is **−0.3 dB**. The limiter uses 4× oversampling to estimate peaks between samples. Reconstructed peaks can exceed the selected ceiling.
 - The **Release** dial sets the recovery time from 10 to 1000 ms. Recovery depends on the signal and takes longer after deep, sustained reduction.
 - The **Lookahead** dial sets how far ahead the limiter detects a peak, from 0.1 to 10 ms. The default is **2 ms**. Increasing it gives the limiter more time to respond and adds output latency.
 - **LINK** applies the same gain reduction to both channels. It is on by default. Switch it off to limit each channel independently.
 - **MODE** changes the hold and release behaviour. **Modern** is the balanced default, **Transparent** recovers faster and **Punchy** holds reduction longer.
 
 Below the controls, **I LUFS** shows integrated loudness, **S LUFS** shows short-term loudness and **dBTP** shows the measured true peak.
+
+With the limiter on for an offline master export, the decoded WAV samples stay within one PCM quantization step above **Ceiling** for 24-bit WAV and two steps for the 16-bit CD preset with dither. This limit applies to the largest absolute decoded sample across both channels. Reconstruction and MP3 encoding can produce different peaks.
 
 ### Phase module
 
@@ -1258,7 +1261,7 @@ Saving the session, with **Save** or **Save As…**, leaves all four readings as
 
 ## Exporting the master
 
-**Export master…** renders the mastering chain offline. With no mix loaded it only puts "Load a mix first, then export." on the line beside the buttons. Otherwise it opens the **Export master as** menu under the button: pick a delivery preset first, **WAV 24-bit — session rate** (archive/streaming), **WAV 16-bit 44.1 kHz — dithered (CD)**, with TPDF dither, or **MP3 320 kbps**, then a destination (defaults to `master.wav` / `master.mp3` in the session folder), which asks before replacing a file that is already there. The one file it will not replace is the mix it is rendering from, since the export reads the mix while it writes: a destination that is the loaded mix, by its name, without its extension, through a link, or in another case where the filesystem ignores case, is refused before anything asks, with the alert "File is the loaded mix": "This file is the mix the master is rendered from: [file name]. Exporting over it would destroy the mix, so nothing was exported and nothing was changed. Choose another name for the master." The mix stays loaded, untouched. A progress dialog, **Exporting master...**, shows the output path and a bar; the render runs as fast as the CPU allows, and **Cancel** stops it with no file written. When it is done, the dialog names the file it wrote, **Copy path** puts its full path on the clipboard, and **Close** puts the dialog away.
+**Export master…** renders the mastering chain offline. With no mix loaded it only puts "Load a mix first, then export." on the line beside the buttons. Otherwise it opens the **Export master as** menu under the button: pick a delivery preset first, **WAV 24-bit — session rate** (archive/streaming), **WAV 16-bit 44.1 kHz — dithered (CD)**, with TPDF dither, or **MP3 320 kbps**, then a destination (defaults to `master.wav` / `master.mp3` in the session folder), which asks before replacing a file that is already there. The one file it will not replace is the mix it is rendering from, since the export reads the mix while it writes: a destination that is the loaded mix, by its name, without its extension, through a link, or in another case where the filesystem ignores case, is refused before anything asks, with the alert "File is the loaded mix": "This file is the mix the master is rendered from: [file name]. Exporting over it would destroy the mix, so nothing was exported and nothing was changed. Choose another name for the master." The mix stays loaded, untouched. A progress dialog, **Exporting master...**, shows the output path and a bar. The render runs as fast as the CPU allows. **Cancel** stops it, and any previous file at the destination stays intact if the export is cancelled or fails. A successful export publishes the finished file at the destination. When it is done, the dialog names the file it wrote, **Copy path** puts its full path on the clipboard, and **Close** puts the dialog away.
 
 \newpage
 
@@ -2461,7 +2464,7 @@ When `session.json` will not open, the **Session won't open** alert offers the a
 
 ### Session backups
 
-Every save also keeps a copy of the `session.json` it wrote in the session's `backups/` folder, named by the time it was saved in UTC, such as `20261108-143005Z_session.json` (a second copy in the same second ends `_002`, and so on), so sorting by name puts them in the order they were saved, and the newest backup is your last save unless that save could not write its backup, for example on a full disk; such a failure does not stop the save. A `session.json` that changed without a save, such as one edited by hand, one saved by an older Dusk Studio, or a damaged one, is kept there too, named by the time of the save that replaces it. **New Session** keeps a copy of the session it creates, and **Save As** takes `backups/` along to the new folder. An autosave keeps no backup. If the clock moves backwards, new filenames continue after the newest existing backup, using the next copy number or second, so their names still sort in save order. Until the clock catches up, those filename times can be ahead of the clock. Dusk Studio never replaces a backup. It keeps the 20 newest and, of older ones, the newest of each of the last 30 days, and removes the rest; it never removes any other file in `backups/`.
+Every save also keeps a copy of the `session.json` it wrote in the session's `backups/` folder, named by the time it was saved in UTC, such as `20261108-143005Z_session.json` (a second copy in the same second ends `_002`, and so on), so sorting by name puts them in the order they were saved, and the newest backup is your last save unless that save could not write its backup, for example on a full disk; such a failure does not stop the save. A `session.json` that changed without a save, such as one edited by hand, one saved by an older Dusk Studio, or a damaged one, is kept there too, named by the time of the save that replaces it. **New Session** keeps a copy of the session it creates, and **Save As** takes `backups/` and the session-local audio those backups reference along to the new folder. An autosave keeps no backup. If the clock moves backwards, new filenames continue after the newest existing backup, using the next copy number or second, so their names still sort in save order. Until the clock catches up, those filename times can be ahead of the clock. Dusk Studio never replaces a backup. It keeps the 20 newest and, of older ones, the newest of each of the last 30 days, and removes the rest; it never removes any other file in `backups/`.
 
 To go back to a backup, open it with **File → Open…** and choose the file in `backups/`, or choose **Open Newest Backup** when a session will not open (see **Session won't open** under *Messages*). Either way the backup opens as the session in its folder, is saved as `session.json` at once, and the `session.json` it replaces is kept in `backups/`. A backup opened from the command line or your file manager is kept until it has opened, even when the unsaved-changes prompt saves the session it belongs to first and that save would otherwise remove it as one too many.
 
@@ -2773,7 +2776,7 @@ A click outside the alert does what **Esc** does. An alert that asks you to choo
 2. Switch on **MASTERING EQ**, **MULTIBAND COMP** and **LIMITER** from the lights in their headers.
 3. On the EQ, a 1–2 dB shelf boost at 10 kHz and a 0.5–1 dB cut at 250 Hz is a safe starting point.
 4. On the multiband compressor, aim for 0.5–1 dB of reduction on peaks in each band. Slow attack (30 ms), slow release (250 ms), 2:1.
-5. On the limiter, leave the ceiling at **−1.0 dB**, the true-peak ceiling of every streaming target. Pull the **Threshold** handle down until the integrated LUFS reads −14 (Spotify and YouTube) or −16 (Apple Music), but stop as soon as the limiter is regularly pulling more than 2 dB.
+5. Start with the limiter ceiling at **−1.0 dB**. Pull the **Threshold** handle down until the integrated LUFS reads −14 (Spotify and YouTube) or −16 (Apple Music), but stop as soon as the limiter is regularly pulling more than 2 dB. Check the measured true peak against your target.
 6. Use the **loudness target** picker to colour-code the readouts and confirm you're within target.
 
 ## Headphone cue mix for tracking
@@ -2912,6 +2915,7 @@ Dusk Studio targets functional accessibility for screen reader users. The 24-cha
 - The popup menu exposes its active option and an activation action. Keyboard navigation updates the active-option announcement; this is not a separately navigable accessible item for every painted row.
 - macOS and Windows have platform accessibility support for the existing component controls. The native panels, among them the console and the AUX stage's return strip and Sources panel, publish their controls to the platform's accessibility API through AccessKit in builds made with it. Coverage and focus behavior still need hands-on screen-reader verification.
 - In the console, screen readers can adjust the **Console horizontal scrollbar** when the console is wider than the view.
+- The channel EQ offers actions to open its editor, toggle its graph or compact controls, and open its menu. A focus request can move among channel, bus and master controls.
 - On Linux, the native panels reach AT-SPI screen readers such as Orca through the same bridge. The remaining component controls do not, so the Linux application is not yet accessible as a whole.
 
 ## What's still rough
@@ -3364,7 +3368,7 @@ The multiband compressor is Multi-Comp 2's Multiband mode, with four bands: Low,
 
 **Bounce.** Offline rendering of the project to a stereo audio file.
 
-**Brickwall limiter.** A compressor with infinite ratio and a hard ceiling, used as the final stage of mastering to prevent inter-sample peaks.
+**Brickwall limiter.** A lookahead processor used as the final stage of mastering. It estimates peaks between samples with oversampling and caps the output samples at the selected ceiling.
 
 **Bus.** A summing point for multiple channels. Dusk Studio has four buses.
 

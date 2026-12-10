@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../foundation/IntDelayLine.h"
+#include "../foundation/SmoothedValue.h"
 #include "../foundation/StereoOversampler.h"
 
 #include <atomic>
@@ -7,16 +9,14 @@
 
 namespace duskstudio
 {
-// True-peak lookahead brickwall limiter for the master / mastering chain
-// (Pro-L 2 / Waves L2 class). Transparent gain reduction with a hard ceiling
-// guarantee on inter-sample peaks.
+// Lookahead brickwall limiter for mastering. The detector estimates
+// inter-sample peaks at 4x. The final clamp bounds the limited samples.
 //
 // Signal flow (all RT-safe; buffers + oversampler allocated only in prepare):
 //   1. Input drive.
 //   2. 4x linear-phase FIR oversampling - the whole limiting process runs at
-//      the oversampled rate so inter-sample peaks are actually detected AND
-//      controlled (sample-rate-only detection lets ISP through after the DAC
-//      reconstruction filter). NOTE: this is an intentional, documented
+//      the oversampled rate to detect peaks between base-rate samples.
+//      This is an intentional, documented
 //      exception to the project's "no per-DSP-unit internal oversampling" rule
 //      - a true-peak limiter cannot function without its own oversampling and
 //      it is the terminal output stage, so there is no donor saturation
@@ -31,10 +31,8 @@ namespace duskstudio
 //      character was an instant gain snap with a single slow release).
 //   6. Gain applied at the oversampled rate.
 //   7. Downsample 4x.
-//   8. Final safety clamp at the ceiling (the smoother carries the load; the
-//      clamp only catches sub-dB residual overshoot from the attack lag and
-//      the downsampling filter) - this is what makes the ceiling a hard,
-//      true-peak guarantee.
+//   8. Final clamp bounds wet-path samples at the ceiling.
+//   9. Crossfade to a latency-matched dry path on bypass.
 class BrickwallLimiter
 {
 public:
@@ -72,8 +70,8 @@ public:
     // Audio thread. In-place stereo process; L and R must be at least
     // `numSamples` floats. `numSamples` must not exceed the maxBlockSize passed
     // to prepare() - the oversampler is sized for it (the mastering chain
-    // enforces this). When disabled it stays transparent but still applies the
-    // (constant) lookahead + oversampling latency so toggling never pops.
+    // enforces this). Bypass uses an integer delay equal to the reported
+    // oversampling latency plus lookahead.
     void processInPlace (float* L, float* R, int numSamples) noexcept;
 
     // Audio-thread metering: peak GR over the last block, in dB (≤ 0).
@@ -102,6 +100,10 @@ private:
     int osLatencyBase = 0;   // oversampler FIR latency, base-rate samples
 
     dusk::audio::StereoOversampler oversampler;
+    dusk::audio::IntDelayLine dryDelayL, dryDelayR, wetAlignL, wetAlignR;
+    dusk::audio::SmoothedValue<float> wetMix;
+    std::vector<float> dryL, dryR;
+    bool mixReady = false;
 
     // Stereo delay line at the OVERSAMPLED rate - circular, sized for the max
     // lookahead. The active read offset (activeLookaheadOs) is variable, so the

@@ -1424,7 +1424,9 @@ bool ChannelStrip::willRunChain (const float* inL, const float* inR, bool isMidi
         return false;
 
     const bool silentSkipEligible = isMidi ? ! hasLoadedMidiConsumer() : mode == kInsertEmpty;
-    if (! silentSkipEligible || keySourceStrip != nullptr) return true;
+    // Each key source shares its receivers' lane. Its own activity makes the
+    // group busy even when all its receivers' inputs are silent.
+    if (! silentSkipEligible) return true;
 
     // A tail still draining runs whatever the input holds; a settled strip
     // runs only on input that is not exactly silent.

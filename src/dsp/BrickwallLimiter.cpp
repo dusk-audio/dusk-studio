@@ -45,11 +45,8 @@ void BrickwallLimiter::prepare (double sampleRate, int maxBlockSize, double init
 
     const int bs = std::max (1, maxBlockSize);
 
-    // Linear-phase halfband FIR so the limiter doesn't smear transients with
-    // phase distortion. At 4x the round trip is 26.5 base-rate samples, which
-    // integer PDC cannot express: osLatencyBase rounds to 27, so the reported
-    // latency runs half a sample long. The lookahead below is quantised in
-    // base-rate samples to keep from adding any more.
+    // Pad the linear-phase halfband round trip to its reported integer
+    // latency. Both paths add the same whole-sample lookahead.
     oversampler.setFactor (osFactor);
     oversampler.prepare (bs);
 
@@ -84,6 +81,18 @@ void BrickwallLimiter::prepare (double sampleRate, int maxBlockSize, double init
     relDepthCoef  = onePoleCoef (kRelDepthTrackMs, osRate);
 
     osLatencyBase = (int) std::lround (oversampler.latency());
+    const int maxDryDelay = osLatencyBase + maxLookaheadOs / osFactor;
+    for (auto* delay : { &dryDelayL, &dryDelayR })
+        delay->setMaximumDelayInSamples (maxDryDelay);
+    for (auto* delay : { &wetAlignL, &wetAlignR })
+    {
+        delay->setMaximumDelayInSamples (dusk::audio::kFourTimesFirIntegerAlignment);
+        delay->setDelay (dusk::audio::kFourTimesFirIntegerAlignment);
+    }
+    dryL.assign (static_cast<std::size_t> (bs), 0.0f);
+    dryR.assign (static_cast<std::size_t> (bs), 0.0f);
+    wetMix.reset (sr, 0.02);
+    mixReady = false;
     const float la0 = std::isfinite ((float) initialLookaheadMs) ? (float) initialLookaheadMs : 2.0f;
     lookaheadMs.store (std::clamp (la0, kMinLookaheadMs, kMaxLookaheadMs), std::memory_order_relaxed);
     recomputeActiveLookahead();
@@ -132,20 +141,31 @@ void BrickwallLimiter::reset() noexcept
     }
     lastActiveLaOs = activeLookaheadOs.load (std::memory_order_relaxed);
     oversampler.reset();
+    dryDelayL.reset();
+    dryDelayR.reset();
+    wetAlignL.reset();
+    wetAlignR.reset();
+    mixReady = false;
     currentGrDb.store (0.0f, std::memory_order_relaxed);
 }
 
 void BrickwallLimiter::processInPlace (float* L, float* R, int numSamples) noexcept
 {
-    if (bufLen == 0 || numSamples <= 0 || L == nullptr || R == nullptr)
+    if (bufLen == 0 || numSamples <= 0 || L == nullptr || R == nullptr
+        || static_cast<std::size_t> (numSamples) > dryL.size())
         return;
 
     dusk::audio::ScopedNoDenormals noDenormals;
 
-    const bool  active  = enabled.load (std::memory_order_relaxed);
-    const float drive   = active ? dusk::audio::decibelsToGain (
-                                        inputDrive.load (std::memory_order_relaxed))
-                                  : 1.0f;
+    const bool enabledNow = enabled.load (std::memory_order_relaxed);
+    if (! mixReady)
+    {
+        wetMix.setCurrentAndTargetValue (enabledNow ? 1.0f : 0.0f);
+        mixReady = true;
+    }
+    wetMix.setTargetValue (enabledNow ? 1.0f : 0.0f);
+    const bool active = enabledNow || wetMix.getCurrentValue() > 0.0f;
+    const float drive = dusk::audio::decibelsToGain (inputDrive.load (std::memory_order_relaxed));
     const float ceiling = dusk::audio::decibelsToGain (
                             ceilingDb.load (std::memory_order_relaxed));
 
@@ -172,6 +192,18 @@ void BrickwallLimiter::processInPlace (float* L, float* R, int numSamples) noexc
         }
     }
     const bool linked = stereoLink.load (std::memory_order_relaxed);
+    // Snapshot the lookahead once so the paths stay aligned on a live change.
+    const int laOs = activeLookaheadOs.load (std::memory_order_relaxed);
+    const int drySamples = osLatencyBase + laOs / osFactor;
+    dryDelayL.setDelay (drySamples);
+    dryDelayR.setDelay (drySamples);
+    for (int i = 0; i < numSamples; ++i)
+    {
+        dryDelayL.pushSample (L[i]);
+        dryDelayR.pushSample (R[i]);
+        dryL[static_cast<std::size_t> (i)] = dryDelayL.popSample();
+        dryR[static_cast<std::size_t> (i)] = dryDelayR.popSample();
+    }
 
     if (! approximatelyEqual (drive, 1.0f))
         for (int i = 0; i < numSamples; ++i) { L[i] *= drive; R[i] *= drive; }
@@ -183,9 +215,6 @@ void BrickwallLimiter::processInPlace (float* L, float* R, int numSamples) noexc
     float* uR = up.R;
 
     const int cap = (int) dqVal[0].size();
-    // Active lookahead read once per block - keeps the read offset and the
-    // deque window consistent even if setLookaheadMs() runs mid-stream.
-    const int laOs      = activeLookaheadOs.load (std::memory_order_relaxed);
     const int windowLen = laOs + 1;
     float blockMinEnv = 1.0f;
 
@@ -193,8 +222,8 @@ void BrickwallLimiter::processInPlace (float* L, float* R, int numSamples) noexc
     // empty instead of extending the existing window in place. A grown window
     // would otherwise need older samples this deque already dropped, leaving the
     // running minimum under-covered; clearing it re-warms cleanly over the next
-    // windowLen samples (env untouched, so no gain step; the terminal base-rate
-    // clamp still guarantees the ceiling during the re-warm).
+    // windowLen samples (env untouched, so no gain step). The terminal clamp
+    // continues to bound the wet samples during the re-warm.
     if (laOs != lastActiveLaOs)
     {
         for (int c = 0; c < 2; ++c) { dqHead[c] = 0; dqCount[c] = 0; }
@@ -293,8 +322,10 @@ void BrickwallLimiter::processInPlace (float* L, float* R, int numSamples) noexc
             oL = std::clamp (oL, -ceiling, ceiling);
             oR = std::clamp (oR, -ceiling, ceiling);
         }
-        uL[i] = oL;
-        uR[i] = oR;
+        wetAlignL.pushSample (oL);
+        wetAlignR.pushSample (oR);
+        uL[i] = wetAlignL.popSample();
+        uR[i] = wetAlignR.popSample();
 
         if (active)
             blockMinEnv = std::min (blockMinEnv, std::min (env[0], env[1]));
@@ -305,14 +336,24 @@ void BrickwallLimiter::processInPlace (float* L, float* R, int numSamples) noexc
 
     oversampler.processSamplesDown (L, R, numSamples);
 
-    // Residual overshoot from the downsampling reconstruction filter - clamp at
-    // base rate so the published ceiling is a hard guarantee.
-    if (active)
-        for (int i = 0; i < numSamples; ++i)
+    for (int i = 0; i < numSamples; ++i)
+    {
+        // The clamp catches residual downsampling overshoot in the wet path.
+        const float mix = wetMix.getNextValue();
+        const auto index = static_cast<std::size_t> (i);
+        if (mix <= 0.0f)
         {
-            L[i] = std::clamp (L[i], -ceiling, ceiling);
-            R[i] = std::clamp (R[i], -ceiling, ceiling);
+            L[i] = dryL[index];
+            R[i] = dryR[index];
         }
+        else
+        {
+            const float wetL = std::clamp (L[i], -ceiling, ceiling);
+            const float wetR = std::clamp (R[i], -ceiling, ceiling);
+            L[i] = mix >= 1.0f ? wetL : dryL[index] + (wetL - dryL[index]) * mix;
+            R[i] = mix >= 1.0f ? wetR : dryR[index] + (wetR - dryR[index]) * mix;
+        }
+    }
 
     const float grDb = (blockMinEnv >= 1.0f)
                         ? 0.0f

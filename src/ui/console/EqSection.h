@@ -31,6 +31,9 @@ public:
     void selectBand (int band) noexcept;
     int compactBand() const noexcept { return band; }
 
+    dusk::MenuModel menu (const Session& session, ConsoleController& controller,
+                          const StripServices& services, int track, bool bandChoice);
+
 private:
     void drawPanel (StripContext& strip);
     void drawHeader (StripContext& strip);

@@ -1,6 +1,7 @@
 #include "SessionSerializer.h"
 #include "ChannelEqMarking.h"
 #include "CompMigration.h"
+#include "SessionBackups.h"
 #include "../foundation/AtomicFile.h"
 #include "../foundation/Fs.h"
 #include "../foundation/Json.h"
@@ -22,6 +23,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <cmath>
@@ -3515,8 +3517,6 @@ namespace
 {
 std::filesystem::path fsPathOf (const String& p) { return std::filesystem::u8path (p.toStdString()); }
 std::filesystem::path fsPathOf (const File& f)   { return fsPathOf (f.getFullPathName()); }
-void assignPath (File& dst, const File& f)   { dst = f; }
-void assignPath (String& dst, const File& f) { dst = f.getFullPathName(); }
 void restorePath (File& dst, const std::filesystem::path& p)   { dst = fileFromPath (p); }
 void restorePath (String& dst, const std::filesystem::path& p) { dst = String::fromUTF8 (p.u8string().c_str()); }
 
@@ -3595,6 +3595,113 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
     return true;
 }
 
+std::set<std::filesystem::path> backupMediaPaths (const std::filesystem::path& oldDir,
+                                                 const std::filesystem::path& newDir,
+                                                 const FolderTree& backups)
+{
+    namespace stdfs = std::filesystem;
+    std::set<stdfs::path> media;
+    auto add = [&] (std::string stored)
+    {
+        if (stored.empty() || stored.find ('\0') != std::string::npos) return;
+        std::replace (stored.begin(), stored.end(), '\\', '/');
+        const auto path = stdfs::u8path (stored).lexically_normal();
+        const bool absolute = stored.front() == '/' || (stored.size() >= 2 && stored[1] == ':');
+        auto relative = path;
+        std::error_code ec;
+        if (absolute)
+        {
+            // Moved sessions can recover an old absolute audio path by basename.
+            if (path.parent_path().filename() != "audio" || path.filename().empty()) return;
+            relative = stdfs::path ("audio") / path.filename();
+            if (path.is_absolute() && stdfs::is_regular_file (dusk::fs::nativeIOPath (path), ec)
+                && ! stdfs::equivalent (dusk::fs::nativeIOPath (path), dusk::fs::nativeIOPath (oldDir / relative), ec))
+                return;
+        }
+        else
+        {
+            if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return;
+            if (! stdfs::is_regular_file (dusk::fs::nativeIOPath (oldDir / relative), ec)
+                && stored.compare (0, 6, "audio/") == 0)
+                relative = stdfs::path ("audio") / relative.filename();
+        }
+        if (stdfs::is_regular_file (dusk::fs::nativeIOPath (oldDir / relative), ec))
+            media.insert (std::move (relative));
+    };
+    for (const auto& backup : backups.files)
+    {
+        if (backup.has_parent_path() || ! sessionbackups::isBackupName (backup.u8string())) continue;
+        std::error_code ec;
+        if (stdfs::symlink_status (dusk::fs::nativeIOPath (newDir / backups.name / backup), ec).type()
+                != stdfs::file_type::not_found)
+            continue;
+        const auto root = json::Json::parse (
+            dusk::fs::loadFileAsString (oldDir / backups.name / backup), nullptr, false);
+        add (json::getString (json::child (root, "mastering"), "source_file"));
+        for (const auto& track : json::array (root, "tracks"))
+        {
+            add (json::getString (track, "frozen_audio_path"));
+            for (const auto& region : json::array (track, "regions"))
+            {
+                add (json::getString (region, "file"));
+                const auto& reversed = json::child (region, "reversed_from");
+                add (json::getString (reversed, "render"));
+                add (json::getString (reversed, "file"));
+                for (const auto& take : json::array (region, "previous_takes"))
+                    add (json::getString (take, "file"));
+            }
+            for (const auto& take : json::array (track, "takes"))
+                add (json::getString (take, "file"));
+        }
+    }
+    return media;
+}
+
+bool mediaMatches (const std::filesystem::path& source, const std::filesystem::path& target)
+{
+    std::error_code ec;
+    if (! std::filesystem::is_regular_file (std::filesystem::symlink_status (target, ec))) return false;
+    if (std::filesystem::equivalent (source, target, ec)) return true;
+    std::ifstream a (source, std::ios::binary), b (target, std::ios::binary);
+    std::array<char, 32768> x, y;
+    while (a && b)
+    {
+        a.read (x.data(), static_cast<std::streamsize> (x.size()));
+        b.read (y.data(), static_cast<std::streamsize> (y.size()));
+        if (a.gcount() != b.gcount() || ! std::equal (x.begin(), x.begin() + a.gcount(), y.begin()))
+            return false;
+        if (a.eof() && b.eof()) return ! a.bad() && ! b.bad();
+    }
+    return false;
+}
+
+bool copySessionMedia (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& source,
+                       const std::filesystem::path& target)
+{
+    namespace stdfs = std::filesystem;
+    const auto input = dusk::fs::nativeIOPath (source);
+    const auto destination = dusk::fs::nativeIOPath (target);
+    const auto parent = target.parent_path();
+    std::error_code ec;
+    if (stdfs::symlink_status (destination, ec).type() != stdfs::file_type::not_found)
+        return mediaMatches (input, destination) || copyFailed (res, source, parent);
+
+    stdfs::create_directories (dusk::fs::nativeIOPath (parent), ec);
+    if (ec) return copyFailed (res, source, parent);
+    const auto stage = dusk::fs::createUniqueTempDirectory (".dusk-media-", parent);
+    if (stage.empty()) return copyFailed (res, source, parent);
+    const auto staged = stage / target.filename();
+    const auto temporary = dusk::fs::nativeIOPath (staged);
+    const bool published = stdfs::copy_file (input, temporary, ec)
+                        && dusk::fs::publishNewFile (staged, target, ec);
+    std::error_code ignored;
+    stdfs::remove (temporary, ignored);
+    stdfs::remove (dusk::fs::nativeIOPath (stage), ignored);
+    if (! published) return copyFailed (res, source, parent);
+    res.copiedFiles.push_back (target);
+    return true;
+}
+
 // Each listed file copied to the same place under the new folder, each source
 // and its copy noted in copied when that is given. A file the new folder
 // already has is someone's and is skipped, so a rollback only ever removes
@@ -3633,10 +3740,10 @@ void discardConsolidatedFiles (const SessionSerializer::ConsolidationResult& don
 {
     std::error_code ignored;
     for (const auto& f : done.copiedFiles)
-        std::filesystem::remove (f, ignored);
+        std::filesystem::remove (dusk::fs::nativeIOPath (f), ignored);
     // Each was absent before the Save As began, so all it holds is the save's.
     for (auto it = done.createdPaths.rbegin(); it != done.createdPaths.rend(); ++it)
-        std::filesystem::remove_all (*it, ignored);
+        std::filesystem::remove_all (dusk::fs::nativeIOPath (*it), ignored);
 }
 } // namespace
 
@@ -3645,6 +3752,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
                                     bool ownsOldFolder, const std::filesystem::path& midiSourceFolder,
                                     const std::filesystem::path& journalSourceFolder)
 {
+    namespace stdfs = std::filesystem;
     ConsolidationResult res;
     const auto oldDir = s.getSessionDirectory();
     if (newSessionDir == juce::File()) return res;
@@ -3659,7 +3767,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     auto noteIfAbsent = [&res] (const std::filesystem::path& p)
     {
         std::error_code ec;
-        if (! std::filesystem::exists (std::filesystem::symlink_status (p, ec))
+        if (! std::filesystem::exists (std::filesystem::symlink_status (dusk::fs::nativeIOPath (p), ec))
             && std::find (res.createdPaths.begin(), res.createdPaths.end(), p) == res.createdPaths.end())
             res.createdPaths.push_back (p);
     };
@@ -3689,14 +3797,16 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         return res;
     }
 
-    auto noteMissingDirs = [&noteIfAbsent] (const File& dir)
+    auto noteMissingDirs = [&noteIfAbsent] (const stdfs::path& dir)
     {
-        std::vector<std::filesystem::path> missing;
-        for (auto d = dir; ! d.exists() && d != d.getParentDirectory(); d = d.getParentDirectory())
-            missing.push_back (fsPathOf (d));
+        std::vector<stdfs::path> missing;
+        std::error_code ec;
+        for (auto d = dir; d != d.parent_path() && ! stdfs::exists (dusk::fs::nativeIOPath (d), ec);
+             d = d.parent_path())
+            missing.push_back (d);
         std::for_each (missing.rbegin(), missing.rend(), noteIfAbsent);
     };
-    noteMissingDirs (newSessionDir);
+    noteMissingDirs (newPath);
     for (const char* name : { "audio", "state", "midi", "backups", "notepad.md", "notepad.md.tmp", "session.json.tmp" })
         noteIfAbsent (newPath / name);
 
@@ -3709,68 +3819,6 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         res.ok = false;
         return res;
     }
-
-    // Phase A - plan. Map each unique source to its destination without
-    // touching the model. Files under the old session dir keep their relative
-    // subpath (audio/, audio/freeze/, a root mixdown.wav); anything else is
-    // flattened into audio/ with a numeric suffix on basename collisions.
-    std::map<juce::String, juce::File> remap;
-    std::set<juce::String> usedTargets;
-
-    auto plan = [&] (const juce::File& f)
-    {
-        if (f == juce::File()) return;
-        const auto key = f.getFullPathName();
-        if (remap.count (key) != 0) return;
-        if (! f.existsAsFile())
-        {
-            if (std::find (res.missingSources.begin(), res.missingSources.end(), key)
-                    == res.missingSources.end())
-                res.missingSources.push_back (key);
-            return;
-        }
-
-        // Both branches go through the same collision suffixing: a flattened
-        // external can claim a name a later session-local file also maps to
-        // (external loop.wav planned before audio/loop.wav), so the
-        // preserve-relative branch is not collision-free either.
-        juce::File target = (oldDir != juce::File() && f.isAChildOf (oldDir))
-            ? newSessionDir.getChildFile (f.getRelativePathFrom (oldDir))
-            : newSessionDir.getChildFile ("audio").getChildFile (f.getFileName());
-        const auto targetDir = target.getParentDirectory();
-        // A file already in the destination is someone's, so it is never
-        // written over, and rollback can only ever delete copies made here.
-        for (int n = 2; usedTargets.count (target.getFullPathName()) != 0 || target.exists(); ++n)
-            target = targetDir.getChildFile (f.getFileNameWithoutExtension()
-                                              + "_" + juce::String (n)
-                                              + f.getFileExtension());
-        usedTargets.insert (target.getFullPathName());
-        remap[key] = target;
-    };
-
-    for (int t = 0; t < Session::kNumTracks; ++t)
-    {
-        auto& track = s.track (t);
-        for (auto& r : track.regions)
-        {
-            plan (r.file);
-            // What a reverse would go back to is not audio the session plays, so a
-            // missing one is not reported; one that is there goes along.
-            if (r.reversedFrom)
-                for (const auto& kept : { r.reversedFrom->render, r.reversedFrom->file })
-                    if (kept.existsAsFile())
-                        plan (kept);
-        }
-        for (auto& take : track.takes)
-            plan (take.file);
-        if (track.frozenAudioPath.isNotEmpty())
-            plan (juce::File (track.frozenAudioPath));
-    }
-    // Session-local mastering source moves with the session; a genuinely
-    // external one (a mix from elsewhere on disk) stays where the user put it.
-    if (auto& src = s.mastering().sourceFile;
-        src != juce::File() && oldDir != juce::File() && src.isAChildOf (oldDir))
-        plan (src);
 
     // Native plugin file-backed state (state/lv2/<slot>/...) travels with the
     // session as a whole tree: the serialized blobs reference it by
@@ -3801,22 +3849,94 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         }
     }
 
-    // Phase B - copy. Any failure rolls back the files copied so far (including
-    // the state tree above) and returns with the model untouched.
-    for (const auto& [srcPath, target] : remap)
+    std::map<stdfs::path, stdfs::path> remap;
+    // Copy backup media first. The JSON gets copied verbatim, so its relative
+    // names must already be taken when planning new filenames.
+    for (const auto& relative : backupMediaPaths (oldPath, newPath, backupsTree))
     {
-        const juce::File src (srcPath);
-        noteMissingDirs (target.getParentDirectory());
-        if (! target.getParentDirectory().createDirectory().wasOk()
-            || ! src.copyFileTo (target))
+        const auto source = oldPath / relative;
+        const auto target = newPath / relative;
+        noteMissingDirs (target.parent_path());
+        if (! copySessionMedia (res, source, target))
         {
             discardConsolidatedFiles (res);
             res.ok = false;
-            res.errorMessage = "Could not copy \"" + src.getFileName() + "\" to \""
-                             + target.getParentDirectory().getFullPathName() + "\"";
             return res;
         }
-        res.copiedFiles.push_back (fsPathOf (target));
+        remap.emplace (source, target);
+    }
+
+    // Plan current media. Session-local files keep their relative subpaths.
+    // External files go in audio/, with a numeric suffix on collisions.
+    std::set<stdfs::path> plannedTargets;
+    auto plan = [&] (const juce::File& f)
+    {
+        if (f == juce::File()) return;
+        const auto key = f.getFullPathName();
+        const auto source = fsPathOf (key);
+        if (remap.count (source) != 0) return;
+        if (! f.existsAsFile())
+        {
+            if (std::find (res.missingSources.begin(), res.missingSources.end(), key)
+                    == res.missingSources.end())
+                res.missingSources.push_back (key);
+            return;
+        }
+
+        // Both branches go through the same collision suffixing: a flattened
+        // external can claim a name a later session-local file also maps to
+        // (external loop.wav planned before audio/loop.wav), so the
+        // preserve-relative branch is not collision-free either.
+        juce::File target = (oldDir != juce::File() && f.isAChildOf (oldDir))
+            ? newSessionDir.getChildFile (f.getRelativePathFrom (oldDir))
+            : newSessionDir.getChildFile ("audio").getChildFile (f.getFileName());
+        const auto targetDir = target.getParentDirectory();
+        // A file already in the destination is someone's, so it is never
+        // written over, and rollback can only ever delete copies made here.
+        for (int n = 2; plannedTargets.count (fsPathOf (target)) != 0 || target.exists(); ++n)
+            target = targetDir.getChildFile (f.getFileNameWithoutExtension()
+                                              + "_" + juce::String (n)
+                                              + f.getFileExtension());
+        const auto destination = fsPathOf (target);
+        plannedTargets.insert (destination);
+        remap.emplace (source, destination);
+    };
+
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        auto& track = s.track (t);
+        for (auto& r : track.regions)
+        {
+            plan (r.file);
+            // What a reverse would go back to is not audio the session plays, so a
+            // missing one is not reported; one that is there goes along.
+            if (r.reversedFrom)
+                for (const auto& kept : { r.reversedFrom->render, r.reversedFrom->file })
+                    if (kept.existsAsFile())
+                        plan (kept);
+        }
+        for (auto& take : track.takes)
+            plan (take.file);
+        if (track.frozenAudioPath.isNotEmpty())
+            plan (juce::File (track.frozenAudioPath));
+    }
+    // Session-local mastering source moves with the session; a genuinely
+    // external one (a mix from elsewhere on disk) stays where the user put it.
+    if (auto& src = s.mastering().sourceFile;
+        src != juce::File() && oldDir != juce::File() && src.isAChildOf (oldDir))
+        plan (src);
+
+    // Copy the remaining files before touching the model.
+    for (const auto& [srcPath, target] : remap)
+    {
+        if (plannedTargets.count (target) == 0) continue;
+        noteMissingDirs (target.parent_path());
+        if (! copySessionMedia (res, srcPath, target))
+        {
+            discardConsolidatedFiles (res);
+            res.ok = false;
+            return res;
+        }
     }
     if ((carriesMidi && ! copyFolderTree (res, midiSource, newPath, midiTree, &res.copiedMidiFiles, noteIfAbsent))
         || (carriesJournal && ! copyFolderTree (res, journalSourceFolder, newPath, journalTree, &res.copiedMidiFiles, noteIfAbsent))
@@ -3828,12 +3948,11 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     }
     res.filesCopied = (int) res.copiedFiles.size();
 
-    // Phase C - repoint the model.
     forEachConsolidatedPath (s, [&] (auto& p)
     {
         res.pathsBefore.push_back (fsPathOf (p));
-        if (const auto it = remap.find (File (p).getFullPathName()); it != remap.end())
-            assignPath (p, it->second);
+        if (const auto it = remap.find (fsPathOf (File (p).getFullPathName())); it != remap.end())
+            restorePath (p, it->second);
     });
 
     return res;

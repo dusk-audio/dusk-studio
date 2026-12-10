@@ -1,11 +1,15 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "engine/audiofile/FileReader.h"
+#include "engine/audiofile/FileWriter.h"
 #include "session/Session.h"
 #include "session/SessionSerializer.h"
 
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -689,6 +693,63 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         CHECK (listing (dirA) == listingA);
     }
 
+    SECTION ("a copied backup plays its mix and earlier region without the original media")
+    {
+        const auto oldMix = dirA.getChildFile ("earlier-mix.wav");
+        const auto oldRegion = dirA.getChildFile ("audio/take.wav");
+        const auto newMix = dirA.getChildFile ("current-mix.wav");
+        const auto external = parent.getChildFile ("external/take.wav");
+        const auto writeMono = [] (const std::filesystem::path& path, float value)
+        {
+            std::filesystem::create_directories (path.parent_path());
+            dusk::audio::WriteSpec spec;
+            spec.sampleRate = 48000;
+            spec.numChannels = 1;
+            auto writer = dusk::audio::FileWriter::create (path, spec);
+            std::array<float, 128> samples;
+            samples.fill (value);
+            const float* channels[] { samples.data() };
+            return writer && writer->write (channels, 1, samples.size()) && writer->flush();
+        };
+        REQUIRE (writeMono (pathOf (oldMix), 0.125f));
+        REQUIRE (writeMono (pathOf (oldRegion), 0.25f));
+        REQUIRE (writeMono (pathOf (newMix), 0.375f));
+        REQUIRE (writeMono (pathOf (external), 0.5f));
+        s.mastering().sourceFile = oldMix;
+        AudioRegion region;
+        region.file = oldRegion;
+        region.lengthInSamples = 128;
+        s.track (0).regions.push_back (region);
+        REQUIRE (SessionSerializer::save (s, dirA.getChildFile (backups.front())));
+        s.mastering().sourceFile = newMix;
+        s.track (0).regions.front().file = external;
+
+        const auto dirB = parent.getChildFile ("Portable");
+        const auto res = SessionSerializer::consolidateInto (s, dirB);
+        REQUIRE (res.ok);
+        CHECK (s.track (0).regions.front().file == dirB.getChildFile ("audio/take_2.wav"));
+        REQUIRE (oldMix.deleteFile());
+        REQUIRE (oldRegion.deleteFile());
+
+        Session restored;
+        restored.setSessionDirectory (dirB);
+        REQUIRE (SessionSerializer::load (restored, dirB.getChildFile (backups.front())));
+        CHECK (restored.mastering().sourceFile == dirB.getChildFile ("earlier-mix.wav"));
+        REQUIRE (restored.track (0).regions.size() == 1);
+        const auto readFirst = [] (const std::filesystem::path& path)
+        {
+            auto file = dusk::audio::FileReader::open (path);
+            REQUIRE (file != nullptr);
+            REQUIRE (file->info().numFrames == 128);
+            float sample = 0.0f;
+            float* channels[] { &sample };
+            REQUIRE (file->read (channels, 1, 0, 1) == 1);
+            return sample;
+        };
+        CHECK_THAT (readFirst (pathOf (restored.mastering().sourceFile)), Catch::Matchers::WithinAbs (0.125f, 1.0e-5f));
+        CHECK_THAT (readFirst (pathOf (restored.track (0).regions.front().file)), Catch::Matchers::WithinAbs (0.25f, 1.0e-5f));
+    }
+
     SECTION ("a backup already in the destination is never written over, and a failed save leaves it")
     {
         const auto dirB = parent.getChildFile ("Shared");
@@ -706,6 +767,42 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         SessionSerializer::revertConsolidation (s, res);
         CHECK (listing (dirB) == listingB);
         CHECK (theirs.loadFileAsString() == "theirs");
+    }
+
+    SECTION ("older history uses audio fallback and never replaces conflicting media")
+    {
+        const auto oldRegion = makeFakeWav (dirA.getChildFile ("audio/first.wav"));
+        const auto oldTake = makeFakeWav (dirA.getChildFile ("audio/previous.wav"));
+        REQUIRE (dirA.getChildFile (backups.front()).replaceWithText (R"({
+            "version": 9,
+            "tracks": [{ "regions": [{
+                "file": "audio/first.wav", "length": 128,
+                "previous_takes": [{ "file": "Z:/old-folder/audio/previous.wav", "length": 128 }]
+            }] }]
+        })"));
+        const auto dirB = parent.getChildFile ("Portable");
+        const auto target = dirB.getChildFile ("audio/previous.wav");
+        REQUIRE (target.getParentDirectory().createDirectory().wasOk());
+        REQUIRE (target.replaceWithText ("other audio"));
+        const auto failed = SessionSerializer::consolidateInto (s, dirB);
+        CHECK_FALSE (failed.ok);
+        CHECK (target.loadFileAsString() == "other audio");
+        CHECK_FALSE (dirB.getChildFile ("audio/first.wav").exists());
+        CHECK_FALSE (dirB.getChildFile ("backups").exists());
+
+        REQUIRE (oldTake.copyFileTo (target));
+        const auto done = SessionSerializer::consolidateInto (s, dirB);
+        REQUIRE (done.ok);
+        REQUIRE (oldRegion.deleteFile());
+        REQUIRE (oldTake.deleteFile());
+        Session restored;
+        restored.setSessionDirectory (dirB);
+        REQUIRE (SessionSerializer::load (restored, dirB.getChildFile (backups.front())));
+        REQUIRE (restored.track (0).regions.size() == 1);
+        CHECK (restored.track (0).regions.front().file == dirB.getChildFile ("audio/first.wav"));
+        const auto& takes = restored.track (0).takes;
+        CHECK (std::any_of (takes.begin(), takes.end(), [&target] (const AudioTake& take) { return take.file == target; }));
+        CHECK (target.loadFileAsString() == "fake-wav");
     }
 }
 

@@ -1,5 +1,6 @@
 #include "MasteringDigitalEq.h"
 #include "../foundation/Decibels.h"
+#include "../foundation/ScopedNoDenormals.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,6 +50,17 @@ void MasteringDigitalEq::prepare (double sampleRate, int /*blockSize*/)
     osL.setFactor (kOversample);
     osR.setFactor (kOversample);
     latencySamples = (int) std::lround (osL.latency());
+    for (auto* delay : { &dryDelayL, &dryDelayR })
+    {
+        delay->setMaximumDelayInSamples (latencySamples);
+        delay->setDelay (latencySamples);
+    }
+    for (auto* delay : { &wetAlignL, &wetAlignR })
+    {
+        delay->setMaximumDelayInSamples (dusk::audio::kFourTimesFirIntegerAlignment);
+        delay->setDelay (dusk::audio::kFourTimesFirIntegerAlignment);
+    }
+    wetMix.reset (baseSr, 0.02);
 
     reset();
 }
@@ -59,6 +71,11 @@ void MasteringDigitalEq::reset()
     for (auto& f : filtersR) f.reset();
     osL.reset();
     osR.reset();
+    dryDelayL.reset();
+    dryDelayR.reset();
+    wetAlignL.reset();
+    wetAlignR.reset();
+    mixReady = false;
 }
 
 void MasteringDigitalEq::setBandFreq (int idx, float hz) noexcept
@@ -106,11 +123,6 @@ float MasteringDigitalEq::getBandQ (int idx) const noexcept
 {
     if (idx < 0 || idx >= kNumBands) return 0.0f;
     return bands[(size_t) idx].q.load (std::memory_order_relaxed);
-}
-
-void MasteringDigitalEq::writeCoeffs (Filter& f, const Coeffs& c) noexcept
-{
-    f.setCoeffs ({ c.b0, c.b1, c.b2, c.a1, c.a2 });
 }
 
 MasteringDigitalEq::Coeffs MasteringDigitalEq::computeCoeffs (int idx, double sampleRate,
@@ -175,11 +187,13 @@ MasteringDigitalEq::Coeffs MasteringDigitalEq::computeCoeffs (int idx, double sa
     }
 
     const double inv = (std::abs (a0) > 1.0e-20) ? 1.0 / a0 : 0.0;
-    out.b0 = (float) (b0 * inv);
-    out.b1 = (float) (b1 * inv);
-    out.b2 = (float) (b2 * inv);
-    out.a1 = (float) (a1 * inv);
-    out.a2 = (float) (a2 * inv);
+    // The lowest bands at 4x can have poles close enough to one for
+    // single-precision rounding to move them outside the unit circle.
+    out.b0 = b0 * inv;
+    out.b1 = b1 * inv;
+    out.b2 = b2 * inv;
+    out.a1 = a1 * inv;
+    out.a2 = a2 * inv;
 
     // A pathological gainDb (huge A) can still overflow a tap to NaN/Inf even with
     // finite inputs; never hand the live filters non-finite coefficients - fall
@@ -204,10 +218,10 @@ float MasteringDigitalEq::magnitudeDb (int idx, double sampleRate,
     const double cw  = std::cos (w),       sw  = std::sin (w);
     const double c2w = std::cos (2.0 * w), s2w = std::sin (2.0 * w);
 
-    const double br = (double) c.b0 + (double) c.b1 * cw + (double) c.b2 * c2w;
-    const double bi = -((double) c.b1 * sw + (double) c.b2 * s2w);
-    const double ar = 1.0 + (double) c.a1 * cw + (double) c.a2 * c2w;
-    const double ai = -((double) c.a1 * sw + (double) c.a2 * s2w);
+    const double br = c.b0 + c.b1 * cw + c.b2 * c2w;
+    const double bi = -(c.b1 * sw + c.b2 * s2w);
+    const double ar = 1.0 + c.a1 * cw + c.a2 * c2w;
+    const double ai = -(c.a1 * sw + c.a2 * s2w);
 
     const double num = std::sqrt (br * br + bi * bi);
     const double den = std::sqrt (ar * ar + ai * ai);
@@ -235,8 +249,8 @@ void MasteringDigitalEq::rebuildIfDirty (int idx) noexcept
 
     // Compute + write in place - no heap allocation on the audio thread.
     const Coeffs c = computeCoeffs (idx, sr, freq, qVal, dB);
-    writeCoeffs (filtersL[(size_t) idx], c);
-    writeCoeffs (filtersR[(size_t) idx], c);
+    filtersL[(size_t) idx].setCoeffs (c);
+    filtersR[(size_t) idx].setCoeffs (c);
 }
 
 void MasteringDigitalEq::processInPlace (float* L, float* R, int numSamples) noexcept
@@ -244,19 +258,27 @@ void MasteringDigitalEq::processInPlace (float* L, float* R, int numSamples) noe
     if (sr <= 0.0 || numSamples <= 0 || L == nullptr || R == nullptr)
         return;
 
+    dusk::audio::ScopedNoDenormals noDenormals;
     for (int b = 0; b < kNumBands; ++b)
         rebuildIfDirty (b);
 
     const bool active = enabled.load (std::memory_order_relaxed);
+    if (! mixReady)
+    {
+        wetMix.setCurrentAndTargetValue (active ? 1.0f : 0.0f);
+        mixReady = true;
+    }
+    wetMix.setTargetValue (active ? 1.0f : 0.0f);
+    const bool renderWet = active || wetMix.getCurrentValue() > 0.0f;
 
     // Decide once per block which bands actually process. A skipped band (EQ
-    // off, or |gain| ≤ 0.05 dB) is cleared here so re-engaging it starts clean
+    // fully bypassed, or |gain| < 0.05 dB) is cleared here so re-engaging it starts clean
     // instead of ringing out state frozen while it was bypassed.
     bool bandActive[kNumBands];
     for (int b = 0; b < kNumBands; ++b)
     {
         const float g = bands[(size_t) b].gainDb.load (std::memory_order_relaxed);
-        bandActive[b] = active && std::abs (g) >= 0.05f;   // ≤ 0.05 dB is inaudible
+        bandActive[b] = renderWet && std::abs (g) >= 0.05f;
         if (! bandActive[b])
         {
             filtersL[(size_t) b].reset();
@@ -264,25 +286,29 @@ void MasteringDigitalEq::processInPlace (float* L, float* R, int numSamples) noe
         }
     }
 
-    // Always run the oversampler round-trip so the reported latency is constant
-    // whether the EQ is engaged or not (matches the limiter's always-latent
-    // bypass - a toggle never shifts the master). The functor runs the active
-    // bands' series cascade at the oversampled rate; with no active band it is
-    // the identity and the round trip is a pure delay.
     for (int i = 0; i < numSamples; ++i)
     {
-        L[i] = osL.processSample (L[i], [this, &bandActive] (float s) noexcept
+        dryDelayL.pushSample (L[i]);
+        dryDelayR.pushSample (R[i]);
+        const float dryL = dryDelayL.popSample();
+        const float dryR = dryDelayR.popSample();
+        const float wetL = osL.processSample (L[i], [this, &bandActive] (float s) noexcept
         {
             for (int b = 0; b < kNumBands; ++b)
                 if (bandActive[b]) s = filtersL[(size_t) b].process (s);
-            return s;
+            wetAlignL.pushSample (s);
+            return wetAlignL.popSample();
         });
-        R[i] = osR.processSample (R[i], [this, &bandActive] (float s) noexcept
+        const float wetR = osR.processSample (R[i], [this, &bandActive] (float s) noexcept
         {
             for (int b = 0; b < kNumBands; ++b)
                 if (bandActive[b]) s = filtersR[(size_t) b].process (s);
-            return s;
+            wetAlignR.pushSample (s);
+            return wetAlignR.popSample();
         });
+        const float mix = wetMix.getNextValue();
+        L[i] = mix <= 0.0f ? dryL : mix >= 1.0f ? wetL : dryL + (wetL - dryL) * mix;
+        R[i] = mix <= 0.0f ? dryR : mix >= 1.0f ? wetR : dryR + (wetR - dryR) * mix;
     }
 }
 } // namespace duskstudio
