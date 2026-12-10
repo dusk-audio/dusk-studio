@@ -18,6 +18,12 @@
 #include "audiofile/ThreadedFileWriter.h"
 #include "audiofile/WriterDrainPool.h"
 
+#if defined (__linux__)
+ #include <sys/xattr.h>
+#elif defined (__APPLE__)
+ #include <copyfile.h>
+#endif
+
 namespace duskstudio
 {
 namespace
@@ -87,6 +93,56 @@ std::error_code replacementAccess (const std::filesystem::path& path)
     CloseHandle (handle);
    #else
     if (::access (path.c_str(), W_OK) != 0) return { errno, std::generic_category() };
+   #endif
+    return {};
+}
+
+std::error_code copyAccessPermissions (const std::filesystem::path& source,
+                                       const std::filesystem::path& temporary)
+{
+   #if defined (_WIN32)
+    const auto securityError = [] { return std::error_code (static_cast<int> (GetLastError()), std::system_category()); };
+    static constexpr SECURITY_INFORMATION fields = DACL_SECURITY_INFORMATION;
+    DWORD size = 0;
+    GetFileSecurityW (source.c_str(), fields, nullptr, 0, &size);
+    const auto queryError = GetLastError();
+    if (queryError == ERROR_NOT_SUPPORTED || queryError == ERROR_INVALID_FUNCTION) return {};
+    if (queryError != ERROR_INSUFFICIENT_BUFFER || size == 0) return securityError();
+    std::vector<std::uint8_t> descriptor (size);
+    if (! GetFileSecurityW (source.c_str(), fields, descriptor.data(), size, &size)
+        || ! SetFileSecurityW (temporary.c_str(), fields, descriptor.data()))
+        return securityError();
+   #else
+    struct stat existing {}, staged {};
+    if (::stat (source.c_str(), &existing) != 0 || ::stat (temporary.c_str(), &staged) != 0)
+        return { errno, std::generic_category() };
+    if ((existing.st_uid != staged.st_uid || existing.st_gid != staged.st_gid)
+        && ::chown (temporary.c_str(), existing.st_uid, existing.st_gid) != 0)
+        return { errno, std::generic_category() };
+    if (::chmod (temporary.c_str(), existing.st_mode & 0777) != 0)
+        return { errno, std::generic_category() };
+
+    #if defined (__linux__)
+    static constexpr const char* attribute = "system.posix_acl_access";
+    const auto size = ::getxattr (source.c_str(), attribute, nullptr, 0);
+    if (size < 0)
+    {
+        if (errno == EOPNOTSUPP) return {};
+        if (errno != ENODATA) return { errno, std::generic_category() };
+        if (::removexattr (temporary.c_str(), attribute) != 0 && errno != ENODATA && errno != EOPNOTSUPP)
+            return { errno, std::generic_category() };
+        return {};
+    }
+    std::vector<std::uint8_t> acl (static_cast<std::size_t> (size));
+    const auto actual = ::getxattr (source.c_str(), attribute, acl.data(), acl.size());
+    if (actual < 0) return { errno, std::generic_category() };
+    if (actual != size) return std::make_error_code (std::errc::resource_unavailable_try_again);
+    if (::setxattr (temporary.c_str(), attribute, acl.data(), acl.size(), 0) != 0)
+        return { errno, std::generic_category() };
+    #elif defined (__APPLE__)
+    if (::copyfile (source.c_str(), temporary.c_str(), nullptr, COPYFILE_ACL) != 0)
+        return { errno, std::generic_category() };
+    #endif
    #endif
     return {};
 }
@@ -280,7 +336,30 @@ BounceEngine::makeStagedMasterWriter (const std::filesystem::path& path, std::st
         return nullptr;
     }
     staged.file = staged.folder / path.filename();
-    return makeWriter (dusk::fs::nativeIOPath (staged.file), errOut);
+    const auto temporary = dusk::fs::nativeIOPath (staged.file);
+   #if defined (_WIN32)
+    // The staging directory inherits its parent's access on Windows. Protect an
+    // empty file with the destination's DACL before any rendered samples reach it.
+    if (staged.previous.existed)
+    {
+        const auto handle = CreateFileW (temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                         FILE_ATTRIBUTE_NORMAL, nullptr);
+        std::error_code error;
+        if (handle == INVALID_HANDLE_VALUE)
+            error = { static_cast<int> (GetLastError()), std::system_category() };
+        else
+        {
+            CloseHandle (handle);
+            error = copyAccessPermissions (nativeDestination, temporary);
+        }
+        if (error)
+        {
+            errOut = "Could not protect the temporary master: " + error.message();
+            return nullptr;
+        }
+    }
+   #endif
+    return makeWriter (temporary, errOut);
 }
 
 std::unique_ptr<dusk::audio::IFileWriteSink>
@@ -736,16 +815,9 @@ void BounceEngine::run()
         else
         {
             error = replacementAccess (destination);
-           #if ! defined (_WIN32)
-            if (! error)
-            {
-                const auto permissions = std::filesystem::status (destination, error).permissions();
-                if (! error)
-                    std::filesystem::permissions (staged.file, permissions & std::filesystem::perms::all, error);
-            }
-           #endif
-            if (! error)
-                std::filesystem::rename (dusk::fs::nativeIOPath (staged.file), destination, error);
+            const auto temporary = dusk::fs::nativeIOPath (staged.file);
+            if (! error) error = copyAccessPermissions (destination, temporary);
+            if (! error) std::filesystem::rename (temporary, destination, error);
         }
         if (error)
             finalError = "Could not publish " + staged.destination.filename().u8string() + ": " + error.message();

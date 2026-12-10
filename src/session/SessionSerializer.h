@@ -67,10 +67,11 @@ public:
 
         std::vector<std::filesystem::path> pathsBefore;
         std::vector<std::filesystem::path> copiedFiles;
-        // Absent before consolidation: the new folder, its audio/, state/,
-        // midi/ and backups/ with each folder below them, the notepad and the
-        // temporaries the rest of the save writes there.
-        std::vector<std::filesystem::path> createdPaths;
+        std::vector<std::filesystem::path> newDirectories;
+        std::filesystem::path copiedStateDirectory;
+        // Outputs the later save steps may write to previously absent paths.
+        std::filesystem::path newLv2Directory;
+        std::vector<std::filesystem::path> newSaveFiles;
         // The old folder's MIDI recovery files that were copied, each where it
         // was in the old folder and where its copy is. Its backups are not
         // among them.
@@ -95,8 +96,8 @@ public:
                                                 const std::filesystem::path& journalSourceFolder = {});
 
     // For a Save As that fails after a successful consolidateInto: every
-    // repointed path goes back to its old value, and the copies and anything
-    // else created in the new folder since are removed.
+    // repointed path goes back to its old value, and the copies and save
+    // outputs are removed along with any new directories they leave empty.
     static void revertConsolidation (Session& session, const ConsolidationResult& done);
 
     // For the first save of a session never saved or opened, once it has

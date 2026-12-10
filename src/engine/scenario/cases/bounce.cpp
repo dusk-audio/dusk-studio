@@ -35,6 +35,8 @@
 
 #if defined (__linux__)
  #include <dlfcn.h>
+ #include <sys/xattr.h>
+ #include <unistd.h>
 #endif
 
 namespace duskstudio::scenario
@@ -3247,6 +3249,34 @@ std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext
     const auto original = dusk::fs::loadFileAsString (out);
     if (original.empty()) return ScenarioResult::fail ("could not read the previous master");
 
+   #if defined (__linux__)
+    static constexpr const char* aclName = "system.posix_acl_access";
+    // Use a mapped UID so the named ACL also works inside developer sandboxes.
+    std::array<std::uint8_t, 44> originalAcl {{
+        2, 0, 0, 0,
+        1, 0, 6, 0, 255, 255, 255, 255,
+        2, 0, 0, 0, 0, 0, 0, 0,
+        4, 0, 4, 0, 255, 255, 255, 255,
+        16, 0, 4, 0, 255, 255, 255, 255,
+        32, 0, 4, 0, 255, 255, 255, 255
+    }};
+    const auto uid = static_cast<std::uint32_t> (::geteuid());
+    for (auto byte = 0u; byte < 4u; ++byte)
+        originalAcl[16u + byte] = static_cast<std::uint8_t> (uid >> (byte * 8u));
+    const bool aclSupported = ::setxattr (out.c_str(), aclName, originalAcl.data(), originalAcl.size(), 0) == 0;
+    if (! aclSupported && errno != EOPNOTSUPP)
+        return ScenarioResult::fail ("could not set the previous master's access ACL");
+    const auto accessPreserved = [out, aclSupported, originalAcl]
+    {
+        if (! aclSupported) return true;
+        auto actual = originalAcl;
+        return ::getxattr (out.c_str(), aclName, actual.data(), actual.size()) == static_cast<ssize_t> (actual.size())
+            && actual == originalAcl;
+    };
+   #else
+    const auto accessPreserved = [] { return true; };
+   #endif
+
     auto& player = ctx.engine().getMasteringPlayer();
     if (! player.loadFile (source)) return ScenarioResult::fail ("could not load the source mix");
     ctx.cleanup ([&player] { player.unloadFile(); });
@@ -3279,7 +3309,7 @@ std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext
     if (run == nullptr) return std::nullopt;
 
     ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
-        kRenderTimeoutMs, [&ctx, run, render, out, original, hits, disarm]
+        kRenderTimeoutMs, [&ctx, run, render, out, original, accessPreserved, hits, disarm]
         {
             if (hits != nullptr)
             {
@@ -3292,13 +3322,15 @@ std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext
                                 && run->bounce->getRenderedSamples() > 0,
                             "the export did not cancel after writing samples");
             ctx.expect (dusk::fs::loadFileAsString (out) == original, "the unfinished export changed the previous master");
-            renderThen (ctx, out, render, [&ctx, out, original] (bool ok, const std::string& error)
+            ctx.expect (accessPreserved(), "the unfinished export changed the previous master's access ACL");
+            renderThen (ctx, out, render, [&ctx, out, original, accessPreserved] (bool ok, const std::string& error)
             {
                 ctx.expect (ok, "the replacement export failed: " + error);
                 const auto master = readBack (out);
                 ctx.expect (master && master->info.numFrames == frames && master->peak() > 0.01f,
                             "the replacement export did not contain the rendered audio");
                 ctx.expect (dusk::fs::loadFileAsString (out) != original, "the export kept the previous master");
+                ctx.expect (accessPreserved(), "the replacement export changed the previous master's access ACL");
                 ctx.complete (ctx.verdict());
             });
         }, "the interrupted export never finished");

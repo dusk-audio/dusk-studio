@@ -3,6 +3,7 @@
 
 #include "engine/audiofile/FileReader.h"
 #include "engine/audiofile/FileWriter.h"
+#include "foundation/Fs.h"
 #include "session/Session.h"
 #include "session/SessionSerializer.h"
 
@@ -640,6 +641,7 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         juce::File a, b;
         ~Cleanup() { a.deleteRecursively(); b.deleteRecursively(); }
     } cleanup { dirA, parent };
+    const auto portable = parent.getChildFile ("Portable");
 
     Session s;
     s.setSessionDirectory (dirA);
@@ -693,6 +695,30 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         CHECK (listing (dirA) == listingA);
     }
 
+    SECTION ("rollback leaves audio added to the destination after consolidation")
+    {
+        const std::filesystem::path relativeTake = "audio/earlier/take.wav";
+        const auto source = pathOf (dirA);
+        REQUIRE (std::filesystem::create_directories (source / relativeTake.parent_path()));
+        REQUIRE (dusk::fs::writeStringToFile (source / relativeTake, "archived audio"));
+        REQUIRE (dusk::fs::writeStringToFile (source / backups.front(), R"({
+            "tracks": [{ "regions": [{ "file": "audio/earlier/take.wav" }] }]
+        })"));
+
+        const auto destination = pathOf (portable);
+        REQUIRE_FALSE (std::filesystem::exists (destination / "audio"));
+        const auto res = SessionSerializer::consolidateInto (s, portable);
+        REQUIRE (res.ok);
+        REQUIRE (dusk::fs::loadFileAsString (destination / relativeTake) == "archived audio");
+        const auto concurrentFile = destination / "audio" / "concurrent.wav";
+        REQUIRE (dusk::fs::writeStringToFile (concurrentFile, "other audio"));
+
+        SessionSerializer::revertConsolidation (s, res);
+        CHECK (dusk::fs::loadFileAsString (concurrentFile) == "other audio");
+        CHECK_FALSE (std::filesystem::exists (destination / relativeTake.parent_path()));
+        CHECK_FALSE (std::filesystem::exists (destination / "backups"));
+    }
+
     SECTION ("a copied backup plays its mix and earlier region without the original media")
     {
         const auto oldMix = dirA.getChildFile ("earlier-mix.wav");
@@ -724,17 +750,16 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         s.mastering().sourceFile = newMix;
         s.track (0).regions.front().file = external;
 
-        const auto dirB = parent.getChildFile ("Portable");
-        const auto res = SessionSerializer::consolidateInto (s, dirB);
+        const auto res = SessionSerializer::consolidateInto (s, portable);
         REQUIRE (res.ok);
-        CHECK (s.track (0).regions.front().file == dirB.getChildFile ("audio/take_2.wav"));
+        CHECK (s.track (0).regions.front().file == portable.getChildFile ("audio/take_2.wav"));
         REQUIRE (oldMix.deleteFile());
         REQUIRE (oldRegion.deleteFile());
 
         Session restored;
-        restored.setSessionDirectory (dirB);
-        REQUIRE (SessionSerializer::load (restored, dirB.getChildFile (backups.front())));
-        CHECK (restored.mastering().sourceFile == dirB.getChildFile ("earlier-mix.wav"));
+        restored.setSessionDirectory (portable);
+        REQUIRE (SessionSerializer::load (restored, portable.getChildFile (backups.front())));
+        CHECK (restored.mastering().sourceFile == portable.getChildFile ("earlier-mix.wav"));
         REQUIRE (restored.track (0).regions.size() == 1);
         const auto readFirst = [] (const std::filesystem::path& path)
         {
@@ -780,26 +805,25 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
                 "previous_takes": [{ "file": "Z:/old-folder/audio/previous.wav", "length": 128 }]
             }] }]
         })"));
-        const auto dirB = parent.getChildFile ("Portable");
-        const auto target = dirB.getChildFile ("audio/previous.wav");
+        const auto target = portable.getChildFile ("audio/previous.wav");
         REQUIRE (target.getParentDirectory().createDirectory().wasOk());
         REQUIRE (target.replaceWithText ("other audio"));
-        const auto failed = SessionSerializer::consolidateInto (s, dirB);
+        const auto failed = SessionSerializer::consolidateInto (s, portable);
         CHECK_FALSE (failed.ok);
         CHECK (target.loadFileAsString() == "other audio");
-        CHECK_FALSE (dirB.getChildFile ("audio/first.wav").exists());
-        CHECK_FALSE (dirB.getChildFile ("backups").exists());
+        CHECK_FALSE (portable.getChildFile ("audio/first.wav").exists());
+        CHECK_FALSE (portable.getChildFile ("backups").exists());
 
         REQUIRE (oldTake.copyFileTo (target));
-        const auto done = SessionSerializer::consolidateInto (s, dirB);
+        const auto done = SessionSerializer::consolidateInto (s, portable);
         REQUIRE (done.ok);
         REQUIRE (oldRegion.deleteFile());
         REQUIRE (oldTake.deleteFile());
         Session restored;
-        restored.setSessionDirectory (dirB);
-        REQUIRE (SessionSerializer::load (restored, dirB.getChildFile (backups.front())));
+        restored.setSessionDirectory (portable);
+        REQUIRE (SessionSerializer::load (restored, portable.getChildFile (backups.front())));
         REQUIRE (restored.track (0).regions.size() == 1);
-        CHECK (restored.track (0).regions.front().file == dirB.getChildFile ("audio/first.wav"));
+        CHECK (restored.track (0).regions.front().file == portable.getChildFile ("audio/first.wav"));
         const auto& takes = restored.track (0).takes;
         CHECK (std::any_of (takes.begin(), takes.end(), [&target] (const AudioTake& take) { return take.file == target; }));
         CHECK (target.loadFileAsString() == "fake-wav");

@@ -3734,14 +3734,31 @@ bool copyFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
     return true;
 }
 
-void discardConsolidatedFiles (const SessionSerializer::ConsolidationResult& done)
+void discardConsolidatedFiles (const SessionSerializer::ConsolidationResult& done, bool saveStarted = false)
 {
+    namespace stdfs = std::filesystem;
     std::error_code ignored;
     for (const auto& f : done.copiedFiles)
-        std::filesystem::remove (dusk::fs::nativeIOPath (f), ignored);
-    // Each was absent before the Save As began, so all it holds is the save's.
-    for (auto it = done.createdPaths.rbegin(); it != done.createdPaths.rend(); ++it)
-        std::filesystem::remove_all (dusk::fs::nativeIOPath (*it), ignored);
+        stdfs::remove (dusk::fs::nativeIOPath (f), ignored);
+    if (! done.copiedStateDirectory.empty())
+        stdfs::remove_all (dusk::fs::nativeIOPath (done.copiedStateDirectory), ignored);
+    else if (saveStarted && ! done.newLv2Directory.empty())
+        stdfs::remove_all (dusk::fs::nativeIOPath (done.newLv2Directory), ignored);
+    if (saveStarted)
+        for (const auto& file : done.newSaveFiles)
+        {
+            const auto path = dusk::fs::nativeIOPath (file);
+            if (stdfs::is_regular_file (stdfs::symlink_status (path, ignored)))
+                stdfs::remove (path, ignored);
+        }
+
+    // Another writer can put a file here between planning and publication.
+    for (auto it = done.newDirectories.rbegin(); it != done.newDirectories.rend(); ++it)
+    {
+        const auto path = dusk::fs::nativeIOPath (*it);
+        if (stdfs::is_directory (stdfs::symlink_status (path, ignored)))
+            stdfs::remove (path, ignored);
+    }
 }
 } // namespace
 
@@ -3762,12 +3779,16 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     const bool sameDirectory = newSessionDir == oldDir
         || (! oldPath.empty() && std::filesystem::equivalent (newPath, oldPath, sameDirError));
 
-    auto noteIfAbsent = [&res] (const std::filesystem::path& p)
+    const auto isMissing = [] (const stdfs::path& p)
     {
         std::error_code ec;
-        if (! std::filesystem::exists (std::filesystem::symlink_status (dusk::fs::nativeIOPath (p), ec))
-            && std::find (res.createdPaths.begin(), res.createdPaths.end(), p) == res.createdPaths.end())
-            res.createdPaths.push_back (p);
+        return stdfs::symlink_status (dusk::fs::nativeIOPath (p), ec).type() == stdfs::file_type::not_found;
+    };
+    auto noteIfAbsent = [&res, &isMissing] (const stdfs::path& p)
+    {
+        if (isMissing (p)
+            && std::find (res.newDirectories.begin(), res.newDirectories.end(), p) == res.newDirectories.end())
+            res.newDirectories.push_back (p);
     };
     const auto midiSource = ! midiSourceFolder.empty() ? midiSourceFolder
                                                      : ownsOldFolder ? oldPath : std::filesystem::path {};
@@ -3805,8 +3826,12 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         std::for_each (missing.rbegin(), missing.rend(), noteIfAbsent);
     };
     noteMissingDirs (newPath);
-    for (const char* name : { "audio", "state", "midi", "backups", "notepad.md", "notepad.md.tmp", "session.json.tmp" })
+    for (const char* name : { "audio", "state", "midi", "backups" })
         noteIfAbsent (newPath / name);
+    for (const char* name : { "notepad.md", "notepad.md.tmp", "session.json.tmp" })
+        if (isMissing (newPath / name)) res.newSaveFiles.push_back (newPath / name);
+    const auto stateDirectory = newPath / "state";
+    if (isMissing (stateDirectory)) res.newLv2Directory = stateDirectory / "lv2";
 
     FolderTree midiTree { "midi", {}, {} }, backupsTree { "backups", {}, {} };
     const bool carriesMidi = ! midiSource.empty();
@@ -3836,7 +3861,12 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
                                  + newStateDir.getFullPathName() + "\"";
                 return res;
             }
-            if (! oldStateDir.copyDirectoryTo (newStateDir))
+            std::error_code ec;
+            stdfs::create_directories (dusk::fs::nativeIOPath (newPath), ec);
+            // Only a state tree this save claimed can be rolled back as a whole.
+            if (! ec && stdfs::create_directory (dusk::fs::nativeIOPath (stateDirectory), ec))
+                res.copiedStateDirectory = stateDirectory;
+            if (res.copiedStateDirectory.empty() || ! oldStateDir.copyDirectoryTo (newStateDir))
             {
                 discardConsolidatedFiles (res);
                 res.ok = false;
@@ -3964,7 +3994,7 @@ void SessionSerializer::revertConsolidation (Session& s, const ConsolidationResu
         if (next < done.pathsBefore.size())
             restorePath (p, done.pathsBefore[next++]);
     });
-    discardConsolidatedFiles (done);
+    discardConsolidatedFiles (done, true);
 }
 
 void SessionSerializer::removeCopiedMidiSources (const ConsolidationResult& done,
