@@ -394,7 +394,6 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
     outputFile  = outFile;
     renderSampleRate = (sr > 0.0) ? sr : engine.getTimelineSampleRate();
     renderBlockSize = std::max (64, bs);
-    tailSeconds     = tail;
     renderMode      = mode;
     // Stems must stay WAV: MP3 encoder delay + frame padding shift each stem by
     // a different amount and change its length, breaking the sample-accurate
@@ -413,7 +412,7 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
 
     if (renderMode == Mode::MasterMix || renderMode == Mode::Stems)
     {
-        totalSamples = computeBounceLength (renderSampleRate, tailSeconds);
+        totalSamples = computeBounceLength (renderSampleRate, tail);
     }
     else
     {
@@ -426,7 +425,7 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
         const auto playerLenAtRender = sourceSr > 0.0
             ? (std::int64_t) std::llround ((double) playerLen * renderSampleRate / sourceSr)
             : playerLen;
-        totalSamples = playerLenAtRender + (std::int64_t) (renderSampleRate * tailSeconds);
+        totalSamples = playerLenAtRender + (std::int64_t) (renderSampleRate * tail);
         if (totalSamples <= 0) return false;  // no file loaded
     }
 

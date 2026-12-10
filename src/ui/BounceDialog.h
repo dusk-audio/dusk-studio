@@ -96,15 +96,8 @@ private:
     void publishAccessibility();
     void retireNativeView();
 
-    AudioEngine& engine;
-    Session& session;
     juce::File outputFile;
     BounceEngine::Mode renderMode;
-    BounceEngine::Format renderFormat;
-    int mp3Bitrate;
-    double renderSampleRate;
-    int wavBitDepth;
-    bool renderRealtime;
 
     std::unique_ptr<BounceEngine> bounceEngine;
 

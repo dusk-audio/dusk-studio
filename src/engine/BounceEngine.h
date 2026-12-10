@@ -329,7 +329,6 @@ private:
     std::vector<StemTarget> stemTargets;
     double       renderSampleRate = 0.0;
     int          renderBlockSize  = 1024;
-    double       tailSeconds      = 5.0;
     std::int64_t  totalSamples     = 0;
     Mode         renderMode       = Mode::MasterMix;
     Format       renderFormat     = Format::Wav;
