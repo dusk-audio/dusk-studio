@@ -3564,18 +3564,22 @@ bool copyFailed (SessionSerializer::ConsolidationResult& res, const std::filesys
 }
 
 bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
-                     const std::filesystem::path& newDir, FolderTree& tree)
+                     const std::filesystem::path& newDir, FolderTree& tree, bool dereferenceLinks = false)
 {
     namespace stdfs = std::filesystem;
     const auto oldTree = oldDir / tree.name;
     const auto root = dusk::fs::nativeIOPath (oldTree);
     const auto newRoot = dusk::fs::nativeIOPath (newDir);
     std::error_code ec;
-    if (stdfs::symlink_status (root, ec).type() != stdfs::file_type::directory) return true;
-    for (stdfs::recursive_directory_iterator it (root, ec), end; ! ec && it != end; it.increment (ec))
+    const auto options = dereferenceLinks ? stdfs::directory_options::follow_directory_symlink
+                                          : stdfs::directory_options::none;
+    const auto rootStatus = dereferenceLinks ? stdfs::status (root, ec) : stdfs::symlink_status (root, ec);
+    if (! stdfs::is_directory (rootStatus)) return true;
+    for (stdfs::recursive_directory_iterator it (root, options, ec), end;
+         ! ec && it != end; it.increment (ec))
     {
         std::error_code entryError;
-        const auto type = it->symlink_status (entryError).type();
+        const auto type = (dereferenceLinks ? it->status (entryError) : it->symlink_status (entryError)).type();
         if (entryError) return copyFailed (res, it->path(), newDir / tree.name);
         if (type == stdfs::file_type::directory)
         {
@@ -3585,6 +3589,13 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
                 it.disable_recursion_pending();
                 continue;
             }
+            if (dereferenceLinks && it->is_symlink (entryError))
+                for (auto parent = it->path().parent_path(); ; parent = parent.parent_path())
+                {
+                    if (stdfs::equivalent (it->path(), parent, sameError))
+                        return copyFailed (res, it->path(), newDir / tree.name);
+                    if (parent == root) break;
+                }
             tree.folders.push_back (it->path().lexically_relative (root));
         }
         else if (type == stdfs::file_type::regular) tree.files.push_back (it->path().lexically_relative (root));
@@ -3673,6 +3684,24 @@ bool mediaMatches (const std::filesystem::path& source, const std::filesystem::p
     return false;
 }
 
+bool stageSessionFile (const std::filesystem::path& source, const std::filesystem::path& target)
+{
+    namespace stdfs = std::filesystem;
+    const auto input = dusk::fs::nativeIOPath (source);
+    const auto parent = target.parent_path();
+    std::error_code ec;
+    const auto stage = dusk::fs::createUniqueTempDirectory (".dusk-media-", parent);
+    if (stage.empty()) return false;
+    const auto staged = stage / target.filename();
+    const auto temporary = dusk::fs::nativeIOPath (staged);
+    const bool published = stdfs::copy_file (input, temporary, ec)
+                        && dusk::fs::publishNewFile (staged, target, ec);
+    std::error_code ignored;
+    stdfs::remove (temporary, ignored);
+    stdfs::remove (dusk::fs::nativeIOPath (stage), ignored);
+    return published;
+}
+
 bool copySessionFile (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& source,
                       const std::filesystem::path& target)
 {
@@ -3685,17 +3714,7 @@ bool copySessionFile (SessionSerializer::ConsolidationResult& res, const std::fi
         return mediaMatches (input, destination) || copyFailed (res, source, parent);
 
     stdfs::create_directories (dusk::fs::nativeIOPath (parent), ec);
-    if (ec) return copyFailed (res, source, parent);
-    const auto stage = dusk::fs::createUniqueTempDirectory (".dusk-media-", parent);
-    if (stage.empty()) return copyFailed (res, source, parent);
-    const auto staged = stage / target.filename();
-    const auto temporary = dusk::fs::nativeIOPath (staged);
-    const bool published = stdfs::copy_file (input, temporary, ec)
-                        && dusk::fs::publishNewFile (staged, target, ec);
-    std::error_code ignored;
-    stdfs::remove (temporary, ignored);
-    stdfs::remove (dusk::fs::nativeIOPath (stage), ignored);
-    if (! published) return copyFailed (res, source, parent);
+    if (ec || ! stageSessionFile (source, target)) return copyFailed (res, source, parent);
     res.copiedFiles.push_back (target);
     return true;
 }
@@ -3733,16 +3752,49 @@ bool copyFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
     return true;
 }
 
+bool copyStateTree (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
+                    const std::filesystem::path& newDir, const FolderTree& tree)
+{
+    namespace stdfs = std::filesystem;
+    const auto oldTree = oldDir / tree.name;
+    const auto newTree = newDir / tree.name;
+    std::error_code ec;
+    stdfs::create_directories (dusk::fs::nativeIOPath (newDir), ec);
+    if (ec || ! stdfs::create_directory (dusk::fs::nativeIOPath (newTree), ec))
+        return copyFailed (res, oldTree, newDir);
+    res.newDirectories.push_back (newTree);
+    for (const auto& folder : tree.folders)
+    {
+        const auto target = newTree / folder;
+        if (! stdfs::create_directory (dusk::fs::nativeIOPath (target), ec))
+            return copyFailed (res, oldTree / folder, target.parent_path());
+        res.newDirectories.push_back (target);
+    }
+    for (const auto& file : tree.files)
+    {
+        const auto target = newTree / file;
+        if (! stageSessionFile (oldTree / file, target))
+            return copyFailed (res, oldTree / file, target.parent_path());
+        res.copiedStateFiles.push_back (target);
+    }
+    return true;
+}
+
 void discardConsolidatedFiles (const SessionSerializer::ConsolidationResult& done, bool saveStarted = false)
 {
     namespace stdfs = std::filesystem;
     std::error_code ignored;
     for (const auto& f : done.copiedFiles)
         stdfs::remove (dusk::fs::nativeIOPath (f), ignored);
-    if (! done.copiedStateDirectory.empty())
-        stdfs::remove_all (dusk::fs::nativeIOPath (done.copiedStateDirectory), ignored);
-    else if (saveStarted && ! done.newLv2Directory.empty())
+    for (const auto& f : done.copiedStateFiles)
+        stdfs::remove (dusk::fs::nativeIOPath (f), ignored);
+    if (saveStarted && ! done.newLv2Directory.empty())
+    {
         stdfs::remove_all (dusk::fs::nativeIOPath (done.newLv2Directory), ignored);
+        const auto parent = dusk::fs::nativeIOPath (done.newLv2Directory.parent_path());
+        if (stdfs::is_directory (stdfs::symlink_status (parent, ignored)))
+            stdfs::remove (parent, ignored);
+    }
     if (saveStarted)
         for (const auto& file : done.newSaveFiles)
         {
@@ -3825,7 +3877,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         std::for_each (missing.rbegin(), missing.rend(), noteIfAbsent);
     };
     noteMissingDirs (newPath);
-    for (const char* name : { "audio", "state", "midi", "backups" })
+    for (const char* name : { "audio", "midi", "backups" })
         noteIfAbsent (newPath / name);
     for (const char* name : { "notepad.md", "notepad.md.tmp", "session.json.tmp" })
         if (isMissing (newPath / name)) res.newSaveFiles.push_back (newPath / name);
@@ -3847,32 +3899,23 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     // cur/-relative abstract paths, so no model repoint is needed - the copy
     // just has to exist under the new root before the post-swap re-save
     // refreshes it.
-    if (ownsOldFolder && oldDir != juce::File())
+    std::error_code stateStatusError;
+    if (carriesBackups && stdfs::is_directory (dusk::fs::nativeIOPath (oldPath / "state"), stateStatusError))
     {
-        const auto oldStateDir = oldDir.getChildFile ("state");
-        if (oldStateDir.isDirectory())
+        if (! isMissing (stateDirectory))
         {
-            const auto newStateDir = newSessionDir.getChildFile ("state");
-            if (newStateDir.exists())
-            {
-                res.ok = false;
-                res.errorMessage = "The folder already has a plugin state folder at \""
-                                 + newStateDir.getFullPathName() + "\"";
-                return res;
-            }
-            std::error_code ec;
-            stdfs::create_directories (dusk::fs::nativeIOPath (newPath), ec);
-            // Only a state tree this save claimed can be rolled back as a whole.
-            if (! ec && stdfs::create_directory (dusk::fs::nativeIOPath (stateDirectory), ec))
-                res.copiedStateDirectory = stateDirectory;
-            if (res.copiedStateDirectory.empty() || ! oldStateDir.copyDirectoryTo (newStateDir))
-            {
-                discardConsolidatedFiles (res);
-                res.ok = false;
-                res.errorMessage = "Could not copy the plugin state folder to \""
-                                 + newStateDir.getFullPathName() + "\"";
-                return res;
-            }
+            res.ok = false;
+            res.errorMessage = "The folder already has a plugin state folder at \""
+                             + stateDirectory.u8string() + "\"";
+            return res;
+        }
+        FolderTree stateTree { "state", {}, {} };
+        if (! listFolderTree (res, oldPath, newPath, stateTree, /*dereferenceLinks*/ true)
+            || ! copyStateTree (res, oldPath, newPath, stateTree))
+        {
+            discardConsolidatedFiles (res);
+            res.ok = false;
+            return res;
         }
     }
 

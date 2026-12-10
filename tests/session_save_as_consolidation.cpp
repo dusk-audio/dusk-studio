@@ -40,6 +40,11 @@ juce::File makeFakeWav (const juce::File& at)
     at.replaceWithText ("fake-wav");
     return at;
 }
+
+std::filesystem::path pathOf (const juce::File& file)
+{
+    return std::filesystem::u8path (file.getFullPathName().toStdString());
+}
 } // namespace
 
 // Save As must take the session's audio along: consolidateInto copies every
@@ -278,6 +283,28 @@ TEST_CASE ("consolidateInto edge cases", "[session][serializer][consolidate]")
         REQUIRE (s.track (0).regions[0].file == dirB.getChildFile ("audio/take.wav"));
     }
 
+    SECTION ("linked state payloads and empty state directories survive the copy")
+    {
+        namespace fs = std::filesystem;
+        const auto slot = fs::path ("state/lv2/track01");
+        const auto source = pathOf (dirA) / slot;
+        const auto output = pathOf (dirB) / slot;
+        REQUIRE (fs::create_directories (source / "cur"));
+        REQUIRE (fs::create_directory (source / "copy"));
+        REQUIRE (fs::create_directory (source / "link"));
+        REQUIRE (dusk::fs::writeStringToFile (source / "copy/bank.bin", "owned state"));
+        std::error_code ec;
+        fs::create_symlink ("../copy/bank.bin", source / "cur/bank.bin", ec);
+        if (ec)
+            SKIP ("this filesystem cannot make a symbolic link");
+
+        const auto res = SessionSerializer::consolidateInto (s, dirB);
+        REQUIRE (res.ok);
+        CHECK (dusk::fs::loadFileAsString (output / "cur/bank.bin") == "owned state");
+        CHECK (fs::is_regular_file (fs::symlink_status (output / "cur/bank.bin")));
+        CHECK (fs::is_empty (output / "link"));
+    }
+
     SECTION ("external mastering source stays absolute and is not copied")
     {
         const auto extMix = makeFakeWav (extDir.getChildFile ("master-source.wav"));
@@ -381,7 +408,8 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
     }
     const auto listingA = listing (dirA);
 
-    const auto failedSaveAs = [&s, dirA] (const juce::File& dirB)
+    const auto failedSaveAs = [&s, dirA] (const juce::File& dirB,
+                                         const std::filesystem::path& concurrentFile = {})
     {
         const auto res = SessionSerializer::consolidateInto (s, dirB);
         REQUIRE (res.ok);
@@ -392,6 +420,8 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
         s.setSessionDirectory (dirB);
         makeFakeWav (dirB.getChildFile ("state/lv2/track01/next/state.ttl"));
         dirB.getChildFile ("session.json.tmp").replaceWithText ("{}");
+        if (!concurrentFile.empty())
+            REQUIRE (dusk::fs::writeStringToFile (concurrentFile, "other state"));
 
         SessionSerializer::revertConsolidation (s, res);
         s.setSessionDirectory (dirA);
@@ -429,6 +459,18 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
         CHECK (listing (dirB) == listingB);
         CHECK (dirB.getChildFile ("audio/take1.wav").loadFileAsString() == "theirs");
     }
+
+    SECTION ("leaves a concurrent file beside copied plugin state")
+    {
+        const auto dirB = parent.getChildFile ("Concurrent");
+        const auto output = pathOf (dirB);
+        const auto concurrentFile = output / "state/concurrent.bin";
+        failedSaveAs (dirB, concurrentFile);
+        restored();
+        CHECK (dusk::fs::loadFileAsString (concurrentFile) == "other state");
+        CHECK_FALSE (std::filesystem::exists (output / "state/lv2"));
+    }
+
 }
 
 // A reversed region remembers the render it plays and the file it reversed. Save As
@@ -473,11 +515,6 @@ TEST_CASE ("consolidateInto carries what a reversed region reversed",
 
 namespace
 {
-std::filesystem::path pathOf (const juce::File& file)
-{
-    return std::filesystem::u8path (file.getFullPathName().toStdString());
-}
-
 std::vector<std::filesystem::path> sourcesOf (const SessionSerializer::ConsolidationResult& res)
 {
     std::vector<std::filesystem::path> sources;

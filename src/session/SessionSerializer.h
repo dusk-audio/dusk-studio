@@ -68,7 +68,7 @@ public:
         std::vector<std::filesystem::path> pathsBefore;
         std::vector<std::filesystem::path> copiedFiles;
         std::vector<std::filesystem::path> newDirectories;
-        std::filesystem::path copiedStateDirectory;
+        std::vector<std::filesystem::path> copiedStateFiles;
         // Outputs the later save steps may write to previously absent paths.
         std::filesystem::path newLv2Directory;
         std::vector<std::filesystem::path> newSaveFiles;
