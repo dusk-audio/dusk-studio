@@ -867,7 +867,9 @@ public:
                                     const PreparedPluginState* keepFrom = nullptr);
     bool publishPluginStateForSave (bool capturePluginState = false,
                                      const PreparedPluginState* prepared = nullptr,
-                                     std::string* error = nullptr);
+                                     std::string* error = nullptr,
+                                     const std::filesystem::path& lv2StagingRoot = {});
+    void setLv2StateSessionDirectory (const std::filesystem::path& sessionRoot);
     void consumePluginStateAfterLoad();
 
     struct PluginNormalizationBaseline

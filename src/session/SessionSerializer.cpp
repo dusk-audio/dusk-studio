@@ -3823,41 +3823,81 @@ bool areStateDirectories (std::filesystem::path root, const std::filesystem::pat
     return true;
 }
 
-std::optional<std::array<std::uint64_t, 3>> statePathIdentity (const std::filesystem::path& path)
+using StatePathIdentity = std::array<std::uint64_t, 3>;
+
+#if defined (_WIN32)
+constexpr DWORD kStateHandleShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+constexpr DWORD kStateHandleFlags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
+
+struct StatePathHandle
 {
-    const auto native = dusk::fs::nativeIOPath (path);
-    std::array<std::uint64_t, 3> identity {};
-   #if defined (_WIN32)
-    const HANDLE handle = CreateFileW (native.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                       nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
-                                       nullptr);
+    explicit StatePathHandle (const std::filesystem::path& path)
+        : value (CreateFileW (dusk::fs::nativeIOPath (path).c_str(), 0, kStateHandleShare,
+                              nullptr, OPEN_EXISTING, kStateHandleFlags, nullptr)) {}
+    explicit StatePathHandle (HANDLE handle) : value (handle) {}
+    ~StatePathHandle() { if (value != INVALID_HANDLE_VALUE) CloseHandle (value); }
+    StatePathHandle (const StatePathHandle&) = delete;
+    StatePathHandle& operator= (const StatePathHandle&) = delete;
+
+    HANDLE value;
+};
+
+std::optional<StatePathIdentity> stateHandleIdentity (HANDLE handle)
+{
     if (handle == INVALID_HANDLE_VALUE) return {};
     FILE_ID_INFO info {};
-    bool found = GetFileInformationByHandleEx (handle, FileIdInfo, &info, sizeof (info)) != 0;
-    if (found)
+    if (GetFileInformationByHandleEx (handle, FileIdInfo, &info, sizeof (info)))
     {
-        identity[0] = info.VolumeSerialNumber;
+        StatePathIdentity identity { info.VolumeSerialNumber, 0, 0 };
         std::memcpy (identity.data() + 1, info.FileId.Identifier, sizeof (std::uint64_t) * 2);
+        return identity;
     }
-    else if (GetLastError() == ERROR_INVALID_PARAMETER)
-    {
-        BY_HANDLE_FILE_INFORMATION legacy {};
-        found = GetFileInformationByHandle (handle, &legacy) != 0;
-        if (found)
-        {
-            identity[0] = legacy.dwVolumeSerialNumber;
-            identity[2] = (std::uint64_t (legacy.nFileIndexHigh) << 32) | legacy.nFileIndexLow;
-        }
-    }
-    CloseHandle (handle);
-    if (! found) return {};
+    const DWORD error = GetLastError();
+    if (error != ERROR_INVALID_PARAMETER && error != ERROR_INVALID_FUNCTION && error != ERROR_NOT_SUPPORTED)
+        return {};
+
+    BY_HANDLE_FILE_INFORMATION legacy {};
+    if (! GetFileInformationByHandle (handle, &legacy)) return {};
+    return StatePathIdentity { legacy.dwVolumeSerialNumber, 0,
+                               (std::uint64_t (legacy.nFileIndexHigh) << 32) | legacy.nFileIndexLow };
+}
+#endif
+
+std::optional<StatePathIdentity> statePathIdentity (const std::filesystem::path& path)
+{
+   #if defined (_WIN32)
+    const StatePathHandle handle (path);
+    return stateHandleIdentity (handle.value);
    #else
     struct stat info {};
-    if (::lstat (native.c_str(), &info) != 0) return {};
-    identity[0] = static_cast<std::uint64_t> (info.st_dev);
-    identity[2] = static_cast<std::uint64_t> (info.st_ino);
+    if (::lstat (dusk::fs::nativeIOPath (path).c_str(), &info) != 0) return {};
+    return StatePathIdentity { static_cast<std::uint64_t> (info.st_dev), 0,
+                               static_cast<std::uint64_t> (info.st_ino) };
    #endif
+}
+
+std::optional<StatePathIdentity> publishStateLeaf (const std::filesystem::path& staged,
+                                                   const std::filesystem::path& target, std::error_code& ec)
+{
+   #if defined (_WIN32)
+    const StatePathHandle handle (staged);
+    if (! stateHandleIdentity (handle.value) || ! dusk::fs::publishNewFile (staged, target, ec)) return {};
+    // FAT IDs identify the directory entry, which can change when the file moves.
+    if (const auto published = stateHandleIdentity (handle.value)) return published;
+
+    const StatePathHandle cleanup (ReOpenFile (handle.value, DELETE, kStateHandleShare, kStateHandleFlags));
+    if (cleanup.value != INVALID_HANDLE_VALUE)
+    {
+        FILE_DISPOSITION_INFO disposition { TRUE };
+        SetFileInformationByHandle (cleanup.value, FileDispositionInfo, &disposition,
+                                    static_cast<DWORD> (sizeof (disposition)));
+    }
+    return {};
+   #else
+    const auto identity = statePathIdentity (staged);
+    if (! identity || ! dusk::fs::publishNewFile (staged, target, ec)) return {};
     return identity;
+   #endif
 }
 
 struct StateLink
@@ -3959,10 +3999,10 @@ bool SessionSerializer::publishStateTree (ConsolidationResult& res)
         const auto target = newDir / relative;
         if (const auto link = links.find (file); link != links.end() && ! prepareStateLink (input, link->second, ec))
             return copyFailed (res, input, target.parent_path());
-        const auto identity = statePathIdentity (input);
-        if (! identity || ! areStateDirectories (newDir, relative.parent_path())
-            || ! dusk::fs::publishNewFile (input, target, ec))
+        if (! areStateDirectories (newDir, relative.parent_path()))
             return copyFailed (res, input, target.parent_path());
+        const auto identity = publishStateLeaf (input, target, ec);
+        if (! identity) return copyFailed (res, input, target.parent_path());
         transaction.publishedLeaves.push_back ({ std::move (relative), *identity });
     }
     return true;
@@ -4017,16 +4057,6 @@ void SessionSerializer::discardConsolidatedFiles (const ConsolidationResult& don
     }
     for (const auto& f : done.copiedFiles)
         stdfs::remove (dusk::fs::nativeIOPath (f), ignored);
-    if (saveStarted && ! done.newLv2Directory.empty())
-    {
-        const auto parent = done.newLv2Directory.parent_path();
-        if (areStateDirectories (parent.parent_path(), parent.filename()))
-        {
-            if (isStateDirectory (done.newLv2Directory))
-                stdfs::remove_all (dusk::fs::nativeIOPath (done.newLv2Directory), ignored);
-            stdfs::remove (dusk::fs::nativeIOPath (parent), ignored);
-        }
-    }
     if (saveStarted)
         for (const auto& file : done.newSaveFiles)
         {
@@ -4115,12 +4145,6 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         if (isMissing (newPath / name)) res.newSaveFiles.push_back (newPath / name);
     const auto stateDirectory = newPath / "state";
     const bool deferState = statePublication == PluginStatePublication::Deferred;
-    if (! deferState && isMissing (stateDirectory))
-    {
-        std::error_code ec;
-        const auto destination = stdfs::weakly_canonical (newPath, ec);
-        if (! ec) res.newLv2Directory = destination / "state" / "lv2";
-    }
 
     FolderTree midiTree { "midi", {}, {} }, backupsTree { "backups", {}, {} };
     const bool carriesMidi = ! midiSource.empty();

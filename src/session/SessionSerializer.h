@@ -75,7 +75,6 @@ public:
         std::vector<std::filesystem::path> copiedFiles;
         std::vector<std::filesystem::path> newDirectories;
         // Outputs the later save steps may write to previously absent paths.
-        std::filesystem::path newLv2Directory;
         std::vector<std::filesystem::path> newSaveFiles;
         // The old folder's MIDI recovery files that were copied, each where it
         // was in the old folder and where its copy is. Its backups are not

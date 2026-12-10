@@ -261,17 +261,21 @@ static void saveAudioDeviceState (const std::string& blob)
 }
 
 #if DUSKSTUDIO_HAS_NATIVE_LV2
-// Per-slot directory for LV2 FILE-BACKED state, under the session: track
-// slots at state/lv2/<Session::lv2StateTagFor>, which is trackNN until the
-// track moves, aux slots at state/lv2/auxA_slotS. Empty when
-// the session has no directory yet - saves fall back to blob-only. Save As
-// consolidation copies the whole state/ tree (SessionSerializer).
-static std::filesystem::path lv2StateDirFor (Session& session, const juce::String& slotTag)
+static std::filesystem::path lv2SessionRoot (const Session& session)
 {
-    const auto dir = session.getSessionDirectory();
-    if (dir == juce::File()) return {};
-    return std::filesystem::u8path (dir.getChildFile ("state").getChildFile ("lv2")
-                                        .getChildFile (slotTag).getFullPathName().toStdString());
+    return std::filesystem::u8path (session.getSessionDirectory().getFullPathName().toStdString());
+}
+
+static std::string lv2AuxStateTag (int lane, int slot)
+{
+    return "aux" + std::to_string (lane + 1) + "_slot" + std::to_string (slot + 1);
+}
+
+static std::filesystem::path lv2StateDirFor (const std::filesystem::path& root,
+                                            const std::string& slotTag)
+{
+    if (root.empty()) return {};
+    return root / "state" / "lv2" / slotTag;
 }
 #endif
 
@@ -3471,9 +3475,31 @@ bool AudioEngine::preparePluginStateForSave (PreparedPluginState& prepared,
     return ! failed;
 }
 
+void AudioEngine::setLv2StateSessionDirectory ([[maybe_unused]] const std::filesystem::path& sessionRoot)
+{
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        auto& strip = *strips[(size_t) t];
+        if (strip.isNativeLv2Loaded())
+            strip.getNativeLv2Slot().setStateDirectory (
+                lv2StateDirFor (sessionRoot, session.lv2StateTagFor (t)));
+    }
+    for (int a = 0; a < Session::kNumAuxLanes; ++a)
+    {
+        auto& strip = auxLaneStrips[(size_t) a];
+        for (int slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
+            if (strip.isNativeLv2Loaded (slot))
+                strip.getNativeLv2Slot (slot).setStateDirectory (
+                    lv2StateDirFor (sessionRoot, lv2AuxStateTag (a, slot)));
+    }
+#endif
+}
+
 bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                                              const PreparedPluginState* prepared,
-                                             std::string* error)
+                                             std::string* error,
+                                             [[maybe_unused]] const std::filesystem::path& lv2StagingRoot)
 {
     if (error != nullptr) error->clear();
     std::optional<PreparedPluginState> captured;
@@ -3488,6 +3514,10 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
         }
         prepared = &*captured;
     }
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+    if (capturePluginState)
+        setLv2StateSessionDirectory (lv2StagingRoot.empty() ? lv2SessionRoot (session) : lv2StagingRoot);
+#endif
     // Built-ins and multisample snapshot controls without pausing DSP.
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
@@ -3677,9 +3707,6 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 "LV2", track.nativeLv2Path, track.nativeLv2PluginId,
                 track.nativeLv2StateBase64,
                 nativeSlot.getPath(), nativeSlot.getPluginId());
-            if (capturePluginState)
-                nativeSlot.setStateDirectory (
-                    lv2StateDirFor (session, session.lv2StateTagFor (t)));
             // Preserve the carried blob when a plugin can't serialize (no state
             // extension / save failure) - don't wipe it on a save round-trip.
             if (capturePluginState && ! strip.nativeLv2ReloadFailed())
@@ -3806,10 +3833,6 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     lane.nativeLv2PluginId[(size_t) s],
                     lane.nativeLv2StateBase64[(size_t) s],
                     nativeSlot.getPath(), nativeSlot.getPluginId());
-                if (capturePluginState)
-                    nativeSlot.setStateDirectory (
-                        lv2StateDirFor (session, "aux" + juce::String (a + 1)
-                                                     + "_slot" + juce::String (s + 1)));
                 // See the track block above: preserve the carried blob when the
                 // plugin can't serialize.
                 if (capturePluginState && ! strip.nativeLv2ReloadFailed (s))
@@ -4566,7 +4589,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                 if (loaded && stateWasSupplied)
                 {
                     strip.getNativeLv2Slot().setStateDirectory (
-                        lv2StateDirFor (session, session.lv2StateTagFor (t)));
+                        lv2StateDirFor (lv2SessionRoot (session), session.lv2StateTagFor (t)));
                     stateAccepted = strip.getNativeLv2Slot().loadState (blob);
                     if (! stateAccepted) noteStateRejected ("track LV2", t, blob.size());
                 }
@@ -4592,7 +4615,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                 strip.unloadNativeMultisample();
                 strip.unloadBuiltin();
                 strip.setPendingNativeLv2 (lv2File, std::move (blob), track.nativeLv2PluginId,
-                                           lv2StateDirFor (session, session.lv2StateTagFor (t)));
+                                           lv2StateDirFor (lv2SessionRoot (session), session.lv2StateTagFor (t)));
             }
             continue;
         }
@@ -4971,8 +4994,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                     if (loaded && stateWasSupplied)
                     {
                         strip.getNativeLv2Slot (s).setStateDirectory (
-                            lv2StateDirFor (session, "aux" + juce::String (a + 1)
-                                                         + "_slot" + juce::String (s + 1)));
+                            lv2StateDirFor (lv2SessionRoot (session), lv2AuxStateTag (a, s)));
                         stateAccepted = strip.getNativeLv2Slot (s).loadState (blob);
                         if (! stateAccepted)
                             noteStateRejected ("aux LV2", s, blob.size(), a);
@@ -4999,9 +5021,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                     strip.unloadBuiltin (s);
                     strip.setPendingNativeLv2 (s, lv2File, std::move (blob),
                                                lane.nativeLv2PluginId[(size_t) s],
-                                               lv2StateDirFor (session,
-                                                   "aux" + juce::String (a + 1)
-                                                       + "_slot" + juce::String (s + 1)));
+                                               lv2StateDirFor (lv2SessionRoot (session), lv2AuxStateTag (a, s)));
                 }
                 continue;   // native handled - skip the JUCE restore for this slot
             }
