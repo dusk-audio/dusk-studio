@@ -10,7 +10,6 @@
 #if DUSKSTUDIO_HAS_DUSK_DSP
  #include <dsp/FourKEQDSP.hpp>
 #endif
-#include <cmath>
 #include <limits>
 
 #if JUCE_LINUX || JUCE_MAC
@@ -128,20 +127,6 @@ inline TakeProvenance parseTakeProvenance (const nlohmann::json& parent) noexcep
 inline TakeId parseTakeId (const nlohmann::json& parent, const char* key) noexcept
 {
     return (TakeId) std::max ((std::int64_t) 0, json::getInt64 (parent, key, 0));
-}
-
-// Store a float from JSON only when it's finite, so a corrupt or hand-edited
-// session.json can't push NaN / inf into a DSP parameter - the in-memory
-// default is kept instead. Mirrors the master Pultec EQ's loadMasterFloat.
-inline void storeFiniteFloat (std::atomic<float>& dst, const nlohmann::json& src) noexcept
-{
-    // Range-check the ORIGINAL double before narrowing: casting an out-of-float-range
-    // double to float is UB, so reject non-finite / oversized values up front rather
-    // than relying on the post-cast isfinite catching an inf the narrowing produced.
-    if (! src.is_number()) return;
-    const double d = src.get<double>();
-    if (std::isfinite (d) && std::abs (d) <= (double) std::numeric_limits<float>::max())
-        dst.store ((float) d);
 }
 
 // Tape settings used to live in the master's plugin-state blob: base64 of
