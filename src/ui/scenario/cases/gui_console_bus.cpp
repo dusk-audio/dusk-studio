@@ -86,15 +86,23 @@ std::optional<ScenarioResult> beginBusCase (GuiHost& host, ScenarioContext& ctx)
 
     const auto size = host.mainWindowSize();
     if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    keepStage (host, ctx);
     ctx.cleanup ([&host, size, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    {
+        host.restoreTrackFocus (tapeTrack, focused);
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    keepFullscreenMode (host, ctx);
+    ctx.cleanupOnceSettled ([&host]
+    {
+        return ! host.panelCapturesKeyboard ("console") && ! host.consoleEditorOpen ({ EditorKind::busEq, kBus });
+    }, 3000, "the bus controls kept the keyboard during cleanup");
+    ctx.cleanup ([&host]
     {
         drainModals (host);
         if (host.consoleEditorOpen ({ EditorKind::busEq, kBus })) host.toggleConsoleEditor ({ EditorKind::busEq, kBus });
-        host.restoreTrackFocus (tapeTrack, focused);
-        if (host.fullScreen()) host.pressKey ("F11");
-        host.resizeMainWindow (size[0], size[1]);
+        if (host.panelCapturesKeyboard ("console")) host.panelInput ("console", "escape");
     });
-    keepStage (host, ctx);
     host.switchToStage (GuiHost::Stage::Mixing);
     if (! host.fullScreen()) host.pressKey ("F11");
     return std::nullopt;
@@ -145,11 +153,7 @@ void pushTyped (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, c
 {
     steps.push_back ({ 100, [&host, &ctx, readout]
     { ctx.expect (host.panelClick ("console", readout), "the console has no " + readout); } });
-    steps.push_back ({ 100, [&host, &ctx, text]
-    {
-        ctx.expect (host.panelType ("console", text), "the console took no typing");
-        ctx.expect (host.panelInput ("console", "return"), "the console took no Return");
-    } });
+    appendPanelTextCommit (host, ctx, steps, "console", text);
 }
 
 // The bus strip's fader, pan, M and S, an EQ band turned and typed, the highpass

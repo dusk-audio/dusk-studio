@@ -41,11 +41,10 @@ std::uint64_t framesOf (GuiHost& host, const std::string& tag)
     return host.dafEditorFrames (tag).value_or (0);
 }
 
-// Waits until a second passes with no more frames than the safety frame draws.
-std::function<bool()> settled (GuiHost& host, const std::string& tag)
+std::function<bool()> settled (GuiHost& host, const std::string& tag, int quietWindowMs = kBusyWindowMs)
 {
     auto count = std::make_shared<Count>();
-    return [&host, tag, count]
+    return [&host, tag, count, quietWindowMs]
     {
         const auto now = Clock::now();
         const auto frames = framesOf (host, tag);
@@ -54,19 +53,21 @@ std::function<bool()> settled (GuiHost& host, const std::string& tag)
             *count = { frames, now };
             return false;
         }
-        if (now - count->at < std::chrono::milliseconds (kBusyWindowMs)) return false;
-        const bool quiet = frames - count->base <= static_cast<std::uint64_t> (kBusyWindowMs / kSafetyFrameMs + 1);
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds> (now - count->at).count();
+        if (elapsedMs < quietWindowMs) return false;
+        const bool quiet = frames - count->base <= static_cast<std::uint64_t> (elapsedMs / kSafetyFrameMs + 1);
         *count = { frames, now };
         return quiet;
     };
 }
 
 void pushRests (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& tag,
-                const std::string& what)
+                const std::string& what, int quietWindowMs = kBusyWindowMs)
 {
     auto count = std::make_shared<Count>();
-    steps.push_back ({ 0, [&host, tag, count] { *count = { framesOf (host, tag), Clock::now() }; }, settled (host, tag),
-                       what + " never came to rest", {}, kEditorBoundMs });
+    steps.push_back ({ 0, [&host, tag, count] { *count = { framesOf (host, tag), Clock::now() }; },
+                       settled (host, tag, quietWindowMs), what + " never came to rest", {},
+                       kEditorBoundMs + quietWindowMs - kBusyWindowMs });
     steps.push_back ({ kRestWindowMs, [&host, &ctx, tag, what, count]
     {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - count->at).count();
@@ -306,6 +307,7 @@ struct UnitCase
     const char* name;
     const char* control;   // a parameter its face shows
     bool effect;           // an instrument has no signal to meter here
+    int quietAfterChangeMs = kBusyWindowMs;
 };
 
 // A built-in unit's own editor on a channel strip's insert rests, and draws when a
@@ -379,7 +381,7 @@ std::optional<ScenarioResult> runBuiltinEditorOnDemand (GuiHost& host, ScenarioC
     });
     if (unit.effect)
         pushDrawsWhileRolling (host, ctx, *steps, kTag, "the signal moving " + name + "'s meters");
-    pushRests (host, ctx, *steps, kTag, "the " + name + " editor after the changes");
+    pushRests (host, ctx, *steps, kTag, "the " + name + " editor after the changes", unit.quietAfterChangeMs);
     steps->push_back ({ 0, [&host] { host.closeBuiltin (kStripIndex); } });
     runSteps (ctx, steps, [&host, &ctx]
     {
@@ -403,7 +405,10 @@ const ScenarioRegistrar masterTapeEditor { Scenario {
 const ScenarioRegistrar reverbEditor { Scenario {
     "gui.idle_duskverb_editor_draws_on_demand", { "gui", "strip", "builtin", "panel" }, Needs::Engine | Needs::Gui,
     {}, {}, 90000, [] (GuiHost& host, ScenarioContext& ctx)
-    { return runBuiltinEditorOnDemand (host, ctx, { "dusk.builtin.reverb", "DuskVerb 2", "decay", true }); }
+    {
+        // The peak can hold through 15 safety draws before its fall changes the picture.
+        return runBuiltinEditorOnDemand (host, ctx, { "dusk.builtin.reverb", "DuskVerb 2", "decay", true, 6000 });
+    }
 } };
 
 const ScenarioRegistrar delayEditor { Scenario {

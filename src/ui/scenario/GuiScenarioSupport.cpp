@@ -1,5 +1,8 @@
 #include "GuiScenarioSupport.h"
 #include "../WheelScroll.h"
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "../imgui/DuskPanelWindow.h"
+#endif
 #include "../../foundation/Fs.h"
 #include "../../foundation/Json.h"
 #include "../../engine/audiofile/FileWriter.h"
@@ -123,6 +126,41 @@ void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
     };
 
     ctx.later (steps->empty() ? 0 : steps->front().delayMs, [runFrom] { (*runFrom) (0); });
+}
+
+std::optional<std::string> activePanelInputText (const std::string& panel)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (const auto* window = imgui::DuskPanelWindow::openForScenario (panel))
+        return window->activeInputTextForScenario();
+   #else
+    (void) panel;
+   #endif
+    return std::nullopt;
+}
+
+void appendPanelTextCommit (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
+                            const std::string& panel, const std::string& text)
+{
+    steps.push_back ({ 0, [&host, &ctx, panel, text]
+    { ctx.expect (host.panelType (panel, text), "the " + panel + " took no typing"); },
+                       [panel] { return activePanelInputText (panel).has_value(); },
+                       "the " + panel + " field did not take focus" });
+    steps.push_back ({ 0, [&host, &ctx, panel]
+    { ctx.expect (host.panelInput (panel, "return"), "the " + panel + " took no Return"); },
+                       [panel, text] { return activePanelInputText (panel) == text; },
+                       "the " + panel + " field did not receive '" + text + "'" });
+}
+
+void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx)
+{
+    const bool wasFullScreen = host.fullScreen();
+    ctx.cleanupOnceSettled ([&host, wasFullScreen] { return host.fullScreen() == wasFullScreen; }, 3000,
+                           "the window's full screen mode was not restored");
+    ctx.cleanup ([&host, wasFullScreen]
+    {
+        if (host.fullScreen() != wasFullScreen) host.pressKey ("F11");
+    });
 }
 
 void dismissAlert (GuiHost& host)
