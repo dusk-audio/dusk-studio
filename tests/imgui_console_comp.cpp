@@ -467,8 +467,7 @@ DrawnLabel drawnLabel (ImFont* font, float size, const char* label, const Rect& 
     return out;
 }
 
-// The label starts at the strip's label x and is whole: narrowed no further than to
-// 70% of its width, and not cut short.
+// The label starts at the requested x and keeps at least 70% of its width.
 void checkLabel (const CompRig& rig, int labelX, const std::string& header, const char* label)
 {
     INFO (header << " " << label);
@@ -524,11 +523,16 @@ TEST_CASE ("Native console strips: header labels start at the strip's label x an
                 CHECK (drawnLabel (rig.fonts.pillBold, 10.5f, "COMP", rig.boundsOf (kBusPrefix + "comp.editor")).right
                        <= static_cast<float> (rig.boundsOf (kBusPrefix + "comp.key").x));
 
-                const auto master = rig.master.layoutFor (rig.model, *rig.controller, rig.masterArea);
-                const int masterX = rig.masterArea.x + master.headerLabelX;
-                checkLabel (rig, masterX, "master.eq.editor", "EQ");
-                checkLabel (rig, masterX, "master.comp.editor", "COMP");
-                checkLabel (rig, masterX, "master.tape.editor", "TAPE");
+                const int tapeX = rig.boundsOf ("master.tape.enabled").right() + 3;
+                checkLabel (rig, tapeX, "master.eq.editor", "EQ");
+                checkLabel (rig, tapeX, "master.comp.editor", "COMP");
+                checkLabel (rig, tapeX, "master.tape.editor", "TAPE");
+
+                for (const char* editor : { "master.eq.editor", "master.comp.editor", "master.tape.editor" })
+                    rig.pressAt ({ static_cast<float> (tapeX) + 1.0f, rig.centreOf (editor).y });
+                CHECK (rig.editors == std::vector<EditorRef> { { EditorKind::masterEq, 0 },
+                                                               { EditorKind::masterComp, 0 },
+                                                               { EditorKind::masterTape, 0 } });
             }
 }
 

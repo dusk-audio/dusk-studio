@@ -1618,6 +1618,19 @@ struct MasteringParams
 
     MasteringPhaseParams phase;
 
+    mutable std::atomic<float> meterLimiterInputLDb { -100.0f };
+    mutable std::atomic<float> meterLimiterInputRDb { -100.0f };
+    mutable std::atomic<float> heldLimiterInputDb   { -100.0f };
+    mutable std::atomic<float> heldLimiterOutputDb  { -100.0f };
+    mutable std::atomic<float> heldLimiterReductionDb { 0.0f };
+
+    void clearLimiterPeaks() const noexcept
+    {
+        heldLimiterInputDb.store (-100.0f, std::memory_order_relaxed);
+        heldLimiterOutputDb.store (-100.0f, std::memory_order_relaxed);
+        heldLimiterReductionDb.store (0.0f, std::memory_order_relaxed);
+    }
+
     mutable std::atomic<float> meterPostMasterLDb  { -100.0f };
     mutable std::atomic<float> meterPostMasterRDb  { -100.0f };
     mutable std::atomic<float> meterPostMasterRmsL { 0.0f };

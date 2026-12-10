@@ -282,7 +282,7 @@ std::optional<ScenarioResult> runNativeConsoleMasterTape (GuiHost& host, Scenari
 }
 
 // The master fader dragged, READ picked from the automation menu, and the American
-// deck picked under the TAPE header, all with the window system's own pointer. Runs
+// deck picked in the TAPE header, all with the window system's own pointer. Runs
 // only with a driver sending the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names.
 std::optional<ScenarioResult> runNativeConsoleMasterRealInput (GuiHost& host, ScenarioContext& ctx)
 {

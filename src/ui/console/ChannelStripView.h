@@ -145,10 +145,8 @@ void fittedLegend (const DuskWidgets::Context& ctx, ImFont* font, float size, fl
 void headerLegend (const DuskWidgets::Context& ctx, ImFont* font, float size, float left, float top, float bottom,
                    float room, ImU32 ink, const char* label);
 
-// One segment of a section's type row, the EQ's CLEAN | E | G and the tape's
-// SWISS | AMERICAN: a rounded field, lighter on the picked one, whose lamp lights
-// beside its label. A cell under 17 design pixels wide sets the lamp over the label.
-// True when a click lands on it.
+// One segment of the EQ type row. The selected field lights the lamp beside its
+// label. A cell under 17 design pixels wide sets the lamp over the label.
 bool typeSegment (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label, bool picked);
 
 // What one frame of the console draws every strip with.

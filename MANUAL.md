@@ -1042,7 +1042,7 @@ master input → program EQ → master bus compressor → tape saturation → ma
 The master tape is Dusk Audio's Tape Machine 2 plug-in, compiled into Dusk Studio and running the plug-in's own DSP, so a setting sounds the same here as in the plug-in.
 
 - **Bypass / engage**: click the left status light to toggle the tape stage in or out of the signal path. The editor's **BYPASS** switch is the same switch.
-- **Strip controls**. The regular master strip shows the tape controls under the **TAPE** header from the start. Select **SWISS** or **AMERICAN** in the row directly under the header, as the EQ type sits under a track's EQ header; the row stays when the controls are folded away. Click **-** at the right of **TAPE** to fold the controls away and **+** to show them again. **+** is greyed out when the strip is too short to show them and still leave the fader its room. **INPUT** sets input drive and **OUTPUT** sets playback gain. Click the lock to link the gain knobs so turning either moves the other by the same amount in the opposite direction. Unlocking restores the independent output setting. The **SPEED (IPS)** dropdown selects tape speed. The Swiss deck shows **15\*** when it runs at 15 IPS with 3.75 IPS saved. Switch **AUTO BIAS** off to adjust the center **BIAS** dial by hand. Compact mode folds the controls away.
+- **Strip controls**. The regular master strip shows the tape controls under the **TAPE** header from the start. Select **SWISS** or **AMERICAN** beside **TAPE**. Both deck selectors stay available when the controls are folded away. Click **-** at the right end of the header to fold the controls away and **+** to show them again. **+** is greyed out when the strip is too short to show them and still leave the fader its room. **INPUT** sets input drive and **OUTPUT** sets playback gain. Click the lock to link the gain knobs so turning either moves the other by the same amount in the opposite direction. Unlocking restores the independent output setting. The **SPEED (IPS)** dropdown selects tape speed. The Swiss deck shows **15\*** when it runs at 15 IPS with 3.75 IPS saved. Switch **AUTO BIAS** off to adjust the center **BIAS** dial by hand. Compact mode folds the controls away.
 - **Open the editor**: click the **TAPE** label, or right-click anywhere on the split button and choose **Open editor...**. The tape editor opens over a dimmed window. Its toolbar is labeled **MASTER** and holds the preset browser, bypass and advanced controls. The editor scales down to fit the window. Click outside it, click **TAPE** again or press **Escape** to dismiss it. It holds the machine (Swiss or American), tape speed and formulation, signal path, EQ standard and calibration, input drive, bias, high/low-pass filters, wow, flutter, noise and output level, **Auto cal**, the editor's **AUTO BIAS** (calibrates bias for the selected tape type and speed; disables the Bias knob), and **Auto comp**, its **GAIN LINK** (sets Output to the exact opposite of Input, so the gain added going in is taken off coming out; what the tape itself does to the level stays, so a loud source driven hard comes out lower as the tape compresses; overrides Output). The American deck adds its head width and its crosstalk, wow-and-flutter and transformer switches, and the **ADVANCED** page holds the repro-head EQ. Touching any control engages the tape stage.
 - **Presets**: the editor's preset bar holds the plug-in's factory presets and any you save yourself. Every setting, a preset's included, is saved with the session.
 - **VU meters**. Both views show the left and right record level after **INPUT** gain. A sine reaching the tape at −12 dBFS peak reads 0 VU. The needles return to rest when the Master tape stage is bypassed.
@@ -1205,16 +1205,18 @@ The compressor runs at Multi-Comp 2's own 2×. Its delay is part of the chain's 
 
 ### Brickwall limiter
 
-A true-peak brickwall limiter with lookahead. **Enabled by default.** It runs the whole limiting process at 4× oversampling, so the ceiling holds on inter-sample peaks, not just sample peaks.
+The limiter is on by default. Click the **LIMITER** header to bypass or engage it.
 
-- **Ceiling**: −12 to 0 dB. Default **−0.3 dB** (matches the headroom expected by most streaming platforms).
-- **Threshold**: 0 to −20 dB (drag the handle on the input meter). Pull it down to drive more signal into the ceiling — louder and denser. (Internally it adds up to +20 dB of input gain; the ceiling then holds the peak.)
-- **Release**: 10 to 1000 ms. The release is program-dependent — it recovers quickly from brief transients (keeping them open) and more slowly from deep, sustained reduction (no pumping on dense, bass-heavy material).
-- **Lookahead**: 0.1 to 10 ms (default **2 ms**). More lookahead lets the gain finish ramping further ahead of each peak, catching transients more cleanly, at the cost of more latency.
-- **Mode**: shapes the hold + release character — **Modern** (balanced default), **Transparent** (fast recovery, minimal pumping), **Punchy** (longer hold, denser).
-- **Stereo link**: on (default) matches the gain reduction across L/R to preserve the stereo image; off limits each channel independently.
+The outside meters show left and right sample peaks at the **INPUT** and **OUTPUT**. The input LEDs turn from amber to white above the threshold. The red **CLIP** light holds when an input sample exceeds 0 dBFS. The centre **GR** meter fills downwards as the limiter reduces gain. A number and a pale line hold each meter’s maximum. Double-click a number to clear that meter’s peak. Clearing the input peak also clears **CLIP**. **Reset I** clears all three peaks.
 
-The lookahead adds latency (set by the Lookahead control) on the mastering output. True-peak control is to 4× resolution; for very-high-frequency masters reserve a little extra ceiling headroom.
+- Drag **Thresh** from 0 to −20 dB to add up to 20 dB of input gain. Lower settings drive more of the signal into limiting.
+- Drag **Ceiling** to set the output ceiling from −12 to 0 dB. The default is **−0.3 dB**. The limiter runs at 4× oversampling. Waveform peaks reconstructed at higher resolution can exceed the selected ceiling.
+- The **Release** dial sets the recovery time from 10 to 1000 ms. Recovery depends on the signal and takes longer after deep, sustained reduction.
+- The **Lookahead** dial sets how far ahead the limiter detects a peak, from 0.1 to 10 ms. The default is **2 ms**. Increasing it gives the limiter more time to respond and adds output latency.
+- **LINK** applies the same gain reduction to both channels. It is on by default. Switch it off to limit each channel independently.
+- **MODE** changes the hold and release behaviour. **Modern** is the balanced default, **Transparent** recovers faster and **Punchy** holds reduction longer.
+
+Below the controls, **I LUFS** shows integrated loudness, **S LUFS** shows short-term loudness and **dBTP** shows the measured true peak.
 
 ### Phase module
 

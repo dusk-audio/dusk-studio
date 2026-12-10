@@ -4,11 +4,7 @@
 
 #include <array>
 
-// The master strip's TAPE module: the pill that engages the tape and opens Tape
-// Machine 2's editor, the SWISS | AMERICAN row under it, the "-" and "+" that fold
-// and open the controls, and the controls themselves: the record VUs, INPUT, BIAS
-// and OUTPUT, the speed list, the gain link and AUTO BIAS. Every control writes
-// Tape Machine 2's parameter by its host index through the console controller.
+// The master strip edits Tape Machine 2's parameters by host index through the console controller.
 namespace duskstudio::console
 {
 class TapeModule final : public MasterSection
@@ -35,7 +31,7 @@ private:
 
     void drawPanel (MasterContext& master);
     void drawHeader (MasterContext& master);
-    void drawTypeRow (MasterContext& master);
+    void drawDeckSelector (MasterContext& master);
     void drawControls (MasterContext& master);
     void drawDial (MasterContext& master, const KnobCell& cell, int index, const char* control, const char* caption,
                    int slot, bool automaticBias);

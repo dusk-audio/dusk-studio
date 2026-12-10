@@ -19,8 +19,7 @@ using namespace duskstudio::console;
 // state, compressor mode, EQ band and graph state, and the master's tape, at UI
 // scale 1 and 2 (the rectangles are in design pixels and came out the same at
 // both). Only the controls each state lays out are recorded. The regular master
-// strips come from the native layout instead, which puts SWISS | AMERICAN in a
-// row under the TAPE header rather than in the tape controls.
+// strips come from the current console layout.
 namespace
 {
 struct ChannelGolden
@@ -150,7 +149,7 @@ std::map<std::string, Rect> named (const MasterLayout& l)
         { "hfAttenFreq", l.hfAttenFreq.knob }, { "hfAttenFreqLabel", l.hfAttenFreq.label },
         { "compCompact", l.compCompactPill }, { "compArea", l.compArea }, { "compHeader", l.compHeader },
         { "tapeButton", l.tapeCompactPill }, { "tapeArea", l.tapeArea }, { "tapeHeader", l.tapeHeader },
-        { "tapeExpand", l.tapeExpand }, { "tapeControls", l.tapeControls }, { "tapeTypeRow", l.tapeTypeRow },
+        { "tapeExpand", l.tapeExpand }, { "tapeControls", l.tapeControls },
         { "tapeSwiss", l.tapeSwiss },
         { "tapeAmerican", l.tapeAmerican }, { "tapeVuL", l.tapeVuL }, { "tapeVuR", l.tapeVuR },
         { "tapeInput", l.tapeInput.knob }, { "tapeInputLabel", l.tapeInput.label }, { "tapeBias", l.tapeBias.knob },
@@ -251,7 +250,7 @@ TEST_CASE ("Strip layout: the master strip and its tape module lay out where the
     CHECK (sawTapeControls);
 }
 
-TEST_CASE ("Strip layout: SWISS | AMERICAN sit under the master's TAPE header with the tape open or folded",
+TEST_CASE ("Strip layout: the master's TAPE header holds both deck selectors with the tape open or folded",
            "[console][layout]")
 {
     CHECK (MasterLayoutInput {}.tapeExpanded);
@@ -267,21 +266,25 @@ TEST_CASE ("Strip layout: SWISS | AMERICAN sit under the master's TAPE header wi
             const auto l = layoutMaster (input);
             if (in.compact)
             {
-                CHECK (l.tapeTypeRow.isEmpty());
                 CHECK (l.tapeSwiss.isEmpty());
                 CHECK (l.tapeAmerican.isEmpty());
                 continue;
             }
-            REQUIRE_FALSE (l.tapeTypeRow.isEmpty());
-            CHECK (l.tapeTypeRow.x == l.tapeHeader.x);
-            CHECK (l.tapeTypeRow.y >= l.tapeHeader.bottom());
-            CHECK (l.tapeTypeRow.bottom() <= l.tapeArea.bottom());
-            CHECK (holds (l.tapeArea, l.tapeTypeRow));
-            CHECK (holds (l.tapeTypeRow, l.tapeSwiss));
-            CHECK (holds (l.tapeTypeRow, l.tapeAmerican));
-            CHECK (l.tapeSwiss.right() == l.tapeAmerican.x);
-            CHECK (std::abs (l.tapeSwiss.w - l.tapeAmerican.w) <= 1);
-            if (l.tapeControlsShown) CHECK (l.tapeControls.y >= l.tapeTypeRow.bottom());
+            REQUIRE_FALSE (l.tapeSwiss.isEmpty());
+            REQUIRE_FALSE (l.tapeAmerican.isEmpty());
+            CHECK (holds (l.tapeArea, l.tapeSwiss));
+            CHECK (holds (l.tapeArea, l.tapeAmerican));
+            CHECK (l.tapeHeader.centreY() == l.tapeSwiss.centreY());
+            CHECK (l.tapeHeader.centreY() == l.tapeAmerican.centreY());
+            CHECK (l.tapeHeader.right() <= l.tapeSwiss.x);
+            CHECK (l.tapeSwiss.right() <= l.tapeAmerican.x);
+            CHECK (l.tapeAmerican.right() <= l.tapeExpand.x);
+            if (l.tapeControlsShown)
+            {
+                CHECK (l.tapeControls.y >= l.tapeHeader.bottom());
+                CHECK (l.tapeSpeed.knob.w <= l.tapeInput.knob.w);
+                CHECK (l.tapeSpeed.knob.centreX() == l.tapeInput.knob.centreX());
+            }
             CHECK (l.tapeControlsShown == (expanded && l.tapeExpandEnabled));
         }
     }
@@ -289,7 +292,8 @@ TEST_CASE ("Strip layout: SWISS | AMERICAN sit under the master's TAPE header wi
     MasterLayoutInput bare { 172, 1144 };
     bare.hasTapeControls = false;
     const auto l = layoutMaster (bare);
-    CHECK (l.tapeTypeRow.isEmpty());
+    CHECK (l.tapeSwiss.isEmpty());
+    CHECK (l.tapeAmerican.isEmpty());
     CHECK (l.tapeExpand.isEmpty());
 }
 
@@ -324,8 +328,15 @@ TEST_CASE ("Strip layout: a strip's section header labels start at one x right o
     for (const auto& golden : kMasterGolden)
     {
         const auto l = layoutMaster (golden.input);
-        check (l.headerLabelX, { l.eqCompactPill, l.eqHeader, l.compCompactPill, l.compHeader, l.tapeCompactPill,
-                                 l.tapeHeader });
+        const auto& tape = golden.input.compact ? l.tapeCompactPill : l.tapeHeader;
+        const auto& eq = golden.input.compact ? l.eqCompactPill : l.eqHeader;
+        const auto& comp = golden.input.compact ? l.compCompactPill : l.compHeader;
+        CHECK (l.headerLabelX == headerLabelX ({ tape }));
+        for (const auto& header : { eq, comp, tape })
+        {
+            CHECK (l.headerLabelX > header.x);
+            CHECK (l.headerLabelX < header.right() - 20);
+        }
     }
 
     // The EQ header loses its right end to the graph switch, so the COMP header's

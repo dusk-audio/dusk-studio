@@ -2035,6 +2035,7 @@ std::string AudioPipelineSelfTest::testLoopRecordTakeStacking()
     bool midiPayload = false;
     bool noSyntheticCcs = false;
     bool recorderInactive = false;
+    bool midiRecoveryDrained = false;
     std::int64_t wavFrames = 0;
 
     if (madeDir)
@@ -2187,6 +2188,8 @@ std::string AudioPipelineSelfTest::testLoopRecordTakeStacking()
             noSyntheticCcs = current.ccs.empty()
                           && current.previousTakes[0].ccs.empty();
         }
+
+        midiRecoveryDrained = engine.flushMidiRecoveryFiles (testDirPath);
     }
 
     // Restore the state not covered by runAll's SavedState before the backend
@@ -2211,15 +2214,15 @@ std::string AudioPipelineSelfTest::testLoopRecordTakeStacking()
         std::make_unique<std::vector<MidiRegion>> (savedMidiRegions));
     session.setSessionDirectory (savedDir);
     engine.getPlaybackEngine().preparePlayback();
-    std::filesystem::remove_all (testDirPath, fsError);
+    if (madeDir) std::filesystem::remove_all (testDirPath, fsError);
 
     const bool pass = madeDir && alignedStart && wrappedPlayhead && audioMetadata
                    && audioPayload && midiMetadata && midiPayload
-                   && noSyntheticCcs && recorderInactive;
+                   && noSyntheticCcs && recorderInactive && midiRecoveryDrained && ! fsError;
     return dusk::text::format (
         "%s Loop-record take stacking (aligned start, two callbacks, punch + seam)\n"
         "      start=%s  playhead=%s  audio-meta=%s  wav=%lldf/%s  "
-        "midi-meta=%s  midi=%s  raw-only=%s  inactive=%s %s",
+        "midi-meta=%s  midi=%s  raw-only=%s  inactive=%s  recovery=%s  cleanup=%s %s",
         fmtPassFail (pass).c_str(),
         alignedStart ? "1002" : "WRONG",
         wrappedPlayhead ? "1058" : "WRONG",
@@ -2229,6 +2232,8 @@ std::string AudioPipelineSelfTest::testLoopRecordTakeStacking()
         midiPayload ? "60->64" : "FAIL",
         noSyntheticCcs ? "yes" : "NO",
         recorderInactive ? "yes" : "NO",
+        midiRecoveryDrained ? "drained" : "FAIL",
+        fsError ? "FAIL" : "ok",
         pass ? "" : "<-- loop capture orchestration regressed");
 }
 

@@ -52,17 +52,6 @@ bool parseEqKnob (const char* text, float& value, void* user)
     return text != nullptr && mastereq::parse (static_cast<int> (reinterpret_cast<std::intptr_t> (user)), text, value);
 }
 
-Rect leftPart (const Rect& r, float fraction)
-{
-    return { r.x, r.y, static_cast<int> (std::lround (static_cast<float> (r.w) * fraction)), r.h };
-}
-
-Rect rightPart (const Rect& r, float fraction)
-{
-    const auto left = leftPart (r, fraction);
-    return { r.x + left.w, r.y, r.w - left.w, r.h };
-}
-
 // A Tube EQ cell's dial: the square above its value line.
 Rect eqDome (const Rect& cell)
 {
@@ -341,12 +330,41 @@ void MasterStripView::drawEq (MasterContext& master)
         insetOutline (ctx, tl, br, 0.5f, dw::withAlpha (kTubeEdge, 0.45f), 3.0f, 0.8f);
     }
 
-    dw::PillStyle style;
-    style.framed = compact;
-    style.font = ctx.fonts->pillBold;
     const auto ptl = master.topLeft (pill), pbr = master.bottomRight (pill);
-    const auto r = headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style,
-                               master.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x);
+    const float labelX = master.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x;
+    const int defaultSplit = pill.x + static_cast<int> (std::lround (static_cast<float> (pill.w) * 0.2f));
+    const int split = compact ? defaultSplit : std::clamp (layout.headerLabelX - 3, pill.x + 1, pill.right());
+    const auto lamp = pill.withRight (split);
+    const auto editor = pill.withLeft (split);
+    dw::PillResult r;
+    if (compact)
+    {
+        dw::PillStyle style;
+        style.font = ctx.fonts->pillBold;
+        r = headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style, labelX);
+    }
+    else
+    {
+        dw::ButtonStyle style;
+        style.offFill = kTubeBlue;
+        style.border = false;
+        const auto lampEnd = master.bottomRight (lamp);
+        const auto light = dw::textButton (ctx, "##eqLight", ptl, lampEnd, "", false, style);
+        const auto title = dw::textButton (ctx, "##eqEditor", master.topLeft (editor), pbr, "", false, style);
+        r.toggled = light.clicked;
+        r.labelClicked = title.clicked;
+        r.rightClicked = light.rightClicked || title.rightClicked;
+
+        const float radius = std::min (ctx.s (4.5f), (lampEnd.x - ptl.x) * 0.5f);
+        const ImVec2 centre { std::min (ptl.x + (pbr.x - ptl.x) * 0.1f, lampEnd.x - radius), (ptl.y + pbr.y) * 0.5f };
+        ctx.dl->AddCircleFilled (centre, radius + ctx.s (1.0f), ctx.theme->ledRing, 16);
+        ctx.dl->AddCircleFilled (centre, radius, on ? ctx.theme->lampOn : ctx.theme->ledOff, 16);
+        if (on)
+            ctx.dl->AddCircleFilled ({ centre.x, centre.y - radius * 0.3f }, radius * 0.45f,
+                                    dw::withAlpha (dw::brighter (ctx.theme->lampOn, 0.8f), 0.55f), 12);
+        headerLegend (ctx, ctx.fonts->pillBold, ctx.s (10.5f), labelX, ptl.y, pbr.y, pbr.x - ctx.s (3.0f) - labelX,
+                      on ? ctx.theme->textBright : ctx.theme->pillTextBare, "EQ");
+    }
     if (master.frame.interactive)
     {
         if (r.toggled) sendParameter (master, Parameter::Kind::masterEqEnabled, 0, on ? 0.0f : 1.0f);
@@ -355,8 +373,8 @@ void MasterStripView::drawEq (MasterContext& master)
         if (r.rightClicked) openEqMenu (master);
     }
     master.note ("eq", compact ? pill : layout.eqArea);
-    master.note ("eq.enabled", leftPart (pill, 0.2f));
-    master.note ("eq.editor", rightPart (pill, 0.2f));
+    master.note ("eq.enabled", lamp);
+    master.note ("eq.editor", editor);
 
     if (! compact)
         for (int control = 0; control < (int) MasterEqControl::count; ++control)
@@ -441,8 +459,9 @@ void MasterStripView::drawPlaceholder (MasterContext& master, MasterSlot slot)
     ctx.dl->AddRect (tl, br, dw::withAlpha (ink, 0.4f), ctx.s (3.0f), 0, ctx.s (0.8f));
     const auto& header = compact ? area : (comp ? layout.compHeader : layout.tapeHeader);
     const auto htl = master.topLeft (header), hbr = master.bottomRight (header);
-    dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), { htl.x, htl.y + ctx.s (2.0f) }, hbr.x - htl.x,
-              dw::withAlpha (ink, 0.7f), comp ? "COMP" : "TAPE");
+    const float labelX = master.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x;
+    headerLegend (ctx, ctx.fonts->pillBold, ctx.s (10.5f), labelX, htl.y, hbr.y, hbr.x - ctx.s (3.0f) - labelX,
+                  dw::withAlpha (ink, 0.7f), comp ? "COMP" : "TAPE");
     const char* group = comp ? "comp" : "tape";
     if (master.frame.interactive)
     {

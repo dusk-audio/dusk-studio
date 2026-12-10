@@ -5,7 +5,7 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - Unreleased
+## [0.18.0] - 2026-12-09
 
 ### Added
 

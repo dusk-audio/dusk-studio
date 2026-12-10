@@ -592,6 +592,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         void pointerForScenario (ImVec2 point, bool pressed, int modifiers)
         {
             noteScenarioInput();
+            scenarioPointerHeld = pressed;
             const bool command = (modifiers & scenarioCommand) != 0;
             const auto mods = frameworkModifiers ((modifiers & scenarioShift) != 0,
                                                   command && ! commandIsSuper(),
@@ -735,12 +736,13 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         // A hidden panel draws no frame, so the input it had is not waited for.
         void forgetScenarioInput()
         {
-            if (std::exchange (scenarioDrag, std::nullopt) && imguiContext != nullptr)
+            const bool held = std::exchange (scenarioPointerHeld, false);
+            const bool dragging = std::exchange (scenarioDrag, std::nullopt).has_value();
+            if ((held || dragging) && imguiContext != nullptr)
             {
                 auto& queue = imguiContext->InputEventsQueue;
                 for (int i = queue.Size - 1; i >= 0; --i)
-                    if (queue[i].Type == ImGuiInputEventType_MouseButton
-                        && queue[i].MouseButton.Button == ImGuiMouseButton_Left)
+                    if (queue[i].Type == ImGuiInputEventType_MouseButton)
                         queue.erase (queue.Data + i);
                 imguiContext->IO.ClearInputMouse();
             }
@@ -792,6 +794,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         bool onMotion (const MotionEvent& event) override
         {
+            // Native pointer exits have no knowledge of buttons held by the scenario.
+            if (event.leftWindow() && (scenarioPointerHeld || quietFrames < kSettledFrames))
+                return false;
             noteActivity ("pointer motion");
             return DGL::ImGuiTopLevelWidget::onMotion (event);
         }
@@ -1108,6 +1113,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         Impl& owner;
         bool keyboardFocused = false;
+        bool scenarioPointerHeld = false;
         std::optional<ImVec2> releasePending;
         std::optional<ScenarioDrag> scenarioDrag;
         int quietFrames = kSettledFrames;
