@@ -415,7 +415,8 @@ sandboxed_app_run() (
     trap 'exit 143' TERM
     trap 'exit 129' HUP
     if sandbox_env "$dir"; then
-        xvfb_run "$secs" env -u DBUS_SESSION_BUS_ADDRESS "${SANDBOX_ENV[@]}" \
+        # SIGTERM opens the save-before-quit prompt and can interrupt a GUI assertion.
+        xvfb_run "$secs" --hard-timeout env -u DBUS_SESSION_BUS_ADDRESS "${SANDBOX_ENV[@]}" \
             "DUSKSTUDIO_RUN_SCENARIOS=${spec}" \
             "DUSKSTUDIO_FIXTURE_DIR=${SCENARIO_FIXTURE_ROOTS}" \
             "$APP_BIN" || rc=$?
@@ -1583,7 +1584,11 @@ regress_scenarios_run() {
     trap regress_run_exit_hooks EXIT
 
     if ((want_gui)); then
-        scenarios_gui_sharded_leg "scenarios-gui" 900
+        local gui_budget=900 gui_shards
+        gui_shards="$(scenarios_gui_shard_count)"
+        # The full suite takes longer than a 15-minute shard under llvmpipe.
+        if ((gui_shards > 0 && gui_shards < 4)); then gui_budget=$((3600 / gui_shards)); fi
+        scenarios_gui_sharded_leg "scenarios-gui" "$gui_budget"
     fi
     null_audio_stop
     return 0

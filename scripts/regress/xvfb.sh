@@ -89,14 +89,19 @@ xvfb_session_stop() {
     return 0
 }
 
-# xvfb_run <timeout_s> <command...>
+# xvfb_run <timeout_s> [--hard-timeout] <command...>
 xvfb_run() {
     local timeout_s="$1"
     shift
     local rc=0
+    local -a watchdog=(--kill-after=10)
+    if [[ "${1:-}" == --hard-timeout ]]; then
+        watchdog=(--signal=KILL --verbose)
+        shift
+    fi
     xvfb_session_start || return 1
     env -u WAYLAND_DISPLAY DISPLAY="$XVFB_DISPLAY" \
-        timeout --kill-after=10 "$timeout_s" "$@" || rc=$?
+        timeout "${watchdog[@]}" "$timeout_s" "$@" || rc=$?
     xvfb_session_stop
     return "$rc"
 }
