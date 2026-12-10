@@ -167,7 +167,9 @@ public:
     void setPendingNativeLv2 (const juce::File& path, std::vector<uint8_t> state,
                               const juce::String& pluginId = {},
                               const std::filesystem::path& stateDir = {}) noexcept;
+    void setPendingLv2StateDirectory (const std::filesystem::path& stateDir) { pendingLv2StateDir = stateDir; }
     bool hasPendingNativeLv2Restore() const noexcept { return pendingLv2Path.isNotEmpty(); }
+    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
     bool nativeLv2ReloadFailed() const noexcept { return lv2ReloadFailed.load (std::memory_order_relaxed); }
     void markNativeLv2RestoreFailed() noexcept { lv2ReloadFailed.store (true, std::memory_order_relaxed); }
 #else

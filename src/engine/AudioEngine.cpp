@@ -3481,17 +3481,25 @@ void AudioEngine::setLv2StateSessionDirectory ([[maybe_unused]] const std::files
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& strip = *strips[(size_t) t];
-        if (strip.isNativeLv2Loaded())
-            strip.getNativeLv2Slot().setStateDirectory (
-                lv2StateDirFor (sessionRoot, session.lv2StateTagFor (t)));
+        const bool loaded = strip.isNativeLv2Loaded();
+        const bool pending = strip.hasPendingNativeLv2Restore();
+        if (! loaded && ! pending) continue;
+        const auto directory = lv2StateDirFor (sessionRoot, session.lv2StateTagFor (t));
+        if (loaded) strip.getNativeLv2Slot().setStateDirectory (directory);
+        if (pending) strip.setPendingLv2StateDirectory (directory);
     }
     for (int a = 0; a < Session::kNumAuxLanes; ++a)
     {
         auto& strip = auxLaneStrips[(size_t) a];
         for (int slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
-            if (strip.isNativeLv2Loaded (slot))
-                strip.getNativeLv2Slot (slot).setStateDirectory (
-                    lv2StateDirFor (sessionRoot, lv2AuxStateTag (a, slot)));
+        {
+            const bool loaded = strip.isNativeLv2Loaded (slot);
+            const bool pending = strip.hasPendingNativeLv2Restore (slot);
+            if (! loaded && ! pending) continue;
+            const auto directory = lv2StateDirFor (sessionRoot, lv2AuxStateTag (a, slot));
+            if (loaded) strip.getNativeLv2Slot (slot).setStateDirectory (directory);
+            if (pending) strip.setPendingLv2StateDirectory (slot, directory);
+        }
     }
 #endif
 }
@@ -3515,8 +3523,8 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
         prepared = &*captured;
     }
 #if DUSKSTUDIO_HAS_NATIVE_LV2
-    if (capturePluginState)
-        setLv2StateSessionDirectory (lv2StagingRoot.empty() ? lv2SessionRoot (session) : lv2StagingRoot);
+    const auto lv2CaptureRoot = capturePluginState && lv2StagingRoot.empty()
+                              ? lv2SessionRoot (session) : lv2StagingRoot;
 #endif
     // Built-ins and multisample snapshot controls without pausing DSP.
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -3707,6 +3715,8 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 "LV2", track.nativeLv2Path, track.nativeLv2PluginId,
                 track.nativeLv2StateBase64,
                 nativeSlot.getPath(), nativeSlot.getPluginId());
+            if (capturePluginState)
+                nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, session.lv2StateTagFor (t)));
             // Preserve the carried blob when a plugin can't serialize (no state
             // extension / save failure) - don't wipe it on a save round-trip.
             if (capturePluginState && ! strip.nativeLv2ReloadFailed())
@@ -3833,6 +3843,8 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     lane.nativeLv2PluginId[(size_t) s],
                     lane.nativeLv2StateBase64[(size_t) s],
                     nativeSlot.getPath(), nativeSlot.getPluginId());
+                if (capturePluginState)
+                    nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, lv2AuxStateTag (a, s)));
                 // See the track block above: preserve the carried blob when the
                 // plugin can't serialize.
                 if (capturePluginState && ! strip.nativeLv2ReloadFailed (s))
