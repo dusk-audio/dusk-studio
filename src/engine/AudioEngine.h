@@ -850,6 +850,7 @@ public:
     {
         std::uint64_t epoch = 0;
         std::size_t sequence = 0;
+        std::size_t bindingSequence = 0;
         std::array<int, Session::kNumTracks> trackOwners {};
     };
     // Message thread; acknowledge only accepted restore identity substitutions.
@@ -1116,6 +1117,7 @@ private:
     };
     std::uint64_t pluginNormalizationEpoch = 1;
     std::vector<PluginNormalization> pluginNormalizations;
+    std::vector<std::pair<MidiBinding, MidiBinding>> midiBindingNormalizations;
     int pluginNormalizationTrackOwner (int track) const noexcept;
     static int pluginNormalizationAuxOwner (int lane, int slot) noexcept;
     template <typename Visitor>

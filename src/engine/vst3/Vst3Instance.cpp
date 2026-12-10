@@ -21,12 +21,15 @@
 #include <pluginterfaces/vst/ivsteditcontroller.h>
 #include <pluginterfaces/vst/ivsthostapplication.h>
 #include <pluginterfaces/vst/ivstmidicontrollers.h>
+#include <pluginterfaces/vst/ivstunits.h>
 #include <pluginterfaces/vst/vstspeaker.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <set>
 #include <utility>
 
 namespace duskstudio::vst3
@@ -483,6 +486,73 @@ const Vst3HostContext& Vst3Instance::getHost() const noexcept { return impl->hos
 void* Vst3Instance::editController() const noexcept { return impl->controller.get(); }
 
 int Vst3Instance::paramCount() const noexcept { return (int) impl->params.size(); }
+
+std::vector<std::optional<std::uint32_t>> Vst3Instance::legacyParameterOrder() const
+{
+    if (! impl->controller) return {};
+    FUnknownPtr<Vst::IUnitInfo> unitInfo (impl->component);
+    if (! unitInfo) unitInfo = FUnknownPtr<Vst::IUnitInfo> (impl->controller);
+
+    struct Unit
+    {
+        Vst::UnitID parent;
+        int32 firstParameter = -1;
+    };
+    std::map<Vst::UnitID, Unit> units;
+    if (unitInfo)
+    {
+        const auto numUnits = unitInfo->getUnitCount();
+        for (int32 i = 1; i < numUnits; ++i)
+        {
+            Vst::UnitInfo info {};
+            if (unitInfo->getUnitInfo (i, info) != kResultOk || info.id == Vst::kRootUnitId
+                || ! units.emplace (info.id, Unit { info.parentUnitId }).second)
+                return {};
+        }
+    }
+
+    struct Parameter
+    {
+        std::vector<int32> order;
+        std::optional<std::uint32_t> writableId;
+    };
+    std::vector<Parameter> parameters;
+    std::set<Vst::ParamID> ids;
+    const auto count = impl->controller->getParameterCount();
+    for (int32 i = 0; i < count; ++i)
+    {
+        Vst::ParameterInfo info {};
+        if (impl->controller->getParameterInfo (i, info) != kResultOk || ! ids.insert (info.id).second)
+            return {};
+
+        // A unit entered the old tree at the first parameter in its subtree.
+        // Sorting by those insertion positions reproduces depth-first order,
+        // including parameters interleaved with child groups in one unit.
+        Parameter parameter;
+        parameter.order.push_back (i);
+        auto unit = units.find (info.unitId);
+        while (unit != units.end())
+        {
+            if (parameter.order.size() > units.size()) return {};
+            if (unit->second.firstParameter < 0) unit->second.firstParameter = i;
+            parameter.order.push_back (unit->second.firstParameter);
+            unit = units.find (unit->second.parent);
+        }
+        std::reverse (parameter.order.begin(), parameter.order.end());
+        if (info.id <= Vst::kMaxParamId && (info.flags & Vst::ParameterInfo::kIsReadOnly) == 0)
+            parameter.writableId = info.id;
+        parameters.push_back (std::move (parameter));
+    }
+
+    std::sort (parameters.begin(), parameters.end(), [] (const Parameter& a, const Parameter& b)
+    {
+        return a.order < b.order;
+    });
+    std::vector<std::optional<std::uint32_t>> order;
+    order.reserve (parameters.size());
+    for (const auto& parameter : parameters) order.push_back (parameter.writableId);
+    return order;
+}
 
 const Vst3Instance::ParamInfo* Vst3Instance::paramInfo (int index) const noexcept
 {

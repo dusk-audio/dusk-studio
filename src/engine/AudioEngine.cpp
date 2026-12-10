@@ -22,6 +22,7 @@
 #include "../session/RegionEditActions.h"
 #include "../session/MidiMerge.h"
 #include "../session/MidiRecovery.h"
+#include "../session/MidiBindingState.h"
 #include "../session/TakeComp.h"
 #include "../session/TrackMove.h"
 #include "DeviceFallbackMessage.h"
@@ -83,12 +84,20 @@ static const float kHpfLogRange = std::log (ChannelStripParams::kHpfMaxHz
                                              / ChannelStripParams::kHpfMinHz);
 static const float kBusHpfLogRange = std::log (BusParams::kHpfMaxHz / BusParams::kHpfMinHz);
 
+struct MidiBindingDispatch
+{
+    MidiBindingTarget target;
+    int targetIndex, paramIndex;
+    MidiBindingTrigger trigger;
+    MidiButtonMode buttonMode;
+};
+
 // Soft-takeover read-back: the parameter's CURRENT position as the same 0..1
 // fraction the apply switch below maps FROM. Each case is the exact inverse
 // of its apply-side mapping - change one, change the other. Returns < 0 for
 // targets pickup doesn't cover (discrete toggles, transport, plugin params -
 // plugin values have no RT-safe read-back). Audio thread; relaxed loads only.
-static float currentFracForTarget (Session& session, const MidiBinding& b) noexcept
+static float currentFracForTarget (Session& session, const MidiBindingDispatch& b) noexcept
 {
     const auto inv = [] (float v, float lo, float hi)
     {
@@ -432,7 +441,7 @@ static void migrateLegacyAuSlot (
 // it, so it restores offline and keeps the bytes for the next save. Where the
 // standard host has been let run VST3 (PluginManager::standardHostRunsVst3) the
 // slot stays with it.
-static void migrateStandardVst3Slot (
+static std::optional<Vst3BindingParameter> migrateStandardVst3Slot (
     std::optional<PluginDescriptor>& descriptor,
     juce::String& legacyXml,
     juce::String& legacyState,
@@ -441,7 +450,7 @@ static void migrateStandardVst3Slot (
     juce::String& nativeState,
     PluginManager& manager)
 {
-    if (nativePath.isNotEmpty() || manager.standardHostRunsVst3()) return;
+    if (nativePath.isNotEmpty() || manager.standardHostRunsVst3()) return std::nullopt;
 
     auto candidate = descriptor;
     if (! candidate.has_value() && legacyXml.isNotEmpty())
@@ -450,10 +459,10 @@ static void migrateStandardVst3Slot (
         if (manager.descriptorFromLegacyXml (legacyXml, converted))
             candidate = std::move (converted);
     }
-    if (! candidate.has_value()) return;
+    if (! candidate.has_value()) return std::nullopt;
 
     vst3::standardhost::NativeReference moved;
-    if (! vst3::standardhost::migrate (*candidate, legacyState.toStdString(), moved)) return;
+    if (! vst3::standardhost::migrate (*candidate, legacyState.toStdString(), moved)) return std::nullopt;
 
     nativePath = moved.path;
     nativePluginId = moved.pluginId;
@@ -461,6 +470,76 @@ static void migrateStandardVst3Slot (
     descriptor.reset();
     legacyXml.clear();
     legacyState.clear();
+    return Vst3BindingParameter { std::move (moved.pluginId), candidate->version, std::nullopt };
+}
+
+template <typename Binding>
+static auto legacyVst3BindingAt (Binding& binding, MidiBindingTarget target, int owner) noexcept
+    -> decltype (&binding.vst3Parameter)
+{
+    if (binding.target == target && binding.targetIndex == owner)
+        return &binding.vst3Parameter;
+    if (target == MidiBindingTarget::TrackPluginParam
+        && binding.target == MidiBindingTarget::TrackPluginParamBank
+        && binding.targetIndex == owner % Session::kBankSize)
+        return &binding.vst3BankParameters[(size_t) (owner / Session::kBankSize)];
+    return nullptr;
+}
+
+static void markLegacyVst3Bindings (Session& session, MidiBindingTarget target, int owner,
+                                   const Vst3BindingParameter& parameter)
+{
+    const auto needsMigration = [target, owner] (const MidiBinding& binding)
+    {
+        const auto* value = legacyVst3BindingAt (binding, target, owner);
+        return value != nullptr && ! *value;
+    };
+    const auto& bindings = session.midiBindings.current();
+    if (! std::any_of (bindings.begin(), bindings.end(), needsMigration)) return;
+    session.midiBindings.mutate ([&] (std::vector<MidiBinding>& updated)
+    {
+        for (auto& binding : updated)
+            if (auto* value = legacyVst3BindingAt (binding, target, owner); value != nullptr && ! *value)
+                *value = parameter;
+    });
+}
+
+static void resolveLegacyVst3Bindings (Session& session, MidiBindingTarget target, int owner,
+                                      const vst3::NativeVst3Slot& slot,
+                                      std::vector<std::pair<MidiBinding, MidiBinding>>* receipts = nullptr)
+{
+    const auto unresolved = [target, owner] (const MidiBinding& binding)
+    {
+        const auto* value = legacyVst3BindingAt (binding, target, owner);
+        return value != nullptr && *value && ! (*value)->id;
+    };
+    const auto& bindings = session.midiBindings.current();
+    if (! std::any_of (bindings.begin(), bindings.end(), unresolved)) return;
+    const auto order = slot.legacyParameterOrder();
+    session.midiBindings.mutate ([&] (std::vector<MidiBinding>& updated)
+    {
+        for (auto& binding : updated)
+        {
+            auto* value = legacyVst3BindingAt (binding, target, owner);
+            if (value == nullptr || ! *value || (*value)->id) continue;
+            auto& parameter = **value;
+            const auto ordinal = static_cast<std::size_t> (binding.paramIndex);
+            if (ordinal < order.size() && order[ordinal]
+                && slot.matchesLegacyBinding (parameter.classReference, parameter.legacyVersion))
+            {
+                if (receipts != nullptr) receipts->emplace_back (binding, MidiBinding {});
+                parameter.id = order[ordinal];
+                parameter.classReference = slot.getPluginId();
+                parameter.legacyVersion.clear();
+                if (receipts != nullptr) receipts->back().second = binding;
+            }
+            else
+                std::fprintf (stderr, "[Dusk Studio/MIDI] %s %d VST3 parameter index %d could not be resolved. "
+                              "The binding is inactive until MIDI Learn assigns a control.\n",
+                              target == MidiBindingTarget::TrackPluginParam ? "Track" : "Aux lane",
+                              owner + 1, binding.paramIndex);
+        }
+    });
 }
 #endif
 
@@ -4029,6 +4108,7 @@ AudioEngine::PluginNormalizationBaseline AudioEngine::capturePluginNormalization
     PluginNormalizationBaseline result;
     result.epoch = pluginNormalizationEpoch;
     result.sequence = pluginNormalizations.size();
+    result.bindingSequence = midiBindingNormalizations.size();
     for (int track = 0; track < Session::kNumTracks; ++track)
         result.trackOwners[(size_t) track] = pluginNormalizationTrackOwner (track);
     return result;
@@ -4036,7 +4116,9 @@ AudioEngine::PluginNormalizationBaseline AudioEngine::capturePluginNormalization
 
 bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline, std::string& json)
 {
-    if (baseline.epoch != pluginNormalizationEpoch || baseline.sequence >= pluginNormalizations.size())
+    if (baseline.epoch != pluginNormalizationEpoch
+        || (baseline.sequence >= pluginNormalizations.size()
+            && baseline.bindingSequence >= midiBindingNormalizations.size()))
         return false;
     auto parsed = nlohmann::ordered_json::parse (json, nullptr, false);
     if (! parsed.is_object()) return false;
@@ -4097,6 +4179,24 @@ bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline
         changed = true;
     }
     baseline.sequence = pluginNormalizations.size();
+    if (parsed.contains ("transport") && parsed["transport"].is_object())
+    {
+        auto& transportState = parsed["transport"];
+        if (transportState.contains ("midi_bindings") && transportState["midi_bindings"].is_array())
+        {
+            auto& bindings = transportState["midi_bindings"];
+            for (size_t i = baseline.bindingSequence; i < midiBindingNormalizations.size(); ++i)
+            {
+                const auto& [before, after] = midiBindingNormalizations[i];
+                const auto row = std::find (bindings.begin(), bindings.end(),
+                                            writeMidiBinding<nlohmann::ordered_json> (before));
+                if (row == bindings.end()) continue;
+                *row = writeMidiBinding<nlohmann::ordered_json> (after);
+                changed = true;
+            }
+        }
+    }
+    baseline.bindingSequence = midiBindingNormalizations.size();
     if (changed) json = parsed.dump (2, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
     return changed;
 }
@@ -4214,6 +4314,7 @@ void AudioEngine::consumePluginStateAfterLoad()
 {
     ++pluginNormalizationEpoch;
     pluginNormalizations.clear();
+    midiBindingNormalizations.clear();
     pluginStateReceipts.clear();
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     ++multisampleLoads->sessionGeneration;
@@ -4372,13 +4473,10 @@ void AudioEngine::consumePluginStateAfterLoad()
                              pluginManager);
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
-        migrateStandardVst3Slot (track.pluginDescriptor,
-                                 track.pluginLegacyDescriptionXml,
-                                 track.pluginStateBase64,
-                                 track.nativeVst3Path,
-                                 track.nativeVst3PluginId,
-                                 track.nativeVst3StateBase64,
-                                 pluginManager);
+        if (auto migrated = migrateStandardVst3Slot (track.pluginDescriptor,
+                track.pluginLegacyDescriptionXml, track.pluginStateBase64, track.nativeVst3Path,
+                track.nativeVst3PluginId, track.nativeVst3StateBase64, pluginManager))
+            markLegacyVst3Bindings (session, MidiBindingTarget::TrackPluginParam, t, *migrated);
 #endif
 
         // Native CLAP insert (takes precedence over the JUCE plugin). load() needs the
@@ -4530,7 +4628,10 @@ void AudioEngine::consumePluginStateAfterLoad()
                     loaded, stateWasSupplied, stateAccepted, err, blob.size(),
                     [&] { strip.unloadNativeVst3(); });
                 if (loaded && stateAccepted)
+                {
+                    resolveLegacyVst3Bindings (session, MidiBindingTarget::TrackPluginParam, t, strip.getNativeVst3Slot());
                     normalizeAcceptedNativePluginIdentity (pluginNormalizationTrackOwner (t), NativePluginFormat::Vst3);
+                }
                 resumeProcessing();
                 if (! reason.empty())
                 {
@@ -4774,13 +4875,11 @@ void AudioEngine::consumePluginStateAfterLoad()
                                  pluginManager);
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
-            migrateStandardVst3Slot (lane.pluginDescriptor[(size_t) s],
-                                     lane.pluginLegacyDescriptionXml[(size_t) s],
-                                     lane.pluginStateBase64[(size_t) s],
-                                     lane.nativeVst3Path[(size_t) s],
-                                     lane.nativeVst3PluginId[(size_t) s],
-                                     lane.nativeVst3StateBase64[(size_t) s],
-                                     pluginManager);
+            if (auto migrated = migrateStandardVst3Slot (lane.pluginDescriptor[(size_t) s],
+                    lane.pluginLegacyDescriptionXml[(size_t) s], lane.pluginStateBase64[(size_t) s],
+                    lane.nativeVst3Path[(size_t) s], lane.nativeVst3PluginId[(size_t) s],
+                    lane.nativeVst3StateBase64[(size_t) s], pluginManager); migrated && s == 0)
+                markLegacyVst3Bindings (session, MidiBindingTarget::AuxPluginParam, a, *migrated);
 #endif
 
             // Native CLAP slot (takes precedence over the JUCE plugin). load() needs
@@ -4941,7 +5040,11 @@ void AudioEngine::consumePluginStateAfterLoad()
                         loaded, stateWasSupplied, stateAccepted, err, blob.size(),
                         [&] { strip.unloadNativeVst3 (s); });
                     if (loaded && stateAccepted)
+                    {
+                        if (s == 0)
+                            resolveLegacyVst3Bindings (session, MidiBindingTarget::AuxPluginParam, a, strip.getNativeVst3Slot (s));
                         normalizeAcceptedNativePluginIdentity (pluginNormalizationAuxOwner (a, s), NativePluginFormat::Vst3);
+                    }
                     resumeProcessing();
                     if (! reason.empty())
                     {
@@ -5386,6 +5489,8 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
         if (pendingVst3 && ! strip.hasPendingNativeVst3Restore()
             && strip.isNativeVst3Loaded() && ! strip.nativeVst3ReloadFailed())
         {
+            resolveLegacyVst3Bindings (session, MidiBindingTarget::TrackPluginParam, track,
+                                      strip.getNativeVst3Slot(), &midiBindingNormalizations);
             normalizeAcceptedNativePluginIdentity (owner, NativePluginFormat::Vst3);
             notePluginStateRestored (beforePrepare, owner, PluginStateKind::Vst3);
         }
@@ -5446,6 +5551,9 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
             if (pendingVst3[(size_t) slot] && ! strip.hasPendingNativeVst3Restore (slot)
                 && strip.isNativeVst3Loaded (slot) && ! strip.nativeVst3ReloadFailed (slot))
             {
+                if (slot == 0)
+                    resolveLegacyVst3Bindings (session, MidiBindingTarget::AuxPluginParam, lane,
+                                              strip.getNativeVst3Slot (slot), &midiBindingNormalizations);
                 normalizeAcceptedNativePluginIdentity (pluginNormalizationAuxOwner (lane, slot), NativePluginFormat::Vst3);
                 notePluginStateRestored (beforePrepare, pluginNormalizationAuxOwner (lane, slot), PluginStateKind::Vst3);
             }
@@ -6606,7 +6714,11 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     // any move a resize queued for it - and a binding
                     // resolving against the previous bank for one block
                     // is not worth ordering the whole dispatch for.
-                    MidiBinding b = sourceBinding;
+                    // Copy only the scalar dispatch fields. The published
+                    // snapshot owns the VST3 selector for the whole block.
+                    MidiBindingDispatch b { sourceBinding.target, sourceBinding.targetIndex,
+                                            sourceBinding.paramIndex, sourceBinding.trigger,
+                                            sourceBinding.buttonMode };
                     if (isBankRelativeTarget (b.target))
                     {
                         const int bank = session.activeBank
@@ -7000,6 +7112,18 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                                 && b.paramIndex >= 0)
                             {
                                 auto& strip = getChannelStrip (b.targetIndex);
+                                const auto& parameter = sourceBinding.target == MidiBindingTarget::TrackPluginParamBank
+                                    ? sourceBinding.vst3BankParameters[(size_t) (b.targetIndex / Session::kBankSize)]
+                                    : sourceBinding.vst3Parameter;
+                                if (parameter)
+                                {
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+                                    if (parameter->id && strip.isNativeVst3Loaded())
+                                        strip.getNativeVst3Slot().queueParamIdBinding (
+                                            *parameter->id, parameter->classReference, frac);
+#endif
+                                    break;
+                                }
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
                                 if (strip.isNativeClapLoaded())
                                 {
@@ -7052,6 +7176,15 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                                 && b.paramIndex >= 0)
                             {
                                 auto& lane = auxLaneStrips[(size_t) b.targetIndex];
+                                if (const auto& parameter = sourceBinding.vst3Parameter)
+                                {
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+                                    if (parameter->id && lane.isNativeVst3Loaded (0))
+                                        lane.getNativeVst3Slot (0).queueParamIdBinding (
+                                            *parameter->id, parameter->classReference, frac);
+#endif
+                                    break;
+                                }
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
                                 if (lane.isNativeClapLoaded (0))
                                 {

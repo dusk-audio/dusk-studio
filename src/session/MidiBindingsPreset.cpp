@@ -1,4 +1,4 @@
-#include "MidiBindings.h"
+#include "MidiBindingState.h"
 
 #include "../foundation/Json.h"
 
@@ -11,31 +11,16 @@ namespace duskstudio
 {
 namespace
 {
-constexpr int kPresetFormatVersion = 1;
+constexpr int kPresetFormatVersion = 2;
 }
 
 std::string serializeBindingsPreset (const std::vector<MidiBinding>& binds)
 {
-    // Preset wire format: { format_version: 1, bindings: [ {channel,
-    // data, trigger, target, target_idx, param_idx}, ... ] }. Keeps
-    // the per-entry shape identical to the session serializer's
-    // embedded array so future code can share the same parser without
-    // duplicating field names.
     nlohmann::json root;
     root["format_version"] = kPresetFormatVersion;
     auto arr = nlohmann::json::array();
     for (const auto& b : binds)
-    {
-        nlohmann::json o;
-        o["channel"]     = b.channel;
-        o["data"]        = b.dataNumber;
-        o["trigger"]     = (int) b.trigger;
-        o["target"]      = (int) b.target;
-        o["target_idx"]  = b.targetIndex;
-        o["param_idx"]   = b.paramIndex;
-        o["button_mode"] = (int) b.buttonMode;
-        arr.push_back (std::move (o));
-    }
+        arr.push_back (writeMidiBinding<nlohmann::json> (b));
     root["bindings"] = std::move (arr);
     return root.dump (2);
 }
@@ -52,9 +37,11 @@ std::optional<std::vector<MidiBinding>> deserializeBindingsPreset (const std::st
     if (! parsed.is_object()) return std::nullopt;
     // A file from a later version can carry the same key names with different
     // meanings; parsing it as far as it happens to fit would import bindings
-    // the user never made. Only the version this build writes is read.
-    if (! parsed.contains ("format_version") || ! parsed["format_version"].is_number_integer()
-        || parsed["format_version"].get<int>() != kPresetFormatVersion)
+    // the user never made.
+    if (! dusk::json::has (parsed, "format_version") || ! parsed["format_version"].is_number_integer())
+        return std::nullopt;
+    const auto version = dusk::json::getInt (parsed, "format_version", 0);
+    if (version < 1 || version > kPresetFormatVersion)
         return std::nullopt;
     if (! parsed.contains ("bindings") || ! parsed["bindings"].is_array()) return std::nullopt;
 
@@ -146,6 +133,7 @@ std::optional<std::vector<MidiBinding>> deserializeBindingsPreset (const std::st
                                     0, kMaxBindingParamIndex);
         if (v.contains ("button_mode"))
             b.buttonMode = (MidiButtonMode) std::clamp (dusk::json::getInt (v, "button_mode", 0), 0, 1);
+        if (version >= 2) readVst3BindingParameters (v, b);
         if (b.isValid()) out.push_back (b);
     }
     return out;

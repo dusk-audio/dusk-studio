@@ -2336,6 +2336,8 @@ A bound EQ or compressor control acts as its knob does. Moving a channel or bus 
 
 **Plugin parameters**: right-click a loaded insert slot and choose **MIDI Learn last-touched parameter**. Move the target knob in the plugin's own editor first, then trigger your controller — the binding targets whichever parameter you touched last. This works for standard-host plugins and for every native host (CLAP and VST3-Native on every OS, LV2-Native on Linux and macOS, and AudioUnit on macOS), including LV2 plugins whose parameters are atom "patch" properties (JUCE-built LV2s, notably).
 
+When a VST3 insert moves from the standard host to VST3-Native, its learned control follows the original parameter. A binding whose parameter cannot be identified stays inactive and can be learned again.
+
 A binding to an LV2 patch property saved by an earlier build may come back pointing at a different parameter of the same plugin, because the recorded parameter order was not stable between launches. Re-learn it once and it stays put.
 
 ## Trigger types

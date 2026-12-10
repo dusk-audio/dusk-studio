@@ -1,6 +1,7 @@
 #include "SessionSerializer.h"
 #include "ChannelEqMarking.h"
 #include "CompMigration.h"
+#include "MidiBindingState.h"
 #include "SessionBackups.h"
 #include "../foundation/AtomicFile.h"
 #include "../foundation/Fs.h"
@@ -89,7 +90,7 @@ inline std::optional<PluginDescriptor> descriptorFromObject (
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 14;
+constexpr int kFormatVersion = 15;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
@@ -856,6 +857,12 @@ bool migrateSession (nlohmann::json& root, int from)
                 // The six matched filters keep their settings. The two
                 // Digital-only bands from format 13 have no strip counterpart.
                 if (root.is_object()) root["version"] = 14;
+                ++v;
+                break;
+
+            case 14:
+                // Migrated VST3 bindings can address stable parameter IDs.
+                if (root.is_object()) root["version"] = 15;
                 ++v;
                 break;
 
@@ -2633,17 +2640,7 @@ juce::String SessionSerializer::serialize (const Session& s)
     {
         JObj arr = JObj::array();
         for (const auto& b : s.midiBindings.current())
-        {
-            JObj o;
-            o["channel"]     = b.channel;
-            o["data"]        = b.dataNumber;
-            o["trigger"]     = (int) b.trigger;
-            o["target"]      = (int) b.target;
-            o["target_idx"]  = b.targetIndex;
-            o["param_idx"]   = b.paramIndex;
-            o["button_mode"] = (int) b.buttonMode;
-            arr.push_back (std::move (o));
-        }
+            arr.push_back (writeMidiBinding<JObj> (b));
         tport["midi_bindings"] = std::move (arr);
     }
     tport["oversampling_factor"] = s.oversamplingFactor.load();
@@ -3491,6 +3488,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                                            json::getInt (v, "param_idx", 0));
                 if (json::has (v, "button_mode"))
                     b.buttonMode = (MidiButtonMode) jlimit (0, 1, json::getInt (v, "button_mode", 0));
+                readVst3BindingParameters (v, b);
                 if (b.isValid())
                     fresh->push_back (b);
             }

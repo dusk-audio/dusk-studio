@@ -89,9 +89,17 @@ TEST_CASE ("MIDI bindings preset round-trips every field", "[midi][bindings]")
         binding (MidiBindingTrigger::Note, 0, 60, MidiBindingTarget::TrackMute, 2),
         binding (MidiBindingTrigger::PitchBend, 5, 0, MidiBindingTarget::MasterFader),
         binding (MidiBindingTrigger::MmcCommand, 0, 2, MidiBindingTarget::TransportPlay),
+        binding (MidiBindingTrigger::CC, 1, 24, MidiBindingTarget::TrackPluginParam, 4),
+        binding (MidiBindingTrigger::CC, 2, 25, MidiBindingTarget::AuxPluginParam, 2),
+        binding (MidiBindingTrigger::CC, 2, 26, MidiBindingTarget::TrackPluginParamBank, 4),
     };
     binds[1].buttonMode = MidiButtonMode::Toggle;
     binds[0].paramIndex = 4;
+    binds[4].vst3Parameter = Vst3BindingParameter { "A1B2", {}, 100003u };
+    binds[5].paramIndex = 8;
+    binds[5].vst3Parameter = Vst3BindingParameter { "standard-vst3:123:456", "1.0.0", std::nullopt };
+    binds[6].vst3BankParameters[0] = Vst3BindingParameter { "AB12", {}, 100001u };
+    binds[6].vst3BankParameters[2] = Vst3BindingParameter { "EF56", {}, 100005u };
 
     const auto restored = deserializeBindingsPreset (serializeBindingsPreset (binds));
     REQUIRE (restored.has_value());
@@ -105,7 +113,23 @@ TEST_CASE ("MIDI bindings preset round-trips every field", "[midi][bindings]")
         CHECK (restored->at (i).targetIndex == binds[i].targetIndex);
         CHECK (restored->at (i).paramIndex == binds[i].paramIndex);
         CHECK (restored->at (i).buttonMode == binds[i].buttonMode);
+        const auto& selector = restored->at (i).vst3Parameter;
+        CHECK (selector.has_value() == binds[i].vst3Parameter.has_value());
+        if (selector && binds[i].vst3Parameter)
+        {
+            CHECK (selector->classReference == binds[i].vst3Parameter->classReference);
+            CHECK (selector->legacyVersion == binds[i].vst3Parameter->legacyVersion);
+            CHECK (selector->id == binds[i].vst3Parameter->id);
+        }
     }
+    const auto& banks = restored->at (6).vst3BankParameters;
+    REQUIRE (banks[0]);
+    CHECK (banks[0]->classReference == "AB12");
+    CHECK (banks[0]->id == 100001u);
+    CHECK_FALSE (banks[1]);
+    REQUIRE (banks[2]);
+    CHECK (banks[2]->classReference == "EF56");
+    CHECK (banks[2]->id == 100005u);
 }
 
 // The manual says every target in the list can be bound. One that import drops
@@ -147,7 +171,7 @@ TEST_CASE ("MIDI bindings import separates a broken preset from an empty one",
         // Same keys can mean something else in a later format, so a file that
         // does not name this one is refused rather than half-read.
         CHECK_FALSE (deserializeBindingsPreset (
-            R"({"format_version": 2, "bindings": []})").has_value());
+            R"({"format_version": 3, "bindings": []})").has_value());
         CHECK_FALSE (deserializeBindingsPreset (
             R"({"format_version": "1", "bindings": []})").has_value());
         CHECK_FALSE (deserializeBindingsPreset (R"({"bindings": []})").has_value());
