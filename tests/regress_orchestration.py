@@ -40,7 +40,8 @@ with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
     runner_tmp.mkdir()
     locks = root / "locks"
     child_environment = dict(os.environ, DUSK_REGRESS_RECORD_FILE=str(root / "results.tsv"),
-                             TMPDIR=str(runner_tmp), DUSK_REGRESS_LOCK_DIR=str(locks))
+                             TMPDIR=str(runner_tmp), DUSK_REGRESS_LOCK_DIR=str(locks),
+                             DUSK_REGRESS_SERIAL_LOCAL="0")
     sandbox_harness = r'''
 set -euo pipefail
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/common.sh"
