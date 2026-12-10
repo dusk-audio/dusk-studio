@@ -33,7 +33,10 @@
 #include <utility>
 #include <vector>
 
-#if defined (__linux__)
+#if defined (_WIN32)
+ #include <aclapi.h>
+ #include <sddl.h>
+#elif defined (__linux__)
  #include <dlfcn.h>
  #include <sys/xattr.h>
  #include <unistd.h>
@@ -3249,7 +3252,55 @@ std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext
     const auto original = dusk::fs::loadFileAsString (out);
     if (original.empty()) return ScenarioResult::fail ("could not read the previous master");
 
-   #if defined (__linux__)
+   #if defined (_WIN32)
+    PSECURITY_DESCRIPTOR aclFixture = nullptr;
+    if (! ConvertStringSecurityDescriptorToSecurityDescriptorW (L"D:P(A;;FA;;;OW)(A;;FA;;;SY)S:(ML;;NW;;;LW)", SDDL_REVISION_1,
+                                                                &aclFixture, nullptr))
+        return ScenarioResult::fail ("could not construct the previous master's protected ACL");
+    const std::unique_ptr<void, decltype (&LocalFree)> aclOwner (aclFixture, &LocalFree);
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl = nullptr;
+    if (! GetSecurityDescriptorDacl (aclFixture, &present, &dacl, &defaulted) || ! present || dacl == nullptr)
+        return ScenarioResult::fail ("the ACL fixture has no DACL");
+    auto name = out.native();
+    const auto setAcl = SetNamedSecurityInfoW (name.data(), SE_FILE_OBJECT,
+                                              DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                              nullptr, nullptr, dacl, nullptr);
+    if (setAcl != ERROR_SUCCESS && setAcl != ERROR_NOT_SUPPORTED && setAcl != ERROR_INVALID_FUNCTION)
+        return ScenarioResult::fail ("could not set the previous master's protected ACL");
+    if (setAcl == ERROR_SUCCESS)
+    {
+        PACL label = nullptr;
+        if (! GetSecurityDescriptorSacl (aclFixture, &present, &label, &defaulted) || ! present || label == nullptr)
+            return ScenarioResult::fail ("the ACL fixture has no integrity label");
+        const auto setLabel = SetNamedSecurityInfoW (name.data(), SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION,
+                                                    nullptr, nullptr, nullptr, label);
+        if (setLabel != ERROR_SUCCESS && setLabel != ERROR_ACCESS_DENIED && setLabel != ERROR_PRIVILEGE_NOT_HELD
+            && setLabel != ERROR_NOT_SUPPORTED && setLabel != ERROR_INVALID_FUNCTION)
+            return ScenarioResult::fail ("could not set the previous master's integrity label");
+    }
+    const auto readAccess = [] (const std::filesystem::path& path) -> std::optional<std::wstring>
+    {
+        static constexpr SECURITY_INFORMATION fields = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION
+                                                     | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        const auto result = GetNamedSecurityInfoW (path.c_str(), SE_FILE_OBJECT, fields,
+                                                  nullptr, nullptr, nullptr, nullptr, &descriptor);
+        const std::unique_ptr<void, decltype (&LocalFree)> security (descriptor, &LocalFree);
+        if (result != ERROR_SUCCESS) return std::nullopt;
+        LPWSTR sddl = nullptr;
+        if (! ConvertSecurityDescriptorToStringSecurityDescriptorW (descriptor, SDDL_REVISION_1,
+                                                                    fields | SACL_SECURITY_INFORMATION, &sddl, nullptr))
+            return std::nullopt;
+        const std::unique_ptr<wchar_t, decltype (&LocalFree)> text (sddl, &LocalFree);
+        return std::wstring (text.get());
+    };
+    const auto originalAccess = readAccess (out);
+    if (setAcl == ERROR_SUCCESS && ! originalAccess)
+        return ScenarioResult::fail ("could not read the previous master's owner and protected ACL");
+    const auto accessPreserved = [out, readAccess, originalAccess]
+    { return ! originalAccess || readAccess (out) == originalAccess; };
+   #elif defined (__linux__)
     static constexpr const char* aclName = "system.posix_acl_access";
     // Use a mapped UID so the named ACL also works inside developer sandboxes.
     std::array<std::uint8_t, 44> originalAcl {{

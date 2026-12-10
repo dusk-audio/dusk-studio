@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <system_error>
 #include <vector>
@@ -18,7 +20,10 @@
 #include "audiofile/ThreadedFileWriter.h"
 #include "audiofile/WriterDrainPool.h"
 
-#if defined (__linux__)
+#if defined (_WIN32)
+ #include <aclapi.h>
+ #include <sddl.h>
+#elif defined (__linux__)
  #include <sys/xattr.h>
 #elif defined (__APPLE__)
  #include <copyfile.h>
@@ -97,21 +102,112 @@ std::error_code replacementAccess (const std::filesystem::path& path)
     return {};
 }
 
+#if defined (_WIN32)
+constexpr SECURITY_INFORMATION kFileAccessFields = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION
+                                                 | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+
+struct WindowsFileAccess
+{
+    std::unique_ptr<void, decltype (&LocalFree)> descriptor { nullptr, &LocalFree };
+    PSID owner = nullptr, group = nullptr;
+    PACL acl = nullptr, label = nullptr;
+    BOOL aclPresent = FALSE;
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+
+    DWORD read (const std::filesystem::path& path)
+    {
+        PSECURITY_DESCRIPTOR nativeDescriptor = nullptr;
+        const auto result = GetNamedSecurityInfoW (path.c_str(), SE_FILE_OBJECT, kFileAccessFields,
+                                                  &owner, &group, &acl, &label, &nativeDescriptor);
+        descriptor.reset (nativeDescriptor);
+        if (result != ERROR_SUCCESS) return result;
+        DWORD revision = 0;
+        BOOL defaulted = FALSE;
+        if (! GetSecurityDescriptorControl (descriptor.get(), &control, &revision)
+            || ! GetSecurityDescriptorDacl (descriptor.get(), &aclPresent, &acl, &defaulted))
+            return GetLastError();
+        return ERROR_SUCCESS;
+    }
+};
+
+bool sameFileSid (PSID a, PSID b)
+{
+    return a == b || (a != nullptr && b != nullptr && EqualSid (a, b));
+}
+
+bool sameFileAcl (PACL a, PACL b)
+{
+    if (a == b) return true;
+    if (a == nullptr || b == nullptr || a->AceCount != b->AceCount) return false;
+    for (DWORD i = 0; i < a->AceCount; ++i)
+    {
+        void* first = nullptr;
+        void* second = nullptr;
+        if (! GetAce (a, i, &first) || ! GetAce (b, i, &second)) return false;
+        const auto size = static_cast<const ACE_HEADER*> (first)->AceSize;
+        if (size != static_cast<const ACE_HEADER*> (second)->AceSize || std::memcmp (first, second, size) != 0)
+            return false;
+    }
+    return true;
+}
+
+bool sameFileDacl (const WindowsFileAccess& a, const WindowsFileAccess& b)
+{
+    return a.aclPresent == b.aclPresent && ((a.control ^ b.control) & SE_DACL_PROTECTED) == 0
+        && sameFileAcl (a.acl, b.acl);
+}
+
+std::error_code createPrivateMasterFile (const std::filesystem::path& path)
+{
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (! ConvertStringSecurityDescriptorToSecurityDescriptorW (L"D:P(A;;FA;;;OW)(A;;FA;;;SY)", SDDL_REVISION_1,
+                                                                &descriptor, nullptr))
+        return { static_cast<int> (GetLastError()), std::system_category() };
+    const std::unique_ptr<void, decltype (&LocalFree)> cleanup (descriptor, &LocalFree);
+    SECURITY_ATTRIBUTES access { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
+    const auto handle = CreateFileW (path.c_str(), GENERIC_WRITE, 0, &access, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return { static_cast<int> (GetLastError()), std::system_category() };
+    CloseHandle (handle);
+    return {};
+}
+#endif
+
 std::error_code copyAccessPermissions (const std::filesystem::path& source,
                                        const std::filesystem::path& temporary)
 {
    #if defined (_WIN32)
-    const auto securityError = [] { return std::error_code (static_cast<int> (GetLastError()), std::system_category()); };
-    static constexpr SECURITY_INFORMATION fields = DACL_SECURITY_INFORMATION;
-    DWORD size = 0;
-    GetFileSecurityW (source.c_str(), fields, nullptr, 0, &size);
-    const auto queryError = GetLastError();
-    if (queryError == ERROR_NOT_SUPPORTED || queryError == ERROR_INVALID_FUNCTION) return {};
-    if (queryError != ERROR_INSUFFICIENT_BUFFER || size == 0) return securityError();
-    std::vector<std::uint8_t> descriptor (size);
-    if (! GetFileSecurityW (source.c_str(), fields, descriptor.data(), size, &size)
-        || ! SetFileSecurityW (temporary.c_str(), fields, descriptor.data()))
-        return securityError();
+    WindowsFileAccess original;
+    auto status = original.read (source);
+    if (status == ERROR_NOT_SUPPORTED || status == ERROR_INVALID_FUNCTION) return {};
+    if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
+    WindowsFileAccess staged;
+    status = staged.read (temporary);
+    if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
+
+    SECURITY_INFORMATION changes = 0;
+    if (! sameFileDacl (original, staged))
+    {
+        const auto inheritance = (original.control & SE_DACL_PROTECTED) != 0 ? PROTECTED_DACL_SECURITY_INFORMATION
+                                                                             : UNPROTECTED_DACL_SECURITY_INFORMATION;
+        changes |= DACL_SECURITY_INFORMATION | inheritance;
+    }
+    if (! sameFileSid (original.owner, staged.owner)) changes |= OWNER_SECURITY_INFORMATION;
+    if (! sameFileSid (original.group, staged.group)) changes |= GROUP_SECURITY_INFORMATION;
+    if (! sameFileAcl (original.label, staged.label)) changes |= LABEL_SECURITY_INFORMATION;
+    if (changes == 0) return {};
+    auto stagingName = temporary.native();
+    status = SetNamedSecurityInfoW (stagingName.data(), SE_FILE_OBJECT, changes,
+                                    original.owner, original.group, original.acl, original.label);
+    if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
+
+    WindowsFileAccess applied;
+    status = applied.read (temporary);
+    if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
+    // Automatic inheritance on the staging directory can alter the applied ACL.
+    if (! sameFileSid (original.owner, applied.owner) || ! sameFileSid (original.group, applied.group)
+        || ! sameFileDacl (original, applied) || ! sameFileAcl (original.label, applied.label))
+        return std::make_error_code (std::errc::permission_denied);
    #else
     struct stat existing {}, staged {};
     if (::stat (source.c_str(), &existing) != 0 || ::stat (temporary.c_str(), &staged) != 0)
@@ -338,20 +434,11 @@ BounceEngine::makeStagedMasterWriter (const std::filesystem::path& path, std::st
     staged.file = staged.folder / path.filename();
     const auto temporary = dusk::fs::nativeIOPath (staged.file);
    #if defined (_WIN32)
-    // The staging directory inherits its parent's access on Windows. Protect an
-    // empty file with the destination's DACL before any rendered samples reach it.
+    // Inherited access could let someone keep a read handle after the DACL changes.
     if (staged.previous.existed)
     {
-        const auto handle = CreateFileW (temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                                         FILE_ATTRIBUTE_NORMAL, nullptr);
-        std::error_code error;
-        if (handle == INVALID_HANDLE_VALUE)
-            error = { static_cast<int> (GetLastError()), std::system_category() };
-        else
-        {
-            CloseHandle (handle);
-            error = copyAccessPermissions (nativeDestination, temporary);
-        }
+        auto error = createPrivateMasterFile (temporary);
+        if (! error) error = copyAccessPermissions (nativeDestination, temporary);
         if (error)
         {
             errOut = "Could not protect the temporary master: " + error.message();
