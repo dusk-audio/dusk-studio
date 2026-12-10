@@ -242,6 +242,10 @@ public:
                 int wavBitDepth = 24,
                 bool realtimeCapture = false);
 
+    bool startMasterExport (const std::filesystem::path& outputPath,
+                            double sampleRate, int blockSize, double tailSeconds,
+                            Format format, int mp3BitrateKbps, int wavBitDepth);
+
     void cancel() noexcept { cancelRequested.store (true, std::memory_order_relaxed); }
 
     // Synchronous single-track FREEZE render (message thread; transport must be
@@ -276,8 +280,8 @@ public:
     }
     std::int64_t  getRenderedSamples() const noexcept { return renderedSamples.load (std::memory_order_relaxed); }
 
-    // Called by start() on its own thread once it has taken the request, before
-    // the worker opens any output file. Not called when start() returns false.
+    // Runs on the caller's thread after the request passes validation and
+    // before the worker opens any output file.
     std::function<void()>                  onAccepted;
 
     // Called on the worker thread. Use dusk::callAsync for UI.
@@ -323,6 +327,7 @@ private:
     const int    renderOversamplingFactor;
 
     juce::File   outputFile;
+    std::filesystem::path masterExportPath;
     std::filesystem::path freezeOutput;
     // Mode::Stems: what collectStemTargets found when start() ran on the
     // message thread, before the worker exists. The worker only reads it.
@@ -347,16 +352,18 @@ private:
     std::string lastError;
     juce::CriticalSection lastErrorLock;
 
+    void setStartError (const char* message);
+    bool prepareRender (double sampleRate, int blockSize, double tailSeconds, Mode mode,
+                        Format format, int mp3BitrateKbps, int wavBitDepth, bool realtimeCapture);
+    bool launchRender();
     std::int64_t computeBounceLength (double sampleRate, double tail) const;
 
-    // Create the WAV (libsndfile) or MP3 (libmp3lame) write sink for the chosen
-    // format, opening + truncating outFile itself. On failure returns null,
-    // names the file and the reason in errOut, and deletes the file only if
-    // this call created or truncated it; a target it could not open is left
-    // exactly as it was.
     struct StagedMasterExport;
     std::unique_ptr<dusk::audio::IFileWriteSink>
-        makeWriter (const juce::File& outFile, std::string& errOut, StagedMasterExport* staged = nullptr) const;
+        makeStagedMasterWriter (const std::filesystem::path& path, std::string& errOut,
+                                StagedMasterExport& staged) const;
+
+    // A failed sink open cleans up a path this call created or truncated.
     std::unique_ptr<dusk::audio::IFileWriteSink>
         makeWriter (const std::filesystem::path& path, std::string& errOut) const;
 

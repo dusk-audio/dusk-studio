@@ -194,8 +194,12 @@ std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const std::filesys
         raw->error = std::move (error);
         raw->finished.store (true, std::memory_order_release);
     };
-    if (! run->bounce->start (sessionFile (out), render.sampleRate, 1024, render.tailSeconds,
-                              render.mode, render.format, 320, render.wavBitDepth))
+    const bool started = render.mode == BounceEngine::Mode::MasteringChain
+        ? run->bounce->startMasterExport (out, render.sampleRate, 1024, render.tailSeconds,
+                                         render.format, 320, render.wavBitDepth)
+        : run->bounce->start (sessionFile (out), render.sampleRate, 1024, render.tailSeconds,
+                              render.mode, render.format, 320, render.wavBitDepth);
+    if (! started)
     {
         ctx.complete (ScenarioResult::fail ("the bounce refused to start: "
                                             + run->bounce->getLastError()));

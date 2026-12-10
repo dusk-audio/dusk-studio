@@ -242,26 +242,29 @@ bool BounceEngine::processOfflineBlock (
     return false;
 }
 
-std::unique_ptr<dusk::audio::IFileWriteSink>
-BounceEngine::makeWriter (const juce::File& outFile, std::string& errOut, StagedMasterExport* staged) const
+static std::filesystem::path bounceOutputPath (const juce::File& outFile)
 {
 #if defined (_WIN32)
-    const auto path = std::filesystem::path (outFile.getFullPathName().toWideCharPointer());
+    return std::filesystem::path (outFile.getFullPathName().toWideCharPointer());
 #else
-    const auto path = std::filesystem::u8path (outFile.getFullPathName().toStdString());
+    return std::filesystem::u8path (outFile.getFullPathName().toStdString());
 #endif
-    if (staged == nullptr) return makeWriter (path, errOut);
+}
 
-    staged->destination = path;
+std::unique_ptr<dusk::audio::IFileWriteSink>
+BounceEngine::makeStagedMasterWriter (const std::filesystem::path& path, std::string& errOut,
+                                     StagedMasterExport& staged) const
+{
+    staged.destination = path;
     auto nativeDestination = dusk::fs::nativeIOPath (path);
-    staged->previous = snapshotOf (nativeDestination);
-    if (staged->previous.existed)
+    staged.previous = snapshotOf (nativeDestination);
+    if (staged.previous.existed)
     {
         std::error_code error;
-        staged->destination = std::filesystem::canonical (nativeDestination, error);
+        staged.destination = std::filesystem::canonical (nativeDestination, error);
         if (! error)
         {
-            nativeDestination = dusk::fs::nativeIOPath (staged->destination);
+            nativeDestination = dusk::fs::nativeIOPath (staged.destination);
             error = replacementAccess (nativeDestination);
         }
         if (error)
@@ -270,14 +273,14 @@ BounceEngine::makeWriter (const juce::File& outFile, std::string& errOut, Staged
             return nullptr;
         }
     }
-    staged->folder = dusk::fs::createUniqueTempDirectory (".dusk-master-", staged->destination.parent_path());
-    if (staged->folder.empty())
+    staged.folder = dusk::fs::createUniqueTempDirectory (".dusk-master-", staged.destination.parent_path());
+    if (staged.folder.empty())
     {
         errOut = "Could not create a temporary render beside " + path.filename().u8string();
         return nullptr;
     }
-    staged->file = staged->folder / path.filename();
-    return makeWriter (dusk::fs::nativeIOPath (staged->file), errOut);
+    staged.file = staged.folder / path.filename();
+    return makeWriter (dusk::fs::nativeIOPath (staged.file), errOut);
 }
 
 std::unique_ptr<dusk::audio::IFileWriteSink>
@@ -351,13 +354,50 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
                             Mode mode, Format format, int mp3BitrateKbps,
                             int wavBitDepth, bool realtimeCapture)
 {
+    if (mode == Mode::MasteringChain)
+        return startMasterExport (bounceOutputPath (outFile), sr, bs, tail, format, mp3BitrateKbps, wavBitDepth);
+    if (! prepareRender (sr, bs, tail, mode, format, mp3BitrateKbps, wavBitDepth, realtimeCapture))
+        return false;
+    outputFile = outFile;
+    if (mode == Mode::Stems)
+    {
+        stemTargets = collectStemTargets (session, outputFile);
+        if (stemTargets.empty())
+        {
+            setStartError ("No tracks with content or armed for recording");
+            return false;
+        }
+    }
+    return launchRender();
+}
+
+bool BounceEngine::startMasterExport (const std::filesystem::path& outFile, double sr, int bs, double tail,
+                                      Format format, int mp3BitrateKbps, int wavBitDepth)
+{
+    if (! prepareRender (sr, bs, tail, Mode::MasteringChain, format, mp3BitrateKbps, wavBitDepth, false))
+        return false;
+    std::error_code error;
+    auto path = outFile.is_absolute() ? outFile : dusk::fs::absolutePathForInspection (outFile, error);
+    if (error)
+    {
+        setStartError ("Could not resolve the master export destination");
+        return false;
+    }
+    masterExportPath = std::move (path);
+    return launchRender();
+}
+
+void BounceEngine::setStartError (const char* message)
+{
+    const juce::ScopedLock lock (lastErrorLock);
+    lastError = message;
+}
+
+bool BounceEngine::prepareRender (double sr, int bs, double tail, Mode mode, Format format,
+                                  int mp3BitrateKbps, int wavBitDepth, bool realtimeCapture)
+{
     if (rendering.load (std::memory_order_acquire)) return false;
 
-    const auto setStartError = [this] (const char* message)
-    {
-        const juce::ScopedLock lock (lastErrorLock);
-        lastError = message;
-    };
    #if DUSKSTUDIO_HAS_MULTISAMPLE
     if (engine.hasPendingMultisampleLoads())
     {
@@ -371,8 +411,7 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
     // default-initialised (-1 / 0) freeze render.
     if (mode == Mode::FreezeTrack)
     {
-        const juce::ScopedLock lock (lastErrorLock);
-        lastError = "FreezeTrack render must go through startFreeze()";
+        setStartError ("FreezeTrack render must go through startFreeze()");
         return false;
     }
 
@@ -385,13 +424,11 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
         sr = 0.0;
         if (! engine.getTransport().isStopped())
         {
-            const juce::ScopedLock lock (lastErrorLock);
-            lastError = "Stop the transport before a realtime bounce";
+            setStartError ("Stop the transport before a realtime bounce");
             return false;
         }
     }
 
-    outputFile  = outFile;
     renderSampleRate = (sr > 0.0) ? sr : engine.getTimelineSampleRate();
     renderBlockSize = std::max (64, bs);
     renderMode      = mode;
@@ -429,20 +466,13 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
         if (totalSamples <= 0) return false;  // no file loaded
     }
 
-    // Pre-compute the stem-file count so the UI's "N stems" label has its
-    // total available immediately (otherwise the dialog flashes 0 until
-    // the worker thread enters its loop).
     stemTargets.clear();
-    if (renderMode == Mode::Stems)
-    {
-        stemTargets = collectStemTargets (session, outputFile);
-        if (stemTargets.empty())
-        {
-            const juce::ScopedLock lock (lastErrorLock);
-            lastError = "No tracks with content or armed for recording";
-            return false;
-        }
-    }
+    return true;
+}
+
+bool BounceEngine::launchRender()
+{
+    // The progress view reads the stem count before the worker starts.
     totalStemsToRender.store ((int) stemTargets.size(), std::memory_order_relaxed);
 
     if (onAccepted) onAccepted();
@@ -521,7 +551,8 @@ void BounceEngine::run()
     std::string writerErr;
     const bool exportingMaster = renderMode == Mode::MasteringChain;
     StagedMasterExport staged;
-    auto writer = makeWriter (outputFile, writerErr, exportingMaster ? &staged : nullptr);
+    auto writer = exportingMaster ? makeStagedMasterWriter (masterExportPath, writerErr, staged)
+                                  : makeWriter (bounceOutputPath (outputFile), writerErr);
     if (writer == nullptr)
     {
         staged.discard();
@@ -848,7 +879,7 @@ bool BounceEngine::runStemsMode()
     for (const auto& tgt : targets)
     {
         std::string writerErr;
-        auto writer = makeWriter (tgt.file, writerErr);
+        auto writer = makeWriter (bounceOutputPath (tgt.file), writerErr);
         if (writer == nullptr)
         {
             {
@@ -1055,7 +1086,7 @@ bool BounceEngine::runRealtimeMode()
     for (const auto& f : files)
     {
         std::string writerErr;
-        auto writer = makeWriter (f.file, writerErr);
+        auto writer = makeWriter (bounceOutputPath (f.file), writerErr);
         if (writer == nullptr)
         {
             {

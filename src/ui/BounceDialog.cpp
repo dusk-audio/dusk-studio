@@ -120,8 +120,11 @@ BounceDialog::BounceDialog (AudioEngine& e,
     // atomics and updates the bar / status. This dodges all the lifetime
     // complexity of marshalling callbacks back to a Component that might be
     // closing.
-    if (! bounceEngine->start (outputFile, sampleRate, 1024, 5.0,
-                                renderMode, format, mp3BitrateKbps, bitDepth, realtime))
+    const bool started = renderMode == BounceEngine::Mode::MasteringChain
+        ? bounceEngine->startMasterExport (f, sampleRate, 1024, 5.0, format, mp3BitrateKbps, bitDepth)
+        : bounceEngine->start (outputFile, sampleRate, 1024, 5.0,
+                               renderMode, format, mp3BitrateKbps, bitDepth, realtime);
+    if (! started)
     {
         finished = true;
         succeeded = false;
