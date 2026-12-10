@@ -349,6 +349,12 @@ sleep 5
             f'    echo $$ >"{logs_root}/{runner}.sleeping"\n'
             '    wait "$child"\n'
             'fi\n'
+            'if [[ "${REGRESS_TEST_LOCAL_ORDER:-0}" == 1 ]]; then\n'
+            + ({
+                "linux": f'    sleep 0.2\n    touch "{logs_root}/linux.finished"\n',
+                "windows-source": f'    [[ -e "{logs_root}/linux.finished" ]] || exit 17\n',
+            }.get(runner, '    :\n')) +
+            'fi\n'
             f'[[ -z "${{DUSK_REGRESS_RECORD_FILE:-}}" ]] || printf "{platform}\\t%s\\tstub\\t0\\t\\n" "$status" >>"$DUSK_REGRESS_RECORD_FILE"\n'
             '[[ "$status" == PASS ]]\n'
         )
@@ -418,6 +424,10 @@ sleep 5
         assert log_dir.is_dir() and (log_dir / "mac.log").is_file(), "a failing prepush lost its logs"
         assert str(log_dir) in verdict, result.stdout
         assert not clean_trace.exists(), "prepush without --clean cleaned the hosts"
+
+        result, log_dir = prepush_logs(DUSK_REGRESS_SERIAL_LOCAL="1", REGRESS_TEST_LOCAL_ORDER="1")
+        assert result.returncode == 0, ("Windows began before the Linux leg finished", result.stdout)
+        assert "regress prepush: OK" in result.stdout and not log_dir.exists(), result.stdout
     finally:
         owner_lock.close()
     assert owned.is_dir()

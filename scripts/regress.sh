@@ -15,7 +15,7 @@
 #   scripts/regress.sh all --msi <path>
 #   scripts/regress.sh all --release-run <id>
 #   scripts/regress.sh windows-source        build + ctest HEAD in the win11 guest
-#   scripts/regress.sh prepush               linux, mac and windows source legs, at once
+#   scripts/regress.sh prepush               linux, mac and windows source legs
 #   scripts/regress.sh prepush --clean       the same, then what it leaves on the hosts goes
 #   scripts/regress.sh clean all             remove what runs left on the mac and windows hosts
 #
@@ -112,7 +112,8 @@ usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [option
            stops.
 
   prepush  before asking for a push: the linux, mac and windows-source legs
-           at the same time (they run on three machines), then one table.
+           and one result table. DUSK_REGRESS_SERIAL_LOCAL=1 runs Linux
+           before the Windows VM while mac runs on the separate build node.
            GUI scenarios are enabled by default on Linux.
            The linux options above go to linux and --host to mac; package
            options, the windows package options among them, are refused,
@@ -407,7 +408,7 @@ if [[ "$TARGET" == prepush ]]; then
         | while IFS= read -r -d '' stale; do
             flock -n "${stale}/.lock" rm -rf -- "$stale" || true
         done || true
-    # In parallel the three outputs would interleave, so each goes to a log that
+    # The outputs would interleave, so each goes to a log that
     # outlives the run unless it ends OK; run_platform's rc is lost in the
     # background, but a failing runner always leaves a FAIL row, which the check
     # below reads.
@@ -443,9 +444,15 @@ if [[ "$TARGET" == prepush ]]; then
     trap stop_runners INT TERM
     set -m
     run_platform linux linux ${LINUX_ARGS[@]+"${LINUX_ARGS[@]}"} >"${LOG_DIR}/linux.log" 2>&1 &
+    linux_pid=$!
     run_platform mac mac ${MAC_ARGS[@]+"${MAC_ARGS[@]}"} >"${LOG_DIR}/mac.log" 2>&1 &
+    if [[ "${DUSK_REGRESS_SERIAL_LOCAL:-0}" == 1 ]]; then
+        echo "prepush: linux then windows, mac in parallel; logs in ${LOG_DIR}"
+        wait "$linux_pid"
+    else
+        echo "prepush: linux, mac and windows running; logs in ${LOG_DIR}"
+    fi
     run_platform windows windows-source >"${LOG_DIR}/windows.log" 2>&1 &
-    echo "prepush: linux, mac and windows running; logs in ${LOG_DIR}"
     wait
     set +m
     trap - INT TERM

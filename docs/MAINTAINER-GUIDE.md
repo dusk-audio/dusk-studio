@@ -605,9 +605,10 @@ scripts/regress.sh clean all             # remove what runs left on the Air and 
 source legs (build, tests, `ctest-runner-limits`, JUCE gate, self-test,
 headless scenarios, and on Linux the GUI scenarios, seeded GUI checks and manual
 figure capture) and the Windows source leg (MSVC build of CI's targets, the Mesa
-check, ctest; see "Windows
-source" below) run at the same time, one here, one on the Air and one in the
-`win11` guest, and one table ends the run. GUI scenarios are enabled by default
+check, ctest, and the Windows source details below) report in one table.
+On the Linux workstation, set `DUSK_REGRESS_SERIAL_LOCAL=1` so the Linux leg
+finishes before the `win11` guest starts. The Air runs its leg in parallel.
+GUI scenarios are enabled by default
 for `prepush`; a standalone Linux run needs `--gui-scenarios`.
 Each platform's output goes to `linux.log`, `mac.log` and `windows.log` in a
 `dusk-prepush.*` directory under `$TMPDIR`, each log opening and closing with a
@@ -642,7 +643,7 @@ DUSK_REGRESS_MAC_DAF=dusk-validation-deps/DAF \
 DUSK_REGRESS_MAC_CONFIGURE=dusk-validation-configure.sh \
 DUSK_REGRESS_MAC_BUILD_DIR=build-prepush \
 DUSK_REGRESS_MAC_TEST_BUILD_DIR=build-prepush-tests \
-TMPDIR="$HOME/dusk-scratch/tmp" scripts/regress.sh prepush
+DUSK_REGRESS_SERIAL_LOCAL=1 TMPDIR="$HOME/dusk-scratch/tmp" scripts/regress.sh prepush
 ```
 
 On the Linux dev box, every regress run uses the one folder
