@@ -2,6 +2,7 @@
 #include "../RecordingMidiBackend.h"
 #include "MidiProbeHarness.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -34,27 +35,60 @@ std::optional<ScenarioResult> runAuditionOutput (ScenarioContext& ctx)
         engine.releaseAuditions();
         track.midiOutputIndex.store (-1);
     });
-    const auto deliveredBefore = engine.auditionMessagesDelivered();
-    const auto hotplugBefore = engine.midiHotplugNoticesForScenario();
-    const bool settledBefore = engine.midiHotplugSettledForScenario();
-    ctx.cleanup ([&ctx, &engine, recorder, deliveredBefore, hotplugBefore, settledBefore]
+    struct Trace
     {
-        std::string seen;
-        for (const auto& message : recorder->captured())
-            seen += " " + std::to_string (message.port) + ":" + std::to_string (message.bytes[0]) + "/"
-                  + std::to_string (message.bytes[1]) + "/" + std::to_string (message.bytes[2]);
-        ctx.note ("the output recorded " + std::to_string (recorder->count()) + " messages" + seen
-                  + "; the callback took in " + std::to_string (engine.auditionMessagesDelivered() - deliveredBefore)
-                  + " audition messages; MIDI topology notices " + std::to_string (hotplugBefore)
-                  + " to " + std::to_string (engine.midiHotplugNoticesForScenario())
-                  + ", settled " + std::to_string (settledBefore)
-                  + " to " + std::to_string (engine.midiHotplugSettledForScenario()));
-    });
+        AudioEngine::MidiRoutingTrace routing;
+        std::uint64_t delivered;
+        std::size_t recorded;
+        int outputIndex, notices;
+        bool held, settled, dropped;
+    };
+    const auto snapshot = [&engine, &track, recorder]() -> Trace
+    {
+        return { engine.midiRoutingTraceForScenario (-1, 0, 1), engine.auditionMessagesDelivered(),
+                 recorder->count(), track.midiOutputIndex.load (std::memory_order_relaxed),
+                 engine.midiHotplugNoticesForScenario(), engine.isAuditionHeld (0, 3, 60),
+                 engine.midiHotplugSettledForScenario(), recorder->hasDropped() };
+    };
     const auto before = track.midiRegions.edits();
+    const auto baseline = snapshot();
     ctx.expect (engine.auditionNoteOn (0, 3, 60, 100), "the audition onset was rejected");
     ctx.pump (1);
+    const auto afterOnset = snapshot();
     engine.auditionNoteOff (0, 3, 60);
-    ctx.pump (3);
+    ctx.pump (1);
+    const auto afterRelease = snapshot();
+    ctx.pump (2);
+    ctx.cleanup ([&ctx, recorder, snapshot, baseline, afterOnset, afterRelease]
+    {
+        const auto report = [&ctx, &baseline] (std::string phase, const Trace& trace)
+        {
+            const auto& queue = trace.routing.output;
+            ctx.note (std::move (phase) + " held=" + std::to_string (trace.held)
+                      + " delivered=" + std::to_string (trace.delivered - baseline.delivered)
+                      + " trackEvents=" + std::to_string (trace.routing.trackEvents)
+                      + " gatedBlocks=" + std::to_string (trace.routing.gatedBlocks - baseline.routing.gatedBlocks)
+                      + " route=" + std::to_string (trace.outputIndex)
+                      + " queue(published/retired/generation/open)=" + std::to_string (queue.published)
+                      + "/" + std::to_string (queue.retired) + "/" + std::to_string (queue.generation)
+                      + "/" + std::to_string (queue.portOpen)
+                      + " recorder(count/dropped)=" + std::to_string (trace.recorded)
+                      + "/" + std::to_string (trace.dropped)
+                      + " topology(notices/settled)=" + std::to_string (trace.notices)
+                      + "/" + std::to_string (trace.settled));
+        };
+        report ("Before onset", baseline);
+        report ("After onset", afterOnset);
+        report ("After release", afterRelease);
+        report ("Before cleanup", snapshot());
+
+        const auto messages = recorder->captured();
+        std::string seen;
+        for (const auto& message : messages)
+            seen += " " + std::to_string (message.port) + ":" + std::to_string (message.bytes[0]) + "/"
+                  + std::to_string (message.bytes[1]) + "/" + std::to_string (message.bytes[2]);
+        ctx.note ("Recorded " + std::to_string (messages.size()) + " messages" + seen);
+    });
     auto drain = std::make_shared<std::pair<std::size_t, int>> (0, 0);
     ctx.waitUntil ([recorder, drain]
         {
