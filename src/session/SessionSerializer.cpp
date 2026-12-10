@@ -3673,8 +3673,8 @@ bool mediaMatches (const std::filesystem::path& source, const std::filesystem::p
     return false;
 }
 
-bool copySessionMedia (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& source,
-                       const std::filesystem::path& target)
+bool copySessionFile (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& source,
+                      const std::filesystem::path& target)
 {
     namespace stdfs = std::filesystem;
     const auto input = dusk::fs::nativeIOPath (source);
@@ -3725,11 +3725,10 @@ bool copyFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
             if (ec) return copyFailed (res, source, target.parent_path());
             continue;
         }
-        stdfs::create_directories (dusk::fs::nativeIOPath (target.parent_path()), ec);
-        if (ec || ! stdfs::copy_file (dusk::fs::nativeIOPath (source), dusk::fs::nativeIOPath (target), ec))
-            return copyFailed (res, source, target.parent_path());
-        res.copiedFiles.push_back (target);
-        if (copied != nullptr) copied->push_back ({ source, target });
+        const auto copiedCount = res.copiedFiles.size();
+        if (! copySessionFile (res, source, target)) return false;
+        if (copied != nullptr && res.copiedFiles.size() != copiedCount)
+            copied->push_back ({ source, target });
     }
     return true;
 }
@@ -3885,7 +3884,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         const auto source = oldPath / relative;
         const auto target = newPath / relative;
         noteMissingDirs (target.parent_path());
-        if (! copySessionMedia (res, source, target))
+        if (! copySessionFile (res, source, target))
         {
             discardConsolidatedFiles (res);
             res.ok = false;
@@ -3959,7 +3958,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     {
         if (plannedTargets.count (target) == 0) continue;
         noteMissingDirs (target.parent_path());
-        if (! copySessionMedia (res, srcPath, target))
+        if (! copySessionFile (res, srcPath, target))
         {
             discardConsolidatedFiles (res);
             res.ok = false;

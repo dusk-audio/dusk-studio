@@ -16,6 +16,11 @@
 #include <system_error>
 #include <vector>
 
+#if defined (__linux__)
+ #include <csignal>
+ #include <sys/resource.h>
+#endif
+
 using namespace duskstudio;
 
 namespace
@@ -718,6 +723,40 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         CHECK_FALSE (std::filesystem::exists (destination / relativeTake.parent_path()));
         CHECK_FALSE (std::filesystem::exists (destination / "backups"));
     }
+
+   #if defined (__linux__)
+    SECTION ("a partial backup copy is never published")
+    {
+        const auto source = pathOf (dirA) / backups.back();
+        const auto contents = "{\"padding\":\"" + std::string (8192, 'x') + "\"}";
+        REQUIRE (dusk::fs::writeStringToFile (source, contents));
+        rlimit before {};
+        REQUIRE (::getrlimit (RLIMIT_FSIZE, &before) == 0);
+        static constexpr rlim_t cap = 1024;
+        if (before.rlim_max < cap) SKIP ("the file size hard limit is already below the copy limit");
+        SessionSerializer::ConsolidationResult res;
+        {
+            const auto handler = std::signal (SIGXFSZ, SIG_IGN);
+            REQUIRE (handler != SIG_ERR);
+            const struct RestoreLimit
+            {
+                rlimit limit;
+                void (*handler) (int);
+                ~RestoreLimit()
+                {
+                    ::setrlimit (RLIMIT_FSIZE, &limit);
+                    std::signal (SIGXFSZ, handler);
+                }
+            } restore { before, handler };
+            const rlimit reduced { cap, before.rlim_max };
+            REQUIRE (::setrlimit (RLIMIT_FSIZE, &reduced) == 0);
+            res = SessionSerializer::consolidateInto (s, portable);
+        }
+        CHECK_FALSE (res.ok);
+        CHECK_FALSE (std::filesystem::exists (pathOf (portable)));
+        CHECK (dusk::fs::loadFileAsString (source) == contents);
+    }
+   #endif
 
     SECTION ("a copied backup plays its mix and earlier region without the original media")
     {
