@@ -2,13 +2,13 @@
 #include "DeviceManager.h"
 
 #include "../../foundation/Json.h"
+#include "../../foundation/LegacyXmlAttributes.h"
 
 #include <nlohmann/json.hpp>
 
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
-#include <map>
 #include <vector>
 
 namespace duskstudio::device
@@ -55,63 +55,6 @@ ChannelSet parseMaskBase2 (const std::string& t)
     return ChannelSet::fromRaw (v);
 }
 
-void appendUtf8 (std::string& out, long cp)
-{
-    if (cp < 0) return;
-    if (cp <= 0x7F)        out += (char) cp;
-    else if (cp <= 0x7FF)  { out += (char) (0xC0 | (cp >> 6));  out += (char) (0x80 | (cp & 0x3F)); }
-    else if (cp <= 0xFFFF) { out += (char) (0xE0 | (cp >> 12)); out += (char) (0x80 | ((cp >> 6) & 0x3F)); out += (char) (0x80 | (cp & 0x3F)); }
-    else if (cp <= 0x10FFFF)
-    {
-        out += (char) (0xF0 | (cp >> 18));
-        out += (char) (0x80 | ((cp >> 12) & 0x3F));
-        out += (char) (0x80 | ((cp >> 6) & 0x3F));
-        out += (char) (0x80 | (cp & 0x3F));
-    }
-}
-
-bool iequals (const std::string& a, const char* b)
-{
-    size_t i = 0;
-    for (; i < a.size() && b[i] != 0; ++i)
-        if (std::tolower ((unsigned char) a[i]) != std::tolower ((unsigned char) b[i])) return false;
-    return i == a.size() && b[i] == 0;
-}
-
-// Decode the five standard XML entities + decimal/hex numeric references, exactly
-// as JUCE's XmlDocument::readEntity does. Unknown entities and a stray '&' are left
-// verbatim (an unterminated '&' can't be an entity).
-std::string decodeXmlEntities (const std::string& in)
-{
-    std::string out;
-    out.reserve (in.size());
-    for (size_t i = 0; i < in.size(); )
-    {
-        if (in[i] != '&') { out += in[i]; ++i; continue; }
-
-        const size_t semi = in.find (';', i + 1);
-        if (semi == std::string::npos) { out += in[i]; ++i; continue; }
-
-        const std::string ent = in.substr (i + 1, semi - (i + 1));
-        if      (iequals (ent, "amp"))  out += '&';
-        else if (iequals (ent, "quot")) out += '"';
-        else if (iequals (ent, "apos")) out += '\'';
-        else if (iequals (ent, "lt"))   out += '<';
-        else if (iequals (ent, "gt"))   out += '>';
-        else if (! ent.empty() && ent[0] == '#')
-        {
-            const long cp = (ent.size() >= 2 && (ent[1] == 'x' || ent[1] == 'X'))
-                          ? std::strtol (ent.c_str() + 2, nullptr, 16)
-                          : std::strtol (ent.c_str() + 1, nullptr, 10);
-            appendUtf8 (out, cp);
-        }
-        else { out += '&'; out += ent; out += ';'; }   // unknown entity: leave literal
-
-        i = semi + 1;
-    }
-    return out;
-}
-
 std::optional<DeviceStateBlob> parseJson (const std::string& s)
 {
     const auto j = nlohmann::json::parse (s, nullptr, false);
@@ -139,69 +82,11 @@ std::optional<DeviceStateBlob> parseJson (const std::string& s)
     return b;
 }
 
-// Bespoke legacy <DEVICESETUP> reader: skip any <?...?> / <!...> prolog, require
-// the DEVICESETUP element, collect its name="value" attributes (entities decoded)
-// and map them the way JUCE's AudioDeviceManager::initialiseFromXML does. A tag
-// mismatch or a structurally malformed element reads as unparseable (nullopt).
 std::optional<DeviceStateBlob> parseLegacyXml (const std::string& s)
 {
-    const size_t n = s.size();
-    size_t i = 0;
-    std::string tag;
-
-    while (i < n)
-    {
-        while (i < n && s[i] != '<') ++i;
-        if (i >= n) return std::nullopt;
-        ++i;   // past '<'
-
-        if (i < n && s[i] == '?')            // processing instruction (e.g. <?xml?>)
-        {
-            const size_t e = s.find ("?>", i);
-            if (e == std::string::npos) return std::nullopt;
-            i = e + 2; continue;
-        }
-        if (i < n && s[i] == '!')            // comment / doctype
-        {
-            const size_t e = s.find ('>', i);
-            if (e == std::string::npos) return std::nullopt;
-            i = e + 1; continue;
-        }
-
-        const size_t ts = i;
-        while (i < n && ! std::isspace ((unsigned char) s[i]) && s[i] != '>' && s[i] != '/') ++i;
-        tag = s.substr (ts, i - ts);
-        break;
-    }
-    if (tag != "DEVICESETUP") return std::nullopt;
-
-    std::map<std::string, std::string> attrs;
-    while (i < n)
-    {
-        while (i < n && std::isspace ((unsigned char) s[i])) ++i;
-        if (i >= n) return std::nullopt;                 // element never closed
-        if (s[i] == '>' || s[i] == '/') break;           // end of open tag / self-close
-
-        const size_t ns = i;
-        while (i < n && s[i] != '=' && ! std::isspace ((unsigned char) s[i]) && s[i] != '>' && s[i] != '/') ++i;
-        const std::string name = s.substr (ns, i - ns);
-
-        while (i < n && std::isspace ((unsigned char) s[i])) ++i;
-        if (i >= n || s[i] != '=') return std::nullopt;
-        ++i;
-        while (i < n && std::isspace ((unsigned char) s[i])) ++i;
-        if (i >= n || (s[i] != '"' && s[i] != '\'')) return std::nullopt;
-
-        const char quote = s[i++];
-        const size_t vs = i;
-        while (i < n && s[i] != quote) ++i;
-        if (i >= n) return std::nullopt;                 // unterminated attribute value
-        const std::string raw = s.substr (vs, i - vs);
-        ++i;   // past closing quote
-
-        if (! name.empty()) attrs[name] = decodeXmlEntities (raw);
-    }
-
+    const auto root = dusk::legacyxml::readRootAttributes (s, "DEVICESETUP");
+    if (! root) return std::nullopt;
+    const auto& attrs = root->values;
     const auto find = [&attrs] (const char* k) -> const std::string*
     {
         const auto it = attrs.find (k);
