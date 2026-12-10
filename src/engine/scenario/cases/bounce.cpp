@@ -11,6 +11,7 @@
 #include "../../device/IODevice.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../foundation/AutoResetEvent.h"
+#include "../../../foundation/Decibels.h"
 #include "../../../foundation/Fs.h"
 #include "../../../session/Session.h"
 
@@ -96,12 +97,22 @@ struct Rendered
     dusk::audio::FileInfo info;
     std::vector<float> left, right;
 
+    std::pair<float, float> channelPeaks() const
+    {
+        const auto peakOf = [] (const std::vector<float>& samples)
+        {
+            float peak = 0.0f;
+            for (const float sample : samples)
+                peak = std::max (peak, std::abs (sample));
+            return peak;
+        };
+        return { peakOf (left), peakOf (right) };
+    }
+
     float peak() const
     {
-        float p = 0.0f;
-        for (const auto* ch : { &left, &right })
-            for (const float s : *ch) p = std::max (p, std::abs (s));
-        return p;
+        const auto [leftPeak, rightPeak] = channelPeaks();
+        return std::max (leftPeak, rightPeak);
     }
 };
 
@@ -3388,12 +3399,28 @@ std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext
     return std::nullopt;
 }
 
+float setExportTestLimiter (ScenarioContext& ctx)
+{
+    auto& mastering = ctx.session().mastering();
+    ctx.keep (mastering.eqEnabled);
+    ctx.keep (mastering.compEnabled);
+    ctx.keep (mastering.limiterEnabled);
+    ctx.keep (mastering.limiterDriveDb);
+    ctx.keep (mastering.limiterCeilingDb);
+    mastering.eqEnabled.store (false);
+    mastering.compEnabled.store (false);
+    mastering.limiterEnabled.store (true);
+    mastering.limiterDriveDb.store (6.0f);
+    static constexpr float kCeilingDb = -3.0f;
+    mastering.limiterCeilingDb.store (kCeilingDb);
+    return dusk::audio::decibelsToGain (kCeilingDb);
+}
+
 // Export master renders the mastering chain on the loaded mix: the file is
 // captured after the limiter, and the CD preset is 16-bit at 44.1 kHz.
 std::optional<ScenarioResult> exportMasterPostLimiter (ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
-    auto& mastering = ctx.session().mastering();
     const auto source = ctx.tempDir() / "loud.wav";
     if (! writeMono (source, sine (1000.0f, 0.9f, 48000)))
         return ScenarioResult::fail ("could not write the source mix");
@@ -3401,17 +3428,8 @@ std::optional<ScenarioResult> exportMasterPostLimiter (ScenarioContext& ctx)
     auto& player = engine.getMasteringPlayer();
     if (! player.loadFile (source))
         return ScenarioResult::fail ("the mastering player would not load the mix");
-    const bool limiterWas = mastering.limiterEnabled.load (std::memory_order_relaxed);
-    const float driveWas = mastering.limiterDriveDb.load (std::memory_order_relaxed);
-    ctx.cleanup ([&player, &mastering, limiterWas, driveWas]
-    {
-        player.unloadFile();
-        mastering.limiterEnabled.store (limiterWas, std::memory_order_relaxed);
-        mastering.limiterDriveDb.store (driveWas, std::memory_order_relaxed);
-    });
-    mastering.limiterEnabled.store (true, std::memory_order_relaxed);
-    mastering.limiterDriveDb.store (6.0f, std::memory_order_relaxed);
-    const float ceiling = std::pow (10.0f, mastering.limiterCeilingDb.load (std::memory_order_relaxed) / 20.0f);
+    const float ceiling = setExportTestLimiter (ctx);
+    ctx.cleanup ([&player] { player.unloadFile(); });
 
     const auto out = ctx.sessionDir() / "master-cd.wav";
     Render render;
@@ -3424,13 +3442,16 @@ std::optional<ScenarioResult> exportMasterPostLimiter (ScenarioContext& ctx)
         const auto master = readBack (out);
         if (ctx.expect (ok && master.has_value(), "the export failed: " + error))
         {
+            const auto [leftPeak, rightPeak] = master->channelPeaks();
             ctx.note ("rate " + std::to_string (master->info.sampleRate) + ", bits "
-                      + std::to_string (master->info.bitsPerSample) + ", peak "
-                      + std::to_string (master->peak()) + ", ceiling " + std::to_string (ceiling));
+                      + std::to_string (master->info.bitsPerSample) + ", left peak "
+                      + std::to_string (leftPeak) + ", right peak " + std::to_string (rightPeak)
+                      + ", ceiling " + std::to_string (ceiling));
             ctx.expect (std::abs (master->info.sampleRate - 44100.0) < 0.5, "the CD preset is not at 44.1 kHz");
-            ctx.expect (master->info.bitsPerSample == 16, "the CD preset is not 16-bit");
-            ctx.expect (master->peak() > 0.5f, "the export is nearly silent");
-            ctx.expect (master->peak() <= ceiling + 2.0f / 32768.0f,
+            ctx.expect (master->info.bitsPerSample == 16 && ! master->info.isFloat, "the CD preset is not 16-bit PCM");
+            ctx.expect (master->info.numChannels == 2, "the CD export is not stereo");
+            ctx.expect (std::min (leftPeak, rightPeak) > 0.5f, "a CD WAV channel is nearly silent");
+            ctx.expect (std::max (leftPeak, rightPeak) <= ceiling + 2.0f / 32768.0f,
                         "a decoded CD WAV sample exceeded the ceiling plus dither and rounding tolerance");
         }
         ctx.complete (ctx.verdict());
@@ -3668,12 +3689,12 @@ std::optional<ScenarioResult> exportMaster (ScenarioContext& ctx, const std::vec
 // WAV 24-bit keeps the session rate: the preset passes no rate of its own.
 std::optional<ScenarioResult> exportMasterWav24 (ScenarioContext& ctx)
 {
-    auto& mastering = ctx.session().mastering();
-    ctx.keep (mastering.limiterEnabled);
-    ctx.keep (mastering.limiterDriveDb);
-    mastering.limiterEnabled.store (true);
-    mastering.limiterDriveDb.store (6.0f);
-    const float ceiling = std::pow (10.0f, mastering.limiterCeilingDb.load() / 20.0f);
+    static constexpr double kExportRate = 96000.0;
+    auto& engine = ctx.engine();
+    const auto previousRate = engine.getTimelineSampleRate();
+    ctx.cleanup ([&engine, previousRate] { engine.prepareForSelfTest (previousRate, ScenarioContext::kBlockSize); });
+    engine.prepareForSelfTest (kExportRate, ScenarioContext::kBlockSize);
+    const float ceiling = setExportTestLimiter (ctx);
     Render render;
     render.mode = BounceEngine::Mode::MasteringChain;
     render.sampleRate = 0.0;
@@ -3685,13 +3706,15 @@ std::optional<ScenarioResult> exportMasterWav24 (ScenarioContext& ctx)
         if (! ctx.expect (master.has_value(), "the export wrote no readable file"))
             return;
         const auto& info = master->info;
+        const auto [leftPeak, rightPeak] = master->channelPeaks();
         ctx.note ("rate " + std::to_string (info.sampleRate) + ", bits " + std::to_string (info.bitsPerSample)
-                  + ", channels " + std::to_string (info.numChannels) + ", peak " + std::to_string (master->peak()));
-        ctx.expect (std::abs (info.sampleRate - kRate) < 0.5, "the 24-bit preset is not at the session rate");
+                  + ", channels " + std::to_string (info.numChannels) + ", left peak " + std::to_string (leftPeak)
+                  + ", right peak " + std::to_string (rightPeak) + ", ceiling " + std::to_string (ceiling));
+        ctx.expect (std::abs (info.sampleRate - kExportRate) < 0.5, "the 24-bit preset is not at the session rate");
         ctx.expect (info.bitsPerSample == 24 && ! info.isFloat, "the 24-bit preset is not 24-bit PCM");
         ctx.expect (info.numChannels == 2, "the export is not stereo");
-        ctx.expect (master->peak() > 0.5f, "the export is nearly silent");
-        ctx.expect (master->peak() <= ceiling + 1.0f / 8388608.0f,
+        ctx.expect (std::min (leftPeak, rightPeak) > 0.5f, "a 24-bit WAV channel is nearly silent");
+        ctx.expect (std::max (leftPeak, rightPeak) <= ceiling + 1.0f / 8388608.0f,
                     "a decoded 24-bit WAV sample exceeded the ceiling plus rounding tolerance");
     });
 }

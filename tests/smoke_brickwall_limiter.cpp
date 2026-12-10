@@ -225,9 +225,14 @@ TEST_CASE ("BrickwallLimiter: sample and reconstructed peaks on sustained high-f
                 CHECK (blockPeak (l, r) <= ceiling + 1.0e-6f);
                 // Independent Blackman-windowed sinc, measured well clear of
                 // the start and end. The tolerances characterize these tones.
-                const double at4x = 20.0 * std::log10 (reconstructedPeak (l, 4) / ceiling);
-                const double at64x = 20.0 * std::log10 (reconstructedPeak (l, 64) / ceiling);
-                CAPTURE (at4x, at64x);
+                const double left4x = reconstructedPeak (l, 4);
+                const double right4x = reconstructedPeak (r, 4);
+                const double left64x = reconstructedPeak (l, 64);
+                const double right64x = reconstructedPeak (r, 64);
+                const double at4x = 20.0 * std::log10 (std::max (left4x, right4x) / ceiling);
+                const double at64x = 20.0 * std::log10 (std::max (left64x, right64x) / ceiling);
+                CAPTURE (left4x, right4x, at4x, at64x);
+                CHECK (std::min (left4x, right4x) > 0.5 * ceiling);
                 CHECK (at4x <= 0.12);
                 CHECK (at64x <= 0.35);
             }
