@@ -1,6 +1,7 @@
 #include "../GuiScenarioSupport.h"
 #include "../../../foundation/AppMusicDir.h"
 #include "../../../foundation/Fs.h"
+#include "../../../foundation/Json.h"
 #include "../../../session/SessionSerializer.h"
 #include "../../../session/SessionTemplates.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -747,6 +748,9 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
     const auto clean = ctx.tempDir() / "clean" / "session.json";
     std::filesystem::create_directories (clean.parent_path());
     if (! SessionSerializer::save (session, clean)) return ScenarioResult::fail ("could not save the clean session");
+    const auto cleanJson = dusk::json::Json::parse (dusk::fs::loadFileAsString (clean), nullptr, false);
+    const int cleanVersion = dusk::json::getInt (cleanJson, "version", 0);
+    if (cleanVersion < 1) return ScenarioResult::fail ("the clean session has no format version");
     reopenSavedSession (host, clean);
     const auto cleanDir = currentSessionDirectory (session);
 
@@ -916,9 +920,10 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
     } });
     steps->push_back ({ 700, [answer]
     { answer ("Session needs a newer Dusk Studio", "OK", "an OPEN of a newer session format"); } });
-    steps->push_back ({ 700, [&host, &ctx, failed]
+    steps->push_back ({ 700, [&host, &ctx, failed, cleanVersion]
     {
-        failed ("Session format 9999 is newer than supported format 14. Upgrade Dusk Studio to open",
+        failed ("Session format 9999 is newer than supported format " + std::to_string (cleanVersion)
+                    + ". Upgrade Dusk Studio to open",
                 "an OPEN of a newer session format");
         host.closeStartupDialog();
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");

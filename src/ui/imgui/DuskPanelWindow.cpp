@@ -650,6 +650,14 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 type (decodeUtf8 (text, at));
         }
 
+        std::optional<std::string> activeInputTextForScenario() const
+        {
+            if (imguiContext == nullptr || imguiContext->ActiveId == 0) return std::nullopt;
+            const auto& input = imguiContext->InputTextState;
+            if (input.ID != imguiContext->ActiveId || input.TextA.Data == nullptr) return std::nullopt;
+            return std::string (input.TextA.Data, static_cast<std::size_t> (input.TextLen));
+        }
+
         bool inputForScenario (const std::string& input)
         {
             if (input == "focus-out")
@@ -1776,6 +1784,11 @@ bool DuskPanelWindow::typeForScenario (const std::string& text)
     if (! isOpen() || impl->panelWidget == nullptr) return false;
     impl->panelWidget->typeForScenario (text);
     return true;
+}
+std::optional<std::string> DuskPanelWindow::activeInputTextForScenario() const
+{
+    if (! isOpen() || impl->panelWidget == nullptr) return std::nullopt;
+    return impl->panelWidget->activeInputTextForScenario();
 }
 bool DuskPanelWindow::scrollForScenario (float wheel)
 {

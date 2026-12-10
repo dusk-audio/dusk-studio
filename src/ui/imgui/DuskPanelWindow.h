@@ -374,6 +374,7 @@ public:
     bool inputForScenario (const std::string& input);
     // Characters typed into whatever field has the keyboard.
     bool typeForScenario (const std::string& text);
+    std::optional<std::string> activeInputTextForScenario() const;
     // A vertical wheel at the window centre; negative scrolls down.
     bool scrollForScenario (float wheel);
     bool pointerControlForScenario (const std::string& control, float position, bool pressed,
