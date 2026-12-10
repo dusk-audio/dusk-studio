@@ -3299,6 +3299,14 @@ std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext
                                                   nullptr, nullptr, nullptr, nullptr, &descriptor);
         const std::unique_ptr<void, decltype (&LocalFree)> security (descriptor, &LocalFree);
         if (result != ERROR_SUCCESS) return std::nullopt;
+        SECURITY_DESCRIPTOR_CONTROL control = 0;
+        DWORD revision = 0;
+        if (! GetSecurityDescriptorControl (descriptor, &control, &revision)) return std::nullopt;
+        // A protected DACL can retain the auto-inheritance marker from before
+        // protection. The marker cannot propagate ACEs from a regular file.
+        if ((control & SE_DACL_PROTECTED) != 0
+            && ! SetSecurityDescriptorControl (descriptor, SE_DACL_AUTO_INHERITED, 0))
+            return std::nullopt;
         LPWSTR sddl = nullptr;
         if (! ConvertSecurityDescriptorToStringSecurityDescriptorW (descriptor, SDDL_REVISION_1,
                                                                     fields | SACL_SECURITY_INFORMATION, &sddl, nullptr))
