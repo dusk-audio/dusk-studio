@@ -1,6 +1,7 @@
 #include "../GuiScenarioSupport.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -77,16 +78,27 @@ std::optional<ScenarioResult> beginMasterCase (GuiHost& host, ScenarioContext& c
 
     const auto size = host.mainWindowSize();
     if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    static constexpr std::array masterEditors { EditorKind::masterEq, EditorKind::masterComp, EditorKind::masterTape };
+    keepStage (host, ctx);
     ctx.cleanup ([&host, size, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
     {
-        drainModals (host);
-        for (const auto kind : { EditorKind::masterEq, EditorKind::masterComp, EditorKind::masterTape })
-            if (host.consoleEditorOpen ({ kind, 0 })) host.toggleConsoleEditor ({ kind, 0 });
         host.restoreTrackFocus (tapeTrack, focused);
-        if (host.fullScreen()) host.pressKey ("F11");
         host.resizeMainWindow (size[0], size[1]);
     });
-    keepStage (host, ctx);
+    keepFullscreenMode (host, ctx);
+    ctx.cleanupOnceSettled ([&host]
+    {
+        return ! host.panelCapturesKeyboard ("console")
+            && std::none_of (masterEditors.begin(), masterEditors.end(), [&host] (EditorKind kind)
+            { return host.consoleEditorOpen ({ kind, 0 }); });
+    }, 3000, "the master controls kept the keyboard during cleanup");
+    ctx.cleanup ([&host]
+    {
+        drainModals (host);
+        for (const auto kind : masterEditors)
+            if (host.consoleEditorOpen ({ kind, 0 })) host.toggleConsoleEditor ({ kind, 0 });
+        if (host.panelCapturesKeyboard ("console")) host.panelInput ("console", "escape");
+    });
     host.switchToStage (GuiHost::Stage::Mixing);
     if (! host.fullScreen()) host.pressKey ("F11");
     return std::nullopt;
@@ -141,11 +153,7 @@ void pushTyped (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, c
 {
     steps.push_back ({ 100, [&host, &ctx, readout]
     { ctx.expect (host.panelClick ("console", readout), "the console has no " + readout); } });
-    steps.push_back ({ 100, [&host, &ctx, text]
-    {
-        ctx.expect (host.panelType ("console", text), "the console took no typing");
-        ctx.expect (host.panelInput ("console", "return"), "the console took no Return");
-    } });
+    appendPanelTextCommit (host, ctx, steps, "console", text);
 }
 
 // The master's fader dragged and typed, M and MONO, a Tube EQ knob turned and a

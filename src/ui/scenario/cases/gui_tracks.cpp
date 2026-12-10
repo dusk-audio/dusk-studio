@@ -50,7 +50,7 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
        #endif
         ctx.expect (console ? host.panelInput ("console", kSelectAll) : host.pressPeerKey ("command + A"),
                     "the name editor did not accept Select All");
-    }, [&host] { return host.panelShown ("console") < 0 || host.consoleCapturesKeyboard(); },
+    }, [&host] { return host.panelShown ("console") < 0 || activePanelInputText ("console").has_value(); },
         "the console did not draw the name field", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     {
@@ -65,7 +65,8 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
         const bool console = host.panelShown ("console") == 1;
         ctx.expect (console ? host.panelInput ("console", "return") : host.pressPeerKey ("return"),
                     "the name editor did not accept Return");
-    } });
+    }, [&host] { return host.panelShown ("console") != 1 || activePanelInputText ("console") == "vox"; },
+       "the name editor did not receive vox" });
     steps->push_back ({ 200, [&host, &ctx, &track]
     {
         ctx.expect (track.name == "vox", "double-clicking the name did not rename the track");

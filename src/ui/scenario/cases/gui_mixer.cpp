@@ -1243,7 +1243,11 @@ std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx
             ctx.expect (host.panelInput ("console", kSelectAll), "the fader field did not take Select All");
         else
             type ("-3.5");
-    }, [&host] { return host.faderEditing (0); }, "clicking the fader readout did not open an editor", {}, kSettleBoundMs });
+    }, [&host]
+    {
+        return host.faderEditing (0)
+            && (host.panelShown ("console") != 1 || activePanelInputText ("console").has_value());
+    }, "clicking the fader readout did not open an editor", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     {
         if (host.panelShown ("console") == 1)
@@ -1253,7 +1257,8 @@ std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx
     {
         if (host.panelShown ("console") == 1)
             ctx.expect (host.panelInput ("console", "Return"), "the fader field did not take Return");
-    } });
+    }, [&host] { return host.panelShown ("console") != 1 || activePanelInputText ("console") == "-3.5"; },
+       "the fader field did not receive -3.5" });
     steps->push_back ({ 150, [&ctx, &session]
     {
         ctx.expect (std::abs (session.track (0).strip.faderDb.load() + 3.5f) < 0.01f, "typed fader value was not applied");
@@ -2736,12 +2741,7 @@ std::optional<ScenarioResult> runAuxReturnStrip (GuiHost& host, ScenarioContext&
                     "the return fader does not run from off to +12 dB");
         ctx.expect (host.panelDoubleClick (kStrip, "name"), "the lane title did not take a double-click");
     }, [&host] { return ! host.auxReturnRange (0).empty(); }, "the return strip drew no fader" });
-    steps->push_back ({ 200, [&host, &ctx]
-    {
-        ctx.expect (host.panelCapturesKeyboard (kStrip), "the title editor did not open for typing");
-        ctx.expect (host.panelType (kStrip, "verb"), "the title editor rejected the name");
-        ctx.expect (host.panelInput (kStrip, "return"), "the title editor did not accept Return");
-    } });
+    appendPanelTextCommit (host, ctx, *steps, kStrip, "verb");
     steps->push_back ({ 200, [&host, &ctx, &lane]
     {
         ctx.expect (lane.name == "verb", "double-clicking the title did not rename the lane");
