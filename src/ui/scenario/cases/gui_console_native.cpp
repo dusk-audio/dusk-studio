@@ -1,9 +1,5 @@
 #include "../GuiScenarioSupport.h"
 
-#if DUSKSTUDIO_HAS_NATIVE_UI
- #include "../../imgui/DuskPanelWindow.h"
-#endif
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -228,11 +224,9 @@ std::optional<ScenarioResult> runNativeConsoleGate (GuiHost& host, ScenarioConte
     {
         ctx.expect (host.panelClick ("console", control), std::string ("the console did not expose ") + control);
     };
-    const auto drag = [&ctx] (const char* control, int pixels = 28, const char* panel = "console")
+    const auto drag = [&host, &ctx] (const char* control, int pixels = 28, const char* panel = "console")
     {
-        auto* window = imgui::DuskPanelWindow::openForScenario (panel);
-        ctx.expect (window != nullptr && window->dragControlForScenario (control, pixels),
-                    std::string ("the console could not turn ") + control);
+        ctx.expect (host.panelDrag (panel, control, pixels), std::string ("the console could not turn ") + control);
     };
     const auto ready = [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; };
     steps->push_back ({ 0, [click] { click ("track.0.gate.in"); }, ready, "the console did not draw the gate" });

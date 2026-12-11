@@ -74,6 +74,38 @@ void StripGate::updateCoefficients() noexcept
     holdLeft = std::min (holdLeft, holdSamples);
 }
 
+void StripGate::glide() noexcept
+{
+    gainNow += bypassStep * (1.0 - gainNow);
+    if (gainNow > 1.0 - kArrived) gainNow = 1.0;
+}
+
+void StripGate::follow (float level) noexcept
+{
+    if (level >= openLevel)
+    {
+        open = true;
+        holdLeft = holdSamples;
+    }
+    else if (open)
+    {
+        if (level >= closeLevel) holdLeft = holdSamples;
+        else if (holdLeft > 0) --holdLeft;
+        else open = false;
+    }
+
+    if (open)
+    {
+        gainNow += attackStep * (1.0 - gainNow);
+        if (gainNow > 1.0 - kArrived) gainNow = 1.0;
+    }
+    else
+    {
+        gainNow -= releaseStep * gainNow;
+        if (gainNow < kArrived) gainNow = 0.0;
+    }
+}
+
 void StripGate::process (float* left, float* right, int numSamples) noexcept
 {
     if (left == nullptr || numSamples <= 0) return;
@@ -84,8 +116,7 @@ void StripGate::process (float* left, float* right, int numSamples) noexcept
         rest();
         for (int i = 0; i < numSamples && gainNow < 1.0; ++i)
         {
-            gainNow += bypassStep * (1.0 - gainNow);
-            if (gainNow > 1.0 - kArrived) gainNow = 1.0;
+            glide();
             const auto g = static_cast<float> (gainNow);
             left[i] *= g;
             if (right != nullptr) right[i] *= g;
@@ -97,32 +128,27 @@ void StripGate::process (float* left, float* right, int numSamples) noexcept
     {
         const float l = left[i];
         const float r = right != nullptr ? right[i] : 0.0f;
-        const float level = std::max (std::abs (l), std::abs (r));
-        if (level >= openLevel)
-        {
-            open = true;
-            holdLeft = holdSamples;
-        }
-        else if (open)
-        {
-            if (level >= closeLevel) holdLeft = holdSamples;
-            else if (holdLeft > 0) --holdLeft;
-            else open = false;
-        }
-
-        if (open)
-        {
-            gainNow += attackStep * (1.0 - gainNow);
-            if (gainNow > 1.0 - kArrived) gainNow = 1.0;
-        }
-        else
-        {
-            gainNow -= releaseStep * gainNow;
-            if (gainNow < kArrived) gainNow = 0.0;
-        }
+        follow (std::max (std::abs (l), std::abs (r)));
         const auto g = static_cast<float> (gainNow);
         left[i] = l * g;
         if (right != nullptr) right[i] = r * g;
     }
+}
+
+void StripGate::processSilence (int numSamples) noexcept
+{
+    if (numSamples <= 0) return;
+
+    if (! engaged)
+    {
+        rest();
+        for (int i = 0; i < numSamples && gainNow < 1.0; ++i)
+            glide();
+        return;
+    }
+
+    // Once the gate is shut, a silent sample changes nothing.
+    for (int i = 0; i < numSamples && (open || gainNow > 0.0); ++i)
+        follow (0.0f);
 }
 } // namespace duskstudio

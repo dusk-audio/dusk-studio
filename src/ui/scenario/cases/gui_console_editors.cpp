@@ -568,11 +568,19 @@ std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, Scenar
         "the MIXING panels were not up before the press on the ribbon", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, &engine, before]
     {
+        if (! host.contextMenuNative())
+        {
+            ctx.note ("the Settings menu over the ribbon is drawn by its stand-in, which dims nothing");
+            host.closeTopModal();
+            return;
+        }
         const auto target = *before + static_cast<std::int64_t> (engine.getCurrentSampleRate() * 10.0);
         ctx.expect (host.clickMiniSample (target), "the dimmed mini timeline took no press");
     }, [&host, allShown]
-    { return host.contextMenuNative() && ! host.contextMenuItems().empty() && allShown ({ "mini-timeline" }, true); },
-        "the mini timeline did not dim under the Settings menu", {}, kSettleBoundMs });
+    {
+        if (host.contextMenuItems().empty()) return false;
+        return ! host.contextMenuNative() || allShown ({ "mini-timeline" }, true);
+    }, "the mini timeline did not dim under the Settings menu", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&ctx, &transport, before]
     {
         ctx.expect (transport.getPlayhead() == *before, "the press that closed the menu moved the playhead");
@@ -583,6 +591,12 @@ std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, Scenar
     underMenu ("MASTERING", { "mastering-page", "mastering-eq" }, "Settings");
 
     // The first aux lane's own plug-in editor stays up under the menu as well.
+    // The lane shown before goes back last, after its insert is cleared.
+    auto originalLane = std::make_shared<int> (-1);
+    ctx.cleanup ([&host, originalLane]
+    {
+        if (*originalLane >= 0) host.clickAuxSelector (*originalLane);
+    });
     static constexpr const char* kLaneUnit = "dusk.builtin.delay";
     auto& aux = engine.getAuxLaneStrip (kAuxLane);
     const bool withEditor = host.canEmbedPluginEditors() && builtin::findUnit (kLaneUnit) != nullptr
@@ -610,9 +624,14 @@ std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, Scenar
         ctx.note ("Tape Echo 2 is not built in, the first aux insert is taken or this display "
                   "embeds no editor; the AUX leg runs without a plug-in editor");
     }
-    steps->push_back ({ 0, [&host, &ctx, withEditor]
+    steps->push_back ({ 0, [&host, &ctx, withEditor, originalLane]
     {
         host.switchToStage (GuiHost::Stage::Aux);
+        if (const int shown = host.activeAuxLane(); shown >= 0 && shown != kAuxLane)
+        {
+            *originalLane = shown;
+            ctx.expect (host.clickAuxSelector (kAuxLane), "the aux stage cannot show the first lane");
+        }
         auto* lane = host.auxLane (kAuxLane);
         if (withEditor)
             ctx.expect (lane != nullptr && lane->loadBuiltin (kAuxSlot, kLaneUnit), "Tape Echo 2 did not load on the aux lane");

@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "dsp/StripGate.h"
@@ -30,6 +31,21 @@ std::vector<float> sine (double hz, float peak, int numSamples)
     for (int i = 0; i < numSamples; ++i)
         out[static_cast<size_t> (i)] = peak * static_cast<float> (std::sin (2.0 * kPi * hz * i / kSr));
     return out;
+}
+
+// The largest difference between two runs of one length. A NaN on either side
+// comes back as the result, so it fails an exact match too.
+double worstGap (const std::vector<float>& a, const std::vector<float>& b)
+{
+    REQUIRE (a.size() == b.size());
+    double worst = 0.0;
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        const double gap = std::abs (static_cast<double> (a[i]) - static_cast<double> (b[i]));
+        if (std::isnan (gap)) return gap;
+        worst = std::max (worst, gap);
+    }
+    return worst;
 }
 
 float peakOf (const std::vector<float>& v, int from, int to)
@@ -81,8 +97,8 @@ TEST_CASE ("StripGate: a disengaged gate leaves the audio bit-exact", "[dsp][gat
     const auto dry = sine (220.0, 0.001f, 4 * kBlock);
     auto left = dry, right = dry;
     run (gate, left, &right);
-    CHECK (left == dry);
-    CHECK (right == dry);
+    CHECK_THAT (worstGap (left, dry), WithinAbs (0.0, 0.0));
+    CHECK_THAT (worstGap (right, dry), WithinAbs (0.0, 0.0));
     CHECK_THAT (gate.gain(), exactly (1.0f));
 }
 
@@ -95,14 +111,14 @@ TEST_CASE ("StripGate: a signal above the threshold passes at unity", "[dsp][gat
     {
         auto left = dry, right = dry;
         run (gate, left, &right);
-        CHECK (left == dry);
-        CHECK (right == dry);
+        CHECK_THAT (worstGap (left, dry), WithinAbs (0.0, 0.0));
+        CHECK_THAT (worstGap (right, dry), WithinAbs (0.0, 0.0));
     }
     SECTION ("mono")
     {
         auto left = dry;
         run (gate, left);
-        CHECK (left == dry);
+        CHECK_THAT (worstGap (left, dry), WithinAbs (0.0, 0.0));
     }
     CHECK_THAT (gate.gain(), exactly (1.0f));
     CHECK_FALSE (gate.idle());
@@ -173,7 +189,7 @@ TEST_CASE ("StripGate: hysteresis and hold keep a low note open through its zero
     const auto dry = sine (30.0, levelOf (-39.0f), samplesFor (1000.0));
     auto left = dry;
     run (gate, left);
-    CHECK (left == dry);
+    CHECK_THAT (worstGap (left, dry), WithinAbs (0.0, 0.0));
 
     SECTION ("a level inside the hysteresis band keeps an open gate open and a shut one shut")
     {
@@ -257,8 +273,8 @@ TEST_CASE ("StripGate: the block size does not change the output", "[dsp][gate]"
         run (gate, left, nullptr, block);
         runs.push_back (std::move (left));
     }
-    for (size_t i = 1; i < runs.size(); ++i) CHECK (runs[i] == runs[0]);
-    CHECK (runs[0] != dry);
+    for (size_t i = 1; i < runs.size(); ++i) CHECK_THAT (worstGap (runs[i], runs[0]), WithinAbs (0.0, 0.0));
+    CHECK (worstGap (runs[0], dry) > 0.0);
 
     auto gate = engagedGate();
     shut (gate);
@@ -348,4 +364,51 @@ TEST_CASE ("StripGate: prepare takes a new sample rate and opens the gate", "[ds
     auto second = steady (0.5f, attack);
     run (gate, second);
     CHECK_THAT (second.back() / 0.5f, WithinAbs (0.9, 0.01));
+}
+
+TEST_CASE ("StripGate: silence passed as a count moves the gate as a silent block does", "[dsp][gate]")
+{
+    // From open, the gap ends in the hold, part way down the release, or shut;
+    // from shut and disengaged, part way back to unity or there.
+    const bool engaged = GENERATE (true, false);
+    const int silent = GENERATE (1, 100, samplesFor (StripGate::kHoldMs), samplesFor (StripGate::kHoldMs + 60.0),
+                                 samplesFor (3000.0));
+    CAPTURE (engaged, silent);
+
+    const auto primed = [engaged]
+    {
+        auto gate = engagedGate (-40.0f, 1.0f, 50.0f);
+        if (engaged)
+        {
+            auto loud = steady (0.5f, samplesFor (30.0));
+            run (gate, loud);
+        }
+        else
+        {
+            shut (gate);
+            gate.setEngaged (false);
+        }
+        return gate;
+    };
+    auto buffered = primed();
+    auto counted = primed();
+
+    auto zeros = steady (0.0f, silent);
+    run (buffered, zeros);
+    for (int at = 0; at < silent; at += kBlock)
+        counted.processSilence (std::min (kBlock, silent - at));
+    CHECK_THAT (counted.gain(), exactly (buffered.gain()));
+    CHECK (counted.idle() == buffered.idle());
+
+    // Under the threshold, then over it, engaged: what the two let through
+    // also reads the hold and whether each was open.
+    buffered.setEngaged (true);
+    counted.setEngaged (true);
+    auto next = sine (440.0, levelOf (-60.0f), samplesFor (400.0));
+    const auto over = sine (440.0, levelOf (-20.0f), samplesFor (100.0));
+    next.insert (next.end(), over.begin(), over.end());
+    auto fromBuffered = next, fromCounted = next;
+    run (buffered, fromBuffered);
+    run (counted, fromCounted);
+    CHECK_THAT (worstGap (fromCounted, fromBuffered), WithinAbs (0.0, 0.0));
 }

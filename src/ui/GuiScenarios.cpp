@@ -6,6 +6,7 @@
  #include "imgui/CompEditorHost.h"
  #include "imgui/PianoRollView.h"
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/DuskTheme.h"
  #include "imgui/StartupView.h"
  #include "a11y/AccessibilityFixture.h"
 #endif
@@ -1367,6 +1368,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) logTag; (void) control; return false;
        #endif
     }
+    bool panelDrag (const std::string& logTag, const std::string& control, int pixelsUp) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->dragControlForScenario (control, pixelsUp);
+       #else
+        (void) logTag; (void) control; (void) pixelsUp; return false;
+       #endif
+    }
     bool panelRightClick (const std::string& logTag, const std::string& control) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -2436,6 +2446,22 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     double uiScale() const override { return embedscale::globalScale(); }
     void restoreUiScale (float scale) override { owner.restoreUiScaleForScenario (scale); }
+    bool lightAppearance() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return imgui::lightAppearance();
+       #else
+        return false;
+       #endif
+    }
+    void setLightAppearance (bool light) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        imgui::setLightAppearance (light);
+       #else
+        (void) light;
+       #endif
+    }
     std::vector<int> mainWindowBounds() const override
     {
         const auto* window = owner.getTopLevelComponent();

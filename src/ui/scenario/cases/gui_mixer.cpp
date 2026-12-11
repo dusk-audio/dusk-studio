@@ -6,10 +6,6 @@
 #include "../../../engine/audiofile/FileWriter.h"
 #include "../../../session/SessionSerializer.h"
 
-#if DUSKSTUDIO_HAS_NATIVE_UI
- #include "../../imgui/DuskTheme.h"
-#endif
-
 #if DUSKSTUDIO_HAS_DUSK_DSP
  #include <daf-plugin/MultiQParams.hpp>
 #endif
@@ -671,18 +667,18 @@ std::optional<ScenarioResult> runSettingsAppearance (GuiHost& host, ScenarioCont
    #else
     if (! host.modalStackEmpty() || host.startupDialogOpen())
         return ScenarioResult::skip ("requires a window with no modal");
-    const auto original = imgui::lightAppearance();
+    const auto original = host.lightAppearance();
     const auto config = dusk::fs::appConfigDir() / "app-config.properties";
     const bool hadConfig = std::filesystem::exists (config);
     const auto configText = dusk::fs::loadFileAsString (config);
     ctx.cleanup ([&host, original, config, hadConfig, configText]
     {
         host.closeAudioSettings();
-        imgui::setLightAppearance (original);
+        host.setLightAppearance (original);
         if (hadConfig) dusk::fs::writeStringToFile (config, configText);
         else { std::error_code error; std::filesystem::remove (config, error); }
     });
-    imgui::setLightAppearance (false);
+    host.setLightAppearance (false);
     auto steps = std::make_shared<std::vector<Step>>();
     auto before = std::make_shared<std::uint64_t> (0);
     const auto open = [&host, &ctx] { ctx.expect (host.openAudioSettings(), "Settings did not open"); };
@@ -693,7 +689,7 @@ std::optional<ScenarioResult> runSettingsAppearance (GuiHost& host, ScenarioCont
     };
     const auto presented = [&host, before] (bool light)
     {
-        return imgui::lightAppearance() == light
+        return host.lightAppearance() == light
             && appconfig::getAppearance() == (light ? appconfig::Appearance::light : appconfig::Appearance::dark)
             && host.panelFrames ("audio-settings").value_or (0) > *before + 1;
     };
@@ -3032,6 +3028,11 @@ const ScenarioRegistrar midiBindingsPanel { Scenario {
 
 std::optional<ScenarioResult> runAutomationMenu (GuiHost& host, ScenarioContext& ctx)
 {
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("the automation dropdown is drawn by the native console");
+   #else
     auto& track = ctx.session().track (0);
     ctx.keep (track.automationMode);
     ctx.cleanup (host.preserveKeyboardFocus());
@@ -3076,6 +3077,7 @@ std::optional<ScenarioResult> runAutomationMenu (GuiHost& host, ScenarioContext&
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
+   #endif
 }
 
 const ScenarioRegistrar automationMenu { Scenario {

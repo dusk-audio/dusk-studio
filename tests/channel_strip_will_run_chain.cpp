@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "dsp/ChannelStrip.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -253,4 +255,75 @@ TEST_CASE ("A strip's chain prediction matches its next block",
         for (std::size_t i = 0; i < big.size(); ++i) big[i] = 0.25f;
         REQUIRE_FALSE (s.block (big.data(), nullptr, false, true, false, 2 * kBlock));
     }
+}
+
+// A resting strip skips its chain, gate and all, but the gate goes on through
+// the silence as it would running. A phrase under the threshold after a long
+// gap then meets the gate shut, not open where the last loud block left it.
+TEST_CASE ("A resting strip's noise gate shuts through the silence",
+           "[channel-strip][gate]")
+{
+    enum class Gap { silentMono, silentStereo, noInput, insertMono, insertStereo };
+    const Gap gap = GENERATE (Gap::silentMono, Gap::silentStereo, Gap::noInput,
+                              Gap::insertMono, Gap::insertStereo);
+    const bool gateOn = GENERATE (true, false);
+    CAPTURE ((int) gap, gateOn);
+
+    const bool insert = gap == Gap::insertMono || gap == Gap::insertStereo;
+    const bool stereo = gap == Gap::silentStereo || gap == Gap::insertStereo;
+    Strip s { insert ? ChannelStrip::kInsertPlugin : ChannelStrip::kInsertEmpty };
+    if (insert)
+    {
+        std::string error;
+        REQUIRE (s.strip.loadBuiltin ("dusk.builtin.utility", error));
+    }
+    s.params.gateEnabled.store (gateOn);
+    s.params.gateThresholdDb.store (-40.0f);
+    s.params.gateReleaseMs.store (500.0f);
+
+    const auto feed = [&s, stereo] (const Block& in)
+    {
+        s.block (in.data(), stereo ? in.data() : nullptr, false, true);
+    };
+    const Block loud = toneBlock (0.25f);
+    for (int b = 0; b < 8; ++b)
+        feed (loud);
+
+    // The hold and ten release times: 200 dB down, had the gate gone on running.
+    const int gapBlocks = (int) std::ceil ((0.020 + 10 * 0.5) * kRate / kBlock);
+    for (int b = 0; b < gapBlocks; ++b)
+    {
+        if (gap == Gap::noInput)
+            s.block (nullptr, nullptr, false, true);
+        else
+            feed (silence);
+    }
+    if (gap != Gap::noInput)
+        REQUIRE (s.strip.chainRestedLastBlock());
+
+    // -60 dB, under the threshold and its hysteresis, for longer than the
+    // fader takes to come back up after a gap with no input.
+    const Block under = toneBlock (1.0e-3f);
+    float peak = 0.0f;
+    bool finite = true;
+    for (int b = 0; b < 32; ++b)
+    {
+        s.masterL.fill (0.0f);
+        s.masterR.fill (0.0f);
+        feed (under);
+        for (std::size_t i = 0; i < s.masterL.size(); ++i)
+        {
+            finite = finite && std::isfinite (s.masterL[i]) && std::isfinite (s.masterR[i]);
+            peak = std::max ({ peak, std::abs (s.masterL[i]), std::abs (s.masterR[i]) });
+        }
+    }
+    INFO ("peak " << peak);
+    REQUIRE (finite);
+    // A shut gate passes none of the tone. The chain's filters still play out
+    // what they held when it came to rest, more than 100 dB down; an open gate
+    // lets the tone through at about -64 dB.
+    if (gateOn)
+        CHECK (peak < 1.0e-5f);
+    else
+        CHECK (peak > 1.0e-4f);
 }

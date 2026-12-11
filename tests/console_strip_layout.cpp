@@ -266,6 +266,27 @@ TEST_CASE ("Strip layout: a channel strip lays out where the JUCE strip did", "[
                 CHECK (assign.bottom() <= layout.fader.bottom());
             }
         }
+
+    // From the first height that shows the EQ preview, the preview leaves the
+    // fader room to travel.
+    int firstPreview = 0;
+    for (const int width : { 96, 108, 126 })
+        for (int height = 300; height <= 700; ++height)
+            for (const bool expanded : { false, true })
+                for (const bool gateEngaged : { false, true })
+                {
+                    timeline.width = width;
+                    timeline.height = height;
+                    timeline.eqControlsExpanded = expanded;
+                    timeline.gateEngaged = gateEngaged;
+                    const auto layout = layoutChannel (timeline);
+                    if (! layout.eqHeaderShown || layout.eqPanelShown) continue;
+                    if (firstPreview == 0 || height < firstPreview) firstPreview = height;
+                    INFO (width << " x " << height << ", controls " << expanded << ", gate " << gateEngaged);
+                    CHECK (layout.fader.h >= 56);
+                }
+    INFO ("the EQ preview shows from " << firstPreview << " px");
+    CHECK (firstPreview > 0);
 }
 
 TEST_CASE ("Strip layout: a bus strip lays out where the JUCE strip did", "[console][layout]")

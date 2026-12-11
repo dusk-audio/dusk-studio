@@ -363,6 +363,9 @@ public:
     virtual bool panelRightClick (const std::string& logTag, const std::string& control) = 0;
     // Two left clicks there, close enough together to count as a double-click.
     virtual bool panelDoubleClick (const std::string& logTag, const std::string& control) = 0;
+    // A left press at the centre of that control, moved `pixelsUp` higher and let
+    // go there, as the mouse turns a knob.
+    virtual bool panelDrag (const std::string& logTag, const std::string& control, int pixelsUp) = 0;
     // A left press or release at `position` down that control, the window focused
     // first as a press there does; a press while one is held moves the pointer.
     virtual bool panelPointer (const std::string& logTag, const std::string& control, float position,
@@ -511,6 +514,10 @@ public:
     virtual bool capturePanel (const std::string& panel, const std::filesystem::path& path) = 0;
     virtual double uiScale() const = 0;
     virtual void restoreUiScale (float scale) = 0;
+    // Whether the native panels draw Light rather than Dark. The setter switches
+    // them at once and saves nothing.
+    virtual bool lightAppearance() const = 0;
+    virtual void setLightAppearance (bool light) = 0;
     // Peer x, y, width, height and fullscreen state.
     virtual std::vector<int> mainWindowBounds() const = 0;
     // Where the window system's pointer was last seen over the main window, in its

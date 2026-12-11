@@ -493,6 +493,9 @@ private:
     // pluginMidiScratch holding `events`, or nothing when null.
     void fillPluginMidiScratch (const dusk::MidiBuffer* events) noexcept;
 
+    // The gate on this block, at the session's settings. A null `left` is a
+    // block of silence a resting chain hands over no buffer for: the gate goes
+    // on through it, so the next phrase meets it where a running chain would.
     void runGate (float* left, float* right, int numSamples) noexcept;
 
     const ChannelStripParams* paramsRef = nullptr;

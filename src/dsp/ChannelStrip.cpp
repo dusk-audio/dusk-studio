@@ -1410,7 +1410,10 @@ void ChannelStrip::runGate (float* left, float* right, int numSamples) noexcept
                                  paramsRef->gateAttackMs.load (std::memory_order_relaxed),
                                  paramsRef->gateReleaseMs.load (std::memory_order_relaxed));
     noiseGate.setEngaged (enabled);
-    noiseGate.process (left, right, numSamples);
+    if (left != nullptr)
+        noiseGate.process (left, right, numSamples);
+    else
+        noiseGate.processSilence (numSamples);
 }
 
 bool ChannelStrip::willRunChain (const float* inL, const float* inR, bool isMidi,
@@ -1581,9 +1584,11 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         // requested while stopped land click-free on the next full pass.
         // With no input there is no programme going on for the compressor to
         // keep up with (a stopped transport, a locate), so it starts again
-        // from rest.
+        // from rest. The gate hears the missing input as silence.
         drainPdcForSkip();
         compAlign.discard();
+        if (paramsRef != nullptr && ! isFrozen)
+            runGate (nullptr, nullptr, numSamples);
         return;
     }
 
@@ -1676,6 +1681,8 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         if (silentTailSettled (sourceSilent, numSamples, ! isFrozen))
         {
             pdcSilentRun += numSamples;
+            if (! isFrozen)
+                runGate (nullptr, nullptr, numSamples);
             return;
         }
     }
@@ -1839,6 +1846,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             relatchPdcIfDrained (sourceSilent ? 0.0f : pk, numSamples);
             if (insertSkipEligible && silentTailSettled (sourceSilent, numSamples, true))
             {
+                runGate (nullptr, nullptr, numSamples);
                 lastProcessedPtr = tempMono.data();
                 lastProcessedSamples = numSamples;
                 return;
@@ -2065,6 +2073,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             relatchPdcIfDrained (sourceSilent ? 0.0f : pk, numSamples);
             if (insertSkipEligible && ! checkAfterEq && silentTailSettled (sourceSilent, numSamples, ! isFrozen))
             {
+                runGate (nullptr, nullptr, numSamples);
                 lastProcessedPtr = L;
                 lastProcessedR   = R;
                 lastProcessedSamples = numSamples;

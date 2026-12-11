@@ -928,6 +928,7 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     ctx.keep (mastering.limiterMode);
     ctx.keep (mastering.targetPresetIndex);
     ctx.keep (mastering.eqBandGainDb[2]);
+    ctx.keep (mastering.eqEnabled);
     keepStage (host, ctx);
     const int module = host.masteringModuleIndex();
     const int preset = host.masteringCompPreset();

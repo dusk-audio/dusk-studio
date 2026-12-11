@@ -43,6 +43,10 @@ public:
 
     // In place. `right` is null on a mono strip.
     void process (float* left, float* right, int numSamples) noexcept;
+    // What process does to its state on `numSamples` of silence, for a strip
+    // that rests its chain and hands over no buffer: an engaged gate shuts on
+    // its hold and release, a disengaged one glides back to unity.
+    void processSilence (int numSamples) noexcept;
 
     // The gain of the last sample processed: 1 open, 0 shut.
     float gain() const noexcept { return static_cast<float> (gainNow); }
@@ -52,6 +56,10 @@ public:
 private:
     void updateCoefficients() noexcept;
     void rest() noexcept;
+    // One sample of the disengaged glide back to unity.
+    void glide() noexcept;
+    // One sample of the engaged gate, at the louder channel's `level`.
+    void follow (float level) noexcept;
 
     double sampleRate = 48000.0;
     float thresholdDb = kDefaultThresholdDb;
