@@ -16,6 +16,9 @@
 #include "ui/MainComponent.h"
 #include "ui/NativeEditorEmbedScale.h"
 #include "ui/WindowState.h"
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "ui/imgui/DuskTheme.h"
+#endif
 #include "engine/AudioEngine.h"
 #include "engine/AudioPipelineSelfTest.h"
 #include "engine/BounceEngine.h"
@@ -3162,6 +3165,11 @@ void DuskStudioApp::initialise (const juce::String& commandLine)
     const bool capturingScreenshots = std::getenv ("DUSKSTUDIO_CAPTURE_DIR") != nullptr;
     juce::Desktop::getInstance().setGlobalScaleFactor (
         capturingScreenshots ? 1.0f : appconfig::getUiScaleOverride());
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    // The saved Appearance, before the first native panel draws.
+    imgui::setLightAppearance (appconfig::getAppearance() == appconfig::Appearance::light);
+   #endif
 
     mainWindow = std::make_unique<MainWindow> (getApplicationName(), std::move (activationToken));
 

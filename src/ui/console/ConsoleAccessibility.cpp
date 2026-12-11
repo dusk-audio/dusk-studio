@@ -335,6 +335,7 @@ bool ConsoleAccessibility::press (const std::string& id)
     }
     if (name == "aux.editor") return toggle (EditorKind::channelSends);
     if (name == "comp.editor") return toggle (EditorKind::channelComp);
+    if (name == "comp.mode") return showMenu (id);
     if (name == "eq.editor") return toggle (EditorKind::channelEq);
     if (name == "eq.graph") return toggleEqGraph && toggleEqGraph (index);
     if (! strips.press) return false;
@@ -450,7 +451,8 @@ dusk::MenuModel ConsoleAccessibility::trackMenu (int track, const std::string& n
     if (name == "arm") return learn (MidiBindingTarget::TrackArm);
     if (name == "eq.hpf") return learn (MidiBindingTarget::TrackHpfFreq);
     if (name == "comp" || name == "comp.key") return menus::channelCompMenu (session, controller, strips, track);
-    if (name == "comp.peakReduction" || name == "comp.fetInput" || name == "comp.vcaThreshold" || name == "gr")
+    if (name == "comp.mode") return menus::compModeMenu (session, controller, track);
+    if (name == "comp.peakReduction" || name == "comp.fetInput" || name == "comp.vcaThreshold")
         return learn (MidiBindingTarget::TrackCompThresh);
     if (name == "comp.optoGain" || name == "comp.fetOutput" || name == "comp.vcaOutput")
         return learn (MidiBindingTarget::TrackCompMakeup);

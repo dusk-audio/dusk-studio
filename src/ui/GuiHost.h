@@ -119,6 +119,9 @@ public:
     // slot's inline editor is currently built for (empty when none is up).
     virtual bool loadBuiltin (int slot, const std::string& unitId) = 0;
     virtual std::string builtinEditorUnit (int slot) const = 0;
+    // Where that editor sits, x, y, width, height, in the main window's pixels at a
+    // display scale of 1; empty while none is up.
+    virtual std::vector<int> builtinEditorBounds (int slot) const = 0;
 
     // The slot made a hardware insert, and a control of its inline panel as
     // GuiHost::hardwareInsertPoint reads one.
@@ -166,8 +169,7 @@ public:
     virtual bool consolePageMatches (int index) const = 0;
     virtual bool timelineViewMatches (bool expanded) const = 0;
     virtual bool stripCompact (int index) const = 0;
-    // Every channel, bus and master GR meter beside its fader is on screen with its
-    // threshold handle.
+    // Every channel, bus and master compressor shows its gain reduction reading.
     virtual bool grMetersShown() const = 0;
     // The level text under a channel strip's send knob, as drawn.
     virtual std::string stripSendLabel (int track, int send) const = 0;
@@ -337,6 +339,9 @@ public:
     // "builtin-plugin-editor", ...) has completed; empty while none is open or where
     // its backend counts none.
     virtual std::optional<std::uint64_t> dafEditorFrames (const std::string& logTag) const = 0;
+    // Presses the open DAF editor with this log tag has held back under a shell menu
+    // since it opened; empty while none is open.
+    virtual std::optional<std::uint64_t> dafEditorPressesHeld (const std::string& logTag) const = 0;
     // Frames the open native panel with this log tag ("mini-timeline", "piano-roll",
     // "mastering-eq", ...) has completed; empty while none is open.
     virtual std::optional<std::uint64_t> panelFrames (const std::string& logTag) const = 0;
@@ -878,7 +883,7 @@ public:
     virtual int panelTopmostAtCentre (const std::string& panel) const = 0;
     // The dim the last frame of the open native panel with this log tag drew over
     // itself for a surface its owner put over it: 0 for none, -1 when no such panel
-    // is open.
+    // is open. For a plug-in editor, the dim it was last handed.
     virtual float panelCoverDim (const std::string& panel) const = 0;
     virtual bool doubleClickAudioRegion (int track, int region) = 0;
     // Modifiers as pianoNotePointer takes them: 1 Shift, 2 Cmd/Ctrl.

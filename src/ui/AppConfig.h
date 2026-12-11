@@ -26,6 +26,10 @@ constexpr float kUiScaleDefault = 1.0f;
 float getUiScaleOverride();
 void  setUiScaleOverride (float scale);
 
+enum class Appearance { dark, light };
+Appearance getAppearance();
+void setAppearance (Appearance appearance);
+
 // High keeps 4x effect oversampling for offline renders. MatchPlayback uses
 // the session's playback factor instead. Persisted per-machine.
 OfflineRenderQuality getOfflineRenderQuality();

@@ -1,5 +1,6 @@
 #include "PanelControls.h"
 #include "DuskPanelWindow.h"
+#include "DuskTheme.h"
 #include "PanelTextItems.h"
 
 #include <DearImGui/imgui_internal.h>
@@ -57,6 +58,7 @@ struct ScopedRowHeight
 ScopedFormStyle::ScopedFormStyle (const dw::Context& ctx)
 {
     const auto& theme = *ctx.theme;
+    const bool light = isLightTheme (theme);
     const auto colour = [this] (ImGuiCol which, ImU32 value)
     {
         ImGui::PushStyleColor (which, asVec4 (value));
@@ -68,21 +70,22 @@ ScopedFormStyle::ScopedFormStyle (const dw::Context& ctx)
         ++vars;
     };
 
-    const ImU32 field = rgba (kFieldFill);
+    const ImU32 field = light ? theme.fieldFill : rgba (kFieldFill);
+    const ImU32 selection = rgba (light ? 0xb4c9ddff : kSelection);
     colour (ImGuiCol_Text, theme.textBright);
     colour (ImGuiCol_TextDisabled, theme.textBypassed);
     colour (ImGuiCol_FrameBg, field);
     colour (ImGuiCol_FrameBgHovered, dw::brighter (field, 0.25f));
     colour (ImGuiCol_FrameBgActive, dw::brighter (field, 0.4f));
-    colour (ImGuiCol_Border, rgba (kFieldOutline));
+    colour (ImGuiCol_Border, light ? theme.pillBorder : rgba (kFieldOutline));
     colour (ImGuiCol_BorderShadow, IM_COL32 (0, 0, 0, 0));
     colour (ImGuiCol_Button, field);
     colour (ImGuiCol_ButtonHovered, dw::brighter (field, 0.25f));
     colour (ImGuiCol_ButtonActive, dw::brighter (field, 0.4f));
-    colour (ImGuiCol_Header, rgba (kSelection));
-    colour (ImGuiCol_HeaderHovered, dw::brighter (rgba (kSelection), 0.2f));
-    colour (ImGuiCol_HeaderActive, rgba (kSelection));
-    colour (ImGuiCol_PopupBg, dw::darker (field, 0.2f));
+    colour (ImGuiCol_Header, selection);
+    colour (ImGuiCol_HeaderHovered, dw::brighter (selection, 0.2f));
+    colour (ImGuiCol_HeaderActive, selection);
+    colour (ImGuiCol_PopupBg, light ? field : dw::darker (field, 0.2f));
     colour (ImGuiCol_CheckMark, theme.textBright);
     colour (ImGuiCol_SliderGrab, theme.capMid);
     colour (ImGuiCol_SliderGrabActive, theme.capTop);
@@ -126,12 +129,14 @@ void formHeading (const dw::Context& ctx, ImVec2 at, float width, float height,
     ImFont* const font = ctx.fonts->title != nullptr ? ctx.fonts->title : formFont (ctx);
     dw::text (ctx, font, font->FontSize,
               ImVec2 (at.x, at.y + (height - font->FontSize) * 0.5f), width,
-              rgba (kHeadingText), text, dw::Align::left);
+              ctx.theme == &consolePalette (true).widgets ? ctx.theme->textBright : rgba (kHeadingText),
+              text, dw::Align::left);
 }
 
 void formRule (const dw::Context& ctx, ImVec2 at, float width)
 {
-    ctx.dl->AddLine (at, ImVec2 (at.x + width, at.y), rgba (kRule), ctx.s (1.0f));
+    const auto colour = ctx.theme == &consolePalette (true).widgets ? ctx.theme->panelBorder : rgba (kRule);
+    ctx.dl->AddLine (at, ImVec2 (at.x + width, at.y), colour, ctx.s (1.0f));
 }
 
 bool formCombo (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br,

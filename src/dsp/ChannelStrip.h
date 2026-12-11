@@ -36,6 +36,7 @@
 
 #include "CompStageAlign.h"
 #include "HardwareInsertSlot.h"
+#include "StripGate.h"
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
   // The strip runs the donor EQ stages inside its own StereoOversampler.
@@ -492,7 +493,10 @@ private:
     // pluginMidiScratch holding `events`, or nothing when null.
     void fillPluginMidiScratch (const dusk::MidiBuffer* events) noexcept;
 
+    void runGate (float* left, float* right, int numSamples) noexcept;
+
     const ChannelStripParams* paramsRef = nullptr;
+    StripGate noiseGate;
     dusk::audio::SmoothedValue<float> faderGain  { 0.0f };
     dusk::audio::SmoothedValue<float> panGainL   { 0.7071f };
     dusk::audio::SmoothedValue<float> panGainR   { 0.7071f };

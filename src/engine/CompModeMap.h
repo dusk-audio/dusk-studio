@@ -13,7 +13,7 @@ namespace duskstudio
 namespace comp
 {
 // Every compressor in the mixer is a Multi-Comp 2. A control that moves one,
-// whether a knob on a strip, bus or master face, a threshold handle, a MIDI
+// whether a knob on a strip, bus or master face, a MIDI
 // binding or a Mackie V-pot, names a role rather than a parameter: the mode
 // that plays picks the plug-in parameter behind the role, and the role moves
 // it across the plug-in's whole host range, the travel of the plug-in's own
@@ -56,11 +56,6 @@ enum class Role { Threshold, Makeup, Ratio, Attack, Release };
 // encoder packs up to 63 detents into one event, enough to slam a switch from
 // end to end.
 constexpr float kDetentsPerSweep = 100.0f;
-
-// The threshold handle's span for Opto and FET, whose threshold role is not in
-// dB: their host travel runs down the strip meter's 60 dB, more reduction or
-// drive lower, as a lower threshold compresses more.
-constexpr float kReversedThresholdSpanDb = 60.0f;
 
 struct Domain
 {
@@ -205,24 +200,6 @@ inline bool resetRole (CompParams& comp, int mode, Role role) noexcept
     return true;
 }
 
-// The threshold handle's scale: dB for VCA and Bus, whose parameter is a
-// threshold, and 0 down to -kReversedThresholdSpanDb for Opto and FET.
-inline Domain thresholdAxis (int mode) noexcept
-{
-    const auto p = roleParam (mode, Role::Threshold);
-    return p.reversed ? Domain { -kReversedThresholdSpanDb, 0.0f } : hostDomain (p.id);
-}
-
-inline float thresholdAxisValue (const CompParams& comp, int mode) noexcept
-{
-    return fracToValue (thresholdAxis (mode), roleFrac (comp, mode, Role::Threshold));
-}
-
-inline void applyThresholdAxisValue (CompParams& comp, int mode, float value) noexcept
-{
-    applyRoleFrac (comp, mode, Role::Threshold, valueToFrac (thresholdAxis (mode), value));
-}
-
 //==============================================================================
 // A channel strip, in the mode it plays.
 //==============================================================================
@@ -244,16 +221,6 @@ inline bool nudgeTrackRole (ChannelStripParams& strip, Role role, int detents) n
 inline bool resetTrackRole (ChannelStripParams& strip, Role role) noexcept
 {
     return resetRole (strip.comp, compModeOf (strip), role);
-}
-
-inline float trackThresholdAxisValue (const ChannelStripParams& strip) noexcept
-{
-    return thresholdAxisValue (strip.comp, compModeOf (strip));
-}
-
-inline void applyTrackThresholdAxisValue (ChannelStripParams& strip, float value) noexcept
-{
-    applyThresholdAxisValue (strip.comp, compModeOf (strip), value);
 }
 } // namespace comp
 } // namespace duskstudio

@@ -31,6 +31,7 @@ add_executable(dusk-studio-tests
     pump_pacing.cpp
     embedded_child_latch.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/imgui/DafEditorHost.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/imgui/PanelCover.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/builtin/BuiltinInstance.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/builtin/BuiltinRegistry.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/builtin/DafUnitInstance.cpp
@@ -420,6 +421,8 @@ target_sources(dusk-studio-tests PRIVATE
     phase_analysis_feed.cpp
     bus_tone_eq.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/BusToneEq.cpp
+    strip_gate.cpp
+    ${CMAKE_SOURCE_DIR}/src/dsp/StripGate.cpp
     foundation_lagrange_interpolator.cpp
     foundation_windowed_sinc_interpolator.cpp
     foundation_midi_buffer.cpp

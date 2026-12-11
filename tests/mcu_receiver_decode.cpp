@@ -411,10 +411,10 @@ TEST_CASE ("McuReceiver: an EQ encoder turn engages the EQ and a push does not",
     CHECK_FALSE (strip.eqEnabled.load());
 }
 
-// The compressor follows the strip's comp knobs and threshold handle: a turn
-// engages it, a push resets without engaging, as a double-click on the handle
-// does. Opto has no ratio, attack or release and VCA no attack or release, so
-// those encoders move nothing there and engage nothing.
+// The compressor follows the strip's comp knobs: a turn engages it, a push
+// resets without engaging, as a double-click on the threshold knob does. Opto
+// has no ratio, attack or release and VCA no attack or release, so those
+// encoders move nothing there and engage nothing.
 TEST_CASE ("McuReceiver: a COMP encoder turn engages the compressor and a push does not",
            "[mcu][receiver]")
 {

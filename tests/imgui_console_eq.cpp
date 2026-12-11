@@ -438,28 +438,31 @@ TEST_CASE ("Native EQ section: the header's right click opens the EQ menu, and i
     }
 }
 
-TEST_CASE ("Native EQ section: the graph button shows the graph, or under the timeline expands the controls",
+TEST_CASE ("Native EQ section: the graph starts hidden, the graph button shows it, or under the timeline expands the controls",
            "[console][imgui][eq]")
 {
     EqRig rig;
     rig.frame();
+    CHECK_FALSE (rig.eq->graphShown());
+    CHECK (rig.layout().eqGraph.isEmpty());
+    CHECK (rig.layout().eqPanelShown);
+    rig.click ("eq.graph");
+    CHECK (rig.eq->graphShown());
     CHECK_FALSE (rig.layout().eqGraph.isEmpty());
     rig.click ("eq.graph");
     CHECK_FALSE (rig.eq->graphShown());
     CHECK (rig.layout().eqGraph.isEmpty());
-    rig.click ("eq.graph");
-    CHECK (rig.eq->graphShown());
-    CHECK_FALSE (rig.layout().eqGraph.isEmpty());
 
     rig.model.userCompact = true;
     rig.frame();
     if (! rig.drawn ("eq.graph"))
         SKIP ("the strip is too short for the EQ controls under the timeline");
     CHECK_FALSE (rig.layout().eqPanelShown);
+    CHECK_FALSE (rig.layout().eqGraph.isEmpty());
     rig.click ("eq.graph");
     CHECK (rig.eq->controlsExpanded());
     CHECK (rig.layout().eqPanelShown);
-    CHECK (rig.eq->graphShown());
+    CHECK_FALSE (rig.eq->graphShown());
 }
 
 TEST_CASE ("Console accessibility opens the channel EQ editor, graph and menu", "[a11y][console][imgui][eq]")
@@ -486,11 +489,11 @@ TEST_CASE ("Console accessibility opens the channel EQ editor, graph and menu", 
     {
         return tree.perform (kPrefix + control, tree.semantics().generation(), action, 0.0, {});
     };
-    REQUIRE_FALSE (rig.layout().eqGraph.isEmpty());
-    REQUIRE (act ("eq.graph", a11y::Action::press) == a11y::ActionResult::done);
-    CHECK (rig.layout().eqGraph.isEmpty());
+    REQUIRE (rig.layout().eqGraph.isEmpty());
     REQUIRE (act ("eq.graph", a11y::Action::press) == a11y::ActionResult::done);
     CHECK_FALSE (rig.layout().eqGraph.isEmpty());
+    REQUIRE (act ("eq.graph", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.layout().eqGraph.isEmpty());
 
     REQUIRE (act ("eq", a11y::Action::showMenu) == a11y::ActionResult::done);
     REQUIRE (rig.menus.size() == 1);

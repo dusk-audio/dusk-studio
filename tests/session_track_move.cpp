@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "TestTempDirectory.h"
 #include "session/Session.h"
 #include "session/SessionSerializer.h"
 #include "session/TrackMove.h"
@@ -133,6 +134,10 @@ void fillTrack (Track& t, int k)
         s.auxSendPreFader[(size_t) i] = odd (k + i);
     }
 
+    s.gateEnabled = odd (k);
+    s.gateThresholdDb = step (k, -65.0f, 0.5f);
+    s.gateAttackMs = step (k, 2.0f, 0.25f);
+    s.gateReleaseMs = step (k, 60.0f, 2.0f);
     s.hpfEnabled = odd (k);
     s.hpfFreq = step (k, 30.0f, 1.0f);
     s.lpfEnabled = ! odd (k);
@@ -447,6 +452,32 @@ TEST_CASE ("Session track move: every saved field travels with its track", "[ses
     CHECK (after["tracks"][2]["input_source"] == 1);
     CHECK (after["tracks"][18]["input_source"] == kInputFollowsTrack);
 
+    SECTION ("the moved gate settings are saved, validated and reset on load")
+    {
+        test::TempDirectory dir { "duskstudio-moved-gate-" };
+        const auto file = dir.path() / "session.json";
+        auto data = after;
+        data["tracks"][1]["gate"] = {
+            { "enabled", "on" }, { "threshold_db", -500 }, { "attack_ms", "invalid" }, { "release_ms", 5000 }
+        };
+        std::ofstream (file) << data.dump();
+        REQUIRE (SessionSerializer::load (*session, file));
+        CHECK (saved (*session)["tracks"][0]["gate"] == after["tracks"][0]["gate"]);
+
+        const auto& invalid = session->track (1).strip;
+        CHECK_FALSE (invalid.gateEnabled.load());
+        CHECK_THAT (invalid.gateThresholdDb.load(), WithinAbs (StripGate::kMinThresholdDb, 1e-6));
+        CHECK_THAT (invalid.gateAttackMs.load(), WithinAbs (StripGate::kDefaultAttackMs, 1e-6));
+        CHECK_THAT (invalid.gateReleaseMs.load(), WithinAbs (StripGate::kMaxReleaseMs, 1e-6));
+
+        std::ofstream (file) << R"({"version":14,"tracks":[{}]})";
+        REQUIRE (SessionSerializer::load (*session, file));
+        const auto& reset = session->track (0).strip;
+        CHECK_FALSE (reset.gateEnabled.load());
+        CHECK_THAT (reset.gateThresholdDb.load(), WithinAbs (StripGate::kDefaultThresholdDb, 1e-6));
+        CHECK_THAT (reset.gateAttackMs.load(), WithinAbs (StripGate::kDefaultAttackMs, 1e-6));
+        CHECK_THAT (reset.gateReleaseMs.load(), WithinAbs (StripGate::kDefaultReleaseMs, 1e-6));
+    }
     SECTION ("a scattered block moved down")
     {
         const auto again = planBlockMove ({ 2, 7, 9 }, 20);

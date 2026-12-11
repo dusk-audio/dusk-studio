@@ -107,10 +107,11 @@ Modeled after the Tascam Model 2400 layout:
 * **24 channel strips** (left to right, organized as three banks of 8 — 1-8 / 9-16 / 17-24 — to match standard control surfaces. Mackie Control, FaderPort 16, X-Touch Compact, etc., all map cleanly across the banks via the BANK 1 / BANK 2 / BANK 3 switch), each containing:
   * Input selector (Mono/Stereo/MIDI toggle at top)
   * LED meter (peak + RMS, along the top or side of the strip)
+  * Noise gate with a status lamp and a threshold fader. The GATE label opens the full editor. An engaged compact strip keeps the threshold fader visible.
   * HPF knob
   * 4-band EQ section with Digital, Brown (E-Type) and Black (G-Type) modes. The EQ label opens Multi-Q 2 in Digital or Brit with the strip's settings. Digital displays a permanent graph and a detail panel for the selected filter. Both modes share the four EQ bands and HP/LP.
-  * Compressor section (threshold, ratio, attack, release + FET/Opto switch)
-    * Key source: the compressor's detector listens to its own input, or is keyed from another track (an external sidechain). The key is the source track after its insert, EQ and compressor and before its fader, pan, mute and solo, so a fader ride on the source does not change how hard the keyed track ducks, and a muted or soloed-out source still keys. The key reaches the detector in time with the signal it controls: the engine runs a keyed strip after its source in the same block, on the same DSP lane, and every strip plays one compressor latency later for each step of the longest key chain. A loop, direct or through other strips, is refused when the source is chosen. SC Listen plays what the detector hears through the keyed strip. The master compressor and the mastering chain take no key; a hosted plug-in's own sidechain input is not fed.
+  * Compressor section with an OPTO, FET and VCA dropdown and controls for the selected mode
+    * Key source: the compressor's detector listens to its own input, or is keyed from another track (an external sidechain). The key is the source track after its insert, gate, EQ and compressor and before its fader, pan, mute and solo, so a fader ride on the source does not change how hard the keyed track ducks, and a muted or soloed-out source still keys. The key reaches the detector in time with the signal it controls: the engine runs a keyed strip after its source in the same block, on the same DSP lane, and every strip plays one compressor latency later for each step of the longest key chain. A loop, direct or through other strips, is refused when the source is chosen. SC Listen plays what the detector hears through the keyed strip. The master compressor and the mastering chain take no key; a hosted plug-in's own sidechain input is not fed.
   * Send 1 knob + Send 2 knob
   * Pan knob
   * Bus assign buttons (1-4)
@@ -129,6 +130,8 @@ Modeled after the Tascam Model 2400 layout:
   * Master L/R fader
   * Large stereo LED meter
   * **No solo button on master** (solo is a routing concept; the master is the output)
+
+With the timeline open, the compact console keeps the DSP status, EQ response and numbered gain-reduction lamps visible. The compact channel places the pan knob and its value on one row to leave more travel for the fader and meter. The meter's peak value sits directly below its bars.
 
 #### **Solo semantics (solo-in-place / SIP)**
 
@@ -196,7 +199,7 @@ AudioCallback (one buffer, e.g. 256 samples):
    d. This audio buffer now enters the channel strip identically to audio tracks
 3. If recording audio tracks, capture input audio into record ring buffers
 4. For each channel 1-24 (audio and MIDI tracks are identical from here):
-   a. Process through channel strip DSP (HPF → EQ → Comp)
+   a. Process through channel strip DSP (phase invert → insert → gate → HPF → EQ → LPF → compressor)
    b. Tap send levels, accumulate into effect bus buffers
    c. Apply pan + fader gain (read from automation if in Read/Touch mode)
    d. Accumulate into assigned aux bus buffers and/or master bus
@@ -499,7 +502,7 @@ MIDI Input Device (keyboard, pad controller, etc.)
 │        to plugin on schedule     │           │
 └──────────────────────────────────┘            │
                                                 ▼
-                                    Channel Strip (HPF → EQ → Comp → ...)
+                                    Channel Strip (gate → HPF → EQ → LPF → compressor)
                                     Same processing as any audio channel
 ```
 
@@ -600,7 +603,7 @@ Both tabs expose category grouping and a selected-instrument image. Installed br
 
 One owned worker fetches bounded metadata and streams archives, checks portable paths and extraction limits, then atomically publishes a complete staged pack. Recording, bounce and freeze pause library work; resuming is explicit. Explicit cancellation cleans unfinished state; validated partial downloads survive transport failure and shutdown, and pack transfers have stall limits without a total time cap. Cached listings are available offline, and neither startup nor session restoration contacts a provider.
 
-Settings uses a larger panel with graphite and gold top tabs, including an SFZ Library tab for the download folder and a Plug-ins tab for custom CLAP, VST3 and LV2 search folders. Custom roots persist per machine, augment standard locations, include subfolders, deduplicate aliases and retain unavailable drives. Add, Remove and Scan plugins share the existing browser and cancellable scanner; Audio Units remain registered by macOS. Removing an LV2 root requires a restart to clear already loaded discovery metadata. Changing folders can retain previous roots for existing packs or explicitly move them after copying and verification. External roots require their stored marker; an absent drive never silently creates a replacement library. Moving refuses current or pending managed instruments, preserves portable identities and keeps originals until the new files and configuration are safely committed.
+Settings has an Appearance tab for Dark and Light themes, an SFZ Library tab for the download folder, and a Plug-ins tab for custom CLAP, VST3 and LV2 search folders. Custom roots persist per machine, augment standard locations, include subfolders, deduplicate aliases and retain unavailable drives. Add, Remove and Scan plugins share the existing browser and cancellable scanner; Audio Units remain registered by macOS. Removing an LV2 root requires a restart to clear already loaded discovery metadata. Changing folders can retain previous roots for existing packs or explicitly move them after copying and verification. External roots require their stored marker; an absent drive never silently creates a replacement library. Moving refuses current or pending managed instruments, preserves portable identities and keeps originals until the new files and configuration are safely committed.
 
 Installed packs expose **Verify installed files**, a local comparison against the versioned file-tree digest recorded during installation. It never downloads, changes pack files or replaces the baseline. Older receipts without a digest remain usable but cannot be verified. Heavy work pauses verification; explicit Resume restarts the scan, and Cancel leaves installed files unchanged. A match reports only that files match their installation record. Repairing changed content requires preserving wanted edits, unloading the pack, then Remove and Download; downloading over a valid receipt reuses it.
 
@@ -719,7 +722,7 @@ Console-style "write and ride" automation, modeled after motorized fader workflo
 * Bus assignment
 * HPF frequency
 
-**Modes (per channel, selected via button on each strip):**
+**Modes selected from the strip's automation dropdown:**
 
 | Mode | Behavior |
 | ----- | ----- |
@@ -1059,7 +1062,7 @@ Add to Phase 3:
 3. **No waveform editing.** Regions can be moved, split, and deleted. No fades, no time-stretching, no pitch-shifting, no crossfade editing.
 4. **Console-style automation + breakpoint editing.** Fader, pan, mute, and send levels are automated by riding the control during playback (Write/Touch) and reading it back — motorized-fader style. The audio region editor adds a per-parameter breakpoint lane (add/drag/delete points, or draw a freehand stroke with the Draw tool to lay a run of them) for hand-placing or cleaning up automation after the take. Segments stay linear between points; no spline/bezier shaping. See the Automation section above for full spec.
 5. **Everything visible.** No hidden panels, no tabs (except the MIDI piano roll overlay). If it's not on screen, it doesn't exist.
-6. **No preferences/settings sprawl.** Audio device config and that's it. No themes, no layout customization, no plugin chain options.
+6. **Focused preferences.** Keep settings to audio, devices and common workflow choices, including Dark and Light appearance.
 7. **Portastudio philosophy.** Stay fixed, finite, and commit-first; if a feature mainly adds configurability or options, leave it out.
 
 ## **DSP Extraction Notes**

@@ -552,7 +552,7 @@ std::optional<ScenarioResult> runTimelineDrawer (GuiHost& host, ScenarioContext&
                 for (int track = 0; track < Session::kNumTracks; ++track)
                     ctx.expect (host.stripCompact (track) == show,
                                 "timeline expansion left the wrong layout on strip " + std::to_string (track + 1));
-                ctx.expect (host.grMetersShown(), "a GR meter beside a fader is hidden or has lost its threshold handle");
+                ctx.expect (host.grMetersShown(), "a strip, a bus or the master lost its gain reduction reading");
             } });
         }
         runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });

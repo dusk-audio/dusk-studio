@@ -94,8 +94,16 @@ ImU32 colour (int send) noexcept
     return imgui::consolePalette().auxFill[std::clamp (send, 0, 3)];
 }
 
-ImU32 captionColour (int send) noexcept
+ImU32 captionColour (int send, const dw::Theme& theme) noexcept
 {
+    if (imgui::isLightTheme (theme))
+    {
+        static constexpr ImU32 ink[] {
+            IM_COL32 (20, 65, 116, 255), IM_COL32 (68, 37, 92, 255),
+            IM_COL32 (89, 56, 9, 255), IM_COL32 (22, 65, 36, 255)
+        };
+        return ink[std::clamp (send, 0, 3)];
+    }
     return dw::brighter (colour (send), 0.2f);
 }
 
@@ -179,8 +187,7 @@ void SendsSection::drawRow (StripContext& strip)
     auto& ctx = strip.ctx();
     const auto& row = strip.layout.auxRow;
     const auto tl = strip.topLeft (row), br = strip.bottomRight (row);
-    ctx.dl->AddRectFilled (tl, br, palette.sendFill, ctx.s (3.0f));
-    insetOutline (ctx, tl, br, 0.5f, dw::withAlpha (palette.sendPurple, 0.4f), 3.0f, 0.8f);
+    insetOutline (ctx, tl, br, 0.5f, palette.moduleRim, 3.0f, 0.8f);
     for (int send = 0; send < P::kNumAuxSends; ++send)
     {
         drawName (strip, send);
@@ -218,7 +225,7 @@ void SendsSection::drawName (StripContext& strip, int send)
     }
     else
     {
-        sends::fittedText (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br, sends::captionColour (send),
+        sends::fittedText (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br, sends::captionColour (send, *ctx.theme),
                            session.auxLane (send).name.c_str());
         if (strip.frame.interactive)
         {
@@ -288,7 +295,7 @@ void SendsSection::drawSend (StripContext& strip, int send)
     entryStyle.font = ctx.fonts->labelBold;
     entryStyle.fontSize = 9.0f;
     entryStyle.minFit = 0.5f;
-    entryStyle.colour = sends::captionColour (send);
+    entryStyle.colour = sends::captionColour (send, *ctx.theme);
     // The value keeps 5 px clear at each side, so "-20 PRE" sets smaller than a plain number.
     if (entryStyle.font != nullptr)
     {
@@ -316,7 +323,8 @@ void SendsSection::drawPill (StripContext& strip)
     dw::PillStyle style;
     style.font = ctx.fonts->pillBold;
     const auto r = headerPill (ctx, "##auxPill", strip.topLeft (pill), strip.bottomRight (pill), "AUX", on, style,
-                               strip.topLeft ({ strip.layout.headerLabelX, 0, 0, 0 }).x);
+                               strip.topLeft ({ strip.layout.headerLabelX, 0, 0, 0 }).x,
+                               strip.topLeft ({ strip.area.w / 2, 0, 0, 0 }).x);
     if (strip.frame.interactive)
     {
         if (r.toggled)

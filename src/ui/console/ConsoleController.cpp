@@ -370,6 +370,8 @@ void ConsoleController::setControl (const Command& command)
                 control->recorder->finish (*control->lane);
             break;
     }
+    if (command.control == AutomationParam::FaderDb)
+        model.updateFaderDisplays (session);
 }
 
 void ConsoleController::storeControl (Strip strip, int index, AutomationParam control, float amount)
@@ -427,14 +429,12 @@ void ConsoleController::storeControl (Strip strip, int index, AutomationParam co
 }
 
 // A drag moves every fader in the dragged one's group by the same dB, from where
-// each stood when it began, so the offsets between them hold. The dragged fader
-// stands where the audio thread last ran it, which a surface may have moved
-// since the strip last showed it.
+// each stood when it began, so the offsets between them hold.
 void ConsoleController::beginGroupDrag (int track)
 {
     if (track < 0 || track >= SessionLayout::kNumTracks) return;
     auto& drag = groupDrags[(size_t) track];
-    drag.anchorDb = session.track (track).strip.liveFaderDb.load (kRelaxed);
+    drag.anchorDb = displayedFaderDb (session.track (track));
     drag.peer.fill (false);
     const int group = session.track (track).strip.faderGroupId.load (kRelaxed);
     if (group == 0) return;

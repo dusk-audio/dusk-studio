@@ -43,6 +43,10 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
         f.atomic (d.auxSendPreFader[i], s.auxSendPreFader[i]);
     }
 
+    f.atomic (d.gateThresholdDb, s.gateThresholdDb);
+    f.atomic (d.gateAttackMs, s.gateAttackMs);
+    f.atomic (d.gateReleaseMs, s.gateReleaseMs);
+    f.atomic (d.gateEnabled, s.gateEnabled, std::memory_order_release);
     f.atomic (d.hpfEnabled, s.hpfEnabled);
     f.atomic (d.hpfFreq, s.hpfFreq);
     f.atomic (d.lpfEnabled, s.lpfEnabled);

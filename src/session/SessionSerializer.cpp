@@ -1191,6 +1191,13 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     obj["aux_send_db"]        = std::move (auxLevels);
     obj["aux_send_pre_fader"] = std::move (auxPrePost);
 
+    JObj gate;
+    gate["enabled"]      = t.strip.gateEnabled.load (std::memory_order_acquire);
+    gate["threshold_db"] = t.strip.gateThresholdDb.load (std::memory_order_relaxed);
+    gate["attack_ms"]    = t.strip.gateAttackMs.load (std::memory_order_relaxed);
+    gate["release_ms"]   = t.strip.gateReleaseMs.load (std::memory_order_relaxed);
+    obj["gate"] = std::move (gate);
+
     const bool eqDigital = t.strip.eqDigitalMode.load (std::memory_order_acquire);
     const bool eqBlack = t.strip.eqBlackMode.load (std::memory_order_relaxed);
     // A filter's format-7 dial goes out while its frequency has not moved,
@@ -1844,6 +1851,17 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
             t.strip.auxSendPreFader[(size_t) i].store (auxPrePost[(size_t) i].is_boolean()
                                                            && auxPrePost[(size_t) i].get<bool>(),
                                                        std::memory_order_relaxed);
+    }
+
+    {
+        const auto& gate = json::child (v, "gate");
+        storeFiniteClampedFloat (t.strip.gateThresholdDb, gate, "threshold_db",
+                                 StripGate::kDefaultThresholdDb, StripGate::kMinThresholdDb, StripGate::kMaxThresholdDb);
+        storeFiniteClampedFloat (t.strip.gateAttackMs, gate, "attack_ms",
+                                 StripGate::kDefaultAttackMs, StripGate::kMinAttackMs, StripGate::kMaxAttackMs);
+        storeFiniteClampedFloat (t.strip.gateReleaseMs, gate, "release_ms",
+                                 StripGate::kDefaultReleaseMs, StripGate::kMinReleaseMs, StripGate::kMaxReleaseMs);
+        t.strip.gateEnabled.store (json::getBool (gate, "enabled", false), std::memory_order_release);
     }
 
     {

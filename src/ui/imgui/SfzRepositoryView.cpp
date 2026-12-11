@@ -458,7 +458,7 @@ private:
     {
         if (primary)
         {
-            const auto accent = consolePalette().focusRing;
+            const auto accent = consolePalette (false).focusRing;
             ImGui::PushStyleColor (ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4 (accent));
             ImGui::PushStyleColor (ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4 (dw::brighter (accent, 0.15f)));
             ImGui::PushStyleColor (ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4 (dw::darker (accent, 0.1f)));
@@ -600,7 +600,7 @@ private:
             const auto declared = license.path.empty() ? license.text.substr (0, license.text.find ('\n')) : std::string();
             label = "Declared license: " + (declared.empty() ? std::string ("not recognized") : declared);
         }
-        ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (consolePalette().eqAccent));
+        ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (consolePalette (false).eqAccent));
         ImGui::TextWrapped ("%s", panelTextWrapped (label).c_str());
         ImGui::PopStyleColor();
     }
@@ -609,7 +609,7 @@ private:
     {
         const bool caution = license.id == "Unknown" || license.id == "Other"
             || license.id.find ("-NC") != std::string::npos || license.id.find ("-ND") != std::string::npos;
-        if (caution) ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (consolePalette().compGold));
+        if (caution) ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (consolePalette (false).compGold));
         ImGui::TextWrapped ("%s", panelTextWrapped (license.constraints).c_str());
         if (caution) ImGui::PopStyleColor();
     }

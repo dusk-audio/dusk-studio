@@ -88,6 +88,12 @@ public:
     // rather than floating over one. The window then draws no plate and hands the view
     // its whole rectangle, which the view fills with its own panel surface.
     virtual bool wantsPlate() const { return true; }
+    virtual bool followsAppearance() const { return false; }
+
+    // True for a view that draws the dim over itself and keeps presses under it from
+    // its controls, as the console does, reading PanelCover::darkest for the windows
+    // covering every panel. The window then leaves that cover to the view.
+    virtual bool drawsCover() const { return false; }
 
     // A view that binds a shell shortcut's key to its own input - the virtual
     // keyboard's note letters, the audio editor's own undo - claims it here, and the
@@ -286,6 +292,12 @@ public:
     void setKeepAtBottom (bool keep) noexcept;
     // See DuskImGuiHost::setKeepOnTop.
     void setKeepOnTop (bool keep);
+
+    // While this window is open and shown it covers every other panel, as an open menu
+    // does: each draws `dim` over itself and takes no press or wheel, and a press on one
+    // reports `dismissed` here, as a press outside this panel would. 0, the default,
+    // covers nothing. Windows that cover do not cover each other. See PanelCover.
+    void setCoversPanels (float dim);
 
     bool open (std::uintptr_t nativeParent, Geometry geometry);
 

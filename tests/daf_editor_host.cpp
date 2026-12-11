@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "ui/imgui/DafEditorHost.h"
+#include "ui/imgui/PanelCover.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -81,6 +82,13 @@ public:
     std::uint32_t height() const noexcept override { return sizeH; }
     std::uintptr_t nativeWindow() const noexcept override { return 0x5a5a; }
 
+    void setHostCover (float dim, bool blocksInput) noexcept override
+    {
+        coverDim = dim;
+        coverBlocks = blocksInput;
+    }
+    std::uint32_t takeHostCoverPresses() noexcept override { return std::exchange (heldPresses, 0u); }
+
     // The editor's side: what the plug-in's UI would call.
     void edit (std::uint32_t index, float value) { callbacks.parameterEdited (index, value); }
     void gesture (std::uint32_t index, bool started) { callbacks.gesture (index, started); }
@@ -100,6 +108,10 @@ public:
     std::uint32_t sizeW = 0, sizeH = 0;
     bool placeable = true;
     bool alive = true;
+    float coverDim = 0.0f;
+    bool coverBlocks = false;
+    // Presses the editor's window held back under the host's cover.
+    std::uint32_t heldPresses = 0;
 };
 
 // A stand-in unit: four controls, the last one an output the unit writes itself,
@@ -226,6 +238,74 @@ TEST_CASE ("a plug-in editor host pushes every value in when it opens", "[builti
     REQUIRE (rig.unit.live->pushed.size() == 1);
     REQUIRE (rig.unit.live->pushed[0].index == 3u);
     REQUIRE_THAT (rig.unit.live->pushed[0].value, WithinAbs (0.8, 1e-6));
+}
+
+TEST_CASE ("a plug-in editor dims under a shell menu and a press on it ends the menu",
+           "[builtin][daf][editor]")
+{
+    Rig rig;
+    REQUIRE (rig.host.open (kParent, rig.wanted));
+    float menuDim = 0.0f;
+    int dismissals = 0;
+    auto menu = std::make_unique<duskstudio::imgui::PanelCover> ([&menuDim] { return menuDim; },
+                                                                 [&dismissals] { ++dismissals; });
+    // A cover not up yet covers nothing.
+    rig.host.tick();
+    REQUIRE_THAT (rig.unit.live->coverDim, WithinAbs (0.0, 1e-9));
+    REQUIRE_FALSE (rig.unit.live->coverBlocks);
+
+    menuDim = 0.82f;
+    rig.host.tick();
+    REQUIRE_THAT (rig.unit.live->coverDim, WithinAbs (0.82, 1e-6));
+    REQUIRE (rig.unit.live->coverBlocks);
+    REQUIRE_THAT (rig.host.coverForScenario(), WithinAbs (0.82, 1e-6));
+
+    // A press the editor held back ends the menu, once.
+    rig.unit.live->heldPresses = 1;
+    rig.host.tick();
+    REQUIRE (dismissals == 1);
+    rig.host.tick();
+    REQUIRE (dismissals == 1);
+
+    // The press that ended a menu can reach the editor after the menu has gone.
+    menu.reset();
+    rig.host.tick();
+    REQUIRE_THAT (rig.unit.live->coverDim, WithinAbs (0.0, 1e-9));
+    REQUIRE (rig.unit.live->coverBlocks);
+    REQUIRE_THAT (rig.host.coverForScenario(), WithinAbs (0.0, 1e-9));
+}
+
+TEST_CASE ("a plug-in editor opened over a shell menu is not under it", "[builtin][daf][editor]")
+{
+    int dismissals = 0;
+    const duskstudio::imgui::PanelCover menu ([] { return 0.82f; }, [&dismissals] { ++dismissals; });
+    Rig rig;
+    REQUIRE (rig.host.open (kParent, rig.wanted));
+    rig.host.tick();
+    REQUIRE_THAT (rig.unit.live->coverDim, WithinAbs (0.0, 1e-9));
+    REQUIRE_FALSE (rig.unit.live->coverBlocks);
+    REQUIRE_THAT (rig.host.coverForScenario(), WithinAbs (0.0, 1e-9));
+
+    // A press on it is the editor's own and leaves the menu up.
+    rig.unit.live->heldPresses = 1;
+    rig.host.tick();
+    REQUIRE (dismissals == 0);
+}
+
+TEST_CASE ("every open plug-in editor hears of a shell menu before any of them pumps",
+           "[builtin][daf][editor]")
+{
+    Rig pumping;
+    Rig other;
+    REQUIRE (pumping.host.open (kParent, pumping.wanted));
+    REQUIRE (other.host.open (kParent, other.wanted));
+    const duskstudio::imgui::PanelCover menu ([] { return 0.82f; }, [] {});
+
+    // On Wayland one pump hands every editor on the shared connection its events.
+    pumping.host.tick();
+    REQUIRE_THAT (other.unit.live->coverDim, WithinAbs (0.82, 1e-6));
+    REQUIRE (other.unit.live->coverBlocks);
+    REQUIRE (other.unit.live->idles == 0);
 }
 
 TEST_CASE ("an edit in a plug-in editor reaches the unit and does not come back",

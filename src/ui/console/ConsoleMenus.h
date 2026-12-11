@@ -157,14 +157,15 @@ SidechainButtonFace sidechainButtonFace (const Session& session, Strip strip, in
 
 struct CompMenuActions
 {
-    std::function<void (int mode)> mode; // 0 Opto, 1 FET, 2 VCA; empty on a bus or the master
     std::function<void()> reset;
     std::function<void()> editor;
 };
 
-// A channel's three modes, `mode` ticked, then Reset comp and Open editor...; a bus
-// or the master, without mode actions, only the last two.
-dusk::MenuModel compMenu (int mode, const CompMenuActions& actions);
+// A compressor header's menu: Reset comp, then Open editor...
+dusk::MenuModel compMenu (const CompMenuActions& actions);
+// The list a channel compressor's mode dropdown opens: Opto, FET and VCA, the mode
+// that plays ticked.
+dusk::MenuModel compModeMenu (const Session& session, ConsoleController& controller, int track);
 dusk::MenuModel channelCompMenu (const Session& session, ConsoleController& controller, const StripServices& services,
                                  int track);
 dusk::MenuModel busCompMenu (const Session& session, ConsoleController& controller, const StripServices& services, int bus);

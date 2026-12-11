@@ -440,7 +440,7 @@ void AuxReturnView::drawSwitches (dw::Context& ctx)
         const bool keyed = stop (Control::automation, laid.automation);
         const int mode = controller->automationMode();
         const auto r = dw::textButton (ctx, "##automation", topLeft (laid.automation), bottomRight (laid.automation),
-                                       auxlane::automationLabel (mode), false, imgui::automationModeStyle (mode));
+                                       auxlane::automationLabel (mode), false, imgui::automationModeStyle (mode, *ctx.theme));
         if (ImGui::IsItemActivated()) pressedAt = std::chrono::steady_clock::now();
         hover (kAutomationHelp, laid.automation);
         if (keyed) pressedAt.reset();

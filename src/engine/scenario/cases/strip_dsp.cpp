@@ -151,6 +151,63 @@ ScenarioResult filterRanges (ScenarioContext& ctx)
     return ctx.verdict();
 }
 
+ScenarioResult gateBeforeEq (ScenarioContext& ctx)
+{
+    liveInput (ctx, Track::Mode::Mono);
+    auto& track = ctx.session().track (kTrack);
+    auto& strip = track.strip;
+    ctx.keep (strip.gateEnabled);
+    ctx.keep (strip.meterGateInputPeak);
+    for (auto* value : { &strip.gateThresholdDb, &strip.gateAttackMs, &strip.gateReleaseMs })
+        ctx.keep (*value);
+
+    strip.gateEnabled.store (false);
+    strip.gateThresholdDb.store (-30.0f);
+    strip.gateAttackMs.store (1.0f);
+    strip.gateReleaseMs.store (20.0f);
+    strip.eqEnabled.store (true);
+    const double flat = playTone (ctx, 60.0, 0.05f, 0.0f).left;
+    strip.hpfEnabled.store (true);
+    strip.setEqFreq (ChannelStripParams::EqFreq::Hpf, 300.0f);
+    const double filtered = playTone (ctx, 60.0, 0.05f, 0.0f).left;
+    ctx.expect (std::abs (strip.meterGateInputPeak.load (std::memory_order_relaxed) - 0.05f) < 0.001f,
+                "the bypassed gate meter did not show the input peak before EQ");
+    const double quiet = playTone (ctx, 60.0, 0.008f, 0.0f).left;
+    ctx.expect (quiet > 1e-5 && db (filtered, flat) < -12.0,
+                "the HPF did not put the audible 60 Hz tone below the gate threshold");
+
+    strip.gateEnabled.store (true);
+    ctx.expect (playTone (ctx, 60.0, 0.008f, 0.0f).left < quiet * 0.01,
+                "the mono gate passed a tone below threshold");
+    ctx.expect (std::abs (strip.meterGateInputPeak.load (std::memory_order_relaxed) - 0.008f) < 0.001f,
+                "the closed gate hid its input peak");
+    ctx.expect (std::abs (db (playTone (ctx, 60.0, 0.05f, 0.0f).left, filtered)) < 0.5,
+                "the mono gate did not open on the level before the HPF");
+
+    track.mode.store (static_cast<int> (Track::Mode::Stereo));
+    ctx.session().recomputeRtCounters();
+    strip.eqEnabled.store (false);
+    strip.gateEnabled.store (false);
+    const auto linkedReference = playTone (ctx, 440.0, 0.008f, 0.08f);
+    const auto quietStereo = playTone (ctx, 440.0, 0.008f, 0.008f);
+    strip.gateEnabled.store (true);
+    const auto silentStereo = playTone (ctx, 440.0, 0.008f, 0.008f);
+    ctx.expect (quietStereo.left > 1e-4 && quietStereo.right > 1e-4
+                    && silentStereo.left < quietStereo.left * 0.01 && silentStereo.right < quietStereo.right * 0.01,
+                "the stereo gate did not close on both quiet inputs");
+    const auto linked = playTone (ctx, 440.0, 0.008f, 0.08f);
+    ctx.expect (linkedReference.left > 1e-4 && linkedReference.right > 1e-4
+                    && std::abs (db (linked.left, linkedReference.left)) < 0.5
+                    && std::abs (db (linked.right, linkedReference.right)) < 0.5,
+                "the louder right channel did not open the gate for both channels");
+    ctx.expect (std::abs (strip.meterGateInputPeak.load (std::memory_order_relaxed) - 0.08f) < 0.001f,
+                "the stereo meter missed the louder input");
+    (void) playTone (ctx, 440.0, 0.0f, 0.0f);
+    ctx.expect (strip.meterGateInputPeak.load (std::memory_order_relaxed) < 1.0e-6f,
+                "the gate meter kept its reading through silence");
+    return ctx.verdict();
+}
+
 // ---------------------------------------------------------------- polarity
 
 // The phase button turns the channel's signal upside down and changes nothing
@@ -898,6 +955,9 @@ const ScenarioRegistrar outputPairRegistrar { Scenario {
 const ScenarioRegistrar filterRegistrar { Scenario {
     "strip.filter_ranges", { "strip", "dsp" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return run (filterRanges, ctx); } } };
+const ScenarioRegistrar gateRegistrar { Scenario {
+    "strip.gate_before_eq", { "strip", "gate", "dsp" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return run (gateBeforeEq, ctx); } } };
 const ScenarioRegistrar phaseRegistrar { Scenario {
     "strip.phase_inverts", { "strip", "dsp" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return run (phaseInverts, ctx); } } };

@@ -52,7 +52,7 @@ private:
         std::string text;
     };
     std::array<std::array<Readout, 3>, 4> readouts;
-    bool showGraph = true;
+    bool showGraph = false;
     bool expanded = false;
     int band = 3; // LF, the leftmost
     float drawnRate = 0.0f;

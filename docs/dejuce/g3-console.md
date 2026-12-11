@@ -500,7 +500,7 @@ three slots, which V2 to V4 fill with a `StripSection`:
 | Slot | Chunk | The section owns these `ChannelLayout` rectangles |
 |---|---|---|
 | `StripSlot::eq` | V2 | `eqArea` or `eqCompactPill`, and every `eq*`, `hpf*` and `lpf*` rectangle |
-| `StripSlot::comp` | V3 | `compArea` or `compCompactPill`, `compMeter` and `grColumn` |
+| `StripSlot::comp` | V3 | `compArea` or `compCompactPill` |
 | `StripSlot::sends` | V4 | `auxRow` or `auxCompactPill`, `auxIndex`, `auxKnob` and `auxValue` |
 
 An empty slot draws a labelled placeholder in its section's colours and takes
@@ -597,10 +597,10 @@ test, and `gui.native_console_eq` drives it in the app.
 
 `console/CompSection` (V3) fills the comp slot of every channel strip, and
 `BusCompSection` and `MasterCompSection` in the same files fill the bus's and the
-master's. They draw the Opto, FET, VCA and Bus faces from `CompFacePalette.h`,
-the colours and geometry the JUCE faces use, with the needle meter, the VCA's
-BELOW and ABOVE jewels, the compact pill's readout and the gain reduction column
-beside the fader, whose handle sets the threshold. Writes go through
+master's. They draw the Opto, FET, VCA and Bus faces on the strip's own colour with the
+geometry in `CompFacePalette.h`: the header, the controls, the VCA's BELOW and
+ABOVE jewels, the row of gain reduction lamps under the controls and the compact
+pill's readout. Writes go through
 `Parameter::Kind::compParam` and its bus and master kinds, so each control engages
 the compressor as the JUCE strip does; a reset that must leave the status light as
 it is uses `compReset`, `busCompReset` or `masterCompReset`, and the channel's

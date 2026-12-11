@@ -422,6 +422,10 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
         set (st.auxSendPreFader[i], true);
     }
 
+    set (st.gateEnabled, true);
+    set (st.gateThresholdDb, -32.0f);
+    set (st.gateAttackMs, 4.0f);
+    set (st.gateReleaseMs, 230.0f);
     set (st.hpfEnabled, true);
     set (st.hpfFreq, 120.0f);
     set (st.lpfEnabled, true);

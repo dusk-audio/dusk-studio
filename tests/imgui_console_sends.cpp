@@ -306,6 +306,7 @@ TEST_CASE ("Native sends: the row's controls are in the registry, the knobs stag
         narrow.frame();
 
         auto* const font = narrow.fonts.labelBold;
+        const auto& theme = imgui::consolePalette().widgets;
         const auto extentOf = [] (ImFont* face, ImWchar c, ImU32 colour) -> std::optional<std::pair<float, float>>
         {
             const auto* glyph = face->FindGlyphNoFallback (c);
@@ -327,8 +328,8 @@ TEST_CASE ("Native sends: the row's controls are in the registry, the knobs stag
             INFO (send);
             const auto cell = narrow.bound ("aux.send" + std::to_string (send + 1) + ".value");
             REQUIRE (font->CalcTextSizeA (9.0f, FLT_MAX, 0.0f, "-9.9 PRE").x > static_cast<float> (cell.w));
-            const auto start = extentOf (font, '-', sends::captionColour (send));
-            const auto end = extentOf (font, 'E', sends::captionColour (send));
+            const auto start = extentOf (font, '-', sends::captionColour (send, theme));
+            const auto end = extentOf (font, 'E', sends::captionColour (send, theme));
             REQUIRE (start.has_value());
             REQUIRE (end.has_value());
             CHECK (start->first >= static_cast<float> (cell.x) - 0.5f);
@@ -338,8 +339,8 @@ TEST_CASE ("Native sends: the row's controls are in the registry, the knobs stag
         const auto nameCell = narrow.bound ("aux.send1.name");
         auto* const caption = narrow.fonts.captionBold;
         REQUIRE (caption->CalcTextSizeA (4.25f, FLT_MAX, 0.0f, name.c_str()).x > static_cast<float> (nameCell.w));
-        const auto firstLetter = extentOf (caption, 'W', sends::captionColour (0));
-        const auto ellipsis = extentOf (caption, 0x2026, sends::captionColour (0));
+        const auto firstLetter = extentOf (caption, 'W', sends::captionColour (0, theme));
+        const auto ellipsis = extentOf (caption, 0x2026, sends::captionColour (0, theme));
         REQUIRE (firstLetter.has_value());
         REQUIRE (ellipsis.has_value());
         CHECK (firstLetter->first >= static_cast<float> (nameCell.x) - 0.5f);
@@ -775,4 +776,36 @@ TEST_CASE ("The console faces bake every mark a send caption draws", "[console][
             INFO (caption << " holds U+" << std::hex << point);
             CHECK (baked (point));
         }
+}
+
+// The aux return lanes and the AUX sends panel do not follow Appearance, so they
+// stay dark while the console is Light, and the helpers they share with the
+// console must answer for the theme they draw with.
+TEST_CASE ("Console helpers shared with a dark panel keep its colours while the console is Light", "[console][sends]")
+{
+    struct RestoreAppearance
+    {
+        bool was = imgui::lightAppearance();
+        ~RestoreAppearance() { imgui::setLightAppearance (was); }
+    } restore;
+    const auto& dark = imgui::consolePalette (false).widgets;
+    const auto& light = imgui::consolePalette (true).widgets;
+    CHECK_FALSE (imgui::isLightTheme (dark));
+    CHECK (imgui::isLightTheme (light));
+
+    imgui::setLightAppearance (false);
+    std::vector<ImU32> darkCaptions;
+    for (int send = 0; send < P::kNumAuxSends; ++send)
+        darkCaptions.push_back (sends::captionColour (send, dark));
+    const auto darkOff = imgui::automationModeStyle (0, dark).offText;
+
+    imgui::setLightAppearance (true);
+    for (int send = 0; send < P::kNumAuxSends; ++send)
+    {
+        INFO (send);
+        CHECK (sends::captionColour (send, dark) == darkCaptions[(size_t) send]);
+        CHECK (sends::captionColour (send, light) != darkCaptions[(size_t) send]);
+    }
+    CHECK (imgui::automationModeStyle (0, dark).offText == darkOff);
+    CHECK (imgui::automationModeStyle (0, light).offText == imgui::consolePalette (true).moduleDimInk);
 }

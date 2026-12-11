@@ -1,5 +1,9 @@
 #include "../GuiScenarioSupport.h"
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "../../imgui/DuskPanelWindow.h"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -179,6 +183,146 @@ void captureConsole (GuiHost& host, ScenarioContext& ctx, const std::string& nam
    #endif
 }
 
+std::optional<ScenarioResult> runNativeConsoleGate (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+
+    auto& strip = ctx.session().track (0).strip;
+    ctx.keep (strip.gateEnabled);
+    for (auto* value : { &strip.gateThresholdDb, &strip.gateAttackMs, &strip.gateReleaseMs })
+        ctx.keep (*value);
+    strip.gateEnabled.store (false);
+    strip.gateThresholdDb.store (-65.0f);
+    strip.gateAttackMs.store (1.0f);
+    strip.gateReleaseMs.store (150.0f);
+    if (const char* dir = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR"); dir != nullptr && *dir != '\0')
+    {
+        auto& engine = ctx.engine();
+        if (! engine.isProcessingSuspended())
+        {
+            engine.suspendProcessing();
+            ctx.cleanup ([&engine] { engine.resumeProcessing(); });
+        }
+        ctx.keep (strip.meterGateInputPeak);
+        strip.meterGateInputPeak.store (0.2f, std::memory_order_relaxed);
+    }
+    const auto focused = host.consoleFocusedStrip();
+    const auto selected = host.tapeSelectedTrack();
+    const bool timelineWas = host.setTimelineShown (false);
+    ctx.cleanup ([&host, focused, selected, timelineWas]
+    {
+        if (host.panelShown ("gate-editor") == 1)
+            host.panelInput ("gate-editor", "escape");
+        host.setTimelineShown (timelineWas);
+        host.restoreTrackFocus (selected, focused);
+    });
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto click = [&host, &ctx] (const char* control)
+    {
+        ctx.expect (host.panelClick ("console", control), std::string ("the console did not expose ") + control);
+    };
+    const auto drag = [&ctx] (const char* control, int pixels = 28, const char* panel = "console")
+    {
+        auto* window = imgui::DuskPanelWindow::openForScenario (panel);
+        ctx.expect (window != nullptr && window->dragControlForScenario (control, pixels),
+                    std::string ("the console could not turn ") + control);
+    };
+    const auto ready = [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; };
+    steps->push_back ({ 0, [click] { click ("track.0.gate.in"); }, ready, "the console did not draw the gate" });
+    steps->push_back ({ 0, [click] { click ("track.0.gate.threshold"); },
+                        [&strip] { return strip.gateEnabled.load(); }, "the gate lamp did not engage the gate" });
+    steps->push_back ({ 0, [drag] { drag ("track.0.gate.attack"); },
+                        [&strip] { return strip.gateThresholdDb.load() > -59.0f; }, "THRESH did not move" });
+    steps->push_back ({ 0, [drag] { drag ("track.0.gate.release"); },
+                        [&strip] { return strip.gateAttackMs.load() > 2.0f; }, "ATK did not move" });
+    auto frames = std::make_shared<std::uint64_t> (0);
+    steps->push_back ({ 0, [&host, &ctx, frames]
+    {
+        captureConsole (host, ctx, "gate-engaged-full.ppm");
+        *frames = host.panelFrames ("console").value_or (0);
+        host.setTimelineShown (true);
+    }, [&strip] { return strip.gateReleaseMs.load() > 250.0f; }, "REL did not move" });
+    steps->push_back ({ 0, [&host, &ctx, click]
+    {
+        captureConsole (host, ctx, "gate-engaged-compact.ppm");
+        ctx.expect (! host.consoleControlPoint ("track.0.gate.threshold").empty(), "compact GATE hid its threshold");
+        ctx.expect (host.consoleControlPoint ("track.0.gate.attack").empty()
+                    && host.consoleControlPoint ("track.0.gate.release").empty(),
+                    "compact GATE showed its timing knobs");
+        click ("track.0.gate.in");
+    }, [&host, frames] { return host.panelFrames ("console").value_or (0) > *frames + 1; },
+       "the compact console did not draw the gate" });
+    steps->push_back ({ 0, [&strip, click]
+    {
+        strip.gateThresholdDb.store (-65.0f);
+        strip.gateAttackMs.store (1.0f);
+        strip.gateReleaseMs.store (150.0f);
+        click ("track.0.gate.editor");
+    }, [&strip] { return ! strip.gateEnabled.load(); }, "the compact gate lamp did not bypass the gate" });
+    const console::EditorRef editor { console::EditorKind::channelGate, 0 };
+    const auto gateShown = [&host, editor]
+    {
+        return host.consoleEditorOpen (editor) && host.panelShown ("gate-editor") == 1
+            && host.panelFrames ("gate-editor").value_or (0) >= 2;
+    };
+    const auto gateClosed = [&host, editor]
+    {
+        return ! host.consoleEditorOpen (editor) && host.panelShown ("gate-editor") < 0
+            && host.consoleCover() < 1.0e-3f;
+    };
+    steps->push_back ({ 0, [&host, &ctx, &strip]
+    {
+        ctx.expect (! strip.gateEnabled.load(), "opening the gate editor engaged the gate");
+        ctx.expect (host.consoleCover() >= 0.819f, "the gate editor did not use the console's dark modal cover");
+        ctx.expect (host.panelClick ("gate-editor", "in"), "the editor did not expose its lamp");
+    }, gateShown, "clicking GATE did not open a console module panel" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        if (const char* dir = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR"); dir != nullptr && *dir != '\0')
+        {
+            ctx.expect (host.capturePanel ("gate-editor", std::filesystem::path (dir) / "gate-dialog.ppm"),
+                        "could not capture the gate editor");
+            captureConsole (host, ctx, "gate-dim.ppm");
+        }
+        ctx.expect (host.panelClick ("gate-editor", "threshold"), "the editor did not expose its threshold");
+    }, [&strip] { return strip.gateEnabled.load(); }, "the editor lamp did not engage the gate" });
+    steps->push_back ({ 0, [drag] { drag ("attack", 52, "gate-editor"); },
+                        [&strip] { return strip.gateThresholdDb.load() > -59.0f; }, "editor threshold did not move" });
+    steps->push_back ({ 0, [drag] { drag ("release", 52, "gate-editor"); },
+                        [&strip] { return strip.gateAttackMs.load() > 2.0f; }, "editor attack did not move" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelPointer ("console", "track.0.gate.in", 0.5f, true), "the console took no outside press");
+    }, [&strip] { return strip.gateReleaseMs.load() > 250.0f; }, "editor release did not move" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelPointer ("console", "track.0.gate.in", 0.5f, false), "the outside press did not let go");
+    }, gateClosed, "pressing outside did not dismiss the gate editor and clear its dim" });
+    steps->push_back ({ 100, [&host, &ctx, &strip]
+    {
+        ctx.expect (strip.gateEnabled.load(), "the press that dismissed the editor also toggled the strip's lamp");
+        host.setTimelineShown (false);
+    } });
+    steps->push_back ({ 0, [click] { click ("track.0.gate.editor"); },
+                        [&host] { return ! host.consoleControlPoint ("track.0.gate.attack").empty(); },
+                        "the full GATE strip did not return" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelInput ("gate-editor", "escape"), "the gate editor did not take Escape");
+    }, gateShown, "the full GATE label did not open the editor" });
+    steps->push_back ({ 0, [] {}, gateClosed, "Escape did not close the gate editor and clear its dim" });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -225,8 +369,11 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
         return strip.eqLfBell.load (std::memory_order_relaxed) && strip.eqEnabled.load (std::memory_order_relaxed);
     }, "a click on the LF SHELF switch did not make the band a bell and engage the EQ" });
 
-    steps->push_back ({ 0, markFrames, [&strip] { return strip.eqMode() == EqMode::GType; },
-                        "a click on G-Type did not pick the G voicing" });
+    steps->push_back ({ 0, [&host, &ctx, markFrames]
+    {
+        ctx.expect (host.panelClick ("console", "track.0.eq.graph"), "the console has no EQ graph button");
+        markFrames();
+    }, [&strip] { return strip.eqMode() == EqMode::GType; }, "a click on G-Type did not pick the G voicing" });
 
     static constexpr float kFactors[] { 1.0f, 1.5f, 2.0f };
     for (std::size_t i = 0; i < std::size (kFactors); ++i)
@@ -243,20 +390,14 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
 
     steps->push_back ({ 200, [&host, &ctx, markFrames]
     {
-        ctx.expect (host.panelClick ("console", "track.0.eq.graph"), "the console has no EQ graph button");
-        markFrames();
-    }, drewSince, "the console did not draw again at its own scale" });
-
-    steps->push_back ({ 200, [&host, &ctx, markFrames]
-    {
         ctx.expect (host.panelClick ("console", "track.0.eq.graph"), "the EQ graph button went away");
         markFrames();
-    }, drewSince, "the console did not draw with the EQ graph hidden" });
+    }, drewSince, "the console did not draw again at its own scale" });
 
     steps->push_back ({ 600, [&host, &ctx]
     {
         ctx.expect (host.panelRightClick ("console", "track.0.eq.editor"), "the console has no EQ header on track 1");
-    }, drewSince, "the console did not draw with the EQ graph restored" });
+    }, drewSince, "the console did not draw with the EQ graph hidden" });
 
     steps->push_back ({ 0, [&host, &ctx]
     {
@@ -618,6 +759,12 @@ const ScenarioRegistrar nativeConsoleEq { Scenario {
     "gui.native_console_eq", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleEq (host, ctx); }
+} };
+
+const ScenarioRegistrar nativeConsoleGate { Scenario {
+    "gui.native_console_gate", { "gui", "console", "gate" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleGate (host, ctx); }
 } };
 
 const ScenarioRegistrar nativeConsoleRenameRealInput { Scenario {

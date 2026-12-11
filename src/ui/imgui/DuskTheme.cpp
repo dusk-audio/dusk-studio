@@ -6,6 +6,8 @@ namespace duskstudio::imgui
 {
 namespace
 {
+bool useLightAppearance = false;
+
 constexpr unsigned int argb (std::uint32_t value)
 {
     return IM_COL32 ((value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff,
@@ -25,12 +27,14 @@ ConsolePalette buildPalette()
     p.trackColour = argb (0xffc06848);
 
     // Module panels.
-    p.eqFill      = argb (0xff1f231e);
-    p.eqAccent    = argb (0xff80c090);
-    p.compFill    = argb (0xff241f1c);
-    p.compGold    = argb (0xffd09060);  // fourKColors::kCompGold
-    p.sendFill    = argb (0xff1f1d24);
-    p.sendPurple  = argb (0xff9080c0);  // fourKColors::kSendPurple
+    p.moduleRim    = argb (0xff62686a);
+    p.moduleRule   = argb (0xff48564a);
+    p.moduleInk    = argb (0xffe4e8e5);
+    p.moduleDimInk = argb (0xff8f9793);
+    p.moduleKnob   = argb (0xff596064);
+    p.eqAccent     = argb (0xff80c090);
+    p.compGold     = argb (0xffd09060);  // fourKColors::kCompGold
+    p.sendPurple   = argb (0xff9080c0);  // fourKColors::kSendPurple
 
     // EQ band bodies: sslEqColors.
     p.hfRed       = argb (0xffc44444);
@@ -125,17 +129,76 @@ ConsolePalette buildPalette()
 
     return p;
 }
+
+ConsolePalette buildLightPalette()
+{
+    ConsolePalette p = buildPalette();
+    p.stripFill    = argb (0xffb1b1b1);
+    p.consoleBack  = p.stripFill;
+    p.stripBorder  = argb (0xff6a6a6d);
+    p.focusRing    = argb (0xff66420f);
+    p.moduleRim    = argb (0xff545658);
+    p.moduleRule   = argb (0xff616467);
+    p.moduleInk    = argb (0xff141517);
+    p.moduleDimInk = argb (0xff373b3d);
+    p.eqAccent     = argb (0xff1b472a);
+    p.compGold     = argb (0xff5e3818);
+    p.sendPurple   = argb (0xff4b2d68);
+    p.lfGreen      = argb (0xff174026);
+    p.panCyan      = argb (0xff16454c);
+    p.panCaption   = argb (0xff631c24);
+    p.armOffText   = argb (0xff651a20);
+    p.insertText   = argb (0xff43255c);
+    p.ioText       = argb (0xff303941);
+    p.compLabel    = argb (0xff5b2b19);
+
+    auto& w = p.widgets;
+    w.panelFill    = p.stripFill;
+    w.panelBorder  = p.stripBorder;
+    w.background   = p.consoleBack;
+    w.textDim      = p.moduleDimInk;
+    w.textValue    = p.moduleInk;
+    w.textBright   = argb (0xff101113);
+    w.textBypassed = argb (0xff404346);
+    w.buttonOff    = argb (0xffc8c8c9);
+    w.buttonPanel  = argb (0xffc6c6c7);
+    w.pillFill     = w.buttonOff;
+    w.pillBorder   = p.moduleRim;
+    w.pillDivider  = p.moduleRule;
+    w.pillTextBare = p.moduleDimInk;
+    w.ledOff       = argb (0xff535955);
+    w.trackBorder  = p.stripBorder;
+    w.tickLabel    = p.moduleInk;
+    w.fieldFill    = argb (0xffd4d4d4);
+    w.fieldText    = w.textBright;
+    return p;
+}
 } // namespace
 
 const ConsolePalette& consolePalette()
 {
-    static const ConsolePalette palette = buildPalette();
-    return palette;
+    return consolePalette (useLightAppearance);
 }
 
-DuskWidgets::ButtonStyle automationModeStyle (int mode)
+const ConsolePalette& consolePalette (bool light)
 {
-    const auto& palette = consolePalette();
+    static const ConsolePalette dark = buildPalette();
+    static const ConsolePalette bright = buildLightPalette();
+    return light ? bright : dark;
+}
+
+bool lightAppearance() noexcept { return useLightAppearance; }
+void setLightAppearance (bool light) noexcept { useLightAppearance = light; }
+
+bool isLightTheme (const DuskWidgets::Theme& theme) noexcept
+{
+    return &theme == &consolePalette (true).widgets;
+}
+
+DuskWidgets::ButtonStyle automationModeStyle (int mode, const DuskWidgets::Theme& theme)
+{
+    const bool light = isLightTheme (theme);
+    const auto& palette = consolePalette (light);
     DuskWidgets::ButtonStyle style;
     style.fontSize = 9.0f;
     switch (mode)
@@ -146,7 +209,7 @@ DuskWidgets::ButtonStyle automationModeStyle (int mode)
         default:
             // Clear, not zero: zero would take the kit's default fill.
             style.offFill = IM_COL32 (0xff, 0xff, 0xff, 0x00);
-            style.offText = IM_COL32 (0x70, 0x70, 0x74, 0xff);
+            style.offText = light ? palette.moduleDimInk : IM_COL32 (0x70, 0x70, 0x74, 0xff);
             style.border = false;
             break;
     }

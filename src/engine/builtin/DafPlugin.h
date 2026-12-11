@@ -101,6 +101,13 @@ public:
     // The editor's own native window, for reading its pixels back; zero when it
     // has none.
     virtual std::uintptr_t nativeWindow() const noexcept { return 0; }
+
+    // A shell surface the host cannot draw above, such as a menu, is over the
+    // editor: dim it by `dim`, and while `blocksInput` hold presses and the wheel
+    // back from its controls, counting the presses for takeHostCoverPresses().
+    virtual void setHostCover (float dim, bool blocksInput) noexcept = 0;
+    // The presses held back since the last call.
+    virtual std::uint32_t takeHostCoverPresses() noexcept = 0;
 };
 
 // One of Dusk's own DAF plug-ins compiled into the app, reached through a plain

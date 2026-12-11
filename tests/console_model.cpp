@@ -7,6 +7,7 @@
 #include "ui/console/CompFacePalette.h"
 #include "ui/console/ConsoleController.h"
 #include "ui/console/ConsoleModel.h"
+#include "ui/console/ConsoleParameters.h"
 #include "ui/console/VuNeedle.h"
 
 #include <chrono>
@@ -145,6 +146,37 @@ TEST_CASE ("Console controller: the mode flags land in the model and tell the vi
     CHECK (rig.log == std::vector<std::string> { "compact" });
 }
 
+TEST_CASE ("Console controller: gate controls clamp per track and engage independently", "[console][model][gate]")
+{
+    Rig rig;
+    using Kind = Parameter::Kind;
+    const Parameter active { Kind::gateEnabled, 1 };
+    const Parameter threshold { Kind::gateThresholdDb, 1 };
+    const Parameter attack { Kind::gateAttackMs, 1 };
+    const Parameter release { Kind::gateReleaseMs, 1 };
+    const auto& gate = rig.session->track (1).strip;
+
+    rig.controller.submit (Command::setParameterOf (threshold, -150.0f));
+    rig.controller.submit (Command::setParameterOf (attack, 2.5f));
+    rig.controller.submit (Command::setParameterOf (release, 9999.0f));
+    CHECK_THAT (readParameter (*rig.session, threshold), WithinAbs (StripGate::kMinThresholdDb, 1e-6));
+    CHECK_THAT (readParameter (*rig.session, attack), WithinAbs (2.5f, 1e-6));
+    CHECK_THAT (readParameter (*rig.session, release), WithinAbs (StripGate::kMaxReleaseMs, 1e-6));
+    CHECK_FALSE (gate.gateEnabled.load());
+
+    rig.controller.submit (Command::setParameterOf (active, 1.0f));
+    CHECK (gate.gateEnabled.load());
+    CHECK_FALSE (rig.session->track (0).strip.gateEnabled.load());
+    CHECK_THAT (rig.session->track (0).strip.gateThresholdDb.load(),
+                WithinAbs (StripGate::kDefaultThresholdDb, 1e-6));
+
+    CHECK_FALSE (applyParameter (*rig.session, attack, std::numeric_limits<float>::quiet_NaN()));
+    CHECK_FALSE (applyParameter (*rig.session, { Kind::gateEnabled, -1 }, 1.0f));
+    rig.controller.submit (Command::setParameterOf (active, 0.0f));
+    CHECK_FALSE (gate.gateEnabled.load());
+    CHECK_THAT (gate.gateAttackMs.load(), WithinAbs (2.5f, 1e-6));
+}
+
 TEST_CASE ("Console controller: MIDI activity is read and cleared once a tick, and every insert refreshes",
            "[console][model]")
 {
@@ -208,65 +240,52 @@ TEST_CASE ("Console model: a channel meter follows the strip's source and holds 
     CHECK_THAT (shown.meterR.peak, WithinAbs (-100.0, 1.0e-6));
 }
 
-TEST_CASE ("Console model: the compressor needle follows the face, the bypass and the plug-in's reading",
+TEST_CASE ("Console model: a strip's gain reduction reads the session's meter and rests while bypassed",
            "[console][model]")
 {
     Rig rig;
     auto& track = rig.session->track (1);
+    track.meterInputDb.store (-10.0f);
     track.meterGrDb.store (-6.0f);
 
     track.strip.compEnabled.store (true);
     rig.tick();
     const auto& shown = rig.model.channel (1);
-    const auto face = shown.compFace;
     CHECK_FALSE (shown.compBypassed);
     CHECK (shown.grTenths == 60);
-    CHECK (shown.needleStep == compNeedleStep (face, false, -6.0f));
-
-    ConsoleHooks hooks;
-    hooks.needles.channel = [] (int index, CompressorFace) -> std::optional<float>
-    { return index == 1 ? std::optional<float> (-3.0f) : std::nullopt; };
-    rig.controller.setHooks (std::move (hooks));
-    rig.tick();
-    CHECK (shown.needleStep == compNeedleStep (face, false, -6.0f, -3.0f));
 
     track.strip.compEnabled.store (false);
     rig.tick();
     CHECK (shown.compBypassed);
     CHECK (shown.grTenths == 0);
-
-    // A bypassed FET rests hard left whatever the meter says.
-    CHECK (compNeedleStep (CompressorFace::fet, true, -12.0f, -12.0f) == 0);
-    CHECK (compNeedleStep (CompressorFace::bus, false, -4.0f)
-           == (int) std::lround (kCompNeedleSteps * compressorNeedlePosition (CompressorFace::bus, 4.0f)));
 }
 
-TEST_CASE ("Console model: the gain reduction column's ballistics, gate and rest", "[console][model][comp]")
+TEST_CASE ("Console model: the gain reduction reading's ballistics, gate and rest", "[console][model][comp]")
 {
-    GrColumn column;
-    column.step (-10.0f, -6.0f, true);
-    CHECK_THAT (column.inputDb, WithinAbs (-10.0, 1.0e-6));
-    CHECK_THAT (column.grDb, WithinAbs (-6.0, 1.0e-6));
+    ReductionReading reading;
+    reading.step (-10.0f, -6.0f, true);
+    CHECK_THAT (reading.inputDb, WithinAbs (-10.0, 1.0e-6));
+    CHECK_THAT (reading.grDb, WithinAbs (-6.0, 1.0e-6));
 
     SECTION ("a falling input releases at 0.15 a step, a falling reduction at 0.18")
     {
-        column.step (-30.0f, 0.0f, true);
-        CHECK_THAT (column.inputDb, WithinAbs (-13.0, 1.0e-5));
-        CHECK_THAT (column.grDb, WithinAbs (-4.92, 1.0e-5));
-        column.step (-30.0f, -9.0f, true);
-        CHECK_THAT (column.grDb, WithinAbs (-9.0, 1.0e-6));
+        reading.step (-30.0f, 0.0f, true);
+        CHECK_THAT (reading.inputDb, WithinAbs (-13.0, 1.0e-5));
+        CHECK_THAT (reading.grDb, WithinAbs (-4.92, 1.0e-5));
+        reading.step (-30.0f, -9.0f, true);
+        CHECK_THAT (reading.grDb, WithinAbs (-9.0, 1.0e-6));
     }
-    SECTION ("an input that has released below -50 dB, or a bypass, rests the column")
+    SECTION ("an input that has released below -50 dB, or a bypass, rests the reading")
     {
-        GrColumn quiet;
+        ReductionReading quiet;
         quiet.step (-60.0f, -6.0f, true);
         CHECK_THAT (quiet.grDb, WithinAbs (0.0, 1.0e-9));
-        column.step (-10.0f, -6.0f, false);
-        CHECK_THAT (column.grDb, WithinAbs (0.0, 1.0e-9));
+        reading.step (-10.0f, -6.0f, false);
+        CHECK_THAT (reading.grDb, WithinAbs (0.0, 1.0e-9));
     }
     SECTION ("a reduction released past -0.05 dB snaps to rest")
     {
-        GrColumn resting;
+        ReductionReading resting;
         resting.step (-10.0f, -0.06f, true);
         CHECK_THAT (resting.grDb, WithinAbs (-0.06, 1.0e-6));
         resting.step (-10.0f, 0.0f, true);
@@ -274,10 +293,10 @@ TEST_CASE ("Console model: the gain reduction column's ballistics, gate and rest
     }
     SECTION ("a non-finite input reads as -100 dB, a non-finite reduction as none")
     {
-        column.step (std::numeric_limits<float>::infinity(), -6.0f, true);
-        CHECK_THAT (column.inputDb, WithinAbs (-23.5, 1.0e-5));
-        column.step (-10.0f, std::numeric_limits<float>::quiet_NaN(), true);
-        CHECK_THAT (column.grDb, WithinAbs (0.0, 1.0e-9));
+        reading.step (std::numeric_limits<float>::infinity(), -6.0f, true);
+        CHECK_THAT (reading.inputDb, WithinAbs (-23.5, 1.0e-5));
+        reading.step (-10.0f, std::numeric_limits<float>::quiet_NaN(), true);
+        CHECK_THAT (reading.grDb, WithinAbs (0.0, 1.0e-9));
     }
 }
 
@@ -350,7 +369,14 @@ TEST_CASE ("Console model: the shown fader, pan, sends, mute and solo are the va
            "[console][model]")
 {
     Rig rig;
-    auto& strip = rig.session->track (5).strip;
+    auto& track = rig.session->track (5);
+    auto& strip = track.strip;
+    auto& bus = rig.session->bus (0).strip;
+    auto& master = rig.session->master();
+    for (auto* lane : { &track.automationLanes[0], &bus.automationLanes[0], &master.automationLanes[0] })
+        lane->publishPoints ({{ 0, 0.5f }});
+    for (auto* mode : { &track.automationMode, &bus.automationMode, &master.automationMode })
+        mode->store (static_cast<int> (AutomationMode::Read));
     strip.liveFaderDb.store (-7.5f);
     strip.livePan.store (0.25f);
     strip.liveAuxSendDb[2].store (-12.0f);
@@ -368,4 +394,27 @@ TEST_CASE ("Console model: the shown fader, pan, sends, mute and solo are the va
     CHECK (shown.solo);
     CHECK_THAT (rig.model.bus (0).faderDb, WithinAbs (-3.0, 1.0e-6));
     CHECK_THAT (rig.model.master().faderDb, WithinAbs (-1.5, 1.0e-6));
+
+    for (auto* mode : { &track.automationMode, &bus.automationMode, &master.automationMode })
+        mode->store (static_cast<int> (AutomationMode::Touch));
+    strip.surfaceFaderTouched.store (true);
+    bus.faderTouched.store (true);
+    master.faderTouched.store (true);
+    strip.faderDb.store (-9.0f);
+    bus.faderDb.store (-4.0f);
+    master.faderDb.store (-2.0f);
+    rig.tick();
+    CHECK_THAT (shown.faderDb, WithinAbs (-9.0, 1.0e-6));
+    CHECK_THAT (rig.model.bus (0).faderDb, WithinAbs (-4.0, 1.0e-6));
+    CHECK_THAT (rig.model.master().faderDb, WithinAbs (-2.0, 1.0e-6));
+
+    strip.surfaceFaderTouched.store (false);
+    bus.faderTouched.store (false);
+    master.faderTouched.store (false);
+    track.automationLanes[0].publishPoints ({});
+    master.automationMode.store (static_cast<int> (AutomationMode::Write));
+    rig.tick();
+    CHECK_THAT (shown.faderDb, WithinAbs (-9.0, 1.0e-6));
+    CHECK_THAT (rig.model.bus (0).faderDb, WithinAbs (-3.0, 1.0e-6));
+    CHECK_THAT (rig.model.master().faderDb, WithinAbs (-2.0, 1.0e-6));
 }

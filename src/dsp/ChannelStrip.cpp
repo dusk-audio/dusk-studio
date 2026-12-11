@@ -48,6 +48,9 @@ constexpr float kConsoleSaturationDrive = 22.0f;  // 0..100
 void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFactor)
 {
     constexpr double rampSeconds = 0.020;
+    noiseGate.prepare (sampleRate);
+    if (paramsRef != nullptr)
+        paramsRef->meterGateInputPeak.store (0.0f, std::memory_order_relaxed);
     faderGain.reset (sampleRate, rampSeconds);
     panGainL.reset  (sampleRate, rampSeconds);
     panGainR.reset  (sampleRate, rampSeconds);
@@ -1399,6 +1402,17 @@ void ChannelStrip::fillPluginMidiScratch (const dusk::MidiBuffer* events) noexce
         pluginMidiScratch.addEvent (meta.data, meta.numBytes, meta.samplePosition);
 }
 
+void ChannelStrip::runGate (float* left, float* right, int numSamples) noexcept
+{
+    const bool enabled = paramsRef->gateEnabled.load (std::memory_order_acquire);
+    if (enabled)
+        noiseGate.setParameters (paramsRef->gateThresholdDb.load (std::memory_order_relaxed),
+                                 paramsRef->gateAttackMs.load (std::memory_order_relaxed),
+                                 paramsRef->gateReleaseMs.load (std::memory_order_relaxed));
+    noiseGate.setEngaged (enabled);
+    noiseGate.process (left, right, numSamples);
+}
+
 bool ChannelStrip::willRunChain (const float* inL, const float* inR, bool isMidi,
                                  int numSamples, bool passByGate, bool isFrozen) const noexcept
 {
@@ -1460,6 +1474,18 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                                          bool  isFrozen) noexcept
 {
     dusk::audio::ScopedNoDenormals noDenormals;
+    struct GateMeter
+    {
+        std::atomic<float>* target;
+        float peak = 0.0f;
+
+        ~GateMeter()
+        {
+            if (target != nullptr)
+                target->store (peak, std::memory_order_relaxed);
+        }
+    };
+    GateMeter gateMeter { paramsRef != nullptr ? &paramsRef->meterGateInputPeak : nullptr };
 
     // Insert-mode crossfade gate. Run once at the top of every block.
     //   - If the user (or session-load) flipped insertMode, ramp the
@@ -1804,6 +1830,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         {
             const auto rng = findSignedMinMax (tempMono.data(), numSamples);
             const float pk = std::max (std::abs (rng.min), std::abs (rng.max));
+            gateMeter.peak = pk;
             if (insertSkipEligible)
                 sourceSilent = pk <= 0.0f && ! keyHolds;
             // Before the rest below, so a resting strip still takes a new
@@ -1836,6 +1863,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                 }
         }
 
+        runGate (tempMono.data(), nullptr, numSamples);
 #if DUSKSTUDIO_HAS_DUSK_DSP
         runEq (tempMono.data(), nullptr, numSamples);
         runCompressor (tempMono.data(), nullptr, numSamples, compEnabled, keyL, keyR);
@@ -2030,6 +2058,8 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             const auto rR = findSignedMinMax (R, numSamples);
             const float pk = std::max ({ std::abs (rL.min), std::abs (rL.max),
                                           std::abs (rR.min), std::abs (rR.max) });
+            if (! isFrozen)
+                gateMeter.peak = pk;
             if (insertSkipEligible)
                 sourceSilent = pk <= insertFloor && ! keyHolds;
             relatchPdcIfDrained (sourceSilent ? 0.0f : pk, numSamples);
@@ -2050,11 +2080,15 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                 }
         }
 
-#if DUSKSTUDIO_HAS_DUSK_DSP
-        // Frozen tracks skip EQ/comp entirely - both were baked into the WAV
-        // during the freeze render, so re-running them would double-process.
+        // The freeze render bakes the gate, EQ and compressor into the WAV.
         if (! isFrozen)
+        {
+            runGate (L, R, numSamples);
+#if DUSKSTUDIO_HAS_DUSK_DSP
             runEq (L, R, numSamples);
+#endif
+        }
+#if DUSKSTUDIO_HAS_DUSK_DSP
         else if (osLatencySamples > 0)
         {
             for (int i = 0; i < numSamples; ++i)

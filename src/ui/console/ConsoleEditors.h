@@ -20,6 +20,7 @@ enum class EditorKind
     masterEq,    // the Tube EQ
     masterComp,
     masterTape,
+    channelGate,
     channelSends, // the AUX sends panel compact mode opens from the strip's AUX pill
     // The dialogs over a track, which sit in the shell's modal stack: a press outside
     // and a modal opening over one leave it up.

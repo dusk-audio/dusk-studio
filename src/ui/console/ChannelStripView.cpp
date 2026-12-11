@@ -4,7 +4,9 @@
 #include "ConsoleParameters.h"
 #include "ValueText.h"
 #include "../imgui/DuskTheme.h"
+#include "../imgui/PanelControls.h"
 #include "../imgui/PanelText.h"
+#include "../../foundation/Decibels.h"
 #include "../../session/MidiBindings.h"
 
 #include <algorithm>
@@ -146,8 +148,11 @@ void drawOutputFaderScale (const dw::Context& ctx, ImVec2 tl, ImVec2 br, const d
         const bool zero = std::abs (ticks[i].value) < 0.01f;
         const float over = ctx.s (zero ? 6.0f : 3.0f);
         if (y < capTop || y > capBottom)
+        {
+            const auto ink = imgui::lightAppearance() ? ctx.theme->tickLabel : IM_COL32 (255, 255, 255, 255);
             ctx.dl->AddLine ({ centreX - halfTrack - over, y }, { centreX + halfTrack + over, y },
-                             IM_COL32 (255, 255, 255, zero ? 0x90 : 0x40), ctx.s (zero ? 1.2f : 0.7f));
+                             dw::withAlpha (ink, (zero ? 144.0f : 64.0f) / 255.0f), ctx.s (zero ? 1.2f : 0.7f));
+        }
         if (ticks[i].label == nullptr) continue;
         // The lowest tick is the infinity mark, set larger to match the numbers' height.
         const bool infinity = i == count - 1;
@@ -161,9 +166,11 @@ void drawPeakReadout (const dw::Context& ctx, ImVec2 tl, ImVec2 br, float fontSi
 {
     auto* font = ctx.fonts->valueBold;
     if (font == nullptr || text == nullptr) return;
-    const ImU32 colour = peakDb >= -3.0f    ? IM_COL32 (0xff, 0x50, 0x50, 0xff)
-                       : peakDb >= -12.0f   ? IM_COL32 (0xe0, 0xc0, 0x50, 0xff)
-                                            : IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
+    const bool light = imgui::lightAppearance();
+    const auto hot = light ? IM_COL32 (0x79, 0x13, 0x21, 0xff) : IM_COL32 (0xff, 0x50, 0x50, 0xff);
+    const auto warning = light ? IM_COL32 (0x59, 0x38, 0x09, 0xff) : IM_COL32 (0xe0, 0xc0, 0x50, 0xff);
+    const auto normal = light ? ctx.theme->textValue : IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
+    const auto colour = peakDb >= -3.0f ? hot : peakDb >= -12.0f ? warning : normal;
     float size = ctx.s (fontSize);
     const float room = br.x - tl.x;
     const float natural = font->CalcTextSizeA (size, FLT_MAX, 0.0f, text).x;
@@ -217,23 +224,23 @@ void insetOutline (const dw::Context& ctx, ImVec2 tl, ImVec2 br, float inset, Im
     ctx.dl->AddRect ({ tl.x + d, tl.y + d }, { br.x - d, br.y - d }, colour, ctx.s (rounding), 0, ctx.s (thickness));
 }
 
-void buttonOutline (const dw::Context& ctx, ImVec2 tl, ImVec2 br)
+void buttonOutline (const dw::Context& ctx, ImVec2 tl, ImVec2 br, float rounding)
 {
     const float inset = ctx.s (0.5f);
     ctx.dl->AddRect ({ tl.x + inset, tl.y + inset }, { br.x - inset, br.y - inset }, kButtonEdge,
-                     ctx.s (kButtonRounding), 0, ctx.s (1.0f));
+                     ctx.s (rounding), 0, ctx.s (1.0f));
 }
 
 dw::ButtonResult outlinedButton (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label, bool on,
-                                 dw::ButtonStyle style)
+                                 dw::ButtonStyle style, bool compact)
 {
-    style.rounding = kButtonRounding;
+    style.rounding = compact ? kCompactButtonRounding : kButtonRounding;
     style.border = false;
     const ImU32 onFill = style.onFill != 0 ? style.onFill : ctx.theme->textBright;
     // Green means "in" on every lamp and switch, so it stays the lamp's own green.
     style.onFill = onFill == ctx.theme->lampOn ? onFill : buttonFill (onFill);
     const auto result = dw::textButton (ctx, id, tl, br, "", on, style);
-    insetOutline (ctx, tl, br, 0.5f, kButtonEdge, kButtonRounding, 1.0f);
+    insetOutline (ctx, tl, br, 0.5f, kButtonEdge, style.rounding, 1.0f);
 
     auto* font = style.font != nullptr ? style.font : ctx.fonts->pill;
     const ImU32 ink = on ? (style.onText != 0 ? style.onText : ctx.theme->textOn)
@@ -247,14 +254,25 @@ dw::ButtonResult outlinedButton (dw::Context& ctx, const char* id, ImVec2 tl, Im
 }
 
 dw::PillResult headerPill (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label, bool on,
-                           const dw::PillStyle& style, float labelLeft)
+                           const dw::PillStyle& style, float labelLeft, float labelCentre)
 {
-    const auto result = dw::modulePill (ctx, id, tl, br, "", on, 0, style);
+    auto hitStyle = style;
+    if (style.framed)
+    {
+        hitStyle.framed = false;
+        ctx.dl->AddRectFilled (tl, br, dw::withAlpha (ctx.theme->pillFill, 0.92f), ctx.s (kCompactButtonRounding));
+        ctx.dl->AddRect (tl, br, ctx.theme->pillBorder, ctx.s (kCompactButtonRounding), 0, ctx.s (0.9f));
+        const float dividerX = tl.x + (br.x - tl.x) * 0.2f;
+        ctx.dl->AddLine ({ dividerX, tl.y + ctx.s (2.0f) }, { dividerX, br.y - ctx.s (2.0f) },
+                         dw::withAlpha (ctx.theme->pillDivider, 0.55f), ctx.s (1.0f));
+    }
+    const auto result = dw::modulePill (ctx, id, tl, br, "", on, 0, hitStyle);
     auto* font = style.font != nullptr ? style.font : ctx.fonts->pill;
     const ImU32 ink = on ? (style.onText != 0 ? style.onText : ctx.theme->textBright)
                          : (style.offText != 0 ? style.offText
                                                : (style.framed ? ctx.theme->textBypassed : ctx.theme->pillTextBare));
-    headerLegend (ctx, font, ctx.s (10.5f), labelLeft, tl.y, br.y, br.x - ctx.s (3.0f) - labelLeft, ink, label);
+    headerLegend (ctx, font, ctx.s (10.5f), labelLeft, labelCentre, tl.y, br.y, br.x - ctx.s (3.0f) - labelLeft, ink,
+                  label);
     return result;
 }
 
@@ -290,10 +308,13 @@ void fittedLegend (const dw::Context& ctx, ImFont* font, float size, float centr
     anchoredLegend (ctx, font, size, centreX, 0.5f, top, bottom, room, ink, label);
 }
 
-void headerLegend (const dw::Context& ctx, ImFont* font, float size, float left, float top, float bottom, float room,
-                   ImU32 ink, const char* label)
+void headerLegend (const dw::Context& ctx, ImFont* font, float size, float left, float centre, float top, float bottom,
+                   float room, ImU32 ink, const char* label)
 {
-    anchoredLegend (ctx, font, size, left, 0.0f, top, bottom, room, ink, label);
+    if (font == nullptr || label == nullptr || room < 1.0f) return;
+    const float width = std::min (room, font->CalcTextSizeA (size, FLT_MAX, 0.0f, label).x);
+    const float start = std::clamp (centre - width * 0.5f, left, left + room - width);
+    anchoredLegend (ctx, font, size, start, 0.0f, top, bottom, left + room - start, ink, label);
 }
 
 bool typeSegment (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label, bool picked)
@@ -395,6 +416,58 @@ ImVec2 ConsoleFrame::pointer() const
     return { (at.x - origin.x) / scale, (at.y - origin.y) / scale };
 }
 
+namespace
+{
+Rect consoleRect (const ConsoleFrame& frame, ImVec2 lo, ImVec2 hi)
+{
+    return { static_cast<int> (std::lround ((lo.x - frame.origin.x) / frame.scale)),
+             static_cast<int> (std::lround ((lo.y - frame.origin.y) / frame.scale)),
+             static_cast<int> (std::lround ((hi.x - lo.x) / frame.scale)),
+             static_cast<int> (std::lround ((hi.y - lo.y) / frame.scale)) };
+}
+}
+
+int drawStripDropdown (ConsoleFrame& frame, Strip owner, int index, const char* control, ImVec2 tl, ImVec2 br,
+                       bool pressed, int selected, std::initializer_list<const char*> choices)
+{
+    if (! frame.interactive) return -1;
+    ImGui::PushID (control);
+    if (pressed) ImGui::OpenPopup ("##choices");
+    int picked = -1;
+    if (ImGui::IsPopupOpen ("##choices"))
+    {
+        const imgui::ScopedFormStyle style (frame.ctx);
+        const auto& theme = ImGui::GetStyle();
+        const float listHeight = ImGui::GetTextLineHeightWithSpacing() * static_cast<float> (choices.size())
+                               + 2.0f * theme.WindowPadding.y;
+        const auto* viewport = ImGui::GetMainViewport();
+        const float width = std::min (viewport->WorkSize.x, std::max (br.x - tl.x, frame.ctx.s (86.0f)));
+        const float x = std::clamp (tl.x, viewport->WorkPos.x, viewport->WorkPos.x + viewport->WorkSize.x - width);
+        const bool above = br.y + listHeight > viewport->WorkPos.y + viewport->WorkSize.y && tl.y > listHeight;
+        ImGui::SetNextWindowPos ({ x, above ? tl.y : br.y }, ImGuiCond_Always, { 0.0f, above ? 1.0f : 0.0f });
+        ImGui::SetNextWindowSizeConstraints ({ width, 0.0f }, { width, FLT_MAX });
+        if (ImGui::BeginPopup ("##choices"))
+        {
+            std::string prefix = owner == Strip::master ? "master" :
+                (owner == Strip::bus ? "bus." : "track.") + std::to_string (index);
+            prefix += ".";
+            prefix += control;
+            prefix += ".";
+            int i = 0;
+            for (const auto* choice : choices)
+            {
+                if (ImGui::Selectable (choice, i == selected)) picked = i;
+                if (i == selected) ImGui::SetItemDefaultFocus();
+                frame.bounds[prefix + choice] = consoleRect (frame, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                ++i;
+            }
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::PopID();
+    return picked;
+}
+
 ImVec2 StripContext::topLeft (const Rect& r) const noexcept
 {
     return frame.toWindow (static_cast<float> (area.x + r.x), static_cast<float> (area.y + r.y));
@@ -451,6 +524,7 @@ ChannelLayout ChannelStripView::layoutFor (const Session& session, const Console
     input.timelineShown = model.userCompact;
     input.compMode = shown.compFace == CompressorFace::fet ? 1 : shown.compFace == CompressorFace::vca ? 2 : 0;
     input.stereo = shown.meterStereo;
+    input.gateEngaged = session.track (track).strip.gateEnabled.load (std::memory_order_acquire);
     for (const auto& section : sections)
         if (section != nullptr) section->layoutInput (input);
     return layoutChannel (input);
@@ -503,6 +577,233 @@ void ChannelStripView::sendParameter (StripContext& strip, Parameter::Kind kind,
     strip.frame.controller.submit (Command::setParameterOf ({ kind, track, sub }, amount));
 }
 
+namespace
+{
+float gateInputDb (const ChannelStripParams& gate)
+{
+    return std::min (StripGate::kMaxThresholdDb,
+                     dusk::audio::gainToDecibels (gate.meterGateInputPeak.load (kRelaxed), StripGate::kMinThresholdDb));
+}
+
+template <typename NoteControl>
+bool drawGate (dw::Context& ctx, ImVec2 origin, Rect plate, const Session& session, ConsoleController& controller,
+               int track, bool live, bool compact, bool& thresholdResetHeld, const NoteControl& note)
+{
+    if (plate.isEmpty()) return false;
+    const auto& palette = imgui::consolePalette();
+    const auto& gate = session.track (track).strip;
+    const bool engaged = gate.gateEnabled.load (std::memory_order_acquire);
+    const auto point = [&ctx, origin] (int x, int y)
+    { return ImVec2 { origin.x + ctx.s (static_cast<float> (x)), origin.y + ctx.s (static_cast<float> (y)) }; };
+    const auto topLeft = [&point] (const Rect& r) { return point (r.x, r.y); };
+    const auto bottomRight = [&point] (const Rect& r) { return point (r.right(), r.bottom()); };
+    const float centre = point (plate.x + plate.w / 2, 0).x;
+    const bool folded = compact && ! engaged;
+    insetOutline (ctx, topLeft (plate), bottomRight (plate), 1.0f, palette.moduleRim, kCompactButtonRounding, 0.8f);
+
+    auto header = plate.removeFromTop (folded ? kCompactGateHeight : 14).reduced (4, 0);
+    dw::PillStyle headerStyle;
+    headerStyle.framed = false;
+    const auto pill = dw::modulePill (ctx, "##gate", topLeft (header), bottomRight (header), "", engaged, 0, headerStyle);
+    if (live && pill.toggled)
+        controller.submit (Command::setParameterOf ({ Parameter::Kind::gateEnabled, track }, engaged ? 0.0f : 1.0f));
+    const bool openEditor = live && pill.labelClicked;
+    note ("gate.in", header.removeFromLeft (static_cast<int> (std::lround (header.w * 0.2))));
+    note ("gate.editor", header);
+
+    const auto valueArea = folded ? Rect {} : header.removeFromRight (32);
+    const auto top = topLeft (header);
+    const auto bottom = bottomRight (header);
+    headerLegend (ctx, ctx.fonts->pillBold, ctx.s (10.5f), top.x, centre, top.y, bottom.y,
+                  bottom.x - top.x, palette.moduleInk, "GATE");
+    if (folded) return openEditor;
+    using Kind = Parameter::Kind;
+    const Parameter thresholdParam { Kind::gateThresholdDb, track };
+    float threshold = readParameter (session, thresholdParam);
+    const auto fader = plate.removeFromTop (12).reduced (4, 0);
+    const auto tl = topLeft (fader);
+    const auto br = bottomRight (fader);
+    const float mid = (tl.y + br.y) * 0.5f;
+    const float inset = ctx.s (2.0f);
+    const float trackY = ctx.s (3.0f);
+    const float meter = (gateInputDb (gate) - StripGate::kMinThresholdDb)
+                        / (StripGate::kMaxThresholdDb - StripGate::kMinThresholdDb);
+    const float meterEnd = tl.x + inset + meter * std::max (0.0f, br.x - tl.x - inset * 2.0f);
+    ctx.dl->AddRectFilled ({ tl.x, mid - trackY }, { br.x, mid + trackY }, ctx.theme->trackFill, trackY);
+    if (meter > 0.0f)
+        ctx.dl->AddRectFilled ({ tl.x + inset, mid - ctx.s (2.0f) }, { meterEnd, mid + ctx.s (2.0f) },
+                               engaged ? ctx.theme->lampOn : ctx.theme->knobTick, ctx.s (2.0f));
+    if (live && ! thresholdResetHeld)
+    {
+        ImGui::SetCursorScreenPos (tl);
+        ImGui::SetNextItemWidth (br.x - tl.x);
+        ImGui::PushFont (ctx.fonts->pillBold);
+        ImGui::PushStyleVar (ImGuiStyleVar_FramePadding, ImVec2 (0.0f, std::max (0.0f, (br.y - tl.y - ImGui::GetFontSize()) * 0.5f)));
+        ImGui::PushStyleVar (ImGuiStyleVar_GrabMinSize, ctx.s (6.0f));
+        ImGui::PushStyleVar (ImGuiStyleVar_GrabRounding, ctx.s (1.0f));
+        ImGui::PushStyleColor (ImGuiCol_FrameBg, 0u);
+        ImGui::PushStyleColor (ImGuiCol_FrameBgHovered, 0u);
+        ImGui::PushStyleColor (ImGuiCol_FrameBgActive, 0u);
+        ImGui::PushStyleColor (ImGuiCol_Border, 0u);
+        ImGui::PushStyleColor (ImGuiCol_Text, 0u);
+        ImGui::PushStyleColor (ImGuiCol_SliderGrab, ctx.theme->capTop);
+        ImGui::PushStyleColor (ImGuiCol_SliderGrabActive, dw::brighter (ctx.theme->capTop, 0.2f));
+        const bool changed = ImGui::SliderFloat ("##gate.threshold", &threshold, StripGate::kMinThresholdDb,
+                                                 StripGate::kMaxThresholdDb, "%.1f", ImGuiSliderFlags_NoInput);
+        ImGui::PopStyleColor (7);
+        ImGui::PopStyleVar (3);
+        ImGui::PopFont();
+        if (ImGui::IsItemActive() && ImGui::IsMouseDoubleClicked (ImGuiMouseButton_Left))
+        {
+            // A held slider follows the pointer, so it sits out the rest of the press
+            // and Dear ImGui lets go of it.
+            thresholdResetHeld = true;
+            threshold = StripGate::kDefaultThresholdDb;
+            controller.submit (Command::setParameterOf (thresholdParam, threshold));
+        }
+        else if (changed)
+        {
+            controller.submit (Command::setParameterOf (thresholdParam, threshold));
+        }
+    }
+    else
+    {
+        const float thumb = dw::Range (StripGate::kMinThresholdDb, StripGate::kMaxThresholdDb).toNorm (threshold);
+        const float x = tl.x + ctx.s (5.0f) + thumb * (br.x - tl.x - ctx.s (10.0f));
+        ctx.dl->AddRectFilled ({ x - ctx.s (3.0f), tl.y + inset }, { x + ctx.s (3.0f), br.y - inset },
+                               ctx.theme->capTop, ctx.s (1.0f));
+    }
+    if (! ImGui::IsMouseDown (ImGuiMouseButton_Left)) thresholdResetHeld = false;
+    note ("gate.threshold", fader);
+
+    char thresholdText[16];
+    std::snprintf (thresholdText, sizeof (thresholdText), "%ld dB", std::lround (threshold));
+    const auto valueTl = topLeft (valueArea);
+    const auto valueBr = bottomRight (valueArea);
+    anchoredLegend (ctx, ctx.fonts->pillBold, ctx.s (8.5f), valueBr.x, 1.0f, valueTl.y, valueBr.y,
+                    valueBr.x - valueTl.x, palette.moduleInk, thresholdText);
+
+    if (compact) return openEditor;
+
+    auto knobs = plate.reduced (4, 0);
+    const auto drawTime = [&] (Rect cell, Kind kind, const char* id, const char* caption,
+                               const dw::Range& range, float defaultValue, const char* format)
+    {
+        const auto knob = cell.removeFromLeft (19);
+        const auto k = topLeft (knob);
+        const Parameter parameter { kind, track };
+        const float value = readParameter (session, parameter);
+        dw::KnobStyle style;
+        style.fill = palette.moduleKnob;
+        const auto result = dw::knob (ctx, id, { k.x + ctx.s (9.5f), k.y + ctx.s (10.0f) }, ctx.s (8.5f),
+                                       value, range, defaultValue, style);
+        if (live && result.changed)
+            controller.submit (Command::setParameterOf (parameter, result.value));
+        note (std::string_view (id).substr (2), knob);
+
+        const auto text = topLeft (cell);
+        const auto end = bottomRight (cell);
+        const float split = text.y + ctx.s (10.0f);
+        char readout[16];
+        std::snprintf (readout, sizeof (readout), format, static_cast<double> (value));
+        anchoredLegend (ctx, ctx.fonts->pillBold, ctx.s (8.0f), text.x, 0.0f, text.y, split,
+                        end.x - text.x, palette.moduleInk, caption);
+        anchoredLegend (ctx, ctx.fonts->pillBold, ctx.s (8.0f), text.x, 0.0f, split, end.y - ctx.s (1.0f),
+                        end.x - text.x, palette.moduleDimInk, readout);
+    };
+    static const auto attackRange = dw::Range::withMidPoint (StripGate::kMinAttackMs, StripGate::kMaxAttackMs, 3.0f);
+    static const auto releaseRange = dw::Range::withMidPoint (StripGate::kMinReleaseMs, StripGate::kMaxReleaseMs,
+                                                              StripGate::kDefaultReleaseMs);
+    drawTime (knobs.removeFromLeft (knobs.w / 2), Kind::gateAttackMs, "##gate.attack", "ATK",
+              attackRange, StripGate::kDefaultAttackMs, "%.1f ms");
+    drawTime (knobs, Kind::gateReleaseMs, "##gate.release", "REL",
+              releaseRange, StripGate::kDefaultReleaseMs, "%.0f ms");
+    return openEditor;
+}
+
+class GateEditorView final : public imgui::DuskPanelView
+{
+public:
+    GateEditorView (const Session& sessionToUse, ConsoleController& controllerToUse, int trackToUse)
+        : session (sessionToUse), controller (controllerToUse), track (trackToUse) {}
+
+    ImVec2 preferredSize() const override { return { 312.0f, 118.0f }; }
+    float dimAlpha() const override { return 0.82f; }
+    bool followsAppearance() const override { return true; }
+    bool drawsBoldCaptions() const override { return true; }
+    bool marksMissingGlyphs() const override { return true; }
+
+    std::optional<std::uint64_t> liveStamp() override
+    {
+        const auto& channel = session.track (track);
+        const auto& gate = channel.strip;
+        return imgui::StampHash {}.add (channel.name).add (gate.gateEnabled.load (kRelaxed))
+            .add (gate.gateThresholdDb.load (kRelaxed)).add (gate.gateAttackMs.load (kRelaxed))
+            .add (gate.gateReleaseMs.load (kRelaxed)).add (gateInputDb (gate)).value;
+    }
+
+    void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override
+    {
+        const float inset = ctx.s (10.0f);
+        const float bodyTop = ctx.s (30.0f);
+        const float width = size.x - inset * 2.0f;
+        const float height = size.y - bodyTop - inset;
+        if (width <= 0.0f || height <= 0.0f)
+        {
+            controls.clear();
+            return;
+        }
+        const auto& palette = imgui::consolePalette();
+        anchoredLegend (ctx, ctx.fonts->titleBold, ctx.s (12.0f), origin.x + inset, 0.0f, origin.y + inset,
+                        origin.y + bodyTop, width, palette.moduleInk, session.track (track).name.c_str());
+        auto face = ctx;
+        face.scale = std::min (ctx.s (1.6f), height / kGateSectionHeight);
+        faceOrigin = { origin.x + inset, origin.y + bodyTop };
+        faceScale = face.scale;
+        const Rect plate { 0, 0, static_cast<int> (width / faceScale), kGateSectionHeight };
+        drawGate (face, faceOrigin, plate, session, controller, track, true, false, thresholdResetHeld,
+                  [this] (std::string_view id, const Rect& bounds)
+                  {
+                      if (id != "gate.editor") controls[std::string (id.substr (5))] = bounds;
+                  });
+    }
+
+    bool controlRectForScenario (const std::string& id, ImVec2& tl, ImVec2& br) const override
+    {
+        const auto it = controls.find (id);
+        if (it == controls.end()) return false;
+        const auto& bounds = it->second;
+        tl = { faceOrigin.x + static_cast<float> (bounds.x) * faceScale,
+               faceOrigin.y + static_cast<float> (bounds.y) * faceScale };
+        br = { faceOrigin.x + static_cast<float> (bounds.right()) * faceScale,
+               faceOrigin.y + static_cast<float> (bounds.bottom()) * faceScale };
+        return true;
+    }
+
+    bool controlPointForScenario (const std::string& id, ImVec2& point, float position) const override
+    {
+        ImVec2 tl, br;
+        if (! controlRectForScenario (id, tl, br)) return false;
+        point = { tl.x + (br.x - tl.x) * position, (tl.y + br.y) * 0.5f };
+        return true;
+    }
+
+private:
+    const Session& session;
+    ConsoleController& controller;
+    const int track;
+    bool thresholdResetHeld = false;
+    ControlBounds controls;
+    ImVec2 faceOrigin {};
+    float faceScale = 1.0f;
+};
+} // namespace
+
+std::unique_ptr<imgui::DuskPanelView> makeGateEditor (const Session& session, ConsoleController& controller, int track)
+{
+    return std::make_unique<GateEditorView> (session, controller, track);
+}
+
 void ChannelStripView::draw (ConsoleFrame& frame, const Rect& area, ChannelDrawnState* scenarioState)
 {
     const auto layout = layoutFor (frame.session, frame.model, area);
@@ -526,6 +827,11 @@ void ChannelStripView::draw (ConsoleFrame& frame, const Rect& area, ChannelDrawn
     drawName (strip);
     drawRecordControls (strip);
     drawInsert (strip);
+    if (drawGate (strip.ctx(), strip.topLeft ({}), layout.gateArea, frame.session, frame.controller, track,
+                  frame.interactive, frame.model.compact(), gateResetHeld,
+                  [&strip] (std::string_view id, const Rect& bounds) { strip.note (id, bounds); })
+        && frame.services.toggleEditor)
+        frame.services.toggleEditor ({ EditorKind::channelGate, track });
     for (const auto slot : { StripSlot::eq, StripSlot::comp, StripSlot::sends })
         drawSlot (strip, slot);
     drawSwitches (strip);
@@ -617,7 +923,7 @@ void ChannelStripView::drawName (StripContext& strip)
             shown = imgui::panelText (name, font, size, width, kEllipsis);
         }
         dw::text (ctx, font, size, { tl.x, (tl.y + br.y) * 0.5f - ctx.s (7.0f) }, width,
-                  IM_COL32 (255, 255, 255, 255), shown.c_str());
+                  ctx.theme->textBright, shown.c_str());
         if (strip.frame.interactive)
         {
             dw::hitArea (ctx, "##name", tl, br);
@@ -637,6 +943,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
     const auto& layout = strip.layout;
     const auto& residue = strip.residue;
     const auto& source = strip.frame.session.track (track);
+    const bool compact = strip.frame.model.compact();
     const auto press = [&] (StripPress what)
     {
         if (strip.frame.services.press) strip.frame.services.press (track, what);
@@ -645,11 +952,11 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
     if (! layout.ioConfig.isEmpty())
     {
         dw::ButtonStyle style;
-        style.offFill = IM_COL32 (0x22, 0x22, 0x26, 0xff);
+        style.offFill = ctx.theme->buttonPanel;
         style.offText = palette.ioText;
         style.fontSize = buttonLegendSize (layout.ioConfig.h);
         const auto r = outlinedButton (ctx, "##io", strip.topLeft (layout.ioConfig), strip.bottomRight (layout.ioConfig),
-                                       residue.io.c_str(), false, style);
+                                       residue.io.c_str(), false, style, compact);
         if (strip.scenarioState != nullptr)
             strip.scenarioState->ioText = residue.io;
         if (r.clicked && strip.frame.interactive) press (StripPress::io);
@@ -657,8 +964,8 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
     }
 
     dw::ButtonStyle lit;
-    lit.offFill = IM_COL32 (0x20, 0x20, 0x24, 0xff);
-    lit.offText = IM_COL32 (0x8a, 0x8a, 0x92, 0xff);
+    lit.offFill = ctx.theme->buttonOff;
+    lit.offText = imgui::lightAppearance() ? ctx.theme->textDim : IM_COL32 (0x8a, 0x8a, 0x92, 0xff);
     lit.onFill = ctx.theme->lampOn;
     lit.onText = IM_COL32 (0x12, 0x12, 0x14, 0xff);
 
@@ -666,7 +973,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
     {
         const bool on = source.inputMonitor.load (kRelaxed);
         const auto r = outlinedButton (ctx, "##monitor", strip.topLeft (layout.monitor),
-                                       strip.bottomRight (layout.monitor), "IN", on, lit);
+                                       strip.bottomRight (layout.monitor), "IN", on, lit, compact);
         if (strip.scenarioState != nullptr)
             strip.scenarioState->monitorLit = on;
         if (r.clicked && strip.frame.interactive) sendParameter (strip, Parameter::Kind::inputMonitor, 0, on ? 0.0f : 1.0f);
@@ -679,7 +986,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         style.onText = IM_COL32 (255, 255, 255, 255);
         const bool armed = source.recordArmed.load (kRelaxed);
         const auto r = outlinedButton (ctx, "##arm", strip.topLeft (layout.arm), strip.bottomRight (layout.arm), "ARM",
-                                       armed, style);
+                                       armed, style, compact);
         if (strip.scenarioState != nullptr)
             strip.scenarioState->armLit = armed;
         if (r.clicked && strip.frame.interactive) press (StripPress::arm);
@@ -700,7 +1007,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         const bool on = ! freeze && source.printEffects.load (kRelaxed);
         const auto* label = frozen ? "\xe2\x9d\x84" : freeze ? "FREEZE" : "PRINT";
         const auto r = outlinedButton (ctx, "##print", strip.topLeft (layout.print), strip.bottomRight (layout.print),
-                                       label, on, style);
+                                       label, on, style, compact);
         if (r.clicked && strip.frame.interactive)
         {
             if (freeze) press (StripPress::print);
@@ -718,11 +1025,12 @@ void ChannelStripView::drawInsert (StripContext& strip)
     if (layout.insertSlot.isEmpty()) return;
 
     dw::ButtonStyle style;
-    style.offFill = IM_COL32 (0x22, 0x22, 0x26, 0xff);
+    style.offFill = ctx.theme->buttonPanel;
     style.offText = palette.insertText;
     style.fontSize = buttonLegendSize (layout.insertSlot.h);
     const auto r = outlinedButton (ctx, "##insert", strip.topLeft (layout.insertSlot),
-                                   strip.bottomRight (layout.insertSlot), strip.residue.insert.c_str(), false, style);
+                                   strip.bottomRight (layout.insertSlot), strip.residue.insert.c_str(), false, style,
+                                   strip.frame.model.compact());
     if (strip.scenarioState != nullptr)
         strip.scenarioState->insertText = strip.residue.insert;
     if (strip.frame.interactive)
@@ -787,20 +1095,19 @@ void ChannelStripView::drawSlot (StripContext& strip, StripSlot slot)
     const auto& palette = imgui::consolePalette();
     Rect area;
     const char* label = "";
-    std::uint32_t fill = 0, accent = 0;
     switch (slot)
     {
         case StripSlot::eq:
             area = layout.eqArea.isEmpty() ? layout.eqCompactPill : layout.eqArea;
-            label = "EQ"; fill = palette.eqFill; accent = palette.eqAccent;
+            label = "EQ";
             break;
         case StripSlot::comp:
             area = layout.compArea.isEmpty() ? layout.compCompactPill : layout.compArea;
-            label = "COMP"; fill = palette.compFill; accent = palette.compGold;
+            label = "COMP";
             break;
         case StripSlot::sends:
             area = layout.auxRow.isEmpty() ? layout.auxCompactPill : layout.auxRow;
-            label = "AUX"; fill = palette.sendFill; accent = palette.sendPurple;
+            label = "AUX";
             break;
         case StripSlot::count:
             return;
@@ -808,10 +1115,9 @@ void ChannelStripView::drawSlot (StripContext& strip, StripSlot slot)
     if (area.isEmpty()) return;
     auto& ctx = strip.ctx();
     const auto tl = strip.topLeft (area), br = strip.bottomRight (area);
-    ctx.dl->AddRectFilled (tl, br, fill, ctx.s (3.0f));
-    ctx.dl->AddRect (tl, br, dw::withAlpha (accent, 0.4f), ctx.s (3.0f), 0, ctx.s (0.8f));
+    ctx.dl->AddRect (tl, br, palette.moduleRim, ctx.s (3.0f), 0, ctx.s (0.8f));
     dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), { tl.x, tl.y + ctx.s (2.0f) }, br.x - tl.x,
-              dw::withAlpha (accent, 0.7f), label);
+              palette.moduleDimInk, label);
 }
 
 void ChannelStripView::drawSwitches (StripContext& strip)
@@ -822,6 +1128,7 @@ void ChannelStripView::drawSwitches (StripContext& strip)
     const auto& source = strip.frame.session.track (track);
     const auto& shown = strip.frame.model.channel (track);
     const bool live = strip.frame.interactive;
+    const bool compact = strip.frame.model.compact();
 
     const auto toggle = [&] (const char* id, const Rect& r, const char* label, bool on, ImU32 onFill, bool locked)
     {
@@ -832,7 +1139,7 @@ void ChannelStripView::drawSwitches (StripContext& strip)
         style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (r.h);
         if (locked) lockedLook (style);
-        return outlinedButton (ctx, id, strip.topLeft (r), strip.bottomRight (r), label, on, style);
+        return outlinedButton (ctx, id, strip.topLeft (r), strip.bottomRight (r), label, on, style, compact);
     };
 
     if (! layout.mute.isEmpty())
@@ -865,11 +1172,12 @@ void ChannelStripView::drawSwitches (StripContext& strip)
         const bool on = source.strip.busAssign[(size_t) bus].load (kRelaxed);
         dw::ButtonStyle style;
         style.onFill = fromArgb (colour);
-        style.offText = dw::brighter (fromArgb (colour), 0.15f);
+        style.offText = imgui::lightAppearance() ? ctx.theme->textDim : dw::brighter (fromArgb (colour), 0.15f);
         style.fontSize = buttonLegendSize (r.h);
         const auto label = std::to_string (bus + 1);
         const auto id = "##bus" + label;
-        const auto result = outlinedButton (ctx, id.c_str(), strip.topLeft (r), strip.bottomRight (r), label.c_str(), on, style);
+        const auto result = outlinedButton (ctx, id.c_str(), strip.topLeft (r), strip.bottomRight (r),
+                                            label.c_str(), on, style, compact);
         if (live && result.clicked) sendParameter (strip, Parameter::Kind::busAssign, bus, on ? 0.0f : 1.0f);
         strip.note ("bus" + label, r);
     }
@@ -877,20 +1185,14 @@ void ChannelStripView::drawSwitches (StripContext& strip)
     if (! layout.autoMode.isEmpty())
     {
         const int mode = std::clamp (source.automationMode.load (kRelaxed), 0, 3);
-        auto style = imgui::automationModeStyle (mode);
+        auto style = imgui::automationModeStyle (mode, *ctx.theme);
         style.offFill = buttonFill (style.offFill);
         style.fontSize = buttonLegendSize (layout.autoMode.h);
-        const auto r = outlinedButton (ctx, "##automation", strip.topLeft (layout.autoMode),
-                                       strip.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
-        if (live && (r.clicked || r.rightClicked))
-        {
-            auto& controller = strip.frame.controller;
-            const int t = track;
-            strip.showMenu (menus::automationMenu (mode, [&controller, t] (int picked)
-            {
-                controller.submit (Command::setParameterOf ({ Parameter::Kind::automationMode, t, 0 }, (float) picked));
-            }));
-        }
+        const auto tl = strip.topLeft (layout.autoMode), br = strip.bottomRight (layout.autoMode);
+        const auto r = outlinedButton (ctx, "##automation", tl, br, kAutoLabels[mode], false, style, compact);
+        const int picked = drawStripDropdown (strip.frame, Strip::channel, track, "automation", tl, br,
+                                               r.clicked || r.rightClicked, mode, { "Off", "Read", "Write", "Touch" });
+        if (picked >= 0) sendParameter (strip, Parameter::Kind::automationMode, 0, static_cast<float> (picked));
         strip.note ("automation", layout.autoMode);
     }
 }
@@ -906,12 +1208,16 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
     if (! layout.panKnob.isEmpty())
     {
         const auto& palette = imgui::consolePalette();
+        const bool compact = strip.frame.model.compact();
         if (! layout.panLabel.isEmpty())
         {
             const auto tl = strip.topLeft (layout.panLabel), br = strip.bottomRight (layout.panLabel);
-            dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), tl, br.x - tl.x, palette.panCaption, "PAN");
+            const float size = ctx.s (10.5f);
+            const float y = compact ? (tl.y + br.y - size) * 0.5f : tl.y;
+            dw::text (ctx, ctx.fonts->pillBold, size, { tl.x, y }, br.x - tl.x, palette.panCaption, "PAN");
         }
-        const auto dome = panDome (layout.panKnob);
+        const auto dome = compact ? layout.panKnob : panDome (layout.panKnob);
+        const auto readout = compact ? layout.panReadout : panValue (layout.panKnob);
         const auto tl = strip.topLeft (dome), br = strip.bottomRight (dome);
         const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
         const float radius = (br.y - tl.y) * 0.5f;
@@ -921,7 +1227,7 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
                                  0.0f, style);
         panDragging = r.dragging;
         const auto text = valuetext::pan (r.value);
-        drawKnobValue (ctx, strip.topLeft (panValue (layout.panKnob)), strip.bottomRight (panValue (layout.panKnob)),
+        drawKnobValue (ctx, strip.topLeft (readout), strip.bottomRight (readout),
                        lockedInk (ctx.theme->textValue, strip.readLocked), valuetext::pan (shown.pan).c_str());
         if (r.dragging && ctx.drag != nullptr)
         {
@@ -950,6 +1256,11 @@ void ChannelStripView::drawPanAndFader (StripContext& strip)
         const auto text = valuetext::fader (shown.faderDb);
         dw::FaderStyle style;
         style.valueText = text.c_str();
+        if (strip.frame.model.compact() && strip.area.h < kShortCompactStripHeight)
+        {
+            style.trackInset = static_cast<float> (kShortFaderInset);
+            style.capHeight = 22.0f;
+        }
         FaderScaleTicks ticks;
         thinFaderScale (style, ticks, layout.fader.h, ctx.scale);
         if (! layout.busColumn.isEmpty())
@@ -1095,6 +1406,11 @@ void ChannelStripView::stamp (imgui::StampHash& hash, const Session& session, co
         hash.add (residue.io).add (source.frozen.load (kRelaxed)).add (source.mode.load (kRelaxed))
             .add (source.regions.empty()).add (source.printEffects.load (kRelaxed));
     hash.add (residue.insert).add (residue.insertLed);
+    hash.add (source.strip.gateEnabled.load (std::memory_order_acquire))
+        .add (source.strip.gateThresholdDb.load (kRelaxed))
+        .add (source.strip.gateAttackMs.load (kRelaxed))
+        .add (source.strip.gateReleaseMs.load (kRelaxed))
+        .add (meterStep (gateInputDb (source.strip)));
     hash.add (meterStep (shown.meterL.displayed)).add (meterStep (shown.meterL.peak))
         .add (meterStep (shown.meterR.displayed)).add (meterStep (shown.meterR.peak))
         .add (shown.meterStereo).add (shown.clipLit).add (std::string (shown.peakReadout.text))

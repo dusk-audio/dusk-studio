@@ -284,6 +284,12 @@ ScenarioResult frozenHardwareInsert (ScenarioContext& ctx)
     track.hardwareInsert.routing.publish (std::make_unique<HardwareInsertRouting> (routing));
     track.hardwareInsert.enabled.store (true);
     strip.insertMode.store (ChannelStrip::kInsertHardware);
+    ctx.keep (track.strip.gateEnabled);
+    ctx.keep (track.strip.gateThresholdDb);
+    ctx.keep (track.strip.gateReleaseMs);
+    track.strip.gateThresholdDb.store (StripGate::kMaxThresholdDb);
+    track.strip.gateReleaseMs.store (StripGate::kMinReleaseMs);
+    track.strip.gateEnabled.store (true);
     engine.prepareForSelfTest (kRate, kFrames);
     engine.getTransport().setLoopRange (0, 9600);
     engine.getTransport().setLoopEnabled (true);
@@ -312,7 +318,7 @@ ScenarioResult frozenHardwareInsert (ScenarioContext& ctx)
     ctx.expect (std::abs (sendPeakL - 0.5f) < 0.001f && std::abs (sendPeakR - 0.25f) < 0.001f,
                 "the frozen audio did not reach both hardware sends");
     ctx.expect (wetL.back() > 0.05f && wetR.back() < -0.025f,
-                "the frozen track did not play the hardware return");
+                "the frozen track lost its hardware return with the gate engaged");
     ctx.expect (std::abs (wetL.back() + 2.0f * wetR.back()) < 0.001f,
                 "the hardware return lost its stereo balance");
     track.strip.insertBypassed.store (true);

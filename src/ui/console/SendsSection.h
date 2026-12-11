@@ -23,7 +23,7 @@ float storedDb (float knob) noexcept;
 bool parseTyped (const char* text, float& value, void* user);
 // The colour of aux K's knob and captions.
 ImU32 colour (int send) noexcept;
-ImU32 captionColour (int send) noexcept;
+ImU32 captionColour (int send, const DuskWidgets::Theme& theme) noexcept;
 // The outline that marks a pre-fader send; zero for post-fader.
 ImU32 outline (bool preFader) noexcept;
 // A typed aux name, trimmed and cut to the 12 characters a send label holds;

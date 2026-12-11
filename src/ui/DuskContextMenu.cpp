@@ -25,12 +25,12 @@ namespace cm = contextmenu;
 // The submenu opens into a second modal, so the menu it belongs to stays up beside it.
 EmbeddedModal& sharedContextModal()
 {
-    static EmbeddedModal m;
+    static EmbeddedModal m { EmbeddedModal::BodyDrawsFrame {} };
     return m;
 }
 EmbeddedModal& sharedSubmenuModal()
 {
-    static EmbeddedModal m;
+    static EmbeddedModal m { EmbeddedModal::BodyDrawsFrame {} };
     return m;
 }
 
@@ -64,8 +64,6 @@ struct OpenMenu
     // The native child host it was opened from, which must stay up behind every level.
     const NativeChildHost* openedFrom = nullptr;
 
-    bool keepsNativeChildren() const noexcept { return openedFrom != nullptr; }
-
     void pick (const std::function<void()>& action, int id)
     {
         if (std::exchange (reported, true)) return;
@@ -88,8 +86,8 @@ void dismissMenu (const std::shared_ptr<OpenMenu>& menu, bool restoreFocus = tru
 }
 
 // One open level of the menu. Under the native UI it is the stand-in that keeps the
-// menu in the modal stack - the dim, outside clicks, Escape, focus and the editors it
-// covers - while a native child over it draws the rows and takes their input. It
+// menu in the modal stack - the dim, outside clicks, Escape and focus - while a native
+// child over it draws the rows, takes their input and covers the other panels. It
 // paints the rows itself only where no native child could be opened.
 class DuskContextMenuPanel final : public juce::Component
 {
@@ -146,6 +144,8 @@ public:
                                                             submenu ? "context-submenu" : "context-menu", "Menu");
         window->setShellKeys (imgui::PanelShellKeys::dialog);
         window->setKeepOnTop (true);
+        // Every other panel stays up under the menu, dimmed like the shell around it.
+        window->setCoversPanels (kEditorDimAlpha);
         const auto alivePanel = alive;
         imgui::DuskPanelWindow::Callbacks callbacks;
         callbacks.dismissed = [this, alivePanel]
@@ -361,7 +361,7 @@ private:
         auto* shown = panel.get();
         const auto parentRow = openSubmenuRow;
         sharedSubmenuModal().show (*host, std::move (panel), [parentRow] { closeSubmenu (parentRow); },
-                                   true, true, 0.0f, ! menu->keepsNativeChildren());
+                                   true, true, 0.0f, false);
         sharedSubmenuModal().repositionBody ({ x, y });
         shown->present (byKeyboard);
     }
@@ -426,7 +426,7 @@ void showContextMenuAt (const dusk::MenuModel& model,
 
     auto* shown = panel.get();
     sharedContextModal().show (host, std::move (panel), [menu] { dismissMenu (menu); }, true, true,
-                               kEditorDimAlpha, ! menu->keepsNativeChildren());
+                               kEditorDimAlpha, false);
     sharedContextModal().repositionBody ({ x, y });
     shown->present (false);
 }

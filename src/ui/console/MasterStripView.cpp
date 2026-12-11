@@ -22,11 +22,7 @@ namespace
 namespace dw = DuskWidgets;
 constexpr auto kRelaxed = std::memory_order_relaxed;
 
-constexpr ImU32 kBodyFill = IM_COL32 (0x20, 0x20, 0x24, 0xff);
 constexpr ImU32 kMasterGold = IM_COL32 (0xd0, 0xa0, 0x60, 0xff);
-constexpr ImU32 kTubeBlue = IM_COL32 (0x2c, 0x50, 0x60, 0xff);
-constexpr ImU32 kTubeEdge = IM_COL32 (0x90, 0xc0, 0xd0, 0xff);
-constexpr ImU32 kBakelite = IM_COL32 (0x1a, 0x1a, 0x1c, 0xff);
 constexpr ImU32 kCream = IM_COL32 (0xf0, 0xe8, 0xd0, 0xff);
 constexpr ImU32 kMonoOn = IM_COL32 (0x80, 0x60, 0x20, 0xff);
 constexpr int kEqValueHeight = 14;
@@ -286,14 +282,14 @@ void MasterStripView::drawBody (MasterContext& master)
     auto& ctx = master.ctx();
     const Rect card = Rect { 0, 0, master.area.w, master.area.h }.reduced (4);
     const auto tl = master.topLeft (card), br = master.bottomRight (card);
-    ctx.dl->AddRectFilled (tl, br, kBodyFill, ctx.s (5.0f));
+    ctx.dl->AddRectFilled (tl, br, imgui::consolePalette().stripFill, ctx.s (5.0f));
     ctx.dl->AddRectFilled (tl, { br.x, tl.y + ctx.s (4.0f) }, kMasterGold, ctx.s (2.0f));
     insetOutline (ctx, tl, br, 0.0f, dw::withAlpha (kMasterGold, 0.55f), 5.0f, 2.0f);
 
     const auto& r = master.layout.name;
     const auto ntl = master.topLeft (r), nbr = master.bottomRight (r);
     dw::text (ctx, ctx.fonts->titleBold, ctx.s (13.0f), { ntl.x, (ntl.y + nbr.y) * 0.5f - ctx.s (7.0f) }, nbr.x - ntl.x,
-              IM_COL32 (255, 255, 255, 255), "MASTER");
+              ctx.theme->textBright, "MASTER");
 }
 
 void MasterStripView::drawVu (MasterContext& master)
@@ -326,12 +322,12 @@ void MasterStripView::drawEq (MasterContext& master)
     if (! compact)
     {
         const auto tl = master.topLeft (layout.eqArea), br = master.bottomRight (layout.eqArea);
-        ctx.dl->AddRectFilled (tl, br, kTubeBlue, ctx.s (3.0f));
-        insetOutline (ctx, tl, br, 0.5f, dw::withAlpha (kTubeEdge, 0.45f), 3.0f, 0.8f);
+        insetOutline (ctx, tl, br, 0.5f, imgui::consolePalette().moduleRim, 3.0f, 0.8f);
     }
 
     const auto ptl = master.topLeft (pill), pbr = master.bottomRight (pill);
     const float labelX = master.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x;
+    const float centreX = master.topLeft ({ master.area.w / 2, 0, 0, 0 }).x;
     const int defaultSplit = pill.x + static_cast<int> (std::lround (static_cast<float> (pill.w) * 0.2f));
     const int split = compact ? defaultSplit : std::clamp (layout.headerLabelX - 3, pill.x + 1, pill.right());
     const auto lamp = pill.withRight (split);
@@ -341,12 +337,12 @@ void MasterStripView::drawEq (MasterContext& master)
     {
         dw::PillStyle style;
         style.font = ctx.fonts->pillBold;
-        r = headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style, labelX);
+        r = headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style, labelX, centreX);
     }
     else
     {
         dw::ButtonStyle style;
-        style.offFill = kTubeBlue;
+        style.offFill = imgui::consolePalette().stripFill;
         style.border = false;
         const auto lampEnd = master.bottomRight (lamp);
         const auto light = dw::textButton (ctx, "##eqLight", ptl, lampEnd, "", false, style);
@@ -362,8 +358,8 @@ void MasterStripView::drawEq (MasterContext& master)
         if (on)
             ctx.dl->AddCircleFilled ({ centre.x, centre.y - radius * 0.3f }, radius * 0.45f,
                                     dw::withAlpha (dw::brighter (ctx.theme->lampOn, 0.8f), 0.55f), 12);
-        headerLegend (ctx, ctx.fonts->pillBold, ctx.s (10.5f), labelX, ptl.y, pbr.y, pbr.x - ctx.s (3.0f) - labelX,
-                      on ? ctx.theme->textBright : ctx.theme->pillTextBare, "EQ");
+        headerLegend (ctx, ctx.fonts->pillBold, ctx.s (10.5f), labelX, centreX, ptl.y, pbr.y,
+                      pbr.x - ctx.s (3.0f) - labelX, on ? ctx.theme->textBright : ctx.theme->pillTextBare, "EQ");
     }
     if (master.frame.interactive)
     {
@@ -394,15 +390,15 @@ void MasterStripView::drawEqKnob (MasterContext& master, int control)
         const auto tl = master.topLeft (cell.label), br = master.bottomRight (cell.label);
         // The caption squeezes inside 5 px side borders.
         const float border = ctx.s (5.0f);
-        sends::fittedText (ctx, ctx.fonts->pillBold, ctx.s (10.5f), { tl.x + border, tl.y }, { br.x - border, br.y }, kCream,
-                           mastereq::caption (control));
+        sends::fittedText (ctx, ctx.fonts->pillBold, ctx.s (10.5f), { tl.x + border, tl.y }, { br.x - border, br.y },
+                           imgui::consolePalette().moduleInk, mastereq::caption (control));
     }
 
     const float value = mastereq::knobValue (master.frame.session, control);
     const auto dome = eqDome (cell.knob);
     const auto tl = master.topLeft (dome), br = master.bottomRight (dome);
     dw::KnobStyle style;
-    style.fill = kBakelite;
+    style.fill = imgui::consolePalette().moduleKnob;
     const auto id = "##" + name;
     const auto r = dw::knob (ctx, id.c_str(), { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f },
                              std::max (ctx.s (4.0f), (br.x - tl.x) * 0.5f), value,
@@ -429,7 +425,8 @@ void MasterStripView::drawEqKnob (MasterContext& master, int control)
     entryStyle.font = ctx.fonts->valueLarge;
     entryStyle.fontSize = 15.0f;
     entryStyle.minFit = 0.7f;
-    entryStyle.colour = mastereq::stepped (control) ? kCream : IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
+    entryStyle.colour = imgui::lightAppearance() ? ctx.theme->textValue
+                                                 : mastereq::stepped (control) ? kCream : IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;
     const auto valueId = id + ".value";
@@ -452,16 +449,13 @@ void MasterStripView::drawPlaceholder (MasterContext& master, MasterSlot slot)
     const auto& area = compact ? (comp ? layout.compCompactPill : layout.tapeCompactPill) : full;
     if (area.isEmpty()) return;
 
-    const ImU32 fill = comp ? palette.compFill : IM_COL32 (0xd6, 0xd4, 0xce, 0xff);
-    const ImU32 ink = comp ? palette.compGold : IM_COL32 (0x28, 0x28, 0x24, 0xff);
     const auto tl = master.topLeft (area), br = master.bottomRight (area);
-    ctx.dl->AddRectFilled (tl, br, fill, ctx.s (3.0f));
-    ctx.dl->AddRect (tl, br, dw::withAlpha (ink, 0.4f), ctx.s (3.0f), 0, ctx.s (0.8f));
+    ctx.dl->AddRect (tl, br, palette.moduleRim, ctx.s (3.0f), 0, ctx.s (0.8f));
     const auto& header = compact ? area : (comp ? layout.compHeader : layout.tapeHeader);
     const auto htl = master.topLeft (header), hbr = master.bottomRight (header);
     const float labelX = master.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x;
-    headerLegend (ctx, ctx.fonts->pillBold, ctx.s (10.5f), labelX, htl.y, hbr.y, hbr.x - ctx.s (3.0f) - labelX,
-                  dw::withAlpha (ink, 0.7f), comp ? "COMP" : "TAPE");
+    headerLegend (ctx, ctx.fonts->pillBold, ctx.s (10.5f), labelX, master.topLeft ({ master.area.w / 2, 0, 0, 0 }).x,
+                  htl.y, hbr.y, hbr.x - ctx.s (3.0f) - labelX, palette.moduleDimInk, comp ? "COMP" : "TAPE");
     const char* group = comp ? "comp" : "tape";
     if (master.frame.interactive)
     {
@@ -471,10 +465,6 @@ void MasterStripView::drawPlaceholder (MasterContext& master, MasterSlot slot)
     }
     master.note (group, area);
     master.note (std::string (group) + ".editor", header);
-
-    if (comp && ! layout.compMeter.isEmpty())
-        ctx.dl->AddRectFilled (master.topLeft (layout.compMeter), master.bottomRight (layout.compMeter),
-                               ctx.theme->grBack, ctx.s (1.5f));
 }
 
 void MasterStripView::drawSwitches (MasterContext& master)
@@ -496,7 +486,7 @@ void MasterStripView::drawSwitches (MasterContext& master)
         style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (layout.mute.h);
         const auto r = outlinedButton (ctx, "##mute", master.topLeft (layout.mute), master.bottomRight (layout.mute),
-                                       "M", mute, style);
+                                       "M", mute, style, master.frame.model.compact());
         if (live && r.clicked) sendParameter (master, Parameter::Kind::masterMute, 0, mute ? 0.0f : 1.0f);
         master.note ("mute", layout.mute);
     }
@@ -505,17 +495,13 @@ void MasterStripView::drawSwitches (MasterContext& master)
         dw::ButtonStyle style;
         style.fontSize = buttonLegendSize (layout.autoMode.h);
         style.offFill = kClearFill;
-        style.offText = IM_COL32 (0x90, 0x90, 0x94, 0xff);
-        const auto r = outlinedButton (ctx, "##automation", master.topLeft (layout.autoMode),
-                                       master.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
-        if (live && (r.clicked || r.rightClicked))
-        {
-            auto& controller = master.frame.controller;
-            master.showMenu (menus::automationMenu (mode, [&controller] (int picked)
-            {
-                controller.submit (Command::setParameterOf ({ Parameter::Kind::masterAutomationMode, 0, 0 }, (float) picked));
-            }));
-        }
+        style.offText = imgui::lightAppearance() ? ctx.theme->textDim : IM_COL32 (0x90, 0x90, 0x94, 0xff);
+        const auto tl = master.topLeft (layout.autoMode), br = master.bottomRight (layout.autoMode);
+        const auto r = outlinedButton (ctx, "##automation", tl, br, kAutoLabels[mode], false, style,
+                                       master.frame.model.compact());
+        const int picked = drawStripDropdown (master.frame, Strip::master, 0, "automation", tl, br,
+                                               r.clicked || r.rightClicked, mode, { "Off", "Read", "Write", "Touch" });
+        if (picked >= 0) sendParameter (master, Parameter::Kind::masterAutomationMode, 0, static_cast<float> (picked));
         master.note ("automation", layout.autoMode);
     }
     if (! layout.monoStereo.isEmpty())
@@ -528,7 +514,8 @@ void MasterStripView::drawSwitches (MasterContext& master)
         style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (layout.monoStereo.h);
         const auto r = outlinedButton (ctx, "##mono", master.topLeft (layout.monoStereo),
-                                       master.bottomRight (layout.monoStereo), mono ? "MONO" : "STEREO", mono, style);
+                                       master.bottomRight (layout.monoStereo), mono ? "MONO" : "STEREO", mono, style,
+                                       master.frame.model.compact());
         if (live && r.clicked) sendParameter (master, Parameter::Kind::masterMono, 0, mono ? 0.0f : 1.0f);
         master.note ("mono", layout.monoStereo);
     }

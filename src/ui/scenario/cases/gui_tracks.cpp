@@ -1623,8 +1623,9 @@ const ScenarioRegistrar contextMenuKeys { Scenario {
 // The track name menu and its Color submenu, opened, walked and closed with real
 // pointer and keyboard input, which reaches the native menu the way the user's does
 // - under X11 with a copy of each press for the window behind it - rather than
-// straight into its widget. Runs only with a driver sending the input, which
-// DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+// straight into its widget. The console stays up under the menu, dimmed, and the
+// press on it that closes the menu reaches none of its controls. Runs only with a
+// driver sending the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
 std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -1688,13 +1689,42 @@ std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioCo
     input ("key", {}, "Return",
            [&host, regionColour] { return regionColour() == 0xffd09060u && host.modalStackEmpty(); });
     input ("rclick", name, "open the track name menu once more", menuUp);
-    input ("click", [&host]
+    steps->push_back ({ 0, [] {}, [&host]
     {
+        const int shown = host.panelShown ("console");
+        return shown < 0 || (shown == 1 && host.consoleCover() > 0.0f);
+    }, "the console did not stay up and dim under the track name menu", {}, kBoundMs });
+    // The first M on the console clear of the menu, and whether it was lit.
+    auto pressedMute = std::make_shared<std::pair<int, bool>> (-1, false);
+    input ("click", [&host, &session = ctx.session(), pressedMute]
+    {
+        const auto menu = host.modalLayout();
+        for (int t = 0; t < 8 && menu.size() >= 4; ++t)
+        {
+            const auto at = host.consoleControlPoint ("track." + std::to_string (t) + ".mute");
+            if (at.size() >= 2 && (at[0] < menu[0] || at[0] >= menu[0] + menu[2]
+                                   || at[1] < menu[1] || at[1] >= menu[1] + menu[3]))
+            {
+                *pressedMute = { t, session.track (t).strip.mute.load() };
+                return at;
+            }
+        }
         const auto bounds = host.mainWindowBounds();
         return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 60, bounds[3] - 60 } : std::vector<int> {};
     }, "close the menu with a click outside it", [&host] { return host.modalStackEmpty(); });
-    steps->push_back ({ 300, [&ctx, regionColour]
-    { ctx.expect (regionColour() == 0xffd09060u, "closing the menu changed the region"); } });
+    steps->push_back ({ 300, [&ctx, regionColour, pressedMute]
+    {
+        ctx.expect (regionColour() == 0xffd09060u, "closing the menu changed the region");
+        const auto [track, wasMuted] = *pressedMute;
+        if (track < 0)
+        {
+            ctx.note ("no M on the console clear of the menu; the press went to the window's corner");
+            return;
+        }
+        ctx.note ("the press that closed the menu landed on track " + std::to_string (track + 1) + "'s M");
+        ctx.expect (ctx.session().track (track).strip.mute.load() == wasMuted,
+                    "the press that closed the menu reached track " + std::to_string (track + 1) + "'s M");
+    } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif

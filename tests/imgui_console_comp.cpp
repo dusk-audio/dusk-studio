@@ -27,6 +27,7 @@
 #include <DuskWidgets.hpp>
 #include <src/Resources.hpp>
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -374,7 +375,7 @@ TEST_CASE ("Compressor editor: the SIDECHAIN button names the source track and l
     CHECK_FALSE (menus::sidechainButtonFace (session, Strip::bus, 0).lit);
 }
 
-TEST_CASE ("Native COMP faces: ratio keys and GR captions use the bold face", "[console][imgui][comp]")
+TEST_CASE ("Native COMP faces: ratio keys and gain reduction marks use the bold face", "[console][imgui][comp]")
 {
     CompRig rig;
     auto& io = ImGui::GetIO();
@@ -412,10 +413,10 @@ TEST_CASE ("Native COMP faces: ratio keys and GR captions use the bold face", "[
         const auto ratio = rig.boundsOf (prefix + (prefix == kTrackPrefix ? "comp.fetRatio" : "comp.ratio"));
         CHECK (drewIn (rig.fonts.pillBold, '4', ratio));
         CHECK_FALSE (drewIn (rig.fonts.pill, '4', ratio));
-        const auto gr = rig.boundsOf (prefix + "gr").withHeight (9).expanded (4, 0);
-        CHECK (drewIn (rig.fonts.pillBold, 'G', gr));
-        CHECK (drewIn (rig.fonts.pillBold, 'R', gr));
-        CHECK_FALSE (drewIn (rig.fonts.pill, 'G', gr));
+        const auto marks = rig.boundsOf (prefix + "gr").withHeight (9);
+        CHECK (drewIn (rig.fonts.pillBold, '2', marks));
+        CHECK (drewIn (rig.fonts.pillBold, '8', marks));
+        CHECK_FALSE (drewIn (rig.fonts.pill, '2', marks));
     }
 }
 
@@ -467,20 +468,60 @@ DrawnLabel drawnLabel (ImFont* font, float size, const char* label, const Rect& 
     return out;
 }
 
-// The label starts at the requested x and keeps at least 70% of its width.
-void checkLabel (const CompRig& rig, int labelX, const std::string& header, const char* label)
+// The label sits centred on the strip, or where its header has no room for that it
+// stays inside the header, right of the light at `labelX`. It keeps at least 70% of
+// its width.
+void checkLabel (const CompRig& rig, const Rect& strip, int labelX, const std::string& header, const char* label,
+                 bool roomToCentre)
 {
     INFO (header << " " << label);
     ImFont* font = rig.fonts.pillBold;
-    const auto drawn = drawnLabel (font, 10.5f, label, rig.boundsOf (header));
+    const auto area = rig.boundsOf (header);
+    const auto drawn = drawnLabel (font, 10.5f, label, area);
     REQUIRE (drawn.found());
-    CHECK (std::abs (drawn.left - static_cast<float> (labelX)) <= 1.0f);
+    const float centre = static_cast<float> (strip.x) + static_cast<float> (strip.w) * 0.5f;
+    const float mid = (drawn.left + drawn.right) * 0.5f;
+    CHECK (drawn.left >= static_cast<float> (labelX) - 1.0f);
+    CHECK (drawn.right <= static_cast<float> (area.right()) + 1.0f);
+    if (roomToCentre)
+        CHECK (std::abs (mid - centre) <= 2.0f);
+    else
+        CHECK ((std::abs (mid - centre) <= 2.0f || std::abs (drawn.left - static_cast<float> (labelX)) <= 1.0f
+                || mid < centre));
     const float natural = font->CalcTextSizeA (10.5f, FLT_MAX, 0.0f, label).x;
     CHECK (drawn.right - drawn.left >= 0.7f * natural - 1.0f);
 }
+
+// A channel's COMP label and its mode dropdown sit side by side as one group, centred
+// on the strip where the header has room, and clear of the sidechain badge. A `tight`
+// header is one too narrow for the mode's name.
+void checkModeGroup (const CompRig& rig, int labelX, const char* mode, bool roomToCentre, bool tight)
+{
+    INFO ("mode group " << mode);
+    ImFont* font = rig.fonts.pillBold;
+    const auto editor = rig.boundsOf (kTrackPrefix + "comp.editor");
+    const auto dropdown = rig.boundsOf (kTrackPrefix + "comp.mode");
+    const auto badge = rig.boundsOf (kTrackPrefix + "comp.key");
+    REQUIRE_FALSE (dropdown.isEmpty());
+    const auto label = drawnLabel (font, 10.5f, "COMP", Rect { editor.x, editor.y, editor.w + 1, editor.h });
+    REQUIRE (label.found());
+    CHECK (label.left >= static_cast<float> (labelX) - 1.0f);
+    CHECK (label.right <= static_cast<float> (dropdown.x) + 1.0f);
+    CHECK (editor.right() <= dropdown.x);
+    CHECK (dropdown.right() <= badge.x + 1);
+    CHECK (dropdown.w >= 10);
+    const float natural = font->CalcTextSizeA (10.5f, FLT_MAX, 0.0f, "COMP").x;
+    CHECK (label.right - label.left >= 0.6f * natural - 1.0f);
+    // A header without the room keeps the dropdown's arrow and gives up the name.
+    const bool named = drawnLabel (font, 8.5f, mode, dropdown).found();
+    CHECK (named == ! tight);
+    if (! roomToCentre) return;
+    const float centre = static_cast<float> (rig.channelArea.x) + static_cast<float> (rig.channelArea.w) * 0.5f;
+    CHECK (std::abs ((label.left + static_cast<float> (dropdown.right())) * 0.5f - centre) <= 3.0f);
+}
 } // namespace
 
-TEST_CASE ("Native console strips: header labels start at the strip's label x and the title clears the SC badge",
+TEST_CASE ("Native console strips: header labels sit centred on the strip and the COMP group clears the SC badge",
            "[console][imgui][comp]")
 {
     for (const bool compact : { true, false })
@@ -507,26 +548,25 @@ TEST_CASE ("Native console strips: header labels start at the strip's label x an
 
                 const auto channel = rig.channel.layoutFor (*rig.session, rig.model, rig.channelArea);
                 const int channelX = rig.channelArea.x + channel.headerLabelX;
-                const char* title = compFaceColours (rig.model.channel (kTrack).compFace).title;
-                checkLabel (rig, channelX, kTrackPrefix + "eq.editor", "EQ");
-                checkLabel (rig, channelX, kTrackPrefix + "comp.editor", title);
-                if (compact) checkLabel (rig, channelX, kTrackPrefix + "aux.editor", "AUX");
-                const auto badge = rig.boundsOf (kTrackPrefix + "comp.key");
-                CHECK (drawnLabel (rig.fonts.pillBold, 10.5f, title, rig.boundsOf (kTrackPrefix + "comp.editor")).right
-                       <= static_cast<float> (badge.x));
+                const char* title = compFaceTitle (rig.model.channel (kTrack).compFace);
+                // A regular strip's full headers have room to centre their labels.
+                const bool roomy = ! compact && width == 0;
+                checkLabel (rig, rig.channelArea, channelX, kTrackPrefix + "eq.editor", "EQ", roomy);
+                checkModeGroup (rig, channelX, title, roomy, width == 89 || width == 110);
+                if (compact) checkLabel (rig, rig.channelArea, channelX, kTrackPrefix + "aux.editor", "AUX", false);
                 if (mode != comp::kOptoMode) continue;
 
                 const auto bus = rig.bus.layoutFor (rig.model, rig.busArea);
                 const int busX = rig.busArea.x + bus.headerLabelX;
-                checkLabel (rig, busX, kBusPrefix + "eq.editor", "EQ");
-                checkLabel (rig, busX, kBusPrefix + "comp.editor", "COMP");
+                checkLabel (rig, rig.busArea, busX, kBusPrefix + "eq.editor", "EQ", ! compact);
+                checkLabel (rig, rig.busArea, busX, kBusPrefix + "comp.editor", "COMP", ! compact);
                 CHECK (drawnLabel (rig.fonts.pillBold, 10.5f, "COMP", rig.boundsOf (kBusPrefix + "comp.editor")).right
                        <= static_cast<float> (rig.boundsOf (kBusPrefix + "comp.key").x));
 
                 const int tapeX = rig.boundsOf ("master.tape.enabled").right() + 3;
-                checkLabel (rig, tapeX, "master.eq.editor", "EQ");
-                checkLabel (rig, tapeX, "master.comp.editor", "COMP");
-                checkLabel (rig, tapeX, "master.tape.editor", "TAPE");
+                checkLabel (rig, rig.masterArea, tapeX, "master.eq.editor", "EQ", ! compact);
+                checkLabel (rig, rig.masterArea, tapeX, "master.comp.editor", "COMP", ! compact);
+                checkLabel (rig, rig.masterArea, tapeX, "master.tape.editor", "TAPE", false);
 
                 for (const char* editor : { "master.eq.editor", "master.comp.editor", "master.tape.editor" })
                     rig.pressAt ({ static_cast<float> (tapeX) + 1.0f, rig.centreOf (editor).y });
@@ -597,7 +637,8 @@ TEST_CASE ("Native COMP faces: the Opto LIMIT switch", "[console][imgui][comp]")
     CHECK_FALSE (rig.strip().compEnabled.load());
 }
 
-TEST_CASE ("Native COMP faces: the header engages, opens the editor and the COMP menu", "[console][imgui][comp]")
+TEST_CASE ("Native COMP faces: the header engages, opens the editor, picks the mode and shows the COMP menu",
+           "[console][imgui][comp]")
 {
     for (const bool compact : { false, true })
     {
@@ -612,18 +653,27 @@ TEST_CASE ("Native COMP faces: the header engages, opens the editor and the COMP
         rig.click (kTrackPrefix + "comp.editor");
         CHECK (rig.editors == std::vector<EditorRef> { { EditorKind::channelComp, kTrack } });
 
-        rig.click (kTrackPrefix + "comp.editor", ImGuiMouseButton_Right);
-        REQUIRE (rig.menus.size() == 1);
-        const auto& menu = rig.menus.front();
-        const auto* opto = menu.find (menus::kCompOpto);
-        REQUIRE (opto != nullptr);
-        CHECK (opto->ticked);
-        const auto* fet = menu.find (menus::kCompFet);
-        REQUIRE (fet != nullptr);
-        CHECK (fet->text == "FET - fast attack, gritty under load");
-        fet->action();
+        rig.click (kTrackPrefix + "comp.mode");
+        CHECK (rig.editors.size() == 1);
+        CHECK (rig.menus.empty());
+        CHECK_FALSE (rig.boundsOf (kTrackPrefix + "comp.mode.OPTO").isEmpty());
+        CHECK_FALSE (rig.boundsOf (kTrackPrefix + "comp.mode.VCA").isEmpty());
+        rig.click (kTrackPrefix + "comp.mode.FET");
         CHECK (comp::compModeOf (rig.strip()) == comp::kFetMode);
         CHECK (rig.strip().compModePicked.load());
+
+        // A right-click anywhere on the header is the COMP menu, which leaves the
+        // modes to the dropdown.
+        for (const char* part : { "comp.mode", "comp.editor" })
+        {
+            rig.menus.clear();
+            rig.click (kTrackPrefix + part, ImGuiMouseButton_Right);
+            REQUIRE (rig.menus.size() == 1);
+            for (const int mode : { menus::kCompOpto, menus::kCompFet, menus::kCompVca })
+                CHECK (rig.menus.front().find (mode) == nullptr);
+            CHECK (rig.menus.front().find (menus::kCompEditor) != nullptr);
+        }
+        const auto& menu = rig.menus.front();
 
         rig.strip().comp.set (CompParamId::FetRatio, 4.0f);
         rig.strip().compEnabled.store (true);
@@ -633,123 +683,6 @@ TEST_CASE ("Native COMP faces: the header engages, opens the editor and the COMP
         CHECK_THAT (rig.strip().comp.get (CompParamId::FetRatio),
                     WithinAbs (compParamSpec (CompParamId::FetRatio).hostDefault, 1.0e-6));
         CHECK (rig.strip().compEnabled.load());
-    }
-}
-
-TEST_CASE ("Native COMP faces: the gain reduction handle sets the threshold", "[console][imgui][comp]")
-{
-    CompRig rig;
-    rig.strip().compMode.store (comp::kVcaMode);
-    rig.frame();
-    const auto column = rig.boundsOf (kTrackPrefix + "gr");
-    const ImVec2 high { static_cast<float> (column.right()) - 4.0f, static_cast<float> (column.y) + 20.0f };
-
-    SECTION ("a press engages and moves the threshold to it")
-    {
-        const float before = rig.strip().comp.get (CompParamId::VcaThreshold);
-        rig.pressAt (high);
-        CHECK (rig.strip().comp.get (CompParamId::VcaThreshold) > before);
-        CHECK (rig.strip().compEnabled.load());
-    }
-    SECTION ("a double-click returns it to the default and leaves the compressor out")
-    {
-        rig.doubleClickAt (high);
-        CHECK_THAT (rig.strip().comp.get (CompParamId::VcaThreshold),
-                    WithinAbs (compParamSpec (CompParamId::VcaThreshold).hostDefault, 1.0e-4));
-        CHECK_FALSE (rig.strip().compEnabled.load());
-    }
-    SECTION ("a right-click offers the threshold's MIDI learn")
-    {
-        rig.pressAt (high, ImGuiMouseButton_Right);
-        REQUIRE (rig.menus.size() == 1);
-        CHECK (rig.learnTargetOf (rig.menus.front()) == packLearnTarget (MidiBindingTarget::TrackCompThresh, kTrack));
-    }
-    SECTION ("a double-click held while the mode changes resets the threshold it landed on")
-    {
-        rig.strip().compMode.store (comp::kFetMode);
-        rig.frame();
-        const float vca = compParamSpec (CompParamId::VcaThreshold).hostMin + 1.0f;
-        rig.strip().comp.set (CompParamId::VcaThreshold, vca);
-        auto& io = ImGui::GetIO();
-        io.AddMousePosEvent (high.x, high.y);
-        rig.frame();
-        io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
-        rig.frame();
-        io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
-        rig.frame();
-        io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
-        rig.frame();
-        rig.frame();
-        // An undo behind the console puts the strip back to VCA under the held press.
-        rig.strip().compMode.store (comp::kVcaMode);
-        rig.frame();
-        io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
-        rig.frame();
-        rig.frame();
-        CHECK_THAT (rig.strip().comp.get (CompParamId::FetInput),
-                    WithinAbs (compParamSpec (CompParamId::FetInput).hostDefault, 1.0e-4));
-        CHECK_THAT (rig.strip().comp.get (CompParamId::VcaThreshold), WithinAbs (vca, 1.0e-4));
-        CHECK_FALSE (rig.strip().compEnabled.load());
-    }
-}
-
-TEST_CASE ("Native COMP faces: a channel's handle reads the level scale's -60..0 dB in every mode",
-           "[console][imgui][comp]")
-{
-    CompRig rig;
-    rig.strip().compMode.store (comp::kVcaMode);
-    rig.frame();
-    const auto column = rig.boundsOf (kTrackPrefix + "gr");
-    REQUIRE (column.h >= 60);
-    const float bottom = static_cast<float> (column.bottom()) - 1.0f;
-    const float travel = static_cast<float> (column.h) - 2.0f - 10.0f - 4.0f;
-    const auto yAt = [&] (float frac) { return bottom - 2.0f - frac * travel; };
-    // ImGui floors the pointer to whole pixels: a press lands within one pixel's
-    // worth of travel of the asked-for place.
-    const double pixel = 1.0 / static_cast<double> (travel);
-    const float x = static_cast<float> (column.right()) - 4.0f;
-
-    SECTION ("the -27 dB default sits at 55% of the travel")
-    {
-        REQUIRE_THAT (compParamSpec (CompParamId::VcaThreshold).hostDefault, WithinAbs (-27.0, 1.0e-6));
-        // The threshold line is the one stroke in the handle's gold; ImGui draws a
-        // line half a pixel down and right of its end points.
-        const ImU32 gold = IM_COL32 (0xf8, 0xc8, 0x78, 0);
-        float sum = 0.0f;
-        int count = 0;
-        const auto* data = ImGui::GetDrawData();
-        for (int l = 0; l < data->CmdListsCount; ++l)
-            for (const auto& v : data->CmdLists[l]->VtxBuffer)
-                if ((v.col & 0x00ffffffu) == gold && v.pos.x >= static_cast<float> (column.x) - 2.0f
-                    && v.pos.x <= static_cast<float> (column.right()) + 2.0f)
-                {
-                    sum += v.pos.y;
-                    ++count;
-                }
-        REQUIRE (count > 0);
-        CHECK_THAT (sum / static_cast<float> (count), WithinAbs (yAt (0.55f) + 0.5f, 0.25));
-    }
-    SECTION ("a press at mid-column sets -30 dB")
-    {
-        rig.pressAt ({ x, yAt (0.5f) });
-        CHECK_THAT (rig.strip().comp.get (CompParamId::VcaThreshold), WithinAbs (-30.0, 60.0 * pixel));
-        CHECK (rig.strip().compEnabled.load());
-    }
-    SECTION ("a press below -55 dB holds the threshold at the bottom of its range")
-    {
-        rig.pressAt ({ x, yAt (0.02f) });
-        CHECK_THAT (rig.strip().comp.get (CompParamId::VcaThreshold),
-                    WithinAbs (compParamSpec (CompParamId::VcaThreshold).hostMin, 1.0e-4));
-    }
-    SECTION ("Opto's peak reduction runs the same travel, most reduction at the bottom")
-    {
-        rig.strip().compMode.store (comp::kOptoMode);
-        rig.frame();
-        rig.pressAt ({ x, yAt (0.25f) });
-        const auto& spec = compParamSpec (CompParamId::OptoPeakReduction);
-        CHECK_THAT (rig.strip().comp.get (CompParamId::OptoPeakReduction),
-                    WithinAbs (spec.hostMin + 0.75f * (spec.hostMax - spec.hostMin),
-                               (spec.hostMax - spec.hostMin) * pixel));
     }
 }
 
@@ -794,6 +727,167 @@ TEST_CASE ("Native COMP faces: the Bus face on a bus and on the master", "[conso
         rig.interactive = false;
         rig.click (kBusPrefix + "comp.enabled");
         CHECK_FALSE (busStrip.compEnabled.load());
+    }
+}
+
+TEST_CASE ("Native COMP faces: the gain reduction lamps under the controls light from the right with the reduction",
+           "[console][imgui][comp]")
+{
+    // Where the fully lit lamps of one colour sit inside the ladder, from the draw list.
+    struct Span
+    {
+        float left = FLT_MAX, right = -FLT_MAX;
+        bool lit() const noexcept { return left < right; }
+    };
+    const auto litIn = [] (const Rect& ladder, ImU32 colour)
+    {
+        Span span;
+        const auto* data = ImGui::GetDrawData();
+        for (int list = 0; list < data->CmdListsCount; ++list)
+            for (const auto& v : data->CmdLists[list]->VtxBuffer)
+                if (v.col == colour && v.pos.x >= static_cast<float> (ladder.x)
+                    && v.pos.x <= static_cast<float> (ladder.right()) && v.pos.y >= static_cast<float> (ladder.y)
+                    && v.pos.y <= static_cast<float> (ladder.bottom()))
+                {
+                    span.left = std::min (span.left, v.pos.x);
+                    span.right = std::max (span.right, v.pos.x);
+                }
+        return span;
+    };
+    const auto& theme = imgui::consolePalette().widgets;
+    const ImU32 green = theme.meterLow, yellow = theme.meterMid, red = theme.meterHigh;
+
+    CompRig rig;
+    auto& track = rig.session->track (kTrack);
+    track.strip.compEnabled.store (true);
+    track.meterInputDb.store (-6.0f);
+    for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode })
+    {
+        INFO ("mode " << mode);
+        track.strip.compMode.store (mode);
+        track.meterGrDb.store (0.0f);
+        rig.frame();
+        const auto ladder = compBarBounds (rig.boundsOf (kTrackPrefix + "comp"));
+        for (const auto& [id, r] : rig.bounds)
+            if (id.rfind (kTrackPrefix + "comp.", 0) == 0)
+            {
+                INFO (id);
+                CHECK (r.bottom() <= ladder.y);
+            }
+        for (const ImU32 colour : { green, yellow, red })
+            CHECK_FALSE (litIn (ladder, colour).lit());
+
+        track.meterGrDb.store (-3.0f);
+        rig.frame();
+        const auto three = litIn (ladder, green);
+        REQUIRE (three.lit());
+        CHECK (three.right > static_cast<float> (ladder.right()) - 12.0f);
+        CHECK_FALSE (litIn (ladder, yellow).lit());
+
+        track.meterGrDb.store (-6.0f);
+        rig.frame();
+        const auto six = litIn (ladder, green);
+        CHECK_THAT (six.right, WithinAbs (three.right, 0.01));
+        CHECK (six.left < three.left);
+        CHECK_FALSE (litIn (ladder, yellow).lit());
+        CHECK_FALSE (litIn (ladder, red).lit());
+
+        track.meterGrDb.store (-10.0f);
+        rig.frame();
+        const auto ten = litIn (ladder, yellow);
+        REQUIRE (ten.lit());
+        CHECK (ten.right < six.left);
+        CHECK_FALSE (litIn (ladder, red).lit());
+
+        track.meterGrDb.store (-20.0f);
+        rig.frame();
+        const auto twenty = litIn (ladder, red);
+        REQUIRE (twenty.lit());
+        CHECK (twenty.right < ten.left);
+        CHECK (twenty.left < static_cast<float> (ladder.x) + 26.0f);
+
+        track.strip.compEnabled.store (false);
+        rig.frame();
+        for (const ImU32 colour : { green, yellow, red })
+            CHECK_FALSE (litIn (ladder, colour).lit());
+        track.strip.compEnabled.store (true);
+    }
+
+    auto& busStrip = rig.session->bus (kBus).strip;
+    auto& masterParams = rig.session->master();
+    busStrip.compEnabled.store (true);
+    busStrip.meterPostBusLDb.store (-6.0f);
+    busStrip.meterGrDb.store (-6.0f);
+    masterParams.compEnabled.store (true);
+    masterParams.meterPostMasterLDb.store (-6.0f);
+    masterParams.meterGrDb.store (-6.0f);
+    rig.frame();
+    CHECK (litIn (compBarBounds (rig.boundsOf (kBusPrefix + "comp")), green).lit());
+    CHECK (litIn (compBarBounds (rig.boundsOf ("master.comp")), green).lit());
+
+    rig.model.userCompact = true;
+    rig.frame();
+    for (const auto& prefix : { kTrackPrefix, kBusPrefix, std::string ("master.") })
+    {
+        const auto face = rig.boundsOf (prefix + "comp");
+        const auto ladder = rig.boundsOf (prefix + "gr");
+        CHECK (ladder.y >= rig.boundsOf (prefix + "comp.editor").bottom());
+        CHECK (ladder.bottom() <= face.bottom());
+        CHECK (ladder.w == face.w - 2 * kCompBarInsetX);
+        CHECK (litIn (ladder, green).lit());
+    }
+}
+
+TEST_CASE ("Native COMP faces: every face draws the module rim and no fill of its own, whatever the compressor",
+           "[console][imgui][comp]")
+{
+    // The reach of one colour's vertices across a face, from the draw list.
+    const auto reach = [] (const Rect& face, ImU32 colour)
+    {
+        float left = FLT_MAX, right = -FLT_MAX, top = FLT_MAX, bottom = -FLT_MAX;
+        const auto* data = ImGui::GetDrawData();
+        for (int list = 0; list < data->CmdListsCount; ++list)
+            for (const auto& v : data->CmdLists[list]->VtxBuffer)
+                if (v.col == colour && v.pos.x >= static_cast<float> (face.x) - 1.0f
+                    && v.pos.x <= static_cast<float> (face.right()) + 1.0f && v.pos.y >= static_cast<float> (face.y) - 1.0f
+                    && v.pos.y <= static_cast<float> (face.bottom()) + 1.0f)
+                {
+                    left = std::min (left, v.pos.x);
+                    right = std::max (right, v.pos.x);
+                    top = std::min (top, v.pos.y);
+                    bottom = std::max (bottom, v.pos.y);
+                }
+        if (left > right) return Rect {};
+        return Rect { static_cast<int> (std::lround (left)), static_cast<int> (std::lround (top)),
+                      static_cast<int> (std::lround (right - left)), static_cast<int> (std::lround (bottom - top)) };
+    };
+    // Per-mode plate colours. No face may draw any of them.
+    static constexpr ImU32 kModePlates[] { IM_COL32 (0xc1, 0xc3, 0xbc, 0xff), IM_COL32 (0x30, 0x31, 0x2c, 0xff),
+                                          IM_COL32 (0x36, 0x37, 0x35, 0xff), IM_COL32 (0x64, 0x6b, 0x61, 0xff),
+                                          IM_COL32 (0x25, 0x28, 0x2a, 0xff) };
+    const auto framed = [&] (CompRig& rig, const std::string& id)
+    {
+        const auto face = rig.boundsOf (id);
+        const auto rim = reach (face, imgui::consolePalette().moduleRim);
+        INFO (id << ": face " << face.w << "x" << face.h << ", rim " << rim.w << "x" << rim.h);
+        CHECK (rim.w >= face.w - 3);
+        CHECK (rim.h >= face.h - 3);
+        for (const ImU32 plate : kModePlates)
+            CHECK (reach (face, plate).isEmpty());
+    };
+
+    for (const bool compact : { false, true })
+    {
+        CompRig rig (compact);
+        for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode })
+        {
+            INFO ((compact ? "compact" : "full") << " mode " << mode);
+            rig.session->track (kTrack).strip.compMode.store (mode);
+            rig.frame();
+            framed (rig, kTrackPrefix + "comp");
+        }
+        framed (rig, kBusPrefix + "comp");
+        framed (rig, "master.comp");
     }
 }
 

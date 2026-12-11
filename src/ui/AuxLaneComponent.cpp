@@ -1147,6 +1147,21 @@ std::string AuxLaneComponent::builtinEditorUnitForScenario (int slotIdx) const
    #endif
 }
 
+std::vector<int> AuxLaneComponent::builtinEditorBoundsForScenario (int slotIdx) const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (slotIdx < 0 || slotIdx >= AuxLaneParams::kMaxLanePlugins) return {};
+    const auto& host = slots[(size_t) slotIdx].builtinEditorHost;
+    if (host == nullptr || host->nativeWindow() == 0) return {};
+    const auto geometry = builtinEditorGeometry (slotIdx);
+    if (geometry.width < 2 || geometry.height < 2) return {};
+    return { geometry.x, geometry.y, (int) geometry.width, (int) geometry.height };
+   #else
+    (void) slotIdx;
+    return {};
+   #endif
+}
+
 void AuxLaneComponent::detachEditorForSlot (int slotIdx)
 {
     auto& ui = slots[(size_t) slotIdx];
