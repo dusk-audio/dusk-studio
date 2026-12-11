@@ -1,6 +1,7 @@
 #include "DuskPanelWindow.h"
 #include "DuskImGuiHost.h"
 #include "DuskTheme.h"
+#include "PanelCover.h"
 #include "PanelText.h"
 #include "PanelFontFallback.h"
 #include "../../foundation/AppConfigDir.h"
@@ -100,6 +101,13 @@ bool harnessDrawsContinuously()
 int coverStep (float alpha) noexcept
 {
     return static_cast<int> (std::lround (alpha * 64.0f));
+}
+
+// Never freed, so a window destroyed during static teardown still finds it.
+std::vector<DuskPanelWindow*>& liveWindows()
+{
+    static auto* windows = new std::vector<DuskPanelWindow*>();
+    return *windows;
 }
 
 // A scenario run can hold the panels to the frame rate of a loaded software
@@ -564,7 +572,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             click.pos = motion.pos;
             click.absolutePos = motion.pos;
             click.press = true;
-            onMouse (click);
+            scenarioButton (click);
             releasePending = point;
         }
 
@@ -585,7 +593,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             for (const bool press : { true, false, true, false })
             {
                 click.press = press;
-                onMouse (click);
+                scenarioButton (click);
             }
         }
 
@@ -607,7 +615,16 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             button.pos = { point.x, point.y };
             button.absolutePos = button.pos;
             button.press = pressed;
-            onMouse (button);
+            scenarioButton (button);
+        }
+
+        // A button a scenario sends straight to the widget, which no copy of the
+        // press the shell received can have overtaken.
+        void scenarioButton (const MouseEvent& event)
+        {
+            fromScenario = true;
+            onMouse (event);
+            fromScenario = false;
         }
 
         void hoverForScenario (ImVec2 point)
@@ -648,6 +665,14 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             noteScenarioInput();
             for (std::size_t at = 0; at < text.size();)
                 type (decodeUtf8 (text, at));
+        }
+
+        std::optional<std::string> activeInputTextForScenario() const
+        {
+            if (imguiContext == nullptr || imguiContext->ActiveId == 0) return std::nullopt;
+            const auto& input = imguiContext->InputTextState;
+            if (input.ID != imguiContext->ActiveId || input.TextA.Data == nullptr) return std::nullopt;
+            return std::string (input.TextA.Data, static_cast<std::size_t> (input.TextLen));
         }
 
         bool inputForScenario (const std::string& input)
@@ -698,7 +723,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         {
             if (framesShown == 0 || getWidth() != drawnWidth || getHeight() != drawnHeight
                 || std::abs (getWindow().getScaleFactor() - drawnScale) > 1.0e-6
-                || coverStep (owner.coverDim()) != drawnCoverStep)
+                || coverStep (owner.coverDim()) != drawnCoverStep
+                || owner.usesLightPalette() != drawnLightPalette)
                 return false;
             const auto stamp = owner.view != nullptr ? owner.view->liveStamp() : std::nullopt;
             return ! stamp || stamp == drawnStamp;
@@ -787,6 +813,16 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             noteActivity ("a mouse button");
             if (event.press && owner.callbacks.pressed)
                 owner.callbacks.pressed();
+            if (event.press && owner.takesPanelCover())
+            {
+                if (PanelCover::darkestOver (owner.openedStamp) > 0.0f)
+                {
+                    PanelCover::dismissOver (owner.openedStamp);
+                    return true;
+                }
+                if (! fromScenario && std::chrono::steady_clock::now() < owner.latePressUntil)
+                    return true;
+            }
             if (event.press && owner.coverDim() > 0.0f)
                 return true;
             return DGL::ImGuiTopLevelWidget::onMouse (event);
@@ -948,6 +984,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             }
             drawnStamp = owner.view != nullptr ? owner.view->liveStamp() : std::nullopt;
             drawnCoverStep = coverStep (owner.coverDim());
+            drawnLightPalette = owner.usesLightPalette();
             drawnWidth = getWidth();
             drawnHeight = getHeight();
             drawnScale = getWindow().getScaleFactor();
@@ -1009,6 +1046,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             const auto stamp = owner.view->liveStamp();
             if (! stamp) return wanted ("a view with no stamp");
             if (coverStep (owner.coverDim()) != drawnCoverStep) return wanted ("a cover changing");
+            if (owner.usesLightPalette() != drawnLightPalette) return wanted ("the appearance changing");
             return stamp != drawnStamp && wanted ("what the view shows changing");
         }
 
@@ -1113,6 +1151,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         Impl& owner;
         bool keyboardFocused = false;
+        bool fromScenario = false;
         bool scenarioPointerHeld = false;
         std::optional<ImVec2> releasePending;
         std::optional<ScenarioDrag> scenarioDrag;
@@ -1146,6 +1185,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         // Frames this widget has drawn since it opened.
         std::uint64_t framesShown = 0;
         int drawnCoverStep = 0;
+        bool drawnLightPalette = false;
     };
 
     Impl (std::string className, std::string logTagToUse, std::string displayName)
@@ -1159,7 +1199,53 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
     float coverDim() const
     {
-        return callbacks.coverDim ? std::clamp (callbacks.coverDim(), 0.0f, 1.0f) : 0.0f;
+        const float own = callbacks.coverDim ? std::clamp (callbacks.coverDim(), 0.0f, 1.0f) : 0.0f;
+        return takesPanelCover() ? std::max (own, PanelCover::darkestOver (openedStamp)) : own;
+    }
+
+    // Whether the windows covering every panel cover this one: not when it covers them
+    // too, nor when its view draws that cover itself.
+    bool takesPanelCover() const
+    {
+        return coversPanels <= 0.0f && (view == nullptr || ! view->drawsCover());
+    }
+
+    bool coveringPanels() const noexcept
+    {
+        return coversPanels > 0.0f && host.isOpen() && host.isShown();
+    }
+
+    void coverPanels (float dim)
+    {
+        coversPanels = std::min (dim, 1.0f);
+        if (panelCover != nullptr)
+            return;
+        panelCover = std::make_unique<PanelCover> ([this] { return coveringPanels() ? coversPanels : 0.0f; },
+                                                   [this]
+                                                   {
+                                                       // A copy: the answer may close this window.
+                                                       const auto dismissed = callbacks.dismissed;
+                                                       if (dismissed) callOutOfFrame (dismissed);
+                                                   });
+    }
+
+    void stopCoveringPanels() noexcept
+    {
+        if (coveringPanels() && panelCover != nullptr)
+        {
+            const auto until = std::chrono::steady_clock::now() + PanelCover::kLatePress;
+            for (auto* window : liveWindows())
+                if (window->isOpen() && window->impl->takesPanelCover()
+                    && panelCover->isOver (window->impl->openedStamp))
+                    window->impl->latePressUntil = until;
+        }
+        coversPanels = 0.0f;
+        panelCover.reset();
+    }
+
+    bool usesLightPalette() const
+    {
+        return lightAppearance() && view != nullptr && view->followsAppearance();
     }
 
     void startGeometryPolling() { startTimer (paced ? kActivePumpMs : kIdlePumpMs); }
@@ -1291,7 +1377,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &consolePalette().widgets;
+        const bool light = usesLightPalette();
+        ctx.theme = &consolePalette (light).widgets;
         ctx.fonts = &fonts;
         ctx.knobAtlas = &knobAtlas;
         ctx.drag = &drag;
@@ -1306,9 +1393,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         {
             const float rounding = kPlateRounding * scale;
             ctx.dl->AddRectFilled (ImVec2 (0.0f, 0.0f), ImVec2 (width, height),
-                                   rgba (kPlateFill), rounding);
+                                   light ? ctx.theme->panelFill : rgba (kPlateFill), rounding);
             ctx.dl->AddRect (ImVec2 (0.5f, 0.5f), ImVec2 (width - 0.5f, height - 0.5f),
-                             rgba (kPlateBorder), rounding, 0, scale);
+                             light ? ctx.theme->panelBorder : rgba (kPlateBorder), rounding, 0, scale);
         }
 
         const ImVec2 bodyTl (margin, margin);
@@ -1465,6 +1552,10 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     std::optional<CaptureRegion> captureRegion;
     int framesDrawn = 0;
     bool shown = true;
+    float coversPanels = 0.0f;
+    std::unique_ptr<PanelCover> panelCover;
+    std::uint64_t openedStamp = 0;
+    std::chrono::steady_clock::time_point latePressUntil {};
 
     std::chrono::milliseconds frameFloor() const
     {
@@ -1478,15 +1569,13 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     DuskImGuiHost host;
 };
 
-namespace
+void DuskPanelWindow::setCoversPanels (float dim)
 {
-// Never freed, so a window destroyed during static teardown still finds it.
-std::vector<DuskPanelWindow*>& liveWindows()
-{
-    static auto* windows = new std::vector<DuskPanelWindow*>();
-    return *windows;
+    if (dim > 0.0f)
+        impl->coverPanels (dim);
+    else
+        impl->stopCoveringPanels();
 }
-} // namespace
 
 DuskPanelWindow::DuskPanelWindow (std::string className, std::string logTag,
                                   std::string displayName)
@@ -1531,6 +1620,7 @@ DuskPanelWindow::DuskPanelWindow (std::string className, std::string logTag,
 
 DuskPanelWindow::~DuskPanelWindow()
 {
+    impl->stopCoveringPanels();
     auto& windows = liveWindows();
     windows.erase (std::remove (windows.begin(), windows.end(), this), windows.end());
 }
@@ -1613,6 +1703,7 @@ void DuskPanelWindow::setKeepOnTop (bool keep)
 
 bool DuskPanelWindow::open (std::uintptr_t nativeParent, Geometry geometry)
 {
+    impl->openedStamp = PanelCover::stamp();
     impl->lastGeometry = geometry;
     impl->framesDrawn = 0;
     impl->shown = true;
@@ -1642,6 +1733,7 @@ void DuskPanelWindow::setGeometry (Geometry geometry)
 
 void DuskPanelWindow::close()
 {
+    impl->stopCoveringPanels();
     // The host may finish closing later; nothing asked of the old child acts.
     if (impl->accessibility != nullptr)
         impl->accessibility->invalidate();
@@ -1776,6 +1868,11 @@ bool DuskPanelWindow::typeForScenario (const std::string& text)
     if (! isOpen() || impl->panelWidget == nullptr) return false;
     impl->panelWidget->typeForScenario (text);
     return true;
+}
+std::optional<std::string> DuskPanelWindow::activeInputTextForScenario() const
+{
+    if (! isOpen() || impl->panelWidget == nullptr) return std::nullopt;
+    return impl->panelWidget->activeInputTextForScenario();
 }
 bool DuskPanelWindow::scrollForScenario (float wheel)
 {

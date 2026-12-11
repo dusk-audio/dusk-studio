@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../BankMapping.h"
-#include "../CompressorNeedle.h"
+#include "CompFacePalette.h"
 #include "../LevelMeterDraw.h"
 #include "VuNeedle.h"
 #include "../../session/Session.h"
@@ -19,11 +19,15 @@ namespace duskstudio::console
 {
 using Clock = std::chrono::steady_clock;
 
-// The gain-reduction column beside a strip's meter, with the JUCE column's
-// ballistics: a deeper reduction shows at once and a lighter one eases back. It
-// reads 0 while the compressor is out, or once its input has gone quiet, since the
-// plug-in holds its last reduction when no samples come.
-struct GrColumn
+float displayedFaderDb (const Track& track) noexcept;
+float displayedFaderDb (const BusParams& bus) noexcept;
+float displayedFaderDb (const MasterBusParams& master) noexcept;
+
+// A compressor's gain reduction as its face shows it: a deeper reduction shows at
+// once and a lighter one eases back. It reads 0 while the compressor is out, or
+// once its input has gone quiet, since the plug-in holds its last reduction when no
+// samples come.
+struct ReductionReading
 {
     float inputDb = -100.0f;
     float grDb = 0.0f;
@@ -44,10 +48,8 @@ struct ChannelDisplay
 
     CompressorFace compFace = CompressorFace::opto;
     bool compBypassed = true;
-    float grDb = 0.0f;
     int grTenths = 0;
-    int needleStep = 0;
-    GrColumn grColumn;
+    ReductionReading reduction;
     // The VCA face's BELOW and ABOVE jewels: whether its input is over the
     // threshold, while the plug-in reports one and the compressor is in.
     std::optional<bool> vcaAboveThreshold;
@@ -73,23 +75,17 @@ struct OutputDisplay
     Clock::time_point vuPeakUntil {};
 
     bool compBypassed = true;
-    float grDb = 0.0f;
     int grTenths = 0;
-    int needleStep = 0;
-    GrColumn grColumn;
+    ReductionReading reduction;
 
     float faderDb = 0.0f;
     float pan = 0.0f;
     bool mute = false;
 };
 
-// A compressor plug-in's own needle reading, where one is running; empty to
-// fall back on the session's gain reduction.
+// What the console reads from the running plug-ins, where the engine supplies it.
 struct NeedleReadings
 {
-    std::function<std::optional<float> (int track, CompressorFace face)> channel;
-    std::function<std::optional<float> (int bus)> bus;
-    std::function<std::optional<float>()> master;
     // A strip's VCA input level in dB, while its plug-in runs.
     std::function<std::optional<float> (int track)> vcaInput;
     // The master tape's record levels after its input gain, linear.
@@ -136,6 +132,7 @@ public:
     // controller clears it on read.
     void sample (const Session& session, Clock::time_point now, float dtSeconds,
                  const NeedleReadings& readings = {});
+    void updateFaderDisplays (const Session& session) noexcept;
 
     ChannelDisplay& channel (int track) noexcept { return channels[(size_t) track]; }
     const ChannelDisplay& channel (int track) const noexcept { return channels[(size_t) track]; }

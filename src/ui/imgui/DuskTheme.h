@@ -23,11 +23,14 @@ struct ConsolePalette
     unsigned int focusRing;
     unsigned int trackColour;
 
-    unsigned int eqFill;
+    // A module draws no fill of its own: it sits on the strip, inside this rim.
+    unsigned int moduleRim;
+    unsigned int moduleRule;
+    unsigned int moduleInk;
+    unsigned int moduleDimInk;
+    unsigned int moduleKnob;
     unsigned int eqAccent;
-    unsigned int compFill;
     unsigned int compGold;
-    unsigned int sendFill;
     unsigned int sendPurple;
 
     unsigned int hfRed;
@@ -59,8 +62,15 @@ struct ConsolePalette
 };
 
 const ConsolePalette& consolePalette();
+const ConsolePalette& consolePalette (bool light);
+bool lightAppearance() noexcept;
+void setLightAppearance (bool light) noexcept;
+// Whether a panel draws with the Light palette. A panel that does not follow the
+// Appearance setting stays dark while the console is Light, so a helper shared
+// with one asks the theme it draws with, not lightAppearance().
+bool isLightTheme (const DuskWidgets::Theme& theme) noexcept;
 
 // A strip's automation mode switch, the same on every strip: OFF reads as a plain
 // label, so the foot of the strip stays uncrowded, and the other modes fill.
-DuskWidgets::ButtonStyle automationModeStyle (int mode);
+DuskWidgets::ButtonStyle automationModeStyle (int mode, const DuskWidgets::Theme& theme);
 } // namespace duskstudio::imgui

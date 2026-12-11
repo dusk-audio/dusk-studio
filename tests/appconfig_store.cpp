@@ -147,15 +147,24 @@ TEST_CASE ("A key appended by hand is read back", "[appconfig]")
 
 TEST_CASE ("Writing one key preserves the others", "[appconfig]")
 {
+    using duskstudio::appconfig::Appearance;
     const ScopedStore store { "preserve" };
     store.create();
     store.write ("# a comment\nscan_plugins_on_startup=1\nnotepad_enabled=0\n");
 
+    CHECK (duskstudio::appconfig::getAppearance() == Appearance::dark);
+    duskstudio::appconfig::setAppearance (Appearance::light);
     duskstudio::appconfig::setNotepadEnabled (true);
 
     CHECK (duskstudio::appconfig::getNotepadEnabled());
     CHECK (duskstudio::appconfig::getScanPluginsOnStartup());
+    CHECK (duskstudio::appconfig::getAppearance() == Appearance::light);
     CHECK (store.contents().find ("# a comment") != std::string::npos);
+
+    duskstudio::appconfig::setAppearance (Appearance::dark);
+    CHECK (duskstudio::appconfig::getAppearance() == Appearance::dark);
+    store.write ("appearance=invalid\n");
+    CHECK (duskstudio::appconfig::getAppearance() == Appearance::dark);
 }
 
 TEST_CASE ("An absent stop behaviour returns to where play or record started", "[appconfig]")

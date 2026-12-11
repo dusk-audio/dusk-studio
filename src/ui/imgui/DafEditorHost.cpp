@@ -2,6 +2,7 @@
 #include "DuskImGuiScale.h"
 #include "../../foundation/AppConfigDir.h"
 #include "../../foundation/MessageThread.h"
+#include "PanelCover.h"
 #include "PumpPacing.h"
 #include "SharedWaylandApplication.h"
 
@@ -19,9 +20,9 @@ namespace duskstudio::imgui
 namespace
 {
 // Message thread only, as every host is.
-std::vector<const DafEditorHost*>& liveHosts()
+std::vector<DafEditorHost*>& liveHosts()
 {
-    static std::vector<const DafEditorHost*> hosts;
+    static std::vector<DafEditorHost*> hosts;
     return hosts;
 }
 
@@ -74,6 +75,10 @@ struct DafEditorHost::Impl final : private dusk::Timer
         turnDepth = 0;
         turnFailed = false;
         tearingDown = false;
+        covered = false;
+        shownCover = 0.0f;
+        latePressUntil = {};
+        pressesHeld = 0;
     }
 
     void clearSettledMarker()
@@ -132,6 +137,7 @@ struct DafEditorHost::Impl final : private dusk::Timer
         }
         firstFrameConfirmed = false;
         graphicsFailed = false;
+        openedStamp = PanelCover::stamp();
 
         builtin::DafEditorCallbacks editorCallbacks;
         editorCallbacks.gesture = [this] (std::uint32_t index, bool started)
@@ -322,6 +328,11 @@ struct DafEditorHost::Impl final : private dusk::Timer
         }
         if (editor == nullptr) return;
 
+        // One editor's pump can hand another its events, so every open editor
+        // hears of the cover before any of them pumps.
+        for (auto* live : liveHosts())
+            live->impl->syncCover();
+
        #if DUSKSTUDIO_HAS_SHARED_WAYLAND
         if (! platform::isEmbeddedParentAlive (parentDescriptor))
         {
@@ -353,12 +364,35 @@ struct DafEditorHost::Impl final : private dusk::Timer
         }
         if (editor == nullptr || closeRequested) return;
 
+        const auto heldBack = editor->takeHostCoverPresses();
+        pressesHeld += heldBack;
+        const bool pressedUnderCover = heldBack > 0;
         if (std::exchange (pushAgainAfterPump, false))
             pushAllValues = true;
         pushChangedValues();
         followGeometry();
         if (editor != nullptr && ! closeRequested)
             paceToFrames (finished);
+        // Last, as the menu this ends may take this host down with it.
+        if (pressedUnderCover)
+            PanelCover::dismissOver (openedStamp);
+    }
+
+    // Under a shell menu the editor dims with the panels around it, and a press on
+    // it ends the menu rather than working a control. The press that ended one may
+    // reach the editor after it has gone, so presses stay held back a moment longer.
+    void syncCover()
+    {
+        if (editor == nullptr || closeRequested)
+            return;
+        const float dim = PanelCover::darkestOver (openedStamp);
+        const auto now = std::chrono::steady_clock::now();
+        if (dim > 0.0f)
+            covered = true;
+        else if (std::exchange (covered, false))
+            latePressUntil = now + PanelCover::kLatePress;
+        shownCover = dim;
+        editor->setHostCover (dim, dim > 0.0f || now < latePressUntil);
     }
 
     // An editor that has stopped drawing is pumped at kRestingPumpMs, so it reads
@@ -533,6 +567,11 @@ struct DafEditorHost::Impl final : private dusk::Timer
     bool graphicsFailed = false;
     bool closeRequested = false;
     bool closeWasPumped = false;
+    bool covered = false;
+    float shownCover = 0.0f;
+    std::chrono::steady_clock::time_point latePressUntil {};
+    std::uint64_t pressesHeld = 0;
+    std::uint64_t openedStamp = 0;
 };
 
 DafEditorHost::DafEditorHost (std::string logTag, std::string displayName,
@@ -600,6 +639,16 @@ bool DafEditorHost::editForScenario (int index, float value)
 std::uint64_t DafEditorHost::completedFramesForScenario() const noexcept
 {
     return impl->editor != nullptr && ! impl->closeRequested ? impl->editor->completedDisplayCount() : 0;
+}
+
+float DafEditorHost::coverForScenario() const noexcept
+{
+    return impl->editor != nullptr && ! impl->closeRequested ? impl->shownCover : 0.0f;
+}
+
+std::uint64_t DafEditorHost::pressesHeldForScenario() const noexcept
+{
+    return impl->editor != nullptr && ! impl->closeRequested ? impl->pressesHeld : 0;
 }
 
 const DafEditorHost* DafEditorHost::openForScenario (const std::string& logTag) noexcept

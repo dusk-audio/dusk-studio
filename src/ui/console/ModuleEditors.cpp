@@ -540,8 +540,8 @@ std::unique_ptr<imgui::CompEditorHost> ModuleEditors::makeCompHost (EditorRef ed
             binding);
     }
 
-    // The bus and master faces engage the compressor from the threshold handle only;
-    // their knobs leave the switch alone, and so do the editor's.
+    // The bus and master faces engage the compressor from the threshold knob only;
+    // their other knobs leave the switch alone, and so do the editor's.
     const bool onBus = editor.kind == EditorKind::busComp;
     binding.comp = onBus ? &session.bus (index).strip.comp : &session.master().comp;
     binding.engaged = onBus ? &session.bus (index).strip.compEnabled : &session.master().compEnabled;

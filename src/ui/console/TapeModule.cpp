@@ -3,6 +3,7 @@
 #include "ConsoleMenus.h"
 #include "ConsoleParameters.h"
 #include "ValueText.h"
+#include "../imgui/DuskTheme.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,9 +16,15 @@ namespace
 namespace dw = DuskWidgets;
 constexpr auto kRelaxed = std::memory_order_relaxed;
 
-constexpr ImU32 kInk = IM_COL32 (0x28, 0x28, 0x24, 0xff);
-constexpr ImU32 kRail = IM_COL32 (0x24, 0x25, 0x28, 0xff);
 constexpr int kDialValueHeight = 11;
+
+ImU32 fieldFill (const dw::Context& ctx, bool hovered, bool down)
+{
+    if (imgui::isLightTheme (*ctx.theme))
+        return down ? dw::darker (ctx.theme->fieldFill, 0.12f)
+                    : hovered ? dw::brighter (ctx.theme->fieldFill, 0.25f) : ctx.theme->fieldFill;
+    return down ? IM_COL32 (0x14, 0x14, 0x16, 0xff) : hovered ? IM_COL32 (0x2c, 0x2c, 0x32, 0xff) : ctx.theme->fieldFill;
+}
 
 ImU32 accent (bool american)
 {
@@ -76,25 +83,11 @@ void TapeModule::drawPanel (MasterContext& master)
     if (layout.tapeArea.isEmpty()) return;
     auto& ctx = master.ctx();
     const auto tl = master.topLeft (layout.tapeArea), br = master.bottomRight (layout.tapeArea);
-    ctx.dl->AddRectFilledMultiColor (tl, br, IM_COL32 (0xd6, 0xd4, 0xce, 0xff), IM_COL32 (0xd6, 0xd4, 0xce, 0xff),
-                                     IM_COL32 (0xa7, 0xa5, 0xa0, 0xff), IM_COL32 (0xa7, 0xa5, 0xa0, 0xff));
-    const int railBottom = layout.tapeControlsShown ? layout.tapeControls.y : layout.tapeArea.bottom();
-    const auto rail = layout.tapeArea.withBottom (railBottom).reduced (1);
-    for (int y = railBottom + 3; y < layout.tapeArea.bottom() - 2; y += 3)
-    {
-        const float top = master.topLeft ({ 0, y, 0, 0 }).y + ctx.s (0.5f);
-        ctx.dl->AddLine ({ tl.x + ctx.s (2.0f), top }, { br.x - ctx.s (2.0f), top }, IM_COL32 (0x72, 0x72, 0x70, 0x16),
-                         ctx.s (1.0f));
-        ctx.dl->AddLine ({ tl.x + ctx.s (2.0f), top + ctx.s (1.0f) }, { br.x - ctx.s (2.0f), top + ctx.s (1.0f) },
-                         IM_COL32 (0xf6, 0xf5, 0xef, 0x26), ctx.s (1.0f));
-    }
-    // Unsmoothed, so the light panel shows round the rail as a single pixel line rather
-    // than a blurred pair.
-    const auto flags = ctx.dl->Flags;
-    ctx.dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
-    ctx.dl->AddRectFilled (master.topLeft (rail), master.bottomRight (rail), kRail, ctx.s (2.5f));
-    ctx.dl->Flags = flags;
-    insetOutline (ctx, tl, br, 0.6f, IM_COL32 (0xed, 0xed, 0xdf, 0xb8), 2.5f, 0.8f);
+    const auto& palette = imgui::consolePalette();
+    insetOutline (ctx, tl, br, 0.5f, palette.moduleRim, 3.0f, 0.8f);
+    if (! layout.tapeControlsShown) return;
+    const float rule = master.topLeft ({ 0, layout.tapeControls.y, 0, 0 }).y;
+    ctx.dl->AddLine ({ tl.x + ctx.s (6.0f), rule }, { br.x - ctx.s (6.0f), rule }, palette.moduleRule, ctx.s (1.0f));
 }
 
 void TapeModule::drawHeader (MasterContext& master)
@@ -111,7 +104,8 @@ void TapeModule::drawHeader (MasterContext& master)
     style.framed = compact;
     style.font = ctx.fonts->pillBold;
     const auto r = headerPill (ctx, "##tapePill", master.topLeft (pill), master.bottomRight (pill), "TAPE", on, style,
-                               master.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x);
+                               master.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x,
+                               master.topLeft ({ master.area.w / 2, 0, 0, 0 }).x);
     if (live)
     {
         if (r.toggled)
@@ -247,7 +241,7 @@ void TapeModule::drawDial (MasterContext& master, const KnobCell& local, int ind
     if (! cell.label.isEmpty())
     {
         const auto tl = master.topLeft (cell.label), br = master.bottomRight (cell.label);
-        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br.x - tl.x, kInk, caption);
+        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br.x - tl.x, imgui::consolePalette().moduleInk, caption);
     }
 
     const float value = read (master.frame.session, binding, index);
@@ -287,7 +281,7 @@ void TapeModule::drawDial (MasterContext& master, const KnobCell& local, int ind
     dw::ValueEntryStyle entryStyle;
     entryStyle.font = ctx.fonts->label;
     entryStyle.fontSize = 8.5f;
-    entryStyle.colour = kInk;
+    entryStyle.colour = imgui::consolePalette().moduleInk;
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;
     const auto valueId = id + ".value";
@@ -310,19 +304,20 @@ void TapeModule::drawSpeed (MasterContext& master, const Rect& label, const Rect
     if (! label.isEmpty())
     {
         const auto tl = master.topLeft (label), br = master.bottomRight (label);
-        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br.x - tl.x, kInk, "SPEED (IPS)");
+        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), tl, br.x - tl.x, imgui::consolePalette().moduleInk,
+                  "SPEED (IPS)");
     }
     const auto tl = master.topLeft (box), br = master.bottomRight (box);
     const bool hovered = dw::hitArea (ctx, "##tapeSpeed", tl, br);
-    ctx.dl->AddRectFilled (tl, br, hovered ? IM_COL32 (0xea, 0xe8, 0xe3, 0xff) : IM_COL32 (0xde, 0xdc, 0xd7, 0xff),
-                           ctx.s (2.0f));
-    ctx.dl->AddRect (tl, br, IM_COL32 (0x77, 0x73, 0x6c, 0xff), ctx.s (2.0f), 0, ctx.s (0.8f));
+    const ImU32 ink = imgui::consolePalette().moduleInk;
+    ctx.dl->AddRectFilled (tl, br, fieldFill (ctx, hovered, false), ctx.s (2.0f));
+    ctx.dl->AddRect (tl, br, ctx.theme->pillBorder, ctx.s (2.0f), 0, ctx.s (0.8f));
     const float arrow = ctx.s (3.0f);
     const ImVec2 tip { br.x - ctx.s (7.0f), (tl.y + br.y) * 0.5f + arrow * 0.5f };
-    ctx.dl->AddTriangleFilled ({ tip.x - arrow, tip.y - arrow }, { tip.x + arrow, tip.y - arrow }, tip, kInk);
+    ctx.dl->AddTriangleFilled ({ tip.x - arrow, tip.y - arrow }, { tip.x + arrow, tip.y - arrow }, tip, ink);
     const auto text = valuetext::tapeSpeed (binding, stored, isAmerican);
     dw::text (ctx, ctx.fonts->label, ctx.s (9.5f), { tl.x, (tl.y + br.y) * 0.5f - ctx.s (5.0f) },
-              br.x - tl.x - ctx.s (10.0f), kInk, text.c_str());
+              br.x - tl.x - ctx.s (10.0f), ink, text.c_str());
     if (master.frame.interactive && (ImGui::IsItemClicked (ImGuiMouseButton_Left)
                                      || (hovered && ImGui::IsMouseReleased (ImGuiMouseButton_Right))))
         master.showMenu (menus::tapeSpeedMenu (session, master.frame.controller));
@@ -343,12 +338,11 @@ void TapeModule::drawLink (MasterContext& master, const Rect& r)
     if (master.frame.interactive && ImGui::IsItemClicked (ImGuiMouseButton_Left))
         send (master, binding.link, linked ? 0.0f : 1.0f);
 
-    ctx.dl->AddRectFilled (tl, br, down ? IM_COL32 (0x8f, 0x8e, 0x89, 0xff)
-                                        : hovered ? IM_COL32 (0xda, 0xd9, 0xd2, 0xff) : IM_COL32 (0xbb, 0xb9, 0xb1, 0xff),
-                           ctx.s (3.0f));
-    ctx.dl->AddRect (tl, br, linked ? deck : IM_COL32 (0x66, 0x62, 0x5b, 0xff), ctx.s (3.0f), 0, ctx.s (0.8f));
+    const ImU32 fill = fieldFill (ctx, hovered, down);
+    ctx.dl->AddRectFilled (tl, br, fill, ctx.s (3.0f));
+    ctx.dl->AddRect (tl, br, linked ? deck : ctx.theme->pillBorder, ctx.s (3.0f), 0, ctx.s (0.8f));
 
-    const ImU32 lock = linked ? deck : IM_COL32 (0x49, 0x47, 0x44, 0xff);
+    const ImU32 lock = linked ? deck : imgui::consolePalette().moduleDimInk;
     const float cx = (tl.x + br.x) * 0.5f, cy = (tl.y + br.y) * 0.5f;
     const float u = ctx.s (1.0f);
     const float left = cx - 3.9f * u, right = cx + 4.1f * u;
@@ -358,7 +352,7 @@ void TapeModule::drawLink (MasterContext& master, const Rect& r)
     ctx.dl->PathLineTo ({ right, cy + (linked ? 0.9f : -2.5f) * u });
     ctx.dl->PathStroke (lock, 0, 1.65f * u);
     ctx.dl->AddRectFilled ({ cx - 5.9f * u, cy - 0.7f * u }, { cx + 5.9f * u, cy + 7.1f * u }, lock, 1.3f * u);
-    ctx.dl->AddCircleFilled ({ cx, cy + 2.0f * u }, 0.9f * u, IM_COL32 (0xe9, 0xe6, 0xdf, 0xff), 8);
+    ctx.dl->AddCircleFilled ({ cx, cy + 2.0f * u }, 0.9f * u, fill, 8);
     master.note ("tape.link", r);
 }
 

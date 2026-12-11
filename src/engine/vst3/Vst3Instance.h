@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,9 @@ public:
     // Parameters (message thread). Enumerated once at create().
     int              paramCount() const noexcept;
     const ParamInfo* paramInfo (int index) const noexcept;
+    // Message thread. Old sessions stored the ordinal in the grouped
+    // parameter tree. Missing entries cannot be bound to writable controls.
+    std::vector<std::optional<std::uint32_t>> legacyParameterOrder() const;
     bool getParamValue (uint32_t id, double& out) const;
     bool paramValueToText (uint32_t id, double value, std::string& out) const;
 

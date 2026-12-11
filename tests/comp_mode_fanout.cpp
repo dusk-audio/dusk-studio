@@ -200,7 +200,6 @@ TEST_CASE ("comp role read-back clamps an out-of-range param", "[comp]")
     strip.compMode.store (comp::kVcaMode, std::memory_order_relaxed);
     strip.comp.atom (Id::VcaThreshold).store (-80.0f, std::memory_order_relaxed);
     REQUIRE_THAT (comp::trackRoleFrac (strip, Role::Threshold), WithinAbs (0.0f, 1e-6f));
-    REQUIRE_THAT (comp::trackThresholdAxisValue (strip), WithinAbs (-55.0f, 1e-4f));
 }
 
 // TrackCompMakeup sweeps the CC across the whole host range of the active
@@ -287,46 +286,6 @@ TEST_CASE ("comp threshold fans out to the active mode's audible param", "[comp]
     }
 }
 
-// The handle's scale: a threshold in dB for VCA and Bus, so a VCA handle on
-// the fader scale's -18 tick is a -18 dB threshold, and 0 down to -60 for Opto
-// and FET, their whole host travel with none at the top.
-TEST_CASE ("comp threshold handle axis is dB where the parameter is a threshold", "[comp][threshold]")
-{
-    REQUIRE_THAT (comp::thresholdAxis (comp::kVcaMode).lo, WithinAbs (-55.0f, 1e-6f));
-    REQUIRE_THAT (comp::thresholdAxis (comp::kVcaMode).hi, WithinAbs (0.0f, 1e-6f));
-    REQUIRE_THAT (comp::thresholdAxis (comp::kBusMode).lo, WithinAbs (-30.0f, 1e-6f));
-    REQUIRE_THAT (comp::thresholdAxis (comp::kBusMode).hi, WithinAbs (15.0f, 1e-6f));
-    for (const int mode : { comp::kOptoMode, comp::kFetMode })
-    {
-        REQUIRE_THAT (comp::thresholdAxis (mode).lo, WithinAbs (-60.0f, 1e-6f));
-        REQUIRE_THAT (comp::thresholdAxis (mode).hi, WithinAbs (0.0f, 1e-6f));
-    }
-
-    Session s;
-    auto& strip = s.track (0).strip;
-    strip.compMode.store (comp::kVcaMode, std::memory_order_relaxed);
-    comp::applyTrackThresholdAxisValue (strip, -18.0f);
-    REQUIRE_THAT (strip.comp.get (Id::VcaThreshold), WithinAbs (-18.0f, 1e-4f));
-    REQUIRE_THAT (comp::trackThresholdAxisValue (strip), WithinAbs (-18.0f, 1e-4f));
-    comp::applyTrackThresholdAxisValue (strip, -60.0f);
-    REQUIRE_THAT (strip.comp.get (Id::VcaThreshold), WithinAbs (-55.0f, 1e-4f));
-
-    strip.compMode.store (comp::kOptoMode, std::memory_order_relaxed);
-    comp::applyTrackThresholdAxisValue (strip, -30.0f);
-    REQUIRE_THAT (strip.comp.get (Id::OptoPeakReduction), WithinAbs (50.0f, 1e-4f));
-    comp::applyTrackThresholdAxisValue (strip, 12.0f);
-    REQUIRE_THAT (strip.comp.get (Id::OptoPeakReduction), WithinAbs (0.0f, 1e-4f));
-
-    strip.compMode.store (comp::kFetMode, std::memory_order_relaxed);
-    comp::applyTrackThresholdAxisValue (strip, 0.0f);
-    REQUIRE_THAT (strip.comp.get (Id::FetInput), WithinAbs (-20.0f, 1e-4f));
-    comp::applyTrackThresholdAxisValue (strip, -60.0f);
-    REQUIRE_THAT (strip.comp.get (Id::FetInput), WithinAbs (40.0f, 1e-4f));
-    comp::applyTrackThresholdAxisValue (strip, -20.0f);
-    REQUIRE_THAT (strip.comp.get (Id::FetInput), WithinAbs (0.0f, 1e-4f));
-    REQUIRE_THAT (comp::trackThresholdAxisValue (strip), WithinAbs (-20.0f, 1e-4f));
-}
-
 // Past an end the threshold saturates and the read-back reports the end.
 TEST_CASE ("comp threshold saturates at each mode's host range", "[comp][threshold]")
 {
@@ -346,13 +305,13 @@ TEST_CASE ("comp threshold saturates at each mode's host range", "[comp][thresho
     REQUIRE_THAT (strip.comp.get (Id::FetInput), WithinAbs (-20.0f, 1e-4f));
 
     strip.compMode.store (comp::kVcaMode, std::memory_order_relaxed);
-    comp::applyTrackThresholdAxisValue (strip, -90.0f);
+    comp::applyTrackRoleFrac (strip, Role::Threshold, -1.0f);
     REQUIRE_THAT (strip.comp.get (Id::VcaThreshold), WithinAbs (-55.0f, 1e-4f));
-    comp::applyTrackThresholdAxisValue (strip, 30.0f);
+    comp::applyTrackRoleFrac (strip, Role::Threshold, 2.0f);
     REQUIRE_THAT (strip.comp.get (Id::VcaThreshold), WithinAbs (0.0f, 1e-4f));
 }
 
-// Double-click on the handle and push on the V-pot return the threshold to
+// Double-click on the knob and push on the V-pot return the threshold to
 // the plug-in's own default: no reduction on Opto, unity input on FET, VCA's
 // -27 dB and the bus's 0 dB.
 TEST_CASE ("comp threshold reset returns to the plug-in's default in every mode", "[comp][threshold]")

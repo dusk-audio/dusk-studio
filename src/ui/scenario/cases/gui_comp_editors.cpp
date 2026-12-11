@@ -594,7 +594,7 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
     const auto value = [&strip] (CompParamId id) { return strip.comp.get (id); };
     const auto moved = [&strip] (CompParamId id)
     { return std::abs (strip.comp.get (id) - compParamSpec (id).hostDefault) > 1.0e-6f; };
-    // Every value but the handle's, as the double-click finds them.
+    // Every value but REDUCTION's, as the double-click finds them.
     auto others = std::make_shared<CompParams>();
     const auto othersKept = [&ctx, &strip, others] (const std::string& when)
     {
@@ -606,11 +606,11 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.dragStripComp (Kind::Channel, kStripIndex, "handle", 30), "the strip's GR handle is not on screen"); } });
+    { ctx.expect (host.dragStripComp (Kind::Channel, kStripIndex, "fet_input", 30), "the strip's FET INPUT knob is not on screen"); } });
     steps->push_back ({ 100, [&ctx, &strip, moved]
     {
-        ctx.expect (moved (CompParamId::FetInput), "dragging the FET strip's handle left INPUT at its default");
-        ctx.expect (strip.compEnabled.load(), "dragging the handle did not engage the compressor");
+        ctx.expect (moved (CompParamId::FetInput), "dragging the FET strip's INPUT knob left it at its default");
+        ctx.expect (strip.compEnabled.load(), "dragging the INPUT knob did not engage the compressor");
         strip.compEnabled.store (false);
     } });
     steps->push_back ({ 600, [&host, &ctx]
@@ -641,25 +641,25 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
         others->copyFrom (strip.comp);
     } });
     steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickStripComp (Kind::Channel, kStripIndex, "handle", 2), "the strip's GR handle is not on screen"); } });
+    { ctx.expect (host.clickStripComp (Kind::Channel, kStripIndex, "opto_peak_reduction", 2), "the strip's REDUCTION knob is not on screen"); } });
     steps->push_back ({ 300, [&ctx, &strip, moved, othersKept, others]
     {
-        ctx.expect (! moved (CompParamId::OptoPeakReduction), "a double-click on the engaged strip's handle left PEAK REDUCTION at "
+        ctx.expect (! moved (CompParamId::OptoPeakReduction), "a double-click on the engaged strip's REDUCTION knob left it at "
                                                                + std::to_string (strip.comp.get (CompParamId::OptoPeakReduction)));
-        othersKept ("a double-click on the engaged strip's handle");
-        ctx.expect (strip.compEnabled.load(), "a double-click on the handle bypassed the compressor");
+        othersKept ("a double-click on the engaged strip's REDUCTION knob");
+        ctx.expect (strip.compEnabled.load(), "a double-click on the REDUCTION knob bypassed the compressor");
         strip.compEnabled.store (false);
         strip.comp.set (CompParamId::OptoPeakReduction, 40.0f);
         others->copyFrom (strip.comp);
     } });
     steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickStripComp (Kind::Channel, kStripIndex, "handle", 2), "the strip's GR handle is not on screen"); } });
+    { ctx.expect (host.clickStripComp (Kind::Channel, kStripIndex, "opto_peak_reduction", 2), "the strip's REDUCTION knob is not on screen"); } });
     steps->push_back ({ 300, [&ctx, &strip, moved, othersKept]
     {
-        ctx.expect (! moved (CompParamId::OptoPeakReduction), "a double-click on the bypassed strip's handle left PEAK REDUCTION at "
+        ctx.expect (! moved (CompParamId::OptoPeakReduction), "a double-click on the bypassed strip's REDUCTION knob left it at "
                                                                + std::to_string (strip.comp.get (CompParamId::OptoPeakReduction)));
-        othersKept ("a double-click on the bypassed strip's handle");
-        ctx.expect (! strip.compEnabled.load(), "a double-click on the bypassed strip's handle engaged the compressor");
+        othersKept ("a double-click on the bypassed strip's REDUCTION knob");
+        ctx.expect (! strip.compEnabled.load(), "a double-click on the bypassed strip's REDUCTION knob engaged the compressor");
     } });
     for (const bool compact : { false, true })
     {
@@ -688,7 +688,7 @@ const ScenarioRegistrar compStripFaceEngages { Scenario {
 
 // On a bypassed bus and on the bypassed master, RAT, ATK, REL and MAK on the
 // strip face move their values and leave the compressor off; dragging the
-// gain-reduction handle turns it on, and a double-click on the handle of the
+// threshold knob turns it on, and a double-click on the threshold knob of the
 // bypassed compressor returns only the threshold to its default.
 std::optional<ScenarioResult> runCompBusMasterFace (GuiHost& host, ScenarioContext& ctx)
 {
@@ -752,15 +752,16 @@ std::optional<ScenarioResult> runCompBusMasterFace (GuiHost& host, ScenarioConte
         }
         steps->push_back ({ 300, [&host, &ctx, face]
         {
-            ctx.expect (host.dragStripComp (face.kind, face.index, "handle", 30),
-                        std::string ("the ") + face.name + "'s GR handle is not on screen");
+            ctx.expect (host.dragStripComp (face.kind, face.index, symbolOf (CompParamId::BusThreshold), 30),
+                        std::string ("the ") + face.name + "'s threshold knob is not on screen");
         } });
         steps->push_back ({ 100, [&ctx, face]
         {
             ctx.expect (std::abs (face.comp->get (CompParamId::BusThreshold)
                                   - compParamSpec (CompParamId::BusThreshold).hostDefault) > 1.0e-6f,
-                        std::string ("dragging the ") + face.name + "'s handle left the threshold at its default");
-            ctx.expect (face.engaged->load(), std::string ("dragging the ") + face.name + "'s handle did not engage the compressor");
+                        std::string ("dragging the ") + face.name + "'s threshold knob left it at its default");
+            ctx.expect (face.engaged->load(),
+                        std::string ("dragging the ") + face.name + "'s threshold knob did not engage the compressor");
             face.engaged->store (false);
             face.comp->set (CompParamId::BusThreshold, -12.0f);
         } });
@@ -768,12 +769,12 @@ std::optional<ScenarioResult> runCompBusMasterFace (GuiHost& host, ScenarioConte
         steps->push_back ({ 700, [&host, &ctx, face, others]
         {
             others->copyFrom (*face.comp);
-            ctx.expect (host.clickStripComp (face.kind, face.index, "handle", 2),
-                        std::string ("the ") + face.name + "'s GR handle is not on screen");
+            ctx.expect (host.clickStripComp (face.kind, face.index, symbolOf (CompParamId::BusThreshold), 2),
+                        std::string ("the ") + face.name + "'s threshold knob is not on screen");
         } });
         steps->push_back ({ 300, [&ctx, face, others]
         {
-            const std::string when = std::string ("a double-click on the bypassed ") + face.name + "'s handle";
+            const std::string when = std::string ("a double-click on the bypassed ") + face.name + "'s threshold knob";
             ctx.expect (std::abs (face.comp->get (CompParamId::BusThreshold)
                                   - compParamSpec (CompParamId::BusThreshold).hostDefault) < 1.0e-6f,
                         when + " left the threshold at " + std::to_string (face.comp->get (CompParamId::BusThreshold)));

@@ -39,6 +39,8 @@ public:
 
     ImVec2 preferredSize() const override;
     bool wantsPlate() const override { return false; }
+    bool followsAppearance() const override { return true; }
+    bool drawsCover() const override { return true; }
     bool drawsBoldCaptions() const override { return true; }
     bool escapeDismisses() const override { return false; }
     // Every key goes on to the shell whole, the console's own bindings included.
@@ -50,6 +52,7 @@ public:
     std::chrono::milliseconds frameFloor() const override { return std::chrono::milliseconds (2000); }
     void draw (DuskWidgets::Context& ctx, ImVec2 origin, ImVec2 size) override;
     bool capturesKeyboard() const override;
+    void closeLists() override { dismissDropdown = true; }
     void sessionReplaced() override;
     // Before a track move: what the strips of moving tracks had open goes, as it
     // would with the session replaced, so nothing typed for one track lands on
@@ -86,7 +89,7 @@ public:
     bool controlRectForScenario (const std::string& control, ImVec2& min, ImVec2& max) const override;
     // The layout the next frame gives a track's strip, at the size the last frame
     // gave the page's strips, whether or not its page shows. Empty before a frame.
-    std::optional<ChannelLayout> channelLayoutForScenario (int track) const;
+    std::optional<ChannelLayout> channelLayout (int track) const;
     void observeMeterFramesForScenario() noexcept { observeMeterFrames = true; }
 
     void observeDrawnStateForScenario();
@@ -139,6 +142,7 @@ private:
     ConsoleAccessibility* accessibility = nullptr;
     bool pressOpen = false, pressDown = false, pressCovered = false;
     bool capturedLastFrame = false;
+    bool dropdownOpen = false, dismissDropdown = false;
     std::shared_ptr<char> alive = std::make_shared<char>();
 };
 
@@ -187,7 +191,7 @@ public:
     }
     std::optional<ChannelLayout> channelLayoutForScenario (int track) const
     {
-        return surface != nullptr ? surface->channelLayoutForScenario (track) : std::nullopt;
+        return surface != nullptr ? surface->channelLayout (track) : std::nullopt;
     }
     void observeDrawnStateForScenario();
     // Closes the window, and the next count opens fail as on a display that cannot

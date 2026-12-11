@@ -110,7 +110,7 @@ TEST_CASE ("SessionSerializer round-trips every stored compressor parameter", "[
     fill (a->mastering().comp, CompStage::Multiband, 3);
 
     const auto document = saved (*a);
-    CHECK (document["version"].get<int>() == 14);
+    CHECK (document["version"].get<int>() == 15);
     const auto& track = document["tracks"][0]["comp"];
     checkKeys (track, CompStage::Strip);
     CHECK (track["mode"].get<int>() == 2);

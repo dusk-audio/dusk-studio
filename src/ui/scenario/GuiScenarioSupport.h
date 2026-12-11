@@ -64,6 +64,11 @@ constexpr int kRetryAfterMs = 3000;
 void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
                std::function<void()> onDone);
 
+std::optional<std::string> activePanelInputText (const std::string& panel);
+void appendPanelTextCommit (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
+                            const std::string& panel, const std::string& text);
+void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx);
+
 // A failed open is a legitimate outcome for a fixture that ships no editor, and
 // it leaves the alert that says so on screen. Take it down so the next step sees
 // the window the user would.

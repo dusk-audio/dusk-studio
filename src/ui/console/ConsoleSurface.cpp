@@ -6,6 +6,9 @@
 #include "TapeModule.h"
 #include "../ConsoleLayout.h"
 #include "../RepaintGate.h"
+#include "../imgui/DuskTheme.h"
+#include "../imgui/PanelCover.h"
+#include "../imgui/PanelControls.h"
 
 #include <algorithm>
 #include <climits>
@@ -18,8 +21,6 @@ namespace duskstudio::console
 {
 namespace
 {
-constexpr std::uint32_t kConsoleFill = 0xff121214;
-constexpr std::uint32_t kFocusRing = 0xffd0a050;
 constexpr std::uint32_t kScrollTrack = 0xff15151b;
 constexpr std::uint32_t kScrollThumb = 0xff4a4a54;
 constexpr float kScrollPerNotch = 48.0f;
@@ -73,7 +74,7 @@ void ConsoleSurface::toggleTapeControls()
 
 bool ConsoleSurface::capturesKeyboard() const
 {
-    if (entry.editing != 0 || masterStrip.capturesKeyboard())
+    if (dropdownOpen || entry.editing != 0 || masterStrip.capturesKeyboard())
         return true;
     if (std::any_of (busStrips.begin(), busStrips.end(), [] (const BusStripView& bus) { return bus.capturesKeyboard(); }))
         return true;
@@ -83,6 +84,7 @@ bool ConsoleSurface::capturesKeyboard() const
 
 void ConsoleSurface::sessionReplaced()
 {
+    closeLists();
     hideTooltip();
     entry = {};
     for (auto& strip : channelStrips)
@@ -94,6 +96,7 @@ void ConsoleSurface::sessionReplaced()
 
 void ConsoleSurface::letGo()
 {
+    closeLists();
     entry = {};
     for (auto& strip : channelStrips)
         strip.letGo (controller);
@@ -112,6 +115,7 @@ void ConsoleSurface::tracksMoving (const TrackMovePlan& plan)
             moved = true;
         }
     if (! moved) return;
+    closeLists();
     entry = {};
     hideTooltip();
 }
@@ -129,7 +133,7 @@ ConsoleFramesInput ConsoleSurface::framesInput() const
 
 float ConsoleSurface::coverDim() const
 {
-    return shell.coverDim ? shell.coverDim() : 0.0f;
+    return std::max (shell.coverDim ? shell.coverDim() : 0.0f, imgui::PanelCover::darkest());
 }
 
 std::optional<std::uint64_t> ConsoleSurface::liveStamp()
@@ -219,8 +223,10 @@ void ConsoleSurface::drawScrollBar (DuskWidgets::Context& ctx, ImVec2 at, ImVec2
 
     const float thumbX = trackMin.x + travel * scroll / maxScroll;
     const float pad = ctx.s (1.0f);
-    ctx.dl->AddRectFilled (trackMin, trackMax, rgba (kScrollTrack));
-    const auto thumb = dragging || hovered ? DuskWidgets::brighter (rgba (kScrollThumb), 0.25f) : rgba (kScrollThumb);
+    const bool light = imgui::lightAppearance();
+    ctx.dl->AddRectFilled (trackMin, trackMax, light ? ctx.theme->buttonPanel : rgba (kScrollTrack));
+    const auto ink = light ? ctx.theme->pillBorder : rgba (kScrollThumb);
+    const auto thumb = dragging || hovered ? DuskWidgets::brighter (ink, 0.25f) : ink;
     ctx.dl->AddRectFilled ({ thumbX, trackMin.y + pad }, { thumbX + thumbWidth, trackMax.y - pad }, thumb, ctx.s (3.0f));
     const auto toDesign = [this] (float x) { return static_cast<int> (std::lround ((x - origin.x) / scale)); };
     const int top = static_cast<int> (std::lround ((trackMin.y - origin.y) / scale));
@@ -254,11 +260,16 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     origin = { at.x - drawnScroll * scale, at.y };
 
     auto* dl = ctx.dl;
-    dl->AddRectFilled (at, { at.x + bounds.x, at.y + bounds.y }, rgba (kConsoleFill));
+    dl->AddRectFilled (at, { at.x + bounds.x, at.y + bounds.y }, ctx.theme->background);
 
     channelBounds.beginFrame();
     drawn.clear();
     const float dim = coverDim();
+    if ((dismissDropdown || dim > 0.0f) && ! ImGui::IsAnyMouseDown())
+    {
+        imgui::formCloseLists();
+        dismissDropdown = false;
+    }
     ctx.entry = &entry;
     ConsoleFrame frame { ctx, session, model, controller, stripServices, shell.showMenu, drawn, origin, scale,
                          dim <= 0.0f && ! pressCovered,
@@ -276,12 +287,13 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
     for (int b = 0; b < SessionLayout::kNumBuses; ++b)
         busStrips[(size_t) b].draw (frame, frames.bus[(size_t) b]);
     masterStrip.draw (frame, frames.master);
+    dropdownOpen = ImGui::IsPopupOpen (nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     // A value field whose control this frame did not draw, as on a page that turned
     // or a row compact mode put away, holds the keyboard with nothing showing.
     if (entry.editing != 0 && entry.lastFrame != ImGui::GetFrameCount())
         entry = {};
     if (observeMeterFrames) countMeterFrameForScenario();
-    drawScrollBar (ctx, at, bounds, contentWidth, dim <= 0.0f && ! pressCovered);
+    drawScrollBar (ctx, at, bounds, contentWidth, frame.interactive);
     DuskWidgets::drawDragBubble (ctx);
     // Dear ImGui sees the press a frame or more after the window reported it, and
     // its release after that.
@@ -292,7 +304,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
         else if (pressDown) pressEnded = true;
     }
     if (pressEnded) pressOpen = pressCovered = false;
-    updateTooltip (at, dim <= 0.0f && ! pressCovered);
+    updateTooltip (at, frame.interactive);
     if (accessibility != nullptr)
     {
         if (accessibility->isActive())
@@ -306,7 +318,7 @@ void ConsoleSurface::draw (DuskWidgets::Context& ctx, ImVec2 at, ImVec2 bounds)
         const auto& r = frames.channel[(size_t) focused];
         const auto min = toWindow (static_cast<float> (r.x) + 1.0f, static_cast<float> (r.y) + 1.0f);
         const auto max = toWindow (static_cast<float> (r.right()) - 1.0f, static_cast<float> (r.bottom()) - 1.0f);
-        dl->AddRect (min, max, rgba (kFocusRing), ctx.s (4.0f), 0, ctx.s (2.0f));
+        dl->AddRect (min, max, imgui::consolePalette().focusRing, ctx.s (4.0f), 0, ctx.s (2.0f));
     }
 
     if (dim > 0.0f)
@@ -426,7 +438,7 @@ void ConsoleSurface::countMeterFrameForScenario()
         {
             const auto& shown = model.channel (t);
             addLevels (shown.meterL, shown.meterR);
-            stamp.add (shown.clipLit).add (shown.grTenths).add (shown.needleStep);
+            stamp.add (shown.clipLit).add (shown.grTenths);
         }
 
     const auto addOutput = [&] (const OutputDisplay& shown)
@@ -434,7 +446,7 @@ void ConsoleSurface::countMeterFrameForScenario()
         addLevels (shown.meterL, shown.meterR);
         stamp.add (static_cast<int> (std::lround (shown.vuL.position * 512.0f)))
              .add (static_cast<int> (std::lround (shown.vuR.position * 512.0f)))
-             .add (shown.vuPeakLit).add (shown.grTenths).add (shown.needleStep);
+             .add (shown.vuPeakLit).add (shown.grTenths);
     };
     for (int b = 0; b < SessionLayout::kNumBuses; ++b)
         addOutput (model.bus (b));
@@ -486,7 +498,7 @@ bool ConsoleSurface::controlRectForScenario (const std::string& control, ImVec2&
     return true;
 }
 
-std::optional<ChannelLayout> ConsoleSurface::channelLayoutForScenario (int track) const
+std::optional<ChannelLayout> ConsoleSurface::channelLayout (int track) const
 {
     if (track < 0 || track >= SessionLayout::kNumTracks || frames.channelWidth <= 0) return std::nullopt;
     const auto area = frames.shown[(size_t) track] ? frames.channel[(size_t) track]
@@ -674,6 +686,27 @@ void ConsoleSurfaceHost::open (std::uintptr_t parent, const platform::NativeEmbe
         {
             if (surface != nullptr) surface->toggleTapeControls();
         });
+        const auto channelEq = [this] (int track) -> EqSection*
+        {
+            return surface != nullptr ? dynamic_cast<EqSection*> (surface->strip (track).section (StripSlot::eq))
+                                      : nullptr;
+        };
+        accessibility->setChannelEqActions (
+            [this, channelEq] (int track)
+            {
+                auto* eq = channelEq (track);
+                if (eq == nullptr) return false;
+                eq->toggleGraph (model.userCompact);
+                return true;
+            },
+            [this, channelEq] (int track)
+            {
+                auto* eq = channelEq (track);
+                if (eq == nullptr) return dusk::MenuModel {};
+                const auto layout = surface->channelLayout (track);
+                const bool bandChoice = model.compact() && layout && ! layout->eqBandArea.isEmpty();
+                return eq->menu (session, controller, strips, track, bandChoice);
+            });
     }
     accessibility->attach (window->accessibility(), [w = window.get()] { w->wake(); },
                            [w = window.get()] { return w->isShown(); });

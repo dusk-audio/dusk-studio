@@ -233,11 +233,12 @@ std::optional<ScenarioResult> runConsoleRealInputStrip (GuiHost& host, ScenarioC
     pushRealInput (ctx, *steps, "wheel", at (host, "track.0.eq.hf.gain"), "-3 track 1's HF gain knob",
                    [hf] { return hf() > 0.5f; }, kBoundMs);
 
-    pushRealInput (ctx, *steps, "down", at (host, "track.0.gr"), "track 1's compressor threshold handle",
-                   [&strip] { return strip.compEnabled.load(); }, kBoundMs);
     steps->push_back ({ 0, [&threshold, pressedThreshold] { *pressedThreshold = threshold.load(); } });
-    pushRealInput (ctx, *steps, "up", above (host, "track.0.gr", kDragPixels), "drag the threshold handle up",
-                   [&threshold, pressedThreshold] { return threshold.load() > *pressedThreshold + 2.0f; }, kBoundMs);
+    pushRealInput (ctx, *steps, "down", at (host, "track.0.comp.vcaThreshold"), "track 1's compressor threshold knob",
+                   [] { return true; }, kBoundMs);
+    pushRealInput (ctx, *steps, "up", above (host, "track.0.comp.vcaThreshold", kDragPixels), "drag the threshold knob up",
+                   [&strip, &threshold, pressedThreshold]
+                   { return strip.compEnabled.load() && threshold.load() > *pressedThreshold + 2.0f; }, kBoundMs);
 
     pushRealInput (ctx, *steps, "down", at (host, "track.0.fader"), "track 1's fader",
                    [&strip] { return strip.faderTouched.load(); }, kBoundMs);

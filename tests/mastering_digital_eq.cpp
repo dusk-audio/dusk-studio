@@ -44,7 +44,11 @@ TEST_CASE ("duskaudio::Biquad matches juce::dsp::IIR::Filter", "[mastering][eq]"
     // audible change from the migration is the oversampler, not the bands.
     for (int band : { 0, 2, 4 })
     {
-        const auto c = MasteringDigitalEq::computeCoeffs (band, 192000.0, 3000.0f, 1.2f, 6.0f);
+        const auto taps = MasteringDigitalEq::computeCoeffs (band, 192000.0, 3000.0f, 1.2f, 6.0f);
+        const duskaudio::BiquadCoeffs c {
+            static_cast<float> (taps.b0), static_cast<float> (taps.b1), static_cast<float> (taps.b2),
+            static_cast<float> (taps.a1), static_cast<float> (taps.a2)
+        };
 
         duskaudio::Biquad dusk;
         dusk.setCoeffs ({ c.b0, c.b1, c.b2, c.a1, c.a2 });
@@ -137,6 +141,51 @@ TEST_CASE ("MasteringDigitalEq processInPlace applies the shared response", "[ma
     const float curveDb = MasteringDigitalEq::magnitudeDb (2, kSr, 1000.0f, 1.0f, 6.0f, 1000.0);
     const float dspDb   = juce::Decibels::gainToDecibels (gainL);
     REQUIRE_THAT (dspDb, WithinAbs (curveDb, 0.2f));
+}
+
+TEST_CASE ("MasteringDigitalEq keeps a 22 Hz shelf stable at high sample rates", "[mastering][eq]")
+{
+    static constexpr int kBlock = 256;
+    static constexpr double kOmega = 6.283185307179586 * 22.0;
+    for (const int rate : { 48000, 96000, 192000 })
+    {
+        CAPTURE (rate);
+        MasteringDigitalEq eq;
+        eq.prepare (rate, kBlock);
+        eq.setEnabled (true);
+        eq.setBandFreq (0, 22.0f);
+        eq.setBandGainDb (0, 3.0f);
+        eq.setBandQ (0, 0.7f);
+        const auto total = static_cast<std::size_t> (2 * rate);
+        std::vector<float> input (total);
+        for (std::size_t i = 0; i < total; ++i)
+            input[i] = 0.1f * static_cast<float> (std::sin (kOmega * static_cast<double> (i) / rate));
+        auto l = input;
+        auto r = input;
+        for (int i = 0; i < 2 * rate; i += kBlock)
+            eq.processInPlace (&l[static_cast<std::size_t> (i)], &r[static_cast<std::size_t> (i)],
+                               std::min (kBlock, 2 * rate - i));
+        for (const auto* channel : { &l, &r })
+        {
+            CHECK (std::all_of (channel->begin(), channel->end(), [] (float s) { return std::isfinite (s); }));
+            const float gain = tailRms (*channel, rate) / tailRms (input, rate);
+            CHECK_THAT (20.0f * std::log10 (gain), WithinAbs (1.5f, 0.04f));
+        }
+    }
+    for (const double rate : { 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 })
+        for (const int band : { 0, 2, 4 })
+            for (const float freq : { 20.0f, 50.0f, 1000.0f, 10000.0f, 20000.0f })
+                for (const float q : { 0.3f, 0.7f, 6.0f })
+                    for (const float gain : { -12.0f, -0.05f, 0.05f, 12.0f })
+                    {
+                        CAPTURE (rate, band, freq, q, gain);
+                        const auto taps = MasteringDigitalEq::computeCoeffs (
+                            band, rate * MasteringDigitalEq::kOversample, freq, q, gain);
+                        // Jury stability conditions for 1 + a1*z^-1 + a2*z^-2.
+                        CHECK (1.0 + taps.a1 + taps.a2 > 0.0);
+                        CHECK (1.0 - taps.a1 + taps.a2 > 0.0);
+                        CHECK (std::abs (taps.a2) < 1.0);
+                    }
 }
 
 TEST_CASE ("MasteringDigitalEq oversampling de-crams an HF bell", "[mastering][eq]")

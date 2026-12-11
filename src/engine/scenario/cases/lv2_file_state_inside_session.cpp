@@ -1,6 +1,7 @@
 #include "../Scenario.h"
 #include "../ScenarioContext.h"
 #include "../../AudioEngine.h"
+#include "../../../dsp/AuxLaneStrip.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../foundation/Fs.h"
 #include "../../../session/Session.h"
@@ -168,6 +169,77 @@ ScenarioResult runFileState (ScenarioContext& ctx)
     strip.unloadNativeLv2();
     return ctx.verdict();
 }
+
+ScenarioResult runPendingFileStateAfterSaveAs (ScenarioContext& ctx)
+{
+    namespace fs = std::filesystem;
+    const auto fixture = *ctx.fixture ("file_state.lv2");
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    auto& track = engine.getChannelStrip (kTrackIndex);
+    auto& aux = engine.getAuxLaneStrip (0);
+    const auto original = ctx.sessionDir();
+    const auto sessionFile = original / "session.json";
+    const auto destination = ctx.tempDir() / "save-as";
+    const auto sampleRate = ScenarioContext::kSampleRate;
+    const auto blockSize = ScenarioContext::kBlockSize;
+    ctx.cleanup ([&engine, &track, &aux]
+    {
+        track.unloadNativeLv2();
+        aux.unloadNativeLv2 (0);
+        if (! track.isPrepared() || ! aux.isPrepared())
+            engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
+    });
+    std::string error;
+    if (! ctx.expect (track.getNativeLv2Slot().load (fixture, sampleRate, blockSize, error, kPluginUri),
+                      "could not load the track fixture")
+        || ! ctx.expect (aux.getNativeLv2Slot (0).load (fixture, sampleRate, blockSize, error, kPluginUri),
+                         "could not load the aux fixture"))
+    {
+        ctx.note (error);
+        return ctx.verdict();
+    }
+    if (! ctx.expect (engine.publishPluginStateForSave (true) && SessionSerializer::save (session, sessionFile),
+                      "could not save the source state"))
+        return ctx.verdict();
+    const auto sourceLv2 = original / "state" / "lv2";
+    if (! ctx.expect (dusk::fs::loadFileAsString (sourceLv2 / "track01/cur/payload.txt") == kPayload
+                       && dusk::fs::loadFileAsString (sourceLv2 / "aux1_slot1/cur/payload.txt") == kPayload,
+                      "the source did not capture both fixture payloads"))
+        return ctx.verdict();
+
+    track.unloadNativeLv2();
+    aux.unloadNativeLv2 (0);
+    track.resetPreparationForScenario();
+    aux.resetPreparationForScenario();
+    if (! ctx.expect (SessionSerializer::load (session, sessionFile), "could not open the source session"))
+        return ctx.verdict();
+    engine.consumePluginStateAfterLoad();
+    if (! ctx.expect (track.hasPendingNativeLv2Restore() && aux.hasPendingNativeLv2Restore (0),
+                      "the source file state was not queued for the first prepare"))
+        return ctx.verdict();
+
+    std::error_code errorCode;
+    fs::create_directories (destination, errorCode);
+    if (! ctx.expect (! errorCode, "could not create the new session folder"))
+        return ctx.verdict();
+    fs::rename (original / "state", destination / "state", errorCode);
+    if (! ctx.expect (! errorCode, "could not relocate the state to the new session folder"))
+        return ctx.verdict();
+    applySessionDirectory (session, destination);
+    engine.setLv2StateSessionDirectory (destination);
+    engine.prepareForSelfTest (sampleRate, blockSize);
+
+    static constexpr const char* restorePayload = "dusk-lv2-restore-make-path-v1";
+    const auto lv2 = destination / "state" / "lv2";
+    ctx.expect (track.isNativeLv2Loaded()
+                    && dusk::fs::loadFileAsString (lv2 / "track01/cur/restore/payload.txt") == restorePayload,
+                "the track did not restore its relocated file state");
+    ctx.expect (aux.isNativeLv2Loaded (0)
+                    && dusk::fs::loadFileAsString (lv2 / "aux1_slot1/cur/restore/payload.txt") == restorePayload,
+                "the aux did not restore its relocated file state");
+    return ctx.verdict();
+}
 #endif
 
 const ScenarioRegistrar registrar { Scenario {
@@ -179,6 +251,22 @@ const ScenarioRegistrar registrar { Scenario {
     {
        #if DUSKSTUDIO_HAS_NATIVE_LV2
         return runFileState (ctx);
+       #else
+        (void) ctx;
+        return ScenarioResult::skip ("built without the native LV2 host");
+       #endif
+    }
+} };
+
+const ScenarioRegistrar pendingRegistrar { Scenario {
+    "lv2.pending_state_follows_save_as",
+    { "lv2", "state", "session" },
+    Needs::Engine,
+    { "file_state.lv2" },
+    [] (ScenarioContext& ctx) -> std::optional<ScenarioResult>
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_LV2
+        return runPendingFileStateAfterSaveAs (ctx);
        #else
         (void) ctx;
         return ScenarioResult::skip ("built without the native LV2 host");

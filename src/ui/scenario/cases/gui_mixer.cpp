@@ -658,6 +658,80 @@ const ScenarioRegistrar settingsUiScale { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runSettingsUiScale (host, ctx); }
 } };
 
+std::optional<ScenarioResult> runSettingsAppearance (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires native settings");
+   #else
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+    const auto original = host.lightAppearance();
+    const auto config = dusk::fs::appConfigDir() / "app-config.properties";
+    const bool hadConfig = std::filesystem::exists (config);
+    const auto configText = dusk::fs::loadFileAsString (config);
+    ctx.cleanup ([&host, original, config, hadConfig, configText]
+    {
+        host.closeAudioSettings();
+        host.setLightAppearance (original);
+        if (hadConfig) dusk::fs::writeStringToFile (config, configText);
+        else { std::error_code error; std::filesystem::remove (config, error); }
+    });
+    host.setLightAppearance (false);
+    auto steps = std::make_shared<std::vector<Step>>();
+    auto before = std::make_shared<std::uint64_t> (0);
+    const auto open = [&host, &ctx] { ctx.expect (host.openAudioSettings(), "Settings did not open"); };
+    const auto click = [&host, &ctx, before] (const char* control)
+    {
+        *before = host.panelFrames ("audio-settings").value_or (0);
+        ctx.expect (host.clickAudioSettingsControl (control), "Settings did not draw the theme choice");
+    };
+    const auto presented = [&host, before] (bool light)
+    {
+        return host.lightAppearance() == light
+            && appconfig::getAppearance() == (light ? appconfig::Appearance::light : appconfig::Appearance::dark)
+            && host.panelFrames ("audio-settings").value_or (0) > *before + 1;
+    };
+    const auto capture = [&host, &ctx] (const char* panel, const char* name)
+    {
+       #if defined (__linux__)
+        if (const auto* dir = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR"); dir != nullptr && *dir != '\0')
+            ctx.expect (host.capturePanel (panel, std::filesystem::u8path (dir) / name),
+                        std::string ("could not capture ") + panel);
+       #else
+        (void) host; (void) ctx; (void) panel; (void) name;
+       #endif
+    };
+    steps->push_back ({ 100, open });
+    pushSettingsTab (*steps, host, "appearance");
+    steps->push_back ({ 200, [click] { click ("appearance-light"); } });
+    steps->push_back ({ 100, [capture] { capture ("audio-settings", "appearance-settings-light.ppm"); },
+                        [presented] { return presented (true); }, "Light did not apply and save" });
+    pushSettingsTab (*steps, host, "general");
+    steps->push_back ({ 200, [capture] { capture ("audio-settings", "appearance-general-light.ppm"); } });
+    steps->push_back ({ 200, [&host] { host.closeAudioSettings(); } });
+    steps->push_back ({ 200, [capture] { capture ("console", "appearance-console-light.ppm"); },
+                        [&host] { return ! host.audioSettingsOpen(); }, "Settings did not close" });
+    steps->push_back ({ 200, open });
+    pushSettingsTab (*steps, host, "appearance");
+    steps->push_back ({ 200, [click] { click ("appearance-dark"); } });
+    steps->push_back ({ 100, [capture] { capture ("audio-settings", "appearance-settings-dark.ppm"); },
+                        [presented] { return presented (false); }, "Dark did not apply and save" });
+    steps->push_back ({ 200, [&host] { host.closeAudioSettings(); } });
+    steps->push_back ({ 200, [capture] { capture ("console", "appearance-console-dark.ppm"); },
+                        [&host] { return ! host.audioSettingsOpen(); }, "Settings did not close" });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar settingsAppearance { Scenario {
+    "gui.settings_appearance", { "gui", "settings", "console" }, Needs::Engine | Needs::Gui,
+    {}, {}, 25000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runSettingsAppearance (host, ctx); }
+} };
+
 std::optional<ScenarioResult> runSettingsRecordingOffset (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -1243,7 +1317,11 @@ std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx
             ctx.expect (host.panelInput ("console", kSelectAll), "the fader field did not take Select All");
         else
             type ("-3.5");
-    }, [&host] { return host.faderEditing (0); }, "clicking the fader readout did not open an editor", {}, kSettleBoundMs });
+    }, [&host]
+    {
+        return host.faderEditing (0)
+            && (host.panelShown ("console") != 1 || activePanelInputText ("console").has_value());
+    }, "clicking the fader readout did not open an editor", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     {
         if (host.panelShown ("console") == 1)
@@ -1253,7 +1331,8 @@ std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx
     {
         if (host.panelShown ("console") == 1)
             ctx.expect (host.panelInput ("console", "Return"), "the fader field did not take Return");
-    } });
+    }, [&host] { return host.panelShown ("console") != 1 || activePanelInputText ("console") == "-3.5"; },
+       "the fader field did not receive -3.5" });
     steps->push_back ({ 150, [&ctx, &session]
     {
         ctx.expect (std::abs (session.track (0).strip.faderDb.load() + 3.5f) < 0.01f, "typed fader value was not applied");
@@ -2736,12 +2815,7 @@ std::optional<ScenarioResult> runAuxReturnStrip (GuiHost& host, ScenarioContext&
                     "the return fader does not run from off to +12 dB");
         ctx.expect (host.panelDoubleClick (kStrip, "name"), "the lane title did not take a double-click");
     }, [&host] { return ! host.auxReturnRange (0).empty(); }, "the return strip drew no fader" });
-    steps->push_back ({ 200, [&host, &ctx]
-    {
-        ctx.expect (host.panelCapturesKeyboard (kStrip), "the title editor did not open for typing");
-        ctx.expect (host.panelType (kStrip, "verb"), "the title editor rejected the name");
-        ctx.expect (host.panelInput (kStrip, "return"), "the title editor did not accept Return");
-    } });
+    appendPanelTextCommit (host, ctx, *steps, kStrip, "verb");
     steps->push_back ({ 200, [&host, &ctx, &lane]
     {
         ctx.expect (lane.name == "verb", "double-clicking the title did not rename the lane");
@@ -2954,6 +3028,11 @@ const ScenarioRegistrar midiBindingsPanel { Scenario {
 
 std::optional<ScenarioResult> runAutomationMenu (GuiHost& host, ScenarioContext& ctx)
 {
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("the automation dropdown is drawn by the native console");
+   #else
     auto& track = ctx.session().track (0);
     ctx.keep (track.automationMode);
     ctx.cleanup (host.preserveKeyboardFocus());
@@ -2975,12 +3054,14 @@ std::optional<ScenarioResult> runAutomationMenu (GuiHost& host, ScenarioContext&
     for (const int mode : { 1, 2, 3, 0 })
     {
         static constexpr const char* items[] { "Off", "Read", "Write", "Touch" };
-        const auto* item = items[mode];
+        const std::string item = std::string ("track.0.automation.") + items[mode];
         steps->push_back ({ 500, [strip] { strip->clickAutomationMode(); } });
         steps->push_back ({ 0, [&host, &ctx, item]
-        { ctx.expect (host.clickContextMenuItem (item), "the automation menu row was unavailable"); },
-            [&host, item] { return contextMenuItemReady (host, item); },
-            "clicking the automation label did not open its menu", {}, kSettleBoundMs });
+        {
+            ctx.expect (host.modalStackEmpty(), "the automation dropdown opened a modal");
+            ctx.expect (host.panelClick ("console", item), "the automation dropdown row was unavailable");
+        }, [&host, item] { return ! host.consoleControlPoint (item).empty(); },
+            "clicking the automation label did not open its dropdown", {}, kSettleBoundMs });
         steps->push_back ({ 200, [&host, &ctx, &track, mode]
         {
             static constexpr const char* labels[] { "OFF", "READ", "WRITE", "TOUCH" };
@@ -2996,6 +3077,7 @@ std::optional<ScenarioResult> runAutomationMenu (GuiHost& host, ScenarioContext&
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
+   #endif
 }
 
 const ScenarioRegistrar automationMenu { Scenario {

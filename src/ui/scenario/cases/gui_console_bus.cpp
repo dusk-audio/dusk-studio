@@ -86,15 +86,23 @@ std::optional<ScenarioResult> beginBusCase (GuiHost& host, ScenarioContext& ctx)
 
     const auto size = host.mainWindowSize();
     if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    keepStage (host, ctx);
     ctx.cleanup ([&host, size, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    {
+        host.restoreTrackFocus (tapeTrack, focused);
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    keepFullscreenMode (host, ctx);
+    ctx.cleanupOnceSettled ([&host]
+    {
+        return ! host.panelCapturesKeyboard ("console") && ! host.consoleEditorOpen ({ EditorKind::busEq, kBus });
+    }, 3000, "the bus controls kept the keyboard during cleanup");
+    ctx.cleanup ([&host]
     {
         drainModals (host);
         if (host.consoleEditorOpen ({ EditorKind::busEq, kBus })) host.toggleConsoleEditor ({ EditorKind::busEq, kBus });
-        host.restoreTrackFocus (tapeTrack, focused);
-        if (host.fullScreen()) host.pressKey ("F11");
-        host.resizeMainWindow (size[0], size[1]);
+        if (host.panelCapturesKeyboard ("console")) host.panelInput ("console", "escape");
     });
-    keepStage (host, ctx);
     host.switchToStage (GuiHost::Stage::Mixing);
     if (! host.fullScreen()) host.pressKey ("F11");
     return std::nullopt;
@@ -145,15 +153,11 @@ void pushTyped (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, c
 {
     steps.push_back ({ 100, [&host, &ctx, readout]
     { ctx.expect (host.panelClick ("console", readout), "the console has no " + readout); } });
-    steps.push_back ({ 100, [&host, &ctx, text]
-    {
-        ctx.expect (host.panelType ("console", text), "the console took no typing");
-        ctx.expect (host.panelInput ("console", "return"), "the console took no Return");
-    } });
+    appendPanelTextCommit (host, ctx, steps, "console", text);
 }
 
 // The bus strip's fader, pan, M and S, an EQ band turned and typed, the highpass
-// set and typed back to OFF, the automation mode from its menu with READ locking
+// set and typed back to OFF, the automation mode from its dropdown with READ locking
 // the switches, and a colour from the name's menu.
 std::optional<ScenarioResult> runNativeConsoleBus (GuiHost& host, ScenarioContext& ctx)
 {
@@ -205,20 +209,22 @@ std::optional<ScenarioResult> runNativeConsoleBus (GuiHost& host, ScenarioContex
     pushClick (host, ctx, *steps, "console", control ("eq.enabled"), [&strip] { return ! strip.eqEnabled.load(); },
                "the EQ lamp did not bypass the bus EQ");
 
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.panelClick ("console", control ("automation")), "the bus has no automation mode"); } });
-    steps->push_back ({ 0, [&host, &ctx]
-    {
-        ctx.expect (host.contextMenuNative(), "the automation menu was not drawn natively");
-        ctx.expect (host.clickContextMenuItem ("Read"), "the automation menu has no Read");
-    }, [&host] { return menuHas (host, "Touch"); }, "a click on the automation mode opened no menu" });
+    pushClick (host, ctx, *steps, "console", control ("automation"), busShown (host, control ("automation.Touch")),
+               "a click on the automation mode opened no dropdown");
+    pushClick (host, ctx, *steps, "console", control ("automation.Read"),
+               [&strip] { return strip.automationMode.load() == (int) AutomationMode::Read; },
+               "picking Read did not put the bus in READ");
     steps->push_back ({ 0, [] {}, [&host, &strip]
     { return host.modalStackEmpty() && strip.automationMode.load() == (int) AutomationMode::Read; },
                         "picking Read did not put the bus in READ" });
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (host.panelClick ("console", control ("mute")), "no bus mute"); } });
     steps->push_back ({ 300, [&ctx, &strip] { ctx.expect (strip.mute.load(), "a click on M in READ changed the mute"); } });
-    pushMenuPick (host, ctx, *steps, control ("automation"), "Off", "Off");
+    pushClick (host, ctx, *steps, "console", control ("automation"), busShown (host, control ("automation.Off")),
+               "a second click on the automation mode opened no dropdown");
+    pushClick (host, ctx, *steps, "console", control ("automation.Off"),
+               [&strip] { return strip.automationMode.load() == (int) AutomationMode::Off; },
+               "picking Off did not take the bus out of READ");
     steps->push_back ({ 0, [] {}, [&host, &strip]
     { return host.modalStackEmpty() && strip.automationMode.load() == (int) AutomationMode::Off; },
                         "picking Off did not take the bus out of READ" });

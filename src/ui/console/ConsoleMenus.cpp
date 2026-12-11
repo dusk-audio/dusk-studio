@@ -311,20 +311,26 @@ dusk::MenuModel masterEqSectionMenu (ConsoleController& controller, const StripS
                          std::move (openEditor));
 }
 
-dusk::MenuModel compMenu (int mode, const CompMenuActions& actions)
+dusk::MenuModel compModeMenu (const Session& session, ConsoleController& controller, int track)
 {
     dusk::MenuModel menu;
-    if (actions.mode)
+    const int playing = comp::compModeOf (session.track (track).strip);
+    const auto item = [&] (int id, const char* text, int mode)
     {
-        const auto item = [&] (int id, const char* text, int itemMode)
+        menu.addItem (id, text, true, playing == mode, [&controller, track, mode]
         {
-            menu.addItem (id, text, true, mode == itemMode, bind (actions.mode, itemMode));
-        };
-        item (kCompOpto, "OPTO - program-dependent, smooth", comp::kOptoMode);
-        item (kCompFet, "FET - fast attack, gritty under load", comp::kFetMode);
-        item (kCompVca, "VCA - clean, predictable", comp::kVcaMode);
-        menu.addSeparator();
-    }
+            controller.submit (Command::setParameterOf ({ Parameter::Kind::compMode, track, 0 }, static_cast<float> (mode)));
+        });
+    };
+    item (kCompOpto, "OPTO", comp::kOptoMode);
+    item (kCompFet, "FET", comp::kFetMode);
+    item (kCompVca, "VCA", comp::kVcaMode);
+    return menu;
+}
+
+dusk::MenuModel compMenu (const CompMenuActions& actions)
+{
+    dusk::MenuModel menu;
     auto reset = actions.reset;
     const bool canReset = static_cast<bool> (reset);
     menu.addItem (kCompReset, "Reset comp", canReset, false, std::move (reset));
@@ -408,10 +414,6 @@ dusk::MenuModel channelCompMenu (const Session& session, ConsoleController& cont
                                  int track)
 {
     CompMenuActions actions;
-    actions.mode = [&controller, track] (int mode)
-    {
-        controller.submit (Command::setParameterOf ({ Parameter::Kind::compMode, track, 0 }, static_cast<float> (mode)));
-    };
     actions.reset = [&controller, track]
     {
         controller.submit (Command::setParameterOf ({ Parameter::Kind::compReset, track, -1 }, 1.0f));
@@ -422,7 +424,7 @@ dusk::MenuModel channelCompMenu (const Session& session, ConsoleController& cont
             const EditorRef editor { EditorKind::channelComp, track };
             if (! isOpen || ! isOpen (editor)) toggle (editor);
         };
-    auto menu = compMenu (comp::compModeOf (session.track (track).strip), actions);
+    auto menu = compMenu (actions);
     addCompKeyControls (menu, session, controller, Strip::channel, track);
     return menu;
 }
@@ -440,7 +442,7 @@ dusk::MenuModel busCompMenu (const Session& session, ConsoleController& controll
             const EditorRef editor { EditorKind::busComp, bus };
             if (! isOpen || ! isOpen (editor)) toggle (editor);
         };
-    auto menu = compMenu (-1, actions);
+    auto menu = compMenu (actions);
     addCompKeyControls (menu, session, controller, Strip::bus, bus);
     return menu;
 }
@@ -458,7 +460,7 @@ dusk::MenuModel masterCompMenu (ConsoleController& controller, const StripServic
             const EditorRef editor { EditorKind::masterComp, 0 };
             if (! isOpen || ! isOpen (editor)) toggle (editor);
         };
-    return compMenu (-1, actions);
+    return compMenu (actions);
 }
 
 dusk::MenuModel tapeMenu (std::function<void()> openEditor)

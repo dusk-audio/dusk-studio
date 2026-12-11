@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A context menu opened, walked and closed with the compositor's own pointer and
-# keyboard, under native Wayland and under X11 through Xwayland, in a private
-# headless GNOME session.
+# keyboard, and a unit's editor in an aux lane dimmed under a menu and holding back
+# the press that ends it, under native Wayland and under X11 through Xwayland, in a
+# private headless GNOME session.
 set -uo pipefail
 
 APP="${1:?usage: native-context-menu.sh <DuskStudio binary>}"
@@ -11,6 +12,7 @@ APP="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
 source "$HERE/gnome-session.sh"
 gnome_session_setup native-context-menu
 rc=0
-gnome_session_run 600 "$HERE/native_real_input.py" "$APP" "$GNOME_WORK/app" gui.context_menu_real_picks || rc=$?
+gnome_session_run 600 "$HERE/native_real_input.py" "$APP" "$GNOME_WORK/app" gui.context_menu_real_picks \
+    gui.aux_builtin_editor_real_menu_press || rc=$?
 ((rc == 0)) || GNOME_KEEP=1
 exit "$rc"

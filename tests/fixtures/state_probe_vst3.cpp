@@ -42,6 +42,13 @@ public:
                                  ParameterInfo::kIsReadOnly, Probe::kActivations);
         parameters.addParameter (STR16 ("Refuse Flushes"), nullptr, 1, 0.0,
                                  ParameterInfo::kNoFlags, Probe::kRefuseFlushes);
+        static constexpr UnitID kA = 1, kB = 2;
+        addUnit (new Unit (STR16 ("Root"), kRootUnitId, kNoParentUnitId));
+        addUnit (new Unit (STR16 ("A"), kA));
+        addUnit (new Unit (STR16 ("B"), kB));
+        parameters.addParameter (STR16 ("A1"), nullptr, 0, 0.0, ParameterInfo::kCanAutomate, Probe::kGroupA1, kA);
+        parameters.addParameter (STR16 ("B1"), nullptr, 0, 0.0, ParameterInfo::kCanAutomate, Probe::kGroupB1, kB);
+        parameters.addParameter (STR16 ("A2"), nullptr, 0, 0.0, ParameterInfo::kCanAutomate, Probe::kGroupA2, kA);
         return kResultOk;
     }
 

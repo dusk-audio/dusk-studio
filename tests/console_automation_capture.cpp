@@ -423,7 +423,7 @@ TEST_CASE ("Console capture: a fader-group drag moves its members from where the
         // A surface took track 1 from -12 to -6 dB and the audio thread ran it; the
         // strip, a tick behind, still shows -12 and starts the drag from there.
         dragged.faderDb.store (-6.0f);
-        dragged.liveFaderDb.store (-6.0f);
+        dragged.liveFaderDb.store (-12.0f);
         rig.control (Strip::channel, 0, kFader, Gesture::begin, -12.0f);
         rig.set (0, kFader, -11.0f);
         CHECK_THAT (fader (0), WithinAbs (-11.0, 1.0e-6));
@@ -433,6 +433,7 @@ TEST_CASE ("Console capture: a fader-group drag moves its members from where the
     SECTION ("a fader the TOUCH lane plays, held from where the lane had it")
     {
         rig.setMode (0, AutomationMode::Touch);
+        rig.session->track (0).automationLanes[(size_t) kFader].publishPoints ({{ 0, 0.5f }});
         dragged.faderDb.store (-6.0f);
         dragged.liveFaderDb.store (-12.0f);
         rig.control (Strip::channel, 0, kFader, Gesture::begin, -12.0f);

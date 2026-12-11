@@ -43,10 +43,10 @@ void showContextMenu (const juce::PopupMenu& menu,
 class NativeChildHost;
 
 // A menu built as data, for a native child the window hosts (the console): opened at
-// a point in `owner`'s own coordinates. The child stays up behind the menu and dims
-// itself, where every other menu hides the native surfaces under it. Where the menu
-// does not fit below the point it opens above it, its bottom at `bottomAbove` when
-// given, so a list dropped from a box opens above the whole box rather than over it.
+// a point in `owner`'s own coordinates. The child stays up behind the menu, dimmed, as
+// every native surface does under any menu. Where the menu does not fit below the
+// point it opens above it, its bottom at `bottomAbove` when given, so a list dropped
+// from a box opens above the whole box rather than over it.
 void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y,
                       std::function<void (int)> onResult = {}, std::optional<int> bottomAbove = std::nullopt);
 

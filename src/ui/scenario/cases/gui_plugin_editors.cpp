@@ -1333,6 +1333,148 @@ const ScenarioRegistrar auxBuiltinEditorLifetime { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runAuxBuiltinEditorLifetime (host, ctx); }
 } };
 
+// A unit's editor in an aux lane stays up and dims under a menu, and the real press
+// on it that ends the menu reaches none of its controls. Under X11 the window behind
+// the editor can close the menu on its own copy of that press before the editor
+// reads its copy, so the editor goes on holding presses back for a moment after the
+// menu has gone; a press once that moment has passed reaches it again. Runs only
+// with a driver sending the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names.
+std::optional<ScenarioResult> runAuxBuiltinEditorRealMenuPress (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    static constexpr const char* kUnit = "dusk.builtin.delay";
+    static constexpr const char* kEditorTag = "aux-plugin-editor";
+    static constexpr float kEditorDim = 0.82f;
+    // The dim as the editor's last frame drew it, in 1/64 steps.
+    static constexpr float kCoverStep = 1.0f / 64.0f;
+    static constexpr int kBoundMs = 30000;
+
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    if (! host.canEmbedPluginEditors())
+        return ScenarioResult::skip ("requires a window the unit's editor can embed into");
+    if (builtin::findUnit (kUnit) == nullptr)
+        return ScenarioResult::skip ("built without Tape Echo 2");
+
+    auto& engine = ctx.engine();
+    if (! engine.getTransport().isStopped() || ! host.modalStackEmpty())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    auto& strip = engine.getAuxLaneStrip (kAuxLane);
+    if (strip.isBuiltinLoaded (kAuxSlot) || strip.getPluginSlot (kAuxSlot).isLoaded()
+        || strip.nativeInsertRestoreFailed (kAuxSlot))
+        return ScenarioResult::skip ("requires an empty first aux insert");
+
+    ctx.cleanup (host.preserveKeyboardFocus());
+    keepStage (host, ctx);
+    ctx.keep (strip.insertMode[(std::size_t) kAuxSlot]);
+    keepCarriedInsert (ctx, ctx.session().auxLane (kAuxLane), kAuxSlot);
+    ctx.cleanup ([&host, &engine, &strip]
+    {
+        drainModals (host);
+        engine.suspendProcessing();
+        strip.unloadBuiltin (kAuxSlot);
+        engine.resumeProcessing();
+        if (auto* lane = host.auxLane (kAuxLane))
+        {
+            lane->refreshSlot (kAuxSlot);
+            lane->rebuildSlots();
+        }
+    });
+
+    host.switchToStage (GuiHost::Stage::Aux);
+    auto* lane = host.auxLane (kAuxLane);
+    if (lane == nullptr)
+        return ScenarioResult::skip ("the aux stage realised no lane to drive");
+    if (! lane->loadBuiltin (kAuxSlot, kUnit))
+        return ScenarioResult::fail ("Tape Echo 2 did not load on the aux lane");
+
+    const auto params = [&strip]
+    {
+        const auto& slot = strip.getBuiltinSlot (kAuxSlot);
+        std::vector<float> values;
+        for (int i = 0; i < slot.paramCount(); ++i)
+            values.push_back (slot.getParamValue (i));
+        return values;
+    };
+    const auto held = [&host] { return host.dafEditorPressesHeld (kEditorTag).value_or (0); };
+    const auto dim = [&host] { return host.panelCoverDim (kEditorTag); };
+    const auto editorUp = [&host, lane]
+    {
+        return lane->builtinEditorUnit (kAuxSlot) == kUnit && host.dafEditorFrames (kEditorTag).has_value()
+            && lane->builtinEditorBounds (kAuxSlot).size() >= 4;
+    };
+    // A point on the editor clear of the open menu, its middle when it can be.
+    const auto onEditor = [&host, lane]
+    {
+        static constexpr double kSpots[][2] { { 0.5, 0.5 }, { 0.8, 0.5 }, { 0.5, 0.8 }, { 0.8, 0.8 } };
+        const auto editor = lane->builtinEditorBounds (kAuxSlot);
+        const auto menu = host.modalStackEmpty() ? std::vector<int> {} : host.modalLayout();
+        for (const auto& spot : kSpots)
+        {
+            if (editor.size() < 4) break;
+            const int x = editor[0] + (int) (editor[2] * spot[0]);
+            const int y = editor[1] + (int) (editor[3] * spot[1]);
+            if (menu.size() < 4 || x < menu[0] || x >= menu[0] + menu[2] || y < menu[1] || y >= menu[1] + menu[3])
+                return std::vector<int> { x, y };
+        }
+        return std::vector<int> {};
+    };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [] {}, [editorUp, dim] { return editorUp() && dim() >= 0.0f && dim() < 1.0e-3f; },
+                        "Tape Echo 2's editor never came up and drew in the aux lane", {}, kBoundMs });
+    // The editor is the unit's own window, so the driver lines up on the transport row.
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    }, kBoundMs);
+
+    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickMenuBar ("Settings"), "the Settings menu is unavailable"); },
+                        [&host, editorUp, dim] { return host.modalStackEmpty() && editorUp() && dim() >= 0.0f && dim() < 1.0e-3f; },
+                        "Tape Echo 2's editor was not up and undimmed before the Settings menu opened", {}, kBoundMs });
+    struct Before
+    {
+        std::vector<float> params;
+        std::uint64_t held = 0;
+    };
+    auto before = std::make_shared<Before>();
+    steps->push_back ({ 0, [before, params, held] { *before = { params(), held() }; }, [&host, editorUp, dim]
+    {
+        return host.contextMenuNative() && ! host.contextMenuItems().empty() && editorUp()
+            && dim() >= kEditorDim - kCoverStep;
+    }, "Tape Echo 2's editor did not stay up and dim under the Settings menu", {}, kBoundMs });
+    pushRealInput (ctx, *steps, "click", onEditor, "end the menu with a press on the dimmed editor",
+                   [&host] { return host.modalStackEmpty(); }, kBoundMs);
+    steps->push_back ({ 300, [&ctx, before, params, held]
+    {
+        ctx.expect (held() > before->held, "the press that ended the menu was not held back from the editor");
+        ctx.expect (params() == before->params, "the press that ended the menu changed Tape Echo 2");
+    }, [editorUp, dim] { return editorUp() && dim() >= 0.0f && dim() < 1.0e-3f; },
+        "Tape Echo 2's editor did not come back undimmed once the menu closed", {}, kBoundMs });
+
+    // Well after the menu has gone, a press reaches the editor again.
+    steps->push_back ({ 1000, [before, held] { before->held = held(); } });
+    pushRealInput (ctx, *steps, "click", onEditor, "press the editor with no menu open", [] { return true; }, kBoundMs);
+    steps->push_back ({ 1500, [&ctx, before, held]
+    { ctx.expect (held() == before->held, "a press on the editor long after the menu closed was held back"); } });
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar auxBuiltinEditorRealMenuPress { Scenario {
+    "gui.aux_builtin_editor_real_menu_press", { "gui", "aux", "plugin" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runAuxBuiltinEditorRealMenuPress (host, ctx); }
+} };
+
 std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();

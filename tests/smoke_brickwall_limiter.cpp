@@ -6,6 +6,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -31,6 +32,34 @@ float peak (const std::vector<float>& v)
     float p = 0.0f;
     for (float x : v) p = std::max (p, std::abs (x));
     return p;
+}
+
+double reconstructedPeak (const std::vector<float>& audio, int factor)
+{
+    static constexpr double kPi = 3.14159265358979323846;
+    static constexpr int kRadius = 128;
+    double peak = 0.0;
+    const int end = static_cast<int> (audio.size());
+    for (int phase = 0; phase < factor; ++phase)
+    {
+        std::array<double, 2 * kRadius> taps {};
+        for (int k = 1 - kRadius; k <= kRadius; ++k)
+        {
+            const double offset = static_cast<double> (phase) / factor - k;
+            const double sinc = std::abs (offset) < 1.0e-15 ? 1.0 : std::sin (kPi * offset) / (kPi * offset);
+            const double window = 0.42 + 0.5 * std::cos (kPi * offset / kRadius)
+                                       + 0.08 * std::cos (2.0 * kPi * offset / kRadius);
+            taps[static_cast<std::size_t> (k + kRadius - 1)] = sinc * window;
+        }
+        for (int n = end - 2048; n < end - kRadius; ++n)
+        {
+            double sum = 0.0;
+            for (int k = 1 - kRadius; k <= kRadius; ++k)
+                sum += audio[static_cast<std::size_t> (n + k)] * taps[static_cast<std::size_t> (k + kRadius - 1)];
+            peak = std::max (peak, std::abs (sum));
+        }
+    }
+    return peak;
 }
 
 // Inter-sample (true) peak of a mono buffer, measured by 4x oversampling -
@@ -172,6 +201,41 @@ TEST_CASE ("BrickwallLimiter: transparent below the ceiling (limiter, not compre
 
     REQUIRE_THAT (steadyPeak, WithinRel (amp, 0.02f));
     REQUIRE_THAT (lim.getCurrentGrDb(), WithinAbs (0.0f, 1.0e-6f));
+}
+
+TEST_CASE ("BrickwallLimiter: sample and reconstructed peaks on sustained high-frequency tones", "[BrickwallLimiter]")
+{
+    static constexpr double kPi = 3.14159265358979323846;
+    static constexpr int kFrames = 8192;
+    const float ceiling = std::pow (10.0f, -1.0f / 20.0f);
+    for (const double rate : { 44100.0, 48000.0, 96000.0 })
+        for (const double freq : { 7000.0, 16000.0, 20000.0 })
+            for (const double phase : { 0.0, kPi / 4.0 })
+            {
+                CAPTURE (rate, freq, phase);
+                duskstudio::BrickwallLimiter limiter;
+                limiter.prepare (rate, kBlock, 2.0);
+                limiter.setCeilingDb (-1.0f);
+                std::vector<float> l (kFrames), r (kFrames);
+                for (int i = 0; i < kFrames; ++i)
+                    l[static_cast<std::size_t> (i)] = r[static_cast<std::size_t> (i)]
+                        = static_cast<float> (2.0 * std::sin (2.0 * kPi * freq * i / rate + phase));
+                for (int i = 0; i < kFrames; i += kBlock)
+                    limiter.processInPlace (l.data() + i, r.data() + i, kBlock);
+                CHECK (blockPeak (l, r) <= ceiling + 1.0e-6f);
+                // Independent Blackman-windowed sinc, measured well clear of
+                // the start and end. The tolerances characterize these tones.
+                const double left4x = reconstructedPeak (l, 4);
+                const double right4x = reconstructedPeak (r, 4);
+                const double left64x = reconstructedPeak (l, 64);
+                const double right64x = reconstructedPeak (r, 64);
+                const double at4x = 20.0 * std::log10 (std::max (left4x, right4x) / ceiling);
+                const double at64x = 20.0 * std::log10 (std::max (left64x, right64x) / ceiling);
+                CAPTURE (left4x, right4x, at4x, at64x);
+                CHECK (std::min (left4x, right4x) > 0.5 * ceiling);
+                CHECK (at4x <= 0.12);
+                CHECK (at64x <= 0.35);
+            }
 }
 
 TEST_CASE ("BrickwallLimiter: reports a positive, bounded latency", "[BrickwallLimiter]")

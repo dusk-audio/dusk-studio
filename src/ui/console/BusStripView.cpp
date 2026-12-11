@@ -24,7 +24,6 @@ namespace dw = DuskWidgets;
 constexpr auto kRelaxed = std::memory_order_relaxed;
 
 constexpr ImU32 kEqGreen = IM_COL32 (0x80, 0xc0, 0x90, 0xff);
-constexpr ImU32 kBodyFill = IM_COL32 (0x18, 0x18, 0x20, 0xff);
 constexpr ImU32 kValueInk = IM_COL32 (0xd0, 0xd0, 0xd0, 0xff);
 constexpr int kKnobValueHeight = 14;
 const char* const kAutoLabels[] = { "OFF", "READ", "WRITE", "TOUCH" };
@@ -281,7 +280,7 @@ void BusStripView::drawBody (BusContext& bus)
     const Rect card = Rect { 0, 0, bus.area.w, bus.area.h }.reduced (4);
     const auto tl = bus.topLeft (card), br = bus.bottomRight (card);
     const auto colour = bus.frame.session.bus (index).colour;
-    ctx.dl->AddRectFilled (tl, br, kBodyFill, ctx.s (5.0f));
+    ctx.dl->AddRectFilled (tl, br, imgui::consolePalette().stripFill, ctx.s (5.0f));
     ctx.dl->AddRectFilled (tl, { br.x, tl.y + ctx.s (4.0f) }, fromArgb (colour, 0.85f), ctx.s (2.0f));
     insetOutline (ctx, tl, br, 0.0f, fromArgb (colour, 0.45f), 5.0f, 1.5f);
 }
@@ -325,7 +324,7 @@ void BusStripView::drawName (BusContext& bus)
             shown = imgui::panelText (name, font, size, width, kEllipsis);
         }
         dw::text (ctx, font, size, { tl.x, (tl.y + br.y) * 0.5f - ctx.s (6.5f) }, width,
-                  IM_COL32 (255, 255, 255, 255), shown.c_str());
+                  ctx.theme->textBright, shown.c_str());
         if (bus.frame.interactive)
         {
             dw::hitArea (ctx, "##name", tl, br);
@@ -369,8 +368,7 @@ void BusStripView::drawEq (BusContext& bus)
     if (! compact)
     {
         const auto tl = bus.topLeft (layout.eqArea), br = bus.bottomRight (layout.eqArea);
-        ctx.dl->AddRectFilled (tl, br, palette.eqFill, ctx.s (3.0f));
-        insetOutline (ctx, tl, br, 0.5f, dw::withAlpha (kEqGreen, 0.4f), 3.0f, 0.8f);
+        insetOutline (ctx, tl, br, 0.5f, palette.moduleRim, 3.0f, 0.8f);
     }
 
     dw::PillStyle style;
@@ -378,7 +376,8 @@ void BusStripView::drawEq (BusContext& bus)
     style.font = ctx.fonts->pillBold;
     const auto ptl = bus.topLeft (pill), pbr = bus.bottomRight (pill);
     const auto r = headerPill (ctx, "##eqPill", ptl, pbr, "EQ", on, style,
-                               bus.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x);
+                               bus.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x,
+                               bus.topLeft ({ bus.area.w / 2, 0, 0, 0 }).x);
     if (bus.frame.interactive)
     {
         if (r.toggled) sendParameter (bus, Parameter::Kind::busEqEnabled, 0, on ? 0.0f : 1.0f);
@@ -407,7 +406,8 @@ void BusStripView::drawEqKnob (BusContext& bus, int knob)
     if (! cell.label.isEmpty())
     {
         const auto tl = bus.topLeft (cell.label), br = bus.bottomRight (cell.label);
-        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), { tl.x, tl.y }, br.x - tl.x, colour, kKnobCaptions[knob]);
+        const auto ink = imgui::lightAppearance() ? (knob == buseq::hpf ? palette.moduleInk : palette.eqAccent) : colour;
+        dw::text (ctx, ctx.fonts->captionBold, ctx.s (8.5f), { tl.x, tl.y }, br.x - tl.x, ink, kKnobCaptions[knob]);
     }
 
     const auto& range = knob == buseq::hpf ? buseq::hpfRange() : buseq::gainRange();
@@ -444,7 +444,7 @@ void BusStripView::drawEqKnob (BusContext& bus, int knob)
     entryStyle.font = ctx.fonts->valueLarge;
     entryStyle.fontSize = 15.0f;
     entryStyle.minFit = 0.7f;
-    entryStyle.colour = kValueInk;
+    entryStyle.colour = imgui::lightAppearance() ? ctx.theme->textValue : kValueInk;
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;
     const auto valueId = id + ".value";
@@ -472,12 +472,11 @@ void BusStripView::drawComp (BusContext& bus)
     const auto& area = compact ? layout.compCompactPill : layout.compArea;
     if (area.isEmpty()) return;
     const auto tl = bus.topLeft (area), br = bus.bottomRight (area);
-    ctx.dl->AddRectFilled (tl, br, palette.compFill, ctx.s (3.0f));
-    ctx.dl->AddRect (tl, br, dw::withAlpha (palette.compGold, 0.4f), ctx.s (3.0f), 0, ctx.s (0.8f));
+    ctx.dl->AddRect (tl, br, palette.moduleRim, ctx.s (3.0f), 0, ctx.s (0.8f));
     const auto& header = compact ? area : layout.compHeader;
     const auto htl = bus.topLeft (header), hbr = bus.bottomRight (header);
     dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), { htl.x, htl.y + ctx.s (2.0f) }, hbr.x - htl.x,
-              dw::withAlpha (palette.compGold, 0.7f), "COMP");
+              palette.moduleDimInk, "COMP");
     if (bus.frame.interactive)
     {
         dw::hitArea (ctx, "##compEditor", htl, hbr);
@@ -486,10 +485,6 @@ void BusStripView::drawComp (BusContext& bus)
     }
     bus.note ("comp", area);
     bus.note ("comp.editor", header);
-
-    if (! layout.compMeter.isEmpty())
-        ctx.dl->AddRectFilled (bus.topLeft (layout.compMeter), bus.bottomRight (layout.compMeter),
-                               ctx.theme->grBack, ctx.s (1.5f));
 }
 
 void BusStripView::drawSwitches (BusContext& bus)
@@ -510,7 +505,7 @@ void BusStripView::drawSwitches (BusContext& bus)
         style.onText = kSwitchLegend;
         style.fontSize = buttonLegendSize (r.h);
         if (locked) lockedLook (style);
-        return outlinedButton (ctx, id, bus.topLeft (r), bus.bottomRight (r), label, on, style);
+        return outlinedButton (ctx, id, bus.topLeft (r), bus.bottomRight (r), label, on, style, bus.frame.model.compact());
     };
 
     if (! layout.mute.isEmpty())
@@ -534,20 +529,15 @@ void BusStripView::drawSwitches (BusContext& bus)
     }
     if (! layout.autoMode.isEmpty())
     {
-        auto style = imgui::automationModeStyle (mode);
+        auto style = imgui::automationModeStyle (mode, *ctx.theme);
         style.offFill = buttonFill (style.offFill);
         style.fontSize = buttonLegendSize (layout.autoMode.h);
-        const auto r = outlinedButton (ctx, "##automation", bus.topLeft (layout.autoMode),
-                                       bus.bottomRight (layout.autoMode), kAutoLabels[mode], false, style);
-        if (live && (r.clicked || r.rightClicked))
-        {
-            auto& controller = bus.frame.controller;
-            const int b = index;
-            bus.showMenu (menus::automationMenu (mode, [&controller, b] (int picked)
-            {
-                controller.submit (Command::setParameterOf ({ Parameter::Kind::busAutomationMode, b, 0 }, (float) picked));
-            }));
-        }
+        const auto tl = bus.topLeft (layout.autoMode), br = bus.bottomRight (layout.autoMode);
+        const auto r = outlinedButton (ctx, "##automation", tl, br, kAutoLabels[mode], false, style,
+                                       bus.frame.model.compact());
+        const int picked = drawStripDropdown (bus.frame, Strip::bus, index, "automation", tl, br,
+                                               r.clicked || r.rightClicked, mode, { "Off", "Read", "Write", "Touch" });
+        if (picked >= 0) sendParameter (bus, Parameter::Kind::busAutomationMode, 0, static_cast<float> (picked));
         bus.note ("automation", layout.autoMode);
     }
 }
@@ -564,7 +554,8 @@ void BusStripView::drawPanAndFader (BusContext& bus)
     if (! layout.panLabel.isEmpty())
     {
         const auto tl = bus.topLeft (layout.panLabel), br = bus.bottomRight (layout.panLabel);
-        dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), tl, br.x - tl.x, palette.panRed, "PAN");
+        const auto ink = imgui::lightAppearance() ? palette.panCaption : palette.panRed;
+        dw::text (ctx, ctx.fonts->pillBold, ctx.s (10.5f), tl, br.x - tl.x, ink, "PAN");
     }
     if (! layout.panKnob.isEmpty())
     {
@@ -577,7 +568,8 @@ void BusStripView::drawPanAndFader (BusContext& bus)
                                  dw::Range (-1.0f, 1.0f), 0.0f, style);
         panDragging = r.dragging;
         const auto valueCell = knobValue (layout.panKnob);
-        drawKnobValue (ctx, bus.topLeft (valueCell), bus.bottomRight (valueCell), lockedInk (kValueInk, bus.readLocked),
+        const auto ink = imgui::lightAppearance() ? ctx.theme->textValue : kValueInk;
+        drawKnobValue (ctx, bus.topLeft (valueCell), bus.bottomRight (valueCell), lockedInk (ink, bus.readLocked),
                        valuetext::pan (shown.pan).c_str());
         if (r.dragging && ctx.drag != nullptr)
         {

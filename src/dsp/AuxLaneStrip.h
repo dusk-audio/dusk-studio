@@ -141,8 +141,11 @@ public:
     void setPendingNativeLv2 (int slotIdx, const juce::File& path, std::vector<uint8_t> state,
                               const juce::String& pluginId = {},
                               const std::filesystem::path& stateDir = {}) noexcept;
+    void setPendingLv2StateDirectory (int slot, const std::filesystem::path& stateDir)
+        { pendingLv2StateDir[(size_t) slot] = stateDir; }
     bool hasPendingNativeLv2Restore (int slotIdx) const noexcept
         { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); return pendingLv2Path[(size_t) slotIdx].isNotEmpty(); }
+    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
     bool nativeLv2ReloadFailed (int slotIdx) const noexcept { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); return lv2ReloadFailed[(size_t) slotIdx].load (std::memory_order_relaxed); }
     void markNativeLv2RestoreFailed (int slotIdx) noexcept { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); lv2ReloadFailed[(size_t) slotIdx].store (true, std::memory_order_relaxed); }
 #else

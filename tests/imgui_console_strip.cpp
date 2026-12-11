@@ -228,6 +228,11 @@ TEST_CASE ("Native channel strip: the fader writes through the controller, READ 
         rig.click ("fader", ImGuiMouseButton_Left, 0.02f);
         CHECK (rig.faderDb() > kStartDb + 3.0f);
         CHECK (rig.model.focusedStrip() == kTrack);
+        CHECK_THAT (rig.model.channel (kTrack).faderDb, WithinAbs (rig.faderDb(), 1.0e-6));
+        // The next frame can arrive before the device publishes a new live value.
+        rig.model.sample (*rig.session, Clock::now(), 1.0f / 60.0f);
+        rig.frame();
+        CHECK_THAT (rig.model.channel (kTrack).faderDb, WithinAbs (rig.faderDb(), 1.0e-6));
     }
     SECTION ("READ plays the lane, so a press changes nothing")
     {
@@ -382,8 +387,8 @@ TEST_CASE ("Native channel strip: right clicks ask for one menu each", "[console
     SECTION ("the automation label picks a mode")
     {
         rig.click ("automation");
-        REQUIRE (rig.menus.size() == 1);
-        CHECK (rig.menus.front().menu.trigger (4));
+        CHECK (rig.menus.empty());
+        rig.click ("automation.Touch");
         CHECK (rig.session->track (kTrack).automationMode.load() == (int) AutomationMode::Touch);
     }
     SECTION ("the insert offers what its slot holds, and Learn opens at the press")
@@ -553,6 +558,96 @@ TEST_CASE ("Native channel strip: the name and the fader readout are set bold, a
         rig.frame();
         CHECK (quad (rig.fonts.textEntry, 0x0416).has_value());
     }
+}
+
+TEST_CASE ("Native channel strip: the gate meter is green when engaged and grey when bypassed", "[console][imgui][gate]")
+{
+    for (const bool compact : { false, true })
+    {
+        INFO ((compact ? "compact strip" : "full strip"));
+        StripRig rig;
+        rig.model.userCompact = compact;
+        auto& gate = rig.session->track (kTrack).strip;
+        gate.meterGateInputPeak.store (0.2f);
+        const auto& theme = imgui::consolePalette().widgets;
+        const auto meterHasInk = [&] (ImU32 ink)
+        {
+            rig.frame();
+            const auto& fader = rig.bounds.at ("track.2.gate.threshold");
+            const auto* data = ImGui::GetDrawData();
+            for (int list = 0; list < data->CmdListsCount; ++list)
+                for (const auto& vertex : data->CmdLists[list]->VtxBuffer)
+                    if (vertex.col == ink
+                        && vertex.pos.x >= static_cast<float> (fader.x)
+                        && vertex.pos.x < static_cast<float> (fader.right())
+                        && vertex.pos.y >= static_cast<float> (fader.y)
+                        && vertex.pos.y < static_cast<float> (fader.bottom()))
+                        return true;
+            return false;
+        };
+
+        const auto checkBypassed = [&]
+        {
+            if (compact)
+            {
+                rig.frame();
+                CHECK (rig.bounds.at ("track.2.gate.in").h == kCompactGateHeight);
+                CHECK (rig.bounds.count ("track.2.gate.threshold") == 0);
+                CHECK (rig.bounds.count ("track.2.gate.attack") == 0);
+                CHECK (rig.bounds.count ("track.2.gate.release") == 0);
+            }
+            else
+            {
+                CHECK (meterHasInk (theme.knobTick));
+                CHECK_FALSE (meterHasInk (theme.lampOn));
+            }
+        };
+        checkBypassed();
+        rig.click ("gate.in");
+        REQUIRE (gate.gateEnabled.load());
+        CHECK (meterHasInk (theme.lampOn));
+        CHECK_FALSE (meterHasInk (theme.knobTick));
+        rig.click ("gate.in");
+        REQUIRE_FALSE (gate.gateEnabled.load());
+        checkBypassed();
+    }
+}
+
+TEST_CASE ("Native channel strip: a double-click returns each gate control to its default", "[console][imgui][gate]")
+{
+    StripRig rig;
+    auto& gate = rig.session->track (kTrack).strip;
+    gate.gateEnabled.store (true);
+    gate.gateThresholdDb.store (-20.0f);
+    gate.gateAttackMs.store (20.0f);
+    gate.gateReleaseMs.store (900.0f);
+    rig.frame();
+
+    const auto doubleClick = [&rig] (const std::string& control, float fromLeft)
+    {
+        const auto& r = rig.bounds.at ("track." + std::to_string (kTrack) + "." + control);
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent (static_cast<float> (r.x) + static_cast<float> (r.w) * fromLeft,
+                             static_cast<float> (r.y) + static_cast<float> (r.h) * 0.5f);
+        rig.frame();
+        for (int press = 0; press < 2; ++press)
+        {
+            io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
+            rig.frame();
+            rig.frame();
+            io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
+            rig.frame();
+        }
+        rig.frame();
+    };
+
+    // Off the middle of the fader, where a single click sets about -65 dB.
+    doubleClick ("gate.threshold", 0.2f);
+    CHECK_THAT (gate.gateThresholdDb.load(), WithinAbs (StripGate::kDefaultThresholdDb, 1e-6));
+    doubleClick ("gate.attack", 0.5f);
+    CHECK_THAT (gate.gateAttackMs.load(), WithinAbs (StripGate::kDefaultAttackMs, 1e-6));
+    doubleClick ("gate.release", 0.5f);
+    CHECK_THAT (gate.gateReleaseMs.load(), WithinAbs (StripGate::kDefaultReleaseMs, 1e-6));
 }
 
 TEST_CASE ("Native channel strip: pan is a red dial in a 26 px cell under a red PAN", "[console][imgui]")

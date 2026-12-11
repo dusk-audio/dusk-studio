@@ -1,6 +1,7 @@
 #include "../GuiScenarioSupport.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -77,16 +78,27 @@ std::optional<ScenarioResult> beginMasterCase (GuiHost& host, ScenarioContext& c
 
     const auto size = host.mainWindowSize();
     if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    static constexpr std::array masterEditors { EditorKind::masterEq, EditorKind::masterComp, EditorKind::masterTape };
+    keepStage (host, ctx);
     ctx.cleanup ([&host, size, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
     {
-        drainModals (host);
-        for (const auto kind : { EditorKind::masterEq, EditorKind::masterComp, EditorKind::masterTape })
-            if (host.consoleEditorOpen ({ kind, 0 })) host.toggleConsoleEditor ({ kind, 0 });
         host.restoreTrackFocus (tapeTrack, focused);
-        if (host.fullScreen()) host.pressKey ("F11");
         host.resizeMainWindow (size[0], size[1]);
     });
-    keepStage (host, ctx);
+    keepFullscreenMode (host, ctx);
+    ctx.cleanupOnceSettled ([&host]
+    {
+        return ! host.panelCapturesKeyboard ("console")
+            && std::none_of (masterEditors.begin(), masterEditors.end(), [&host] (EditorKind kind)
+            { return host.consoleEditorOpen ({ kind, 0 }); });
+    }, 3000, "the master controls kept the keyboard during cleanup");
+    ctx.cleanup ([&host]
+    {
+        drainModals (host);
+        for (const auto kind : masterEditors)
+            if (host.consoleEditorOpen ({ kind, 0 })) host.toggleConsoleEditor ({ kind, 0 });
+        if (host.panelCapturesKeyboard ("console")) host.panelInput ("console", "escape");
+    });
     host.switchToStage (GuiHost::Stage::Mixing);
     if (! host.fullScreen()) host.pressKey ("F11");
     return std::nullopt;
@@ -141,11 +153,7 @@ void pushTyped (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, c
 {
     steps.push_back ({ 100, [&host, &ctx, readout]
     { ctx.expect (host.panelClick ("console", readout), "the console has no " + readout); } });
-    steps.push_back ({ 100, [&host, &ctx, text]
-    {
-        ctx.expect (host.panelType ("console", text), "the console took no typing");
-        ctx.expect (host.panelInput ("console", "return"), "the console took no Return");
-    } });
+    appendPanelTextCommit (host, ctx, steps, "console", text);
 }
 
 // The master's fader dragged and typed, M and MONO, a Tube EQ knob turned and a
@@ -196,7 +204,11 @@ std::optional<ScenarioResult> runNativeConsoleMaster (GuiHost& host, ScenarioCon
     pushClick (host, ctx, *steps, "master.eq.enabled", [&master] { return ! master.eqEnabled.load(); },
                "the EQ lamp did not bypass the Tube EQ");
 
-    pushMenuPick (host, ctx, *steps, "master.automation", false, "Touch", "Read");
+    pushClick (host, ctx, *steps, "master.automation", masterShown (host, "master.automation.Read"),
+               "the master automation dropdown did not open");
+    pushClick (host, ctx, *steps, "master.automation.Read",
+               [&master] { return master.automationMode.load() == static_cast<int> (AutomationMode::Read); },
+               "picking Read did not put the master in READ");
     steps->push_back ({ 0, [] {}, [&host, &master]
     { return host.modalStackEmpty() && master.automationMode.load() == (int) AutomationMode::Read; },
                         "picking Read did not put the master in READ" });
@@ -205,7 +217,11 @@ std::optional<ScenarioResult> runNativeConsoleMaster (GuiHost& host, ScenarioCon
     { ctx.expect (closeTo (master.faderDb.load(), -6.0f), "a drag on the master fader in READ moved it"); } });
     pushClick (host, ctx, *steps, "master.mute", [&master] { return master.mute.load(); },
                "a click on M in READ did not mute the master");
-    pushMenuPick (host, ctx, *steps, "master.automation", false, "Off", "Off");
+    pushClick (host, ctx, *steps, "master.automation", masterShown (host, "master.automation.Off"),
+               "the master automation dropdown did not open");
+    pushClick (host, ctx, *steps, "master.automation.Off",
+               [&master] { return master.automationMode.load() == static_cast<int> (AutomationMode::Off); },
+               "picking Off did not take the master out of READ");
     steps->push_back ({ 0, [] {}, [&host, &master]
     { return host.modalStackEmpty() && master.automationMode.load() == (int) AutomationMode::Off; },
                         "picking Off did not take the master out of READ" });
@@ -299,7 +315,6 @@ std::optional<ScenarioResult> runNativeConsoleMasterRealInput (GuiHost& host, Sc
     auto& tape = master.tape;
 
     const auto at = [&host] (std::string name) { return [&host, name] { return host.consoleControlPoint (name); }; };
-    const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [] {}, masterShown (host, "master.tape.american"), "the console never showed the master",
                         {}, kBoundMs });
@@ -315,9 +330,9 @@ std::optional<ScenarioResult> runNativeConsoleMasterRealInput (GuiHost& host, Sc
     pushRealInput (ctx, *steps, "up", at ("master.eq.lfBoost"), "up past the top of the fader's travel",
                    [&master] { return ! master.faderTouched.load() && closeTo (master.faderDb.load(), 12.0f); },
                    kBoundMs);
-    pushRealInput (ctx, *steps, "click", at ("master.automation"), "open the master's automation menu",
-                   [&host] { return host.contextMenuNative() && menuHas (host, "Touch"); }, kBoundMs);
-    pushRealInput (ctx, *steps, "click", row ("Read"), "put the master in READ",
+    pushRealInput (ctx, *steps, "click", at ("master.automation"), "open the master's automation dropdown",
+                   [&host] { return host.modalStackEmpty() && shows (host, "master.automation.Touch"); }, kBoundMs);
+    pushRealInput (ctx, *steps, "click", at ("master.automation.Read"), "put the master in READ",
                    [&host, &master]
     { return host.modalStackEmpty() && master.automationMode.load() == (int) AutomationMode::Read; }, kBoundMs);
     pushRealInput (ctx, *steps, "click", at ("master.tape.american"), "pick the American deck",

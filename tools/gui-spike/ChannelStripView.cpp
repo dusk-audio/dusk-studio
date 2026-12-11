@@ -170,8 +170,8 @@ StripFrameResult ChannelStripView::draw (dw::Context& ctx, ImVec2 origin, float 
     // EQ
     {
         const float h = s (layout::kEqPanelH);
-        dw::panel (ctx, ImVec2 (left, y), ImVec2 (right, y + h), pal.eqFill, pal.eqAccent,
-                   0.40f, s (3.0f), s (0.8f));
+        dw::panel (ctx, ImVec2 (left, y), ImVec2 (right, y + h), pal.stripFill, pal.moduleRim,
+                   1.0f, s (3.0f), s (0.8f));
 
         const float px = left + s (3.0f);
         const float pw = innerW - s (6.0f);
@@ -322,8 +322,8 @@ StripFrameResult ChannelStripView::draw (dw::Context& ctx, ImVec2 origin, float 
     // COMP
     {
         const float h = s (layout::kCompPanelH);
-        dw::panel (ctx, ImVec2 (left, y), ImVec2 (right, y + h), pal.compFill, pal.compGold,
-                   0.40f, s (3.0f), s (0.8f));
+        dw::panel (ctx, ImVec2 (left, y), ImVec2 (right, y + h), pal.stripFill, pal.moduleRim,
+                   1.0f, s (3.0f), s (0.8f));
 
         const float px = left + s (3.0f);
         const float pw = innerW - s (6.0f);
@@ -377,8 +377,8 @@ StripFrameResult ChannelStripView::draw (dw::Context& ctx, ImVec2 origin, float 
     // AUX sends
     {
         const float h = s (layout::kAuxPanelH);
-        dw::panel (ctx, ImVec2 (left, y), ImVec2 (right, y + h), pal.sendFill, pal.sendPurple,
-                   0.40f, s (3.0f), s (0.8f));
+        dw::panel (ctx, ImVec2 (left, y), ImVec2 (right, y + h), pal.stripFill, pal.moduleRim,
+                   1.0f, s (3.0f), s (0.8f));
 
         const float px = left + s (3.0f);
         const float pw = innerW - s (6.0f);

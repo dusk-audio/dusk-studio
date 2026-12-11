@@ -288,9 +288,19 @@ TEST_CASE ("Console accessibility hands presses, menus and focus to the strip, t
     CHECK (rig.model.focusedStrip() == 4);
     CHECK (rig.node ("track.4.fader").focused);
     CHECK_FALSE (rig.node ("track.4").focused);
+    REQUIRE (rig.act ("bus.1.pan", a11y::Action::focus) == a11y::ActionResult::done);
+    CHECK (rig.node ("bus.1.pan").focused);
+    CHECK_FALSE (rig.node ("track.4").focused);
+    REQUIRE (rig.act ("master.fader", a11y::Action::focus) == a11y::ActionResult::done);
+    CHECK (rig.node ("master.fader").focused);
+    CHECK_FALSE (rig.node ("bus.1.pan").focused);
+    REQUIRE (rig.act ("track.5.pan", a11y::Action::focus) == a11y::ActionResult::done);
+    CHECK (rig.node ("track.5.pan").focused);
+    CHECK_FALSE (rig.node ("master.fader").focused);
+    REQUIRE (rig.act ("master.fader", a11y::Action::focus) == a11y::ActionResult::done);
     rig.controller.submit ({ Command::Kind::focusStrip, 6, false });
     CHECK (rig.node ("track.6").focused);
-    CHECK_FALSE (rig.node ("track.4.fader").focused);
+    CHECK_FALSE (rig.node ("master.fader").focused);
 }
 
 TEST_CASE ("Console accessibility presses a bus's name, editors and automation as a pointer does", "[a11y][console]")
@@ -327,15 +337,21 @@ TEST_CASE ("Console accessibility reaches every compressor's editor and COMP men
     REQUIRE (rig.editors.size() == 1);
     CHECK (rig.editors[0] == EditorRef { EditorKind::channelComp, 3 });
 
+    for (const auto action : { a11y::Action::press, a11y::Action::showMenu })
+    {
+        rig.session->track (3).strip.compMode.store (0);
+        REQUIRE (rig.act ("track.3.comp.mode", action) == a11y::ActionResult::done);
+        const auto* vca = rig.lastMenu.findText ("VCA");
+        REQUIRE (vca != nullptr);
+        REQUIRE (rig.lastMenu.trigger (vca->id));
+        CHECK (rig.session->track (3).strip.compMode.load() == 2);
+    }
     REQUIRE (rig.act ("track.3.comp", a11y::Action::showMenu) == a11y::ActionResult::done);
-    const auto* vca = rig.lastMenu.findText ("VCA - clean, predictable");
-    REQUIRE (vca != nullptr);
-    REQUIRE (rig.lastMenu.trigger (vca->id));
-    CHECK (rig.session->track (3).strip.compMode.load() == 2);
+    CHECK (rig.lastMenu.findText ("Reset comp") != nullptr);
+    CHECK (rig.lastMenu.findText ("VCA") == nullptr);
 
     REQUIRE (rig.act ("track.3.comp.vcaThreshold", a11y::Action::showMenu) == a11y::ActionResult::done);
     CHECK (rig.lastMenu.findText ("MIDI Learn (this track)...") != nullptr);
-    REQUIRE (rig.act ("track.3.gr", a11y::Action::showMenu) == a11y::ActionResult::done);
     REQUIRE (rig.lastMenu.trigger (midilearn::kLearnMenuLearn));
     CHECK (rig.session->midiLearnPending.load() == packLearnTarget (MidiBindingTarget::TrackCompThresh, 3));
 
@@ -345,7 +361,7 @@ TEST_CASE ("Console accessibility reaches every compressor's editor and COMP men
         REQUIRE (rig.act (id, a11y::Action::showMenu) == a11y::ActionResult::done);
         CHECK (rig.lastMenu.findText ("Reset comp") != nullptr);
         CHECK (rig.lastMenu.findText ("Open editor...") != nullptr);
-        CHECK (rig.lastMenu.findText ("VCA - clean, predictable") == nullptr);
+        CHECK (rig.lastMenu.findText ("VCA") == nullptr);
     }
 }
 

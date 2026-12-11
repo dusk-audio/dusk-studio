@@ -118,6 +118,9 @@ public:
     // lane is showing and for what.
     bool loadBuiltinForSlotForScenario (int slotIdx, const std::string& unitId);
     std::string builtinEditorUnitForScenario (int slotIdx) const;
+    // Where the slot's own plug-in editor sits, x, y, width, height, in its native
+    // parent's pixels, the main window's at a display scale of 1; empty while none is up.
+    std::vector<int> builtinEditorBoundsForScenario (int slotIdx) const;
     // The slot made a hardware insert, as its menu does, and a control of its inline
     // panel as ChannelStripComponent::hardwareInsertPointForScenario reads one.
     void openHardwareInsertForScenario (int slotIdx) { openHardwareInsertEditor (slotIdx); }

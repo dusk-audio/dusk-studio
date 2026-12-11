@@ -119,31 +119,32 @@ ImU32 buttonFill (ImU32 colour) noexcept;
 void insetOutline (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br, float inset, ImU32 colour, float rounding,
                    float thickness);
 
-// The EQ header's 1 px grey outline with 6 px corners.
-void buttonOutline (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br);
+void buttonOutline (const DuskWidgets::Context& ctx, ImVec2 tl, ImVec2 br, float rounding);
 
-// A strip's text button: 6 px corners and a crisp 1 px grey outline round whatever
+// A strip's text button: rounded corners and a crisp 1 px grey outline round whatever
 // fill the style gives it, the lit fill softened as buttonFill does. A legend too long
 // for the button is set narrower, then cut short. The legend is centred in the full
 // height.
 DuskWidgets::ButtonResult outlinedButton (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br,
-                                          const char* label, bool on, DuskWidgets::ButtonStyle style);
+                                          const char* label, bool on, DuskWidgets::ButtonStyle style, bool compact = false);
 
 // A section header on a strip: the pill's light and its two click halves, with the
-// label from `labelLeft` (window pixels, the strip's headerLabelX) to 3 px short of
-// the right end.
+// label centred on `labelCentre` (window pixels, the strip's centre) where that
+// keeps it between `labelLeft` (the strip's headerLabelX) and 3 px short of the
+// right end.
 DuskWidgets::PillResult headerPill (DuskWidgets::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label,
-                                    bool on, const DuskWidgets::PillStyle& style, float labelLeft);
+                                    bool on, const DuskWidgets::PillStyle& style, float labelLeft, float labelCentre);
 
 // `label` centred on `centreX` and between `top` and `bottom`. Wider than `room`, it is
 // set narrower, down to 70% of its width, then cut short.
 void fittedLegend (const DuskWidgets::Context& ctx, ImFont* font, float size, float centreX, float top, float bottom,
                    float room, ImU32 ink, const char* label);
 
-// A section header's label: from `left`, centred between `top` and `bottom`, fitted
-// to `room` as fittedLegend fits it.
-void headerLegend (const DuskWidgets::Context& ctx, ImFont* font, float size, float left, float top, float bottom,
-                   float room, ImU32 ink, const char* label);
+// A section header's label: centred on `centre` where it fits between `left` and
+// `left + room`, else held inside them, and centred between `top` and `bottom`. It
+// is fitted to `room` as fittedLegend fits it.
+void headerLegend (const DuskWidgets::Context& ctx, ImFont* font, float size, float left, float centre, float top,
+                   float bottom, float room, ImU32 ink, const char* label);
 
 // One segment of the EQ type row. The selected field lights the lamp beside its
 // label. A cell under 17 design pixels wide sets the lamp over the label.
@@ -172,6 +173,11 @@ struct ConsoleFrame
     // The pointer, in console design pixels.
     ImVec2 pointer() const;
 };
+
+std::unique_ptr<imgui::DuskPanelView> makeGateEditor (const Session& session, ConsoleController& controller, int track);
+
+int drawStripDropdown (ConsoleFrame& frame, Strip owner, int index, const char* control, ImVec2 tl, ImVec2 br,
+                       bool pressed, int selected, std::initializer_list<const char*> choices);
 
 struct ChannelDrawnState
 {
@@ -214,7 +220,7 @@ struct StripContext
 enum class StripSlot
 {
     eq,    // eqArea or eqCompactPill, and every eq*, hpf* and lpf* rectangle
-    comp,  // compArea or compCompactPill, compMeter and grColumn
+    comp,  // compArea or compCompactPill
     sends, // auxRow or auxCompactPill, auxIndex, auxKnob and auxValue
     count
 };
@@ -296,5 +302,7 @@ private:
     std::array<char, 256> nameBuffer {};
 
     bool faderHeld = false, panHeld = false;
+    // A double-click reset the gate threshold and its press is still down.
+    bool gateResetHeld = false;
 };
 } // namespace duskstudio::console

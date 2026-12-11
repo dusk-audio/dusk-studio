@@ -13,6 +13,13 @@
 namespace duskstudio::console
 {
 constexpr int kEqReadoutHeight = 14;
+constexpr int kGateSectionHeight = 48;
+constexpr int kCompactGateHeight = 20;
+constexpr int kCompactEngagedGateHeight = 28;
+constexpr int kGateSectionGap = 3;
+constexpr float kCompactButtonRounding = 3.0f;
+constexpr int kShortCompactStripHeight = 410;
+constexpr int kShortFaderInset = 12;
 
 // The face's knob and its caption above it.
 struct KnobCell
@@ -32,12 +39,7 @@ struct ChannelLayoutInput
     int compactEqBand = 3;         // 0 HF, 1 HM, 2 LM, 3 LF: the band compact mode shows
     int compMode = 0;              // 0 Opto, 1 FET, 2 VCA
     bool stereo = false;           // two meter bars rather than one
-
-    // The Opto face's PEAK REDUCTION caption wraps when its cell holds less than
-    // three quarters of it on one line. Its widths in the caption font, which
-    // only the drawing side can measure.
-    float peakReductionWidth = 0.0f;
-    float reductionWidth = 0.0f;
+    bool gateEngaged = false;
 };
 
 enum class EqTypeLabels { full, shortForm, letter };
@@ -47,6 +49,7 @@ struct ChannelLayout
     Rect groupChip, name;
     Rect ioConfig, monitor, arm, print; // empty in Mixing
     Rect insertSlot, insertBypassLed;
+    Rect gateArea;
 
     // EQ. Without a header the section is one pill and the type row.
     bool eqHeaderShown = false, eqPanelShown = false, eqToggleShown = false;
@@ -66,8 +69,6 @@ struct ChannelLayout
     KnobCell compPrimary;                 // Opto peak reduction, FET input, VCA threshold
     KnobCell optoGain;
     Rect optoLimit;
-    bool peakReductionWraps = false;
-    float peakReductionScale = 1.0f;      // horizontal scale of the caption font
     KnobCell fetAttack, fetRelease, fetOutput, fetRatio;
     KnobCell vcaRatio, vcaOutput;
     Rect compKey; // the sidechain badge's place, the top right corner of the face
@@ -77,9 +78,9 @@ struct ChannelLayout
     std::array<Rect, 4> auxIndex, auxKnob, auxValue;
 
     Rect mute, solo, phase, autoMode;
-    Rect busColumn, meterColumn, grColumn;
+    Rect busColumn, meterColumn;
     std::array<Rect, 4> busAssign;
-    Rect peakReadout, inputMeter, panLabel, panKnob, fader, faderValue, compMeter;
+    Rect peakReadout, inputMeter, panLabel, panKnob, panReadout, fader, faderValue;
 
     int headerLabelX = 0; // see headerLabelX()
 };
@@ -100,7 +101,7 @@ struct BusLayout
     Rect compCompactPill, compArea, compHeader, compKey;
     KnobCell threshold, attack, release, makeup, ratio;
     Rect mute, solo, autoMode;
-    Rect peakReadout, meter, panLabel, panKnob, fader, faderValue, compMeter;
+    Rect peakReadout, meter, panLabel, panKnob, fader, faderValue;
 
     int headerLabelX = 0; // see headerLabelX()
 };
@@ -133,7 +134,7 @@ struct MasterLayout
     KnobCell tapeInput, tapeBias, tapeOutput, tapeSpeed;
     Rect tapeLink, tapeAutoBias;
 
-    Rect peakReadout, meter, fader, faderValue, compMeter;
+    Rect peakReadout, meter, fader, faderValue;
 
     int headerLabelX = 0; // see headerLabelX()
 };
@@ -146,9 +147,9 @@ MasterLayout layoutMaster (const MasterLayoutInput& input);
 // header's light half is the left fifth of it.
 int headerLabelX (std::initializer_list<Rect> headers) noexcept;
 
-// A full comp face's needle meter glass and its footer row, from the face's plate.
-Rect compMeterGlassBounds (const Rect& plate) noexcept;
+// A full comp face's footer row and its gain reduction ladder, from the face's plate.
 Rect compFooterBounds (const Rect& plate) noexcept;
+Rect compBarBounds (const Rect& plate) noexcept;
 
 // The levels the faders' scale is printed at, top to bottom, as DAF's fader prints
 // it; the last is the floor, printed as the infinity mark.

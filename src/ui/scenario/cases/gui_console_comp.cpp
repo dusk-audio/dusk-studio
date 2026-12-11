@@ -214,8 +214,22 @@ std::optional<ScenarioResult> runNativeConsoleComp (GuiHost& host, ScenarioConte
     steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.contextMenuNative(), "the COMP menu was not drawn natively");
-        ctx.expect (host.clickContextMenuItem ("FET - fast attack, gritty under load"), "the COMP menu has no FET item");
+        ctx.expect (! menuHas (host, "FET"), "the COMP menu lists the modes");
+        ctx.expect (host.contextMenuKey ("escape"), "the COMP menu took no Escape");
     }, [&host] { return menuHas (host, "Reset comp"); }, "a right-click on the COMP header opened no COMP menu" });
+
+    steps->push_back ({ 150, [&host, &ctx]
+    {
+        ctx.expect (host.panelClick ("console", "track.0.comp.mode"), "the console has no mode dropdown on track 1");
+    }, [&host] { return host.modalStackEmpty() && host.contextMenuItems().empty(); }, "Escape did not close the COMP menu" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.modalStackEmpty(), "the mode dropdown opened a modal");
+        ctx.expect (! host.consoleControlPoint ("track.0.comp.mode.OPTO").empty(), "the mode dropdown has no OPTO item");
+        ctx.expect (host.panelClick ("console", "track.0.comp.mode.FET"), "the mode dropdown has no FET item");
+    }, [&host] { return ! host.consoleControlPoint ("track.0.comp.mode.VCA").empty(); },
+       "a click on the mode dropdown did not list the modes" });
 
     steps->push_back ({ 300, [&host, &ctx]
     {
@@ -224,7 +238,7 @@ std::optional<ScenarioResult> runNativeConsoleComp (GuiHost& host, ScenarioConte
     {
         return comp::compModeOf (strip) == comp::kFetMode && host.contextMenuItems().empty()
             && host.panelFrames ("console").value_or (0) > 0;
-    }, "picking FET in the COMP menu did not switch the face" });
+    }, "picking FET in the mode dropdown did not switch the face" });
 
     steps->push_back ({ 0, [] {}, [&strip] { return ! strip.compEnabled.load (std::memory_order_relaxed); },
                         "a click on the COMP light did not take the compressor out" });
@@ -276,7 +290,7 @@ std::optional<ScenarioResult> runNativeConsoleBusComp (GuiHost& host, ScenarioCo
 
     steps->push_back ({ 0, [&host, &ctx]
     {
-        ctx.expect (! menuHas (host, "VCA - clean, predictable"), "the bus COMP menu offers the channel modes");
+        ctx.expect (! menuHas (host, "VCA"), "the bus COMP menu offers the channel modes");
         ctx.expect (host.clickContextMenuItem ("Reset comp"), "the bus COMP menu has no Reset comp");
     }, [&host] { return menuHas (host, "Open editor..."); }, "a right-click on the bus COMP header opened no menu" });
 
@@ -384,10 +398,10 @@ std::optional<ScenarioResult> runNativeConsoleMasterComp (GuiHost& host, Scenari
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [&host, &ctx]
     {
-        ctx.expect (host.panelPointer ("console", "master.gr", 0.2f, true), "the console has no GR column on the master");
-        ctx.expect (host.panelPointer ("console", "master.gr", 0.2f, false), "the GR column took no release");
-    }, [&host] { return ! host.consoleControlPoint ("master.gr").empty(); },
-       "the native console never drew the master GR column" });
+        ctx.expect (host.dragStripComp (GuiHost::StripKind::Master, 0, "bus_threshold", 30),
+                    "the console has no threshold knob on the master");
+    }, [&host] { return ! host.consoleControlPoint ("master.comp.threshold").empty(); },
+       "the native console never drew the master's threshold knob" });
 
     steps->push_back ({ 0, [&host, &ctx]
     {
@@ -395,7 +409,7 @@ std::optional<ScenarioResult> runNativeConsoleMasterComp (GuiHost& host, Scenari
     }, [&master]
     {
         return master.comp.get (CompParamId::BusThreshold) > -20.0f && master.compEnabled.load (std::memory_order_relaxed);
-    }, "a press high on the master's GR column did not raise the threshold and engage the compressor" });
+    }, "a drag up on the master's threshold knob did not raise the threshold and engage the compressor" });
 
     steps->push_back ({ 0, [&host, editor] { host.toggleConsoleEditor (editor); },
                         [&host, editor] { return host.consoleEditorOpen (editor); },

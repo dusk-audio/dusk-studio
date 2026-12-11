@@ -4,18 +4,30 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <system_error>
 #include <vector>
 #include "AudioEngine.h"
 #include "LameMp3Writer.h"
 #include "MasteringPlayer.h"
+#include "../foundation/AtomicFile.h"
 #include "../foundation/MessageThread.h"
 #include "../session/Session.h"
 #include "audiofile/FileWriter.h"
 #include "audiofile/ThreadedFileWriter.h"
 #include "audiofile/WriterDrainPool.h"
+
+#if defined (_WIN32)
+ #include <aclapi.h>
+ #include <sddl.h>
+#elif defined (__linux__)
+ #include <sys/xattr.h>
+#elif defined (__APPLE__)
+ #include <copyfile.h>
+#endif
 
 namespace duskstudio
 {
@@ -73,6 +85,164 @@ bool openedSince (const TargetSnapshot& before, const std::filesystem::path& pat
     return ! before.existed || now.size != before.size || now.modified != before.modified;
 }
 
+std::error_code replacementAccess (const std::filesystem::path& path)
+{
+    std::error_code error;
+    if (! std::filesystem::is_regular_file (path, error))
+        return error ? error : std::make_error_code (std::errc::invalid_argument);
+   #if defined (_WIN32)
+    const auto handle = CreateFileW (path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return { static_cast<int> (GetLastError()), std::system_category() };
+    CloseHandle (handle);
+   #else
+    if (::access (path.c_str(), W_OK) != 0) return { errno, std::generic_category() };
+   #endif
+    return {};
+}
+
+#if defined (_WIN32)
+constexpr SECURITY_INFORMATION kFileAccessFields = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION
+                                                 | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+
+struct WindowsFileAccess
+{
+    std::unique_ptr<void, decltype (&LocalFree)> descriptor { nullptr, &LocalFree };
+    PSID owner = nullptr, group = nullptr;
+    PACL acl = nullptr, label = nullptr;
+    BOOL aclPresent = FALSE;
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+
+    DWORD read (const std::filesystem::path& path)
+    {
+        PSECURITY_DESCRIPTOR nativeDescriptor = nullptr;
+        const auto result = GetNamedSecurityInfoW (path.c_str(), SE_FILE_OBJECT, kFileAccessFields,
+                                                  &owner, &group, &acl, &label, &nativeDescriptor);
+        descriptor.reset (nativeDescriptor);
+        if (result != ERROR_SUCCESS) return result;
+        DWORD revision = 0;
+        BOOL defaulted = FALSE;
+        if (! GetSecurityDescriptorControl (descriptor.get(), &control, &revision)
+            || ! GetSecurityDescriptorDacl (descriptor.get(), &aclPresent, &acl, &defaulted))
+            return GetLastError();
+        return ERROR_SUCCESS;
+    }
+};
+
+bool sameFileSid (PSID a, PSID b)
+{
+    return a == b || (a != nullptr && b != nullptr && EqualSid (a, b));
+}
+
+bool sameFileAcl (PACL a, PACL b)
+{
+    if (a == b) return true;
+    if (a == nullptr || b == nullptr || a->AceCount != b->AceCount) return false;
+    for (DWORD i = 0; i < a->AceCount; ++i)
+    {
+        void* first = nullptr;
+        void* second = nullptr;
+        if (! GetAce (a, i, &first) || ! GetAce (b, i, &second)) return false;
+        const auto size = static_cast<const ACE_HEADER*> (first)->AceSize;
+        if (size != static_cast<const ACE_HEADER*> (second)->AceSize || std::memcmp (first, second, size) != 0)
+            return false;
+    }
+    return true;
+}
+
+bool sameFileDacl (const WindowsFileAccess& a, const WindowsFileAccess& b)
+{
+    return a.aclPresent == b.aclPresent && ((a.control ^ b.control) & SE_DACL_PROTECTED) == 0
+        && sameFileAcl (a.acl, b.acl);
+}
+
+std::error_code createPrivateMasterFile (const std::filesystem::path& path)
+{
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (! ConvertStringSecurityDescriptorToSecurityDescriptorW (L"D:P(A;;FA;;;OW)(A;;FA;;;SY)", SDDL_REVISION_1,
+                                                                &descriptor, nullptr))
+        return { static_cast<int> (GetLastError()), std::system_category() };
+    const std::unique_ptr<void, decltype (&LocalFree)> cleanup (descriptor, &LocalFree);
+    SECURITY_ATTRIBUTES access { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
+    const auto handle = CreateFileW (path.c_str(), GENERIC_WRITE, 0, &access, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return { static_cast<int> (GetLastError()), std::system_category() };
+    CloseHandle (handle);
+    return {};
+}
+#endif
+
+std::error_code copyAccessPermissions (const std::filesystem::path& source,
+                                       const std::filesystem::path& temporary)
+{
+   #if defined (_WIN32)
+    WindowsFileAccess original;
+    auto status = original.read (source);
+    if (status == ERROR_NOT_SUPPORTED || status == ERROR_INVALID_FUNCTION) return {};
+    if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
+    WindowsFileAccess staged;
+    status = staged.read (temporary);
+    if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
+
+    SECURITY_INFORMATION changes = 0;
+    if (! sameFileDacl (original, staged))
+    {
+        const auto inheritance = (original.control & SE_DACL_PROTECTED) != 0 ? PROTECTED_DACL_SECURITY_INFORMATION
+                                                                             : UNPROTECTED_DACL_SECURITY_INFORMATION;
+        changes |= DACL_SECURITY_INFORMATION | inheritance;
+    }
+    if (! sameFileSid (original.owner, staged.owner)) changes |= OWNER_SECURITY_INFORMATION;
+    if (! sameFileSid (original.group, staged.group)) changes |= GROUP_SECURITY_INFORMATION;
+    if (! sameFileAcl (original.label, staged.label)) changes |= LABEL_SECURITY_INFORMATION;
+    if (changes == 0) return {};
+    auto stagingName = temporary.native();
+    status = SetNamedSecurityInfoW (stagingName.data(), SE_FILE_OBJECT, changes,
+                                    original.owner, original.group, original.acl, original.label);
+    if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
+
+    WindowsFileAccess applied;
+    status = applied.read (temporary);
+    if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
+    // Automatic inheritance on the staging directory can alter the applied ACL.
+    if (! sameFileSid (original.owner, applied.owner) || ! sameFileSid (original.group, applied.group)
+        || ! sameFileDacl (original, applied) || ! sameFileAcl (original.label, applied.label))
+        return std::make_error_code (std::errc::permission_denied);
+   #else
+    struct stat existing {}, staged {};
+    if (::stat (source.c_str(), &existing) != 0 || ::stat (temporary.c_str(), &staged) != 0)
+        return { errno, std::generic_category() };
+    if ((existing.st_uid != staged.st_uid || existing.st_gid != staged.st_gid)
+        && ::chown (temporary.c_str(), existing.st_uid, existing.st_gid) != 0)
+        return { errno, std::generic_category() };
+    if (::chmod (temporary.c_str(), existing.st_mode & 0777) != 0)
+        return { errno, std::generic_category() };
+
+    #if defined (__linux__)
+    static constexpr const char* attribute = "system.posix_acl_access";
+    const auto size = ::getxattr (source.c_str(), attribute, nullptr, 0);
+    if (size < 0)
+    {
+        if (errno == EOPNOTSUPP) return {};
+        if (errno != ENODATA) return { errno, std::generic_category() };
+        if (::removexattr (temporary.c_str(), attribute) != 0 && errno != ENODATA && errno != EOPNOTSUPP)
+            return { errno, std::generic_category() };
+        return {};
+    }
+    std::vector<std::uint8_t> acl (static_cast<std::size_t> (size));
+    const auto actual = ::getxattr (source.c_str(), attribute, acl.data(), acl.size());
+    if (actual < 0) return { errno, std::generic_category() };
+    if (actual != size) return std::make_error_code (std::errc::resource_unavailable_try_again);
+    if (::setxattr (temporary.c_str(), attribute, acl.data(), acl.size(), 0) != 0)
+        return { errno, std::generic_category() };
+    #elif defined (__APPLE__)
+    if (::copyfile (source.c_str(), temporary.c_str(), nullptr, COPYFILE_ACL) != 0)
+        return { errno, std::generic_category() };
+    #endif
+   #endif
+    return {};
+}
+
 #if DUSKSTUDIO_HAS_MULTISAMPLE
 const char* pendingSoundfontRefusal (const AudioEngine& engine)
 {
@@ -82,6 +252,23 @@ const char* pendingSoundfontRefusal (const AudioEngine& engine)
 }
 #endif
 } // namespace
+
+struct BounceEngine::StagedMasterExport
+{
+    std::filesystem::path destination, folder, file;
+    TargetSnapshot previous;
+
+    ~StagedMasterExport() { discard(); }
+
+    void discard()
+    {
+        if (folder.empty()) return;
+        std::error_code ignored;
+        if (! file.empty()) std::filesystem::remove (dusk::fs::nativeIOPath (file), ignored);
+        std::filesystem::remove (dusk::fs::nativeIOPath (folder), ignored);
+        folder.clear();
+    }
+};
 
 BounceEngine::BounceEngine (AudioEngine& e, Session& s, OfflineRenderQuality quality) noexcept
     : juce::Thread ("Dusk Studio bounce"), engine (e), session (s),
@@ -207,14 +394,59 @@ bool BounceEngine::processOfflineBlock (
     return false;
 }
 
-std::unique_ptr<dusk::audio::IFileWriteSink>
-BounceEngine::makeWriter (const juce::File& outFile, std::string& errOut) const
+static std::filesystem::path bounceOutputPath (const juce::File& outFile)
 {
 #if defined (_WIN32)
-    return makeWriter (std::filesystem::path (outFile.getFullPathName().toWideCharPointer()), errOut);
+    return std::filesystem::path (outFile.getFullPathName().toWideCharPointer());
 #else
-    return makeWriter (std::filesystem::u8path (outFile.getFullPathName().toStdString()), errOut);
+    return std::filesystem::u8path (outFile.getFullPathName().toStdString());
 #endif
+}
+
+std::unique_ptr<dusk::audio::IFileWriteSink>
+BounceEngine::makeStagedMasterWriter (const std::filesystem::path& path, std::string& errOut,
+                                     StagedMasterExport& staged) const
+{
+    staged.destination = path;
+    auto nativeDestination = dusk::fs::nativeIOPath (path);
+    staged.previous = snapshotOf (nativeDestination);
+    if (staged.previous.existed)
+    {
+        std::error_code error;
+        staged.destination = std::filesystem::canonical (nativeDestination, error);
+        if (! error)
+        {
+            nativeDestination = dusk::fs::nativeIOPath (staged.destination);
+            error = replacementAccess (nativeDestination);
+        }
+        if (error)
+        {
+            errOut = "Could not write " + path.filename().u8string() + ": " + error.message();
+            return nullptr;
+        }
+    }
+    staged.folder = dusk::fs::createUniqueTempDirectory (".dusk-master-", staged.destination.parent_path());
+    if (staged.folder.empty())
+    {
+        errOut = "Could not create a temporary render beside " + path.filename().u8string();
+        return nullptr;
+    }
+    staged.file = staged.folder / path.filename();
+    const auto temporary = dusk::fs::nativeIOPath (staged.file);
+   #if defined (_WIN32)
+    // Inherited access could let someone keep a read handle after the DACL changes.
+    if (staged.previous.existed)
+    {
+        auto error = createPrivateMasterFile (temporary);
+        if (! error) error = copyAccessPermissions (nativeDestination, temporary);
+        if (error)
+        {
+            errOut = "Could not protect the temporary master: " + error.message();
+            return nullptr;
+        }
+    }
+   #endif
+    return makeWriter (temporary, errOut);
 }
 
 std::unique_ptr<dusk::audio::IFileWriteSink>
@@ -288,13 +520,50 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
                             Mode mode, Format format, int mp3BitrateKbps,
                             int wavBitDepth, bool realtimeCapture)
 {
+    if (mode == Mode::MasteringChain)
+        return startMasterExport (bounceOutputPath (outFile), sr, bs, tail, format, mp3BitrateKbps, wavBitDepth);
+    if (! prepareRender (sr, bs, tail, mode, format, mp3BitrateKbps, wavBitDepth, realtimeCapture))
+        return false;
+    outputFile = outFile;
+    if (mode == Mode::Stems)
+    {
+        stemTargets = collectStemTargets (session, outputFile);
+        if (stemTargets.empty())
+        {
+            setStartError ("No tracks with content or armed for recording");
+            return false;
+        }
+    }
+    return launchRender();
+}
+
+bool BounceEngine::startMasterExport (const std::filesystem::path& outFile, double sr, int bs, double tail,
+                                      Format format, int mp3BitrateKbps, int wavBitDepth)
+{
+    if (! prepareRender (sr, bs, tail, Mode::MasteringChain, format, mp3BitrateKbps, wavBitDepth, false))
+        return false;
+    std::error_code error;
+    auto path = outFile.is_absolute() ? outFile : dusk::fs::absolutePathForInspection (outFile, error);
+    if (error)
+    {
+        setStartError ("Could not resolve the master export destination");
+        return false;
+    }
+    masterExportPath = std::move (path);
+    return launchRender();
+}
+
+void BounceEngine::setStartError (const char* message)
+{
+    const juce::ScopedLock lock (lastErrorLock);
+    lastError = message;
+}
+
+bool BounceEngine::prepareRender (double sr, int bs, double tail, Mode mode, Format format,
+                                  int mp3BitrateKbps, int wavBitDepth, bool realtimeCapture)
+{
     if (rendering.load (std::memory_order_acquire)) return false;
 
-    const auto setStartError = [this] (const char* message)
-    {
-        const juce::ScopedLock lock (lastErrorLock);
-        lastError = message;
-    };
    #if DUSKSTUDIO_HAS_MULTISAMPLE
     if (engine.hasPendingMultisampleLoads())
     {
@@ -308,8 +577,7 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
     // default-initialised (-1 / 0) freeze render.
     if (mode == Mode::FreezeTrack)
     {
-        const juce::ScopedLock lock (lastErrorLock);
-        lastError = "FreezeTrack render must go through startFreeze()";
+        setStartError ("FreezeTrack render must go through startFreeze()");
         return false;
     }
 
@@ -322,16 +590,13 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
         sr = 0.0;
         if (! engine.getTransport().isStopped())
         {
-            const juce::ScopedLock lock (lastErrorLock);
-            lastError = "Stop the transport before a realtime bounce";
+            setStartError ("Stop the transport before a realtime bounce");
             return false;
         }
     }
 
-    outputFile  = outFile;
     renderSampleRate = (sr > 0.0) ? sr : engine.getTimelineSampleRate();
     renderBlockSize = std::max (64, bs);
-    tailSeconds     = tail;
     renderMode      = mode;
     // Stems must stay WAV: MP3 encoder delay + frame padding shift each stem by
     // a different amount and change its length, breaking the sample-accurate
@@ -350,7 +615,7 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
 
     if (renderMode == Mode::MasterMix || renderMode == Mode::Stems)
     {
-        totalSamples = computeBounceLength (renderSampleRate, tailSeconds);
+        totalSamples = computeBounceLength (renderSampleRate, tail);
     }
     else
     {
@@ -363,24 +628,17 @@ bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double t
         const auto playerLenAtRender = sourceSr > 0.0
             ? (std::int64_t) std::llround ((double) playerLen * renderSampleRate / sourceSr)
             : playerLen;
-        totalSamples = playerLenAtRender + (std::int64_t) (renderSampleRate * tailSeconds);
+        totalSamples = playerLenAtRender + (std::int64_t) (renderSampleRate * tail);
         if (totalSamples <= 0) return false;  // no file loaded
     }
 
-    // Pre-compute the stem-file count so the UI's "N stems" label has its
-    // total available immediately (otherwise the dialog flashes 0 until
-    // the worker thread enters its loop).
     stemTargets.clear();
-    if (renderMode == Mode::Stems)
-    {
-        stemTargets = collectStemTargets (session, outputFile);
-        if (stemTargets.empty())
-        {
-            const juce::ScopedLock lock (lastErrorLock);
-            lastError = "No tracks with content or armed for recording";
-            return false;
-        }
-    }
+    return true;
+}
+
+bool BounceEngine::launchRender()
+{
+    // The progress view reads the stem count before the worker starts.
     totalStemsToRender.store ((int) stemTargets.size(), std::memory_order_relaxed);
 
     if (onAccepted) onAccepted();
@@ -457,9 +715,13 @@ void BounceEngine::run()
     // engine state.
     constexpr int kNumChannels = 2;   // bounce is always stereo
     std::string writerErr;
-    auto writer = makeWriter (outputFile, writerErr);
+    const bool exportingMaster = renderMode == Mode::MasteringChain;
+    StagedMasterExport staged;
+    auto writer = exportingMaster ? makeStagedMasterWriter (masterExportPath, writerErr, staged)
+                                  : makeWriter (bounceOutputPath (outputFile), writerErr);
     if (writer == nullptr)
     {
+        staged.discard();
         {
             const juce::ScopedLock lock (lastErrorLock);
             lastError = writerErr;
@@ -487,7 +749,8 @@ void BounceEngine::run()
         // is still live-attached and unprepared for offline - touch no engine
         // state. Drop the partial file and bail.
         writer.reset();
-        outputFile.deleteFile();
+        if (! exportingMaster) outputFile.deleteFile();
+        staged.discard();
         rendering.store (false, std::memory_order_release);
         return;
     }
@@ -621,27 +884,40 @@ void BounceEngine::run()
         if (onProgressUpdated) onProgressUpdated (p);
     }
 
+    const bool flushed = writer->flush();
+    writer.reset();
+    std::string finalError;
     if (cancelRequested.load (std::memory_order_relaxed))
+        finalError = kCancelledError;
+    else if (succeeded && ! flushed)
+        finalError = "Writer flush failed (disk full?)";
+    else if (succeeded && exportingMaster)
+    {
+        std::error_code error;
+        const auto destination = dusk::fs::nativeIOPath (staged.destination);
+        if (staged.previous.existed && openedSince (staged.previous, destination))
+            error = std::make_error_code (std::errc::file_exists);
+        else if (! staged.previous.existed)
+            dusk::fs::publishNewFile (staged.file, staged.destination, error);
+        else
+        {
+            error = replacementAccess (destination);
+            const auto temporary = dusk::fs::nativeIOPath (staged.file);
+            if (! error) error = copyAccessPermissions (destination, temporary);
+            if (! error) std::filesystem::rename (temporary, destination, error);
+        }
+        if (error)
+            finalError = "Could not publish " + staged.destination.filename().u8string() + ": " + error.message();
+    }
+    if (! finalError.empty())
     {
         succeeded = false;
         const juce::ScopedLock lock (lastErrorLock);
-        lastError = kCancelledError;
+        lastError = std::move (finalError);
     }
-
-    // Flush before close so a disk-full at flush (notably the MP3 encoder's
-    // final frames + Xing rewrite) fails the bounce instead of reporting success.
-    if (! writer->flush() && succeeded)
-    {
-        succeeded = false;
-        const juce::ScopedLock lock (lastErrorLock);
-        lastError = "Writer flush failed (disk full?)";
-    }
-
-    writer.reset();  // close (flush already done above)
-    // A cancelled or failed render must not leave a truncated file where the
-    // user's previous good bounce was - stems and freeze already do this.
-    if (! succeeded)
+    if (! succeeded && ! exportingMaster)
         outputFile.deleteFile();
+    staged.discard();
 
     // Restore engine state. Each mode reverses what it set up above;
     // anything outside the mode's purview stays untouched.
@@ -762,7 +1038,7 @@ bool BounceEngine::runStemsMode()
     for (const auto& tgt : targets)
     {
         std::string writerErr;
-        auto writer = makeWriter (tgt.file, writerErr);
+        auto writer = makeWriter (bounceOutputPath (tgt.file), writerErr);
         if (writer == nullptr)
         {
             {
@@ -969,7 +1245,7 @@ bool BounceEngine::runRealtimeMode()
     for (const auto& f : files)
     {
         std::string writerErr;
-        auto writer = makeWriter (f.file, writerErr);
+        auto writer = makeWriter (bounceOutputPath (f.file), writerErr);
         if (writer == nullptr)
         {
             {

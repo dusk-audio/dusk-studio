@@ -5,11 +5,15 @@
 #include "../LegacyStateBase64.h"
 #include "../PluginDescriptor.h"
 #include "../../foundation/Base64.h"
+#include "../../foundation/LegacyXmlAttributes.h"
 
+#include <charconv>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -150,6 +154,46 @@ struct NativeReference
     std::string pluginId;
     std::string stateBase64;
 };
+
+inline std::optional<PluginDescriptor> readLegacyDescriptor (const std::string& xml)
+{
+    const auto root = dusk::legacyxml::readRootAttributes (xml, "PLUGIN");
+    if (! root) return std::nullopt;
+    const std::string_view ending = std::string_view (xml).substr (root->endOfAttributes);
+    if (ending.compare (0, 2, "/>") == 0)
+    {
+        if (! detail::trimmed (ending.substr (2)).empty()) return std::nullopt;
+    }
+    else if (ending.empty() || ending.front() != '>' || detail::trimmed (ending.substr (1)) != "</PLUGIN>")
+        return std::nullopt;
+
+    const auto attribute = [&root] (const char* name) -> std::string_view
+    {
+        const auto it = root->values.find (name);
+        return it == root->values.end() ? std::string_view {} : std::string_view (it->second);
+    };
+    const auto readHash = [&attribute] (const char* name, std::int32_t& hash)
+    {
+        const auto text = attribute (name);
+        if (text.empty()) return true;
+        std::uint32_t bits = 0;
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars (text.data(), end, bits, 16);
+        if (result.ec != std::errc {} || result.ptr != end) return false;
+        const auto signedValue = bits <= static_cast<std::uint32_t> (std::numeric_limits<std::int32_t>::max())
+            ? static_cast<std::int64_t> (bits) : static_cast<std::int64_t> (bits) - 0x100000000ll;
+        hash = static_cast<std::int32_t> (signedValue);
+        return true;
+    };
+    PluginDescriptor result;
+    result.formatName = attribute ("format");
+    result.location = attribute ("file");
+    result.version = attribute ("version");
+    if (result.formatName != "VST3" || result.location.empty() || result.location.find ('\0') != std::string::npos
+        || ! readHash ("uniqueId", result.uniqueId) || ! readHash ("uid", result.deprecatedUid))
+        return std::nullopt;
+    return result;
+}
 
 // False, with `out` untouched, for anything but a standard-host VST3 whose
 // saved state reads back: the caller then leaves the slot as it is rather than

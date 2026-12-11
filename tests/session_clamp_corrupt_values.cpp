@@ -39,8 +39,6 @@ juce::File writeSession (const juce::String& json)
 // finite double that exceeds float range (1e40) — values that overflow to inf
 // when narrowed to float. The loader must sanitize these so they can't break
 // the automation lane's binary search or push NaN/inf into a DSP parameter.
-// This pins that contract; the matching loader logic lives in
-// SessionSerializer's parseAutomationPoint + storeFiniteFloat helpers.
 TEST_CASE ("SessionSerializer::load clamps corrupt automation + EQ values",
            "[session][serializer][corruption]")
 {

@@ -5,6 +5,8 @@
 #include "SessionLayout.h"
 #include "../foundation/MenuModel.h"
 
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -290,6 +292,13 @@ constexpr int maxTargetIndexFor (MidiBindingTarget t) noexcept
 // nonsense parameter id.
 constexpr int kMaxBindingParamIndex = 65535;
 
+struct Vst3BindingParameter
+{
+    std::string classReference;
+    std::string legacyVersion;
+    std::optional<std::uint32_t> id;
+};
+
 struct MidiBinding
 {
     int channel = 0;                 // 0 = any; 1..16 = filter
@@ -302,6 +311,10 @@ struct MidiBinding
     int paramIndex = 0;
     // Discrete (button) targets only.
     MidiButtonMode buttonMode = MidiButtonMode::Press;
+    // Present on migrated VST3 bindings. An unresolved ordinal is retained
+    // for recovery and never applied to a loaded plug-in.
+    std::optional<Vst3BindingParameter> vst3Parameter {};
+    std::array<std::optional<Vst3BindingParameter>, SessionLayout::kNumBanks> vst3BankParameters {};
 
     bool isValid() const noexcept
     {

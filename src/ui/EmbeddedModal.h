@@ -408,9 +408,11 @@ public:
     // master. Every other open modal may hold a track by its row, so a move's
     // undo and redo wait for it.
     struct SafeAcrossTrackMove {};
+    struct BodyDrawsFrame {};
 
     EmbeddedModal()  = default;
     explicit EmbeddedModal (SafeAcrossTrackMove) : safeAcrossTrackMove_ (true) {}
+    explicit EmbeddedModal (BodyDrawsFrame) : bodyDrawsFrame_ (true) {}
     ~EmbeddedModal() override { close(); }
 
     static bool trackMoveMustWait()
@@ -517,11 +519,12 @@ public:
             std::min (w, bounds.getWidth()  - 16),
             std::min (h, bounds.getHeight() - 16));
 
-        // Slightly larger than body so rounded corners frame the panel.
-        // Added BEFORE body so body paints on top.
-        backdrop_ = std::make_unique<Backdrop>();
-        backdrop_->setBounds (bodyBounds.expanded (kBackdropMargin));
-        parent.addAndMakeVisible (backdrop_.get());
+        if (! bodyDrawsFrame_)
+        {
+            backdrop_ = std::make_unique<Backdrop>();
+            backdrop_->setBounds (bodyBounds.expanded (kBackdropMargin));
+            parent.addAndMakeVisible (backdrop_.get());
+        }
 
         body_->setBounds (bodyBounds);
         parent.addAndMakeVisible (body_.get());
@@ -530,7 +533,8 @@ public:
         // addAndMakeVisible alone is only topmost-at-add-time.
         if (dim_ != nullptr)
             dim_->toFront (false);
-        backdrop_->toFront (false);
+        if (backdrop_ != nullptr)
+            backdrop_->toFront (false);
         body_    ->toFront (true);
         body_->setWantsKeyboardFocus (true);
         body_->grabKeyboardFocus();
@@ -1236,6 +1240,7 @@ private:
     bool forwardShortcuts_ = true;
     bool listeningForOutsideClicks = false;
     const bool safeAcrossTrackMove_ = false;
+    const bool bodyDrawsFrame_ = false;
 
     // Plugin editors (OOP / XEmbed / GL-rendering hosts especially) paint
     // above the modal in the native window's z-order regardless of toFront(),

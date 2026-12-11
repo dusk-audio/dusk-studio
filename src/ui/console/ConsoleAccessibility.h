@@ -38,6 +38,11 @@ public:
     void setRename (std::function<void (Strip strip, int index)> rename) { renameStrip = std::move (rename); }
     // Shows or hides the master's tape controls, as the TAPE header's "+" does.
     void setExpandTape (std::function<void()> expand) { expandTape = std::move (expand); }
+    void setChannelEqActions (std::function<bool (int)> graph, std::function<dusk::MenuModel (int)> menu)
+    {
+        toggleEqGraph = std::move (graph);
+        channelEqMenu = std::move (menu);
+    }
     void setScrollHandler (std::function<bool (float)> move) { scrollTo = std::move (move); }
     bool hasScrollHandler() const noexcept { return static_cast<bool> (scrollTo); }
 
@@ -81,6 +86,8 @@ private:
     std::function<bool()> windowShown;
     std::function<void (Strip strip, int index)> renameStrip;
     std::function<void()> expandTape;
+    std::function<bool (int)> toggleEqGraph;
+    std::function<dusk::MenuModel (int)> channelEqMenu;
     std::function<bool (float)> scrollTo;
     a11y::Node scrollBar;
 
@@ -90,6 +97,7 @@ private:
     bool wasActive = false;
     bool pending = true;
     std::string focusedControl;
+    int stripAtFocusRequest = -1;
     std::vector<a11y::Node> published;
     std::chrono::steady_clock::time_point builtAt {};
 };

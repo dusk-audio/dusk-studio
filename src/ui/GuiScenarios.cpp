@@ -6,6 +6,7 @@
  #include "imgui/CompEditorHost.h"
  #include "imgui/PianoRollView.h"
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/DuskTheme.h"
  #include "imgui/StartupView.h"
  #include "a11y/AccessibilityFixture.h"
 #endif
@@ -567,6 +568,12 @@ struct MainComponent::ScenarioAuxLaneHandle final : scenario::AuxLaneHandle
         auto* component = laneComponent();
         return component != nullptr ? component->builtinEditorUnitForScenario (slot)
                                     : std::string();
+    }
+
+    std::vector<int> builtinEditorBounds (int slot) const override
+    {
+        auto* component = laneComponent();
+        return component != nullptr ? component->builtinEditorBoundsForScenario (slot) : std::vector<int> {};
     }
 
     void openHardwareInsert (int slot) override
@@ -1294,6 +1301,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return std::nullopt;
        #endif
     }
+    std::optional<std::uint64_t> dafEditorPressesHeld (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (const auto* editor = imgui::DafEditorHost::openForScenario (logTag))
+            return editor->pressesHeldForScenario();
+       #else
+        (void) logTag;
+       #endif
+        return std::nullopt;
+    }
     std::uint64_t observePanelFrames (const std::string& logTag) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -1349,6 +1366,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return window != nullptr && window->doubleClickControlForScenario (control);
        #else
         (void) logTag; (void) control; return false;
+       #endif
+    }
+    bool panelDrag (const std::string& logTag, const std::string& control, int pixelsUp) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->dragControlForScenario (control, pixelsUp);
+       #else
+        (void) logTag; (void) control; (void) pixelsUp; return false;
        #endif
     }
     bool panelRightClick (const std::string& logTag, const std::string& control) override
@@ -2420,6 +2446,22 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     double uiScale() const override { return embedscale::globalScale(); }
     void restoreUiScale (float scale) override { owner.restoreUiScaleForScenario (scale); }
+    bool lightAppearance() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return imgui::lightAppearance();
+       #else
+        return false;
+       #endif
+    }
+    void setLightAppearance (bool light) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        imgui::setLightAppearance (light);
+       #else
+        (void) light;
+       #endif
+    }
     std::vector<int> mainWindowBounds() const override
     {
         const auto* window = owner.getTopLevelComponent();
@@ -2902,7 +2944,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             return {};
 
         static constexpr std::pair<std::string_view, std::string_view> controls[] {
-            { "handle", ".gr.handle" }, { "opto_gain", ".comp.optoGain" }, { "opto_limit", ".comp.limit" },
+            { "opto_peak_reduction", ".comp.peakReduction" }, { "opto_gain", ".comp.optoGain" },
+            { "opto_limit", ".comp.limit" }, { "fet_input", ".comp.fetInput" }, { "bus_threshold", ".comp.threshold" },
             { "fet_attack", ".comp.fetAttack" }, { "vca_output", ".comp.vcaOutput" }, { "bus_attack", ".comp.attack" },
             { "bus_release", ".comp.release" }, { "bus_makeup", ".comp.makeup" }, { "bus_ratio", ".comp.ratio" },
         };
@@ -4574,8 +4617,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     float panelCoverDim (const std::string& panel) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
-        const auto* window = imgui::DuskPanelWindow::openForScenario (panel);
-        return window != nullptr ? window->coverDimDrawnForScenario() : -1.0f;
+        if (const auto* window = imgui::DuskPanelWindow::openForScenario (panel))
+            return window->coverDimDrawnForScenario();
+        if (const auto* editor = imgui::DafEditorHost::openForScenario (panel))
+            return editor->coverForScenario();
+        return -1.0f;
        #else
         (void) panel;
         return -1.0f;

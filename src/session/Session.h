@@ -27,6 +27,7 @@
 #include "SessionLayout.h"
 #include "TrackMove.h"
 #include "MasteringPhaseParams.h"
+#include "../dsp/StripGate.h"
 #include "../engine/PluginDescriptor.h"
 #include "../engine/StopBehavior.h"
 #include "../engine/sfz/ManagedSfzLocator.h"
@@ -290,6 +291,12 @@ struct ChannelStripParams
     };
     std::array<std::atomic<bool>, kNumAuxSends> auxSendPreFader {};
 
+    std::atomic<bool>  gateEnabled     { false };
+    std::atomic<float> gateThresholdDb { StripGate::kDefaultThresholdDb };
+    std::atomic<float> gateAttackMs    { StripGate::kDefaultAttackMs };
+    std::atomic<float> gateReleaseMs   { StripGate::kDefaultReleaseMs };
+    mutable std::atomic<float> meterGateInputPeak { 0.0f };
+
     // HPF + four shared bands + LPF. Digital plays frequency markings
     // directly in Hz. The E- and G-type modes use the
     // 4K console dial law.
@@ -419,8 +426,8 @@ struct ChannelStripParams
     std::atomic<bool>  compModePicked { false };
 
     // A move of a comp control engages the compressor, from the strip's knobs,
-    // its threshold handle, a MIDI binding or a control surface alike. A reset
-    // does not, as a double-click on the threshold handle does not.
+    // a MIDI binding or a control surface alike. A reset does not, as a
+    // double-click on the threshold knob does not.
     void armComp() noexcept { compEnabled.store (true, std::memory_order_relaxed); }
 
     CompParams comp;

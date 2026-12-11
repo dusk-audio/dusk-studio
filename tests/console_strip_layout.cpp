@@ -28,8 +28,6 @@ struct ChannelGolden
     bool eqHeaderShown, eqPanelShown, eqToggleShown;
     bool narrowKnown, narrow;
     int typeLabels;
-    bool opto, wraps;
-    float primaryScale;
     const char* rects;
 };
 
@@ -88,7 +86,7 @@ std::map<std::string, Rect> named (const ChannelLayout& l)
         { "optoLimit", l.optoLimit }, { "auxCompact", l.auxCompactPill }, { "auxRow", l.auxRow },
         { "mute", l.mute }, { "solo", l.solo }, { "phase", l.phase }, { "autoMode", l.autoMode },
         { "peak", l.peakReadout }, { "inputMeter", l.inputMeter }, { "panLabel", l.panLabel }, { "panKnob", l.panKnob },
-        { "fader", l.fader }, { "faderValue", l.faderValue }, { "compMeter", l.compMeter },
+        { "fader", l.fader }, { "faderValue", l.faderValue },
     };
     for (int i = 0; i < 4; ++i)
     {
@@ -127,7 +125,7 @@ std::map<std::string, Rect> named (const BusLayout& l)
         { "compCompact", l.compCompactPill }, { "compArea", l.compArea }, { "compHeader", l.compHeader },
         { "mute", l.mute }, { "solo", l.solo }, { "autoMode", l.autoMode }, { "peak", l.peakReadout },
         { "meter", l.meter }, { "panLabel", l.panLabel }, { "panKnob", l.panKnob }, { "fader", l.fader },
-        { "faderValue", l.faderValue }, { "compMeter", l.compMeter },
+        { "faderValue", l.faderValue },
     };
     addCell (out, "threshold", l.threshold);
     addCell (out, "attack", l.attack);
@@ -157,7 +155,6 @@ std::map<std::string, Rect> named (const MasterLayout& l)
         { "tapeOutputLabel", l.tapeOutput.label }, { "tapeSpeed", l.tapeSpeed.knob },
         { "tapeSpeedLabel", l.tapeSpeed.label }, { "tapeLink", l.tapeLink }, { "tapeAutoBias", l.tapeAutoBias },
         { "peak", l.peakReadout }, { "meter", l.meter }, { "fader", l.fader }, { "faderValue", l.faderValue },
-        { "compMeter", l.compMeter },
     };
     addCell (out, "threshold", l.threshold);
     addCell (out, "attack", l.attack);
@@ -212,13 +209,84 @@ TEST_CASE ("Strip layout: a channel strip lays out where the JUCE strip did", "[
         CHECK ((int) layout.eqTypeLabels == golden.typeLabels);
         if (golden.narrowKnown)
             CHECK (layout.narrowCaptions == golden.narrow);
-        if (golden.opto)
+        if (golden.input.compact)
         {
-            CHECK (layout.peakReductionWraps == golden.wraps);
-            CHECK_THAT (layout.peakReductionScale, Catch::Matchers::WithinAbs (golden.primaryScale, 1.0e-3));
+            for (const auto& control : { layout.ioConfig, layout.eqArea, layout.eqCompactPill, layout.compCompactPill,
+                                         layout.auxCompactPill, layout.gateArea })
+                if (! control.isEmpty() && ! layout.insertSlot.isEmpty())
+                {
+                    CHECK (control.x == layout.insertSlot.x);
+                    CHECK (control.w == layout.insertSlot.w);
+                }
+            CHECK (layout.gateArea.h == kCompactGateHeight);
+            auto engaged = golden.input;
+            engaged.gateEngaged = true;
+            const auto open = layoutChannel (engaged);
+            CHECK (open.gateArea.y == layout.gateArea.y);
+            CHECK (open.gateArea.h == kCompactEngagedGateHeight);
         }
         expectRects (layout, golden.rects);
     }
+
+    ChannelLayoutInput timeline;
+    timeline.width = 126;
+    timeline.height = 520;
+    timeline.compact = true;
+    timeline.timelineShown = true;
+    timeline.gateEngaged = true;
+    for (const bool stereo : { false, true })
+    {
+        timeline.stereo = stereo;
+        const auto layout = layoutChannel (timeline);
+        CHECK (layout.fader.h >= 120);
+        CHECK (layout.inputMeter.h >= 100);
+        CHECK (layout.inputMeter.centreX() == layout.peakReadout.centreX());
+        CHECK (layout.faderValue.right() <= layout.peakReadout.x);
+        CHECK (layout.panLabel.right() <= layout.panKnob.x);
+        CHECK (layout.panReadout.x >= layout.panKnob.right());
+        CHECK (layout.panKnob.bottom() <= layout.fader.y);
+    }
+
+    timeline.width = 108;
+    for (const int height : { 370, 410 })
+        for (const bool gateEngaged : { false, true })
+        {
+            timeline.height = height;
+            timeline.gateEngaged = gateEngaged;
+            const auto layout = layoutChannel (timeline);
+            CHECK_FALSE (layout.eqCompactPill.isEmpty());
+            CHECK (layout.eqGraph.isEmpty());
+            CHECK (layout.fader.h >= 56);
+            CHECK (layout.inputMeter.h >= 32);
+            CHECK (layout.inputMeter.centreX() == layout.peakReadout.centreX());
+            for (const auto& assign : layout.busAssign)
+            {
+                CHECK_FALSE (assign.isEmpty());
+                CHECK (assign.y >= layout.fader.y);
+                CHECK (assign.bottom() <= layout.fader.bottom());
+            }
+        }
+
+    // From the first height that shows the EQ preview, the preview leaves the
+    // fader room to travel.
+    int firstPreview = 0;
+    for (const int width : { 96, 108, 126 })
+        for (int height = 300; height <= 700; ++height)
+            for (const bool expanded : { false, true })
+                for (const bool gateEngaged : { false, true })
+                {
+                    timeline.width = width;
+                    timeline.height = height;
+                    timeline.eqControlsExpanded = expanded;
+                    timeline.gateEngaged = gateEngaged;
+                    const auto layout = layoutChannel (timeline);
+                    if (! layout.eqHeaderShown || layout.eqPanelShown) continue;
+                    if (firstPreview == 0 || height < firstPreview) firstPreview = height;
+                    INFO (width << " x " << height << ", controls " << expanded << ", gate " << gateEngaged);
+                    CHECK (layout.fader.h >= 56);
+                }
+    INFO ("the EQ preview shows from " << firstPreview << " px");
+    CHECK (firstPreview > 0);
 }
 
 TEST_CASE ("Strip layout: a bus strip lays out where the JUCE strip did", "[console][layout]")

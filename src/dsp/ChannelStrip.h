@@ -36,6 +36,7 @@
 
 #include "CompStageAlign.h"
 #include "HardwareInsertSlot.h"
+#include "StripGate.h"
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
   // The strip runs the donor EQ stages inside its own StereoOversampler.
@@ -167,7 +168,9 @@ public:
     void setPendingNativeLv2 (const juce::File& path, std::vector<uint8_t> state,
                               const juce::String& pluginId = {},
                               const std::filesystem::path& stateDir = {}) noexcept;
+    void setPendingLv2StateDirectory (const std::filesystem::path& stateDir) { pendingLv2StateDir = stateDir; }
     bool hasPendingNativeLv2Restore() const noexcept { return pendingLv2Path.isNotEmpty(); }
+    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
     bool nativeLv2ReloadFailed() const noexcept { return lv2ReloadFailed.load (std::memory_order_relaxed); }
     void markNativeLv2RestoreFailed() noexcept { lv2ReloadFailed.store (true, std::memory_order_relaxed); }
 #else
@@ -490,7 +493,13 @@ private:
     // pluginMidiScratch holding `events`, or nothing when null.
     void fillPluginMidiScratch (const dusk::MidiBuffer* events) noexcept;
 
+    // The gate on this block, at the session's settings. A null `left` is a
+    // block of silence a resting chain hands over no buffer for: the gate goes
+    // on through it, so the next phrase meets it where a running chain would.
+    void runGate (float* left, float* right, int numSamples) noexcept;
+
     const ChannelStripParams* paramsRef = nullptr;
+    StripGate noiseGate;
     dusk::audio::SmoothedValue<float> faderGain  { 0.0f };
     dusk::audio::SmoothedValue<float> panGainL   { 0.7071f };
     dusk::audio::SmoothedValue<float> panGainR   { 0.7071f };

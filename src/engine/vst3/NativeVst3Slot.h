@@ -53,6 +53,25 @@ public:
     int paramCount() const noexcept { return instance != nullptr ? instance->paramCount() : 0; }
     const Vst3Instance::ParamInfo* paramInfo (int index) const noexcept
         { return instance != nullptr ? instance->paramInfo (index) : nullptr; }
+    std::vector<std::optional<std::uint32_t>> legacyParameterOrder() const
+        { return instance != nullptr ? instance->legacyParameterOrder()
+                                     : std::vector<std::optional<std::uint32_t>> {}; }
+    bool matchesLegacyBinding (const std::string& classReference, const std::string& version) const
+    {
+        std::string id, error;
+        if (bundle == nullptr || classReference.empty() || version.empty()
+            || ! Vst3SlotTraits::pickPlugin (*bundle, classReference, id, error) || id != getPluginId())
+            return false;
+        for (const auto& plugin : bundle->plugins())
+            if (plugin.id == id)
+                return plugin.version == version;
+        return false;
+    }
+    void queueParamIdBinding (std::uint32_t id, const std::string& pluginClass, float frac) noexcept
+    {
+        if (id < kDirectBindingId && pluginClass == getPluginId())
+            queueParamBinding (id | kDirectBindingId, frac);
+    }
     bool getParamValue (uint32_t id, double& out) const
         { return instance != nullptr && instance->getParamValue (id, out); }
     void setParamValue (uint32_t id, double value)
@@ -70,9 +89,25 @@ protected:
     // MIDI binding: VST3 parameters are normalized - the fraction maps directly.
     void applyParamBinding (uint32_t paramIndex, float frac) override
     {
+        if ((paramIndex & kDirectBindingId) != 0)
+        {
+            const auto id = paramIndex & ~kDirectBindingId;
+            for (int i = 0; i < paramCount(); ++i)
+                if (const auto* p = paramInfo (i); p != nullptr && p->id == id)
+                {
+                    if (! p->isReadOnly) setParamValue (id, (double) frac);
+                    break;
+                }
+            return;
+        }
         const auto* p = paramInfo ((int) paramIndex);
         if (p == nullptr) return;
         setParamValue (p->id, (double) frac);
     }
+
+private:
+    // SDK ParamIDs use 31 bits, leaving the top bit to tag ID-addressed
+    // writes in the same SPSC queue as the existing ordinal bindings.
+    static constexpr std::uint32_t kDirectBindingId = 0x80000000u;
 };
 } // namespace duskstudio::vst3

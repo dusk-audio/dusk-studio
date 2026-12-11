@@ -35,7 +35,7 @@ struct MasterContext
 
 enum class MasterSlot
 {
-    comp, // compArea or compCompactPill, and compMeter
+    comp, // compArea or compCompactPill
     tape, // tapeArea or tapeCompactPill, tapeExpand and every tape control
     count
 };

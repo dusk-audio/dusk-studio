@@ -19,6 +19,7 @@ constexpr const char* kEqHeader = "Click the status light to bypass/engage EQ; c
                                   "right-click for the EQ menu.";
 constexpr const char* kCompHeader = "Click the status light to bypass/engage compression; click COMP to open the "
                                     "editor; right-click for the COMP menu.";
+constexpr const char* kCompMode = "Compressor mode: click to pick Opto, FET or VCA. Each mode keeps its own settings.";
 constexpr const char* kSidechain = "Sidechain: click to pick the track that drives this compressor, or None; red "
                                    "while a track feeds it. SC Listen plays what the detector hears.";
 constexpr const char* kThresholdTail = " Double-click returns to the default.";
@@ -221,6 +222,11 @@ std::string channelText (int track, std::string_view control, const Session& ses
     if (control == "print"sv) return printText (session.track (track));
     if (control == "insert"sv) return insertText (services.residue ? services.residue (track) : StripResidue {});
     if (control == "insert.led"sv) return "Insert bypass - green when engaged, click to toggle";
+    if (control == "gate.in"sv) return "Engage or bypass the noise gate. Green means in.";
+    if (control == "gate.editor"sv) return "Open the noise gate settings.";
+    if (control == "gate.threshold"sv) return "Drag to set the threshold in dBFS. The bar shows the input peak, green while the gate is in. Double-click returns to -40 dBFS.";
+    if (control == "gate.attack"sv) return "ATK: time in milliseconds to open 90% of the way. Double-click returns to 1 ms.";
+    if (control == "gate.release"sv) return "REL: time in milliseconds to close by 20 dB. Double-click returns to 150 ms.";
     if (control == "mute"sv) return "Mute (M) - silences this channel at the master";
     if (control == "solo"sv) return "Solo (S) - when any channel is soloed, only soloed channels are heard";
     if (control == "phase"sv) return "Polarity invert - flips the input signal's polarity";
@@ -250,6 +256,7 @@ std::string channelText (int track, std::string_view control, const Session& ses
     if (takePrefix (rest, "comp."sv))
     {
         if (rest == "enabled"sv || rest == "editor"sv) return kCompHeader;
+        if (rest == "mode"sv) return kCompMode;
         if (rest == "key"sv) return kSidechain;
         return channelCompText (rest, services.compText);
     }

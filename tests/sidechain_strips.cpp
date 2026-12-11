@@ -584,6 +584,66 @@ TEST_CASE ("Sidechain: a keyed strip rests on silence only once its key is silen
     CHECK (m.rig (0).strip.keyTapSamples() == 0);
 }
 
+TEST_CASE ("Sidechain: settled silent groups leave workers asleep and resume with the next key",
+           "[sidechain][channel-strip][worker-pool]")
+{
+    AudioWorkerPool pool;
+    Mixer serial ({ 0, 1, 2, 3 }, 0);
+    Mixer parallel ({ 0, 1, 2, 3 }, 2, false, &pool);
+    for (auto* mixer : { &serial, &parallel })
+    {
+        for (int t = 0; t < 4; ++t)
+            mixer->rig (t).source = [] (int) { return 0.0f; };
+        for (const int keyed : { 1, 3 })
+        {
+            mixer->key (keyed, keyed - 1);
+            mixer->rig (keyed).params.compEnabled.store (true);
+            mixer->rig (keyed).params.compKeyListen.store (true);
+        }
+    }
+
+    static constexpr int kSettled = 600;
+    static constexpr int kResume = kSettled + 32;
+    parallel.run (kSettled);
+    serial.run (kSettled);
+    parallel.lanesUsed = 0;
+    for (int b = kSettled; b < kResume; ++b)
+    {
+        parallel.runBlock (b);
+        serial.runBlock (b);
+        for (int t = 0; t < 4; ++t)
+            REQUIRE (parallel.rig (t).strip.chainRestedLastBlock());
+    }
+    CHECK (parallel.lanesUsed == 0);
+
+    for (auto* mixer : { &serial, &parallel })
+        for (const int key : { 0, 2 })
+            mixer->rig (key).source = [] (int n)
+            {
+                return n < (kResume + 8) * kBlock ? 14.0f * quietTone (n) : 0.0f;
+            };
+    parallel.runBlock (kResume);
+    serial.runBlock (kResume);
+    CHECK (parallel.lanesUsed >= 2);
+    for (const int keyed : { 1, 3 })
+        CHECK_FALSE (parallel.rig (keyed).strip.chainRestedLastBlock());
+
+    for (int b = kResume + 1; b < kResume + 32; ++b)
+    {
+        parallel.runBlock (b);
+        serial.runBlock (b);
+    }
+    for (const int keyed : { 1, 3 })
+    {
+        const auto& actual = parallel.rig (keyed);
+        const auto& expected = serial.rig (keyed);
+        CHECK_FALSE (actual.strip.chainRestedLastBlock());
+        CHECK (rmsDb (actual.captureL, (kResume + 1) * kBlock, (kResume + 6) * kBlock) > -30.0f);
+        CHECK (samePastFadeIn (actual.captureL, expected.captureL));
+        CHECK (actual.rested == expected.rested);
+    }
+}
+
 TEST_CASE ("Sidechain: Multi-Comp stage takes a key, mono or stereo, and its own input without one",
            "[sidechain][multi-comp]")
 {

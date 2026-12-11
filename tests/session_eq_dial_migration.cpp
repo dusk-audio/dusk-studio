@@ -215,7 +215,7 @@ TEST_CASE ("A v7 session's band dials load as their markings and its filter dial
         REQUIRE (SessionSerializer::save (*session, file));
         const auto saved = read (file);
         REQUIRE (saved.is_object());
-        CHECK (saved["version"].get<int>() == 14);
+        CHECK (saved["version"].get<int>() == 15);
         CHECK_THAT (saved["tracks"][0]["eq"]["hf"]["freq"].get<float>(), WithinAbs (kDials.hf, 0.0));
         for (const char* band : { "lf", "lm", "hm", "hf" })
             CHECK_FALSE (saved["tracks"][0]["eq"][band].contains ("freq_dial"));

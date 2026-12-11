@@ -231,6 +231,32 @@ TEST_CASE ("A standard-host VST3 slot moves to the native keys with its state",
     CHECK (componentOf (native) == component);
     CHECK (controllerOf (native) == controller);
 
+    SECTION ("legacy descriptor XML preserves escaped path, version and class hashes")
+    {
+        const auto legacy = standardhost::readLegacyDescriptor (
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<PLUGIN name=\"Test\" format=\"VST3\" version=\"1.2&amp;3\" "
+            "file=\"/plugins/&#x1f3b9; &amp; &quot;test&quot;.vst3\" uniqueId=\"80000001\" uid=\"1234\"/>\n");
+        REQUIRE (legacy);
+        CHECK (legacy->location == "/plugins/\xf0\x9f\x8e\xb9 & \"test\".vst3");
+        CHECK (legacy->version == "1.2&3");
+        CHECK (legacy->uniqueId == std::numeric_limits<std::int32_t>::min() + 1);
+        CHECK (legacy->deprecatedUid == 0x1234);
+        standardhost::NativeReference fromXml;
+        REQUIRE (standardhost::migrate (*legacy, sessionText (state), fromXml));
+        CHECK (fromXml.path == legacy->location);
+        CHECK (fromXml.stateBase64 == moved.stateBase64);
+    }
+
+    SECTION ("older XML without a uniqueId uses the deprecated hash")
+    {
+        const auto legacy = standardhost::readLegacyDescriptor (
+            "<PLUGIN format='VST3' file='/plugins/Synth.vst3' uid='ffffffff'></PLUGIN>");
+        REQUIRE (legacy);
+        CHECK (legacy->uniqueId == 0);
+        CHECK (legacy->deprecatedUid == -1);
+    }
+
     SECTION ("state a session holds in RFC 4648 base64 reads the same")
     {
         standardhost::NativeReference again;
@@ -271,6 +297,14 @@ TEST_CASE ("A slot that cannot move keeps its standard-host reference untouched"
     };
 
     auto descriptor = standardVst3();
+    SECTION ("malformed or unrelated legacy descriptors are rejected")
+    {
+        for (const auto* xml : { "<PLUGIN format='VST3' file='/test.vst3'",
+                                 "<PLUGIN format='VST3' file='/test.vst3'>",
+                                 "<PLUGIN format='VST3' file='/test.vst3' uid='try' />",
+                                 "<PLUGIN format='LV2' file='urn:other' />" })
+            CHECK_FALSE (standardhost::readLegacyDescriptor (xml));
+    }
     SECTION ("unreadable session text")
     {
         CHECK_FALSE (standardhost::migrate (descriptor, "12.not-legacy-base64!", untouched));

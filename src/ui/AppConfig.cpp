@@ -19,6 +19,7 @@ namespace stdfs = std::filesystem;
 namespace
 {
 constexpr const char* kKeyUiScale            = "ui_scale";
+constexpr const char* kKeyAppearance         = "appearance";
 constexpr const char* kKeyOfflineRenderQuality = "offline_render_quality";
 constexpr const char* kKeyScanOnStartup      = "scan_plugins_on_startup";
 constexpr const char* kKeyNotepadEnabled     = "notepad_enabled";
@@ -166,6 +167,16 @@ void setUiScaleOverride (float scale)
 {
     const float clamped = std::clamp (scale, kUiScaleMin, kUiScaleMax);
     writeKey (kKeyUiScale, floatToString (clamped));
+}
+
+Appearance getAppearance()
+{
+    return readKey (kKeyAppearance) == "light" ? Appearance::light : Appearance::dark;
+}
+
+void setAppearance (Appearance appearance)
+{
+    writeKey (kKeyAppearance, appearance == Appearance::light ? "light" : "dark");
 }
 
 OfflineRenderQuality getOfflineRenderQuality()

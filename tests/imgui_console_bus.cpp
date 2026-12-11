@@ -532,9 +532,8 @@ TEST_CASE ("Native bus strip: the menus of the name, the body, the automation mo
     SECTION ("the automation mode picks a mode")
     {
         rig.click (rig.centreOf ("automation"));
-        REQUIRE (rig.menus.size() == 1);
-        CHECK (rig.menus.front().menu.find (1)->ticked);
-        CHECK (rig.menus.front().menu.trigger (4));
+        CHECK (rig.menus.empty());
+        rig.click (rig.centreOf ("automation.Touch"));
         CHECK (rig.strip().automationMode.load() == (int) AutomationMode::Touch);
     }
     SECTION ("M, S and pan learn")

@@ -928,6 +928,7 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     ctx.keep (mastering.limiterMode);
     ctx.keep (mastering.targetPresetIndex);
     ctx.keep (mastering.eqBandGainDb[2]);
+    ctx.keep (mastering.eqEnabled);
     keepStage (host, ctx);
     const int module = host.masteringModuleIndex();
     const int preset = host.masteringCompPreset();
@@ -955,7 +956,7 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     struct State
     {
         int before = -1, wanted = -1;
-        float eqGain = 0.0f;
+        bool eqEnabled = false;
     };
     auto state = std::make_shared<State>();
     auto steps = std::make_shared<std::vector<Step>>();
@@ -1116,20 +1117,21 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
         ctx.expect (mastering.targetPresetIndex.load() == state->wanted, "pressing the Target picker again picked a Target");
     } });
 
-    // A press on a panel dimmed under it closes it, picking nothing there or in it.
+    // A press on a panel dimmed under it closes it, picking nothing there or in it:
+    // on the EQ panel's switch, which a click that got through would flip.
     openMenu ("target", "open the Target menu a third time");
-    steps->push_back ({ 0, [&mastering, state] { state->eqGain = mastering.eqBandGainDb[2].load(); },
+    steps->push_back ({ 0, [&mastering, state] { state->eqEnabled = mastering.eqEnabled.load(); },
                         [&host] { return host.panelCoverDim ("mastering-eq") > 0.0f; },
                         "the EQ panel did not dim under the Target menu", {}, kBoundMs });
-    pushRealInput (ctx, *steps, "click", [&host] { return panelPoint (host, "mastering-eq", "eq_band_2_gain_db"); },
-                   "press the EQ panel dimmed under the Target menu",
+    pushRealInput (ctx, *steps, "click", [&host] { return panelPoint (host, "mastering-eq", "eq_enabled"); },
+                   "press the EQ panel's switch dimmed under the Target menu",
                    [&host, &mastering, state]
                    { return host.modalStackEmpty() && mastering.targetPresetIndex.load() == state->wanted; },
                    kBoundMs);
     steps->push_back ({ 300, [&ctx, &mastering, state]
     {
-        ctx.expect (std::abs (mastering.eqBandGainDb[2].load() - state->eqGain) < 1.0e-6f,
-                    "the press that closed the Target menu moved the EQ band under it");
+        ctx.expect (mastering.eqEnabled.load() == state->eqEnabled,
+                    "the press that closed the Target menu switched the EQ panel under it");
     } });
 
     // The Export master menu: its first preset opens the file browser.

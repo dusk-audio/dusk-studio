@@ -7,11 +7,11 @@
 #include "NativeEditorEmbedScale.h"
 #include "console/ConsoleMenus.h"
 #include "console/StripLayout.h"
-#include "CompressorNeedle.h"
 #include "../dsp/MasterTape.h"
 #include "../engine/builtin/DafPlugin.h"
 #include "../session/ParamEditAction.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "console/ChannelStripView.h"
  #include "console/ConsoleSurface.h"
  #include "imgui/AuxSendsView.h"
  #include "imgui/BusEqView.h"
@@ -31,6 +31,8 @@
 #include <utility>
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
+ #include <DuskAccessBridge.hpp>
+
 DUSK_ACCESS_DECL (float, multiCompGetInputLevel);
 #endif
 
@@ -122,20 +124,6 @@ ConsoleView::ConsoleView (Session& session, AudioEngine& engine)
     hooks.needles.tapeRecord = [this]
     {
         return builtin::tapeMachineInputVu (engineRef.getMasterBus().getTape().plugin());
-    };
-    hooks.needles.channel = [this] (int track, CompressorFace face)
-    {
-        return readCompressorNeedle (face, channelCompressor (track));
-    };
-    hooks.needles.bus = [this] (int bus)
-    {
-        return readCompressorNeedle (CompressorFace::bus,
-                                     builtin::multiComp2Instance (engineRef.getBusStrip (bus).getCompressor().plugin()));
-    };
-    hooks.needles.master = [this]
-    {
-        return readCompressorNeedle (CompressorFace::bus,
-                                     builtin::multiComp2Instance (engineRef.getMasterBus().getCompressor().plugin()));
     };
     hooks.needles.vcaInput = [this] (int track) -> std::optional<float>
     {
@@ -475,7 +463,8 @@ console::EditorBackend ConsoleView::makeEditorBackend()
     console::EditorBackend backend;
     backend.isOpen = [this] (console::EditorRef e)
     {
-        if (e.kind == EditorKind::channelSends || e.kind == EditorKind::busEq) return panelOpen (e);
+        if (e.kind == EditorKind::channelGate || e.kind == EditorKind::channelSends || e.kind == EditorKind::busEq)
+            return panelOpen (e);
         if (e.kind == EditorKind::channelInput) return ioPanel.isOpen (e.index);
         if (e.kind == EditorKind::channelHardwareInsert) return hardwareInsert.isOpen (e.index);
         if (e.kind == EditorKind::channelFreeze) return freeze.isOpen (e.index);
@@ -493,6 +482,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterEq:
             case EditorKind::masterComp:
             case EditorKind::masterTape:  moduleEditors.open (e); break;
+            case EditorKind::channelGate:
             case EditorKind::channelSends:
             case EditorKind::busEq: openPanel (e); break;
             // A dialog opened from under a modal, as from an alert's button, waits for the modal to go.
@@ -520,6 +510,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterEq:
             case EditorKind::masterComp:
             case EditorKind::masterTape:  moduleEditors.close (e); break;
+            case EditorKind::channelGate:
             case EditorKind::channelSends:
             case EditorKind::busEq: if (panelOpen (e)) closePanel(); break;
             case EditorKind::channelInput: ioPanel.close(); break;
@@ -545,14 +536,19 @@ bool ConsoleView::openPanel (console::EditorRef editor)
     closePanel();
     auto* const top = getTopLevelComponent();
     const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
+    const bool gate = editor.kind == EditorKind::channelGate;
     const bool sends = editor.kind == EditorKind::channelSends;
-    const int count = sends ? Session::kNumTracks : Session::kNumBuses;
-    if (parent == 0 || (! sends && editor.kind != EditorKind::busEq) || editor.index < 0 || editor.index >= count)
+    const int count = gate || sends ? Session::kNumTracks : Session::kNumBuses;
+    if (parent == 0 || (! gate && ! sends && editor.kind != EditorKind::busEq) || editor.index < 0 || editor.index >= count)
         return false;
     if (auto hook = EmbeddedModal::beforeModalShown()) hook();
 
-    panelWindow = sends ? std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-aux-sends", "aux-sends", "AUX sends")
-                        : std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-bus-eq", "bus-eq", "Bus EQ");
+    if (gate)
+        panelWindow = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-gate-editor", "gate-editor", "Noise Gate");
+    else if (sends)
+        panelWindow = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-aux-sends", "aux-sends", "AUX sends");
+    else
+        panelWindow = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-bus-eq", "bus-eq", "Bus EQ");
     panelWindow->setShellKeys (imgui::PanelShellKeys::dialog);
     // Raw `this`: this view owns the window, whose teardown drops these first.
     imgui::DuskPanelWindow::Callbacks callbacks;
@@ -572,7 +568,9 @@ bool ConsoleView::openPanel (console::EditorRef editor)
     };
     panelWindow->setCallbacks (std::move (callbacks));
 
-    if (sends)
+    if (gate)
+        panelWindow->setView (console::makeGateEditor (sessionRef, controller, editor.index));
+    else if (sends)
     {
         const int track = editor.index;
         imgui::AuxSendsActions actions;
@@ -1004,10 +1002,10 @@ void ConsoleView::resized()
     if (surfaceHost != nullptr && ! surfaceHost->isOpen()) retryPending = true;
 
     // Auto-engage TIMELINE when the strip's vertical space is too short for
-    // the fader (EQ + COMP eat fixed pixels), or when the strip width has
+    // the fader (GATE, EQ and COMP eat fixed pixels), or when the strip width has
     // been pushed well below the kMin floor by the secondary scaling pass.
     // Recomputed every layout pass.
-    const bool wantAutoCompact = (frames.master.h < kAutoCompactStripHeight)
+    const bool wantAutoCompact = (frames.master.h < kAutoCompactStripHeight + console::kGateSectionHeight + console::kGateSectionGap)
                               || (frames.channelWidth < kAutoCompactChannelWidth);
     model.autoCompact = wantAutoCompact;
     syncSurface();

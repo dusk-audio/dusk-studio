@@ -44,12 +44,14 @@ constexpr float kComboW = 320.0f;
 constexpr float kSliderW = 260.0f;
 constexpr float kControlInset = 4.0f;
 
-constexpr std::array<const char*, 7> kTabLabels {
-    "General", "Audio", "Control Surface", "MIDI Bindings", "MIDI Sync", "SFZ Library", "Plug-ins"
+constexpr std::array<const char*, 8> kTabLabels {
+    "General", "Audio", "Control Surface", "MIDI Bindings", "MIDI Sync", "SFZ Library", "Plug-ins", "Appearance"
 };
-constexpr std::array<const char*, 7> kTabControls {
-    "tab-general", "tab-audio", "tab-control-surface", "tab-midi-bindings", "tab-midi-sync", "tab-sfz-library", "tab-plugins"
+constexpr std::array<const char*, 8> kTabControls {
+    "tab-general", "tab-audio", "tab-control-surface", "tab-midi-bindings", "tab-midi-sync", "tab-sfz-library",
+    "tab-plugins", "tab-appearance"
 };
+constexpr int kAppearanceTab = static_cast<int> (kTabLabels.size()) - 1;
 
 constexpr unsigned int kHintText = 0x909094ff;
 
@@ -194,6 +196,8 @@ public:
         else if (control == "rescan") point = scenarioRescan;
         else if (control == "autosave") point = scenarioAutosave;
         else if (control == "render-quality") point = scenarioRenderQuality;
+        else if (control == "appearance-dark") point = scenarioAppearance[0];
+        else if (control == "appearance-light") point = scenarioAppearance[1];
         else if (control == "tape-default") point = scenarioTape;
         else if (control == "follow-default") point = scenarioFollow;
         else if (control == "plugin-folder-add") point = scenarioPluginAdd;
@@ -211,6 +215,7 @@ public:
     ImVec2 scenarioRescan {};
     ImVec2 scenarioAutosave {};
     ImVec2 scenarioRenderQuality {};
+    std::array<ImVec2, 2> scenarioAppearance {};
     ImVec2 scenarioTape {}, scenarioFollow {};
     ImVec2 scenarioScaleFirst {}, scenarioScaleLast {};
     ImVec2 scenarioOffset {}, scenarioOffsetMinus {}, scenarioOffsetPlus {};
@@ -219,6 +224,7 @@ public:
     std::array<ImVec2, kTabLabels.size()> scenarioTabs {};
 
     ImVec2 preferredSize() const override { return ImVec2 (kPanelW, 680.0f); }
+    bool followsAppearance() const override { return true; }
 
     // Input processing closes popups and cancels text edits before draw observes them.
     bool capturesKeyboard() const override { return keyboardActive; }
@@ -262,6 +268,7 @@ public:
         scenarioTabs.fill ({});
         scenarioMidiBindings = scenarioRescan = scenarioAutosave = scenarioTape = scenarioFollow = {};
         scenarioRenderQuality = {};
+        scenarioAppearance.fill ({});
         scenarioScaleFirst = scenarioScaleLast = scenarioOffset = scenarioOffsetMinus = scenarioOffsetPlus = {};
         scenarioSfzFolder = scenarioSfzMove = {};
         scenarioPluginAdd = scenarioPluginScan = scenarioPluginRemove = {};
@@ -305,7 +312,7 @@ public:
             const bool active = selectedTab == static_cast<int> (i);
             if (active)
             {
-                const auto accent = consolePalette().focusRing;
+                const auto accent = consolePalette (false).focusRing;
                 ImGui::PushStyleColor (ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4 (accent));
                 ImGui::PushStyleColor (ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4 (dw::brighter (accent, 0.15f)));
                 ImGui::PushStyleColor (ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4 (dw::darker (accent, 0.1f)));
@@ -531,6 +538,33 @@ private:
                 formTooltip ("When on, Dusk Studio emits MTC quarter-frames + full-frame sysex "
                              "to the chosen Sync Output.");
             }
+        }
+
+        if (selectedTab == kAppearanceTab)
+        {
+            const float top = takeRow (kRowH);
+            labelled (top, "Theme");
+            const float x = left + ctx.s (kLabelW + kControlInset);
+            const bool light = lightAppearance();
+            static constexpr std::array<const char*, 2> labels { "Dark", "Light" };
+            ImGui::PushStyleVar (ImGuiStyleVar_FramePadding, ImVec2 (ctx.s (3.0f), ctx.s (3.0f)));
+            for (std::size_t i = 0; i < labels.size(); ++i)
+            {
+                const bool lightChoice = i == 1;
+                ImGui::SetCursorScreenPos ({ x + static_cast<float> (i) * ctx.s (94.0f),
+                                            top + (ctx.s (kRowH) - ImGui::GetFrameHeight()) * 0.5f });
+                if (ImGui::RadioButton (labels[i], light == lightChoice) && light != lightChoice)
+                    deferred ([lightChoice]
+                    {
+                        appconfig::setAppearance (lightChoice ? appconfig::Appearance::light : appconfig::Appearance::dark);
+                        setLightAppearance (lightChoice);
+                    });
+                const auto min = ImGui::GetItemRectMin();
+                const auto max = ImGui::GetItemRectMax();
+                if (ImGui::IsItemVisible())
+                    scenarioAppearance[i] = { (min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f };
+            }
+            ImGui::PopStyleVar();
         }
 
         if (selectedTab == 0)
@@ -896,7 +930,7 @@ private:
         dw::text (ctx, font, font->FontSize,
                   ImVec2 (at.x + ctx.s (kControlInset),
                           at.y + (ctx.s (kRowH) - font->FontSize) * 0.5f),
-                  width, rgba (kHintText), text, dw::Align::left);
+                  width, lightAppearance() ? ctx.theme->textDim : rgba (kHintText), text, dw::Align::left);
     }
 
     void deferred (std::function<void()> action)

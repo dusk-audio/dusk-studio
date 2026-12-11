@@ -31,6 +31,9 @@ public:
     void selectBand (int band) noexcept;
     int compactBand() const noexcept { return band; }
 
+    dusk::MenuModel menu (const Session& session, ConsoleController& controller,
+                          const StripServices& services, int track, bool bandChoice);
+
 private:
     void drawPanel (StripContext& strip);
     void drawHeader (StripContext& strip);
@@ -49,7 +52,7 @@ private:
         std::string text;
     };
     std::array<std::array<Readout, 3>, 4> readouts;
-    bool showGraph = true;
+    bool showGraph = false;
     bool expanded = false;
     int band = 3; // LF, the leftmost
     float drawnRate = 0.0f;

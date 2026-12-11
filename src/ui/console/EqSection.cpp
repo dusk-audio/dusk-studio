@@ -30,11 +30,14 @@ using P = ChannelStripParams;
 constexpr auto kRelaxed = std::memory_order_relaxed;
 
 constexpr const char* kBandIds[] { "hf", "hm", "lm", "lf" };
-constexpr const char* kBandNames[] { "High", "Hi Mid", "Lo Mid", "Low" };
-constexpr const char* kShortBandNames[] { "HF", "HM", "LM", "LF" };
+constexpr const char* kBandNames[] { "HF", "HM", "LM", "LF" };
 constexpr ImU32 kBandColours[] {
     IM_COL32 (87, 198, 222, 255), IM_COL32 (102, 203, 129, 255),
     IM_COL32 (241, 171, 75, 255), IM_COL32 (239, 109, 99, 255)
+};
+constexpr ImU32 kLightBandInk[] {
+    IM_COL32 (22, 64, 80, 255), IM_COL32 (22, 65, 36, 255),
+    IM_COL32 (89, 56, 9, 255), IM_COL32 (112, 40, 38, 255)
 };
 constexpr P::EqFreq kBandFreqs[] { P::EqFreq::Hf, P::EqFreq::Hm, P::EqFreq::Lm, P::EqFreq::Lf };
 
@@ -267,11 +270,10 @@ dw::KnobResult arcKnob (dw::Context& ctx, const char* id, ImVec2 centre, float r
 
 // A rounded pill with its label centred; a zero fill or edge is left out.
 void pill (const dw::Context& ctx, ImVec2 tl, ImVec2 br, ImU32 fill, ImU32 edge, ImU32 ink, const char* label,
-           float size)
+           float size, float rounding)
 {
-    const float rounding = (br.y - tl.y) * 0.5f;
-    if (fill != 0) ctx.dl->AddRectFilled (tl, br, fill, rounding);
-    if (edge != 0) insetOutline (ctx, tl, br, 0.5f, edge, rounding / ctx.scale, 1.0f);
+    if (fill != 0) ctx.dl->AddRectFilled (tl, br, fill, ctx.s (rounding));
+    if (edge != 0) insetOutline (ctx, tl, br, 0.5f, edge, rounding, 1.0f);
     fittedText (ctx, ctx.fonts->pillBold, size, { tl.x + ctx.s (2.0f), tl.y }, { br.x - ctx.s (2.0f), br.y }, ink, label);
 }
 
@@ -334,15 +336,15 @@ void EqSection::drawPanel (StripContext& strip)
     auto& ctx = strip.ctx();
     const auto& layout = strip.layout;
     const auto tl = strip.topLeft (layout.eqArea), br = strip.bottomRight (layout.eqArea);
-    ctx.dl->AddRectFilled (tl, br, rgba (0xff25282a), ctx.s (3.0f));
+    const auto& palette = imgui::consolePalette();
     const float half = ctx.s (0.5f);
-    ctx.dl->AddRect ({ tl.x + half, tl.y + half }, { br.x - half, br.y - half }, rgba (0xff62686a),
+    ctx.dl->AddRect ({ tl.x + half, tl.y + half }, { br.x - half, br.y - half }, palette.moduleRim,
                      ctx.s (3.0f), 0, ctx.s (0.8f));
     if (layout.eqHeaderShown && ! layout.eqTypeRow.isEmpty())
     {
         const auto row = strip.topLeft (layout.eqTypeRow);
         const auto end = strip.bottomRight (layout.eqTypeRow);
-        ctx.dl->AddLine ({ row.x, row.y }, { end.x, row.y }, rgba (0xff48564a), ctx.s (1.0f));
+        ctx.dl->AddLine ({ row.x, row.y }, { end.x, row.y }, palette.moduleRule, ctx.s (1.0f));
     }
 }
 
@@ -361,8 +363,15 @@ void EqSection::drawHeader (StripContext& strip)
         style.framed = pill;
         style.font = ctx.fonts->pillBold;
         const bool on = source.eqEnabled.load (kRelaxed);
-        const auto r = headerPill (ctx, "##eqHeader", strip.topLeft (header), strip.bottomRight (header), "EQ", on,
-                                   style, strip.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x);
+        const char* label = "EQ";
+        if (pill && layout.eqTypeRow.isEmpty())
+        {
+            const auto mode = source.eqMode();
+            label = mode == Mode::Digital ? "EQ CLEAN" : mode == Mode::EType ? "EQ E" : "EQ G";
+        }
+        const auto r = headerPill (ctx, "##eqHeader", strip.topLeft (header), strip.bottomRight (header), label, on,
+                                   style, strip.topLeft ({ layout.headerLabelX, 0, 0, 0 }).x,
+                                   strip.topLeft ({ strip.area.w / 2, 0, 0, 0 }).x);
         if (live)
         {
             if (r.toggled) send (strip, Kind::eqEnabled, 0, on ? 0.0f : 1.0f);
@@ -380,10 +389,11 @@ void EqSection::drawHeader (StripContext& strip)
         const auto tl = strip.topLeft (layout.eqToggle), br = strip.bottomRight (layout.eqToggle);
         const bool hovered = dw::hitArea (ctx, "##eqGraph", tl, br);
         if (live && ImGui::IsItemClicked (ImGuiMouseButton_Left)) toggleGraph (timelineShown);
-        const float rounding = ctx.s (kButtonRounding);
-        ctx.dl->AddRectFilled (tl, br, kSwitchOffFill, rounding);
-        if (hovered) ctx.dl->AddRectFilled (tl, br, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16), rounding);
-        buttonOutline (ctx, tl, br);
+        const float rounding = strip.frame.model.compact() ? kCompactButtonRounding : kButtonRounding;
+        ctx.dl->AddRectFilled (tl, br, kSwitchOffFill, ctx.s (rounding));
+        if (hovered)
+            ctx.dl->AddRectFilled (tl, br, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16), ctx.s (rounding));
+        buttonOutline (ctx, tl, br, rounding);
         const ImU32 ink = kSwitchLegend;
         const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
         const float half = std::min (br.x - tl.x, br.y - tl.y) * 0.28f;
@@ -583,6 +593,7 @@ void EqSection::drawBands (StripContext& strip)
     const auto& source = session.track (track).strip;
     const bool compact = strip.frame.model.compact();
     const bool live = strip.frame.interactive;
+    const bool light = imgui::lightAppearance();
 
     for (int i = 0; i < 4; ++i)
     {
@@ -595,12 +606,11 @@ void EqSection::drawBands (StripContext& strip)
         const ImVec2 faceBr { br.x - ctx.s (1.0f), br.y - ctx.s (1.0f) };
         const float size = ctx.s (12.0f);
         auto* font = ctx.fonts->pillBold;
-        const bool nameFits = font->CalcTextSizeA (ctx.s (10.5f), FLT_MAX, 0.0f, kBandNames[i]).x
-                              <= faceBr.x - faceTl.x - ctx.s (2.0f);
-        const char* name = nameFits ? kBandNames[i] : kShortBandNames[i];
+        const char* name = kBandNames[i];
         // Coloured text, no field: in compact the band being edited is underlined and
         // the others dimmed.
-        const ImU32 ink = shown ? dw::brighter (colour, 0.15f) : dw::withAlpha (colour, 0.45f);
+        const ImU32 ink = light ? (shown ? kLightBandInk[i] : ctx.theme->textDim)
+                                : (shown ? dw::brighter (colour, 0.15f) : dw::withAlpha (colour, 0.45f));
         fittedText (ctx, font, size, faceTl, faceBr, ink, name);
         if (compact && i == band)
         {
@@ -634,7 +644,7 @@ void EqSection::drawBands (StripContext& strip)
         if (cell.isEmpty()) continue;
         const auto tl = strip.topLeft (cell), br = strip.bottomRight (cell);
         fittedText (ctx, ctx.fonts->labelBold, ctx.s (10.0f), { tl.x + ctx.s (1.0f), tl.y }, { br.x - ctx.s (1.0f), br.y },
-                    kRowLabelInk, labels[axis]);
+                    light ? ctx.theme->textValue : kRowLabelInk, labels[axis]);
     }
 
     for (int b = 0; b < 4; ++b)
@@ -661,7 +671,7 @@ void EqSection::drawBands (StripContext& strip)
             entryStyle.fontSize = kValueTextSize;
             entryStyle.minFit = kValueTextMinFit;
             entryStyle.font = ctx.fonts->valueBold;
-            entryStyle.colour = dw::brighter (kBandColours[b], 0.22f);
+            entryStyle.colour = light ? kLightBandInk[b] : dw::brighter (kBandColours[b], 0.22f);
             const auto& entryId = names.entry[row];
             ImVec2 entryTl { tl.x, br.y - readout }, entryBr = br;
             const auto& units = layout.eqLegend[0];
@@ -722,12 +732,12 @@ void EqSection::drawBands (StripContext& strip)
         // The whole cell switches, not just the face.
         const bool hovered = dw::hitArea (ctx, id.c_str(), strip.topLeft (cell), strip.bottomRight (cell));
         const bool clicked = ImGui::IsItemClicked (ImGuiMouseButton_Left);
-        const float rounding = ctx.s (4.0f);
+        const float rounding = strip.frame.model.compact() ? kCompactButtonRounding : 4.0f;
         // BELL lights the "in" green with a dark curve; SHELF stays a dark face with a grey one.
-        ctx.dl->AddRectFilled (faceTl, faceBr, on ? ctx.theme->lampOn : kQuietFill, rounding);
+        ctx.dl->AddRectFilled (faceTl, faceBr, on ? ctx.theme->lampOn : kQuietFill, ctx.s (rounding));
         if (hovered)
-            ctx.dl->AddRectFilled (faceTl, faceBr, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16), rounding);
-        if (! on) insetOutline (ctx, faceTl, faceBr, 0.5f, kQuietEdge, 4.0f, 1.0f);
+            ctx.dl->AddRectFilled (faceTl, faceBr, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16), ctx.s (rounding));
+        if (! on) insetOutline (ctx, faceTl, faceBr, 0.5f, kQuietEdge, rounding, 1.0f);
         const float padX = ctx.s (4.0f), padY = ctx.s (3.0f);
         shapeGlyph (ctx, { faceTl.x + padX, faceTl.y + padY }, { faceBr.x - padX, faceBr.y - padY }, shape, high,
                     on ? kDarkInk : kQuietInk);
@@ -787,7 +797,7 @@ void EqSection::drawFilters (StripContext& strip)
             dw::ValueEntryStyle entryStyle;
             entryStyle.fontSize = kValueTextSize;
             entryStyle.minFit = kValueTextMinFit;
-            if (! enabled) entryStyle.colour = kQuietInk;
+            if (! enabled) entryStyle.colour = imgui::lightAppearance() ? ctx.theme->textDim : kQuietInk;
             const std::string entryId = id + ".value";
             const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), { tl.x, br.y - readout }, br, knob,
                                                text.c_str(), codec (parseFrequency, limits), entryStyle);
@@ -806,10 +816,12 @@ void EqSection::drawFilters (StripContext& strip)
             const float half = std::min ((br.y - tl.y) * 0.5f, ctx.s (7.0f));
             const float middle = (tl.y + br.y) * 0.5f;
             const ImVec2 pillTl { tl.x + ctx.s (2.0f), middle - half }, pillBr { br.x - ctx.s (2.0f), middle + half };
+            const float rounding = strip.frame.model.compact() ? kCompactButtonRounding : half / ctx.scale;
             pill (ctx, pillTl, pillBr, enabled ? ctx.theme->lampOn : kQuietFill, enabled ? 0 : kQuietEdge,
-                  enabled ? kDarkInk : kQuietInk, high ? "LP" : "HP", ctx.s (9.5f));
+                  enabled ? kDarkInk : kQuietInk, high ? "LP" : "HP", ctx.s (9.5f), rounding);
             if (hovered)
-                ctx.dl->AddRectFilled (pillTl, pillBr, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16), half);
+                ctx.dl->AddRectFilled (pillTl, pillBr, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16),
+                                       ctx.s (rounding));
             if (live && clicked) send (strip, high ? Kind::lpfEnabled : Kind::hpfEnabled, 0, enabled ? 0.0f : 1.0f);
             strip.note (control + ".enabled", toggle);
         }
@@ -820,14 +832,18 @@ void EqSection::drawFilters (StripContext& strip)
 
 void EqSection::openMenu (StripContext& strip)
 {
-    auto& session = strip.frame.session;
-    auto& controller = strip.frame.controller;
-    const int track = strip.track;
+    strip.showMenu (menu (strip.frame.session, strip.frame.controller, strip.frame.services, strip.track,
+                          strip.frame.model.compact() && ! strip.layout.eqBandArea.isEmpty()));
+}
+
+dusk::MenuModel EqSection::menu (const Session& session, ConsoleController& controller,
+                                 const StripServices& services, int track, bool bandChoice)
+{
     const auto& source = session.track (track).strip;
 
     menus::EqMenuState state;
     state.mode = source.eqMode();
-    state.bandChoice = strip.frame.model.compact() && ! strip.layout.eqBandArea.isEmpty();
+    state.bandChoice = bandChoice;
     state.band = band;
 
     menus::EqMenuActions actions;
@@ -843,14 +859,13 @@ void EqSection::openMenu (StripContext& strip)
     {
         controller.submit (Command::setParameterOf ({ Kind::eqReset, track, 0 }, 1.0f));
     };
-    const auto& services = strip.frame.services;
     if (services.toggleEditor)
         actions.editor = [toggle = services.toggleEditor, isOpen = services.editorOpen, track]
         {
             const EditorRef editor { EditorKind::channelEq, track };
             if (! isOpen || ! isOpen (editor)) toggle (editor);
         };
-    strip.showMenu (menus::eqMenu (state, actions));
+    return menus::eqMenu (state, actions);
 }
 
 void EqSection::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel&, int track) const

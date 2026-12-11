@@ -1,6 +1,5 @@
 #include "BounceDialog.h"
 #include "AppConfig.h"
-#include "../engine/AudioEngine.h"
 #include "../session/Session.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "NativeEditorEmbedScale.h"
@@ -40,10 +39,8 @@ BounceDialog::BounceDialog (AudioEngine& e,
                               int bitDepth,
                               bool realtime,
                               std::function<void()> beforeRender)
-    : engine (e), session (s), outputFile (f.u8string()),
-      renderMode (mode), renderFormat (format), mp3Bitrate (mp3BitrateKbps),
-      renderSampleRate (sampleRate), wavBitDepth (bitDepth),
-      renderRealtime (realtime),
+    : outputFile (f.u8string()),
+      renderMode (mode),
       progressBar (progressValue)
 {
     titleLabel.setJustificationType (juce::Justification::centredLeft);
@@ -54,7 +51,7 @@ BounceDialog::BounceDialog (AudioEngine& e,
                           : juce::String (renderMode == BounceEngine::Mode::Stems
                                             ? "Bouncing stems"
                                             : "Bouncing master mix")
-                              + (renderRealtime ? " (realtime)..." : "..."),
+                              + (realtime ? " (realtime)..." : "..."),
                          juce::dontSendNotification);
     addAndMakeVisible (titleLabel);
 
@@ -77,11 +74,11 @@ BounceDialog::BounceDialog (AudioEngine& e,
     // the warning row off isVisible().
     hwWarnLabel.setVisible (false);
     juce::String warn;
-    if (! renderRealtime
+    if (! realtime
         && renderMode != BounceEngine::Mode::MasteringChain
-        && BounceEngine::anyHardwareInsertActive (session))
+        && BounceEngine::anyHardwareInsertActive (s))
         warn = "Hardware inserts are bypassed in an offline render and will print dry.";
-    else if (renderMode == BounceEngine::Mode::Stems && session.anyTrackSoloed())
+    else if (renderMode == BounceEngine::Mode::Stems && s.anyTrackSoloed())
         warn = "Solo is active - unsoloed tracks will print silent stems.";
     if (warn.isNotEmpty())
     {
@@ -115,7 +112,7 @@ BounceDialog::BounceDialog (AudioEngine& e,
     // showed Close over Cancel for the whole render.
     addChildComponent (closeButton);
 
-    bounceEngine = std::make_unique<BounceEngine> (engine, session, appconfig::getOfflineRenderQuality());
+    bounceEngine = std::make_unique<BounceEngine> (e, s, appconfig::getOfflineRenderQuality());
     bounceEngine->onAccepted = std::move (beforeRender);
 
     // BounceEngine fires its callbacks on the worker thread. We don't touch
@@ -123,9 +120,11 @@ BounceDialog::BounceDialog (AudioEngine& e,
     // atomics and updates the bar / status. This dodges all the lifetime
     // complexity of marshalling callbacks back to a Component that might be
     // closing.
-    if (! bounceEngine->start (outputFile, renderSampleRate, 1024, 5.0,
-                                renderMode, renderFormat, mp3Bitrate, wavBitDepth,
-                                renderRealtime))
+    const bool started = renderMode == BounceEngine::Mode::MasteringChain
+        ? bounceEngine->startMasterExport (f, sampleRate, 1024, 5.0, format, mp3BitrateKbps, bitDepth)
+        : bounceEngine->start (outputFile, sampleRate, 1024, 5.0,
+                               renderMode, format, mp3BitrateKbps, bitDepth, realtime);
+    if (! started)
     {
         finished = true;
         succeeded = false;

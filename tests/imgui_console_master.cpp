@@ -615,9 +615,8 @@ TEST_CASE ("Native master strip: M, MONO/STEREO, the automation mode and fader l
     SECTION ("the automation mode picks a mode")
     {
         rig.click (rig.centreOf ("automation"));
-        REQUIRE (rig.menus.size() == 1);
-        CHECK (rig.menus.front().menu.find (1)->ticked);
-        CHECK (rig.menus.front().menu.trigger (3));
+        CHECK (rig.menus.empty());
+        rig.click (rig.centreOf ("automation.Write"));
         CHECK (rig.master().automationMode.load() == (int) AutomationMode::Write);
     }
     SECTION ("the fader's right-click is its MIDI learn")

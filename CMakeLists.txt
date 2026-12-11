@@ -768,6 +768,16 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     message(STATUS "Using DAF from: ${DUSKSTUDIO_DAF_SOURCE_DIR}")
     message(STATUS "Using DAF widgets from: ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}")
 
+    # Window::setHostCover dims a built-in unit's editor under the shell's menus.
+    # A DAF that predates it builds editors that stay undimmed there.
+    file(STRINGS "${DUSKSTUDIO_DAF_SOURCE_DIR}/dgl/Window.hpp" _duskDafHostCover REGEX "setHostCover")
+    if(_duskDafHostCover)
+        set(DUSKSTUDIO_DAF_HOST_COVER ON)
+    else()
+        set(DUSKSTUDIO_DAF_HOST_COVER OFF)
+    endif()
+    message(STATUS "DAF host cover for built-in editors: ${DUSKSTUDIO_DAF_HOST_COVER}")
+
     include(cmake/NativeWaylandCapabilities.cmake)
     duskstudio_check_shared_wayland(DUSKSTUDIO_HAS_SHARED_WAYLAND)
     if(DUSKSTUDIO_HAS_SHARED_WAYLAND)
@@ -796,6 +806,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/SharedWaylandApplication.cpp
         src/ui/imgui/DuskTheme.cpp
         src/ui/imgui/DuskPanelWindow.cpp
+        src/ui/imgui/PanelCover.cpp
         src/ui/a11y/AccessibilityFixture.cpp
         src/ui/imgui/PanelText.cpp
         src/ui/imgui/PanelFontFallback.cpp
@@ -830,6 +841,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
             src/foundation/MessageThread.cpp
             src/ui/DimOverlay.cpp
             src/ui/imgui/DafEditorHost.cpp
+            src/ui/imgui/PanelCover.cpp
             src/ui/PlatformWindowing_Linux.cpp)
         target_compile_definitions(dusk-native-wayland-probe PRIVATE
             DUSKSTUDIO_JUCE_HAS_WAYLAND=1
@@ -1071,6 +1083,7 @@ target_sources(DuskStudio PRIVATE
     src/dsp/AuxLaneStrip.cpp
     src/dsp/BusStrip.cpp
     src/dsp/BusToneEq.cpp
+    src/dsp/StripGate.cpp
     src/dsp/BrickwallLimiter.cpp
     src/dsp/ChannelStrip.cpp
     src/dsp/CompStageAlign.cpp
@@ -2075,7 +2088,9 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
                 dgl-opengl3-definitions
                 dgl-system-libs-definitions
                 dgl-system-libs)
-            target_compile_definitions("${target}" PRIVATE DUSKSTUDIO_DAF_UNIT_EDITOR=1)
+            target_compile_definitions("${target}" PRIVATE
+                DUSKSTUDIO_DAF_UNIT_EDITOR=1
+                $<$<BOOL:${DUSKSTUDIO_DAF_HOST_COVER}>:DUSKSTUDIO_DAF_HOST_COVER=1>)
         endfunction()
 
         # A plug-in's version is its own CMake project's, and its editor shows it.

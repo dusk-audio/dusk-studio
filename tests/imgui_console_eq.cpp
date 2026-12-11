@@ -5,6 +5,7 @@
 #include "foundation/MenuModel.h"
 #include "session/Session.h"
 #include "ui/console/ChannelStripView.h"
+#include "ui/console/ConsoleAccessibility.h"
 #include "ui/console/ConsoleController.h"
 #include "ui/console/ConsoleMenus.h"
 #include "ui/console/ConsoleModel.h"
@@ -437,28 +438,74 @@ TEST_CASE ("Native EQ section: the header's right click opens the EQ menu, and i
     }
 }
 
-TEST_CASE ("Native EQ section: the graph button shows the graph, or under the timeline expands the controls",
+TEST_CASE ("Native EQ section: the graph starts hidden, the graph button shows it, or under the timeline expands the controls",
            "[console][imgui][eq]")
 {
     EqRig rig;
     rig.frame();
+    CHECK_FALSE (rig.eq->graphShown());
+    CHECK (rig.layout().eqGraph.isEmpty());
+    CHECK (rig.layout().eqPanelShown);
+    rig.click ("eq.graph");
+    CHECK (rig.eq->graphShown());
     CHECK_FALSE (rig.layout().eqGraph.isEmpty());
     rig.click ("eq.graph");
     CHECK_FALSE (rig.eq->graphShown());
     CHECK (rig.layout().eqGraph.isEmpty());
-    rig.click ("eq.graph");
-    CHECK (rig.eq->graphShown());
-    CHECK_FALSE (rig.layout().eqGraph.isEmpty());
 
     rig.model.userCompact = true;
     rig.frame();
     if (! rig.drawn ("eq.graph"))
         SKIP ("the strip is too short for the EQ controls under the timeline");
     CHECK_FALSE (rig.layout().eqPanelShown);
+    CHECK_FALSE (rig.layout().eqGraph.isEmpty());
     rig.click ("eq.graph");
     CHECK (rig.eq->controlsExpanded());
     CHECK (rig.layout().eqPanelShown);
-    CHECK (rig.eq->graphShown());
+    CHECK_FALSE (rig.eq->graphShown());
+}
+
+TEST_CASE ("Console accessibility opens the channel EQ editor, graph and menu", "[a11y][console][imgui][eq]")
+{
+    namespace a11y = duskstudio::a11y;
+    EqRig rig;
+    ShellServices shell;
+    shell.showMenu = [&rig] (dusk::MenuModel menu, float, float) { rig.menus.push_back (std::move (menu)); };
+    ConsoleAccessibility tree (*rig.session, rig.model, *rig.controller, rig.services, shell);
+    tree.setChannelEqActions (
+        [&rig] (int track)
+        {
+            CHECK (track == kTrack);
+            rig.eq->toggleGraph (rig.model.userCompact);
+            return true;
+        },
+        [&rig] (int track)
+        {
+            CHECK (track == kTrack);
+            return rig.eq->menu (*rig.session, *rig.controller, rig.services, track,
+                                 rig.model.compact() && ! rig.layout().eqBandArea.isEmpty());
+        });
+    const auto act = [&tree] (const std::string& control, a11y::Action action)
+    {
+        return tree.perform (kPrefix + control, tree.semantics().generation(), action, 0.0, {});
+    };
+    REQUIRE (rig.layout().eqGraph.isEmpty());
+    REQUIRE (act ("eq.graph", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK_FALSE (rig.layout().eqGraph.isEmpty());
+    REQUIRE (act ("eq.graph", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.layout().eqGraph.isEmpty());
+
+    REQUIRE (act ("eq", a11y::Action::showMenu) == a11y::ActionResult::done);
+    REQUIRE (rig.menus.size() == 1);
+    const auto& menu = rig.menus.front();
+    for (const char* label : { "Clean - Multi-Q 2", "Brown - E-series, classic", "Black - G-series, modern",
+                               "Reset EQ", "Open editor..." })
+        CHECK (menu.findText (label) != nullptr);
+    REQUIRE (rig.menus.front().trigger (menus::kEqDigital));
+    CHECK (rig.session->track (kTrack).strip.eqMode() == ChannelStripParams::EqMode::Digital);
+
+    REQUIRE (act ("eq.editor", a11y::Action::press) == a11y::ActionResult::done);
+    CHECK (rig.editors == std::vector<EditorRef> { { EditorKind::channelEq, kTrack } });
 }
 
 TEST_CASE ("Native EQ section: compact mode shows the band its heading or the menu picks",

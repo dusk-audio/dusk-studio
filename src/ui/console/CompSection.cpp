@@ -24,26 +24,10 @@ namespace dw = DuskWidgets;
 using Kind = Parameter::Kind;
 constexpr auto kRelaxed = std::memory_order_relaxed;
 
-constexpr std::uint32_t kCompGold = 0xffd09060;
-constexpr std::uint32_t kHfRed = 0xffc44444;
-constexpr std::uint32_t kGrCaption = 0xff909098;
-// JUCE's fitted text narrows a line to this before it shrinks it.
-constexpr float kDefaultSquash = 0.7f;
-
 ImU32 rgba (std::uint32_t argb, float alpha = 1.0f)
 {
     const auto a = static_cast<int> (std::lround (static_cast<float> (argb >> 24) * std::clamp (alpha, 0.0f, 1.0f)));
     return IM_COL32 ((argb >> 16) & 255, (argb >> 8) & 255, argb & 255, a);
-}
-
-// The colour at `brightness` times its HSB brightness, which scales each channel.
-ImU32 dimmed (std::uint32_t argb, float brightness)
-{
-    const auto channel = [brightness] (std::uint32_t v)
-    {
-        return static_cast<int> (std::lround (static_cast<float> (v & 255) * brightness));
-    };
-    return IM_COL32 (channel (argb >> 16), channel (argb >> 8), channel (argb), static_cast<int> (argb >> 24));
 }
 
 // Recolours what was drawn since `first` from `from` to `to` along one axis. Each
@@ -177,149 +161,21 @@ Pen penFor (Strip& strip)
              strip.frame.scale };
 }
 
-void screw (const Pen& pen, float x, float y)
+// The module rim round every face, whatever its mode, and on a full face the rule
+// under its header.
+void paintFrame (const Pen& pen, const Box& panel, bool compact)
 {
-    pen.disc (x, y, 2.0f, rgba (0xff484c45));
-    pen.disc (x, y, 1.5f, rgba (0xffa6aaa1));
-    pen.line (x - 0.9f, y + 0.9f, x + 0.9f, y - 0.9f, rgba (0xff4e514a), 0.7f);
-}
-
-void paintCoat (const Pen& pen, const Box& panel, CompressorFace face, bool compact)
-{
-    const auto colours = compFaceColours (face);
-    pen.gradient (panel, true, rgba (colours.top), rgba (colours.bottom), 2.0f);
-
-    if (! compact && (face == CompressorFace::opto || face == CompressorFace::fet))
-    {
-        const int step = face == CompressorFace::opto ? 2 : 4;
-        const int first = static_cast<int> (panel.y) + step;
-        const int count = std::max (0, (static_cast<int> (panel.bottom()) - first + step - 1) / step);
-        // One reservation for every line: a face draws about a hundred on each strip.
-        auto* dl = pen.dl();
-        dl->PrimReserve (count * 6, count * 4);
-        for (int i = 0, y = first; i < count; ++i, y += step)
-            dl->PrimRect (pen.tl ({ panel.x + 2.0f, static_cast<float> (y), panel.w - 4.0f, 1.0f }),
-                          pen.br ({ panel.x + 2.0f, static_cast<float> (y), panel.w - 4.0f, 1.0f }),
-                          rgba (y % (step * 2) == 0 ? 0x13ffffff : 0x14000000));
-    }
-
-    if (face == CompressorFace::vca)
-    {
-        const float sideWidth = compact ? 3.0f : 5.0f;
-        for (const float side : { panel.x, panel.right() - sideWidth })
-        {
-            pen.gradient ({ side, panel.y, sideWidth, panel.h }, false, rgba (0xffb17a47), rgba (0xff593923));
-            pen.fill ({ side + sideWidth * 0.38f, panel.y + 1.0f, 0.7f, panel.h - 2.0f }, rgba (0xff774a2d));
-        }
-        const float railWidth = panel.w - 2.0f * sideWidth;
-        pen.fill ({ panel.x + sideWidth, panel.y + 0.5f, railWidth, 1.2f }, rgba (0xffc2c3b7));
-        pen.fill ({ panel.x + sideWidth, panel.bottom() - 1.7f, railWidth, 1.2f }, rgba (0xffc2c3b7));
-    }
-    else
-    {
-        pen.stroke (panel, rgba (colours.rim), 2.0f, 0.9f);
-    }
-
+    const auto& palette = imgui::consolePalette();
+    pen.stroke (panel, palette.moduleRim, kCompactButtonRounding, 0.8f);
     if (compact) return;
     const auto inset = panel.reduced (6.0f, 0.0f);
-    pen.fill ({ inset.x, std::floor (panel.y) + 17.0f, inset.w, 1.0f },
-              rgba (face == CompressorFace::opto ? 0xff81857c : 0xff696d61));
-    if (face == CompressorFace::opto)
-    {
-        for (const float x : { inset.x, inset.right() })
-        {
-            screw (pen, x, panel.y + 24.0f);
-            screw (pen, x, panel.bottom() - 6.0f);
-        }
-    }
-    else if (face == CompressorFace::bus)
-    {
-        pen.stroke (panel.reduced (3.0f), rgba (0xffabb3a4, 0.55f), 1.5f, 0.8f);
-    }
+    pen.fill ({ inset.x, std::floor (panel.y) + 17.0f, inset.w, 1.0f }, palette.moduleRule);
 }
 
-void paintNeedleMeter (const Pen& pen, const Box& bezel, CompressorFace face, bool bypassed, int needleStep)
+// The VCA face's two lamps, side by side in its footer row.
+void paintJewels (const Pen& pen, const Box& footer, std::optional<bool> above)
 {
-    if (bezel.w < 26.0f || bezel.h < 20.0f) return;
-    const auto colours = compFaceColours (face);
-    const auto glass = bezel.reduced (2.5f);
-    const ImVec2 pivot { glass.centreX(), glass.bottom() - 3.2f };
-    const float halfSweep = compressorNeedleHalfSweep (face) * 0.01745329252f;
-    const float spread = glass.w * 0.39f / std::sin (halfSweep);
-    const float height = std::max (1.0f, glass.h - 15.0f);
-    const auto point = [pivot, spread, height, halfSweep] (float fraction, float radius)
-    {
-        const float angle = (2.0f * fraction - 1.0f) * halfSweep;
-        return ImVec2 { pivot.x + std::sin (angle) * spread * radius, pivot.y - std::cos (angle) * height * radius };
-    };
-
-    // Everything but the needle is the same frame after frame for a face of one size:
-    // recorded once and copied after that.
-    static std::array<dw::GeometryStamp, 16> stamps;
-    static std::size_t next = 0;
-    const auto origin = pen.at (bezel.x, bezel.y);
-    const auto key = dw::GeometryStamp::keyOf ({ static_cast<float> (face), bypassed ? 1.0f : 0.0f, bezel.w, bezel.h,
-                                                 pen.scale });
-    auto* stamp = &stamps[next];
-    for (auto& candidate : stamps)
-        if (candidate.holds (pen.ctx, origin, key)) stamp = &candidate;
-    if (! stamp->holds (pen.ctx, origin, key)) next = (next + 1) % stamps.size();
-    stamp->draw (pen.ctx, origin, key, [&] (dw::Context& recording, ImVec2 at)
-    {
-        const Pen plate { recording, { at.x - bezel.x * pen.scale, at.y - bezel.y * pen.scale }, pen.scale };
-        plate.fill (bezel, rgba (0xff151713), 2.0f);
-        plate.stroke (bezel.reduced (0.5f), rgba (face == CompressorFace::opto ? 0xff56564d : 0xff717467), 1.8f, 0.9f);
-
-        const float light = bypassed ? 0.82f : 1.0f;
-        plate.gradient (glass, true, dimmed (colours.glassTop, light), dimmed (colours.glassBottom, light), 1.0f);
-        plate.stroke (glass.reduced (0.45f), rgba (0x45473622), 0.8f, 0.7f);
-
-        const ImU32 scaleColour = rgba (colours.scale);
-        auto previous = point (0.0f, 1.0f);
-        for (int i = 1; i <= 20; ++i)
-        {
-            const auto p = point (static_cast<float> (i) / 20.0f, 1.0f);
-            plate.line (previous.x, previous.y, p.x, p.y, scaleColour, 0.7f);
-            previous = p;
-        }
-
-        const float tickFont = std::clamp (glass.w * 0.085f, 5.0f, 7.0f);
-        const auto tick = [&] (float db, const char* caption)
-        {
-            const auto p = point (compressorNeedlePosition (face, db), 1.0f);
-            const float length = caption != nullptr ? 3.1f : 1.7f;
-            plate.line (p.x, p.y, p.x, p.y - length, scaleColour, 0.7f);
-            if (caption != nullptr)
-                plate.text (plate.ctx.fonts->pillBold, tickFont, { p.x - 5.5f, p.y - 10.0f, 11.0f, 7.0f }, scaleColour,
-                            caption, kDefaultSquash);
-        };
-        if (face == CompressorFace::bus)
-        {
-            tick (0, "0"); tick (4, "4"); tick (8, "8"); tick (12, "12"); tick (16, "16"); tick (20, "20");
-        }
-        else if (face == CompressorFace::vca)
-        {
-            tick (-40, "-40"); tick (-30, nullptr); tick (-20, "-20"); tick (-10, nullptr);
-            tick (0, "0"); tick (10, nullptr); tick (20, "+20");
-        }
-        else
-        {
-            tick (-20, "-20"); tick (-10, nullptr); tick (-5, "-5"); tick (-3, nullptr);
-            tick (0, "0"); tick (1, nullptr); tick (3, "+3");
-        }
-
-        plate.text (plate.ctx.fonts->pillBold, 7.0f, { glass.x, pivot.y - 9.5f, glass.w, 7.0f },
-                    rgba (colours.scale, 0.82f), "GR", kDefaultSquash);
-    });
-
-    const auto needle = point (static_cast<float> (needleStep) / kCompNeedleSteps, 0.93f);
-    pen.line (pivot.x, pivot.y, needle.x, needle.y, rgba (colours.needle), 1.1f);
-    pen.disc (pivot.x, pivot.y, 1.3f, rgba (colours.needle));
-}
-
-void paintJewels (const Pen& pen, const Box& plate, const Box& meter, const Box& footer, std::optional<bool> above)
-{
-    const auto ink = rgba (compFaceColours (CompressorFace::vca).ink);
+    const auto ink = imgui::consolePalette().moduleInk;
     const auto jewel = [&] (Box cell, const char* mark, bool active, std::uint32_t on, std::uint32_t off)
     {
         cell = cell.withSizeKeepingCentre (cell.w, 18.0f);
@@ -329,46 +185,48 @@ void paintJewels (const Pen& pen, const Box& plate, const Box& meter, const Box&
         pen.disc (cx, cy, 2.85f, rgba (active ? on : off));
         if (active) pen.disc (cx - 0.6f, cy - 0.7f, 2.85f - 1.6f, rgba (0x8afff2cf));
     };
-    const Box row { plate.x + 5.0f, meter.y, plate.w - 10.0f, meter.h };
-    Box below { row.x, row.y, std::floor (meter.x) - 2.0f - row.x, row.h };
-    Box over { std::ceil (meter.right()) + 2.0f, row.y, 0.0f, row.h };
-    over.w = row.right() - over.x;
-    if (std::min (below.w, over.w) < 17.0f)
-    {
-        over = footer;
-        below = over.removeFromLeft (std::floor (over.w / 2.0f));
-    }
+    auto over = footer;
+    const auto below = over.removeFromLeft (std::floor (over.w / 2.0f));
     jewel (below, "BELOW", above == false, 0xffffd159, 0xff615132);
     jewel (over, "ABOVE", above == true, 0xffff5941, 0xff5b322b);
 }
 
-void paintDigitalMeter (const Pen& pen, const Box& meter, bool bypassed, int tenths)
+// The gain reduction ladder, under the controls: a row of lamps, each
+// under its mark in dB, lighting from the right as the reduction grows. A lamp
+// between two marks glows in proportion. A narrow face carries fewer lamps.
+void paintReductionLadder (const Pen& pen, const Box& row, bool bypassed, int tenths)
 {
-    if (meter.w < 14.0f || meter.h < 10.0f) return;
-    pen.fill (meter, rgba (0xff1a201a), 1.6f);
-    pen.stroke (meter, rgba (0xff6a7567), 1.6f, 0.7f);
+    static constexpr int kWide[] { 20, 17, 14, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 };
+    static constexpr int kNarrow[] { 20, 14, 10, 8, 6, 5, 4, 3, 2, 1 };
+    static constexpr int kTight[] { 20, 14, 10, 8, 6, 3, 1 };
+    static constexpr int kWideCount = 14, kNarrowCount = 10, kTightCount = 7;
+    static constexpr float kMarkHeight = 8.0f;
+    if (row.w < 56.0f || row.h < kMarkHeight + 6.0f) return;
 
-    const int amount = bypassed ? 0 : tenths;
-    auto inside = meter.reduced (2.0f, 2.0f);
-    auto digits = inside.removeFromTop (inside.h - 3.0f);
-    const auto colour = rgba (bypassed ? 0xffa5ada2 : 0xfff6f3e5);
+    const auto& theme = *pen.ctx.theme;
     auto* font = pen.ctx.fonts->pillBold;
-    if (digits.w >= 38.0f)
-        pen.text (font, 8.0f, digits.removeFromLeft (12.0f), colour, "GR", kDefaultSquash, dw::Align::left);
-    char reading[24];
-    std::snprintf (reading, sizeof (reading), "%.1f dB", static_cast<double> (amount) / 10.0);
-    pen.text (font, 8.0f, digits, colour, reading, digits.w < 25.0f ? 0.6f : kDefaultSquash, dw::Align::right);
-
-    static constexpr int kSegments = 6;
-    const float width = inside.w / static_cast<float> (kSegments);
-    const float progress = std::min (1.0f, static_cast<float> (amount) / 200.0f);
-    for (int segment = 0; segment < kSegments; ++segment)
+    const bool wide = row.w >= 10.0f * static_cast<float> (kWideCount);
+    const bool narrow = row.w < 70.0f;
+    const int* marks = wide ? kWide : narrow ? kTight : kNarrow;
+    const int count = wide ? kWideCount : narrow ? kTightCount : kNarrowCount;
+    const float cell = row.w / static_cast<float> (count);
+    const float reduction = bypassed ? 0.0f : static_cast<float> (tenths) / 10.0f;
+    const float cy = row.y + kMarkHeight + (row.h - kMarkHeight) * 0.5f;
+    for (int i = 0; i < count; ++i)
     {
-        const auto part = inside.removeFromLeft (width);
-        const Box cap { part.x, part.y, width - 0.7f, part.h };
-        pen.fill (cap, rgba (0xff4c554a));
-        const float lit = std::clamp (progress * kSegments - static_cast<float> (segment), 0.0f, 1.0f);
-        if (lit > 0.0f) pen.fill ({ cap.x, cap.y, cap.w * lit, cap.h }, rgba (0xffefc574));
+        const int mark = marks[i];
+        const int below = i + 1 < count ? marks[i + 1] : 0;
+        const float cx = row.x + (static_cast<float> (i) + 0.5f) * cell;
+        char text[8];
+        std::snprintf (text, sizeof (text), "%d", mark);
+        pen.text (font, 7.5f, { cx - cell * 0.5f + 1.5f, row.y, cell - 3.0f, kMarkHeight }, imgui::consolePalette().moduleInk, text, 0.6f);
+
+        pen.disc (cx, cy, 4.0f, theme.ledRing);
+        pen.disc (cx, cy, 3.1f, rgba (0xff3b4042));
+        const float glow = std::clamp ((reduction - static_cast<float> (below)) / static_cast<float> (mark - below),
+                                       0.0f, 1.0f);
+        const ImU32 lit = mark <= 6 ? theme.meterLow : mark <= 10 ? theme.meterMid : theme.meterHigh;
+        if (glow > 0.0f) pen.disc (cx, cy, 3.1f, dw::withAlpha (lit, glow));
     }
 }
 
@@ -398,11 +256,10 @@ struct Face
     bool channel = false;
 
     bool bypassed = true;
-    int grTenths = 0, needleStep = 0;
-    float columnGrDb = 0.0f;
+    int grTenths = 0;
     std::optional<bool> vcaAbove;
 
-    Rect pill, area, header, meter, keyArea;
+    Rect pill, area, header, keyArea;
     int labelX = 0; // the strip's headerLabelX
     int keySource = ChannelStripParams::kNoKeySource;
     bool keyListen = false;
@@ -414,9 +271,6 @@ struct Face
     const char* ratioCaption = "RAT";
     const Rect* limit = nullptr;
     float captionSize = 8.5f;
-    // The Opto face's PEAK REDUCTION caption on two lines, and how far it narrows.
-    bool wraps = false;
-    float wrapSquash = 1.0f;
 
     bool showsKey() const noexcept { return keySource != ChannelStripParams::kNoKeySource || keyListen; }
     // Channel and bus compressors take a sidechain; the master's does not.
@@ -463,26 +317,98 @@ void drawKeyBadge (Strip& strip, const Face& face, const Box& badge)
                              static_cast<int> (std::lround (badge.w)), static_cast<int> (std::lround (badge.h)) });
 }
 
-// The header's two halves: the status light, which switches the compressor in or
-// out, and the label, which opens its editor. A frame of its own only as the
-// compact pill.
+// A channel header's COMP label and mode dropdown, one group centred on the strip.
+// Where both do not fit, the dropdown keeps its arrow and gives up the mode's name.
+struct ModeHeader
+{
+    Box label, mode;
+    bool named = true;
+};
+
+ModeHeader layoutModeHeader (const Pen& pen, ImFont* font, const Box& space, float left, float centre, float labelSize)
+{
+    static constexpr float kModeSize = 8.5f;
+    static constexpr float kArrow = 9.0f;
+    // The name goes before it is squeezed further than this.
+    static constexpr float kNamedFloor = 0.85f;
+    const auto width = [&pen, font] (const char* text, float size)
+    {
+        return font != nullptr ? font->CalcTextSizeA (pen.s (size), FLT_MAX, 0.0f, text).x / pen.scale : 0.0f;
+    };
+    const float room = std::max (0.0f, space.right() - left);
+    const float labelWidth = width ("COMP", labelSize);
+    ModeHeader out;
+    // The widest name, so the dropdown keeps its width from mode to mode.
+    float gap = 4.0f;
+    float modeWidth = 4.0f + width ("OPTO", kModeSize) + kArrow;
+    out.named = (labelWidth + gap + modeWidth) * kNamedFloor <= room;
+    if (! out.named)
+    {
+        gap = 3.0f;
+        modeWidth = kArrow + 2.0f;
+    }
+    const float need = labelWidth + gap + modeWidth;
+    const float fit = need > 0.0f ? std::min (1.0f, room / need) : 1.0f;
+    const float total = need * fit;
+    const float start = std::clamp (centre - total * 0.5f, left, std::max (left, left + room - total));
+    const float modeHeight = std::clamp (space.h - 4.0f, 1.0f, 12.0f);
+    out.label = { start, space.y, labelWidth * fit, space.h };
+    out.mode = { start + (labelWidth + gap) * fit, space.y + (space.h - modeHeight) * 0.5f, modeWidth * fit, modeHeight };
+    return out;
+}
+
+// The mode dropdown: a click lists Opto, FET and VCA.
+template <typename Strip>
+void drawModeDropdown (Strip& strip, const Face& face, const ModeHeader& header, const Box& hit)
+{
+    auto& ctx = strip.ctx();
+    const auto pen = penFor (strip);
+    const auto& palette = imgui::consolePalette();
+    const bool live = strip.frame.interactive;
+    const auto clickFrom = pen.tl (hit);
+    const auto clickTo = pen.br (hit);
+    ++ctx.widgets;
+    ImGui::SetCursorScreenPos (clickFrom);
+    const bool clicked = ImGui::InvisibleButton ("##comp.mode", { clickTo.x - clickFrom.x, clickTo.y - clickFrom.y })
+                      && ImGui::IsMouseReleased (ImGuiMouseButton_Left);
+    const bool hovered = ImGui::IsItemHovered();
+    if (live && hovered && ImGui::IsMouseReleased (ImGuiMouseButton_Right))
+        strip.showMenu (compMenuFor (strip, face));
+
+    const auto& box = header.mode;
+    pen.fill (box, ctx.theme->fieldFill, 3.0f);
+    if (live && hovered) pen.fill (box, rgba (0xffffffff, ImGui::IsItemActive() ? 0.22f : 0.12f), 3.0f);
+    pen.stroke (box.reduced (0.5f), ctx.theme->pillBorder, 3.0f, 1.0f);
+    const float arrowSpace = header.named ? std::min (9.0f, box.w * 0.3f) : box.w;
+    const float tipX = box.right() - arrowSpace * 0.5f - (header.named ? 1.0f : 0.0f);
+    const float wing = std::min (2.5f, arrowSpace * 0.3f);
+    ctx.dl->AddTriangleFilled (pen.at (tipX - wing, box.centreY() - wing * 0.6f), pen.at (tipX + wing, box.centreY() - wing * 0.6f),
+                               pen.at (tipX, box.centreY() + wing * 0.8f), palette.moduleDimInk);
+    if (header.named)
+        pen.text (ctx.fonts->pillBold, 8.5f, { box.x + 3.0f, box.y, std::max (1.0f, box.w - 4.0f - arrowSpace), box.h },
+                  palette.moduleInk, compFaceTitle (face.face), 0.55f);
+    const int picked = drawStripDropdown (strip.frame, console::Strip::channel, face.index, "comp.mode", pen.tl (box),
+                                           pen.br (box), clicked, face.mode, { "OPTO", "FET", "VCA" });
+    if (picked >= 0)
+        send (strip, Kind::compMode, face.index, 0, static_cast<float> (picked));
+    strip.note ("comp.mode", { static_cast<int> (std::lround (hit.x)), static_cast<int> (std::lround (hit.y)),
+                              static_cast<int> (std::lround (hit.w)), static_cast<int> (std::lround (hit.h)) });
+}
+
+// The header: the status light, which switches the compressor in or out, and the
+// COMP label, which opens its editor. A channel's has the mode dropdown beside the
+// label. A frame of its own only as the compact pill.
 template <typename Strip>
 void drawHeader (Strip& strip, const Face& face, bool pill)
 {
     auto& ctx = strip.ctx();
     const auto pen = penFor (strip);
-    const Rect& r = pill ? face.pill : face.header;
+    const Rect r = pill ? face.pill.withHeight (kCompactCompHeaderHeight) : face.header;
     if (r.isEmpty()) return;
     const Box local (r);
     const auto bounds = local.reduced (0.75f);
     const bool live = strip.frame.interactive;
-    const auto colours = compFaceColours (face.face);
-    const bool stacked = pill && compactCompFaceHeight (r.w) > 20;
-    static constexpr float kStackedHeader = 16.0f;
-
-    if (pill) paintCoat (pen, bounds, face.face, true);
-
-    const float labelPad = stacked ? 1.5f : 3.0f;
+    const float labelPad = 3.0f;
     const float defaultIndicatorWidth = std::max (1.0f, std::round (local.w * 0.2f));
     const float indicatorWidth = face.editor == EditorKind::masterComp && ! pill
         ? std::clamp (static_cast<float> (face.labelX) - local.x - labelPad, 1.0f, defaultIndicatorWidth)
@@ -493,6 +419,27 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
     const Box indicatorArea { local.x, local.y, indicatorWidth, local.h };
     const Box editorArea { local.x + indicatorWidth, local.y, local.w - indicatorWidth - keyCut, local.h };
 
+    auto labelSpace = editorArea.reduced (labelPad, 0.0f);
+    Box badge;
+    const bool keyed = pill && face.showsKey();
+    if (keyed)
+    {
+        const auto cell = labelSpace.removeFromRight (std::min (14.0f, labelSpace.w * 0.42f));
+        badge = cell.withSizeKeepingCentre (cell.w, 10.0f);
+        labelSpace.removeFromRight (2.0f);
+    }
+
+    auto* font = ctx.fonts->pillBold;
+    const float labelSize = 10.5f;
+    const float left = std::max (labelSpace.x, static_cast<float> (face.labelX));
+    const float centre = static_cast<float> (strip.area.w) * 0.5f;
+    const bool hasModes = face.channel && labelSpace.right() - left >= 12.0f;
+    const auto group = hasModes ? layoutModeHeader (pen, font, labelSpace, left, centre, labelSize) : ModeHeader {};
+    const float modeLeft = std::max (group.label.right(), group.mode.x - 2.0f);
+    const Box modeHit { modeLeft, labelSpace.y, group.mode.right() + 2.0f - modeLeft, labelSpace.h };
+    const Box editorHit = hasModes ? Box { editorArea.x, editorArea.y, std::max (1.0f, modeHit.x - editorArea.x), editorArea.h }
+                                   : editorArea;
+
     const auto half = [&] (const char* id, const Box& area)
     {
         dw::hitArea (ctx, id, pen.tl (area), pen.br (area));
@@ -502,7 +449,7 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
         if (live && alpha > 0.0f)
         {
             ctx.dl->PushClipRect (pen.tl (area), pen.br (area), true);
-            pen.fill (bounds, rgba (0xffffffff, alpha), 4.0f);
+            pen.fill (bounds, rgba (0xffffffff, alpha), pill ? kCompactButtonRounding : 4.0f);
             ctx.dl->PopClipRect();
         }
         if (menu) strip.showMenu (compMenuFor (strip, face));
@@ -510,14 +457,12 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
     };
     if (half ("##comp.enabled", indicatorArea))
         send (strip, face.enabledKind, face.index, 0, face.enabled ? 0.0f : 1.0f);
-    if (half ("##comp.editor", editorArea) && strip.frame.services.toggleEditor)
+    if (half ("##comp.editor", editorHit) && strip.frame.services.toggleEditor)
         strip.frame.services.toggleEditor ({ face.editor, face.index });
 
-    const Box indicatorRow = stacked ? Box { indicatorArea.x, indicatorArea.y, indicatorArea.w, kStackedHeader } : indicatorArea;
-    float size = std::clamp (std::min (indicatorRow.w - 8.0f, indicatorRow.h - 6.0f), 5.0f, 9.0f);
-    if (stacked) size = std::min (size, std::max (1.0f, indicatorRow.w - 2.0f));
-    const float cx = indicatorRow.centreX() + (defaultIndicatorWidth - indicatorWidth) * 0.5f;
-    const float cy = indicatorRow.centreY();
+    const float size = std::clamp (std::min (indicatorArea.w - 8.0f, indicatorArea.h - 6.0f), 5.0f, 9.0f);
+    const float cx = indicatorArea.centreX() + (defaultIndicatorWidth - indicatorWidth) * 0.5f;
+    const float cy = indicatorArea.centreY();
     pen.disc (cx, cy, size * 0.5f + 1.0f, rgba (0xff09090b));
     if (face.enabled)
     {
@@ -531,35 +476,26 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
         ctx.dl->AddCircle (pen.at (cx, cy), pen.s (size * 0.5f - 0.5f), rgba (0xff66666e), 16, pen.s (1.0f));
     }
 
-    auto labelSpace = editorArea.reduced (labelPad, 0.0f);
-    if (stacked)
+    if (keyed) drawKeyBadge (strip, face, badge);
+
+    const ImU32 ink = imgui::consolePalette().moduleInk;
+    if (hasModes)
     {
-        labelSpace.h = kStackedHeader;
-        auto meterRow = Box { bounds.x, bounds.y + kStackedHeader, bounds.w, bounds.h - kStackedHeader }.reduced (1.25f, 0.35f);
-        paintDigitalMeter (pen, meterRow.withSizeKeepingCentre (std::min (54.0f, meterRow.w), meterRow.h), face.bypassed,
-                           face.grTenths);
+        pen.text (font, labelSize, group.label, ink, "COMP", 0.75f);
+        drawModeDropdown (strip, face, group, modeHit);
     }
-    else if (pill)
+    else
     {
-        const float meterWidth = std::clamp (bounds.w * 0.295f, 25.0f, 47.0f);
-        paintDigitalMeter (pen, labelSpace.removeFromRight (meterWidth).reduced (0.0f, 2.0f), face.bypassed, face.grTenths);
-        labelSpace.removeFromRight (3.0f);
-    }
-    if (pill && face.showsKey())
-    {
-        const auto badge = labelSpace.removeFromRight (std::min (14.0f, labelSpace.w * 0.42f));
-        drawKeyBadge (strip, face, badge.withSizeKeepingCentre (badge.w, 10.0f));
-        labelSpace.removeFromRight (2.0f);
+        headerLegend (ctx, font, pen.s (labelSize), pen.at (left, 0.0f).x, pen.at (centre, 0.0f).x,
+                      pen.at (0.0f, labelSpace.y).y, pen.at (0.0f, labelSpace.bottom()).y, pen.s (labelSpace.right() - left),
+                      ink, "COMP");
     }
 
-    const float left = std::max (labelSpace.x, static_cast<float> (face.labelX));
-    headerLegend (ctx, ctx.fonts->pillBold, pen.s (stacked && r.w < 40 ? 8.0f : 10.5f), pen.at (left, 0.0f).x,
-                  pen.at (0.0f, labelSpace.y).y, pen.at (0.0f, labelSpace.bottom()).y,
-                  pen.s (labelSpace.right() - left), rgba (colours.ink), colours.title);
-
+    const int editorLeft = r.x + static_cast<int> (indicatorWidth);
+    const int editorRight = hasModes ? static_cast<int> (std::lround (modeHit.x))
+                                     : r.right() - static_cast<int> (std::lround (keyCut));
     strip.note ("comp.enabled", Rect { r.x, r.y, static_cast<int> (indicatorWidth), r.h });
-    strip.note ("comp.editor", Rect { r.x + static_cast<int> (indicatorWidth), r.y,
-                                      r.w - static_cast<int> (indicatorWidth) - static_cast<int> (std::lround (keyCut)), r.h });
+    strip.note ("comp.editor", Rect { editorLeft, r.y, std::max (1, editorRight - editorLeft), r.h });
 }
 
 struct EntryTarget
@@ -582,37 +518,10 @@ template <typename Strip>
 void drawCaption (Strip& strip, const Face& face, const Control& control)
 {
     const auto pen = penFor (strip);
-    const auto ink = rgba (compFaceColours (face.face).ink);
+    const auto ink = imgui::consolePalette().moduleInk;
     auto* font = strip.ctx().fonts->pillBold;
     const auto label = Box (control.cell->label).reduced (1.0f, 0.0f);
-    if (control.param != CompParamId::OptoPeakReduction)
-    {
-        pen.text (font, face.captionSize, label, ink, control.caption, 0.55f);
-        return;
-    }
-    // Narrowed by the layout's own measure, so the caption and the cell agree.
-    const auto squashed = [&] (const Box& b, const char* str)
-    {
-        const auto tl = pen.tl (b), br = pen.br (b);
-        const float room = br.x - tl.x;
-        if (font == nullptr || room <= 0.0f) return;
-        const float size = pen.s (face.captionSize);
-        const float width = font->CalcTextSizeA (size, FLT_MAX, 0.0f, str).x;
-        const float squash = width > room ? std::min (face.wrapSquash, room / width) : face.wrapSquash;
-        const float centre = (tl.x + br.x) * 0.5f;
-        const int first = strip.ctx().dl->VtxBuffer.Size;
-        dw::text (strip.ctx(), font, size, { tl.x, (tl.y + br.y - size) * 0.5f }, br.x - tl.x, ink, str);
-        for (int i = first; i < strip.ctx().dl->VtxBuffer.Size; ++i)
-            strip.ctx().dl->VtxBuffer[i].pos.x = centre + (strip.ctx().dl->VtxBuffer[i].pos.x - centre) * squash;
-    };
-    if (! face.wraps)
-    {
-        squashed (label, "PEAK REDUCTION");
-        return;
-    }
-    auto lines = label;
-    squashed (lines.removeFromTop (label.h * 0.5f), "PEAK");
-    squashed (lines, "REDUCTION");
+    pen.text (font, face.captionSize, label, ink, control.caption, 0.55f);
 }
 
 template <typename Strip>
@@ -622,7 +531,6 @@ void drawControl (Strip& strip, const Face& face, const Control& control)
     auto& ctx = strip.ctx();
     const auto pen = penFor (strip);
     const bool live = strip.frame.interactive;
-    const auto colours = compFaceColours (face.face);
     drawCaption (strip, face, control);
 
     const Box cell (control.cell->knob);
@@ -633,7 +541,7 @@ void drawControl (Strip& strip, const Face& face, const Control& control)
     auto range = dw::Range (spec.hostMin, spec.hostMax);
     if (spec.integer) range = range.withInterval (1.0f);
     dw::KnobStyle style;
-    style.fill = rgba (colours.knob);
+    style.fill = imgui::consolePalette().moduleKnob;
     const std::string id = std::string ("##comp.") + control.name;
     const auto r = dw::knob (ctx, id.c_str(), pen.at (cell.centreX(), cell.y + kCompDialHeight * 0.5f),
                              pen.s (std::max (6.0f, radius)), value, range, spec.hostDefault, style);
@@ -660,7 +568,7 @@ void drawControl (Strip& strip, const Face& face, const Control& control)
     dw::ValueEntryStyle entryStyle;
     entryStyle.fontSize = 10.5f;
     entryStyle.minFit = 0.45f;
-    entryStyle.colour = rgba (colours.ink);
+    entryStyle.colour = imgui::consolePalette().moduleInk;
     const Box readout { cell.x, cell.y + kCompDialHeight, cell.w, static_cast<float> (kCompCaptionHeight) };
     const std::string entryId = id + ".value";
     const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), pen.tl (readout), pen.br (readout), value, text.c_str(),
@@ -680,8 +588,7 @@ void drawRatio (Strip& strip, const Face& face, const char* name)
     if (face.ratio == nullptr || face.ratio->knob.isEmpty()) return;
     auto& ctx = strip.ctx();
     const auto pen = penFor (strip);
-    const auto colours = compFaceColours (face.face);
-    pen.text (ctx.fonts->pillBold, face.captionSize, Box (face.ratio->label).reduced (1.0f, 0.0f), rgba (colours.ink),
+    pen.text (ctx.fonts->pillBold, face.captionSize, Box (face.ratio->label).reduced (1.0f, 0.0f), imgui::consolePalette().moduleInk,
               face.ratioCaption, 0.55f, dw::Align::left);
 
     static constexpr const char* kFet[] { "4:1", "8:1", "12:1", "20:1", "ALL" };
@@ -743,145 +650,37 @@ void drawLimit (Strip& strip, const Face& face)
     const float slotLeft = std::round (slot.x), slotRight = std::round (slot.right());
     const auto legend = [&] (const char* str, const Box& area, bool selectedSide)
     {
-        pen.text (ctx.fonts->pillBold, 8.5f, area.reduced (2.0f, 0.0f), rgba (selectedSide ? 0xff20231e : 0xff464a44), str, 0.6f);
+        pen.text (ctx.fonts->pillBold, 8.5f, area.reduced (2.0f, 0.0f), selectedSide ? imgui::consolePalette().moduleInk : imgui::consolePalette().moduleDimInk, str, 0.6f);
     };
     legend ("COMPRESS", { bounds.x, bounds.y, slotLeft - bounds.x, bounds.h }, ! limit);
     legend ("LIMIT", { slotRight, bounds.y, bounds.right() - slotRight, bounds.h }, limit);
     strip.note ("comp.limit", *face.limit);
 }
 
-// The gain reduction column beside the fader, its handle on the right. A press
-// sets the threshold where it lands and engages the compressor; a double-click
-// returns the threshold to its default on its release and leaves the compressor
-// as it was before the first press. A channel's column reads the level scale's
-// -60..0 dB whatever the mode, so the handle sits beside the fader's own tick.
 template <typename Strip>
-void drawColumn (Strip& strip, const Face& face, ColumnGesture& gesture)
-{
-    if (face.meter.isEmpty()) return;
-    auto& ctx = strip.ctx();
-    const auto pen = penFor (strip);
-    const Box meter (face.meter);
-    const bool captioned = meter.h >= 60.0f;
-    auto hit = face.meter.reduced (1);
-    if (captioned) hit.removeFromTop (10);
-    const Box b (hit);
-    const float gap = std::max (1.0f, b.w * 0.04f);
-    const float handleWidth = std::clamp (b.w * 0.38f, 10.0f, 18.0f);
-    auto bar = b;
-    const auto handle = bar.removeFromRight (handleWidth);
-    bar.removeFromRight (gap);
-    if (captioned && bar.w > 4.0f)
-    {
-        const float captionWidth = std::max (bar.w + 2.0f, 16.0f);
-        pen.text (ctx.fonts->pillBold, 8.0f, { bar.centreX() - captionWidth * 0.5f, meter.y, captionWidth, 9.0f },
-                  rgba (kGrCaption), "GR", kDefaultSquash);
-    }
-
-    pen.fill (bar, rgba (0xff141418), 2.0f);
-    pen.stroke (bar, rgba (0xff2a2a30), 2.0f, 0.6f);
-    pen.fill (bar, rgba (0xff060608), 1.5f);
-    const float grFrac = std::clamp (std::abs (face.columnGrDb) / 24.0f, 0.0f, 1.0f);
-    if (grFrac > 0.001f && bar.h > 2.0f)
-    {
-        const Box lit { bar.x + 1.0f, bar.y + 1.0f, bar.w - 2.0f, (bar.h - 2.0f) * grFrac };
-        const ImU32 top = dw::brighter (rgba (kCompGold), 0.25f), bottom = dw::brighter (rgba (kHfRed), 0.1f);
-        pen.gradient (lit, true, dw::lerpColour (top, bottom, (lit.y - bar.y) / bar.h),
-                      dw::lerpColour (top, bottom, (lit.bottom() - bar.y) / bar.h));
-    }
-    static constexpr int kSegments = 24;
-    for (int i = 1; i < kSegments; ++i)
-    {
-        const float y = bar.y + bar.h * static_cast<float> (i) / kSegments;
-        pen.fill ({ bar.x + 1.0f, y - 0.4f, bar.w - 2.0f, 0.8f }, rgba (0xff020203));
-    }
-    pen.stroke (bar, rgba (0xff2a2a30), 1.5f, 0.5f);
-
-    static constexpr comp::Domain kLevelScale { -60.0f, 0.0f };
-    const auto modeAxis = comp::thresholdAxis (face.mode);
-    const auto axis = face.channel ? kLevelScale : modeAxis;
-    const float frac = comp::valueToFrac (axis, comp::thresholdAxisValue (*face.params, face.mode));
-    const float travel = std::max (1.0f, bar.h - 4.0f);
-    const float y = bar.bottom() - 2.0f - frac * travel;
-    const bool engaged = face.enabled;
-    ctx.dl->PushClipRect (pen.tl (meter), pen.br (meter), true);
-    pen.line (bar.x - 1.0f, y, bar.right() + 1.0f, y, rgba (0xfff8c878, engaged ? 0.75f : 0.40f), 1.1f);
-    const ImVec2 base0 { handle.right(), y - 11.0f }, base1 { handle.right(), y + 11.0f }, tip { handle.x - 2.0f, y };
-    ctx.dl->AddTriangleFilled (pen.at (base0.x, base0.y + 1.0f), pen.at (tip.x + 1.0f, tip.y + 1.0f),
-                               pen.at (base1.x, base1.y + 1.0f), rgba (0xff000000, 0.45f));
-    const ImU32 handleFill = engaged ? dw::brighter (rgba (kCompGold), 0.3f) : rgba (kGrCaption);
-    ctx.dl->AddTriangleFilled (pen.at (base0.x, base0.y), pen.at (tip.x, tip.y), pen.at (base1.x, base1.y), handleFill);
-    ctx.dl->AddTriangle (pen.at (base0.x, base0.y), pen.at (tip.x, tip.y), pen.at (base1.x, base1.y), rgba (0xff0a0a0a),
-                         pen.s (1.4f));
-    ctx.dl->PopClipRect();
-
-    dw::hitArea (ctx, "##comp.threshold.handle", pen.tl (b), pen.br (b));
-    if (strip.frame.interactive)
-    {
-        const auto role = comp::roleParam (face.mode, comp::Role::Threshold);
-        const auto setAt = [&] (float pointerY)
-        {
-            const float t = std::clamp ((bar.bottom() - 2.0f - pointerY) / travel, 0.0f, 1.0f);
-            const float roleT = comp::valueToFrac (modeAxis, comp::fracToValue (axis, t));
-            const float host = comp::fracToValue (comp::hostDomain (role.id), role.reversed ? 1.0f - roleT : roleT);
-            if (std::abs (host - face.params->get (role.id)) > 1.0e-6f)
-                send (strip, face.paramKind, face.index, static_cast<int> (role.id), host);
-            else if (! face.enabled)
-                send (strip, face.enabledKind, face.index, 0, 1.0f);
-        };
-        const float pointerY = strip.frame.pointer().y - static_cast<float> (strip.area.y);
-        if (ImGui::IsItemActivated())
-            gesture.resetHeld = false;
-        if (ImGui::IsItemActive() && ImGui::IsMouseDoubleClicked (ImGuiMouseButton_Left))
-        {
-            gesture.resetHeld = true;
-            gesture.resetTarget = role.id;
-        }
-        else if (ImGui::IsItemClicked (ImGuiMouseButton_Left))
-        {
-            gesture.bypassedBeforePress = ! face.enabled;
-            setAt (pointerY);
-        }
-        else if (! gesture.resetHeld && ImGui::IsItemActive() && ImGui::IsMouseDragging (ImGuiMouseButton_Left, 0.0f))
-        {
-            setAt (pointerY);
-        }
-        if (gesture.resetHeld && ImGui::IsItemDeactivated())
-        {
-            gesture.resetHeld = false;
-            send (strip, face.resetKind, face.index, static_cast<int> (gesture.resetTarget), 1.0f);
-            if (gesture.bypassedBeforePress) send (strip, face.enabledKind, face.index, 0, 0.0f);
-        }
-        if (ImGui::IsItemHovered() && ImGui::IsMouseReleased (ImGuiMouseButton_Right))
-        {
-            if (face.channel)
-                strip.showMenu (menus::learnMenu (strip.frame.session, MidiBindingTarget::TrackCompThresh, face.index));
-            else
-                strip.menuShown = true;
-        }
-    }
-    strip.note ("gr.handle", hit);
-    strip.note ("gr", face.meter);
-}
-
-template <typename Strip>
-void drawFace (Strip& strip, const Face& face, ColumnGesture& gesture)
+void drawFace (Strip& strip, const Face& face)
 {
     const bool compact = face.area.isEmpty();
     if (compact)
     {
+        if (face.pill.isEmpty()) return;
+        const auto pen = penFor (strip);
+        const auto ladder = face.pill.reduced (kCompBarInsetX, 0)
+            .withY (face.pill.y + kCompactCompHeaderHeight).withHeight (kCompBarHeight);
+        paintFrame (pen, Box (face.pill).reduced (0.75f), true);
+        paintReductionLadder (pen, Box (ladder), face.bypassed, face.grTenths);
         drawHeader (strip, face, true);
-        if (! face.pill.isEmpty()) strip.note ("comp", face.pill);
+        strip.note ("comp", face.pill);
+        strip.note ("gr", ladder);
     }
     else
     {
         const auto pen = penFor (strip);
         const auto panel = Box (face.area).reduced (0.5f);
-        paintCoat (pen, panel, face.face, false);
-        const auto glass = Box (compMeterGlassBounds (face.area));
+        paintFrame (pen, panel, false);
         if (face.face == CompressorFace::vca)
-            paintJewels (pen, Box (face.area), glass, Box (compFooterBounds (face.area)), face.vcaAbove);
-        paintNeedleMeter (pen, glass, face.face, face.bypassed, face.needleStep);
+            paintJewels (pen, Box (compFooterBounds (face.area)), face.vcaAbove);
+        paintReductionLadder (pen, Box (compBarBounds (face.area)), face.bypassed, face.grTenths);
         drawHeader (strip, face, false);
         for (int i = 0; i < face.controlCount; ++i)
             drawControl (strip, face, face.controls[(std::size_t) i]);
@@ -890,8 +689,8 @@ void drawFace (Strip& strip, const Face& face, ColumnGesture& gesture)
         if (face.sidechain() && ! face.keyArea.isEmpty())
             drawKeyBadge (strip, face, Box (face.keyArea));
         strip.note ("comp", face.area);
+        strip.note ("gr", compBarBounds (face.area));
     }
-    drawColumn (strip, face, gesture);
 }
 
 void foldFace (imgui::StampHash& hash, const CompParams& params, int mode, bool enabled)
@@ -906,11 +705,9 @@ void foldFace (imgui::StampHash& hash, const CompParams& params, int mode, bool 
     if (mode == comp::kOptoMode) hash.add (params.get (CompParamId::OptoLimit));
 }
 
-// The needle only moves on the full face; compact mode draws the pill alone.
-void foldDisplay (imgui::StampHash& hash, bool compact, bool bypassed, int tenths, int needle, const GrColumn& column)
+void foldDisplay (imgui::StampHash& hash, bool bypassed, int tenths)
 {
-    hash.add (bypassed).add (tenths).add (static_cast<int> (std::lround (column.grDb * 4.0f)));
-    if (! compact) hash.add (needle / kCompNeedleRepaintSteps);
+    hash.add (bypassed).add (tenths);
 }
 
 int channelMode (CompressorFace face) noexcept
@@ -928,8 +725,6 @@ Face outputFace (const CompParams& params, bool enabled, const OutputDisplay& sh
     face.enabled = enabled;
     face.bypassed = shown.compBypassed;
     face.grTenths = shown.grTenths;
-    face.needleStep = shown.needleStep;
-    face.columnGrDb = shown.grColumn.grDb;
     return face;
 }
 
@@ -939,7 +734,6 @@ void outputControls (Face& face, const Layout& layout)
     face.pill = layout.compCompactPill;
     face.area = layout.compArea;
     face.header = layout.compHeader;
-    face.meter = layout.compMeter;
     face.keyArea = layout.compKey;
     face.labelX = layout.headerLabelX;
     face.controls[0] = { &layout.threshold, "threshold", CompParamId::BusThreshold, "THRESH", true };
@@ -950,14 +744,6 @@ void outputControls (Face& face, const Layout& layout)
     face.ratio = &layout.ratio;
 }
 } // namespace
-
-void CompSection::layoutInput (ChannelLayoutInput& input) const
-{
-    static const float peakReductionWidth = imgui::measuredBoldTextWidth ("PEAK REDUCTION", 9.0f);
-    static const float reductionWidth = imgui::measuredBoldTextWidth ("REDUCTION", 9.0f);
-    input.peakReductionWidth = peakReductionWidth;
-    input.reductionWidth = reductionWidth;
-}
 
 void CompSection::draw (StripContext& strip)
 {
@@ -979,27 +765,22 @@ void CompSection::draw (StripContext& strip)
     face.channel = true;
     face.bypassed = shown.compBypassed;
     face.grTenths = shown.grTenths;
-    face.needleStep = shown.needleStep;
-    face.columnGrDb = shown.grColumn.grDb;
     face.vcaAbove = shown.vcaAboveThreshold;
     face.keySource = source.compKeySource.load (kRelaxed);
     face.keyListen = source.compKeyListen.load (kRelaxed);
     face.pill = layout.compCompactPill;
     face.area = layout.compArea;
     face.header = layout.compHeader;
-    face.meter = layout.compMeter;
     face.captionSize = 9.0f;
     face.keyArea = layout.compKey;
     face.labelX = layout.headerLabelX;
-    face.wraps = layout.peakReductionWraps;
-    face.wrapSquash = layout.peakReductionScale;
 
     const bool narrow = layout.narrowCaptions;
     const auto thresh = MidiBindingTarget::TrackCompThresh;
     const auto makeup = MidiBindingTarget::TrackCompMakeup;
     if (face.mode == comp::kOptoMode)
     {
-        face.controls[0] = { &layout.compPrimary, "peakReduction", CompParamId::OptoPeakReduction, "PEAK REDUCTION", true, true, thresh };
+        face.controls[0] = { &layout.compPrimary, "peakReduction", CompParamId::OptoPeakReduction, "REDUCTION", true, true, thresh };
         face.controls[1] = { &layout.optoGain, "optoGain", CompParamId::OptoGain, "GAIN", false, true, makeup };
         face.controlCount = 2;
         face.limit = &layout.optoLimit;
@@ -1023,7 +804,7 @@ void CompSection::draw (StripContext& strip)
         face.controls[2] = { &layout.vcaOutput, "vcaOutput", CompParamId::VcaOutput, narrow ? "OUT" : "OUTPUT", false, true, makeup };
         face.controlCount = 3;
     }
-    drawFace (strip, face, columnGesture);
+    drawFace (strip, face);
 }
 
 void CompSection::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model, int track) const
@@ -1032,7 +813,7 @@ void CompSection::stamp (imgui::StampHash& hash, const Session& session, const C
     const auto& shown = model.channel (track);
     foldFace (hash, source.comp, channelMode (shown.compFace), source.compEnabled.load (kRelaxed));
     hash.add (source.compKeySource.load (kRelaxed)).add (source.compKeyListen.load (kRelaxed));
-    foldDisplay (hash, model.compact(), shown.compBypassed, shown.grTenths, shown.needleStep, shown.grColumn);
+    foldDisplay (hash, shown.compBypassed, shown.grTenths);
     if (! model.compact())
         hash.add (shown.vcaAboveThreshold.has_value()).add (shown.vcaAboveThreshold.value_or (false));
 }
@@ -1044,7 +825,7 @@ void BusCompSection::draw (BusContext& bus)
     face.keySource = strip.compKeySource.load (kRelaxed);
     face.keyListen = strip.compKeyListen.load (kRelaxed);
     outputControls (face, bus.layout);
-    drawFace (bus, face, columnGesture);
+    drawFace (bus, face);
 }
 
 void BusCompSection::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model, int bus) const
@@ -1053,7 +834,7 @@ void BusCompSection::stamp (imgui::StampHash& hash, const Session& session, cons
     const auto& shown = model.bus (bus);
     foldFace (hash, strip.comp, comp::kBusMode, strip.compEnabled.load (kRelaxed));
     hash.add (strip.compKeySource.load (kRelaxed)).add (strip.compKeyListen.load (kRelaxed));
-    foldDisplay (hash, model.compact(), shown.compBypassed, shown.grTenths, shown.needleStep, shown.grColumn);
+    foldDisplay (hash, shown.compBypassed, shown.grTenths);
 }
 
 void MasterCompSection::draw (MasterContext& master)
@@ -1066,7 +847,7 @@ void MasterCompSection::draw (MasterContext& master)
     face.editor = EditorKind::masterComp;
     face.captionSize = 10.5f;
     outputControls (face, master.layout);
-    drawFace (master, face, columnGesture);
+    drawFace (master, face);
 }
 
 void MasterCompSection::stamp (imgui::StampHash& hash, const Session& session, const ConsoleModel& model,
@@ -1075,6 +856,6 @@ void MasterCompSection::stamp (imgui::StampHash& hash, const Session& session, c
     const auto& params = session.master();
     const auto& shown = model.master();
     foldFace (hash, params.comp, comp::kBusMode, params.compEnabled.load (kRelaxed));
-    foldDisplay (hash, model.compact(), shown.compBypassed, shown.grTenths, shown.needleStep, shown.grColumn);
+    foldDisplay (hash, shown.compBypassed, shown.grTenths);
 }
 } // namespace duskstudio::console

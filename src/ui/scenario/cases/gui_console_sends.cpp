@@ -54,14 +54,25 @@ std::optional<ScenarioResult> beginSendsCase (GuiHost& host, ScenarioContext& ct
     strip.auxSendsBypassed.store (false);
     const auto size = host.mainWindowSize();
     if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    keepStage (host, ctx);
     ctx.cleanup ([&host, size, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
     {
-        drainModals (host);
         host.restoreTrackFocus (tapeTrack, focused);
-        if (host.fullScreen()) host.pressKey ("F11");
         host.resizeMainWindow (size[0], size[1]);
     });
-    keepStage (host, ctx);
+    keepFullscreenMode (host, ctx);
+    const auto typing = [&host]
+    {
+        return host.panelCapturesKeyboard ("console") || host.panelCapturesKeyboard ("aux-sends");
+    };
+    ctx.cleanupOnceSettled ([typing] { return ! typing(); }, 3000,
+                           "a send value field kept the keyboard during cleanup");
+    ctx.cleanup ([&host]
+    {
+        drainModals (host);
+        for (const auto* panel : { "console", "aux-sends" })
+            if (host.panelCapturesKeyboard (panel)) host.panelInput (panel, "escape");
+    });
     host.switchToStage (GuiHost::Stage::Mixing);
     if (! host.fullScreen()) host.pressKey ("F11");
     return std::nullopt;
@@ -86,6 +97,13 @@ std::optional<ScenarioResult> runNativeConsoleSends (GuiHost& host, ScenarioCont
    #else
     if (auto early = beginSendsCase (host, ctx)) return early;
     auto& strip = ctx.session().track (kStripIndex).strip;
+    ctx.cleanup ([&ctx, &strip]
+    {
+        ctx.note ("send 1 was " + std::to_string (strip.auxSendDb[0].load()) + " dB, field "
+                  + activePanelInputText ("console").value_or ("inactive") + ", send 2 was "
+                  + std::to_string (strip.auxSendDb[1].load()) + " dB, field "
+                  + activePanelInputText ("aux-sends").value_or ("inactive"));
+    });
     const auto timeline = std::make_shared<std::optional<bool>>();
     ctx.cleanup ([&host, timeline]
     {
@@ -118,11 +136,7 @@ std::optional<ScenarioResult> runNativeConsoleSends (GuiHost& host, ScenarioCont
             ctx.expect (closeTo (strip.auxSendDb[(size_t) send].load(), -12.0f), "the drag moved another send");
         ctx.expect (host.panelClick ("console", "track.0.aux.send1.value"), "the send has no level caption");
     } });
-    steps->push_back ({ 100, [&host, &ctx]
-    {
-        ctx.expect (host.panelType ("console", "+3 dB"), "the console took no typing");
-        ctx.expect (host.panelInput ("console", "return"), "the console took no Return");
-    } });
+    appendPanelTextCommit (host, ctx, *steps, "console", "+3 dB");
     steps->push_back ({ 0, [] {}, [&strip] { return closeTo (strip.auxSendDb[0].load(), 3.0f); },
                         "typing +3 dB did not set the send to +3 dB" });
 
@@ -181,11 +195,7 @@ std::optional<ScenarioResult> runNativeConsoleSends (GuiHost& host, ScenarioCont
     { ctx.expect (host.panelClick ("aux-sends", "send2.value"), "the panel has no aux 2 level"); },
                         [&strip] { return ! strip.auxSendTouched[1].load() && strip.auxSendDb[1].load() < -12.5f; },
                         "a drag down on the panel's send did not lower it inside one touch" });
-    steps->push_back ({ 100, [&host, &ctx]
-    {
-        ctx.expect (host.panelType ("aux-sends", "-6"), "the panel took no typing");
-        ctx.expect (host.panelInput ("aux-sends", "return"), "the panel took no Return");
-    } });
+    appendPanelTextCommit (host, ctx, *steps, "aux-sends", "-6");
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.panelInput ("aux-sends", "escape"), "the panel took no Escape"); },
                         [&strip] { return closeTo (strip.auxSendDb[1].load(), -6.0f); },

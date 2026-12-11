@@ -1,6 +1,8 @@
 #include "SessionSerializer.h"
 #include "ChannelEqMarking.h"
 #include "CompMigration.h"
+#include "MidiBindingState.h"
+#include "SessionBackups.h"
 #include "../foundation/AtomicFile.h"
 #include "../foundation/Fs.h"
 #include "../foundation/Json.h"
@@ -8,11 +10,11 @@
 #if DUSKSTUDIO_HAS_DUSK_DSP
  #include <dsp/FourKEQDSP.hpp>
 #endif
-#include <cmath>
 #include <limits>
 
 #if JUCE_LINUX || JUCE_MAC
  #include <fcntl.h>
+ #include <sys/stat.h>
  #include <unistd.h>
 #elif JUCE_WINDOWS
  #ifndef NOMINMAX
@@ -22,11 +24,13 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -61,6 +65,49 @@ using juce::String;
 
 inline std::string toStd (const String& s) { return s.toStdString(); }
 
+using Lv2ModelFields = std::array<std::string, 3>;
+
+Lv2ModelFields lv2ModelFields (const Track& track)
+{
+    return { toStd (track.nativeLv2Path), toStd (track.nativeLv2PluginId), toStd (track.nativeLv2StateBase64) };
+}
+
+Lv2ModelFields lv2ModelFields (const AuxLane& lane, std::size_t slot)
+{
+    return { toStd (lane.nativeLv2Path[slot]), toStd (lane.nativeLv2PluginId[slot]),
+             toStd (lane.nativeLv2StateBase64[slot]) };
+}
+
+Lv2ModelFields lv2ModelFields (const nlohmann::json& obj)
+{
+    return { json::getString (obj, "native_lv2_path"), json::getString (obj, "native_lv2_plugin"),
+             json::getString (obj, "native_lv2_state") };
+}
+
+void writeLv2ModelFields (JObj& obj, Lv2ModelFields fields)
+{
+    auto& [path, pluginId, state] = fields;
+    obj["native_lv2_path"] = std::move (path);
+    obj["native_lv2_plugin"] = std::move (pluginId);
+    obj["native_lv2_state"] = std::move (state);
+}
+
+void restoreLv2ModelFields (Track& track, const Lv2ModelFields& fields)
+{
+    const auto& [path, pluginId, state] = fields;
+    track.nativeLv2Path = path;
+    track.nativeLv2PluginId = pluginId;
+    track.nativeLv2StateBase64 = state;
+}
+
+void restoreLv2ModelFields (AuxLane& lane, std::size_t slot, const Lv2ModelFields& fields)
+{
+    const auto& [path, pluginId, state] = fields;
+    lane.nativeLv2Path[slot] = path;
+    lane.nativeLv2PluginId[slot] = pluginId;
+    lane.nativeLv2StateBase64[slot] = state;
+}
+
 File fileFromPath (const std::filesystem::path& path)
 {
     const auto utf8 = path.u8string();
@@ -87,7 +134,7 @@ inline std::optional<PluginDescriptor> descriptorFromObject (
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 14;
+constexpr int kFormatVersion = 15;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
@@ -125,20 +172,6 @@ inline TakeProvenance parseTakeProvenance (const nlohmann::json& parent) noexcep
 inline TakeId parseTakeId (const nlohmann::json& parent, const char* key) noexcept
 {
     return (TakeId) std::max ((std::int64_t) 0, json::getInt64 (parent, key, 0));
-}
-
-// Store a float from JSON only when it's finite, so a corrupt or hand-edited
-// session.json can't push NaN / inf into a DSP parameter - the in-memory
-// default is kept instead. Mirrors the master Pultec EQ's loadMasterFloat.
-inline void storeFiniteFloat (std::atomic<float>& dst, const nlohmann::json& src) noexcept
-{
-    // Range-check the ORIGINAL double before narrowing: casting an out-of-float-range
-    // double to float is UB, so reject non-finite / oversized values up front rather
-    // than relying on the post-cast isfinite catching an inf the narrowing produced.
-    if (! src.is_number()) return;
-    const double d = src.get<double>();
-    if (std::isfinite (d) && std::abs (d) <= (double) std::numeric_limits<float>::max())
-        dst.store ((float) d);
 }
 
 // Tape settings used to live in the master's plugin-state blob: base64 of
@@ -857,6 +890,12 @@ bool migrateSession (nlohmann::json& root, int from)
                 ++v;
                 break;
 
+            case 14:
+                // Migrated VST3 bindings can address stable parameter IDs.
+                if (root.is_object()) root["version"] = 15;
+                ++v;
+                break;
+
             default:
                 std::fprintf (stderr,
                               "[Dusk Studio/SessionSerializer] no migrator from v%d to v%d\n",
@@ -1063,11 +1102,7 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
         obj["native_clap_state"]  = toStd (t.nativeClapStateBase64);
     }
     if (t.nativeLv2Path.isNotEmpty())
-    {
-        obj["native_lv2_path"]   = toStd (t.nativeLv2Path);
-        obj["native_lv2_plugin"] = toStd (t.nativeLv2PluginId);
-        obj["native_lv2_state"]  = toStd (t.nativeLv2StateBase64);
-    }
+        writeLv2ModelFields (obj, lv2ModelFields (t));
     // Written whether or not an LV2 plug-in is loaded now: dropping it would
     // hand the slot's own directory to this track, which a moved neighbour's
     // kept tag may already name.
@@ -1155,6 +1190,13 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     }
     obj["aux_send_db"]        = std::move (auxLevels);
     obj["aux_send_pre_fader"] = std::move (auxPrePost);
+
+    JObj gate;
+    gate["enabled"]      = t.strip.gateEnabled.load (std::memory_order_acquire);
+    gate["threshold_db"] = t.strip.gateThresholdDb.load (std::memory_order_relaxed);
+    gate["attack_ms"]    = t.strip.gateAttackMs.load (std::memory_order_relaxed);
+    gate["release_ms"]   = t.strip.gateReleaseMs.load (std::memory_order_relaxed);
+    obj["gate"] = std::move (gate);
 
     const bool eqDigital = t.strip.eqDigitalMode.load (std::memory_order_acquire);
     const bool eqBlack = t.strip.eqBlackMode.load (std::memory_order_relaxed);
@@ -1650,9 +1692,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     t.nativeClapPath        = json::getString (v, "native_clap_path");
     t.nativeClapPluginId    = json::getString (v, "native_clap_plugin");
     t.nativeClapStateBase64 = json::getString (v, "native_clap_state");
-    t.nativeLv2Path         = json::getString (v, "native_lv2_path");
-    t.nativeLv2PluginId     = json::getString (v, "native_lv2_plugin");
-    t.nativeLv2StateBase64  = json::getString (v, "native_lv2_state");
+    restoreLv2ModelFields (t, lv2ModelFields (v));
     t.lv2StateTag           = json::getString (v, "lv2_state_tag");
     t.nativeVst3Path        = json::getString (v, "native_vst3_path");
     t.nativeVst3PluginId    = json::getString (v, "native_vst3_plugin");
@@ -1811,6 +1851,17 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
             t.strip.auxSendPreFader[(size_t) i].store (auxPrePost[(size_t) i].is_boolean()
                                                            && auxPrePost[(size_t) i].get<bool>(),
                                                        std::memory_order_relaxed);
+    }
+
+    {
+        const auto& gate = json::child (v, "gate");
+        storeFiniteClampedFloat (t.strip.gateThresholdDb, gate, "threshold_db",
+                                 StripGate::kDefaultThresholdDb, StripGate::kMinThresholdDb, StripGate::kMaxThresholdDb);
+        storeFiniteClampedFloat (t.strip.gateAttackMs, gate, "attack_ms",
+                                 StripGate::kDefaultAttackMs, StripGate::kMinAttackMs, StripGate::kMaxAttackMs);
+        storeFiniteClampedFloat (t.strip.gateReleaseMs, gate, "release_ms",
+                                 StripGate::kDefaultReleaseMs, StripGate::kMinReleaseMs, StripGate::kMaxReleaseMs);
+        t.strip.gateEnabled.store (json::getBool (gate, "enabled", false), std::memory_order_release);
     }
 
     {
@@ -2333,11 +2384,7 @@ juce::String SessionSerializer::serialize (const Session& s)
                 slot["native_clap_state"]  = toStd (lane.nativeClapStateBase64[(size_t) p]);
             }
             if (lane.nativeLv2Path[(size_t) p].isNotEmpty())
-            {
-                slot["native_lv2_path"]   = toStd (lane.nativeLv2Path[(size_t) p]);
-                slot["native_lv2_plugin"] = toStd (lane.nativeLv2PluginId[(size_t) p]);
-                slot["native_lv2_state"]  = toStd (lane.nativeLv2StateBase64[(size_t) p]);
-            }
+                writeLv2ModelFields (slot, lv2ModelFields (lane, (size_t) p));
             if (lane.nativeVst3Path[(size_t) p].isNotEmpty())
             {
                 slot["native_vst3_path"]   = toStd (lane.nativeVst3Path[(size_t) p]);
@@ -2631,17 +2678,7 @@ juce::String SessionSerializer::serialize (const Session& s)
     {
         JObj arr = JObj::array();
         for (const auto& b : s.midiBindings.current())
-        {
-            JObj o;
-            o["channel"]     = b.channel;
-            o["data"]        = b.dataNumber;
-            o["trigger"]     = (int) b.trigger;
-            o["target"]      = (int) b.target;
-            o["target_idx"]  = b.targetIndex;
-            o["param_idx"]   = b.paramIndex;
-            o["button_mode"] = (int) b.buttonMode;
-            arr.push_back (std::move (o));
-        }
+            arr.push_back (writeMidiBinding<JObj> (b));
         tport["midi_bindings"] = std::move (arr);
     }
     tport["oversampling_factor"] = s.oversamplingFactor.load();
@@ -2915,9 +2952,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                     lane.nativeClapPath[(size_t) p]        = json::getString (sv, "native_clap_path");
                     lane.nativeClapPluginId[(size_t) p]    = json::getString (sv, "native_clap_plugin");
                     lane.nativeClapStateBase64[(size_t) p] = json::getString (sv, "native_clap_state");
-                    lane.nativeLv2Path[(size_t) p]         = json::getString (sv, "native_lv2_path");
-                    lane.nativeLv2PluginId[(size_t) p]     = json::getString (sv, "native_lv2_plugin");
-                    lane.nativeLv2StateBase64[(size_t) p]  = json::getString (sv, "native_lv2_state");
+                    restoreLv2ModelFields (lane, (size_t) p, lv2ModelFields (sv));
                     lane.nativeVst3Path[(size_t) p]        = json::getString (sv, "native_vst3_path");
                     lane.nativeVst3PluginId[(size_t) p]    = json::getString (sv, "native_vst3_plugin");
                     lane.nativeVst3StateBase64[(size_t) p] = json::getString (sv, "native_vst3_state");
@@ -3489,6 +3524,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                                            json::getInt (v, "param_idx", 0));
                 if (json::has (v, "button_mode"))
                     b.buttonMode = (MidiButtonMode) jlimit (0, 1, json::getInt (v, "button_mode", 0));
+                readVst3BindingParameters (v, b);
                 if (b.isValid())
                     fresh->push_back (b);
             }
@@ -3515,8 +3551,6 @@ namespace
 {
 std::filesystem::path fsPathOf (const String& p) { return std::filesystem::u8path (p.toStdString()); }
 std::filesystem::path fsPathOf (const File& f)   { return fsPathOf (f.getFullPathName()); }
-void assignPath (File& dst, const File& f)   { dst = f; }
-void assignPath (String& dst, const File& f) { dst = f.getFullPathName(); }
 void restorePath (File& dst, const std::filesystem::path& p)   { dst = fileFromPath (p); }
 void restorePath (String& dst, const std::filesystem::path& p) { dst = String::fromUTF8 (p.u8string().c_str()); }
 
@@ -3558,6 +3592,8 @@ struct FolderTree
     std::vector<std::filesystem::path> folders, files;   // relative to the tree
 };
 
+enum class FolderLinks { Ignore, Dereference, Preserve };
+
 bool copyFailed (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& file,
                  const std::filesystem::path& folder)
 {
@@ -3566,18 +3602,24 @@ bool copyFailed (SessionSerializer::ConsolidationResult& res, const std::filesys
 }
 
 bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
-                     const std::filesystem::path& newDir, FolderTree& tree)
+                     const std::filesystem::path& newDir, FolderTree& tree,
+                     FolderLinks links = FolderLinks::Ignore)
 {
     namespace stdfs = std::filesystem;
     const auto oldTree = oldDir / tree.name;
     const auto root = dusk::fs::nativeIOPath (oldTree);
     const auto newRoot = dusk::fs::nativeIOPath (newDir);
     std::error_code ec;
-    if (stdfs::symlink_status (root, ec).type() != stdfs::file_type::directory) return true;
-    for (stdfs::recursive_directory_iterator it (root, ec), end; ! ec && it != end; it.increment (ec))
+    const bool dereferenceLinks = links == FolderLinks::Dereference;
+    const auto options = dereferenceLinks ? stdfs::directory_options::follow_directory_symlink
+                                          : stdfs::directory_options::none;
+    const auto rootStatus = dereferenceLinks ? stdfs::status (root, ec) : stdfs::symlink_status (root, ec);
+    if (! stdfs::is_directory (rootStatus)) return true;
+    for (stdfs::recursive_directory_iterator it (root, options, ec), end;
+         ! ec && it != end; it.increment (ec))
     {
         std::error_code entryError;
-        const auto type = it->symlink_status (entryError).type();
+        const auto type = (dereferenceLinks ? it->status (entryError) : it->symlink_status (entryError)).type();
         if (entryError) return copyFailed (res, it->path(), newDir / tree.name);
         if (type == stdfs::file_type::directory)
         {
@@ -3587,11 +3629,137 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
                 it.disable_recursion_pending();
                 continue;
             }
+            if (dereferenceLinks && it->is_symlink (entryError))
+                for (auto parent = it->path().parent_path(); ; parent = parent.parent_path())
+                {
+                    if (stdfs::equivalent (it->path(), parent, sameError))
+                        return copyFailed (res, it->path(), newDir / tree.name);
+                    if (parent == root) break;
+                }
             tree.folders.push_back (it->path().lexically_relative (root));
         }
-        else if (type == stdfs::file_type::regular) tree.files.push_back (it->path().lexically_relative (root));
+        else if (type == stdfs::file_type::regular
+                 || (links == FolderLinks::Preserve && type == stdfs::file_type::symlink))
+            tree.files.push_back (it->path().lexically_relative (root));
+        else if (links == FolderLinks::Preserve)
+            return copyFailed (res, it->path(), newDir / tree.name);
     }
     if (ec) return copyFailed (res, oldTree, newDir);
+    return true;
+}
+
+std::set<std::filesystem::path> backupMediaPaths (const std::filesystem::path& oldDir,
+                                                 const std::filesystem::path& newDir,
+                                                 const FolderTree& backups)
+{
+    namespace stdfs = std::filesystem;
+    std::set<stdfs::path> media;
+    auto add = [&] (std::string stored)
+    {
+        if (stored.empty() || stored.find ('\0') != std::string::npos) return;
+        std::replace (stored.begin(), stored.end(), '\\', '/');
+        const auto path = stdfs::u8path (stored).lexically_normal();
+        const bool absolute = stored.front() == '/' || (stored.size() >= 2 && stored[1] == ':');
+        auto relative = path;
+        std::error_code ec;
+        if (absolute)
+        {
+            // Moved sessions can recover an old absolute audio path by basename.
+            if (path.parent_path().filename() != "audio" || path.filename().empty()) return;
+            relative = stdfs::path ("audio") / path.filename();
+            if (path.is_absolute() && stdfs::is_regular_file (dusk::fs::nativeIOPath (path), ec)
+                && ! stdfs::equivalent (dusk::fs::nativeIOPath (path), dusk::fs::nativeIOPath (oldDir / relative), ec))
+                return;
+        }
+        else
+        {
+            if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return;
+            if (! stdfs::is_regular_file (dusk::fs::nativeIOPath (oldDir / relative), ec)
+                && stored.compare (0, 6, "audio/") == 0)
+                relative = stdfs::path ("audio") / relative.filename();
+        }
+        if (stdfs::is_regular_file (dusk::fs::nativeIOPath (oldDir / relative), ec))
+            media.insert (std::move (relative));
+    };
+    for (const auto& backup : backups.files)
+    {
+        if (backup.has_parent_path() || ! sessionbackups::isBackupName (backup.u8string())) continue;
+        std::error_code ec;
+        if (stdfs::symlink_status (dusk::fs::nativeIOPath (newDir / backups.name / backup), ec).type()
+                != stdfs::file_type::not_found)
+            continue;
+        const auto root = json::Json::parse (
+            dusk::fs::loadFileAsString (oldDir / backups.name / backup), nullptr, false);
+        add (json::getString (json::child (root, "mastering"), "source_file"));
+        for (const auto& track : json::array (root, "tracks"))
+        {
+            add (json::getString (track, "frozen_audio_path"));
+            for (const auto& region : json::array (track, "regions"))
+            {
+                add (json::getString (region, "file"));
+                const auto& reversed = json::child (region, "reversed_from");
+                add (json::getString (reversed, "render"));
+                add (json::getString (reversed, "file"));
+                for (const auto& take : json::array (region, "previous_takes"))
+                    add (json::getString (take, "file"));
+            }
+            for (const auto& take : json::array (track, "takes"))
+                add (json::getString (take, "file"));
+        }
+    }
+    return media;
+}
+
+bool mediaMatches (const std::filesystem::path& source, const std::filesystem::path& target)
+{
+    std::error_code ec;
+    if (! std::filesystem::is_regular_file (std::filesystem::symlink_status (target, ec))) return false;
+    if (std::filesystem::equivalent (source, target, ec)) return true;
+    std::ifstream a (source, std::ios::binary), b (target, std::ios::binary);
+    std::array<char, 32768> x, y;
+    while (a && b)
+    {
+        a.read (x.data(), static_cast<std::streamsize> (x.size()));
+        b.read (y.data(), static_cast<std::streamsize> (y.size()));
+        if (a.gcount() != b.gcount() || ! std::equal (x.begin(), x.begin() + a.gcount(), y.begin()))
+            return false;
+        if (a.eof() && b.eof()) return ! a.bad() && ! b.bad();
+    }
+    return false;
+}
+
+bool stageSessionFile (const std::filesystem::path& source, const std::filesystem::path& target)
+{
+    namespace stdfs = std::filesystem;
+    const auto input = dusk::fs::nativeIOPath (source);
+    const auto parent = target.parent_path();
+    std::error_code ec;
+    const auto stage = dusk::fs::createUniqueTempDirectory (".dusk-media-", parent);
+    if (stage.empty()) return false;
+    const auto staged = stage / target.filename();
+    const auto temporary = dusk::fs::nativeIOPath (staged);
+    const bool published = stdfs::copy_file (input, temporary, ec)
+                        && dusk::fs::publishNewFile (staged, target, ec);
+    std::error_code ignored;
+    stdfs::remove (temporary, ignored);
+    stdfs::remove (dusk::fs::nativeIOPath (stage), ignored);
+    return published;
+}
+
+bool copySessionFile (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& source,
+                      const std::filesystem::path& target)
+{
+    namespace stdfs = std::filesystem;
+    const auto input = dusk::fs::nativeIOPath (source);
+    const auto destination = dusk::fs::nativeIOPath (target);
+    const auto parent = target.parent_path();
+    std::error_code ec;
+    if (stdfs::symlink_status (destination, ec).type() != stdfs::file_type::not_found)
+        return mediaMatches (input, destination) || copyFailed (res, source, parent);
+
+    stdfs::create_directories (dusk::fs::nativeIOPath (parent), ec);
+    if (ec || ! stageSessionFile (source, target)) return copyFailed (res, source, parent);
+    res.copiedFiles.push_back (target);
     return true;
 }
 
@@ -3620,31 +3788,317 @@ bool copyFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
             if (ec) return copyFailed (res, source, target.parent_path());
             continue;
         }
-        stdfs::create_directories (dusk::fs::nativeIOPath (target.parent_path()), ec);
-        if (ec || ! stdfs::copy_file (dusk::fs::nativeIOPath (source), dusk::fs::nativeIOPath (target), ec))
-            return copyFailed (res, source, target.parent_path());
-        res.copiedFiles.push_back (target);
-        if (copied != nullptr) copied->push_back ({ source, target });
+        const auto copiedCount = res.copiedFiles.size();
+        if (! copySessionFile (res, source, target)) return false;
+        if (copied != nullptr && res.copiedFiles.size() != copiedCount)
+            copied->push_back ({ source, target });
     }
     return true;
 }
 
-void discardConsolidatedFiles (const SessionSerializer::ConsolidationResult& done)
+bool stageStateTree (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
+                     const std::filesystem::path& stage, const FolderTree& tree)
 {
-    std::error_code ignored;
-    for (const auto& f : done.copiedFiles)
-        std::filesystem::remove (f, ignored);
-    // Each was absent before the Save As began, so all it holds is the save's.
-    for (auto it = done.createdPaths.rbegin(); it != done.createdPaths.rend(); ++it)
-        std::filesystem::remove_all (*it, ignored);
+    namespace stdfs = std::filesystem;
+    const auto oldTree = oldDir / tree.name;
+    const auto newTree = stage.parent_path() / tree.name;
+    const auto stageTree = stage / tree.name;
+    std::error_code ec;
+    if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree), ec))
+        return copyFailed (res, oldTree, newTree.parent_path());
+    for (const auto& folder : tree.folders)
+        if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree / folder), ec))
+            return copyFailed (res, oldTree / folder, (newTree / folder).parent_path());
+    for (const auto& file : tree.files)
+        if (! stdfs::copy_file (dusk::fs::nativeIOPath (oldTree / file),
+                               dusk::fs::nativeIOPath (stageTree / file), ec))
+            return copyFailed (res, oldTree / file, (newTree / file).parent_path());
+    return true;
+}
+
+std::filesystem::path relativeWithin (const std::filesystem::path& path, const std::filesystem::path& root)
+{
+    if (root.empty()) return {};
+    const auto relative = path.lexically_relative (root);
+    if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
+    return relative;
+}
+
+bool isStateDirectory (const std::filesystem::path& path)
+{
+    std::error_code ec;
+    return std::filesystem::is_directory (std::filesystem::symlink_status (dusk::fs::nativeIOPath (path), ec));
+}
+
+bool areStateDirectories (std::filesystem::path root, const std::filesystem::path& relative)
+{
+    if (! isStateDirectory (root)) return false;
+    for (const auto& part : relative)
+    {
+        root /= part;
+        if (! isStateDirectory (root)) return false;
+    }
+    return true;
+}
+
+using StatePathIdentity = std::array<std::uint64_t, 3>;
+
+#if defined (_WIN32)
+constexpr DWORD kStateHandleShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+constexpr DWORD kStateHandleFlags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
+
+struct StatePathHandle
+{
+    explicit StatePathHandle (const std::filesystem::path& path)
+        : value (CreateFileW (dusk::fs::nativeIOPath (path).c_str(), 0, kStateHandleShare,
+                              nullptr, OPEN_EXISTING, kStateHandleFlags, nullptr)) {}
+    explicit StatePathHandle (HANDLE handle) : value (handle) {}
+    ~StatePathHandle() { if (value != INVALID_HANDLE_VALUE) CloseHandle (value); }
+    StatePathHandle (const StatePathHandle&) = delete;
+    StatePathHandle& operator= (const StatePathHandle&) = delete;
+
+    HANDLE value;
+};
+
+std::optional<StatePathIdentity> stateHandleIdentity (HANDLE handle)
+{
+    if (handle == INVALID_HANDLE_VALUE) return {};
+    FILE_ID_INFO info {};
+    if (GetFileInformationByHandleEx (handle, FileIdInfo, &info, sizeof (info)))
+    {
+        StatePathIdentity identity { info.VolumeSerialNumber, 0, 0 };
+        std::memcpy (identity.data() + 1, info.FileId.Identifier, sizeof (std::uint64_t) * 2);
+        return identity;
+    }
+    const DWORD error = GetLastError();
+    if (error != ERROR_INVALID_PARAMETER && error != ERROR_INVALID_FUNCTION && error != ERROR_NOT_SUPPORTED)
+        return {};
+
+    BY_HANDLE_FILE_INFORMATION legacy {};
+    if (! GetFileInformationByHandle (handle, &legacy)) return {};
+    return StatePathIdentity { legacy.dwVolumeSerialNumber, 0,
+                               (std::uint64_t (legacy.nFileIndexHigh) << 32) | legacy.nFileIndexLow };
+}
+#endif
+
+std::optional<StatePathIdentity> statePathIdentity (const std::filesystem::path& path)
+{
+   #if defined (_WIN32)
+    const StatePathHandle handle (path);
+    return stateHandleIdentity (handle.value);
+   #else
+    struct stat info {};
+    if (::lstat (dusk::fs::nativeIOPath (path).c_str(), &info) != 0) return {};
+    return StatePathIdentity { static_cast<std::uint64_t> (info.st_dev), 0,
+                               static_cast<std::uint64_t> (info.st_ino) };
+   #endif
+}
+
+std::optional<StatePathIdentity> publishStateLeaf (const std::filesystem::path& staged,
+                                                   const std::filesystem::path& target, std::error_code& ec)
+{
+   #if defined (_WIN32)
+    const StatePathHandle handle (staged);
+    if (! stateHandleIdentity (handle.value) || ! dusk::fs::publishNewFile (staged, target, ec)) return {};
+    // FAT IDs identify the directory entry, which can change when the file moves.
+    if (const auto published = stateHandleIdentity (handle.value)) return published;
+
+    const StatePathHandle cleanup (ReOpenFile (handle.value, DELETE, kStateHandleShare, kStateHandleFlags));
+    if (cleanup.value != INVALID_HANDLE_VALUE)
+    {
+        FILE_DISPOSITION_INFO disposition { TRUE };
+        SetFileInformationByHandle (cleanup.value, FileDispositionInfo, &disposition,
+                                    static_cast<DWORD> (sizeof (disposition)));
+    }
+    return {};
+   #else
+    const auto identity = statePathIdentity (staged);
+    if (! identity || ! dusk::fs::publishNewFile (staged, target, ec)) return {};
+    return identity;
+   #endif
+}
+
+struct StateLink
+{
+    std::filesystem::path value;
+    bool materialize = false;
+    bool directory = false;
+};
+
+std::optional<StateLink> relocatedStateLink (const std::filesystem::path& file, const std::filesystem::path& target,
+                                             const std::filesystem::path& stageTree, const std::filesystem::path& newTree,
+                                             const std::filesystem::path& ownedSourceState)
+{
+    namespace stdfs = std::filesystem;
+    std::error_code ec;
+    const auto link = stdfs::read_symlink (dusk::fs::nativeIOPath (file), ec);
+    if (ec) return {};
+    const auto raw = link.is_absolute() ? link : file.parent_path() / link;
+    // A directory symlink followed by .. goes up from its target, not its name.
+    const auto parent = stdfs::weakly_canonical (raw.parent_path(), ec);
+    if (ec) return {};
+    const auto resolved = (parent / raw.filename()).lexically_normal();
+    const auto internal = relativeWithin (resolved, stageTree);
+    const bool directory = stdfs::is_directory (dusk::fs::nativeIOPath (resolved), ec);
+    if (! internal.empty())
+        return StateLink { (newTree / internal).lexically_relative (target.parent_path()), false, directory };
+    const bool materialize = ! relativeWithin (resolved, ownedSourceState).empty();
+    return StateLink { ! materialize && link.is_absolute() ? link : resolved, materialize, directory };
+}
+
+bool prepareStateLink (const std::filesystem::path& staged, const StateLink& link, std::error_code& ec)
+{
+    namespace stdfs = std::filesystem;
+    const auto temporary = dusk::fs::nativeIOPath (staged);
+    if (! stdfs::remove (temporary, ec)) return false;
+    if (link.materialize) return stdfs::copy_file (dusk::fs::nativeIOPath (link.value), temporary, ec);
+    if (link.directory) stdfs::create_directory_symlink (link.value, temporary, ec);
+    else stdfs::create_symlink (link.value, temporary, ec);
+    return ! ec;
 }
 } // namespace
+
+bool SessionSerializer::publishStateTree (ConsolidationResult& res)
+{
+    namespace stdfs = std::filesystem;
+    auto& transaction = *res.pluginStateStage;
+    const auto& stage = transaction.root;
+    const auto& newDir = transaction.destination;
+    const auto newTree = newDir / "state";
+    std::error_code ec;
+    const auto stageStatus = stdfs::symlink_status (dusk::fs::nativeIOPath (stage / "state"), ec);
+    if (stageStatus.type() == stdfs::file_type::not_found) return true;
+    if (! stdfs::is_directory (stageStatus)) return copyFailed (res, stage / "state", newDir);
+
+    FolderTree tree { "state", {}, {} };
+    if (! listFolderTree (res, stage, newDir, tree, FolderLinks::Preserve)) return false;
+    const auto stageTree = stdfs::weakly_canonical (stage / tree.name, ec);
+    if (ec) return copyFailed (res, stage / tree.name, newDir);
+
+    // Plan every link while all of their original targets are still in scratch.
+    std::map<stdfs::path, StateLink> links;
+    for (const auto& file : tree.files)
+    {
+        const auto input = stageTree / file;
+        const auto status = stdfs::symlink_status (dusk::fs::nativeIOPath (input), ec);
+        if (ec) return copyFailed (res, input, (newTree / file).parent_path());
+        if (! stdfs::is_symlink (status)) continue;
+        auto link = relocatedStateLink (input, newTree / file, stageTree, newTree, transaction.ownedSourceState);
+        if (! link) return copyFailed (res, input, (newTree / file).parent_path());
+        links.emplace (file, std::move (*link));
+    }
+
+    const auto publishDirectory = [&] (stdfs::path relative)
+    {
+        const auto target = newDir / relative;
+        if (! areStateDirectories (newDir, relative.parent_path()))
+            return copyFailed (res, target, target.parent_path());
+        const auto path = dusk::fs::nativeIOPath (target);
+        if (stdfs::create_directory (path, ec))
+        {
+            const auto identity = statePathIdentity (target);
+            if (! identity) return copyFailed (res, target, target.parent_path());
+            transaction.createdDirectories.push_back ({ std::move (relative), *identity });
+            return true;
+        }
+        if (transaction.reuseDirectories && ! ec && isStateDirectory (target)) return true;
+        return copyFailed (res, target, target.parent_path());
+    };
+
+    transaction.createdDirectories.reserve (tree.folders.size() + 1);
+    transaction.publishedLeaves.reserve (tree.files.size());
+    if (! publishDirectory (newTree.filename())) return false;
+    for (const auto& folder : tree.folders)
+        if (! publishDirectory (newTree.filename() / folder)) return false;
+    for (const auto& file : tree.files)
+    {
+        auto relative = newTree.filename() / file;
+        const auto input = stageTree / file;
+        const auto target = newDir / relative;
+        if (const auto link = links.find (file); link != links.end() && ! prepareStateLink (input, link->second, ec))
+            return copyFailed (res, input, target.parent_path());
+        if (! areStateDirectories (newDir, relative.parent_path()))
+            return copyFailed (res, input, target.parent_path());
+        const auto identity = publishStateLeaf (input, target, ec);
+        if (! identity) return copyFailed (res, input, target.parent_path());
+        transaction.publishedLeaves.push_back ({ std::move (relative), *identity });
+    }
+    return true;
+}
+
+SessionSerializer::ConsolidationResult::PluginStateStage::~PluginStateStage()
+{
+    clear();
+}
+
+void SessionSerializer::ConsolidationResult::PluginStateStage::clear()
+{
+    if (root.empty() || ! isStateDirectory (destination)) return;
+    std::error_code ec;
+    std::filesystem::remove_all (dusk::fs::nativeIOPath (root), ec);
+    if (! ec) root.clear();
+}
+
+const std::filesystem::path& SessionSerializer::ConsolidationResult::pluginStateStagingRoot() const noexcept
+{
+    static const std::filesystem::path empty;
+    return pluginStateStage != nullptr ? pluginStateStage->root : empty;
+}
+
+bool SessionSerializer::publishPluginState (ConsolidationResult& done)
+{
+    if (! done.ok) return false;
+    if (done.pluginStateStagingRoot().empty()) return true;
+    done.ok = publishStateTree (done);
+    if (done.ok) done.pluginStateStage->clear();
+    return done.ok;
+}
+
+void SessionSerializer::discardConsolidatedFiles (const ConsolidationResult& done, bool saveStarted)
+{
+    namespace stdfs = std::filesystem;
+    std::error_code ignored;
+    if (done.pluginStateStage != nullptr)
+    {
+        auto& stage = *done.pluginStateStage;
+        stage.clear();
+        const auto removePublished = [&] (const ConsolidationResult::PluginStateStage::PublishedPath& entry)
+        {
+            if (! areStateDirectories (stage.destination, entry.relative.parent_path())) return;
+            const auto path = stage.destination / entry.relative;
+            if (statePathIdentity (path) == entry.identity)
+                stdfs::remove (dusk::fs::nativeIOPath (path), ignored);
+        };
+        for (const auto& file : stage.publishedLeaves) removePublished (file);
+        for (auto it = stage.createdDirectories.rbegin(); it != stage.createdDirectories.rend(); ++it)
+            removePublished (*it);
+    }
+    for (const auto& f : done.copiedFiles)
+        stdfs::remove (dusk::fs::nativeIOPath (f), ignored);
+    if (saveStarted)
+        for (const auto& file : done.newSaveFiles)
+        {
+            const auto path = dusk::fs::nativeIOPath (file);
+            if (stdfs::is_regular_file (stdfs::symlink_status (path, ignored)))
+                stdfs::remove (path, ignored);
+        }
+
+    // Another writer can put a file here between planning and publication.
+    for (auto it = done.newDirectories.rbegin(); it != done.newDirectories.rend(); ++it)
+    {
+        const auto path = dusk::fs::nativeIOPath (*it);
+        if (stdfs::is_directory (stdfs::symlink_status (path, ignored)))
+            stdfs::remove (path, ignored);
+    }
+}
 
 SessionSerializer::ConsolidationResult
 SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
                                     bool ownsOldFolder, const std::filesystem::path& midiSourceFolder,
-                                    const std::filesystem::path& journalSourceFolder)
+                                    const std::filesystem::path& journalSourceFolder,
+                                    PluginStatePublication statePublication)
 {
+    namespace stdfs = std::filesystem;
     ConsolidationResult res;
     const auto oldDir = s.getSessionDirectory();
     if (newSessionDir == juce::File()) return res;
@@ -3656,12 +4110,16 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     const bool sameDirectory = newSessionDir == oldDir
         || (! oldPath.empty() && std::filesystem::equivalent (newPath, oldPath, sameDirError));
 
-    auto noteIfAbsent = [&res] (const std::filesystem::path& p)
+    const auto isMissing = [] (const stdfs::path& p)
     {
         std::error_code ec;
-        if (! std::filesystem::exists (std::filesystem::symlink_status (p, ec))
-            && std::find (res.createdPaths.begin(), res.createdPaths.end(), p) == res.createdPaths.end())
-            res.createdPaths.push_back (p);
+        return stdfs::symlink_status (dusk::fs::nativeIOPath (p), ec).type() == stdfs::file_type::not_found;
+    };
+    auto noteIfAbsent = [&res, &isMissing] (const stdfs::path& p)
+    {
+        if (isMissing (p)
+            && std::find (res.newDirectories.begin(), res.newDirectories.end(), p) == res.newDirectories.end())
+            res.newDirectories.push_back (p);
     };
     const auto midiSource = ! midiSourceFolder.empty() ? midiSourceFolder
                                                      : ownsOldFolder ? oldPath : std::filesystem::path {};
@@ -3689,16 +4147,22 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         return res;
     }
 
-    auto noteMissingDirs = [&noteIfAbsent] (const File& dir)
+    auto noteMissingDirs = [&noteIfAbsent] (const stdfs::path& dir)
     {
-        std::vector<std::filesystem::path> missing;
-        for (auto d = dir; ! d.exists() && d != d.getParentDirectory(); d = d.getParentDirectory())
-            missing.push_back (fsPathOf (d));
+        std::vector<stdfs::path> missing;
+        std::error_code ec;
+        for (auto d = dir; d != d.parent_path() && ! stdfs::exists (dusk::fs::nativeIOPath (d), ec);
+             d = d.parent_path())
+            missing.push_back (d);
         std::for_each (missing.rbegin(), missing.rend(), noteIfAbsent);
     };
-    noteMissingDirs (newSessionDir);
-    for (const char* name : { "audio", "state", "midi", "backups", "notepad.md", "notepad.md.tmp", "session.json.tmp" })
+    noteMissingDirs (newPath);
+    for (const char* name : { "audio", "midi", "backups" })
         noteIfAbsent (newPath / name);
+    for (const char* name : { "notepad.md", "notepad.md.tmp", "session.json.tmp" })
+        if (isMissing (newPath / name)) res.newSaveFiles.push_back (newPath / name);
+    const auto stateDirectory = newPath / "state";
+    const bool deferState = statePublication == PluginStatePublication::Deferred;
 
     FolderTree midiTree { "midi", {}, {} }, backupsTree { "backups", {}, {} };
     const bool carriesMidi = ! midiSource.empty();
@@ -3710,18 +4174,81 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         return res;
     }
 
-    // Phase A - plan. Map each unique source to its destination without
-    // touching the model. Files under the old session dir keep their relative
-    // subpath (audio/, audio/freeze/, a root mixdown.wav); anything else is
-    // flattened into audio/ with a numeric suffix on basename collisions.
-    std::map<juce::String, juce::File> remap;
-    std::set<juce::String> usedTargets;
+    // Carried state paths are relative to cur/. A deferred save needs a
+    // writable copy of those generations before it captures new state.
+    const auto oldStateDirectory = oldPath / "state";
+    std::error_code stateStatusError;
+    const bool carriesState = carriesBackups
+        && stdfs::is_directory (dusk::fs::nativeIOPath (oldStateDirectory), stateStatusError);
+    if (carriesState && ! deferState && ! isMissing (stateDirectory))
+    {
+        res.ok = false;
+        res.errorMessage = "The folder already has a plugin state folder at \""
+                         + stateDirectory.u8string() + "\"";
+        return res;
+    }
+    FolderTree stateTree { "state", {}, {} };
+    if (carriesState && ! listFolderTree (res, oldPath, newPath, stateTree, FolderLinks::Dereference))
+    {
+        res.ok = false;
+        return res;
+    }
+    if (carriesState || deferState)
+    {
+        res.pluginStateStage = std::make_unique<ConsolidationResult::PluginStateStage>();
+        auto& stage = *res.pluginStateStage;
+        stage.reuseDirectories = deferState;
+        if (carriesState)
+        {
+            stage.ownedSourceState = stdfs::weakly_canonical (oldStateDirectory, stateStatusError);
+            if (stateStatusError) stage.ownedSourceState = oldStateDirectory.lexically_normal();
+        }
+        std::error_code ec;
+        stdfs::create_directories (dusk::fs::nativeIOPath (newPath), ec);
+        if (! ec) stage.destination = stdfs::weakly_canonical (dusk::fs::nativeIOPath (newPath), ec);
+        if (! ec) stage.root = dusk::fs::createUniqueTempDirectory (".dusk-state-", stage.destination);
+        if (stage.root.empty())
+        {
+            copyFailed (res, stateDirectory, newPath);
+            discardConsolidatedFiles (res);
+            res.ok = false;
+            return res;
+        }
+        if ((carriesState && ! stageStateTree (res, oldPath, stage.root, stateTree))
+            || (! deferState && ! publishPluginState (res)))
+        {
+            discardConsolidatedFiles (res);
+            res.ok = false;
+            return res;
+        }
+    }
 
+    std::map<stdfs::path, stdfs::path> remap;
+    // Copy backup media first. The JSON gets copied verbatim, so its relative
+    // names must already be taken when planning new filenames.
+    for (const auto& relative : backupMediaPaths (oldPath, newPath, backupsTree))
+    {
+        const auto source = oldPath / relative;
+        const auto target = newPath / relative;
+        noteMissingDirs (target.parent_path());
+        if (! copySessionFile (res, source, target))
+        {
+            discardConsolidatedFiles (res);
+            res.ok = false;
+            return res;
+        }
+        remap.emplace (source, target);
+    }
+
+    // Plan current media. Session-local files keep their relative subpaths.
+    // External files go in audio/, with a numeric suffix on collisions.
+    std::set<stdfs::path> plannedTargets;
     auto plan = [&] (const juce::File& f)
     {
         if (f == juce::File()) return;
         const auto key = f.getFullPathName();
-        if (remap.count (key) != 0) return;
+        const auto source = fsPathOf (key);
+        if (remap.count (source) != 0) return;
         if (! f.existsAsFile())
         {
             if (std::find (res.missingSources.begin(), res.missingSources.end(), key)
@@ -3740,12 +4267,13 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         const auto targetDir = target.getParentDirectory();
         // A file already in the destination is someone's, so it is never
         // written over, and rollback can only ever delete copies made here.
-        for (int n = 2; usedTargets.count (target.getFullPathName()) != 0 || target.exists(); ++n)
+        for (int n = 2; plannedTargets.count (fsPathOf (target)) != 0 || target.exists(); ++n)
             target = targetDir.getChildFile (f.getFileNameWithoutExtension()
                                               + "_" + juce::String (n)
                                               + f.getFileExtension());
-        usedTargets.insert (target.getFullPathName());
-        remap[key] = target;
+        const auto destination = fsPathOf (target);
+        plannedTargets.insert (destination);
+        remap.emplace (source, destination);
     };
 
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -3772,51 +4300,17 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         src != juce::File() && oldDir != juce::File() && src.isAChildOf (oldDir))
         plan (src);
 
-    // Native plugin file-backed state (state/lv2/<slot>/...) travels with the
-    // session as a whole tree: the serialized blobs reference it by
-    // cur/-relative abstract paths, so no model repoint is needed - the copy
-    // just has to exist under the new root before the post-swap re-save
-    // refreshes it.
-    if (ownsOldFolder && oldDir != juce::File())
-    {
-        const auto oldStateDir = oldDir.getChildFile ("state");
-        if (oldStateDir.isDirectory())
-        {
-            const auto newStateDir = newSessionDir.getChildFile ("state");
-            if (newStateDir.exists())
-            {
-                res.ok = false;
-                res.errorMessage = "The folder already has a plugin state folder at \""
-                                 + newStateDir.getFullPathName() + "\"";
-                return res;
-            }
-            if (! oldStateDir.copyDirectoryTo (newStateDir))
-            {
-                discardConsolidatedFiles (res);
-                res.ok = false;
-                res.errorMessage = "Could not copy the plugin state folder to \""
-                                 + newStateDir.getFullPathName() + "\"";
-                return res;
-            }
-        }
-    }
-
-    // Phase B - copy. Any failure rolls back the files copied so far (including
-    // the state tree above) and returns with the model untouched.
+    // Copy the remaining files before touching the model.
     for (const auto& [srcPath, target] : remap)
     {
-        const juce::File src (srcPath);
-        noteMissingDirs (target.getParentDirectory());
-        if (! target.getParentDirectory().createDirectory().wasOk()
-            || ! src.copyFileTo (target))
+        if (plannedTargets.count (target) == 0) continue;
+        noteMissingDirs (target.parent_path());
+        if (! copySessionFile (res, srcPath, target))
         {
             discardConsolidatedFiles (res);
             res.ok = false;
-            res.errorMessage = "Could not copy \"" + src.getFileName() + "\" to \""
-                             + target.getParentDirectory().getFullPathName() + "\"";
             return res;
         }
-        res.copiedFiles.push_back (fsPathOf (target));
     }
     if ((carriesMidi && ! copyFolderTree (res, midiSource, newPath, midiTree, &res.copiedMidiFiles, noteIfAbsent))
         || (carriesJournal && ! copyFolderTree (res, journalSourceFolder, newPath, journalTree, &res.copiedMidiFiles, noteIfAbsent))
@@ -3828,12 +4322,22 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     }
     res.filesCopied = (int) res.copiedFiles.size();
 
-    // Phase C - repoint the model.
+    if (deferState)
+    {
+        auto& before = res.pluginStateStage->lv2ModelBefore;
+        before.reserve (Session::kNumTracks + Session::kNumAuxLanes * AuxLaneParams::kMaxLanePlugins);
+        for (int track = 0; track < Session::kNumTracks; ++track)
+            before.push_back (lv2ModelFields (s.track (track)));
+        for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
+            for (std::size_t slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
+                before.push_back (lv2ModelFields (s.auxLane (lane), slot));
+    }
+
     forEachConsolidatedPath (s, [&] (auto& p)
     {
         res.pathsBefore.push_back (fsPathOf (p));
-        if (const auto it = remap.find (File (p).getFullPathName()); it != remap.end())
-            assignPath (p, it->second);
+        if (const auto it = remap.find (fsPathOf (File (p).getFullPathName())); it != remap.end())
+            restorePath (p, it->second);
     });
 
     return res;
@@ -3847,7 +4351,17 @@ void SessionSerializer::revertConsolidation (Session& s, const ConsolidationResu
         if (next < done.pathsBefore.size())
             restorePath (p, done.pathsBefore[next++]);
     });
-    discardConsolidatedFiles (done);
+    if (done.pluginStateStage != nullptr && ! done.pluginStateStage->lv2ModelBefore.empty())
+    {
+        const auto& before = done.pluginStateStage->lv2ModelBefore;
+        next = 0;
+        for (int track = 0; track < Session::kNumTracks; ++track)
+            restoreLv2ModelFields (s.track (track), before[next++]);
+        for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
+            for (std::size_t slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
+                restoreLv2ModelFields (s.auxLane (lane), slot, before[next++]);
+    }
+    discardConsolidatedFiles (done, true);
 }
 
 void SessionSerializer::removeCopiedMidiSources (const ConsolidationResult& done,

@@ -27,29 +27,21 @@ double faderProportion (double db) noexcept
 }
 
 // Where a level sits on a fader laid out in `fader`, which carries no text box.
-float faderYForDb (const Rect& fader, float db) noexcept
+float faderYForDb (const Rect& fader, float db, int inset = kFaderTrackPad) noexcept
 {
     const float prop = static_cast<float> (faderProportion (db));
     const float trackY = static_cast<float> (fader.y);
     const float trackH = static_cast<float> (fader.h);
-    return trackY + trackH - static_cast<float> (kFaderTrackPad) - prop * (trackH - static_cast<float> (kFaderTrackPad) * 2.0f);
+    const float pad = static_cast<float> (inset);
+    return trackY + trackH - pad - prop * (trackH - pad * 2.0f);
 }
 
-// The gain-reduction column: its bar starts below a 10 px caption, level with
-// the meter's 0 dB tick, so the threshold handle at its top reads 0 dB.
-Rect compMeterBounds (const Rect& column, const Rect& meter) noexcept
+Rect outputVuBounds (Rect& stripArea, bool compact, int compactModulesHeight = 0) noexcept
 {
-    const float zeroFrac = static_cast<float> (faderProportion (0.0));
-    const int zeroY = meter.bottom() - 1 - static_cast<int> (std::lround (zeroFrac * static_cast<float> (meter.h - 2)));
-    static constexpr int kGrCaptionReserve = 10;
-    const int compTop = zeroY - kGrCaptionReserve;
-    return column.withY (compTop).withHeight (meter.bottom() - compTop);
-}
-
-Rect outputVuBounds (Rect& stripArea, bool compact) noexcept
-{
-    const auto slot = stripArea.removeFromTop (compact ? 76 : 90);
-    stripArea.removeFromTop (4);
+    static constexpr int kGap = 4;
+    const int vuHeight = compact ? std::clamp (stripArea.h - kGap - compactModulesHeight, 0, 76) : 90;
+    const auto slot = stripArea.removeFromTop (vuHeight);
+    stripArea.removeFromTop (kGap);
     return slot.reduced (4, 0);
 }
 
@@ -76,10 +68,10 @@ Rect compKeyBounds (const Rect& plate) noexcept
 }
 
 // Every face knob but the ratio bank has a 10 px value box under its dial.
-KnobCell compKnob (Rect cell, int captionHeight = kCompCaptionHeight) noexcept
+KnobCell compKnob (Rect cell) noexcept
 {
     KnobCell out;
-    out.label = cell.removeFromTop (captionHeight);
+    out.label = cell.removeFromTop (kCompCaptionHeight);
     out.knob = cell.removeFromTop (kCompDialHeight + kCompCaptionHeight);
     return out;
 }
@@ -130,16 +122,22 @@ void layoutEq (Rect& stripArea, const ChannelLayoutInput& in, ChannelLayout& out
     static constexpr int kHeaderHeight = 16;
     static constexpr int kModeHeight = 16;
     static constexpr int kPanelPadding = 3;
+    static constexpr int kHeaderOnlyHeight = kHeaderHeight + kModeHeight + kPanelPadding;
     const bool compact = in.compact;
     const int bandHeight = kEqBandHeadingHeight + (compact ? kEqLegendHeight + kEqBandRowHeight : 3 * kEqBandRowHeight);
     const int graphHeight = std::clamp ((stripArea.w - 8) * 5 / 11, 52, compact ? 72 : 76);
     const int panelHeight = kHeaderHeight + kModeHeight + bandHeight + kEqFilterHeight + kPanelPadding;
-    static constexpr int kCompactSpaceForFaderAndOtherModules = 290;
+    static constexpr int kCompactSpaceForFaderAndOtherModules = 290 + kCompactCompFaceHeight - 20;
     const int compactEqBudget = stripArea.h - kCompactSpaceForFaderAndOtherModules;
     const int minimumGraph = in.timelineShown ? 34 : 0;
     const bool controlsFit = ! compact || (stripArea.w >= 96 && compactEqBudget >= panelHeight + minimumGraph);
     const bool showPanel = controlsFit && (! in.timelineShown || in.eqControlsExpanded);
-    const bool showPreview = in.timelineShown && ! showPanel;
+    const bool shortStrip = compact && in.height < kShortCompactStripHeight;
+    // The modules and footer below EQ take 166 px in compact mode. Reserve
+    // another 84 px for the fader and meter before giving height to the graph.
+    static constexpr int kCompactHeightBelowPreview = 166 + 84;
+    const bool previewFits = ! compact || stripArea.h >= kHeaderOnlyHeight + minimumGraph + kCompactHeightBelowPreview;
+    const bool showPreview = in.timelineShown && ! showPanel && previewFits;
     const bool showHeader = showPanel || showPreview;
     const bool graphFits = ! compact || compactEqBudget >= panelHeight + graphHeight;
     out.eqPanelShown = showPanel;
@@ -148,16 +146,16 @@ void layoutEq (Rect& stripArea, const ChannelLayoutInput& in, ChannelLayout& out
 
     if (! showHeader)
     {
-        const auto header = stripArea.removeFromTop (20).reduced (4, 0);
+        const auto header = stripArea.removeFromTop (20);
         out.eqCompactPill = header;
-        out.eqTypeRow = stripArea.removeFromTop (kModeHeight).reduced (4, 0);
+        if (! shortStrip && (! in.timelineShown || previewFits))
+            out.eqTypeRow = stripArea.removeFromTop (kModeHeight);
         out.eqArea = header.getUnion (out.eqTypeRow);
         layoutEqTypeRow (out);
         stripArea.removeFromTop (4);
         return;
     }
 
-    static constexpr int kHeaderOnlyHeight = kHeaderHeight + kModeHeight + kPanelPadding;
     const int visibleGraphHeight = showPreview ? std::clamp (compactEqBudget - kHeaderOnlyHeight, 34, std::min (60, graphHeight))
                                  : in.timelineShown ? std::min (graphHeight, compactEqBudget - panelHeight)
                                  : graphFits && in.eqGraphShown ? graphHeight : 0;
@@ -237,21 +235,12 @@ void layoutChannelComp (const ChannelLayoutInput& in, ChannelLayout& out)
     out.narrowCaptions = plate.w < 132;
     if (in.compMode == 0)
     {
-        const auto meter = compMeterGlassBounds (plate);
-        const auto switchRow = compControlCell (plate, 0, 1).withY (meter.bottom() + 1).withHeight (18);
-        out.optoLimit = switchRow.withSizeKeepingCentre (std::min (132, switchRow.w), 18);
-        const auto dialCell = [&out, &plate] (int column)
-        {
-            return compControlCell (plate, column, 2).withTop (out.optoLimit.bottom() + 1).withBottom (plate.bottom() - 2);
-        };
-        const auto reductionCell = dialCell (1);
-        const auto available = static_cast<float> (std::max (1, reductionCell.w - 4));
-        out.peakReductionWraps = available < 0.75f * in.peakReductionWidth;
-        const float legendWidth = out.peakReductionWraps ? in.reductionWidth : in.peakReductionWidth;
-        out.peakReductionScale = legendWidth > 0.0f ? std::min (1.0f, available / legendWidth) : 1.0f;
-        const int captionHeight = out.peakReductionWraps ? 18 : 10;
-        out.compPrimary = compKnob (reductionCell, captionHeight);
-        out.optoGain = compKnob (dialCell (0), captionHeight);
+        static constexpr int kSwitchHeight = 18;
+        out.compPrimary = compKnob (compControlCell (plate, 1, 2));
+        out.optoGain = compKnob (compControlCell (plate, 0, 2));
+        const int switchTop = plate.y + kCompFooterTop + (kCompFooterHeight - kSwitchHeight) / 2;
+        const auto switchRow = compControlCell (plate, 0, 1).withY (switchTop).withHeight (kSwitchHeight);
+        out.optoLimit = switchRow.withSizeKeepingCentre (std::min (132, switchRow.w), kSwitchHeight);
     }
     else if (in.compMode == 1)
     {
@@ -308,31 +297,29 @@ void layoutChannelFader (Rect area, const ChannelLayoutInput& in, ChannelLayout&
     area.removeFromBottom (4);
 
     static constexpr int kPeakLabelH = 18;
-    const int meterWidth = in.stereo ? 18 : 12;
+    static constexpr int kCompactPeakWidth = 30;
+    const int meterWidth = (in.stereo ? 18 : 12) + (in.compact ? 2 : 0);
     auto faderArea = area;
     const auto peakRow = faderArea.removeFromBottom (kPeakLabelH);
     faderArea.removeFromBottom (2);
 
     // Left to right: bus assigns, the fader on the strip's centreline, the
-    // level meter, the gain-reduction column.
+    // level meter. The peak readout under the meter runs on past it.
     static constexpr int kBusColumnW = 18;
     static constexpr int kBusColumnGap = 3;
-    static constexpr int kBusButtonH = 20;
-    static constexpr int kGrLedW = 20;
-    static constexpr int kMeterToGrGap = 1;
-    static constexpr int kFaderToMeterGap = 1;
+    const int readoutTail = in.compact ? (kCompactPeakWidth - meterWidth) / 2 : 21;
+    const int faderToMeterGap = in.compact ? 8 : 1;
     static constexpr int kOuterPad = 3;
     static constexpr int kFaderColMinReserve = 22;
     const auto fullArea = faderArea;
     const int leftStackW = kOuterPad + kBusColumnW + kBusColumnGap;
-    const int rightStackW = kFaderToMeterGap + meterWidth + kMeterToGrGap + kGrLedW + kOuterPad;
+    const int rightStackW = faderToMeterGap + meterWidth + readoutTail + kOuterPad;
     const int symmetricSideW = std::max (leftStackW, rightStackW);
     if (fullArea.w >= symmetricSideW * 2 + kFaderColMinReserve)
     {
         const int centredFaderW = std::max (kFaderColMinReserve, std::min (40, fullArea.w - symmetricSideW * 2));
         faderArea = { fullArea.centreX() - centredFaderW / 2, fullArea.y, centredFaderW, fullArea.h };
-        out.meterColumn = { faderArea.right() + kFaderToMeterGap, fullArea.y, meterWidth, fullArea.h };
-        out.grColumn = { out.meterColumn.right() + kMeterToGrGap, fullArea.y, kGrLedW, fullArea.h };
+        out.meterColumn = { faderArea.right() + faderToMeterGap, fullArea.y, meterWidth, fullArea.h };
         out.busColumn = { fullArea.x + kOuterPad, fullArea.y, kBusColumnW, fullArea.h };
     }
     else
@@ -342,20 +329,14 @@ void layoutChannelFader (Rect area, const ChannelLayoutInput& in, ChannelLayout&
         out.busColumn = faderArea.removeFromLeft (kBusColumnW);
         faderArea.removeFromLeft (kBusColumnGap);
         faderArea.removeFromRight (kOuterPad);
-        out.grColumn = faderArea.removeFromRight (kGrLedW);
-        faderArea.removeFromRight (kMeterToGrGap);
+        faderArea.removeFromRight (readoutTail);
         out.meterColumn = faderArea.removeFromRight (meterWidth);
-        faderArea.removeFromRight (kFaderToMeterGap);
+        faderArea.removeFromRight (faderToMeterGap);
     }
 
-    const int clusterR = out.grColumn.isEmpty() ? out.meterColumn.right() : out.grColumn.right();
-    out.peakReadout = { out.meterColumn.x, peakRow.y, std::max (1, clusterR - out.meterColumn.x), peakRow.h };
-
-    // The meter's ends meet the fader's +6 and off ticks; compact mode also
-    // keeps room below its shorter fader for the value readout.
-    static constexpr int kCompactFaderBottomTrim = 26;
-    const int bottomTrim = kFaderTrackPad + (in.compact ? kCompactFaderBottomTrim : 0);
-    const auto meterColumn = out.meterColumn.withTrimmedBottom (bottomTrim);
+    const int peakX = in.compact ? out.meterColumn.centreX() - kCompactPeakWidth / 2 : out.meterColumn.x;
+    const int peakWidth = in.compact ? kCompactPeakWidth : out.meterColumn.w + readoutTail;
+    out.peakReadout = { peakX, peakRow.y, peakWidth, peakRow.h };
 
     static constexpr int kPanKnobSize = 26;
     static constexpr int kPanValueH = 12;
@@ -363,35 +344,46 @@ void layoutChannelFader (Rect area, const ChannelLayoutInput& in, ChannelLayout&
     static constexpr int kPanLabelH = 11;
     static constexpr int kPanBlockW = 56;
     static constexpr int kPanFaderGap = 4;
-    out.inputMeter = meterColumn.withTrimmedTop (kPanLabelH + kPanBlockH + kPanFaderGap + kFaderTrackPad);
+    const bool shortStrip = in.compact && in.height < kShortCompactStripHeight;
+    const int panSize = shortStrip ? 20 : kPanKnobSize;
+    const int panHeight = in.compact ? panSize + 2 : kPanLabelH + kPanBlockH;
 
-    const auto panSlice = faderArea.removeFromTop (kPanLabelH + kPanBlockH);
+    const auto panSlice = faderArea.removeFromTop (panHeight);
     const int faderCentreX = panSlice.centreX();
-    const int labelBlockW = std::max (kPanBlockW, 40);
-    out.panLabel = { faderCentreX - labelBlockW / 2, panSlice.y, labelBlockW, kPanLabelH };
-    out.panKnob = { faderCentreX - kPanBlockW / 2, panSlice.y + kPanLabelH, kPanBlockW, kPanBlockH };
-
-    auto slider = faderArea.withTrimmedTop (kPanFaderGap);
     if (in.compact)
-        slider = slider.withTrimmedBottom (kCompactFaderBottomTrim);
+    {
+        out.panKnob = { faderCentreX - panSize / 2, panSlice.y + 1, panSize, panSize };
+        const auto row = Rect { fullArea.x, panSlice.y, fullArea.w, panSlice.h }.reduced (3, 0);
+        out.panLabel = row.withRight (out.panKnob.x - 2);
+        out.panReadout = row.withLeft (out.panKnob.right() + 2);
+    }
+    else
+    {
+        out.panLabel = { faderCentreX - kPanBlockW / 2, panSlice.y, kPanBlockW, kPanLabelH };
+        out.panKnob = { faderCentreX - kPanBlockW / 2, panSlice.y + kPanLabelH, kPanBlockW, kPanBlockH };
+    }
+
+    const auto slider = faderArea.withTrimmedTop (kPanFaderGap);
+    const int inset = shortStrip ? kShortFaderInset : kFaderTrackPad;
+    out.inputMeter = out.meterColumn.withTrimmedBottom (inset).withTrimmedTop (panHeight + kPanFaderGap + inset);
     out.faderValue = { slider.x, peakRow.y, slider.w, peakRow.h };
     out.fader = slider;
 
     // The assigns stand in a stack centred on the fader's 0 dB to off span.
-    const int zeroY = static_cast<int> (std::lround (faderYForDb (slider, 0.0f)));
-    const int offY = static_cast<int> (std::lround (faderYForDb (slider, -90.0f)));
-    const int span = std::max (4 * kBusButtonH, offY - zeroY);
+    const int zeroY = static_cast<int> (std::lround (faderYForDb (slider, 0.0f, inset)));
+    const int offY = static_cast<int> (std::lround (faderYForDb (slider, -90.0f, inset)));
+    const int buttonHeight = in.compact ? std::min (20, slider.h / 4) : 20;
+    const int span = std::max (4 * buttonHeight, offY - zeroY);
     static constexpr double kBusSpacingFactor = 0.85;
     static constexpr int kMaxBusButtonStep = 48;
-    const int naturalStep = (span - kBusButtonH) / 3;
-    const int step = std::clamp (static_cast<int> (std::lround (naturalStep * kBusSpacingFactor)), kBusButtonH, kMaxBusButtonStep);
-    const int stackH = kBusButtonH + step * 3;
-    const int stackTop = zeroY + std::max (0, (span - stackH) / 2);
+    const int naturalStep = (span - buttonHeight) / 3;
+    const int stepLimit = in.compact ? std::min (kMaxBusButtonStep, (slider.h - buttonHeight) / 3) : kMaxBusButtonStep;
+    const int step = std::clamp (static_cast<int> (std::lround (naturalStep * kBusSpacingFactor)), buttonHeight, stepLimit);
+    const int stackH = buttonHeight + step * 3;
+    const int preferredTop = zeroY + std::max (0, (span - stackH) / 2);
+    const int stackTop = in.compact ? std::clamp (preferredTop, slider.y, slider.bottom() - stackH) : preferredTop;
     for (int i = 0; i < 4; ++i)
-        out.busAssign[(size_t) i] = { out.busColumn.x, stackTop + step * i, kBusColumnW, kBusButtonH };
-
-    if (! out.grColumn.isEmpty())
-        out.compMeter = compMeterBounds (out.grColumn, out.inputMeter);
+        out.busAssign[(size_t) i] = { out.busColumn.x, stackTop + step * i, kBusColumnW, buttonHeight };
 }
 } // namespace
 
@@ -405,16 +397,14 @@ int headerLabelX (std::initializer_list<Rect> headers) noexcept
     return x + kGap;
 }
 
-Rect compMeterGlassBounds (const Rect& plate) noexcept
-{
-    const auto slot = plate.reduced (kCompMeterInsetX, 0).withY (plate.y + kCompMeterSlotTop).withHeight (kCompMeterSlotHeight);
-    const int width = std::min (slot.w, kCompMeterWidth);
-    return slot.withSizeKeepingCentre (width, compMeterHeightForWidth (width));
-}
-
 Rect compFooterBounds (const Rect& plate) noexcept
 {
     return plate.reduced (kCompFooterInsetX, 0).withY (plate.y + kCompFooterTop).withHeight (kCompFooterHeight);
+}
+
+Rect compBarBounds (const Rect& plate) noexcept
+{
+    return plate.reduced (kCompBarInsetX, 0).withY (plate.y + kCompBarTop).withHeight (kCompBarHeight);
 }
 
 ChannelLayout layoutChannel (const ChannelLayoutInput& in)
@@ -429,36 +419,46 @@ ChannelLayout layoutChannel (const ChannelLayoutInput& in)
     out.name = nameRow;
     area.removeFromTop (2);
 
+    const bool shortStrip = in.compact && in.height < kShortCompactStripHeight;
     if (! in.mixing)
     {
-        static constexpr int kIoButtonH = 18;
-        static constexpr int kIoRowH = 18;
+        const int ioButtonH = shortStrip ? 14 : 18;
+        const int ioRowH = shortStrip ? 14 : 18;
         static constexpr int kIoGap = 3;
-        auto io = area.removeFromTop (kIoButtonH + kIoGap + kIoRowH);
-        out.ioConfig = io.removeFromTop (kIoButtonH);
+        auto io = area.removeFromTop (ioButtonH + kIoGap + ioRowH);
+        out.ioConfig = io.removeFromTop (ioButtonH);
         io.removeFromTop (kIoGap);
-        auto row = io.removeFromTop (kIoRowH);
+        auto row = io.removeFromTop (ioRowH);
         const int colW = row.w / 3;
         out.monitor = row.removeFromLeft (colW).reduced (1);
         out.arm = row.removeFromLeft (colW).reduced (1);
         out.print = row.reduced (1);
+        if (in.compact)
+        {
+            --out.monitor.x;
+            ++out.monitor.w;
+            ++out.print.w;
+        }
     }
 
-    // Full mode takes the inset of the row above; compact the pills' inset, so
-    // the stacked section buttons share one width.
-    const auto insertRow = area.removeFromTop (18);
-    out.insertSlot = insertRow.reduced (in.compact ? 4 : 1, 0);
+    // In compact mode the whole-width buttons share the I/O button's edges.
+    const auto insertRow = area.removeFromTop (shortStrip ? 14 : 18);
+    out.insertSlot = insertRow.reduced (in.compact ? 0 : 1, 0);
     out.insertBypassLed = { out.insertSlot.x, insertRow.y, 16, insertRow.h };
     area.removeFromTop (2);
+
+    const int gateHeight = ! in.compact ? kGateSectionHeight
+                         : in.gateEngaged ? kCompactEngagedGateHeight : kCompactGateHeight;
+    out.gateArea = area.removeFromTop (gateHeight);
+    area.removeFromTop (kGateSectionGap);
 
     layoutEq (area, in, out);
 
     if (in.compact)
     {
-        static constexpr int kCompactInset = 4;
-        out.compCompactPill = area.removeFromTop (compactCompFaceHeight (area.w - 2 * kCompactInset)).reduced (kCompactInset, 0);
-        area.removeFromTop (8);
-        out.auxCompactPill = area.removeFromTop (20).reduced (4, 0);
+        out.compCompactPill = area.removeFromTop (kCompactCompFaceHeight);
+        area.removeFromTop (4);
+        out.auxCompactPill = area.removeFromTop (20);
         area.removeFromTop (4);
     }
     else
@@ -493,7 +493,7 @@ BusLayout layoutBus (const BusLayoutInput& in)
     {
         out.eqCompactPill = area.removeFromTop (20).reduced (4, 0);
         area.removeFromTop (4);
-        out.compCompactPill = area.removeFromTop (compactCompFaceHeight (area.w - 8)).reduced (4, 0);
+        out.compCompactPill = area.removeFromTop (kCompactCompFaceHeight).reduced (4, 0);
         area.removeFromTop (3);
     }
     else
@@ -532,11 +532,10 @@ BusLayout layoutBus (const BusLayoutInput& in)
     const auto peakRow = area.removeFromBottom (14);
     area.removeFromBottom (2);
 
-    // Right to left from the strip's edge: pad, gain-reduction column, level
-    // meter, fader, with the pan block over the fader.
+    // Right to left from the strip's edge: pad, the peak readout's run past the
+    // meter, level meter, fader, with the pan block over the fader.
     static constexpr int kMeterW = 14;
-    static constexpr int kGrLedW = 20;
-    static constexpr int kMeterToGrGap = 1;
+    static constexpr int kReadoutTail = 21;
     static constexpr int kFaderToMeterGap = 1;
     static constexpr int kRightPad = 14;
     static constexpr int kPanKnobSize = 26;
@@ -549,15 +548,14 @@ BusLayout layoutBus (const BusLayoutInput& in)
 
     const auto panSlice = area.removeFromTop (kPanLabelH + kPanBlockH);
     area.removeFromRight (kRightPad);
-    const auto compMeterCol = area.removeFromRight (kGrLedW);
-    area.removeFromRight (kMeterToGrGap);
+    area.removeFromRight (kReadoutTail);
     out.meter = area.removeFromRight (kMeterW);
     area.removeFromRight (kFaderToMeterGap);
     out.meter = out.meter.withTop (panSlice.bottom() + kPanFaderGap + kFaderTrackPad).withTrimmedBottom (kFaderValueH + 8);
-    out.peakReadout = { out.meter.x, peakRow.y, compMeterCol.right() - out.meter.x, peakRow.h };
+    out.peakReadout = { out.meter.x, peakRow.y, kMeterW + kReadoutTail, peakRow.h };
 
     // Mirror the right-hand stack on the left so the fader sits on the strip's centre.
-    static constexpr int kRightStackW = kRightPad + kGrLedW + kMeterToGrGap + kMeterW + kFaderToMeterGap;
+    static constexpr int kRightStackW = kRightPad + kReadoutTail + kMeterW + kFaderToMeterGap;
     area.removeFromLeft (std::clamp (kRightStackW, 0, std::max (0, area.w - 20)));
     static constexpr int kFaderColW = 50;
     if (area.w > kFaderColW)
@@ -569,7 +567,6 @@ BusLayout layoutBus (const BusLayoutInput& in)
     out.panKnob = { faderCentreX - kPanBlockW / 2, panSlice.y + kPanLabelH, kPanBlockW, kPanBlockH };
     out.fader = area.withTrimmedTop (kPanFaderGap).withTrimmedBottom (kFaderValueH + 8);
     out.faderValue = { out.fader.x, peakRow.y, out.fader.w, peakRow.h };
-    out.compMeter = compMeterBounds (compMeterCol, out.meter);
     out.headerLabelX = headerLabelX ({ out.eqCompactPill, out.eqHeader, out.compCompactPill, out.compHeader });
     return out;
 }
@@ -626,14 +623,20 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
     out.monoStereo = bottom.reduced (1);
     area.removeFromBottom (4);
 
-    out.vu = outputVuBounds (area, in.compact);
+    static constexpr int kCompactEqHeight = 20;
+    static constexpr int kCompactTapeHeight = 20;
+    static constexpr int kEqGap = 4;
+    static constexpr int kCompGap = 6;
+    static constexpr int kCompactModulesHeight = kCompactEqHeight + kEqGap + kCompactCompFaceHeight
+                                                  + kCompGap + kCompactTapeHeight;
+    out.vu = outputVuBounds (area, in.compact, kCompactModulesHeight);
 
     if (in.compact)
     {
-        out.eqCompactPill = area.removeFromTop (20).reduced (4, 0);
-        area.removeFromTop (4);
-        out.compCompactPill = area.removeFromTop (compactCompFaceHeight (area.w - 8)).reduced (4, 0);
-        area.removeFromTop (6);
+        out.eqCompactPill = area.removeFromTop (kCompactEqHeight).reduced (4, 0);
+        area.removeFromTop (kEqGap);
+        out.compCompactPill = area.removeFromTop (kCompactCompFaceHeight).reduced (4, 0);
+        area.removeFromTop (kCompGap);
     }
     else
     {
@@ -677,7 +680,7 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
         area.removeFromTop (6);
     }
 
-    const auto tapeRow = area.removeFromTop (in.compact ? 20 : kTapeHeaderHeight);
+    const auto tapeRow = area.removeFromTop (in.compact ? kCompactTapeHeight : kTapeHeaderHeight);
     const bool hasTapeControls = ! in.compact && in.hasTapeControls;
     // Leave room for the fader's scale, cap and readout even just above the
     // automatic compact threshold.
@@ -711,29 +714,25 @@ MasterLayout layoutMaster (const MasterLayoutInput& in)
         }
     }
 
-    // Room for the GR caption over the gain-reduction column.
-    area.removeFromTop (12);
+    area.removeFromTop (4);
 
-    // Centred left to right: fader, level meter, gain-reduction column.
+    // Centred left to right: fader, level meter. The peak readout under the meter
+    // runs on past it.
     static constexpr int kMeterW = 16;
-    static constexpr int kGrLedW = 20;
-    static constexpr int kMeterToGrGap = 1;
+    static constexpr int kReadoutTail = 21;
     static constexpr int kFaderToMeterGap = 1;
     static constexpr int kFaderColW = 50;
     static constexpr int kFaderValueH = 18;
-    static constexpr int kClusterW = kFaderColW + kFaderToMeterGap + kMeterW + kMeterToGrGap + kGrLedW;
+    static constexpr int kClusterW = kFaderColW + kFaderToMeterGap + kMeterW;
     area.removeFromLeft (std::max (0, (area.w - kClusterW) / 2));
     const auto faderCol = area.removeFromLeft (kFaderColW);
     area.removeFromLeft (kFaderToMeterGap);
     out.meter = area.removeFromLeft (kMeterW);
-    area.removeFromLeft (kMeterToGrGap);
-    const auto compMeterCol = area.removeFromLeft (kGrLedW);
 
     out.meter = out.meter.withTop (faderCol.y + kFaderTrackPad).withTrimmedBottom (kFaderValueH + 8);
     out.fader = faderCol.withTrimmedBottom (kFaderValueH + 8);
     out.faderValue = { out.fader.x, out.fader.bottom() + 6, out.fader.w, kFaderValueH };
-    out.peakReadout = { out.meter.x, out.meter.bottom() + 4, compMeterCol.right() - out.meter.x, kFaderValueH };
-    out.compMeter = compMeterBounds (compMeterCol, out.meter);
+    out.peakReadout = { out.meter.x, out.meter.bottom() + 4, kMeterW + kReadoutTail, kFaderValueH };
     out.headerLabelX = headerLabelX ({ out.tapeCompactPill, out.tapeHeader });
     return out;
 }

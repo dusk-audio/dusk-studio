@@ -36,7 +36,7 @@ struct BusContext
     void showMenu (dusk::MenuModel menu) const;
 };
 
-// What fills the bus's COMP slot: compArea or compCompactPill, and compMeter. It
+// What fills the bus's COMP slot: compArea or compCompactPill. It
 // keeps the StripSection contract of docs/dejuce/g3-console.md section 4.5, noting
 // the `comp` group and its controls under the bus's ids.
 class BusSection

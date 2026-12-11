@@ -28,7 +28,7 @@ struct CompEditorTarget
     std::atomic<int>* stripMode = nullptr;
     std::atomic<bool>* modePicked = nullptr;
     // Set where the face engages the compressor from one control only (the bus
-    // and master threshold handle). Unset, every control but the mode and the
+    // and master threshold knob). Unset, every control but the mode and the
     // bypass engages it, except a switch turned off, as on the channel strip.
     std::optional<CompParamId> engagedOnlyBy;
 };

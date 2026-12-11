@@ -124,11 +124,15 @@ TEST_CASE ("Appendix A: channel defaults and load ranges", "[session][appendix]"
         { "/tracks/0/eq/hm/q", &p.hmQ, 0.7f, 0.4f, 4 },
         { "/tracks/0/eq/hf/freq", &p.hfFreq, 8000, 1500, 16000 },
         { "/tracks/0/eq/hf/gain", &p.hfGainDb, 0, -15, 15 },
+        { "/tracks/0/gate/threshold_db", &p.gateThresholdDb, -40, -80, 0 },
+        { "/tracks/0/gate/attack_ms", &p.gateAttackMs, 1, 0.1f, 100 },
+        { "/tracks/0/gate/release_ms", &p.gateReleaseMs, 150, 10, 2000 },
     };
     addComp (numbers, p.comp, CompStage::Strip, "/tracks/0");
     checkParameters (session, numbers, {
         { "/tracks/0/mute", &p.mute }, { "/tracks/0/solo", &p.solo },
         { "/tracks/0/phase_invert", &p.phaseInvert },
+        { "/tracks/0/gate/enabled", &p.gateEnabled },
         { "/tracks/0/hpf/enabled", &p.hpfEnabled },
         { "/tracks/0/lpf/enabled", &p.lpfEnabled },
         { "/tracks/0/eq/enabled", &p.eqEnabled },

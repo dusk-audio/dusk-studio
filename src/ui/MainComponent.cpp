@@ -3976,11 +3976,22 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // Save As to a different folder must take the audio along: copy every
     // session-owned file into the new dir and repoint the model BEFORE the
     // directory swap, so serialize below emits relative paths. Plain Ctrl+S
-    // (same dir) is a no-op here. State capture has succeeded; the copy runs
-    // outside its process gate, so a long copy adds no dropout.
+    // (same dir) is a no-op here. Opaque state capture has succeeded; the copy
+    // runs outside its process gate, so a long copy adds no dropout.
     const bool isSaveAs = oldDir != juce::File() && dir != oldDir;
     const bool consolidationPerformed = isSaveAs || (firstSave && ! ownedMidiRecoveryDir.empty());
     SessionSerializer::ConsolidationResult consolidated;
+    const auto reportConsolidationFailure = [this, &dir, &oldDir, &consolidated]
+    {
+        setStatusForPath ("Save failed", dir);
+        showDuskAlert (*this, "Save failed",
+                       "Dusk Studio could not copy the session's files "
+                       "into the new folder:\n\n    "
+                       + consolidated.errorMessage + "\n\n"
+                       "Common causes: disk full or missing write "
+                       "permission. The session is unchanged; it still "
+                       "lives at:\n\n    " + oldDir.getFullPathName());
+    };
     if (consolidationPerformed)
     {
         // The take files still queued for the old folder have to be in its
@@ -3990,29 +4001,28 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         // its region keeps, whose take file failed too, then lives only in
         // the journal until a retry writes it.
         engine.flushMidiRecoveryFiles (toPath (oldSidecar), ownedMidiRecoveryDir);
-        consolidated = SessionSerializer::consolidateInto (session, dir, ownsOldDir, toPath (oldSidecar), ownedMidiRecoveryDir);
+        const auto statePublication = isSaveAs ? SessionSerializer::PluginStatePublication::Deferred
+                                               : SessionSerializer::PluginStatePublication::Immediate;
+        consolidated = SessionSerializer::consolidateInto (
+            session, dir, ownsOldDir, toPath (oldSidecar), ownedMidiRecoveryDir, statePublication);
         if (! consolidated.ok)
         {
-            setStatusForPath ("Save failed", dir);
-            showDuskAlert (*this, "Save failed",
-                              "Dusk Studio could not copy the session's files "
-                              "into the new folder:\n\n    "
-                              + consolidated.errorMessage + "\n\n"
-                              "Common causes: disk full or missing write "
-                              "permission. The session is unchanged; it still "
-                              "lives at:\n\n    " + oldDir.getFullPathName());
+            reportConsolidationFailure();
             return false;
         }
         if (! consolidated.missingSources.empty())
             setStatusForPath (juce::String (consolidated.missingSources.size())
                                 + " missing audio file(s) were not copied to", dir);
     }
-    // Both failure alerts below promise the session is as it was.
-    const auto undoSaveAs = [this, consolidationPerformed, &consolidated, &oldDir]
+    bool lv2DirectoryChanged = false;
+    const auto undoSaveAs = [this, consolidationPerformed, ownsOldDir,
+                             &consolidated, &oldDir, &lv2DirectoryChanged]
     {
         if (! consolidationPerformed) return;
         SessionSerializer::revertConsolidation (session, consolidated);
         session.setSessionDirectory (oldDir);
+        if (lv2DirectoryChanged)
+            engine.setLv2StateSessionDirectory (ownsOldDir ? toPath (oldDir) : std::filesystem::path {});
     };
 
     // Sidecar before the JSON: the notepad and session.json are one user-visible
@@ -4041,9 +4051,17 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // to call even when the user picked an existing session folder.
     session.setSessionDirectory (dir);
 
-    // Native state sidecars use the destination directory; opaque third-party
-    // state was captured before any files changed and is reused without RPC.
-    engine.publishPluginStateForSave (true, &preparedPluginState);
+    // On Save As, the LV2 file generation is built in scratch before any names
+    // go into the shared destination. Opaque state needs no second RPC.
+    const auto lv2StagingRoot = consolidated.pluginStateStagingRoot();
+    engine.publishPluginStateForSave (true, &preparedPluginState, nullptr, lv2StagingRoot);
+    lv2DirectoryChanged = ! lv2StagingRoot.empty();
+    if (! SessionSerializer::publishPluginState (consolidated))
+    {
+        undoSaveAs();
+        reportConsolidationFailure();
+        return false;
+    }
     engine.publishTransportStateForSave();
 
     const auto target = dir.getChildFile ("session.json");
@@ -4064,6 +4082,8 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
 
     if (saveOk)
     {
+        if (lv2DirectoryChanged)
+            engine.setLv2StateSessionDirectory (toPath (dir));
         reportSessionBackups (sessionbackups::keepSaved (toPath (dir), savedAt, json.toStdString()));
         notepadDirty = false;
        #if DUSKSTUDIO_HAS_NATIVE_UI

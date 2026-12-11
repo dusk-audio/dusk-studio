@@ -130,7 +130,7 @@ void AuxSendsView::drawColumn (dw::Context& ctx, int send, const Column& column)
     else
     {
         sends::fittedText (ctx, ctx.fonts->labelBold, ctx.s (11.0f), column.nameTl, column.nameBr,
-                           sends::captionColour (send), session.auxLane (send).name.c_str());
+                           sends::captionColour (send, *ctx.theme), session.auxLane (send).name.c_str());
         dw::hitArea (ctx, "##name", column.nameTl, column.nameBr);
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked (ImGuiMouseButton_Left)) startRename (send);
     }

@@ -37,6 +37,7 @@ struct ConsoleSemantics::Binding
         bandGain,
         q,
         comp,
+        gate,
         busGain,
         busHpf,
         automationMode,
@@ -351,6 +352,9 @@ void channelComp (Builder& b, const Session& session, const std::string& p, cons
     static constexpr const char* kModuleLabels[] { "COMP - OPTO", "COMP - FET", "COMP - VCA" };
     b.module (p + ".comp", p, std::string (kModuleLabels[mode]) + " module", kModuleLabels[mode],
               { Kind::compEnabled, track }, strip.compEnabled.load (kRelaxed));
+    static constexpr const char* kModeNames[] { "OPTO", "FET", "VCA" };
+    b.button (p + ".comp.mode", p + ".comp", tn + " compressor mode", "Opto, FET or VCA", true).valueText
+        = kModeNames[mode];
     compKey (b, p, tn, strip.compKeySource.load (kRelaxed), strip.compKeyListen.load (kRelaxed));
     const auto knob = [&] (const char* name, const char* title, const char* help, CompParamId id, bool learn)
     {
@@ -420,9 +424,28 @@ void channelStrip (Builder& b, const Session& session, const ConsoleModel& model
                          : "Render this track to audio and bypass its DSP to free CPU.");
     else
         b.switchNode (p + ".print", p, tn + " print effects on record",
-                      "PRINT - when on, the recorded WAV captures the post-EQ/post-comp signal",
+                      "PRINT records the signal after the insert, gate, EQ and compressor.",
                       switchBinding ({ Kind::printEffects, track }), source.printEffects.load (kRelaxed));
     b.button (p + ".insert", p, tn + " insert slot", "Open the insert's editor, or pick an insert", true);
+
+    const auto gate = p + ".gate";
+    b.group (gate, p, tn + " gate", "Noise gate before the track EQ.");
+    b.switchNode (gate + ".in", gate, tn + " gate in", "Engage or bypass the noise gate.",
+                  switchBinding ({ Kind::gateEnabled, track }), strip.gateEnabled.load (std::memory_order_acquire));
+    const double threshold = strip.gateThresholdDb.load (kRelaxed);
+    const double attack = strip.gateAttackMs.load (kRelaxed);
+    const double release = strip.gateReleaseMs.load (kRelaxed);
+    b.slider (gate + ".threshold", gate, tn + " gate threshold", "Level in dBFS that opens the gate.",
+              parameterBinding ({ Kind::gateThresholdDb, track }, Codec::gate),
+              threshold, StripGate::kMinThresholdDb, StripGate::kMaxThresholdDb, 0.5, dbText (threshold), false);
+    b.slider (gate + ".attack", gate, tn + " gate attack", "Time in milliseconds to open 90 percent.",
+              parameterBinding ({ Kind::gateAttackMs, track }, Codec::gate),
+              attack, StripGate::kMinAttackMs, StripGate::kMaxAttackMs, 0.1,
+              dusk::text::format ("%.1f ms", attack), false);
+    b.slider (gate + ".release", gate, tn + " gate release", "Time in milliseconds to close by 20 dB.",
+              parameterBinding ({ Kind::gateReleaseMs, track }, Codec::gate),
+              release, StripGate::kMinReleaseMs, StripGate::kMaxReleaseMs, 1.0,
+              dusk::text::format ("%.0f ms", release), false);
 
     channelEq (b, session, p, tn, track);
     channelComp (b, session, p, tn, track);
@@ -447,8 +470,7 @@ void channelStrip (Builder& b, const Session& session, const ConsoleModel& model
     b.slider (p + ".pan", p, tn + " pan", "Stereo pan; L100 to R100, C is centre.",
               automatedBinding (Strip::channel, track, AutomationParam::Pan, Codec::pan), pan, -1.0, 1.0, 0.01,
               vt::pan (pan)).enabled = ! readLocked;
-    const float fader = shownLevel (mode, strip.faderTouched, strip.faderDb, strip.liveFaderDb,
-                                    &strip.surfaceFaderTouched);
+    const float fader = displayedFaderDb (source);
     b.slider (p + ".fader", p, tn + " fader", "Channel level in decibels; double-click to reset to 0 dB.",
               automatedBinding (Strip::channel, track, AutomationParam::FaderDb, Codec::fader), fader,
               ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1, vt::fader (fader)).enabled
@@ -472,8 +494,8 @@ void channelStrip (Builder& b, const Session& session, const ConsoleModel& model
     const auto& shown = model.channel (track);
     b.meter (p + ".meter", p, tn + " level", "The strip's level meter and its peak hold", shown.meterL.peak,
              shown.peakReadout.text);
-    b.meter (p + ".gr", p, tn + " gain reduction", "The compressor's gain reduction", shown.grDb, dbText (shown.grDb),
-             true);
+    b.meter (p + ".gr", p, tn + " gain reduction", "The compressor's gain reduction", shown.reduction.grDb,
+             dbText (shown.reduction.grDb));
 }
 
 void outputComp (Builder& b, const std::string& p, const std::string& who, Parameter enabled, bool on,
@@ -532,7 +554,7 @@ void busStrip (Builder& b, const Session& session, const ConsoleModel& model, in
     b.slider (p + ".pan", p, bn + " pan", "Bus pan; L100 to R100, C is centre.",
               automatedBinding (Strip::bus, bus, AutomationParam::Pan, Codec::pan), pan, -1.0, 1.0, 0.01,
               vt::pan (pan)).enabled = ! readLocked;
-    const float fader = shownLevel (mode, strip.faderTouched, strip.faderDb, strip.liveFaderDb);
+    const float fader = displayedFaderDb (strip);
     b.slider (p + ".fader", p, bn + " fader", "Bus level in decibels; double-click to reset to 0 dB.",
               automatedBinding (Strip::bus, bus, AutomationParam::FaderDb, Codec::fader), fader,
               ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1, vt::fader (fader)).enabled
@@ -550,7 +572,8 @@ void busStrip (Builder& b, const Session& session, const ConsoleModel& model, in
     const auto& shown = model.bus (bus);
     b.meter (p + ".meter", p, bn + " level", "The bus's output meter and its peak hold",
              std::max (shown.meterL.peak, shown.meterR.peak), shown.peakReadout.text);
-    b.meter (p + ".gr", p, bn + " gain reduction", "The compressor's gain reduction", shown.grDb, dbText (shown.grDb));
+    b.meter (p + ".gr", p, bn + " gain reduction", "The compressor's gain reduction", shown.reduction.grDb,
+             dbText (shown.reduction.grDb));
 }
 
 void masterEq (Builder& b, const Session& session, const std::string& p)
@@ -644,8 +667,7 @@ void masterStrip (Builder& b, const Session& session, const ConsoleModel& model,
     outputComp (b, p, "Master", { Kind::masterCompEnabled }, params.compEnabled.load (kRelaxed), Kind::masterCompParam,
                 0, CompStage::Bus, params.comp);
     masterTape (b, session, p, tape);
-    const float fader = shownLevel (mode, params.faderTouched, params.faderDb, params.liveFaderDb,
-                                    &params.surfaceFaderTouched);
+    const float fader = displayedFaderDb (params);
     b.slider (p + ".fader", p, "Master fader", "Master level in decibels; double-click to reset to 0 dB.",
               automatedBinding (Strip::master, 0, AutomationParam::FaderDb, Codec::fader), fader,
               ChannelStripParams::kFaderMinDb, ChannelStripParams::kFaderMaxDb, 0.1, vt::fader (fader)).enabled
@@ -659,7 +681,8 @@ void masterStrip (Builder& b, const Session& session, const ConsoleModel& model,
     const auto& shown = model.master();
     b.meter (p + ".meter", p, "Master level", "The master's output meter and its peak hold",
              std::max (shown.meterL.peak, shown.meterR.peak), shown.peakReadout.text);
-    b.meter (p + ".gr", p, "Master gain reduction", "The compressor's gain reduction", shown.grDb, dbText (shown.grDb));
+    b.meter (p + ".gr", p, "Master gain reduction", "The compressor's gain reduction", shown.reduction.grDb,
+             dbText (shown.reduction.grDb));
 }
 
 void auxLane (Builder& b, const Session& session, int lane)
@@ -702,6 +725,7 @@ std::optional<double> parse (const Binding& binding, const vt::CompText& compTex
             return std::nullopt;
         case Codec::bandGain:
         case Codec::q:
+        case Codec::gate:
         case Codec::busGain:
         case Codec::masterEqGain:
         {

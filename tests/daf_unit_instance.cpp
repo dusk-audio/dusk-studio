@@ -43,6 +43,8 @@ public:
     void parameterChanged (std::uint32_t, float) override {}
     std::uint32_t width() const noexcept override { return 800; }
     std::uint32_t height() const noexcept override { return 600; }
+    void setHostCover (float, bool) noexcept override {}
+    std::uint32_t takeHostCoverPresses() noexcept override { return 0; }
 
     void setState (const std::string& key, const std::string& value)
     {

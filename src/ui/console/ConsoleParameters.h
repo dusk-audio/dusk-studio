@@ -17,7 +17,9 @@ struct Parameter
 {
     enum class Kind
     {
-        // Channel, index = track. Bands count 0 HF, 1 HM, 2 LM, 3 LF, as sub.
+        // Channel, index = track.
+        gateEnabled, gateThresholdDb, gateAttackMs, gateReleaseMs,
+        // EQ bands count 0 HF, 1 HM, 2 LM, 3 LF, as sub.
         eqBandGain, eqBandFreq, eqBandQ,
         eqBandBell,          // sub 0 (HF) or 3 (LF); 1 is bell, 0 shelf
         hpfFreq, lpfFreq, hpfEnabled, lpfEnabled,

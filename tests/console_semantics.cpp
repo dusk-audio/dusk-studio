@@ -113,7 +113,8 @@ TEST_CASE ("Console semantics: each compressor face has its own controls, by sta
             if (node.id.rfind ("track.0.comp.", 0) == 0) out.insert (node.id);
         return out;
     };
-    const std::set<std::string> header { "track.0.comp.enabled", "track.0.comp.editor", "track.0.comp.key" };
+    const std::set<std::string> header { "track.0.comp.enabled", "track.0.comp.editor", "track.0.comp.mode",
+                                         "track.0.comp.key" };
     const auto with = [&header] (std::set<std::string> controls)
     {
         controls.insert (header.begin(), header.end());
@@ -133,7 +134,7 @@ TEST_CASE ("Console semantics: each compressor face has its own controls, by sta
     CHECK (rig.node ("Master gain reduction").id == "master.gr");
 
     // A menu is offered where a right-click opens one: MIDI learn on the controls
-    // that learn the threshold or the makeup, and on a channel's gain reduction.
+    // that learn the threshold or the makeup.
     const auto menuOffered = [&rig] (int mode, const std::string& id)
     {
         rig.session->track (0).strip.compMode.store (mode);
@@ -151,9 +152,9 @@ TEST_CASE ("Console semantics: each compressor face has its own controls, by sta
     for (const char* id : { "vcaThreshold", "vcaOutput" })
         CHECK (menuOffered (2, std::string ("track.0.comp.") + id));
     CHECK_FALSE (menuOffered (2, "track.0.comp.vcaCompression"));
-    CHECK (menuOffered (2, "track.0.gr"));
     for (const char* id : { "bus.0.comp.threshold", "bus.0.comp.attack", "bus.0.comp.release", "bus.0.comp.makeup",
-                            "master.comp.threshold", "master.comp.makeup", "bus.0.gr", "master.gr" })
+                            "master.comp.threshold", "master.comp.makeup", "track.0.gr", "bus.0.gr",
+                            "master.gr" })
         CHECK_FALSE (menuOffered (0, id));
 }
 
@@ -183,6 +184,7 @@ TEST_CASE ("Console semantics: values read as the strip shows them", "[console][
     // Read replays the lane: the strip shows the value the audio runs, and its
     // controls are locked.
     rig.session->track (0).automationMode.store ((int) AutomationMode::Read);
+    rig.session->track (0).automationLanes[(size_t) AutomationParam::FaderDb].publishPoints ({{ 0, 0.5f }});
     strip.liveFaderDb.store (-6.0f);
     CHECK (rig.node ("Track 1 fader").valueText == "-6.0 dB");
     CHECK_FALSE (rig.node ("Track 1 fader").enabled);
@@ -241,6 +243,17 @@ TEST_CASE ("Console semantics: EQ, filters, the compressor and switches write as
     REQUIRE (rig.act ("Track 3 Digital EQ", Action::press) == ActionResult::done);
     CHECK (strip.eqMode() == ChannelStripParams::EqMode::Digital);
     CHECK (rig.node ("Track 3 Digital EQ").checked == true);
+
+    CHECK (rig.node ("Track 3 gate threshold").id == "track.2.gate.threshold");
+    REQUIRE (rig.setText ("Track 3 gate threshold", "-35 dBFS") == ActionResult::done);
+    REQUIRE (rig.act ("Track 3 gate attack", Action::setValue, 5.0) == ActionResult::done);
+    REQUIRE (rig.setText ("Track 3 gate release", "230 ms") == ActionResult::done);
+    CHECK_THAT (strip.gateThresholdDb.load(), WithinAbs (-35.0, 1e-6));
+    CHECK_THAT (strip.gateAttackMs.load(), WithinAbs (5.0, 1e-6));
+    CHECK_THAT (strip.gateReleaseMs.load(), WithinAbs (230.0, 1e-6));
+    CHECK_FALSE (strip.gateEnabled.load());
+    REQUIRE (rig.act ("Track 3 gate in", Action::toggle) == ActionResult::done);
+    CHECK (rig.node ("Track 3 gate in").checked == true);
 
     strip.compMode.store (1);
     REQUIRE_FALSE (strip.compEnabled.load());

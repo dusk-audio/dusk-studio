@@ -792,6 +792,30 @@ public:
                  testInjectUnrouted.load (std::memory_order_relaxed) };
     }
 
+    struct MidiRoutingTrace
+    {
+        midi::MidiOutputBank::QueueProgress output;
+        std::size_t inputEvents, trackEvents;
+        std::int64_t gatedBlocks;
+        bool injectionPending;
+    };
+
+    // Observe a synchronously pumped block while the hardware callback is detached.
+    MidiRoutingTrace midiRoutingTraceForScenario (int input, int track, int output) const noexcept
+    {
+        const auto count = [] (const auto& buffers, int index)
+        {
+            const auto slot = static_cast<std::size_t> (index);
+            std::size_t events = 0;
+            if (slot < buffers.size())
+                for (auto it = buffers[slot].begin(); it != buffers[slot].end(); ++it) ++events;
+            return events;
+        };
+        return { midiOut.queueProgressForScenario (output), count (perInputMidi, input),
+                 count (perTrackMidi, track), getGatedBlockCount(),
+                 testInjectReady.load (std::memory_order_acquire) };
+    }
+
     // Scenario-only, stopped transport. Changes this engine's subscriptions
     // while retaining input indices, virtual keyboard and staged MIDI input.
     bool setHardwareMidiInputsEnabledForScenario (bool enabled)
@@ -843,13 +867,16 @@ public:
                                     const PreparedPluginState* keepFrom = nullptr);
     bool publishPluginStateForSave (bool capturePluginState = false,
                                      const PreparedPluginState* prepared = nullptr,
-                                     std::string* error = nullptr);
+                                     std::string* error = nullptr,
+                                     const std::filesystem::path& lv2StagingRoot = {});
+    void setLv2StateSessionDirectory (const std::filesystem::path& sessionRoot);
     void consumePluginStateAfterLoad();
 
     struct PluginNormalizationBaseline
     {
         std::uint64_t epoch = 0;
         std::size_t sequence = 0;
+        std::size_t bindingSequence = 0;
         std::array<int, Session::kNumTracks> trackOwners {};
     };
     // Message thread; acknowledge only accepted restore identity substitutions.
@@ -1116,6 +1143,7 @@ private:
     };
     std::uint64_t pluginNormalizationEpoch = 1;
     std::vector<PluginNormalization> pluginNormalizations;
+    std::vector<std::pair<MidiBinding, MidiBinding>> midiBindingNormalizations;
     int pluginNormalizationTrackOwner (int track) const noexcept;
     static int pluginNormalizationAuxOwner (int lane, int slot) noexcept;
     template <typename Visitor>

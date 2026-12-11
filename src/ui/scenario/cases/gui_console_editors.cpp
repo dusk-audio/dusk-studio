@@ -1,4 +1,5 @@
 #include "../GuiScenarioSupport.h"
+#include "../../../engine/builtin/BuiltinRegistry.h"
 #include "../../../session/SessionSerializer.h"
 #include "../../../session/TrackMove.h"
 
@@ -7,10 +8,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -458,6 +461,190 @@ std::optional<ScenarioResult> runNativeConsoleTrackMove (GuiHost& host, Scenario
    #endif
 }
 
+// A menu bar menu draws over every native panel, which stays up under it, dimmed with
+// the rest of the window, rather than stepping aside and leaving the window black: the
+// console and the mini timeline on MIXING, the page and its modules on MASTERING, the
+// lanes on AUX. Each is back undimmed once the menu closes, and a press on one closes
+// the menu without reaching anything under it.
+std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    auto& engine = ctx.engine();
+    auto& transport = engine.getTransport();
+    if (! host.modalStackEmpty() || host.startupDialogOpen() || ! transport.isStopped())
+        return ScenarioResult::skip ("requires a window with no modal and the transport stopped");
+    keepStage (host, ctx);
+    auto timeline = std::make_shared<std::optional<bool>>();
+    ctx.cleanup ([&host, timeline]
+    {
+        drainModals (host);
+        if (*timeline) host.setTimelineShown (**timeline);
+    });
+    // With DUSKSTUDIO_SCENARIO_CAPTURE_DIR set on Linux, the window under each menu is
+    // kept there for a reviewer to look at.
+    const auto keepWindow = [&host, &ctx] (const std::string& name)
+    {
+       #if defined (__linux__)
+        const auto* destination = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR");
+        if (destination == nullptr || *destination == '\0') return;
+        const auto directory = std::filesystem::u8path (destination);
+        std::error_code error;
+        std::filesystem::create_directories (directory, error);
+        ctx.expect (! error && host.capturePanel ("main", directory / (name + ".ppm")),
+                    "could not keep the window as " + name);
+       #else
+        (void) host;
+        (void) ctx;
+        (void) name;
+       #endif
+    };
+
+    // A panel's dim as its last frame drew it, read back in 1/64 steps; the console
+    // draws its own, and a plug-in editor reports the dim it was handed.
+    static constexpr float kCoverStep = 1.0f / 64.0f;
+    const auto cover = [&host] (const std::string& panel)
+    { return panel == "console" ? host.consoleCover() : host.panelCoverDim (panel); };
+    const auto allShown = [&host, cover] (const std::vector<std::string>& panels, bool dimmed)
+    {
+        return std::all_of (panels.begin(), panels.end(), [&host, cover, dimmed] (const std::string& panel)
+        {
+            const float dim = cover (panel);
+            return (host.panelShown (panel) == 1 || host.dafEditorFrames (panel).has_value())
+                && (dimmed ? dim >= kEditorDim - kCoverStep : dim >= 0.0f && dim < 1.0e-3f);
+        });
+    };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto underMenu = [&host, &ctx, steps, keepWindow, allShown] (std::string stage, std::vector<std::string> panels,
+                                                                       std::string menu)
+    {
+        steps->push_back ({ 0, [&host, &ctx, menu]
+        { ctx.expect (host.clickMenuBar (menu), "the " + menu + " menu is unavailable"); },
+            [&host, allShown, panels] { return host.modalStackEmpty() && allShown (panels, false); },
+            "the " + stage + " panels were not up and undimmed before the " + menu + " menu opened", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [&host, &ctx, keepWindow, stage, menu]
+        {
+            if (! host.contextMenuNative())
+            {
+                ctx.note ("the " + menu + " menu on " + stage + " is drawn by its stand-in");
+                host.closeTopModal();
+                return;
+            }
+            const int topmost = host.panelTopmostAtCentre ("context-menu");
+            ctx.expect (topmost == 1 || topmost == -2, "the " + menu + " menu is not the topmost window at its centre ("
+                                                           + std::to_string (topmost) + ")");
+            keepWindow (stage + "-under-" + menu + "-menu");
+            ctx.expect (host.contextMenuKey ("escape"), "the " + menu + " menu took no Escape");
+        }, [&host, allShown, panels]
+        {
+            if (host.contextMenuItems().empty()) return false;
+            return ! host.contextMenuNative() || allShown (panels, true);
+        }, "the " + stage + " panels did not stay up and dim under the " + menu + " menu", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [] {}, [&host, allShown, panels] { return host.modalStackEmpty() && allShown (panels, false); },
+                            "the " + stage + " panels did not come back undimmed once the menu closed", {}, kSettleBoundMs });
+    };
+
+    const std::vector<std::string> mixing { "console", "mini-timeline" };
+    steps->push_back ({ 0, [&host, timeline]
+    {
+        host.switchToStage (GuiHost::Stage::Mixing);
+        // The ribbon stands in for the tape strip while that is put away.
+        *timeline = host.setTimelineShown (false);
+    } });
+    for (const std::string menu : { "File", "View", "Settings" })
+        underMenu ("MIXING", mixing, menu);
+
+    // A press on the dimmed ribbon closes the menu and does not seek.
+    auto before = std::make_shared<std::int64_t> (0);
+    steps->push_back ({ 0, [&host, &ctx, &transport, before]
+    {
+        *before = transport.getPlayhead();
+        ctx.expect (host.clickMenuBar ("Settings"), "the Settings menu is unavailable");
+    }, [&host, allShown, mixing] { return host.modalStackEmpty() && allShown (mixing, false); },
+        "the MIXING panels were not up before the press on the ribbon", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, &engine, before]
+    {
+        if (! host.contextMenuNative())
+        {
+            ctx.note ("the Settings menu over the ribbon is drawn by its stand-in, which dims nothing");
+            host.closeTopModal();
+            return;
+        }
+        const auto target = *before + static_cast<std::int64_t> (engine.getCurrentSampleRate() * 10.0);
+        ctx.expect (host.clickMiniSample (target), "the dimmed mini timeline took no press");
+    }, [&host, allShown]
+    {
+        if (host.contextMenuItems().empty()) return false;
+        return ! host.contextMenuNative() || allShown ({ "mini-timeline" }, true);
+    }, "the mini timeline did not dim under the Settings menu", {}, kSettleBoundMs });
+    steps->push_back ({ 300, [&ctx, &transport, before]
+    {
+        ctx.expect (transport.getPlayhead() == *before, "the press that closed the menu moved the playhead");
+    }, [&host] { return host.modalStackEmpty(); }, "a press on the dimmed mini timeline left the menu open", {},
+        kSettleBoundMs });
+
+    steps->push_back ({ 0, [&host] { host.switchToStage (GuiHost::Stage::Mastering); } });
+    underMenu ("MASTERING", { "mastering-page", "mastering-eq" }, "Settings");
+
+    // The first aux lane's own plug-in editor stays up under the menu as well.
+    // The lane shown before goes back last, after its insert is cleared.
+    auto originalLane = std::make_shared<int> (-1);
+    ctx.cleanup ([&host, originalLane]
+    {
+        if (*originalLane >= 0) host.clickAuxSelector (*originalLane);
+    });
+    static constexpr const char* kLaneUnit = "dusk.builtin.delay";
+    auto& aux = engine.getAuxLaneStrip (kAuxLane);
+    const bool withEditor = host.canEmbedPluginEditors() && builtin::findUnit (kLaneUnit) != nullptr
+                         && ! aux.isBuiltinLoaded (kAuxSlot) && ! aux.getPluginSlot (kAuxSlot).isLoaded()
+                         && ! aux.nativeInsertRestoreFailed (kAuxSlot);
+    if (withEditor)
+    {
+        ctx.keep (aux.insertMode[(std::size_t) kAuxSlot]);
+        keepCarriedInsert (ctx, ctx.session().auxLane (kAuxLane), kAuxSlot);
+        ctx.cleanup ([&host, &engine, &aux]
+        {
+            drainModals (host);
+            engine.suspendProcessing();
+            aux.unloadBuiltin (kAuxSlot);
+            engine.resumeProcessing();
+            if (auto* lane = host.auxLane (kAuxLane))
+            {
+                lane->refreshSlot (kAuxSlot);
+                lane->rebuildSlots();
+            }
+        });
+    }
+    else
+    {
+        ctx.note ("Tape Echo 2 is not built in, the first aux insert is taken or this display "
+                  "embeds no editor; the AUX leg runs without a plug-in editor");
+    }
+    steps->push_back ({ 0, [&host, &ctx, withEditor, originalLane]
+    {
+        host.switchToStage (GuiHost::Stage::Aux);
+        if (const int shown = host.activeAuxLane(); shown >= 0 && shown != kAuxLane)
+        {
+            *originalLane = shown;
+            ctx.expect (host.clickAuxSelector (kAuxLane), "the aux stage cannot show the first lane");
+        }
+        auto* lane = host.auxLane (kAuxLane);
+        if (withEditor)
+            ctx.expect (lane != nullptr && lane->loadBuiltin (kAuxSlot, kLaneUnit), "Tape Echo 2 did not load on the aux lane");
+    } });
+    std::vector<std::string> auxPanels { "aux-1-return", "aux-1-sources" };
+    if (withEditor) auxPanels.push_back ("aux-plugin-editor");
+    underMenu ("AUX", auxPanels, "Settings");
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
 const ScenarioRegistrar nativeConsoleEditors { Scenario {
     "gui.native_console_editors", { "gui", "console", "editors" }, Needs::Engine | Needs::Gui,
     {}, {}, 120000,
@@ -486,6 +673,12 @@ const ScenarioRegistrar nativeConsoleTrackMove { Scenario {
     "gui.native_console_track_move", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runNativeConsoleTrackMove (host, ctx); }
+} };
+
+const ScenarioRegistrar nativePanelsUnderMenuBar { Scenario {
+    "gui.native_panels_under_menu_bar", { "gui", "console", "mastering" }, Needs::Engine | Needs::Gui,
+    {}, {}, 90000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runNativePanelsUnderMenuBar (host, ctx); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

@@ -174,6 +174,37 @@ inline bool syncFolder (const std::filesystem::path& folder, std::error_code& er
 
 enum class AtomicWriteMode { Replace, CreateNew };
 
+// Publishes a closed file on the same filesystem. On success the caller can discard the
+// temporary path, including when removal after a hard-link fallback failed.
+inline bool publishNewFile (const std::filesystem::path& temporary, const std::filesystem::path& target,
+                            std::error_code& error)
+{
+    error.clear();
+#if defined(_WIN32)
+    const auto nativeTemporary = nativeIOPath (temporary);
+    const auto nativeTarget = nativeIOPath (target);
+    if (MoveFileExW (nativeTemporary.c_str(), nativeTarget.c_str(), MOVEFILE_WRITE_THROUGH))
+        return true;
+    error = { static_cast<int> (GetLastError()), std::system_category() };
+#else
+   #if defined(__APPLE__)
+    int published = ::renamex_np (temporary.c_str(), target.c_str(), RENAME_EXCL);
+   #else
+    int published = ::renameat2 (AT_FDCWD, temporary.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE);
+   #endif
+    if (published != 0 && detail::noReplaceRenameUnsupported (errno))
+    {
+        published = ::link (temporary.c_str(), target.c_str());
+        if (published == 0) ::unlink (temporary.c_str());
+        else if (detail::hardLinksUnsupported (errno))
+            published = detail::renameIfAbsent (temporary.c_str(), target.c_str());
+    }
+    if (published == 0) return true;
+    error = { errno, std::generic_category() };
+#endif
+    return false;
+}
+
 // Replaces `target` with `size` bytes so that a reader, or the next start after
 // a crash or a power loss, finds the old file or the whole new one and never
 // part of either: the bytes go to a new file beside the target, reach the disk,
@@ -242,8 +273,11 @@ inline bool writeFileAtomically (const std::filesystem::path& target, const void
 
         // Write-through carries the rename to the disk; NTFS has no folder flush.
         const auto destination = nativeIOPath (target).native();
-        const DWORD flags = MOVEFILE_WRITE_THROUGH | (mode == AtomicWriteMode::Replace ? MOVEFILE_REPLACE_EXISTING : 0);
-        if (! MoveFileExW (temporary.c_str(), destination.c_str(), flags))
+        if (mode == AtomicWriteMode::CreateNew)
+        {
+            if (! publishNewFile (std::filesystem::path (temporary), target, error)) return fail (error);
+        }
+        else if (! MoveFileExW (temporary.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING))
             return fail (lastError());
         return true;
     }
@@ -289,23 +323,12 @@ inline bool writeFileAtomically (const std::filesystem::path& target, const void
         handle = -1;
         if (! closed) return fail (lastError());
 
-        int published = mode == AtomicWriteMode::Replace
-            ? std::rename (temporary.c_str(), target.c_str())
-           #if defined(__APPLE__)
-            : ::renamex_np (temporary.c_str(), target.c_str(), RENAME_EXCL);
-           #else
-            : ::renameat2 (AT_FDCWD, temporary.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE);
-           #endif
-       #if defined(__linux__) || defined(__APPLE__)
-        if (published != 0 && mode == AtomicWriteMode::CreateNew && detail::noReplaceRenameUnsupported (errno))
+        if (mode == AtomicWriteMode::CreateNew)
         {
-            published = ::link (temporary.c_str(), target.c_str());
-            if (published == 0) ::unlink (temporary.c_str());
-            else if (detail::hardLinksUnsupported (errno))
-                published = detail::renameIfAbsent (temporary.c_str(), target.c_str());
+            if (! publishNewFile (temporary, target, error)) return fail (error);
         }
-       #endif
-        if (published != 0) return fail (lastError());
+        else if (std::rename (temporary.c_str(), target.c_str()) != 0)
+            return fail (lastError());
         temporary.clear();
 
         std::error_code folderError;

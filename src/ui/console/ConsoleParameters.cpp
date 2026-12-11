@@ -294,6 +294,25 @@ bool applyParameter (Session& session, const Parameter& p, float amount, const T
     const bool bus = p.index >= 0 && p.index < SessionLayout::kNumBuses;
     switch (p.kind)
     {
+        case Kind::gateEnabled:
+            if (! track) return false;
+            session.track (p.index).strip.gateEnabled.store (on, std::memory_order_release);
+            return true;
+        case Kind::gateThresholdDb:
+            if (! track) return false;
+            session.track (p.index).strip.gateThresholdDb.store (
+                std::clamp (amount, StripGate::kMinThresholdDb, StripGate::kMaxThresholdDb), kRelaxed);
+            return true;
+        case Kind::gateAttackMs:
+            if (! track) return false;
+            session.track (p.index).strip.gateAttackMs.store (
+                std::clamp (amount, StripGate::kMinAttackMs, StripGate::kMaxAttackMs), kRelaxed);
+            return true;
+        case Kind::gateReleaseMs:
+            if (! track) return false;
+            session.track (p.index).strip.gateReleaseMs.store (
+                std::clamp (amount, StripGate::kMinReleaseMs, StripGate::kMaxReleaseMs), kRelaxed);
+            return true;
         case Kind::eqBandGain:
             if (! track || bandGain (session.track (p.index).strip, p.sub) == nullptr) return false;
             session.track (p.index).strip.moveEqBand (*bandGain (session.track (p.index).strip, p.sub), amount);
@@ -526,6 +545,10 @@ float readParameter (const Session& session, const Parameter& p, const TapeBindi
     const auto& s = session;
     switch (p.kind)
     {
+        case Kind::gateEnabled: return flag (s.track (p.index).strip.gateEnabled.load (std::memory_order_acquire));
+        case Kind::gateThresholdDb: return s.track (p.index).strip.gateThresholdDb.load (kRelaxed);
+        case Kind::gateAttackMs: return s.track (p.index).strip.gateAttackMs.load (kRelaxed);
+        case Kind::gateReleaseMs: return s.track (p.index).strip.gateReleaseMs.load (kRelaxed);
         case Kind::eqBandGain:
         {
             const auto* gain = bandGain (s.track (p.index).strip, p.sub);

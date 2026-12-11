@@ -8,6 +8,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -19,6 +20,70 @@ using Catch::Matchers::WithinAbs;
 using duskstudio::CompBandField;
 using duskstudio::CompParamId;
 using duskstudio::compBandParam;
+
+TEST_CASE ("Mastering EQ and limiter bypass preserve stereo at their reported latency",
+           "[MasteringChain][BrickwallLimiter][mastering][eq]")
+{
+    static constexpr int kBlock = 256;
+    static constexpr int kBlocks = 20;
+    static constexpr double kRate = 44100.0;
+    static constexpr double kPi = 3.141592653589793;
+    std::vector<float> sourceL (kBlocks * kBlock), sourceR (kBlocks * kBlock);
+    for (std::size_t i = 0; i < sourceL.size(); ++i)
+    {
+        const double t = static_cast<double> (i) / kRate;
+        sourceL[i] = static_cast<float> (0.22 * std::sin (2 * kPi * 20000.0 * t));
+        sourceR[i] = static_cast<float> (0.3 * std::sin (2 * kPi * 19500.0 * t + 0.6)
+                                       + 0.1 * std::sin (2 * kPi * 1000.0 * t));
+    }
+    auto run = [&] (auto& stage, auto changeDelay)
+    {
+        auto l = sourceL;
+        auto r = sourceR;
+        const int initialLatency = stage.getLatencySamples();
+        for (int block = 0; block < kBlocks; ++block)
+        {
+            if (block == 4) stage.setEnabled (false);
+            if (block == 12) changeDelay();
+            if (block == 17) stage.setEnabled (true);
+            const int latency = stage.getLatencySamples();
+            if (block < 12) CHECK (latency == initialLatency);
+            const auto start = static_cast<std::size_t> (block * kBlock);
+            stage.processInPlace (l.data() + start, r.data() + start, kBlock);
+            if (block >= 9 && block < 17)
+            {
+                const auto input = start - static_cast<std::size_t> (latency);
+                for (std::size_t i = 0; i < kBlock; ++i)
+                {
+                    REQUIRE_THAT (l[start + i], WithinAbs (sourceL[input + i], 1.0e-7f));
+                    REQUIRE_THAT (r[start + i], WithinAbs (sourceR[input + i], 1.0e-7f));
+                }
+            }
+        }
+        CHECK (std::all_of (l.begin(), l.end(), [] (float value) { return std::isfinite (value); }));
+        CHECK (std::all_of (r.begin(), r.end(), [] (float value) { return std::isfinite (value); }));
+    };
+
+    SECTION ("the EQ preserves the dry tone with a nonzero band gain")
+    {
+        duskstudio::MasteringDigitalEq eq;
+        eq.prepare (kRate, kBlock);
+        eq.setBandGainDb (4, -6.0f);
+        eq.setEnabled (true);
+        CHECK (eq.getLatencySamples() == 27);
+        run (eq, [] {});
+    }
+    SECTION ("the limiter's dry delay follows lookahead without drive or clipping")
+    {
+        duskstudio::BrickwallLimiter limiter;
+        limiter.prepare (kRate, kBlock);
+        limiter.setInputDriveDb (12.0f);
+        limiter.setCeilingDb (-12.0f);
+        CHECK (limiter.getLatencySamples() == 115);
+        run (limiter, [&limiter] { limiter.setLookaheadMs (7.5f); });
+        CHECK (limiter.getLatencySamples() == 358);
+    }
+}
 
 TEST_CASE ("MasteringChain: latest scope window wraps and resets on prepare", "[MasteringChain][scope]")
 {

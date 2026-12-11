@@ -9,11 +9,20 @@ canonical source.
 
 ### Added
 
+- **Appearance.** Choose **Dark** or **Light** in Settings. The console and
+  Settings switch immediately. Light uses a grey background with dark
+  text, and the choice carries across restarts on this machine.
+- **Channel noise gate.** Each channel has a **GATE** module between the
+  insert and EQ. The horizontal threshold fader shows the input level in
+  green while engaged, with separate **ATK** and **REL** knobs. A bypassed
+  gate folds to its header in compact mode. The gate starts bypassed and
+  saves its settings with the track. The compact strip shows the
+  threshold fader when engaged. Click **GATE** to open all four settings.
 - **Compressor sidechain.** Click the **SC** badge at the top right of a
   channel or bus compressor, click **SIDECHAIN** in the compressor's editor,
   or right-click its **COMP** header and choose **Sidechain**. The list names
   each track, such as **6: Drumloop**. A track feeds the detector after its
-  insert, EQ and compressor, so it can drive another compressor while muted
+  insert, gate, EQ and compressor, so it can drive another compressor while muted
   and its fader moves leave the sidechain level alone. Choices that would
   create a loop are unavailable. The badge turns red with the source track's
   number, the editor's button turns red and names the track, and
@@ -83,6 +92,9 @@ canonical source.
 
 ### Changed
 
+- **Compact channel strips.** A single PAN row gives the fader and LED meter
+  more height. The peak reading is centred directly under the meter.
+  Compressor and automation choices open in dropdowns attached to the strip.
 - **The MASTERING page draws in DAF.** The waveform, transport, loudness
   readouts, target picker and export menu use the same UI framework as the
   processing panels. Lists stay over the panels and close together when a
@@ -117,10 +129,8 @@ canonical source.
   its Opto, FET and VCA modes, the buses and the master its Bus mode, and
   the mastering chain its Multiband mode. **COMP** on a strip, a bus or the
   master opens the plug-in's own editor, which replaces Dusk Studio's old
-  compressor panels. The strip faces keep the controls that fit: the
-  threshold handle moves Opto's peak
-  reduction, FET's input or VCA's threshold, and the knobs are the mode's
-  own, with the plug-in's ranges, readouts and defaults. On a bus and the
+  compressor panels. The strip knobs use the plug-in's ranges, readouts and
+  defaults. On a bus and the
   master only the threshold engages the compressor. VCA attack, release,
   soft knee and detector are gone, as Multi-Comp 2's VCA has none, and so is
   negative make-up on the buses and the master, which runs from 0 to 20 dB.
@@ -292,16 +302,16 @@ canonical source.
   pill they drew inside their section's own box. At the eight-strip width
   the Opto and VCA controls sit in the middle of the compressor section,
   where they sat at its top.
-- **The channel EQ panel.** Its bands read **Low**, **Lo Mid**, **Hi Mid**
-  and **High** in red, amber, green and cyan, shortened to **LF**, **LM**,
-  **HM** and **HF** when space is tight, with larger readouts. The response
-  graph starts open wherever the strip has room; the curve button in the EQ
-  header hides it.
-- **Section names line up.** The EQ, COMP and AUX headers of a strip, and
-  TAPE on the master, start their names at one point just right of the
-  status light, in the regular and compact views. A compact compressor with
-  a sidechain set keeps its OPTO, FET, VCA or COMP name readable beside the
-  **SC** badge.
+- **The channel EQ panel.** Its bands read **LF**, **LM**, **HM** and **HF**
+  in red, amber, green and cyan, with larger readouts. The response graph
+  starts hidden on every track. Where the strip has room, the curve button
+  in the EQ header shows it.
+- **Console finish.** Channel, bus and master sections share a graphite
+  background. EQ, COMP and AUX names centre where they fit. Channel
+  compressors have an Opto, FET and VCA dropdown beside **COMP**, and the
+  full and compact faces show gain reduction on a row of lamps that fall
+  back as the compressor releases. Compact strip buttons have matching
+  corners and the insert lines up with the other module rows.
 - **The master's tape controls open from the start.** **SWISS** and
   **AMERICAN** sit in a row directly under the **TAPE** header, as the EQ
   type sits under a track's EQ header, and stay there when **-** folds the
@@ -313,6 +323,9 @@ canonical source.
 
 ### Fixed
 
+- **Mixer fader release.** Manual fader moves stay visible on release even
+  when the audio device has yet to publish a new level. Read and Touch still
+  follow active automation lanes.
 - **LV2 temporary folders after a crash.** A Dusk Studio or plug-in host
   process that was killed or crashed left its LV2 specification folder in
   the temporary folder. The next launch removes such folders. A folder
@@ -336,6 +349,11 @@ canonical source.
   or Phase panel now closes at a click anywhere else on the page. It used to
   keep the keyboard, so **Space** did nothing and Down and Return could pick
   an entry out of sight.
+- **Opening a menu no longer turns the window black.** Under a menu bar menu
+  or a right-click menu, the console, the mini timeline, the MASTERING
+  modules, the aux lanes and an editor drawn inside an aux lane stay on
+  screen, dimmed like the rest of the window. A click on any of them closes
+  the menu and does nothing else.
 - **Editors left over another stage.** **Cmd/Ctrl+1** to **4** with the
   master's tape editor, a channel strip's DuskVerb 2, Tape Echo 2 or Sunset
   editor, or the piano roll open changed the stage and left the editor and

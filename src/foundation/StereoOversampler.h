@@ -19,6 +19,10 @@
 // - verified sample-for-sample against duskaudio::Oversampler in the tests.
 namespace dusk::audio
 {
+// The 4x filters report 26.5 base samples. Decimation at phase 3 shifts
+// their impulse centre to 25.75. Five 4x samples align it to integer PDC (27).
+inline constexpr int kFourTimesFirIntegerAlignment = 5;
+
 class StereoOversampler
 {
 public:

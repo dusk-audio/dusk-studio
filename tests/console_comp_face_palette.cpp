@@ -9,22 +9,19 @@
 using namespace duskstudio;
 using namespace duskstudio::console;
 
-TEST_CASE ("Compressor face: header, meter, controls and footer stack inside the face", "[console][compface]")
+TEST_CASE ("Compressor face: header, controls, footer and gain reduction ladder stack inside the face",
+           "[console][compface]")
 {
-    REQUIRE (kCompHeaderInsetY + kCompHeaderHeight <= kCompMeterSlotTop);
-    REQUIRE (kCompMeterSlotTop + kCompMeterSlotHeight <= kCompControlRowTop);
+    REQUIRE (kCompHeaderInsetY + kCompHeaderHeight <= kCompControlRowTop);
     REQUIRE (kCompControlRowTop + kCompControlRowHeight <= kCompFooterTop);
-    REQUIRE (kCompFooterTop + kCompFooterHeight <= kCompFaceHeight);
+    REQUIRE (kCompFooterTop + kCompFooterHeight <= kCompBarTop);
+    REQUIRE (kCompBarTop + kCompBarHeight <= kCompFaceHeight);
 
     // A knob's value text below the dial is one caption high.
     REQUIRE (kCompCaptionHeight + kCompDialHeight + kCompCaptionHeight <= kCompControlRowHeight);
-
-    REQUIRE (compMeterHeightForWidth (kCompMeterWidth) == kCompMeterHeight);
-    REQUIRE (kCompMeterHeight <= kCompMeterSlotHeight);
-    REQUIRE (compMeterHeightForWidth (kCompMeterWidth / 2) == kCompMeterHeight / 2);
 }
 
-TEST_CASE ("Compressor face: each face has its own title and opaque colours", "[console][compface]")
+TEST_CASE ("Compressor face: each face has its own title", "[console][compface]")
 {
     struct Expected
     {
@@ -37,11 +34,7 @@ TEST_CASE ("Compressor face: each face has its own title and opaque colours", "[
                                             { CompressorFace::bus, "COMP" } } };
     for (const auto& expected : faces)
     {
-        const auto colours = compFaceColours (expected.face);
         CAPTURE (expected.title);
-        REQUIRE (std::string (colours.title) == expected.title);
-        for (const std::uint32_t colour : { colours.top, colours.bottom, colours.rim, colours.ink, colours.knob,
-                                            colours.glassTop, colours.glassBottom, colours.scale, colours.needle })
-            REQUIRE ((colour >> 24) == 0xffu);
+        REQUIRE (std::string (compFaceTitle (expected.face)) == expected.title);
     }
 }

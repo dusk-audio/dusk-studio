@@ -872,6 +872,11 @@ struct CloneTrackAction::Impl
     std::array<float, ChannelStripParams::kNumAuxSends> auxSendDb {};
     std::array<bool,  ChannelStripParams::kNumAuxSends> auxSendPreFader {};
 
+    bool gateEnabled = false;
+    float gateThresholdDb = StripGate::kDefaultThresholdDb;
+    float gateAttackMs = StripGate::kDefaultAttackMs;
+    float gateReleaseMs = StripGate::kDefaultReleaseMs;
+
     bool  hpfEnabled = false; float hpfFreq = 20.0f;
     bool  lpfEnabled = false; float lpfFreq = 20000.0f;
     float lfGainDb = 0.0f, lfFreq = ChannelStripParams::kLfFreqDefault;
@@ -1067,6 +1072,10 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
         s.auxSendPreFader[(size_t) i] = t.strip.auxSendPreFader[(size_t) i].load (std::memory_order_relaxed);
     }
 
+    s.gateEnabled     = t.strip.gateEnabled.load (std::memory_order_acquire);
+    s.gateThresholdDb = t.strip.gateThresholdDb.load (std::memory_order_relaxed);
+    s.gateAttackMs    = t.strip.gateAttackMs.load (std::memory_order_relaxed);
+    s.gateReleaseMs   = t.strip.gateReleaseMs.load (std::memory_order_relaxed);
     s.hpfEnabled = t.strip.hpfEnabled.load (std::memory_order_relaxed);
     s.hpfFreq    = t.strip.hpfFreq.load    (std::memory_order_relaxed);
     s.lpfEnabled = t.strip.lpfEnabled.load (std::memory_order_relaxed);
@@ -1309,6 +1318,10 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
         t.strip.auxSendPreFader[(size_t) i].store (s.auxSendPreFader[(size_t) i], std::memory_order_relaxed);
     }
 
+    t.strip.gateThresholdDb.store (s.gateThresholdDb, std::memory_order_relaxed);
+    t.strip.gateAttackMs.store (s.gateAttackMs, std::memory_order_relaxed);
+    t.strip.gateReleaseMs.store (s.gateReleaseMs, std::memory_order_relaxed);
+    t.strip.gateEnabled.store (s.gateEnabled, std::memory_order_release);
     t.strip.hpfEnabled.store (s.hpfEnabled, std::memory_order_relaxed);
     t.strip.hpfFreq.store    (s.hpfFreq,    std::memory_order_relaxed);
     t.strip.lpfEnabled.store (s.lpfEnabled, std::memory_order_relaxed);

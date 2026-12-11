@@ -1,15 +1,31 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "engine/audiofile/FileReader.h"
+#include "engine/audiofile/FileWriter.h"
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+ #include "engine/hosting/InsertAdapter.h"
+ #include "engine/lv2/Lv2Bundle.h"
+ #include "engine/lv2/Lv2Instance.h"
+#endif
+#include "foundation/Fs.h"
 #include "session/Session.h"
 #include "session/SessionSerializer.h"
 
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <system_error>
 #include <vector>
+
+#if defined (__linux__)
+ #include <csignal>
+ #include <sys/resource.h>
+#endif
 
 using namespace duskstudio;
 
@@ -29,6 +45,11 @@ juce::File makeFakeWav (const juce::File& at)
     at.getParentDirectory().createDirectory();
     at.replaceWithText ("fake-wav");
     return at;
+}
+
+std::filesystem::path pathOf (const juce::File& file)
+{
+    return std::filesystem::u8path (file.getFullPathName().toStdString());
 }
 } // namespace
 
@@ -268,6 +289,75 @@ TEST_CASE ("consolidateInto edge cases", "[session][serializer][consolidate]")
         REQUIRE (s.track (0).regions[0].file == dirB.getChildFile ("audio/take.wav"));
     }
 
+    SECTION ("linked state payloads and empty state directories survive the copy")
+    {
+        namespace fs = std::filesystem;
+        const auto slot = fs::path ("state/lv2/track01");
+        const auto source = pathOf (dirA) / slot;
+        const auto output = pathOf (dirB) / slot;
+        REQUIRE (fs::create_directories (source / "cur"));
+        REQUIRE (fs::create_directory (source / "copy"));
+        REQUIRE (fs::create_directory (source / "link"));
+        REQUIRE (dusk::fs::writeStringToFile (source / "copy/bank.bin", "owned state"));
+        std::error_code ec;
+        fs::create_symlink ("../copy/bank.bin", source / "cur/bank.bin", ec);
+        if (ec)
+            SKIP ("this filesystem cannot make a symbolic link");
+
+        const auto res = SessionSerializer::consolidateInto (s, dirB);
+        REQUIRE (res.ok);
+        CHECK (dusk::fs::loadFileAsString (output / "cur/bank.bin") == "owned state");
+        CHECK (fs::is_regular_file (fs::symlink_status (output / "cur/bank.bin")));
+        CHECK (fs::is_empty (output / "link"));
+    }
+
+    SECTION ("generated links to owned state survive removal of the source session state")
+    {
+        namespace fs = std::filesystem;
+        const auto slot = fs::path ("state/lv2/track01");
+        const auto sourceState = pathOf (dirA) / "state";
+        const auto owned = pathOf (dirA) / slot / "copy/bank.bin";
+        const auto external = pathOf (extDir) / "samples/external.bin";
+        const auto bank = external.parent_path() / "bank";
+        REQUIRE (fs::create_directories (owned.parent_path()));
+        REQUIRE (fs::create_directories (bank));
+        REQUIRE (dusk::fs::writeStringToFile (owned, "owned state"));
+        REQUIRE (dusk::fs::writeStringToFile (external, "external sample"));
+        auto res = SessionSerializer::consolidateInto (
+            s, dirB, true, {}, {}, SessionSerializer::PluginStatePublication::Deferred);
+        REQUIRE (res.ok);
+        const auto stage = res.pluginStateStagingRoot();
+        REQUIRE_FALSE (stage.empty());
+        const auto current = stage / slot / "cur";
+        REQUIRE (fs::create_directory (current));
+        const auto alias = pathOf (extDir) / "session-alias";
+        std::error_code ec;
+        fs::create_directory_symlink (pathOf (dirA), alias, ec);
+        if (ec)
+            SKIP ("this filesystem cannot make a symbolic link");
+        fs::create_symlink (alias / slot / "copy/bank.bin", current / "source-bank.bin", ec);
+        if (ec)
+            SKIP ("this filesystem cannot make a symbolic link");
+        fs::create_symlink (external, current / "external.bin");
+        fs::create_symlink ("../copy/bank.bin", current / "relative-bank.bin");
+        const auto bankAlias = pathOf (extDir) / "bank-alias";
+        fs::create_directory_symlink (bank, bankAlias);
+        fs::create_symlink (bankAlias / ".." / external.filename(), current / "external-via-alias.bin");
+        const bool resolvesThroughAlias = fs::equivalent (current / "external-via-alias.bin", external, ec);
+
+        REQUIRE (SessionSerializer::publishPluginState (res));
+        REQUIRE (fs::remove_all (sourceState) > 0);
+        CHECK_FALSE (fs::exists (stage));
+        const auto published = pathOf (dirB) / slot / "cur";
+        CHECK (fs::is_regular_file (fs::symlink_status (published / "source-bank.bin")));
+        CHECK (dusk::fs::loadFileAsString (published / "source-bank.bin") == "owned state");
+        CHECK (dusk::fs::loadFileAsString (published / "relative-bank.bin") == "owned state");
+        CHECK (fs::read_symlink (published / "external.bin") == external);
+        CHECK (dusk::fs::loadFileAsString (published / "external.bin") == "external sample");
+        if (resolvesThroughAlias)
+            CHECK (dusk::fs::loadFileAsString (published / "external-via-alias.bin") == "external sample");
+    }
+
     SECTION ("external mastering source stays absolute and is not copied")
     {
         const auto extMix = makeFakeWav (extDir.getChildFile ("master-source.wav"));
@@ -371,17 +461,22 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
     }
     const auto listingA = listing (dirA);
 
-    const auto failedSaveAs = [&s, dirA] (const juce::File& dirB)
+    const auto failedSaveAs = [&s, dirA] (const juce::File& dirB,
+                                         const std::filesystem::path& concurrentFile = {})
     {
-        const auto res = SessionSerializer::consolidateInto (s, dirB);
+        auto res = SessionSerializer::consolidateInto (
+            s, dirB, true, {}, {}, SessionSerializer::PluginStatePublication::Deferred);
         REQUIRE (res.ok);
         REQUIRE (res.filesCopied == 5);
         REQUIRE (s.track (0).regions[0].file.isAChildOf (dirB));
-        // The rest of a Save As up to a failed session.json write.
         REQUIRE (SessionSerializer::saveNotepad (dirB, "notes"));
         s.setSessionDirectory (dirB);
-        makeFakeWav (dirB.getChildFile ("state/lv2/track01/next/state.ttl"));
+        const auto generated = res.pluginStateStagingRoot() / "state/lv2/track01/cur/state.ttl";
+        REQUIRE (dusk::fs::writeStringToFile (generated, "generated state"));
+        REQUIRE (SessionSerializer::publishPluginState (res));
         dirB.getChildFile ("session.json.tmp").replaceWithText ("{}");
+        if (!concurrentFile.empty())
+            REQUIRE (dusk::fs::writeStringToFile (concurrentFile, "other state"));
 
         SessionSerializer::revertConsolidation (s, res);
         s.setSessionDirectory (dirA);
@@ -419,6 +514,155 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
         CHECK (listing (dirB) == listingB);
         CHECK (dirB.getChildFile ("audio/take1.wav").loadFileAsString() == "theirs");
     }
+
+    SECTION ("leaves a concurrent file beside copied plugin state")
+    {
+        const auto dirB = parent.getChildFile ("Concurrent");
+        const auto output = pathOf (dirB);
+        const auto concurrentFile = output / "state/concurrent.bin";
+        failedSaveAs (dirB, concurrentFile);
+        restored();
+        CHECK (dusk::fs::loadFileAsString (concurrentFile) == "other state");
+        CHECK_FALSE (std::filesystem::exists (output / "state/lv2"));
+    }
+
+    SECTION ("rolls back only the generated state this save owns")
+    {
+        namespace fs = std::filesystem;
+        const auto dirB = parent.getChildFile ("Generated State");
+        const auto relative = fs::path ("state/lv2/track01/cur/bank.bin");
+        const auto published = pathOf (dirB) / relative;
+        auto res = SessionSerializer::consolidateInto (
+            s, dirB, false, {}, {}, SessionSerializer::PluginStatePublication::Deferred);
+        REQUIRE (res.ok);
+        const auto stage = res.pluginStateStagingRoot();
+        REQUIRE_FALSE (stage.empty());
+        REQUIRE (fs::create_directories ((stage / relative).parent_path()));
+        REQUIRE (dusk::fs::writeStringToFile (stage / relative, "generated state"));
+        REQUIRE_FALSE (fs::exists (published));
+
+        SECTION ("preserves a file added after publication")
+        {
+            REQUIRE (SessionSerializer::publishPluginState (res));
+            REQUIRE (dusk::fs::loadFileAsString (published) == "generated state");
+            const auto concurrent = published.parent_path() / "concurrent.bin";
+            REQUIRE (dusk::fs::writeStringToFile (concurrent, "other state"));
+            SessionSerializer::revertConsolidation (s, res);
+            CHECK (dusk::fs::loadFileAsString (concurrent) == "other state");
+            CHECK_FALSE (fs::exists (published));
+        }
+
+        SECTION ("preserves the name claimed before publication")
+        {
+            REQUIRE (fs::create_directories (published.parent_path()));
+            REQUIRE (dusk::fs::writeStringToFile (published, "other state"));
+            CHECK_FALSE (SessionSerializer::publishPluginState (res));
+            SessionSerializer::revertConsolidation (s, res);
+            CHECK (dusk::fs::loadFileAsString (published) == "other state");
+        }
+
+        SECTION ("preserves a different file published under the same name")
+        {
+            REQUIRE (SessionSerializer::publishPluginState (res));
+            const auto replacement = published.parent_path() / "replacement.bin";
+            REQUIRE (dusk::fs::writeStringToFile (replacement, "other state"));
+            fs::rename (replacement, published);
+            SessionSerializer::revertConsolidation (s, res);
+            CHECK (dusk::fs::loadFileAsString (published) == "other state");
+        }
+
+        SECTION ("leaves another session alone if the destination parent becomes a link")
+        {
+            REQUIRE (SessionSerializer::publishPluginState (res));
+            const auto output = pathOf (dirB);
+            fs::rename (output / "state", output / "moved-state");
+            std::error_code ec;
+            fs::create_directory_symlink (pathOf (dirA) / "state", output / "state", ec);
+            if (ec)
+                SKIP ("this filesystem cannot make a symbolic link");
+            SessionSerializer::revertConsolidation (s, res);
+            CHECK (dusk::fs::loadFileAsString (pathOf (dirA) / relative) == "fake-wav");
+        }
+
+        CHECK_FALSE (fs::exists (stage));
+        restored();
+    }
+
+    SECTION ("restores the track and aux LV2 references after a failed save")
+    {
+        const auto dirB = parent.getChildFile ("State References");
+        auto& track = s.track (0);
+        auto& aux = s.auxLane (0);
+        track.nativeLv2Path = "previous-track.lv2";
+        track.nativeLv2PluginId = "urn:duskstudio:test:previous-track";
+        track.nativeLv2StateBase64 = "previous track state";
+        aux.nativeLv2PluginId[0] = "urn:duskstudio:test:previous-aux";
+        aux.nativeLv2StateBase64[0] = "previous aux state";
+        auto res = SessionSerializer::consolidateInto (
+            s, dirB, true, {}, {}, SessionSerializer::PluginStatePublication::Deferred);
+        REQUIRE (res.ok);
+        REQUIRE (SessionSerializer::publishPluginState (res));
+        track.nativeLv2Path = "new-track.lv2";
+        track.nativeLv2PluginId = "urn:duskstudio:test:new-track";
+        track.nativeLv2StateBase64 = "new track state";
+        aux.nativeLv2Path[0] = "new-aux.lv2";
+        aux.nativeLv2PluginId[0] = "urn:duskstudio:test:new-aux";
+        aux.nativeLv2StateBase64[0] = "new aux state";
+
+        SessionSerializer::revertConsolidation (s, res);
+        CHECK (track.nativeLv2Path == "previous-track.lv2");
+        CHECK (track.nativeLv2PluginId == "urn:duskstudio:test:previous-track");
+        CHECK (track.nativeLv2StateBase64 == "previous track state");
+        CHECK (aux.nativeLv2Path[0].isEmpty());
+        CHECK (aux.nativeLv2PluginId[0] == "urn:duskstudio:test:previous-aux");
+        CHECK (aux.nativeLv2StateBase64[0] == "previous aux state");
+        restored();
+        CHECK_FALSE (dirB.exists());
+    }
+
+   #if DUSKSTUDIO_HAS_NATIVE_LV2
+    SECTION ("reopens a file-backed LV2 state after moving it out of staging")
+    {
+        const auto dirB = parent.getChildFile ("Relocated State");
+        const auto slot = std::filesystem::path ("state/lv2/track01");
+        auto res = SessionSerializer::consolidateInto (
+            s, dirB, false, {}, {}, SessionSerializer::PluginStatePublication::Deferred);
+        REQUIRE (res.ok);
+        const auto stage = res.pluginStateStagingRoot();
+        REQUIRE_FALSE (stage.empty());
+        lv2::Lv2Bundle bundle;
+        std::string error;
+        REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+        static constexpr const char* plugin = "urn:duskstudio:test:file-state";
+        lv2::Lv2Instance original;
+        original.setStateDirectory (stage / slot);
+        REQUIRE (original.create (bundle, plugin, error));
+        REQUIRE (original.activate (48000.0, 32, error));
+        std::vector<std::uint8_t> state;
+        REQUIRE (original.saveState (state));
+        original.deactivate();
+        REQUIRE (SessionSerializer::publishPluginState (res));
+        CHECK_FALSE (std::filesystem::exists (stage));
+
+        lv2::Lv2Instance relocated;
+        const auto directory = pathOf (dirB) / slot;
+        REQUIRE (dusk::fs::loadFileAsString (directory / "cur/state.ttl")
+                 == std::string (state.begin(), state.end()));
+        relocated.setStateDirectory (directory);
+        REQUIRE (relocated.create (bundle, plugin, error));
+        REQUIRE (relocated.activate (48000.0, 32, error));
+        REQUIRE (relocated.loadState (state));
+        CHECK (dusk::fs::loadFileAsString (directory / "cur/payload.txt") == "dusk-lv2-file-state-v1");
+
+        static constexpr int frames = 32;
+        hosting::InsertAdapter adapter;
+        adapter.prepare (relocated.portLayout(), frames);
+        std::vector<float> left (frames, 0.25f), right (frames, -0.5f);
+        adapter.process (relocated, left.data(), right.data(), frames);
+        CHECK_THAT (left.front(), Catch::Matchers::WithinAbs (0.25f, 1.0e-7f));
+        CHECK_THAT (right.front(), Catch::Matchers::WithinAbs (-0.5f, 1.0e-7f));
+    }
+   #endif
 }
 
 // A reversed region remembers the render it plays and the file it reversed. Save As
@@ -463,11 +707,6 @@ TEST_CASE ("consolidateInto carries what a reversed region reversed",
 
 namespace
 {
-std::filesystem::path pathOf (const juce::File& file)
-{
-    return std::filesystem::u8path (file.getFullPathName().toStdString());
-}
-
 std::vector<std::filesystem::path> sourcesOf (const SessionSerializer::ConsolidationResult& res)
 {
     std::vector<std::filesystem::path> sources;
@@ -636,6 +875,7 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         juce::File a, b;
         ~Cleanup() { a.deleteRecursively(); b.deleteRecursively(); }
     } cleanup { dirA, parent };
+    const auto portable = parent.getChildFile ("Portable");
 
     Session s;
     s.setSessionDirectory (dirA);
@@ -689,6 +929,120 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         CHECK (listing (dirA) == listingA);
     }
 
+    SECTION ("rollback leaves audio added to the destination after consolidation")
+    {
+        const std::filesystem::path relativeTake = "audio/earlier/take.wav";
+        const auto source = pathOf (dirA);
+        REQUIRE (std::filesystem::create_directories (source / relativeTake.parent_path()));
+        REQUIRE (dusk::fs::writeStringToFile (source / relativeTake, "archived audio"));
+        REQUIRE (dusk::fs::writeStringToFile (source / backups.front(), R"({
+            "tracks": [{ "regions": [{ "file": "audio/earlier/take.wav" }] }]
+        })"));
+
+        const auto destination = pathOf (portable);
+        REQUIRE_FALSE (std::filesystem::exists (destination / "audio"));
+        const auto res = SessionSerializer::consolidateInto (s, portable);
+        REQUIRE (res.ok);
+        REQUIRE (dusk::fs::loadFileAsString (destination / relativeTake) == "archived audio");
+        const auto concurrentFile = destination / "audio" / "concurrent.wav";
+        REQUIRE (dusk::fs::writeStringToFile (concurrentFile, "other audio"));
+
+        SessionSerializer::revertConsolidation (s, res);
+        CHECK (dusk::fs::loadFileAsString (concurrentFile) == "other audio");
+        CHECK_FALSE (std::filesystem::exists (destination / relativeTake.parent_path()));
+        CHECK_FALSE (std::filesystem::exists (destination / "backups"));
+    }
+
+   #if defined (__linux__)
+    SECTION ("a partial backup copy is never published")
+    {
+        const auto source = pathOf (dirA) / backups.back();
+        const auto contents = "{\"padding\":\"" + std::string (8192, 'x') + "\"}";
+        REQUIRE (dusk::fs::writeStringToFile (source, contents));
+        rlimit before {};
+        REQUIRE (::getrlimit (RLIMIT_FSIZE, &before) == 0);
+        static constexpr rlim_t cap = 1024;
+        if (before.rlim_max < cap) SKIP ("the file size hard limit is already below the copy limit");
+        SessionSerializer::ConsolidationResult res;
+        {
+            const auto handler = std::signal (SIGXFSZ, SIG_IGN);
+            REQUIRE (handler != SIG_ERR);
+            const struct RestoreLimit
+            {
+                rlimit limit;
+                void (*handler) (int);
+                ~RestoreLimit()
+                {
+                    ::setrlimit (RLIMIT_FSIZE, &limit);
+                    std::signal (SIGXFSZ, handler);
+                }
+            } restore { before, handler };
+            const rlimit reduced { cap, before.rlim_max };
+            REQUIRE (::setrlimit (RLIMIT_FSIZE, &reduced) == 0);
+            res = SessionSerializer::consolidateInto (s, portable);
+        }
+        CHECK_FALSE (res.ok);
+        CHECK_FALSE (std::filesystem::exists (pathOf (portable)));
+        CHECK (dusk::fs::loadFileAsString (source) == contents);
+    }
+   #endif
+
+    SECTION ("a copied backup plays its mix and earlier region without the original media")
+    {
+        const auto oldMix = dirA.getChildFile ("earlier-mix.wav");
+        const auto oldRegion = dirA.getChildFile ("audio/take.wav");
+        const auto newMix = dirA.getChildFile ("current-mix.wav");
+        const auto external = parent.getChildFile ("external/take.wav");
+        const auto writeMono = [] (const std::filesystem::path& path, float value)
+        {
+            std::filesystem::create_directories (path.parent_path());
+            dusk::audio::WriteSpec spec;
+            spec.sampleRate = 48000;
+            spec.numChannels = 1;
+            auto writer = dusk::audio::FileWriter::create (path, spec);
+            std::array<float, 128> samples;
+            samples.fill (value);
+            const float* channels[] { samples.data() };
+            return writer && writer->write (channels, 1, samples.size()) && writer->flush();
+        };
+        REQUIRE (writeMono (pathOf (oldMix), 0.125f));
+        REQUIRE (writeMono (pathOf (oldRegion), 0.25f));
+        REQUIRE (writeMono (pathOf (newMix), 0.375f));
+        REQUIRE (writeMono (pathOf (external), 0.5f));
+        s.mastering().sourceFile = oldMix;
+        AudioRegion region;
+        region.file = oldRegion;
+        region.lengthInSamples = 128;
+        s.track (0).regions.push_back (region);
+        REQUIRE (SessionSerializer::save (s, dirA.getChildFile (backups.front())));
+        s.mastering().sourceFile = newMix;
+        s.track (0).regions.front().file = external;
+
+        const auto res = SessionSerializer::consolidateInto (s, portable);
+        REQUIRE (res.ok);
+        CHECK (s.track (0).regions.front().file == portable.getChildFile ("audio/take_2.wav"));
+        REQUIRE (oldMix.deleteFile());
+        REQUIRE (oldRegion.deleteFile());
+
+        Session restored;
+        restored.setSessionDirectory (portable);
+        REQUIRE (SessionSerializer::load (restored, portable.getChildFile (backups.front())));
+        CHECK (restored.mastering().sourceFile == portable.getChildFile ("earlier-mix.wav"));
+        REQUIRE (restored.track (0).regions.size() == 1);
+        const auto readFirst = [] (const std::filesystem::path& path)
+        {
+            auto file = dusk::audio::FileReader::open (path);
+            REQUIRE (file != nullptr);
+            REQUIRE (file->info().numFrames == 128);
+            float sample = 0.0f;
+            float* channels[] { &sample };
+            REQUIRE (file->read (channels, 1, 0, 1) == 1);
+            return sample;
+        };
+        CHECK_THAT (readFirst (pathOf (restored.mastering().sourceFile)), Catch::Matchers::WithinAbs (0.125f, 1.0e-5f));
+        CHECK_THAT (readFirst (pathOf (restored.track (0).regions.front().file)), Catch::Matchers::WithinAbs (0.25f, 1.0e-5f));
+    }
+
     SECTION ("a backup already in the destination is never written over, and a failed save leaves it")
     {
         const auto dirB = parent.getChildFile ("Shared");
@@ -706,6 +1060,41 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         SessionSerializer::revertConsolidation (s, res);
         CHECK (listing (dirB) == listingB);
         CHECK (theirs.loadFileAsString() == "theirs");
+    }
+
+    SECTION ("older history uses audio fallback and never replaces conflicting media")
+    {
+        const auto oldRegion = makeFakeWav (dirA.getChildFile ("audio/first.wav"));
+        const auto oldTake = makeFakeWav (dirA.getChildFile ("audio/previous.wav"));
+        REQUIRE (dirA.getChildFile (backups.front()).replaceWithText (R"({
+            "version": 9,
+            "tracks": [{ "regions": [{
+                "file": "audio/first.wav", "length": 128,
+                "previous_takes": [{ "file": "Z:/old-folder/audio/previous.wav", "length": 128 }]
+            }] }]
+        })"));
+        const auto target = portable.getChildFile ("audio/previous.wav");
+        REQUIRE (target.getParentDirectory().createDirectory().wasOk());
+        REQUIRE (target.replaceWithText ("other audio"));
+        const auto failed = SessionSerializer::consolidateInto (s, portable);
+        CHECK_FALSE (failed.ok);
+        CHECK (target.loadFileAsString() == "other audio");
+        CHECK_FALSE (portable.getChildFile ("audio/first.wav").exists());
+        CHECK_FALSE (portable.getChildFile ("backups").exists());
+
+        REQUIRE (oldTake.copyFileTo (target));
+        const auto done = SessionSerializer::consolidateInto (s, portable);
+        REQUIRE (done.ok);
+        REQUIRE (oldRegion.deleteFile());
+        REQUIRE (oldTake.deleteFile());
+        Session restored;
+        restored.setSessionDirectory (portable);
+        REQUIRE (SessionSerializer::load (restored, portable.getChildFile (backups.front())));
+        REQUIRE (restored.track (0).regions.size() == 1);
+        CHECK (restored.track (0).regions.front().file == portable.getChildFile ("audio/first.wav"));
+        const auto& takes = restored.track (0).takes;
+        CHECK (std::any_of (takes.begin(), takes.end(), [&target] (const AudioTake& take) { return take.file == target; }));
+        CHECK (target.loadFileAsString() == "fake-wav");
     }
 }
 

@@ -32,6 +32,10 @@ std::filesystem::path firstFrameMarkerPath (const std::string& logTag);
 //
 // The host owns the editor's size. A user-resizable editor asking for one of its
 // own is left where the host put it, because the host is what knows the room.
+//
+// Under a shell menu the editor dims with the panels around it and holds the
+// pointer back, so a press on it ends the menu rather than working a control;
+// see PanelCover.
 class DafEditorHost final
 {
 public:
@@ -124,6 +128,12 @@ public:
     // Frames the open editor has completed; zero while none is open, and always
     // zero on a backend that does not count them.
     std::uint64_t completedFramesForScenario() const noexcept;
+
+    // The dim last handed to the open editor for a shell menu over it; zero while
+    // none is open.
+    float coverForScenario() const noexcept;
+    // The presses the open editor has held back under a shell menu since it opened.
+    std::uint64_t pressesHeldForScenario() const noexcept;
 
     // The host with this log tag whose editor is open; null when none is.
     static const DafEditorHost* openForScenario (const std::string& logTag) noexcept;

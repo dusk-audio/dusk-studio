@@ -21,7 +21,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <system_error>
