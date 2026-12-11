@@ -768,16 +768,6 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
     message(STATUS "Using DAF from: ${DUSKSTUDIO_DAF_SOURCE_DIR}")
     message(STATUS "Using DAF widgets from: ${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}")
 
-    # Window::setHostCover dims a built-in unit's editor under the shell's menus.
-    # A DAF that predates it builds editors that stay undimmed there.
-    file(STRINGS "${DUSKSTUDIO_DAF_SOURCE_DIR}/dgl/Window.hpp" _duskDafHostCover REGEX "setHostCover")
-    if(_duskDafHostCover)
-        set(DUSKSTUDIO_DAF_HOST_COVER ON)
-    else()
-        set(DUSKSTUDIO_DAF_HOST_COVER OFF)
-    endif()
-    message(STATUS "DAF host cover for built-in editors: ${DUSKSTUDIO_DAF_HOST_COVER}")
-
     include(cmake/NativeWaylandCapabilities.cmake)
     duskstudio_check_shared_wayland(DUSKSTUDIO_HAS_SHARED_WAYLAND)
     if(DUSKSTUDIO_HAS_SHARED_WAYLAND)
@@ -2088,9 +2078,7 @@ static const unsigned int ${symbol}_len = ${_fontSize}u;
                 dgl-opengl3-definitions
                 dgl-system-libs-definitions
                 dgl-system-libs)
-            target_compile_definitions("${target}" PRIVATE
-                DUSKSTUDIO_DAF_UNIT_EDITOR=1
-                $<$<BOOL:${DUSKSTUDIO_DAF_HOST_COVER}>:DUSKSTUDIO_DAF_HOST_COVER=1>)
+            target_compile_definitions("${target}" PRIVATE DUSKSTUDIO_DAF_UNIT_EDITOR=1)
         endfunction()
 
         # A plug-in's version is its own CMake project's, and its editor shows it.
