@@ -192,6 +192,10 @@ inline std::optional<PluginDescriptor> readLegacyDescriptor (const std::string& 
     if (result.formatName != "VST3" || result.location.empty() || result.location.find ('\0') != std::string::npos
         || ! readHash ("uniqueId", result.uniqueId) || ! readHash ("uid", result.deprecatedUid))
         return std::nullopt;
+    // Older native picker rows appended a class ID to the bundle path.
+    const auto classSeparator = result.location.find ('\n');
+    if (classSeparator != std::string::npos && classSeparator + 1 < result.location.size())
+        return std::nullopt;
     return result;
 }
 

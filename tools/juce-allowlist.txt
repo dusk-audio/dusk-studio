@@ -4,7 +4,7 @@ src/dsp/AuxLaneStrip.cpp	14
 src/dsp/AuxLaneStrip.h	19
 src/dsp/ChannelStrip.cpp	19
 src/dsp/ChannelStrip.h	25
-src/engine/AudioEngine.cpp	48
+src/engine/AudioEngine.cpp	43
 src/engine/AudioEngine.h	5
 src/engine/AudioPipelineSelfTest.cpp	22
 src/engine/BounceEngine.cpp	8

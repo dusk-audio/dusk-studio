@@ -5190,7 +5190,10 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     session.setSessionDirectory (dir);
 
     SessionLoadError loadError;
-    if (! SessionSerializer::load (session, sourceJson, &loadError))
+    const auto vst3 = engine.getPluginManager().standardHostRunsVst3()
+        ? SessionSerializer::Vst3LoadPolicy::Preserve
+        : SessionSerializer::Vst3LoadPolicy::MigrateLegacy;
+    if (! SessionSerializer::load (session, sourceJson, &loadError, vst3))
     {
         if (failure != nullptr) *failure = loadError;
         session.setSessionDirectory (previousDir);

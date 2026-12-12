@@ -117,14 +117,42 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
     auto legacySession = dusk::json::Json::parse (dusk::fs::loadFileAsString (path));
     auto& trackSlot = legacySession.at ("tracks").at (kTrack);
     auto& auxSlot = legacySession.at ("aux_lanes").at (kLane).at ("plugin_slots").at (0);
-    for (auto* slot : { &trackSlot, &auxSlot })
+    trackSlot["plugin_descriptor"] = descriptor.toJsonObject();
+    trackSlot["plugin_state"] = kLegacyState;
+    std::string xmlPath;
+    for (const char ch : descriptor.location)
     {
-        (*slot)["plugin_descriptor"] = descriptor.toJsonObject();
-        (*slot)["plugin_state"] = kLegacyState;
+        if (ch == '&') xmlPath += "&amp;";
+        else if (ch == '"') xmlPath += "&quot;";
+        else if (ch == '<') xmlPath += "&lt;";
+        else if (ch == '>') xmlPath += "&gt;";
+        else xmlPath += ch;
     }
+    auxSlot.erase ("plugin_descriptor");
+    auxSlot["plugin_desc_xml"] = "<PLUGIN format=\"VST3\" file=\"" + xmlPath
+        + "\" version=\"1.0.0\" uniqueId=\"9317279e\" uid=\"b32a4080\"/>";
+    auxSlot["plugin_state"] = kLegacyState;
     if (! ctx.expect (dusk::fs::writeStringToFile (path, legacySession.dump()), "the legacy session did not save")
-        || ! ctx.expect (SessionSerializer::load (session, path), "the legacy session did not reopen"))
+        || ! ctx.expect (SessionSerializer::load (
+                session, path, nullptr, SessionSerializer::Vst3LoadPolicy::MigrateLegacy),
+                "the legacy session did not reopen"))
         return ctx.verdict();
+    const auto& beforeRestore = session.midiBindings.current();
+    if (! ctx.expect (beforeRestore.size() == 5, "load changed the binding count"))
+        return ctx.verdict();
+    const auto seeded = [&descriptor] (const std::optional<Vst3BindingParameter>& param)
+    {
+        return param && param->classReference == vst3::standardhost::classReference (
+                   descriptor.uniqueId, descriptor.deprecatedUid)
+            && param->legacyVersion == descriptor.version && ! param->id;
+    };
+    ctx.expect (seeded (beforeRestore[0].vst3Parameter) && seeded (beforeRestore[1].vst3Parameter)
+                && seeded (beforeRestore[2].vst3Parameter)
+                && seeded (beforeRestore[4].vst3BankParameters[0]),
+                "load did not seed track, AUX and banked VST3 bindings before restore");
+    ctx.expect (beforeRestore[3].vst3Parameter && beforeRestore[3].vst3Parameter->legacyVersion.empty()
+                && ! beforeRestore[4].vst3BankParameters[1],
+                "load changed existing binding metadata or set it on a bank without a VST3");
     engine.consumePluginStateAfterLoad();
 
     for (const auto& failure : engine.getLastPluginLoadFailures())

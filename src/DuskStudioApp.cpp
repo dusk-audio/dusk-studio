@@ -782,7 +782,10 @@ static bool runHeadlessPipelineTest (const juce::String& pluginPath)
     if (useSession)
     {
         std::fprintf (stdout, "Loading session: %s\n", sessionPath);
-        if (! SessionSerializer::load (*session, juce::File (sessionPath)))
+        const auto vst3 = engine->getPluginManager().standardHostRunsVst3()
+            ? SessionSerializer::Vst3LoadPolicy::Preserve
+            : SessionSerializer::Vst3LoadPolicy::MigrateLegacy;
+        if (! SessionSerializer::load (*session, juce::File (sessionPath), nullptr, vst3))
         {
             std::fprintf (stderr, "FAIL: SessionSerializer::load returned false\n");
             return false;
@@ -1701,7 +1704,10 @@ static bool runHeadlessSessionPerf (const juce::String& sessionPath)
         return false;
     }
     session->setSessionDirectory (f.getParentDirectory());
-    if (! SessionSerializer::load (*session, f))
+    const auto vst3 = engine->getPluginManager().standardHostRunsVst3()
+        ? SessionSerializer::Vst3LoadPolicy::Preserve
+        : SessionSerializer::Vst3LoadPolicy::MigrateLegacy;
+    if (! SessionSerializer::load (*session, f, nullptr, vst3))
     {
         std::fprintf (stderr, "FAIL: SessionSerializer::load returned false\n");
         return false;

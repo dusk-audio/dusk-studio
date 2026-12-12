@@ -30,10 +30,14 @@ struct SessionLoadError
 class SessionSerializer
 {
 public:
+    enum class Vst3LoadPolicy { Preserve, MigrateLegacy };
+
     static bool save (const Session& session, const juce::File& target);
-    static bool load (Session& session,       const juce::File& source, SessionLoadError* error = nullptr);
+    static bool load (Session& session,       const juce::File& source, SessionLoadError* error = nullptr,
+                      Vst3LoadPolicy vst3 = Vst3LoadPolicy::Preserve);
     static bool save (const Session& session, const std::filesystem::path& target);
-    static bool load (Session& session,       const std::filesystem::path& source, SessionLoadError* error = nullptr);
+    static bool load (Session& session,       const std::filesystem::path& source, SessionLoadError* error = nullptr,
+                      Vst3LoadPolicy vst3 = Vst3LoadPolicy::Preserve);
 
     // Build the JSON snapshot without writing it. Lets the autosave path
     // hash the serialised state to skip redundant writes when nothing has

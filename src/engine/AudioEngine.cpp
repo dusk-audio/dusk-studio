@@ -38,9 +38,6 @@
 #if DUSKSTUDIO_HAS_NATIVE_AU
  #include "au/AuBundle.h"
 #endif
-#if DUSKSTUDIO_HAS_NATIVE_VST3
- #include "vst3/Vst3StandardHostState.h"
-#endif
 #if ! defined(__linux__) && ! DUSKSTUDIO_HAS_NATIVE_COREMIDI
  #include "midi/JuceMidiBackend.h"
 #endif
@@ -453,45 +450,6 @@ static void migrateLegacyAuSlot (
 #endif
 
 #if DUSKSTUDIO_HAS_NATIVE_VST3
-// VST3 runs only in the native host: JUCE's VST3 host locks on the audio thread
-// every block. A slot the standard host saved moves onto the native keys once,
-// its state converted, and the next save writes only the native form. A slot
-// whose saved state does not read back stays as it is; PluginSlot will not host
-// it, so it restores offline and keeps the bytes for the next save. Where the
-// standard host has been let run VST3 (PluginManager::standardHostRunsVst3) the
-// slot stays with it.
-static std::optional<Vst3BindingParameter> migrateStandardVst3Slot (
-    std::optional<PluginDescriptor>& descriptor,
-    juce::String& legacyXml,
-    juce::String& legacyState,
-    juce::String& nativePath,
-    juce::String& nativePluginId,
-    juce::String& nativeState,
-    PluginManager& manager)
-{
-    if (nativePath.isNotEmpty() || manager.standardHostRunsVst3()) return std::nullopt;
-
-    auto candidate = descriptor;
-    if (! candidate.has_value() && legacyXml.isNotEmpty())
-    {
-        PluginDescriptor converted;
-        if (manager.descriptorFromLegacyXml (legacyXml, converted))
-            candidate = std::move (converted);
-    }
-    if (! candidate.has_value()) return std::nullopt;
-
-    vst3::standardhost::NativeReference moved;
-    if (! vst3::standardhost::migrate (*candidate, legacyState.toStdString(), moved)) return std::nullopt;
-
-    nativePath = moved.path;
-    nativePluginId = moved.pluginId;
-    nativeState = moved.stateBase64;
-    descriptor.reset();
-    legacyXml.clear();
-    legacyState.clear();
-    return Vst3BindingParameter { std::move (moved.pluginId), candidate->version, std::nullopt };
-}
-
 template <typename Binding>
 static auto legacyVst3BindingAt (Binding& binding, MidiBindingTarget target, int owner) noexcept
     -> decltype (&binding.vst3Parameter)
@@ -503,24 +461,6 @@ static auto legacyVst3BindingAt (Binding& binding, MidiBindingTarget target, int
         && binding.targetIndex == owner % Session::kBankSize)
         return &binding.vst3BankParameters[(size_t) (owner / Session::kBankSize)];
     return nullptr;
-}
-
-static void markLegacyVst3Bindings (Session& session, MidiBindingTarget target, int owner,
-                                   const Vst3BindingParameter& parameter)
-{
-    const auto needsMigration = [target, owner] (const MidiBinding& binding)
-    {
-        const auto* value = legacyVst3BindingAt (binding, target, owner);
-        return value != nullptr && ! *value;
-    };
-    const auto& bindings = session.midiBindings.current();
-    if (! std::any_of (bindings.begin(), bindings.end(), needsMigration)) return;
-    session.midiBindings.mutate ([&] (std::vector<MidiBinding>& updated)
-    {
-        for (auto& binding : updated)
-            if (auto* value = legacyVst3BindingAt (binding, target, owner); value != nullptr && ! *value)
-                *value = parameter;
-    });
 }
 
 static void resolveLegacyVst3Bindings (Session& session, MidiBindingTarget target, int owner,
@@ -4547,12 +4487,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                              track.nativeAuStateBase64,
                              pluginManager);
 #endif
-#if DUSKSTUDIO_HAS_NATIVE_VST3
-        if (auto migrated = migrateStandardVst3Slot (track.pluginDescriptor,
-                track.pluginLegacyDescriptionXml, track.pluginStateBase64, track.nativeVst3Path,
-                track.nativeVst3PluginId, track.nativeVst3StateBase64, pluginManager))
-            markLegacyVst3Bindings (session, MidiBindingTarget::TrackPluginParam, t, *migrated);
-#endif
+
 
         // Native CLAP insert (takes precedence over the JUCE plugin). load() needs the
         // sample rate: load directly when prepared (device running), else stash a
@@ -4949,13 +4884,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                                  lane.nativeAuStateBase64[(size_t) s],
                                  pluginManager);
 #endif
-#if DUSKSTUDIO_HAS_NATIVE_VST3
-            if (auto migrated = migrateStandardVst3Slot (lane.pluginDescriptor[(size_t) s],
-                    lane.pluginLegacyDescriptionXml[(size_t) s], lane.pluginStateBase64[(size_t) s],
-                    lane.nativeVst3Path[(size_t) s], lane.nativeVst3PluginId[(size_t) s],
-                    lane.nativeVst3StateBase64[(size_t) s], pluginManager); migrated && s == 0)
-                markLegacyVst3Bindings (session, MidiBindingTarget::AuxPluginParam, a, *migrated);
-#endif
+
 
             // Native CLAP slot (takes precedence over the JUCE plugin). load() needs
             // the sample rate: load directly when the engine is already prepared (a
