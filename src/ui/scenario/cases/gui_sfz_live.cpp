@@ -269,7 +269,7 @@ std::optional<ScenarioResult> runLive (GuiHost& host, ScenarioContext& ctx)
         const auto& track = ctx.session().track (index);
         if (! track.regions.empty() || ! track.midiRegions.current().empty() || ! track.takes.empty()
             || track.pluginDescriptor || ! track.pluginLegacyDescriptionXml.isEmpty() || ! track.nativeClapPath.isEmpty()
-            || ! track.nativeLv2Path.isEmpty() || ! track.nativeVst3Path.isEmpty() || ! track.nativeAuIdentifier.isEmpty()
+            || ! track.nativeLv2Path.empty() || ! track.nativeVst3Path.isEmpty() || ! track.nativeAuIdentifier.isEmpty()
             || ! track.nativeMultisamplePath.isEmpty() || track.nativeMultisampleLocator || ! track.builtinUnitId.empty()
             || track.frozen.load())
             return ScenarioResult::fail ("Live SFZ refuses a populated session");

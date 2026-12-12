@@ -83,9 +83,10 @@ void fillTrack (Track& t, int k)
     t.nativeClapPath = text ("/clap/path");
     t.nativeClapPluginId = text ("clap-id");
     t.nativeClapStateBase64 = text ("clap-state");
-    t.nativeLv2Path = text ("/lv2/path");
-    t.nativeLv2PluginId = text ("lv2-id");
-    t.nativeLv2StateBase64 = text ("lv2-state");
+    const auto lv2Suffix = "-" + std::to_string (k);
+    t.nativeLv2Path = "/lv2/path" + lv2Suffix;
+    t.nativeLv2PluginId = "lv2-id" + lv2Suffix;
+    t.nativeLv2StateBase64 = "lv2-state" + lv2Suffix;
     t.nativeVst3Path = text ("/vst3/path");
     t.nativeVst3PluginId = text ("vst3-id");
     t.nativeVst3StateBase64 = text ("vst3-state");

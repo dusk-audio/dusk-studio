@@ -1230,9 +1230,9 @@ struct Track
     juce::String nativeClapPath;
     juce::String nativeClapPluginId;   // which plugin inside the bundle; empty = first effect
     juce::String nativeClapStateBase64;
-    juce::String nativeLv2Path;
-    juce::String nativeLv2PluginId;
-    juce::String nativeLv2StateBase64;
+    std::string nativeLv2Path;
+    std::string nativeLv2PluginId;
+    std::string nativeLv2StateBase64;
     // The directory under state/lv2 that holds this track's LV2 file state.
     // Empty means the slot's own trackNN; a moved track keeps the one it had,
     // so the files its state refers to stay where they are.
@@ -1446,9 +1446,9 @@ struct AuxLane
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeClapPath;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeClapPluginId;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeClapStateBase64;
-    std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeLv2Path;
-    std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeLv2PluginId;
-    std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeLv2StateBase64;
+    std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeLv2Path;
+    std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeLv2PluginId;
+    std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeLv2StateBase64;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeVst3Path;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeVst3PluginId;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeVst3StateBase64;

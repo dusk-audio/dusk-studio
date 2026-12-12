@@ -196,19 +196,15 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
         if (! reason.empty() && ! wasFailed)
             nativeRestoreFailures.push_back ({ "LV2", pluginName, reason });
     }
-    else if (pendingLv2Path.isNotEmpty())
+    else if (! pendingLv2Path.empty())
     {
         if (! isNativeClapLoaded())   // both pendings set (corrupt session): CLAP wins
         {
-            const juce::File p (pendingLv2Path);
-            const auto pluginName = hosting::nativePluginName (
-                p.getFullPathName().toStdString(), pendingLv2PluginId.toStdString());
+            const auto pluginName = hosting::nativePluginName (pendingLv2Path.u8string(), pendingLv2PluginId);
             const bool stateWasSupplied = ! pendingLv2State.empty();
             std::string err;
-            const bool loaded = nativeLv2Slot.load (
-                std::filesystem::u8path (p.getFullPathName().toStdString()),
-                preparedSampleRate, preparedBlockSize, err,
-                pendingLv2PluginId.toStdString());
+            const bool loaded = nativeLv2Slot.load (pendingLv2Path, preparedSampleRate, preparedBlockSize,
+                                                    err, pendingLv2PluginId);
             bool stateAccepted = ! stateWasSupplied;
             if (loaded && stateWasSupplied)
             {
@@ -867,7 +863,14 @@ void ChannelStrip::setPendingNativeClap (const juce::File& path, std::vector<uin
 
 #if DUSKSTUDIO_HAS_NATIVE_LV2
 bool ChannelStrip::loadNativeLv2 (const juce::File& path, std::string& errorOut,
-                                  const juce::String& pluginId)
+                                 const juce::String& pluginId)
+{
+    return loadNativeLv2 (std::filesystem::u8path (path.getFullPathName().toStdString()),
+                         errorOut, pluginId.toStdString());
+}
+
+bool ChannelStrip::loadNativeLv2 (const std::filesystem::path& path, std::string& errorOut,
+                                 const std::string& pluginId)
 {
     if (preparedSampleRate <= 0.0 || preparedBlockSize <= 0)
     { errorOut = "channel strip not prepared"; return false; }
@@ -878,8 +881,7 @@ bool ChannelStrip::loadNativeLv2 (const juce::File& path, std::string& errorOut,
     unloadNativeMultisample();
     unloadBuiltin();
     pluginSlot.unload();
-    const bool ok = nativeLv2Slot.load (std::filesystem::u8path (path.getFullPathName().toStdString()),
-                                        preparedSampleRate, preparedBlockSize, errorOut, pluginId.toStdString());
+    const bool ok = nativeLv2Slot.load (path, preparedSampleRate, preparedBlockSize, errorOut, pluginId);
     // A user-initiated load always ends any "failed restore" state (see loadNativeClap).
     lv2ReloadFailed.store (false, std::memory_order_relaxed);
     return ok;
@@ -894,14 +896,14 @@ void ChannelStrip::unloadNativeLv2() noexcept
     pendingLv2State.clear();
 }
 
-void ChannelStrip::setPendingNativeLv2 (const juce::File& path, std::vector<uint8_t> state,
-                                        const juce::String& pluginId,
-                                        const std::filesystem::path& stateDir) noexcept
+void ChannelStrip::setPendingNativeLv2 (std::filesystem::path path, std::vector<uint8_t> state,
+                                       std::string pluginId,
+                                       std::filesystem::path stateDir) noexcept
 {
-    pendingLv2Path     = path.getFullPathName();
-    pendingLv2PluginId = pluginId;
+    pendingLv2Path     = std::move (path);
+    pendingLv2PluginId = std::move (pluginId);
     pendingLv2State    = std::move (state);
-    pendingLv2StateDir = stateDir;
+    pendingLv2StateDir = std::move (stateDir);
 }
 #endif
 

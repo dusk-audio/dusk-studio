@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace duskstudio::scenario
@@ -36,6 +37,13 @@ void runFormat (ScenarioContext& ctx, const char* format,
     auto& session = ctx.session();
     auto& engine = ctx.engine();
     const std::string prefix = std::string (format) + ": ";
+    const auto isEmpty = [] (const auto& text)
+    {
+        if constexpr (std::is_same_v<std::decay_t<decltype (text)>, std::string>)
+            return text.empty();
+        else
+            return text.isEmpty();
+    };
 
     if (! ctx.expect (load (kSourceTrack), prefix + "could not load the fixture on the source track"))
         return;
@@ -43,7 +51,7 @@ void runFormat (ScenarioContext& ctx, const char* format,
     engine.publishPluginStateForSave (true);
     const auto sourceId    = session.track (kSourceTrack).*idMember;
     const auto sourceState = session.track (kSourceTrack).*stateMember;
-    if (! ctx.expect (sourceState.isNotEmpty(), prefix + "the source published no state"))
+    if (! ctx.expect (! isEmpty (sourceState), prefix + "the source published no state"))
         return;
 
     auto& undo = engine.getUndoManager();
@@ -57,7 +65,7 @@ void runFormat (ScenarioContext& ctx, const char* format,
     ctx.expect (isLoaded (kCloneTrack), prefix + "the clone left the destination slot empty");
     ctx.expect (session.track (kCloneTrack).*idMember == sourceId,
                 prefix + "the clone loaded a different plugin");
-    ctx.expect ((session.track (kCloneTrack).*stateMember).isNotEmpty(),
+    ctx.expect (! isEmpty (session.track (kCloneTrack).*stateMember),
                 prefix + "the clone persisted no state");
 
     // A save straight after the clone has to see the same bytes on both tracks:
@@ -74,9 +82,9 @@ void runFormat (ScenarioContext& ctx, const char* format,
 
     ctx.expect (undo.undo(), prefix + "undo refused");
     ctx.expect (! isLoaded (kCloneTrack), prefix + "undo left the clone loaded");
-    ctx.expect ((session.track (kCloneTrack).*pathMember).isEmpty(),
+    ctx.expect (isEmpty (session.track (kCloneTrack).*pathMember),
                 prefix + "undo left the clone's persisted path behind");
-    ctx.expect ((session.track (kCloneTrack).*stateMember).isEmpty(),
+    ctx.expect (isEmpty (session.track (kCloneTrack).*stateMember),
                 prefix + "undo left the clone's persisted state behind");
     ctx.expect (isLoaded (kSourceTrack), prefix + "undo also unloaded the source");
 

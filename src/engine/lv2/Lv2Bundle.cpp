@@ -1,4 +1,5 @@
 #include "Lv2Bundle.h"
+#include "../../foundation/Fs.h"
 
 #include <lilv/lilv.h>
 
@@ -6,6 +7,23 @@
 
 namespace duskstudio::lv2
 {
+std::filesystem::path resolveSessionBundlePath (const std::string& savedPath)
+{
+    auto path = std::filesystem::u8path (savedPath);
+   #if ! defined (_WIN32)
+    if (savedPath == "~" || savedPath.rfind ("~/", 0) == 0)
+        if (auto home = dusk::fs::userHomeDir(); ! home.empty())
+            path = savedPath == "~" ? home : home / std::filesystem::u8path (savedPath.substr (2));
+   #endif
+    std::error_code error;
+    auto absolute = dusk::fs::absolutePathForInspection (path, error);
+    if (! error)
+        path = absolute.lexically_normal();
+    if (path.has_relative_path() && ! path.has_filename())
+        path = path.parent_path();
+    return path;
+}
+
 Lv2Bundle::~Lv2Bundle() { unload(); }
 
 bool Lv2Bundle::load (const std::string& path, std::string& errorOut)

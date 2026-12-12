@@ -67,7 +67,7 @@ public:
     struct ConsolidationResult
     {
         bool ok = true;
-        juce::String errorMessage;
+        std::string errorMessage;
         int filesCopied = 0;
         std::vector<juce::String> missingSources;
 

@@ -69,13 +69,13 @@ using Lv2ModelFields = std::array<std::string, 3>;
 
 Lv2ModelFields lv2ModelFields (const Track& track)
 {
-    return { toStd (track.nativeLv2Path), toStd (track.nativeLv2PluginId), toStd (track.nativeLv2StateBase64) };
+    return { track.nativeLv2Path, track.nativeLv2PluginId, track.nativeLv2StateBase64 };
 }
 
 Lv2ModelFields lv2ModelFields (const AuxLane& lane, std::size_t slot)
 {
-    return { toStd (lane.nativeLv2Path[slot]), toStd (lane.nativeLv2PluginId[slot]),
-             toStd (lane.nativeLv2StateBase64[slot]) };
+    return { lane.nativeLv2Path[slot], lane.nativeLv2PluginId[slot],
+             lane.nativeLv2StateBase64[slot] };
 }
 
 Lv2ModelFields lv2ModelFields (const nlohmann::json& obj)
@@ -1101,7 +1101,7 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
         obj["native_clap_plugin"] = toStd (t.nativeClapPluginId);
         obj["native_clap_state"]  = toStd (t.nativeClapStateBase64);
     }
-    if (t.nativeLv2Path.isNotEmpty())
+    if (! t.nativeLv2Path.empty())
         writeLv2ModelFields (obj, lv2ModelFields (t));
     // Written whether or not an LV2 plug-in is loaded now: dropping it would
     // hand the slot's own directory to this track, which a moved neighbour's
@@ -2383,7 +2383,7 @@ juce::String SessionSerializer::serialize (const Session& s)
                 slot["native_clap_plugin"] = toStd (lane.nativeClapPluginId[(size_t) p]);
                 slot["native_clap_state"]  = toStd (lane.nativeClapStateBase64[(size_t) p]);
             }
-            if (lane.nativeLv2Path[(size_t) p].isNotEmpty())
+            if (! lane.nativeLv2Path[(size_t) p].empty())
                 writeLv2ModelFields (slot, lv2ModelFields (lane, (size_t) p));
             if (lane.nativeVst3Path[(size_t) p].isNotEmpty())
             {
@@ -4336,7 +4336,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     forEachConsolidatedPath (s, [&] (auto& p)
     {
         res.pathsBefore.push_back (fsPathOf (p));
-        if (const auto it = remap.find (fsPathOf (File (p).getFullPathName())); it != remap.end())
+        if (const auto it = remap.find (res.pathsBefore.back()); it != remap.end())
             restorePath (p, it->second);
     });
 

@@ -51,8 +51,6 @@ constexpr double kRate = ScenarioContext::kSampleRate;
 constexpr int kRenderTimeoutMs = 90000;
 constexpr float kPi = 3.14159265358979f;
 
-// The bounce API takes the framework's file type; naming it through Session's
-// own getter keeps this file free of the framework header.
 using SessionFile = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
 
 SessionFile sessionFile (const std::filesystem::path& path)
@@ -129,11 +127,6 @@ std::optional<Rendered> readBack (const std::filesystem::path& path)
     reader->read (dest, std::min (2, out.info.numChannels), 0, out.info.numFrames);
     if (out.info.numChannels == 1) out.right = out.left;
     return out;
-}
-
-std::filesystem::path pathOf (const SessionFile& file)
-{
-    return std::filesystem::u8path (file.getFullPathName().toStdString());
 }
 
 std::int64_t argmaxAbs (const std::vector<float>& samples)
@@ -213,7 +206,7 @@ std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const std::filesys
     const bool started = render.mode == BounceEngine::Mode::MasteringChain
         ? run->bounce->startMasterExport (out, render.sampleRate, 1024, render.tailSeconds,
                                          render.format, 320, render.wavBitDepth)
-        : run->bounce->start (sessionFile (out), render.sampleRate, 1024, render.tailSeconds,
+        : run->bounce->start (out, render.sampleRate, 1024, render.tailSeconds,
                               render.mode, render.format, 320, render.wavBitDepth);
     if (! started)
     {
@@ -302,8 +295,8 @@ std::optional<ScenarioResult> finalizationFailures (ScenarioContext& ctx)
         if (stems)
         {
             outputs.clear();
-            for (const auto& target : BounceEngine::collectStemTargets (session, sessionFile (out)))
-                outputs.push_back (pathOf (target.file));
+            for (const auto& target : BounceEngine::collectStemTargets (session, out))
+                outputs.push_back (target.file);
             if (! ctx.expect (outputs.size() == 2, label + ": the fixture did not name track and aux stems"))
             { ctx.complete (ctx.verdict()); return; }
         }
@@ -321,7 +314,7 @@ std::optional<ScenarioResult> finalizationFailures (ScenarioContext& ctx)
         const auto mode = stems ? BounceEngine::Mode::Stems : BounceEngine::Mode::MasterMix;
         const auto format = mp3 ? BounceEngine::Format::Mp3 : BounceEngine::Format::Wav;
         const bool started = freeze ? run->bounce->startFreeze (0, out, length, kRate, 1024)
-            : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode, format, 320, 24, realtime);
+            : run->bounce->start (out, kRate, 1024, 0.0, mode, format, 320, 24, realtime);
         if (! ctx.expect (started, label + ": the render refused to start"))
         { ctx.complete (ctx.verdict()); return; }
         auto self = weakNext.lock();
@@ -623,10 +616,10 @@ std::optional<ScenarioResult> wholeSongIgnoresPlaybackLoop (ScenarioContext& ctx
         auto output = out;
         if (mode == BounceEngine::Mode::Stems)
         {
-            const auto targets = BounceEngine::collectStemTargets (ctx.session(), sessionFile (out));
+            const auto targets = BounceEngine::collectStemTargets (ctx.session(), out);
             if (! ctx.expect (targets.size() == 1, "the loop fixture did not name one track stem"))
             { ctx.complete (ctx.verdict()); return; }
-            output = pathOf (targets.front().file);
+            output = targets.front().file;
         }
         if (leg == 3)
         {
@@ -658,7 +651,7 @@ std::optional<ScenarioResult> wholeSongIgnoresPlaybackLoop (ScenarioContext& ctx
         };
         const bool started = mode == BounceEngine::Mode::FreezeTrack
             ? run->bounce->startFreeze (0, out, length, kRate, 1024)
-            : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode);
+            : run->bounce->start (out, kRate, 1024, 0.0, mode);
         if (! ctx.expect (started, label + ": the render did not start"))
         { ctx.complete (ctx.verdict()); return; }
         auto self = weakNext.lock();
@@ -921,8 +914,8 @@ std::optional<ScenarioResult> offlineMidiIsolation (ScenarioContext& ctx)
         if (kind == 1)
         {
             outputs.clear();
-            for (const auto& target : BounceEngine::collectStemTargets (session, sessionFile (out)))
-                outputs.push_back (pathOf (target.file));
+            for (const auto& target : BounceEngine::collectStemTargets (session, out))
+                outputs.push_back (target.file);
         }
         struct Progress
         {
@@ -950,7 +943,7 @@ std::optional<ScenarioResult> offlineMidiIsolation (ScenarioContext& ctx)
         const auto missesBefore = engine.getTestMidiInjectionMisses();
         if (inject) engine.stageTestMidiInjection (input, traffic());
         const bool started = kind == 2 ? run->bounce->startFreeze (0, out, length, kRate, 1024)
-            : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode);
+            : run->bounce->start (out, kRate, 1024, 0.0, mode);
         if (! ctx.expect (started, label + ": render did not start")) { ctx.complete (ctx.verdict()); return; }
         auto self = weakNext.lock();
         const auto waitForFinish = [&ctx, &engine, &transport, observed, run, reference, self, outputs, kind, inject, pass, label, missesBefore]
@@ -1180,8 +1173,8 @@ std::optional<ScenarioResult> offlineHardwareIsDry (ScenarioContext& ctx)
         if (kind == 1)
         {
             outputs.clear();
-            for (const auto& target : BounceEngine::collectStemTargets (session, sessionFile (out)))
-                outputs.push_back (pathOf (target.file));
+            for (const auto& target : BounceEngine::collectStemTargets (session, out))
+                outputs.push_back (target.file);
         }
         auto run = std::make_shared<BounceRun>();
         run->bounce = std::make_unique<BounceEngine> (engine, session, OfflineRenderQuality::MatchPlayback);
@@ -1189,7 +1182,7 @@ std::optional<ScenarioResult> offlineHardwareIsDry (ScenarioContext& ctx)
         run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
         { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
         const bool started = kind == 2 ? run->bounce->startFreeze (0, out, length, kRate, 1024)
-            : run->bounce->start (sessionFile (out), kRate, 1024, 0.0, mode);
+            : run->bounce->start (out, kRate, 1024, 0.0, mode);
         if (! started) { ctx.complete (ScenarioResult::fail ("the dry hardware render did not start")); return; }
         auto self = weakNext.lock();
         ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
@@ -1485,13 +1478,13 @@ std::optional<ScenarioResult> defaultRenderRateWithoutDevice (ScenarioContext& c
         const auto mode = kind == 0 ? BounceEngine::Mode::MasterMix : BounceEngine::Mode::Stems;
         if (kind == 1)
         {
-            const auto targets = BounceEngine::collectStemTargets (session, sessionFile (out));
+            const auto targets = BounceEngine::collectStemTargets (session, out);
             if (! ctx.expect (targets.size() == 1, "the rate fixture did not name one stem"))
             { ctx.complete (ctx.verdict()); return; }
-            output = pathOf (targets.front().file);
+            output = targets.front().file;
         }
         const bool started = kind == 2 ? run->bounce->startFreeze (0, out, length, requestedRate, 1024)
-            : run->bounce->start (sessionFile (out), requestedRate, 1024, 0.0, mode);
+            : run->bounce->start (out, requestedRate, 1024, 0.0, mode);
         if (! ctx.expect (started, label + ": render did not start")) { ctx.complete (ctx.verdict()); return; }
         auto self = weakNext.lock();
         ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
@@ -1611,8 +1604,8 @@ std::optional<ScenarioResult> refusedTargetLeftAsItWas (ScenarioContext& ctx)
     std::filesystem::create_directories (stemDir, fsError);
     const auto base = stemDir / "song.wav";
     std::vector<std::filesystem::path> stems;
-    for (const auto& target : BounceEngine::collectStemTargets (ctx.session(), sessionFile (base)))
-        stems.push_back (pathOf (target.file));
+    for (const auto& target : BounceEngine::collectStemTargets (ctx.session(), base))
+        stems.push_back (target.file);
     if (stems.size() != 4)
         return ScenarioResult::fail ("expected four track stems, got " + std::to_string (stems.size()));
     // Stem 1 is new, stem 2 is truncated, stem 3 refuses, stem 4 is never reached.
@@ -1778,7 +1771,7 @@ std::optional<ScenarioResult> stemsRebuildTheMix (ScenarioContext& ctx)
     std::error_code fsError;
     std::filesystem::create_directories (stemDir, fsError);
     const auto base = stemDir / "mix.wav";
-    const auto targets = BounceEngine::collectStemTargets (session, sessionFile (base));
+    const auto targets = BounceEngine::collectStemTargets (session, base);
     const auto mixPath = ctx.sessionDir() / "mix.wav";
 
     Render stemRender;
@@ -1807,8 +1800,8 @@ std::optional<ScenarioResult> stemsRebuildTheMix (ScenarioContext& ctx)
             std::vector<float> rebuiltL (mix->left.size(), 0.0f), rebuiltR (mix->right.size(), 0.0f);
             for (const auto& target : targets)
             {
-                const auto name = pathOf (target.file).filename().u8string();
-                const auto stem = readBack (pathOf (target.file));
+                const auto name = target.file.filename().u8string();
+                const auto stem = readBack (target.file);
                 if (! ctx.expect (stem.has_value(), "a stem is missing: " + name))
                     continue;
                 ctx.expect (stem->info.numFrames == mix->info.numFrames,
@@ -1887,8 +1880,7 @@ std::optional<ScenarioResult> stemsRenderWhatStartNamed (ScenarioContext& ctx)
     const int named = run->bounce->getTotalStemsToRender();
     ctx.expect (named == 1, "start() named " + std::to_string (named) + " stems, not one");
     placeRegion (ctx, kLateTrack, source, 0, kLength);
-    const auto lateStem = pathOf (BounceEngine::stemOutputFile (
-        sessionFile (base), kLateTrack, ctx.session().track (kLateTrack).name));
+    const auto lateStem = BounceEngine::stemOutputFile (base, kLateTrack, ctx.session().track (kLateTrack).name);
     held->signal();
 
     ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire)
@@ -1927,7 +1919,7 @@ std::optional<ScenarioResult> rendersLandOnTheTimeline (ScenarioContext& ctx)
     std::error_code fsError;
     std::filesystem::create_directories (stemDir, fsError);
     const auto base = stemDir / "at.wav";
-    const auto targets = BounceEngine::collectStemTargets (ctx.session(), sessionFile (base));
+    const auto targets = BounceEngine::collectStemTargets (ctx.session(), base);
     const auto mixPath = ctx.sessionDir() / "at-mix.wav";
 
     const auto landed = [&ctx] (const std::vector<float>& samples, std::int64_t from, std::int64_t to,
@@ -2005,7 +1997,7 @@ std::optional<ScenarioResult> rendersLandOnTheTimeline (ScenarioContext& ctx)
                 }
                 else for (const auto& target : targets)
                 {
-                    const auto stem = readBack (pathOf (target.file));
+                    const auto stem = readBack (target.file);
                     if (ctx.expect (stem.has_value(), label + ": a stem file was not readable"))
                     {
                         const bool routed = target.kind == BounceEngine::StemTarget::Kind::Bus
@@ -2013,7 +2005,7 @@ std::optional<ScenarioResult> rendersLandOnTheTimeline (ScenarioContext& ctx)
                                              && target.index == 1);
                         landed (stem->left, 0, (std::int64_t) stem->left.size(),
                                 routed ? kAt + 12000 : kAt,
-                                label + ", " + pathOf (target.file).filename().u8string());
+                                label + ", " + target.file.filename().u8string());
                     }
                 }
                 (*self) (pass + 1);
@@ -3879,7 +3871,6 @@ std::optional<ScenarioResult> pendingInstrumentRefusesRender (ScenarioContext& c
     auto accepted = std::make_shared<int> (0);
     bounce->onAccepted = [accepted] { ++*accepted; };
     const auto output = ctx.tempDir() / "render.wav";
-    const auto file = sessionFile (output);
     const std::string sentinel = "existing output must survive refusal";
     if (! dusk::fs::writeStringToFile (output, sentinel))
         return ScenarioResult::fail ("could not seed the existing output");
@@ -3887,7 +3878,7 @@ std::optional<ScenarioResult> pendingInstrumentRefusesRender (ScenarioContext& c
     {
         const bool started = attempt == 5
             ? bounce->startFreeze (0, output, 48000, kRate, 256)
-            : bounce->start (file, kRate, 256, 0.0,
+            : bounce->start (output, kRate, 256, 0.0,
                 attempt == 2 ? BounceEngine::Mode::MasteringChain
                     : attempt == 1 || attempt == 4 ? BounceEngine::Mode::Stems : BounceEngine::Mode::MasterMix,
                 BounceEngine::Format::Wav, 320, 24, attempt == 3 || attempt == 4);

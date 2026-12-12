@@ -9,6 +9,7 @@
  #include "engine/lv2/Lv2Instance.h"
 #endif
 #include "foundation/Fs.h"
+#include "foundation/Text.h"
 #include "session/Session.h"
 #include "session/SessionSerializer.h"
 
@@ -392,7 +393,7 @@ TEST_CASE ("consolidateInto edge cases", "[session][serializer][consolidate]")
 
         const auto res = SessionSerializer::consolidateInto (s, dirB);
         REQUIRE (! res.ok);
-        REQUIRE (res.errorMessage.isNotEmpty());
+        REQUIRE_FALSE (res.errorMessage.empty());
         REQUIRE (s.track (0).regions[0].file == take);
     }
 }
@@ -613,7 +614,7 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
         CHECK (track.nativeLv2Path == "previous-track.lv2");
         CHECK (track.nativeLv2PluginId == "urn:duskstudio:test:previous-track");
         CHECK (track.nativeLv2StateBase64 == "previous track state");
-        CHECK (aux.nativeLv2Path[0].isEmpty());
+        CHECK (aux.nativeLv2Path[0].empty());
         CHECK (aux.nativeLv2PluginId[0] == "urn:duskstudio:test:previous-aux");
         CHECK (aux.nativeLv2StateBase64[0] == "previous aux state");
         restored();
@@ -854,8 +855,8 @@ TEST_CASE ("consolidateInto carries the midi folder of a session that owns its o
 
         const auto res = SessionSerializer::consolidateInto (s, dirB);
         REQUIRE_FALSE (res.ok);
-        CHECK (res.errorMessage.startsWith ("Could not copy \""));
-        CHECK (res.errorMessage.contains (dirB.getChildFile ("midi").getFullPathName()));
+        CHECK (dusk::text::startsWith (res.errorMessage, "Could not copy \""));
+        CHECK (dusk::text::contains (res.errorMessage, (pathOf (dirB) / "midi").u8string()));
         CHECK (s.track (0).regions[0].file == take);
         CHECK (listing (dirB) == listingB);
         CHECK (listing (dirA) == listingA);
@@ -1005,9 +1006,10 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
             const float* channels[] { samples.data() };
             return writer && writer->write (channels, 1, samples.size()) && writer->flush();
         };
-        REQUIRE (writeMono (pathOf (oldMix), 0.125f));
-        REQUIRE (writeMono (pathOf (oldRegion), 0.25f));
-        REQUIRE (writeMono (pathOf (newMix), 0.375f));
+        const auto source = pathOf (dirA);
+        REQUIRE (writeMono (source / "earlier-mix.wav", 0.125f));
+        REQUIRE (writeMono (source / "audio/take.wav", 0.25f));
+        REQUIRE (writeMono (source / "current-mix.wav", 0.375f));
         REQUIRE (writeMono (pathOf (external), 0.5f));
         s.mastering().sourceFile = oldMix;
         AudioRegion region;
@@ -1021,8 +1023,8 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
         const auto res = SessionSerializer::consolidateInto (s, portable);
         REQUIRE (res.ok);
         CHECK (s.track (0).regions.front().file == portable.getChildFile ("audio/take_2.wav"));
-        REQUIRE (oldMix.deleteFile());
-        REQUIRE (oldRegion.deleteFile());
+        REQUIRE (std::filesystem::remove (source / "earlier-mix.wav"));
+        REQUIRE (std::filesystem::remove (source / "audio/take.wav"));
 
         Session restored;
         restored.setSessionDirectory (portable);
@@ -1064,37 +1066,46 @@ TEST_CASE ("consolidateInto carries the backups folder of a session that owns it
 
     SECTION ("older history uses audio fallback and never replaces conflicting media")
     {
-        const auto oldRegion = makeFakeWav (dirA.getChildFile ("audio/first.wav"));
-        const auto oldTake = makeFakeWav (dirA.getChildFile ("audio/previous.wav"));
-        REQUIRE (dirA.getChildFile (backups.front()).replaceWithText (R"({
+        namespace fs = std::filesystem;
+        const auto source = pathOf (dirA);
+        const auto destination = pathOf (portable);
+        const auto oldRegion = source / "audio/first.wav";
+        const auto oldTake = source / "audio/previous.wav";
+        REQUIRE (dusk::fs::writeStringToFile (oldRegion, "fake-wav"));
+        REQUIRE (dusk::fs::writeStringToFile (oldTake, "fake-wav"));
+        REQUIRE (dusk::fs::writeStringToFile (source / backups.front(), R"({
             "version": 9,
             "tracks": [{ "regions": [{
                 "file": "audio/first.wav", "length": 128,
                 "previous_takes": [{ "file": "Z:/old-folder/audio/previous.wav", "length": 128 }]
             }] }]
         })"));
-        const auto target = portable.getChildFile ("audio/previous.wav");
-        REQUIRE (target.getParentDirectory().createDirectory().wasOk());
-        REQUIRE (target.replaceWithText ("other audio"));
+        const auto target = destination / "audio/previous.wav";
+        REQUIRE (fs::create_directories (target.parent_path()));
+        REQUIRE (dusk::fs::writeStringToFile (target, "other audio"));
         const auto failed = SessionSerializer::consolidateInto (s, portable);
         CHECK_FALSE (failed.ok);
-        CHECK (target.loadFileAsString() == "other audio");
-        CHECK_FALSE (portable.getChildFile ("audio/first.wav").exists());
-        CHECK_FALSE (portable.getChildFile ("backups").exists());
+        CHECK (dusk::fs::loadFileAsString (target) == "other audio");
+        CHECK_FALSE (fs::exists (destination / "audio/first.wav"));
+        CHECK_FALSE (fs::exists (destination / "backups"));
 
-        REQUIRE (oldTake.copyFileTo (target));
+        REQUIRE (fs::copy_file (oldTake, target, fs::copy_options::overwrite_existing));
         const auto done = SessionSerializer::consolidateInto (s, portable);
         REQUIRE (done.ok);
-        REQUIRE (oldRegion.deleteFile());
-        REQUIRE (oldTake.deleteFile());
+        REQUIRE (fs::remove (oldRegion));
+        REQUIRE (fs::remove (oldTake));
         Session restored;
         restored.setSessionDirectory (portable);
         REQUIRE (SessionSerializer::load (restored, portable.getChildFile (backups.front())));
         REQUIRE (restored.track (0).regions.size() == 1);
         CHECK (restored.track (0).regions.front().file == portable.getChildFile ("audio/first.wav"));
         const auto& takes = restored.track (0).takes;
-        CHECK (std::any_of (takes.begin(), takes.end(), [&target] (const AudioTake& take) { return take.file == target; }));
-        CHECK (target.loadFileAsString() == "fake-wav");
+        const auto expectedTake = portable.getChildFile ("audio/previous.wav");
+        CHECK (std::any_of (takes.begin(), takes.end(), [&expectedTake] (const AudioTake& take)
+        {
+            return take.file == expectedTake;
+        }));
+        CHECK (dusk::fs::loadFileAsString (target) == "fake-wav");
     }
 }
 

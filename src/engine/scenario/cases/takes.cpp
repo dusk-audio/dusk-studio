@@ -1113,11 +1113,6 @@ std::string legName (AuditionLeg leg)
     return {};
 }
 
-std::filesystem::path pathOf (const SessionFile& file)
-{
-    return std::filesystem::u8path (file.getFullPathName().toStdString());
-}
-
 // The track plays a tone from its region and has a silent take over the same
 // span. Auditioning the silent take silences the track's playback, and a
 // realtime mixdown, an offline mixdown, a stems bounce and a freeze taken during
@@ -1204,7 +1199,6 @@ std::optional<ScenarioResult> auditionNeverReachesBounce (ScenarioContext& ctx)
         };
 
         const auto out = ctx.sessionDir() / ("audition-" + std::to_string (index) + ".wav");
-        const SessionFile outFile (out.u8string().c_str());
         const bool realtime = leg == AuditionLeg::RealtimeMix;
         bool started = false;
         switch (leg)
@@ -1212,14 +1206,13 @@ std::optional<ScenarioResult> auditionNeverReachesBounce (ScenarioContext& ctx)
             case AuditionLeg::RealtimeMix:
             case AuditionLeg::Mix:
                 run->printed = out;
-                started = run->bounce->start (outFile, ScenarioContext::kSampleRate, 1024, 1.0,
+                started = run->bounce->start (out, ScenarioContext::kSampleRate, 1024, 1.0,
                                               BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav,
                                               320, 24, realtime);
                 break;
             case AuditionLeg::Stems:
-                run->printed = pathOf (BounceEngine::stemOutputFile (
-                    outFile, kTrackIdx, session.track (kTrackIdx).name));
-                started = run->bounce->start (outFile, ScenarioContext::kSampleRate, 1024, 1.0,
+                run->printed = BounceEngine::stemOutputFile (out, kTrackIdx, session.track (kTrackIdx).name);
+                started = run->bounce->start (out, ScenarioContext::kSampleRate, 1024, 1.0,
                                               BounceEngine::Mode::Stems, BounceEngine::Format::Wav, 320, 24);
                 break;
             case AuditionLeg::Freeze:
@@ -1956,8 +1949,7 @@ std::optional<ScenarioResult> renderAfterARollingEdit (ScenarioContext& ctx)
         raw->finished.store (true, std::memory_order_release);
     };
     run->printed = ctx.sessionDir() / "after-rolling-edit.wav";
-    const SessionFile outFile (run->printed.u8string().c_str());
-    if (! ctx.expect (run->bounce->start (outFile, ScenarioContext::kSampleRate, 1024, 1.0, BounceEngine::Mode::MasterMix,
+    if (! ctx.expect (run->bounce->start (run->printed, ScenarioContext::kSampleRate, 1024, 1.0, BounceEngine::Mode::MasterMix,
                                           BounceEngine::Format::Wav, 320, 24),
                       "the mixdown refused to start: " + run->bounce->getLastError()))
         return ctx.verdict();

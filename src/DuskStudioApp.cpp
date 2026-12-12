@@ -2016,10 +2016,13 @@ struct DuskStudioApp::BounceTest : private dusk::Timer
         tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
                      .getChildFile ("duskstudio-bounce-test");
         tmpDir.createDirectory();
-        mixFile    = tmpDir.getChildFile ("mix.wav");
-        freezeFile = tmpDir.getChildFile ("freeze.wav");
-        mixFile.deleteFile();
-        freezeFile.deleteFile();
+        const auto directory = std::filesystem::u8path (tmpDir.getFullPathName().toStdString());
+        mixFile = directory / "mix.wav";
+        freezeFile = directory / "freeze.wav";
+        stemsBase = directory / "stems.wav";
+        std::error_code ignored;
+        std::filesystem::remove (mixFile, ignored);
+        std::filesystem::remove (freezeFile, ignored);
 
         session = std::make_unique<Session>();
         engine  = std::make_unique<AudioEngine> (*session);
@@ -2208,19 +2211,19 @@ private:
 
     // Read a rendered WAV back and report nonzero + finite. peakOut set to the
     // linear peak. Returns false with a printed [FAIL] reason on any problem.
-    bool validateWav (const juce::File& file, const char* label, float& peakOut,
+    bool validateWav (const std::filesystem::path& file, const char* label, float& peakOut,
                       std::int64_t* lengthOut = nullptr)
     {
         peakOut = 0.0f;
         if (lengthOut != nullptr) *lengthOut = 0;
-        if (! file.existsAsFile())
+        std::error_code error;
+        if (! std::filesystem::is_regular_file (file, error))
         {
             std::fprintf (stdout, "[FAIL] %s: output file not written: %s\n",
-                          label, file.getFullPathName().toRawUTF8());
+                          label, file.u8string().c_str());
             return false;
         }
-        auto reader = dusk::audio::FileReader::open (
-            std::filesystem::u8path (file.getFullPathName().toStdString()));
+        auto reader = dusk::audio::FileReader::open (file);
         const auto readerLength = reader != nullptr ? reader->info().numFrames : 0;
         const auto readerChannels = reader != nullptr ? reader->info().numChannels : 0;
         if (reader == nullptr)
@@ -2354,7 +2357,7 @@ private:
                     freezeDone.store (true, std::memory_order_release);
                 };
                 const std::int64_t freezeLen = (std::int64_t) (sr * 1.5);
-                if (bounce->startFreeze (0, std::filesystem::u8path (freezeFile.getFullPathName().toStdString()), freezeLen, sr, bs))
+                if (bounce->startFreeze (0, freezeFile, freezeLen, sr, bs))
                 {
                     phase = Phase::WaitFreeze;
                     phaseStartMs = now;
@@ -2408,9 +2411,9 @@ private:
                 session->track (1).strip.busAssign[0].store (true);
                 session->track (1).strip.auxSendDb[0].store (0.0f);
 
-                stemsBase = tmpDir.getChildFile ("stems.wav");
+                std::error_code ignored;
                 for (const auto& tgt : BounceEngine::collectStemTargets (*session, stemsBase))
-                    tgt.file.deleteFile();
+                    std::filesystem::remove (tgt.file, ignored);
 
                 bounce = std::make_unique<BounceEngine> (*engine, *session);
                 bounce->onFinished = [this] (bool ok, std::string err)
@@ -2467,8 +2470,9 @@ private:
                     {
                         float peak = 0.0f;
                         std::int64_t len = 0;
-                        const auto label = "Stems: " + tgt.file.getFileName();
-                        if (! validateWav (tgt.file, label.toRawUTF8(), peak, &len))
+                        const auto filename = tgt.file.filename().u8string();
+                        const auto label = "Stems: " + filename;
+                        if (! validateWav (tgt.file, label.c_str(), peak, &len))
                         {
                             ok = false;
                             continue;
@@ -2478,7 +2482,7 @@ private:
                         {
                             std::fprintf (stdout, "[FAIL] Stems: %s length %lld != %lld - "
                                                   "set is not sample-aligned\n",
-                                          tgt.file.getFileName().toRawUTF8(),
+                                          filename.c_str(),
                                           (long long) len,
                                           (long long) commonLen);
                             ok = false;
@@ -2536,7 +2540,8 @@ private:
     std::unique_ptr<AudioEngine>  engine;
     std::unique_ptr<BounceEngine> bounce;
 
-    juce::File tmpDir, mixFile, freezeFile, stemsBase;
+    juce::File tmpDir;
+    std::filesystem::path mixFile, freezeFile, stemsBase;
     double sr = 48000.0;
     int    bs = 1024;
 

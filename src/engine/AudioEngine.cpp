@@ -279,18 +279,23 @@ static std::filesystem::path lv2StateDirFor (const std::filesystem::path& root,
 }
 #endif
 
-static DecodedStateBlob decodeBase64Blob (const juce::String& s, const char* slotKind)
+static DecodedStateBlob decodeBase64Blob (const std::string& s, const char* slotKind)
 {
-    auto decoded = decodeStoredStateBase64 (s.toStdString());
+    auto decoded = decodeStoredStateBase64 (s);
     if (decoded.unreadable)
     {
         std::fprintf (stderr,
-                      "[Dusk Studio/session] %s state is unreadable (%d chars); "
+                      "[Dusk Studio/session] %s state is unreadable (%zu bytes); "
                       "leaving the slot offline to preserve it\n",
-                      slotKind, s.length());
+                      slotKind, s.size());
         std::fflush (stderr);
     }
     return decoded;
+}
+
+static DecodedStateBlob decodeBase64Blob (const juce::String& s, const char* slotKind)
+{
+    return decodeBase64Blob (s.toStdString(), slotKind);
 }
 
 template <typename SlotType>
@@ -327,10 +332,8 @@ static void captureNativeState (SlotType& slot, juce::String& stateOut,
     std::fflush (stderr);
 }
 
-// Built-in twin of the two helpers above. The session carries a built-in unit's
-// identity and state as std::string, so neither the JUCE-string template nor the
-// JUCE base64 encoder applies.
-static void captureBuiltinState (builtin::NativeBuiltinSlot& slot, std::string& stateOut,
+template <typename SlotType>
+static void captureNativeState (SlotType& slot, std::string& stateOut,
                                  const char* slotKind, int index)
 {
     std::vector<uint8_t> blob;
@@ -358,6 +361,18 @@ static void bindBuiltinStateToLoadedIdentity (std::string& carriedId,
 // Publish a live native identity and first invalidate any carried fallback that
 // belongs to a different plug-in. Keeping this next to captureNativeState makes
 // the required ordering explicit: owner check, identity publish, state capture.
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+static void bindNativeStateToLoadedIdentity (
+    const char* format, std::string& carriedLocation, std::string& carriedPluginId,
+    std::string& carriedState, const std::string& liveLocation, const std::string& livePluginId)
+{
+    hosting::retainStateForLiveIdentity (
+        { format, carriedLocation, carriedPluginId }, { format, liveLocation, livePluginId }, carriedState);
+    carriedLocation = liveLocation;
+    carriedPluginId = livePluginId;
+}
+#endif
+
 template <typename StringType>
 static void bindNativeStateToLoadedIdentity (
     const char* format,
@@ -3537,7 +3552,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
             bindBuiltinStateToLoadedIdentity (
                 track.builtinUnitId, track.builtinStateBase64, builtinSlot.getPluginId());
             if (! strip.builtinReloadFailed())
-                captureBuiltinState (builtinSlot, track.builtinStateBase64,
+                captureNativeState (builtinSlot, track.builtinStateBase64,
                                      "track built-in", t);
         }
         else if (! strip.builtinReloadFailed())
@@ -3597,7 +3612,7 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     lane.builtinStateBase64[(size_t) s],
                     builtinSlot.getPluginId());
                 if (! strip.builtinReloadFailed (s))
-                    captureBuiltinState (builtinSlot,
+                    captureNativeState (builtinSlot,
                                          lane.builtinStateBase64[(size_t) s],
                                          "aux built-in", s);
             }
@@ -4125,16 +4140,30 @@ void AudioEngine::normalizeAcceptedNativePluginIdentity (int owner, NativePlugin
             if (! healthy || ! slot.isLoaded()) return false;
             const auto liveLocation = identifierOnly ? slot.getPluginId() : slot.getPath();
             const auto livePluginId = identifierOnly ? std::string {} : slot.getPluginId();
-            if (location.toStdString() == liveLocation && pluginId.toStdString() == livePluginId) return false;
-            constexpr auto maxReceipts = static_cast<size_t> (
-                (Session::kNumTracks + Session::kNumAuxLanes * AuxLaneParams::kMaxLanePlugins) * 4);
-            // Repeated replacement beyond a load's slot budget remains conservatively dirty.
-            if (pluginNormalizations.size() < maxReceipts)
-                pluginNormalizations.push_back ({ owner, format, slot.generation(), location.toStdString(),
-                    pluginId.toStdString(), liveLocation, livePluginId, state.toStdString() });
-            location = liveLocation.c_str();
-            pluginId = livePluginId.c_str();
-            return true;
+            const auto record = [&] (const std::string& previousLocation, const std::string& previousId)
+            {
+                if (previousLocation == liveLocation && previousId == livePluginId) return false;
+                static constexpr auto maxReceipts = static_cast<size_t> (
+                    (Session::kNumTracks + Session::kNumAuxLanes * AuxLaneParams::kMaxLanePlugins) * 4);
+                // Repeated replacement beyond a load's slot budget remains conservatively dirty.
+                if (pluginNormalizations.size() < maxReceipts)
+                {
+                    std::string previousState;
+                    if constexpr (std::is_same_v<std::decay_t<decltype (state)>, std::string>)
+                        previousState = state;
+                    else
+                        previousState = state.toStdString();
+                    pluginNormalizations.push_back ({ owner, format, slot.generation(), previousLocation,
+                        previousId, liveLocation, livePluginId, std::move (previousState) });
+                }
+                location = liveLocation.c_str();
+                pluginId = livePluginId.c_str();
+                return true;
+            };
+            if constexpr (std::is_same_v<std::decay_t<decltype (location)>, std::string>)
+                return record (location, pluginId);
+            else
+                return record (location.toStdString(), pluginId.toStdString());
         });
 }
 
@@ -4165,9 +4194,13 @@ bool AudioEngine::normalizePluginBaseline (PluginNormalizationBaseline& baseline
             [&] (auto& slot, const auto& location, const auto& pluginId, const auto& state,
                   bool healthy, bool)
             {
-                return healthy && slot.isLoaded() && slot.generation() == receipt.generation
-                    && location.toStdString() == receipt.location && pluginId.toStdString() == receipt.pluginId
-                    && state.toStdString() == receipt.state;
+                if (! healthy || ! slot.isLoaded() || slot.generation() != receipt.generation)
+                    return false;
+                if constexpr (std::is_same_v<std::decay_t<decltype (location)>, std::string>)
+                    return location == receipt.location && pluginId == receipt.pluginId && state == receipt.state;
+                else
+                    return location.toStdString() == receipt.location && pluginId.toStdString() == receipt.pluginId
+                        && state.toStdString() == receipt.state;
             });
         if (! current) continue;
         nlohmann::ordered_json* node = nullptr;
@@ -4370,14 +4403,14 @@ void AudioEngine::consumePluginStateAfterLoad()
     lastPluginLoadFailures.clear();
 
     auto pluginName = [this] (const std::optional<PluginDescriptor>& descriptor,
-                              const juce::String& legacyXml) -> juce::String
+                              const juce::String& legacyXml) -> std::string
     {
         if (descriptor.has_value())
             return descriptor->name;
         PluginDescriptor converted;
         if (pluginManager.descriptorFromLegacyXml (legacyXml, converted))
             return converted.name;
-        return juce::String ("(unknown)");
+        return "(unknown)";
     };
 
     auto pluginFormat = [this] (const std::optional<PluginDescriptor>& descriptor,
@@ -4395,16 +4428,17 @@ void AudioEngine::consumePluginStateAfterLoad()
 #if DUSKSTUDIO_HAS_NATIVE_AU
     auto auName = [this] (const juce::String& identifier)
     {
-        auto find = [&identifier] (const std::vector<PluginDescriptor>& rows)
+        const auto id = identifier.toStdString();
+        auto find = [&id] (const std::vector<PluginDescriptor>& rows)
         {
             for (const auto& row : rows)
-                if (row.location == identifier.toStdString())
-                    return juce::String (row.name);
-            return juce::String();
+                if (row.location == id)
+                    return row.name;
+            return std::string {};
         };
         auto name = find (pluginManager.getAuEffectDescriptions());
-        if (name.isEmpty()) name = find (pluginManager.getAuInstrumentDescriptions());
-        return name.isNotEmpty() ? name : identifier;
+        if (name.empty()) name = find (pluginManager.getAuInstrumentDescriptions());
+        return name.empty() ? id : name;
     };
 #endif
 
@@ -4454,8 +4488,11 @@ void AudioEngine::consumePluginStateAfterLoad()
         if (prepared) resumeProcessing();
         markRestoreFailed();
         PluginLoadFailure failure;
-        failure.location = location.c_str();
-        failure.pluginName = name;
+        failure.location = location;
+        if constexpr (std::is_same_v<std::decay_t<decltype (name)>, std::string>)
+            failure.pluginName = name;
+        else
+            failure.pluginName = name.toStdString();
         failure.format = format;
         failure.reason = reason;
         lastPluginLoadFailures.push_back (std::move (failure));
@@ -4485,8 +4522,11 @@ void AudioEngine::consumePluginStateAfterLoad()
         if (prepared) resumeProcessing();
         markRestoreFailed();
         PluginLoadFailure failure;
-        failure.location = location.c_str();
-        failure.pluginName = name;
+        failure.location = location;
+        if constexpr (std::is_same_v<std::decay_t<decltype (name)>, std::string>)
+            failure.pluginName = name;
+        else
+            failure.pluginName = name.toStdString();
         failure.format = format;
         failure.reason = reason;
         lastPluginLoadFailures.push_back (std::move (failure));
@@ -4558,8 +4598,8 @@ void AudioEngine::consumePluginStateAfterLoad()
                     // path keeps the persisted refs (loadNativeClap cleared the flag).
                     strip.markNativeClapRestoreFailed();
                     lastPluginLoadFailures.push_back ({
-                        "Track " + juce::String (t + 1),
-                        clapFile.getFileNameWithoutExtension(), "CLAP", reason });
+                        dusk::text::format ("Track %d", t + 1),
+                        clapFile.getFileNameWithoutExtension().toStdString(), "CLAP", reason });
                 }
             }
             else
@@ -4577,17 +4617,17 @@ void AudioEngine::consumePluginStateAfterLoad()
         }
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
-        if (track.nativeLv2Path.isNotEmpty())
+        if (! track.nativeLv2Path.empty())
         {
             slot.unload();
             strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
 
             auto decoded = decodeBase64Blob (track.nativeLv2StateBase64, "track LV2");
-            const juce::File lv2File (track.nativeLv2Path);
+            const auto lv2File = lv2::resolveSessionBundlePath (track.nativeLv2Path);
             if (rejectUnreadableTrackState (
                     decoded, strip, [&] { strip.markNativeLv2RestoreFailed(); },
                     dusk::text::format ("Track %d", t + 1),
-                    lv2File.getFileNameWithoutExtension(), "LV2"))
+                    lv2File.stem().u8string(), "LV2"))
                 continue;
             auto& blob = decoded.bytes;
             if (strip.isPrepared())
@@ -4615,8 +4655,8 @@ void AudioEngine::consumePluginStateAfterLoad()
                 {
                     strip.markNativeLv2RestoreFailed();   // keep refs - see the CLAP twin
                     lastPluginLoadFailures.push_back ({
-                        "Track " + juce::String (t + 1),
-                        lv2File.getFileNameWithoutExtension(), "LV2", reason });
+                        dusk::text::format ("Track %d", t + 1),
+                        lv2File.stem().u8string(), "LV2", reason });
                 }
             }
             else
@@ -4672,8 +4712,8 @@ void AudioEngine::consumePluginStateAfterLoad()
                 {
                     strip.markNativeVst3RestoreFailed();   // keep refs - see the CLAP twin
                     lastPluginLoadFailures.push_back ({
-                        "Track " + juce::String (t + 1),
-                        vst3File.getFileNameWithoutExtension(), "VST3", reason });
+                        dusk::text::format ("Track %d", t + 1),
+                        vst3File.getFileNameWithoutExtension().toStdString(), "VST3", reason });
                 }
             }
             else
@@ -4722,7 +4762,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                 {
                     strip.markNativeAuRestoreFailed();
                     lastPluginLoadFailures.push_back ({
-                        "Track " + juce::String (t + 1),
+                        dusk::text::format ("Track %d", t + 1),
                         auName (track.nativeAuIdentifier), "AU", reason });
                 }
             }
@@ -4882,7 +4922,7 @@ void AudioEngine::consumePluginStateAfterLoad()
             DBG ("AudioEngine: failed to restore plugin on track " << (t + 1)
                   << ": " << error);
             lastPluginLoadFailures.push_back ({
-                "Track " + juce::String (t + 1),
+                dusk::text::format ("Track %d", t + 1),
                 pluginName (track.pluginDescriptor,
                             track.pluginLegacyDescriptionXml),
                 pluginFormat (track.pluginDescriptor,
@@ -4962,8 +5002,8 @@ void AudioEngine::consumePluginStateAfterLoad()
                     {
                         strip.markNativeClapRestoreFailed (s);   // keep refs - restore, not removal
                         lastPluginLoadFailures.push_back ({
-                            "Aux " + juce::String (a + 1) + " slot " + juce::String (s + 1),
-                            clapFile.getFileNameWithoutExtension(), "CLAP", reason });
+                            dusk::text::format ("Aux %d slot %d", a + 1, s + 1),
+                            clapFile.getFileNameWithoutExtension().toStdString(), "CLAP", reason });
                     }
                 }
                 else
@@ -4980,19 +5020,19 @@ void AudioEngine::consumePluginStateAfterLoad()
             }
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
-            if (lane.nativeLv2Path[(size_t) s].isNotEmpty())
+            if (! lane.nativeLv2Path[(size_t) s].empty())
             {
                 slot.unload();
                 strip.insertMode[(size_t) s].store (AuxLaneStrip::kInsertPlugin, std::memory_order_release);
 
                 auto decoded = decodeBase64Blob (
                     lane.nativeLv2StateBase64[(size_t) s], "aux LV2");
-                const juce::File lv2File (lane.nativeLv2Path[(size_t) s]);
+                const auto lv2File = lv2::resolveSessionBundlePath (lane.nativeLv2Path[(size_t) s]);
                 if (rejectUnreadableAuxState (
                         decoded, strip, s,
                         [&] { strip.markNativeLv2RestoreFailed (s); },
                         dusk::text::format ("Aux %d slot %d", a + 1, s + 1),
-                        lv2File.getFileNameWithoutExtension(), "LV2"))
+                        lv2File.stem().u8string(), "LV2"))
                     continue;
                 auto& blob = decoded.bytes;
                 if (strip.isPrepared())
@@ -5021,8 +5061,8 @@ void AudioEngine::consumePluginStateAfterLoad()
                     {
                         strip.markNativeLv2RestoreFailed (s);   // keep refs - restore, not removal
                         lastPluginLoadFailures.push_back ({
-                            "Aux " + juce::String (a + 1) + " slot " + juce::String (s + 1),
-                            lv2File.getFileNameWithoutExtension(), "LV2", reason });
+                            dusk::text::format ("Aux %d slot %d", a + 1, s + 1),
+                            lv2File.stem().u8string(), "LV2", reason });
                     }
                 }
                 else
@@ -5082,8 +5122,8 @@ void AudioEngine::consumePluginStateAfterLoad()
                     {
                         strip.markNativeVst3RestoreFailed (s);   // keep refs - restore, not removal
                         lastPluginLoadFailures.push_back ({
-                            "Aux " + juce::String (a + 1) + " slot " + juce::String (s + 1),
-                            vst3File.getFileNameWithoutExtension(), "VST3", reason });
+                            dusk::text::format ("Aux %d slot %d", a + 1, s + 1),
+                            vst3File.getFileNameWithoutExtension().toStdString(), "VST3", reason });
                     }
                 }
                 else
@@ -5137,7 +5177,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                     {
                         strip.markNativeAuRestoreFailed (s);
                         lastPluginLoadFailures.push_back ({
-                            "Aux " + juce::String (a + 1) + " slot " + juce::String (s + 1),
+                            dusk::text::format ("Aux %d slot %d", a + 1, s + 1),
                             auName (identifier), "AU", reason });
                     }
                 }
@@ -5264,7 +5304,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                 DBG ("AudioEngine: failed to restore plugin on aux lane " << (a + 1)
                       << " slot " << (s + 1) << ": " << error);
                 lastPluginLoadFailures.push_back ({
-                    "Aux " + juce::String (a + 1) + " / slot " + juce::String (s + 1),
+                    dusk::text::format ("Aux %d / slot %d", a + 1, s + 1),
                     pluginName (descriptor, legacyXml),
                     pluginFormat (descriptor, legacyXml),
                     error.isNotEmpty() ? error.toStdString()
@@ -5736,30 +5776,25 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
 void AudioEngine::collectDeferredNativeRestoreFailures()
 {
     std::vector<PluginLoadFailure> newFailures;
-    auto collect = [this, &newFailures] (
-        juce::String location, hosting::NativeRestoreFailure failure)
+    const auto collect = [&newFailures] (std::string location, hosting::NativeRestoreFailure failure)
     {
         PluginLoadFailure row {
-            std::move (location),
-            juce::String::fromUTF8 (failure.pluginName.c_str()),
-            failure.format,
-            failure.reason
+            std::move (location), std::move (failure.pluginName),
+            std::move (failure.format), std::move (failure.reason)
         };
         std::fprintf (stderr, "[Dusk Studio/session] %s\n",
                       pluginstate::restoreFailureLine (
-                          row.location.toStdString(), row.pluginName.toStdString(),
-                          failure.format, failure.reason).c_str());
+                          row.location, row.pluginName, row.format, row.reason).c_str());
         newFailures.push_back (std::move (row));
     };
 
     for (int t = 0; t < Session::kNumTracks; ++t)
         for (auto& failure : strips[(size_t) t]->takeNativeRestoreFailures())
-            collect ("Track " + juce::String (t + 1), std::move (failure));
+            collect (dusk::text::format ("Track %d", t + 1), std::move (failure));
 
     for (int a = 0; a < Session::kNumAuxLanes; ++a)
         for (auto& failure : auxLaneStrips[(size_t) a].takeNativeRestoreFailures())
-            collect ("Aux " + juce::String (a + 1) + " slot "
-                         + juce::String (failure.slotIndex + 1),
+            collect (dusk::text::format ("Aux %d slot %d", a + 1, failure.slotIndex + 1),
                      std::move (failure));
 
     if (! newFailures.empty())

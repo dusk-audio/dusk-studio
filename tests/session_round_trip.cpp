@@ -318,8 +318,8 @@ TEST_CASE ("SessionSerializer round-trips native-LV2 slots", "[session][serializ
     REQUIRE (b.auxLane (1).nativeLv2StateBase64[0] == "TFYyU1RBVEVibG9i");
 
     // Untouched slots stay empty (keys omitted on write).
-    REQUIRE (b.track (0).nativeLv2Path.isEmpty());
-    REQUIRE (b.auxLane (0).nativeLv2Path[0].isEmpty());
+    REQUIRE (b.track (0).nativeLv2Path.empty());
+    REQUIRE (b.auxLane (0).nativeLv2Path[0].empty());
 
     dir.deleteRecursively();
 }

@@ -1,10 +1,13 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
 namespace duskstudio::lv2
 {
+std::filesystem::path resolveSessionBundlePath (const std::string& savedPath);
+
 // One plugin advertised by an LV2 bundle's manifest.
 struct PluginDesc
 {
