@@ -73,6 +73,7 @@ public:
     // is the JUCE-hosting replacement (see docs/archive/native-clap-host-plan.md). Empty by
     // default, so a lane with no native CLAP behaves exactly as before. Message thread.
     bool isPrepared() const noexcept { return preparedSampleRate > 0.0 && preparedBlockSize > 0; }
+    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
     std::vector<hosting::NativeRestoreFailure> takeNativeRestoreFailures();
 
     // Linux-only native CLAP host (DUSKSTUDIO_HAS_NATIVE_CLAP); stubbed elsewhere so the
@@ -148,7 +149,6 @@ public:
         { pendingLv2StateDir[(size_t) slot] = stateDir; }
     bool hasPendingNativeLv2Restore (int slotIdx) const noexcept
         { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); return ! pendingLv2Path[(size_t) slotIdx].empty(); }
-    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
     bool nativeLv2ReloadFailed (int slotIdx) const noexcept { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); return lv2ReloadFailed[(size_t) slotIdx].load (std::memory_order_relaxed); }
     void markNativeLv2RestoreFailed (int slotIdx) noexcept { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); lv2ReloadFailed[(size_t) slotIdx].store (true, std::memory_order_relaxed); }
 #else

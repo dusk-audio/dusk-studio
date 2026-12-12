@@ -134,6 +134,7 @@ public:
     // Mirrors AuxLaneStrip. Message thread; engine fences load/unload via its gate.
     // Linux-only (DUSKSTUDIO_HAS_NATIVE_CLAP); stubbed elsewhere so callers compile.
     bool isPrepared() const noexcept { return preparedSampleRate > 0.0 && preparedBlockSize > 0; }
+    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
     std::vector<hosting::NativeRestoreFailure> takeNativeRestoreFailures();
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     bool loadNativeClap   (const juce::File& path, std::string& errorOut,
@@ -173,7 +174,6 @@ public:
                              std::filesystem::path stateDir = {}) noexcept;
     void setPendingLv2StateDirectory (const std::filesystem::path& stateDir) { pendingLv2StateDir = stateDir; }
     bool hasPendingNativeLv2Restore() const noexcept { return ! pendingLv2Path.empty(); }
-    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
     bool nativeLv2ReloadFailed() const noexcept { return lv2ReloadFailed.load (std::memory_order_relaxed); }
     void markNativeLv2RestoreFailed() noexcept { lv2ReloadFailed.store (true, std::memory_order_relaxed); }
 #else
