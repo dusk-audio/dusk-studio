@@ -33,8 +33,6 @@ constexpr int kLength = 24000;
 constexpr int kLiveTimeoutMs = 10000;
 constexpr int kRenderTimeoutMs = 90000;
 
-// The bounce API takes the framework's file type; naming it through Session's
-// own getter keeps this file free of the framework header.
 using SessionFile = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
 
 bool writeTone (const std::filesystem::path& path)
@@ -91,7 +89,7 @@ void bounceThen (ScenarioContext& ctx, const std::filesystem::path& out,
         raw->error = std::move (error);
         raw->finished.store (true, std::memory_order_release);
     };
-    if (! run->bounce->start (SessionFile (out.u8string().c_str()), kRate, 1024, 0.2,
+    if (! run->bounce->start (out, kRate, 1024, 0.2,
                               BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav))
     {
         ctx.complete (ScenarioResult::fail ("the bounce refused to start: " + run->bounce->getLastError()));

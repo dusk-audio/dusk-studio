@@ -6,6 +6,9 @@
 #include "../foundation/AtomicFile.h"
 #include "../foundation/Fs.h"
 #include "../foundation/Json.h"
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+ #include "../engine/vst3/Vst3StandardHostState.h"
+#endif
 #include <nlohmann/json.hpp>
 #if DUSKSTUDIO_HAS_DUSK_DSP
  #include <dsp/FourKEQDSP.hpp>
@@ -69,13 +72,13 @@ using Lv2ModelFields = std::array<std::string, 3>;
 
 Lv2ModelFields lv2ModelFields (const Track& track)
 {
-    return { toStd (track.nativeLv2Path), toStd (track.nativeLv2PluginId), toStd (track.nativeLv2StateBase64) };
+    return { track.nativeLv2Path, track.nativeLv2PluginId, track.nativeLv2StateBase64 };
 }
 
 Lv2ModelFields lv2ModelFields (const AuxLane& lane, std::size_t slot)
 {
-    return { toStd (lane.nativeLv2Path[slot]), toStd (lane.nativeLv2PluginId[slot]),
-             toStd (lane.nativeLv2StateBase64[slot]) };
+    return { lane.nativeLv2Path[slot], lane.nativeLv2PluginId[slot],
+             lane.nativeLv2StateBase64[slot] };
 }
 
 Lv2ModelFields lv2ModelFields (const nlohmann::json& obj)
@@ -127,6 +130,32 @@ inline std::optional<PluginDescriptor> descriptorFromObject (
         return descriptor;
     return std::nullopt;
 }
+
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+std::optional<Vst3BindingParameter> migrateLegacyVst3Slot (nlohmann::json& slot)
+{
+    if (! json::getString (slot, "native_vst3_path").empty()) return std::nullopt;
+
+    auto descriptor = descriptorFromObject (json::child (slot, "plugin_descriptor"));
+    const bool structuredDescriptor = descriptor.has_value();
+    if (! descriptor)
+        descriptor = vst3::standardhost::readLegacyDescriptor (json::getString (slot, "plugin_desc_xml"));
+
+    vst3::standardhost::NativeReference moved;
+    if (! descriptor || ! vst3::standardhost::migrate (*descriptor, json::getString (slot, "plugin_state"), moved))
+        return std::nullopt;
+
+    slot["native_vst3_path"] = std::move (moved.path);
+    slot["native_vst3_plugin"] = moved.pluginId;
+    slot["native_vst3_state"] = std::move (moved.stateBase64);
+    // An invalid structured object still gets the loader's rejection diagnostic.
+    if (structuredDescriptor)
+        slot.erase ("plugin_descriptor");
+    slot.erase ("plugin_desc_xml");
+    slot.erase ("plugin_state");
+    return Vst3BindingParameter { std::move (moved.pluginId), std::move (descriptor->version), std::nullopt };
+}
+#endif
 
 // Bump whenever an older build could misread or silently discard meaningful
 // data from a newer session. Optional fields that are safe to lose do not
@@ -1101,7 +1130,7 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
         obj["native_clap_plugin"] = toStd (t.nativeClapPluginId);
         obj["native_clap_state"]  = toStd (t.nativeClapStateBase64);
     }
-    if (t.nativeLv2Path.isNotEmpty())
+    if (! t.nativeLv2Path.empty())
         writeLv2ModelFields (obj, lv2ModelFields (t));
     // Written whether or not an LV2 plug-in is loaded now: dropping it would
     // hand the slot's own directory to this track, which a moved neighbour's
@@ -2383,7 +2412,7 @@ juce::String SessionSerializer::serialize (const Session& s)
                 slot["native_clap_plugin"] = toStd (lane.nativeClapPluginId[(size_t) p]);
                 slot["native_clap_state"]  = toStd (lane.nativeClapStateBase64[(size_t) p]);
             }
-            if (lane.nativeLv2Path[(size_t) p].isNotEmpty())
+            if (! lane.nativeLv2Path[(size_t) p].empty())
                 writeLv2ModelFields (slot, lv2ModelFields (lane, (size_t) p));
             if (lane.nativeVst3Path[(size_t) p].isNotEmpty())
             {
@@ -2751,7 +2780,8 @@ juce::String SessionSerializer::loadNotepad (const juce::File& sessionDir)
     return source.existsAsFile() ? source.loadFileAsString() : juce::String();
 }
 
-bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* error)
+bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* error,
+                              [[maybe_unused]] Vst3LoadPolicy vst3)
 {
     if (error != nullptr) *error = { SessionLoadFailure::None, 0, kFormatVersion };
     const auto fail = [&] (SessionLoadFailure failure)
@@ -2802,6 +2832,11 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
     // First write to the Session, and past every return above it: a caller that
     // has to undo a failed load (the session directory moves before this runs)
     // can rely on a false return leaving the model exactly as it was.
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+    const bool migrateVst3 = vst3 == Vst3LoadPolicy::MigrateLegacy;
+    std::array<std::optional<Vst3BindingParameter>, Session::kNumTracks> trackVst3Migrations;
+    std::array<std::optional<Vst3BindingParameter>, Session::kNumAuxLanes> auxVst3Migrations;
+#endif
     s.missingAudioFilesAfterLoad.clear();
     s.takeAudition = {};
     s.masteringSourceMissingAfterLoad = false;
@@ -2883,10 +2918,15 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
         // leaves out.
         const auto& trackDefaults = json::array (sectionDefaults, "tracks");
         for (int i = 0; i < Session::kNumTracks; ++i)
-            restoreTrack (s.track (i), i,
-                          slotWithDefaults (trackDefaults, tracks, i),
-                          sessionLoadBpm, s.getSessionDirectory(),
+        {
+            auto slot = slotWithDefaults (trackDefaults, tracks, i);
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+            if (migrateVst3)
+                trackVst3Migrations[(size_t) i] = migrateLegacyVst3Slot (slot);
+#endif
+            restoreTrack (s.track (i), i, slot, sessionLoadBpm, s.getSessionDirectory(),
                           s.missingAudioFilesAfterLoad);
+        }
         s.noteRegionsEdited();
         repairTakeIds (s);
         s.repairLv2StateTags();
@@ -2931,7 +2971,15 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                                                         "plugin_slots");
                 for (int p = 0; p < AuxLaneParams::kMaxLanePlugins; ++p)
                 {
-                    const auto sv = slotWithDefaults (slotDefaults, slots, p);
+                    auto sv = slotWithDefaults (slotDefaults, slots, p);
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+                    if (migrateVst3)
+                    {
+                        auto migrated = migrateLegacyVst3Slot (sv);
+                        if (p == 0)
+                            auxVst3Migrations[(size_t) i] = std::move (migrated);
+                    }
+#endif
                     lane.pluginDescriptor[(size_t) p].reset();
                     if (const auto it = sv.find ("plugin_descriptor");
                         it != sv.end() && it->is_object())
@@ -3525,8 +3573,23 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                 if (json::has (v, "button_mode"))
                     b.buttonMode = (MidiButtonMode) jlimit (0, 1, json::getInt (v, "button_mode", 0));
                 readVst3BindingParameters (v, b);
-                if (b.isValid())
-                    fresh->push_back (b);
+                if (! b.isValid())
+                    continue;
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+                if (migrateVst3)
+                {
+                    const auto index = static_cast<size_t> (b.targetIndex);
+                    if (b.target == MidiBindingTarget::TrackPluginParam && ! b.vst3Parameter)
+                        b.vst3Parameter = trackVst3Migrations[index];
+                    else if (b.target == MidiBindingTarget::AuxPluginParam && ! b.vst3Parameter)
+                        b.vst3Parameter = auxVst3Migrations[index];
+                    else if (b.target == MidiBindingTarget::TrackPluginParamBank)
+                        for (size_t bank = 0; bank < b.vst3BankParameters.size(); ++bank)
+                            if (! b.vst3BankParameters[bank])
+                                b.vst3BankParameters[bank] = trackVst3Migrations[bank * Session::kBankSize + index];
+                }
+#endif
+                fresh->push_back (std::move (b));
             }
         }
         s.midiBindings.publish (std::move (fresh));
@@ -3542,9 +3605,10 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
     return true;
 }
 
-bool SessionSerializer::load (Session& s, const std::filesystem::path& source, SessionLoadError* error)
+bool SessionSerializer::load (Session& s, const std::filesystem::path& source, SessionLoadError* error,
+                              Vst3LoadPolicy vst3)
 {
-    return load (s, fileFromPath (source), error);
+    return load (s, fileFromPath (source), error, vst3);
 }
 
 namespace
@@ -4336,7 +4400,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
     forEachConsolidatedPath (s, [&] (auto& p)
     {
         res.pathsBefore.push_back (fsPathOf (p));
-        if (const auto it = remap.find (fsPathOf (File (p).getFullPathName())); it != remap.end())
+        if (const auto it = remap.find (res.pathsBefore.back()); it != remap.end())
             restorePath (p, it->second);
     });
 

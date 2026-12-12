@@ -103,17 +103,12 @@ public:
     uint32_t height() const noexcept override { return ui.getHeight(); }
     uintptr_t nativeWindow() const noexcept override { return ui.getNativeWindowHandle(); }
 
-   #if DUSKSTUDIO_DAF_HOST_COVER
     void setHostCover (const float dim, const bool blocksInput) noexcept override
     {
         ui.setHostCover (dim, blocksInput);
     }
 
     uint32_t takeHostCoverPresses() noexcept override { return ui.takeHostCoverPresses(); }
-   #else
-    void setHostCover (float, bool) noexcept override {}
-    uint32_t takeHostCoverPresses() noexcept override { return 0; }
-   #endif
 
    #if DAF_PLUGIN_WANT_STATE
     void stateChanged (const char* const key, const char* const value)

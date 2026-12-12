@@ -319,7 +319,15 @@ TEST_CASE ("SessionSerializer migrates a v3 legacy plugin reference to a current
     writeRaw (target, root.dump());
 
     auto session = std::make_unique<Session>();
-    REQUIRE (SessionSerializer::load (*session, target));
+    auto policy = SessionSerializer::Vst3LoadPolicy::Preserve;
+#if DUSKSTUDIO_HAS_NATIVE_VST3
+    SECTION ("unconvertible state keeps its legacy reference even when migration is requested")
+    {
+        policy = SessionSerializer::Vst3LoadPolicy::MigrateLegacy;
+    }
+    SECTION ("reads the standard slot when migration is disabled") {}
+#endif
+    REQUIRE (SessionSerializer::load (*session, target, nullptr, policy));
     CHECK_FALSE (session->track (0).pluginDescriptor.has_value());
     CHECK (session->track (0).pluginLegacyDescriptionXml.toStdString() == legacyXml);
     CHECK (session->track (0).pluginStateBase64 == "bGVnYWN5LXN0YXRl");

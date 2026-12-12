@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
 #include <filesystem>
+#include <string>
 #include <vector>
 #include "../foundation/Decibels.h"
 #include "../foundation/SmoothedValue.h"
@@ -72,6 +73,7 @@ public:
     // is the JUCE-hosting replacement (see docs/archive/native-clap-host-plan.md). Empty by
     // default, so a lane with no native CLAP behaves exactly as before. Message thread.
     bool isPrepared() const noexcept { return preparedSampleRate > 0.0 && preparedBlockSize > 0; }
+    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
     std::vector<hosting::NativeRestoreFailure> takeNativeRestoreFailures();
 
     // Linux-only native CLAP host (DUSKSTUDIO_HAS_NATIVE_CLAP); stubbed elsewhere so the
@@ -134,18 +136,19 @@ public:
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     bool loadNativeLv2   (int slotIdx, const juce::File& path, std::string& errorOut,
                           const juce::String& pluginId = {});
+    bool loadNativeLv2   (int slotIdx, const std::filesystem::path& path, std::string& errorOut,
+                          const std::string& pluginId = {});
     void unloadNativeLv2 (int slotIdx) noexcept;
     bool isNativeLv2Loaded (int slotIdx) const noexcept { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); return nativeLv2Slots[(size_t) slotIdx].isLoaded(); }
     lv2::NativeLv2Slot&       getNativeLv2Slot (int idx)       noexcept { jassert (idx >= 0 && idx < kMaxPlugins); return nativeLv2Slots[(size_t) idx]; }
     const lv2::NativeLv2Slot& getNativeLv2Slot (int idx) const noexcept { jassert (idx >= 0 && idx < kMaxPlugins); return nativeLv2Slots[(size_t) idx]; }
-    void setPendingNativeLv2 (int slotIdx, const juce::File& path, std::vector<uint8_t> state,
-                              const juce::String& pluginId = {},
-                              const std::filesystem::path& stateDir = {}) noexcept;
+    void setPendingNativeLv2 (int slotIdx, std::filesystem::path path, std::vector<uint8_t> state,
+                             std::string pluginId = {},
+                             std::filesystem::path stateDir = {}) noexcept;
     void setPendingLv2StateDirectory (int slot, const std::filesystem::path& stateDir)
         { pendingLv2StateDir[(size_t) slot] = stateDir; }
     bool hasPendingNativeLv2Restore (int slotIdx) const noexcept
-        { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); return pendingLv2Path[(size_t) slotIdx].isNotEmpty(); }
-    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
+        { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); return ! pendingLv2Path[(size_t) slotIdx].empty(); }
     bool nativeLv2ReloadFailed (int slotIdx) const noexcept { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); return lv2ReloadFailed[(size_t) slotIdx].load (std::memory_order_relaxed); }
     void markNativeLv2RestoreFailed (int slotIdx) noexcept { jassert (slotIdx >= 0 && slotIdx < kMaxPlugins); lv2ReloadFailed[(size_t) slotIdx].store (true, std::memory_order_relaxed); }
 #else
@@ -267,8 +270,8 @@ private:
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     std::array<lv2::NativeLv2Slot,   kMaxPlugins> nativeLv2Slots;
     std::array<std::atomic<bool>,    kMaxPlugins> lv2ReloadFailed {};
-    std::array<juce::String,         kMaxPlugins> pendingLv2Path;
-    std::array<juce::String,         kMaxPlugins> pendingLv2PluginId;
+    std::array<std::filesystem::path, kMaxPlugins> pendingLv2Path;
+    std::array<std::string,           kMaxPlugins> pendingLv2PluginId;
     std::array<std::vector<uint8_t>, kMaxPlugins> pendingLv2State;
     std::array<std::filesystem::path, kMaxPlugins> pendingLv2StateDir;
 #endif

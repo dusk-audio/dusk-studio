@@ -47,7 +47,7 @@ public:
     std::uint64_t remoteEditorReportedWindowForScenario() const noexcept override;
     bool remoteEditorWindowEmbeddedForScenario() const override;
     void loadBuiltinForScenario (const std::string& id) override { loadBuiltinForChannel (id); }
-    std::string insertLabelForScenario() const override { return lastSlotName.toStdString(); }
+    std::string insertLabelForScenario() const override { return lastSlotName; }
     const PluginSlot* pluginSlotForScenario() const noexcept override { return &pluginSlot; }
 
     void parentHierarchyChanged() override;
@@ -74,7 +74,7 @@ private:
     AudioEngine& engine;
 
     // What the native strip's insert slot reads.
-    juce::String lastSlotName;
+    std::string lastSlotName;
     bool insertSlotOccupied() const;
     // The hardware insert is on but patched to nothing.
     bool hardwareInsertUnrouted() const;

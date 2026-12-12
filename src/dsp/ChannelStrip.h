@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 #include "../foundation/IntDelayLine.h"
 #include "../foundation/MidiBuffer.h"
@@ -133,6 +134,7 @@ public:
     // Mirrors AuxLaneStrip. Message thread; engine fences load/unload via its gate.
     // Linux-only (DUSKSTUDIO_HAS_NATIVE_CLAP); stubbed elsewhere so callers compile.
     bool isPrepared() const noexcept { return preparedSampleRate > 0.0 && preparedBlockSize > 0; }
+    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
     std::vector<hosting::NativeRestoreFailure> takeNativeRestoreFailures();
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     bool loadNativeClap   (const juce::File& path, std::string& errorOut,
@@ -161,16 +163,17 @@ public:
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     bool loadNativeLv2   (const juce::File& path, std::string& errorOut,
                           const juce::String& pluginId = {});
+    bool loadNativeLv2   (const std::filesystem::path& path, std::string& errorOut,
+                          const std::string& pluginId = {});
     void unloadNativeLv2() noexcept;
     bool isNativeLv2Loaded() const noexcept { return nativeLv2Slot.isLoaded(); }
     lv2::NativeLv2Slot&       getNativeLv2Slot()       noexcept { return nativeLv2Slot; }
     const lv2::NativeLv2Slot& getNativeLv2Slot() const noexcept { return nativeLv2Slot; }
-    void setPendingNativeLv2 (const juce::File& path, std::vector<uint8_t> state,
-                              const juce::String& pluginId = {},
-                              const std::filesystem::path& stateDir = {}) noexcept;
+    void setPendingNativeLv2 (std::filesystem::path path, std::vector<uint8_t> state,
+                             std::string pluginId = {},
+                             std::filesystem::path stateDir = {}) noexcept;
     void setPendingLv2StateDirectory (const std::filesystem::path& stateDir) { pendingLv2StateDir = stateDir; }
-    bool hasPendingNativeLv2Restore() const noexcept { return pendingLv2Path.isNotEmpty(); }
-    void resetPreparationForScenario() noexcept { preparedSampleRate = 0.0; preparedBlockSize = 0; }
+    bool hasPendingNativeLv2Restore() const noexcept { return ! pendingLv2Path.empty(); }
     bool nativeLv2ReloadFailed() const noexcept { return lv2ReloadFailed.load (std::memory_order_relaxed); }
     void markNativeLv2RestoreFailed() noexcept { lv2ReloadFailed.store (true, std::memory_order_relaxed); }
 #else
@@ -565,9 +568,9 @@ private:
     std::vector<uint8_t> pendingClapState;
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
-    juce::String         pendingLv2Path;
-    juce::String         pendingLv2PluginId;
-    std::vector<uint8_t> pendingLv2State;
+    std::filesystem::path pendingLv2Path;
+    std::string           pendingLv2PluginId;
+    std::vector<uint8_t>  pendingLv2State;
     std::filesystem::path pendingLv2StateDir;
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3

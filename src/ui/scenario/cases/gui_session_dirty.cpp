@@ -591,7 +591,7 @@ std::optional<ScenarioResult> runLv2Edits (GuiHost& host, ScenarioContext& ctx)
     steps->push_back ({ 0, [&host, &ctx, &session, &slot, savedState, other]
     {
         ctx.expect (! host.sessionDirty(), "a freshly saved LV2 session read as unsaved");
-        *savedState = session.auxLane (kLv2Lane).nativeLv2StateBase64[0].toStdString();
+        *savedState = session.auxLane (kLv2Lane).nativeLv2StateBase64[0];
         if (! ctx.expect (slot.getInstance() != nullptr, "the LV2 has no instance")) return;
         slot.getInstance()->setControlPortValueFromUi (kProbeGainPort, 0.5f);
         host.requestSessionSwitch (other);
@@ -616,7 +616,7 @@ std::optional<ScenarioResult> runLv2Edits (GuiHost& host, ScenarioContext& ctx)
     steps->push_back ({ 0, [&host, &ctx, &session, savedState]
     {
         ctx.expect (! host.sessionDirty(), "Save left an LV2 UI edit unsaved");
-        ctx.expect (session.auxLane (kLv2Lane).nativeLv2StateBase64[0].toStdString() != *savedState,
+        ctx.expect (session.auxLane (kLv2Lane).nativeLv2StateBase64[0] != *savedState,
                     "Save did not write the LV2 UI edit");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });

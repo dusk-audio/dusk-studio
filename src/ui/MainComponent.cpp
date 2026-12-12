@@ -139,7 +139,7 @@ auto pluginRestoreFailureBody (const std::vector<AudioEngine::PluginLoadFailure>
     for (const auto& failure : failures)
     {
         const auto line = pluginstate::restoreFailureLine (
-            failure.location.toStdString(), failure.pluginName.toStdString(),
+            failure.location, failure.pluginName,
             failure.format, failure.reason);
         body += "    " + juce::String::fromUTF8 (line.c_str()) + "\n";
     }
@@ -3153,27 +3153,27 @@ void MainComponent::doMixdown()
     // auto-switch to Mastering with that file loaded. No file dialog -
     // overwrites mixdown.wav each time. The "Bounce..." button retains
     // the explicit dialog flow for ad-hoc renders.
-    auto target = session.getSessionDirectory().getChildFile ("mixdown.wav");
+    const auto targetPath = toPath (session.getSessionDirectory().getChildFile ("mixdown.wav"));
 
-    askBounceRealtime ([this, target] (bool realtime)
+    askBounceRealtime ([this, targetPath] (bool realtime)
     {
         auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                       toPath (target),
+                                                       targetPath,
                                                        BounceEngine::Mode::MasterMix,
                                                        BounceEngine::Format::Wav, 320, 0.0, 24,
                                                        realtime,
-                                                       [this, target] { releaseMasteringMixFor (toPath (target)); });
+                                                       [this, targetPath] { releaseMasteringMixFor (targetPath); });
         panel->setSize (520, 200);
 
         // Close the modal, then hand off to Mastering once the bounce finishes
         // successfully. The handoff is deferred so the heavy stage swap does not
         // run re-entrantly from inside the dialog's close-button callback.
         juce::Component::SafePointer<MainComponent> safeThis (this);
-        panel->onRequestClose = [safeThis, target]
+        panel->onRequestClose = [safeThis, targetPath]
         {
             if (safeThis == nullptr) return;
             safeThis->mixdownModal.close();
-            safeThis->reloadMasteringMixAfterRender (toPath (target));
+            safeThis->reloadMasteringMixAfterRender (targetPath);
         };
         panel->onSuccessfulFinish = [safeThis] (juce::File rendered)
         {
@@ -3940,16 +3940,19 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // Another spelling of the session's own folder (a link, a bind mount) is a
     // plain Save: consolidating a folder onto itself deletes each source file
     // before it copies it.
-    const auto dir = savecheck::isSameLocation (toPath (requestedDir), toPath (oldDir))
-                         ? oldDir : requestedDir;
+    const auto oldPath = toPath (oldDir);
+    const auto requestedPath = toPath (requestedDir);
+    const bool sameLocation = savecheck::isSameLocation (requestedPath, oldPath);
+    const auto& dir = sameLocation ? oldDir : requestedDir;
+    const auto& directoryPath = sameLocation ? oldPath : requestedPath;
     const auto oldSidecar = toFile (sidecarFolder());
     const bool ownsOldDir = oldSidecar == oldDir;
     if (dir == oldDir ? ! ownsOldDir
-                      : savecheck::holdsAnotherSession (toPath (dir), toPath (oldDir)))
+                      : savecheck::holdsAnotherSession (directoryPath, oldPath))
     {
         setStatusForPath ("A session already exists at", dir.getChildFile ("session.json"));
         showDuskAlert (*this, savecheck::kOtherSessionTitle,
-                       savecheck::otherSessionMessage (dir.getFullPathName().toStdString()));
+                       savecheck::otherSessionMessage (directoryPath.u8string()));
         return false;
     }
 
@@ -3981,7 +3984,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     const bool isSaveAs = oldDir != juce::File() && dir != oldDir;
     const bool consolidationPerformed = isSaveAs || (firstSave && ! ownedMidiRecoveryDir.empty());
     SessionSerializer::ConsolidationResult consolidated;
-    const auto reportConsolidationFailure = [this, &dir, &oldDir, &consolidated]
+    const auto reportConsolidationFailure = [this, &dir, &oldPath, &consolidated]
     {
         setStatusForPath ("Save failed", dir);
         showDuskAlert (*this, "Save failed",
@@ -3990,7 +3993,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
                        + consolidated.errorMessage + "\n\n"
                        "Common causes: disk full or missing write "
                        "permission. The session is unchanged; it still "
-                       "lives at:\n\n    " + oldDir.getFullPathName());
+                       "lives at:\n\n    " + oldPath.u8string());
     };
     if (consolidationPerformed)
     {
@@ -4016,13 +4019,13 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     }
     bool lv2DirectoryChanged = false;
     const auto undoSaveAs = [this, consolidationPerformed, ownsOldDir,
-                             &consolidated, &oldDir, &lv2DirectoryChanged]
+                             &consolidated, &oldDir, &oldPath, &lv2DirectoryChanged]
     {
         if (! consolidationPerformed) return;
         SessionSerializer::revertConsolidation (session, consolidated);
         session.setSessionDirectory (oldDir);
         if (lv2DirectoryChanged)
-            engine.setLv2StateSessionDirectory (ownsOldDir ? toPath (oldDir) : std::filesystem::path {});
+            engine.setLv2StateSessionDirectory (ownsOldDir ? oldPath : std::filesystem::path {});
     };
 
     // Sidecar before the JSON: the notepad and session.json are one user-visible
@@ -4077,14 +4080,14 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
     // One time for both, so the file this save replaces sorts just ahead of
     // the save's own copy.
     const auto savedAt = std::chrono::system_clock::now();
-    reportSessionBackups (sessionbackups::keepCurrent (toPath (dir), savedAt));
+    reportSessionBackups (sessionbackups::keepCurrent (directoryPath, savedAt));
     const bool saveOk = SessionSerializer::writeAtomic (target, json);
 
     if (saveOk)
     {
         if (lv2DirectoryChanged)
-            engine.setLv2StateSessionDirectory (toPath (dir));
-        reportSessionBackups (sessionbackups::keepSaved (toPath (dir), savedAt, json.toStdString()));
+            engine.setLv2StateSessionDirectory (directoryPath);
+        reportSessionBackups (sessionbackups::keepSaved (directoryPath, savedAt, json.toStdString()));
         notepadDirty = false;
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (notepadWindow != nullptr)
@@ -4136,7 +4139,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         releaseMidiJournalFolder();
         sessionOnDisk = true;
         engine.queueMidiTrackFiles();
-        RecentSessions::add (toPath (dir));
+        RecentSessions::add (directoryPath);
         // A successful manual save makes the autosave stale - drop it so the
         // recovery prompt doesn't fire on the next clean load.
         deleteAutosaveFor (dir);
@@ -5187,7 +5190,10 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
     session.setSessionDirectory (dir);
 
     SessionLoadError loadError;
-    if (! SessionSerializer::load (session, sourceJson, &loadError))
+    const auto vst3 = engine.getPluginManager().standardHostRunsVst3()
+        ? SessionSerializer::Vst3LoadPolicy::Preserve
+        : SessionSerializer::Vst3LoadPolicy::MigrateLegacy;
+    if (! SessionSerializer::load (session, sourceJson, &loadError, vst3))
     {
         if (failure != nullptr) *failure = loadError;
         session.setSessionDirectory (previousDir);
@@ -5497,7 +5503,7 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
             const auto& lane = self->session.auxLane (a);
             for (int s = 0; s < AuxLaneParams::kMaxLanePlugins; ++s)
                 if (lane.nativeClapPath[(size_t) s].isNotEmpty()
-                    || lane.nativeLv2Path[(size_t) s].isNotEmpty()
+                    || ! lane.nativeLv2Path[(size_t) s].empty()
                     || lane.nativeVst3Path[(size_t) s].isNotEmpty()
                     || lane.nativeAuIdentifier[(size_t) s].isNotEmpty()
                     || lane.pluginDescriptor[(size_t) s].has_value()
@@ -5582,20 +5588,21 @@ void MainComponent::openBounceDialog()
             const auto target = realtime ? outFile.withFileExtension ("wav") : outFile;
             const auto format = realtime ? BounceEngine::Format::Wav : fmt;
 
-            auto launchBounce = [this, target, format, realtime]
+            const auto targetPath = toPath (target);
+            auto launchBounce = [this, targetPath, format, realtime]
             {
                 auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                               toPath (target),
+                                                               targetPath,
                                                                BounceEngine::Mode::MasterMix, format,
                                                                320, 0.0, 24, realtime,
-                                                               [this, target] { releaseMasteringMixFor (toPath (target)); });
+                                                               [this, targetPath] { releaseMasteringMixFor (targetPath); });
                 panel->setSize (520, 200);
                 juce::Component::SafePointer<MainComponent> safeThis (this);
-                panel->onRequestClose = [safeThis, target]
+                panel->onRequestClose = [safeThis, targetPath]
                 {
                     if (safeThis == nullptr) return;
                     safeThis->bounceModal.close();
-                    safeThis->reloadMasteringMixAfterRender (toPath (target));
+                    safeThis->reloadMasteringMixAfterRender (targetPath);
                 };
                 bounceModal.show (*this, std::move (panel), {}, false, false);
             };
@@ -5657,26 +5664,27 @@ void MainComponent::openBounceStemsDialog()
             if (tgt.file.existsAsFile())
                 conflicts.add (tgt.file.getFileName());
 
-        auto launch = [this, outFile] (bool realtime)
+        const auto basePath = toPath (outFile);
+        auto launch = [this, basePath] (bool realtime)
         {
             auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                           toPath (outFile),
+                                                           basePath,
                                                            BounceEngine::Mode::Stems,
                                                            BounceEngine::Format::Wav,
                                                            320, 0.0, 24, realtime,
-                                                           [this, outFile]
+                                                           [this, basePath]
                                                            {
-                                                               for (const auto& stem : BounceEngine::collectStemTargets (session, outFile))
-                                                                   releaseMasteringMixFor (toPath (stem.file));
+                                                               for (const auto& stem : BounceEngine::collectStemTargets (session, basePath))
+                                                                   releaseMasteringMixFor (stem.file);
                                                            });
             panel->setSize (520, 200);
             juce::Component::SafePointer<MainComponent> safeThis (this);
-            panel->onRequestClose = [safeThis, outFile]
+            panel->onRequestClose = [safeThis, basePath]
             {
                 if (safeThis == nullptr) return;
                 safeThis->bounceModal.close();
-                for (const auto& stem : BounceEngine::collectStemTargets (safeThis->session, outFile))
-                    safeThis->reloadMasteringMixAfterRender (toPath (stem.file));
+                for (const auto& stem : BounceEngine::collectStemTargets (safeThis->session, basePath))
+                    safeThis->reloadMasteringMixAfterRender (stem.file);
             };
             bounceModal.show (*this, std::move (panel), {}, false, false);
         };

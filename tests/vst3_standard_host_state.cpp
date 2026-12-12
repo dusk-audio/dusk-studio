@@ -248,6 +248,12 @@ TEST_CASE ("A standard-host VST3 slot moves to the native keys with its state",
         CHECK (fromXml.stateBase64 == moved.stateBase64);
     }
 
+    SECTION ("a legacy picker reference already names a native class")
+    {
+        CHECK_FALSE (standardhost::readLegacyDescriptor (
+            "<PLUGIN format='VST3' file='/plugins/Synth.vst3&#10;0123456789abcdef' uid='1234'/>"));
+    }
+
     SECTION ("older XML without a uniqueId uses the deprecated hash")
     {
         const auto legacy = standardhost::readLegacyDescriptor (
