@@ -669,17 +669,18 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
     }, [&host, &strip, second]
     {
         return strip.getNativeMultisampleSlot().getLoadedSoundfontPath() == second.u8string()
-            && host.panelShown ("soundfont-editor") == 1;
-    }, "the ARIA program did not load and reopen the native editor" });
+            && host.panelShown ("soundfont-editor") == 1
+            && host.panelFrames ("soundfont-editor").value_or (0) >= 2;
+    }, "the ARIA program did not load and reopen the native editor", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "program"); },
-                       "the unskinned program lost its Program switcher" });
+                       "the unskinned program lost its Program switcher", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "program:0"); },
-                       "the unskinned program could not select the original instrument" });
+                       "the unskinned program could not select the original instrument", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, [&host, &strip, soundfont]
     {
         return strip.getNativeMultisampleSlot().getLoadedSoundfontPath() == soundfont.u8string()
             && host.panelShown ("soundfont-editor") == 1;
-    }, "the original ARIA program did not reopen" });
+    }, "the original ARIA program did not reopen", {}, kSettleBoundMs });
 
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
