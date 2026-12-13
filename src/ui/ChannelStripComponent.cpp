@@ -511,7 +511,7 @@ console::StripResidue ChannelStripComponent::residue() const
     const bool native = st.isNativeClapLoaded() || st.isNativeLv2Loaded() || st.isNativeVst3Loaded()
                      || st.isNativeAuLoaded() || st.isNativeMultisampleLoaded() || st.isBuiltinLoaded();
     console::StripResidue shown;
-    shown.insert = lastSlotName;
+    shown.insert = lastSlotName.toStdString();
     shown.insertOccupied = insertSlotOccupied();
     shown.insertLed = shown.insertOccupied && ! hardwareInsertUnrouted()
                      && ! track.strip.insertBypassed.load (std::memory_order_relaxed);
@@ -601,11 +601,11 @@ void ChannelStripComponent::refreshPluginSlotButton()
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     syncMultisampleEditorOwner();
 #endif
-    auto nativeLabel = [] (const std::string& name, bool offline)
+    auto nativeLabel = [] (const juce::String& name, bool offline)
     {
         return offline
-            ? std::string ("\xe2\x9a\xa0 ") + name + " (offline)"
-            : std::string ("\xe2\x96\xbe ") + name;
+            ? juce::String (juce::CharPointer_UTF8 ("\xe2\x9a\xa0 ")) + name + " (offline)"
+            : juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe ")) + name;
     };
    #if DUSKSTUDIO_HAS_MULTISAMPLE
     if (engine.hasPendingMultisampleLoad (trackIndex))
@@ -681,7 +681,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
         const bool offline = engine.getChannelStrip (trackIndex)
                                    .nativeMultisampleReloadFailed();
         const auto label = ! nm.empty() ? nativeLabel (nm, offline)
-                                           : std::string ("Insert");
+                                           : juce::String ("Insert");
         if (label == lastSlotName) return;
         lastSlotName = label;
         return;
@@ -703,7 +703,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
     // placeholder instead of making it look empty and healthy.
     if (engine.getChannelStrip (trackIndex).nativeInsertRestoreFailed())
     {
-        std::string name ("native plug-in");
+        juce::String name ("native plug-in");
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
         if (engine.getChannelStrip (trackIndex).nativeClapReloadFailed())
             name = hosting::nativePluginName (dusk::fs::resolveSessionPluginPath (track.nativeClapPath).u8string());
@@ -718,15 +718,15 @@ void ChannelStripComponent::refreshPluginSlotButton()
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
         if (engine.getChannelStrip (trackIndex).nativeAuReloadFailed())
-            name = track.nativeAuIdentifier.toStdString();
+            name = track.nativeAuIdentifier;
 #endif
 #if DUSKSTUDIO_HAS_MULTISAMPLE
         if (engine.getChannelStrip (trackIndex).nativeMultisampleReloadFailed())
-            name = juce::File (track.nativeMultisamplePath).getFileNameWithoutExtension().toStdString();
+            name = juce::File (track.nativeMultisamplePath).getFileNameWithoutExtension();
 #endif
         if (engine.getChannelStrip (trackIndex).builtinReloadFailed())
             name = track.builtinUnitId;
-        if (name.empty()) name = "native plug-in";
+        if (name.isEmpty()) name = "native plug-in";
 
         // A clone / undo replay can empty the JUCE slot while marking the native
         // restore failed, leaving the cached editor on a dying AudioProcessor.
@@ -741,7 +741,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
 
     const int mode = engine.getChannelStrip (trackIndex)
                        .insertMode.load (std::memory_order_relaxed);
-    std::string label;
+    juce::String label;
     if (mode == ChannelStrip::kInsertHardware)
     {
         // Loaded hardware: show the routed channel pair so the user knows
@@ -768,8 +768,8 @@ void ChannelStripComponent::refreshPluginSlotButton()
     }
     else
     {
-        const auto name = pluginSlot.getLoadedName().toStdString();
-        if (! name.empty())
+        const auto name = pluginSlot.getLoadedName();
+        if (name.isNotEmpty())
         {
             // A crashed or stalled insert says so on the button itself, the
             // same two labels the aux lanes paint.
@@ -778,7 +778,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
             else if (pluginSlot.wasAutoBypassed())
                 label = "! " + name + " (stalled)";
             else
-                label = std::string ("\xe2\x96\xbe ") + name;
+                label = juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe ")) + name;
         }
         else if (pluginSlot.isOffline())
         {
@@ -787,9 +787,9 @@ void ChannelStripComponent::refreshPluginSlotButton()
             // Show the saved name with a warning marker so the user knows
             // the slot's saved state is preserved on disk and that
             // reinstalling the plugin will restore it.
-            const auto offline = pluginSlot.getOfflineName().toStdString();
-            label = std::string ("\xe2\x9a\xa0 ")
-                  + (offline.empty() ? "offline" : offline)
+            const auto offline = pluginSlot.getOfflineName();
+            label = juce::String (juce::CharPointer_UTF8 ("\xe2\x9a\xa0 "))
+                  + (offline.isNotEmpty() ? offline : juce::String ("offline"))
                   + " (offline)";
         }
         else

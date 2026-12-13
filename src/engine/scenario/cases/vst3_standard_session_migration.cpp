@@ -241,9 +241,16 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
     };
     checkBindings (95, 83);
     engine.publishPluginStateForSave (true);
-    if (! ctx.expect (SessionSerializer::save (session, path), "the migrated session did not save")
-        || ! ctx.expect (SessionSerializer::load (session, path), "the migrated session did not reopen"))
+    if (! ctx.expect (SessionSerializer::save (session, path), "the migrated session did not save"))
         return ctx.verdict();
+
+    engine.suspendProcessing();
+    strip.unloadNativeVst3();
+    lane.unloadNativeVst3 (0);
+    engine.resumeProcessing();
+    if (! ctx.expect (SessionSerializer::load (session, path), "the migrated session did not reopen"))
+        return ctx.verdict();
+    engine.consumePluginStateAfterLoad();
     checkBindings (32, 57);
 
     engine.suspendProcessing();

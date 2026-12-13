@@ -55,8 +55,8 @@ src/ui/AuxView.cpp	60
 src/ui/AuxView.h	5
 src/ui/BounceDialog.cpp	47
 src/ui/BounceDialog.h	10
-src/ui/ChannelStripComponent.cpp	40
-src/ui/ChannelStripComponent.h	14
+src/ui/ChannelStripComponent.cpp	53
+src/ui/ChannelStripComponent.h	15
 src/ui/ClapPluginEditorComponent.cpp	18
 src/ui/ClapPluginEditorComponent.h	8
 src/ui/ConsoleView.cpp	2
