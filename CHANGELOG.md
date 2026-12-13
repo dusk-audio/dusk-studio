@@ -96,9 +96,9 @@ canonical source.
   more height. The peak reading is centred directly under the meter.
   Compressor and automation choices open in dropdowns attached to the strip.
 - **The MASTERING page draws in DAF.** The waveform, transport, loudness
-  readouts, target picker and export menu use the same UI framework as the
-  processing panels. Lists stay over the panels and close together when a
-  press lands outside them.
+  readouts, target picker, export menu and export progress dialog use the same
+  UI framework as the processing panels. Lists stay over the panels and close
+  together when a press lands outside them.
 - **The console draws in DAF.** The channel, bus and master strips are one
   DAF view, and the old console is gone. Opto, FET and VCA have their own
   faces, and buses and the master show the Bus face. The console scrolls
@@ -323,6 +323,14 @@ canonical source.
 
 ### Fixed
 
+- **Soundfont editor.** The console stays visible behind the editor. Program
+  selection stays available when switching between instruments with and
+  without ARIA artwork, even when the editor reopens before its first frame.
+- **High frequencies in MASTERING.** At 44.1 kHz the flat EQ and the limiter
+  below threshold each attenuated 20 kHz by about 1.14 dB. Wider filters keep
+  both within 0.01 dB of unity there. Each adds 40 samples of compensated
+  delay, for 80 extra samples in total. Bypass stays aligned with the
+  processed signal.
 - **Mixer fader release.** Manual fader moves stay visible on release even
   when the audio device has yet to publish a new level. Read and Touch still
   follow active automation lanes.
