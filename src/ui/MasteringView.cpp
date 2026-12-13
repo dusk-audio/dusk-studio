@@ -160,6 +160,16 @@ bool MasteringView::moduleWanted (int index, const ms::PageLayout& layout) const
 
 void MasteringView::shellChanged()
 {
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    // The console is mapped immediately. Its siblings must be out of the
+    // way before the deferred sync and the two event pumps needed to close.
+    if (! shown())
+    {
+        for (auto& module : modules)
+            if (module->window) module->window->setShown (false);
+        if (page) page->setShown (false);
+    }
+   #endif
     scheduleSync();
     showStateChanged();
 }
@@ -213,6 +223,7 @@ void MasteringView::sync()
         if (module.window != nullptr && module.window->isOpen())
         {
             module.window->setGeometry (toWindowGeometry (geometryFor (area).bounds));
+            if (! module.window->isShown()) module.window->setShown (true);
             continue;
         }
 
