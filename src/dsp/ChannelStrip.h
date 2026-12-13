@@ -139,14 +139,16 @@ public:
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     bool loadNativeClap   (const juce::File& path, std::string& errorOut,
                            const juce::String& pluginId = {});
+    bool loadNativeClap   (const std::filesystem::path& path, std::string& errorOut,
+                           const std::string& pluginId = {});
     void unloadNativeClap() noexcept;
     bool isNativeClapLoaded() const noexcept { return nativeClapSlot.isLoaded(); }
     clap::NativeClapSlot&       getNativeClapSlot()       noexcept { return nativeClapSlot; }
     const clap::NativeClapSlot& getNativeClapSlot() const noexcept { return nativeClapSlot; }
     // Session restore before the engine is prepared: stash {path,state}; prepare() loads it.
-    void setPendingNativeClap (const juce::File& path, std::vector<uint8_t> state,
-                               const juce::String& pluginId = {}) noexcept;
-    bool hasPendingNativeClapRestore() const noexcept { return pendingClapPath.isNotEmpty(); }
+    void setPendingNativeClap (std::filesystem::path path, std::vector<uint8_t> state,
+                               std::string pluginId = {}) noexcept;
+    bool hasPendingNativeClapRestore() const noexcept { return ! pendingClapPath.empty(); }
     // True when the last prepare()-time reactivate / pending-restore load failed. Lets
     // the save path tell "failed restore" (keep the persisted path) from "user removed".
     bool nativeClapReloadFailed() const noexcept { return nativeReloadFailed.load (std::memory_order_relaxed); }
@@ -186,13 +188,15 @@ public:
 #if DUSKSTUDIO_HAS_NATIVE_VST3
     bool loadNativeVst3   (const juce::File& path, std::string& errorOut,
                            const juce::String& pluginId = {});
+    bool loadNativeVst3   (const std::filesystem::path& path, std::string& errorOut,
+                           const std::string& pluginId = {});
     void unloadNativeVst3() noexcept;
     bool isNativeVst3Loaded() const noexcept { return nativeVst3Slot.isLoaded(); }
     vst3::NativeVst3Slot&       getNativeVst3Slot()       noexcept { return nativeVst3Slot; }
     const vst3::NativeVst3Slot& getNativeVst3Slot() const noexcept { return nativeVst3Slot; }
-    void setPendingNativeVst3 (const juce::File& path, std::vector<uint8_t> state,
-                               const juce::String& pluginId = {}) noexcept;
-    bool hasPendingNativeVst3Restore() const noexcept { return pendingVst3Path.isNotEmpty(); }
+    void setPendingNativeVst3 (std::filesystem::path path, std::vector<uint8_t> state,
+                               std::string pluginId = {}) noexcept;
+    bool hasPendingNativeVst3Restore() const noexcept { return ! pendingVst3Path.empty(); }
     bool nativeVst3ReloadFailed() const noexcept { return vst3ReloadFailed.load (std::memory_order_relaxed); }
     void markNativeVst3RestoreFailed() noexcept { vst3ReloadFailed.store (true, std::memory_order_relaxed); }
 #else
@@ -563,9 +567,9 @@ private:
     double preparedSampleRate = 0.0;
     int    preparedBlockSize  = 0;
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
-    juce::String         pendingClapPath;    // session-restore load consummated by prepare()
-    juce::String         pendingClapPluginId;
-    std::vector<uint8_t> pendingClapState;
+    std::filesystem::path pendingClapPath;    // session-restore load consummated by prepare()
+    std::string           pendingClapPluginId;
+    std::vector<uint8_t>  pendingClapState;
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     std::filesystem::path pendingLv2Path;
@@ -574,9 +578,9 @@ private:
     std::filesystem::path pendingLv2StateDir;
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
-    juce::String         pendingVst3Path;
-    juce::String         pendingVst3PluginId;
-    std::vector<uint8_t> pendingVst3State;
+    std::filesystem::path pendingVst3Path;
+    std::string           pendingVst3PluginId;
+    std::vector<uint8_t>  pendingVst3State;
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
     juce::String         pendingAuIdentifier;

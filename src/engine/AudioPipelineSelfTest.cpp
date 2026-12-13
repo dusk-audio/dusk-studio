@@ -1087,9 +1087,9 @@ std::string AudioPipelineSelfTest::testCloneTrackNativeInsert()
 
     engine.publishPluginStateForSave (true);
     const auto sourceState = srcTrack.nativeClapStateBase64;
-    expect (srcTrack.nativeClapPath.toStdString() == fixture.u8string(),
+    expect (srcTrack.nativeClapPath == fixture.u8string(),
             "source path was not published");
-    expect (sourceState.isNotEmpty(), "source state was empty before the clone");
+    expect (! sourceState.empty(), "source state was empty before the clone");
 
     CloneTrackAction clone (session, engine, srcIdx, dstIdx);
     if (! expect (clone.perform(), "perform() refused the clone"))
@@ -1098,7 +1098,7 @@ std::string AudioPipelineSelfTest::testCloneTrackNativeInsert()
         return "[FAIL] Clone track native insert: " + failures.front();
     }
 
-    expect (dstTrack.nativeClapPath.toStdString() == fixture.u8string(),
+    expect (dstTrack.nativeClapPath == fixture.u8string(),
             "clone did not carry the plug-in path");
     expect (dstTrack.nativeClapPluginId == fixtureId,
             "clone did not carry the plug-in ID");

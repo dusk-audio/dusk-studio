@@ -1227,9 +1227,9 @@ struct Track
     // native multisample}: the non-empty native* identity names the host
     // (precedence CLAP > LV2 > VST3 > AU > multisample if several are somehow
     // set). Always present so builds without a given host round-trip its fields.
-    juce::String nativeClapPath;
-    juce::String nativeClapPluginId;   // which plugin inside the bundle; empty = first effect
-    juce::String nativeClapStateBase64;
+    std::string nativeClapPath;
+    std::string nativeClapPluginId;   // which plugin inside the bundle; empty = first effect
+    std::string nativeClapStateBase64;
     std::string nativeLv2Path;
     std::string nativeLv2PluginId;
     std::string nativeLv2StateBase64;
@@ -1237,9 +1237,9 @@ struct Track
     // Empty means the slot's own trackNN; a moved track keeps the one it had,
     // so the files its state refers to stay where they are.
     std::string  lv2StateTag;
-    juce::String nativeVst3Path;
-    juce::String nativeVst3PluginId;
-    juce::String nativeVst3StateBase64;
+    std::string nativeVst3Path;
+    std::string nativeVst3PluginId;
+    std::string nativeVst3StateBase64;
     juce::String nativeAuIdentifier;
     juce::String nativeAuStateBase64;
     // Soundfont path (.sfz / .sf2) - the multisample rung has no plugin id.

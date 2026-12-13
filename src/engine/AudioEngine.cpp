@@ -358,7 +358,7 @@ static void bindBuiltinStateToLoadedIdentity (std::string& carriedId,
 // Publish a live native identity and first invalidate any carried fallback that
 // belongs to a different plug-in. Keeping this next to captureNativeState makes
 // the required ordering explicit: owner check, identity publish, state capture.
-#if DUSKSTUDIO_HAS_NATIVE_LV2
+#if DUSKSTUDIO_HAS_NATIVE_CLAP || DUSKSTUDIO_HAS_NATIVE_LV2 || DUSKSTUDIO_HAS_NATIVE_VST3
 static void bindNativeStateToLoadedIdentity (
     const char* format, std::string& carriedLocation, std::string& carriedPluginId,
     std::string& carriedState, const std::string& liveLocation, const std::string& livePluginId)
@@ -4495,17 +4495,18 @@ void AudioEngine::consumePluginStateAfterLoad()
         // other platforms the saved path is ignored (the strip restores empty) but
         // kept in the session model so a re-save round-trips it back to Linux.
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
-        if (track.nativeClapPath.isNotEmpty())
+        if (! track.nativeClapPath.empty())
         {
             slot.unload();
             strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
 
             auto decoded = decodeBase64Blob (track.nativeClapStateBase64, "track CLAP");
-            const juce::File clapFile (track.nativeClapPath);
+            const auto clapFile = dusk::fs::resolveSessionPluginPath (track.nativeClapPath);
+            const auto clapName = hosting::nativePluginName (clapFile.u8string());
             if (rejectUnreadableTrackState (
                     decoded, strip, [&] { strip.markNativeClapRestoreFailed(); },
                     dusk::text::format ("Track %d", t + 1),
-                    clapFile.getFileNameWithoutExtension(), "CLAP"))
+                    clapName, "CLAP"))
                 continue;
             auto& blob = decoded.bytes;
             if (strip.isPrepared())
@@ -4534,7 +4535,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                     strip.markNativeClapRestoreFailed();
                     lastPluginLoadFailures.push_back ({
                         dusk::text::format ("Track %d", t + 1),
-                        clapFile.getFileNameWithoutExtension().toStdString(), "CLAP", reason });
+                        clapName, "CLAP", reason });
                 }
             }
             else
@@ -4558,7 +4559,7 @@ void AudioEngine::consumePluginStateAfterLoad()
             strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
 
             auto decoded = decodeBase64Blob (track.nativeLv2StateBase64, "track LV2");
-            const auto lv2File = lv2::resolveSessionBundlePath (track.nativeLv2Path);
+            const auto lv2File = dusk::fs::resolveSessionPluginPath (track.nativeLv2Path);
             if (rejectUnreadableTrackState (
                     decoded, strip, [&] { strip.markNativeLv2RestoreFailed(); },
                     dusk::text::format ("Track %d", t + 1),
@@ -4608,17 +4609,18 @@ void AudioEngine::consumePluginStateAfterLoad()
         }
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
-        if (track.nativeVst3Path.isNotEmpty())
+        if (! track.nativeVst3Path.empty())
         {
             slot.unload();
             strip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
 
             auto decoded = decodeBase64Blob (track.nativeVst3StateBase64, "track VST3");
-            const juce::File vst3File (track.nativeVst3Path);
+            const auto vst3File = dusk::fs::resolveSessionPluginPath (track.nativeVst3Path);
+            const auto vst3Name = hosting::nativePluginName (vst3File.u8string());
             if (rejectUnreadableTrackState (
                     decoded, strip, [&] { strip.markNativeVst3RestoreFailed(); },
                     dusk::text::format ("Track %d", t + 1),
-                    vst3File.getFileNameWithoutExtension(), "VST3"))
+                    vst3Name, "VST3"))
                 continue;
             auto& blob = decoded.bytes;
             if (strip.isPrepared())
@@ -4648,7 +4650,7 @@ void AudioEngine::consumePluginStateAfterLoad()
                     strip.markNativeVst3RestoreFailed();   // keep refs - see the CLAP twin
                     lastPluginLoadFailures.push_back ({
                         dusk::text::format ("Track %d", t + 1),
-                        vst3File.getFileNameWithoutExtension().toStdString(), "VST3", reason });
+                        vst3Name, "VST3", reason });
                 }
             }
             else
@@ -4956,7 +4958,7 @@ void AudioEngine::consumePluginStateAfterLoad()
 
                 auto decoded = decodeBase64Blob (
                     lane.nativeLv2StateBase64[(size_t) s], "aux LV2");
-                const auto lv2File = lv2::resolveSessionBundlePath (lane.nativeLv2Path[(size_t) s]);
+                const auto lv2File = dusk::fs::resolveSessionPluginPath (lane.nativeLv2Path[(size_t) s]);
                 if (rejectUnreadableAuxState (
                         decoded, strip, s,
                         [&] { strip.markNativeLv2RestoreFailed (s); },

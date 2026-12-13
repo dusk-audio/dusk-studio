@@ -168,8 +168,8 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
     const auto classId = bundle.plugins().front().id;
     const auto reopened = [&] (const char* where, vst3::NativeVst3Slot& slot, bool loaded,
                                const std::optional<PluginDescriptor>& standardDescriptor,
-                               const juce::String& standardState, const juce::String& nativePath,
-                               const juce::String& nativeId)
+                               const juce::String& standardState, const std::string& nativePath,
+                               const std::string& nativeId)
     {
         const std::string prefix = std::string (where) + ": ";
         if (! ctx.expect (loaded, prefix + "the VST3 did not reopen in the native host")) return;
@@ -180,9 +180,9 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
                     prefix + "the native metadata did not recover the legacy order");
         ctx.expect (! standardDescriptor.has_value() && standardState.isEmpty(),
                     prefix + "the session still names the standard host");
-        ctx.expect (std::filesystem::u8path (nativePath.toStdString()).filename() == fixture->filename(),
+        ctx.expect (std::filesystem::u8path (nativePath).filename() == fixture->filename(),
                     prefix + "the native reference names another bundle");
-        ctx.expect (nativeId.toStdString() == classId,
+        ctx.expect (nativeId == classId,
                     prefix + "the native reference did not settle on the probe's class id");
         double gain = -1.0;
         ctx.expect (slot.getParamValue (kGainId, gain) && std::abs (gain - (double) kSavedGain) < 1.0e-6,
@@ -191,7 +191,8 @@ ScenarioResult runStandardSessionReopensNative (ScenarioContext& ctx)
     reopened ("track", strip.getNativeVst3Slot(), strip.isNativeVst3Loaded(), track.pluginDescriptor,
               track.pluginStateBase64, track.nativeVst3Path, track.nativeVst3PluginId);
     reopened ("aux lane", lane.getNativeVst3Slot (0), lane.isNativeVst3Loaded (0), laneModel.pluginDescriptor[0],
-              laneModel.pluginStateBase64[0], laneModel.nativeVst3Path[0], laneModel.nativeVst3PluginId[0]);
+              laneModel.pluginStateBase64[0], laneModel.nativeVst3Path[0].toStdString(),
+              laneModel.nativeVst3PluginId[0].toStdString());
     const auto checkBindings = [&] (std::uint8_t trackValue, std::uint8_t auxValue)
     {
         session.activeBank.store (0, std::memory_order_relaxed);

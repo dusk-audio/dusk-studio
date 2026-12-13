@@ -155,17 +155,14 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
         if (! reason.empty() && ! wasFailed)
             nativeRestoreFailures.push_back ({ "CLAP", pluginName, reason });
     }
-    else if (pendingClapPath.isNotEmpty())
+    else if (! pendingClapPath.empty())
     {
-        const juce::File p (pendingClapPath);
         const auto pluginName = hosting::nativePluginName (
-            p.getFullPathName().toStdString(), pendingClapPluginId.toStdString());
+            pendingClapPath.u8string(), pendingClapPluginId);
         const bool stateWasSupplied = ! pendingClapState.empty();
         std::string err;
         const bool loaded = nativeClapSlot.load (
-            std::filesystem::u8path (p.getFullPathName().toStdString()),
-            preparedSampleRate, preparedBlockSize, err,
-            pendingClapPluginId.toStdString());
+            pendingClapPath, preparedSampleRate, preparedBlockSize, err, pendingClapPluginId);
         const bool stateAccepted = ! stateWasSupplied
                                 || (loaded && nativeClapSlot.loadState (pendingClapState));
         const auto reason = hosting::enforceRestorePolicy (
@@ -241,19 +238,16 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
         if (! reason.empty() && ! wasFailed)
             nativeRestoreFailures.push_back ({ "VST3", pluginName, reason });
     }
-    else if (pendingVst3Path.isNotEmpty())
+    else if (! pendingVst3Path.empty())
     {
         if (! isNativeClapLoaded() && ! isNativeLv2Loaded())   // several pendings set (corrupt session): CLAP > LV2 > VST3
         {
-            const juce::File p (pendingVst3Path);
             const auto pluginName = hosting::nativePluginName (
-                p.getFullPathName().toStdString(), pendingVst3PluginId.toStdString());
+                pendingVst3Path.u8string(), pendingVst3PluginId);
             const bool stateWasSupplied = ! pendingVst3State.empty();
             std::string err;
             const bool loaded = nativeVst3Slot.load (
-                std::filesystem::u8path (p.getFullPathName().toStdString()),
-                preparedSampleRate, preparedBlockSize, err,
-                pendingVst3PluginId.toStdString());
+                pendingVst3Path, preparedSampleRate, preparedBlockSize, err, pendingVst3PluginId);
             const bool stateAccepted = ! stateWasSupplied
                                 || (loaded && nativeVst3Slot.loadState (pendingVst3State));
             const auto reason = hosting::enforceRestorePolicy (
@@ -823,6 +817,13 @@ void ChannelStrip::bindHardwareInsert (const HardwareInsertParams& params) noexc
 bool ChannelStrip::loadNativeClap (const juce::File& path, std::string& errorOut,
                                    const juce::String& pluginId)
 {
+    return loadNativeClap (std::filesystem::u8path (path.getFullPathName().toStdString()),
+                           errorOut, pluginId.toStdString());
+}
+
+bool ChannelStrip::loadNativeClap (const std::filesystem::path& path, std::string& errorOut,
+                                   const std::string& pluginId)
+{
     if (preparedSampleRate <= 0.0 || preparedBlockSize <= 0)
     { errorOut = "channel strip not prepared"; return false; }
     // One host per insert: evict the other native formats and any JUCE plugin so
@@ -834,8 +835,8 @@ bool ChannelStrip::loadNativeClap (const juce::File& path, std::string& errorOut
     unloadNativeMultisample();
     unloadBuiltin();
     pluginSlot.unload();
-    const bool ok = nativeClapSlot.load (std::filesystem::u8path (path.getFullPathName().toStdString()),
-                                         preparedSampleRate, preparedBlockSize, errorOut, pluginId.toStdString());
+    const bool ok = nativeClapSlot.load (path, preparedSampleRate, preparedBlockSize,
+                                         errorOut, pluginId);
     // A user-initiated load is not a restore, so it always ends any "failed restore"
     // state - whether it succeeds (recovered) or fails (caller clears the persisted
     // refs). Clearing unconditionally keeps the flag's meaning independent of the caller.
@@ -852,11 +853,11 @@ void ChannelStrip::unloadNativeClap() noexcept
     pendingClapState.clear();
 }
 
-void ChannelStrip::setPendingNativeClap (const juce::File& path, std::vector<uint8_t> state,
-                                         const juce::String& pluginId) noexcept
+void ChannelStrip::setPendingNativeClap (std::filesystem::path path, std::vector<uint8_t> state,
+                                         std::string pluginId) noexcept
 {
-    pendingClapPath     = path.getFullPathName();
-    pendingClapPluginId = pluginId;
+    pendingClapPath     = std::move (path);
+    pendingClapPluginId = std::move (pluginId);
     pendingClapState    = std::move (state);
 }
 #endif
@@ -911,6 +912,13 @@ void ChannelStrip::setPendingNativeLv2 (std::filesystem::path path, std::vector<
 bool ChannelStrip::loadNativeVst3 (const juce::File& path, std::string& errorOut,
                                    const juce::String& pluginId)
 {
+    return loadNativeVst3 (std::filesystem::u8path (path.getFullPathName().toStdString()),
+                           errorOut, pluginId.toStdString());
+}
+
+bool ChannelStrip::loadNativeVst3 (const std::filesystem::path& path, std::string& errorOut,
+                                   const std::string& pluginId)
+{
     if (preparedSampleRate <= 0.0 || preparedBlockSize <= 0)
     { errorOut = "channel strip not prepared"; return false; }
     // One host per insert - see loadNativeClap.
@@ -920,8 +928,8 @@ bool ChannelStrip::loadNativeVst3 (const juce::File& path, std::string& errorOut
     unloadNativeMultisample();
     unloadBuiltin();
     pluginSlot.unload();
-    const bool ok = nativeVst3Slot.load (std::filesystem::u8path (path.getFullPathName().toStdString()),
-                                         preparedSampleRate, preparedBlockSize, errorOut, pluginId.toStdString());
+    const bool ok = nativeVst3Slot.load (path, preparedSampleRate, preparedBlockSize,
+                                         errorOut, pluginId);
     // A user-initiated load always ends any "failed restore" state (see loadNativeClap).
     vst3ReloadFailed.store (false, std::memory_order_relaxed);
     return ok;
@@ -936,11 +944,11 @@ void ChannelStrip::unloadNativeVst3() noexcept
     pendingVst3State.clear();
 }
 
-void ChannelStrip::setPendingNativeVst3 (const juce::File& path, std::vector<uint8_t> state,
-                                         const juce::String& pluginId) noexcept
+void ChannelStrip::setPendingNativeVst3 (std::filesystem::path path, std::vector<uint8_t> state,
+                                         std::string pluginId) noexcept
 {
-    pendingVst3Path     = path.getFullPathName();
-    pendingVst3PluginId = pluginId;
+    pendingVst3Path     = std::move (path);
+    pendingVst3PluginId = std::move (pluginId);
     pendingVst3State    = std::move (state);
 }
 #endif

@@ -122,9 +122,9 @@ ScenarioResult runClone (ScenarioContext& ctx)
         runFormat (ctx, "CLAP",
                    [] (const Track& track) -> SavedInsert
                    {
-                       return { track.nativeClapPath.toStdString(),
-                                track.nativeClapPluginId.toStdString(),
-                                track.nativeClapStateBase64.toStdString() };
+                       return { track.nativeClapPath,
+                                track.nativeClapPluginId,
+                                track.nativeClapStateBase64 };
                    },
                    [&] (int track)
                    {
@@ -198,9 +198,9 @@ ScenarioResult runClone (ScenarioContext& ctx)
         runFormat (ctx, "VST3",
                    [] (const Track& track) -> SavedInsert
                    {
-                       return { track.nativeVst3Path.toStdString(),
-                                track.nativeVst3PluginId.toStdString(),
-                                track.nativeVst3StateBase64.toStdString() };
+                       return { track.nativeVst3Path,
+                                track.nativeVst3PluginId,
+                                track.nativeVst3StateBase64 };
                    },
                    [&] (int track)
                    {

@@ -116,6 +116,30 @@ TEST_CASE ("dusk::fs special locations match juce::File", "[foundation][fs]")
         REQUIRE (fs::userHomeDir() == jucePath (juce::File::userHomeDirectory));
     }
 
+    SECTION ("saved plug-in paths resolve to absolute paths")
+    {
+        const auto root = stdfs::current_path();
+        CHECK (fs::resolveSessionPluginPath ("").empty());
+        CHECK (fs::resolveSessionPluginPath ("plugins/cache/../Example.lv2/")
+               == root / "plugins" / "Example.lv2");
+       #if ! defined(_WIN32)
+        const ScopedTestSpecialLocations locations (root);
+        CHECK (fs::resolveSessionPluginPath ("~") == root / "Home");
+        CHECK (fs::resolveSessionPluginPath ("~//plugins/Example.lv2/")
+               == root / "Home" / "plugins" / "Example.lv2");
+
+        const auto* account = ::getpwuid (::getuid());
+        if (account == nullptr || account->pw_name == nullptr || account->pw_dir == nullptr)
+            SKIP ("current user has no home directory in the account database");
+        const std::string name = account->pw_name;
+        const stdfs::path home = account->pw_dir;
+        if (! home.is_absolute())
+            SKIP ("current user's account has no absolute home directory");
+        CHECK (fs::resolveSessionPluginPath ("~" + name + "//plugins/Example.lv2/")
+               == (home / "plugins" / "Example.lv2").lexically_normal());
+       #endif
+    }
+
     SECTION ("userConfigDir == userApplicationDataDirectory")
     {
         REQUIRE (fs::userConfigDir() == jucePath (juce::File::userApplicationDataDirectory));

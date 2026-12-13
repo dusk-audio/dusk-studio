@@ -351,7 +351,7 @@ TEST_CASE ("SessionSerializer round-trips native-VST3 slots", "[session][seriali
     REQUIRE (b.auxLane (1).nativeVst3StateBase64[0] == "VlNUM1NUQVRFYmxvYg==");
 
     // Untouched slots stay empty (keys omitted on write).
-    REQUIRE (b.track (0).nativeVst3Path.isEmpty());
+    REQUIRE (b.track (0).nativeVst3Path.empty());
     REQUIRE (b.auxLane (0).nativeVst3Path[0].isEmpty());
 
     dir.deleteRecursively();

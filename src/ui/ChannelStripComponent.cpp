@@ -9,6 +9,7 @@
 #include "EmbeddedModal.h"
 #include "PluginPickerHelpers.h"
 #include "../foundation/DesktopLaunch.h"
+#include "../foundation/Fs.h"
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
   #include "ClapPluginEditorComponent.h"   // Linux-only native CLAP editor
 #endif
@@ -705,7 +706,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
         std::string name ("native plug-in");
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
         if (engine.getChannelStrip (trackIndex).nativeClapReloadFailed())
-            name = juce::File (track.nativeClapPath).getFileNameWithoutExtension().toStdString();
+            name = hosting::nativePluginName (dusk::fs::resolveSessionPluginPath (track.nativeClapPath).u8string());
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
         if (engine.getChannelStrip (trackIndex).nativeLv2ReloadFailed())
@@ -713,7 +714,7 @@ void ChannelStripComponent::refreshPluginSlotButton()
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
         if (engine.getChannelStrip (trackIndex).nativeVst3ReloadFailed())
-            name = juce::File (track.nativeVst3Path).getFileNameWithoutExtension().toStdString();
+            name = hosting::nativePluginName (dusk::fs::resolveSessionPluginPath (track.nativeVst3Path).u8string());
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
         if (engine.getChannelStrip (trackIndex).nativeAuReloadFailed())
@@ -1584,7 +1585,7 @@ bool ChannelStripComponent::loadNativeClapForChannel (const juce::File& clapFile
 
     if (strip.getNativeClapSlot().isLoadedInstrument())
         instrumentLoaded();
-    track.nativeClapPath     = clapFile.getFullPathName();
+    track.nativeClapPath     = strip.getNativeClapSlot().getPath();
     track.nativeClapPluginId = strip.getNativeClapSlot().getPluginId();
     // Fresh bundle: don't reuse the previous plugin's state blob. The next save
     // re-captures this plugin's real state.
@@ -1741,7 +1742,7 @@ bool ChannelStripComponent::loadNativeVst3ForChannel (const juce::File& vst3File
 
     if (strip.getNativeVst3Slot().isLoadedInstrument())
         instrumentLoaded();
-    track.nativeVst3Path     = vst3File.getFullPathName();
+    track.nativeVst3Path     = strip.getNativeVst3Slot().getPath();
     track.nativeVst3PluginId = strip.getNativeVst3Slot().getPluginId();
     track.nativeVst3StateBase64 = {};
     track.nativeClapPath = {};

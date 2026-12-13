@@ -63,13 +63,13 @@ ScenarioResult runRoundTrip (ScenarioContext& ctx)
     const auto auxId = session.auxLane (kAuxLaneIndex).nativeClapPluginId[(std::size_t) kAuxSlotIndex];
     const auto auxState = session.auxLane (kAuxLaneIndex).nativeClapStateBase64[(std::size_t) kAuxSlotIndex];
 
-    ctx.expect (trackPath.toStdString() == fixture.u8string(), "track path was not published");
+    ctx.expect (trackPath == fixture.u8string(), "track path was not published");
     ctx.expect (auxPath.toStdString() == fixture.u8string(), "aux path was not published");
     ctx.expect (trackId == kPluginId, "track plugin ID was not published");
     ctx.expect (auxId == kPluginId, "aux plugin ID was not published");
-    ctx.expect (trackState.isNotEmpty(), "track state was empty");
+    ctx.expect (! trackState.empty(), "track state was empty");
     ctx.expect (auxState.isNotEmpty(), "aux state was empty");
-    ctx.expect (trackState != auxState, "track and aux state did not diverge");
+    ctx.expect (auxState != trackState.c_str(), "track and aux state did not diverge");
 
     const auto& sessionDir = ctx.tempDir();
     if (sessionDir.empty())
@@ -160,10 +160,8 @@ ScenarioResult runRoundTrip (ScenarioContext& ctx)
 
     const std::vector<std::uint8_t> corruptBlob (corruptState.begin(), corruptState.end());
 
-    // setPendingNativeClap takes JUCE's File; the published path string converts
-    // to one implicitly, so this file needs no JUCE header of its own.
     ChannelStrip deferredTrack;
-    deferredTrack.setPendingNativeClap (trackPath, corruptBlob, kPluginId);
+    deferredTrack.setPendingNativeClap (std::filesystem::u8path (trackPath), corruptBlob, kPluginId);
     deferredTrack.prepare (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
     ctx.expect (! deferredTrack.isNativeClapLoaded(),
             "deferred track stayed online after rejecting saved state");
@@ -230,12 +228,12 @@ ScenarioResult runCheapNativeIdentity (ScenarioContext& ctx)
     lane.nativeClapStateBase64[kAuxSlotIndex] = "old-aux-state";
     engine.getTransport().setState (Transport::State::Playing);
     ctx.expect (engine.publishPluginStateForSave (false), "capture-free publication failed");
-    ctx.expect (track.nativeClapPath.toStdString() == fixture.u8string() && track.nativeClapPluginId == kPluginId,
+    ctx.expect (track.nativeClapPath == fixture.u8string() && track.nativeClapPluginId == kPluginId,
                 "capture-free publication missed the track's native identity");
     ctx.expect (lane.nativeClapPath[kAuxSlotIndex].toStdString() == fixture.u8string()
                     && lane.nativeClapPluginId[kAuxSlotIndex] == kPluginId,
                 "capture-free publication missed the aux slot's native identity");
-    ctx.expect (track.nativeClapStateBase64.isEmpty() && lane.nativeClapStateBase64[kAuxSlotIndex].isEmpty(),
+    ctx.expect (track.nativeClapStateBase64.empty() && lane.nativeClapStateBase64[kAuxSlotIndex].isEmpty(),
                 "a replacement retained state owned by its predecessor");
     track.nativeClapStateBase64 = "cached-track-state";
     lane.nativeClapStateBase64[kAuxSlotIndex] = "cached-aux-state";
@@ -248,8 +246,8 @@ ScenarioResult runCheapNativeIdentity (ScenarioContext& ctx)
     trackStrip.unloadNativeClap();
     auxStrip.unloadNativeClap (kAuxSlotIndex);
     ctx.expect (engine.publishPluginStateForSave (false), "empty native-slot publication failed");
-    ctx.expect (track.nativeClapPath.isEmpty() && track.nativeClapPluginId.isEmpty()
-                    && track.nativeClapStateBase64.isEmpty(), "capture-free publication missed track removal");
+    ctx.expect (track.nativeClapPath.empty() && track.nativeClapPluginId.empty()
+                    && track.nativeClapStateBase64.empty(), "capture-free publication missed track removal");
     ctx.expect (lane.nativeClapPath[kAuxSlotIndex].isEmpty() && lane.nativeClapPluginId[kAuxSlotIndex].isEmpty()
                     && lane.nativeClapStateBase64[kAuxSlotIndex].isEmpty(),
                 "capture-free publication missed aux slot removal");
@@ -258,7 +256,7 @@ ScenarioResult runCheapNativeIdentity (ScenarioContext& ctx)
     const std::vector<std::uint8_t> legacyBytes { 'D', 'S', 'K', 'C', 1, 0, 0, 0, 0, 0, 0, 0 };
     const auto legacyReferences = [&]
     {
-        track.nativeClapPath = fixture.u8string().c_str();
+        track.nativeClapPath = fixture.u8string();
         track.nativeClapPluginId.clear();
         track.nativeClapStateBase64 = legacyState;
         lane.nativeClapPath[kAuxSlotIndex] = fixture.u8string().c_str();
@@ -266,7 +264,7 @@ ScenarioResult runCheapNativeIdentity (ScenarioContext& ctx)
         lane.nativeClapStateBase64[kAuxSlotIndex] = legacyState;
     };
     legacyReferences();
-    trackStrip.setPendingNativeClap (track.nativeClapPath, legacyBytes);
+    trackStrip.setPendingNativeClap (fixture, legacyBytes);
     auxStrip.setPendingNativeClap (kAuxSlotIndex, lane.nativeClapPath[kAuxSlotIndex], legacyBytes);
     ctx.expect (trackStrip.hasPendingNativeClapRestore() && auxStrip.hasPendingNativeClapRestore (kAuxSlotIndex),
                 "queued restores were not visible before prepare");
@@ -278,7 +276,7 @@ ScenarioResult runCheapNativeIdentity (ScenarioContext& ctx)
     ctx.expect (! trackStrip.hasPendingNativeClapRestore() && ! auxStrip.hasPendingNativeClapRestore (kAuxSlotIndex),
                 "explicit unload left a queued restore behind");
     ctx.expect (engine.publishPluginStateForSave (false), "removed pending restore publication failed");
-    ctx.expect (track.nativeClapPath.isEmpty() && track.nativeClapStateBase64.isEmpty()
+    ctx.expect (track.nativeClapPath.empty() && track.nativeClapStateBase64.empty()
                     && lane.nativeClapPath[kAuxSlotIndex].isEmpty() && lane.nativeClapStateBase64[kAuxSlotIndex].isEmpty(),
                 "a removed pending restore was retained as an offline plug-in");
 
@@ -303,7 +301,7 @@ ScenarioResult runCheapNativeIdentity (ScenarioContext& ctx)
     trackStrip.unloadNativeClap();
     auxStrip.unloadNativeClap (kAuxSlotIndex);
     legacyReferences();
-    trackStrip.setPendingNativeClap (track.nativeClapPath, legacyBytes);
+    trackStrip.setPendingNativeClap (fixture, legacyBytes);
     auxStrip.setPendingNativeClap (kAuxSlotIndex, lane.nativeClapPath[kAuxSlotIndex], legacyBytes);
     engine.prepareForSelfTest (ScenarioContext::kSampleRate, ScenarioContext::kBlockSize);
     if (! ctx.expect (trackStrip.isNativeClapLoaded() && auxStrip.isNativeClapLoaded (kAuxSlotIndex),

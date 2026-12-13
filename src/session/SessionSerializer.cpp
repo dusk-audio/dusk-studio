@@ -1124,11 +1124,11 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
         obj["plugin_desc_xml"] = toStd (t.pluginLegacyDescriptionXml);
     if (t.pluginStateBase64.isNotEmpty())
         obj["plugin_state"] = toStd (t.pluginStateBase64);
-    if (t.nativeClapPath.isNotEmpty())
+    if (! t.nativeClapPath.empty())
     {
-        obj["native_clap_path"]   = toStd (t.nativeClapPath);
-        obj["native_clap_plugin"] = toStd (t.nativeClapPluginId);
-        obj["native_clap_state"]  = toStd (t.nativeClapStateBase64);
+        obj["native_clap_path"]   = t.nativeClapPath;
+        obj["native_clap_plugin"] = t.nativeClapPluginId;
+        obj["native_clap_state"]  = t.nativeClapStateBase64;
     }
     if (! t.nativeLv2Path.empty())
         writeLv2ModelFields (obj, lv2ModelFields (t));
@@ -1137,11 +1137,11 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     // kept tag may already name.
     if (! t.lv2StateTag.empty())
         obj["lv2_state_tag"] = t.lv2StateTag;
-    if (t.nativeVst3Path.isNotEmpty())
+    if (! t.nativeVst3Path.empty())
     {
-        obj["native_vst3_path"]   = toStd (t.nativeVst3Path);
-        obj["native_vst3_plugin"] = toStd (t.nativeVst3PluginId);
-        obj["native_vst3_state"]  = toStd (t.nativeVst3StateBase64);
+        obj["native_vst3_path"]   = t.nativeVst3Path;
+        obj["native_vst3_plugin"] = t.nativeVst3PluginId;
+        obj["native_vst3_state"]  = t.nativeVst3StateBase64;
     }
     if (t.nativeAuIdentifier.isNotEmpty())
     {
