@@ -329,6 +329,9 @@ public:
     // the child goes. The caller feeds it a tree and handles its requests.
     a11y::AccessibilityBridge& accessibility();
     bool isOpen() const noexcept;
+    // On X11 the window owns the selection, so copy from the page behind
+    // a short-lived dialog.
+    bool copyText (const std::string& text);
 
     // Closes a window whose panel is already gone for the user and deletes it once the
     // close completes, which takes a framework child two event-pump ticks. Meanwhile it

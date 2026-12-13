@@ -884,6 +884,7 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/imgui/PanelControls.cpp
         src/ui/imgui/PanelTextItems.cpp
         src/ui/imgui/RenderProgressView.cpp
+        src/ui/mastering/MasterExport.cpp
         src/ui/imgui/SfzRepositoryView.cpp
         src/ui/imgui/SfzArtwork.cpp
         src/ui/imgui/StartupView.cpp

@@ -1771,6 +1771,12 @@ a11y::AccessibilityBridge& DuskPanelWindow::accessibility()
     return *impl->accessibility;
 }
 
+bool DuskPanelWindow::copyText (const std::string& text)
+{
+    auto* window = impl->host.window();
+    return window != nullptr && window->setClipboard (nullptr, text.c_str(), text.size() + 1);
+}
+
 bool DuskPanelWindow::isOpen() const noexcept
 {
     return impl->host.isOpen();
