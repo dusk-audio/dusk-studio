@@ -5,9 +5,16 @@
 #include "../session/Session.h"
 #include "../foundation/Text.h"
 #include "audiofile/IFileWriteSink.h"
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstddef>
+#include <filesystem>
 #include <functional>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace duskstudio
@@ -89,12 +96,7 @@ public:
         auto stem = base.getFileNameWithoutExtension();
         if (stem.isEmpty()) stem = "bounce";
 
-        auto safeName = dusk::text::trim (trackName);
-        if (safeName.empty() || safeName == std::to_string (trackIndexZeroBased + 1))
-            safeName = "track";
-
-        safeName = juce::File::createLegalFileName (safeName).toStdString();
-        if (safeName.empty()) safeName = "track";
+        const auto safeName = trackStemName (trackIndexZeroBased, trackName);
 
         // Stems are always WAV regardless of the base file's extension: start()
         // forces Format::Wav for Stems mode (MP3 encoder delay + frame padding
@@ -114,11 +116,27 @@ public:
         auto stem = base.getFileNameWithoutExtension();
         if (stem.isEmpty()) stem = "bounce";
 
-        const auto safeName =
-            juce::File::createLegalFileName (dusk::text::trim (unitName)).toStdString();
+        const auto safeName = legalStemName (dusk::text::trim (unitName));
         return dir.getChildFile (safeName.empty()
                                     ? stem + "_" + tag + ".wav"
                                     : stem + "_" + tag + "_" + safeName + ".wav");
+    }
+
+    static std::filesystem::path stemOutputFile (const std::filesystem::path& base,
+                                                 int trackIndexZeroBased,
+                                                 const std::string& trackName)
+    {
+        const auto idx = dusk::text::paddedLeft (std::to_string (trackIndexZeroBased + 1), '0', 2);
+        return stemPathWithSuffix (base, "_" + idx + "_" + trackStemName (trackIndexZeroBased, trackName) + ".wav");
+    }
+
+    static std::filesystem::path namedStemOutputFile (const std::filesystem::path& base,
+                                                      const std::string& tag,
+                                                      const std::string& unitName)
+    {
+        const auto safeName = legalStemName (dusk::text::trim (unitName));
+        return stemPathWithSuffix (base, safeName.empty() ? "_" + tag + ".wav"
+                                                          : "_" + tag + "_" + safeName + ".wav");
     }
 
     // The stem files a Stems bounce against `base` would write, in render
@@ -141,53 +159,32 @@ public:
     {
         std::vector<StemTarget> targets;
 
-        // The per-track send fan-out indexes the per-lane array below.
-        static_assert (ChannelStripParams::kNumAuxSends == Session::kNumAuxLanes,
-                       "aux-send count must match the aux-lane count");
-
-        std::array<bool, (size_t) Session::kNumBuses>    busActive {};
-        std::array<bool, (size_t) Session::kNumAuxLanes> auxActive {};
-
-        for (int t = 0; t < Session::kNumTracks; ++t)
+        visitStemRoutes (session, [&] (StemTarget::Kind kind, int index, const std::string& tag, const std::string& name)
         {
-            const auto& tr = session.track (t);
-            const bool hasContent = ! tr.regions.empty()
-                                  || ! tr.midiRegions.current().empty();
-            const bool armed = tr.recordArmed.load (std::memory_order_relaxed);
-            if (! (hasContent || armed)) continue;
+            targets.push_back ({ kind, index, kind == StemTarget::Kind::Track
+                                                ? stemOutputFile (base, index, name)
+                                                : namedStemOutputFile (base, tag, name) });
+        });
+        return targets;
+    }
 
-            targets.push_back ({ StemTarget::Kind::Track, t,
-                                 stemOutputFile (base, t, tr.name) });
+    struct StemDestination
+    {
+        StemTarget::Kind kind;
+        int index;
+        std::filesystem::path file;
+    };
 
-            for (int a = 0; a < Session::kNumBuses; ++a)
-                if (tr.strip.busAssign[(size_t) a].load (std::memory_order_relaxed))
-                    busActive[(size_t) a] = true;
-            for (int a = 0; a < ChannelStripParams::kNumAuxSends; ++a)
-            {
-                // The audio thread follows liveAuxSendDb, which automation
-                // can raise even when the knob rests at the off sentinel -
-                // a send lane with points makes the aux potentially audible.
-                const bool manualOn =
-                    tr.strip.auxSendDb[(size_t) a].load (std::memory_order_relaxed)
-                        > ChannelStripParams::kAuxSendOffDb;
-                const auto param = (AutomationParam) ((int) AutomationParam::AuxSend1 + a);
-                const bool automated =
-                    ! tr.automationLanes[(size_t) param].pointsConst().empty();
-                if (manualOn || automated)
-                    auxActive[(size_t) a] = true;
-            }
-        }
-
-        for (int a = 0; a < Session::kNumBuses; ++a)
-            if (busActive[(size_t) a])
-                targets.push_back ({ StemTarget::Kind::Bus, a,
-                                     namedStemOutputFile (base, "bus" + std::to_string (a + 1),
-                                                            session.bus (a).name) });
-        for (int a = 0; a < Session::kNumAuxLanes; ++a)
-            if (auxActive[(size_t) a])
-                targets.push_back ({ StemTarget::Kind::Aux, a,
-                                     namedStemOutputFile (base, "aux" + std::to_string (a + 1),
-                                                            session.auxLane (a).name) });
+    static std::vector<StemDestination> collectStemTargets (const Session& session,
+                                                             const std::filesystem::path& base)
+    {
+        std::vector<StemDestination> targets;
+        visitStemRoutes (session, [&] (StemTarget::Kind kind, int index, const std::string& tag, const std::string& name)
+        {
+            targets.push_back ({ kind, index, kind == StemTarget::Kind::Track
+                                                ? stemOutputFile (base, index, name)
+                                                : namedStemOutputFile (base, tag, name) });
+        });
         return targets;
     }
 
@@ -232,7 +229,7 @@ public:
     // external loop needs the device rolling. Renders at the device rate,
     // always WAV, at the user's live oversampling (it prints what you hear,
     // minus the monitoring click). The transport must be stopped to start.
-    bool start (const juce::File& outputFile,
+    bool start (const std::filesystem::path& outputFile,
                 double sampleRate = 0.0,
                 int blockSize = 1024,
                 double tailSeconds = 5.0,
@@ -275,7 +272,7 @@ public:
     {
         // A std::string copy concurrent with a writer is UB; the lock is
         // load-bearing.
-        const juce::ScopedLock lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
         return lastError;
     }
     std::int64_t  getRenderedSamples() const noexcept { return renderedSamples.load (std::memory_order_relaxed); }
@@ -290,6 +287,97 @@ public:
     std::function<void(bool, std::string)> onFinished;
 
 private:
+    static std::string legalStemName (std::string name)
+    {
+        name.resize (std::min (name.find ('\0'), name.size()));
+        static constexpr std::string_view illegal = "\"#@,;:<>*^|?\\/";
+        name.erase (std::remove_if (name.begin(), name.end(), [] (char c)
+        {
+            return illegal.find (c) != std::string_view::npos;
+        }), name.end());
+
+        // Count UTF-8 characters so the cut cannot split a multi-byte name.
+        const auto startsCharacter = [] (char c) { return (static_cast<unsigned char> (c) & 0xc0u) != 0x80u; };
+        static constexpr auto maxLength = 128;
+        if (std::count_if (name.begin(), name.end(), startsCharacter) <= maxLength)
+            return name;
+
+        const auto suffix = name.rfind ('.');
+        const auto suffixLength = suffix == std::string::npos
+            ? 0 : std::count_if (name.begin() + static_cast<std::ptrdiff_t> (suffix), name.end(), startsCharacter);
+        const bool keepSuffix = suffixLength > 0 && suffixLength <= 11;
+        auto headLength = maxLength - (keepSuffix ? suffixLength : 0);
+        const auto cut = std::find_if (name.begin(), name.end(), [&] (char c)
+        {
+            return startsCharacter (c) && headLength-- == 0;
+        });
+        name.erase (cut, keepSuffix ? name.begin() + static_cast<std::ptrdiff_t> (suffix) : name.end());
+        return name;
+    }
+
+    static std::string trackStemName (int trackIndex, const std::string& trackName)
+    {
+        auto safeName = dusk::text::trim (trackName);
+        if (safeName == std::to_string (trackIndex + 1))
+            return "track";
+        safeName = legalStemName (std::move (safeName));
+        return safeName.empty() ? "track" : safeName;
+    }
+
+    static std::filesystem::path stemPathWithSuffix (const std::filesystem::path& base, const std::string& suffix)
+    {
+        auto stem = base.stem().u8string();
+        if (stem.empty()) stem = "bounce";
+        return base.parent_path() / std::filesystem::u8path (stem + suffix);
+    }
+
+    template <typename Visitor>
+    static void visitStemRoutes (const Session& session, Visitor&& add)
+    {
+        // The per-track send fan-out indexes the per-lane array below.
+        static_assert (ChannelStripParams::kNumAuxSends == Session::kNumAuxLanes,
+                       "aux-send count must match the aux-lane count");
+
+        std::array<bool, (size_t) Session::kNumBuses>    busActive {};
+        std::array<bool, (size_t) Session::kNumAuxLanes> auxActive {};
+
+        for (int t = 0; t < Session::kNumTracks; ++t)
+        {
+            const auto& tr = session.track (t);
+            const bool hasContent = ! tr.regions.empty()
+                                  || ! tr.midiRegions.current().empty();
+            const bool armed = tr.recordArmed.load (std::memory_order_relaxed);
+            if (! (hasContent || armed)) continue;
+
+            add (StemTarget::Kind::Track, t, "", tr.name);
+
+            for (int a = 0; a < Session::kNumBuses; ++a)
+                if (tr.strip.busAssign[(size_t) a].load (std::memory_order_relaxed))
+                    busActive[(size_t) a] = true;
+            for (int a = 0; a < ChannelStripParams::kNumAuxSends; ++a)
+            {
+                // The audio thread follows liveAuxSendDb, which automation
+                // can raise even when the knob rests at the off sentinel -
+                // a send lane with points makes the aux potentially audible.
+                const bool manualOn =
+                    tr.strip.auxSendDb[(size_t) a].load (std::memory_order_relaxed)
+                        > ChannelStripParams::kAuxSendOffDb;
+                const auto param = (AutomationParam) ((int) AutomationParam::AuxSend1 + a);
+                const bool automated =
+                    ! tr.automationLanes[(size_t) param].pointsConst().empty();
+                if (manualOn || automated)
+                    auxActive[(size_t) a] = true;
+            }
+        }
+
+        for (int a = 0; a < Session::kNumBuses; ++a)
+            if (busActive[(size_t) a])
+                add (StemTarget::Kind::Bus, a, "bus" + std::to_string (a + 1), session.bus (a).name);
+        for (int a = 0; a < Session::kNumAuxLanes; ++a)
+            if (auxActive[(size_t) a])
+                add (StemTarget::Kind::Aux, a, "aux" + std::to_string (a + 1), session.auxLane (a).name);
+    }
+
     void run() override;
     void holdAssetRenderPause() noexcept;
     void releaseAssetRenderPause() noexcept;
@@ -326,12 +414,12 @@ private:
     Session&     session;
     const int    renderOversamplingFactor;
 
-    juce::File   outputFile;
+    std::filesystem::path outputFile;
     std::filesystem::path masterExportPath;
     std::filesystem::path freezeOutput;
     // Mode::Stems: what collectStemTargets found when start() ran on the
     // message thread, before the worker exists. The worker only reads it.
-    std::vector<StemTarget> stemTargets;
+    std::vector<StemDestination> stemTargets;
     double       renderSampleRate = 0.0;
     int          renderBlockSize  = 1024;
     std::int64_t  totalSamples     = 0;
@@ -350,7 +438,7 @@ private:
     std::atomic<std::int64_t> renderedSamples { 0 };
     std::atomic<int>   totalStemsToRender { 0 };
     std::string lastError;
-    juce::CriticalSection lastErrorLock;
+    mutable std::mutex lastErrorLock;
 
     void setStartError (const char* message);
     bool prepareRender (double sampleRate, int blockSize, double tailSeconds, Mode mode,
@@ -370,7 +458,7 @@ private:
     // Stem-tap registry plumbing shared by the offline and realtime stem
     // renders. Arm and clear must cover the same tap set or a render leaves
     // the audio thread accumulating into a freed scratch.
-    void armStemTap (const StemTarget& target, float* l, float* r);
+    void armStemTap (const StemDestination& target, float* l, float* r);
     void clearAllStemTaps();
 
     // Per-kind lead-in: how far behind the timeline that kind's tap runs (see

@@ -276,7 +276,7 @@ bool loadParamTouch (ScenarioContext& ctx, const fs::path& fixture, int track, i
     const File file (fixture.u8string().c_str());
     std::string trackError, laneError;
     engine.suspendProcessing();
-    const bool trackLoaded = track < 0 || engine.getChannelStrip (track).loadNativeClap (file, trackError, kParamTouchId);
+    const bool trackLoaded = track < 0 || engine.getChannelStrip (track).loadNativeClap (fixture, trackError, kParamTouchId);
     const bool laneLoaded = lane < 0 || engine.getAuxLaneStrip (lane).loadNativeClap (0, file, laneError, kParamTouchId);
     engine.resumeProcessing();
     if (track >= 0) engine.getChannelStrip (track).insertMode.store (ChannelStrip::kInsertPlugin);
@@ -352,7 +352,7 @@ std::optional<ScenarioResult> runClapEdits (GuiHost& host, ScenarioContext& ctx)
     {
         ctx.expect (! host.sessionDirty(), "a Save after the late change left the session dirty");
         engine.play();
-        *savedState = session.track (kClapTrack).nativeClapStateBase64.toStdString();
+        *savedState = session.track (kClapTrack).nativeClapStateBase64;
         *revision = trackSlot.stateRevision();
         control->editFromGui (paramTouchPlugin (trackSlot), kAlpha, 0.8);
     } });
@@ -361,7 +361,7 @@ std::optional<ScenarioResult> runClapEdits (GuiHost& host, ScenarioContext& ctx)
         ctx.expect (host.sessionDirty(), "a CLAP GUI edit during playback did not count as unsaved");
         ctx.expect (engine.getTransport().isPlaying() && ! engine.isProcessingSuspended(),
                     "asking about unsaved changes stopped playback or held the audio thread");
-        ctx.expect (session.track (kClapTrack).nativeClapStateBase64.toStdString() == *savedState,
+        ctx.expect (session.track (kClapTrack).nativeClapStateBase64 == *savedState,
                     "asking about unsaved changes captured plug-in state during playback");
         engine.stop();
     }, [&trackSlot, revision] { return trackSlot.stateRevision() > *revision; },
@@ -449,15 +449,15 @@ std::optional<ScenarioResult> runOpenStartsClean (GuiHost& host, ScenarioContext
         auto& lane = session.auxLane (kDeferredLane);
         // The track's restore names no plug-in id, as an older session does, so
         // accepting it also rewrites the identity the saved baseline holds.
-        track.nativeClapPath = file.getFullPathName();
+        track.nativeClapPath = fixture->u8string();
         track.nativeClapPluginId.clear();
-        track.nativeClapStateBase64 = encoded.c_str();
+        track.nativeClapStateBase64 = encoded;
         lane.nativeClapPath[0] = file.getFullPathName();
         lane.nativeClapPluginId[0] = kParamTouchId;
         lane.nativeClapStateBase64[0] = encoded.c_str();
         auto& strip = engine.getChannelStrip (kDeferredTrack);
         auto& aux = engine.getAuxLaneStrip (kDeferredLane);
-        strip.setPendingNativeClap (file, state);
+        strip.setPendingNativeClap (*fixture, state);
         aux.setPendingNativeClap (0, file, state, kParamTouchId);
         strip.insertMode.store (ChannelStrip::kInsertPlugin);
         aux.insertMode[0].store (AuxLaneStrip::kInsertPlugin);
@@ -497,11 +497,10 @@ std::optional<ScenarioResult> runVst3Edits (GuiHost& host, ScenarioContext& ctx)
     fs::path canonical;
     if (auto early = openCaseSession (host, ctx, "VST3 plug-in edits", canonical)) return early;
     {
-        using File = std::decay_t<decltype (session.getSessionDirectory())>;
         auto& strip = engine.getChannelStrip (kVst3Track);
         std::string error;
         engine.suspendProcessing();
-        const bool loaded = strip.loadNativeVst3 (File (fixture->u8string().c_str()), error);
+        const bool loaded = strip.loadNativeVst3 (*fixture, error);
         engine.resumeProcessing();
         strip.insertMode.store (ChannelStrip::kInsertPlugin);
         if (! ctx.expect (loaded, "could not load the state-probe VST3: " + error)) return ctx.verdict();
@@ -518,7 +517,7 @@ std::optional<ScenarioResult> runVst3Edits (GuiHost& host, ScenarioContext& ctx)
             ctx.expect (false, "a freshly saved VST3 session asked to save before quitting");
             drainModals (host);
         }
-        *savedState = session.track (kVst3Track).nativeVst3StateBase64.toStdString();
+        *savedState = session.track (kVst3Track).nativeVst3StateBase64;
         auto* handler = slot.getInstance() != nullptr
             ? static_cast<Steinberg::Vst::IComponentHandler*> (slot.getInstance()->getHost().componentHandler())
             : nullptr;
@@ -532,9 +531,9 @@ std::optional<ScenarioResult> runVst3Edits (GuiHost& host, ScenarioContext& ctx)
     steps->push_back ({ 0, [&host, &ctx, &session, &slot, savedState]
     {
         ctx.expect (! host.sessionDirty(), "Save left a VST3 editor edit unsaved");
-        ctx.expect (session.track (kVst3Track).nativeVst3StateBase64.toStdString() != *savedState,
+        ctx.expect (session.track (kVst3Track).nativeVst3StateBase64 != *savedState,
                     "Save did not write the VST3 editor edit");
-        *savedState = session.track (kVst3Track).nativeVst3StateBase64.toStdString();
+        *savedState = session.track (kVst3Track).nativeVst3StateBase64;
         slot.setBypassed (true);
         slot.setParamValue (kProbeGain, 0.2);
         ctx.expect (host.sessionDirty(), "a parameter write to a bypassed VST3 did not count as unsaved");
@@ -544,7 +543,7 @@ std::optional<ScenarioResult> runVst3Edits (GuiHost& host, ScenarioContext& ctx)
     {
         slot.setBypassed (false);
         ctx.expect (! host.sessionDirty(), "Save left a bypassed VST3's write unsaved");
-        ctx.expect (session.track (kVst3Track).nativeVst3StateBase64.toStdString() != *savedState,
+        ctx.expect (session.track (kVst3Track).nativeVst3StateBase64 != *savedState,
                     "Save did not deliver the bypassed VST3's queued write into its state");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
@@ -591,7 +590,7 @@ std::optional<ScenarioResult> runLv2Edits (GuiHost& host, ScenarioContext& ctx)
     steps->push_back ({ 0, [&host, &ctx, &session, &slot, savedState, other]
     {
         ctx.expect (! host.sessionDirty(), "a freshly saved LV2 session read as unsaved");
-        *savedState = session.auxLane (kLv2Lane).nativeLv2StateBase64[0].toStdString();
+        *savedState = session.auxLane (kLv2Lane).nativeLv2StateBase64[0];
         if (! ctx.expect (slot.getInstance() != nullptr, "the LV2 has no instance")) return;
         slot.getInstance()->setControlPortValueFromUi (kProbeGainPort, 0.5f);
         host.requestSessionSwitch (other);
@@ -616,7 +615,7 @@ std::optional<ScenarioResult> runLv2Edits (GuiHost& host, ScenarioContext& ctx)
     steps->push_back ({ 0, [&host, &ctx, &session, savedState]
     {
         ctx.expect (! host.sessionDirty(), "Save left an LV2 UI edit unsaved");
-        ctx.expect (session.auxLane (kLv2Lane).nativeLv2StateBase64[0].toStdString() != *savedState,
+        ctx.expect (session.auxLane (kLv2Lane).nativeLv2StateBase64[0] != *savedState,
                     "Save did not write the LV2 UI edit");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });

@@ -25,12 +25,13 @@ namespace
 constexpr int kSourceTrack = 2;
 constexpr int kCloneTrack  = 5;
 
-// One format's leg of the check. The three session strings a native insert
-// persists are passed as pointers-to-member so the CLAP / LV2 / VST3 legs share
-// this body; `load` puts the plugin on a track and moves it off its defaults.
-template <typename StringMember, typename LoadFn, typename LoadedFn>
-void runFormat (ScenarioContext& ctx, const char* format,
-                StringMember pathMember, StringMember idMember, StringMember stateMember,
+struct SavedInsert
+{
+    std::string path, pluginId, state;
+};
+
+template <typename ReadFn, typename LoadFn, typename LoadedFn>
+void runFormat (ScenarioContext& ctx, const char* format, ReadFn&& read,
                 LoadFn&& load, LoadedFn&& isLoaded)
 {
     auto& session = ctx.session();
@@ -41,9 +42,8 @@ void runFormat (ScenarioContext& ctx, const char* format,
         return;
 
     engine.publishPluginStateForSave (true);
-    const auto sourceId    = session.track (kSourceTrack).*idMember;
-    const auto sourceState = session.track (kSourceTrack).*stateMember;
-    if (! ctx.expect (sourceState.isNotEmpty(), prefix + "the source published no state"))
+    const SavedInsert source = read (session.track (kSourceTrack));
+    if (! ctx.expect (! source.state.empty(), prefix + "the source published no state"))
         return;
 
     auto& undo = engine.getUndoManager();
@@ -55,10 +55,9 @@ void runFormat (ScenarioContext& ctx, const char* format,
         return;
 
     ctx.expect (isLoaded (kCloneTrack), prefix + "the clone left the destination slot empty");
-    ctx.expect (session.track (kCloneTrack).*idMember == sourceId,
-                prefix + "the clone loaded a different plugin");
-    ctx.expect ((session.track (kCloneTrack).*stateMember).isNotEmpty(),
-                prefix + "the clone persisted no state");
+    const SavedInsert clone = read (session.track (kCloneTrack));
+    ctx.expect (clone.pluginId == source.pluginId, prefix + "the clone loaded a different plugin");
+    ctx.expect (! clone.state.empty(), prefix + "the clone persisted no state");
 
     // A save straight after the clone has to see the same bytes on both tracks:
     // the destination's live plugin must hold the source's settings, not just
@@ -67,23 +66,22 @@ void runFormat (ScenarioContext& ctx, const char* format,
     // file-state directory, so a blob captured by the action and one captured by
     // the save path are not comparable byte for byte.
     engine.publishPluginStateForSave (true);
-    ctx.expect (session.track (kCloneTrack).*stateMember == session.track (kSourceTrack).*stateMember,
+    const SavedInsert savedSource = read (session.track (kSourceTrack));
+    ctx.expect (read (session.track (kCloneTrack)).state == savedSource.state,
                 prefix + "the cloned plugin published different state from the source");
-    ctx.expect (session.track (kSourceTrack).*stateMember == sourceState,
-                prefix + "the source's own state changed across the clone");
+    ctx.expect (savedSource.state == source.state, prefix + "the source's own state changed across the clone");
 
     ctx.expect (undo.undo(), prefix + "undo refused");
     ctx.expect (! isLoaded (kCloneTrack), prefix + "undo left the clone loaded");
-    ctx.expect ((session.track (kCloneTrack).*pathMember).isEmpty(),
-                prefix + "undo left the clone's persisted path behind");
-    ctx.expect ((session.track (kCloneTrack).*stateMember).isEmpty(),
-                prefix + "undo left the clone's persisted state behind");
+    const SavedInsert undone = read (session.track (kCloneTrack));
+    ctx.expect (undone.path.empty(), prefix + "undo left the clone's persisted path behind");
+    ctx.expect (undone.state.empty(), prefix + "undo left the clone's persisted state behind");
     ctx.expect (isLoaded (kSourceTrack), prefix + "undo also unloaded the source");
 
     ctx.expect (undo.redo(), prefix + "redo refused");
     ctx.expect (isLoaded (kCloneTrack), prefix + "redo left the destination slot empty");
     engine.publishPluginStateForSave (true);
-    ctx.expect (session.track (kCloneTrack).*stateMember == session.track (kSourceTrack).*stateMember,
+    ctx.expect (read (session.track (kCloneTrack)).state == read (session.track (kSourceTrack)).state,
                 prefix + "redo restored different state");
 
     undo.clearUndoHistory();
@@ -122,8 +120,12 @@ ScenarioResult runClone (ScenarioContext& ctx)
     {
         ++formatsRun;
         runFormat (ctx, "CLAP",
-                   &Track::nativeClapPath, &Track::nativeClapPluginId,
-                   &Track::nativeClapStateBase64,
+                   [] (const Track& track) -> SavedInsert
+                   {
+                       return { track.nativeClapPath,
+                                track.nativeClapPluginId,
+                                track.nativeClapStateBase64 };
+                   },
                    [&] (int track)
                    {
                        auto& slot = engine.getChannelStrip (track).getNativeClapSlot();
@@ -157,8 +159,12 @@ ScenarioResult runClone (ScenarioContext& ctx)
     {
         ++formatsRun;
         runFormat (ctx, "LV2",
-                   &Track::nativeLv2Path, &Track::nativeLv2PluginId,
-                   &Track::nativeLv2StateBase64,
+                   [] (const Track& track) -> SavedInsert
+                   {
+                       return { track.nativeLv2Path,
+                                track.nativeLv2PluginId,
+                                track.nativeLv2StateBase64 };
+                   },
                    [&] (int track)
                    {
                        auto& slot = engine.getChannelStrip (track).getNativeLv2Slot();
@@ -190,8 +196,12 @@ ScenarioResult runClone (ScenarioContext& ctx)
     {
         ++formatsRun;
         runFormat (ctx, "VST3",
-                   &Track::nativeVst3Path, &Track::nativeVst3PluginId,
-                   &Track::nativeVst3StateBase64,
+                   [] (const Track& track) -> SavedInsert
+                   {
+                       return { track.nativeVst3Path,
+                                track.nativeVst3PluginId,
+                                track.nativeVst3StateBase64 };
+                   },
                    [&] (int track)
                    {
                        auto& slot = engine.getChannelStrip (track).getNativeVst3Slot();

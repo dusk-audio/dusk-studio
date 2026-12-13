@@ -100,7 +100,7 @@ TEST_CASE ("unreadable stored state is rejected without data loss",
         REQUIRE (duskstudio::SessionSerializer::load (restored, target));
         REQUIRE (restored.track (0).nativeClapPath == track.nativeClapPath);
         REQUIRE (restored.track (0).nativeClapPluginId == track.nativeClapPluginId);
-        REQUIRE (restored.track (0).nativeClapStateBase64.toStdString() == corruptState);
+        REQUIRE (restored.track (0).nativeClapStateBase64 == corruptState);
     }
 }
 

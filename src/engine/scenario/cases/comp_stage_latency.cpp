@@ -39,11 +39,6 @@ SessionFile sessionFile (const std::filesystem::path& path)
     return SessionFile (path.u8string().c_str());
 }
 
-std::filesystem::path pathOf (const SessionFile& file)
-{
-    return std::filesystem::u8path (file.getFullPathName().toStdString());
-}
-
 // A click at `at` in a mono file of `frames` samples.
 bool writeClicks (const std::filesystem::path& path, int frames, const std::vector<int>& at)
 {
@@ -565,7 +560,7 @@ std::optional<ScenarioResult> rendersAlignedWithCompressors (ScenarioContext& ct
             const auto out = ctx.sessionDir() / (std::string ("mix-") + (engaged ? "on" : "off") + ".wav");
             renderThen (ctx, [out] (BounceEngine& bounce)
                         {
-                            return bounce.start (sessionFile (out), kRate, 1024, 0.2,
+                            return bounce.start (out, kRate, 1024, 0.2,
                                                  BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav, 320, 24);
                         },
                         [&ctx, results, engaged, out, self, pass] (bool ok)

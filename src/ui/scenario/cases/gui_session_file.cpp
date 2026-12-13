@@ -2528,13 +2528,13 @@ std::optional<ScenarioResult> runDeferredPluginIdentityBaseline (GuiHost& host, 
     auto& lane = session.auxLane (0);
     auto& strip = engine.getChannelStrip (0);
     auto& aux = engine.getAuxLaneStrip (0);
-    track.nativeClapPath = fixture->u8string().c_str();
+    track.nativeClapPath = fixture->u8string();
     track.nativeClapPluginId.clear();
     track.nativeClapStateBase64 = "RFNLQwEAAAAAAAAA";
     lane.nativeClapPath[0] = fixture->u8string().c_str();
     lane.nativeClapPluginId[0].clear();
     lane.nativeClapStateBase64[0] = "RFNLQwEAAAAAAAAA";
-    strip.setPendingNativeClap (track.nativeClapPath, state);
+    strip.setPendingNativeClap (*fixture, state);
     aux.setPendingNativeClap (0, lane.nativeClapPath[0], state);
     strip.insertMode.store (ChannelStrip::kInsertPlugin);
     aux.insertMode[0].store (AuxLaneStrip::kInsertPlugin);
@@ -2547,8 +2547,8 @@ std::optional<ScenarioResult> runDeferredPluginIdentityBaseline (GuiHost& host, 
         ctx.expect (host.modalStackEmpty(), "saving pending state raised '" + host.modalText() + "'");
         auto saved = std::make_unique<Session>();
         ctx.expect (SessionSerializer::load (*saved, canonical)
-                        && saved->track (0).nativeClapPath.isNotEmpty()
-                        && saved->track (0).nativeClapPluginId.isEmpty(),
+                        && ! saved->track (0).nativeClapPath.empty()
+                        && saved->track (0).nativeClapPluginId.empty(),
                     "Save did not establish the pending legacy-identity baseline");
         auto beforeRestore = engine.capturePluginNormalizationBaseline();
         const auto legacyBaseline = SessionSerializer::serialize (session).toStdString();
@@ -2559,7 +2559,7 @@ std::optional<ScenarioResult> runDeferredPluginIdentityBaseline (GuiHost& host, 
                 && session.track (from).inputSource.load (std::memory_order_relaxed) == kInputFollowsTrack;
         ctx.expect (engine.moveTracks (move), "could not move the pending track");
         engine.prepareForSelfTest (originalRate, originalBlockSize);
-        ctx.expect (session.track (1).nativeClapPluginId.isNotEmpty()
+        ctx.expect (! session.track (1).nativeClapPluginId.empty()
                         && session.auxLane (0).nativeClapPluginId[0].isNotEmpty(),
                     "prepare did not accept the deferred track and aux restores");
         auto positiveCursor = beforeRestore;
@@ -2567,7 +2567,7 @@ std::optional<ScenarioResult> runDeferredPluginIdentityBaseline (GuiHost& host, 
         ctx.expect (engine.normalizePluginBaseline (positiveCursor, normalizedBaseline),
                     "the public baseline helper did not acknowledge the accepted restores");
         const auto normalized = nlohmann::ordered_json::parse (normalizedBaseline);
-        ctx.expect (normalized["tracks"][0]["native_clap_plugin"] == session.track (1).nativeClapPluginId.toStdString()
+        ctx.expect (normalized["tracks"][0]["native_clap_plugin"] == session.track (1).nativeClapPluginId
                         && normalized["aux_lanes"][0]["plugin_slots"][0]["native_clap_plugin"]
                             == session.auxLane (0).nativeClapPluginId[0].toStdString(),
                     "the public baseline helper patched the wrong owner rows");

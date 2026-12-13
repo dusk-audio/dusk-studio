@@ -1227,19 +1227,19 @@ struct Track
     // native multisample}: the non-empty native* identity names the host
     // (precedence CLAP > LV2 > VST3 > AU > multisample if several are somehow
     // set). Always present so builds without a given host round-trip its fields.
-    juce::String nativeClapPath;
-    juce::String nativeClapPluginId;   // which plugin inside the bundle; empty = first effect
-    juce::String nativeClapStateBase64;
-    juce::String nativeLv2Path;
-    juce::String nativeLv2PluginId;
-    juce::String nativeLv2StateBase64;
+    std::string nativeClapPath;
+    std::string nativeClapPluginId;   // which plugin inside the bundle; empty = first effect
+    std::string nativeClapStateBase64;
+    std::string nativeLv2Path;
+    std::string nativeLv2PluginId;
+    std::string nativeLv2StateBase64;
     // The directory under state/lv2 that holds this track's LV2 file state.
     // Empty means the slot's own trackNN; a moved track keeps the one it had,
     // so the files its state refers to stay where they are.
     std::string  lv2StateTag;
-    juce::String nativeVst3Path;
-    juce::String nativeVst3PluginId;
-    juce::String nativeVst3StateBase64;
+    std::string nativeVst3Path;
+    std::string nativeVst3PluginId;
+    std::string nativeVst3StateBase64;
     juce::String nativeAuIdentifier;
     juce::String nativeAuStateBase64;
     // Soundfont path (.sfz / .sf2) - the multisample rung has no plugin id.
@@ -1446,9 +1446,9 @@ struct AuxLane
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeClapPath;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeClapPluginId;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeClapStateBase64;
-    std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeLv2Path;
-    std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeLv2PluginId;
-    std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeLv2StateBase64;
+    std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeLv2Path;
+    std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeLv2PluginId;
+    std::array<std::string, AuxLaneParams::kMaxLanePlugins> nativeLv2StateBase64;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeVst3Path;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeVst3PluginId;
     std::array<juce::String, AuxLaneParams::kMaxLanePlugins> nativeVst3StateBase64;

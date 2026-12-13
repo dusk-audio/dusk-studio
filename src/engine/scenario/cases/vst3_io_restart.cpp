@@ -270,8 +270,8 @@ std::optional<ScenarioResult> restartStormGoesOffline (ScenarioContext& ctx)
             if (ctx.expect (alerts->size() == 1, "the alert was raised more than once"))
             {
                 const auto& failure = alerts->front();
-                ctx.note ("alert: " + failure.location.toStdString() + " - "
-                          + failure.pluginName.toStdString() + " [" + failure.format + "]: "
+                ctx.note ("alert: " + failure.location + " - "
+                          + failure.pluginName + " [" + failure.format + "]: "
                           + failure.reason);
                 ctx.expect (failure.location == "Track 1" && failure.format == "VST3",
                             "the alert did not name the track and format");

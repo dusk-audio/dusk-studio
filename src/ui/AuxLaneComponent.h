@@ -287,7 +287,7 @@ private:
         bool builtinCloseRequested = false;
         std::string builtinViewFailure;
 #endif
-        juce::String displayedName;
+        std::string displayedName;
     };
     std::array<SlotUI, AuxLaneParams::kMaxLanePlugins> slots;
 };

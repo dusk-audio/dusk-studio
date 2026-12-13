@@ -187,14 +187,14 @@ TEST_CASE ("track replacement cannot retain the predecessor native state blob",
     track.nativeClapStateBase64 = "opaque state from synth A";
 
     const NativeStateIdentity predecessor {
-        "CLAP", track.nativeClapPath.toStdString(),
-        track.nativeClapPluginId.toStdString() };
+        "CLAP", track.nativeClapPath,
+        track.nativeClapPluginId };
     const NativeStateIdentity replacement {
         "CLAP", "/plugins/synths.clap", "studio.dusk.synth-b" };
 
     REQUIRE_FALSE (retainStateForLiveIdentity (
         predecessor, replacement, track.nativeClapStateBase64));
-    REQUIRE (track.nativeClapStateBase64.isEmpty());
+    REQUIRE (track.nativeClapStateBase64.empty());
 }
 
 TEST_CASE ("aux replacement fallback requires the exact native state owner",

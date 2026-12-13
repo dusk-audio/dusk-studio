@@ -773,8 +773,8 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
         ctx.expect (host.pickerRows (true).empty() && host.pickerRows (false).empty(),
                     "picking a plugin did not dismiss the picker");
         ctx.expect (engine.getChannelStrip (0).isNativeClapLoaded(), "picker did not load the native CLAP instance");
-        ctx.expect (session.track (0).nativeClapPath.toStdString() == fixture->string()
-                    && session.track (0).nativeClapPluginId.toStdString() == "studio.dusk.test.multi-bus",
+        ctx.expect (session.track (0).nativeClapPath == fixture->u8string()
+                    && session.track (0).nativeClapPluginId == "studio.dusk.test.multi-bus",
                     "the picked plugin identity was not saved to the track");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });

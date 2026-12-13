@@ -9,56 +9,69 @@
 
 #include "engine/BounceEngine.h"
 
-#include <juce_core/juce_core.h>
-
 #include <cmath>
+#include <filesystem>
 #include <string>
 
 using duskstudio::BounceEngine;
 
 TEST_CASE ("stemOutputFile builds <dir>/<base>_<NN>_<safe>.wav", "[bounce][stems]")
 {
-    const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory);
-    const auto base = temp.getChildFile ("mix.wav");
+    const auto directory = std::filesystem::u8path (u8"stems-\u00e9");
+    const auto base = directory / "mix.wav";
 
     SECTION ("track index is 1-based + zero-padded to two digits")
     {
-        REQUIRE (BounceEngine::stemOutputFile (base, 0, "kick").getFileName()
+        REQUIRE (BounceEngine::stemOutputFile (base, 0, "kick").filename().u8string()
                   == "mix_01_kick.wav");
-        REQUIRE (BounceEngine::stemOutputFile (base, 8, "vox").getFileName()
+        REQUIRE (BounceEngine::stemOutputFile (base, 8, "vox").filename().u8string()
                   == "mix_09_vox.wav");
-        REQUIRE (BounceEngine::stemOutputFile (base, 23, "synth").getFileName()
+        REQUIRE (BounceEngine::stemOutputFile (base, 23, "synth").filename().u8string()
                   == "mix_24_synth.wav");
     }
 
     SECTION ("default track name (numeric string matching index) falls back to 'track'")
     {
         // Tracks fresh out of a new session have name == String(idx+1).
-        REQUIRE (BounceEngine::stemOutputFile (base, 4, "5").getFileName()
+        REQUIRE (BounceEngine::stemOutputFile (base, 4, "5").filename().u8string()
                   == "mix_05_track.wav");
-        REQUIRE (BounceEngine::stemOutputFile (base, 0, "").getFileName()
+        REQUIRE (BounceEngine::stemOutputFile (base, 0, "").filename().u8string()
                   == "mix_01_track.wav");
-        REQUIRE (BounceEngine::stemOutputFile (base, 11, "   ").getFileName()
+        REQUIRE (BounceEngine::stemOutputFile (base, 11, "   ").filename().u8string()
                   == "mix_12_track.wav");
     }
 
     SECTION ("illegal filename characters are scrubbed")
     {
-        // juce::File::createLegalFileName replaces path separators + the
-        // reserved-on-Windows set. We just assert the result is a legal
-        // filename, not the exact substitution character (varies by JUCE
-        // version).
-        const auto f = BounceEngine::stemOutputFile (base, 2, "lead/synth:01");
-        const auto name = f.getFileName();
-        REQUIRE (name.startsWith ("mix_03_"));
-        REQUIRE (name.endsWith   (".wav"));
-        REQUIRE (! name.containsAnyOf ("/\\:?*\"<>|"));
+        const auto file = BounceEngine::stemOutputFile (base, 2, "lead/\\:\"#@,;<>*^|?synth");
+        REQUIRE (file.filename().u8string() == "mix_03_leadsynth.wav");
+    }
+
+    SECTION ("a long Unicode name keeps whole characters and a short suffix")
+    {
+        std::string name;
+        std::string head;
+        for (int i = 0; i < 130; ++i)
+        {
+            name += u8"\u00e9";
+            if (i < 123) head += u8"\u00e9";
+        }
+        const auto file = BounceEngine::stemOutputFile (base, 0, name + ".take");
+        REQUIRE (file.filename().u8string() == "mix_01_" + head + ".take.wav");
+        const auto longSuffix = BounceEngine::stemOutputFile (base, 0, name + ".12345678901");
+        REQUIRE (longSuffix.filename().u8string() == "mix_01_" + head + u8"\u00e9\u00e9\u00e9\u00e9\u00e9.wav");
+    }
+
+    SECTION ("a leading dot on an extensionless base is preserved")
+    {
+        const auto file = BounceEngine::stemOutputFile (directory / ".mix", 0, "kick");
+        REQUIRE (file.filename().u8string() == ".mix_01_kick.wav");
     }
 
     SECTION ("stem path lives next to the base file")
     {
         const auto f = BounceEngine::stemOutputFile (base, 0, "kick");
-        REQUIRE (f.getParentDirectory() == temp);
+        REQUIRE (f.parent_path() == directory);
     }
 
     SECTION ("an .mp3 base still yields .wav stems")
@@ -66,27 +79,27 @@ TEST_CASE ("stemOutputFile builds <dir>/<base>_<NN>_<safe>.wav", "[bounce][stems
         // start() forces Format::Wav for Stems mode, so the stem extension must
         // not follow an MP3 master bounce — that would write WAV data into a
         // .mp3-named file and break sample-accurate re-import alignment.
-        const auto mp3Base = temp.getChildFile ("master.mp3");
-        REQUIRE (BounceEngine::stemOutputFile (mp3Base, 0, "kick").getFileName()
+        const auto mp3Base = directory / "master.mp3";
+        REQUIRE (BounceEngine::stemOutputFile (mp3Base, 0, "kick").filename().u8string()
                   == "master_01_kick.wav");
     }
 }
 
 TEST_CASE ("namedStemOutputFile builds <dir>/<base>_<tag>_<safe>.wav", "[bounce][stems]")
 {
-    const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory);
-    const auto base = temp.getChildFile ("mix.wav");
+    const auto directory = std::filesystem::u8path (u8"stems-\u00e9");
+    const auto base = directory / "mix.wav";
 
-    REQUIRE (BounceEngine::namedStemOutputFile (base, "bus1", "Rhythm").getFileName()
+    REQUIRE (BounceEngine::namedStemOutputFile (base, "bus1", "Rhythm").filename().u8string()
               == "mix_bus1_Rhythm.wav");
-    REQUIRE (BounceEngine::namedStemOutputFile (base, "aux3", "Plate  ").getFileName()
+    REQUIRE (BounceEngine::namedStemOutputFile (base, "aux3", "Plate  ").filename().u8string()
               == "mix_aux3_Plate.wav");
 
     SECTION ("empty or all-whitespace names fall back to the tag alone")
     {
-        REQUIRE (BounceEngine::namedStemOutputFile (base, "aux2", "").getFileName()
+        REQUIRE (BounceEngine::namedStemOutputFile (base, "aux2", "").filename().u8string()
                   == "mix_aux2.wav");
-        REQUIRE (BounceEngine::namedStemOutputFile (base, "bus4", "   ").getFileName()
+        REQUIRE (BounceEngine::namedStemOutputFile (base, "bus4", "   ").filename().u8string()
                   == "mix_bus4.wav");
     }
 }

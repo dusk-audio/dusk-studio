@@ -80,15 +80,16 @@ void fillTrack (Track& t, int k)
         t.pluginLegacyDescriptionXml = {};
     }
     t.pluginStateBase64 = text ("plugin-state");
-    t.nativeClapPath = text ("/clap/path");
-    t.nativeClapPluginId = text ("clap-id");
-    t.nativeClapStateBase64 = text ("clap-state");
-    t.nativeLv2Path = text ("/lv2/path");
-    t.nativeLv2PluginId = text ("lv2-id");
-    t.nativeLv2StateBase64 = text ("lv2-state");
-    t.nativeVst3Path = text ("/vst3/path");
-    t.nativeVst3PluginId = text ("vst3-id");
-    t.nativeVst3StateBase64 = text ("vst3-state");
+    const auto pluginSuffix = "-" + std::to_string (k);
+    t.nativeClapPath = "/clap/path" + pluginSuffix;
+    t.nativeClapPluginId = "clap-id" + pluginSuffix;
+    t.nativeClapStateBase64 = "clap-state" + pluginSuffix;
+    t.nativeLv2Path = "/lv2/path" + pluginSuffix;
+    t.nativeLv2PluginId = "lv2-id" + pluginSuffix;
+    t.nativeLv2StateBase64 = "lv2-state" + pluginSuffix;
+    t.nativeVst3Path = "/vst3/path" + pluginSuffix;
+    t.nativeVst3PluginId = "vst3-id" + pluginSuffix;
+    t.nativeVst3StateBase64 = "vst3-state" + pluginSuffix;
     t.nativeAuIdentifier = text ("au-id");
     t.nativeAuStateBase64 = text ("au-state");
     t.nativeMultisamplePath = text ("/sfz/path");

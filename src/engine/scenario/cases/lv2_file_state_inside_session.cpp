@@ -60,7 +60,7 @@ ScenarioResult runFileState (ScenarioContext& ctx)
             "a publish with the audio live wrote plug-in file state");
 
     engine.publishPluginStateForSave (true);
-    ctx.expect (session.track (kTrackIndex).nativeLv2StateBase64.isNotEmpty(),
+    ctx.expect (! session.track (kTrackIndex).nativeLv2StateBase64.empty(),
             "the plugin published no state");
 
     const auto stateDir = sessionDir / "state" / "lv2" / "track01";
@@ -199,8 +199,15 @@ ScenarioResult runPendingFileStateAfterSaveAs (ScenarioContext& ctx)
         ctx.note (error);
         return ctx.verdict();
     }
-    if (! ctx.expect (engine.publishPluginStateForSave (true) && SessionSerializer::save (session, sessionFile),
-                      "could not save the source state"))
+    if (! ctx.expect (engine.publishPluginStateForSave (true), "could not capture the source state"))
+        return ctx.verdict();
+    session.track (kTrackIndex).nativeLv2Path += '/';
+#if ! defined (_WIN32)
+    const auto relativeToHome = fixture.lexically_relative (dusk::fs::userHomeDir());
+    if (! relativeToHome.empty())
+        session.auxLane (0).nativeLv2Path[0] = "~/" + relativeToHome.u8string();
+#endif
+    if (! ctx.expect (SessionSerializer::save (session, sessionFile), "could not save the source state"))
         return ctx.verdict();
     const auto sourceLv2 = original / "state" / "lv2";
     if (! ctx.expect (dusk::fs::loadFileAsString (sourceLv2 / "track01/cur/payload.txt") == kPayload
@@ -226,7 +233,6 @@ ScenarioResult runPendingFileStateAfterSaveAs (ScenarioContext& ctx)
     fs::rename (original / "state", destination / "state", errorCode);
     if (! ctx.expect (! errorCode, "could not relocate the state to the new session folder"))
         return ctx.verdict();
-    applySessionDirectory (session, destination);
     engine.setLv2StateSessionDirectory (destination);
     engine.prepareForSelfTest (sampleRate, blockSize);
 

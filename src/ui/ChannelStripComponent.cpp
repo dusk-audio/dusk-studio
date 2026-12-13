@@ -9,6 +9,7 @@
 #include "EmbeddedModal.h"
 #include "PluginPickerHelpers.h"
 #include "../foundation/DesktopLaunch.h"
+#include "../foundation/Fs.h"
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
   #include "ClapPluginEditorComponent.h"   // Linux-only native CLAP editor
 #endif
@@ -622,9 +623,8 @@ void ChannelStripComponent::refreshPluginSlotButton()
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     if (engine.getChannelStrip (trackIndex).isNativeClapLoaded())
     {
-        const auto nm = juce::File (engine.getChannelStrip (trackIndex)
-                                      .getNativeClapSlot().getPath())
-                          .getFileNameWithoutExtension();
+        const auto nm = hosting::nativePluginName (
+            engine.getChannelStrip (trackIndex).getNativeClapSlot().getPath());
         const bool offline = engine.getChannelStrip (trackIndex).nativeClapReloadFailed();
         const auto label = nativeLabel (nm, offline);
         if (label == lastSlotName) return;
@@ -636,9 +636,8 @@ void ChannelStripComponent::refreshPluginSlotButton()
     if (engine.getChannelStrip (trackIndex).isNativeLv2Loaded())
     {
         // Bundle directory name minus the ".lv2" suffix.
-        const auto nm = juce::File (engine.getChannelStrip (trackIndex)
-                                      .getNativeLv2Slot().getPath())
-                          .getFileNameWithoutExtension();
+        const auto nm = hosting::nativePluginName (
+            engine.getChannelStrip (trackIndex).getNativeLv2Slot().getPath());
         const bool offline = engine.getChannelStrip (trackIndex).nativeLv2ReloadFailed();
         const auto label = nativeLabel (nm, offline);
         if (label == lastSlotName) return;
@@ -649,9 +648,8 @@ void ChannelStripComponent::refreshPluginSlotButton()
 #if DUSKSTUDIO_HAS_NATIVE_VST3
     if (engine.getChannelStrip (trackIndex).isNativeVst3Loaded())
     {
-        const auto nm = juce::File (engine.getChannelStrip (trackIndex)
-                                      .getNativeVst3Slot().getPath())
-                          .getFileNameWithoutExtension();
+        const auto nm = hosting::nativePluginName (
+            engine.getChannelStrip (trackIndex).getNativeVst3Slot().getPath());
         const bool offline = engine.getChannelStrip (trackIndex).nativeVst3ReloadFailed();
         const auto label = nativeLabel (nm, offline);
         if (label == lastSlotName) return;
@@ -662,9 +660,8 @@ void ChannelStripComponent::refreshPluginSlotButton()
 #if DUSKSTUDIO_HAS_NATIVE_AU
     if (engine.getChannelStrip (trackIndex).isNativeAuLoaded())
     {
-        auto nm = juce::String::fromUTF8 (engine.getChannelStrip (trackIndex)
-                                              .getNativeAuSlot().displayName().c_str());
-        if (nm.isEmpty()) nm = "Audio Unit";
+        auto nm = engine.getChannelStrip (trackIndex).getNativeAuSlot().displayName();
+        if (nm.empty()) nm = "Audio Unit";
         const bool offline = engine.getChannelStrip (trackIndex).nativeAuReloadFailed();
         const auto label = nativeLabel (nm, offline);
         if (label == lastSlotName) return;
@@ -675,17 +672,15 @@ void ChannelStripComponent::refreshPluginSlotButton()
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     if (engine.getChannelStrip (trackIndex).isNativeMultisampleLoaded())
     {
-        const auto nm = juce::File (juce::String::fromUTF8 (
-                            engine.getChannelStrip (trackIndex)
-                                  .getNativeMultisampleSlot().getLoadedSoundfontPath().c_str()))
-                          .getFileNameWithoutExtension();
+        const auto nm = hosting::nativePluginName (
+            engine.getChannelStrip (trackIndex).getNativeMultisampleSlot().getLoadedSoundfontPath());
         // Clearing the soundfont in the editor leaves the rung loaded but empty -
         // show the generic label rather than a bare arrow. Handled in-branch so a
         // loaded multisample never reaches the JUCE-slot bookkeeping below, which
         // describes an insert this strip isn't running.
         const bool offline = engine.getChannelStrip (trackIndex)
                                    .nativeMultisampleReloadFailed();
-        const auto label = nm.isNotEmpty() ? nativeLabel (nm, offline)
+        const auto label = ! nm.empty() ? nativeLabel (nm, offline)
                                            : juce::String ("Insert");
         if (label == lastSlotName) return;
         lastSlotName = label;
@@ -711,15 +706,15 @@ void ChannelStripComponent::refreshPluginSlotButton()
         juce::String name ("native plug-in");
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
         if (engine.getChannelStrip (trackIndex).nativeClapReloadFailed())
-            name = juce::File (track.nativeClapPath).getFileNameWithoutExtension();
+            name = hosting::nativePluginName (dusk::fs::resolveSessionPluginPath (track.nativeClapPath).u8string());
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
         if (engine.getChannelStrip (trackIndex).nativeLv2ReloadFailed())
-            name = juce::File (track.nativeLv2Path).getFileNameWithoutExtension();
+            name = hosting::nativePluginName (track.nativeLv2Path);
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
         if (engine.getChannelStrip (trackIndex).nativeVst3ReloadFailed())
-            name = juce::File (track.nativeVst3Path).getFileNameWithoutExtension();
+            name = hosting::nativePluginName (dusk::fs::resolveSessionPluginPath (track.nativeVst3Path).u8string());
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
         if (engine.getChannelStrip (trackIndex).nativeAuReloadFailed())
@@ -1590,7 +1585,7 @@ bool ChannelStripComponent::loadNativeClapForChannel (const juce::File& clapFile
 
     if (strip.getNativeClapSlot().isLoadedInstrument())
         instrumentLoaded();
-    track.nativeClapPath     = clapFile.getFullPathName();
+    track.nativeClapPath     = strip.getNativeClapSlot().getPath();
     track.nativeClapPluginId = strip.getNativeClapSlot().getPluginId();
     // Fresh bundle: don't reuse the previous plugin's state blob. The next save
     // re-captures this plugin's real state.
@@ -1670,7 +1665,7 @@ bool ChannelStripComponent::loadNativeLv2ForChannel (const juce::File& bundleDir
 
     if (strip.getNativeLv2Slot().isLoadedInstrument())
         instrumentLoaded();
-    track.nativeLv2Path     = bundleDir.getFullPathName();
+    track.nativeLv2Path     = strip.getNativeLv2Slot().getPath();
     track.nativeLv2PluginId = strip.getNativeLv2Slot().getPluginId();
     track.nativeLv2StateBase64 = {};
     track.nativeClapPath = {};
@@ -1747,7 +1742,7 @@ bool ChannelStripComponent::loadNativeVst3ForChannel (const juce::File& vst3File
 
     if (strip.getNativeVst3Slot().isLoadedInstrument())
         instrumentLoaded();
-    track.nativeVst3Path     = vst3File.getFullPathName();
+    track.nativeVst3Path     = strip.getNativeVst3Slot().getPath();
     track.nativeVst3PluginId = strip.getNativeVst3Slot().getPluginId();
     track.nativeVst3StateBase64 = {};
     track.nativeClapPath = {};

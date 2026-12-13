@@ -107,7 +107,7 @@ std::optional<ScenarioResult> saveCapturesQueuedEdits (ScenarioContext& ctx)
 
     if (! ctx.expect (engine.publishPluginStateForSave (true), "the Save capture failed"))
         return ctx.verdict();
-    const auto track = savedValues (ctx.session().track (kTrack).nativeClapStateBase64.toStdString());
+    const auto track = savedValues (ctx.session().track (kTrack).nativeClapStateBase64);
     const auto aux = savedValues (
         ctx.session().auxLane (kAuxLane).nativeClapStateBase64[(std::size_t) kAuxSlot].toStdString());
     if (ctx.expect (track.has_value(), "the track's saved state is not the fixture's"))

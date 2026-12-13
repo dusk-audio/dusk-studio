@@ -85,6 +85,12 @@ bool openedSince (const TargetSnapshot& before, const std::filesystem::path& pat
     return ! before.existed || now.size != before.size || now.modified != before.modified;
 }
 
+void removeBounceFile (const std::filesystem::path& path)
+{
+    std::error_code ignored;
+    std::filesystem::remove (path, ignored);
+}
+
 std::error_code replacementAccess (const std::filesystem::path& path)
 {
     std::error_code error;
@@ -356,7 +362,7 @@ bool BounceEngine::processOfflineBlock (
         if (engine.getStage() == AudioEngine::Stage::Mastering
             && ! engine.getMasteringPlayer().primeOfflineBlock (numSamples))
         {
-            const decltype(lastErrorLock)::ScopedLockType lock (lastErrorLock);
+            const std::lock_guard<std::mutex> lock (lastErrorLock);
             lastError = "Cannot read the mastering source for offline export";
             return false;
         }
@@ -383,7 +389,7 @@ bool BounceEngine::processOfflineBlock (
             std::fprintf (stderr, "[Dusk Studio/BounceEngine] %s\n",
                           diagnostic.c_str());
             {
-                const juce::ScopedLock lock (lastErrorLock);
+                const std::lock_guard<std::mutex> lock (lastErrorLock);
                 lastError = diagnostic;
             }
             return false;
@@ -392,15 +398,6 @@ bool BounceEngine::processOfflineBlock (
         juce::Thread::sleep (1);
     }
     return false;
-}
-
-static std::filesystem::path bounceOutputPath (const juce::File& outFile)
-{
-#if defined (_WIN32)
-    return std::filesystem::path (outFile.getFullPathName().toWideCharPointer());
-#else
-    return std::filesystem::u8path (outFile.getFullPathName().toStdString());
-#endif
 }
 
 std::unique_ptr<dusk::audio::IFileWriteSink>
@@ -516,15 +513,22 @@ std::int64_t BounceEngine::computeBounceLength (double sampleRate, double tail) 
     return maxRegionEnd + (std::int64_t) (sampleRate * tail);
 }
 
-bool BounceEngine::start (const juce::File& outFile, double sr, int bs, double tail,
-                            Mode mode, Format format, int mp3BitrateKbps,
-                            int wavBitDepth, bool realtimeCapture)
+bool BounceEngine::start (const std::filesystem::path& outFile, double sr, int bs, double tail,
+                          Mode mode, Format format, int mp3BitrateKbps, int wavBitDepth,
+                          bool realtimeCapture)
 {
     if (mode == Mode::MasteringChain)
-        return startMasterExport (bounceOutputPath (outFile), sr, bs, tail, format, mp3BitrateKbps, wavBitDepth);
+        return startMasterExport (outFile, sr, bs, tail, format, mp3BitrateKbps, wavBitDepth);
     if (! prepareRender (sr, bs, tail, mode, format, mp3BitrateKbps, wavBitDepth, realtimeCapture))
         return false;
-    outputFile = outFile;
+    std::error_code error;
+    auto path = outFile.is_absolute() ? outFile : dusk::fs::absolutePathForInspection (outFile, error);
+    if (error)
+    {
+        setStartError ("Could not resolve the bounce destination");
+        return false;
+    }
+    outputFile = std::move (path);
     if (mode == Mode::Stems)
     {
         stemTargets = collectStemTargets (session, outputFile);
@@ -555,7 +559,7 @@ bool BounceEngine::startMasterExport (const std::filesystem::path& outFile, doub
 
 void BounceEngine::setStartError (const char* message)
 {
-    const juce::ScopedLock lock (lastErrorLock);
+    const std::lock_guard<std::mutex> lock (lastErrorLock);
     lastError = message;
 }
 
@@ -676,7 +680,7 @@ void BounceEngine::run()
         rendering.store (false, std::memory_order_release);
         std::string errSnapshot;
         {
-            const juce::ScopedLock lock (lastErrorLock);
+            const std::lock_guard<std::mutex> lock (lastErrorLock);
             errSnapshot = lastError;
         }
         if (onFinished) onFinished (ok, errSnapshot);
@@ -689,7 +693,7 @@ void BounceEngine::run()
         rendering.store (false, std::memory_order_release);
         std::string errSnapshot;
         {
-            const juce::ScopedLock lock (lastErrorLock);
+            const std::lock_guard<std::mutex> lock (lastErrorLock);
             errSnapshot = lastError;
         }
         if (onFinished) onFinished (ok, errSnapshot);
@@ -704,7 +708,7 @@ void BounceEngine::run()
         rendering.store (false, std::memory_order_release);
         std::string errSnapshot;
         {
-            const juce::ScopedLock lock (lastErrorLock);
+            const std::lock_guard<std::mutex> lock (lastErrorLock);
             errSnapshot = lastError;
         }
         if (onFinished) onFinished (ok, errSnapshot);
@@ -718,12 +722,12 @@ void BounceEngine::run()
     const bool exportingMaster = renderMode == Mode::MasteringChain;
     StagedMasterExport staged;
     auto writer = exportingMaster ? makeStagedMasterWriter (masterExportPath, writerErr, staged)
-                                  : makeWriter (bounceOutputPath (outputFile), writerErr);
+                                  : makeWriter (outputFile, writerErr);
     if (writer == nullptr)
     {
         staged.discard();
         {
-            const juce::ScopedLock lock (lastErrorLock);
+            const std::lock_guard<std::mutex> lock (lastErrorLock);
             lastError = writerErr;
         }
         rendering.store (false, std::memory_order_release);
@@ -749,7 +753,7 @@ void BounceEngine::run()
         // is still live-attached and unprepared for offline - touch no engine
         // state. Drop the partial file and bail.
         writer.reset();
-        if (! exportingMaster) outputFile.deleteFile();
+        if (! exportingMaster) removeBounceFile (outputFile);
         staged.discard();
         rendering.store (false, std::memory_order_release);
         return;
@@ -869,7 +873,7 @@ void BounceEngine::run()
                     interleaved[(size_t) i * kNumChannels + (size_t) c] = offPtrs[(size_t) c][i];
             if (! writer->writeInterleaved (interleaved.data(), writeCount))
             {
-                const juce::ScopedLock lock (lastErrorLock);
+                const std::lock_guard<std::mutex> lock (lastErrorLock);
                 lastError = "Writer failed mid-render at " + std::to_string (written) + " samples";
                 succeeded = false;
                 break;
@@ -912,11 +916,11 @@ void BounceEngine::run()
     if (! finalError.empty())
     {
         succeeded = false;
-        const juce::ScopedLock lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
         lastError = std::move (finalError);
     }
     if (! succeeded && ! exportingMaster)
-        outputFile.deleteFile();
+        removeBounceFile (outputFile);
     staged.discard();
 
     // Restore engine state. Each mode reverses what it set up above;
@@ -955,13 +959,13 @@ void BounceEngine::run()
     rendering.store (false, std::memory_order_release);
     std::string errSnapshot;
     {
-        const juce::ScopedLock lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
         errSnapshot = lastError;
     }
     if (onFinished) onFinished (succeeded, errSnapshot);
 }
 
-void BounceEngine::armStemTap (const StemTarget& target, float* l, float* r)
+void BounceEngine::armStemTap (const StemDestination& target, float* l, float* r)
 {
     switch (target.kind)
     {
@@ -1038,11 +1042,11 @@ bool BounceEngine::runStemsMode()
     for (const auto& tgt : targets)
     {
         std::string writerErr;
-        auto writer = makeWriter (bounceOutputPath (tgt.file), writerErr);
+        auto writer = makeWriter (tgt.file, writerErr);
         if (writer == nullptr)
         {
             {
-                const juce::ScopedLock lock (lastErrorLock);
+                const std::lock_guard<std::mutex> lock (lastErrorLock);
                 lastError = writerErr;
             }
             succeeded = false;
@@ -1139,10 +1143,10 @@ bool BounceEngine::runStemsMode()
                     }
                     if (! writers[(size_t) i]->writeInterleaved (interleaved.data(), writeCount))
                     {
-                        const juce::ScopedLock lock (lastErrorLock);
+                        const std::lock_guard<std::mutex> lock (lastErrorLock);
                         lastError = "Writer failed mid-stem at "
                                     + std::to_string (writtenFor[(size_t) i]) + " samples in "
-                                    + targets[(size_t) i].file.getFileName().toStdString();
+                                    + targets[(size_t) i].file.filename().u8string();
                         succeeded = false;
                         break;
                     }
@@ -1168,8 +1172,8 @@ bool BounceEngine::runStemsMode()
         if (! writers[i]->flush() && succeeded)
         {
             succeeded = false;
-            const decltype(lastErrorLock)::ScopedLockType lock (lastErrorLock);
-            lastError = "Writer flush failed in " + targets[i].file.getFileName().toStdString();
+            const std::lock_guard<std::mutex> lock (lastErrorLock);
+            lastError = "Writer flush failed in " + targets[i].file.filename().u8string();
         }
     writers.clear();  // flush + close before any delete below
 
@@ -1182,7 +1186,7 @@ bool BounceEngine::runStemsMode()
         // the files this run opened: makeWriter already dealt with a target
         // it failed to open, and the targets after that were never touched.
         for (size_t i = 0; i < writersOpened; ++i)
-            targets[i].file.deleteFile();
+            removeBounceFile (targets[i].file);
     }
 
     // Restore everything - transport, stage, device callback.
@@ -1201,7 +1205,7 @@ bool BounceEngine::runStemsMode()
 
     if (cancelRequested.load (std::memory_order_relaxed))
     {
-        const juce::ScopedLock lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
         lastError = kCancelledError;
         succeeded = false;
     }
@@ -1215,7 +1219,7 @@ bool BounceEngine::runRealtimeMode()
     // ThreadedFileWriters (see AudioEngine::RtBounceSink); this worker only
     // orchestrates transport state and polls progress. Hardware inserts run
     // their external loop for real - the whole point of this mode.
-    std::vector<StemTarget> files;
+    std::vector<StemDestination> files;
     if (renderMode == Mode::Stems)
         files = stemTargets;
     else
@@ -1245,11 +1249,11 @@ bool BounceEngine::runRealtimeMode()
     for (const auto& f : files)
     {
         std::string writerErr;
-        auto writer = makeWriter (bounceOutputPath (f.file), writerErr);
+        auto writer = makeWriter (f.file, writerErr);
         if (writer == nullptr)
         {
             {
-                const juce::ScopedLock lock (lastErrorLock);
+                const std::lock_guard<std::mutex> lock (lastErrorLock);
                 lastError = writerErr;
             }
             succeeded = false;
@@ -1313,7 +1317,7 @@ bool BounceEngine::runRealtimeMode()
         {
             engine.disarmRealtimeBounce();
             {
-                const juce::ScopedLock lock (lastErrorLock);
+                const std::lock_guard<std::mutex> lock (lastErrorLock);
                 lastError = "Transport started before the realtime bounce could begin";
             }
             succeeded = false;
@@ -1339,7 +1343,7 @@ bool BounceEngine::runRealtimeMode()
                 }
                 if (anyWriteFailed)
                 {
-                    const juce::ScopedLock lock (lastErrorLock);
+                    const std::lock_guard<std::mutex> lock (lastErrorLock);
                     lastError = "Realtime bounce overran the disk writer (disk too slow)";
                     succeeded = false;
                     break;
@@ -1348,7 +1352,7 @@ bool BounceEngine::runRealtimeMode()
                 {
                     // A re-prepare (device change, buffer renegotiation)
                     // invalidated the armed scratches; the engine disarmed.
-                    const juce::ScopedLock lock (lastErrorLock);
+                    const std::lock_guard<std::mutex> lock (lastErrorLock);
                     lastError = "Audio device changed during the realtime bounce";
                     succeeded = false;
                     break;
@@ -1368,7 +1372,7 @@ bool BounceEngine::runRealtimeMode()
                 }
                 else if (nowMs - lastProgressMs > 5000)
                 {
-                    const juce::ScopedLock lock (lastErrorLock);
+                    const std::lock_guard<std::mutex> lock (lastErrorLock);
                     lastError = transport.isPlaying()
                                   ? "Realtime bounce stalled (no audio callbacks)"
                                   : "Transport stopped during the realtime bounce";
@@ -1405,7 +1409,7 @@ bool BounceEngine::runRealtimeMode()
         if (! w->isValid() && succeeded)
         {
             succeeded = false;
-            const decltype(lastErrorLock)::ScopedLockType lock (lastErrorLock);
+            const std::lock_guard<std::mutex> lock (lastErrorLock);
             lastError = "Realtime bounce writer failed while finalizing";
         }
     }
@@ -1420,14 +1424,14 @@ bool BounceEngine::runRealtimeMode()
     if (cancelRequested.load (std::memory_order_relaxed))
     {
         succeeded = false;
-        const juce::ScopedLock lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
         lastError = kCancelledError;
     }
     if (! succeeded)
     {
         // Only the files this run opened, as in runStemsMode.
         for (size_t i = 0; i < writersOpened; ++i)
-            files[i].file.deleteFile();
+            removeBounceFile (files[i].file);
     }
 
     return succeeded;
@@ -1440,7 +1444,7 @@ bool BounceEngine::startFreeze (int trackIndex, const std::filesystem::path& out
         return false;
 
     {
-        const juce::ScopedLock lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
        #if DUSKSTUDIO_HAS_MULTISAMPLE
         if (engine.hasPendingMultisampleLoads())
         {
@@ -1472,7 +1476,7 @@ bool BounceEngine::startFreeze (int trackIndex, const std::filesystem::path& out
     {
         releaseAssetRenderPause();
         rendering.store (false, std::memory_order_release);
-        const juce::ScopedLock lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
         lastError = "Could not start the freeze render thread";
         return false;
     }
@@ -1485,13 +1489,13 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
     // Clear any stale error from a prior render at the API boundary: a direct
     // synchronous call (test harness) doesn't go through startFreeze (which clears
     // it), so getLastError() must reflect THIS render's outcome, not the last one.
-    { const juce::ScopedLock lock (lastErrorLock); lastError.clear(); }
+    { const std::lock_guard<std::mutex> lock (lastErrorLock); lastError.clear(); }
 
     // Caller (startFreeze / run, or a direct synchronous test) owns the
     // rendering + cancelRequested flags; this method only does the render.
     if (trackIndex < 0 || trackIndex >= Session::kNumTracks || lenSamples <= 0)
     {
-        const juce::ScopedLock lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
         lastError = "Invalid freeze render request";
         return false;
     }
@@ -1506,7 +1510,7 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
     auto writer = makeWriter (outFile, writerErr);
     if (writer == nullptr)
     {
-        const juce::ScopedLock lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
         lastError = writerErr;
         return false;
     }
@@ -1634,7 +1638,7 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
             }
             if (! writer->writeInterleaved (interleaved.data(), writeCount))
             {
-                const juce::ScopedLock lock (lastErrorLock);
+                const std::lock_guard<std::mutex> lock (lastErrorLock);
                 lastError = "Writer failed mid-freeze at " + std::to_string (written) + " samples";
                 ok = false;
                 break;
@@ -1655,7 +1659,7 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
     if (! writer->flush() && ok)
     {
         ok = false;
-        const decltype(lastErrorLock)::ScopedLockType lock (lastErrorLock);
+        const std::lock_guard<std::mutex> lock (lastErrorLock);
         lastError = "Writer flush failed during freeze";
     }
     writer.reset();   // flush + close before any deleteFile
@@ -1681,7 +1685,7 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
         std::filesystem::remove (outFile, ignored);
         if (cancelRequested.load (std::memory_order_relaxed))
         {
-            const juce::ScopedLock lock (lastErrorLock);
+            const std::lock_guard<std::mutex> lock (lastErrorLock);
             lastError = kCancelledError;
         }
         return false;

@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "Text.h"
@@ -345,6 +346,51 @@ inline std::filesystem::path userHomeDir()
         return std::filesystem::path (pw->pw_dir);
     return {};
 #endif
+}
+
+inline std::filesystem::path resolveSessionPluginPath (const std::string& savedPath)
+{
+    auto path = std::filesystem::u8path (savedPath);
+   #if ! defined(_WIN32)
+    if (! savedPath.empty() && savedPath.front() == '~')
+    {
+        const auto slash = savedPath.find ('/');
+        const auto user = savedPath.substr (1, slash == std::string::npos ? slash : slash - 1);
+        std::filesystem::path home;
+        if (user.empty())
+            home = userHomeDir();
+        else
+        {
+            const long bufferHint = ::sysconf (_SC_GETPW_R_SIZE_MAX);
+            std::vector<char> buffer (bufferHint > 0 ? static_cast<std::size_t> (bufferHint) : 1024);
+            struct passwd account {};
+            struct passwd* result = nullptr;
+            int lookupError = 0;
+            while ((lookupError = ::getpwnam_r (user.c_str(), &account, buffer.data(), buffer.size(), &result))
+                       == ERANGE && buffer.size() <= buffer.max_size() / 2)
+                buffer.resize (buffer.size() * 2);
+            if (lookupError == 0 && result != nullptr && result->pw_dir != nullptr)
+                home = result->pw_dir;
+        }
+        if (! home.empty())
+        {
+            const auto suffix = savedPath.find_first_not_of ('/', slash);
+            path = suffix == std::string::npos ? home : home / std::filesystem::u8path (savedPath.substr (suffix));
+        }
+    }
+   #endif
+    if (path.is_relative())
+    {
+        std::error_code error;
+        auto absolute = absolutePathForInspection (path, error);
+        if (error) return path;
+        path = std::move (absolute);
+    }
+    path = path.lexically_normal();
+    path.make_preferred();
+    if (path.has_relative_path() && ! path.has_filename())
+        path = path.parent_path();
+    return path;
 }
 
 #if ! defined(_WIN32) && ! defined(__APPLE__)

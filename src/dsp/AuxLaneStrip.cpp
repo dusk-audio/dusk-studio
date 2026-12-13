@@ -83,20 +83,16 @@ void AuxLaneStrip::prepare (double sampleRate, int blockSize)
             if (! reason.empty() && ! wasFailed)
                 nativeRestoreFailures.push_back ({ "LV2", pluginName, reason, s });
         }
-        else if (pendingLv2Path[(size_t) s].isNotEmpty())
+        else if (! pendingLv2Path[(size_t) s].empty())
         {
             if (! isNativeClapLoaded (s))   // both pendings set (corrupt session): CLAP wins
             {
-                const juce::File p (pendingLv2Path[(size_t) s]);
-                const auto pluginName = hosting::nativePluginName (
-                    p.getFullPathName().toStdString(),
-                    pendingLv2PluginId[(size_t) s].toStdString());
+                const auto& path = pendingLv2Path[(size_t) s];
+                const auto& pluginId = pendingLv2PluginId[(size_t) s];
+                const auto pluginName = hosting::nativePluginName (path.u8string(), pluginId);
                 const bool stateWasSupplied = ! pendingLv2State[(size_t) s].empty();
                 std::string err;
-                const bool loaded = nls.load (
-                    std::filesystem::u8path (p.getFullPathName().toStdString()),
-                    preparedSampleRate, preparedBlockSize, err,
-                    pendingLv2PluginId[(size_t) s].toStdString());
+                const bool loaded = nls.load (path, preparedSampleRate, preparedBlockSize, err, pluginId);
                 bool stateAccepted = ! stateWasSupplied;
                 if (loaded && stateWasSupplied)
                 {
@@ -337,7 +333,14 @@ void AuxLaneStrip::setPendingNativeClap (int slotIdx, const juce::File& path,
 
 #if DUSKSTUDIO_HAS_NATIVE_LV2
 bool AuxLaneStrip::loadNativeLv2 (int slotIdx, const juce::File& path, std::string& errorOut,
-                                  const juce::String& pluginId)
+                                 const juce::String& pluginId)
+{
+    return loadNativeLv2 (slotIdx, std::filesystem::u8path (path.getFullPathName().toStdString()),
+                         errorOut, pluginId.toStdString());
+}
+
+bool AuxLaneStrip::loadNativeLv2 (int slotIdx, const std::filesystem::path& path, std::string& errorOut,
+                                 const std::string& pluginId)
 {
     jassert (slotIdx >= 0 && slotIdx < kMaxPlugins);
     if (preparedSampleRate <= 0.0 || preparedBlockSize <= 0)
@@ -348,8 +351,8 @@ bool AuxLaneStrip::loadNativeLv2 (int slotIdx, const juce::File& path, std::stri
     unloadNativeAu (slotIdx);
     unloadBuiltin (slotIdx);
     slots[(size_t) slotIdx].unload();
-    const bool ok = nativeLv2Slots[(size_t) slotIdx].load (std::filesystem::u8path (path.getFullPathName().toStdString()),
-                                                           preparedSampleRate, preparedBlockSize, errorOut, pluginId.toStdString());
+    const bool ok = nativeLv2Slots[(size_t) slotIdx].load (
+        path, preparedSampleRate, preparedBlockSize, errorOut, pluginId);
     lv2ReloadFailed[(size_t) slotIdx].store (false, std::memory_order_relaxed);
     return ok;
 }
@@ -364,16 +367,15 @@ void AuxLaneStrip::unloadNativeLv2 (int slotIdx) noexcept
     pendingLv2State[(size_t) slotIdx].clear();
 }
 
-void AuxLaneStrip::setPendingNativeLv2 (int slotIdx, const juce::File& path,
-                                         std::vector<uint8_t> state,
-                                         const juce::String& pluginId,
-                                         const std::filesystem::path& stateDir) noexcept
+void AuxLaneStrip::setPendingNativeLv2 (int slotIdx, std::filesystem::path path,
+                                       std::vector<uint8_t> state, std::string pluginId,
+                                       std::filesystem::path stateDir) noexcept
 {
     jassert (slotIdx >= 0 && slotIdx < kMaxPlugins);
-    pendingLv2Path[(size_t) slotIdx]     = path.getFullPathName();
-    pendingLv2PluginId[(size_t) slotIdx] = pluginId;
+    pendingLv2Path[(size_t) slotIdx]     = std::move (path);
+    pendingLv2PluginId[(size_t) slotIdx] = std::move (pluginId);
     pendingLv2State[(size_t) slotIdx]    = std::move (state);
-    pendingLv2StateDir[(size_t) slotIdx] = stateDir;
+    pendingLv2StateDir[(size_t) slotIdx] = std::move (stateDir);
 }
 #endif
 

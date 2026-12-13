@@ -225,7 +225,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
        #if DUSKSTUDIO_HAS_NATIVE_CLAP
         const ProcessGate gate (owner.engine);
         return owner.engine.getChannelStrip (index)
-            .loadNativeClap (hostFile (file), errorOut, juce::String (pluginId.c_str()));
+            .loadNativeClap (file, errorOut, pluginId);
        #else
         (void) file; (void) pluginId;
         errorOut = "built without native CLAP hosting";
@@ -253,7 +253,7 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
        #if DUSKSTUDIO_HAS_NATIVE_VST3
         const ProcessGate gate (owner.engine);
         return owner.engine.getChannelStrip (index)
-            .loadNativeVst3 (hostFile (file), errorOut, juce::String (pluginId.c_str()));
+            .loadNativeVst3 (file, errorOut, pluginId);
        #else
         (void) file; (void) pluginId;
         errorOut = "built without native VST3 hosting";

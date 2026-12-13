@@ -19,7 +19,6 @@
 #include <optional>
 #include <string>
 #include <thread>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -406,15 +405,14 @@ ScenarioResult noDeviceExplainsPendingSoundfontRender (ScenarioContext& ctx)
     ctx.expect (engine.hasPendingMultisampleLoads() && engine.multisampleLoadsAwaitDevice(),
                 "the restored instrument did not wait for a device");
 
-    using SessionFile = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
-    const SessionFile output ((ctx.tempDir() / "render.wav").u8string().c_str());
+    const auto output = ctx.tempDir() / "render.wav";
     const std::string expected = "Soundfonts cannot finish loading with no audio device open. "
                                  "Open Settings \xE2\x86\x92 Audio and select a device, then render again.";
     BounceEngine bounce (engine, ctx.session());
     ctx.expect (! bounce.start (output, ScenarioContext::kSampleRate, 256),
                 "a mix render started with no device to load its instrument");
     ctx.expect (bounce.getLastError() == expected, "the mix refusal did not ask for a device: " + bounce.getLastError());
-    ctx.expect (! bounce.startFreeze (kTrack, ctx.tempDir() / "render.wav", 48000, ScenarioContext::kSampleRate, 256),
+    ctx.expect (! bounce.startFreeze (kTrack, output, 48000, ScenarioContext::kSampleRate, 256),
                 "a freeze started with no device to load its instrument");
     ctx.expect (bounce.getLastError() == expected, "the freeze refusal did not ask for a device: " + bounce.getLastError());
     return ctx.verdict();

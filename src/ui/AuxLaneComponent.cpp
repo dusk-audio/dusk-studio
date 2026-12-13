@@ -573,11 +573,18 @@ void AuxLaneComponent::refreshSlotControls (int i)
 {
     auto& slotRef = strip.getPluginSlot (i);
     auto& ui      = slots[(size_t) i];
-    auto nativeLabel = [] (const juce::String& name, bool offline)
+    auto nativeLabel = [] (const std::string& name, bool offline)
     {
         return offline
-            ? juce::String (std::string ("\xe2\x9a\xa0 ") + name.toStdString() + " (offline)")
+            ? std::string ("\xe2\x9a\xa0 ") + name + " (offline)"
             : name;
+    };
+    const auto setSlotLabel = [&ui] (const std::string& label)
+    {
+        if (label == ui.displayedName) return false;
+        ui.displayedName = label;
+        ui.openOrAddButton.setButtonText (label);
+        return true;
     };
     auto setNativeTooltip = [this, &ui, i] (bool offline)
     {
@@ -614,11 +621,7 @@ void AuxLaneComponent::refreshSlotControls (int i)
         else
             label = "HW: out " + (out.empty() ? std::string ("-") : out)
                   + " / in "   + (in.empty()  ? std::string ("-") : in);
-        if (label != ui.displayedName.toStdString())
-        {
-            ui.displayedName = label;
-            ui.openOrAddButton.setButtonText (label);
-        }
+        setSlotLabel (label);
         ui.bypassButton.setVisible (true);
         ui.bypassButton.setToggleState (false, juce::dontSendNotification);
         ui.removeButton.setVisible (true);
@@ -631,17 +634,11 @@ void AuxLaneComponent::refreshSlotControls (int i)
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
     if (strip.isNativeClapLoaded (i))
     {
-        const auto name = juce::File (strip.getNativeClapSlot (i).getPath())
-                              .getFileNameWithoutExtension();
+        const auto name = hosting::nativePluginName (strip.getNativeClapSlot (i).getPath());
         const bool offline = strip.nativeClapReloadFailed (i);
         const auto label = nativeLabel (name, offline);
         setNativeTooltip (offline);
-        if (label != ui.displayedName)
-        {
-            ui.displayedName = label;
-            ui.openOrAddButton.setButtonText (label);
-            resized();   // lay out the header strip (name + BYP + X)
-        }
+        if (setSlotLabel (label)) resized();
         ui.bypassButton.setVisible (true);
         ui.bypassButton.setToggleState (strip.getNativeClapSlot (i).isBypassed(),
                                         juce::dontSendNotification);
@@ -652,17 +649,11 @@ void AuxLaneComponent::refreshSlotControls (int i)
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     if (strip.isNativeLv2Loaded (i))
     {
-        const auto name = juce::File (strip.getNativeLv2Slot (i).getPath())
-                              .getFileNameWithoutExtension();
+        const auto name = hosting::nativePluginName (strip.getNativeLv2Slot (i).getPath());
         const bool offline = strip.nativeLv2ReloadFailed (i);
         const auto label = nativeLabel (name, offline);
         setNativeTooltip (offline);
-        if (label != ui.displayedName)
-        {
-            ui.displayedName = label;
-            ui.openOrAddButton.setButtonText (label);
-            resized();
-        }
+        if (setSlotLabel (label)) resized();
         ui.bypassButton.setVisible (true);
         ui.bypassButton.setToggleState (strip.getNativeLv2Slot (i).isBypassed(),
                                         juce::dontSendNotification);
@@ -673,17 +664,11 @@ void AuxLaneComponent::refreshSlotControls (int i)
 #if DUSKSTUDIO_HAS_NATIVE_VST3
     if (strip.isNativeVst3Loaded (i))
     {
-        const auto name = juce::File (strip.getNativeVst3Slot (i).getPath())
-                              .getFileNameWithoutExtension();
+        const auto name = hosting::nativePluginName (strip.getNativeVst3Slot (i).getPath());
         const bool offline = strip.nativeVst3ReloadFailed (i);
         const auto label = nativeLabel (name, offline);
         setNativeTooltip (offline);
-        if (label != ui.displayedName)
-        {
-            ui.displayedName = label;
-            ui.openOrAddButton.setButtonText (label);
-            resized();
-        }
+        if (setSlotLabel (label)) resized();
         ui.bypassButton.setVisible (true);
         ui.bypassButton.setToggleState (strip.getNativeVst3Slot (i).isBypassed(),
                                         juce::dontSendNotification);
@@ -694,17 +679,12 @@ void AuxLaneComponent::refreshSlotControls (int i)
 #if DUSKSTUDIO_HAS_NATIVE_AU
     if (strip.isNativeAuLoaded (i))
     {
-        auto name = juce::String::fromUTF8 (strip.getNativeAuSlot (i).displayName().c_str());
-        if (name.isEmpty()) name = "Audio Unit";
+        auto name = strip.getNativeAuSlot (i).displayName();
+        if (name.empty()) name = "Audio Unit";
         const bool offline = strip.nativeAuReloadFailed (i);
         const auto label = nativeLabel (name, offline);
         setNativeTooltip (offline);
-        if (label != ui.displayedName)
-        {
-            ui.displayedName = label;
-            ui.openOrAddButton.setButtonText (label);
-            resized();
-        }
+        if (setSlotLabel (label)) resized();
         ui.bypassButton.setVisible (true);
         ui.bypassButton.setToggleState (strip.getNativeAuSlot (i).isBypassed(),
                                         juce::dontSendNotification);
@@ -719,12 +699,7 @@ void AuxLaneComponent::refreshSlotControls (int i)
         const bool offline = strip.builtinReloadFailed (i);
         const auto label = nativeLabel (name, offline);
         setNativeTooltip (offline);
-        if (label != ui.displayedName)
-        {
-            ui.displayedName = label;
-            ui.openOrAddButton.setButtonText (label);
-            resized();
-        }
+        if (setSlotLabel (label)) resized();
         ui.bypassButton.setVisible (true);
         ui.bypassButton.setToggleState (strip.getBuiltinSlot (i).isBypassed(),
                                         juce::dontSendNotification);
@@ -736,37 +711,31 @@ void AuxLaneComponent::refreshSlotControls (int i)
     // visible as an offline row so the user can replace or remove it explicitly.
     if (strip.nativeInsertRestoreFailed (i))
     {
-        juce::String name ("native plug-in");
+        std::string name ("native plug-in");
 #if DUSKSTUDIO_HAS_NATIVE_CLAP
         if (strip.nativeClapReloadFailed (i))
             name = juce::File (lane.nativeClapPath[(size_t) i])
-                       .getFileNameWithoutExtension();
+                       .getFileNameWithoutExtension().toStdString();
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
         if (strip.nativeLv2ReloadFailed (i))
-            name = juce::File (lane.nativeLv2Path[(size_t) i])
-                       .getFileNameWithoutExtension();
+            name = hosting::nativePluginName (lane.nativeLv2Path[(size_t) i]);
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
         if (strip.nativeVst3ReloadFailed (i))
             name = juce::File (lane.nativeVst3Path[(size_t) i])
-                       .getFileNameWithoutExtension();
+                       .getFileNameWithoutExtension().toStdString();
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
         if (strip.nativeAuReloadFailed (i))
-            name = lane.nativeAuIdentifier[(size_t) i];
+            name = lane.nativeAuIdentifier[(size_t) i].toStdString();
 #endif
         if (strip.builtinReloadFailed (i))
             name = lane.builtinUnitId[(size_t) i];
-        if (name.isEmpty()) name = "native plug-in";
+        if (name.empty()) name = "native plug-in";
         const auto label = nativeLabel (name, true);
         setNativeTooltip (true);
-        if (label != ui.displayedName)
-        {
-            ui.displayedName = label;
-            ui.openOrAddButton.setButtonText (label);
-            resized();
-        }
+        if (setSlotLabel (label)) resized();
         ui.bypassButton.setVisible (false);
         ui.removeButton.setVisible (true);
         return;
@@ -775,17 +744,15 @@ void AuxLaneComponent::refreshSlotControls (int i)
     if (slotRef.isLoaded())
     {
         setNativeTooltip (false);
-        const auto name = slotRef.getLoadedName();
+        const auto name = slotRef.getLoadedName().toStdString();
         // The health labels go through displayedName rather than over the top
         // of it, so Re-enable puts the plain name back instead of leaving the
         // crashed text on a slot that is running again.
         const auto label = slotRef.wasCrashed()       ? "! " + name + " (crashed)"
                          : slotRef.wasAutoBypassed()  ? "! " + name + " (stalled)"
                                                       : name;
-        if (label != ui.displayedName)
+        if (setSlotLabel (label))
         {
-            ui.displayedName = label;
-            ui.openOrAddButton.setButtonText (label);
             // First-time-loaded trigger (mirrors the offline branch
             // below). If we transitioned offline -> loaded, the prior
             // resized() ran the offline layout which skips
@@ -803,14 +770,10 @@ void AuxLaneComponent::refreshSlotControls (int i)
         // Saved-session plugin missing on this host. Preserve the saved
         // name so the user knows what to reinstall; the slot's stashed
         // descXml + state base64 will round-trip on the next save.
-        const auto offline = slotRef.getOfflineName();
-        const auto label = juce::String (std::string ("\xe2\x9a\xa0 ")
-                                         + (offline.isNotEmpty() ? offline.toStdString() : "offline")
-                                         + " (offline)");
-        if (label != ui.displayedName)
+        const auto offline = slotRef.getOfflineName().toStdString();
+        const auto label = nativeLabel (offline.empty() ? "offline" : offline, true);
+        if (setSlotLabel (label))
         {
-            ui.displayedName = label;
-            ui.openOrAddButton.setButtonText (label);
             // First time we enter offline state for this slot - re-run
             // resized() so removeButton gets its header-strip bounds.
             // Without this the button is visible at the prior empty
@@ -1275,7 +1238,7 @@ void AuxLaneComponent::loadNativeLv2ForSlot (int slotIdx, const juce::File& bund
         lane.nativeAuStateBase64[(size_t) slotIdx].clear();
         return;
     }
-    lane.nativeLv2Path[(size_t) slotIdx]     = bundleDir.getFullPathName();
+    lane.nativeLv2Path[(size_t) slotIdx]     = strip.getNativeLv2Slot (slotIdx).getPath();
     lane.nativeLv2PluginId[(size_t) slotIdx] = strip.getNativeLv2Slot (slotIdx).getPluginId();
     lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
     lane.nativeClapPath[(size_t) slotIdx].clear();

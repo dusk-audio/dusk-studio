@@ -906,8 +906,8 @@ public:
 
     struct PluginLoadFailure
     {
-        juce::String location;
-        juce::String pluginName;
+        std::string location;
+        std::string pluginName;
         std::string format;
         std::string reason;
     };
