@@ -36,8 +36,6 @@ struct RenderProgressServices
     std::function<void()> cancel;
     std::function<void()> close;
     std::function<void()> copyPath;
-    // Points are design pixels from the dialog's top-left; empty text hides it.
-    std::function<void (const std::string& text, float x, float y)> tooltip;
 };
 
 // A render's progress: its title, where it writes, a warning when there is one, the

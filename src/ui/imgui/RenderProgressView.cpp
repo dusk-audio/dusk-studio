@@ -219,13 +219,15 @@ void RenderProgressView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
         hoverTip = tip;
         hoverSince = ImGui::GetTime();
     }
-    const auto showTip = ! hoverTip.empty() && ! ImGui::IsMouseDown (ImGuiMouseButton_Left)
-                             && ImGui::GetTime() - hoverSince >= kTooltipDelay
-                         ? hoverTip : std::string();
-    if (showTip != shownTooltip)
+    shownTooltip = ! hoverTip.empty() && ! ImGui::IsMouseDown (ImGuiMouseButton_Left)
+                       && ImGui::GetTime() - hoverSince >= kTooltipDelay
+                   ? hoverTip : std::string();
+    if (! shownTooltip.empty() && ImGui::BeginTooltip())
     {
-        shownTooltip = showTip;
-        if (services.tooltip) services.tooltip (showTip, x, y);
+        ImGui::PushTextWrapPos (ImGui::GetFontSize() * 26.0f);
+        ImGui::TextUnformatted (shownTooltip.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
     }
 
     auto* dl = ctx.dl;
