@@ -1617,10 +1617,9 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         if (clickAlertButtonForScenario (label)) return true;
         const auto& stack = EmbeddedModal::activeModalStack();
-        if (stack.empty() || stack.back()->getBody() == nullptr) return false;
-        if (auto* render = dynamic_cast<BounceDialog*> (stack.back()->getBody()))
-            if (const auto clicked = render->clickNativeButtonForScenario (label))
-                return *clicked;
+        if (stack.empty())
+            return owner.masteringView && owner.masteringView->clickExportForScenario (label);
+        if (stack.back()->getBody() == nullptr) return false;
         auto* button = modalButtonLabelled (label);
         if (button == nullptr) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (
@@ -3356,6 +3355,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     }
     bool modalStackEmpty() const override
     {
+        if (owner.masteringView && owner.masteringView->exporting()) return false;
        #if DUSKSTUDIO_HAS_NATIVE_UI
         if (owner.pianoRollShowing() && owner.pianoRoll->popupForScenario()) return false;
        #endif

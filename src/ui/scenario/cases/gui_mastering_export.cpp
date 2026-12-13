@@ -152,11 +152,13 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
         again->push_back ({ 400, [answer] { answer ("Replace"); } });
         runSteps (ctx, again, [&host, &ctx, output]
         {
-            ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 20000, [&ctx, output]
+            ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 20000, [&host, &ctx, output]
             {
                 auto reader = dusk::audio::FileReader::open (output);
                 ctx.expect (reader != nullptr && reader->info().numFrames > 0, "Replace did not export over the file");
-                ctx.complete (ctx.verdict());
+                ctx.waitUntil ([&host] { return host.modalStackEmpty() && host.hostedRenderCount() == 0; },
+                               3000, [&ctx] { ctx.complete (ctx.verdict()); },
+                               "Close left the export dialog or its render registered");
             }, "the export after Replace did not finish");
         });
     };
@@ -1021,7 +1023,9 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
             {
                 ctx.expect (host.clickModalButton ("Close"), "the cancelled export did not offer Close");
                 ctx.expect (engine.isAudioCallbackRegistered(), "the cancelled export did not hand the audio callback back");
-                ctx.complete (ctx.verdict());
+                ctx.waitUntil ([&host] { return host.modalStackEmpty() && host.hostedRenderCount() == 0; },
+                               3000, [&ctx] { ctx.complete (ctx.verdict()); },
+                               "Close left the export dialog or its render registered");
             });
         }, "the export did not cancel");
     });

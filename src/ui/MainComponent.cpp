@@ -617,57 +617,18 @@ private:
 };
 } // namespace
 
-// The MASTERING page's place in the window. The page and its modules are native
-// children over it; the proxy is what a covering surface takes down to step them
-// aside, as it does the plug-in editors.
+// The shell still supplies the window origin, focus and shortcut routing.
 class MasteringPageHost final : public NativeChildHost
 {
 public:
-    MasteringPageHost()
-    {
-        proxy.onVisibilityChanged = [this] { notify(); };
-        addAndMakeVisible (proxy);
-    }
-
     using NativeChildHost::forwardKeyToShell;
 
     // The page window fills it, and the modules sit over the page.
     bool nativeChildrenFill() const override { return true; }
 
-    void resized() override
-    {
-        // A partial popup's hide tokens describe the geometry at opening.
-        if (PluginEditorHider::hasActiveSurface() && proxy.getBounds() != getLocalBounds())
-            proxy.setVisible (false);
-        proxy.setBounds (getLocalBounds());
-        notify();
-    }
+    void resized() override { notify(); }
     void visibilityChanged() override { notify(); }
     void parentHierarchyChanged() override { notify(); }
-
-    // Puts the proxy back once the surface that stepped it aside on a resize has gone.
-    // One a surface holds a hide token on comes back when that surface closes.
-    bool uncovered()
-    {
-        const bool held = static_cast<int> (proxy.getProperties().getWithDefault ("dusk_modalHideCount", 0)) > 0;
-        if (! held && ! proxy.isVisible() && ! PluginEditorHider::hasActiveSurface())
-            proxy.setVisible (true);
-        return proxy.isVisible();
-    }
-
-    // The darkest dim the shell has up over the page.
-    float coverDim() const
-    {
-        juce::Component* top = getTopLevelComponent();
-        if (top == nullptr) return 0.0f;
-        const juce::Rectangle<int> area = top->getLocalArea (this, getLocalBounds());
-        float alpha = 0.0f;
-        for (juce::Component* child : top->getChildren())
-            if (const auto* dim = dynamic_cast<const DimOverlay*> (child);
-                dim != nullptr && dim->isVisible() && dim->getBounds().intersects (area))
-                alpha = std::max (alpha, dim->alpha());
-        return alpha;
-    }
 
     MasteringShell::Placement geometryOf (const mastering::Rect& r) const
     {
@@ -679,7 +640,6 @@ public:
     }
 
     std::function<void()> changed;
-    NativePanelProxy proxy;
 
 private:
     void notify()
@@ -695,8 +655,7 @@ MasteringShell MainComponent::makeMasteringShell()
     shell.size = [host] { return std::array<int, 2> { host->getWidth(), host->getHeight() }; };
     shell.geometry = [host] (const mastering::Rect& r) { return host->geometryOf (r); };
     shell.shown = [host] { return shownInLayout (*host); };
-    shell.uncovered = [host] { return host->uncovered(); };
-    shell.coverDim = [host] { return host->coverDim(); };
+    shell.uncovered = [] { return ! PluginEditorHider::hasActiveSurface(); };
     shell.windowFocused = [host]
     {
         juce::ComponentPeer* peer = host->getPeer();
@@ -735,19 +694,6 @@ MasteringShell MainComponent::makeMasteringShell()
     shell.sessionDirectory = [this] { return toPath (session.getSessionDirectory()); };
     shell.source = [this] { return toPath (session.mastering().sourceFile); };
     shell.setSource = [this] (const std::filesystem::path& file) { session.mastering().sourceFile = toFile (file); };
-    shell.exportMaster = [this] (const std::filesystem::path& target, int preset)
-    {
-        const auto spec = BounceEngine::masterExportPreset (preset);
-        auto panel = std::make_unique<BounceDialog> (engine, session, target, BounceEngine::Mode::MasteringChain,
-                                                     spec.format, spec.mp3Kbps, spec.sampleRate, spec.wavBitDepth);
-        panel->setSize (520, 200);
-        panel->onRequestClose = [this] { masterExportModal.close(); };
-        auto* shown = panel.get();
-        // A render in progress is dismissed only by the dialog's own Cancel and Close.
-        masterExportModal.show (*masteringHost, std::move (panel), {}, false, false);
-        shown->present();
-    };
-    shell.exporting = [this] { return masterExportModal.isOpen(); };
     return shell;
 }
 
@@ -3009,7 +2955,7 @@ void MainComponent::openShortcuts()
 
 void MainComponent::switchToStage (AudioEngine::Stage s)
 {
-    if (engine.getStage() == s) return;
+    if (engine.getStage() == s || (masteringView && masteringView->exporting())) return;
 
     // A stage swap under the notepad re-adds a fullscreen view above the dim
     // and leaves the native child hovering over a screen the user can't reach.
