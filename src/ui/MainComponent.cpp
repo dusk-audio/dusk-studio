@@ -2976,6 +2976,13 @@ void MainComponent::switchToStage (AudioEngine::Stage s)
 
     syncStageUi (s);
     resized();
+   #if defined (__linux__)
+    if (std::getenv ("DUSKSTUDIO_STAGE_PROBE") != nullptr)
+    {
+        std::fprintf (stderr, "[Dusk Studio/stage] selected=%d\n", static_cast<int> (engine.getStage()));
+        std::fflush (stderr);
+    }
+   #endif
 }
 
 AuxView* MainComponent::ensureAuxView()

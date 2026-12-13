@@ -743,7 +743,7 @@ bb_native_stage_shortcuts_body() {
     printf '%s\n' '{"version":6,"aux_lanes":[{"plugin_slots":[{"builtin_id":"dusk.builtin.utility"}]}]}' >"$session"
     : >"$BB_SDIR/alsa.conf"
     bb_spawn A "DUSKSTUDIO_LOAD_SESSION=$session" "ALSA_CONFIG_PATH=$BB_SDIR/alsa.conf" \
-        "PIPEWIRE_REMOTE=pipewire-0" "DUSKSTUDIO_QUIT_AFTER_MS=" \
+        "PIPEWIRE_REMOTE=pipewire-0" "DUSKSTUDIO_QUIT_AFTER_MS=" "DUSKSTUDIO_STAGE_PROBE=1" \
         "DUSKSTUDIO_RUN_SCENARIOS=" "DUSKSTUDIO_RUN_SELFTEST=" -- || return 1
     bb_wait_marker A "[Dusk Studio/Load] session.json" 60 || return 1
     DISPLAY="$XVFB_DISPLAY" timeout "$(bb_budget 100)" python3 \
