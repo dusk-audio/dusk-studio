@@ -4107,6 +4107,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return pointerAt ((float) x, (float) y, down, modifiers);
     }
 
+    bool tapeRegionDragActive() const override
+    {
+        return owner.tapeStrip != nullptr && owner.tapeStrip->isRegionDragActive();
+    }
+
     std::string tapeTakeBadgeText (int track) const override
     {
         auto* tape = owner.tapeStrip.get();
