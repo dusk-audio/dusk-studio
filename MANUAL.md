@@ -1187,7 +1187,7 @@ Wide windows give the EQ and the compressor's four band columns most of the widt
 A clean digital mastering EQ. A real-time spectrum analyzer (FFT)
 draws the post-EQ frequency content behind the response curve; toggle it with
 the **FFT** button in the panel's top-left.
-Bypass passes the dry stereo signal at the same delay as the EQ.
+The EQ and limiter each add 67 samples of filter delay. Export compensates for both delays and the limiter lookahead. Bypass passes the dry stereo signal at the same delay as the EQ.
 
 | Band | Type       | Default freq | Gain   | Q       |
 | ---- | ---------- | ------------ | ------ | ------- |
