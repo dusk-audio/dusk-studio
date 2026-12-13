@@ -1415,7 +1415,8 @@ MainComponent::~MainComponent()
     midiBindingsModal    .closeAndDeleteBodyNow();
     selfTestModal        .closeAndDeleteBodyNow();
     mixdownModal         .closeAndDeleteBodyNow();
-    masterExportModal    .closeAndDeleteBodyNow();
+    if (masteringHost) masteringHost->changed = {};
+    masteringView.reset();
     bounceModal          .closeAndDeleteBodyNow();
     scanModal            .closeAndDeleteBodyNow();
     quitModal            .closeAndDeleteBodyNow();

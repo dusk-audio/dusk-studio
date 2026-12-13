@@ -1,14 +1,6 @@
 #include "BounceDialog.h"
 #include "AppConfig.h"
 #include "../session/Session.h"
-#if DUSKSTUDIO_HAS_NATIVE_UI
- #include "NativeEditorEmbedScale.h"
- #include "a11y/AccessibilityBridge.h"
- #include "imgui/DuskPanelWindow.h"
- #include "imgui/RenderProgressView.h"
-#endif
-
-#include <cstdio>
 
 namespace duskstudio
 {
@@ -46,13 +38,10 @@ BounceDialog::BounceDialog (AudioEngine& e,
     titleLabel.setJustificationType (juce::Justification::centredLeft);
     titleLabel.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
     titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe8e8e8));
-    titleLabel.setText (renderMode == BounceEngine::Mode::MasteringChain
-                          ? juce::String ("Exporting master...")
-                          : juce::String (renderMode == BounceEngine::Mode::Stems
-                                            ? "Bouncing stems"
-                                            : "Bouncing master mix")
-                              + (realtime ? " (realtime)..." : "..."),
-                         juce::dontSendNotification);
+    titleLabel.setText (juce::String (renderMode == BounceEngine::Mode::Stems
+                                       ? "Bouncing stems" : "Bouncing master mix")
+                          + (realtime ? " (realtime)..." : "..."),
+                        juce::dontSendNotification);
     addAndMakeVisible (titleLabel);
 
     statusLabel.setJustificationType (juce::Justification::centredLeft);
@@ -66,17 +55,15 @@ BounceDialog::BounceDialog (AudioEngine& e,
 
     // Offline renders drive the engine detached from the audio device, so an
     // external hardware-insert loop can't run: those inserts print dry (or
-    // silent at full wet). Mastering renders skip the strips, and a realtime
-    // bounce runs the loop for real, so only the offline strip-driven modes
+    // silent at full wet). A realtime bounce runs the loop for real,
+    // so only the offline modes
     // warn. A live solo gets its own note: stems print as heard, so a
     // forgotten solo writes a mostly-silent set that still reports success.
     // Components are visible by default, so hide first - resized() reserves
     // the warning row off isVisible().
     hwWarnLabel.setVisible (false);
     juce::String warn;
-    if (! realtime
-        && renderMode != BounceEngine::Mode::MasteringChain
-        && BounceEngine::anyHardwareInsertActive (s))
+    if (! realtime && BounceEngine::anyHardwareInsertActive (s))
         warn = "Hardware inserts are bypassed in an offline render and will print dry.";
     else if (renderMode == BounceEngine::Mode::Stems && s.anyTrackSoloed())
         warn = "Solo is active - unsoloed tracks will print silent stems.";
@@ -120,10 +107,8 @@ BounceDialog::BounceDialog (AudioEngine& e,
     // atomics and updates the bar / status. This dodges all the lifetime
     // complexity of marshalling callbacks back to a Component that might be
     // closing.
-    const bool started = renderMode == BounceEngine::Mode::MasteringChain
-        ? bounceEngine->startMasterExport (f, sampleRate, 1024, 5.0, format, mp3BitrateKbps, bitDepth)
-        : bounceEngine->start (f, sampleRate, 1024, 5.0,
-                               renderMode, format, mp3BitrateKbps, bitDepth, realtime);
+    const bool started = bounceEngine->start (f, sampleRate, 1024, 5.0, renderMode, format,
+                                             mp3BitrateKbps, bitDepth, realtime);
     if (! started)
     {
         finished = true;
@@ -143,7 +128,6 @@ BounceDialog::BounceDialog (AudioEngine& e,
 BounceDialog::~BounceDialog()
 {
     stopTimer();
-    retireNativeView();
     if (bounceEngine != nullptr && bounceEngine->isRendering())
     {
         // Defensive: shouldn't happen during normal use because the Close
@@ -171,166 +155,6 @@ void BounceDialog::copyPath()
     juce::SystemClipboard::copyTextToClipboard (full);
 }
 
-// The modal takes the dialog out of the window when it closes and destroys it a tick
-// later; the native child goes with the first.
-void BounceDialog::parentHierarchyChanged()
-{
-    if (getParentComponent() == nullptr)
-        retireNativeView();
-}
-
-void BounceDialog::retireNativeView()
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    *alive = false;
-    nativeView = nullptr;
-    if (window != nullptr)
-        imgui::DuskPanelWindow::retire (std::move (window));
-   #endif
-}
-
-void BounceDialog::present()
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (renderMode != BounceEngine::Mode::MasteringChain || window != nullptr || ! *alive)
-        return;
-    juce::Component* top = getTopLevelComponent();
-    const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : 0;
-    if (parent == 0)
-        return;
-
-    const auto geometry = [this]
-    {
-        juce::Component* shell = getTopLevelComponent();
-        if (shell == nullptr || ! isShowing())
-            return imgui::DuskPanelWindow::Geometry {};
-        const auto child = embedscale::childGeometryFor (*shell, shell->getLocalArea (this, getLocalBounds()));
-        return imgui::DuskPanelWindow::Geometry { child.x, child.y, child.width, child.height, child.scale };
-    };
-
-    window = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-render", "render", "Export master");
-    window->setShellKeys (imgui::PanelShellKeys::dialog);
-    window->setTakesKeyboardOnOpen (false);
-    const auto alivePanel = alive;
-    imgui::DuskPanelWindow::Callbacks callbacks;
-    callbacks.closed = [this, alivePanel]
-    {
-        dusk::callAsync ([this, alivePanel]
-        {
-            if (! *alivePanel || window == nullptr)
-                return;
-            nativeView = nullptr;
-            setInterceptsMouseClicks (true, true);
-            repaint();
-        });
-    };
-    callbacks.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
-    callbacks.geometry = geometry;
-    window->setCallbacks (std::move (callbacks));
-
-    // A retired window can draw again after the dialog has gone, so it reads a copy.
-    nativeState = std::make_shared<imgui::RenderProgressState>();
-    refreshNativeState();
-    imgui::RenderProgressServices services;
-    services.state = [shown = nativeState] { return *shown; };
-    const auto later = [alivePanel, this] (void (BounceDialog::*action)())
-    {
-        dusk::callAsync ([alivePanel, this, action] { if (*alivePanel) (this->*action)(); });
-    };
-    services.cancel = [later] { later (&BounceDialog::closeDialog); };
-    services.close = [later] { later (&BounceDialog::closeDialog); };
-    services.copyPath = [this, alivePanel] { if (*alivePanel) copyPath(); };
-    services.tooltip = [this, alivePanel] (const std::string& text, float x, float y)
-    {
-        if (*alivePanel) showShellTooltip (text, x, y);
-    };
-    auto view = std::make_unique<imgui::RenderProgressView> (std::move (services));
-    nativeView = view.get();
-    window->setView (std::move (view));
-
-    auto& bridge = window->accessibility();
-    bridge.setTitle ("Export master");
-    bridge.setActionHandler ([this, alivePanel] (const std::string& id, std::uint64_t, a11y::Action action, double,
-                                                 const std::string&)
-    {
-        if (! *alivePanel || nativeView == nullptr) return a11y::ActionResult::blocked;
-        return nativeView->accessibleAction (id, action);
-    });
-
-    // Tagged as a native surface, so a modal opened over the dialog takes its child down
-    // with the editors and puts it back when it goes.
-    proxy.onVisibilityChanged = [this]
-    {
-        if (window != nullptr)
-            window->setShown (proxy.isVisible());
-    };
-    proxy.setBounds (getLocalBounds());
-    addAndMakeVisible (proxy);
-
-    const auto at = geometry();
-    if (! window->open (parent, at))
-    {
-        nativeView = nullptr;
-        window.reset();
-        return;
-    }
-    bridge.setScaleFactor (at.scaleFactor);
-    // Over a native child the press is the child's: X11 hands the dialog a copy of it.
-    setInterceptsMouseClicks (false, false);
-    publishAccessibility();
-   #endif
-}
-
-std::optional<bool> BounceDialog::clickNativeButtonForScenario (const std::string& label)
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (window != nullptr && nativeView != nullptr && window->isShown())
-        return window->takesPointerForScenario() && window->clickControlForScenario (label);
-   #else
-    (void) label;
-   #endif
-    return std::nullopt;
-}
-
-void BounceDialog::refreshNativeState()
-{
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (nativeState == nullptr)
-        return;
-    auto& state = *nativeState;
-    state.title = titleLabel.getText().toStdString();
-    state.status = statusLabel.getText().toStdString();
-    state.statusTip = statusLabel.getTooltip().toStdString();
-    state.warning = hwWarnLabel.isVisible() ? hwWarnLabel.getText().toStdString() : std::string();
-    state.progress = static_cast<float> (progressValue);
-    state.finished = finished;
-    state.cancelling = isRenderRunning() && ! cancelButton.isEnabled();
-    state.canCopyPath = copyPathButton.isVisible();
-   #endif
-}
-
-void BounceDialog::publishAccessibility()
-{
-    refreshNativeState();
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (window == nullptr || nativeView == nullptr || ! window->isOpen())
-        return;
-    auto nodes = nativeView->accessibleNodes();
-    std::string key;
-    for (const auto& node : nodes)
-    {
-        char numbers[160];
-        std::snprintf (numbers, sizeof (numbers), "|%.4f|%.1f,%.1f,%.1f,%.1f|%d|", node.value, node.bounds.x,
-                       node.bounds.y, node.bounds.width, node.bounds.height, node.enabled ? 1 : 0);
-        key += node.id + "|" + node.label + "|" + node.valueText + numbers;
-    }
-    if (key == publishedTree)
-        return;
-    publishedTree = std::move (key);
-    window->accessibility().setTree (std::move (nodes), 1);
-   #endif
-}
-
 void BounceDialog::resized()
 {
     auto area = getLocalBounds().reduced (16);
@@ -345,9 +169,6 @@ void BounceDialog::resized()
     area.removeFromTop (12);
     progressBar.setBounds (area.removeFromTop (24));
     area.removeFromTop (16);
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    proxy.setBounds (getLocalBounds());
-   #endif
 
     auto buttons = area.removeFromBottom (30);
     cancelButton.setBounds (buttons.removeFromRight (90));
@@ -378,7 +199,6 @@ void BounceDialog::timerCallback()
     }
 
     finalizeIfStopped();
-    publishAccessibility();
 }
 
 // Drive the dialog into its finished state once the worker stops. The `finished`
@@ -435,7 +255,6 @@ void BounceDialog::finalizeIfStopped()
     cancelButton.setVisible (false);
     closeButton.setVisible (true);
     stopTimer();
-    publishAccessibility();
 }
 
 void BounceDialog::cancelRender()
@@ -444,12 +263,10 @@ void BounceDialog::cancelRender()
     statusLabel.setText ("Cancelling...", juce::dontSendNotification);
     cancelButton.setEnabled (false);
     bounceEngine->cancel();
-    publishAccessibility();
 }
 
 const char* BounceDialog::renderName() const
 {
-    if (renderMode == BounceEngine::Mode::MasteringChain) return "master export";
     if (renderMode == BounceEngine::Mode::Stems)          return "stem bounce";
     return "bounce";
 }
