@@ -476,11 +476,7 @@ void BounceDialog::closeDialog()
     if (succeeded && onSuccessfulFinish)
         onSuccessfulFinish (outputFile);
 
-    // Embedded modal: the host closes us. Fall back to exitModalState for the
-    // rare DialogWindow host.
     if (onRequestClose)
         onRequestClose();
-    else if (auto* parent = findParentComponentOfClass<juce::DialogWindow>())
-        parent->exitModalState (succeeded ? 1 : 0);
 }
 } // namespace duskstudio

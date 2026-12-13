@@ -3026,8 +3026,6 @@ void MainComponent::switchToStage (AudioEngine::Stage s)
     closePianoRoll();
    #endif
 
-    std::fprintf (stderr, "[MainComponent] switchToStage(%d) enter\n", (int) s);
-    std::fflush (stderr);
     engine.setStage (s);
     // Mirror into session so save/load round-trips the user's last
     // visited stage - new sessions still default to Recording via the

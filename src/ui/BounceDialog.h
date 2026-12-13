@@ -23,9 +23,7 @@ struct RenderProgressState;
 } // namespace imgui
 
 // Modal panel that runs a master-mix bounce to a user-chosen WAV file.
-// Owns its own BounceEngine; the engine's worker-thread callbacks are
-// marshalled to the message thread via SafePointer + dusk::callAsync
-// so the panel can update its progress bar / status label safely.
+// The dialog polls the BounceEngine on the message thread.
 //
 // Lifetime: launched from MainComponent's "Bounce..." button. Closing the
 // dialog while a render is in flight requests a cancel and returns immediately;
@@ -82,8 +80,7 @@ public:
     std::function<void(juce::File)> onSuccessfulFinish;
 
     // Fired to dismiss the dialog. The host (which owns the EmbeddedModal)
-    // wires this to its modal.close(). Without it the embedded dialog has no
-    // way to close itself (exitModalState only works for a real DialogWindow).
+    // wires this to its modal.close().
     std::function<void()> onRequestClose;
 
 private:
@@ -106,8 +103,6 @@ private:
     juce::Label       hwWarnLabel;
     juce::ProgressBar progressBar;
     juce::TextButton  cancelButton { "Cancel" };
-    // Declared together so the copy action costs the header no new framework
-    // name; the coupling ratchet counts occurrences, not members.
     juce::TextButton  closeButton    { "Close" },
                       copyPathButton { "Copy path" };
 

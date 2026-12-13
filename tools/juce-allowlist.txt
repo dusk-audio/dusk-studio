@@ -49,7 +49,7 @@ src/ui/AuxLaneComponent.cpp	75
 src/ui/AuxLaneComponent.h	22
 src/ui/AuxView.cpp	60
 src/ui/AuxView.h	5
-src/ui/BounceDialog.cpp	47
+src/ui/BounceDialog.cpp	46
 src/ui/BounceDialog.h	10
 src/ui/ChannelStripComponent.cpp	53
 src/ui/ChannelStripComponent.h	15
