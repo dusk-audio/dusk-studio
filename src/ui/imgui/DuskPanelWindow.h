@@ -306,6 +306,7 @@ public:
     const std::string& lastOpenFailure() const noexcept;
 
     void setGeometry (Geometry geometry);
+    void refreshGeometry (std::uint32_t x11ExposedBackgroundArgb);
 
     // The shell changed what the view shows from outside the window's own events: a
     // key it passed on, a commit, a take swap. The window draws as it does after input.

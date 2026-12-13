@@ -51,22 +51,22 @@ public:
 
     // Load an .sfz file synchronously on the message thread. Returns
     // true + clears errorMessage on success.
-    bool loadSfzFile (const juce::File& sfz, juce::String& errorMessage);
+    bool loadSfzFile (const juce::File& sfz, std::string& errorMessage);
 
     // Load an .sf2 (SoundFont 2) file. Converts the requested preset to SFZ
     // + extracted WAVs (Sf2Reader + Sf2ToSfz) and plays it through the
     // vendored sfizz engine - no fluidsynth dependency. Caches preset
     // display metadata for the editor's program switcher.
-    bool loadSf2File (const juce::File& sf2, juce::String& errorMessage,
+    bool loadSf2File (const juce::File& sf2, std::string& errorMessage,
                       int initialPresetIndex = 0);
 
     // Switch the retained SF2 reference to another preset (re-converts + reloads).
     // No-op error when the retained reference isn't an SF2.
-    bool loadSf2Preset (int presetIndex, juce::String& errorMessage);
+    bool loadSf2Preset (int presetIndex, std::string& errorMessage);
 
     struct Sf2PresetInfo
     {
-        juce::String name;
+        std::string name;
         int sourceIndex { 0 };
         int bank        { 0 };
         int program     { 0 };
@@ -102,10 +102,10 @@ public:
 
     // Reload the retained soundfont path from disk. No-op when no path is
     // retained. Returns true on success.
-    bool reloadCurrentFile (juce::String& errorMessage);
+    bool reloadCurrentFile (std::string& errorMessage);
 
-    using LoadCompletion = std::function<void (bool, juce::String)>;
-    using ReplacementCompletion = std::function<void (bool, std::string)>;
+    using LoadCompletion = std::function<void (bool, std::string)>;
+    using ReplacementCompletion = LoadCompletion;
     using ReplacementLoader = std::function<void (std::filesystem::path, int,
                                                   ReplacementCompletion)>;
     // Message thread. An engine-owned loader primes a replacement while this
@@ -148,7 +148,7 @@ public:
     // called from the deserialiser. Editor polls it so a missing-file
     // restore shows "(file not found)" instead of silent emptiness.
     // Cleared when a load succeeds.
-    juce::String getLastLoadError() const noexcept { return lastLoadError; }
+    std::string getLastLoadError() const { return lastLoadError; }
 
     // Override parameters. Phase 1 v1: master volume, master tune,
     // polyphony cap. Phase 2 widens to ADSR + filter + LFO overrides
@@ -193,10 +193,10 @@ public:
     // declares `image=` + `label_cc&`). Queried via sfizz's messaging
     // API. Message-thread only.
     //   getControlImagePath -> resolved absolute path of <control> image=,
-    //                          or empty File when none / not loaded.
+    //                          or an empty path when none / not loaded.
     //   getControlCcLabels  -> (cc number, label) pairs from label_cc&.
-    juce::File getControlImagePath() const;
-    std::vector<std::pair<int, juce::String>> getControlCcLabels() const;
+    std::filesystem::path getControlImagePath() const;
+    std::vector<std::pair<int, std::string>> getControlCcLabels() const;
 
 private:
     bool loadStateImpl (const std::vector<uint8_t>& in,
@@ -207,7 +207,7 @@ private:
     // defer state publication until their new preset metadata is committed;
     // direct preset switches publish immediately.
     bool applySf2Preset (const juce::File& sf2, int presetIndex,
-                          juce::String& errorMessage, bool publishState = true);
+                          std::string& errorMessage, bool publishState = true);
     void clearRuntimeState (bool preservePresetMetadata = false);
 
     hosting::PortLayout layout;
@@ -230,7 +230,7 @@ private:
     int                persistedSf2PresetIndex { -1 };
     void publishLoadedState (const juce::String& path, int presetIndex);
     std::pair<std::string, int> getPersistedStateSnapshot() const;
-    juce::String lastLoadError;      // most recent loadState / load failure
+    std::string lastLoadError;      // most recent loadState / load failure
     Overrides overrides;
 
     // SF2 program switcher state: display metadata + active source index.

@@ -25,9 +25,11 @@
 #include <cerrno>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -674,6 +676,45 @@ bool captureNativeWindowToPpm (std::uintptr_t nativeWindow, const std::string& p
     }
     ::XCloseDisplay (display);
     return written;
+}
+
+std::function<std::optional<bool>()> captureX11MoveResize (std::uintptr_t nativeWindow)
+{
+    if (nativeWindow == 0)
+        return {};
+    auto* connection = ::XOpenDisplay (nullptr);
+    if (connection == nullptr)
+        return {};
+    auto display = std::shared_ptr<::Display> (connection, ::XCloseDisplay);
+    const auto window = static_cast<::Window> (nativeWindow);
+    ::XWindowAttributes attributes {};
+    {
+        const std::lock_guard<std::mutex> lock (editorTeardownTrapMutex);
+        ScopedCaptureErrorTrap errors (connection);
+        if (::XGetWindowAttributes (connection, window, &attributes) == 0 || attributes.map_state != IsViewable)
+            return {};
+        ::XSelectInput (connection, window, StructureNotifyMask);
+        if (! errors.ok())
+            return {};
+    }
+
+    return [display = std::move (display), window,
+            previous = std::array { attributes.x, attributes.y, attributes.width, attributes.height },
+            result = std::optional<bool> {}]() mutable
+    {
+        ::XEvent event {};
+        while (::XCheckTypedWindowEvent (display.get(), window, ConfigureNotify, &event))
+        {
+            const auto& bounds = event.xconfigure;
+            const std::array next { bounds.x, bounds.y, bounds.width, bounds.height };
+            if (next == previous) continue;
+            const bool moved = next[0] != previous[0] || next[1] != previous[1];
+            const bool resized = next[2] != previous[2] || next[3] != previous[3];
+            result = ! result.has_value() && moved && resized;
+            previous = next;
+        }
+        return result;
+    };
 }
 
 std::optional<std::uintptr_t> topmostSiblingAtCentre (std::uintptr_t nativeChild)

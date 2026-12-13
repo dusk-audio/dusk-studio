@@ -537,7 +537,7 @@ std::unique_ptr<imgui::CompEditorHost> ModuleEditors::makeCompHost (EditorRef ed
                                  || track.frozen.load (std::memory_order_relaxed);
                 return engine.getChannelStrip (index).getEditorCompressor (stereo);
             },
-            binding);
+            binding, [this, index] { return session.track (index).name; });
     }
 
     // The bus and master faces engage the compressor from the threshold knob only;

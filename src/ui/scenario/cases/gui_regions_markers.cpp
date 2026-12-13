@@ -539,21 +539,32 @@ std::optional<ScenarioResult> runTimelineDrawer (GuiHost& host, ScenarioContext&
     const auto toggle = [&host, &ctx]
     {
         auto steps = std::make_shared<std::vector<Step>>();
-        for (const bool show : { true, false, true, false })
+        auto moveResize = std::make_shared<GuiHost::MoveResizeProbe>();
+        for (int toggleIndex = 0; toggleIndex < 4; ++toggleIndex)
         {
-            steps->push_back ({ 0, [&host, &ctx, show]
+            const bool show = toggleIndex % 2 == 0;
+            const bool useTimelineKey = toggleIndex < 2;
+            steps->push_back ({ 0, [&host, &ctx, useTimelineKey, moveResize]
             {
-                ctx.expect (show ? host.pressKey ("T", 't') : host.pressKey ("command + \\", '\\'),
+                *moveResize = host.captureConsoleMoveResize();
+               #if defined (__linux__) && DUSKSTUDIO_HAS_NATIVE_UI
+                if (! host.nativeWaylandWindow())
+                    ctx.expect (static_cast<bool> (*moveResize), "could not observe the X11 console's geometry");
+               #endif
+                ctx.expect (useTimelineKey ? host.pressKey ("T", 't') : host.pressKey ("command + \\", '\\'),
                             "the timeline shortcut was not handled");
             } });
-            steps->push_back ({ 100, [&host, &ctx, show]
+            steps->push_back ({ 100, [&host, &ctx, show, moveResize]
             {
+                if (*moveResize)
+                    ctx.expect ((*moveResize)().value_or (false), "X11 moved and resized the console separately");
                 ctx.expect (host.timelineViewMatches (show), "the timeline visibility did not follow its toggle");
                 for (int track = 0; track < Session::kNumTracks; ++track)
                     ctx.expect (host.stripCompact (track) == show,
                                 "timeline expansion left the wrong layout on strip " + std::to_string (track + 1));
                 ctx.expect (host.grMetersShown(), "a strip, a bus or the master lost its gain reduction reading");
-            } });
+            }, [moveResize] { return ! *moveResize || (*moveResize)().has_value(); },
+               "the X11 console's geometry did not follow the timeline toggle", {}, 1500 });
         }
         runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     };

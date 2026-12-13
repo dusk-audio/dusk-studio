@@ -1,3 +1,7 @@
+#if defined (__linux__)
+# include <GL/glx.h>
+#endif
+
 #include "DuskImGuiHost.h"
 #include "FirstFrameProbe.h"
 #include "DuskImGuiScale.h"
@@ -36,6 +40,40 @@ const char* glString (unsigned int name)
     const auto* const value = reinterpret_cast<const char*> (glGetString (name));
     return value != nullptr ? value : "(null)";
 }
+
+#if defined (__linux__)
+void moveResizeX11Child (::Display* display, ::Window parent, ::Window child,
+                        const DuskImGuiHost::Geometry& geometry)
+{
+    ::XWindowAttributes parentAttributes {};
+    const bool repaintExposedArea = geometry.x11ExposedBackgroundArgb != 0
+        && ::XGetWindowAttributes (display, parent, &parentAttributes)
+        && (parentAttributes.depth == 24 || parentAttributes.depth == 32)
+        && parentAttributes.visual->red_mask == 0xff0000
+        && parentAttributes.visual->green_mask == 0xff00
+        && parentAttributes.visual->blue_mask == 0xff;
+    ::XSetWindowAttributes attributes {};
+    if (repaintExposedArea)
+    {
+        // Keep the upper part of the shrinking child until it redraws. The shell
+        // has no X11 background, so the exposed area would keep a second copy.
+        attributes.bit_gravity = NorthWestGravity;
+        ::XChangeWindowAttributes (display, child, CWBitGravity, &attributes);
+        const auto pixel = parentAttributes.depth == 32 ? geometry.x11ExposedBackgroundArgb
+                                                       : geometry.x11ExposedBackgroundArgb & 0xffffff;
+        ::XSetWindowBackground (display, parent, pixel);
+    }
+
+    ::XMoveResizeWindow (display, child, geometry.x, geometry.y, geometry.width, geometry.height);
+    if (repaintExposedArea)
+    {
+        attributes.bit_gravity = ForgetGravity;
+        ::XChangeWindowAttributes (display, child, CWBitGravity, &attributes);
+        ::XSetWindowBackgroundPixmap (display, parent, None);
+    }
+    ::XFlush (display);
+}
+#endif
 
 // X11 and Cocoa stack a new child above its siblings. Win32 links a new WS_CHILD
 // below them and the framework only ever positions it with SWP_NOZORDER, so a panel
@@ -190,6 +228,11 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
             std::string refusal;
             {
                 DGL::Window::ScopedGraphicsContext context (*window);
+               #if defined (__linux__)
+                if (parent.backend == platform::NativeEmbeddedParent::Backend::platform
+                    && ::glXGetCurrentDrawable() == window->getNativeWindowHandle())
+                    x11Display = ::glXGetCurrentDisplay();
+               #endif
                 logGraphicsIdentity();
                 renderer = glString (GL_RENDERER);
                 if (callbacks.checkGraphics)
@@ -415,6 +458,18 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
             return;
         }
 
+       #if defined (__linux__)
+        if (const auto nativeWindow = window->getNativeWindowHandle(); x11Display != nullptr && nativeWindow != 0)
+        {
+            // Separate requests expose an intermediate rectangle when the timeline
+            // moves the console and changes its height together. DGL picks up the
+            // resulting ConfigureNotify on this same connection.
+            moveResizeX11Child (x11Display, static_cast<::Window> (embeddedParent.handle),
+                                static_cast<::Window> (nativeWindow), geometry);
+            return;
+        }
+       #endif
+
         window->setSize (geometry.width, geometry.height);
         window->setEmbeddedOffset (geometry.x, geometry.y);
     }
@@ -550,6 +605,9 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
 
     void destroyEmbeddedWindow()
     {
+       #if defined (__linux__)
+        x11Display = nullptr;
+       #endif
        #if DUSKSTUDIO_HAS_SHARED_WAYLAND
         sharedRegistration.reset();
        #endif
@@ -585,6 +643,9 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
 
     DuskImGuiHost& owner;
     std::unique_ptr<EmbeddedApplication> app;
+   #if defined (__linux__)
+    ::Display* x11Display = nullptr;
+   #endif
    #if DUSKSTUDIO_HAS_SHARED_WAYLAND
     std::shared_ptr<SharedWaylandApplication> sharedApplication;
     std::unique_ptr<SharedWaylandApplication::Registration> sharedRegistration;

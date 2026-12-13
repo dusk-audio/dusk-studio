@@ -136,9 +136,9 @@ TEST_CASE ("DuskMultisampleProcessor rejects an SFZ with no resolvable samples",
     REQUIRE (sfz.replaceWithText ("<region> key=60 sample=not-here.wav\n"));
 
     duskstudio::DuskMultisampleProcessor processor;
-    juce::String error;
+    std::string error;
     REQUIRE_FALSE (processor.loadSfzFile (sfz, error));
-    REQUIRE (error.contains ("No playable regions"));
+    REQUIRE (error.find ("No playable regions") != std::string::npos);
 }
 
 TEST_CASE ("DuskMultisampleProcessor preserves its persisted path after a failed load",
@@ -159,7 +159,7 @@ TEST_CASE ("DuskMultisampleProcessor preserves its persisted path after a failed
     REQUIRE (regionless.replaceWithText (""));
 
     duskstudio::DuskMultisampleProcessor processor;
-    juce::String error;
+    std::string error;
     REQUIRE (processor.loadSfzFile (good, error));
     REQUIRE (processor.hasLoadedFile());
     REQUIRE (processor.getLoadedPathSnapshot() == good.getFullPathName().toStdString());
@@ -167,7 +167,7 @@ TEST_CASE ("DuskMultisampleProcessor preserves its persisted path after a failed
     SECTION ("sfizz rejects an existing regionless file")
     {
         REQUIRE_FALSE (processor.loadSfzFile (regionless, error));
-        REQUIRE (error.contains ("sfizz_load_file failed"));
+        REQUIRE (error.find ("sfizz_load_file failed") != std::string::npos);
         REQUIRE (processor.getNumRegions() == 0);
         REQUIRE (processor.hasLoadedFile());
         REQUIRE (processor.getLoadedFilePath() == good.getFullPathName());
@@ -178,13 +178,13 @@ TEST_CASE ("DuskMultisampleProcessor preserves its persisted path after a failed
         REQUIRE_FALSE (processor.hasLoadedFile());
         REQUIRE (processor.getLoadedFilePath().isEmpty());
         REQUIRE (processor.getLoadedPathSnapshot().empty());
-        REQUIRE (processor.getLastLoadError().isEmpty());
+        REQUIRE (processor.getLastLoadError().empty());
     }
 
     SECTION ("sfizz drops regions whose samples cannot be resolved")
     {
         REQUIRE_FALSE (processor.loadSfzFile (missingSample, error));
-        REQUIRE (error.contains ("No playable regions"));
+        REQUIRE (error.find ("No playable regions") != std::string::npos);
         REQUIRE (processor.getNumRegions() == 0);
         REQUIRE (processor.hasLoadedFile());
         REQUIRE (processor.getLoadedFilePath() == good.getFullPathName());
@@ -195,14 +195,14 @@ TEST_CASE ("DuskMultisampleProcessor preserves its persisted path after a failed
         REQUIRE_FALSE (processor.hasLoadedFile());
         REQUIRE (processor.getLoadedFilePath().isEmpty());
         REQUIRE (processor.getLoadedPathSnapshot().empty());
-        REQUIRE (processor.getLastLoadError().isEmpty());
+        REQUIRE (processor.getLastLoadError().empty());
     }
 
     SECTION ("a missing retained file keeps its reload error visible")
     {
         REQUIRE (good.deleteFile());
         REQUIRE_FALSE (processor.reloadCurrentFile (error));
-        REQUIRE (error.contains ("File does not exist"));
+        REQUIRE (error.find ("File does not exist") != std::string::npos);
         REQUIRE (processor.hasLoadedFile());
         REQUIRE (processor.getLoadedFilePath() == good.getFullPathName());
         REQUIRE (processor.getLoadedPathSnapshot() == good.getFullPathName().toStdString());
@@ -210,7 +210,7 @@ TEST_CASE ("DuskMultisampleProcessor preserves its persisted path after a failed
 
         processor.clearLoadedFile();
         REQUIRE_FALSE (processor.hasLoadedFile());
-        REQUIRE (processor.getLastLoadError().isEmpty());
+        REQUIRE (processor.getLastLoadError().empty());
     }
 }
 
@@ -329,7 +329,7 @@ TEST_CASE ("DuskMultisampleProcessor applies the requested volume before its fir
     }
     const juce::File sfz { juce::String (path.u8string()) };
     duskstudio::DuskMultisampleProcessor fresh, reference;
-    juce::String loadError;
+    std::string loadError;
     REQUIRE (fresh.loadSfzFile (sfz, loadError));
     REQUIRE (reference.loadSfzFile (sfz, loadError));
     float requestedDb = 0.0f;
@@ -505,7 +505,7 @@ TEST_CASE ("DuskMultisampleProcessor legacy blob restores its file", "[multisamp
     REQUIRE (p.hasLoadedFile());
     REQUIRE (p.getLoadedFilePath() == sfz.getFullPathName());
     REQUIRE (p.getLoadedPathSnapshot() == sfz.getFullPathName().toStdString());
-    REQUIRE (p.getLastLoadError().isEmpty());
+    REQUIRE (p.getLastLoadError().empty());
     REQUIRE (p.getOverrides().polyphony.load (std::memory_order_relaxed) == 24);
 
     sfz.deleteFile();
@@ -527,7 +527,7 @@ TEST_CASE ("DuskMultisampleProcessor legacy blob with a missing file fails soft"
     REQUIRE (p.loadState (std::vector<std::uint8_t> (b, b + os.getDataSize())));
     REQUIRE_FALSE (p.hasLoadedFile());
     REQUIRE (p.getLoadedPathSnapshot().empty());
-    REQUIRE_FALSE (p.getLastLoadError().isEmpty());
+    REQUIRE_FALSE (p.getLastLoadError().empty());
     REQUIRE_THAT (p.getOverrides().masterVolDb.load (std::memory_order_relaxed),
                   WithinAbs (-9.0f, 1e-4f));
 }
@@ -543,7 +543,7 @@ TEST_CASE ("DuskMultisampleProcessor: failed loadState leaves the old SF2's pres
     const auto bytes = testSf2();
     aFile.replaceWithData (bytes.data(), bytes.size());
 
-    juce::String loadErr;
+    std::string loadErr;
     const bool loaded = proc.loadSf2File (aFile, loadErr);
     INFO ("SF2 load error: " << loadErr);
     REQUIRE (loaded);
@@ -551,7 +551,7 @@ TEST_CASE ("DuskMultisampleProcessor: failed loadState leaves the old SF2's pres
 
     // Baseline: A loaded on preset 0, no error.
     REQUIRE (proc.getSf2PresetIndex() == 0);
-    REQUIRE (proc.getLastLoadError().isEmpty());
+    REQUIRE (proc.getLastLoadError().empty());
     const auto aPath = proc.getLoadedFilePath();
 
     // Restore a session pointing at a missing SF2 and asking for preset 1.
@@ -566,7 +566,7 @@ TEST_CASE ("DuskMultisampleProcessor: failed loadState leaves the old SF2's pres
 
     // The missing-B load failed: its error survives, and A keeps preset 0 -
     // the saved index must not have switched the still-loaded A to preset 1.
-    REQUIRE_FALSE (proc.getLastLoadError().isEmpty());
+    REQUIRE_FALSE (proc.getLastLoadError().empty());
     REQUIRE (proc.getSf2PresetIndex() == 0);
     REQUIRE (proc.getLoadedFilePath() == aPath);
     REQUIRE (proc.getLoadedPathSnapshot() == aPath.toStdString());
@@ -625,7 +625,7 @@ TEST_CASE ("DuskMultisampleProcessor: failed SFZ browse preserves the retained S
         REQUIRE (restored.loadState (savedState));
         REQUIRE (restored.getLoadedPathSnapshot() == sf2Path.string());
         REQUIRE (restored.getSf2PresetIndex() == 1);
-        REQUIRE (restored.getLastLoadError().isEmpty());
+        REQUIRE (restored.getLastLoadError().empty());
     }
 
     SECTION ("same-processor state restore")
@@ -636,7 +636,7 @@ TEST_CASE ("DuskMultisampleProcessor: failed SFZ browse preserves the retained S
         REQUIRE (source.loadState (savedState));
         REQUIRE (source.getLoadedPathSnapshot() == sf2Path.string());
         REQUIRE (source.getSf2PresetIndex() == 1);
-        REQUIRE (source.getLastLoadError().isEmpty());
+        REQUIRE (source.getLastLoadError().empty());
     }
 
     SECTION ("native slot prime restores the retained preset directly")
@@ -652,7 +652,7 @@ TEST_CASE ("DuskMultisampleProcessor: failed SFZ browse preserves the retained S
         REQUIRE (primed.instance->hasLoadedRuntime());
         REQUIRE (primed.instance->getLoadedPathSnapshot() == sf2Path.string());
         REQUIRE (primed.instance->getSf2PresetIndex() == 1);
-        REQUIRE (primed.instance->getLastLoadError().isEmpty());
+        REQUIRE (primed.instance->getLastLoadError().empty());
     }
 
     SECTION ("native slot prime loads defaults but reports a corrupt state")
@@ -682,7 +682,7 @@ TEST_CASE ("DuskMultisampleProcessor: failed SFZ browse preserves the retained S
         REQUIRE (source.loadState (savedState));
         REQUIRE (source.getLoadedPathSnapshot() == sf2Path.string());
         REQUIRE (source.getSf2PresetIndex() == 0);
-        REQUIRE (source.getLastLoadError().isEmpty());
+        REQUIRE (source.getLastLoadError().empty());
     }
 
     SECTION ("editor reload")
@@ -690,7 +690,7 @@ TEST_CASE ("DuskMultisampleProcessor: failed SFZ browse preserves the retained S
         REQUIRE (source.reloadCurrentFile (error));
         REQUIRE (source.getLoadedPathSnapshot() == sf2Path.string());
         REQUIRE (source.getSf2PresetIndex() == 1);
-        REQUIRE (source.getLastLoadError().isEmpty());
+        REQUIRE (source.getLastLoadError().empty());
     }
 }
 
@@ -732,7 +732,7 @@ TEST_CASE ("DuskMultisampleProcessor: an unplayable saved SF2 preset falls back 
         REQUIRE (restored.loadState (savedState));
         REQUIRE (restored.getSf2PresetIndex() == 0);
         REQUIRE (restored.getNumRegions() > 0);
-        REQUIRE (restored.getLastLoadError().contains (kPresetFallbackText));
+        REQUIRE (restored.getLastLoadError().find (kPresetFallbackText) != std::string::npos);
     }
 
     SECTION ("explicit preset selection")
@@ -747,7 +747,7 @@ TEST_CASE ("DuskMultisampleProcessor: an unplayable saved SF2 preset falls back 
         REQUIRE (restored.getSf2Presets().size() == 2);
         REQUIRE (restored.getNumRegions() > 0);
         REQUIRE (restored.getLastLoadError() == error);
-        REQUIRE_FALSE (error.contains (kPresetFallbackText));
+        REQUIRE_FALSE (error.find (kPresetFallbackText) != std::string::npos);
     }
 
     SECTION ("same-path restore")
@@ -759,7 +759,7 @@ TEST_CASE ("DuskMultisampleProcessor: an unplayable saved SF2 preset falls back 
         REQUIRE (restored.loadState (savedState));
         REQUIRE (restored.getSf2PresetIndex() == 0);
         REQUIRE (restored.getNumRegions() > 0);
-        REQUIRE_FALSE (restored.getLastLoadError().contains (kPresetFallbackText));
+        REQUIRE_FALSE (restored.getLastLoadError().find (kPresetFallbackText) != std::string::npos);
     }
 
     SECTION ("recovered preset persistence")
@@ -778,7 +778,7 @@ TEST_CASE ("DuskMultisampleProcessor: an unplayable saved SF2 preset falls back 
         duskstudio::DuskMultisampleProcessor reopened;
         REQUIRE (reopened.loadState (fallbackState));
         REQUIRE (reopened.getSf2PresetIndex() == 0);
-        REQUIRE (reopened.getLastLoadError().isEmpty());
+        REQUIRE (reopened.getLastLoadError().empty());
     }
 
     SECTION ("out-of-range saved preset")
@@ -788,14 +788,14 @@ TEST_CASE ("DuskMultisampleProcessor: an unplayable saved SF2 preset falls back 
         REQUIRE (outOfRange.loadState (savedState));
         REQUIRE (outOfRange.getSf2PresetIndex() == 0);
         REQUIRE (outOfRange.getNumRegions() > 0);
-        REQUIRE (outOfRange.getLastLoadError().contains (kPresetFallbackText));
+        REQUIRE (outOfRange.getLastLoadError().find (kPresetFallbackText) != std::string::npos);
 
         duskstudio::DuskMultisampleProcessor samePathOutOfRange;
         REQUIRE (samePathOutOfRange.create (bundle, {}, createError));
         REQUIRE (samePathOutOfRange.loadState (savedState));
         REQUIRE (samePathOutOfRange.getSf2PresetIndex() == 0);
         REQUIRE (samePathOutOfRange.getNumRegions() > 0);
-        REQUIRE (samePathOutOfRange.getLastLoadError().contains (kPresetFallbackText));
+        REQUIRE (samePathOutOfRange.getLastLoadError().find (kPresetFallbackText) != std::string::npos);
     }
 }
 
@@ -834,7 +834,7 @@ TEST_CASE ("NativeMultisampleSlot prime keeps a missing-state diagnostic and loa
     REQUIRE (mismatched.path == statePath.string());
     REQUIRE (mismatched.instance->getLoadedPathSnapshot() == statePath.string());
     REQUIRE (mismatched.instance->getNumRegions() == 1);
-    REQUIRE (mismatched.instance->getLastLoadError().isEmpty());
+    REQUIRE (mismatched.instance->getLastLoadError().empty());
 
     duskstudio::NativeMultisampleSlot deferred;
     REQUIRE (deferred.load (bundlePath, 48000.0, 512, error));
@@ -851,5 +851,5 @@ TEST_CASE ("NativeMultisampleSlot prime keeps a missing-state diagnostic and loa
     REQUIRE (primed.instance->hasLoadedRuntime());
     REQUIRE (primed.instance->getLoadedPathSnapshot() == bundlePath.string());
     REQUIRE (primed.instance->getNumRegions() == 1);
-    REQUIRE (primed.instance->getLastLoadError().contains ("File does not exist"));
+    REQUIRE (primed.instance->getLastLoadError().find ("File does not exist") != std::string::npos);
 }

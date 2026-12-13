@@ -63,7 +63,8 @@ void compEditorEdit (const MultiCompStage& stage, const CompEditorTarget& target
 class CompEditorHost final
 {
 public:
-    CompEditorHost (std::function<MultiCompStage&()> runningStage, CompEditorTarget target);
+    CompEditorHost (std::function<MultiCompStage&()> runningStage, CompEditorTarget target,
+                    std::function<std::string()> trackName = {});
     ~CompEditorHost();
 
     // closed runs once the editor has gone, whether asked to or forced by a

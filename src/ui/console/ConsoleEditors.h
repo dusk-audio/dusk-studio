@@ -14,6 +14,7 @@ enum class EditorKind
     channelEq,
     channelComp,
     channelUnit, // the built-in unit in the strip's insert
+    soundfont,
     sfzLibrary,  // the SFZ Manager, which loads into the strip's insert
     busComp,
     busEq,

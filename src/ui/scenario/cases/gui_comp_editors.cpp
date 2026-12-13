@@ -74,13 +74,15 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
     ctx.keep (track.strip.compEnabled);
     ctx.keep (track.strip.compMode);
     ctx.keep (track.strip.compModePicked);
-    ctx.cleanup ([&host, strip, mode = track.mode.load()]
+    ctx.cleanup ([&host, &track, strip, mode = track.mode.load(), name = track.name]
     {
         host.closeCompEditor (Kind::Channel, kStripIndex);
         drainModals (host);
         strip->restoreTrackMode (mode);
+        track.name = name;
     });
     strip->restoreTrackMode ((int) Track::Mode::Mono);
+    track.name = "Drums GROUP";
     track.strip.compEnabled.store (false);
     track.strip.compMode.store (0);
     track.strip.compModePicked.store (false);
@@ -98,10 +100,11 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
                        : "the strip last ran its compressor " + std::string (ran == 2 ? "stereo" : "mono"));
     // Drawn and handed its values: on native Wayland the first frame can come
     // before the host's first push.
-    const auto drawn = [&host]
+    const auto drawn = [&host, &track]
     {
         return host.compEditorDrawn (Kind::Channel, kStripIndex)
-            && host.compEditorShows (Kind::Channel, kStripIndex, "mode").has_value();
+            && host.compEditorShows (Kind::Channel, kStripIndex, "mode").has_value()
+            && host.panelNameText ("comp-editor-title") == track.name;
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
@@ -109,6 +112,7 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
     { ctx.expect (host.clickStripModule (kStripIndex, 1, true, false), "the strip's COMP label is not on screen"); } });
     steps->push_back ({ 0, [&host, &ctx, &track, expected]
     {
+        expectNamesReadable (host, ctx, "comp-editor-title", 11, "comp-editor-title.ppm");
         ctx.expect (host.compEditorStage (Kind::Channel, kStripIndex) == expected (false),
                     "a mono track's editor does not draw the compressor the strip runs");
         ctx.expect (! track.strip.compEnabled.load(), "opening the editor engaged the compressor");
@@ -127,7 +131,8 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
         ctx.expect (std::abs (track.strip.comp.get (CompParamId::FetInput) - 12.0f) < 1.0e-4f,
                     "the Input edit left the session at " + std::to_string (track.strip.comp.get (CompParamId::FetInput)));
         ctx.expect (track.strip.compEnabled.load(), "working Input did not engage the compressor");
-    }, drawn, "the strip's compressor editor never drew a frame" });
+        track.name = "Drums Room";
+    }, drawn, "the strip's compressor editor or its track title never drew" });
     steps->push_back ({ 300, [&host, &ctx, &track]
     {
         ctx.expect (host.stripCompLabel (kStripIndex) == "FET",
@@ -139,7 +144,8 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
         track.strip.compEnabled.store (true);
         track.strip.compMode.store (2);
         track.strip.comp.set (CompParamId::VcaOutput, -6.0f);
-    } });
+    }, [&host, &track] { return host.panelNameText ("comp-editor-title") == track.name; },
+       "the compressor title did not follow a track rename" });
     steps->push_back ({ 300, [&host, &ctx, &track]
     {
         ctx.expect (shows (host, Kind::Channel, kStripIndex, "daf_bypass", 0.0f), "the status light did not reach BYPASS");
@@ -165,14 +171,16 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
     }, "the editor did not follow the strip onto the stereo track's compressor" });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickStripModule (kStripIndex, 1, true, false), "the strip's COMP label is not on screen"); },
-        [&host] { return ! host.compEditorOpen (Kind::Channel, kStripIndex) && host.consoleCover() <= 0.0f; },
+        [&host] { return ! host.compEditorOpen (Kind::Channel, kStripIndex)
+                        && host.panelShown ("comp-editor-title") < 0 && host.consoleCover() <= 0.0f; },
         "Escape left the compressor editor or its cover open", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickCompEditorDim(), "the dim behind the compressor editor took no click"); },
       drawn, "the strip's compressor editor did not reopen" });
     runSteps (ctx, steps, [&host, &ctx]
     {
-        ctx.waitUntil ([&host] { return ! host.compEditorOpen (Kind::Channel, kStripIndex); }, 3000,
+        ctx.waitUntil ([&host] { return ! host.compEditorOpen (Kind::Channel, kStripIndex)
+                                     && host.panelShown ("comp-editor-title") < 0; }, 3000,
                        [&ctx] { ctx.complete (ctx.verdict()); },
                        "a click on the dim left the compressor editor open");
     });

@@ -4,6 +4,7 @@
 #include "DimOverlay.h"
 #include "DuskComboBox.h"
 #include "DuskContextMenu.h"
+#include "FileBrowser.h"
 #include "NativeEditorEmbedScale.h"
 #include "console/ConsoleMenus.h"
 #include "console/StripLayout.h"
@@ -65,6 +66,16 @@ std::unique_ptr<ChannelStripComponent> ConsoleView::makeStrip (int track)
     hooks.toggleUnitEditor = [this] (int t) { editors.toggle ({ console::EditorKind::channelUnit, t }); };
     hooks.closeUnitEditor = [this] (int t) { editors.close ({ console::EditorKind::channelUnit, t }); };
     hooks.unitEditorOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::channelUnit, t }); };
+    hooks.openSoundfont = [this] (int t) { editors.open ({ console::EditorKind::soundfont, t }); };
+    hooks.closeSoundfont = [this] (int t) { editors.close ({ console::EditorKind::soundfont, t }); };
+    hooks.soundfontOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::soundfont, t }); };
+    hooks.refreshSoundfont = [this] (int t)
+    {
+        const console::EditorRef editor { console::EditorKind::soundfont, t };
+        if (! editors.isOpen (editor)) return;
+        editors.close (editor);
+        editors.open (editor);
+    };
     hooks.openSfzLibrary = [this] (int t) { editors.open ({ console::EditorKind::sfzLibrary, t }); };
     hooks.closeSfzLibrary = [this] (int t) { editors.close ({ console::EditorKind::sfzLibrary, t }); };
     hooks.sfzLibraryOpen = [this] (int t) { return editors.isOpen ({ console::EditorKind::sfzLibrary, t }); };
@@ -463,7 +474,8 @@ console::EditorBackend ConsoleView::makeEditorBackend()
     console::EditorBackend backend;
     backend.isOpen = [this] (console::EditorRef e)
     {
-        if (e.kind == EditorKind::channelGate || e.kind == EditorKind::channelSends || e.kind == EditorKind::busEq)
+        if (e.kind == EditorKind::channelGate || e.kind == EditorKind::channelSends
+            || e.kind == EditorKind::soundfont || e.kind == EditorKind::busEq)
             return panelOpen (e);
         if (e.kind == EditorKind::channelInput) return ioPanel.isOpen (e.index);
         if (e.kind == EditorKind::channelHardwareInsert) return hardwareInsert.isOpen (e.index);
@@ -484,6 +496,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterTape:  moduleEditors.open (e); break;
             case EditorKind::channelGate:
             case EditorKind::channelSends:
+            case EditorKind::soundfont:
             case EditorKind::busEq: openPanel (e); break;
             // A dialog opened from under a modal, as from an alert's button, waits for the modal to go.
             case EditorKind::channelInput:
@@ -512,6 +525,7 @@ console::EditorBackend ConsoleView::makeEditorBackend()
             case EditorKind::masterTape:  moduleEditors.close (e); break;
             case EditorKind::channelGate:
             case EditorKind::channelSends:
+            case EditorKind::soundfont:
             case EditorKind::busEq: if (panelOpen (e)) closePanel(); break;
             case EditorKind::channelInput: ioPanel.close(); break;
             case EditorKind::channelHardwareInsert: hardwareInsert.close(); break;
@@ -538,13 +552,17 @@ bool ConsoleView::openPanel (console::EditorRef editor)
     const auto parent = top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
     const bool gate = editor.kind == EditorKind::channelGate;
     const bool sends = editor.kind == EditorKind::channelSends;
-    const int count = gate || sends ? Session::kNumTracks : Session::kNumBuses;
-    if (parent == 0 || (! gate && ! sends && editor.kind != EditorKind::busEq) || editor.index < 0 || editor.index >= count)
+    const bool soundfont = editor.kind == EditorKind::soundfont;
+    const int count = gate || sends || soundfont ? Session::kNumTracks : Session::kNumBuses;
+    if (parent == 0 || (! gate && ! sends && ! soundfont && editor.kind != EditorKind::busEq)
+        || editor.index < 0 || editor.index >= count)
         return false;
     if (auto hook = EmbeddedModal::beforeModalShown()) hook();
 
     if (gate)
         panelWindow = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-gate-editor", "gate-editor", "Noise Gate");
+    else if (soundfont)
+        panelWindow = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-soundfont", "soundfont-editor", "Soundfont");
     else if (sends)
         panelWindow = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-aux-sends", "aux-sends", "AUX sends");
     else
@@ -559,17 +577,51 @@ bool ConsoleView::openPanel (console::EditorRef editor)
         uncoverFor (editor);
     };
     callbacks.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
-    callbacks.geometry = [this]
+    callbacks.geometry = [this, soundfont]
     {
         if (panelWindow == nullptr) return imgui::DuskPanelWindow::Geometry {};
         const auto plate = panelWindow->plateSize();
-        const auto g = placeChild (plate.width, plate.height, false);
+        const auto g = placeChild (plate.width, plate.height, soundfont);
         return imgui::DuskPanelWindow::Geometry { g.x, g.y, g.width, g.height, g.scaleFactor };
     };
     panelWindow->setCallbacks (std::move (callbacks));
 
     if (gate)
         panelWindow->setView (console::makeGateEditor (sessionRef, controller, editor.index));
+    else if (soundfont)
+    {
+        auto* insert = insertHosting (editor.index);
+        auto view = insert != nullptr ? insert->makeSoundfontView ([this, editor] (auto picked)
+        {
+            later ([this, editor, picked = std::move (picked)]
+            {
+                if (! panelOpen (editor)) return;
+                const auto reveal = [this, editor, guard = std::weak_ptr<char> (alive)]
+                {
+                    if (guard.expired() || ! panelOpen (editor) || panelWindow->isShown())
+                        return false;
+                    return panelWindow->setShown (true);
+                };
+                // The shared file browser paints in the shell, under a DAF child.
+                panelWindow->setShown (false);
+                editors.keepUnderList (editor);
+                const bool shown = filebrowser::choose ({ "Load soundfont (.sfz / .sf2 / .bank.xml)", {},
+                                                          "*.sfz;*.sf2;*.bank.xml" },
+                    [picked, reveal] (const std::filesystem::path& path)
+                    {
+                        if (reveal()) picked (path);
+                    });
+                editors.keepUnderList (std::nullopt);
+                if (! shown) reveal();
+            });
+        }) : nullptr;
+        if (view == nullptr)
+        {
+            panelWindow.reset();
+            return false;
+        }
+        panelWindow->setView (std::move (view));
+    }
     else if (sends)
     {
         const int track = editor.index;
@@ -598,7 +650,7 @@ bool ConsoleView::openPanel (console::EditorRef editor)
     coverFor (editor, panelWindow->dimAlpha());
     panelEditor = editor;
     const auto plate = panelWindow->plateSize();
-    const auto g = placeChild (plate.width, plate.height, false);
+    const auto g = placeChild (plate.width, plate.height, soundfont);
     if (panelWindow->open (parent, { g.x, g.y, g.width, g.height, g.scaleFactor })) return true;
     panelEditor.reset();
     uncoverFor (editor);

@@ -27,13 +27,15 @@
 
 namespace dusk::desktop
 {
-inline bool openHttpsUrl (const std::string& url)
+inline bool openWebUrl (const std::string& url)
 {
-    if (url.substr (0, 8) != "https://" || url.size() > 8192
+    const std::size_t schemeLength = url.compare (0, 8, "https://") == 0 ? 8
+                                   : url.compare (0, 7, "http://") == 0 ? 7 : 0;
+    if (schemeLength == 0 || url.size() > 8192
         || std::any_of (url.begin(), url.end(), [] (unsigned char c)
            { return c <= 0x20 || c == 0x7f || c == '\\'; })) return false;
-    const auto authorityEnd = url.find_first_of ("/?#", 8);
-    const auto authority = url.substr (8, authorityEnd == std::string::npos ? std::string::npos : authorityEnd - 8);
+    const auto authorityEnd = url.find_first_of ("/?#", schemeLength);
+    const auto authority = url.substr (schemeLength, authorityEnd - schemeLength);
     if (authority.empty() || authority.find ('@') != std::string::npos) return false;
    #if defined(_WIN32)
     const auto count = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, url.data(),
@@ -83,5 +85,10 @@ inline bool openHttpsUrl (const std::string& url)
     }
     catch (...) { return false; }
    #endif
+}
+
+inline bool openHttpsUrl (const std::string& url)
+{
+    return url.compare (0, 8, "https://") == 0 && openWebUrl (url);
 }
 } // namespace dusk::desktop

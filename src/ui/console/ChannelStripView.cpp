@@ -727,7 +727,7 @@ public:
     GateEditorView (const Session& sessionToUse, ConsoleController& controllerToUse, int trackToUse)
         : session (sessionToUse), controller (controllerToUse), track (trackToUse) {}
 
-    ImVec2 preferredSize() const override { return { 312.0f, 118.0f }; }
+    ImVec2 preferredSize() const override { return { 416.0f, 156.0f }; }
     float dimAlpha() const override { return 0.82f; }
     bool followsAppearance() const override { return true; }
     bool drawsBoldCaptions() const override { return true; }
@@ -744,8 +744,8 @@ public:
 
     void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override
     {
-        const float inset = ctx.s (10.0f);
-        const float bodyTop = ctx.s (30.0f);
+        const float inset = ctx.s (12.0f);
+        const float bodyTop = ctx.s (36.0f);
         const float width = size.x - inset * 2.0f;
         const float height = size.y - bodyTop - inset;
         if (width <= 0.0f || height <= 0.0f)
@@ -754,10 +754,10 @@ public:
             return;
         }
         const auto& palette = imgui::consolePalette();
-        anchoredLegend (ctx, ctx.fonts->titleBold, ctx.s (12.0f), origin.x + inset, 0.0f, origin.y + inset,
-                        origin.y + bodyTop, width, palette.moduleInk, session.track (track).name.c_str());
+        fittedLegend (ctx, ctx.fonts->titleBold, ctx.s (14.0f), origin.x + size.x * 0.5f, origin.y + inset,
+                      origin.y + bodyTop, width, palette.moduleInk, session.track (track).name.c_str());
         auto face = ctx;
-        face.scale = std::min (ctx.s (1.6f), height / kGateSectionHeight);
+        face.scale = std::min (ctx.s (2.25f), height / kGateSectionHeight);
         faceOrigin = { origin.x + inset, origin.y + bodyTop };
         faceScale = face.scale;
         const Rect plate { 0, 0, static_cast<int> (width / faceScale), kGateSectionHeight };

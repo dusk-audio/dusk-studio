@@ -168,6 +168,8 @@ public:
     virtual int consolePageCount() const = 0;
     virtual bool consolePageMatches (int index) const = 0;
     virtual bool timelineViewMatches (bool expanded) const = 0;
+    using MoveResizeProbe = std::function<std::optional<bool>()>;
+    virtual MoveResizeProbe captureConsoleMoveResize() const = 0;
     virtual bool stripCompact (int index) const = 0;
     // Every channel, bus and master compressor shows its gain reduction reading.
     virtual bool grMetersShown() const = 0;

@@ -2512,7 +2512,8 @@ void MainComponent::resized()
 
     if (! inFullscreenView)
     {
-        if (tapeStrip != nullptr && tapeStripExpanded)
+        const bool showTapeStrip = tapeStrip != nullptr && tapeStripExpanded;
+        if (showTapeStrip)
         {
             // Mirror the timeline's rows to the console's ACTIVE BANK
             // range for this window width, so the timeline tracks the
@@ -2542,12 +2543,12 @@ void MainComponent::resized()
         {
             // Collapsed timeline: show the thin song-map ribbon in the band
             // the tape strip would have occupied.
-            miniTimeline->setVisible (true);
             miniTimeline->setBounds (area.removeFromTop (20));
             area.removeFromTop (4);
         }
 
         if (consoleView != nullptr) consoleView->setBounds (area);
+        if (miniTimeline != nullptr && ! showTapeStrip) miniTimeline->setVisible (true);
     }
     else if (inMastering)
     {

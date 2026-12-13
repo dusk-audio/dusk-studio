@@ -1,4 +1,5 @@
 #include "DuskMultisampleProcessor.h"
+#include "AriaBank.h"
 #include "Sf2ToSfz.h"
 #include "Sf2PresetSort.h"
 #include "../../foundation/Fs.h"
@@ -72,7 +73,7 @@ float DuskMultisampleProcessor::getHDCC (int cc) const noexcept
     return ccCache[(size_t) cc].load (std::memory_order_relaxed);
 }
 
-juce::File DuskMultisampleProcessor::getControlImagePath() const
+std::filesystem::path DuskMultisampleProcessor::getControlImagePath() const
 {
     const auto path = getLoadedPathSnapshot();
     if (impl == nullptr || impl->synth == nullptr || path.empty()
@@ -81,14 +82,14 @@ juce::File DuskMultisampleProcessor::getControlImagePath() const
 
     // Round-trip the '/image' OSC query through a transient sfizz client.
     // The reply arrives synchronously in the receive callback.
-    juce::String rel;
+    std::string rel;
     auto* client = sfizz_create_client (&rel);
     sfizz_set_receive_callback (client,
         [] (void* data, int, const char* /*path*/, const char* sig, const sfizz_arg_t* args)
         {
             if (data != nullptr && sig != nullptr && sig[0] == 's'
                 && args != nullptr && args[0].s != nullptr)
-                *static_cast<juce::String*> (data) = juce::String::fromUTF8 (args[0].s);
+                *static_cast<std::string*> (data) = args[0].s;
         });
     {
         // sfizz documents send_message as an RT-thread call; serialise it
@@ -99,16 +100,14 @@ juce::File DuskMultisampleProcessor::getControlImagePath() const
     }
     sfizz_delete_client (client);
 
-    if (rel.isEmpty()) return {};
-    if (juce::File::isAbsolutePath (rel))
-        return juce::File (rel);
-    // Relative to the active .sfz's directory.
-    return juce::File (juce::String (path)).getParentDirectory().getChildFile (rel);
+    if (rel.empty()) return {};
+    std::replace (rel.begin(), rel.end(), '\\', '/');
+    return AriaBank::resolveResource (std::filesystem::u8path (path).parent_path(), rel);
 }
 
-std::vector<std::pair<int, juce::String>> DuskMultisampleProcessor::getControlCcLabels() const
+std::vector<std::pair<int, std::string>> DuskMultisampleProcessor::getControlCcLabels() const
 {
-    std::vector<std::pair<int, juce::String>> out;
+    std::vector<std::pair<int, std::string>> out;
     if (impl == nullptr || impl->synth == nullptr || isLoadPending()) return out;
     const unsigned n = sfizz_get_num_cc_labels (impl->synth);
     out.reserve (n);
@@ -117,7 +116,7 @@ std::vector<std::pair<int, juce::String>> DuskMultisampleProcessor::getControlCc
         const int cc = sfizz_get_cc_label_number (impl->synth, (int) i);
         const char* t = sfizz_get_cc_label_text (impl->synth, (int) i);
         if (cc >= 0 && t != nullptr)
-            out.emplace_back (cc, juce::String::fromUTF8 (t));
+            out.emplace_back (cc, t);
     }
     return out;
 }
@@ -181,12 +180,12 @@ bool DuskMultisampleProcessor::create (const MultisampleBundle& bundle,
 {
     const auto retainedError = lastLoadError;
     const juce::File file (juce::String::fromUTF8 (bundle.getFile().u8string().c_str()));
-    juce::String err;
+    std::string err;
     const bool ok = file.getFileExtension().toLowerCase() == ".sf2"
                         ? loadSf2File (file, err)
                         : loadSfzFile (file, err);
-    if (! ok) errorOut = err.toStdString();
-    else if (preserveExistingError && retainedError.isNotEmpty())
+    if (! ok) errorOut = err;
+    else if (preserveExistingError && ! retainedError.empty())
         lastLoadError = retainedError;
     return ok;
 }
@@ -238,7 +237,7 @@ int DuskMultisampleProcessor::getNumRegions() const noexcept
     return sfizz_get_num_regions (impl->synth);
 }
 
-bool DuskMultisampleProcessor::reloadCurrentFile (juce::String& errorMessage)
+bool DuskMultisampleProcessor::reloadCurrentFile (std::string& errorMessage)
 {
     if (loadedFilePath.isEmpty())
     {
@@ -283,7 +282,7 @@ void DuskMultisampleProcessor::clearLoadedFile()
 }
 
 bool DuskMultisampleProcessor::loadSf2File (const juce::File& sf2,
-                                              juce::String& errorMessage,
+                                              std::string& errorMessage,
                                               int initialPresetIndex)
 {
     if (impl == nullptr || impl->synth == nullptr)
@@ -291,9 +290,10 @@ bool DuskMultisampleProcessor::loadSf2File (const juce::File& sf2,
         errorMessage = "Internal: processor not initialised";
         return false;
     }
+    const auto path = sf2.getFullPathName().toStdString();
     if (! sf2.existsAsFile())
     {
-        errorMessage = "File does not exist: " + sf2.getFullPathName();
+        errorMessage = "File does not exist: " + path;
         lastLoadError = errorMessage;
         return false;
     }
@@ -304,13 +304,13 @@ bool DuskMultisampleProcessor::loadSf2File (const juce::File& sf2,
     // so the requested load is published and clamped against the new file's
     // metadata rather than the previously loaded SF2's list.
     std::vector<Sf2PresetInfo> candidates;
-    if (auto parsed = readSf2 (std::filesystem::u8path (sf2.getFullPathName().toStdString())); parsed.ok)
+    if (auto parsed = readSf2 (std::filesystem::u8path (path)); parsed.ok)
     {
         candidates.reserve (parsed.presets.size());
         for (size_t i = 0; i < parsed.presets.size(); ++i)
         {
             const auto& p = parsed.presets[i];
-            candidates.push_back ({ juce::String (p.name), (int) i, (int) p.bank, (int) p.preset });
+            candidates.push_back ({ p.name, (int) i, (int) p.bank, (int) p.preset });
         }
         sortSf2PresetsForDisplay (candidates);
     }
@@ -349,7 +349,7 @@ bool DuskMultisampleProcessor::loadSf2File (const juce::File& sf2,
 }
 
 bool DuskMultisampleProcessor::loadSf2Preset (int presetIndex,
-                                                juce::String& errorMessage)
+                                                std::string& errorMessage)
 {
     if (loadedFilePath.isEmpty()
         || juce::File (loadedFilePath).getFileExtension().toLowerCase() != ".sf2")
@@ -372,7 +372,7 @@ bool DuskMultisampleProcessor::loadSf2Preset (int presetIndex,
         lastLoadError = kSf2PresetFallbackMessage;
         return true;
     }
-    if (errorMessage.isEmpty())
+    if (errorMessage.empty())
         errorMessage = requestedPresetError;
     return false;
 }
@@ -388,8 +388,8 @@ DuskMultisampleProcessor::makeLoadCompletion (LoadCompletion onDone)
         if (self == nullptr || self->loadGeneration.load (std::memory_order_acquire) != generation)
             return;
         self->loadPending.store (false, std::memory_order_release);
-        if (! ok) self->lastLoadError = error.c_str();
-        if (onDone) onDone (ok, error.c_str());
+        if (! ok) self->lastLoadError = error;
+        if (onDone) onDone (ok, std::move (error));
     };
 }
 
@@ -409,11 +409,11 @@ void DuskMultisampleProcessor::loadFileAsync (const juce::File& file, LoadComple
     }
     loadPool.addJob ([this, file, completion = std::move (completion)]
     {
-        juce::String err;
+        std::string err;
         const bool ok = file.getFileExtension().toLowerCase() == ".sf2"
                             ? loadSf2File (file, err)
                             : loadSfzFile (file, err);
-        dusk::callAsync ([completion, ok, error = err.toStdString()]
+        dusk::callAsync ([completion, ok, error = err]
         {
             completion (ok, error);
         });
@@ -436,9 +436,9 @@ void DuskMultisampleProcessor::loadSf2PresetAsync (int presetIndex, LoadCompleti
     }
     loadPool.addJob ([this, presetIndex, completion = std::move (completion)]
     {
-        juce::String err;
+        std::string err;
         const bool ok = loadSf2Preset (presetIndex, err);
-        dusk::callAsync ([completion, ok, error = err.toStdString()]
+        dusk::callAsync ([completion, ok, error = err]
         {
             completion (ok, error);
         });
@@ -447,7 +447,7 @@ void DuskMultisampleProcessor::loadSf2PresetAsync (int presetIndex, LoadCompleti
 
 bool DuskMultisampleProcessor::applySf2Preset (const juce::File& sf2,
                                                  int presetIndex,
-                                                 juce::String& errorMessage,
+                                                 std::string& errorMessage,
                                                  bool publishState)
 {
     // Native SF2 -> SFZ: convert one preset into an SFZ body plus a dir
@@ -545,23 +545,23 @@ void DuskMultisampleProcessor::setPolyphony (int newPolyphony)
 }
 
 bool DuskMultisampleProcessor::loadSfzFile (const juce::File& sfz,
-                                              juce::String& errorMessage)
+                                              std::string& errorMessage)
 {
     if (impl == nullptr || impl->synth == nullptr)
     {
         errorMessage = "Internal: sfizz synth not initialised";
         return false;
     }
-    const auto ioPath = dusk::fs::nativeIOPath (
-        std::filesystem::u8path (sfz.getFullPathName().toStdString()));
+    const auto path = sfz.getFullPathName().toStdString();
+    const auto file = std::filesystem::u8path (path);
+    const auto ioPath = dusk::fs::nativeIOPath (file);
     std::error_code fileError;
     if (! std::filesystem::is_regular_file (ioPath, fileError))
     {
-        errorMessage = "File does not exist: " + sfz.getFullPathName();
+        errorMessage = "File does not exist: " + path;
         lastLoadError = errorMessage;
         return false;
     }
-    const auto path = sfz.getFullPathName().toStdString();
     bool ok = false;
     int regions = 0;
     {
@@ -574,7 +574,7 @@ bool DuskMultisampleProcessor::loadSfzFile (const juce::File& sfz,
     // while the retained path and preset index remain available for Retry.
     if (! ok)
     {
-        errorMessage = "sfizz_load_file failed for " + sfz.getFileName();
+        errorMessage = "sfizz_load_file failed for " + file.filename().u8string();
         clearRuntimeState();
         lastLoadError = errorMessage;
         return false;
@@ -584,7 +584,7 @@ bool DuskMultisampleProcessor::loadSfzFile (const juce::File& sfz,
     // problem instead of leaving the user with a loaded slot that makes no sound.
     if (regions == 0)
     {
-        errorMessage = "No playable regions in " + sfz.getFileName()
+        errorMessage = "No playable regions in " + file.filename().u8string()
                      + " - its sample files were not found next to it";
         clearRuntimeState();
         lastLoadError = errorMessage;
@@ -802,7 +802,7 @@ bool DuskMultisampleProcessor::loadStateImpl (const std::vector<uint8_t>& in,
         const int requestedPreset = state.hasProperty ("sf2Preset")
                                       ? (int) state.getProperty ("sf2Preset")
                                       : 0;
-        juce::String err;
+        std::string err;
         const bool ok = (ext == ".sf2") ? loadSf2File (file, err, requestedPreset)
                                         : loadSfzFile (file, err);
         presetRestoredByFileLoad = ok && ext == ".sf2";
@@ -810,9 +810,7 @@ bool DuskMultisampleProcessor::loadStateImpl (const std::vector<uint8_t>& in,
         {
             // Non-fatal: keep any retained reference so the user can retry or
             // pick a replacement. lastLoadError surfaces the reason.
-            lastLoadError = err.isNotEmpty()
-                              ? err
-                              : ("File not found: " + path);
+            lastLoadError = err;
             fileLoadOk = false;
         }
     }
@@ -849,7 +847,7 @@ bool DuskMultisampleProcessor::loadStateImpl (const std::vector<uint8_t>& in,
                                       : -1;
         if (presetToRestore >= 0 && presetToRestore != activePreset)
         {
-            juce::String err;
+            std::string err;
             if (loadSf2Preset (presetToRestore, err))
             {
                 if (savedPresetOutOfRange)
@@ -857,9 +855,7 @@ bool DuskMultisampleProcessor::loadStateImpl (const std::vector<uint8_t>& in,
             }
             else
             {
-                lastLoadError = err.isNotEmpty()
-                                  ? err
-                                  : "Failed to restore the saved SF2 preset";
+                lastLoadError = err.empty() ? "Failed to restore the saved SF2 preset" : err;
             }
         }
         else if (savedPresetOutOfRange)

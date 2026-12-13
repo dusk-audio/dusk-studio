@@ -68,6 +68,12 @@ double nativeViewBackingScale (void* nativeViewHandle);
 // macOS / Windows: false; nothing captures there.
 bool captureNativeWindowToPpm (std::uintptr_t nativeWindow, const std::string& path);
 
+#if defined (__linux__)
+// X11 scenario probe. Empty until the window changes bounds, then true if one
+// ConfigureNotify moved and resized it together.
+std::function<std::optional<bool>()> captureX11MoveResize (std::uintptr_t nativeWindow);
+#endif
+
 // Of a native child window and its siblings, the one the display server stacks
 // topmost at the child's centre: the window a click there reaches. GUI scenarios
 // use it to prove a panel opened over another one is not underneath it.

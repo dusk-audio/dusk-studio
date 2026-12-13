@@ -1891,6 +1891,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             && owner.tapeStrip->isShowing() == expanded;
     }
 
+    MoveResizeProbe captureConsoleMoveResize() const override
+    {
+       #if defined (__linux__) && DUSKSTUDIO_HAS_NATIVE_UI
+        if (! nativeWaylandWindow())
+            if (const auto* window = imgui::DuskPanelWindow::openForScenario ("console"))
+                return platform::captureX11MoveResize (window->nativeWindowHandleForScenario());
+       #endif
+        return {};
+    }
+
     bool stripCompact (int index) const override
     {
         if (nativeConsoleActive())

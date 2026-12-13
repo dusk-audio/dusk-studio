@@ -1,30 +1,18 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/multisample/AriaBank.h"
-
-namespace
-{
-struct ScopedTempTree
-{
-    juce::File root;
-    ~ScopedTempTree() { root.deleteRecursively(); }
-};
-} // namespace
+#include "TestTempDirectory.h"
 
 TEST_CASE ("AriaBank preselects the program that owns the loaded SFZ",
            "[multisample][aria]")
 {
-    // Own directory: findBankFileNear walks upward and takes the first
-    // *.bank.xml it sees, so a manifest from another test must not be in reach.
-    const auto root = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                          .getNonexistentChildFile ("DuskAriaBank", "", false);
-    const ScopedTempTree cleanup { root };
-    const auto programs = root.getChildFile ("Programs");
-    REQUIRE (programs.createDirectory());
+    const duskstudio::test::TempDirectory temp ("dusk-aria-select");
+    const auto programs = temp.path() / "Programs";
+    REQUIRE (std::filesystem::create_directory (programs));
 
-    const auto sfz = programs.getChildFile ("Grand.sfz");
-    REQUIRE (sfz.replaceWithText ("<region> key=60 sample=*sine\n"));
-    REQUIRE (root.getChildFile ("Test.bank.xml").replaceWithText (
+    const auto sfz = programs / "Grand.sfz";
+    REQUIRE (dusk::fs::writeStringToFile (sfz, "<region> key=60 sample=*sine\n"));
+    REQUIRE (dusk::fs::writeStringToFile (temp.path() / "Test.bank.xml",
         "<?xml version=\"1.0\"?>\n"
         "<AriaBank name=\"Test\" vendor=\"Dusk\">\n"
         "  <AriaProgram name=\"Grand\" gui=\"GUI/Grand.xml\">\n"
@@ -32,20 +20,25 @@ TEST_CASE ("AriaBank preselects the program that owns the loaded SFZ",
         "  </AriaProgram>\n"
         "</AriaBank>\n"));
 
+    REQUIRE (dusk::fs::writeStringToFile (programs / "Other.bank.xml",
+        R"(<AriaBank><AriaProgram name="Other"><AriaElement path="Other.sfz"/></AriaProgram></AriaBank>)"));
     const auto bank = duskstudio::AriaBank::tryLoadFromSfz (sfz);
     REQUIRE (bank.has_value());
     REQUIRE (bank->programs.size() == 1);
     REQUIRE (bank->selectedIndex == 0);
+    REQUIRE (bank->programs.front().guiFile == temp.path() / "GUI" / "Grand.xml");
+   #if ! defined(_WIN32)
+    REQUIRE (duskstudio::AriaBank::resolveResource (programs, "~/Pictures/Knob.png")
+             == dusk::fs::userHomeDir() / "Pictures" / "Knob.png");
+   #endif
 
-    // Where the filesystem ignores case (Windows, default macOS) the manifest's
-    // spelling and the path the user picked need not agree character for
-    // character. File comparison follows the platform; the string compare this
-    // replaced did not, and a miss silently costs the bank's custom skin.
-    if (! juce::File::areFileNamesCaseSensitive())
+   #if defined(_WIN32) || defined(__APPLE__)
+    const auto shouted = programs / "GRAND.SFZ";
+    if (std::filesystem::exists (shouted))
     {
-        const juce::File shouted (sfz.getFullPathName().toUpperCase());
         const auto reopened = duskstudio::AriaBank::tryLoadFromSfz (shouted);
         REQUIRE (reopened.has_value());
         REQUIRE (reopened->selectedIndex == 0);
     }
+   #endif
 }

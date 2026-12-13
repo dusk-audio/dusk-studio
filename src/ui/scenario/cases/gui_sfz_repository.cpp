@@ -1072,10 +1072,11 @@ std::optional<ScenarioResult> runWorkflow (GuiHost& host, ScenarioContext& ctx)
         auto& slot = ctx.engine().getChannelStrip (1).getNativeMultisampleSlot();
         return ! ctx.engine().hasPendingMultisampleLoads() && slot.getInstance() && slot.getInstance()->hasLoadedRuntime();
     }, "managed SFZ clone did not produce a native runtime" });
-    steps->push_back ({ 0, [] {}, [&host] { return host.clickModalButton ("Browse..."); },
+    steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "browse"); },
                        "cloned SFZ editor did not offer Browse", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, state]
     {
+        ctx.expect (host.panelShown ("soundfont-editor") == 0, "the Soundfont editor covers its file browser");
         if (! ctx.expect (host.focusFileName(), "soundfont browser has no editable file field")) return;
         typeReplacing (host, (state->installed->directory / "Instruments/One.sfz").string());
         ctx.expect (host.clickModalButton ("Open"), "soundfont browser did not offer Open");
@@ -1097,7 +1098,7 @@ std::optional<ScenarioResult> runWorkflow (GuiHost& host, ScenarioContext& ctx)
         auto& slot = ctx.engine().getChannelStrip (1).getNativeMultisampleSlot();
         auto* strip = host.strip (1);
         return ! ctx.engine().hasPendingMultisampleLoads() && slot.generation() > state->cloneGeneration
-            && strip != nullptr && strip->hasOpenEditor();
+            && strip != nullptr && strip->hasOpenEditor() && host.panelShown ("soundfont-editor") == 1;
     }, "accepted cloned-editor replacement did not reopen its new editor" });
     steps->push_back ({ 0, [&ctx, state]
     {
@@ -1111,7 +1112,7 @@ std::optional<ScenarioResult> runWorkflow (GuiHost& host, ScenarioContext& ctx)
             [state] (bool success, std::string) { state->otherLoadDone = true; state->otherLoadSucceeded = success; }),
                     "rendering did not accept the other track's independent load");
     } });
-    steps->push_back ({ 0, [] {}, [&host] { return host.clickModalButton ("Clear"); },
+    steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "clear"); },
                        "the old SFZ editor did not offer Clear", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&ctx, state]
     {
