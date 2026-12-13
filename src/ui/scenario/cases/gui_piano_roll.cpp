@@ -1348,11 +1348,11 @@ std::optional<ScenarioResult> runPianoLiveRecordingPreview (GuiHost& host, Scena
     {
         ctx.expect (host.openRegionEditor (0, 0, true), "the piano roll did not open");
     } });
-    steps->push_back ({ 100, [&ctx, &host]
+    steps->push_back ({ 0, [&ctx, &host]
     {
         if (host.pianoCcHeight() == 0) ctx.expect (host.togglePianoCc(), "the preview CC lane did not open");
         ctx.expect (host.pianoCcController() == 1, "the preview did not select Mod Wheel");
-    } });
+    }, [&host] { return host.pianoCompletedFrames() > 0; }, "the preview toolbar did not draw", {}, 3000 });
     steps->push_back ({ 0, [&ctx, &host]
     {
         ctx.expect (host.pressPeerKey ("K", 'k'), "K did not open the piano roll's virtual keyboard");
@@ -2896,11 +2896,11 @@ std::optional<ScenarioResult> runPianoCc (GuiHost& host, ScenarioContext& ctx)
     ctx.engine().getUndoManager().clearUndoHistory();
     host.openPianoRoll (0, 0);
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 300, [&host, &ctx]
+    steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.pressPeerKey ("G", 'g'), "G did not select Grab mode");
         ctx.expect (host.togglePianoCc(), "the CC lane button was unavailable");
-    } });
+    }, [&host] { return host.pianoCompletedFrames() > 0; }, "the CC toolbar did not draw", {}, 3000 });
     for (const float fraction : { 1.1f, -0.1f, 0.75f })
     {
         steps->push_back ({ 500, [&host, &ctx, fraction]
