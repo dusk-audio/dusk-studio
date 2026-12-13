@@ -127,14 +127,6 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
         // released, the other reports a close nobody is left to hear.
         callbacks = {};
         destroyEmbeddedWindow();
-        // The marker means "armed a frame and never came back", so only a run
-        // that armed one may clear it, and only if that is no longer what it
-        // says. A completed frame settles it whatever happened afterwards, and
-        // removing it here also covers a disarm that failed silently at the
-        // time. Without a frame, a pump that failed keeps its marker: that is
-        // the refusal the next launch has to see.
-        if (armedMarker && (firstFrameConfirmed || ! graphicsFailed))
-            probe.disarm();
     }
 
     bool open (platform::NativeEmbeddedParent parent, Geometry geometry)
@@ -142,9 +134,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
         lastFailure.clear();
         stopTimer();
         destroyEmbeddedWindow();
-        if (armedMarker && (firstFrameConfirmed || ! graphicsFailed))
-            probe.disarm();
-        armedMarker = false;
+        probe.disarm();
        #if DUSKSTUDIO_HAS_SHARED_WAYLAND
         sharedApplication.reset();
        #endif
@@ -173,7 +163,6 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
             return false;
         }
         firstFrameConfirmed = false;
-        graphicsFailed = false;
 
         try
         {
@@ -277,7 +266,6 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
                 window->focus();
             appliedScaleFactor = window->getScaleFactor();
             probe.arm (renderer);
-            armedMarker = true;
            #if DUSKSTUDIO_HAS_SHARED_WAYLAND
             if (sharedApplication != nullptr)
                 sharedRegistration = sharedApplication->registerClient (parent, {
@@ -452,7 +440,6 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
             // in-progress editor state survive the display-scale change.
             const auto parent = embeddedParent;
             probe.disarm();
-            armedMarker = false;
             if (! open (parent, geometry) && callbacks.closed)
                 callbacks.closed();
             return;
@@ -488,11 +475,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
         if (closeRequested && window != nullptr)
         {
             destroyEmbeddedWindow();
-            if (armedMarker)
-            {
-                probe.disarm();
-                armedMarker = false;
-            }
+            probe.disarm();
             closeWasPumped = true;
             return;
         }
@@ -566,7 +549,6 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
         stopTimer();
         destroyEmbeddedWindowSafely();
         probe.disarm();
-        armedMarker = false;
         closeRequested = false;
         closeWasPumped = false;
         if (callbacks.closed)
@@ -575,7 +557,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
 
     void failPump()
     {
-        graphicsFailed = true;
+        probe.failed();
         stopTimer();
         destroyEmbeddedWindowSafely();
         closeRequested = false;
@@ -651,7 +633,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
     std::unique_ptr<SharedWaylandApplication::Registration> sharedRegistration;
    #endif
     Identity identity;
-    FirstFrameProbe probe;
+    PanelFirstFrame probe;
     Callbacks callbacks;
     std::string lastFailure;
     std::unique_ptr<DGL::Window> window;
@@ -659,8 +641,6 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
     platform::NativeEmbeddedParent embeddedParent;
     double appliedScaleFactor = 1.0;
     bool firstFrameConfirmed = false;
-    bool graphicsFailed = false;
-    bool armedMarker = false;
     bool closeRequested = false;
     bool closeWasPumped = false;
     bool takesKeyboardOnOpen = true;

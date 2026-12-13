@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "ui/imgui/FirstFrameProbe.h"
+#include "TestTempDirectory.h"
 
 #include <filesystem>
 #include <fstream>
@@ -35,6 +36,34 @@ TEST_CASE ("A run that completes a frame leaves nothing behind", "[notepad][prob
 
     const FirstFrameProbe nextLaunch { marker };
     CHECK (nextLaunch.previousFailure().empty());
+
+    const duskstudio::test::TempDirectory dir ("panel-first-frame");
+    using duskstudio::imgui::PanelFirstFrame;
+    SECTION ("a panel can reopen before the old child finishes closing")
+    {
+        const auto file = dir.path() / "editor-first-frame";
+        PanelFirstFrame first (file), second (file);
+        first.arm ("renderer");
+        REQUIRE (second.previousFailure().empty());
+        second.arm ("renderer");
+        first.disarm();
+        first.disarm();
+        REQUIRE (stdfs::exists (file));
+        second.disarm();
+        CHECK_FALSE (stdfs::exists (file));
+    }
+
+    SECTION ("a failed overlapping first frame stays recorded")
+    {
+        const auto file = dir.path() / "editor-first-frame";
+        PanelFirstFrame first (file), second (file), third (file);
+        first.arm ("renderer");
+        second.arm ("renderer");
+        second.failed();
+        REQUIRE (third.previousFailure() == "renderer");
+        first.disarm();
+        CHECK (third.previousFailure() == "renderer");
+    }
 }
 
 TEST_CASE ("A run that never comes back is reported to the next launch",
