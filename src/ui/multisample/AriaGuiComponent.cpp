@@ -6,8 +6,6 @@
 #include "../imgui/PanelTextItems.h"
 #include "../imgui/SfzArtwork.h"
 
-#include <OpenGL.hpp>
-
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -160,9 +158,7 @@ ImVec2 AriaSkin::preferredSize() const noexcept
 
 void AriaSkin::reserveAtlasImages (ImFontAtlas& atlas)
 {
-    GLint maxTexture = 0;
-    glGetIntegerv (GL_MAX_TEXTURE_SIZE, &maxTexture);
-    const int maxExtent = maxTexture > 0 ? maxTexture : 8192;
+    const int maxExtent = imgui::AtlasImage::maxTextureSize();
     const int imageExtent = maxExtent - atlas.TexGlyphPadding - 1;
     int widest = 0;
     for (auto& entry : images)

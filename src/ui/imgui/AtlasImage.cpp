@@ -5,6 +5,13 @@
 
 namespace duskstudio::imgui
 {
+int AtlasImage::maxTextureSize() noexcept
+{
+    GLint limit = 0;
+    glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
+    return limit > 0 ? limit : 8192;
+}
+
 void AtlasImage::reserve (ImFontAtlas& atlas, const unsigned char* rgba, int width,
                           int height)
 {

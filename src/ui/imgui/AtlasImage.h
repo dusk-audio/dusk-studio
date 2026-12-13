@@ -9,6 +9,8 @@ namespace duskstudio::imgui
 class AtlasImage
 {
 public:
+    static int maxTextureSize() noexcept;
+
     // `rgba` is width * height * 4 bytes, straight RGBA. Nothing is copied.
     void reserve (ImFontAtlas& atlas, const unsigned char* rgba, int width, int height);
     void rasterise (ImFontAtlas& atlas);
