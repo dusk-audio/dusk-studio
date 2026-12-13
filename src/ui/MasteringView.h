@@ -36,10 +36,13 @@ struct MasteringShell
 {
     // Width and height; zero while the page is not laid out.
     std::function<std::array<int, 2>()> size;
-    // Where a rectangle of the page belongs as a native child.
-    std::function<console::ChildGeometry (const mastering::Rect&)> geometry;
-    // The native window the children embed in; zero while the shell has none.
-    std::function<std::uintptr_t()> nativeParent;
+    struct Placement
+    {
+        console::ChildGeometry bounds;
+        std::uintptr_t parent = 0;
+    };
+    // Where a rectangle of the page belongs in the shell's native window.
+    std::function<Placement (const mastering::Rect&)> geometry;
     // In a shown window, a minimised one included.
     std::function<bool()> shown;
     // Not stepped aside for a surface the shell put over the page.
@@ -178,7 +181,7 @@ private:
     void showStateChanged();
     bool shown() const;
     bool uncovered() const;
-    console::ChildGeometry geometryFor (const mastering::Rect& area) const;
+    MasteringShell::Placement geometryFor (const mastering::Rect& area) const;
     mastering::PageLayout currentLayout() const;
     bool moduleWanted (int index, const mastering::PageLayout& layout) const;
     void updatePhaseAnalysis();
@@ -202,8 +205,8 @@ private:
     // an EmbeddedModal teardown, which is no place to build a GL context.
     void scheduleSync();
     void sync();
-    void syncPage (std::uintptr_t parent, bool laidOut, bool wanted);
-    void openPage (std::uintptr_t parent);
+    void syncPage (const MasteringShell::Placement& placement, bool laidOut, bool wanted);
+    void openPage (const MasteringShell::Placement& placement);
     imgui::DuskPanelWindow* shownPanel (const std::string& panel) const;
 
     void doLoadPrompt();
@@ -235,7 +238,7 @@ private:
     std::unique_ptr<imgui::DuskPanelWindow> page;
    #endif
     imgui::MasteringPageView* pageView = nullptr;
-    std::uintptr_t pageParent = 0;
+    std::uintptr_t pageParent = 0, shellParent = 0;
     bool pageClosing = false;
     std::uint64_t pageGeneration = 0;
     std::string publishedTree;

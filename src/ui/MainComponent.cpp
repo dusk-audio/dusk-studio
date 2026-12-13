@@ -669,13 +669,13 @@ public:
         return alpha;
     }
 
-    console::ChildGeometry geometryOf (const mastering::Rect& r) const
+    MasteringShell::Placement geometryOf (const mastering::Rect& r) const
     {
         juce::Component* top = getTopLevelComponent();
         if (top == nullptr) return {};
         const juce::Rectangle<int> area = getLocalBounds().withPosition (r.x, r.y).withSize (r.w, r.h);
         const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, area));
-        return { g.x, g.y, g.width, g.height, g.scale };
+        return { { g.x, g.y, g.width, g.height, g.scale }, g.nativeParent };
     }
 
     std::function<void()> changed;
@@ -694,11 +694,6 @@ MasteringShell MainComponent::makeMasteringShell()
     MasteringShell shell;
     shell.size = [host] { return std::array<int, 2> { host->getWidth(), host->getHeight() }; };
     shell.geometry = [host] (const mastering::Rect& r) { return host->geometryOf (r); };
-    shell.nativeParent = [host]
-    {
-        juce::Component* top = host->getTopLevelComponent();
-        return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
-    };
     shell.shown = [host] { return shownInLayout (*host); };
     shell.uncovered = [host] { return host->uncovered(); };
     shell.coverDim = [host] { return host->coverDim(); };

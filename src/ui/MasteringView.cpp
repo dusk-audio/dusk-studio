@@ -137,9 +137,9 @@ bool MasteringView::uncovered() const
     return shell.uncovered && shell.uncovered();
 }
 
-console::ChildGeometry MasteringView::geometryFor (const ms::Rect& area) const
+MasteringShell::Placement MasteringView::geometryFor (const ms::Rect& area) const
 {
-    return shell.geometry ? shell.geometry (area) : console::ChildGeometry {};
+    return shell.geometry ? shell.geometry (area) : MasteringShell::Placement {};
 }
 
 ms::PageLayout MasteringView::currentLayout() const
@@ -185,12 +185,13 @@ void MasteringView::scheduleSync()
 void MasteringView::sync()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    const auto parent = shell.nativeParent ? shell.nativeParent() : std::uintptr_t {};
-    const auto layout = currentLayout();
     const auto size = shell.size ? shell.size() : std::array<int, 2> {};
-    const bool laidOut = parent != 0 && shown() && size[0] > 0 && size[1] > 0;
+    const auto placement = geometryFor ({ 0, 0, size[0], size[1] });
+    shellParent = placement.parent;
+    const auto layout = ms::layoutPage (size[0], size[1]);
+    const bool laidOut = placement.parent != 0 && shown() && size[0] > 0 && size[1] > 0;
     const bool pageWanted = laidOut && uncovered();
-    syncPage (parent, laidOut, pageWanted);
+    syncPage (placement, laidOut, pageWanted);
 
     for (std::size_t i = 0; i < modules.size(); ++i)
     {
@@ -206,7 +207,7 @@ void MasteringView::sync()
         }
         if (module.window != nullptr && module.window->isOpen())
         {
-            module.window->setGeometry (toWindowGeometry (geometryFor (area)));
+            module.window->setGeometry (toWindowGeometry (geometryFor (area).bounds));
             continue;
         }
 
@@ -238,7 +239,7 @@ void MasteringView::sync()
         callbacks.geometry = [this, which = module.which]
         {
             const auto now = currentLayout();
-            return toWindowGeometry (geometryFor (now.modules[static_cast<std::size_t> (which)]));
+            return toWindowGeometry (geometryFor (now.modules[static_cast<std::size_t> (which)]).bounds);
         };
         module.window->setCallbacks (std::move (callbacks));
 
@@ -267,13 +268,13 @@ void MasteringView::sync()
             }
         }
 
-        if (! module.window->open (parent, toWindowGeometry (geometryFor (area))))
+        if (! module.window->open (placement.parent, toWindowGeometry (geometryFor (area).bounds)))
             module.window.reset();
     }
    #endif
 }
 
-void MasteringView::syncPage (std::uintptr_t parent, bool laidOut, bool wanted)
+void MasteringView::syncPage (const MasteringShell::Placement& placement, bool laidOut, bool wanted)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
     // A surface over the page hides its window; leaving the stage closes it, so a
@@ -281,7 +282,7 @@ void MasteringView::syncPage (std::uintptr_t parent, bool laidOut, bool wanted)
     if (page != nullptr && page->isOpen())
     {
         if (pageClosing) return;
-        if (! laidOut || parent != pageParent)
+        if (! laidOut || placement.parent != pageParent)
         {
             pageClosing = true;
             page->close();
@@ -290,22 +291,19 @@ void MasteringView::syncPage (std::uintptr_t parent, bool laidOut, bool wanted)
         if (page->isShown() != wanted)
             page->setShown (wanted);
         if (wanted)
-        {
-            const auto size = shell.size ? shell.size() : std::array<int, 2> {};
-            page->setGeometry (toWindowGeometry (geometryFor (ms::Rect { 0, 0, size[0], size[1] })));
-        }
+            page->setGeometry (toWindowGeometry (placement.bounds));
         return;
     }
     if (wanted && ! pageClosing)
-        openPage (parent);
+        openPage (placement);
    #else
-    (void) parent;
+    (void) placement;
     (void) laidOut;
     (void) wanted;
    #endif
 }
 
-void MasteringView::openPage (std::uintptr_t parent)
+void MasteringView::openPage (const MasteringShell::Placement& placement)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
     const auto pageRect = [this]
@@ -319,7 +317,7 @@ void MasteringView::openPage (std::uintptr_t parent)
     page->setKeepAtBottom (true);
 
     imgui::DuskPanelWindow::Callbacks callbacks;
-    callbacks.geometry = [this, pageRect] { return toWindowGeometry (geometryFor (pageRect())); };
+    callbacks.geometry = [this, pageRect] { return toWindowGeometry (geometryFor (pageRect()).bounds); };
     callbacks.closed = [this, guard = std::weak_ptr<char> (alive)]
     {
         if (guard.expired()) return;
@@ -413,10 +411,10 @@ void MasteringView::openPage (std::uintptr_t parent)
         return pageView->accessibleAction (id, action);
     });
 
-    const auto geometry = toWindowGeometry (geometryFor (pageRect()));
-    pageParent = parent;
+    const auto geometry = toWindowGeometry (placement.bounds);
+    pageParent = placement.parent;
     publishedTree.clear();
-    if (! page->open (parent, geometry))
+    if (! page->open (placement.parent, geometry))
     {
         pageView = nullptr;
         page.reset();
@@ -424,7 +422,7 @@ void MasteringView::openPage (std::uintptr_t parent)
     }
     bridge.setScaleFactor (geometry.scaleFactor);
    #else
-    (void) parent;
+    (void) placement;
    #endif
 }
 
@@ -455,7 +453,7 @@ void MasteringView::publishAccessibility()
     publishedTree = std::move (key);
     auto& bridge = page->accessibility();
     const auto size = shell.size ? shell.size() : std::array<int, 2> {};
-    bridge.setScaleFactor (geometryFor (ms::Rect { 0, 0, size[0], size[1] }).scaleFactor);
+    bridge.setScaleFactor (geometryFor (ms::Rect { 0, 0, size[0], size[1] }).bounds.scaleFactor);
     bridge.setTree (std::move (nodes), pageGeneration);
    #endif
 }
@@ -952,7 +950,7 @@ void MasteringView::timerCallback()
     // focus is not: a window manager moves that on a press inside the child, and a
     // panel takes it when its list opens.
     const bool focused = (shell.windowFocused && shell.windowFocused())
-                      || (shell.nativeParent && platform::keyboardFocusInNativeChild (shell.nativeParent()));
+                      || platform::keyboardFocusInNativeChild (shellParent);
     if (windowFocused && ! focused)
         closePanelLists();
     windowFocused = focused;
