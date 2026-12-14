@@ -158,6 +158,7 @@ public:
         softTakeover = appconfig::getMidiSoftTakeover();
         scanOnStartup = appconfig::getScanPluginsOnStartup();
         uiScale = appconfig::getUiScaleOverride();
+        loadTint (lightTintRgb());
         recordOffset = appconfig::getRecordingLatencyOffsetSamples();
         pendingTab = std::clamp (host.initialTab, 0, static_cast<int> (kTabLabels.size()) - 1);
 
@@ -175,6 +176,7 @@ public:
 
     ~AudioSettingsViewImpl() override
     {
+        saveTint();
         engine.removeChangeCallback (this);
         deviceManager.removeChangeListener (this);
     }
@@ -198,6 +200,8 @@ public:
         else if (control == "render-quality") point = scenarioRenderQuality;
         else if (control == "appearance-dark") point = scenarioAppearance[0];
         else if (control == "appearance-light") point = scenarioAppearance[1];
+        else if (control == "appearance-tint") point = scenarioTint;
+        else if (control == "appearance-reset") point = scenarioReset;
         else if (control == "tape-default") point = scenarioTape;
         else if (control == "follow-default") point = scenarioFollow;
         else if (control == "plugin-folder-add") point = scenarioPluginAdd;
@@ -216,6 +220,7 @@ public:
     ImVec2 scenarioAutosave {};
     ImVec2 scenarioRenderQuality {};
     std::array<ImVec2, 2> scenarioAppearance {};
+    ImVec2 scenarioTint {}, scenarioReset {};
     ImVec2 scenarioTape {}, scenarioFollow {};
     ImVec2 scenarioScaleFirst {}, scenarioScaleLast {};
     ImVec2 scenarioOffset {}, scenarioOffsetMinus {}, scenarioOffsetPlus {};
@@ -269,6 +274,7 @@ public:
         scenarioMidiBindings = scenarioRescan = scenarioAutosave = scenarioTape = scenarioFollow = {};
         scenarioRenderQuality = {};
         scenarioAppearance.fill ({});
+        scenarioTint = scenarioReset = {};
         scenarioScaleFirst = scenarioScaleLast = scenarioOffset = scenarioOffsetMinus = scenarioOffsetPlus = {};
         scenarioSfzFolder = scenarioSfzMove = {};
         scenarioPluginAdd = scenarioPluginScan = scenarioPluginRemove = {};
@@ -345,10 +351,27 @@ public:
         popupOpen = ImGui::IsPopupOpen (nullptr, ImGuiPopupFlags_AnyPopupId
                                                  | ImGuiPopupFlags_AnyPopupLevel);
         keyboardActive = popupOpen || ImGui::IsAnyItemActive();
+        if (! keyboardActive) saveTint();
         drawnNameGlyphs = nameGlyphs;
     }
 
 private:
+    float tint[3] {};
+    bool tintPending = false;
+
+    void loadTint (unsigned int rgb)
+    {
+        for (int i = 0; i < 3; ++i)
+            tint[i] = static_cast<float> ((rgb >> (16 - 8 * i)) & 255u) / 255.0f;
+    }
+
+    void saveTint()
+    {
+        if (! tintPending) return;
+        appconfig::setLightTintRgb (lightTintRgb());
+        tintPending = false;
+    }
+
     void drawSections (dw::Context& ctx, ImVec2 content, float bodyW)
     {
         const float left = content.x + ctx.s (kInsetX);
@@ -563,6 +586,37 @@ private:
                 const auto max = ImGui::GetItemRectMax();
                 if (ImGui::IsItemVisible())
                     scenarioAppearance[i] = { (min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f };
+            }
+            if (light)
+            {
+                const float pickerTop = takeRow (270.0f);
+                labelled (pickerTop, "Light background");
+                ImGui::SetCursorScreenPos ({ x, pickerTop });
+                ImGui::SetNextItemWidth (ctx.s (252.0f));
+                bool changed = ImGui::ColorPicker3 ("##light-tint", tint, ImGuiColorEditFlags_DisplayHex
+                    | ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoOptions);
+                if (ImGui::IsItemVisible())
+                    scenarioTint = { x + ctx.s (76), pickerTop + ctx.s (25) };
+
+                const float resetX = x + ctx.s (274);
+                ImGui::SetCursorScreenPos ({ resetX, pickerTop });
+                if (ImGui::Button ("Reset colour", { ctx.s (134), ctx.s (32) }))
+                {
+                    loadTint (kDefaultLightTint);
+                    changed = true;
+                }
+                if (ImGui::IsItemVisible())
+                    scenarioReset = { resetX + ctx.s (67), pickerTop + ctx.s (16) };
+                if (changed)
+                {
+                    unsigned int rgb = 0;
+                    for (float channel : tint)
+                        rgb = (rgb << 8) | static_cast<unsigned int> (std::clamp (channel, 0.0f, 1.0f) * 255.0f + 0.5f);
+                    setLightTintRgb (rgb);
+                    tintPending = true;
+                }
+                drawHint (ctx, { left + ctx.s (kLabelW), y }, right - x,
+                          "Dark colours are lightened to keep labels readable.");
             }
             ImGui::PopStyleVar();
         }

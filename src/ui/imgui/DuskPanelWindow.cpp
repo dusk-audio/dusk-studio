@@ -724,7 +724,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             if (framesShown == 0 || getWidth() != drawnWidth || getHeight() != drawnHeight
                 || std::abs (getWindow().getScaleFactor() - drawnScale) > 1.0e-6
                 || coverStep (owner.coverDim()) != drawnCoverStep
-                || owner.usesLightPalette() != drawnLightPalette)
+                || owner.paletteKey() != drawnPalette)
                 return false;
             const auto stamp = owner.view != nullptr ? owner.view->liveStamp() : std::nullopt;
             return ! stamp || stamp == drawnStamp;
@@ -984,7 +984,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             }
             drawnStamp = owner.view != nullptr ? owner.view->liveStamp() : std::nullopt;
             drawnCoverStep = coverStep (owner.coverDim());
-            drawnLightPalette = owner.usesLightPalette();
+            drawnPalette = owner.paletteKey();
             drawnWidth = getWidth();
             drawnHeight = getHeight();
             drawnScale = getWindow().getScaleFactor();
@@ -1046,7 +1046,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             const auto stamp = owner.view->liveStamp();
             if (! stamp) return wanted ("a view with no stamp");
             if (coverStep (owner.coverDim()) != drawnCoverStep) return wanted ("a cover changing");
-            if (owner.usesLightPalette() != drawnLightPalette) return wanted ("the appearance changing");
+            if (owner.paletteKey() != drawnPalette) return wanted ("the appearance changing");
             return stamp != drawnStamp && wanted ("what the view shows changing");
         }
 
@@ -1185,7 +1185,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         // Frames this widget has drawn since it opened.
         std::uint64_t framesShown = 0;
         int drawnCoverStep = 0;
-        bool drawnLightPalette = false;
+        unsigned int drawnPalette = 0;
     };
 
     Impl (std::string className, std::string logTagToUse, std::string displayName)
@@ -1246,6 +1246,11 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     bool usesLightPalette() const
     {
         return lightAppearance() && view != nullptr && view->followsAppearance();
+    }
+
+    unsigned int paletteKey() const
+    {
+        return usesLightPalette() ? consolePalette (true).stripFill : 0u;
     }
 
     void startGeometryPolling() { startTimer (paced ? kActivePumpMs : kIdlePumpMs); }

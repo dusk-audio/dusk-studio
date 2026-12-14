@@ -157,6 +157,8 @@ private:
     // timer runs on for the control surface's keys, the transport's requests
     // and MIDI learn, which no stage switches off.
     void syncShownView();
+    void refreshColours();
+    std::uint32_t lightPanel = 0;
     void visibilityChanged() override;
     void parentHierarchyChanged() override;
     void showStateChanged();
@@ -277,6 +279,8 @@ private:
 public:
     // Set by MainComponent. Fires after toggle flip; bool = new state.
     std::function<void (bool)> onTapeStripToggle;
+    std::function<void()> onAppearanceChange;
+    bool usesLightColours() const noexcept { return lightPanel != 0; }
 
     // Sync the TIMELINE button's visual state from outside (keyboard
     // shortcut path). dontSendNotification - caller updates the rest of

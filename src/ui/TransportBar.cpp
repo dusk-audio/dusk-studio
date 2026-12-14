@@ -2,6 +2,9 @@
 #include "DuskAlerts.h"
 #include "DuskContextMenu.h"
 #include "DuskLabelEditor.h"
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "imgui/DuskTheme.h"
+#endif
 #include "../session/RegionEditActions.h"
 #include "../util/StringParsing.h"
 #include <algorithm>
@@ -12,10 +15,20 @@ namespace duskstudio
 {
 namespace
 {
-// Hoisted so the notice costs the file no new framework names, and so the
-// colours it shares with the rest of the bar are stated once.
-const juce::Colour kPanelBackground   { 0xff202024 };
-const juce::Colour kBrightText        { 0xffe0e0e0 };
+std::uint32_t lightPanelArgb()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (imgui::lightAppearance())
+    {
+        const auto fill = imgui::consolePalette (true).stripFill;
+        return 0xff000000u | (((fill >> IM_COL32_R_SHIFT) & 255u) << 16)
+                           | (((fill >> IM_COL32_G_SHIFT) & 255u) << 8)
+                           | ((fill >> IM_COL32_B_SHIFT) & 255u);
+    }
+   #endif
+    return 0;
+}
+
 const juce::Colour kNoInputBackground { 0xff3a2020 };
 const juce::Colour kNoInputText       { 0xffe0a0a0 };
 // Options, not a Font: a Font caches its typeface once it has drawn, and a
@@ -51,28 +64,21 @@ void TransportIconButton::paintButton (juce::Graphics& g, bool isMouseOver,
     const bool active = getToggleState();
     const auto bounds = getLocalBounds().toFloat().reduced (2.0f);
 
-    // Disc body - a darker shade of the active colour when on, near-black
-    // otherwise. The rim is the saturated active colour so it reads as a
-    // ring around the icon.
-    const auto bg  = active ? activeColour.darker (0.55f) : juce::Colour (0xff262630);
-    const auto rim = active ? activeColour                : juce::Colour (0xff3a3a44);
-
-    auto disc = bg;
-    if (isButtonDown) disc = disc.brighter (0.10f);
-    else if (isMouseOver) disc = disc.brighter (0.06f);
+    const bool light = lightPanelArgb() != 0;
+    juce::Colour disc = active ? activeColour.darker (0.55f) : juce::Colour (light ? 0xffeff2f3 : 0xff262630);
+    if (isButtonDown) disc = light && ! active ? disc.darker (0.18f) : disc.brighter (0.10f);
+    else if (isMouseOver) disc = light && ! active ? disc.darker (0.08f) : disc.brighter (0.06f);
 
     g.setColour (disc);
     g.fillEllipse (bounds);
-    g.setColour (rim);
+    g.setColour (active ? activeColour : juce::Colour (light ? 0xff667076 : 0xff3a3a44));
     g.drawEllipse (bounds, isButtonDown ? 2.4f : 1.6f);
 
     // Icon glyph - fits inside an inner square at ~46 % of the disc.
     const float iconExtent = bounds.getWidth() * 0.46f;
     auto iconBox = juce::Rectangle<float> (iconExtent, iconExtent)
                        .withCentre (bounds.getCentre());
-    const auto iconColour = active ? juce::Colours::white
-                                   : juce::Colour (0xffd0d0d0);
-    g.setColour (iconColour);
+    g.setColour (active ? juce::Colours::white : juce::Colour (light ? 0xff20282d : 0xffd0d0d0));
 
     switch (iconType)
     {
@@ -412,8 +418,6 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
     addAndMakeVisible (recordButton);
 
     clockLabel.setJustificationType (juce::Justification::centred);
-    clockLabel.setColour (juce::Label::textColourId, kBrightText);
-    clockLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xff121214));
     clockLabel.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
                                                         18.0f, juce::Font::bold)));
     clockLabel.setText ("00:00.000", juce::dontSendNotification);
@@ -427,8 +431,6 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
     // timer tick, no error dialog (cheap + stays out of the way).
     clockLabel.setEditable (false, true, false);
     disableLabelEditorPopup (clockLabel);
-    clockLabel.setColour (juce::Label::backgroundWhenEditingColourId, juce::Colour (0xff202028));
-    clockLabel.setColour (juce::Label::textWhenEditingColourId,        juce::Colours::white);
     clockLabel.setTooltip ("Playhead position. Double-click to type a time "
                             "(e.g. 1:23, 1:23.456, 12.3.4 for bar.beat.sub, "
                             "or a plain number of seconds).");
@@ -515,22 +517,10 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
     flipTimeModeOnClock = std::move (flipTimeMode);
 
     hintLabel.setJustificationType (juce::Justification::centredLeft);
-    hintLabel.setColour (juce::Label::textColourId, juce::Colour (0xff8090a0));
     hintLabel.setFont (juce::Font (juce::FontOptions (11.0f)));
     addAndMakeVisible (hintLabel);
 
-    auto styleModeToggle = [] (juce::TextButton& b, std::uint32_t onArgb)
-    {
-        b.setClickingTogglesState (true);
-        b.setColour (juce::TextButton::buttonColourId,   kPanelBackground);
-        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (onArgb).darker (0.45f));
-        b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xff909094));
-        b.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
-    };
-
-    // clickToggle is now a TransportIconButton - paints from its ctor
-    // colour, no TextButton styling needed.
-    styleModeToggle (countInToggle, 0xff60c060);   // green: same family as CLICK
+    countInToggle.setClickingTogglesState (true);
 
     // Loop / Punch / Keyboard icon buttons in the transport cluster. Loop +
     // Punch are toggle buttons (state mirrors transport flags); Keyboard
@@ -556,7 +546,7 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
     punchButton.addMouseListener (this, false);  // right-click -> settings menu
     addAndMakeVisible (punchButton);
 
-    styleModeToggle (midiMergeToggle, kMidiMergeOn);
+    midiMergeToggle.setClickingTogglesState (true);
     midiMergeToggle.setTooltip ("Add MIDI recording to an existing region. Each loop pass can be undone while recording.");
     midiMergeToggle.onClick = [this]
     {
@@ -603,14 +593,10 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
 
     bpmCaption.setText ("BPM", juce::dontSendNotification);
     bpmCaption.setJustificationType (juce::Justification::centredRight);
-    bpmCaption.setColour (juce::Label::textColourId, juce::Colour (0xff707074));
     bpmCaption.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
     addAndMakeVisible (bpmCaption);
 
     bpmValue.setJustificationType (juce::Justification::centred);
-    bpmValue.setColour (juce::Label::textColourId,        kBrightText);
-    bpmValue.setColour (juce::Label::backgroundColourId,  juce::Colour (0xff121214));
-    bpmValue.setColour (juce::Label::outlineColourId,     juce::Colour (0xff2a2a32));
     bpmValue.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
                                                       14.0f, juce::Font::bold)));
     bpmValue.setText (formatBpm (engine.getSession().tempoBpm.load()),
@@ -626,8 +612,6 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
     bpmValue.addMouseListener (this, false);
     addAndMakeVisible (bpmValue);
 
-    tapButton.setColour (juce::TextButton::buttonColourId,   kPanelBackground);
-    tapButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xffe0c050));
     tapButton.setTooltip ("Tap to set tempo (B). Click in time with the music; "
                           "BPM updates after the second tap and averages "
                           "across the most recent few. Two-second silence "
@@ -635,8 +619,6 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
     tapButton.onClick = [this] { onTap(); };
     addAndMakeVisible (tapButton);
 
-    timeSigButton.setColour (juce::TextButton::buttonColourId,  kPanelBackground);
-    timeSigButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffd0d0d0));
     timeSigButton.setTooltip ("Time signature (Shift+M). Click to pick a common time "
                               "(3/4, 4/4, 5/4, 6/8, 7/8, 12/8) or open Custom...");
     timeSigButton.onClick = [this] { showTimeSigMenu(); };
@@ -657,10 +639,6 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
     // Initial text - syncCompactLabels() in resized() rewrites this whenever
     // the transport-bar width crosses the compact breakpoint.
     tapeToggle.setButtonText (juce::CharPointer_UTF8 ("\xe2\x96\xbe TIMELINE")); // "▾ TIMELINE"
-    tapeToggle.setColour (juce::TextButton::buttonColourId,   kPanelBackground);
-    tapeToggle.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2a3a48));
-    tapeToggle.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xff7090a8));
-    tapeToggle.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xffd0e0f0));
     tapeToggle.setTooltip ("Show / hide the TIMELINE arrangement view");
     tapeToggle.onClick = [this]
     {
@@ -672,8 +650,46 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
     };
     addAndMakeVisible (tapeToggle);
 
+    refreshColours();
     refreshButtonStates();
     startTimerHz (20);
+}
+
+void TransportBar::refreshColours()
+{
+    lightPanel = lightPanelArgb();
+    const bool light = lightPanel != 0;
+    const juce::Colour button { light ? 0xffe9edef : 0xff202024 };
+    const juce::Colour text { light ? 0xff141517 : 0xffe0e0e0 };
+    const juce::Colour field { light ? 0xfff5f7f8 : 0xff121214 };
+    clockLabel.setColour (juce::Label::textColourId, text);
+    clockLabel.setColour (juce::Label::backgroundColourId, field);
+    clockLabel.setColour (juce::Label::backgroundWhenEditingColourId, juce::Colour (light ? 0xffffffff : 0xff202028));
+    clockLabel.setColour (juce::Label::textWhenEditingColourId, light ? text : juce::Colours::white);
+    hintLabel.setColour (juce::Label::textColourId, juce::Colour (light ? 0xff35434c : 0xff8090a0));
+    bpmValue.setColour (juce::Label::textColourId, text);
+    bpmValue.setColour (juce::Label::backgroundColourId, field);
+    bpmValue.setColour (juce::Label::outlineColourId, juce::Colour (light ? 0xff667076 : 0xff2a2a32));
+
+    const auto styleModeToggle = [&] (juce::TextButton& b, std::uint32_t onArgb)
+    {
+        b.setColour (juce::TextButton::buttonColourId, button);
+        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (onArgb).darker (0.45f));
+        b.setColour (juce::TextButton::textColourOffId, juce::Colour (light ? 0xff28343b : 0xff909094));
+        b.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    };
+    styleModeToggle (countInToggle, 0xff60c060);
+    styleModeToggle (midiMergeToggle, kMidiMergeOn);
+    tapButton.setColour (juce::TextButton::buttonColourId, button);
+    tapButton.setColour (juce::TextButton::textColourOffId, juce::Colour (light ? 0xff684309 : 0xffe0c050));
+    timeSigButton.setColour (juce::TextButton::buttonColourId, button);
+    timeSigButton.setColour (juce::TextButton::textColourOffId, juce::Colour (light ? 0xff20282d : 0xffd0d0d0));
+    tapeToggle.setColour (juce::TextButton::buttonColourId, button);
+    tapeToggle.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2a3a48));
+    tapeToggle.setColour (juce::TextButton::textColourOffId, juce::Colour (light ? 0xff224661 : 0xff7090a8));
+    tapeToggle.setColour (juce::TextButton::textColourOnId, juce::Colour (0xffd0e0f0));
+    if (onAppearanceChange) onAppearanceChange();
+    repaint();
 }
 
 void TransportBar::setTapeStripExpanded (bool expanded)
@@ -752,6 +768,7 @@ void TransportBar::parentHierarchyChanged() { showStateChanged(); }
 
 void TransportBar::syncShownView()
 {
+    if (lightPanel != lightPanelArgb()) refreshColours();
     refreshDeviceNotice();
 
     // Skip the periodic refresh while the user is mid-edit so we don't
@@ -764,12 +781,12 @@ void TransportBar::syncShownView()
         const int learnTarget = engine.getSession().midiLearnPending.load (std::memory_order_relaxed);
         if (learnTarget >= 0)
         {
-            clockLabel.setColour (juce::Label::textColourId, juce::Colour (0xffffd060));
+            clockLabel.setColour (juce::Label::textColourId, juce::Colour (lightPanel ? 0xff764700 : 0xffffd060));
             clockLabel.setText ("MIDI LEARN...", juce::dontSendNotification);
         }
         else
         {
-            clockLabel.setColour (juce::Label::textColourId, kBrightText);
+            clockLabel.setColour (juce::Label::textColourId, juce::Colour (lightPanel ? 0xff141517 : 0xffe0e0e0));
             const auto mode = (TimeDisplayMode) engine.getSession()
                                                    .timeDisplayMode.load (std::memory_order_relaxed);
             const float bpm = engine.getSession().tempoBpm.load (std::memory_order_relaxed);
@@ -1038,8 +1055,8 @@ void TransportBar::refreshButtonStates()
         const bool externalActive = mtcRolling || clockActive;
         bpmCaption.setText (captionText, juce::dontSendNotification);
         bpmCaption.setColour (juce::Label::textColourId,
-            externalActive ? juce::Colour (0xffe0c060)
-                            : juce::Colour (0xff707074));
+            externalActive ? juce::Colour (lightPanel ? 0xff764700 : 0xffe0c060)
+                           : juce::Colour (lightPanel ? 0xff303941 : 0xff707074));
     }
 
     juce::String hint;
@@ -1057,8 +1074,8 @@ void TransportBar::refreshButtonStates()
 
 void TransportBar::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff181820));
-    g.setColour (juce::Colour (0xff2a2a32));
+    g.fillAll (juce::Colour (lightPanel ? lightPanel : 0xff181820));
+    g.setColour (juce::Colour (lightPanel ? 0xff667076 : 0xff2a2a32));
     g.drawRect (getLocalBounds(), 1);
 
     const int noticeH = noticeRowHeight();

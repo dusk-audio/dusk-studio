@@ -466,7 +466,9 @@ Open **Settings → Settings...**, then select the **Audio** tab to choose your 
 
 ### Appearance
 
-Choose **Dark** or **Light** under **Theme**. Dark uses the graphite background and is the default. Light uses a grey background with dark labels. The change applies immediately to Settings and the console. Dusk Studio remembers the choice on this machine.
+Choose **Dark** or **Light** under **Theme**. Dark uses the graphite background and is the default. Light uses a soft blue-grey background with dark labels and outlines around the buses.
+
+In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console and the transport bar update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
 
 ### General
 

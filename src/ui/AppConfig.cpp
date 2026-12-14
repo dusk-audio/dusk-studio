@@ -6,6 +6,8 @@
 #include "../foundation/Text.h"
 
 #include <algorithm>
+#include <charconv>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -20,6 +22,7 @@ namespace
 {
 constexpr const char* kKeyUiScale            = "ui_scale";
 constexpr const char* kKeyAppearance         = "appearance";
+constexpr const char* kKeyLightTint          = "light_tint";
 constexpr const char* kKeyOfflineRenderQuality = "offline_render_quality";
 constexpr const char* kKeyScanOnStartup      = "scan_plugins_on_startup";
 constexpr const char* kKeyNotepadEnabled     = "notepad_enabled";
@@ -177,6 +180,23 @@ Appearance getAppearance()
 void setAppearance (Appearance appearance)
 {
     writeKey (kKeyAppearance, appearance == Appearance::light ? "light" : "dark");
+}
+
+unsigned int getLightTintRgb (unsigned int fallback)
+{
+    const auto text = readKey (kKeyLightTint);
+    if (text.size() != 6) return fallback;
+    unsigned int rgb = 0;
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars (text.data(), end, rgb, 16);
+    return result.ec == std::errc {} && result.ptr == end ? rgb : fallback;
+}
+
+void setLightTintRgb (unsigned int rgb)
+{
+    char text[7];
+    std::snprintf (text, sizeof text, "%06x", rgb & 0xffffffu);
+    writeKey (kKeyLightTint, text);
 }
 
 OfflineRenderQuality getOfflineRenderQuality()

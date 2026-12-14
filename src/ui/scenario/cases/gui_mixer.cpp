@@ -6,6 +6,10 @@
 #include "../../../engine/audiofile/FileWriter.h"
 #include "../../../session/SessionSerializer.h"
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "../../imgui/DuskTheme.h"
+#endif
+
 #if DUSKSTUDIO_HAS_DUSK_DSP
  #include <daf-plugin/MultiQParams.hpp>
 #endif
@@ -668,17 +672,20 @@ std::optional<ScenarioResult> runSettingsAppearance (GuiHost& host, ScenarioCont
     if (! host.modalStackEmpty() || host.startupDialogOpen())
         return ScenarioResult::skip ("requires a window with no modal");
     const auto original = host.lightAppearance();
+    const auto originalTint = imgui::lightTintRgb();
     const auto config = dusk::fs::appConfigDir() / "app-config.properties";
     const bool hadConfig = std::filesystem::exists (config);
     const auto configText = dusk::fs::loadFileAsString (config);
-    ctx.cleanup ([&host, original, config, hadConfig, configText]
+    ctx.cleanup ([&host, original, originalTint, config, hadConfig, configText]
     {
         host.closeAudioSettings();
+        imgui::setLightTintRgb (originalTint);
         host.setLightAppearance (original);
         if (hadConfig) dusk::fs::writeStringToFile (config, configText);
         else { std::error_code error; std::filesystem::remove (config, error); }
     });
     host.setLightAppearance (false);
+    imgui::setLightTintRgb (imgui::kDefaultLightTint);
     auto steps = std::make_shared<std::vector<Step>>();
     auto before = std::make_shared<std::uint64_t> (0);
     const auto open = [&host, &ctx] { ctx.expect (host.openAudioSettings(), "Settings did not open"); };
@@ -711,15 +718,43 @@ std::optional<ScenarioResult> runSettingsAppearance (GuiHost& host, ScenarioCont
     pushSettingsTab (*steps, host, "general");
     steps->push_back ({ 200, [capture] { capture ("audio-settings", "appearance-general-light.ppm"); } });
     steps->push_back ({ 200, [&host] { host.closeAudioSettings(); } });
-    steps->push_back ({ 200, [capture] { capture ("console", "appearance-console-light.ppm"); },
+    const auto checkTransport = [&host, &ctx] (bool light)
+    {
+        if (host.midiMergeControls()[0] != 0) return;
+        const auto painted = host.midiMergePaint();
+        ctx.expect (painted != 0 && (((painted >> 8) & 255) > 128) == light,
+                    "The transport did not follow Appearance");
+    };
+    steps->push_back ({ 200, [capture, checkTransport]
+    {
+        checkTransport (true);
+        capture ("console", "appearance-console-light.ppm");
+    },
                         [&host] { return ! host.audioSettingsOpen(); }, "Settings did not close" });
     steps->push_back ({ 200, open });
     pushSettingsTab (*steps, host, "appearance");
+    steps->push_back ({ 200, [click] { click ("appearance-tint"); } });
+    steps->push_back ({ 100, [capture] { capture ("audio-settings", "appearance-tint.ppm"); },
+                        [presented]
+                        {
+                            return presented (true) && imgui::lightTintRgb() != imgui::kDefaultLightTint
+                                && appconfig::getLightTintRgb (imgui::kDefaultLightTint) == imgui::lightTintRgb();
+                        }, "The picker did not apply and save the light background" });
+    steps->push_back ({ 200, [click] { click ("appearance-reset"); } });
+    steps->push_back ({ 100, [] {}, [presented]
+    {
+        return presented (true) && imgui::lightTintRgb() == imgui::kDefaultLightTint
+            && appconfig::getLightTintRgb (0) == imgui::kDefaultLightTint;
+    }, "Reset colour did not restore the default light background" });
     steps->push_back ({ 200, [click] { click ("appearance-dark"); } });
     steps->push_back ({ 100, [capture] { capture ("audio-settings", "appearance-settings-dark.ppm"); },
                         [presented] { return presented (false); }, "Dark did not apply and save" });
     steps->push_back ({ 200, [&host] { host.closeAudioSettings(); } });
-    steps->push_back ({ 200, [capture] { capture ("console", "appearance-console-dark.ppm"); },
+    steps->push_back ({ 200, [capture, checkTransport]
+    {
+        checkTransport (false);
+        capture ("console", "appearance-console-dark.ppm");
+    },
                         [&host] { return ! host.audioSettingsOpen(); }, "Settings did not close" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

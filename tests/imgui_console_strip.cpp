@@ -562,6 +562,16 @@ TEST_CASE ("Native channel strip: the name and the fader readout are set bold, a
 
 TEST_CASE ("Native channel strip: the gate meter is green when engaged and grey when bypassed", "[console][imgui][gate]")
 {
+    struct RestoreAppearance
+    {
+        bool was = imgui::lightAppearance();
+        ~RestoreAppearance() { imgui::setLightAppearance (was); }
+    } restore;
+    SECTION ("Light") { imgui::setLightAppearance (true); }
+    SECTION ("Dark") { imgui::setLightAppearance (false); }
+    static constexpr ImU32 grey = IM_COL32 (0x8a, 0x8a, 0x92, 0xff);
+    CHECK (imgui::consolePalette().widgets.knobTick == (imgui::lightAppearance() ? IM_COL32_BLACK : grey));
+
     for (const bool compact : { false, true })
     {
         INFO ((compact ? "compact strip" : "full strip"));
@@ -598,7 +608,7 @@ TEST_CASE ("Native channel strip: the gate meter is green when engaged and grey 
             }
             else
             {
-                CHECK (meterHasInk (theme.knobTick));
+                CHECK (meterHasInk (grey));
                 CHECK_FALSE (meterHasInk (theme.lampOn));
             }
         };
@@ -606,7 +616,7 @@ TEST_CASE ("Native channel strip: the gate meter is green when engaged and grey 
         rig.click ("gate.in");
         REQUIRE (gate.gateEnabled.load());
         CHECK (meterHasInk (theme.lampOn));
-        CHECK_FALSE (meterHasInk (theme.knobTick));
+        CHECK_FALSE (meterHasInk (grey));
         rig.click ("gate.in");
         REQUIRE_FALSE (gate.gateEnabled.load());
         checkBypassed();

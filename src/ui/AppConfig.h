@@ -29,6 +29,8 @@ void  setUiScaleOverride (float scale);
 enum class Appearance { dark, light };
 Appearance getAppearance();
 void setAppearance (Appearance appearance);
+unsigned int getLightTintRgb (unsigned int fallback);
+void setLightTintRgb (unsigned int rgb);
 
 // High keeps 4x effect oversampling for offline renders. MatchPlayback uses
 // the session's playback factor instead. Persisted per-machine.
