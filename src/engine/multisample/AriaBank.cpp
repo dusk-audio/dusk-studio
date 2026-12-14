@@ -22,6 +22,17 @@ namespace
 {
 namespace fs = std::filesystem;
 
+fs::path comparisonPath (const fs::path& path)
+{
+   #if defined(__APPLE__)
+    // macOS volumes can differ in case sensitivity. Resolve once, outside the set comparator.
+    std::error_code error;
+    auto resolved = fs::canonical (path, error);
+    if (! error) return resolved;
+   #endif
+    return path;
+}
+
 int comparePaths (const fs::path& a, const fs::path& b)
 {
    #if defined(_WIN32)
@@ -52,15 +63,17 @@ std::optional<AriaBank> parseBank (const fs::path& bankFile, const fs::path& loa
     // The sampler restores by SFZ path, so the first declaration owns its name and skin.
     const auto less = [] (const fs::path& a, const fs::path& b) { return comparePaths (a, b) < 0; };
     std::set<fs::path, decltype (less)> seen (less);
+    const auto loadedPath = comparisonPath (loaded);
     for (const auto& node : root.children ("AriaProgram"))
     {
         AriaProgram program;
         program.sfzFile = AriaBank::resolveResource (bank.bankDir, node.child ("AriaElement").attribute ("path").value());
-        if (program.sfzFile.empty() || ! seen.insert (program.sfzFile).second)
-            continue;
+        if (program.sfzFile.empty()) continue;
+        const auto [path, inserted] = seen.insert (comparisonPath (program.sfzFile));
+        if (! inserted) continue;
         program.name = node.attribute ("name").value();
         program.guiFile = AriaBank::resolveResource (bank.bankDir, node.attribute ("gui").value());
-        if (comparePaths (program.sfzFile, loaded) == 0)
+        if (comparePaths (*path, loadedPath) == 0)
             bank.selectedIndex = static_cast<int> (bank.programs.size());
         bank.programs.push_back (std::move (program));
     }

@@ -36,13 +36,21 @@ TEST_CASE ("AriaBank preselects the program that owns the loaded SFZ",
     if (std::filesystem::exists (shouted))
     {
         const auto reopened = duskstudio::AriaBank::tryLoadFromSfz (shouted);
-       #if defined(_WIN32)
+       #if defined(_WIN32) || defined(__APPLE__)
         REQUIRE (reopened.has_value());
         REQUIRE (reopened->selectedIndex == 0);
+        REQUIRE (reopened->bankFile == bank->bankFile);
        #else
         REQUIRE_FALSE (reopened);
        #endif
     }
+   #if ! defined(_WIN32)
+    else
+    {
+        REQUIRE (dusk::fs::writeStringToFile (shouted, "// distinct file"));
+        REQUIRE_FALSE (duskstudio::AriaBank::tryLoadFromSfz (shouted));
+    }
+   #endif
 
     const auto piano = programs / std::filesystem::u8path (u8"пиано.sfz");
     REQUIRE (dusk::fs::writeStringToFile (piano, "<region> key=60 sample=*sine\n"));
@@ -52,6 +60,8 @@ TEST_CASE ("AriaBank preselects the program that owns the loaded SFZ",
    #if defined(_WIN32)
     REQUIRE (pianoBank);
     REQUIRE (pianoBank->selectedIndex == 0);
+   #elif defined(__APPLE__)
+    REQUIRE (pianoBank.has_value() == std::filesystem::exists (programs / std::filesystem::u8path (u8"ПИАНО.sfz")));
    #else
     REQUIRE_FALSE (pianoBank);
    #endif
