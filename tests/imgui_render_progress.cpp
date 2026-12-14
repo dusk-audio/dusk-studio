@@ -178,7 +178,7 @@ TEST_CASE ("The render dialog offers its rows and buttons to assistive technolog
     using duskstudio::a11y::Role;
 
     HeadlessDialog dialog;
-    dialog.state.progress = 0.25f;
+    dialog.state.progress = 0.29f;
     dialog.frame();
     auto nodes = dialog.view->accessibleNodes();
     std::vector<std::string> ids;
@@ -187,8 +187,8 @@ TEST_CASE ("The render dialog offers its rows and buttons to assistive technolog
     CHECK (ids == std::vector<std::string> { "render.title", "render.status", "render.progress", "render.cancel" });
     CHECK (nodes[1].help == "/music/session/master.wav");
     CHECK (nodes[2].role == Role::meter);
-    CHECK_THAT (nodes[2].value, WithinAbs (0.25, 1e-6));
-    CHECK (nodes[2].valueText == "25%");
+    CHECK_THAT (nodes[2].value, WithinAbs (0.29, 1e-6));
+    CHECK (nodes[2].valueText == "29%");
     CHECK (nodes[3].label == "Cancel");
 
     CHECK (dialog.view->accessibleAction ("render.close", Action::press) == ActionResult::unknownNode);

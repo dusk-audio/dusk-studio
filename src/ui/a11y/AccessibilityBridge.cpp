@@ -153,6 +153,8 @@ struct AccessibilityBridge::Impl
 
         if (request.generation != generation)
             outcome.result = ActionResult::staleGeneration;
+        else if (state.hidden)
+            outcome.result = ActionResult::blocked;
         else if (! node.enabled)
             outcome.result = ActionResult::disabled;
         else if (! offers (node.actions, *action) || ! handler)

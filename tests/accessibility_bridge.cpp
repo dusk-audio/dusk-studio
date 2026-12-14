@@ -461,6 +461,20 @@ TEST_CASE ("Accessibility bridge routes each request to the producer as the node
         REQUIRE (expect (request (kMeter + 1, ACCESSKIT_ACTION_CLICK), Action::toggle, ActionResult::done).id == "solo");
     }
 
+    SECTION ("hiding a panel blocks queued actions until it is shown again")
+    {
+        REQUIRE (postRequest (token, request (kMute, ACCESSKIT_ACTION_CLICK)));
+        bridge.setHidden (true);
+        bridge.pump();
+        const auto outcomes = bridge.takeOutcomes();
+        REQUIRE (outcomes.size() == 1);
+        REQUIRE (outcomes[0].result == ActionResult::blocked);
+        REQUIRE (calls.empty());
+
+        bridge.setHidden (false);
+        expect (request (kMute, ACCESSKIT_ACTION_CLICK), Action::toggle, ActionResult::done);
+    }
+
     SECTION ("a request made against an older generation is stale")
     {
         REQUIRE (postRequest (token, request (kMute, ACCESSKIT_ACTION_CLICK)));
