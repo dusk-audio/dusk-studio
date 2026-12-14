@@ -2146,7 +2146,9 @@ Click a track's **Insert** slot and choose **SFZ Manager...** to load an instrum
 - **Master tune**: −100 to +100 cents.
 - **Polyphony cap**: 1 to 256 voices.
 
-Click a loaded instrument’s **Insert** slot to open its Soundfont editor. The console stays visible and dimmed behind it. When the instrument supplies an ARIA skin, its artwork and controls appear in the editor. Use **Program** to switch between instruments in a multi-program ARIA bank. If several entries point to the same SFZ path, the editor lists it once using the first entry’s name and skin.
+Click a loaded instrument’s **Insert** slot to open its Soundfont editor. The console stays visible and dimmed behind it. When the instrument supplies an ARIA skin, its artwork and controls appear in the editor. Use **Program** to switch between instruments in a multi-program ARIA bank.
+
+The **Program** list shows duplicate SFZ entries once, using the first entry’s name and skin. On macOS, entries are duplicates if their paths resolve to the same SFZ file, including through symbolic links or differences in capitalization on case-insensitive volumes. Windows ignores capitalization when comparing SFZ paths. Linux requires an exact path match.
 
 ### Instrument library
 
