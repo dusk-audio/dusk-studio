@@ -4732,6 +4732,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 lines.push_back ("tape selects " + std::to_string (picked.size()) + " tracks");
             if (owner.tapeStrip->nameEditorOpenForScenario())
                 lines.push_back ("tape name editor open");
+            if (tapeRegionDragActive())
+                lines.push_back ("tape region drag still held");
             if (owner.tapeStrip->trackMovePressedForScenario())
                 lines.push_back ("tape name press or drag still held");
         }
@@ -5031,7 +5033,11 @@ std::vector<std::string> guiLaunchStateDiff (GuiHost& host) { return host.launch
 void guiResetForScenario (GuiHost& host) { host.resetForScenario(); }
 std::vector<std::string> guiNativePanelsClosing (GuiHost& host) { return host.nativePanelsClosing(); }
 std::vector<std::string> guiNativePanelsBehind (GuiHost& host) { return host.nativePanelsBehind(); }
-bool guiDimPressSettling (GuiHost&) { return DimOverlay::pressJustTaken(); }
+bool guiDimPressSettling (GuiHost& host)
+{
+    // A closed menu can leave the console dimmed until its controller's next tick.
+    return DimOverlay::pressJustTaken() || host.consoleCover() > 0.0f;
+}
 void guiPublishAsAutosave (GuiHost& host) { host.publishAsAutosave(); }
 } // namespace scenario
 
