@@ -472,7 +472,11 @@ void MasteringView::publishAccessibility()
     if (key == publishedTree)
         return;
     publishedTree = std::move (key);
-    page->accessibility().setTree (std::move (nodes), pageGeneration);
+    // A tree update can reach the bridge before the next geometry poll.
+    const auto size = shell.size ? shell.size() : std::array<int, 2> {};
+    auto& bridge = page->accessibility();
+    bridge.setScaleFactor (geometryFor ({ 0, 0, size[0], size[1] }).bounds.scaleFactor);
+    bridge.setTree (std::move (nodes), pageGeneration);
    #endif
 }
 

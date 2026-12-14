@@ -2148,7 +2148,7 @@ Click a track's **Insert** slot and choose **SFZ Manager...** to load an instrum
 
 Click a loaded instrument’s **Insert** slot to open its Soundfont editor. The console stays visible and dimmed behind it. When the instrument supplies an ARIA skin, its artwork and controls appear in the editor. Use **Program** to switch between instruments in a multi-program ARIA bank.
 
-The **Program** list shows duplicate SFZ entries once, using the first entry’s name and skin. On macOS, entries are duplicates if their paths resolve to the same SFZ file, including through symbolic links or differences in capitalization on case-insensitive volumes. Windows ignores capitalization when comparing SFZ paths. On Linux, normalized SFZ paths must match exactly.
+The **Program** list shows duplicate SFZ entries once, using the first entry’s name and skin. On macOS, entries with the same canonical path count as duplicates. This includes symbolic links and differences in capitalization on case-insensitive volumes. Hard links with different paths remain separate choices. Windows ignores capitalization when comparing SFZ paths. On Linux, normalized SFZ paths must match exactly.
 
 ### Instrument library
 

@@ -5033,10 +5033,11 @@ std::vector<std::string> guiLaunchStateDiff (GuiHost& host) { return host.launch
 void guiResetForScenario (GuiHost& host) { host.resetForScenario(); }
 std::vector<std::string> guiNativePanelsClosing (GuiHost& host) { return host.nativePanelsClosing(); }
 std::vector<std::string> guiNativePanelsBehind (GuiHost& host) { return host.nativePanelsBehind(); }
-bool guiDimPressSettling (GuiHost& host)
+const char* guiPendingDim (GuiHost& host)
 {
     // A closed menu can leave the console dimmed until its controller's next tick.
-    return DimOverlay::pressJustTaken() || host.consoleCover() > 0.0f;
+    if (host.consoleCover() > 0.0f) return "console cover";
+    return DimOverlay::pressJustTaken() ? "dim press" : nullptr;
 }
 void guiPublishAsAutosave (GuiHost& host) { host.publishAsAutosave(); }
 } // namespace scenario

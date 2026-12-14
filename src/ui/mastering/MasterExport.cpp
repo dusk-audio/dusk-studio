@@ -46,6 +46,7 @@ bool MasterExport::open (Session& session, AudioEngine& engine, const std::files
     panel->setCoversPanels (0.82f);
     const auto guard = std::weak_ptr<char> (alive);
     auto& bridge = panel->accessibility();
+    measureGeometry = callbacks.geometry;
     callbacks.geometry = [&bridge, measure = std::move (callbacks.geometry)]
     {
         const auto geometry = measure();
@@ -172,7 +173,9 @@ void MasterExport::publishAccessibility()
 {
     if (view == nullptr || ! panel->isShown()) return;
     view->liveStamp();
-    panel->accessibility().setTree (view->accessibleNodes(), 1);
+    auto& bridge = panel->accessibility();
+    bridge.setScaleFactor (measureGeometry().scaleFactor);
+    bridge.setTree (view->accessibleNodes(), 1);
 }
 
 bool MasterExport::clickForScenario (const std::string& label)
