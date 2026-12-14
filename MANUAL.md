@@ -1069,7 +1069,7 @@ Tape saturation is the right tool to glue a mix together. A light application th
 
 ## Program EQ
 
-The program EQ uses the Multi-Q 2 Tube core. The regular master strip groups the low-frequency controls in the top row and the high-frequency controls in the row below. **HF BST** is paired with **+ FREQ** for high boost, and **HF CUT** is paired with **- FREQ** for high attenuation. Compact mode shows the EQ header. Click its status light to bypass or engage the EQ. Click **EQ** to open Multi-Q 2's Tube editor with the Program and Midrange modules, **HF Bandwidth**, and **Output** trim. Click **SHOW GRAPH** to open the response graph, which starts hidden each time the editor opens. The editor uses the same Program EQ settings as the strip.
+The program EQ uses the Multi-Q 2 Tube core. The regular master strip groups the low-frequency controls in the top row and the high-frequency controls in the row below. **HF BST** is paired with **+ FREQ** for high boost, and **HF CUT** is paired with **- FREQ** for high attenuation. Compact mode shows the EQ header. Click its status light to bypass or engage the EQ. Click **EQ** to open Multi-Q 2's Tube editor with the Program and Midrange modules, **HF Bandwidth**, and **Output** trim. Click **SHOW GRAPH** to see the EQ response at the session sample rate. The graph starts hidden each time the editor opens. The editor uses the same Program EQ settings as the strip.
 
 Right-click the EQ header for **Reset EQ** and **Open editor...**. **Reset EQ** puts the boost and cut amounts at 0 and the frequencies at 60 Hz, 8k and 10k, returns the Midrange module and **Output** to their defaults, and leaves the status light as it is. A double-click on a knob returns it to the same default. A right-click on **LF BOOST** or **HF BST** offers MIDI Learn, as it does on the fader.
 
@@ -1083,7 +1083,7 @@ Right-click the EQ header for **Reset EQ** and **Open editor...**. **Reset EQ** 
 - **Output**: ±12 dB.
 - **Midrange**: use **POWER** to engage the second module, then choose frequencies and amounts for the low peak, dip, and high peak. It starts powered off in new and older sessions. In the rack editor, **IN** switches the Midrange filter network independently of the module's amplifier.
 
-The program EQ is tube-saturated; pushing the boosts harder adds harmonic content rather than just a clean gain change. Its tubes run at the modelled unit's own drive, which has no control of its own. Engaged with every knob at 0, it plays 1.15 dB louder than bypassed, as Multi-Q 2's Tube mode does.
+The program EQ adds harmonics as you push the boosts harder. Its tubes run at the modelled unit's own drive, which has no control of its own. With the boost, cut and output controls at 0, engaging the EQ adds about 1.15 dB at 1 kHz, as in Multi-Q 2's Tube mode.
 
 The EQ's modelled networks run at 88.2 kHz or more whatever **Effect Oversampling** is set to, so at 44.1 and 48 kHz they are oversampled even at 1×. The EQ delays the mix by 69 samples at 44.1 and 48 kHz, engaged or bypassed, and reports that delay to delay compensation, so switching it never moves the timing and bounces trim it out. Engaging or bypassing it crossfades over 20 ms, so the switch never clicks. Engaged after it has been out for longer than that fade, it waits out its own delay before it fades in.
 

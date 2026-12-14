@@ -116,7 +116,8 @@ canonical source.
 - **Channel and master EQ.** Channel strips offer the Clean EQ type and
   open the corresponding Multi-Q 2 editor, which switches between **CLEAN**
   and **BRIT** with the two buttons at its top left. The master program EQ uses
-  Multi-Q 2's Tube core and opens its Tube editor. With **Effect
+  Multi-Q 2's Tube core and opens its Tube editor. The Tube editor's curve
+  follows the EQ's response at the session sample rate. With **Effect
   Oversampling** at 1x or 2x it delays the master by 69 samples at 44.1 and
   48 kHz, engaged or bypassed.
 - **File > New from template starts a new session.** It asks to save

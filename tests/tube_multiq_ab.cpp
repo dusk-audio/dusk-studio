@@ -27,7 +27,7 @@ TEST_CASE ("MasterBus plays the Multi-Q 2 Tube core and its delay while bypassed
         inR[static_cast<std::size_t> (i)] = 0.1f * std::cos (sample * 0.23f);
     }
 
-    for (const double rate : { 22050.0, 48000.0, 96000.0 })
+    for (const double rate : { 22050.0, 32000.0, 44100.0, 48000.0, 88200.0, 96000.0 })
     {
         for (const int mode : { 0, 1, 2 })
         {
