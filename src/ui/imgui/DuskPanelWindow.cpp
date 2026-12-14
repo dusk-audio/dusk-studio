@@ -911,7 +911,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 if (auto* input = ImGui::GetInputTextState (GImGui->ActiveId))
                     if (input->TextA.Data != nullptr && input->TextLen > 0)
                         owner.fontFallback.request ({ input->TextA.Data, static_cast<std::size_t> (input->TextLen) });
-                glyphsChanged = owner.fontFallback.update (dw::FontSizes {}.textEntry * scale);
+                glyphsChanged = owner.fontFallback.update (owner.view->panelFontSizes().textEntry * scale);
             }
             if (glyphsChanged || std::abs (owner.fontScale - scale) > 0.0001f)
             {
@@ -1345,7 +1345,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                                  static_cast<int> (daf_resources::dejavusans_ttf_size), scale,
                                  view != nullptr && view->marksMissingGlyphs(),
                                  bold ? daf_resources::dejavusans_bold_ttf : nullptr,
-                                 bold ? static_cast<int> (daf_resources::dejavusans_bold_ttf_size) : 0);
+                                 bold ? static_cast<int> (daf_resources::dejavusans_bold_ttf_size) : 0,
+                                 view != nullptr ? view->panelFontSizes() : dw::FontSizes {});
         fontFallback.reserve (*io.Fonts);
         // Reserved before the pack and filled in after, so a knob costs three quads
         // rather than the thousand vertices a drawn dome does.

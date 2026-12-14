@@ -139,6 +139,8 @@ public:
     // regular faces, so its atlas does not carry five faces it never draws.
     virtual bool drawsBoldCaptions() const { return false; }
 
+    virtual DuskWidgets::FontSizes panelFontSizes() const { return {}; }
+
     // The names the last whole frame drew: track, region, take and session names.
     virtual GlyphTally nameGlyphsForScenario() const { return {}; }
 

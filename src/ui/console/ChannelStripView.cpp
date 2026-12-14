@@ -585,11 +585,20 @@ float gateInputDb (const ChannelStripParams& gate)
                      dusk::audio::gainToDecibels (gate.meterGateInputPeak.load (kRelaxed), StripGate::kMinThresholdDb));
 }
 
+enum class GateLayout { compact, full, editor };
+
+constexpr float kGateEditorScale = 2.25f;
+constexpr float kGateHeadingSize = 10.5f;
+constexpr float kGateThresholdSize = 8.5f;
+constexpr float kGateTimeSize = 8.0f;
+
 template <typename NoteControl>
 bool drawGate (dw::Context& ctx, ImVec2 origin, Rect plate, const Session& session, ConsoleController& controller,
-               int track, bool live, bool compact, bool& thresholdResetHeld, const NoteControl& note)
+               int track, bool live, GateLayout layout, bool& thresholdResetHeld, const NoteControl& note)
 {
     if (plate.isEmpty()) return false;
+    const bool compact = layout == GateLayout::compact;
+    const bool editor = layout == GateLayout::editor;
     const auto& palette = imgui::consolePalette();
     const auto& gate = session.track (track).strip;
     const bool engaged = gate.gateEnabled.load (std::memory_order_acquire);
@@ -614,7 +623,8 @@ bool drawGate (dw::Context& ctx, ImVec2 origin, Rect plate, const Session& sessi
     const auto valueArea = folded ? Rect {} : header.removeFromRight (32);
     const auto top = topLeft (header);
     const auto bottom = bottomRight (header);
-    headerLegend (ctx, ctx.fonts->pillBold, ctx.s (10.5f), top.x, centre, top.y, bottom.y,
+    headerLegend (ctx, editor ? ctx.fonts->labelBold : ctx.fonts->pillBold, ctx.s (kGateHeadingSize),
+                  top.x, centre, top.y, bottom.y,
                   bottom.x - top.x, palette.moduleInk, "GATE");
     if (folded) return openEditor;
     using Kind = Parameter::Kind;
@@ -680,7 +690,8 @@ bool drawGate (dw::Context& ctx, ImVec2 origin, Rect plate, const Session& sessi
     std::snprintf (thresholdText, sizeof (thresholdText), "%ld dB", std::lround (threshold));
     const auto valueTl = topLeft (valueArea);
     const auto valueBr = bottomRight (valueArea);
-    anchoredLegend (ctx, ctx.fonts->pillBold, ctx.s (8.5f), valueBr.x, 1.0f, valueTl.y, valueBr.y,
+    anchoredLegend (ctx, editor ? ctx.fonts->valueBold : ctx.fonts->pillBold, ctx.s (kGateThresholdSize),
+                    valueBr.x, 1.0f, valueTl.y, valueBr.y,
                     valueBr.x - valueTl.x, palette.moduleInk, thresholdText);
 
     if (compact) return openEditor;
@@ -706,9 +717,10 @@ bool drawGate (dw::Context& ctx, ImVec2 origin, Rect plate, const Session& sessi
         const float split = text.y + ctx.s (10.0f);
         char readout[16];
         std::snprintf (readout, sizeof (readout), format, static_cast<double> (value));
-        anchoredLegend (ctx, ctx.fonts->pillBold, ctx.s (8.0f), text.x, 0.0f, text.y, split,
+        auto* font = editor ? ctx.fonts->captionBold : ctx.fonts->pillBold;
+        anchoredLegend (ctx, font, ctx.s (kGateTimeSize), text.x, 0.0f, text.y, split,
                         end.x - text.x, palette.moduleInk, caption);
-        anchoredLegend (ctx, ctx.fonts->pillBold, ctx.s (8.0f), text.x, 0.0f, split, end.y - ctx.s (1.0f),
+        anchoredLegend (ctx, font, ctx.s (kGateTimeSize), text.x, 0.0f, split, end.y - ctx.s (1.0f),
                         end.x - text.x, palette.moduleDimInk, readout);
     };
     static const auto attackRange = dw::Range::withMidPoint (StripGate::kMinAttackMs, StripGate::kMaxAttackMs, 3.0f);
@@ -732,6 +744,15 @@ public:
     bool followsAppearance() const override { return true; }
     bool drawsBoldCaptions() const override { return true; }
     bool marksMissingGlyphs() const override { return true; }
+
+    dw::FontSizes panelFontSizes() const override
+    {
+        dw::FontSizes sizes;
+        sizes.labelBold = kGateHeadingSize * kGateEditorScale;
+        sizes.valueBold = kGateThresholdSize * kGateEditorScale;
+        sizes.captionBold = kGateTimeSize * kGateEditorScale;
+        return sizes;
+    }
 
     std::optional<std::uint64_t> liveStamp() override
     {
@@ -757,11 +778,11 @@ public:
         fittedLegend (ctx, ctx.fonts->titleBold, ctx.s (14.0f), origin.x + size.x * 0.5f, origin.y + inset,
                       origin.y + bodyTop, width, palette.moduleInk, session.track (track).name.c_str());
         auto face = ctx;
-        face.scale = std::min (ctx.s (2.25f), height / kGateSectionHeight);
+        face.scale = std::min (ctx.s (kGateEditorScale), height / kGateSectionHeight);
         faceOrigin = { origin.x + inset, origin.y + bodyTop };
         faceScale = face.scale;
         const Rect plate { 0, 0, static_cast<int> (width / faceScale), kGateSectionHeight };
-        drawGate (face, faceOrigin, plate, session, controller, track, true, false, thresholdResetHeld,
+        drawGate (face, faceOrigin, plate, session, controller, track, true, GateLayout::editor, thresholdResetHeld,
                   [this] (std::string_view id, const Rect& bounds)
                   {
                       if (id != "gate.editor") controls[std::string (id.substr (5))] = bounds;
@@ -828,7 +849,7 @@ void ChannelStripView::draw (ConsoleFrame& frame, const Rect& area, ChannelDrawn
     drawRecordControls (strip);
     drawInsert (strip);
     if (drawGate (strip.ctx(), strip.topLeft ({}), layout.gateArea, frame.session, frame.controller, track,
-                  frame.interactive, frame.model.compact(), gateResetHeld,
+                  frame.interactive, frame.model.compact() ? GateLayout::compact : GateLayout::full, gateResetHeld,
                   [&strip] (std::string_view id, const Rect& bounds) { strip.note (id, bounds); })
         && frame.services.toggleEditor)
         frame.services.toggleEditor ({ EditorKind::channelGate, track });
