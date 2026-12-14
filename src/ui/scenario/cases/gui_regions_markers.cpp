@@ -539,21 +539,32 @@ std::optional<ScenarioResult> runTimelineDrawer (GuiHost& host, ScenarioContext&
     const auto toggle = [&host, &ctx]
     {
         auto steps = std::make_shared<std::vector<Step>>();
-        for (const bool show : { true, false, true, false })
+        auto moveResize = std::make_shared<GuiHost::MoveResizeProbe>();
+        for (int toggleIndex = 0; toggleIndex < 4; ++toggleIndex)
         {
-            steps->push_back ({ 0, [&host, &ctx, show]
+            const bool show = toggleIndex % 2 == 0;
+            const bool useTimelineKey = toggleIndex < 2;
+            steps->push_back ({ 0, [&host, &ctx, useTimelineKey, moveResize]
             {
-                ctx.expect (show ? host.pressKey ("T", 't') : host.pressKey ("command + \\", '\\'),
+                *moveResize = host.captureConsoleMoveResize();
+               #if defined (__linux__) && DUSKSTUDIO_HAS_NATIVE_UI
+                if (! host.nativeWaylandWindow())
+                    ctx.expect (static_cast<bool> (*moveResize), "could not observe the X11 console's geometry");
+               #endif
+                ctx.expect (useTimelineKey ? host.pressKey ("T", 't') : host.pressKey ("command + \\", '\\'),
                             "the timeline shortcut was not handled");
             } });
-            steps->push_back ({ 100, [&host, &ctx, show]
+            steps->push_back ({ 100, [&host, &ctx, show, moveResize]
             {
+                if (*moveResize)
+                    ctx.expect ((*moveResize)().value_or (false), "X11 moved and resized the console separately");
                 ctx.expect (host.timelineViewMatches (show), "the timeline visibility did not follow its toggle");
                 for (int track = 0; track < Session::kNumTracks; ++track)
                     ctx.expect (host.stripCompact (track) == show,
                                 "timeline expansion left the wrong layout on strip " + std::to_string (track + 1));
                 ctx.expect (host.grMetersShown(), "a strip, a bus or the master lost its gain reduction reading");
-            } });
+            }, [moveResize] { return ! *moveResize || (*moveResize)().has_value(); },
+               "the X11 console's geometry did not follow the timeline toggle", {}, 1500 });
         }
         runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     };
@@ -1477,6 +1488,28 @@ const ScenarioRegistrar tapeLockedRegionsStay { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runTapeLockedRegionsStay (host, ctx); }
 } };
 
+struct TapePreviewTrace
+{
+    bool beforePress, sentPress, afterPress, sentMove, afterMove;
+
+    std::string describe (int x, int y) const
+    {
+        return "Tape preview at " + std::to_string (x) + "," + std::to_string (y)
+            + " sent(press/move)=" + std::to_string (sentPress) + "/" + std::to_string (sentMove)
+            + " drag active(before/press/move)=" + std::to_string (beforePress) + "/"
+            + std::to_string (afterPress) + "/" + std::to_string (afterMove);
+    }
+};
+
+TapePreviewTrace traceTapePreview (GuiHost& host, int x, int y)
+{
+    const bool beforePress = host.tapeRegionDragActive();
+    const bool sentPress = host.tapeRegionPointer (x, y, true);
+    const bool afterPress = host.tapeRegionDragActive();
+    const bool sentMove = host.tapeRegionPointer (x + 24, y, true);
+    return { beforePress, sentPress, afterPress, sentMove, host.tapeRegionDragActive() };
+}
+
 std::optional<ScenarioResult> runTapeProtectedGestures (GuiHost& host, ScenarioContext& ctx, bool mixed)
 {
     auto& engine = ctx.engine();
@@ -1556,10 +1589,10 @@ std::optional<ScenarioResult> runTapeProtectedGestures (GuiHost& host, ScenarioC
             session.track (2).frozen.store (false);
             const auto point = host.tapeRegionPoint (2, 0, "body");
             if (! ctx.expect (point.size() == 2, "editable body point unavailable")) return;
-            host.tapeRegionPointer (point[0], point[1], true);
-            host.tapeRegionPointer (point[0] + 24, point[1], true);
-            ctx.expect (session.track (2).regions.front().timelineStart > fixture[2].timelineStart,
-                        "editable drag made no live preview");
+            const auto trace = traceTapePreview (host, point[0], point[1]);
+            if (! ctx.expect (session.track (2).regions.front().timelineStart > fixture[2].timelineStart,
+                              "editable drag made no live preview"))
+                ctx.note (trace.describe (point[0], point[1]));
             session.track (2).frozen.store (true);
             host.tapeRegionPointer (point[0] + 24, point[1], false);
         } });
@@ -1739,10 +1772,10 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
             {
                 *point = host.tapeRegionPoint (0, 0, "body");
                 if (! ctx.expect (point->size() == 2, name + " anchor unavailable")) return;
-                host.tapeRegionPointer ((*point)[0], (*point)[1], true);
-                host.tapeRegionPointer ((*point)[0] + 24, (*point)[1], true);
-                ctx.expect (track.regions.size() == 2 && track.regions.front().timelineStart > first.timelineStart,
-                            name + " made no held preview");
+                const auto trace = traceTapePreview (host, (*point)[0], (*point)[1]);
+                if (! ctx.expect (track.regions.size() == 2 && track.regions.front().timelineStart > first.timelineStart,
+                                  name + " made no held preview"))
+                    ctx.note (trace.describe ((*point)[0], (*point)[1]));
                 *preview = track.regions;
                 host.pressPeerKey (name, key.second);
             } });

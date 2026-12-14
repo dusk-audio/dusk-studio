@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginPickerModel.h"
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -56,7 +57,7 @@ void openPickerMenu (PluginSlot& slot,
                       std::function<void (const juce::File&, const juce::String&)> onPickNativeClap = {},
                       std::function<void (const juce::File&, const juce::String&)> onPickNativeLv2 = {},
                       std::function<void (const juce::File&, const juce::String&)> onPickNativeVst3 = {},
-                      std::function<void (const juce::File&)> onPickSoundfont = {},
+                      std::function<void (const std::filesystem::path&)> onPickSoundfont = {},
                       std::function<void (const juce::String&)> onPickNativeAu = {},
                       std::function<void (const std::string&)> onPickBuiltin = {});
 
@@ -80,7 +81,7 @@ void openInsertChooser (PluginSlot& slot,
                          std::function<void (const juce::File&, const juce::String&)> onPickNativeClap = {},
                          std::function<void (const juce::File&, const juce::String&)> onPickNativeLv2 = {},
                          std::function<void (const juce::File&, const juce::String&)> onPickNativeVst3 = {},
-                         std::function<void (const juce::File&)> onPickSoundfont = {},
+                         std::function<void (const std::filesystem::path&)> onPickSoundfont = {},
                          std::function<void (const juce::String&)> onPickNativeAu = {},
                          std::function<void (const std::string&)> onPickBuiltin = {},
                          std::function<void()> onPickSfzLibrary = {});

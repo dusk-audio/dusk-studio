@@ -1,453 +1,439 @@
 #include "AriaGuiComponent.h"
-#include "../DuskComboBox.h"
-#include "../../engine/multisample/DuskMultisampleProcessor.h"
+
+#include "../../engine/multisample/AriaBank.h"
+#include "../../foundation/DesktopLaunch.h"
+#include "../../foundation/Text.h"
+#include "../imgui/PanelFontFallback.h"
+#include "../imgui/PanelTextItems.h"
+#include "../imgui/SfzArtwork.h"
+
 #include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <limits>
 
 namespace duskstudio
 {
-// Knob LookAndFeel that blits one frame of a vertical filmstrip
-// image. Skips JUCE's default rotary draw entirely.
-struct AriaGuiComponent::FilmstripKnobLAF : public juce::LookAndFeel_V4
-{
-    FilmstripKnobLAF(juce::Image strip, int frameCount)
-        : strip_(std::move(strip))
-        , frames_(std::max(1, frameCount))
-    {
-        // Detect frame orientation by aspect: vertical strip has
-        // height / frames ~= width; horizontal has width / frames ~=
-        // height. Default vertical (the ARIA convention).
-        if (strip_.isValid())
-        {
-            const auto sw = strip_.getWidth();
-            const auto sh = strip_.getHeight();
-            // Heuristic: closer to square per-frame when vertical, so
-            // pick vertical when h/frames is closer to w than w/frames
-            // is to h.
-            const float vErr = std::abs((float) sh / (float) frames_ - (float) sw);
-            const float hErr = std::abs((float) sw / (float) frames_ - (float) sh);
-            vertical_ = vErr <= hErr;
-            if (vertical_)
-            {
-                frameW_ = sw;
-                frameH_ = sh / frames_;
-            }
-            else
-            {
-                frameW_ = sw / frames_;
-                frameH_ = sh;
-            }
-        }
-    }
-
-    void drawRotarySlider(juce::Graphics& g,
-                           int x, int y, int width, int height,
-                           float sliderPosProportional,
-                           float /*rotaryStartAngle*/,
-                           float /*rotaryEndAngle*/,
-                           juce::Slider& /*slider*/) override
-    {
-        if (! strip_.isValid() || frameW_ <= 0 || frameH_ <= 0)
-            return;
-        const int idx = std::clamp((int) std::round(sliderPosProportional * (float) (frames_ - 1)),
-                                       0, frames_ - 1);
-        const int sx = vertical_ ? 0 : idx * frameW_;
-        const int sy = vertical_ ? idx * frameH_ : 0;
-
-        // Scale the frame into the bounds while preserving aspect.
-        const float scale = std::min((float) width  / (float) frameW_,
-                                         (float) height / (float) frameH_);
-        const int dw = (int) std::round((float) frameW_ * scale);
-        const int dh = (int) std::round((float) frameH_ * scale);
-        const int dx = x + (width  - dw) / 2;
-        const int dy = y + (height - dh) / 2;
-
-        g.drawImage(strip_,
-                     dx, dy, dw, dh,
-                     sx, sy, frameW_, frameH_);
-    }
-
-    juce::Image strip_;
-    int  frames_   { 1 };
-    int  frameW_   { 0 };
-    int  frameH_   { 0 };
-    bool vertical_ { true };
-};
-
-// Linear fader: paint bg image full-track, draw handle image at the
-// slider position. handle is rendered with its native dimensions.
-struct AriaGuiComponent::FilmstripFaderLAF : public juce::LookAndFeel_V4
-{
-    FilmstripFaderLAF(juce::Image bg, juce::Image handle)
-        : bg_(std::move(bg)), handle_(std::move(handle)) {}
-
-    void drawLinearSlider(juce::Graphics& g,
-                           int x, int y, int width, int height,
-                           float sliderPos,
-                           float minSliderPos,
-                           float maxSliderPos,
-                           const juce::Slider::SliderStyle style,
-                           juce::Slider& /*slider*/) override
-    {
-        juce::ignoreUnused(minSliderPos, maxSliderPos);
-        if (bg_.isValid())
-        {
-            // Background sits centred along the long axis.
-            const auto bw = bg_.getWidth();
-            const auto bh = bg_.getHeight();
-            const int bx = x + (width  - bw) / 2;
-            const int by = y + (height - bh) / 2;
-            g.drawImageAt(bg_, bx, by);
-        }
-        if (handle_.isValid())
-        {
-            const auto hw = handle_.getWidth();
-            const auto hh = handle_.getHeight();
-            int hx = x + (width - hw) / 2;
-            int hy = y + (height - hh) / 2;
-            if (style == juce::Slider::LinearVertical)
-                hy = (int) std::round(sliderPos - (float) hh * 0.5f);
-            else
-                hx = (int) std::round(sliderPos - (float) hw * 0.5f);
-            g.drawImageAt(handle_, hx, hy);
-        }
-    }
-
-    juce::Image bg_, handle_;
-};
-
-// Flat ComboBox LookAndFeel - dark fill, white text, simple chevron.
-// Matches the Sforzando aesthetic; default JUCE chrome looks out of
-// place over the ARIA background image.
 namespace
 {
-struct FlatAriaComboLAF : public juce::LookAndFeel_V4
-{
-    void drawComboBox(juce::Graphics& g, int width, int height,
-                       bool /*isButtonDown*/,
-                       int /*buttonX*/, int /*buttonY*/,
-                       int /*buttonW*/, int /*buttonH*/,
-                       juce::ComboBox& box) override
-    {
-        const auto bounds = juce::Rectangle<int>(0, 0, width, height).toFloat();
-        g.setColour(juce::Colour(0xcc101014));
-        g.fillRoundedRectangle(bounds, 2.0f);
-        g.setColour(juce::Colour(0x80ffffff));
-        g.drawRoundedRectangle(bounds.reduced(0.5f), 2.0f, 1.0f);
+namespace dw = DuskWidgets;
+constexpr std::size_t kSkinPixelBytes = 32 * 1024 * 1024;
 
-        // Chevron.
-        const float cw = 7.0f, ch = 4.0f;
-        const float cx = (float) width  - cw - 4.0f;
-        const float cy = ((float) height - ch) * 0.5f;
-        juce::Path p;
-        p.startNewSubPath(cx, cy);
-        p.lineTo(cx + cw * 0.5f, cy + ch);
-        p.lineTo(cx + cw,        cy);
-        g.setColour(box.findColour(juce::ComboBox::arrowColourId)
-                       .withAlpha(0.9f));
-        g.strokePath(p, juce::PathStrokeType(1.2f));
+ImU32 rgba (std::uint32_t argb) noexcept
+{
+    return IM_COL32 ((argb >> 16) & 255, (argb >> 8) & 255, argb & 255, argb >> 24);
+}
+
+ImVec2 centre (ImVec2 min, ImVec2 max) noexcept
+{
+    return { (min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f };
+}
+
+void caption (dw::Context& ctx, ImVec2 min, ImVec2 max, const std::string& text,
+              ImU32 colour, float fontHeight, bool fit = true)
+{
+    auto* font = ctx.fonts != nullptr ? ctx.fonts->textEntry : ImGui::GetFont();
+    if (font == nullptr || text.empty())
+        return;
+    imgui::requestPanelGlyphs (text);
+    const float width = max.x - min.x;
+    auto extent = font->CalcTextSizeA (fontHeight, std::numeric_limits<float>::max(), 0.0f, text.c_str());
+    if (fit && extent.x > width)
+    {
+        fontHeight = std::max (ctx.s (9.0f), fontHeight * width / extent.x);
+        extent = font->CalcTextSizeA (fontHeight, std::numeric_limits<float>::max(), 0.0f, text.c_str());
+    }
+    const auto mid = centre (min, max);
+    const ImVec4 clip (min.x, min.y, max.x, max.y);
+    ctx.dl->AddText (font, fontHeight, { mid.x - std::min (width, extent.x) * 0.5f,
+                                       mid.y - extent.y * 0.5f },
+                     colour, text.c_str(), nullptr, 0.0f, &clip);
+}
+
+float effectiveValue (const AriaSkin::Hdcc& hdcc, int cc, float fallback)
+{
+    const float value = hdcc.read (cc);
+    return std::isfinite (value) && value >= 0.0f ? value : fallback;
+}
+
+void publishValue (const AriaSkin::Hdcc& hdcc, int cc, float& local, float value)
+{
+    local = std::clamp (value, 0.0f, 1.0f);
+    hdcc.write (cc, local);
+}
+}
+
+void AriaSkin::Image::draw (ImDrawList& draw, ImVec2 min, ImVec2 max, AriaBounds source, ImU32 tint) const
+{
+    if (! atlas.ready() || source.isEmpty())
+        return;
+    const auto uv0 = atlas.uvMin(), uv1 = atlas.uvMax();
+    const float du = (uv1.x - uv0.x) / static_cast<float> (std::max (1, pixels->width - 1));
+    const float dv = (uv1.y - uv0.y) / static_cast<float> (std::max (1, pixels->height - 1));
+    draw.AddImage (atlas.textureId(), min, max,
+                   { uv0.x + du * static_cast<float> (source.x), uv0.y + dv * static_cast<float> (source.y) },
+                   { uv0.x + du * static_cast<float> (source.x + source.width - 1),
+                     uv0.y + dv * static_cast<float> (source.y + source.height - 1) }, tint);
+}
+
+AriaSkin::AriaSkin (AriaGuiDoc document) : AriaSkin (std::move (document), {}) {}
+
+AriaSkin::AriaSkin (AriaGuiDoc document, std::shared_ptr<const sfz::ArtworkPixels> background)
+    : doc (std::move (document)), controls (doc.widgets.size())
+{
+    if (background != nullptr)
+    {
+        imageBytes = background->rgba.size();
+        images.emplace (doc.sourceFile.filename().u8string(), Image { std::move (background), {} });
     }
 
-    juce::Font getComboBoxFont(juce::ComboBox& /*box*/) override
+    for (std::size_t i = 0; i < controls.size(); ++i)
     {
-        return juce::Font(juce::FontOptions(11.0f));
-    }
+        auto& widget = doc.widgets[i];
+        auto& control = controls[i];
+        control.image = loadImage (widget.image);
+        control.background = loadImage (widget.imageBg);
+        control.handle = loadImage (widget.imageHandle);
 
-    void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override
-    {
-        label.setBounds(4, 0, box.getWidth() - 16, box.getHeight());
-        label.setFont(getComboBoxFont(box));
-        label.setColour(juce::Label::textColourId, juce::Colours::white);
-    }
-};
+        if (widget.kind == AriaWidgetKind::StaticImage && control.image != nullptr)
+        {
+            const auto& pixels = *control.image->pixels;
+            if (widget.bounds.width == 0) widget.bounds.width = pixels.width;
+            if (widget.bounds.height == 0) widget.bounds.height = pixels.height;
+        }
+        if (widget.kind != AriaWidgetKind::Knob)
+            continue;
 
-FlatAriaComboLAF& sharedFlatComboLAF()
-{
-    static FlatAriaComboLAF laf;
-    return laf;
-}
-}
-
-AriaGuiComponent::AriaGuiComponent(DuskMultisampleProcessor& proc, AriaGuiDoc doc)
-    : processor_(proc), doc_(std::move(doc))
-{
-    setSize(doc_.width, doc_.height);
-    buildChildren();
-}
-
-AriaGuiComponent::~AriaGuiComponent()
-{
-    // Detach LAFs from any slider / combobox still around so JUCE
-    // doesn't dereference them during child destruction.
-    for (auto& c : children_)
-    {
-        if (auto* s = dynamic_cast<juce::Slider*>(c.get()))
-            s->setLookAndFeel(nullptr);
-        else if (auto* cb = dynamic_cast<juce::ComboBox*>(c.get()))
-            cb->setLookAndFeel(nullptr);
+        if (control.image != nullptr)
+        {
+            const auto& pixels = *control.image->pixels;
+            widget.frames = std::max (1, widget.frames);
+            const float frames = static_cast<float> (widget.frames);
+            const float w = static_cast<float> (pixels.width), h = static_cast<float> (pixels.height);
+            control.verticalStrip = std::abs (h / frames - w) <= std::abs (w / frames - h);
+            control.frame.width = control.verticalStrip ? pixels.width : pixels.width / widget.frames;
+            control.frame.height = control.verticalStrip ? pixels.height / widget.frames : pixels.height;
+        }
+        if (widget.bounds.width <= 0 || widget.bounds.height <= 0)
+        {
+            const auto width = widget.bounds.width > 0 ? widget.bounds.width : control.frame.width;
+            const auto height = widget.bounds.height > 0 ? widget.bounds.height : control.frame.height;
+            widget.bounds.width = std::max (20, width);
+            widget.bounds.height = std::max (20, height);
+        }
     }
 }
 
-juce::Image& AriaGuiComponent::loadImageCached(const juce::String& relPath)
+const AriaSkin::Image* AriaSkin::loadImage (const std::string& name)
 {
-    auto it = imageCache_.find(relPath);
-    if (it != imageCache_.end())
-        return it->second;
-
-    auto file = doc_.resourceDir.getChildFile(relPath);
-    auto img  = juce::ImageFileFormat::loadFrom(file);
-    auto [ins, _] = imageCache_.emplace(relPath, std::move(img));
-    return ins->second;
+    if (name.empty())
+        return nullptr;
+    auto [it, inserted] = images.try_emplace (name);
+    auto& entry = it->second;
+    if (inserted && imageBytes < kSkinPixelBytes)
+    {
+        const auto file = AriaBank::resolveResource (doc.resourceDir, name);
+        auto pixels = imgui::decodeSkinImage (file, kSkinPixelBytes - imageBytes);
+        if (pixels != nullptr)
+        {
+            imageBytes += pixels->rgba.size();
+            entry.pixels = std::move (pixels);
+        }
+    }
+    return entry.pixels != nullptr ? &entry : nullptr;
 }
 
-void AriaGuiComponent::buildChildren()
+std::unique_ptr<AriaSkin> AriaSkin::autoSkin (const std::filesystem::path& image,
+                                            const std::vector<std::pair<int, std::string>>& labels)
 {
-    for (const auto& w : doc_.widgets)
+    auto pixels = imgui::decodeSkinImage (image, kSkinPixelBytes);
+    if (pixels == nullptr)
+        return std::make_unique<AriaSkin> (AriaGuiDoc::buildAutoSkin (image, labels, 0, 0));
+    auto document = AriaGuiDoc::buildAutoSkin (image, labels, pixels->width, pixels->height);
+    return std::unique_ptr<AriaSkin> (new AriaSkin (std::move (document), std::move (pixels)));
+}
+
+ImVec2 AriaSkin::preferredSize() const noexcept
+{
+    return { static_cast<float> (doc.width), static_cast<float> (doc.height) };
+}
+
+void AriaSkin::reserveAtlasImages (ImFontAtlas& atlas)
+{
+    const int maxExtent = imgui::AtlasImage::maxTextureSize();
+    const int imageExtent = maxExtent - atlas.TexGlyphPadding - 1;
+    int widest = 0;
+    for (auto& entry : images)
     {
-        switch (w.kind)
+        auto& image = entry.second;
+        if (image.pixels == nullptr) continue;
+        const auto& pixels = *image.pixels;
+        if (pixels.width > imageExtent || pixels.height > imageExtent)
+        {
+            image.atlas.reserve (atlas, nullptr, 0, 0);
+            continue;
+        }
+        widest = std::max (widest, pixels.width);
+        image.atlas.reserve (atlas, pixels.rgba.data(), pixels.width, pixels.height);
+    }
+    if (widest > 0)
+    {
+        // The atlas's area heuristic can pick a width narrower than a
+        // landscape background or horizontal filmstrip.
+        atlas.TexDesiredWidth = std::min (maxExtent, std::max ({ atlas.TexDesiredWidth, 1024,
+                                                                 widest + atlas.TexGlyphPadding }));
+        atlas.Flags |= ImFontAtlasFlags_NoPowerOfTwoHeight;
+    }
+}
+
+void AriaSkin::rasteriseAtlasImages (ImFontAtlas& atlas)
+{
+    for (auto& entry : images)
+        if (entry.second.pixels != nullptr)
+            entry.second.atlas.rasterise (atlas);
+}
+
+void AriaSkin::drawKnob (dw::Context& ctx, const AriaWidget& widget, Control& control,
+                        const Hdcc& hdcc)
+{
+    const float original = effectiveValue (hdcc, widget.paramCC, control.value < 0.0f ? 0.5f : control.value);
+    float value = original;
+    const bool hovered = dw::hitArea (ctx, "##knob", control.min, control.max);
+    const auto& io = ImGui::GetIO();
+    if (ImGui::IsItemActive() && ! ImGui::IsItemActivated() && ImGui::IsMouseDown (ImGuiMouseButton_Left))
+        value += (io.MouseDelta.x - io.MouseDelta.y) / ctx.s (250.0f);
+    if (hovered)
+        value += io.MouseWheel * 0.02f;
+    value = std::clamp (value, 0.0f, 1.0f);
+    if (std::abs (value - original) > std::numeric_limits<float>::epsilon())
+        publishValue (hdcc, widget.paramCC, control.value, value);
+
+    const auto mid = centre (control.min, control.max);
+    auto frame = control.frame;
+    if (control.image != nullptr && ! frame.isEmpty() && control.image->atlas.ready())
+    {
+        const auto index = static_cast<int> (std::lround (value * static_cast<float> (widget.frames - 1)));
+        if (control.verticalStrip) frame.y = index * frame.height;
+        else                        frame.x = index * frame.width;
+        const float frameWidth = static_cast<float> (frame.width), frameHeight = static_cast<float> (frame.height);
+        const float scale = std::min ((control.max.x - control.min.x) / frameWidth,
+                                      (control.max.y - control.min.y) / frameHeight);
+        const float w = frameWidth * scale * 0.5f, h = frameHeight * scale * 0.5f;
+        control.image->draw (*ctx.dl, { mid.x - w, mid.y - h }, { mid.x + w, mid.y + h }, frame);
+    }
+    else
+    {
+        const float radius = std::min (control.max.x - control.min.x, control.max.y - control.min.y) * 0.45f;
+        dw::drawKnobDome (ctx, mid, radius, value, ctx.theme->knobFill);
+    }
+}
+
+void AriaSkin::drawSlider (dw::Context& ctx, const AriaWidget& widget, Control& control,
+                          const Hdcc& hdcc)
+{
+    const bool vertical = widget.orient == AriaOrientation::Vertical;
+    const auto min = control.min, max = control.max;
+    const auto mid = centre (min, max);
+    const float begin = vertical ? min.y : min.x;
+    const float end = vertical ? max.y : max.x;
+    const float inset = std::min (ctx.s (6.0f), (end - begin) * 0.25f);
+    const float extent = end - begin - inset * 2.0f;
+    const bool hovered = dw::hitArea (ctx, "##slider", min, max);
+    const auto& io = ImGui::GetIO();
+    const float original = effectiveValue (hdcc, widget.paramCC, control.value < 0.0f ? 0.5f : control.value);
+    float value = original;
+    if (ImGui::IsItemActive() && ImGui::IsMouseDown (ImGuiMouseButton_Left))
+    {
+        const float pos = vertical ? io.MousePos.y : io.MousePos.x;
+        const float norm = (pos - begin - inset) / extent;
+        value = vertical ? 1.0f - norm : norm;
+    }
+    if (hovered)
+        value += io.MouseWheel * 0.02f;
+    value = std::clamp (value, 0.0f, 1.0f);
+    if (std::abs (value - original) > std::numeric_limits<float>::epsilon())
+        publishValue (hdcc, widget.paramCC, control.value, value);
+
+    const float position = begin + inset + extent * (vertical ? 1.0f - value : value);
+    const auto imageAt = [&ctx] (const Image* image, ImVec2 at)
+    {
+        if (image == nullptr || ! image->atlas.ready()) return false;
+        const auto& pixels = *image->pixels;
+        const float w = ctx.s (static_cast<float> (pixels.width)) * 0.5f;
+        const float h = ctx.s (static_cast<float> (pixels.height)) * 0.5f;
+        image->draw (*ctx.dl, { at.x - w, at.y - h }, { at.x + w, at.y + h },
+                     { 0, 0, pixels.width, pixels.height });
+        return true;
+    };
+
+    ctx.dl->PushClipRect (min, max, true);
+    const ImVec2 handle = vertical ? ImVec2 (mid.x, position) : ImVec2 (position, mid.y);
+    if (! imageAt (control.background, mid))
+    {
+        const ImVec2 a = vertical ? ImVec2 (mid.x, begin + inset) : ImVec2 (begin + inset, mid.y);
+        const ImVec2 b = vertical ? ImVec2 (mid.x, end - inset) : ImVec2 (end - inset, mid.y);
+        ctx.dl->AddLine (a, b, IM_COL32 (8, 8, 12, 255), ctx.s (3.0f));
+    }
+    if (! imageAt (control.handle, handle))
+        ctx.dl->AddCircleFilled (handle, ctx.s (4.0f), ctx.theme->knobFill);
+    ctx.dl->PopClipRect();
+}
+
+void AriaSkin::drawMenu (dw::Context& ctx, const AriaWidget& widget, Control& control,
+                        const Hdcc& hdcc)
+{
+    std::size_t selected = 0;
+    const float current = effectiveValue (hdcc, widget.paramCC, control.value);
+    if (current >= 0.0f)
+    {
+        float best = std::numeric_limits<float>::max();
+        for (std::size_t i = 0; i < widget.options.size(); ++i)
+        {
+            const float distance = std::abs (widget.options[i].value - current);
+            if (distance < best)
+            {
+                best = distance;
+                selected = i;
+            }
+        }
+    }
+
+    ImGui::SetCursorScreenPos (control.min);
+    ImGui::SetNextItemWidth (control.max.x - control.min.x);
+    const float pad = std::max (0.0f, (control.max.y - control.min.y - ImGui::GetFontSize()) * 0.5f);
+    ImGui::PushStyleVar (ImGuiStyleVar_FramePadding, ImVec2 (ctx.s (4.0f), pad));
+    ImGui::PushStyleVar (ImGuiStyleVar_FrameRounding, ctx.s (2.0f));
+    ImGui::PushStyleVar (ImGuiStyleVar_FrameBorderSize, ctx.s (1.0f));
+    ImGui::PushStyleColor (ImGuiCol_FrameBg, rgba (0xcc101014));
+    ImGui::PushStyleColor (ImGuiCol_Border, rgba (0x80ffffff));
+    const char* preview = widget.options.empty() ? "" : widget.options[selected].text.c_str();
+    const bool expanded = imgui::beginTextCombo ("##option-list");
+    ImGui::PopStyleColor (2);
+    ImGui::PopStyleVar (3);
+    if (! expanded)
+    {
+        imgui::comboPreviewText (preview);
+        return;
+    }
+
+    popupOpen = true;
+    for (std::size_t i = 0; i < widget.options.size(); ++i)
+    {
+        ImGui::PushID (static_cast<int> (i));
+        if (imgui::textSelectable ("##option", widget.options[i].text, i == selected))
+            publishValue (hdcc, widget.paramCC, control.value, widget.options[i].value);
+        if (i == selected) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+    }
+    ImGui::EndCombo();
+    imgui::comboPreviewText (preview);
+}
+
+void AriaSkin::draw (dw::Context& ctx, ImVec2 origin, const Hdcc& hdcc, float fitScale)
+{
+    auto skin = ctx;
+    skin.scale *= fitScale;
+    popupOpen = false;
+    const auto size = preferredSize();
+    const ImVec2 end (origin.x + skin.s (size.x), origin.y + skin.s (size.y));
+    auto& draw = *skin.dl;
+    draw.AddRectFilled (origin, end, rgba (0xff1a1a20));
+    ImGui::PushClipRect (origin, end, true);
+    const auto cursor = ImGui::GetCursorScreenPos();
+
+    for (std::size_t i = 0; i < controls.size(); ++i)
+    {
+        const auto& bounds = doc.widgets[i].bounds;
+        auto& control = controls[i];
+        control.min = { origin.x + skin.s (static_cast<float> (bounds.x)),
+                        origin.y + skin.s (static_cast<float> (bounds.y)) };
+        control.max = { control.min.x + skin.s (static_cast<float> (bounds.width)),
+                        control.min.y + skin.s (static_cast<float> (bounds.height)) };
+    }
+
+    for (std::size_t i = controls.size(); i > 0; --i)
+    {
+        const auto& widget = doc.widgets[i - 1];
+        const auto& control = controls[i - 1];
+        if (widget.kind == AriaWidgetKind::StaticImage && ! widget.bounds.isEmpty() && control.image != nullptr)
+        {
+            const auto& pixels = *control.image->pixels;
+            control.image->draw (draw, control.min, control.max, { 0, 0, pixels.width, pixels.height });
+        }
+    }
+
+    for (std::size_t i = 0; i < controls.size(); ++i)
+    {
+        const auto& widget = doc.widgets[i];
+        auto& control = controls[i];
+        if (widget.bounds.isEmpty() || control.min.x >= control.max.x || control.min.y >= control.max.y)
+            continue;
+
+        ImGui::PushID (static_cast<int> (i));
+        switch (widget.kind)
         {
             case AriaWidgetKind::StaticImage:
-            {
-                struct ImgComp : public juce::Component
-                {
-                    juce::Image img;
-                    void paint(juce::Graphics& g) override
-                    {
-                        if (img.isValid())
-                            g.drawImage(img, getLocalBounds().toFloat());
-                    }
-                };
-                auto c = std::make_unique<ImgComp>();
-                c->img = loadImageCached(w.image);
-                c->setBounds(w.bounds);
-                c->setInterceptsMouseClicks(false, false);
-                addAndMakeVisible(*c);
-                // StaticImage is the background - keep it at the back.
-                c->toBack();
-                children_.push_back(std::move(c));
                 break;
-            }
             case AriaWidgetKind::StaticText:
-            {
-                auto lbl = std::make_unique<juce::Label>(juce::String{}, w.text);
-                lbl->setBounds(w.bounds);
-                lbl->setColour(juce::Label::textColourId, w.textColour);
-                lbl->setJustificationType(juce::Justification::centred);
-                lbl->setInterceptsMouseClicks(false, false);
-                const int fontH = std::max(10, w.bounds.getHeight() - 4);
-                auto font = lbl->getFont().withHeight((float) fontH);
-                const float textWidth = juce::GlyphArrangement::getStringWidth(font, w.text);
-                if (textWidth > (float) w.bounds.getWidth())
-                    font = font.withHeight(std::max(9.0f, (float) fontH * (float) w.bounds.getWidth() / textWidth));
-                lbl->setFont(font);
-                lbl->setBorderSize({});
-                lbl->setMinimumHorizontalScale(1.0f);
-                addAndMakeVisible(*lbl);
-                children_.push_back(std::move(lbl));
+                caption (skin, control.min, control.max, widget.text, rgba (widget.textColour),
+                         skin.s (std::max (10.0f, static_cast<float> (widget.bounds.height) - 4.0f)));
                 break;
-            }
             case AriaWidgetKind::Slider:
-            {
-                auto s = std::make_unique<juce::Slider>();
-                s->setRange(0.0, 1.0, 0.0);
-                s->setValue(0.5, juce::dontSendNotification);
-                s->setSliderStyle(w.orient == AriaOrientation::Vertical
-                                    ? juce::Slider::LinearVertical
-                                    : juce::Slider::LinearHorizontal);
-                s->setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-                s->setWantsKeyboardFocus(false);
-                if (w.imageBg.isNotEmpty() || w.imageHandle.isNotEmpty())
-                {
-                    // Filmstrip replaces the default look entirely - blank
-                    // the stock track/thumb colours so nothing bleeds through.
-                    s->setColour(juce::Slider::backgroundColourId, juce::Colours::transparentBlack);
-                    s->setColour(juce::Slider::trackColourId,      juce::Colours::transparentBlack);
-                    const auto key = w.imageBg + "|" + w.imageHandle;
-                    auto it = faderLAFs_.find(key);
-                    if (it == faderLAFs_.end())
-                        it = faderLAFs_.emplace(key, std::make_unique<FilmstripFaderLAF>(
-                                                       loadImageCached(w.imageBg),
-                                                       loadImageCached(w.imageHandle))).first;
-                    s->setLookAndFeel(it->second.get());
-                }
-                // else: keep JUCE's default linear look (auto-skin path).
-                bindControl(*s, w.paramCC);
-                s->setBounds(w.bounds);
-                addAndMakeVisible(*s);
-                children_.push_back(std::move(s));
+                drawSlider (skin, widget, control, hdcc);
                 break;
-            }
             case AriaWidgetKind::Knob:
-            {
-                auto s = std::make_unique<juce::Slider>();
-                s->setRange(0.0, 1.0, 0.0);
-                s->setValue(0.5, juce::dontSendNotification);
-                s->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-                s->setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-                s->setWantsKeyboardFocus(false);
-                if (w.image.isNotEmpty())
-                {
-                    // Filmstrip replaces the default rotary - blank the
-                    // stock fill/outline/thumb so they don't bleed through.
-                    s->setColour(juce::Slider::rotarySliderFillColourId,    juce::Colours::transparentBlack);
-                    s->setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colours::transparentBlack);
-                    s->setColour(juce::Slider::thumbColourId,      juce::Colours::transparentBlack);
-                    auto& img = loadImageCached(w.image);
-                    auto  key = w.image + "@" + juce::String(w.frames);
-                    auto  it  = knobLAFs_.find(key);
-                    if (it == knobLAFs_.end())
-                        it = knobLAFs_.emplace(key, std::make_unique<FilmstripKnobLAF>(
-                                                       img, w.frames)).first;
-                    s->setLookAndFeel(it->second.get());
-                }
-                // else: keep JUCE's default rotary (auto-skin path).
-                bindControl(*s, w.paramCC);
-                // Knobs in ARIA usually omit w/h; derive from filmstrip
-                // frame size when the XML didn't supply them. Detect
-                // horizontal vs vertical strips the same way the
-                // FilmstripKnobLAF does so the bounds match the asset.
-                juce::Rectangle<int> b = w.bounds;
-                if ((b.getWidth() == 0 || b.getHeight() == 0) && w.image.isNotEmpty())
-                {
-                    auto&     img    = loadImageCached(w.image);
-                    const int iw     = img.getWidth();
-                    const int ih     = img.getHeight();
-                    const int frames = std::max(1, w.frames);
-                    int fw, fh;
-                    if (frames > 1 && iw > ih)   // horizontal strip
-                    {
-                        fw = iw / frames;
-                        fh = ih;
-                    }
-                    else                          // vertical strip (ARIA default)
-                    {
-                        fw = iw;
-                        fh = ih / frames;
-                    }
-                    b.setSize(std::max(20, fw), std::max(20, fh));
-                }
-                // Malformed widget (no size + no filmstrip): give it a
-                // sane default so it's still grabbable.
-                if (b.getWidth() == 0 || b.getHeight() == 0)
-                    b.setSize(std::max(20, b.getWidth()), std::max(20, b.getHeight()));
-                s->setBounds(b);
-                addAndMakeVisible(*s);
-                children_.push_back(std::move(s));
+                drawKnob (skin, widget, control, hdcc);
                 break;
-            }
             case AriaWidgetKind::CommandButton:
             {
-                auto& img = loadImageCached(w.image);
-                auto b = std::make_unique<juce::ImageButton>();
-                b->setImages(false, true, true,
-                              img, 1.0f, {},
-                              img, 0.85f, {},
-                              img, 1.0f, juce::Colours::white.withAlpha(0.2f));
-                b->setBounds(w.bounds);
-                if (w.command == "launch_url")
+                const bool hovered = dw::hitArea (skin, "##command", control.min, control.max);
+                if (hovered && ImGui::IsItemDeactivated() && ImGui::IsMouseReleased (ImGuiMouseButton_Left)
+                    && widget.command == "launch_url")
+                    dusk::desktop::openHttpsUrl (widget.data0);
+                if (control.image != nullptr)
                 {
-                    const auto url = w.data0;
-                    b->onClick = [url] { juce::URL(url).launchInDefaultBrowser(); };
+                    const auto& pixels = *control.image->pixels;
+                    const auto tint = hovered ? IM_COL32 (255, 255, 255, 217) : IM_COL32_WHITE;
+                    control.image->draw (draw, control.min, control.max,
+                                         { 0, 0, pixels.width, pixels.height }, tint);
                 }
-                addAndMakeVisible(*b);
-                children_.push_back(std::move(b));
                 break;
             }
             case AriaWidgetKind::OptionMenu:
-            {
-                auto cb = std::make_unique<DuskComboBox>();
-                for (size_t i = 0; i < w.options.size(); ++i)
-                    cb->addItem(w.options[i].text, (int) i + 1);
-                // Initial selection: the option whose normalized value is
-                // closest to the CC's current value (restored / default),
-                // else the first item.
-                {
-                    int sel = 1;
-                    const float cur = processor_.getHDCC(w.paramCC);
-                    if (cur >= 0.0f && ! w.options.empty())
-                    {
-                        float best = 1.0e9f;
-                        for (size_t i = 0; i < w.options.size(); ++i)
-                        {
-                            const float d = std::abs(w.options[i].value - cur);
-                            if (d < best) { best = d; sel = (int) i + 1; }
-                        }
-                    }
-                    if (! w.options.empty())
-                        cb->setSelectedId(sel, juce::dontSendNotification);
-                }
-                {
-                    auto* raw = cb.get();
-                    const int cc = w.paramCC;
-                    const auto opts = w.options;
-                    raw->onChange = [this, raw, cc, opts]
-                    {
-                        const int idx = raw->getSelectedId() - 1;
-                        if (cc >= 0 && idx >= 0 && idx < (int) opts.size())
-                            processor_.setHDCC(cc, opts[(size_t) idx].value);
-                    };
-                }
-                cb->setLookAndFeel(&sharedFlatComboLAF());
-                cb->setColour(juce::ComboBox::backgroundColourId, juce::Colours::transparentBlack);
-                cb->setColour(juce::ComboBox::outlineColourId,    juce::Colours::transparentBlack);
-                cb->setColour(juce::ComboBox::textColourId,       juce::Colours::white);
-                cb->setColour(juce::ComboBox::arrowColourId,      juce::Colours::white);
-                cb->setBounds(w.bounds);
-                addAndMakeVisible(*cb);
-                children_.push_back(std::move(cb));
+                drawMenu (skin, widget, control, hdcc);
                 break;
-            }
             case AriaWidgetKind::Unknown:
-            default:
-            {
-                // Placeholder: a thin outline + the tag name centred.
-                // Lets a developer eyeball which ARIA tags this MVP
-                // doesn't render yet.
-                struct PlaceholderComp : public juce::Component
-                {
-                    juce::String tag;
-                    void paint(juce::Graphics& g) override
-                    {
-                        g.setColour(juce::Colours::orange.withAlpha(0.4f));
-                        g.drawRect(getLocalBounds(), 1);
-                        g.setColour(juce::Colours::orange);
-                        g.setFont(juce::Font(juce::FontOptions(10.0f)));
-                        g.drawText(tag, getLocalBounds(),
-                                    juce::Justification::centred, true);
-                    }
-                };
-                auto c = std::make_unique<PlaceholderComp>();
-                c->tag = w.tagName;
-                c->setBounds(w.bounds);
-                addAndMakeVisible(*c);
-                children_.push_back(std::move(c));
+                draw.AddRect (control.min, control.max, IM_COL32 (255, 164, 20, 102));
+                caption (skin, control.min, control.max, widget.tagName,
+                         IM_COL32 (255, 164, 20, 255), skin.s (10.0f), false);
                 break;
-            }
+        }
+        ImGui::PopID();
+    }
+    ImGui::SetCursorScreenPos (cursor);
+    ImGui::PopClipRect();
+    ctx.widgets = skin.widgets;
+}
+
+bool AriaSkin::controlRectForScenario (std::string_view name, ImVec2& min, ImVec2& max) const
+{
+    if (! dusk::text::startsWith (name, "cc:"))
+        return false;
+    const auto end = name.data() + name.size();
+    int cc = -1;
+    const auto parsed = std::from_chars (name.data() + 3, end, cc);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || cc < 0)
+        return false;
+    for (std::size_t i = 0; i < controls.size(); ++i)
+    {
+        const auto& control = controls[i];
+        if (doc.widgets[i].paramCC == cc && control.max.x > control.min.x && control.max.y > control.min.y)
+        {
+            min = control.min;
+            max = control.max;
+            return true;
         }
     }
-}
-
-void AriaGuiComponent::bindControl(juce::Slider& s, int cc)
-{
-    s.setRange(0.0, 1.0, 0.0);
-    // Initial position: the CC's current value (restored / default) or
-    // the centre when the UI hasn't set it yet.
-    const float cur = processor_.getHDCC(cc);
-    s.setValue(cur >= 0.0f ? (double) cur : 0.5, juce::dontSendNotification);
-    if (cc >= 0)
-    {
-        auto* raw = &s;
-        s.onValueChange = [this, raw, cc] { processor_.setHDCC(cc, (float) raw->getValue()); };
-    }
-}
-
-void AriaGuiComponent::paint(juce::Graphics& g)
-{
-    g.fillAll(juce::Colour(0xff1a1a20));
-}
-
-void AriaGuiComponent::resized()
-{
-    // Widgets carry absolute coordinates from the XML; nothing to do.
-    // (If we add a scale transform later, apply it here.)
+    return false;
 }
 } // namespace duskstudio

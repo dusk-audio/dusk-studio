@@ -16,6 +16,8 @@
 
 namespace duskstudio
 {
+namespace imgui { struct SoundfontLoadStatus; }
+
 class AudioEngine;
 
 
@@ -54,6 +56,8 @@ public:
 
     void dropPluginEditor (NativeEditorTeardown teardown) override;
     std::unique_ptr<imgui::DuskPanelView> makeSfzLibraryView() override;
+    std::unique_ptr<imgui::DuskPanelView> makeSoundfontView (
+        std::function<void (std::function<void (const std::filesystem::path&)>)> browse) override;
     void setSfzSourceOpenForScenario (std::function<void (std::string)> callback) override
     { sfzSourceOpenForScenario = std::move (callback); }
     void closeEditorsForTrackMove() override;
@@ -122,11 +126,9 @@ private:
     // An instrument just loaded: the track takes the instrument's defaults.
     void instrumentLoaded() { if (hooks.instrumentLoaded) hooks.instrumentLoaded (trackIndex); }
 #if DUSKSTUDIO_HAS_MULTISAMPLE
-    std::unique_ptr<class DuskMultisampleEditor> multisampleEditor;
-    class DuskMultisampleProcessor* multisampleEditorOwner = nullptr;
-    std::shared_ptr<std::function<void()>> multisampleEditorRelease;
-    void dropMultisampleEditor();
-    void syncMultisampleEditorOwner();
+    std::shared_ptr<char> soundfontLifetime = std::make_shared<char>();
+    std::uint64_t soundfontGeneration = 0;
+    std::shared_ptr<imgui::SoundfontLoadStatus> soundfontStatus;
     bool loadNativeMultisampleForChannel (const std::filesystem::path& soundfont,
                                           std::optional<sfz::ManagedSfzLocator> locator = {},
                                           bool openEditor = false);

@@ -80,7 +80,7 @@ private:
 
     void timerCallback() override;
     void showStateChanged();
-    void syncWindow();
+    void syncWindow (bool allowOpen);
     void updateState();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     std::int64_t contentEndSamples() const noexcept;

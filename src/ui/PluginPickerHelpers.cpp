@@ -1,6 +1,8 @@
 #include "PluginPickerHelpers.h"
+#include "Alerts.h"
 #include "DuskFileBrowser.h"
 #include "EmbeddedModal.h"
+#include "FileBrowser.h"
 #include "PluginScanModal.h"
 #include "../engine/PluginManager.h"
 #include "../engine/PluginScanMessage.h"
@@ -11,7 +13,7 @@
 #include <algorithm>
 #include <memory>
 #if DUSKSTUDIO_HAS_MULTISAMPLE
- #include "../engine/multisample/AriaBank.h"
+ #include "multisample/SoundfontFile.h"
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_VST3
  #include "../engine/NativeScanRows.h"
@@ -395,51 +397,22 @@ void openFileChooser (PluginSlot& slot,
 }
 
 #if DUSKSTUDIO_HAS_MULTISAMPLE
-// Soundfont (SFZ) chooser. Routes through DuskFileBrowser (in-window
-// EmbeddedModal panel) so it shares the same chrome as the plugin
-// browse / session save / bounce dialogs. No standalone window, no
-// XWayland / Mutter positioning workarounds.
-static void openSoundfontFileChooser (std::function<void (const juce::File&)> onPick,
-                                       juce::Component::SafePointer<juce::Component> parentForLifetime)
+static void openSoundfontFileChooser (std::function<void (const std::filesystem::path&)> onPick,
+                                      juce::Component::SafePointer<juce::Component> parentForLifetime)
 {
-    auto* host = parentForLifetime.getComponent();
-    if (host == nullptr) return;
-    filebrowser::open (*host, {
-        /*title*/                  "Load soundfont (.sfz / .sf2 / .bank.xml)",
-        /*initialFileOrDirectory*/ {},
-        /*filePatternsAllowed*/    "*.sfz;*.sf2;*.bank.xml",
-        /*mode*/                   filebrowser::Mode::Open,
-        /*selectDirectories*/      false,
-    },
-    [onPick = std::move (onPick), parentForLifetime] (juce::File file)
-    {
-        if (parentForLifetime.getComponent() == nullptr) return;
-        if (file == juce::File()) return;
-
-        // ARIA bank manifest - resolve to the first program's .sfz so the
-        // multisample slot (which only accepts .sfz / .sf2) has something it
-        // can consume. Program switcher comes later.
-        juce::File fileToLoad = file;
-        if (file.getFileName().toLowerCase().endsWith (".bank.xml"))
+    if (parentForLifetime.getComponent() == nullptr) return;
+    filebrowser::choose ({ "Load soundfont (.sfz / .sf2 / .bank.xml)", {}, "*.sfz;*.sf2;*.bank.xml" },
+        [onPick = std::move (onPick), parentForLifetime] (const std::filesystem::path& file)
         {
-            auto bankOpt = AriaBank::tryLoadFromSfz (file);
-            if (! bankOpt.has_value() || bankOpt->programs.empty())
+            if (parentForLifetime.getComponent() == nullptr || file.empty()) return;
+            const auto soundfont = resolveSoundfontFile (file);
+            if (soundfont.empty())
             {
-                if (auto* tl = parentForLifetime.getComponent() != nullptr
-                                  ? parentForLifetime.getComponent()->getTopLevelComponent()
-                                  : nullptr)
-                    showDuskAlert (*tl, "Bank load failed",
-                                    "Bank manifest had no programs.");
-                else
-                    showLoadFailureAlertFallback ("Bank load failed: "
-                                                   "bank manifest had no programs.");
+                alerts::info ("Bank load failed", "Bank manifest had no programs.");
                 return;
             }
-            fileToLoad = bankOpt->programs.front().sfzFile;
-        }
-
-        if (onPick) onPick (fileToLoad);
-    });
+            if (onPick) onPick (soundfont);
+        });
 }
 #endif
 
@@ -606,7 +579,7 @@ void openPickerMenu (PluginSlot& slot,
                       std::function<void (const juce::File&, const juce::String&)> onPickNativeClap,
                       std::function<void (const juce::File&, const juce::String&)> onPickNativeLv2,
                       std::function<void (const juce::File&, const juce::String&)> onPickNativeVst3,
-                      std::function<void (const juce::File&)> onPickSoundfont,
+                      std::function<void (const std::filesystem::path&)> onPickSoundfont,
                       std::function<void (const juce::String&)> onPickNativeAu,
                       std::function<void (const std::string&)> onPickBuiltin)
 {
@@ -923,7 +896,7 @@ void openInsertChooser (PluginSlot& slot,
                          std::function<void (const juce::File&, const juce::String&)> onPickNativeClap,
                          std::function<void (const juce::File&, const juce::String&)> onPickNativeLv2,
                          std::function<void (const juce::File&, const juce::String&)> onPickNativeVst3,
-                         std::function<void (const juce::File&)> onPickSoundfont,
+                         std::function<void (const std::filesystem::path&)> onPickSoundfont,
                          std::function<void (const juce::String&)> onPickNativeAu,
                          std::function<void (const std::string&)> onPickBuiltin,
                          std::function<void()> onPickSfzLibrary)

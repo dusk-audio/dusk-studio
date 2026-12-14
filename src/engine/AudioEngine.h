@@ -308,6 +308,8 @@ public:
         std::function<void (bool, std::string)> onDone = {}, int presetIndex = -1,
         bool restoring = false, std::vector<std::uint8_t> state = {},
         std::function<void()> beforeCommit = {}, bool preserveSavedState = false);
+    bool replaceNativeMultisample (int trackIndex, std::filesystem::path path, int presetIndex,
+                                   std::function<void (bool, std::string)> onDone);
     bool requestManagedSfzRelink (int trackIndex, sfz::ManagedSfzLocator replacement,
         std::function<void (bool, std::string)> onDone = {}, std::function<void()> beforeCommit = {});
     void cancelNativeMultisampleLoad (int trackIndex);

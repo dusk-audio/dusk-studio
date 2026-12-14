@@ -111,7 +111,7 @@ TEST_CASE ("Resolved SFZ state path overrides an existing stale inner file and p
     REQUIRE (stale.replaceWithText ("<region> key=60 sample=*sine\n"));
     REQUIRE (resolved.replaceWithText ("<region> key=64 sample=*sine\n<region> key=67 sample=*sine\n"));
     DuskMultisampleProcessor source;
-    juce::String error;
+    std::string error;
     REQUIRE (source.loadSfzFile (stale, error));
     setSettings (source);
     std::vector<std::uint8_t> state;
@@ -124,7 +124,7 @@ TEST_CASE ("Resolved SFZ state path overrides an existing stale inner file and p
     REQUIRE (portable.loadStateWithResolvedFile (state, files.path ("resolved.sfz")));
     REQUIRE (portable.getLoadedPathSnapshot() == resolved.getFullPathName().toStdString());
     REQUIRE (portable.getNumRegions() == 2);
-    REQUIRE (portable.getLastLoadError().isEmpty());
+    REQUIRE (portable.getLastLoadError().empty());
     checkSettings (portable);
     std::string primeError;
     auto primed = NativeMultisampleSlot::prime (files.path ("resolved.sfz"), 48000.0, 256,
@@ -145,7 +145,7 @@ TEST_CASE ("Resolved SF2 state restores a nondefault preset after its original f
     const auto fixture = twoPresetSoundfont();
     REQUIRE (stale.replaceWithData (fixture.data(), fixture.size()));
     DuskMultisampleProcessor source;
-    juce::String error;
+    std::string error;
     REQUIRE (source.loadSf2File (stale, error, 1));
     setSettings (source);
     std::vector<std::uint8_t> state;
@@ -158,7 +158,7 @@ TEST_CASE ("Resolved SF2 state restores a nondefault preset after its original f
     REQUIRE_FALSE (primed.stateRestoreFailed);
     REQUIRE (primed.instance->getSf2PresetIndex() == 1);
     REQUIRE (primed.instance->getLoadedPathSnapshot() == resolved.getFullPathName().toStdString());
-    REQUIRE (primed.instance->getLastLoadError().isEmpty());
+    REQUIRE (primed.instance->getLastLoadError().empty());
     checkSettings (*primed.instance);
 }
 
@@ -207,7 +207,7 @@ TEST_CASE ("Multisample engine replacement hook keeps the live instrument playin
     const auto loaded = files.directory.getChildFile ("playing.sfz");
     REQUIRE (loaded.replaceWithText ("<region> key=60 sample=*sine\n"));
     DuskMultisampleProcessor processor;
-    juce::String error;
+    std::string error;
     REQUIRE (processor.loadSfzFile (loaded, error));
     std::string activationError;
     REQUIRE (processor.activate (48000.0, 256, activationError));
@@ -220,7 +220,7 @@ TEST_CASE ("Multisample engine replacement hook keeps the live instrument playin
         finish = std::move (completion);
     });
     int completions = 0;
-    processor.loadFileAsync (files.directory.getChildFile ("missing.sfz"), [&] (bool ok, juce::String message)
+    processor.loadFileAsync (files.directory.getChildFile ("missing.sfz"), [&] (bool ok, std::string message)
     {
         REQUIRE_FALSE (ok);
         REQUIRE (message == "replacement failed");
@@ -274,10 +274,10 @@ TEST_CASE ("Accepted multisample replacement notifies its host after draining an
     auto release = std::make_shared<std::function<void()>> ([&] { editorReleased = true; });
     slot.setInstanceReleaseHook (release);
     int hostCompletions = 0;
-    outgoing->loadFileAsync (files.directory.getChildFile ("second.sfz"), [&] (bool success, juce::String message)
+    outgoing->loadFileAsync (files.directory.getChildFile ("second.sfz"), [&] (bool success, std::string message)
     {
         REQUIRE (success);
-        REQUIRE (message.isEmpty());
+        REQUIRE (message.empty());
         REQUIRE (editorReleased);
         REQUIRE (slot.getInstance() != outgoing);
         REQUIRE_FALSE (outgoing->isLoadPending());
@@ -304,7 +304,7 @@ TEST_CASE ("Multisample SF2 preset hooks preserve the retained file and ignore c
     const auto fixture = twoPresetSoundfont();
     REQUIRE (soundfont.replaceWithData (fixture.data(), fixture.size()));
     DuskMultisampleProcessor processor;
-    juce::String error;
+    std::string error;
     REQUIRE (processor.loadSf2File (soundfont, error));
     std::vector<DuskMultisampleProcessor::ReplacementCompletion> requests;
     processor.setReplacementLoader ([&] (std::filesystem::path path, int preset,
@@ -315,9 +315,9 @@ TEST_CASE ("Multisample SF2 preset hooks preserve the retained file and ignore c
         requests.push_back (std::move (completion));
     });
     int completions = 0;
-    processor.loadSf2PresetAsync (1, [&] (bool, juce::String) { ++completions; });
+    processor.loadSf2PresetAsync (1, [&] (bool, std::string) { ++completions; });
     processor.cancelPendingLoads();
-    processor.loadSf2PresetAsync (1, [&] (bool, juce::String) { ++completions; });
+    processor.loadSf2PresetAsync (1, [&] (bool, std::string) { ++completions; });
     REQUIRE (requests.size() == 2);
     requests[0] (true, {});
     REQUIRE (completions == 0);

@@ -81,6 +81,7 @@ struct NativeChildGeometry
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     double scale = 1.0;
+    std::uintptr_t nativeParent = 0;
 };
 
 // The logical rectangle a child of this size takes when centred in the window,
@@ -99,17 +100,16 @@ inline NativeChildGeometry childGeometryFor (const juce::Component& topLevel,
                                              juce::Rectangle<int> logical)
 {
     auto* const peer = topLevel.getPeer();
+    const auto handle = peer != nullptr ? peer->getNativeHandle() : nullptr;
     const double peerScale = peer != nullptr ? peer->getPlatformScaleFactor() : 1.0;
-    const double backingScale = peer != nullptr
-                              ? platform::nativeViewBackingScale (peer->getNativeHandle())
-                              : 1.0;
+    const double backingScale = handle != nullptr ? platform::nativeViewBackingScale (handle) : 1.0;
    #if JUCE_MAC
     constexpr bool useNativeViewScale = true;
    #else
     constexpr bool useNativeViewScale = false;
    #endif
-    const auto parent = platform::describeEmbeddedParent (peer != nullptr
-        ? reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()) : 0);
+    const auto nativeParent = reinterpret_cast<std::uintptr_t> (handle);
+    const auto parent = platform::describeEmbeddedParent (nativeParent);
     const double scale = factorFromSources (globalScale(), peerScale, backingScale,
                                             useNativeViewScale, parent.backend);
     const auto bounds = toPhysicalBounds (logical.getX(), logical.getY(),
@@ -117,7 +117,7 @@ inline NativeChildGeometry childGeometryFor (const juce::Component& topLevel,
     return { bounds.x, bounds.y,
              static_cast<std::uint32_t> (std::max (2, bounds.width)),
              static_cast<std::uint32_t> (std::max (2, bounds.height)),
-             scale };
+             scale, nativeParent };
 }
 
 // Keep the panel size fixed in its parent coordinate space during app zoom so the

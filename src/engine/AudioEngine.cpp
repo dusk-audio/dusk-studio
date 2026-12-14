@@ -2229,6 +2229,21 @@ bool AudioEngine::requestNativeMultisampleLoad (
     return true;
 }
 
+bool AudioEngine::replaceNativeMultisample (int trackIndex, std::filesystem::path path, int presetIndex,
+                                             std::function<void (bool, std::string)> onDone)
+{
+    if (std::this_thread::get_id() != ownerThread || trackIndex < 0 || trackIndex >= Session::kNumTracks
+        || hasPendingMultisampleLoad (trackIndex)) return false;
+    auto& slot = getStrip (trackIndex).getNativeMultisampleSlot();
+    if (! slot.isLoaded()) return false;
+    std::vector<std::uint8_t> state;
+    slot.saveState (state);
+    auto locator = path.u8string() == slot.getLoadedSoundfontPath()
+        ? session.track (trackIndex).nativeMultisampleLocator : std::nullopt;
+    return requestNativeMultisampleLoad (trackIndex, std::move (path), std::move (locator),
+                                        std::move (onDone), presetIndex, false, std::move (state));
+}
+
 bool AudioEngine::requestManagedSfzRelink (int trackIndex, sfz::ManagedSfzLocator replacement,
     std::function<void (bool, std::string)> onDone, std::function<void()> beforeCommit)
 {
@@ -2381,13 +2396,7 @@ void AudioEngine::serviceMultisampleLoads()
                     if (getStrip (candidate).getNativeMultisampleSlot().getInstance() == instance)
                     { t = candidate; break; }
                 if (t < 0) { done (false, "The soundfont is no longer attached to a track"); return; }
-                auto& slot = getStrip (t).getNativeMultisampleSlot();
-                std::vector<std::uint8_t> state;
-                slot.saveState (state);
-                auto locator = path.u8string() == slot.getLoadedSoundfontPath()
-                    ? session.track (t).nativeMultisampleLocator : std::nullopt;
-                if (! requestNativeMultisampleLoad (t, std::move (path), std::move (locator), done,
-                                                     preset, false, std::move (state)))
+                if (! replaceNativeMultisample (t, std::move (path), preset, done))
                     done (false, "The track cannot load a soundfont now");
             });
             recomputePdc();

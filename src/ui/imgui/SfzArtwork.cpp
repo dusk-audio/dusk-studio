@@ -1,4 +1,5 @@
 #include "SfzArtwork.h"
+#include "../../foundation/Fs.h"
 #include <BinaryData.h>
 
 #include <algorithm>
@@ -75,6 +76,7 @@ void* reallocateArtwork (void* memory, std::size_t bytes) noexcept
 #define STB_IMAGE_STATIC
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+#define STBI_ONLY_GIF
 #define STBI_NO_STDIO
 #define STBI_MAX_DIMENSIONS 8192
 #define STBI_MALLOC(bytes) allocateArtwork (bytes)
@@ -82,7 +84,10 @@ void* reallocateArtwork (void* memory, std::size_t bytes) noexcept
 #define STBI_FREE(memory) freeArtwork (memory)
 #if defined (__GNUC__) || defined (__clang__)
  #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wconversion"
+ #pragma GCC diagnostic ignored "-Wsign-conversion"
  #pragma GCC diagnostic ignored "-Wunused-function"
+ #pragma GCC diagnostic ignored "-Wzero-as-null-pointer-constant"
 #endif
 #include "../../../external/stb/stb_image.h"
 #if defined (__GNUC__) || defined (__clang__)
@@ -238,19 +243,60 @@ const char* instrumentArtworkCredit (sfz::InstrumentCategory category, std::stri
     return artworkEntry (category, name, context).credit;
 }
 
-std::shared_ptr<const sfz::ArtworkPixels> decodeInstrumentArtwork (std::string_view bytes)
+namespace
 {
-    if (bytes.empty() || bytes.size() > 4 * 1024 * 1024) return {};
-    ArtworkDecodeBudget budget;
+using DecodedImage = std::unique_ptr<stbi_uc, decltype (&stbi_image_free)>;
+
+constexpr std::size_t kMaxArtworkPixels = 16 * 1024 * 1024;
+
+DecodedImage decodeImage (std::string_view bytes, ArtworkDecodeBudget& budget, int& width, int& height,
+                          std::size_t maxPixels = kMaxArtworkPixels)
+{
     const auto* data = reinterpret_cast<const stbi_uc*> (bytes.data());
-    int width = 0, height = 0, channels = 0;
+    int channels = 0;
     if (! stbi_info_from_memory (data, static_cast<int> (bytes.size()), &width, &height, &channels)
         || width < 1 || height < 1 || width > 8192 || height > 8192
-        || static_cast<std::uint64_t> (width) * static_cast<std::uint64_t> (height) > 16 * 1024 * 1024) return {};
+        || static_cast<std::uint64_t> (width) * static_cast<std::uint64_t> (height) > maxPixels)
+        return { nullptr, stbi_image_free };
     // PNG inflation can grow beyond the dimensions declared by its header.
-    budget.limit = std::min (kMaxDecoderBytes, kInitialDecoderBytes + static_cast<std::size_t> (width) * height * 32);
-    const std::unique_ptr<stbi_uc, decltype (&stbi_image_free)> image (
-        stbi_load_from_memory (data, static_cast<int> (bytes.size()), &width, &height, &channels, 4), stbi_image_free);
+    const auto pixels = static_cast<std::size_t> (width) * static_cast<std::size_t> (height);
+    budget.limit = std::min (kMaxDecoderBytes, kInitialDecoderBytes + pixels * 32);
+    return { stbi_load_from_memory (data, static_cast<int> (bytes.size()), &width, &height, &channels, 4),
+             stbi_image_free };
+}
+}
+
+std::shared_ptr<const sfz::ArtworkPixels> decodeSkinImage (const std::filesystem::path& path, std::size_t maxRgbaBytes)
+{
+    static constexpr std::int64_t kMaxSkinImageBytes = 16 * 1024 * 1024;
+    const auto size = dusk::fs::fileSize (path);
+    if (size <= 0 || size > kMaxSkinImageBytes)
+        return {};
+    std::ifstream file (dusk::fs::nativeIOPath (path), std::ios::binary);
+    std::string bytes (static_cast<std::size_t> (size), '\0');
+    if (! file.read (bytes.data(), static_cast<std::streamsize> (bytes.size())))
+        return {};
+
+    ArtworkDecodeBudget budget;
+    int width = 0, height = 0;
+    const auto maxPixels = std::min (kMaxArtworkPixels, maxRgbaBytes / 4);
+    const auto image = decodeImage (bytes, budget, width, height, maxPixels);
+    if (! image) return {};
+    const auto pixels = static_cast<std::size_t> (width) * static_cast<std::size_t> (height);
+    if (pixels > maxPixels) return {};
+    auto output = std::make_shared<sfz::ArtworkPixels>();
+    output->width = width;
+    output->height = height;
+    output->rgba.assign (image.get(), image.get() + pixels * 4u);
+    return output;
+}
+
+std::shared_ptr<const sfz::ArtworkPixels> decodeInstrumentArtwork (std::string_view bytes)
+{
+    if (bytes.empty() || bytes.size() > 4 * 1024 * 1024 || dusk::text::startsWith (bytes, "GIF8")) return {};
+    ArtworkDecodeBudget budget;
+    int width = 0, height = 0;
+    const auto image = decodeImage (bytes, budget, width, height);
     if (! image) return {};
     auto output = std::make_shared<sfz::ArtworkPixels>();
     output->width = 512; output->height = 320;

@@ -4,6 +4,7 @@
 #include "../NativeEditorOwner.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -20,6 +21,10 @@ struct InsertHooks
     std::function<void (int track)> toggleUnitEditor;
     std::function<void (int track)> closeUnitEditor;
     std::function<bool (int track)> unitEditorOpen;
+    std::function<void (int track)> openSoundfont;
+    std::function<void (int track)> closeSoundfont;
+    std::function<bool (int track)> soundfontOpen;
+    std::function<void (int track)> refreshSoundfont;
     std::function<void (int track)> openSfzLibrary;
     std::function<void (int track)> closeSfzLibrary;
     std::function<bool (int track)> sfzLibraryOpen;
@@ -60,6 +65,8 @@ public:
     // plug-in editor over the track goes first, as the manager takes its place. Null
     // in a build without multisample support.
     virtual std::unique_ptr<imgui::DuskPanelView> makeSfzLibraryView() = 0;
+    virtual std::unique_ptr<imgui::DuskPanelView> makeSoundfontView (
+        std::function<void (std::function<void (const std::filesystem::path&)>)> browse) = 0;
 
     // Scenario and capture harness.
     virtual void refreshInsertButtonForCapture() = 0;

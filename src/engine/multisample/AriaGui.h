@@ -1,9 +1,9 @@
 #pragma once
 
-#include <juce_core/juce_core.h>
-#include <juce_graphics/juce_graphics.h>
-
+#include <cstdint>
+#include <filesystem>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -11,8 +11,8 @@ namespace duskstudio
 {
 // Plogue ARIA GUI XML widget model. Loosely follows the subset Karoryfer
 // libraries (Swirly Drums) ship: StaticImage, StaticText, Slider, Knob,
-// CommandButton, OptionMenu/OptionItem. Unknown tags survive parse so
-// Phase 6 can stub them as labelled placeholders.
+// CommandButton, OptionMenu/OptionItem. Unknown tags are kept for
+// labelled placeholders.
 enum class AriaWidgetKind
 {
     Unknown,
@@ -32,52 +32,60 @@ enum class AriaOrientation
 
 struct AriaOption
 {
-    juce::String text;
-    float        value { 0.0f };   // normalized 0..1 CC value sent when picked
+    std::string text;
+    float value { 0.0f };   // normalized 0..1 CC value sent when picked
+};
+
+struct AriaBounds
+{
+    int x { 0 }, y { 0 }, width { 0 }, height { 0 };
+
+    bool isEmpty() const noexcept { return width <= 0 || height <= 0; }
 };
 
 struct AriaWidget
 {
-    AriaWidgetKind          kind { AriaWidgetKind::Unknown };
-    juce::String            tagName;     // verbatim XML tag (for Unknown reporting)
-    juce::Rectangle<int>    bounds;      // x/y/w/h - for Knob, w/h may be 0 (filmstrip frame derives it)
+    AriaWidgetKind kind { AriaWidgetKind::Unknown };
+    std::string tagName;
+    AriaBounds bounds;  // Knob dimensions can be derived from its filmstrip.
 
     // Common-ish attributes. Not every field applies to every kind;
     // unused fields stay at default.
-    juce::String            image;
-    juce::String            imageBg;
-    juce::String            imageHandle;
-    juce::String            text;
-    juce::Colour            textColour { juce::Colours::white };
-    bool                    transparent { false };
+    std::string image;
+    std::string imageBg;
+    std::string imageHandle;
+    std::string text;
+    std::uint32_t textColour { 0xffffffff };  // ARGB
+    bool transparent { false };
 
-    AriaOrientation         orient { AriaOrientation::Vertical };
+    AriaOrientation orient { AriaOrientation::Vertical };
 
-    int                     paramCC { -1 };   // 0..511; -1 = unbound
-    int                     frames  { 1 };    // filmstrip frame count for Knob
+    int paramCC { -1 };   // 0..511, or -1 for unbound
+    int frames { 1 };    // filmstrip frame count for Knob
 
-    juce::String            command;          // CommandButton.command
-    juce::String            data0;            // CommandButton.data0 (e.g. URL)
+    std::string command;
+    std::string data0;
 
-    std::vector<AriaOption> options;          // OptionMenu items
+    std::vector<AriaOption> options;
 };
 
 struct AriaGuiDoc
 {
-    int                       width  { 0 };
-    int                       height { 0 };
-    std::vector<AriaWidget>   widgets;
-    juce::File                resourceDir;    // directory the XML lives in; image paths resolve here
-    juce::File                sourceFile;     // the XML file itself (for diagnostics)
+    int width { 0 };
+    int height { 0 };
+    std::vector<AriaWidget> widgets;
+    std::filesystem::path resourceDir;
+    std::filesystem::path sourceFile;
 
-    static std::optional<AriaGuiDoc> parse(const juce::File& xmlFile);
+    static std::optional<AriaGuiDoc> parse (const std::filesystem::path& xmlFile);
 
     // Synthesize a skin for a stock (non-ARIA) SFZ that declares a
     // <control> image= plus label_cc& entries: the image becomes the
     // background and each labelled CC gets an auto-placed knob + caption
     // laid out in a grid below it. Returns a doc with width/height sized
     // to fit. ccLabels = (cc number, caption) pairs.
-    static AriaGuiDoc buildAutoSkin(const juce::File& bgImage,
-                                     const std::vector<std::pair<int, juce::String>>& ccLabels);
+    static AriaGuiDoc buildAutoSkin (const std::filesystem::path& bgImage,
+                                     const std::vector<std::pair<int, std::string>>& ccLabels,
+                                     int imageWidth, int imageHeight);
 };
 } // namespace duskstudio

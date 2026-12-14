@@ -99,7 +99,7 @@ private:
     std::atomic<int> latencySamplesBase { 0 };
     int osLatencyBase = 0;   // oversampler FIR latency, base-rate samples
 
-    dusk::audio::StereoOversampler oversampler;
+    dusk::audio::StereoOversamplerWide oversampler;
     dusk::audio::IntDelayLine dryDelayL, dryDelayR, wetAlignL, wetAlignR;
     dusk::audio::SmoothedValue<float> wetMix;
     std::vector<float> dryL, dryR;

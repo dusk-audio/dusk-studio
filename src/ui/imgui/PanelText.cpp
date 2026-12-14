@@ -38,9 +38,10 @@ float widthOf (ImFont* font, float size, std::string_view text)
 
 DuskWidgets::Fonts buildPanelFonts (ImFontAtlas& atlas, const void* ttfData, int ttfDataSize,
                                     float scale, bool replacementMark,
-                                    const void* boldTtfData, int boldTtfDataSize)
+                                    const void* boldTtfData, int boldTtfDataSize,
+                                    const DuskWidgets::FontSizes& sizes)
 {
-    auto fonts = DuskWidgets::buildFonts (atlas, ttfData, ttfDataSize, boldTtfData, boldTtfDataSize, scale);
+    auto fonts = DuskWidgets::buildFonts (atlas, ttfData, ttfDataSize, boldTtfData, boldTtfDataSize, scale, sizes);
 
     // Dear ImGui counts a face's merged sources as one run directly after its own, so
     // they can join the text entry face only while that face is still the last one

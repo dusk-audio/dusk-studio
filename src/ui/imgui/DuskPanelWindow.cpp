@@ -911,7 +911,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 if (auto* input = ImGui::GetInputTextState (GImGui->ActiveId))
                     if (input->TextA.Data != nullptr && input->TextLen > 0)
                         owner.fontFallback.request ({ input->TextA.Data, static_cast<std::size_t> (input->TextLen) });
-                glyphsChanged = owner.fontFallback.update (dw::FontSizes {}.textEntry * scale);
+                glyphsChanged = owner.fontFallback.update (owner.view->panelFontSizes().textEntry * scale);
             }
             if (glyphsChanged || std::abs (owner.fontScale - scale) > 0.0001f)
             {
@@ -1262,20 +1262,24 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             startTimer (interval);
     }
 
-    void timerCallback() override
+    void timerCallback() override { refreshGeometry(); }
+
+    void refreshGeometry (std::uint32_t x11ExposedBackgroundArgb = 0)
     {
         if (! callbacks.geometry || ! host.isOpen())
             return;
         const auto wanted = callbacks.geometry();
         if (wanted != lastGeometry)
         {
+            const bool shrinkingFromTop = wanted.y > lastGeometry.y && wanted.height < lastGeometry.height
+                                       && wanted.width == lastGeometry.width;
             lastGeometry = wanted;
             // A move resizes nothing, and a scale change on a surface that keeps its
             // size reports no resize either. Before the call, which can close the window.
             if (panelWidget != nullptr)
                 panelWidget->noteActivity ("a geometry change");
             host.setGeometry ({ wanted.x, wanted.y, wanted.width, wanted.height,
-                                wanted.scaleFactor });
+                                wanted.scaleFactor, shrinkingFromTop ? x11ExposedBackgroundArgb : 0 });
         }
     }
 
@@ -1331,7 +1335,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         capturePath.clear();
     }
 
-    void buildFonts (float scale)
+    void buildFonts (float scale, bool includeImages = true)
     {
        #ifndef DGL_NO_SHARED_RESOURCES
         auto& io = ImGui::GetIO();
@@ -1341,18 +1345,34 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                                  static_cast<int> (daf_resources::dejavusans_ttf_size), scale,
                                  view != nullptr && view->marksMissingGlyphs(),
                                  bold ? daf_resources::dejavusans_bold_ttf : nullptr,
-                                 bold ? static_cast<int> (daf_resources::dejavusans_bold_ttf_size) : 0);
+                                 bold ? static_cast<int> (daf_resources::dejavusans_bold_ttf_size) : 0,
+                                 view != nullptr ? view->panelFontSizes() : dw::FontSizes {});
         fontFallback.reserve (*io.Fonts);
         // Reserved before the pack and filled in after, so a knob costs three quads
         // rather than the thousand vertices a drawn dome does.
         knobAtlas.reserve (*io.Fonts, static_cast<int> (128.0f * std::max (1.0f, scale)));
-        if (view != nullptr)
+        const int baseWidth = io.Fonts->TexDesiredWidth;
+        const int baseRects = io.Fonts->CustomRects.Size;
+        if (includeImages && view != nullptr)
             view->reserveAtlasImages (*io.Fonts);
+        const bool hasImages = io.Fonts->CustomRects.Size > baseRects;
         io.FontDefault = fonts.band;
         io.Fonts->Build();
+        if (hasImages)
+        {
+            // Filmstrips can fit individually but push the packed glyphs past the GPU limit.
+            GLint limit = 0;
+            glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
+            if (limit > 0 && (io.Fonts->TexWidth > limit || io.Fonts->TexHeight > limit))
+            {
+                io.Fonts->TexDesiredWidth = baseWidth;
+                buildFonts (scale, false);
+                return;
+            }
+        }
         if (fonts.textEntry != nullptr) fontFallback.rasterise (*io.Fonts, *fonts.textEntry);
         knobAtlas.rasterise (*io.Fonts);
-        if (view != nullptr)
+        if (includeImages && view != nullptr)
             view->rasteriseAtlasImages (*io.Fonts);
        #endif
         fontScale = scale;
@@ -1731,6 +1751,11 @@ void DuskPanelWindow::setGeometry (Geometry geometry)
                               geometry.scaleFactor });
 }
 
+void DuskPanelWindow::refreshGeometry (std::uint32_t x11ExposedBackgroundArgb)
+{
+    impl->refreshGeometry (x11ExposedBackgroundArgb);
+}
+
 void DuskPanelWindow::close()
 {
     impl->stopCoveringPanels();
@@ -1745,6 +1770,12 @@ a11y::AccessibilityBridge& DuskPanelWindow::accessibility()
     if (impl->accessibility == nullptr)
         impl->accessibility = std::make_unique<a11y::AccessibilityBridge>();
     return *impl->accessibility;
+}
+
+bool DuskPanelWindow::copyText (const std::string& text)
+{
+    auto* window = impl->host.window();
+    return window != nullptr && window->setClipboard (nullptr, text.c_str(), text.size() + 1);
 }
 
 bool DuskPanelWindow::isOpen() const noexcept

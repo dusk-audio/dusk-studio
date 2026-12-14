@@ -617,69 +617,29 @@ private:
 };
 } // namespace
 
-// The MASTERING page's place in the window. The page and its modules are native
-// children over it; the proxy is what a covering surface takes down to step them
-// aside, as it does the plug-in editors.
+// The shell still supplies the window origin, focus and shortcut routing.
 class MasteringPageHost final : public NativeChildHost
 {
 public:
-    MasteringPageHost()
-    {
-        proxy.onVisibilityChanged = [this] { notify(); };
-        addAndMakeVisible (proxy);
-    }
-
     using NativeChildHost::forwardKeyToShell;
 
     // The page window fills it, and the modules sit over the page.
     bool nativeChildrenFill() const override { return true; }
 
-    void resized() override
-    {
-        // A partial popup's hide tokens describe the geometry at opening.
-        if (PluginEditorHider::hasActiveSurface() && proxy.getBounds() != getLocalBounds())
-            proxy.setVisible (false);
-        proxy.setBounds (getLocalBounds());
-        notify();
-    }
+    void resized() override { notify(); }
     void visibilityChanged() override { notify(); }
     void parentHierarchyChanged() override { notify(); }
 
-    // Puts the proxy back once the surface that stepped it aside on a resize has gone.
-    // One a surface holds a hide token on comes back when that surface closes.
-    bool uncovered()
-    {
-        const bool held = static_cast<int> (proxy.getProperties().getWithDefault ("dusk_modalHideCount", 0)) > 0;
-        if (! held && ! proxy.isVisible() && ! PluginEditorHider::hasActiveSurface())
-            proxy.setVisible (true);
-        return proxy.isVisible();
-    }
-
-    // The darkest dim the shell has up over the page.
-    float coverDim() const
-    {
-        juce::Component* top = getTopLevelComponent();
-        if (top == nullptr) return 0.0f;
-        const juce::Rectangle<int> area = top->getLocalArea (this, getLocalBounds());
-        float alpha = 0.0f;
-        for (juce::Component* child : top->getChildren())
-            if (const auto* dim = dynamic_cast<const DimOverlay*> (child);
-                dim != nullptr && dim->isVisible() && dim->getBounds().intersects (area))
-                alpha = std::max (alpha, dim->alpha());
-        return alpha;
-    }
-
-    console::ChildGeometry geometryOf (const mastering::Rect& r) const
+    MasteringShell::Placement geometryOf (const mastering::Rect& r) const
     {
         juce::Component* top = getTopLevelComponent();
         if (top == nullptr) return {};
         const juce::Rectangle<int> area = getLocalBounds().withPosition (r.x, r.y).withSize (r.w, r.h);
         const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, area));
-        return { g.x, g.y, g.width, g.height, g.scale };
+        return { { g.x, g.y, g.width, g.height, g.scale }, g.nativeParent };
     }
 
     std::function<void()> changed;
-    NativePanelProxy proxy;
 
 private:
     void notify()
@@ -694,14 +654,8 @@ MasteringShell MainComponent::makeMasteringShell()
     MasteringShell shell;
     shell.size = [host] { return std::array<int, 2> { host->getWidth(), host->getHeight() }; };
     shell.geometry = [host] (const mastering::Rect& r) { return host->geometryOf (r); };
-    shell.nativeParent = [host]
-    {
-        juce::Component* top = host->getTopLevelComponent();
-        return top != nullptr ? embedscale::nativeParentHandle (*top) : std::uintptr_t {};
-    };
     shell.shown = [host] { return shownInLayout (*host); };
-    shell.uncovered = [host] { return host->uncovered(); };
-    shell.coverDim = [host] { return host->coverDim(); };
+    shell.uncovered = [] { return ! PluginEditorHider::hasActiveSurface(); };
     shell.windowFocused = [host]
     {
         juce::ComponentPeer* peer = host->getPeer();
@@ -740,19 +694,6 @@ MasteringShell MainComponent::makeMasteringShell()
     shell.sessionDirectory = [this] { return toPath (session.getSessionDirectory()); };
     shell.source = [this] { return toPath (session.mastering().sourceFile); };
     shell.setSource = [this] (const std::filesystem::path& file) { session.mastering().sourceFile = toFile (file); };
-    shell.exportMaster = [this] (const std::filesystem::path& target, int preset)
-    {
-        const auto spec = BounceEngine::masterExportPreset (preset);
-        auto panel = std::make_unique<BounceDialog> (engine, session, target, BounceEngine::Mode::MasteringChain,
-                                                     spec.format, spec.mp3Kbps, spec.sampleRate, spec.wavBitDepth);
-        panel->setSize (520, 200);
-        panel->onRequestClose = [this] { masterExportModal.close(); };
-        auto* shown = panel.get();
-        // A render in progress is dismissed only by the dialog's own Cancel and Close.
-        masterExportModal.show (*masteringHost, std::move (panel), {}, false, false);
-        shown->present();
-    };
-    shell.exporting = [this] { return masterExportModal.isOpen(); };
     return shell;
 }
 
@@ -1474,7 +1415,8 @@ MainComponent::~MainComponent()
     midiBindingsModal    .closeAndDeleteBodyNow();
     selfTestModal        .closeAndDeleteBodyNow();
     mixdownModal         .closeAndDeleteBodyNow();
-    masterExportModal    .closeAndDeleteBodyNow();
+    if (masteringHost) masteringHost->changed = {};
+    masteringView.reset();
     bounceModal          .closeAndDeleteBodyNow();
     scanModal            .closeAndDeleteBodyNow();
     quitModal            .closeAndDeleteBodyNow();
@@ -2512,7 +2454,8 @@ void MainComponent::resized()
 
     if (! inFullscreenView)
     {
-        if (tapeStrip != nullptr && tapeStripExpanded)
+        const bool showTapeStrip = tapeStrip != nullptr && tapeStripExpanded;
+        if (showTapeStrip)
         {
             // Mirror the timeline's rows to the console's ACTIVE BANK
             // range for this window width, so the timeline tracks the
@@ -2542,12 +2485,12 @@ void MainComponent::resized()
         {
             // Collapsed timeline: show the thin song-map ribbon in the band
             // the tape strip would have occupied.
-            miniTimeline->setVisible (true);
             miniTimeline->setBounds (area.removeFromTop (20));
             area.removeFromTop (4);
         }
 
         if (consoleView != nullptr) consoleView->setBounds (area);
+        if (miniTimeline != nullptr && ! showTapeStrip) miniTimeline->setVisible (true);
     }
     else if (inMastering)
     {
@@ -3014,6 +2957,11 @@ void MainComponent::openShortcuts()
 void MainComponent::switchToStage (AudioEngine::Stage s)
 {
     if (engine.getStage() == s) return;
+    if (masteringView && masteringView->exporting())
+    {
+        syncStageUi (engine.getStage());
+        return;
+    }
 
     // A stage swap under the notepad re-adds a fullscreen view above the dim
     // and leaves the native child hovering over a screen the user can't reach.
@@ -3025,8 +2973,6 @@ void MainComponent::switchToStage (AudioEngine::Stage s)
     closePianoRoll();
    #endif
 
-    std::fprintf (stderr, "[MainComponent] switchToStage(%d) enter\n", (int) s);
-    std::fflush (stderr);
     engine.setStage (s);
     // Mirror into session so save/load round-trips the user's last
     // visited stage - new sessions still default to Recording via the
@@ -3035,6 +2981,13 @@ void MainComponent::switchToStage (AudioEngine::Stage s)
 
     syncStageUi (s);
     resized();
+   #if defined (__linux__)
+    if (std::getenv ("DUSKSTUDIO_STAGE_PROBE") != nullptr)
+    {
+        std::fprintf (stderr, "[Dusk Studio/stage] selected=%d\n", static_cast<int> (engine.getStage()));
+        std::fflush (stderr);
+    }
+   #endif
 }
 
 AuxView* MainComponent::ensureAuxView()

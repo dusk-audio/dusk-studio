@@ -353,7 +353,7 @@ TEST_CASE ("Multisample loader replacements override the old state file while ma
         REQUIRE (replacement.good());
     }
     DuskMultisampleProcessor source;
-    juce::String error;
+    std::string error;
     REQUIRE (source.loadSfzFile (juce::File (juce::String::fromUTF8 (oldPath.u8string().c_str())), error));
     std::vector<std::uint8_t> state;
     REQUIRE (source.saveState (state));

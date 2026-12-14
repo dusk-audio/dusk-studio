@@ -12,10 +12,51 @@
 #include <optional>
 #include <utility>
 
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "DuskPanelWindow.h"
+#endif
+
 namespace duskstudio::imgui
 {
 namespace
 {
+constexpr unsigned int kTrackTitleHeight = 28;
+
+#if DUSKSTUDIO_HAS_NATIVE_UI
+class CompTrackTitle final : public DuskPanelView
+{
+public:
+    explicit CompTrackTitle (std::function<std::string()> name) : trackName (std::move (name)) {}
+
+    ImVec2 preferredSize() const override { return { 1.0f, static_cast<float> (kTrackTitleHeight) }; }
+    bool wantsPlate() const override { return false; }
+    bool drawsBoldCaptions() const override { return true; }
+    bool marksMissingGlyphs() const override { return true; }
+    GlyphTally nameGlyphsForScenario() const override { return names; }
+    std::optional<std::uint64_t> liveStamp() override { return StampHash {}.add (trackName()).value; }
+
+    void draw (DuskWidgets::Context& ctx, ImVec2 origin, ImVec2 size) override
+    {
+        // Match Multi-Comp's mode row at the seam between the two surfaces.
+        ctx.dl->AddRectFilled (origin, { origin.x + size.x, origin.y + size.y }, IM_COL32 (21, 22, 25, 255));
+        const float inset = ctx.s (10.0f);
+        const float room = size.x - inset * 2.0f;
+        const float fontSize = std::min (ctx.s (14.0f), size.y * 0.8f);
+        names = {};
+        if (room <= 0.0f || fontSize <= 0.0f) return;
+        auto* const font = ctx.fonts->titleBold;
+        const auto text = panelText (trackName(), font, fontSize, room, "\xe2\x80\xa6");
+        names.add (font, text);
+        DuskWidgets::text (ctx, font, fontSize, { origin.x + inset, origin.y + (size.y - fontSize) * 0.5f },
+                          room, IM_COL32 (228, 229, 231, 255), text.c_str());
+    }
+
+private:
+    std::function<std::string()> trackName;
+    GlyphTally names;
+};
+#endif
+
 bool switchTurnedOff (CompParamId id, float value) noexcept
 {
     const auto& spec = compParamSpec (id);
@@ -62,8 +103,8 @@ void compEditorEdit (const MultiCompStage& stage, const CompEditorTarget& target
 
 struct CompEditorHost::Impl final : private dusk::Timer
 {
-    Impl (std::function<MultiCompStage&()> running, CompEditorTarget bound)
-        : runningStage (std::move (running)), target (bound),
+    Impl (std::function<MultiCompStage&()> running, CompEditorTarget bound, std::function<std::string()> name)
+        : runningStage (std::move (running)), target (bound), trackName (std::move (name)),
           host ("comp-editor", "The compressor editor", firstFrameMarkerPath ("comp-editor"))
     {
         // Every call reads the stage the open editor was built from, never the
@@ -95,11 +136,40 @@ struct CompEditorHost::Impl final : private dusk::Timer
         host.setUnit (std::move (unit));
     }
 
-    ~Impl() override
+    ~Impl() override { shutdown(); }
+
+    std::uint32_t designHeight() const
     {
-        stopTimer();
-        host.shutdown();
-        show (nullptr);
+        return runningStage().plugin().editorHeight() + (trackName ? kTrackTitleHeight : 0);
+    }
+
+    std::uint32_t titleHeight (DafEditorHost::Geometry frame) const
+    {
+        if (! trackName || frame.height < 4) return 0;
+        const auto height = std::lround (static_cast<double> (frame.height) * kTrackTitleHeight / designHeight());
+        return static_cast<std::uint32_t> (std::clamp (height, 2l, static_cast<long> (frame.height - 2)));
+    }
+
+    DafEditorHost::Geometry editorGeometry (DafEditorHost::Geometry frame) const
+    {
+        const auto height = titleHeight (frame);
+        frame.y += static_cast<int> (height);
+        frame.height -= height;
+        return frame;
+    }
+
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    DuskPanelWindow::Geometry titleGeometry (DafEditorHost::Geometry frame) const
+    {
+        return { frame.x, frame.y, frame.width, titleHeight (frame), frame.scaleFactor };
+    }
+   #endif
+
+    void retireTitle()
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        DuskPanelWindow::retire (std::move (title));
+       #endif
     }
 
     // The stage the editor draws keeps the session's values in its plug-in,
@@ -143,7 +213,8 @@ struct CompEditorHost::Impl final : private dusk::Timer
     {
         auto& self = *static_cast<Impl*> (context);
         if (! self.button.pressed || width <= 0.0f || height <= 0.0f) return;
-        const auto g = self.callbacks.geometry ? self.callbacks.geometry() : DafEditorHost::Geometry {};
+        const auto g = self.callbacks.geometry ? self.editorGeometry (self.callbacks.geometry())
+                                               : DafEditorHost::Geometry {};
         const int px = g.x + (int) std::lround ((double) x / width * g.width);
         const int py = g.y + (int) std::lround ((double) y / height * g.height);
         const auto at = buttonWentDown();
@@ -177,7 +248,7 @@ struct CompEditorHost::Impl final : private dusk::Timer
         wrapped.gestureEnded = [this] { if (callbacks.gestureEnded) callbacks.gestureEnded(); };
         wrapped.geometry = [this]
         {
-            return callbacks.geometry ? callbacks.geometry() : DafEditorHost::Geometry {};
+            return callbacks.geometry ? editorGeometry (callbacks.geometry()) : DafEditorHost::Geometry {};
         };
         host.setCallbacks (std::move (wrapped));
     }
@@ -186,12 +257,37 @@ struct CompEditorHost::Impl final : private dusk::Timer
     {
         stopTimer();
         closing = false;
+        titleFailure.clear();
         show (&runningStage());
-        if (! host.open (parent, geometry))
+        if (! host.open (parent, editorGeometry (geometry)))
         {
             show (nullptr);
             return false;
         }
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (trackName)
+        {
+            title = std::make_unique<DuskPanelWindow> ("dusk-studio-comp-title", "comp-editor-title",
+                                                      "The compressor track title");
+            title->setTakesKeyboardOnOpen (false);
+            title->setView (std::make_unique<CompTrackTitle> (
+                [guard = std::weak_ptr<char> (alive), name = trackName]
+                { return guard.expired() ? std::string {} : name(); }));
+            DuskPanelWindow::Callbacks titleCallbacks;
+            titleCallbacks.dismissed = [this] { close(); };
+            titleCallbacks.pressed = [this] { if (callbacks.gestureEnded) callbacks.gestureEnded(); };
+            titleCallbacks.geometry = [this, geometry]
+                { return titleGeometry (callbacks.geometry ? callbacks.geometry() : geometry); };
+            title->setCallbacks (std::move (titleCallbacks));
+            if (! title->open (parent, titleGeometry (geometry)))
+            {
+                titleFailure = title->lastOpenFailure();
+                if (titleFailure.empty()) titleFailure = "The compressor track title could not open.";
+                shutdown();
+                return false;
+            }
+        }
+       #endif
         nativeParent = parent;
         startTimerHz (10);
         return true;
@@ -202,6 +298,7 @@ struct CompEditorHost::Impl final : private dusk::Timer
         if (! host.isOpen()) return;
         closing = true;
         stopTimer();
+        retireTitle();
         host.close();
     }
 
@@ -214,6 +311,7 @@ struct CompEditorHost::Impl final : private dusk::Timer
     void forget()
     {
         stopTimer();
+        retireTitle();
         show (nullptr);
         closing = false;
     }
@@ -223,17 +321,29 @@ struct CompEditorHost::Impl final : private dusk::Timer
     void timerCallback() override
     {
         if (closing || shown == nullptr || ! host.isOpen()) return;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (title != nullptr && ! title->isOpen())
+        {
+            close();
+            return;
+        }
+       #endif
         auto& running = runningStage();
         if (&running == shown) return;
         show (&running);
         const auto geometry = callbacks.geometry ? callbacks.geometry() : DafEditorHost::Geometry {};
-        if (host.open (nativeParent, geometry)) return;
+        if (host.open (nativeParent, editorGeometry (geometry))) return;
         forget();
         if (callbacks.closed) callbacks.closed();
     }
 
     std::function<MultiCompStage&()> runningStage;
     CompEditorTarget target;
+    std::function<std::string()> trackName;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    std::unique_ptr<DuskPanelWindow> title;
+   #endif
+    std::string titleFailure;
     CompEditorButton button;
     builtin::MultiComp2HostButton nativeButton { this, &Impl::buttonState, &Impl::buttonPressed };
     std::optional<std::pair<std::string, bool>> asked;
@@ -245,8 +355,9 @@ struct CompEditorHost::Impl final : private dusk::Timer
     bool closing = false;
 };
 
-CompEditorHost::CompEditorHost (std::function<MultiCompStage&()> runningStage, CompEditorTarget target)
-    : impl (std::make_unique<Impl> (std::move (runningStage), target))
+CompEditorHost::CompEditorHost (std::function<MultiCompStage&()> runningStage, CompEditorTarget target,
+                                std::function<std::string()> trackName)
+    : impl (std::make_unique<Impl> (std::move (runningStage), target, std::move (trackName)))
 {
 }
 
@@ -264,14 +375,17 @@ void CompEditorHost::setButton (CompEditorButton button)
 
 std::uint32_t CompEditorHost::designWidth() const { return impl->runningStage().plugin().editorWidth(); }
 
-std::uint32_t CompEditorHost::designHeight() const { return impl->runningStage().plugin().editorHeight(); }
+std::uint32_t CompEditorHost::designHeight() const { return impl->designHeight(); }
 
 bool CompEditorHost::open (std::uintptr_t nativeParent, DafEditorHost::Geometry geometry)
 {
     return impl->open (nativeParent, geometry);
 }
 
-const std::string& CompEditorHost::lastOpenFailure() const noexcept { return impl->host.lastOpenFailure(); }
+const std::string& CompEditorHost::lastOpenFailure() const noexcept
+{
+    return impl->titleFailure.empty() ? impl->host.lastOpenFailure() : impl->titleFailure;
+}
 
 void CompEditorHost::close() { impl->close(); }
 
@@ -310,6 +424,6 @@ std::optional<std::pair<std::string, bool>> CompEditorHost::buttonForScenario() 
 std::optional<DafEditorHost::Geometry> CompEditorHost::geometryForScenario() const
 {
     if (! impl->host.isOpen() || ! impl->callbacks.geometry) return std::nullopt;
-    return impl->callbacks.geometry();
+    return impl->editorGeometry (impl->callbacks.geometry());
 }
 } // namespace duskstudio::imgui

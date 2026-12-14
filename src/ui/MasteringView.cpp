@@ -11,6 +11,8 @@
 #include "../session/Session.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/PanelCover.h"
+ #include "mastering/MasterExport.h"
  #include "imgui/MasteringCompView.h"
  #include "imgui/MasteringEqView.h"
  #include "imgui/MasteringLimiterView.h"
@@ -114,6 +116,7 @@ MasteringView::~MasteringView()
     // go down while it is still whole.
     for (auto& module : modules)
         module->window.reset();
+    exportPanel.reset();
     pageView = nullptr;
     page.reset();
    #endif
@@ -137,9 +140,9 @@ bool MasteringView::uncovered() const
     return shell.uncovered && shell.uncovered();
 }
 
-console::ChildGeometry MasteringView::geometryFor (const ms::Rect& area) const
+MasteringShell::Placement MasteringView::geometryFor (const ms::Rect& area) const
 {
-    return shell.geometry ? shell.geometry (area) : console::ChildGeometry {};
+    return shell.geometry ? shell.geometry (area) : MasteringShell::Placement {};
 }
 
 ms::PageLayout MasteringView::currentLayout() const
@@ -157,6 +160,16 @@ bool MasteringView::moduleWanted (int index, const ms::PageLayout& layout) const
 
 void MasteringView::shellChanged()
 {
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    // The console is mapped immediately. Its siblings must be out of the
+    // way before the deferred sync and the two event pumps needed to close.
+    if (! shown())
+    {
+        for (auto& module : modules)
+            if (module->window) module->window->setShown (false);
+        if (page) page->setShown (false);
+    }
+   #endif
     scheduleSync();
     showStateChanged();
 }
@@ -185,12 +198,15 @@ void MasteringView::scheduleSync()
 void MasteringView::sync()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    const auto parent = shell.nativeParent ? shell.nativeParent() : std::uintptr_t {};
-    const auto layout = currentLayout();
     const auto size = shell.size ? shell.size() : std::array<int, 2> {};
-    const bool laidOut = parent != 0 && shown() && size[0] > 0 && size[1] > 0;
-    const bool pageWanted = laidOut && uncovered();
-    syncPage (parent, laidOut, pageWanted);
+    const auto placement = geometryFor ({ 0, 0, size[0], size[1] });
+    shellParent = placement.parent;
+    const auto layout = ms::layoutPage (size[0], size[1]);
+    const bool laidOut = placement.parent != 0 && shown() && size[0] > 0 && size[1] > 0;
+    uncoveredAtSync = uncovered();
+    const bool pageWanted = laidOut && uncoveredAtSync;
+    syncPage (placement, laidOut, pageWanted);
+    if (exportPanel) exportPanel->setShown (pageWanted);
 
     for (std::size_t i = 0; i < modules.size(); ++i)
     {
@@ -206,7 +222,8 @@ void MasteringView::sync()
         }
         if (module.window != nullptr && module.window->isOpen())
         {
-            module.window->setGeometry (toWindowGeometry (geometryFor (area)));
+            module.window->setGeometry (toWindowGeometry (geometryFor (area).bounds));
+            if (! module.window->isShown()) module.window->setShown (true);
             continue;
         }
 
@@ -234,11 +251,11 @@ void MasteringView::sync()
             if (shell.pressed) shell.pressed();
         };
         // A page menu dims the modules with the page, and a press on one only closes it.
-        callbacks.coverDim = [this] { return shell.coverDim ? shell.coverDim() : 0.0f; };
+        callbacks.coverDim = [] { return imgui::PanelCover::darkest(); };
         callbacks.geometry = [this, which = module.which]
         {
             const auto now = currentLayout();
-            return toWindowGeometry (geometryFor (now.modules[static_cast<std::size_t> (which)]));
+            return toWindowGeometry (geometryFor (now.modules[static_cast<std::size_t> (which)]).bounds);
         };
         module.window->setCallbacks (std::move (callbacks));
 
@@ -267,13 +284,13 @@ void MasteringView::sync()
             }
         }
 
-        if (! module.window->open (parent, toWindowGeometry (geometryFor (area))))
+        if (! module.window->open (placement.parent, toWindowGeometry (geometryFor (area).bounds)))
             module.window.reset();
     }
    #endif
 }
 
-void MasteringView::syncPage (std::uintptr_t parent, bool laidOut, bool wanted)
+void MasteringView::syncPage (const MasteringShell::Placement& placement, bool laidOut, bool wanted)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
     // A surface over the page hides its window; leaving the stage closes it, so a
@@ -281,7 +298,7 @@ void MasteringView::syncPage (std::uintptr_t parent, bool laidOut, bool wanted)
     if (page != nullptr && page->isOpen())
     {
         if (pageClosing) return;
-        if (! laidOut || parent != pageParent)
+        if (! laidOut || placement.parent != pageParent)
         {
             pageClosing = true;
             page->close();
@@ -290,22 +307,19 @@ void MasteringView::syncPage (std::uintptr_t parent, bool laidOut, bool wanted)
         if (page->isShown() != wanted)
             page->setShown (wanted);
         if (wanted)
-        {
-            const auto size = shell.size ? shell.size() : std::array<int, 2> {};
-            page->setGeometry (toWindowGeometry (geometryFor (ms::Rect { 0, 0, size[0], size[1] })));
-        }
+            page->setGeometry (toWindowGeometry (placement.bounds));
         return;
     }
     if (wanted && ! pageClosing)
-        openPage (parent);
+        openPage (placement);
    #else
-    (void) parent;
+    (void) placement;
     (void) laidOut;
     (void) wanted;
    #endif
 }
 
-void MasteringView::openPage (std::uintptr_t parent)
+void MasteringView::openPage (const MasteringShell::Placement& placement)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
     const auto pageRect = [this]
@@ -319,7 +333,7 @@ void MasteringView::openPage (std::uintptr_t parent)
     page->setKeepAtBottom (true);
 
     imgui::DuskPanelWindow::Callbacks callbacks;
-    callbacks.geometry = [this, pageRect] { return toWindowGeometry (geometryFor (pageRect())); };
+    callbacks.geometry = [this, pageRect] { return toWindowGeometry (geometryFor (pageRect()).bounds); };
     callbacks.closed = [this, guard = std::weak_ptr<char> (alive)]
     {
         if (guard.expired()) return;
@@ -338,7 +352,7 @@ void MasteringView::openPage (std::uintptr_t parent)
     };
     // The press that closes a page menu must not reach the page, or the picker under
     // it opens the menu again once the cover has gone.
-    callbacks.coverDim = [this] { return shell.coverDim ? shell.coverDim() : 0.0f; };
+    callbacks.coverDim = [] { return imgui::PanelCover::darkest(); };
     page->setCallbacks (std::move (callbacks));
 
     imgui::MasteringPageServices services;
@@ -396,7 +410,7 @@ void MasteringView::openPage (std::uintptr_t parent)
         for (const auto& description : imgui::pressedShellKeys())
             shell.forwardKey (description);
     };
-    services.coverDim = [this] { return shell.coverDim ? shell.coverDim() : 0.0f; };
+    services.coverDim = [] { return imgui::PanelCover::darkest(); };
 
     auto view = std::make_unique<imgui::MasteringPageView> (std::move (services));
     pageView = view.get();
@@ -413,10 +427,10 @@ void MasteringView::openPage (std::uintptr_t parent)
         return pageView->accessibleAction (id, action);
     });
 
-    const auto geometry = toWindowGeometry (geometryFor (pageRect()));
-    pageParent = parent;
+    const auto geometry = toWindowGeometry (placement.bounds);
+    pageParent = placement.parent;
     publishedTree.clear();
-    if (! page->open (parent, geometry))
+    if (! page->open (placement.parent, geometry))
     {
         pageView = nullptr;
         page.reset();
@@ -424,7 +438,7 @@ void MasteringView::openPage (std::uintptr_t parent)
     }
     bridge.setScaleFactor (geometry.scaleFactor);
    #else
-    (void) parent;
+    (void) placement;
    #endif
 }
 
@@ -455,7 +469,7 @@ void MasteringView::publishAccessibility()
     publishedTree = std::move (key);
     auto& bridge = page->accessibility();
     const auto size = shell.size ? shell.size() : std::array<int, 2> {};
-    bridge.setScaleFactor (geometryFor (ms::Rect { 0, 0, size[0], size[1] }).scaleFactor);
+    bridge.setScaleFactor (geometryFor (ms::Rect { 0, 0, size[0], size[1] }).bounds.scaleFactor);
     bridge.setTree (std::move (nodes), pageGeneration);
    #endif
 }
@@ -893,8 +907,7 @@ void MasteringView::updatePhaseAnalysis()
         phaseStreamValid = false;
     }
     const double deviceRate = engine.getCurrentSampleRate();
-    const bool exporting = shell.exporting && shell.exporting();
-    const bool active = shown() && engine.getStage() == AudioEngine::Stage::Mastering && ! exporting
+    const bool active = shown() && engine.getStage() == AudioEngine::Stage::Mastering && ! exporting()
                         && deviceRate > 0.0 && session.mastering().phase.enabled.load (std::memory_order_relaxed);
     if (! active)
     {
@@ -946,13 +959,16 @@ void MasteringView::timerCallback()
         timerCount.set (false);
         return;
     }
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (uncoveredAtSync != uncovered()) scheduleSync();
+   #endif
     if (std::exchange (catchUpTick, false))
         startTimerHz (30);
     // The window losing the keyboard is the user leaving it, where a native child's own
     // focus is not: a window manager moves that on a press inside the child, and a
     // panel takes it when its list opens.
     const bool focused = (shell.windowFocused && shell.windowFocused())
-                      || (shell.nativeParent && platform::keyboardFocusInNativeChild (shell.nativeParent()));
+                      || platform::keyboardFocusInNativeChild (shellParent);
     if (windowFocused && ! focused)
         closePanelLists();
     windowFocused = focused;
@@ -1083,6 +1099,61 @@ void MasteringView::doExport (float x, float y)
     if (shell.showMenu) shell.showMenu (std::move (menu), x, y);
 }
 
+bool MasteringView::exporting() const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return exportPanel != nullptr;
+   #else
+    return false;
+   #endif
+}
+
+bool MasteringView::clickExportForScenario (const std::string& label)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return exportPanel && exportPanel->clickForScenario (label);
+   #else
+    (void) label;
+    return false;
+   #endif
+}
+
+void MasteringView::beginExport (const std::filesystem::path& target, int preset)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (exportPanel || ! shown()) return;
+    imgui::DuskPanelWindow::Callbacks callbacks;
+    callbacks.geometry = [this]
+    {
+        const auto size = shell.size();
+        const int width = std::min (size[0], imgui::RenderProgressView::kWidth);
+        const int height = std::min (size[1], imgui::RenderProgressView::kHeight);
+        return toWindowGeometry (geometryFor ({ (size[0] - width) / 2, (size[1] - height) / 2,
+                                                width, height }).bounds);
+    };
+    callbacks.shortcut = shell.shortcut;
+    auto close = [this]
+    {
+        exportPanel.reset();
+        wakePage();
+    };
+    auto copy = [this] (const std::string& path)
+    {
+        if (! page || ! page->copyText (path))
+            later ([] { alerts::info ("Copy path", "The clipboard is unavailable."); });
+    };
+    exportPanel = std::make_unique<ms::MasterExport>();
+    if (exportPanel->open (session, engine, target, preset, shellParent, std::move (callbacks),
+                           std::move (close), std::move (copy)))
+        return;
+    exportPanel.reset();
+   #else
+    (void) target;
+    (void) preset;
+   #endif
+    alerts::info ("Export master", "The progress window could not open. The export did not start.");
+}
+
 void MasteringView::openExportBrowser (int preset)
 {
     const std::string extension = BounceEngine::masterExportPreset (preset).extension;
@@ -1107,7 +1178,7 @@ void MasteringView::openExportBrowser (int preset)
 
             auto launch = [this, preset, target, guard]
             {
-                if (! guard.expired() && shell.exportMaster) shell.exportMaster (target, preset);
+                if (! guard.expired()) beginExport (target, preset);
             };
             if (! isFile (target))
             {

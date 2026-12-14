@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -94,5 +95,58 @@ private:
     // marker left by an installed build has to stay readable by the next one.
     static constexpr const char* markerVersion = "dusk-notepad-first-frame-v2";
     std::filesystem::path marker;
+};
+
+// A closing panel still pumps events for two ticks. Its successor can open
+// with the same marker before either window has drawn. Only the last live
+// owner can clear the marker, and a failed pump leaves it behind. UI thread only.
+class PanelFirstFrame final : private FirstFrameProbe
+{
+public:
+    using FirstFrameProbe::FirstFrameProbe;
+    using FirstFrameProbe::clearLegacyPreviousFailure;
+    using FirstFrameProbe::path;
+    PanelFirstFrame (const PanelFirstFrame&) = delete;
+    PanelFirstFrame& operator= (const PanelFirstFrame&) = delete;
+    ~PanelFirstFrame() { disarm(); }
+
+    std::string previousFailure() const
+    {
+        const auto found = pending.find (path());
+        if (found != pending.end() && ! found->second.failed) return {};
+        return FirstFrameProbe::previousFailure();
+    }
+
+    void arm (const std::string& renderer)
+    {
+        if (armed || path().empty()) return;
+        auto& state = pending[path()];
+        armed = true;
+        if (++state.owners == 1) FirstFrameProbe::arm (renderer);
+    }
+
+    void disarm() { release (false); }
+    void failed() { release (true); }
+
+private:
+    void release (bool failure)
+    {
+        if (! armed) return;
+        armed = false;
+        const auto found = pending.find (path());
+        auto& state = found->second;
+        state.failed = state.failed || failure;
+        if (--state.owners != 0) return;
+        if (! state.failed) FirstFrameProbe::disarm();
+        pending.erase (found);
+    }
+
+    struct State
+    {
+        unsigned owners = 0;
+        bool failed = false;
+    };
+    inline static std::map<std::filesystem::path, State> pending;
+    bool armed = false;
 };
 } // namespace duskstudio::imgui

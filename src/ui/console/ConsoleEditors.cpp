@@ -21,7 +21,7 @@ const std::vector<EditorRef>& everyEditor()
             all.push_back ({ EditorKind::busComp, b });
         for (int t = 0; t < SessionLayout::kNumTracks; ++t)
             for (const auto kind : { EditorKind::channelEq, EditorKind::channelUnit, EditorKind::channelComp,
-                                     EditorKind::channelGate, EditorKind::channelSends, EditorKind::channelInput,
+                                     EditorKind::channelGate, EditorKind::channelSends, EditorKind::soundfont, EditorKind::channelInput,
                                      EditorKind::channelHardwareInsert, EditorKind::channelFreeze })
                 all.push_back ({ kind, t });
         for (int t = 0; t < SessionLayout::kNumTracks; ++t)
@@ -37,7 +37,7 @@ const std::vector<EditorRef>& everyEditor()
 bool isChannelEditor (EditorKind kind) noexcept
 {
     return kind == EditorKind::channelEq || kind == EditorKind::channelComp || kind == EditorKind::channelUnit
-        || kind == EditorKind::sfzLibrary || kind == EditorKind::channelGate || kind == EditorKind::channelSends
+        || kind == EditorKind::soundfont || kind == EditorKind::sfzLibrary || kind == EditorKind::channelGate || kind == EditorKind::channelSends
         || isDialog (kind);
 }
 

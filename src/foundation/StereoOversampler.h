@@ -14,16 +14,18 @@
 // hands back each processed sample before the next channel is seen.
 //
 // The FIR operations, tap sets and per-stage ordering are exactly the donor's
-// (2x = stage A 47-tap, 4x = stage A then stage B 15-tap), so up->down with no
+// (2x = stage A 47-tap or 127-tap, 4x = stage A then stage B 15-tap), so up->down with no
 // intervening processing is the same linear-phase round trip the donor performs
 // - verified sample-for-sample against duskaudio::Oversampler in the tests.
 namespace dusk::audio
 {
-// The 4x filters report 26.5 base samples. Decimation at phase 3 shifts
-// their impulse centre to 25.75. Five 4x samples align it to integer PDC (27).
+// Both 4x filters report a half-sample fraction (26.5 or 66.5 samples).
+// Decimation at phase 3 advances the centre by 0.75 base samples, so five
+// samples at 4x align the impulse to the next integer (27 or 67).
 inline constexpr int kFourTimesFirIntegerAlignment = 5;
 
-class StereoOversampler
+template <class StageA>
+class StereoOversamplerT
 {
 public:
     // factor must be 1, 2, or 4 (1 = passthrough). Set before prepare().
@@ -49,11 +51,12 @@ public:
     }
 
     // Fixed group delay of the up+down FIR round trip, in base-rate samples
-    // (mirrors duskaudio::Oversampler::latency): 2x stage 23, 4x adds 3.5.
+    // (mirrors duskaudio::Oversampler::latency): 4x adds 3.5 to the 2x delay.
     float latency() const noexcept
     {
-        if (factor == 4) return 23.0f + 3.5f;
-        if (factor == 2) return 23.0f;
+        static constexpr float kStageDelay = (StageA::L - 1) * 0.5f;
+        if (factor == 4) return kStageDelay + 3.5f;
+        if (factor == 2) return kStageDelay;
         return 0.0f;
     }
 
@@ -87,8 +90,8 @@ private:
             const float x = in[n];
             if (factor == 1) { out[oi++] = x; continue; }
 
-            upA[c].push (x);    const float a0 = 2.0f * upA[c].out (duskaudio::hbtaps::kA);
-            upA[c].push (0.0f); const float a1 = 2.0f * upA[c].out (duskaudio::hbtaps::kA);
+            upA[c].push (x);    const float a0 = 2.0f * upA[c].out (StageA::taps);
+            upA[c].push (0.0f); const float a1 = 2.0f * upA[c].out (StageA::taps);
             if (factor == 2) { out[oi++] = a0; out[oi++] = a1; continue; }
 
             for (float a : { a0, a1 })
@@ -109,7 +112,7 @@ private:
             if (factor == 2)
             {
                 downA[c].push (os[oi++]); downA[c].push (os[oi++]);
-                out[n] = downA[c].out (duskaudio::hbtaps::kA);
+                out[n] = downA[c].out (StageA::taps);
                 continue;
             }
 
@@ -118,13 +121,16 @@ private:
             downB[c].push (os[oi++]); downB[c].push (os[oi++]);
             const float d1 = downB[c].out (duskaudio::hbtaps::kB);
             downA[c].push (d0); downA[c].push (d1);
-            out[n] = downA[c].out (duskaudio::hbtaps::kA);
+            out[n] = downA[c].out (StageA::taps);
         }
     }
 
     int factor = 4;
-    duskaudio::HalfbandFIR<47, 12> upA[2], downA[2];   // base <-> 2x
+    duskaudio::HalfbandFIR<StageA::L, StageA::NSide> upA[2], downA[2];   // base <-> 2x
     duskaudio::HalfbandFIR<15, 4>  upB[2], downB[2];   // 2x  <-> 4x
     std::vector<float> scratchL, scratchR;
 };
+
+using StereoOversampler = StereoOversamplerT<duskaudio::hbtaps::StageA>;
+using StereoOversamplerWide = StereoOversamplerT<duskaudio::hbtaps::StageAwide>;
 } // namespace dusk::audio

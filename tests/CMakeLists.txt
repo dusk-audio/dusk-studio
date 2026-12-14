@@ -265,15 +265,11 @@ add_executable(dusk-studio-tests
     dp_aligner_align.cpp
     metronome_click.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/Metronome.cpp
-    aria_gui_parse.cpp
-    aria_bank_selection.cpp
     plugin_host_command_line.cpp
     sf2_reader_parse.cpp
     sf2_to_sfz_convert.cpp
     sf2_preset_sort.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/multisample/DuskMultisampleProcessor.cpp
-    ${CMAKE_SOURCE_DIR}/src/engine/multisample/AriaBank.cpp
-    ${CMAKE_SOURCE_DIR}/src/engine/multisample/AriaGui.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/multisample/Sf2Reader.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/multisample/Sf2ToSfz.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/HardwareInsertSlot.cpp
@@ -1209,8 +1205,12 @@ target_link_libraries(dusk-studio-tests PRIVATE
 # vendored (the multisample sources are then a no-op too).
 if(TARGET sfizz_static)
     target_sources(dusk-studio-tests PRIVATE
+        aria_bank_selection.cpp
+        aria_gui_parse.cpp
         multisample_resolved_path.cpp
         multisample_loader.cpp
+        ${CMAKE_SOURCE_DIR}/src/engine/multisample/AriaBank.cpp
+        ${CMAKE_SOURCE_DIR}/src/engine/multisample/AriaGui.cpp
         ${CMAKE_SOURCE_DIR}/src/engine/multisample/MultisampleLoader.cpp)
     target_link_libraries(dusk-studio-tests PRIVATE sfizz::static sfizz::pugixml)
     target_compile_definitions(dusk-studio-tests PRIVATE DUSKSTUDIO_HAS_MULTISAMPLE=1)

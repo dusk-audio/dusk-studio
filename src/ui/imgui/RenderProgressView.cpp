@@ -219,13 +219,20 @@ void RenderProgressView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
         hoverTip = tip;
         hoverSince = ImGui::GetTime();
     }
-    const auto showTip = ! hoverTip.empty() && ! ImGui::IsMouseDown (ImGuiMouseButton_Left)
-                             && ImGui::GetTime() - hoverSince >= kTooltipDelay
-                         ? hoverTip : std::string();
-    if (showTip != shownTooltip)
+    shownTooltip = ! hoverTip.empty() && ! ImGui::IsMouseDown (ImGuiMouseButton_Left)
+                       && ImGui::GetTime() - hoverSince >= kTooltipDelay
+                   ? hoverTip : std::string();
+    auto* const statusFont = face (nameFace (*ctx.fonts));
+    if (! shownTooltip.empty() && ImGui::BeginTooltip())
     {
-        shownTooltip = showTip;
-        if (services.tooltip) services.tooltip (showTip, x, y);
+        ImGui::PushFont (contains (laid.status, x, y) ? statusFont : ImGui::GetFont());
+        const float wrap = ImGui::GetFontSize() * 26.0f;
+        const auto text = panelTextWrapped (shownTooltip, ImGui::GetFont(), ImGui::GetFontSize(), wrap);
+        ImGui::PushTextWrapPos (wrap);
+        ImGui::TextUnformatted (text.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+        ImGui::EndTooltip();
     }
 
     auto* dl = ctx.dl;
@@ -244,7 +251,7 @@ void RenderProgressView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
         glyphs.add (font, shownText);
     };
     line (laid.title, state.title, kTitle, face (ctx.fonts->valueLarge), 14.0f);
-    line (laid.status, state.status, kStatus, face (nameFace (*ctx.fonts)), 13.0f);
+    line (laid.status, state.status, kStatus, statusFont, 13.0f);
     line (laid.warning, state.warning, kWarning, face (ctx.fonts->title), 13.0f);
 
     const auto barTl = toWindow (laid.bar.x, laid.bar.y);

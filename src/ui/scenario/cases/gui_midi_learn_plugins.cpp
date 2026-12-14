@@ -1,4 +1,5 @@
 #include "../GuiScenarioSupport.h"
+#include "../../../foundation/Base64.h"
 #include "../../../foundation/Fs.h"
 #include "../../../engine/builtin/BuiltinRegistry.h"
 #include "../../../engine/PluginSlot.h"
@@ -16,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -480,12 +482,35 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
     const auto rendering = std::make_shared<bool> (false);
     const auto restore = ctx.tempDir() / "restore.json";
     const auto soundfont = ctx.tempDir() / "Conversion fixture.sfz";
+    const auto second = ctx.tempDir() / "Second program.sfz";
     const auto bank = ctx.tempDir() / "Conversion fixture.bank.xml";
+    const auto skin = ctx.tempDir() / "Fixture GUI.xml";
+    // A 20 by 40 PNG with two solid colour frames.
+    static constexpr char filmstripPng[] =
+        "iVBORw0KGgoAAAANSUhEUgAAABQAAAAoCAIAAABxU02MAAAAKklEQVR4nGMISKogGzGMah7VPK"
+        "p5VPMAa96V5Eo2GtU8qnlU86jmAdYMAFTU+V5dLacGAAAAAElFTkSuQmCC";
+    const auto pixels = dusk::base64::decode (filmstripPng, sizeof (filmstripPng) - 1);
+    const std::string_view filmstrip (reinterpret_cast<const char*> (pixels.data()), pixels.size());
     if (! SessionSerializer::save (session, restore)
         || ! dusk::fs::writeStringToFile (soundfont, "<region> key=60 sample=*sine\n")
-        || ! dusk::fs::writeStringToFile (bank,
-            "<AriaBank name=\"Conversion\"><AriaProgram name=\"Sine\">"
-            "<AriaElement path=\"Conversion fixture.sfz\"/></AriaProgram></AriaBank>"))
+        || ! dusk::fs::writeStringToFile (second, "<region> key=64 sample=*sine\n")
+        || ! dusk::fs::writeStringToFile (ctx.tempDir() / "Knob.png", filmstrip)
+        || ! dusk::fs::writeStringToFile (skin, u8R"(<GUI w="600" h="180">
+            <StaticImage x="0" y="0" w="124" h="180" image="Knob.png"/>
+            <StaticText x="12" y="12" w="100" h="24" text="Tone 音色"/>
+            <Knob x="40" y="40" w="44" h="44" image="Knob.png" frames="2" param="20"/>
+            <Slider x="150" y="20" w="32" h="140" image_handle="Knob.png" param="21"/>
+            <Slider x="210" y="20" w="32" h="140" image_bg="Knob.png" param="22"/>
+            </GUI>)")
+        || ! dusk::fs::writeStringToFile (bank, R"(<AriaBank name="Conversion">
+            <AriaProgram name="Sine" gui="Fixture GUI.xml">
+                <AriaElement path="Conversion fixture.sfz"/>
+            </AriaProgram>
+            <AriaProgram name="Sine alias"><AriaElement path="./Conversion fixture.sfz"/></AriaProgram>
+            <AriaProgram name="Second">
+                <AriaElement path="Second program.sfz"/>
+            </AriaProgram>
+            </AriaBank>)"))
         return ScenarioResult::fail ("could not prepare the soundfont fixture");
     ctx.cleanup ([&host, &engine, &session, originalDir, originalStage, restore, rendering]
     {
@@ -595,6 +620,76 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
         ctx.expect (track.inputMonitor.load(), "converted track did not enable input monitoring");
     }, [&strip] { return strip.isNativeMultisampleLoaded() || strip.nativeMultisampleReloadFailed(); },
     "the chosen soundfont did not finish loading" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelShown ("console") == 1, "opening the Soundfont editor hid the console");
+        ctx.expect (host.consoleCover() > 0.0f, "the console is visible without the Soundfont modal dim");
+    }, [&host]
+    {
+        const auto* component = host.strip (0);
+        return component != nullptr && component->hasOpenEditor() && host.panelShown ("soundfont-editor") == 1;
+    }, "the chosen soundfont did not open its native editor" });
+    steps->push_back ({ 0, [] {}, [&host] { return host.panelDrag ("soundfont-editor", "cc:20", 28); },
+                       "ARIA filmstrip knob did not accept a drag" });
+    steps->push_back ({ 0, [] {}, [&strip]
+    {
+        const auto* instance = strip.getNativeMultisampleSlot().getInstance();
+        return instance != nullptr && instance->getHDCC (20) > 0.5f;
+    }, "ARIA filmstrip knob did not set its extended CC" });
+    if (const auto* dir = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR"); dir != nullptr && *dir != '\0')
+        steps->push_back ({ 0, [&host, &ctx, path = std::filesystem::path (dir) / "aria-skin.ppm"]
+        {
+            ctx.expect (host.capturePanel ("soundfont-editor", path), "could not capture the ARIA controls");
+        } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "program"); },
+                       "ARIA Program switcher did not open" });
+    steps->push_back ({ 0, [&engine, rendering]
+    {
+        engine.setAssetRenderActive (true);
+        *rendering = true;
+    } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "program:1"); },
+                       "ARIA Program switcher did not offer the other instrument" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        if (auto* component = host.strip (0))
+        {
+            component->closeEditor();
+            ctx.expect (component->openEditor(), "Soundfont did not reopen during the pending program change");
+        }
+    }, [&engine] { return engine.hasPendingMultisampleLoad (0); }, "the program change did not queue" });
+    steps->push_back ({ 0, [&host, &ctx, &engine, rendering]
+    {
+        ctx.expect (! host.panelClick ("soundfont-editor", "browse")
+                    && ! host.panelClick ("soundfont-editor", "clear"),
+                    "reopening Soundfont enabled controls during its own pending replacement");
+        engine.setAssetRenderActive (false);
+        *rendering = false;
+    }, [&host] { return host.panelFrames ("soundfont-editor").value_or (0) >= 2; },
+       "the reopened Soundfont editor did not draw" });
+    steps->push_back ({ 0, [&host, &ctx, &strip]
+    {
+        const auto* instance = strip.getNativeMultisampleSlot().getInstance();
+        ctx.expect (instance != nullptr && instance->getHDCC (20) > 0.5f,
+                    "changing programs lost the Soundfont controls");
+        ctx.expect (host.panelShown ("console") == 1 && host.consoleCover() > 0.0f,
+                    "the Soundfont program change lost the dimmed console");
+    }, [&host, &strip, second]
+    {
+        return strip.getNativeMultisampleSlot().getLoadedSoundfontPath() == second.u8string()
+            && host.panelShown ("soundfont-editor") == 1
+            && host.panelFrames ("soundfont-editor").value_or (0) >= 2;
+    }, "the ARIA program did not load and reopen the native editor", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "program"); },
+                       "the unskinned program lost its Program switcher", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "program:0"); },
+                       "the unskinned program could not select the original instrument", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, [&host, &strip, soundfont]
+    {
+        return strip.getNativeMultisampleSlot().getLoadedSoundfontPath() == soundfont.u8string()
+            && host.panelShown ("soundfont-editor") == 1;
+    }, "the original ARIA program did not reopen", {}, kSettleBoundMs });
+
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif

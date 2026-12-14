@@ -1,8 +1,8 @@
 #pragma once
 
-#include <juce_core/juce_core.h>
-
+#include <filesystem>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace duskstudio
@@ -17,27 +17,29 @@ namespace duskstudio
 // authentication etc. are ignored.
 struct AriaProgram
 {
-    juce::String name;
-    juce::File   sfzFile;     // resolved against bank dir
-    juce::File   guiFile;     // resolved against bank dir; may not exist on disk
+    std::string name;
+    std::filesystem::path sfzFile;
+    std::filesystem::path guiFile;
 };
 
 struct AriaBank
 {
-    juce::File              bankFile;       // the *.bank.xml itself
-    juce::File              bankDir;        // parent of bankFile
-    juce::String            bankName;       // <AriaBank name="..."> attribute
-    juce::String            vendor;
+    std::filesystem::path bankFile;
+    std::filesystem::path bankDir;
+    std::string bankName;
+    std::string vendor;
     std::vector<AriaProgram> programs;
     // Index into programs[] whose sfzFile matches the .sfz the caller
     // loaded, or -1 if not found. Set by tryLoadFromSfz when it locates
     // the bank for a given file.
     int                      selectedIndex { -1 };
 
+    static std::filesystem::path resolveResource (const std::filesystem::path& base, const std::string& name);
+
     // Search from sfzFile's directory upward (up to a few levels) for a
     // *.bank.xml file. Returns nullopt if none is found or the file
     // can't be parsed. The matching program is preselected when the
     // input .sfz path is listed in the bank.
-    static std::optional<AriaBank> tryLoadFromSfz(const juce::File& sfzFile);
+    static std::optional<AriaBank> tryLoadFromSfz (const std::filesystem::path& sfzFile);
 };
 } // namespace duskstudio

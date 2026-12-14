@@ -24,6 +24,9 @@ namespace
 constexpr std::uint32_t kScrollTrack = 0xff15151b;
 constexpr std::uint32_t kScrollThumb = 0xff4a4a54;
 constexpr float kScrollPerNotch = 48.0f;
+#if defined (__linux__)
+constexpr std::uint32_t kWorkspaceBackground = 0xff0d0d0f;
+#endif
 
 ImU32 rgba (std::uint32_t c, float alpha = 1.0f)
 {
@@ -549,6 +552,10 @@ void ConsoleSurfaceHost::sync()
             window->close();
             return;
         }
+       #if defined (__linux__)
+        if (wanted && live.backend == platform::NativeEmbeddedParent::Backend::platform)
+            window->refreshGeometry (kWorkspaceBackground);
+       #endif
         if (window->isShown() != wanted)
         {
             if (surface != nullptr)

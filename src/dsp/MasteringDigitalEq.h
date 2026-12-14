@@ -26,8 +26,7 @@ namespace duskstudio
 // compresses and the gain falls short), which is exactly what a mastering EQ
 // must not do. Oversampling pushes Nyquist out of the audio band so the band
 // shapes match their analog targets. The oversampler is a halfband-FIR
-// (linear-phase) round trip and adds a few samples of reported, compensated
-// latency.
+// (linear-phase) round trip with 67 samples of compensated latency.
 //
 // Threading: the param setters are lock-free and allocation-free, so they
 // are safe to call from either thread. The chain pulls the latest param
@@ -90,7 +89,7 @@ private:
 
     double sr = 0.0;                 // the OVERSAMPLED rate the biquads run at (base * kOversample)
     int    latencySamples = 0;       // oversampler group delay, in base-rate samples
-    duskaudio::Oversampler osL, osR; // per-channel (functor-driven, single-channel each)
+    duskaudio::OversamplerWide osL, osR; // per-channel (functor-driven, single-channel each)
     std::atomic<bool> enabled { false };
     dusk::audio::IntDelayLine dryDelayL, dryDelayR, wetAlignL, wetAlignR;
     dusk::audio::SmoothedValue<float> wetMix;

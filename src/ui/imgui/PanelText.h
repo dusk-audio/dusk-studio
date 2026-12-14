@@ -15,7 +15,8 @@ namespace duskstudio::imgui
 // faces.
 DuskWidgets::Fonts buildPanelFonts (ImFontAtlas& atlas, const void* ttfData, int ttfDataSize,
                                     float scale, bool replacementMark,
-                                    const void* boldTtfData = nullptr, int boldTtfDataSize = 0);
+                                    const void* boldTtfData = nullptr, int boldTtfDataSize = 0,
+                                    const DuskWidgets::FontSizes& sizes = {});
 
 // The face for a name a user typed or a device reported: track, region, take, session
 // and device names. The console faces bake Latin-1 alone; the text entry face bakes the

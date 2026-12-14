@@ -31,6 +31,7 @@ public:
         std::uint32_t width = 0;
         std::uint32_t height = 0;
         double scaleFactor = 1.0;
+        std::uint32_t x11ExposedBackgroundArgb = 0;
     };
 
     // None of these run while the host itself is being destroyed: a view owns the

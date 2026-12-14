@@ -22,6 +22,7 @@ namespace duskstudio
 {
 class AudioEngine;
 class Session;
+namespace mastering { class MasterExport; }
 
 namespace imgui
 {
@@ -36,15 +37,17 @@ struct MasteringShell
 {
     // Width and height; zero while the page is not laid out.
     std::function<std::array<int, 2>()> size;
-    // Where a rectangle of the page belongs as a native child.
-    std::function<console::ChildGeometry (const mastering::Rect&)> geometry;
-    // The native window the children embed in; zero while the shell has none.
-    std::function<std::uintptr_t()> nativeParent;
+    struct Placement
+    {
+        console::ChildGeometry bounds;
+        std::uintptr_t parent = 0;
+    };
+    // Where a rectangle of the page belongs in the shell's native window.
+    std::function<Placement (const mastering::Rect&)> geometry;
     // In a shown window, a minimised one included.
     std::function<bool()> shown;
     // Not stepped aside for a surface the shell put over the page.
     std::function<bool()> uncovered;
-    std::function<float()> coverDim;
     std::function<bool()> windowFocused;
     // A key the page does not keep, described as parseKeyDescription reads one.
     std::function<void (const std::string& description)> forwardKey;
@@ -59,10 +62,6 @@ struct MasteringShell
     // The mix the session names for mastering.
     std::function<std::filesystem::path()> source;
     std::function<void (const std::filesystem::path&)> setSource;
-    // Renders the loaded mix through the chain into `target` with an export preset
-    // (BounceEngine::masterExportPreset), and whether that render's dialog is up.
-    std::function<void (const std::filesystem::path& target, int preset)> exportMaster;
-    std::function<bool()> exporting;
 };
 
 // The MASTERING stage. Loads a stereo mix (typically the freshest mixdown), plays it
@@ -81,6 +80,8 @@ public:
 
     // The page was laid out again, shown, hidden or covered.
     void shellChanged();
+    bool exporting() const;
+    bool clickExportForScenario (const std::string& label);
 
     // Loads the session's mastering source into the player, or unloads the player when
     // the session names none; false when the named file would not load. Needs no view:
@@ -178,7 +179,7 @@ private:
     void showStateChanged();
     bool shown() const;
     bool uncovered() const;
-    console::ChildGeometry geometryFor (const mastering::Rect& area) const;
+    MasteringShell::Placement geometryFor (const mastering::Rect& area) const;
     mastering::PageLayout currentLayout() const;
     bool moduleWanted (int index, const mastering::PageLayout& layout) const;
     void updatePhaseAnalysis();
@@ -202,14 +203,15 @@ private:
     // an EmbeddedModal teardown, which is no place to build a GL context.
     void scheduleSync();
     void sync();
-    void syncPage (std::uintptr_t parent, bool laidOut, bool wanted);
-    void openPage (std::uintptr_t parent);
+    void syncPage (const MasteringShell::Placement& placement, bool laidOut, bool wanted);
+    void openPage (const MasteringShell::Placement& placement);
     imgui::DuskPanelWindow* shownPanel (const std::string& panel) const;
 
     void doLoadPrompt();
     void doLoadLatestMixdown();
     void doExport (float x, float y);
     void openExportBrowser (int preset);
+    void beginExport (const std::filesystem::path& target, int preset);
 
     Session& session;
     AudioEngine& engine;
@@ -233,9 +235,10 @@ private:
 
    #if DUSKSTUDIO_HAS_NATIVE_UI
     std::unique_ptr<imgui::DuskPanelWindow> page;
+    std::unique_ptr<mastering::MasterExport> exportPanel;
    #endif
     imgui::MasteringPageView* pageView = nullptr;
-    std::uintptr_t pageParent = 0;
+    std::uintptr_t pageParent = 0, shellParent = 0;
     bool pageClosing = false;
     std::uint64_t pageGeneration = 0;
     std::string publishedTree;
@@ -246,7 +249,7 @@ private:
     // The multiband preset last picked, 0 for none: the picker keeps showing its name
     // until another session loads, however often the panel's window reopens.
     int compPresetChoice = 0;
-    bool windowFocused = false;
+    bool windowFocused = false, uncoveredAtSync = false;
 
     std::shared_ptr<char> alive = std::make_shared<char>();
 };

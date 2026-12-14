@@ -340,7 +340,7 @@ void MiniTimelineStrip::updateState()
    #endif
 }
 
-void MiniTimelineStrip::syncWindow()
+void MiniTimelineStrip::syncWindow (bool allowOpen)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
     auto* top = getTopLevelComponent();
@@ -360,7 +360,7 @@ void MiniTimelineStrip::syncWindow()
         }
         return;
     }
-    if (! wanted || closing || latch.isLatched()) return;
+    if (! allowOpen || ! wanted || closing || latch.isLatched()) return;
     window = std::make_unique<imgui::DuskPanelWindow> ("dusk-studio-mini-timeline", "mini-timeline", "Mini timeline");
     window->setTakesKeyboardOnOpen (false);
     juce::Component::SafePointer<MiniTimelineStrip> safe (this);
@@ -428,7 +428,7 @@ void MiniTimelineStrip::syncWindow()
 
 void MiniTimelineStrip::timerCallback()
 {
-    syncWindow();
+    syncWindow (true);
     if (isShowing())
     {
         updateState();
@@ -447,11 +447,11 @@ void MiniTimelineStrip::timerCallback()
 
 void MiniTimelineStrip::showStateChanged()
 {
-    syncWindow();
+    // Creating the GL window during layout delays the console's resize frame.
+    syncWindow (false);
     if (isTimerRunning() || ! shownInLayout (*this)) return;
     startTimerHz (kTimerHz);
     timerCount.set (true);
-    timerCallback();
 }
 
 void MiniTimelineStrip::resized() { hideShellTooltip(); showStateChanged(); }

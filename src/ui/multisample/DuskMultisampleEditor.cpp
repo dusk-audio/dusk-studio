@@ -1,526 +1,393 @@
 #include "DuskMultisampleEditor.h"
 
-#include "SfzLibraryPanel.h"
-
-#include <algorithm>
-#include <utility>
 #include "AriaGuiComponent.h"
-#include "../DuskFileBrowser.h"
-#include "../../engine/multisample/AriaBank.h"
-#include "../../engine/multisample/AriaGui.h"
+#include "SoundfontFile.h"
+#include "../imgui/PanelControls.h"
+#include "../imgui/PanelTextItems.h"
 #include "../../engine/multisample/DuskMultisampleProcessor.h"
 
-namespace duskstudio
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <map>
+#include <utility>
+#include <vector>
+
+namespace duskstudio::imgui
 {
-DuskMultisampleEditor::DuskMultisampleEditor (DuskMultisampleProcessor& proc,
-    std::function<void()> openLibrary, std::function<void()> replacementFinished,
-    std::function<void()> fileCleared)
-    : processor (proc), libraryRequested (std::move (openLibrary)),
-      replacementCompleted (std::move (replacementFinished)), onFileCleared (std::move (fileCleared))
+namespace
 {
-    setSize (520, 260);
+namespace dw = DuskWidgets;
+constexpr float kInset = 12.0f;
+constexpr float kWidth = 520.0f;
+constexpr float kHeader = 70.0f;
+constexpr float kProgramRow = 30.0f;
+constexpr float kRowHeight = 25.0f;
 
-    titleLabel.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::bold)));
-    titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xfff0f0f0));
-    addAndMakeVisible (titleLabel);
-
-    filePathLabel.setFont (juce::Font (juce::FontOptions (12.0f)));
-    filePathLabel.setColour (juce::Label::textColourId, juce::Colour (0xff909094));
-    filePathLabel.setJustificationType (juce::Justification::centredLeft);
-    addAndMakeVisible (filePathLabel);
-
-    browseButton.setTooltip ("Open an .sfz, .sf2, or ARIA .bank.xml soundfont.");
-    browseButton.onClick = [this] { openFileChooser(); };
-    addAndMakeVisible (browseButton);
-
-    libraryButton.setTooltip ("Browse installed soundfonts and online SFZ repositories.");
-    libraryButton.onClick = [this]
+class SoundfontEditor final : public DuskPanelView
+{
+public:
+    explicit SoundfontEditor (SoundfontEditorActions callbacks)
+        : actions (std::move (callbacks)), status (actions.status)
     {
-        if (libraryRequested)
+        auto* proc = actions.processor();
+        if (proc == nullptr) return;
+        path = std::filesystem::u8path (proc->getLoadedPathSnapshot());
+        if (auto bank = AriaBank::tryLoadFromSfz (path);
+            bank && bank->selectedIndex >= 0 && static_cast<std::size_t> (bank->selectedIndex) < bank->programs.size())
         {
-            dusk::callAsync (libraryRequested);
-            return;
-        }
-        auto safe = juce::Component::SafePointer<DuskMultisampleEditor> (this);
-        sfzlibrary::show (*this,
-                          [safe] (auto file)
-                          {
-                              if (auto* self = safe.getComponent())
-                                  self->startAsyncLoad (file);
-                          },
-                          [safe]
-                          {
-                              if (auto* self = safe.getComponent())
-                                  self->openFileChooser();
-                          });
-    };
-    addAndMakeVisible (libraryButton);
-
-    reloadButton.setTooltip ("Re-parse the current .sfz from disk - useful when editing the file externally.");
-    reloadButton.onClick = [this]
-    {
-        if (! processor.hasLoadedFile()) return;
-        if (! processor.getSf2Presets().empty()) startAsyncLoad ({}, processor.getSf2PresetIndex());
-        else startAsyncLoad (juce::File (processor.getLoadedFilePath()));
-    };
-    addAndMakeVisible (reloadButton);
-
-    clearButton.setTooltip ("Unload the current soundfont. Instrument goes silent until a new file is loaded.");
-    clearButton.onClick = [this] { clearLoadedFile(); };
-    addAndMakeVisible (clearButton);
-
-    auto styleKnob = [] (juce::Slider& s, double minV, double maxV, double init)
-    {
-        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 18);
-        s.setRange (minV, maxV, 0.01);
-        s.setValue (init, juce::dontSendNotification);
-    };
-    auto& ov = processor.getOverrides();
-
-    styleKnob (volSlider, -60.0, 12.0,
-               (double) ov.masterVolDb.load (std::memory_order_relaxed));
-    volSlider.setTextValueSuffix (" dB");
-    volSlider.onValueChange = [this]
-    {
-        processor.getOverrides().masterVolDb.store ((float) volSlider.getValue(),
-                                                      std::memory_order_relaxed);
-    };
-    addAndMakeVisible (volSlider);
-    volLabel.setJustificationType (juce::Justification::centred);
-    addAndMakeVisible (volLabel);
-
-    styleKnob (tuneSlider, -100.0, 100.0,
-               (double) ov.masterTuneCents.load (std::memory_order_relaxed));
-    tuneSlider.setTextValueSuffix (" c");
-    tuneSlider.onValueChange = [this]
-    {
-        processor.getOverrides().masterTuneCents.store ((float) tuneSlider.getValue(),
-                                                          std::memory_order_relaxed);
-    };
-    addAndMakeVisible (tuneSlider);
-    tuneLabel.setJustificationType (juce::Justification::centred);
-    addAndMakeVisible (tuneLabel);
-
-    styleKnob (polySlider, 1.0, 256.0,
-               (double) ov.polyphony.load (std::memory_order_relaxed));
-    polySlider.setNumDecimalPlacesToDisplay (0);
-    polySlider.onValueChange = [this]
-    {
-        // Polyphony goes via setPolyphony (message-thread only) -
-        // sfizz_set_num_voices is marked OFF in sfizz.h and can't be
-        // invoked while the audio thread is rendering.
-        processor.setPolyphony ((int) polySlider.getValue());
-    };
-    addAndMakeVisible (polySlider);
-    polyLabel.setJustificationType (juce::Justification::centred);
-    addAndMakeVisible (polyLabel);
-
-    zoneCountLabel.setFont (juce::Font (juce::FontOptions (11.0f)));
-    zoneCountLabel.setColour (juce::Label::textColourId, juce::Colour (0xff707074));
-    addAndMakeVisible (zoneCountLabel);
-
-    sf2PresetLabel.setJustificationType (juce::Justification::centredLeft);
-    sf2PresetLabel.setColour (juce::Label::textColourId, juce::Colour (0xff909094));
-    sf2PresetLabel.setFont (juce::Font (juce::FontOptions (12.0f)));
-    addChildComponent (sf2PresetLabel);
-    sf2PresetSelector.setTooltip ("Switch between the SoundFont's presets.");
-    // Multi-bank SoundFonts (GS/XG) carry hundreds of presets; flow them into
-    // a filterable grid of columns instead of one long scrolling list.
-    sf2PresetSelector.setGridBrowser (true);
-    sf2PresetSelector.onChange = [this]
-    {
-        const int idx = sf2PresetSelector.getSelectedId() - 1;   // IDs are 1-based
-        if (idx < 0 || idx >= (int) processor.getSf2Presets().size()) return;
-        startAsyncLoad ({}, idx);
-    };
-    addChildComponent (sf2PresetSelector);
-
-    ariaProgramLabel.setJustificationType (juce::Justification::centredLeft);
-    ariaProgramLabel.setColour (juce::Label::textColourId, juce::Colour (0xff909094));
-    ariaProgramLabel.setFont (juce::Font (juce::FontOptions (12.0f)));
-    addChildComponent (ariaProgramLabel);
-    ariaProgramSelector.setTooltip ("Switch between the bank's programs.");
-    ariaProgramSelector.onChange = [this]
-    {
-        const int idx = ariaProgramSelector.getSelectedId() - 1;
-        if (idx < 0 || idx >= (int) ariaProgramFiles.size()) return;
-        // loadedFilePath changes -> timerCallback rebuilds the skin for
-        // the newly selected program on the next tick after the load lands.
-        startAsyncLoad (ariaProgramFiles[(size_t) idx]);
-    };
-    addChildComponent (ariaProgramSelector);
-
-    // 4 Hz refresh - just enough that file-path / zone-count update
-    // promptly after a load without flooding paint.
-    startTimerHz (4);
-    timerCallback();   // initial sync
-}
-
-DuskMultisampleEditor::~DuskMultisampleEditor()
-{
-    // Explicit stopTimer before any member destructs so the 4 Hz
-    // poller can't fire one final tick against half-torn-down state.
-    // dusk::Timer's dtor stops too, but that runs AFTER the derived
-    // class's members destruct - too late if a tick is mid-flight.
-    stopTimer();
-}
-
-void DuskMultisampleEditor::timerCallback()
-{
-    // A background load is in flight. startAsyncLoad already set the
-    // "(loading ...)" label and disabled the controls; bail before the
-    // refresh below so the timer can't overwrite that message, re-enable the
-    // controls mid-load, or rebuild the skin off a half-populated processor
-    // (getSf2Presets() hands back an empty vector until the load clears, so a
-    // rebuild here would hide the preset selector AND consume the path-change
-    // signal, leaving it hidden after the load lands). loadFileAsync clears
-    // pending before its onDone re-runs timerCallback, so the full refresh +
-    // skin rebuild fires then.
-    if (processor.isLoadPending())
-        return;
-
-    const auto err  = processor.getLastLoadError();
-    const auto path = processor.getLoadedFilePath();
-    const auto fileName = juce::File (path).getFileName();
-    juce::String display;
-    if (err.isNotEmpty())
-        display = processor.hasLoadedRuntime() && fileName.isNotEmpty()
-                    ? fileName + " (" + err + ")"
-                    : "(" + err + ")";
-    else if (path.isEmpty())
-        display = "(no file)";
-    else
-        display = fileName;
-    if (filePathLabel.getText() != display)
-        filePathLabel.setText (display, juce::dontSendNotification);
-
-    const auto zones = "Regions: " + juce::String (processor.getNumRegions());
-    if (zoneCountLabel.getText() != zones)
-        zoneCountLabel.setText (zones, juce::dontSendNotification);
-
-    const bool pathRetained = processor.hasLoadedFile();
-    reloadButton.setEnabled (pathRetained);
-    clearButton .setEnabled (pathRetained);
-
-    // Skin follows the retained file path. Rebuild on a path
-    // change (load, clear, different file, state restore) OR on a same-
-    // path mtime change - Reload after an external edit re-loads the
-    // same path, which a path-only check would miss.
-    const auto modTime = path.isNotEmpty() ? juce::File (path).getLastModificationTime()
-                                            : juce::Time();
-    const bool runtimeLoaded = processor.hasLoadedRuntime();
-    if (path != currentSkinPath || modTime != currentSkinModTime
-        || runtimeLoaded != currentSkinRuntimeLoaded)
-    {
-        currentSkinPath          = path;
-        currentSkinModTime       = modTime;
-        currentSkinRuntimeLoaded = runtimeLoaded;
-        rebuildSkin();
-    }
-}
-
-void DuskMultisampleEditor::rebuildSkin()
-{
-    // Tear down the old skin first so its LookAndFeels detach cleanly
-    // before any new children allocate.
-    if (ariaSkin != nullptr)
-    {
-        removeChildComponent (ariaSkin.get());
-        ariaSkin.reset();
-    }
-
-    ariaProgramFiles.clear();
-    int ariaSelectedProgram = -1;
-
-    const auto path = processor.getLoadedFilePath();
-    if (path.isNotEmpty())
-    {
-        const juce::File sfz (path);
-        if (auto bank = AriaBank::tryLoadFromSfz (sfz);
-            bank.has_value() && bank->selectedIndex >= 0
-            && (size_t) bank->selectedIndex < bank->programs.size())
-        {
-            // Remember the whole program list so the switcher can load
-            // any sibling program; preselect the one we just opened.
-            ariaProgramSelector.clear (juce::dontSendNotification);
-            for (size_t i = 0; i < bank->programs.size(); ++i)
+            const auto& program = bank->programs[static_cast<std::size_t> (bank->selectedIndex)];
+            if (auto doc = AriaGuiDoc::parse (program.guiFile))
+                skin = std::make_unique<AriaSkin> (std::move (*doc));
+            for (const auto& item : bank->programs)
             {
-                ariaProgramFiles.push_back (bank->programs[i].sfzFile);
-                ariaProgramSelector.addItem (bank->programs[i].name, (int) i + 1);
+                programFiles.push_back (item.sfzFile);
+                programs.add (item.name);
             }
-            ariaSelectedProgram = bank->selectedIndex;
+            programs.finish (bank->selectedIndex);
+        }
 
-            const auto& prog = bank->programs[(size_t) bank->selectedIndex];
-            if (prog.guiFile.existsAsFile())
+        if (! skin && proc->hasLoadedRuntime())
+        {
+            const auto image = proc->getControlImagePath();
+            if (! image.empty())
             {
-                if (auto doc = AriaGuiDoc::parse (prog.guiFile); doc.has_value())
-                {
-                    ariaSkin = std::make_unique<AriaGuiComponent> (processor, std::move (*doc));
-                    addAndMakeVisible (*ariaSkin);
-                }
+                const auto labels = proc->getControlCcLabels();
+                if (! labels.empty())
+                    skin = AriaSkin::autoSkin (image, labels);
             }
         }
 
-        // Stock auto-skin fallback: no ARIA bank GUI, but the .sfz
-        // declares <control> image= + label_cc&. Build a synthetic skin
-        // (background + auto-laid-out labelled knobs bound to those CCs).
-        if (ariaSkin == nullptr)
-        {
-            const auto img    = processor.getControlImagePath();
-            const auto labels = processor.getControlCcLabels();
-            if (img.existsAsFile() && ! labels.empty())
-            {
-                auto doc = AriaGuiDoc::buildAutoSkin (img, labels);
-                ariaSkin = std::make_unique<AriaGuiComponent> (processor, std::move (doc));
-                addAndMakeVisible (*ariaSkin);
-            }
-        }
-    }
-
-    // 3-knob default visible only when no skin took over.
-    const bool showDefaults = (ariaSkin == nullptr);
-    volSlider .setVisible (showDefaults);
-    volLabel  .setVisible (showDefaults);
-    tuneSlider.setVisible (showDefaults);
-    tuneLabel .setVisible (showDefaults);
-    polySlider.setVisible (showDefaults);
-    polyLabel .setVisible (showDefaults);
-    zoneCountLabel.setVisible (showDefaults);
-
-    // SF2 program switcher: populate + show when the loaded SF2 has
-    // more than one preset. (SF2 never has an ARIA skin, so it always
-    // rides in the default layout.)
-    const auto presets = processor.getSf2Presets();
-    const bool showSf2Presets = showDefaults && presets.size() > 1;
-    if (showSf2Presets)
-    {
-        sf2PresetSelector.clear (juce::dontSendNotification);
+        if (skin) return;
+        const auto presets = proc->getSf2Presets();
         for (const auto& preset : presets)
         {
-            // Program-first display: "PPP [bank] Name" so an instrument's bank
-            // variants read as a group. Bank is the MIDI variant selector
-            // (128 = percussion kit, sorted to the end).
-            const auto number = juce::String (preset.program + 1).paddedLeft ('0', 3);
-            const auto name = preset.name.isNotEmpty() ? preset.name : juce::String ("(unnamed)");
-            sf2PresetSelector.addItem (number + " [" + juce::String (preset.bank) + "] " + name,
-                                        preset.sourceIndex + 1);
+            presetIds.push_back (preset.sourceIndex);
+            const auto label = dusk::text::format ("%03d [%d] ", preset.program + 1, preset.bank);
+            presetLabels.push_back (label + (preset.name.empty() ? "(unnamed)" : preset.name));
         }
-        sf2PresetSelector.setSelectedId (processor.getSf2PresetIndex() + 1,
-                                          juce::dontSendNotification);
-    }
-    sf2PresetLabel   .setVisible (showSf2Presets);
-    sf2PresetSelector.setVisible (showSf2Presets);
-
-    // ARIA bank program switcher: show when the skin belongs to a
-    // multi-program bank. Sits in a thin row above the skin.
-    const bool showAriaPrograms = (ariaSkin != nullptr) && ariaProgramFiles.size() > 1;
-    if (showAriaPrograms)
-        ariaProgramSelector.setSelectedId (ariaSelectedProgram + 1, juce::dontSendNotification);
-    ariaProgramLabel   .setVisible (showAriaPrograms);
-    ariaProgramSelector.setVisible (showAriaPrograms);
-
-    if (ariaSkin != nullptr)
-    {
-        const auto natW = ariaSkin->nativeSize().getWidth();
-        const auto natH = ariaSkin->nativeSize().getHeight();
-        // Header (62) + optional program-switcher row (28) + skin + 12.
-        const int progRow = showAriaPrograms ? 28 : 0;
-        setSize (std::max (natW + 24, 520), 62 + progRow + natH + 12);
-    }
-    else
-    {
-        setSize (520, 260);
-    }
-    resized();
-}
-
-void DuskMultisampleEditor::openFileChooser()
-{
-    // In-window Dusk-native browser - no standalone window, no
-    // Wayland positioning workarounds. SafePointer still guards the
-    // async result against tear-down (plugin removed / track torn
-    // down while the dialog is open).
-    juce::Component::SafePointer<DuskMultisampleEditor> safe (this);
-    filebrowser::open (*this, {
-        /*title*/                  "Load soundfont (.sfz / .sf2 / .bank.xml)",
-        /*initialFileOrDirectory*/ {},
-        /*filePatternsAllowed*/    "*.sfz;*.sf2;*.bank.xml",
-        /*mode*/                   filebrowser::Mode::Open,
-        /*selectDirectories*/      false,
-    },
-    [safe] (juce::File file)
-    {
-        auto* self = safe.getComponent();
-        if (self == nullptr || ! filebrowser::isAcceptableChoice (file.getFullPathName().toStdString(),
-                                                                 filebrowser::Mode::Open, false, false)) return;
-
-        const auto fileName = file.getFileName().toLowerCase();
-
-        // ARIA bank manifest - find the first program's .sfz inside the
-        // bank and load that. No program switcher yet: pick the first valid
-        // AriaProgram so the user can audition the pack without drilling into
-        // Programs/ themselves.
-        if (fileName.endsWith (".bank.xml"))
+        if (presets.size() > 1)
         {
-            // tryLoadFromSfz walks up from the passed file's directory
-            // looking for *.bank.xml - passing the bank file itself
-            // works because its parent dir contains it.
-            auto bankOpt = AriaBank::tryLoadFromSfz(file);
-            if (! bankOpt.has_value() || bankOpt->programs.empty())
+            const auto selected = std::find (presetIds.begin(), presetIds.end(), proc->getSf2PresetIndex());
+            if (selected != presetIds.end())
+                presetLabel = presetLabels[static_cast<std::size_t> (selected - presetIds.begin())];
+        }
+    }
+
+    ImVec2 preferredSize() const override
+    {
+        if (skin)
+        {
+            const auto body = skin->preferredSize();
+            return { std::max (kWidth, body.x + 2.0f * kInset),
+                     kHeader + (hasPrograms() ? kProgramRow : 0.0f) + body.y + kInset };
+        }
+        return { kWidth, (presetIds.size() > 1 ? 314.0f : 242.0f) + (hasPrograms() ? kProgramRow : 0.0f) };
+    }
+
+    float dimAlpha() const override { return 0.40f; }
+    bool drawsBoldCaptions() const override { return true; }
+    bool marksMissingGlyphs() const override { return true; }
+    bool capturesKeyboard() const override
+    {
+        return presetOpen || programOpen || entry.editing != 0 || (skin && skin->menuOpen());
+    }
+    bool escapeDismisses() const override { return ! capturesKeyboard(); }
+    void closeLists() override { dismissLists = true; }
+    std::optional<std::uint64_t> liveStamp() override
+    {
+        const auto* proc = actions.processor();
+        if (proc == nullptr) return 0;
+        const auto& values = proc->getOverrides();
+        static constexpr auto order = std::memory_order_relaxed;
+        StampHash stamp;
+        stamp.add (status->target).add (status->error).add (actions.loadPending()).add (dismissLists)
+            .add (values.masterVolDb.load (order)).add (values.masterTuneCents.load (order))
+            .add (values.polyphony.load (order));
+        return stamp.value;
+    }
+
+    void reserveAtlasImages (ImFontAtlas& atlas) override
+    {
+        if (skin) skin->reserveAtlasImages (atlas);
+    }
+    void rasteriseAtlasImages (ImFontAtlas& atlas) override
+    {
+        if (skin) skin->rasteriseAtlasImages (atlas);
+    }
+
+    bool controlPointForScenario (const std::string& control, ImVec2& point, float position) const override
+    {
+        ImVec2 min, max;
+        if (! controlRectForScenario (control, min, max)) return false;
+        point = { min.x + (max.x - min.x) * position, (min.y + max.y) * 0.5f };
+        return true;
+    }
+
+    bool controlRectForScenario (const std::string& control, ImVec2& min, ImVec2& max) const override
+    {
+        const auto rect = rectangles.find (control);
+        if (rect != rectangles.end())
+        {
+            min = { rect->second.x, rect->second.y };
+            max = { rect->second.z, rect->second.w };
+            return true;
+        }
+        return skin && skin->controlRectForScenario (control, min, max);
+    }
+
+    void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override
+    {
+        rectangles.clear();
+        auto* proc = actions.processor();
+        if (proc == nullptr) return;
+        ScopedFormStyle style (ctx);
+        if (std::exchange (dismissLists, false)) formCloseLists();
+
+        const auto at = [&ctx, origin] (float x, float y)
+        {
+            return ImVec2 { origin.x + ctx.s (x), origin.y + ctx.s (y) };
+        };
+        const auto width = size.x / ctx.scale;
+        const auto button = [&] (const char* id, const char* label, float left, float right, bool enabled)
+        {
+            const auto tl = at (left, 10);
+            const auto br = at (right, 10 + kRowHeight);
+            if (enabled) rectangles.emplace (id, ImVec4 { tl.x, tl.y, br.x, br.y });
+            ImGui::BeginDisabled (! enabled);
+            const bool pressed = formButton (ctx, id, tl, br, label);
+            ImGui::EndDisabled();
+            return pressed;
+        };
+
+        const bool pending = actions.loadPending();
+        if (! pending) status->target.clear();
+        const bool editorLoad = ! status->target.empty();
+        formHeading (ctx, at (kInset, 10), ctx.s (132), ctx.s (kRowHeight), "Soundfont");
+        if (button ("library", "SFZ Manager...", 145, 252, ! pending)) actions.openLibrary();
+        if (button ("browse", "Browse...", 257, 333, ! pending))
+        {
+            actions.browse ([weak = std::weak_ptr<SoundfontLoadStatus> (status), replace = actions.replace]
+                            (const std::filesystem::path& file)
             {
-                self->filePathLabel.setText ("(bank manifest had no programs)",
-                                              juce::dontSendNotification);
-                return;
+                const auto state = weak.lock();
+                if (! state || file.empty() || ! state->target.empty()) return;
+                const auto resolved = resolveSoundfontFile (file);
+                if (resolved.empty())
+                {
+                    state->error = "bank manifest had no programs";
+                    return;
+                }
+                startLoad (state, replace, resolved, -1);
+            });
+        }
+        if (button ("reload", "Reload", 338, 414, ! pending && ! path.empty()))
+            startLoad (status, actions.replace, path, proc->getSf2PresetIndex());
+        if (button ("clear", "Clear", 419, 495, ! editorLoad && ! path.empty())) actions.clear();
+
+        const auto error = status->error.empty() ? proc->getLastLoadError() : status->error;
+        auto caption = path.empty() ? std::string ("(no file)") : path.filename().u8string();
+        if (! error.empty())
+            caption = (proc->hasLoadedRuntime() ? caption + " " : "") + "(" + error + ")";
+        if (editorLoad)
+            caption = "(loading " + status->target + " ...)";
+        else if (pending)
+            caption += " (loading ...)";
+        formLabel (ctx, at (kInset, 40), ctx.s (width - 2.0f * kInset), ctx.s (22),
+                   caption.c_str(), dw::Align::left);
+
+        float top = kHeader;
+        if (hasPrograms())
+        {
+            formLabel (ctx, at (kInset, top), ctx.s (62), ctx.s (kRowHeight), "Program", dw::Align::left);
+            const auto tl = at (77, top);
+            const auto br = at (337, top + kRowHeight);
+            rectangles.emplace ("program", ImVec4 { tl.x, tl.y, br.x, br.y });
+            const int current = programs.selected;
+            std::vector<ImVec4> items;
+            if (formCombo (ctx, "##program", tl, br, programs.items.data(), programs.count(),
+                           programs.selected, ! pending, &items))
+            {
+                const int chosen = std::exchange (programs.selected, current);
+                startLoad (status, actions.replace, programFiles[static_cast<std::size_t> (chosen)], -1);
             }
-            self->startAsyncLoad (bankOpt->programs.front().sfzFile);
+            programOpen = ! items.empty();
+            for (std::size_t index = 0; index < items.size(); ++index)
+                rectangles.emplace ("program:" + std::to_string (index), items[index]);
+            top += kProgramRow;
+        }
+
+        if (skin)
+        {
+            const auto body = skin->preferredSize();
+            const float fit = std::min ({ 1.0f, (width - 2.0f * kInset) / body.x,
+                                          (size.y / ctx.scale - top - kInset) / body.y });
+            if (fit <= 0.0f) return;
+            ImGui::BeginDisabled (pending);
+            skin->draw (ctx, at ((width - body.x * fit) * 0.5f, top),
+                { [proc] (int cc) { return proc->getHDCC (cc); },
+                  [proc] (int cc, float value) { proc->setHDCC (cc, value); } }, fit);
+            ImGui::EndDisabled();
             return;
         }
 
-        // .sf2 and .sfz both go through the background load - an SF2 GM bank
-        // extracts every preset sample first (~seconds) and used to wedge the
-        // message thread for the duration.
-        self->startAsyncLoad (file);
-    });
-}
-
-void DuskMultisampleEditor::setLoadControlsEnabled (bool enabled)
-{
-    browseButton       .setEnabled (enabled);
-    libraryButton      .setEnabled (enabled);
-    reloadButton       .setEnabled (enabled);
-    clearButton        .setEnabled (enabled);
-    sf2PresetSelector  .setEnabled (enabled);
-    ariaProgramSelector.setEnabled (enabled);
-}
-
-void DuskMultisampleEditor::startAsyncLoad (const juce::File& file, int presetIndex)
-{
-    if (processor.isLoadPending()) return;
-
-    setLoadControlsEnabled (false);
-    auto loadingTarget = file.getFileName();
-    if (presetIndex >= 0)
-    {
-        loadingTarget = "preset " + juce::String (presetIndex + 1);
-        for (const auto& preset : processor.getSf2Presets())
-            if (preset.sourceIndex == presetIndex)
-            {
-                const auto name = preset.name.isNotEmpty() ? preset.name
-                                                           : juce::String ("(unnamed)");
-                loadingTarget = "program " + juce::String (preset.program + 1)
-                              + " - " + name;
-                break;
-            }
-    }
-    filePathLabel.setText ("(loading " + loadingTarget + " ...)",
-                            juce::dontSendNotification);
-
-    juce::Component::SafePointer<DuskMultisampleEditor> safe (this);
-    const auto replacementFinished = replacementCompleted;
-    auto onDone = [safe, presetIndex, replacementFinished] (bool success, juce::String)
-    {
-        // The processor outlives a closed editor (worker joins in ITS
-        // destructor) - only the UI refresh needs the guard.
-        if (auto* self = safe.getComponent())
+        if (presetIds.size() > 1)
         {
-            self->setLoadControlsEnabled (true);
-            if (presetIndex >= 0
-                && self->processor.getSf2PresetIndex() != presetIndex)
-            {
-                self->sf2PresetSelector.setSelectedId (
-                    self->processor.getSf2PresetIndex() + 1,
-                    juce::dontSendNotification);
-            }
-            self->timerCallback();
+            formLabel (ctx, at (kInset, top), ctx.s (62), ctx.s (kRowHeight), "Preset", dw::Align::left);
+            drawPresets (ctx, at (77, top), at (width - kInset, top + kRowHeight), pending);
+            top += kProgramRow + 47.0f;
         }
-        if (success && replacementFinished) replacementFinished();
-    };
+        drawOverrides (ctx, at (kInset, top), width - 2.0f * kInset, *proc, pending);
+    }
 
-    if (presetIndex >= 0)
-        processor.loadSf2PresetAsync (presetIndex, std::move (onDone));
-    else
-        processor.loadFileAsync (file, std::move (onDone));
-}
+private:
+    bool hasPrograms() const { return programs.count() > 1; }
 
-void DuskMultisampleEditor::clearLoadedFile()
-{
-    processor.clearLoadedFile();
-    timerCallback();
-    const auto callback = onFileCleared;
-    if (callback) callback();
-}
-
-void DuskMultisampleEditor::paint (juce::Graphics& g)
-{
-    g.fillAll (juce::Colour (0xff1a1a20));
-    g.setColour (juce::Colour (0xff2a2a32));
-    g.drawRect (getLocalBounds(), 1);
-}
-
-void DuskMultisampleEditor::resized()
-{
-    auto area = getLocalBounds().reduced (12);
-
-    // Header row: title (left) + library / browse / reload / clear (right).
-    auto header = area.removeFromTop (28);
-    titleLabel.setBounds (header.removeFromLeft (160));
-    const int btnW = 80;
-    libraryButton.setBounds (header.removeFromLeft (112).reduced (2));
-    browseButton.setBounds (header.removeFromLeft (btnW).reduced (2));
-    reloadButton.setBounds (header.removeFromLeft (btnW).reduced (2));
-    clearButton .setBounds (header.removeFromLeft (btnW).reduced (2));
-    area.removeFromTop (4);
-
-    // File path row.
-    filePathLabel.setBounds (area.removeFromTop (22));
-    area.removeFromTop (8);
-
-    if (ariaSkin != nullptr)
+    static void startLoad (const std::shared_ptr<SoundfontLoadStatus>& state,
+                           const decltype (SoundfontEditorActions::replace)& replace,
+                           const std::filesystem::path& file, int preset, std::string label = {})
     {
-        // Optional program-switcher row above the skin.
-        if (ariaProgramSelector.isVisible())
+        state->error.clear();
+        state->target = label.empty() ? file.filename().u8string() : std::move (label);
+        replace (file, preset, [weak = std::weak_ptr<SoundfontLoadStatus> (state)] (bool ok, std::string error)
         {
-            auto progRow = area.removeFromTop (24);
-            ariaProgramLabel.setBounds (progRow.removeFromLeft (64));
-            ariaProgramSelector.setBounds (progRow.removeFromLeft (std::min (260, progRow.getWidth())));
-            area.removeFromTop (4);
+            if (const auto live = weak.lock())
+            {
+                live->target.clear();
+                if (! ok) live->error = std::move (error);
+            }
+        });
+    }
+
+    void drawPresets (dw::Context& ctx, ImVec2 tl, ImVec2 br, bool busy)
+    {
+        rectangles.emplace ("preset", ImVec4 { tl.x, tl.y, br.x, br.y });
+        const auto wasOpen = presetOpen;
+        ImGui::BeginDisabled (busy);
+        ImGui::SetCursorScreenPos (tl);
+        ImGui::SetNextItemWidth (br.x - tl.x);
+        ImGui::SetNextWindowSizeConstraints ({ br.x - tl.x, 0 }, { br.x - tl.x, ctx.s (182) });
+        presetOpen = beginTextCombo ("##presets");
+        if (presetOpen)
+        {
+            if (! wasOpen)
+            {
+                filter.fill (0);
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::SetNextItemWidth (-1.0f);
+            ImGui::InputTextWithHint ("##preset-filter", "Filter presets", filter.data(), filter.size());
+            const auto needle = dusk::text::toLowerCase (filter.data());
+            std::vector<std::size_t> matches;
+            for (std::size_t i = 0; i < presetLabels.size(); ++i)
+                if (dusk::text::toLowerCase (presetLabels[i]).find (needle) != std::string::npos)
+                    matches.push_back (i);
+
+            static constexpr int columns = 2;
+            if (ImGui::BeginTable ("##preset-grid", columns,
+                                  ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_ScrollY, { 0, ctx.s (126) }))
+            {
+                const auto rows = (matches.size() + columns - 1) / columns;
+                for (std::size_t row = 0; row < rows; ++row)
+                {
+                    ImGui::TableNextRow();
+                    for (int column = 0; column < columns; ++column)
+                    {
+                        const auto cell = rows * static_cast<std::size_t> (column) + row;
+                        if (cell >= matches.size()) break;
+                        ImGui::TableSetColumnIndex (column);
+                        const auto index = matches[cell];
+                        ImGui::PushID (static_cast<int> (index));
+                        if (textSelectable ("##preset", presetLabels[index], presetLabels[index] == presetLabel))
+                        {
+                            ImGui::CloseCurrentPopup();
+                            startLoad (status, actions.replace, path, presetIds[index], presetLabels[index]);
+                        }
+                        ImGui::PopID();
+                    }
+                }
+                ImGui::EndTable();
+            }
+            ImGui::EndCombo();
         }
-
-        // Centre the ARIA skin in the remaining area at its native
-        // pixel size. ARIA GUIs are pixel-fixed (Sforzando convention);
-        // scaling would render fuzzy filmstrips.
-        const auto nat = ariaSkin->nativeSize();
-        const int  cx  = area.getCentreX() - nat.getWidth()  / 2;
-        const int  cy  = area.getY();
-        ariaSkin->setBounds (cx, cy, nat.getWidth(), nat.getHeight());
-        return;
+        comboPreviewText (presetLabel);
+        ImGui::EndDisabled();
     }
 
-    // SF2 preset switcher row (only visible for multi-preset SF2s).
-    if (sf2PresetSelector.isVisible())
+    void drawOverrides (dw::Context& ctx, ImVec2 origin, float width, DuskMultisampleProcessor& proc, bool busy)
     {
-        auto presetRow = area.removeFromTop (24);
-        sf2PresetLabel.setBounds (presetRow.removeFromLeft (50));
-        sf2PresetSelector.setBounds (presetRow);
-        area.removeFromTop (8);
+        auto& values = proc.getOverrides();
+        const float column = width / 3.0f;
+        ImGui::BeginDisabled (busy);
+        ctx.entry = busy ? nullptr : &entry;
+        dw::ValueCodec codec;
+        codec.parse = [] (const char* input, float& value, void*)
+        {
+            char* end = nullptr;
+            value = std::strtof (input, &end);
+            return end != input && std::isfinite (value);
+        };
+        const auto knob = [&] (int index, const char* id, const char* name, float current,
+                               dw::Range range, float initial, const char* format)
+        {
+            const auto left = origin.x + ctx.s (column * static_cast<float> (index));
+            const ImVec2 centre { left + ctx.s (column * 0.5f), origin.y + ctx.s (52) };
+            formLabel (ctx, { left, origin.y }, ctx.s (column), ctx.s (18), name, dw::Align::centre);
+            ImGui::PushID (id);
+            auto value = dw::knob (ctx, "##knob", centre, ctx.s (29), current, range, initial, {});
+            const auto precise = dusk::text::format (format, static_cast<double> (value.value));
+            const auto typed = dw::valueEntry (ctx, "##value", { left + ctx.s (24), origin.y + ctx.s (86) },
+                { left + ctx.s (column - 24), origin.y + ctx.s (104) }, value.value, precise.c_str(), codec);
+            if (typed.committed)
+            {
+                value.value = range.snap (typed.value);
+                value.changed = true;
+            }
+            ImGui::PopID();
+            const auto radius = ctx.s (29);
+            rectangles.emplace (id, ImVec4 { centre.x - radius, centre.y - radius,
+                                              centre.x + radius, centre.y + radius });
+            return value;
+        };
+        static constexpr auto order = std::memory_order_relaxed;
+        const auto volume = knob (0, "volume", "Volume", values.masterVolDb.load (order),
+                                  dw::Range { -60.0f, 12.0f }.withInterval (0.01f), 0.0f, "%.2f dB");
+        if (volume.changed) values.masterVolDb.store (volume.value, order);
+        const auto tune = knob (1, "tune", "Tune", values.masterTuneCents.load (order),
+                                dw::Range { -100.0f, 100.0f }.withInterval (0.01f), 0.0f, "%.2f c");
+        if (tune.changed) values.masterTuneCents.store (tune.value, order);
+        dw::Range voices { 1.0f, 256.0f };
+        voices.interval = 1.0f;
+        const auto polyphony = knob (2, "polyphony", "Polyphony",
+                                     static_cast<float> (values.polyphony.load (order)), voices, 64.0f, "%.0f");
+        if (polyphony.changed) proc.setPolyphony (static_cast<int> (std::lround (polyphony.value)));
+        ImGui::EndDisabled();
+        const auto regions = "Regions: " + std::to_string (proc.getNumRegions());
+        formLabel (ctx, { origin.x, origin.y + ctx.s (120) }, ctx.s (width), ctx.s (18),
+                   regions.c_str(), dw::Align::left);
     }
 
-    // Knob row: 3 knobs evenly spaced.
-    auto knobRow = area.removeFromTop (90);
-    const int knobW = knobRow.getWidth() / 3;
-    auto layKnob = [&] (juce::Slider& s, juce::Label& l)
-    {
-        auto col = knobRow.removeFromLeft (knobW);
-        l.setBounds (col.removeFromTop (16));
-        s.setBounds (col.reduced (8, 0));
-    };
-    layKnob (volSlider,  volLabel);
-    layKnob (tuneSlider, tuneLabel);
-    layKnob (polySlider, polyLabel);
-    area.removeFromTop (10);
+    SoundfontEditorActions actions;
+    std::shared_ptr<SoundfontLoadStatus> status;
+    std::unique_ptr<AriaSkin> skin;
+    std::filesystem::path path;
+    ComboModel programs;
+    std::vector<std::filesystem::path> programFiles;
+    std::vector<int> presetIds;
+    std::vector<std::string> presetLabels;
+    std::string presetLabel;
+    std::array<char, 128> filter {};
+    dw::EntryState entry;
+    bool presetOpen = false;
+    bool programOpen = false;
+    bool dismissLists = false;
+    std::map<std::string, ImVec4> rectangles;
+};
+} // namespace
 
-    // Footer: zone count.
-    zoneCountLabel.setBounds (area.removeFromBottom (20));
+std::unique_ptr<DuskPanelView> makeSoundfontEditor (SoundfontEditorActions actions)
+{
+    return std::make_unique<SoundfontEditor> (std::move (actions));
 }
-} // namespace duskstudio
+} // namespace duskstudio::imgui

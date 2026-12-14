@@ -64,13 +64,43 @@ TEST_CASE ("Mastering EQ and limiter bypass preserve stereo at their reported la
         CHECK (std::all_of (r.begin(), r.end(), [] (float value) { return std::isfinite (value); }));
     };
 
+    SECTION ("flat engaged stages preserve the top octave at CD rate")
+    {
+        auto checkFlat = [&] (auto& stage)
+        {
+            stage.prepare (kRate, kBlock);
+            stage.setEnabled (true);
+            auto l = sourceL;
+            auto r = sourceR;
+            for (int block = 0; block < kBlocks; ++block)
+                stage.processInPlace (l.data() + block * kBlock, r.data() + block * kBlock, kBlock);
+
+            const auto latency = static_cast<std::size_t> (stage.getLatencySamples());
+            REQUIRE (latency < 5 * kBlock);
+            for (std::size_t i = 5 * kBlock; i < l.size(); ++i)
+            {
+                REQUIRE_THAT (l[i], WithinAbs (sourceL[i - latency], 3.0e-4f));
+                REQUIRE_THAT (r[i], WithinAbs (sourceR[i - latency], 3.0e-4f));
+            }
+        };
+        SECTION ("EQ")
+        {
+            duskstudio::MasteringDigitalEq eq;
+            checkFlat (eq);
+        }
+        SECTION ("limiter below threshold")
+        {
+            duskstudio::BrickwallLimiter limiter;
+            checkFlat (limiter);
+        }
+    }
     SECTION ("the EQ preserves the dry tone with a nonzero band gain")
     {
         duskstudio::MasteringDigitalEq eq;
         eq.prepare (kRate, kBlock);
         eq.setBandGainDb (4, -6.0f);
         eq.setEnabled (true);
-        CHECK (eq.getLatencySamples() == 27);
+        CHECK (eq.getLatencySamples() == 67);
         run (eq, [] {});
     }
     SECTION ("the limiter's dry delay follows lookahead without drive or clipping")
@@ -79,9 +109,9 @@ TEST_CASE ("Mastering EQ and limiter bypass preserve stereo at their reported la
         limiter.prepare (kRate, kBlock);
         limiter.setInputDriveDb (12.0f);
         limiter.setCeilingDb (-12.0f);
-        CHECK (limiter.getLatencySamples() == 115);
+        CHECK (limiter.getLatencySamples() == 155);
         run (limiter, [&limiter] { limiter.setLookaheadMs (7.5f); });
-        CHECK (limiter.getLatencySamples() == 358);
+        CHECK (limiter.getLatencySamples() == 398);
     }
 }
 

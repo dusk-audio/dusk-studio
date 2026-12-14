@@ -141,10 +141,10 @@ MultisampleLoader::Result MultisampleLoader::primeRequest (Request request)
             ! input.restoring || input.locator.has_value());
         if (result.primed && input.presetIndex >= 0)
         {
-            decltype(result.primed.instance->getLastLoadError()) error;
+            std::string error;
             if (! result.primed.instance->loadSf2Preset (input.presetIndex, error))
             {
-                result.error = error.toStdString();
+                result.error = std::move (error);
                 result.primed = {};
             }
         }

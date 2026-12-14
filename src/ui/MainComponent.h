@@ -468,7 +468,6 @@ private:
     EmbeddedModal midiBindingsModal;
     EmbeddedModal selfTestModal;
     EmbeddedModal mixdownModal;
-    EmbeddedModal masterExportModal;
     EmbeddedModal bounceModal;
     EmbeddedModal quitModal;
     // Replaces juce::AlertWindow so styling matches the rest of the app.

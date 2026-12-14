@@ -47,12 +47,12 @@ def stage_key(wid, digit, destination):
     focus(wid)
     offset = log.stat().st_size
     xdo("key", "--clearmodifiers", f"ctrl+{digit}")
-    marker = f"[MainComponent] switchToStage({destination}) enter"
+    marker = f"[Dusk Studio/stage] selected={destination}"
     def switched():
         with log.open() as stream:
             stream.seek(offset)
-            return marker in stream.read()
-    wait_for(switched, f"Ctrl+{digit} from native window {wid} never reached the stage selector")
+            return marker in stream.read().splitlines()
+    wait_for(switched, f"Ctrl+{digit} from native window {wid} did not select stage {destination}")
 
 
 def mastering():
@@ -68,7 +68,7 @@ def stays_in_mastering(wid, chord):
     time.sleep(0.5)
     with log.open() as stream:
         stream.seek(offset)
-        if "switchToStage(" in stream.read():
+        if "[Dusk Studio/stage] selected=" in stream.read():
             raise RuntimeError(f"{chord} escaped a captured or modified native key")
     if window("dusk-studio-mastering-phase") != wid:
         raise RuntimeError(f"{chord} closed the Phase child")

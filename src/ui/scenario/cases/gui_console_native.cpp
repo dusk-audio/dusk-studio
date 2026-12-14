@@ -660,7 +660,7 @@ std::optional<ScenarioResult> runNativeConsoleStageSwitch (GuiHost& host, Scenar
             host.switchToStage (stage);
             ctx.expect (host.panelShown ("console") != 1, "the console stayed up over the " + named + " stage");
         }, [&host, eq] { return host.consoleEditorOpen (eq); }, "the channel EQ did not open from the console" });
-        steps->push_back ({ 300, [&host, &ctx, &mute]
+        steps->push_back ({ 300, [&host, &ctx, &mute, stage]
         {
             const bool muted = mute.load (std::memory_order_relaxed);
             ctx.expect (! host.consoleAccessibleAction ("track.0.mute", "press")
@@ -668,6 +668,10 @@ std::optional<ScenarioResult> runNativeConsoleStageSwitch (GuiHost& host, Scenar
                         "an accessibility action changed mute with the console hidden");
             host.switchToStage (GuiHost::Stage::Recording);
             ctx.expect (host.panelShown ("console") == 1, "the console did not come back with the RECORDING stage");
+            if (stage == GuiHost::Stage::Mastering)
+                for (const auto* panel : { "mastering-page", "mastering-eq", "mastering-comp",
+                                           "mastering-limiter", "mastering-phase" })
+                    ctx.expect (host.panelShown (panel) != 1, std::string (panel) + " stayed up over RECORDING");
         }, [&host, eq, stage] { return host.stageViewMatches (stage) && ! host.consoleEditorOpen (eq)
             && host.consoleCover() <= 0.0f; },
            "the " + named + " stage did not come up without the channel EQ" });

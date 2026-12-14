@@ -25,9 +25,11 @@
 #if DUSKSTUDIO_HAS_MULTISAMPLE
   #include "multisample/DuskMultisampleEditor.h"
   #include "multisample/SfzLibraryPanel.h"
-  #include "../engine/multisample/AriaBank.h"
+  #include "multisample/SoundfontFile.h"
 #endif
+#include "Alerts.h"
 #include "DuskAlerts.h"
+#include "FileBrowser.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/PluginSlot.h"
 #include "../engine/PluginManager.h"
@@ -89,6 +91,9 @@ ChannelStripComponent::ChannelStripComponent (int idx, Track& t, Session& s, Plu
 ChannelStripComponent::~ChannelStripComponent()
 {
     stopTimer();   // before derived members destruct (base Timer::~Timer is too late)
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+    soundfontLifetime.reset();
+#endif
 
     // Drop the cached editor BEFORE the strip's PluginSlot destructs,
     // since the editor's destructor calls editorBeingDeleted on its
@@ -170,8 +175,6 @@ void ChannelStripComponent::openPluginPicker()
    #endif
    #if DUSKSTUDIO_HAS_MULTISAMPLE
                                             self->drainMultisampleLoads();
-                                            self->multisampleEditor.reset();
-                                            self->multisampleEditorOwner = nullptr;
    #endif
                                             if (hadLiveNative) self->engine.suspendProcessing();
                                             chStrip.unloadNativeClap();
@@ -281,13 +284,12 @@ void ChannelStripComponent::openPluginPicker()
 #endif
 
     // Soundfont route - the native multisample rung; instruments only.
-    std::function<void (const juce::File&)> onSoundfont;
+    std::function<void (const std::filesystem::path&)> onSoundfont;
 #if DUSKSTUDIO_HAS_MULTISAMPLE
-    onSoundfont = [safe] (const auto& file)
+    onSoundfont = [safe] (const std::filesystem::path& file)
     {
         if (auto* self = safe.getComponent())
-            self->loadNativeMultisampleForChannel (
-                std::filesystem::u8path (file.getFullPathName().toStdString()), {}, true);
+            self->loadNativeMultisampleForChannel (file, {}, true);
     };
 #endif
 
@@ -416,8 +418,6 @@ void ChannelStripComponent::unloadPluginSlot()
         if (msStrip.isNativeMultisampleLoaded())
         {
             drainMultisampleLoads();     // join the loader before parking audio
-            multisampleEditor.reset();   // references the dying instance
-            multisampleEditorOwner = nullptr;
             engine.suspendProcessing();
             msStrip.unloadNativeMultisample();
             msStrip.insertMode.store (ChannelStrip::kInsertPlugin, std::memory_order_release);
@@ -599,7 +599,9 @@ void ChannelStripComponent::refreshPluginSlotButton()
     // hold a reference to it on a live timer.
     syncNativeEditorOwners();
 #if DUSKSTUDIO_HAS_MULTISAMPLE
-    syncMultisampleEditorOwner();
+    if (hooks.soundfontOpen && hooks.soundfontOpen (trackIndex)
+        && soundfontGeneration != engine.getChannelStrip (trackIndex).getNativeMultisampleSlot().generation())
+        hooks.closeSoundfont (trackIndex);
 #endif
     auto nativeLabel = [] (const juce::String& name, bool offline)
     {
@@ -832,7 +834,7 @@ void ChannelStripComponent::togglePluginEditor()
 
 bool ChannelStripComponent::isPluginEditorOpen() const noexcept
 {
-    return pluginEditorModal.isOpen();
+    return pluginEditorModal.isOpen() || (hooks.soundfontOpen && hooks.soundfontOpen (trackIndex));
 }
 
 void ChannelStripComponent::parentHierarchyChanged()
@@ -1091,40 +1093,7 @@ void ChannelStripComponent::openPluginEditor()
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     if (engine.getChannelStrip (trackIndex).isNativeMultisampleLoaded())
     {
-        auto* inst = engine.getChannelStrip (trackIndex).getNativeMultisampleSlot().getInstance();
-        if (inst == nullptr) return;
-        if (multisampleEditor == nullptr)
-        {
-            juce::Component::SafePointer<ChannelStripComponent> editorOwner (this);
-            multisampleEditor = std::make_unique<DuskMultisampleEditor> (*inst,
-                [editorOwner] { if (auto* self = editorOwner.getComponent()) self->openSfzLibrary(); },
-                [editorOwner]
-                {
-                    if (auto* self = editorOwner.getComponent())
-                    {
-                        self->instrumentLoaded();
-                        self->refreshPluginSlotButton();
-                        self->openEditorForPick();
-                    }
-                },
-                [editorOwner]
-                {
-                    if (auto* self = editorOwner.getComponent())
-                    {
-                        self->engine.cancelNativeMultisampleLoad (self->trackIndex);
-                        self->track.nativeMultisamplePath = {};
-                        self->track.nativeMultisampleStateBase64 = {};
-                        self->track.nativeMultisampleLocator.reset();
-                        self->refreshPluginSlotButton();
-                    }
-                });
-            multisampleEditorOwner = inst;
-            multisampleEditorRelease = std::make_shared<std::function<void()>> (
-                [editorOwner] { if (auto* self = editorOwner.getComponent()) self->dropMultisampleEditor(); });
-            engine.getChannelStrip (trackIndex).getNativeMultisampleSlot()
-                .setInstanceReleaseHook (multisampleEditorRelease);
-        }
-        pluginEditorModal.showBorrowed (*parent, *multisampleEditor, onClose);
+        if (hooks.openSoundfont) hooks.openSoundfont (trackIndex);
         return;
     }
 #endif
@@ -1387,6 +1356,7 @@ void ChannelStripComponent::closePluginEditor()
     // Cancels a peer-recreation reopen deferred behind another modal. The peer
     // callback closes EmbeddedModal directly so its internal repair survives.
     nativeEditorReopenPending = false;
+    if (hooks.closeSoundfont) hooks.closeSoundfont (trackIndex);
 
    #if DUSKSTUDIO_HAS_OOP_PLUGINS && ! JUCE_LINUX
     // Mac OOP floating-window path (no embed available): the editor
@@ -1483,9 +1453,6 @@ void ChannelStripComponent::dropPluginEditor (NativeEditorTeardown teardown)
         auEditor.reset();
     }
 #endif
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-    dropMultisampleEditor();
-#endif
     // ~AudioProcessorEditor tears down the plugin's internal X11
     // children synchronously (colour pickers, preset browsers,
     // transient popups). On a Wayland session, any of those could
@@ -1540,10 +1507,6 @@ bool ChannelStripComponent::loadNativeClapForChannel (const juce::File& clapFile
 #endif
 #if DUSKSTUDIO_HAS_NATIVE_AU
     auEditor.reset();
-#endif
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-    multisampleEditor.reset();
-    multisampleEditorOwner = nullptr;
 #endif
     pluginEditor.reset();
     pluginEditorOwner = nullptr;
@@ -1626,10 +1589,6 @@ bool ChannelStripComponent::loadNativeLv2ForChannel (const juce::File& bundleDir
 #if DUSKSTUDIO_HAS_NATIVE_AU
     auEditor.reset();
 #endif
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-    multisampleEditor.reset();
-    multisampleEditorOwner = nullptr;
-#endif
     lv2Editor.reset();
     pluginEditor.reset();
     pluginEditorOwner = nullptr;
@@ -1703,10 +1662,6 @@ bool ChannelStripComponent::loadNativeVst3ForChannel (const juce::File& vst3File
 #if DUSKSTUDIO_HAS_NATIVE_AU
     auEditor.reset();
 #endif
-#if DUSKSTUDIO_HAS_MULTISAMPLE
-    multisampleEditor.reset();
-    multisampleEditorOwner = nullptr;
-#endif
     vst3Editor.reset();
     pluginEditor.reset();
     pluginEditorOwner = nullptr;
@@ -1777,8 +1732,6 @@ bool ChannelStripComponent::loadNativeAuForChannel (const juce::String& componen
     vst3Editor.reset();
 #endif
 #if DUSKSTUDIO_HAS_MULTISAMPLE
-    multisampleEditor.reset();
-    multisampleEditorOwner = nullptr;
     drainMultisampleLoads();
 #endif
     auEditor.reset();
@@ -1869,8 +1822,6 @@ bool ChannelStripComponent::loadBuiltinForChannel (const std::string& unitId)
     auEditor.reset();
 #endif
 #if DUSKSTUDIO_HAS_MULTISAMPLE
-    multisampleEditor.reset();
-    multisampleEditorOwner = nullptr;
     drainMultisampleLoads();
 #endif
     pluginEditor.reset();
@@ -1967,28 +1918,6 @@ void ChannelStripComponent::syncNativeEditorOwners()
 }
 
 #if DUSKSTUDIO_HAS_MULTISAMPLE
-void ChannelStripComponent::dropMultisampleEditor()
-{
-    multisampleEditorRelease.reset();
-    if (multisampleEditor != nullptr && pluginEditorModal.getBody() == multisampleEditor.get())
-        pluginEditorModal.closeAndDeleteBodyNow();
-    multisampleEditor.reset();
-    multisampleEditorOwner = nullptr;
-}
-
-void ChannelStripComponent::syncMultisampleEditorOwner()
-{
-    if (multisampleEditor == nullptr) { multisampleEditorOwner = nullptr; return; }
-
-    auto* live = engine.getChannelStrip (trackIndex).getNativeMultisampleSlot().getInstance();
-    if (live != nullptr && live == multisampleEditorOwner) return;
-
-    // The instance the editor references is gone or was swapped. Dismiss the
-    // modal FIRST - it borrows the body by raw pointer, so leaving it showing
-    // (or re-showable) past the reset is a second use-after-free.
-    dropMultisampleEditor();
-}
-
 void ChannelStripComponent::drainMultisampleLoads()
 {
     engine.cancelNativeMultisampleLoad (trackIndex);
@@ -2051,6 +1980,78 @@ void ChannelStripComponent::openSfzLibrary()
     if (hooks.openSfzLibrary) hooks.openSfzLibrary (trackIndex);
 }
 
+std::unique_ptr<imgui::DuskPanelView> ChannelStripComponent::makeSoundfontView (
+    std::function<void (std::function<void (const std::filesystem::path&)>)> browse)
+{
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+    auto& slot = engine.getChannelStrip (trackIndex).getNativeMultisampleSlot();
+    if (slot.getInstance() == nullptr) return nullptr;
+
+    if (! soundfontStatus || soundfontGeneration != slot.generation())
+    {
+        soundfontStatus = std::make_shared<imgui::SoundfontLoadStatus>();
+        soundfontGeneration = slot.generation();
+    }
+    const std::weak_ptr<char> alive = soundfontLifetime;
+    const auto processor = [alive, &slot, generation = soundfontGeneration]() -> DuskMultisampleProcessor*
+    {
+        return ! alive.expired() && slot.generation() == generation ? slot.getInstance() : nullptr;
+    };
+
+    imgui::SoundfontEditorActions actions;
+    actions.processor = processor;
+    actions.status = soundfontStatus;
+    actions.loadPending = [this, alive]
+    {
+        return ! alive.expired() && engine.hasPendingMultisampleLoad (trackIndex);
+    };
+    actions.browse = std::move (browse);
+    actions.openLibrary = [this, alive]
+    {
+        dusk::callAsync ([this, alive]
+        {
+            if (! alive.expired()) openSfzLibrary();
+        });
+    };
+    actions.replace = [this, alive, processor] (std::filesystem::path path, int preset,
+                                               std::function<void (bool, std::string)> complete)
+    {
+        if (processor() == nullptr
+            || ! engine.replaceNativeMultisample (trackIndex, std::move (path), preset,
+                [this, alive, complete] (bool success, std::string error)
+                {
+                    complete (success, std::move (error));
+                    if (! success || alive.expired()) return;
+                    instrumentLoaded();
+                    if (hooks.refreshSoundfont) hooks.refreshSoundfont (trackIndex);
+                    refreshPluginSlotButton();
+                }))
+            complete (false, "The track cannot load a soundfont now");
+    };
+    actions.clear = [this, processor]
+    {
+        dusk::callAsync ([this, processor]
+        {
+            if (auto* current = processor())
+            {
+                engine.cancelNativeMultisampleLoad (trackIndex);
+                current->clearLoadedFile();
+                *soundfontStatus = {};
+                track.nativeMultisamplePath = {};
+                track.nativeMultisampleStateBase64 = {};
+                track.nativeMultisampleLocator.reset();
+                if (hooks.refreshSoundfont) hooks.refreshSoundfont (trackIndex);
+                refreshPluginSlotButton();
+            }
+        });
+    };
+    return imgui::makeSoundfontEditor (std::move (actions));
+#else
+    (void) browse;
+    return nullptr;
+#endif
+}
+
 std::unique_ptr<imgui::DuskPanelView> ChannelStripComponent::makeSfzLibraryView()
 {
    #if ! (DUSKSTUDIO_HAS_NATIVE_UI && DUSKSTUDIO_HAS_MULTISAMPLE)
@@ -2083,43 +2084,30 @@ std::unique_ptr<imgui::DuskPanelView> ChannelStripComponent::makeSfzLibraryView(
                     showDuskAlert (*self, "SFZ Manager", "The source website could not be opened.");
             }
         },
-        [safe]
+        [safe, alive = std::weak_ptr<char> (soundfontLifetime), this]
         {
-            auto* self = safe.getComponent();
-            if (self == nullptr) return;
-            self->closeSfzLibrary();
-            sfzlibrary::show (*self,
+            if (alive.expired()) return;
+            closeSfzLibrary();
+            sfzlibrary::show (*this,
                 [safe] (const auto& file)
                 {
                     if (auto* target = safe.getComponent())
                         target->loadNativeMultisampleForChannel (
                             std::filesystem::u8path (file.getFullPathName().toStdString()), {}, true);
                 },
-                [safe]
+                [alive, this]
                 {
-                    auto* target = safe.getComponent();
-                    if (target == nullptr) return;
-                    filebrowser::open (*target, { "Load soundfont (.sfz / .sf2 / .bank.xml)", {}, "*.sfz;*.sf2;*.bank.xml", filebrowser::Mode::Open },
-                        [safe] (const auto& file)
+                    if (alive.expired()) return;
+                    filebrowser::choose ({ "Load soundfont (.sfz / .sf2 / .bank.xml)", {},
+                                           "*.sfz;*.sf2;*.bank.xml" },
+                        [alive, this] (const std::filesystem::path& file)
                         {
-                            if (auto* owner = safe.getComponent(); owner != nullptr
-                                && filebrowser::isAcceptableChoice (file.getFullPathName().toStdString(),
-                                                                     filebrowser::Mode::Open, false, false))
-                            {
-                                auto soundfont = file;
-                                if (file.getFileName().toLowerCase().endsWith (".bank.xml"))
-                                {
-                                    const auto bank = AriaBank::tryLoadFromSfz (file);
-                                    if (! bank || bank->programs.empty())
-                                    {
-                                        showDuskAlert (*owner, "Bank load failed", "Bank manifest had no programs.");
-                                        return;
-                                    }
-                                    soundfont = bank->programs.front().sfzFile;
-                                }
-                                owner->loadNativeMultisampleForChannel (
-                                    std::filesystem::u8path (soundfont.getFullPathName().toStdString()), {}, true);
-                            }
+                            if (alive.expired() || file.empty()) return;
+                            const auto soundfont = resolveSoundfontFile (file);
+                            if (soundfont.empty())
+                                alerts::info ("Bank load failed", "Bank manifest had no programs.");
+                            else
+                                loadNativeMultisampleForChannel (soundfont, {}, true);
                         });
                 });
         }, std::move (offlineLocator),
