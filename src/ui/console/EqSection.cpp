@@ -192,81 +192,11 @@ void fittedText (const dw::Context& ctx, ImFont* font, float size, ImVec2 tl, Im
 }
 
 constexpr ImU32 kKnobBody = IM_COL32 (0x39, 0x3d, 0x40, 0xff);
-constexpr ImU32 kKnobRim = IM_COL32 (0x63, 0x69, 0x6b, 0xff);
-constexpr ImU32 kArcTrack = IM_COL32 (0x4a, 0x50, 0x52, 0xff);
 constexpr ImU32 kQuietFill = IM_COL32 (0x20, 0x24, 0x26, 0xff);
 constexpr ImU32 kQuietEdge = IM_COL32 (0x5a, 0x62, 0x5e, 0xff);
 constexpr ImU32 kQuietInk = IM_COL32 (0xa8, 0xb0, 0xac, 0xff);
 constexpr ImU32 kDarkInk = IM_COL32 (0x12, 0x16, 0x18, 0xff);
-constexpr ImU32 kRowLabelInk = IM_COL32 (0xe4, 0xe8, 0xe5, 0xff);
-
-// A dark dial inside a 270 degree ring. The ring lights from `origin` to the value in
-// `arc`, and a white line points at the value.
-// The ring, the dial and its rim never change with the value, so they are recorded once
-// for each size and copied after that: a strip draws twelve of these, every frame.
-dw::GeometryStamp& faceStamp (const dw::Context& ctx, ImVec2 origin, std::uint64_t key)
-{
-    static std::array<dw::GeometryStamp, 16> stamps;
-    static std::size_t next = 0;
-    for (auto& stamp : stamps)
-        if (stamp.holds (ctx, origin, key)) return stamp;
-    auto& stamp = stamps[next];
-    next = (next + 1) % stamps.size();
-    return stamp;
-}
-
-void drawArcFace (dw::Context& ctx, ImVec2 c, float radius, float norm, float origin, ImU32 arc)
-{
-    static constexpr float kStart = 0.75f * 3.14159265f;
-    static constexpr float kSweep = 1.5f * 3.14159265f;
-    const float thick = std::max (ctx.s (1.7f), radius * 0.14f);
-    const float ring = radius - thick * 0.5f - ctx.s (0.5f);
-    const float body = ring - thick * 0.5f - ctx.s (1.5f);
-    const auto key = dw::GeometryStamp::keyOf ({ radius, ctx.scale });
-    faceStamp (ctx, c, key).draw (ctx, c, key, [&] (dw::Context& face, ImVec2 centre)
-    {
-        face.dl->PathArcTo (centre, ring, kStart, kStart + kSweep);
-        face.dl->PathStroke (kArcTrack, 0, thick);
-        face.dl->AddCircleFilled (centre, body, kKnobBody);
-        face.dl->PathArcTo (centre, body - face.s (0.5f), 3.5f, 5.9f);
-        face.dl->PathStroke (kKnobRim, 0, face.s (1.1f));
-    });
-    const float from = kStart + kSweep * std::min (norm, origin), to = kStart + kSweep * std::max (norm, origin);
-    if (to - from > 0.01f)
-    {
-        ctx.dl->PathArcTo (c, ring, from, to);
-        ctx.dl->PathStroke (arc, 0, thick);
-    }
-    const float angle = kStart + kSweep * norm;
-    const ImVec2 dir { std::cos (angle), std::sin (angle) };
-    ctx.dl->AddLine ({ c.x + dir.x * body * 0.26f, c.y + dir.y * body * 0.26f },
-                     { c.x + dir.x * body * 0.94f, c.y + dir.y * body * 0.94f }, IM_COL32_WHITE, ctx.s (2.0f));
-}
-
-// The knob keeps its hit square, drag, wheel and reset; its own dome goes under a clip
-// that shows nothing, and the arc face takes its place.
-dw::KnobResult arcKnob (dw::Context& ctx, const char* id, ImVec2 centre, float radius, float value,
-                        const dw::Range& range, float defaultValue, float origin, ImU32 arc)
-{
-    // dw::knob draws a whole knob of its own, which the empty clip hides but still
-    // builds, for every knob on every strip each frame. Only a knob under the pointer,
-    // or one a drag that began on it still holds, needs its interaction.
-    dw::KnobResult r;
-    r.value = value;
-    auto* storage = ImGui::GetStateStorage();
-    const ImGuiID held = ImGui::GetID (id) + 1;
-    const ImVec2 lo { centre.x - radius - 1.0f, centre.y - radius - 1.0f };
-    const ImVec2 hi { centre.x + radius + 1.0f, centre.y + radius + 1.0f };
-    if (storage->GetBool (held, false) || ImGui::IsMouseHoveringRect (lo, hi, false))
-    {
-        ctx.dl->PushClipRect (centre, centre, false);
-        r = dw::knob (ctx, id, centre, radius, value, range, defaultValue);
-        ctx.dl->PopClipRect();
-        storage->SetBool (held, r.dragging);
-    }
-    drawArcFace (ctx, centre, radius, range.toNorm (r.value), range.toNorm (origin), arc);
-    return r;
-}
+constexpr ImU32 kLegendInk = IM_COL32 (0xe4, 0xe8, 0xe5, 0xff);
 
 // A rounded pill with its label centred; a zero fill or edge is left out.
 void pill (const dw::Context& ctx, ImVec2 tl, ImVec2 br, ImU32 fill, ImU32 edge, ImU32 ink, const char* label,
@@ -326,8 +256,8 @@ void EqSection::draw (StripContext& strip)
     drawHeader (strip);
     drawTypeRow (strip);
     drawGraph (strip);
-    drawBands (strip);
     drawFilters (strip);
+    drawBands (strip);
     strip.note ("eq", strip.layout.eqArea);
 }
 
@@ -599,11 +529,12 @@ void EqSection::drawBands (StripContext& strip)
     {
         const auto& heading = layout.eqBandLabel[(size_t) i];
         if (heading.isEmpty()) continue;
-        const auto tl = strip.topLeft (heading), br = strip.bottomRight (heading);
+        const auto tl = strip.topLeft (heading);
+        const auto br = strip.bottomRight (compact ? heading : heading.withTrimmedBottom (kEqReadoutHeight));
         const bool shown = ! compact || i == band;
         const auto colour = kBandColours[i];
-        const ImVec2 faceTl { tl.x + ctx.s (1.0f), tl.y + ctx.s (1.0f) };
-        const ImVec2 faceBr { br.x - ctx.s (1.0f), br.y - ctx.s (1.0f) };
+        const ImVec2 faceTl { tl.x, tl.y + ctx.s (1.0f) };
+        const ImVec2 faceBr { br.x, br.y - ctx.s (1.0f) };
         const float size = ctx.s (12.0f);
         auto* font = ctx.fonts->pillBold;
         const char* name = kBandNames[i];
@@ -633,18 +564,14 @@ void EqSection::drawBands (StripContext& strip)
         }
     }
 
-    static constexpr const char* kUnits[] { "Hz", "Q", "dB" };
-    static constexpr const char* kRowLabels[] { "Freq (Hz)", "Q / Shape", "Gain (dB)" };
-    const char* compactLabels[] { "Freq", hasQ (band) ? "Q" : "Shape", "Gain" };
-    const bool inlineUnits = ! compact && layout.eqLegend[0].w < layout.eqBandArea.w;
-    const auto* labels = compact ? compactLabels : (inlineUnits ? kUnits : kRowLabels);
+    const char* labels[] { "Gain", "Freq", compact && ! hasQ (band) ? "Shape" : "Q" };
     for (std::size_t axis = 0; axis < layout.eqLegend.size(); ++axis)
     {
         const auto& cell = layout.eqLegend[axis];
         if (cell.isEmpty()) continue;
         const auto tl = strip.topLeft (cell), br = strip.bottomRight (cell);
         fittedText (ctx, ctx.fonts->labelBold, ctx.s (10.0f), { tl.x + ctx.s (1.0f), tl.y }, { br.x - ctx.s (1.0f), br.y },
-                    light ? ctx.theme->textValue : kRowLabelInk, labels[axis]);
+                    light ? ctx.theme->textValue : kLegendInk, labels[axis]);
     }
 
     for (int b = 0; b < 4; ++b)
@@ -653,7 +580,7 @@ void EqSection::drawBands (StripContext& strip)
         const int learnBand = packTrackEqBand (track, 3 - b);
 
         const auto knobCell = [&] (const Rect& cell, std::size_t row, Kind kind, float value,
-                                   const dw::Range& range, float defaultValue, float origin, const std::string& text,
+                                   const dw::Range& range, float defaultValue, const std::string& text,
                                    const dw::ValueCodec& valueCodec, MidiBindingTarget learn)
         {
             if (cell.isEmpty()) return;
@@ -662,24 +589,29 @@ void EqSection::drawBands (StripContext& strip)
             const float radius = std::max (ctx.s (4.0f), std::min (br.x - tl.x, br.y - tl.y - readout) * 0.5f);
             const ImVec2 centre { (tl.x + br.x) * 0.5f, tl.y + (br.y - tl.y - readout) * 0.5f };
             const auto& id = names.id[row];
-            const auto r = arcKnob (ctx, id.c_str(), centre, radius, value, range, defaultValue, origin, kBandColours[b]);
-            if (live && r.changed) send (strip, kind, b, r.value);
-            if (live && r.rightClicked) strip.showMenu (menus::learnMenu (session, learn, learnBand));
+            const ImVec2 entryBr { br.x, br.y - ctx.s (2.0f) };
+            const ImVec2 entryTl { tl.x, entryBr.y - readout };
+            dw::KnobStyle style;
+            style.fill = dw::lerpColour (kBandColours[b], kKnobBody, 0.18f);
+            // The readout overlaps the bottom of the dial's hit area by two pixels.
+            // Let it take a new press there, but keep an existing knob drag alive.
+            if (ImGui::IsMouseHoveringRect (entryTl, entryBr, false)
+                && (ctx.drag == nullptr || ctx.drag->active != ImGui::GetID (id.c_str())))
+                dw::drawKnobDome (ctx, centre, radius, range.toNorm (value), style.fill);
+            else
+            {
+                const auto r = dw::knob (ctx, id.c_str(), centre, radius, value, range, defaultValue, style);
+                if (live && r.changed) send (strip, kind, b, r.value);
+                if (live && r.rightClicked) strip.showMenu (menus::learnMenu (session, learn, learnBand));
+            }
             auto entryCtx = ctx;
             if (! live) entryCtx.entry = nullptr;
             dw::ValueEntryStyle entryStyle;
             entryStyle.fontSize = kValueTextSize;
             entryStyle.minFit = kValueTextMinFit;
             entryStyle.font = ctx.fonts->valueBold;
-            entryStyle.colour = light ? kLightBandInk[b] : dw::brighter (kBandColours[b], 0.22f);
+            entryStyle.colour = light ? IM_COL32_BLACK : IM_COL32_WHITE;
             const auto& entryId = names.entry[row];
-            ImVec2 entryTl { tl.x, br.y - readout }, entryBr = br;
-            const auto& units = layout.eqLegend[0];
-            if (inlineUnits)
-            {
-                if (b == 2) entryBr.x = strip.topLeft (units).x;
-                if (b == 1) entryTl.x = strip.bottomRight (units).x;
-            }
             const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), entryTl, entryBr, value,
                                                text.c_str(), valueCodec, entryStyle);
             if (live && typed.committed) send (strip, kind, b, typed.value);
@@ -698,12 +630,12 @@ void EqSection::drawBands (StripContext& strip)
         };
         const float freq = readParameter (session, { Kind::eqBandFreq, track, b });
         knobCell (layout.eqFreq[(size_t) b], 0, Kind::eqBandFreq, freq, frequencyRange (b),
-                  frequencyDefault (b), kFreqLimits[b].lo,
+                  frequencyDefault (b),
                   readout (0, freq, [] (float v) { return valuetext::frequency (v); }),
                   codec (parseFrequency, kFreqLimits[b]), MidiBindingTarget::TrackEqFreq);
         const float gain = readParameter (session, { Kind::eqBandGain, track, b });
         knobCell (layout.eqGain[(size_t) b], 1, Kind::eqBandGain, gain,
-                  dw::Range (P::kBandGainMin, P::kBandGainMax).withInterval (0.1f), 0.0f, 0.0f,
+                  dw::Range (P::kBandGainMin, P::kBandGainMax).withInterval (0.1f), 0.0f,
                   readout (1, gain, [] (float v) { return valuetext::bandGain (v); }), codec (parseNumber, kGainLimits),
                   MidiBindingTarget::TrackEqGain);
         if (hasQ (b))
@@ -715,7 +647,7 @@ void EqSection::drawBands (StripContext& strip)
                 std::snprintf (formatted, sizeof (formatted), "%.1f", static_cast<double> (v));
                 return std::string (formatted);
             });
-            knobCell (layout.eqQ[(size_t) b], 2, Kind::eqBandQ, q, qRange(), kEqBandQDefault, P::kBandQMin,
+            knobCell (layout.eqQ[(size_t) b], 2, Kind::eqBandQ, q, qRange(), kEqBandQDefault,
                       text, codec (parseNumber, kQLimits), MidiBindingTarget::TrackEqQ);
             continue;
         }
@@ -725,7 +657,8 @@ void EqSection::drawBands (StripContext& strip)
         const bool high = b == 0;
         const int shape = shapeOf (source, high);
         const int width = layout.hpfSwitch.isEmpty() ? std::min (cell.w, 24) : layout.hpfSwitch.w * 2 / 3;
-        const auto face = cell.withSizeKeepingCentre (std::min (width, cell.w), std::min (kShapeHeight, cell.h));
+        const auto dial = cell.withTrimmedBottom (kEqReadoutHeight);
+        const auto face = dial.withSizeKeepingCentre (std::min (width, dial.w), std::min (kShapeHeight, dial.h));
         const auto& id = names.shapeId;
         const bool on = shape == 1;
         const auto faceTl = strip.topLeft (face), faceBr = strip.bottomRight (face);
@@ -778,11 +711,10 @@ void EqSection::drawFilters (StripContext& strip)
             const ImVec2 centre { (tl.x + br.x) * 0.5f, tl.y + (br.y - tl.y - readout) * 0.5f };
             const auto range = dw::Range::withMidPoint (limits.lo, limits.hi, high ? 8000.0f : 80.0f).withInterval (1.0f);
             const std::string id = "##" + control;
-            // The arc covers the band a filter takes away: up from the bottom for the
-            // high-pass, down from the top for the low-pass.
-            const auto r = arcKnob (ctx, id.c_str(), centre, radius, knob, range, static_cast<float> (limits.offHz),
-                                    high ? limits.hi : limits.lo,
-                                    enabled ? imgui::consolePalette().filterWhite : kQuietEdge);
+            dw::KnobStyle style;
+            style.fill = enabled ? imgui::consolePalette().filterWhite : kQuietEdge;
+            const auto r = dw::knob (ctx, id.c_str(), centre, radius, knob, range,
+                                     static_cast<float> (limits.offHz), style);
             if (live && r.changed) send (strip, kind, 0, r.value);
             if (live && r.rightClicked)
             {

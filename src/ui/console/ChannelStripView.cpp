@@ -322,13 +322,9 @@ bool typeSegment (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const 
     const bool hovered = dw::hitArea (ctx, id, tl, br);
     const bool held = hovered && ImGui::IsItemActive();
     const bool clicked = ImGui::IsItemClicked (ImGuiMouseButton_Left);
-    const ImVec2 segTl { tl.x + ctx.s (1.0f), tl.y + ctx.s (1.0f) }, segBr { br.x - ctx.s (1.0f), br.y - ctx.s (1.0f) };
-    ctx.dl->AddRectFilled (segTl, segBr, picked ? IM_COL32 (0x34, 0x40, 0x3a, 0xff) : IM_COL32 (0x1b, 0x1f, 0x1d, 0xff),
-                           ctx.s (3.0f));
+    const auto& palette = imgui::consolePalette();
     if (hovered)
-        ctx.dl->AddRectFilled (segTl, segBr, IM_COL32 (255, 255, 255, held ? 30 : 16), ctx.s (3.0f));
-    insetOutline (ctx, segTl, segBr, 0.5f,
-                  picked ? IM_COL32 (0x5a, 0x6a, 0x5e, 0xff) : IM_COL32 (0x38, 0x41, 0x3a, 0xff), 3.0f, 1.0f);
+        ctx.dl->AddRectFilled (tl, br, dw::withAlpha (palette.moduleInk, held ? 0.14f : 0.08f), ctx.s (3.0f));
 
     auto* font = ctx.fonts->pillBold;
     if (font == nullptr) return clicked;
@@ -341,10 +337,16 @@ bool typeSegment (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const 
     const float middle = (tl.y + br.y) * 0.5f;
     const ImVec2 lamp = stacked ? ImVec2 { (tl.x + br.x) * 0.5f, tl.y + ctx.s (3.5f) }
                                 : ImVec2 { left + ctx.s (4.5f), middle };
-    const ImU32 lampColour = picked ? ctx.theme->lampOn : IM_COL32 (0x6e, 0x79, 0x6d, 0xff);
-    if (picked) ctx.dl->AddCircleFilled (lamp, ctx.s (2.5f), lampColour, 12);
-    else ctx.dl->AddCircle (lamp, ctx.s (2.5f), lampColour, 12, ctx.s (0.8f));
-    const ImU32 ink = picked ? IM_COL32 (0xf3, 0xf5, 0xe9, 0xff) : IM_COL32 (0xad, 0xb7, 0xa9, 0xff);
+    if (picked)
+    {
+        const ImU32 green = imgui::lightAppearance() ? palette.eqAccent : ctx.theme->lampOn;
+        ctx.dl->AddCircleFilled (lamp, ctx.s (2.5f), green, 12);
+        const float y = br.y - ctx.s (1.5f);
+        ctx.dl->AddLine ({ left, y }, { left + width, y }, green, ctx.s (1.0f));
+    }
+    else
+        ctx.dl->AddCircle (lamp, ctx.s (2.5f), palette.moduleDimInk, 12, ctx.s (0.8f));
+    const ImU32 ink = picked ? palette.moduleInk : palette.moduleDimInk;
     if (stacked)
     {
         // Shrunk to the cell rather than cut.
@@ -642,7 +644,7 @@ bool drawGate (dw::Context& ctx, ImVec2 origin, Rect plate, const Session& sessi
     ctx.dl->AddRectFilled ({ tl.x, mid - trackY }, { br.x, mid + trackY }, ctx.theme->trackFill, trackY);
     if (meter > 0.0f)
         ctx.dl->AddRectFilled ({ tl.x + inset, mid - ctx.s (2.0f) }, { meterEnd, mid + ctx.s (2.0f) },
-                               engaged ? ctx.theme->lampOn : ctx.theme->knobTick, ctx.s (2.0f));
+                               engaged ? ctx.theme->lampOn : IM_COL32 (0x8a, 0x8a, 0x92, 0xff), ctx.s (2.0f));
     if (live && ! thresholdResetHeld)
     {
         ImGui::SetCursorScreenPos (tl);

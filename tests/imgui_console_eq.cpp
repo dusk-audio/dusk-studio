@@ -248,8 +248,18 @@ TEST_CASE ("Native EQ section: every control it draws is a console semantics nod
 
     ConsoleSemantics semantics { *rig.session, rig.model, *rig.controller };
     std::set<std::string> nodes, drawn;
+    std::vector<std::string> order;
     for (const auto& node : semantics.nodes())
-        if (node.id.rfind (kPrefix + "eq", 0) == 0) nodes.insert (node.id);
+        if (node.id.rfind (kPrefix + "eq", 0) == 0)
+        {
+            nodes.insert (node.id);
+            order.push_back (node.id.substr (kPrefix.size()));
+        }
+    CHECK (order == std::vector<std::string> {
+        "eq", "eq.enabled", "eq.editor", "eq.graph", "eq.digital", "eq.eType", "eq.gType",
+        "eq.hpf.enabled", "eq.hpf", "eq.lpf.enabled", "eq.lpf",
+        "eq.hf.gain", "eq.hf.frequency", "eq.hf.shape", "eq.hm.gain", "eq.hm.frequency", "eq.hm.q",
+        "eq.lm.gain", "eq.lm.frequency", "eq.lm.q", "eq.lf.gain", "eq.lf.frequency", "eq.lf.shape" });
     for (const auto& [id, r] : rig.bounds)
         if (id.rfind (kPrefix + "eq", 0) == 0)
         {
@@ -260,13 +270,6 @@ TEST_CASE ("Native EQ section: every control it draws is a console semantics nod
             CHECK (r.right() <= rig.area.right());
         }
     CHECK (drawn == nodes);
-    for (const char* control : { "eq", "eq.enabled", "eq.editor", "eq.graph", "eq.digital", "eq.eType", "eq.gType",
-                                 "eq.hf.gain", "eq.hf.frequency", "eq.hf.shape", "eq.hm.q", "eq.lm.q", "eq.lf.shape",
-                                 "eq.hpf", "eq.hpf.enabled", "eq.lpf", "eq.lpf.enabled" })
-    {
-        INFO (control);
-        CHECK (nodes.count (kPrefix + control) == 1);
-    }
 
     semantics.setFrameBounds (rig.bounds);
     const auto shape = semantics.find (kPrefix + "eq.lf.shape");
@@ -286,6 +289,13 @@ TEST_CASE ("Native EQ section: knobs and their readouts write through the contro
         rig.dragUp ("eq.hm.gain", 40.0f);
         CHECK (strip.hmGainDb.load() > 3.0f);
         CHECK (strip.eqEnabled.load());
+    }
+    SECTION ("the top of the gain readout takes the click below the dial")
+    {
+        const auto cell = rig.boundsOf ("eq.hm.gain");
+        rig.pressAt (rig.window ((float) cell.centreX(), (float) cell.bottom() - kEqReadoutHeight - 1.0f));
+        CHECK (rig.entry.editing != 0);
+        CHECK_FALSE (strip.eqEnabled.load());
     }
     SECTION ("a band frequency takes kHz")
     {
@@ -547,7 +557,7 @@ TEST_CASE ("Native EQ section: the legends are text at the window's scale, not a
         EqRig rig (scale);
         rig.frame();
         CHECK (rig.textures == std::set<ImTextureID> { static_cast<ImTextureID> (1) });
-        const auto legend = rig.layout().eqLegend[0];
+        const auto legend = rig.layout().eqLegend[1];
         const auto [lo, hi] = rig.glyphExtent (legend);
         REQUIRE (hi.x > lo.x);
         const float width = hi.x - lo.x;

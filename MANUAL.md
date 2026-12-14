@@ -92,7 +92,7 @@ If you want to track _through_ the channel's EQ and compressor, also engage **PR
 
 Hit **R** or click the transport's record button. Playback starts, the record indicator flashes, and a region begins drawing into the tape strip on track 1. Stop with **Space** when you are done.
 
-![Mid-record: levels lit, region drawing in the tape strip.](docs/images/qg-04-record-rolling.png)
+![Recording console with live input meters on the armed tracks.](docs/images/qg-04-record-rolling.png)
 
 If you do not like the take, **Cmd+Z** undoes the recording and **Cmd+Shift+Z** brings it back. If you record again over it instead, the first pass stays on the track as a take. Click the **2 takes** badge beside the track name to open the audio editor on the take lanes, where you can hear it again or put it back.
 
@@ -100,7 +100,7 @@ If you do not like the take, **Cmd+Z** undoes the recording and **Cmd+Shift+Z** 
 
 Disarm track 1. Arm track 2, pick the right input, and record over the playback of track 1. Repeat for as many tracks as you need; Dusk Studio can record 8 inputs at once.
 
-![Tracks 1 (with a region) and 2 (mid-record) on the tape strip.](docs/images/qg-05-overdub.png)
+![The Kick and Snare strips show the IN and ARM buttons used to set up an overdub.](docs/images/qg-05-overdub.png)
 
 To punch in over a specific section of an already-recorded track, set the punch in and out points (**Shift+[** and **Shift+]**). Punch turns on by itself once the in point sits before the out point. Arm the track and press record before the punch in point. Dusk Studio will start recording at the punch in point and stop at the punch out point automatically.
 
@@ -116,7 +116,7 @@ Switch to **MIXING** stage. Each strip's `I/O` button gives way to its aux send 
 - Pan and fader.
 - Bus assigns (right-click the fader area).
 
-![MIXING stage on track 1 — sends visible above the EQ block.](docs/images/qg-06-mixing-stage.png)
+![MIXING stage with four aux sends below each channel compressor.](docs/images/qg-06-mixing-stage.png)
 
 Mix top-down: shape EQ first, then ride the compressor, then balance with faders. Save your aux sends for finishing touches (reverb on aux 1, tape delay on aux 2, etc.).
 
@@ -821,14 +821,14 @@ On a stereo track, the louder side opens both channels together. The signal must
 
 ## HPF (high-pass filter)
 
-- **Enable**. Click **HP** beside its cutoff knob at the bottom left of the track EQ. Like **LP**, it sits recessed and lights green when on. Click again to release it and retain the cutoff frequency. Switching **HP** on also engages the EQ section.
+- **Enable**. Click **HP** on the left of the filter row above the EQ bands. The switch lights green and engages the EQ. Click again to turn the filter off and keep its cutoff frequency.
 - **Frequency**. 20 to 300 Hz, the frequency where the filter is 3 dB down. Turning the knob down to 20 Hz switches the filter off. The HPF rolls off at 12 dB per octave in **E-Type** and 18 in **G-Type**. In **Clean** it starts at 12, and Multi-Q 2's slope control sets it from 6 to 96.
 
 A modest HPF (60–80 Hz on vocals, 100 Hz on most instruments, 30 Hz on bass) cleans up rumble before it hits the EQ.
 
 ## LPF (low-pass filter)
 
-- **Enable**. Click **LP** beside its cutoff knob at the bottom right of the track EQ. This works like **HP**.
+- **Enable**. Click **LP** on the right of the filter row above the EQ bands. This works like **HP**.
 - **Frequency**. 3 kHz to 20 kHz, again the 3 dB point. Turning the knob up to 20 kHz switches the filter off. The LPF rolls off at 12 dB per octave, and in **Clean** Multi-Q 2's slope control sets it as for the HPF.
 
 Useful for taming hi-hat bleed, cymbal harshness on a mic that's picking up too much top, or muffling a track you want pushed to the back of the mix.
@@ -839,7 +839,7 @@ Sessions saved by earlier versions are converted when they open. Each filter kee
 
 ![The channel EQ editor — HPF, LPF, and four parametric bands.](docs/images/fx-01-eq.png)
 
-A four-band EQ with a clean type and two British console types. Click the header's left status light to bypass or engage it. Click **EQ** to open the native Multi-Q 2 editor. Right-click the header for the EQ type, **Reset EQ**, and **Open editor...**. Pick a type just below the header. The light beside its name marks the selection. The three buttons stay available in narrow strips and shorten their labels to fit.
+A four-band EQ with a clean type and two British console types. Click the header's left status light to bypass or engage it. Click **EQ** to open the native Multi-Q 2 editor. Right-click the header for the EQ type, **Reset EQ**, and **Open editor...**. Pick a type just below the header. A green dot and underline mark the selected type. All three choices stay available in narrow strips, with shorter labels to fit.
 
 - **Clean** uses Multi-Q 2's clean digital processing for the four shared bands and HP/LP. The frequency readouts give the filters' actual frequencies in Hz.
 - **E-Type** has the brown character and a slightly more aggressive midrange. This is the default.
@@ -851,9 +851,9 @@ Select one of the six bands below the Clean graph to open its detail controls. E
 
 With the timeline closed, each track's response graph starts hidden. Where the strip has room, click the curve button in the EQ header to show or hide it. The white line is the combined response. Each adjusted band has a shaded curve in its own color and a dot at its frequency. The grid covers -18 to +18 dB in 6 dB steps, with a brighter line at 0 dB.
 
-The four columns run from **LF** (red) through **LM** (amber) and **HM** (green) to **HF** (cyan). Frequency is on the top row and gain on the bottom. The middle row sets Q for the two mid bands. On the outer bands, click the curve button in that row to switch between shelf and bell. The bell lights green. Each dial has a colored ring and a matching value below it. The ring starts at the center for gain and at the minimum for frequency and Q.
+Below the filters, the four rows run from **HF** (cyan) at the top through **HM** (green) and **LM** (amber) to **LF** (red) at the bottom. Each row starts with **Gain** and **Freq**. The third control sets **Q** for the two mid bands. On **HF** and **LF**, click the curve button to switch between shelf and bell. The bell lights green. The knobs match the band color, with each value directly below its knob.
 
-In Compact, click a band heading or choose a band from the header menu. The underlined heading marks the band you are editing, and the others are dimmed. Both pass filters stay below it. Their **HP** and **LP** switches light green while engaged, and each cutoff reads **OFF** while its filter is out.
+In Compact, click a band heading or choose a band from the header menu. The underlined heading marks the band you are editing. Its row shows **Gain**, **Freq** and either **Q** or **Shape**. Both pass filters stay above the band headings. Their **HP** and **LP** switches light green while engaged, and each cutoff reads **OFF** while its filter is out.
 
 The four bands are:
 
@@ -1805,7 +1805,7 @@ The roll draws incoming notes while recording, and a held note grows until you r
 
 # Mixing
 
-![A fader's automation mode label in READ, WRITE and TOUCH.](docs/images/mm-01-automation-modes.png)
+![The automation mode below the channel fader is set to WRITE.](docs/images/mm-01-automation-modes.png)
 
 Mixing is the act of balancing your tracks, shaping them with EQ and dynamics, placing them in the stereo field, and gluing the whole thing together on the buses and master.
 

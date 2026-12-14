@@ -98,7 +98,8 @@ void layoutOutputComp (const Rect& plate, Rect& header, KnobCell& threshold, Kno
 }
 
 constexpr int kEqBandHeadingHeight = 16;
-constexpr int kEqBandRowHeight = 47;
+constexpr int kEqBandRowHeight = 42;
+constexpr int kCompactEqRowHeight = 47;
 constexpr int kEqLegendHeight = 13;
 constexpr int kEqFilterHeight = 36;
 constexpr int kConsoleToggleHeight = 21;
@@ -124,7 +125,8 @@ void layoutEq (Rect& stripArea, const ChannelLayoutInput& in, ChannelLayout& out
     static constexpr int kPanelPadding = 3;
     static constexpr int kHeaderOnlyHeight = kHeaderHeight + kModeHeight + kPanelPadding;
     const bool compact = in.compact;
-    const int bandHeight = kEqBandHeadingHeight + (compact ? kEqLegendHeight + kEqBandRowHeight : 3 * kEqBandRowHeight);
+    const int bandHeight = kEqLegendHeight + (compact ? kEqBandHeadingHeight + kCompactEqRowHeight
+                                                     : 4 * kEqBandRowHeight);
     const int graphHeight = std::clamp ((stripArea.w - 8) * 5 / 11, 52, compact ? 72 : 76);
     const int panelHeight = kHeaderHeight + kModeHeight + bandHeight + kEqFilterHeight + kPanelPadding;
     static constexpr int kCompactSpaceForFaderAndOtherModules = 290 + kCompactCompFaceHeight - 20;
@@ -173,45 +175,6 @@ void layoutEq (Rect& stripArea, const ChannelLayoutInput& in, ChannelLayout& out
         out.eqGraph = body.removeFromTop (visibleGraphHeight).reduced (1, 1);
     if (! showPanel) return;
 
-    out.eqBandArea = body.removeFromTop (bandHeight);
-    auto controls = out.eqBandArea;
-    auto headings = controls.removeFromTop (kEqBandHeadingHeight);
-    // The bands run LF to HF across the strip, the reverse of their index.
-    for (int i = 4; i > 0; --i)
-        out.eqBandLabel[(size_t) (i - 1)] = headings.removeFromLeft (headings.w / i);
-
-    if (compact)
-    {
-        const auto band = (size_t) std::clamp (in.compactEqBand, 0, 3);
-        auto captions = controls.removeFromTop (kEqLegendHeight);
-        for (int i = 0; i < 3; ++i)
-            out.eqLegend[(size_t) i] = captions.removeFromLeft (captions.w / (3 - i));
-        out.eqFreq[band] = controls.removeFromLeft (out.eqLegend[0].w);
-        const auto middle = controls.removeFromLeft (out.eqLegend[1].w);
-        (bandHasQ ((int) band) ? out.eqQ : out.eqShape)[band] = middle;
-        out.eqGain[band] = controls;
-    }
-    else
-    {
-        for (size_t axis = 0; axis < out.eqLegend.size(); ++axis)
-        {
-            auto row = controls.removeFromTop (kEqBandRowHeight);
-            // At 32 px per band the two mid readouts have room for a unit between them.
-            if (row.w >= 4 * 32)
-                out.eqLegend[axis] = { out.eqBandLabel[1].x - 8, row.bottom() - kEqReadoutHeight, 16, kEqReadoutHeight };
-            else
-                out.eqLegend[axis] = row.removeFromTop (10);
-            for (size_t band = 0; band < out.eqBandLabel.size(); ++band)
-            {
-                const auto& column = out.eqBandLabel[band];
-                const Rect cell { column.x, row.y, column.w, row.h };
-                if (axis == 0) out.eqFreq[band] = cell;
-                else if (axis == 2) out.eqGain[band] = cell;
-                else (bandHasQ (static_cast<int> (band)) ? out.eqQ : out.eqShape)[band] = cell;
-            }
-        }
-    }
-
     out.eqFilterArea = body.removeFromTop (kEqFilterHeight);
     const int toggleWidth = std::clamp (out.eqFilterArea.w / 4 - 2, 0, kConsoleToggleMaxWidth);
     const auto placeFilter = [toggleWidth] (Rect cell, Rect& knob, Rect& toggle)
@@ -225,6 +188,35 @@ void layoutEq (Rect& stripArea, const ChannelLayoutInput& in, ChannelLayout& out
     auto filterCells = out.eqFilterArea;
     placeFilter (filterCells.removeFromLeft (filterCells.w / 2), out.hpfKnob, out.hpfSwitch);
     placeFilter (filterCells, out.lpfKnob, out.lpfSwitch);
+
+    out.eqBandArea = body.removeFromTop (bandHeight);
+    auto controls = out.eqBandArea;
+    if (compact)
+    {
+        auto tabs = controls.removeFromTop (kEqBandHeadingHeight);
+        for (int i = 4; i > 0; --i)
+            out.eqBandLabel[(size_t) (i - 1)] = tabs.removeFromLeft (tabs.w / i);
+    }
+
+    // Narrow the band name first so even the 110 px strip keeps three 28 px knobs.
+    const int labelWidth = compact ? 0 : std::clamp (controls.w - 3 * (kEqBandRowHeight - kEqReadoutHeight), 0, 22);
+    auto captions = controls.removeFromTop (kEqLegendHeight);
+    captions.removeFromLeft (labelWidth);
+    for (int i = 0; i < 3; ++i)
+        out.eqLegend[(size_t) i] = captions.removeFromLeft (captions.w / (3 - i));
+
+    const int selected = std::clamp (in.compactEqBand, 0, 3);
+    for (int i = 0; i < 4; ++i)
+    {
+        if (compact && i != selected) continue;
+        const auto band = static_cast<size_t> (i);
+        auto row = controls.removeFromTop (compact ? kCompactEqRowHeight : kEqBandRowHeight);
+        if (! compact)
+            out.eqBandLabel[band] = row.removeFromLeft (labelWidth);
+        out.eqGain[band] = row.removeFromLeft (out.eqLegend[0].w);
+        out.eqFreq[band] = row.removeFromLeft (out.eqLegend[1].w);
+        (bandHasQ (i) ? out.eqQ : out.eqShape)[band] = row;
+    }
 }
 
 void layoutChannelComp (const ChannelLayoutInput& in, ChannelLayout& out)
