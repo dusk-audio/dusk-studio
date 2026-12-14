@@ -4,6 +4,7 @@
 
 #include <pugixml.hpp>
 
+#include <set>
 #include <utility>
 
 namespace duskstudio
@@ -21,14 +22,13 @@ namespace
 {
 namespace fs = std::filesystem;
 
-bool matchingPath (const fs::path& program, const fs::path& loaded)
+int comparePaths (const fs::path& a, const fs::path& b)
 {
-   #if defined(_WIN32) || defined(__APPLE__)
-    return dusk::text::toLowerCaseLatin (program.generic_u8string())
-        == dusk::text::toLowerCaseLatin (loaded.generic_u8string());
-   #else
-    return program == loaded;
+   #if defined(_WIN32)
+    const int order = CompareStringOrdinal (a.c_str(), -1, b.c_str(), -1, TRUE);
+    if (order != 0) return order - CSTR_EQUAL;
    #endif
+    return a.compare (b);
 }
 
 std::optional<AriaBank> parseBank (const fs::path& bankFile, const fs::path& loaded)
@@ -49,15 +49,18 @@ std::optional<AriaBank> parseBank (const fs::path& bankFile, const fs::path& loa
     bank.bankName = root.attribute ("name").value();
     bank.vendor   = root.attribute ("vendor").value();
 
+    // The sampler restores by SFZ path, so the first declaration owns its name and skin.
+    const auto less = [] (const fs::path& a, const fs::path& b) { return comparePaths (a, b) < 0; };
+    std::set<fs::path, decltype (less)> seen (less);
     for (const auto& node : root.children ("AriaProgram"))
     {
         AriaProgram program;
         program.sfzFile = AriaBank::resolveResource (bank.bankDir, node.child ("AriaElement").attribute ("path").value());
-        if (program.sfzFile.empty())
+        if (program.sfzFile.empty() || ! seen.insert (program.sfzFile).second)
             continue;
         program.name = node.attribute ("name").value();
         program.guiFile = AriaBank::resolveResource (bank.bankDir, node.attribute ("gui").value());
-        if (bank.selectedIndex < 0 && matchingPath (program.sfzFile, loaded))
+        if (comparePaths (program.sfzFile, loaded) == 0)
             bank.selectedIndex = static_cast<int> (bank.programs.size());
         bank.programs.push_back (std::move (program));
     }

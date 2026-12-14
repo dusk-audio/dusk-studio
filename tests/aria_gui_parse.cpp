@@ -255,6 +255,7 @@ TEST_CASE("AriaBank: parses programs + resolves sfz / gui paths against bank dir
         <AriaProgram name="Prog A" gui="GUI/A.xml">
             <AriaElement path="Programs/A.sfz" />
         </AriaProgram>
+        <AriaProgram name="Alias"><AriaElement path="Programs/./A.sfz" /></AriaProgram>
         <AriaProgram name="Prog B" gui="GUI/B.xml">
             <AriaElement path="Programs/B.sfz" />
         </AriaProgram>
