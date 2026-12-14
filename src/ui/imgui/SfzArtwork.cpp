@@ -247,13 +247,16 @@ namespace
 {
 using DecodedImage = std::unique_ptr<stbi_uc, decltype (&stbi_image_free)>;
 
-DecodedImage decodeImage (std::string_view bytes, ArtworkDecodeBudget& budget, int& width, int& height)
+constexpr std::size_t kMaxArtworkPixels = 16 * 1024 * 1024;
+
+DecodedImage decodeImage (std::string_view bytes, ArtworkDecodeBudget& budget, int& width, int& height,
+                          std::size_t maxPixels = kMaxArtworkPixels)
 {
     const auto* data = reinterpret_cast<const stbi_uc*> (bytes.data());
     int channels = 0;
     if (! stbi_info_from_memory (data, static_cast<int> (bytes.size()), &width, &height, &channels)
         || width < 1 || height < 1 || width > 8192 || height > 8192
-        || static_cast<std::uint64_t> (width) * static_cast<std::uint64_t> (height) > 16 * 1024 * 1024)
+        || static_cast<std::uint64_t> (width) * static_cast<std::uint64_t> (height) > maxPixels)
         return { nullptr, stbi_image_free };
     // PNG inflation can grow beyond the dimensions declared by its header.
     const auto pixels = static_cast<std::size_t> (width) * static_cast<std::size_t> (height);
@@ -263,7 +266,7 @@ DecodedImage decodeImage (std::string_view bytes, ArtworkDecodeBudget& budget, i
 }
 }
 
-std::shared_ptr<const sfz::ArtworkPixels> decodeSkinImage (const std::filesystem::path& path)
+std::shared_ptr<const sfz::ArtworkPixels> decodeSkinImage (const std::filesystem::path& path, std::size_t maxRgbaBytes)
 {
     static constexpr std::int64_t kMaxSkinImageBytes = 16 * 1024 * 1024;
     const auto size = dusk::fs::fileSize (path);
@@ -276,12 +279,14 @@ std::shared_ptr<const sfz::ArtworkPixels> decodeSkinImage (const std::filesystem
 
     ArtworkDecodeBudget budget;
     int width = 0, height = 0;
-    const auto image = decodeImage (bytes, budget, width, height);
+    const auto maxPixels = std::min (kMaxArtworkPixels, maxRgbaBytes / 4);
+    const auto image = decodeImage (bytes, budget, width, height, maxPixels);
     if (! image) return {};
+    const auto pixels = static_cast<std::size_t> (width) * static_cast<std::size_t> (height);
+    if (pixels > maxPixels) return {};
     auto output = std::make_shared<sfz::ArtworkPixels>();
     output->width = width;
     output->height = height;
-    const auto pixels = static_cast<std::size_t> (width) * static_cast<std::size_t> (height);
     output->rgba.assign (image.get(), image.get() + pixels * 4u);
     return output;
 }

@@ -495,15 +495,18 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
         || ! dusk::fs::writeStringToFile (soundfont, "<region> key=60 sample=*sine\n")
         || ! dusk::fs::writeStringToFile (second, "<region> key=64 sample=*sine\n")
         || ! dusk::fs::writeStringToFile (ctx.tempDir() / "Knob.png", filmstrip)
-        || ! dusk::fs::writeStringToFile (skin, R"(<GUI w="600" h="180">
-            <StaticImage x="0" y="0" w="600" h="180" image="Knob.png"/>
-            <StaticText x="12" y="12" w="100" h="24" text="Tone"/>
+        || ! dusk::fs::writeStringToFile (skin, u8R"(<GUI w="600" h="180">
+            <StaticImage x="0" y="0" w="124" h="180" image="Knob.png"/>
+            <StaticText x="12" y="12" w="100" h="24" text="Tone 音色"/>
             <Knob x="40" y="40" w="44" h="44" image="Knob.png" frames="2" param="20"/>
+            <Slider x="150" y="20" w="32" h="140" image_handle="Knob.png" param="21"/>
+            <Slider x="210" y="20" w="32" h="140" image_bg="Knob.png" param="22"/>
             </GUI>)")
         || ! dusk::fs::writeStringToFile (bank, R"(<AriaBank name="Conversion">
             <AriaProgram name="Sine" gui="Fixture GUI.xml">
                 <AriaElement path="Conversion fixture.sfz"/>
             </AriaProgram>
+            <AriaProgram name="Sine alias"><AriaElement path="./Conversion fixture.sfz"/></AriaProgram>
             <AriaProgram name="Second">
                 <AriaElement path="Second program.sfz"/>
             </AriaProgram>
@@ -633,6 +636,11 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
         const auto* instance = strip.getNativeMultisampleSlot().getInstance();
         return instance != nullptr && instance->getHDCC (20) > 0.5f;
     }, "ARIA filmstrip knob did not set its extended CC" });
+    if (const auto* dir = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR"); dir != nullptr && *dir != '\0')
+        steps->push_back ({ 0, [&host, &ctx, path = std::filesystem::path (dir) / "aria-skin.ppm"]
+        {
+            ctx.expect (host.capturePanel ("soundfont-editor", path), "could not capture the ARIA controls");
+        } });
     steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "program"); },
                        "ARIA Program switcher did not open" });
     steps->push_back ({ 0, [&engine, rendering]

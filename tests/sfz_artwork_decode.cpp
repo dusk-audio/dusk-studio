@@ -83,6 +83,10 @@ TEST_CASE ("SFZ artwork decoder rejects malformed and excessive images", "[sfz][
     const auto artworkDirectory = std::filesystem::u8path (DUSKSTUDIO_SOURCE_DIR) / "tests" / "fixtures" / "artwork";
     for (const auto* filename : { "single-pixel.jpg", "single-pixel-progressive.jpg" })
     {
+        CHECK_FALSE (duskstudio::imgui::decodeSkinImage (artworkDirectory / filename, 3));
+        const auto skin = duskstudio::imgui::decodeSkinImage (artworkDirectory / filename, 4);
+        REQUIRE (skin);
+        CHECK (skin->rgba.size() == 4);
         std::ifstream jpegInput (artworkDirectory / filename, std::ios::binary);
         REQUIRE (jpegInput.good());
         const std::string jpegBytes (std::istreambuf_iterator<char> { jpegInput }, {});

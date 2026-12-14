@@ -3,6 +3,7 @@
 #include "../../engine/multisample/AriaBank.h"
 #include "../../foundation/DesktopLaunch.h"
 #include "../../foundation/Text.h"
+#include "../imgui/PanelFontFallback.h"
 #include "../imgui/PanelTextItems.h"
 #include "../imgui/SfzArtwork.h"
 
@@ -34,6 +35,7 @@ void caption (dw::Context& ctx, ImVec2 min, ImVec2 max, const std::string& text,
     auto* font = ctx.fonts != nullptr ? ctx.fonts->textEntry : ImGui::GetFont();
     if (font == nullptr || text.empty())
         return;
+    imgui::requestPanelGlyphs (text);
     const float width = max.x - min.x;
     auto extent = font->CalcTextSizeA (fontHeight, std::numeric_limits<float>::max(), 0.0f, text.c_str());
     if (fit && extent.x > width)
@@ -131,8 +133,8 @@ const AriaSkin::Image* AriaSkin::loadImage (const std::string& name)
     if (inserted && imageBytes < kSkinPixelBytes)
     {
         const auto file = AriaBank::resolveResource (doc.resourceDir, name);
-        auto pixels = imgui::decodeSkinImage (file);
-        if (pixels != nullptr && pixels->rgba.size() <= kSkinPixelBytes - imageBytes)
+        auto pixels = imgui::decodeSkinImage (file, kSkinPixelBytes - imageBytes);
+        if (pixels != nullptr)
         {
             imageBytes += pixels->rgba.size();
             entry.pixels = std::move (pixels);
@@ -144,8 +146,8 @@ const AriaSkin::Image* AriaSkin::loadImage (const std::string& name)
 std::unique_ptr<AriaSkin> AriaSkin::autoSkin (const std::filesystem::path& image,
                                             const std::vector<std::pair<int, std::string>>& labels)
 {
-    auto pixels = imgui::decodeSkinImage (image);
-    if (pixels == nullptr || pixels->rgba.size() > kSkinPixelBytes)
+    auto pixels = imgui::decodeSkinImage (image, kSkinPixelBytes);
+    if (pixels == nullptr)
         return std::make_unique<AriaSkin> (AriaGuiDoc::buildAutoSkin (image, labels, 0, 0));
     auto document = AriaGuiDoc::buildAutoSkin (image, labels, pixels->width, pixels->height);
     return std::unique_ptr<AriaSkin> (new AriaSkin (std::move (document), std::move (pixels)));
@@ -255,28 +257,25 @@ void AriaSkin::drawSlider (dw::Context& ctx, const AriaWidget& widget, Control& 
     const float position = begin + inset + extent * (vertical ? 1.0f - value : value);
     const auto imageAt = [&ctx] (const Image* image, ImVec2 at)
     {
-        if (image == nullptr) return;
+        if (image == nullptr || ! image->atlas.ready()) return false;
         const auto& pixels = *image->pixels;
         const float w = ctx.s (static_cast<float> (pixels.width)) * 0.5f;
         const float h = ctx.s (static_cast<float> (pixels.height)) * 0.5f;
         image->draw (*ctx.dl, { at.x - w, at.y - h }, { at.x + w, at.y + h },
                      { 0, 0, pixels.width, pixels.height });
+        return true;
     };
 
     ctx.dl->PushClipRect (min, max, true);
     const ImVec2 handle = vertical ? ImVec2 (mid.x, position) : ImVec2 (position, mid.y);
-    if (control.background != nullptr || control.handle != nullptr)
-    {
-        imageAt (control.background, mid);
-        imageAt (control.handle, handle);
-    }
-    else
+    if (! imageAt (control.background, mid))
     {
         const ImVec2 a = vertical ? ImVec2 (mid.x, begin + inset) : ImVec2 (begin + inset, mid.y);
         const ImVec2 b = vertical ? ImVec2 (mid.x, end - inset) : ImVec2 (end - inset, mid.y);
         ctx.dl->AddLine (a, b, IM_COL32 (8, 8, 12, 255), ctx.s (3.0f));
-        ctx.dl->AddCircleFilled (handle, ctx.s (4.0f), ctx.theme->knobFill);
     }
+    if (! imageAt (control.handle, handle))
+        ctx.dl->AddCircleFilled (handle, ctx.s (4.0f), ctx.theme->knobFill);
     ctx.dl->PopClipRect();
 }
 
@@ -390,7 +389,7 @@ void AriaSkin::draw (dw::Context& ctx, ImVec2 origin, const Hdcc& hdcc, float fi
                 const bool hovered = dw::hitArea (skin, "##command", control.min, control.max);
                 if (hovered && ImGui::IsItemDeactivated() && ImGui::IsMouseReleased (ImGuiMouseButton_Left)
                     && widget.command == "launch_url")
-                    dusk::desktop::openWebUrl (widget.data0);
+                    dusk::desktop::openHttpsUrl (widget.data0);
                 if (control.image != nullptr)
                 {
                     const auto& pixels = *control.image->pixels;
