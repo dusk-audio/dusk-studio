@@ -2956,7 +2956,12 @@ void MainComponent::openShortcuts()
 
 void MainComponent::switchToStage (AudioEngine::Stage s)
 {
-    if (engine.getStage() == s || (masteringView && masteringView->exporting())) return;
+    if (engine.getStage() == s) return;
+    if (masteringView && masteringView->exporting())
+    {
+        syncStageUi (engine.getStage());
+        return;
+    }
 
     // A stage swap under the notepad re-adds a fullscreen view above the dim
     // and leaves the native child hovering over a screen the user can't reach.

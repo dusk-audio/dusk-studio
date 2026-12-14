@@ -996,6 +996,12 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
     steps->push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (host.renderRunning(), "the export did not start");
+        ctx.expect (host.clickStage (GuiHost::Stage::Mixing), "the MIXING tab was unavailable");
+    } });
+    steps->push_back ({ 100, [&host, &ctx]
+    {
+        ctx.expect (host.stageViewMatches (GuiHost::Stage::Mastering), "a blocked stage change moved the selected tab");
+        ctx.expect (host.renderRunning(), "the stage click interrupted the export");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export");
     } });
     steps->push_back ({ 150, [&host, &ctx]
