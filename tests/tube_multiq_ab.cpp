@@ -9,6 +9,11 @@
 #include <cstdint>
 #include <vector>
 
+namespace
+{
+constexpr double kTubeRates[] { 22050.0, 32000.0, 44100.0, 48000.0, 88200.0, 96000.0 };
+}
+
 TEST_CASE ("MasterBus plays the Multi-Q 2 Tube core and its delay while bypassed", "[tube][ab]")
 {
     // In, out for long enough that its 20 ms fade completes and the core
@@ -27,7 +32,7 @@ TEST_CASE ("MasterBus plays the Multi-Q 2 Tube core and its delay while bypassed
         inR[static_cast<std::size_t> (i)] = 0.1f * std::cos (sample * 0.23f);
     }
 
-    for (const double rate : { 22050.0, 32000.0, 44100.0, 48000.0, 88200.0, 96000.0 })
+    for (const double rate : kTubeRates)
     {
         for (const int mode : { 0, 1, 2 })
         {
@@ -129,7 +134,7 @@ TEST_CASE ("The master EQ reports the delay it plays at every rate and factor", 
         sample = 0.1f * (static_cast<float> (state >> 8) / 8388608.0f - 1.0f);
     }
 
-    for (const double rate : { 44100.0, 48000.0, 96000.0 })
+    for (const double rate : kTubeRates)
     {
         for (const int factor : { 1, 2, 4 })
         {
