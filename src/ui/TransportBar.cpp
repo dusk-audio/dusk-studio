@@ -29,6 +29,14 @@ std::uint32_t lightPanelArgb()
     return 0;
 }
 
+constexpr std::uint32_t lightDiscArgb (float amount)
+{
+    const float scale = 1.0f / (1.0f + amount);
+    return 0xff000000u | (static_cast<std::uint32_t> (0xef * scale) << 16)
+                       | (static_cast<std::uint32_t> (0xf2 * scale) << 8)
+                       |  static_cast<std::uint32_t> (0xf3 * scale);
+}
+
 const juce::Colour kNoInputBackground { 0xff3a2020 };
 const juce::Colour kNoInputText       { 0xffe0a0a0 };
 // Options, not a Font: a Font caches its typeface once it has drawn, and a
@@ -65,9 +73,13 @@ void TransportIconButton::paintButton (juce::Graphics& g, bool isMouseOver,
     const auto bounds = getLocalBounds().toFloat().reduced (2.0f);
 
     const bool light = lightPanelArgb() != 0;
-    juce::Colour disc = active ? activeColour.darker (0.55f) : juce::Colour (light ? 0xffeff2f3 : 0xff262630);
-    if (isButtonDown) disc = light && ! active ? disc.darker (0.18f) : disc.brighter (0.10f);
-    else if (isMouseOver) disc = light && ! active ? disc.darker (0.08f) : disc.brighter (0.06f);
+    const auto inactive = light ? lightDiscArgb (isButtonDown ? 0.18f : isMouseOver ? 0.08f : 0.0f) : 0xff262630u;
+    juce::Colour disc = active ? activeColour.darker (0.55f) : juce::Colour (inactive);
+    if (active || ! light)
+    {
+        if (isButtonDown) disc = disc.brighter (0.10f);
+        else if (isMouseOver) disc = disc.brighter (0.06f);
+    }
 
     g.setColour (disc);
     g.fillEllipse (bounds);
