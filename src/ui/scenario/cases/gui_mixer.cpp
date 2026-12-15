@@ -676,14 +676,17 @@ std::optional<ScenarioResult> runSettingsAppearance (GuiHost& host, ScenarioCont
     const auto config = dusk::fs::appConfigDir() / "app-config.properties";
     const bool hadConfig = std::filesystem::exists (config);
     const auto configText = dusk::fs::loadFileAsString (config);
-    ctx.cleanup ([&host, original, originalTint, config, hadConfig, configText]
+    // The Settings view saves a pending picker edit in its destructor.
+    const auto restore = [original, originalTint, config, hadConfig, configText]
     {
-        host.closeAudioSettings();
         imgui::setLightTintRgb (originalTint);
-        host.setLightAppearance (original);
+        imgui::setLightAppearance (original);
         if (hadConfig) dusk::fs::writeStringToFile (config, configText);
         else { std::error_code error; std::filesystem::remove (config, error); }
-    });
+    };
+    ctx.cleanupOnceSettled ([&host] { return ! host.audioSettingsOpen(); }, kSettleBoundMs,
+                            "Settings stayed open during appearance cleanup");
+    ctx.cleanup ([&host, restore] { host.closeAudioSettings (restore); });
     host.setLightAppearance (false);
     imgui::setLightTintRgb (imgui::kDefaultLightTint);
     auto steps = std::make_shared<std::vector<Step>>();

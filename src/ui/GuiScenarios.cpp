@@ -2260,7 +2260,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #endif
         return true;
     }
-    void closeAudioSettings() override { owner.closeAudioSettings(); }
+    void closeAudioSettings (std::function<void()> afterClose) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (afterClose) owner.handOffAudioSettings (std::move (afterClose));
+        else owner.closeAudioSettings();
+       #else
+        if (afterClose) afterClose();
+       #endif
+    }
     bool audioSettingsOpen() const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
