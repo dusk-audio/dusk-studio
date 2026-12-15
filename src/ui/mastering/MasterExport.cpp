@@ -45,6 +45,14 @@ bool MasterExport::open (Session& session, AudioEngine& engine, const std::files
     panel->setShellKeys (imgui::PanelShellKeys::dialog);
     panel->setCoversPanels (0.82f);
     const auto guard = std::weak_ptr<char> (alive);
+    auto& bridge = panel->accessibility();
+    measureGeometry = callbacks.geometry;
+    callbacks.geometry = [&bridge, measure = std::move (callbacks.geometry)]
+    {
+        const auto geometry = measure();
+        bridge.setScaleFactor (geometry.scaleFactor);
+        return geometry;
+    };
     const auto bounds = callbacks.geometry();
     callbacks.closed = [this, guard] { if (! guard.expired()) windowLost(); };
     panel->setCallbacks (std::move (callbacks));
@@ -68,7 +76,6 @@ bool MasterExport::open (Session& session, AudioEngine& engine, const std::files
     auto content = std::make_unique<imgui::RenderProgressView> (std::move (services));
     view = content.get();
     panel->setView (std::move (content));
-    auto& bridge = panel->accessibility();
     bridge.setTitle ("Export master");
     bridge.setActionHandler ([this, guard] (const std::string& id, std::uint64_t, a11y::Action action,
                                             double, const std::string&)
@@ -77,7 +84,6 @@ bool MasterExport::open (Session& session, AudioEngine& engine, const std::files
         return view->accessibleAction (id, action);
     });
     if (! panel->open (parent, bounds)) return false;
-    bridge.setScaleFactor (bounds.scaleFactor);
 
     // Open the controls before the worker can touch the destination.
     listed = std::make_unique<HostedRender> (*this);
@@ -167,7 +173,9 @@ void MasterExport::publishAccessibility()
 {
     if (view == nullptr || ! panel->isShown()) return;
     view->liveStamp();
-    panel->accessibility().setTree (view->accessibleNodes(), 1);
+    auto& bridge = panel->accessibility();
+    bridge.setScaleFactor (measureGeometry().scaleFactor);
+    bridge.setTree (view->accessibleNodes(), 1);
 }
 
 bool MasterExport::clickForScenario (const std::string& label)

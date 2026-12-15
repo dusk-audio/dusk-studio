@@ -479,7 +479,7 @@ public:
 
     virtual bool openAudioSettings() = 0;
     virtual bool audioSettingsOpen() const = 0;
-    virtual void closeAudioSettings() = 0;
+    virtual void closeAudioSettings (std::function<void()> afterClose = {}) = 0;
     virtual bool clickAudioSettingsControl (const std::string& control) = 0;
     virtual bool inputAudioSettings (const std::string& input) = 0;
     virtual bool pointerAudioSettings (const std::string& control, float position, bool pressed) = 0;

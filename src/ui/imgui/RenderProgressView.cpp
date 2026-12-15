@@ -29,6 +29,11 @@ constexpr std::uint32_t kButtonText = 0xffd0d0d0;
 constexpr double kTooltipDelay = 0.6;
 constexpr const char* kCopyTip = "Copy the full path to the clipboard.";
 
+int progressPercent (float progress)
+{
+    return static_cast<int> (std::clamp (progress, 0.0f, 1.0f) * 100.0f);
+}
+
 ImU32 rgba (std::uint32_t c, float alpha = 1.0f)
 {
     const auto a = static_cast<int> (std::lround (static_cast<float> (c >> 24) * std::clamp (alpha, 0.0f, 1.0f)));
@@ -180,7 +185,7 @@ std::optional<std::uint64_t> RenderProgressView::liveStamp()
         .add (state.title).add (state.status).add (state.warning).add (state.finished).add (state.cancelling)
         .add (state.canCopyPath)
         .add (static_cast<int> (std::lround (std::clamp (state.progress, 0.0f, 1.0f) * laid.bar.w * scale)))
-        .add (static_cast<int> (std::floor (std::clamp (state.progress, 0.0f, 1.0f) * 100.0f)));
+        .add (progressPercent (state.progress));
     // A tooltip waits for a frame after its delay.
     if (! hoverTip.empty() && shownTooltip.empty())
         return std::nullopt;
@@ -261,7 +266,7 @@ void RenderProgressView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
     if (fraction > 0.0f)
         dl->AddRectFilled (barTl, { barTl.x + (barBr.x - barTl.x) * fraction, barBr.y }, rgba (kBarDone), ctx.s (3.0f));
     char percent[8];
-    std::snprintf (percent, sizeof percent, "%d%%", static_cast<int> (std::floor (fraction * 100.0f)));
+    std::snprintf (percent, sizeof percent, "%d%%", progressPercent (state.progress));
     dw::text (ctx, face (ctx.fonts->title), ctx.s (13.0f), { barTl.x, (barTl.y + barBr.y - ctx.s (13.0f)) * 0.5f },
               barBr.x - barTl.x, rgba (kBarText), percent);
 
@@ -344,7 +349,7 @@ std::vector<a11y::Node> RenderProgressView::accessibleNodes() const
     bar.value = static_cast<double> (std::clamp (state.progress, 0.0f, 1.0f));
     bar.maximum = 1.0;
     char percent[8];
-    std::snprintf (percent, sizeof percent, "%d%%", static_cast<int> (std::floor (bar.value * 100.0)));
+    std::snprintf (percent, sizeof percent, "%d%%", progressPercent (state.progress));
     bar.valueText = percent;
     bar.bounds = bounds (laid.bar);
     nodes.push_back (std::move (bar));

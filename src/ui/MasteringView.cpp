@@ -333,7 +333,13 @@ void MasteringView::openPage (const MasteringShell::Placement& placement)
     page->setKeepAtBottom (true);
 
     imgui::DuskPanelWindow::Callbacks callbacks;
-    callbacks.geometry = [this, pageRect] { return toWindowGeometry (geometryFor (pageRect()).bounds); };
+    auto& bridge = page->accessibility();
+    callbacks.geometry = [this, pageRect, &bridge]
+    {
+        const auto geometry = toWindowGeometry (geometryFor (pageRect()).bounds);
+        bridge.setScaleFactor (geometry.scaleFactor);
+        return geometry;
+    };
     callbacks.closed = [this, guard = std::weak_ptr<char> (alive)]
     {
         if (guard.expired()) return;
@@ -416,7 +422,6 @@ void MasteringView::openPage (const MasteringShell::Placement& placement)
     pageView = view.get();
     page->setView (std::move (view));
 
-    auto& bridge = page->accessibility();
     bridge.setTitle ("Mastering");
     const auto generation = ++pageGeneration;
     bridge.setActionHandler ([this, generation, guard = std::weak_ptr<char> (alive)]
@@ -467,9 +472,10 @@ void MasteringView::publishAccessibility()
     if (key == publishedTree)
         return;
     publishedTree = std::move (key);
-    auto& bridge = page->accessibility();
+    // A tree update can reach the bridge before the next geometry poll.
     const auto size = shell.size ? shell.size() : std::array<int, 2> {};
-    bridge.setScaleFactor (geometryFor (ms::Rect { 0, 0, size[0], size[1] }).bounds.scaleFactor);
+    auto& bridge = page->accessibility();
+    bridge.setScaleFactor (geometryFor ({ 0, 0, size[0], size[1] }).bounds.scaleFactor);
     bridge.setTree (std::move (nodes), pageGeneration);
    #endif
 }

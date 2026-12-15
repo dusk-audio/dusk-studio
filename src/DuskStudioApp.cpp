@@ -3179,6 +3179,7 @@ void DuskStudioApp::initialise (const juce::String& commandLine)
 
    #if DUSKSTUDIO_HAS_NATIVE_UI
     // The saved Appearance, before the first native panel draws.
+    imgui::setLightTintRgb (appconfig::getLightTintRgb (imgui::kDefaultLightTint));
     imgui::setLightAppearance (appconfig::getAppearance() == appconfig::Appearance::light);
    #endif
 

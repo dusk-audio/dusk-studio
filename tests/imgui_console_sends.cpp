@@ -786,12 +786,25 @@ TEST_CASE ("Console helpers shared with a dark panel keep its colours while the 
     struct RestoreAppearance
     {
         bool was = imgui::lightAppearance();
-        ~RestoreAppearance() { imgui::setLightAppearance (was); }
+        unsigned int tint = imgui::lightTintRgb();
+        ~RestoreAppearance()
+        {
+            imgui::setLightTintRgb (tint);
+            imgui::setLightAppearance (was);
+        }
     } restore;
     const auto& dark = imgui::consolePalette (false).widgets;
     const auto& light = imgui::consolePalette (true).widgets;
     CHECK_FALSE (imgui::isLightTheme (dark));
     CHECK (imgui::isLightTheme (light));
+    const auto darkFill = dark.panelFill;
+    imgui::setLightTintRgb (0xddeeff);
+    CHECK (light.panelFill == IM_COL32 (0xdd, 0xee, 0xff, 255));
+    CHECK (light.background != light.panelFill);
+    imgui::setLightTintRgb (0);
+    CHECK (light.panelFill == IM_COL32 (170, 170, 170, 255));
+    CHECK (light.knobTick == IM_COL32_BLACK);
+    CHECK (dark.panelFill == darkFill);
 
     imgui::setLightAppearance (false);
     std::vector<ImU32> darkCaptions;

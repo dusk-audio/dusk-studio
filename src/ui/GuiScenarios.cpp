@@ -2260,7 +2260,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #endif
         return true;
     }
-    void closeAudioSettings() override { owner.closeAudioSettings(); }
+    void closeAudioSettings (std::function<void()> afterClose) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (afterClose) owner.handOffAudioSettings (std::move (afterClose));
+        else owner.closeAudioSettings();
+       #else
+        if (afterClose) afterClose();
+       #endif
+    }
     bool audioSettingsOpen() const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -4732,6 +4740,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 lines.push_back ("tape selects " + std::to_string (picked.size()) + " tracks");
             if (owner.tapeStrip->nameEditorOpenForScenario())
                 lines.push_back ("tape name editor open");
+            if (tapeRegionDragActive())
+                lines.push_back ("tape region drag still held");
             if (owner.tapeStrip->trackMovePressedForScenario())
                 lines.push_back ("tape name press or drag still held");
         }
@@ -5031,7 +5041,12 @@ std::vector<std::string> guiLaunchStateDiff (GuiHost& host) { return host.launch
 void guiResetForScenario (GuiHost& host) { host.resetForScenario(); }
 std::vector<std::string> guiNativePanelsClosing (GuiHost& host) { return host.nativePanelsClosing(); }
 std::vector<std::string> guiNativePanelsBehind (GuiHost& host) { return host.nativePanelsBehind(); }
-bool guiDimPressSettling (GuiHost&) { return DimOverlay::pressJustTaken(); }
+const char* guiPendingDim (GuiHost& host)
+{
+    // A closed menu can leave the console dimmed until its controller's next tick.
+    if (host.consoleCover() > 0.0f) return "console cover";
+    return DimOverlay::pressJustTaken() ? "dim press" : nullptr;
+}
 void guiPublishAsAutosave (GuiHost& host) { host.publishAsAutosave(); }
 } // namespace scenario
 

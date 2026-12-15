@@ -289,6 +289,83 @@ TEST_CASE ("Strip layout: a channel strip lays out where the JUCE strip did", "[
     CHECK (firstPreview > 0);
 }
 
+TEST_CASE ("Channel EQ groups each band below the filters in gain, frequency and Q or shape order",
+           "[console][layout][eq]")
+{
+    for (const int width : { 110, 123, 161, 188 })
+        for (const int selected : { -1, 0, 1, 2, 3 })
+        {
+            CAPTURE (width, selected);
+            ChannelLayoutInput in;
+            in.width = width;
+            in.height = 871;
+            in.compact = selected >= 0;
+            in.compactEqBand = std::max (selected, 0);
+            in.eqGraphShown = true;
+            const auto l = layoutChannel (in);
+            REQUIRE_FALSE (l.eqFilterArea.isEmpty());
+            REQUIRE (l.eqFilterArea.bottom() <= l.eqBandArea.y);
+            CHECK_FALSE (l.eqGraph.isEmpty());
+            CHECK (l.eqGraph.bottom() <= l.eqFilterArea.y);
+            CHECK (l.fader.h >= 90);
+            CHECK (l.busAssign.back().bottom() <= l.autoMode.y);
+            int edge = l.eqBandArea.x;
+            for (const auto& caption : l.eqLegend)
+            {
+                CHECK_FALSE (caption.isEmpty());
+                CHECK (holds (l.eqBandArea, caption));
+                CHECK (caption.x >= edge);
+                CHECK (caption.y == l.eqLegend[0].y);
+                edge = caption.right();
+            }
+            int top = l.eqLegend[0].bottom();
+            for (std::size_t b = 0; b < 4; ++b)
+            {
+                CAPTURE (b);
+                const auto& label = l.eqBandLabel[b];
+                CHECK_FALSE (label.isEmpty());
+                CHECK (holds (l.eqBandArea, label));
+                if (in.compact)
+                {
+                    CHECK (label.bottom() <= l.eqLegend[0].y);
+                    if (b > 0) CHECK (label.right() <= l.eqBandLabel[b - 1].x);
+                }
+                if (in.compact && b != static_cast<std::size_t> (selected))
+                {
+                    CHECK (l.eqGain[b].isEmpty());
+                    CHECK (l.eqFreq[b].isEmpty());
+                    CHECK (l.eqQ[b].isEmpty());
+                    CHECK (l.eqShape[b].isEmpty());
+                    continue;
+                }
+                const auto& gain = l.eqGain[b];
+                CHECK (gain.y >= top);
+                if (! in.compact)
+                {
+                    CHECK (label.y == gain.y);
+                    CHECK (label.h == gain.h);
+                    CHECK (label.right() <= gain.x);
+                }
+                const bool mid = b == 1 || b == 2;
+                CHECK ((mid ? l.eqShape : l.eqQ)[b].isEmpty());
+                const Rect cells[] { gain, l.eqFreq[b], (mid ? l.eqQ : l.eqShape)[b] };
+                int left = l.eqBandArea.x;
+                for (std::size_t i = 0; i < 3; ++i)
+                {
+                    const auto& cell = cells[i];
+                    CHECK (holds (l.eqBandArea, cell));
+                    CHECK (cell.x >= left);
+                    CHECK (cell.y == gain.y);
+                    CHECK (cell.h == gain.h);
+                    CHECK (cell.centreX() == l.eqLegend[i].centreX());
+                    CHECK (std::min (cell.w, cell.h - kEqReadoutHeight) >= 28);
+                    left = cell.right();
+                }
+                top = gain.bottom();
+            }
+        }
+}
+
 TEST_CASE ("Strip layout: a bus strip lays out where the JUCE strip did", "[console][layout]")
 {
     REQUIRE (kBusGolden.size() >= 6);

@@ -65,6 +65,9 @@ const ConsolePalette& consolePalette();
 const ConsolePalette& consolePalette (bool light);
 bool lightAppearance() noexcept;
 void setLightAppearance (bool light) noexcept;
+inline constexpr unsigned int kDefaultLightTint = 0xc9cfd1;
+unsigned int lightTintRgb() noexcept;
+void setLightTintRgb (unsigned int rgb) noexcept;
 // Whether a panel draws with the Light palette. A panel that does not follow the
 // Appearance setting stays dark while the console is Light, so a helper shared
 // with one asks the theme it draws with, not lightAppearance().

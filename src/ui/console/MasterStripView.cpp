@@ -280,11 +280,13 @@ void MasterStripView::draw (ConsoleFrame& frame, const Rect& area)
 void MasterStripView::drawBody (MasterContext& master)
 {
     auto& ctx = master.ctx();
-    const Rect card = Rect { 0, 0, master.area.w, master.area.h }.reduced (4);
+    const Rect card = Rect { 0, 0, master.area.w, master.area.h }.reduced (2, 4);
     const auto tl = master.topLeft (card), br = master.bottomRight (card);
     ctx.dl->AddRectFilled (tl, br, imgui::consolePalette().stripFill, ctx.s (5.0f));
     ctx.dl->AddRectFilled (tl, { br.x, tl.y + ctx.s (4.0f) }, kMasterGold, ctx.s (2.0f));
-    insetOutline (ctx, tl, br, 0.0f, dw::withAlpha (kMasterGold, 0.55f), 5.0f, 2.0f);
+    const auto rim = imgui::lightAppearance() ? dw::lerpColour (kMasterGold, imgui::consolePalette().moduleInk, 0.52f)
+                                               : dw::withAlpha (kMasterGold, 0.55f);
+    insetOutline (ctx, tl, br, 0.0f, rim, 5.0f, 2.0f);
 
     const auto& r = master.layout.name;
     const auto ntl = master.topLeft (r), nbr = master.bottomRight (r);

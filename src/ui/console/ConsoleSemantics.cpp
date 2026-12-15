@@ -284,6 +284,29 @@ void channelEq (Builder& b, const Session& session, const std::string& p, const 
     type ("eType", "E-Type EQ", ChannelStripParams::EqMode::EType);
     type ("gType", "G-Type EQ", ChannelStripParams::EqMode::GType);
 
+    const auto filter = [&] (bool high)
+    {
+        const char* side = high ? "low-pass" : "high-pass";
+        const std::string id = p + (high ? ".eq.lpf" : ".eq.hpf");
+        const bool enabled = (high ? strip.lpfEnabled : strip.hpfEnabled).load (kRelaxed);
+        const float freq = (high ? strip.lpfFreq : strip.hpfFreq).load (kRelaxed);
+        const double lo = high ? ChannelStripParams::kLpfMinHz : ChannelStripParams::kHpfMinHz;
+        const double hi = high ? ChannelStripParams::kLpfMaxHz : ChannelStripParams::kHpfMaxHz;
+        auto binding = parameterBinding ({ high ? Kind::lpfFreq : Kind::hpfFreq, track }, Codec::filter);
+        binding.offValue = high ? ChannelStripParams::kLpfOffHz : ChannelStripParams::kHpfOffHz;
+        // The knob rests on its end stop for a filter a converted session holds past it.
+        const double knob = std::clamp ((double) freq, lo, hi);
+        b.switchNode (id + ".enabled", p + ".eq", tn + " " + side + " filter enable",
+                      high ? "Enable low-pass filter" : "Enable high-pass filter",
+                      switchBinding ({ high ? Kind::lpfEnabled : Kind::hpfEnabled, track }), enabled);
+        b.slider (id, p + ".eq", tn + " " + side + " filter frequency",
+                  high ? "Channel low-pass filter cutoff, in hertz; OFF when fully up."
+                       : "Channel high-pass filter cutoff, in hertz; OFF when fully down.",
+                  binding, knob, lo, hi, 1.0, vt::filter (enabled, knob, freq, lo, hi));
+    };
+    filter (false);
+    filter (true);
+
     for (int band = 0; band < 4; ++band)
     {
         const std::string name = kBandNames[band];
@@ -312,29 +335,6 @@ void channelEq (Builder& b, const Session& session, const std::string& p, const 
                           switchBinding ({ Kind::eqBandBell, track, band }), bell, bell ? "Bell" : "Shelf");
         }
     }
-
-    const auto filter = [&] (bool high)
-    {
-        const char* side = high ? "low-pass" : "high-pass";
-        const std::string id = p + (high ? ".eq.lpf" : ".eq.hpf");
-        const bool enabled = (high ? strip.lpfEnabled : strip.hpfEnabled).load (kRelaxed);
-        const float freq = (high ? strip.lpfFreq : strip.hpfFreq).load (kRelaxed);
-        const double lo = high ? ChannelStripParams::kLpfMinHz : ChannelStripParams::kHpfMinHz;
-        const double hi = high ? ChannelStripParams::kLpfMaxHz : ChannelStripParams::kHpfMaxHz;
-        auto binding = parameterBinding ({ high ? Kind::lpfFreq : Kind::hpfFreq, track }, Codec::filter);
-        binding.offValue = high ? ChannelStripParams::kLpfOffHz : ChannelStripParams::kHpfOffHz;
-        // The knob rests on its end stop for a filter a converted session holds past it.
-        const double knob = std::clamp ((double) freq, lo, hi);
-        b.slider (id, p + ".eq", tn + " " + side + " filter frequency",
-                  high ? "Channel low-pass filter cutoff, in hertz; OFF when fully up."
-                       : "Channel high-pass filter cutoff, in hertz; OFF when fully down.",
-                  binding, knob, lo, hi, 1.0, vt::filter (enabled, knob, freq, lo, hi));
-        b.switchNode (id + ".enabled", p + ".eq", tn + " " + side + " filter enable",
-                      high ? "Enable low-pass filter" : "Enable high-pass filter",
-                      switchBinding ({ high ? Kind::lpfEnabled : Kind::hpfEnabled, track }), enabled);
-    };
-    filter (false);
-    filter (true);
 }
 
 void compKey (Builder& b, const std::string& strip, const std::string& name, int source, bool listen)

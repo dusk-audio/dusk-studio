@@ -277,12 +277,16 @@ void BusStripView::draw (ConsoleFrame& frame, const Rect& area)
 void BusStripView::drawBody (BusContext& bus)
 {
     auto& ctx = bus.ctx();
-    const Rect card = Rect { 0, 0, bus.area.w, bus.area.h }.reduced (4);
+    const Rect card = Rect { 0, 0, bus.area.w, bus.area.h }.reduced (2, 4);
     const auto tl = bus.topLeft (card), br = bus.bottomRight (card);
     const auto colour = bus.frame.session.bus (index).colour;
-    ctx.dl->AddRectFilled (tl, br, imgui::consolePalette().stripFill, ctx.s (5.0f));
-    ctx.dl->AddRectFilled (tl, { br.x, tl.y + ctx.s (4.0f) }, fromArgb (colour, 0.85f), ctx.s (2.0f));
-    insetOutline (ctx, tl, br, 0.0f, fromArgb (colour, 0.45f), 5.0f, 1.5f);
+    const auto& palette = imgui::consolePalette();
+    const bool light = imgui::lightAppearance();
+    const auto rim = light ? dw::lerpColour (fromArgb (colour), palette.moduleInk, 0.52f) : fromArgb (colour, 0.45f);
+    const auto fill = light ? dw::lerpColour (palette.stripFill, IM_COL32_WHITE, 0.18f) : palette.stripFill;
+    ctx.dl->AddRectFilled (tl, br, fill, ctx.s (5.0f));
+    ctx.dl->AddRectFilled (tl, { br.x, tl.y + ctx.s (4.0f) }, fromArgb (colour, light ? 1.0f : 0.85f), ctx.s (2.0f));
+    insetOutline (ctx, tl, br, 0.0f, rim, 5.0f, light ? 2.0f : 1.5f);
 }
 
 void BusStripView::drawName (BusContext& bus)

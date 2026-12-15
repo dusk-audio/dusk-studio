@@ -1798,8 +1798,8 @@ const ScenarioRegistrar punchMenu { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runPunchMenu (host, ctx); }
 } };
 
-// How much brighter a lit transport toggle paints than an unlit one, on average.
-constexpr double kToggleOnLift = 40.0;
+// The active blue is brighter than graphite and darker than the light button face.
+constexpr double kToggleContrast = 40.0;
 
 // The page buttons and the timeline toolbar share the transport row with MIDI Merge,
 // centred under the stage tabs and pushed left toward the toggle when the window is
@@ -1864,7 +1864,8 @@ std::optional<ScenarioResult> runMidiMergeTransportLayout (GuiHost& host, Scenar
         std::snprintf (text, sizeof text, "off paints #%06x and on #%06x", (unsigned) (*off & 0xffffff),
                        (unsigned) (on & 0xffffff));
         ctx.expect (*off != 0 && on != 0, std::string ("the toggle painted nothing: ") + text);
-        ctx.expect (brightness (on) - brightness (*off) >= kToggleOnLift,
+        const double change = brightness (on) - brightness (*off);
+        ctx.expect ((host.lightAppearance() ? -change : change) >= kToggleContrast,
                     std::string ("MIDI Merge on does not stand out from off: ") + text);
         ctx.expect (host.clickMidiMerge(), "the transport MIDI Merge toggle did not take a second click");
     }, lit (true), "the transport toggle did not turn on" });

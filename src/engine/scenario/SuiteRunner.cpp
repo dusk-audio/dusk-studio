@@ -378,12 +378,16 @@ void SuiteRunner::awaitPanelsClosed (std::chrono::steady_clock::time_point deadl
     // press on a dim for a moment after it, which the console takes for the same
     // press.
     const auto closing = guiNativePanelsClosing (*guiHost);
-    const bool settling = ! closing.empty() || guiDimPressSettling (*guiHost);
+    const auto* pendingDim = guiPendingDim (*guiHost);
+    const bool settling = ! closing.empty() || pendingDim != nullptr;
     if (! settling || std::chrono::steady_clock::now() >= deadline)
     {
         for (const auto& tag : closing)
             std::fprintf (stdout, "[DIRTY] %s: the %s panel was still closing after %d ms\n",
                           attribution.c_str(), tag.c_str(), kPanelCloseMs);
+        if (pendingDim != nullptr)
+            std::fprintf (stdout, "[DIRTY] %s: the %s was still active after %d ms\n",
+                          attribution.c_str(), pendingDim, kPanelCloseMs);
         std::fflush (stdout);
         awaitPanelsDrawn (std::chrono::steady_clock::now() + std::chrono::milliseconds (kPanelDrawMs),
                           std::move (attribution), std::move (next));

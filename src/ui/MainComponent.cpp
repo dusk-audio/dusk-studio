@@ -829,17 +829,33 @@ MainComponent::MainComponent()
     // SNAP / zoom-out / zoom-in / fit cluster. Pulled out of TapeStrip
     // to free the ruler band; placed in the header row between the
     // rightmost bank button and the tuner button (transport bar).
-    auto styleHdrPill = [] (juce::TextButton& b)
+    for (juce::TextButton* button : { &hdrZoomOutBtn, &hdrZoomInBtn, &hdrZoomFitBtn, &hdrSnapBtn, &hdrSnapResBtn, &hdrChaseBtn })
+        button->setMouseClickGrabsKeyboardFocus (false);
+    transportBar->onAppearanceChange = [this]
     {
-        b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff262630));
-        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3f5870));
-        b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xffd0d0d4));
-        b.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
-        b.setMouseClickGrabsKeyboardFocus (false);
+        const bool light = transportBar->usesLightColours();
+        const auto styleHdrPill = [light] (juce::TextButton& b, std::uint32_t on = 0xff3f5870)
+        {
+            b.setColour (juce::TextButton::buttonColourId, juce::Colour (light ? 0xffe9edef : 0xff262630));
+            b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (on));
+            b.setColour (juce::TextButton::textColourOffId, juce::Colour (light ? 0xff20282d : 0xffd0d0d4));
+            b.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        };
+        styleHdrPill (hdrZoomOutBtn);
+        styleHdrPill (hdrZoomInBtn);
+        styleHdrPill (hdrZoomFitBtn);
+        styleHdrPill (hdrSnapBtn);
+        styleHdrPill (hdrSnapResBtn);
+        styleHdrPill (hdrChaseBtn, 0xff406030);
+        for (const std::unique_ptr<juce::TextButton>& btn : bankButtons)
+        {
+            btn->setColour (juce::TextButton::buttonColourId, juce::Colour (light ? 0xffe9edef : 0xff202024));
+            btn->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd0a060));
+            btn->setColour (juce::TextButton::textColourOffId, light ? juce::Colour (0xff20282d) : juce::Colours::lightgrey);
+            btn->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff121214));
+        }
     };
-    styleHdrPill (hdrZoomOutBtn);
-    styleHdrPill (hdrZoomInBtn);
-    styleHdrPill (hdrZoomFitBtn);
+    transportBar->onAppearanceChange();
     hdrZoomOutBtn.setTooltip ("Zoom out (-)");
     hdrZoomInBtn .setTooltip ("Zoom in (=)");
     hdrZoomFitBtn.setTooltip ("Zoom to fit (0)");
@@ -861,8 +877,6 @@ MainComponent::MainComponent()
 
     // Grid snap toggle + resolution. Gates every tape-strip region / marker /
     // loop / tempo drag (SnapHelpers no-op when session.snapToGrid is false).
-    styleHdrPill (hdrSnapBtn);
-    styleHdrPill (hdrSnapResBtn);
     hdrSnapBtn.setClickingTogglesState (true);
     hdrSnapBtn.setTooltip ("Snap region edits, markers, loop / punch and tempo points to the grid");
     hdrSnapBtn.onClick = [this]
@@ -878,11 +892,6 @@ MainComponent::MainComponent()
 
     // Chase toggle - green when on, matching the audio / MIDI editors.
     hdrChaseBtn.setClickingTogglesState (true);
-    hdrChaseBtn.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff262630));
-    hdrChaseBtn.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff406030));
-    hdrChaseBtn.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xffd0d0d4));
-    hdrChaseBtn.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
-    hdrChaseBtn.setMouseClickGrabsKeyboardFocus (false);
     hdrChaseBtn.setToggleState (appconfig::getFollowPlayheadDefault(), juce::dontSendNotification);
     hdrChaseBtn.setTooltip ("Scroll the timeline to follow the playhead during playback");
     hdrChaseBtn.onClick = [this]
@@ -2136,16 +2145,13 @@ void MainComponent::syncBankButtons (int desiredCount)
     while ((int) bankButtons.size() > desiredCount)
         bankButtons.pop_back();
 
+    if ((int) bankButtons.size() == desiredCount) return;
     while ((int) bankButtons.size() < desiredCount)
     {
         const int idx = (int) bankButtons.size();
         auto btn = std::make_unique<juce::TextButton>();
         btn->setClickingTogglesState (true);
         btn->setRadioGroupId (1002);
-        btn->setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff202024));
-        btn->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd0a060));
-        btn->setColour (juce::TextButton::textColourOffId,  juce::Colours::lightgrey);
-        btn->setColour (juce::TextButton::textColourOnId,   juce::Colour (0xff121214));
         btn->onClick = [this, idx]
         {
             if (consoleView != nullptr) consoleView->setBank (idx);
@@ -2156,6 +2162,8 @@ void MainComponent::syncBankButtons (int desiredCount)
         addAndMakeVisible (btn.get());
         bankButtons.push_back (std::move (btn));
     }
+    if (transportBar != nullptr && transportBar->onAppearanceChange)
+        transportBar->onAppearanceChange();
 }
 
 void MainComponent::maybeStartStartupPluginScan()

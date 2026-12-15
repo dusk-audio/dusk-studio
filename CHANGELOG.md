@@ -5,13 +5,14 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - 2026-12-09
+## [0.18.0] - 2026-12-14
 
 ### Added
 
-- **Appearance.** Choose **Dark** or **Light** in Settings. The console and
-  Settings switch immediately. Light uses a grey background with dark
-  text, and the choice carries across restarts on this machine.
+- **Appearance.** Choose **Dark** or **Light** in Settings. In Light mode,
+  use the colour picker or enter a hex value to preview the background
+  on the console, transport bar and Settings. **Reset colour** restores
+  the soft blue-grey. The theme and colour carry across restarts.
 - **Channel noise gate.** Each channel has a **GATE** module between the
   insert and EQ. The horizontal threshold fader shows the input level in
   green while engaged, with separate **ATK** and **REL** knobs. A bypassed
@@ -116,7 +117,8 @@ canonical source.
 - **Channel and master EQ.** Channel strips offer the Clean EQ type and
   open the corresponding Multi-Q 2 editor, which switches between **CLEAN**
   and **BRIT** with the two buttons at its top left. The master program EQ uses
-  Multi-Q 2's Tube core and opens its Tube editor. With **Effect
+  Multi-Q 2's Tube core and opens its Tube editor. The Tube editor's curve
+  follows the EQ's response at the session sample rate. With **Effect
   Oversampling** at 1x or 2x it delays the master by 69 samples at 44.1 and
   48 kHz, engaged or bypassed.
 - **File > New from template starts a new session.** It asks to save
@@ -295,20 +297,22 @@ canonical source.
   in Multi-Comp 2's editor **AUTO MAKEUP** lights green and **BYPASS** red.
   **IN** and **PRINT** light that green, where they lit cyan and gold;
   **ARM** keeps record red. Off, the three
-  read the same grey, where **ARM**'s red label looked armed. The EQ's **E**
-  / **G** chip, a choice and not a switch, loses its brown fill. An insert's
+  read the same grey, where **ARM**'s red label looked armed. A green dot
+  and underline mark the selected EQ type below the header. An insert's
   light stays dark on a hardware insert patched to no channel, where it lit
   as if the insert were in. The EQ, COMP and TAPE headers lose the outlined
   pill they drew inside their section's own box. At the eight-strip width
   the Opto and VCA controls sit in the middle of the compressor section,
   where they sat at its top.
-- **The channel EQ panel.** Its bands read **LF**, **LM**, **HM** and **HF**
-  in red, amber, green and cyan, with larger readouts. The response graph
-  starts hidden on every track. Where the strip has room, the curve button
-  in the EQ header shows it.
-- **Console finish.** Channel, bus and master sections share a graphite
-  background. EQ, COMP and AUX names centre where they fit. Channel
-  compressors have an Opto, FET and VCA dropdown beside **COMP**, and the
+- **The channel EQ panel.** The pass filters sit above four rows of
+  colour-coded knobs, from **HF** through **HM** and **LM** to **LF**.
+  Compact strips show one band at a time. With the timeline closed, the
+  graph starts hidden. Use the curve button to show it where space allows.
+  Opening the timeline shows a graph preview when it fits.
+- **Console finish.** The buses and master sit closer together. Light
+  mode gives them darker outlines. EQ, COMP and AUX names centre where
+  they fit. Channel compressors have an Opto, FET and VCA dropdown beside
+  **COMP**, and the
   full and compact faces show gain reduction on a row of lamps that fall
   back as the compressor releases. Compact strip buttons have matching
   corners and the insert lines up with the other module rows.

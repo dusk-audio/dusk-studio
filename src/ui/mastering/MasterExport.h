@@ -42,6 +42,7 @@ private:
     std::unique_ptr<BounceEngine> worker;
     std::unique_ptr<HostedRender> listed;
     std::unique_ptr<Window> panel;
+    std::function<Window::Geometry()> measureGeometry;
     imgui::RenderProgressView* view = nullptr;
     imgui::RenderProgressState state;
     std::string path;

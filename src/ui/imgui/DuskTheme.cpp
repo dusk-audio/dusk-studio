@@ -1,5 +1,6 @@
 #include "DuskTheme.h"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace duskstudio::imgui
@@ -7,6 +8,7 @@ namespace duskstudio::imgui
 namespace
 {
 bool useLightAppearance = false;
+unsigned int lightTint = kDefaultLightTint;
 
 constexpr unsigned int argb (std::uint32_t value)
 {
@@ -133,13 +135,17 @@ ConsolePalette buildPalette()
 ConsolePalette buildLightPalette()
 {
     ConsolePalette p = buildPalette();
-    p.stripFill    = argb (0xffb1b1b1);
-    p.consoleBack  = p.stripFill;
+    // Preserve light selections exactly. Mix darker tints towards white to keep
+    // the black graduations and muted labels legible.
+    const auto lowest = std::min ({ lightTint >> 16, (lightTint >> 8) & 255u, lightTint & 255u });
+    const float lift = lowest < 170 ? float (170 - lowest) / float (255 - lowest) : 0.0f;
+    p.stripFill    = DuskWidgets::lerpColour (argb (0xff000000u | lightTint), IM_COL32_WHITE, lift);
+    p.moduleInk    = argb (0xff141517);
+    p.consoleBack  = DuskWidgets::lerpColour (p.stripFill, p.moduleInk, 0.25f);
     p.stripBorder  = argb (0xff6a6a6d);
     p.focusRing    = argb (0xff66420f);
     p.moduleRim    = argb (0xff545658);
     p.moduleRule   = argb (0xff616467);
-    p.moduleInk    = argb (0xff141517);
     p.moduleDimInk = argb (0xff373b3d);
     p.eqAccent     = argb (0xff1b472a);
     p.compGold     = argb (0xff5e3818);
@@ -156,12 +162,13 @@ ConsolePalette buildLightPalette()
     w.panelFill    = p.stripFill;
     w.panelBorder  = p.stripBorder;
     w.background   = p.consoleBack;
+    w.knobTick     = IM_COL32_BLACK;
     w.textDim      = p.moduleDimInk;
     w.textValue    = p.moduleInk;
     w.textBright   = argb (0xff101113);
     w.textBypassed = argb (0xff404346);
-    w.buttonOff    = argb (0xffc8c8c9);
-    w.buttonPanel  = argb (0xffc6c6c7);
+    w.buttonOff    = DuskWidgets::lerpColour (p.stripFill, IM_COL32_WHITE, 0.36f);
+    w.buttonPanel  = w.buttonOff;
     w.pillFill     = w.buttonOff;
     w.pillBorder   = p.moduleRim;
     w.pillDivider  = p.moduleRule;
@@ -169,9 +176,15 @@ ConsolePalette buildLightPalette()
     w.ledOff       = argb (0xff535955);
     w.trackBorder  = p.stripBorder;
     w.tickLabel    = p.moduleInk;
-    w.fieldFill    = argb (0xffd4d4d4);
+    w.fieldFill    = DuskWidgets::lerpColour (p.stripFill, IM_COL32_WHITE, 0.56f);
     w.fieldText    = w.textBright;
     return p;
+}
+
+ConsolePalette& lightPalette()
+{
+    static ConsolePalette bright = buildLightPalette();
+    return bright;
 }
 } // namespace
 
@@ -183,12 +196,18 @@ const ConsolePalette& consolePalette()
 const ConsolePalette& consolePalette (bool light)
 {
     static const ConsolePalette dark = buildPalette();
-    static const ConsolePalette bright = buildLightPalette();
-    return light ? bright : dark;
+    return light ? lightPalette() : dark;
 }
 
 bool lightAppearance() noexcept { return useLightAppearance; }
 void setLightAppearance (bool light) noexcept { useLightAppearance = light; }
+unsigned int lightTintRgb() noexcept { return lightTint; }
+
+void setLightTintRgb (unsigned int rgb) noexcept
+{
+    lightTint = rgb & 0xffffffu;
+    lightPalette() = buildLightPalette();
+}
 
 bool isLightTheme (const DuskWidgets::Theme& theme) noexcept
 {

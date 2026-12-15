@@ -1676,10 +1676,14 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
     track.frozen.store (false);
     const auto view = host.tapeView();
     const bool timeline = host.setTimelineShown (true);
-    ctx.cleanup ([&host, &engine, &session, &track, original = track.regions, view, timeline,
+    auto point = std::make_shared<std::vector<int>>();
+    ctx.cleanup ([&host, &engine, &session, &track, original = track.regions, view, timeline, point,
                   snap = session.snapToGrid, playhead = engine.getTransport().getPlayhead(),
                   clipboard = engine.getRegionClipboard()]
     {
+        // A timeout between steps must release the pointer while its fixture still exists.
+        if (point->size() == 2)
+            host.tapeRegionPointer ((*point)[0] + 24, (*point)[1], false);
         track.regions = original;
         session.snapToGrid = snap;
         engine.getRegionClipboard() = clipboard;
@@ -1715,11 +1719,11 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
     {
         steps->push_back ({ 300, [&host, &ctx]
         {
-            const auto point = host.tapeRegionPoint (0, 0, "trim-start");
-            if (! ctx.expect (point.size() == 2, "short trim point unavailable")) return;
-            host.tapeRegionPointer (point[0], point[1], true);
-            host.tapeRegionPointer (point[0] + 1, point[1], true);
-            host.tapeRegionPointer (point[0] + 1, point[1], false);
+            const auto trim = host.tapeRegionPoint (0, 0, "trim-start");
+            if (! ctx.expect (trim.size() == 2, "short trim point unavailable")) return;
+            host.tapeRegionPointer (trim[0], trim[1], true);
+            host.tapeRegionPointer (trim[0] + 1, trim[1], true);
+            host.tapeRegionPointer (trim[0] + 1, trim[1], false);
         } });
         steps->push_back ({ 150, [&ctx, &session, &track]
         {
@@ -1755,7 +1759,6 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
         }};
         for (const auto& key : keys)
         {
-            auto point = std::make_shared<std::vector<int>>();
             auto preview = std::make_shared<std::vector<AudioRegion>>();
             const std::string name = key.first;
             steps->push_back ({ 150, [&engine, &track, first, second, rate]
@@ -1793,6 +1796,7 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
                 if (point->size() != 2) return;
                 host.tapeRegionPointer ((*point)[0] + 48, (*point)[1], true);
                 host.tapeRegionPointer ((*point)[0] + 48, (*point)[1], false);
+                point->clear();
             } });
             steps->push_back ({ 150, [&ctx, &engine, &track, sameRegion, first, second, name]
             {
@@ -1820,7 +1824,6 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
             ctx.expect (host.pressPeerKey ("delete", 0), "delete key was not handled");
             ctx.expect (track.regions.size() == 1, "delete did not remove first region");
         } });
-        auto point = std::make_shared<std::vector<int>>();
         steps->push_back ({ 700, [&host, &ctx, &track, point, second]
         {
             *point = host.tapeRegionPoint (0, 0, "body");
@@ -1840,6 +1843,7 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
             if (point->size() != 2) return;
             host.tapeRegionPointer ((*point)[0] + 48, (*point)[1], true);
             host.tapeRegionPointer ((*point)[0] + 48, (*point)[1], false);
+            point->clear();
         } });
         steps->push_back ({ 150, [&ctx, &engine, &track, first, second]
         {

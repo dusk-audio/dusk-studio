@@ -363,6 +363,7 @@ std::optional<ScenarioResult> runNativeConsoleDimDismissThenClick (GuiHost& host
     if (host.panelShown ("console") != 1 || host.consoleControlPoint ("bus.0.comp.ratio").empty())
         return ScenarioResult::skip ("requires the console on screen with bus 1's ratio keys drawn");
 
+    ctx.expect (host.consoleCover() <= 0.0f, "the previous case left the console dimmed at the first click");
     auto& bus = ctx.session().bus (0).strip;
     keepComp (ctx, bus.comp, bus.compEnabled);
     bus.comp.set (CompParamId::BusRatio, 0.0f);

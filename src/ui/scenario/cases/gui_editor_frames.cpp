@@ -418,7 +418,7 @@ const ScenarioRegistrar delayEditor { Scenario {
 } };
 
 const ScenarioRegistrar tapeUnitEditor { Scenario {
-    "gui.idle_tape_machine_editor_draws_on_demand", { "gui", "strip", "builtin", "panel" }, Needs::Engine | Needs::Gui,
+    "gui.idle_tape_machine_editor_draws_on_demand", { "gui", "strip", "builtin", "panel", "renderer-budget" }, Needs::Engine | Needs::Gui,
     {}, {}, 90000, [] (GuiHost& host, ScenarioContext& ctx)
     { return runBuiltinEditorOnDemand (host, ctx, { "dusk.builtin.tape", "Tape Machine 2", "inputGain", true }); }
 } };
