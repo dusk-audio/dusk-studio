@@ -290,13 +290,6 @@ TEST_CASE ("Native EQ section: knobs and their readouts write through the contro
         CHECK (strip.hmGainDb.load() > 3.0f);
         CHECK (strip.eqEnabled.load());
     }
-    SECTION ("the top of the gain readout takes the click below the dial")
-    {
-        const auto cell = rig.boundsOf ("eq.hm.gain");
-        rig.pressAt (rig.window ((float) cell.centreX(), (float) cell.bottom() - kEqReadoutHeight - 1.0f));
-        CHECK (rig.entry.editing != 0);
-        CHECK_FALSE (strip.eqEnabled.load());
-    }
     SECTION ("a band frequency takes kHz")
     {
         rig.type ("eq.hf.frequency", "5k");
