@@ -336,11 +336,13 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
     strip.hmGainDb.store (-3.0f);
     strip.setEqMode (EqMode::EType);
     const auto originalScale = static_cast<float> (host.uiScale());
-    ctx.cleanup ([&host, originalScale, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    const bool timelineWas = host.setTimelineShown (false);
+    ctx.cleanup ([&host, originalScale, timelineWas, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
     {
         drainModals (host);
         if (host.consoleCapturesKeyboard()) host.panelInput ("console", "escape");
         host.restoreUiScale (originalScale);
+        host.setTimelineShown (timelineWas);
         host.restoreTrackFocus (tapeTrack, focused);
     });
     auto frames = std::make_shared<std::uint64_t> (0);
@@ -357,8 +359,12 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
     {
         ctx.expect (host.panelPointer ("console", "track.0.eq.hm.gain", kReadoutEdge, true),
                     "the HM gain readout did not receive the press");
-    }, [&host] { return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0; },
-       "the native console never opened and drew" });
+    }, [&host]
+    {
+        return host.timelineViewMatches (false) && host.panelShown ("console") == 1 && ! host.stripCompact (0)
+            && ! host.consoleControlPoint ("track.0.eq.hm.gain").empty()
+            && ! host.consoleControlPoint ("track.0.eq.lf.shape").empty();
+    }, "the console did not draw the full EQ bands on track 1" });
 
     steps->push_back ({ 0, [&host, &ctx]
     {
