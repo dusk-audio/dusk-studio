@@ -137,7 +137,7 @@ void AuxSendsView::drawColumn (dw::Context& ctx, int send, const Column& column)
 
     const ImVec2 centre { (column.knobTl.x + column.knobBr.x) * 0.5f, (column.knobTl.y + column.knobBr.y) * 0.5f };
     dw::KnobStyle style;
-    style.fill = sends::colour (send);
+    style.fill = consolePalette().moduleKnob;
     style.outline = sends::outline (pre);
     const float knob = sends::knobDb (db);
     const auto r = dw::knob (ctx, "##send", centre, (column.knobBr.x - column.knobTl.x) * 0.5f, knob, sends::knobRange(),

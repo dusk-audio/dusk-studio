@@ -112,8 +112,10 @@ std::optional<ScenarioResult> runBuiltinMidiLearn (GuiHost& host, ScenarioContex
         ctx.expect (strip.insertLastTouchedParamIndex() == paramIndex, control + " was not tracked as last touched");
         host.closeBuiltin (0);
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickInsert (0, true), "insert context menu unavailable"); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickInsert (0, true), "insert context menu unavailable"); },
+        [&host] { return host.hoverConsoleControl ("track.0.insert"); },
+        "the insert did not accept pointer input after the built-in editor closed" });
     steps->push_back ({ 150, [&host, &ctx]
     { ctx.expect (host.clickContextMenuItem ("MIDI Learn last-touched parameter"), "last-touched Learn action unavailable"); } });
     steps->push_back ({ 150, [&host, &ctx]

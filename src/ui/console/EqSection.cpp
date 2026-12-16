@@ -47,6 +47,36 @@ constexpr int kShapeHeight = 15;
 
 constexpr bool hasQ (int band) noexcept { return band == 1 || band == 2; }
 
+dw::KnobResult eqKnob (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, float entryTop,
+                       float value, const dw::Range& range, float defaultValue, ImU32 fill)
+{
+    // DAF insets the well by 2 px and draws the face at 94% of its radius.
+    const float radius = ctx.s (2.0f + 10.0f / 0.94f);
+    const float halfHeight = (br.y - tl.y - ctx.s (kEqReadoutHeight)) * 0.5f;
+    const ImVec2 centre { (tl.x + br.x) * 0.5f, tl.y + std::max (halfHeight, ctx.s (11.0f)) };
+    const float hitRadius = std::max (radius, std::min (halfHeight, (br.x - tl.x) * 0.5f));
+
+    // Keep the band's full target, but let the readout and adjacent switches
+    // take new presses where a dial overlaps them. A held drag can cross either.
+    if (ImGui::IsMouseHoveringRect ({ centre.x - hitRadius, centre.y - hitRadius },
+                                   { centre.x + hitRadius, centre.y + hitRadius }, false)
+        && ! ImGui::IsMouseHoveringRect (tl, { br.x, entryTop }, false)
+        && (ctx.drag == nullptr || ctx.drag->active != ImGui::GetID (id)))
+    {
+        dw::drawKnobDome (ctx, centre, radius, range.toNorm (value), fill);
+        return {};
+    }
+    dw::KnobStyle style;
+    style.fill = fill;
+    auto& padding = ImGui::GetStyle().TouchExtraPadding;
+    const auto saved = padding;
+    const float extra = hitRadius - radius;
+    padding = { saved.x + extra, saved.y + extra };
+    const auto result = dw::knob (ctx, id, centre, radius, value, range, defaultValue, style);
+    padding = saved;
+    return result;
+}
+
 ImU32 rgba (std::uint32_t argb, float alpha = 1.0f)
 {
     const auto a = static_cast<int> (std::lround (static_cast<float> (argb >> 24) * std::clamp (alpha, 0.0f, 1.0f)));
@@ -585,25 +615,12 @@ void EqSection::drawBands (StripContext& strip)
         {
             if (cell.isEmpty()) return;
             const auto tl = strip.topLeft (cell), br = strip.bottomRight (cell);
-            const float readout = ctx.s (kEqReadoutHeight);
-            const float radius = std::max (ctx.s (4.0f), std::min (br.x - tl.x, br.y - tl.y - readout) * 0.5f);
-            const ImVec2 centre { (tl.x + br.x) * 0.5f, tl.y + (br.y - tl.y - readout) * 0.5f };
-            const auto& id = names.id[row];
             const ImVec2 entryBr { br.x, br.y - ctx.s (2.0f) };
-            const ImVec2 entryTl { tl.x, entryBr.y - readout };
-            dw::KnobStyle style;
-            style.fill = dw::lerpColour (kBandColours[b], kKnobBody, 0.18f);
-            // The readout overlaps the bottom of the dial's hit area by two pixels.
-            // Let it take a new press there, but keep an existing knob drag alive.
-            if (ImGui::IsMouseHoveringRect (entryTl, entryBr, false)
-                && (ctx.drag == nullptr || ctx.drag->active != ImGui::GetID (id.c_str())))
-                dw::drawKnobDome (ctx, centre, radius, range.toNorm (value), style.fill);
-            else
-            {
-                const auto r = dw::knob (ctx, id.c_str(), centre, radius, value, range, defaultValue, style);
-                if (live && r.changed) send (strip, kind, b, r.value);
-                if (live && r.rightClicked) strip.showMenu (menus::learnMenu (session, learn, learnBand));
-            }
+            const ImVec2 entryTl { tl.x, entryBr.y - ctx.s (kEqReadoutHeight) };
+            const auto r = eqKnob (ctx, names.id[row].c_str(), tl, br, entryTl.y, value, range, defaultValue,
+                                   dw::lerpColour (kBandColours[b], kKnobBody, 0.18f));
+            if (live && r.changed) send (strip, kind, b, r.value);
+            if (live && r.rightClicked) strip.showMenu (menus::learnMenu (session, learn, learnBand));
             auto entryCtx = ctx;
             if (! live) entryCtx.entry = nullptr;
             dw::ValueEntryStyle entryStyle;
@@ -706,15 +723,11 @@ void EqSection::drawFilters (StripContext& strip)
         if (! knobCell.isEmpty())
         {
             const auto tl = strip.topLeft (knobCell), br = strip.bottomRight (knobCell);
-            const float readout = ctx.s (kEqReadoutHeight);
-            const float radius = std::max (ctx.s (4.0f), std::min (br.x - tl.x, br.y - tl.y - readout) * 0.5f);
-            const ImVec2 centre { (tl.x + br.x) * 0.5f, tl.y + (br.y - tl.y - readout) * 0.5f };
+            const ImVec2 entryTl { tl.x, br.y - ctx.s (kEqReadoutHeight) };
             const auto range = dw::Range::withMidPoint (limits.lo, limits.hi, high ? 8000.0f : 80.0f).withInterval (1.0f);
             const std::string id = "##" + control;
-            dw::KnobStyle style;
-            style.fill = enabled ? imgui::consolePalette().filterWhite : kQuietEdge;
-            const auto r = dw::knob (ctx, id.c_str(), centre, radius, knob, range,
-                                     static_cast<float> (limits.offHz), style);
+            const auto r = eqKnob (ctx, id.c_str(), tl, br, entryTl.y, knob, range,
+                                   static_cast<float> (limits.offHz), enabled ? imgui::consolePalette().filterWhite : kQuietEdge);
             if (live && r.changed) send (strip, kind, 0, r.value);
             if (live && r.rightClicked)
             {
@@ -731,7 +744,7 @@ void EqSection::drawFilters (StripContext& strip)
             entryStyle.minFit = kValueTextMinFit;
             if (! enabled) entryStyle.colour = imgui::lightAppearance() ? ctx.theme->textDim : kQuietInk;
             const std::string entryId = id + ".value";
-            const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), { tl.x, br.y - readout }, br, knob,
+            const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), entryTl, br, knob,
                                                text.c_str(), codec (parseFrequency, limits), entryStyle);
             if (live && typed.committed) send (strip, kind, 0, typed.value);
             strip.note (control, knobCell);

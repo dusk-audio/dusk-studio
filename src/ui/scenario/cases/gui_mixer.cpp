@@ -2148,13 +2148,17 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
             host.closeStripModuleEditors (0);
         } });
     }
-    steps->push_back ({ 200, [&host, &ctx, boxReads]
+    const auto filterReady = [&host]
+    {
+        return ! host.stripModuleEditorOpen (0, 0) && host.hoverConsoleControl ("track.0.eq.hpf.enabled");
+    };
+    steps->push_back ({ 0, [&host, &ctx, boxReads]
     {
         ctx.expect (host.setAccessibleValue ("Track 1 high-pass filter frequency", "OFF"), "the HPF knob takes no value");
         boxReads ("Track 1 high-pass filter frequency", "OFF", "the strip's HPF knob switching it off");
         ctx.expect (host.setAccessibleValue ("Track 1 low-pass filter frequency", "5000"), "the LPF knob takes no value");
         boxReads ("Track 1 low-pass filter frequency", "5k", "the strip's LPF knob switching it on");
-    } });
+    }, filterReady, "the HP switch did not accept pointer input before the strip edits" });
     steps->push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (host.setAccessibleValue ("Track 1 high-pass filter frequency", "120"), "the HPF knob takes no value");
@@ -2269,10 +2273,10 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
                 boxReads (control.strip, control.editorReadout, "the strip knob edited in Digital");
         } });
     }
-    steps->push_back ({ 150, [&host, &ctx]
+    steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.clickTitledControl ("Track 1 high-pass filter enable", false), "the HP switch is unavailable");
-    } });
+    }, filterReady, "the HP switch did not accept pointer input after the EQ editor closed" });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickTitledControl ("Track 1 low-pass filter enable", false), "the LP switch is unavailable"); } });
     steps->push_back ({ 150, [&ctx, &on, boxReads]
