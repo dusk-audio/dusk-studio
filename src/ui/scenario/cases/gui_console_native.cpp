@@ -331,6 +331,7 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
     auto& strip = ctx.session().track (0).strip;
     keepChannelEq (ctx, strip);
     strip.eqEnabled.store (false);
+    strip.hpfEnabled.store (false);
     strip.eqLfBell.store (false);
     strip.lfGainDb.store (4.0f);
     strip.hmGainDb.store (-3.0f);
@@ -377,11 +378,28 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
         ctx.expect (host.panelInput ("console", "escape"), "the HM gain readout did not take Escape");
     }, [] { return activePanelInputText ("console") == "-3"; },
        "clicking just below the HM gain dial did not open its value for editing" });
+    static constexpr float kFilterReadoutEdge = 21.0f / 34.0f;
     steps->push_back ({ 0, [&host, &ctx, &strip]
     {
         ctx.expect (! strip.eqEnabled.load(), "cancelling the HM gain edit engaged the EQ");
-        ctx.expect (host.panelClick ("console", "track.0.eq.lf.shape"), "the console has no LF shape switch on track 1");
+        ctx.expect (host.panelPointer ("console", "track.0.eq.hpf", kFilterReadoutEdge, true),
+                    "the HP readout did not receive the press");
     }, [&host] { return ! host.consoleCapturesKeyboard(); }, "the HM gain readout kept the keyboard" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelPointer ("console", "track.0.eq.hpf", kFilterReadoutEdge, false),
+                    "the HP readout did not receive the release");
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelInput ("console", "escape"), "the HP readout did not take Escape");
+    }, [] { return activePanelInputText ("console") == "OFF"; },
+       "clicking just below the HP dial did not open its value for editing" });
+    steps->push_back ({ 0, [&host, &ctx, &strip]
+    {
+        ctx.expect (! strip.hpfEnabled.load() && ! strip.eqEnabled.load(), "editing the HP readout engaged a filter or EQ");
+        ctx.expect (host.panelClick ("console", "track.0.eq.lf.shape"), "the console has no LF shape switch on track 1");
+    }, [&host] { return ! host.consoleCapturesKeyboard(); }, "the HP readout kept the keyboard" });
 
     steps->push_back ({ 0, [&host, &ctx]
     {
