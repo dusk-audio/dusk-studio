@@ -680,11 +680,7 @@ ModuleEditors::ChannelEq& ModuleEditors::channelEqSlot (int track)
         };
         view.britSpectrum = [this, track, &eq] () -> const duskaudio::SpectrumRing*
         {
-            // A parked strip stops writing its ring. Live input can still run while stopped.
-            if (! eq.graphShown || (engine.getTransport().isStopped()
-                && session.track (track).strip.meterGateInputPeak.load (std::memory_order_relaxed) <= 0.0f))
-                return nullptr;
-            return &engine.getChannelStrip (track).britEqSpectrum();
+            return eq.graphShown ? engine.getChannelStrip (track).britEqSpectrum() : nullptr;
         };
         view.digitalInstance = &engine.getChannelStrip (track).getDigitalEq();
         view.oversamplingFactor = [this] { return session.oversamplingFactor.load (std::memory_order_relaxed); };
