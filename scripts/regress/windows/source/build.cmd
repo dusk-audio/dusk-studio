@@ -8,6 +8,11 @@ rem is first checked against the commit the tree last built (built-check.ps1).
 setlocal
 call "%~dp0env.cmd" toolchain || exit /b 1
 cd /d "%ROOT%\src" || exit /b 1
+set "DUSK_SCCACHE=%LOCALAPPDATA%\DuskStudio\regress\0.16.0\sccache.exe"
+set "SCCACHE_DIR=%LOCALAPPDATA%\DuskStudio\regress\objects"
+set "SCCACHE_CACHE_SIZE=2G"
+set "SCCACHE_SERVER_PORT=42386"
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0compiler-cache.ps1" || exit /b 1
 set CONFIGURE=0
 if not exist build-tests\CMakeCache.txt set CONFIGURE=1
 fc /b "%~dp0configure.cmd" "%ROOT%\stamps\configure.cmd" >nul 2>&1 || set CONFIGURE=1
@@ -18,6 +23,8 @@ set "LOG=%ROOT%\tmp\build.log"
 cmake --build "%ROOT%\src\build-tests" --target DuskStudio dusk-studio-tests dusk-windows-software-opengl-probe -j4 -- -k 0 >"%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
 type "%LOG%"
+"%DUSK_SCCACHE%" --show-stats
+"%DUSK_SCCACHE%" --stop-server >nul 2>&1
 if not "%RC%"=="0" exit /b %RC%
 findstr /x /c:"ninja: no work to do." "%LOG%" >nul
 if errorlevel 1 (

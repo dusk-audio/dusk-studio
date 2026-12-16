@@ -1,6 +1,6 @@
 @echo off
 rem The configure step of .github/workflows/windows-tests.yml; change the two
-rem together. Left out: the sccache launchers. Added: Python3_EXECUTABLE,
+rem together. The guest also needs Python3_EXECUTABLE,
 rem since the guest has no system Python and CI requires the Python-backed
 rem ctest entries. build.cmd runs this whenever it differs from the copy that
 rem last configured the tree.
@@ -16,6 +16,8 @@ cmake -S . -B build-tests ^
   -DCMAKE_BUILD_TYPE=Release ^
   -DCMAKE_C_COMPILER=cl ^
   -DCMAKE_CXX_COMPILER=cl ^
+  "-DCMAKE_C_COMPILER_LAUNCHER=%DUSK_SCCACHE:\=/%" ^
+  "-DCMAKE_CXX_COMPILER_LAUNCHER=%DUSK_SCCACHE:\=/%" ^
   -DDUSKSTUDIO_CCACHE:FILEPATH=OFF ^
   -DDUSKSTUDIO_BUILD_TESTS=ON ^
   "-DJUCE_PATH=%JUCE%" ^
