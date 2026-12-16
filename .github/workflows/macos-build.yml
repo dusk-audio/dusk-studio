@@ -58,14 +58,31 @@ jobs:
         # unchanged TU isn't recompiled on the next push.
         run: brew install ninja ccache meson pkgconf
 
-      - name: Build shared runtime dependencies (pinned, macOS 11)
-        run: |
-          bash scripts/build-macos-runtime-deps.sh "${RUNNER_TEMP}/dusk-runtime"
-          echo "PKG_CONFIG_LIBDIR=${RUNNER_TEMP}/dusk-runtime/lib/pkgconfig:${RUNNER_TEMP}/dusk-runtime/share/pkgconfig" >> "$GITHUB_ENV"
-
       - name: Compiler identity
         id: compiler
-        run: echo "hash=$(clang++ --version | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        run: |
+          hash="$( { clang++ --version; xcrun --show-sdk-path; xcrun --show-sdk-version; echo "$RUNNER_TEMP"; } | shasum -a 256 | cut -c1-16)"
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pinned macOS 11 runtime and static libarchive
+        id: runtime
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ runner.temp }}/dusk-runtime
+            ${{ runner.temp }}/libarchive
+          key: runtime-macos-15-${{ runner.arch }}-11.0-${{ steps.compiler.outputs.hash }}-${{ hashFiles('scripts/build-macos-runtime-deps.sh', '.github/workflows/macos-build.yml') }}
+
+      - name: Build or verify shared runtime dependencies (pinned, macOS 11)
+        env:
+          CACHE_HIT: ${{ steps.runtime.outputs.cache-hit }}
+        run: |
+          if [[ "$CACHE_HIT" == true ]]; then
+            bash scripts/build-macos-runtime-deps.sh "${RUNNER_TEMP}/dusk-runtime" --verify-only
+          else
+            bash scripts/build-macos-runtime-deps.sh "${RUNNER_TEMP}/dusk-runtime"
+          fi
+          echo "PKG_CONFIG_LIBDIR=${RUNNER_TEMP}/dusk-runtime/lib/pkgconfig:${RUNNER_TEMP}/dusk-runtime/share/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Restore static libsodium
         # Test CI only; release.yml builds it from source every time because it
@@ -104,6 +121,7 @@ jobs:
           make install
 
       - name: Build static libarchive (pinned, macOS 11)
+        if: steps.runtime.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           archive="${RUNNER_TEMP}/libarchive-${LIBARCHIVE_VERSION}.tar.xz"
@@ -131,6 +149,10 @@ jobs:
             -DENABLE_TAR=OFF -DENABLE_CPIO=OFF -DENABLE_CAT=OFF -DENABLE_UNZIP=OFF -DENABLE_TEST=OFF
           cmake --build "${build_dir}" -j5
           cmake --install "${build_dir}"
+
+      - name: Check libarchive deployment target
+        run: |
+          prefix="${RUNNER_TEMP}/libarchive"
           minimum_versions="$(otool -l "${prefix}/lib/libarchive.a" | awk '$1 == "minos" {print $2}' | sort -u)"
           [[ "${minimum_versions}" == 11.0 ]] || {
             echo "::error::libarchive objects do not all target macOS 11.0" >&2; exit 1; }
@@ -164,7 +186,11 @@ jobs:
       - name: Configure (Release)
         run: |
           set -euo pipefail
+          ccache -z
           cmake -S . -B build -G Ninja \
+            -DDUSKSTUDIO_BUILD_TESTS=ON \
+            -DDUSKSTUDIO_ENABLE_NATIVE_UI=ON \
+            -DDUSKSTUDIO_LIMIT_SCENARIO_COMPILES=ON \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="${RUNNER_TEMP}/libarchive;${RUNNER_TEMP}/dusk-runtime" \
             -DSndFile_DIR="${RUNNER_TEMP}/dusk-runtime/lib/cmake/SndFile" \
@@ -182,17 +208,17 @@ jobs:
             -DDUSKSTUDIO_NATIVE_VST3=ON
           for option in DUSKSTUDIO_NATIVE_CLAP DUSKSTUDIO_NATIVE_LV2 DUSKSTUDIO_NATIVE_VST3; do
             grep -q "^${option}:BOOL=ON$" build/CMakeCache.txt || {
-              echo "::error::${option} was not enabled in the app configure" >&2; exit 1; }
+              echo "::error::${option} was not enabled in the app and test configure" >&2; exit 1; }
           done
           grep -Eq '^DUSKSTUDIO_SODIUM_STATIC_LIBRARY:FILEPATH=.*/libsodium\.a$' build/CMakeCache.txt || {
-            echo "::error::macOS app configure did not select static libsodium" >&2; exit 1; }
+            echo "::error::macOS app and test configure did not select static libsodium" >&2; exit 1; }
           grep -Eq '^LibArchive_LIBRARY:FILEPATH=.*/libarchive/lib/libarchive\.a$' build/CMakeCache.txt || {
-            echo "::error::macOS app configure did not select pinned static libarchive" >&2; exit 1; }
+            echo "::error::macOS app and test configure did not select pinned static libarchive" >&2; exit 1; }
 
       - name: Build (Release)
         # Preserve Ninja's five-worker default on this three-core runner,
         # but keep the limit explicit so generator changes cannot unbound it.
-        run: cmake --build build -j5
+        run: cmake --build build --target DuskStudio -j5
 
       - name: Verify macOS 11 sandbox helper
         run: |
@@ -218,52 +244,20 @@ jobs:
             env DUSKSTUDIO_RUN_SELFTEST=1 \
             build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio
 
-      - name: Configure + build + run tests
-        run: |
-          set -euo pipefail
-          cmake -S . -B build-tests -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="${RUNNER_TEMP}/libarchive;${RUNNER_TEMP}/dusk-runtime" \
-            -DSndFile_DIR="${RUNNER_TEMP}/dusk-runtime/lib/cmake/SndFile" \
-            -DLAME_LIBRARY="${RUNNER_TEMP}/dusk-runtime/lib/libmp3lame.dylib" \
-            -DLAME_INCLUDE_DIR="${RUNNER_TEMP}/dusk-runtime/include" \
-            -DDUSKSTUDIO_SODIUM_ROOT="${RUNNER_TEMP}/libsodium" \
-            -DDUSKSTUDIO_BUILD_TESTS=ON \
-            -DJUCE_PATH="${RUNNER_TEMP}/JUCE" \
-            -DDUSK_PLUGINS_PATH="${RUNNER_TEMP}/plugins" \
-            -DDAF_PATH="${RUNNER_TEMP}/DAF" \
-            -DDUSKSTUDIO_NATIVE_CLAP=ON \
-            -DDUSKSTUDIO_NATIVE_LV2=ON \
-            -DDUSKSTUDIO_REQUIRE_LAME=ON \
-            -DDUSKSTUDIO_WITH_ACCESSKIT=ON \
-            -DDUSKSTUDIO_ACCESSKIT_DIR="${RUNNER_TEMP}/accesskit-c" \
-            -DDUSKSTUDIO_NATIVE_VST3=ON
-          for option in DUSKSTUDIO_NATIVE_CLAP DUSKSTUDIO_NATIVE_LV2 DUSKSTUDIO_NATIVE_VST3; do
-            grep -q "^${option}:BOOL=ON$" build-tests/CMakeCache.txt || {
-              echo "::error::${option} was not enabled in the test configure" >&2; exit 1; }
-          done
-          grep -Eq '^DUSKSTUDIO_SODIUM_STATIC_LIBRARY:FILEPATH=.*/libsodium\.a$' build-tests/CMakeCache.txt || {
-            echo "::error::macOS test configure did not select static libsodium" >&2; exit 1; }
-          grep -Eq '^LibArchive_LIBRARY:FILEPATH=.*/libarchive/lib/libarchive\.a$' build-tests/CMakeCache.txt || {
-            echo "::error::macOS test configure did not select pinned static libarchive" >&2; exit 1; }
-          cmake --build build-tests --target dusk-studio-tests -j5
-          ctest --test-dir build-tests --output-on-failure --parallel 3
+      - name: Build tests
+        run: cmake --build build --target dusk-studio-tests -j5
 
-      - name: Slowest compiles
-        # A single translation unit can dominate this runner's build time
-        # (memory pressure on 7 GB); list the worst edges so it shows.
-        if: always()
-        run: |
-          for dir in build build-tests; do
-            [[ -f "$dir/.ninja_log" ]] || continue
-            echo "== $dir"
-            awk -F'\t' '!/^#/ { printf "%7.1f s  %s\n", ($2 - $1) / 1000, $4 }' "$dir/.ninja_log" \
-              | sort -rn | head -10
-          done
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure --parallel 3
 
       - name: ccache stats
         if: always()
-        run: ccache -s
+        run: |
+          ccache -s
+          if [[ -f build/.ninja_log ]]; then
+            awk -F'\t' '$4 ~ /[.]o$/ { printf "%7.1f s  %s\n", ($2 - $1) / 1000, $4 }' build/.ninja_log \
+              | sort -rn | sed -n '1,10p'
+          fi
 
       - name: Save ccache objects (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

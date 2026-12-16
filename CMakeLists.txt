@@ -2698,6 +2698,14 @@ if(DUSKSTUDIO_WITH_ACCESSKIT)
     target_link_libraries(DuskStudio PRIVATE dusk_accesskit)
 endif()
 
+# Several simultaneous editor scenario compiles can exhaust the macOS runner's 7 GB.
+if(DUSKSTUDIO_LIMIT_SCENARIO_COMPILES AND CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 4.2)
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS dusk_scenarios=2)
+    get_target_property(_scenario_sources DuskStudio SOURCES)
+    list(FILTER _scenario_sources INCLUDE REGEX "src/ui/scenario/cases/.*[.]cpp$")
+    set_property(SOURCE ${_scenario_sources} PROPERTY JOB_POOL_COMPILE dusk_scenarios)
+endif()
+
 # LTO is on by default for release builds (5-10% smaller binary, slight perf
 # win) but it serializes the GCC link stage — lto-wrapper runs LTRANS jobs
 # one at a time, idling 127 of your 128 cores for 2-4 minutes per build.
