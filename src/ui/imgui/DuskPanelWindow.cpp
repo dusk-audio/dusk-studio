@@ -2007,6 +2007,11 @@ std::uintptr_t DuskPanelWindow::nativeWindowHandleForScenario() const noexcept
     const auto* window = impl->host.window();
     return window != nullptr ? window->getNativeWindowHandle() : 0;
 }
+bool DuskPanelWindow::usesWaylandForScenario() const noexcept
+{
+    const auto* window = impl->host.window();
+    return window != nullptr && window->getApp().getWindowSystem() == DGL::Application::kWindowSystemWayland;
+}
 std::optional<GlyphTally> DuskPanelWindow::nameGlyphsForScenario() const
 {
     if (impl->view == nullptr) return std::nullopt;

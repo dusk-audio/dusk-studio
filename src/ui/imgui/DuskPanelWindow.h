@@ -422,6 +422,7 @@ public:
     // The cover dim the last frame drew over the panel, 0 for none.
     float coverDimDrawnForScenario() const noexcept;
     std::uintptr_t nativeWindowHandleForScenario() const noexcept;
+    bool usesWaylandForScenario() const noexcept;
     // Empty while no view is set.
     std::optional<GlyphTally> nameGlyphsForScenario() const;
     // False while no window is up.
