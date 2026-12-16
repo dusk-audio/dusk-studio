@@ -78,7 +78,8 @@ leg_rtsan_build() {
     mapfile -t targets < <(cmake --build "$RTSAN_TREE" --target help 2>/dev/null \
         | grep -oE 'dusk-studio-[A-Za-z0-9_-]+-fixture' | sort -u)
     echo "fixture targets: ${targets[*]-none}"
-    rtsan_locked cmake --build "$RTSAN_TREE" --target DuskStudio ${targets[@]+"${targets[@]}"} \
+    rtsan_locked cmake --build "$RTSAN_TREE" ${DUSK_REGRESS_REBUILD:+--clean-first} \
+        --target DuskStudio ${targets[@]+"${targets[@]}"} \
         -j"${JOBS:-${DUSK_JOBS:-6}}"
 }
 

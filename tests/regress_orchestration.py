@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
     child_environment = dict(os.environ, DUSK_REGRESS_RECORD_FILE=str(root / "results.tsv"),
                              TMPDIR=str(runner_tmp), DUSK_REGRESS_LOCK_DIR=str(locks),
                              DUSK_REGRESS_SERIAL_LOCAL="0")
+    child_environment.pop("DUSK_REGRESS_REBUILD", None)
     select = runpy.run_path(str(repo / "scripts/regress/quick.py"))["select"]
     inventory = """  Test  #1: low shelf
   Test  #2: unrelated
@@ -55,6 +56,7 @@ with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
     assert list(select({"scripts/regress.sh", ".github/workflows/linux-build.yml"}, cases, inventory)) == ["13", "14", "17"]
     dry = dict(child_environment, DUSK_REGRESS_DRY_RUN="1")
     for args, expected in ((["quick", "--gui", "gui.aux_sources"], "gui=gui.aux_sources"),
+                           (["release", "--no-scenarios"], None),
                            (["standard"], "engine=all"), (["standard", "--ctest", "one"], None),
                            (["quick", "--gui"], None), (["quick", "--clean"], None)):
         result = subprocess.run(["bash", str(repo / "scripts/regress.sh"), *args], env=dry,
@@ -63,6 +65,11 @@ with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
             assert result.returncode != 0, args
         else:
             assert result.returncode == 0 and expected in result.stdout, (args, result.stderr)
+
+    release = subprocess.check_output(["bash", str(repo / "scripts/regress.sh"), "release"],
+                                      env=dry, text=True, timeout=5)
+    for flag in ("--clean-first", "--perf", "--rtsan", "--release-checks", "--gui-scenarios", "windows-source.sh"):
+        assert flag in release, (flag, release)
 
     sandbox_harness = r'''
 set -euo pipefail
@@ -1815,6 +1822,14 @@ regress_capture_leg /opt/under-test/DuskStudio
     assert check.count("Save-Built") == 2, "built-check.ps1 records the commit somewhere besides a pass"
     assert check.index("exit 87") < check.rindex("Save-Built"), "a stale build is recorded as built"
     build_cmd = (source / "build.cmd").read_text()
+    win_ci = (repo / ".github/workflows/windows-tests.yml").read_text()
+    cache = (source / "compiler-cache.ps1").read_text()
+    version = re.search(r"sccache-v([0-9.]+)-x86_64", cache).group(1)
+    assert f"version: v{version}" in win_ci and version in build_cmd
+    for launcher in ("CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER"):
+        assert launcher in (source / "configure.cmd").read_text() and launcher in win_ci
+    for runner in ((source / "ctest.cmd").read_text(), win_ci):
+        assert "--output-on-failure --parallel 2" in runner
     assert "built-check.ps1" in build_cmd and 'stamps\\built-commit" echo %~1' in build_cmd, \
         "build.cmd no longer records a build that did work in the same call"
     clean_ps = (source / "clean.ps1").read_text()

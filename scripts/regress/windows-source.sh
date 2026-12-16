@@ -366,7 +366,7 @@ tidy_leg() {
         regress_record footprint FAIL "$((SECONDS - start))" "exit ${rc}: the bundle and tmp may still be in ${WIN_ROOT}"
     else
         regress_record footprint PASS "$((SECONDS - start))" \
-            "warm tree ${WIN_ROOT} $(regress_gb "$tree"), ${drive} $(regress_gb "$free") free"
+            "warm tree ${WIN_ROOT} $(regress_gb "$tree"), ${drive} $(regress_gb "$free") free, persistent sccache (2 GB limit)"
     fi
 }
 tidy_leg
