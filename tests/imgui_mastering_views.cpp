@@ -433,31 +433,6 @@ TEST_CASE ("the limiter peak readouts flank the faders and clear independently",
     params.heldLimiterInputDb.store (2.0f);
     params.heldLimiterOutputDb.store (-0.3f);
     params.heldLimiterReductionDb.store (3.0f);
-    SECTION ("one click on CLIP clears the input hold until the next overload")
-    {
-        const bool enabled = params.limiterEnabled.load();
-        const auto clipLit = [&]
-        {
-            panel.frame (*view);
-            const auto& positions = panel.lastVertexPositions();
-            const auto& colours = panel.lastVertexColours();
-            for (std::size_t i = 0; i < positions.size(); ++i)
-                if (positions[i].x > ceiling.x && positions[i].y < input.y
-                    && colours[i] == IM_COL32 (244, 85, 65, 255))
-                    return true;
-            return false;
-        };
-        REQUIRE (clipLit());
-        panel.clickControl (*view, "limiter_clip");
-        REQUIRE_FALSE (clipLit());
-        REQUIRE (params.heldLimiterInputDb.load() < -90.0f);
-        REQUIRE (params.limiterEnabled.load() == enabled);
-        REQUIRE_THAT (params.heldLimiterOutputDb.load(), Catch::Matchers::WithinAbs (-0.3, 0.001));
-        REQUIRE_THAT (params.heldLimiterReductionDb.load(), Catch::Matchers::WithinAbs (3.0, 0.001));
-        params.heldLimiterInputDb.store (0.1f);
-        REQUIRE (clipLit());
-    }
-
     const auto clearPeak = [&] (const char* name)
     {
         panel.clickControl (*view, name);

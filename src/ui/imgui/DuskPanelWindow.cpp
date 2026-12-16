@@ -667,6 +667,13 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 type (decodeUtf8 (text, at));
         }
 
+        const ImDrawData* drawDataForScenario() const noexcept
+        {
+            if (imguiContext == nullptr || imguiContext->Viewports.empty()) return nullptr;
+            const auto& data = imguiContext->Viewports[0]->DrawDataP;
+            return data.Valid ? &data : nullptr;
+        }
+
         std::optional<std::string> activeInputTextForScenario() const
         {
             if (imguiContext == nullptr || imguiContext->ActiveId == 0) return std::nullopt;
@@ -1909,6 +1916,11 @@ std::optional<std::string> DuskPanelWindow::activeInputTextForScenario() const
 {
     if (! isOpen() || impl->panelWidget == nullptr) return std::nullopt;
     return impl->panelWidget->activeInputTextForScenario();
+}
+const ImDrawData* DuskPanelWindow::drawDataForScenario() const noexcept
+{
+    if (! isShown() || drawingForScenario() || impl->panelWidget == nullptr) return nullptr;
+    return impl->panelWidget->drawDataForScenario();
 }
 bool DuskPanelWindow::scrollForScenario (float wheel)
 {

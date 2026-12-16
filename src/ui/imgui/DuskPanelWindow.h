@@ -393,6 +393,8 @@ public:
     // Characters typed into whatever field has the keyboard.
     bool typeForScenario (const std::string& text);
     std::optional<std::string> activeInputTextForScenario() const;
+    // Borrowed until the next frame or window close.
+    const ImDrawData* drawDataForScenario() const noexcept;
     // A vertical wheel at the window centre; negative scrolls down.
     bool scrollForScenario (float wheel);
     bool pointerControlForScenario (const std::string& control, float position, bool pressed,
