@@ -52,7 +52,7 @@ const std::vector<Module>& modules()
           { "eq_band_0_q", "eq_band_4_q", "eq_lf_boost", "eq_hf_boost", "eq_hf_atten", "eq_tube_drive",
             "eq_output_gain_db" },
           { "fft" } },
-        { 2, "mastering-limiter", "LIMITER", "limiter_", {}, {} },
+        { 2, "mastering-limiter", "LIMITER", "limiter_", {}, { "limiter_clip" } },
         { 3, "mastering-phase", "PHASE", "phase_", {}, { "phase_display", "phase_reset", "phase_mono" } },
     };
     return all;

@@ -181,6 +181,12 @@ private:
         scenarioControls.note ("limiter_enabled", { box.x0, box.y0, clipX, box.y1 });
         if (r.toggled || r.labelClicked) params.limiterEnabled.store (! engaged, kRelaxed);
 
+        scenarioControls.note ("limiter_clip", { clipX, box.y0, box.x1, box.y1 });
+        dw::hitArea (ctx, "##limiter-clip", { clipX, box.y0 }, { box.x1, box.y1 });
+        if (ImGui::IsItemClicked (ImGuiMouseButton_Left))
+            params.heldLimiterInputDb.store (-100.0f, kRelaxed);
+        formTooltip ("Click to clear CLIP and the held input peak.");
+
         const ImVec2 lamp { clipX + ctx.s (9), (box.y0 + box.y1) * 0.5f };
         ctx.dl->AddCircleFilled (lamp, ctx.s (4.5f), kWell);
         ctx.dl->AddCircleFilled (lamp, ctx.s (3), params.heldLimiterInputDb.load (kRelaxed) > 0.0f

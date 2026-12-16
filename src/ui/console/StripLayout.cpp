@@ -361,21 +361,20 @@ void layoutChannelFader (Rect area, const ChannelLayoutInput& in, ChannelLayout&
     out.faderValue = { slider.x, peakRow.y, slider.w, peakRow.h };
     out.fader = slider;
 
-    // The assigns stand in a stack centred on the fader's 0 dB to off span.
     const int zeroY = static_cast<int> (std::lround (faderYForDb (slider, 0.0f, inset)));
-    const int offY = static_cast<int> (std::lround (faderYForDb (slider, -90.0f, inset)));
-    const int buttonHeight = in.compact ? std::min (20, slider.h / 4) : 20;
-    const int span = std::max (4 * buttonHeight, offY - zeroY);
-    static constexpr double kBusSpacingFactor = 0.85;
-    static constexpr int kMaxBusButtonStep = 48;
-    const int naturalStep = (span - buttonHeight) / 3;
-    const int stepLimit = in.compact ? std::min (kMaxBusButtonStep, (slider.h - buttonHeight) / 3) : kMaxBusButtonStep;
-    const int step = std::clamp (static_cast<int> (std::lround (naturalStep * kBusSpacingFactor)), buttonHeight, stepLimit);
-    const int stackH = buttonHeight + step * 3;
-    const int preferredTop = zeroY + std::max (0, (span - stackH) / 2);
-    const int stackTop = in.compact ? std::clamp (preferredTop, slider.y, slider.bottom() - stackH) : preferredTop;
-    for (int i = 0; i < 4; ++i)
-        out.busAssign[(size_t) i] = { out.busColumn.x, stackTop + step * i, kBusColumnW, buttonHeight };
+    const int offY = static_cast<int> (std::lround (faderYForDb (slider, kFaderScaleDb.back(), inset)));
+    const int span = offY - zeroY;
+    const int count = static_cast<int> (out.busAssign.size());
+    const int buttonHeight = std::min (20, span / count);
+    if (buttonHeight <= 0) return;
+
+    // Round each offset independently so the last button ends at the infinity tick.
+    const double step = static_cast<double> (span - buttonHeight) / (count - 1);
+    for (int i = 0; i < count; ++i)
+    {
+        const int y = zeroY + static_cast<int> (std::lround (step * i));
+        out.busAssign[(size_t) i] = { out.busColumn.x, y, kBusColumnW, buttonHeight };
+    }
 }
 } // namespace
 

@@ -976,6 +976,8 @@ A track that is heard again after a mute or a solo while playing fades back in o
 
 ## Bus assigns
 
+Click **1** through **4** beside the fader to toggle each bus. The buttons run from the **0 dB** mark down to **−∞**.
+
 Each channel can be routed to any combination of the four mix buses. Right-click the fader area for a bus-assign menu. Bus routing is **exclusive with the master send**: as soon as a channel is assigned to one or more buses, its direct send to master is removed and the signal reaches master only via the bus (which sums into master through its own fader and processing). With every bus deassigned, the channel sends directly to master as normal. This prevents the same signal arriving at master twice (once direct, once via the bus) and the +3 dB doubling that would otherwise occur.
 
 ## Meters
@@ -1226,7 +1228,7 @@ The compressor runs at Multi-Comp 2's own 2×. Its delay is part of the chain's 
 
 The limiter is on by default. Click the **LIMITER** header to bypass or engage it. Bypass passes the dry stereo signal at the same delay, including lookahead. Live transitions blend the dry and limited signals.
 
-The outside meters show left and right sample peaks at the **INPUT** and **OUTPUT**. The input LEDs turn from amber to white above the threshold. The red **CLIP** light holds when an input sample exceeds 0 dBFS. The centre **GR** meter fills downwards as the limiter reduces gain. A number and a pale line hold each meter’s maximum. Double-click a number to clear that meter’s peak. Clearing the input peak also clears **CLIP**. **Reset I** clears all three peaks.
+The outside meters show left and right sample peaks at the **INPUT** and **OUTPUT**. The input LEDs turn from amber to white above the threshold. The red **CLIP** light stays on when an input sample exceeds 0 dBFS. Click the light or the **CLIP** label once to turn it off and clear the held input peak. The next overload lights it again. The centre **GR** meter fills downwards as the limiter reduces gain. A number and a pale line hold each meter’s maximum. Double-click a number to clear that meter’s peak. Clearing the input peak also clears **CLIP**. **Reset I** clears all three peaks.
 
 - Drag **Thresh** from 0 to −20 dB to add up to 20 dB of input gain. Lower settings drive more of the signal into limiting.
 - Drag **Ceiling** to set the output sample ceiling from −12 to 0 dB. The default is **−0.3 dB**. The limiter uses 4× oversampling to estimate peaks between samples. Reconstructed peaks can exceed the selected ceiling.
