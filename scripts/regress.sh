@@ -112,8 +112,8 @@ usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [option
            stops.
 
   prepush  before asking for a push: the linux, mac and windows-source legs
-           and one result table. DUSK_REGRESS_SERIAL_LOCAL=1 runs Linux
-           before the Windows VM while mac runs on the separate build node.
+           and one result table. The Windows VM waits for Linux to pass.
+           mac runs concurrently on the separate build node.
            GUI scenarios are enabled by default on Linux.
            The linux options above go to linux and --host to mac; package
            options, the windows package options among them, are refused,
@@ -446,13 +446,19 @@ if [[ "$TARGET" == prepush ]]; then
     run_platform linux linux ${LINUX_ARGS[@]+"${LINUX_ARGS[@]}"} >"${LOG_DIR}/linux.log" 2>&1 &
     linux_pid=$!
     run_platform mac mac ${MAC_ARGS[@]+"${MAC_ARGS[@]}"} >"${LOG_DIR}/mac.log" 2>&1 &
-    if [[ "${DUSK_REGRESS_SERIAL_LOCAL:-0}" == 1 ]]; then
+    if [[ "${DUSK_REGRESS_SERIAL_LOCAL:-1}" != 0 ]]; then
         echo "prepush: linux then windows, mac in parallel; logs in ${LOG_DIR}"
-        wait "$linux_pid"
+        if ! wait "$linux_pid" || grep -q $'^linux\tFAIL\t' "$RECORD_FILE"; then
+            rc=1
+            printf 'windows\tSKIP\tsource\t0\tLinux failed\n' >>"$RECORD_FILE"
+            echo "prepush: Linux failed, skipping Windows"
+        fi
     else
         echo "prepush: linux, mac and windows running; logs in ${LOG_DIR}"
     fi
-    run_platform windows windows-source >"${LOG_DIR}/windows.log" 2>&1 &
+    if ((rc == 0)); then
+        run_platform windows windows-source >"${LOG_DIR}/windows.log" 2>&1 &
+    fi
     wait
     set +m
     trap - INT TERM

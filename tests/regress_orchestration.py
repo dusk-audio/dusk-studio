@@ -429,6 +429,11 @@ sleep 5
         result, log_dir = prepush_logs(DUSK_REGRESS_SERIAL_LOCAL="1", REGRESS_TEST_LOCAL_ORDER="1")
         assert result.returncode == 0, ("Windows began before the Linux leg finished", result.stdout)
         assert "regress prepush: OK" in result.stdout and not log_dir.exists(), result.stdout
+
+        result, log_dir = prepush_logs(DUSK_REGRESS_SERIAL_LOCAL="1", REGRESS_TEST_LINUX="FAIL")
+        assert result.returncode == 1 and "regress prepush: FAILED" in result.stdout
+        assert "windows/source" in result.stdout and "windows/stub" not in result.stdout
+        assert "mac/stub" in result.stdout and "linux/stub" in result.stdout
     finally:
         owner_lock.close()
     assert owned.is_dir()

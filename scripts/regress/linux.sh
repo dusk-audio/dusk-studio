@@ -734,7 +734,21 @@ else
         done
     else
         regress_leg "build-app" run_build cmake --build build -j"${JOBS}"
+    fi
+    if ((RUN_SCENARIOS && GUI_SCENARIOS)) && ! regress_failed && [[ -x "$APP_BIN" ]]; then
+        scenarios_list >/dev/null
+        windows_gui_catalog_leg
+    fi
+    if regress_failed; then
+        regress_summary "regress linux"
+        exit 1
+    fi
+    if ((!SCENARIOS_ONLY)); then
         regress_leg "build-tests" run_build cmake --build build-tests --target dusk-studio-tests -j"${JOBS}"
+        if regress_failed; then
+            regress_summary "regress linux"
+            exit 1
+        fi
         regress_leg "ctest" ctest --test-dir build-tests --output-on-failure --parallel "${JOBS}"
         regress_leg "ctest-runner-limits" leg_ctest_runner_limits
         regress_leg "juce-gate" bash tools/juce-gate.sh
@@ -799,9 +813,6 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_leg "a11y-probe" leg_a11y_probe
             fi
             regress_scenarios_run "$APP_BIN" --gui
-            if ((!PACKAGE_MODE)); then
-                windows_gui_catalog_leg
-            fi
             # These cases need a seeded config the suite runs without: the
             # picker skips outright, and the defaults only see the empty one.
             regress_leg "gui-plugin-picker" bash tests/gui_plugin_picker.sh "$APP_BIN"
