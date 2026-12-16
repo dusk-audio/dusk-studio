@@ -32,6 +32,7 @@ usage() {
 usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [options]
        scripts/regress.sh quick [--ctest regex] [--engine terms] [--gui terms]
        scripts/regress.sh standard [--engine terms] [--gui terms]
+       scripts/regress.sh release
        scripts/regress.sh clean [mac|windows|all] [--host <user@host>]
 
   quick    Linux development checks. With no selectors, use changed paths
@@ -41,6 +42,8 @@ usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [option
   standard Linux development build, all CTest cases and the headless suite.
            --engine narrows the headless selection and --gui adds window cases.
            Neither development mode counts as prepush.
+  release  Clean source builds and prepush with performance, realtime and
+           release readiness checks. Does not tag, package or publish.
 
   linux    (default) build, tests, ctest, JUCE gate, self-test, IPC,
            scenario and manual figure legs
@@ -164,6 +167,12 @@ fi
 
 case "$TARGET" in
     quick | standard) exec bash "${REGRESS_DIR}/linux.sh" "$TARGET" "$@" ;;
+    release)
+        [[ $# == 0 ]] || { echo "error: release takes no options" >&2; exit 2; }
+        export DUSK_REGRESS_REBUILD=1 DUSK_REGRESS_SERIAL_LOCAL=1
+        TARGET=prepush
+        set -- --perf --rtsan --release-checks --clean
+        ;;
     linux | mac | windows | windows-source | all | prepush) ;;
     clean) exec bash "${REGRESS_DIR}/clean.sh" "$@" ;;
     *)
@@ -349,6 +358,7 @@ if [[ "$TARGET" == prepush ]]; then
 fi
 
 if [[ "${DUSK_REGRESS_DRY_RUN:-0}" == 1 ]]; then
+    [[ -z ${DUSK_REGRESS_REBUILD:-} ]] || echo "build:   --clean-first on all hosts"
     printf 'linux:   %s\n' "${LINUX_ARGS[*]-}"
     printf 'mac:     %s\n' "${MAC_ARGS[*]-}"
     if [[ "$TARGET" == prepush ]]; then

@@ -759,7 +759,7 @@ else
             regress_skip "$leg" "not run (--scenarios-only)"
         done
     else
-        regress_leg "build-app" run_build cmake --build build -j"${JOBS}"
+        regress_leg "build-app" run_build cmake --build build ${DUSK_REGRESS_REBUILD:+--clean-first} -j"${JOBS}"
     fi
     if ((RUN_SCENARIOS && GUI_SCENARIOS)) && ! regress_failed && [[ -x "$APP_BIN" ]]; then
         scenarios_list >/dev/null
@@ -770,7 +770,8 @@ else
         exit 1
     fi
     if ((!SCENARIOS_ONLY)); then
-        regress_leg "build-tests" run_build cmake --build build-tests --target dusk-studio-tests -j"${JOBS}"
+        regress_leg "build-tests" run_build cmake --build build-tests ${DUSK_REGRESS_REBUILD:+--clean-first} \
+            --target dusk-studio-tests -j"${JOBS}"
         if regress_failed; then
             regress_summary "regress linux"
             exit 1

@@ -243,10 +243,11 @@ MAC_RUST="$(tr -d '[:space:]' < RUST_TOOLCHAIN)"
 mac_run() {
     [[ ! -f "$MAC_RUN_BLOCKED" ]] || return 75
     local deadline="$1" command status=0
-    printf -v command 'exec env REGRESS_SOURCE=%q REGRESS_DAF=%q REGRESS_CONFIGURE=%q REGRESS_BUILD=%q REGRESS_TEST_BUILD=%q REGRESS_DAF_REV=%q REGRESS_DEDICATED=%q REGRESS_JOBS=%q REGRESS_COMMIT=%q REGRESS_DONOR=%q REGRESS_BRANCH=%q REGRESS_HOST=%q REGRESS_FREE_COLD_GB=%q REGRESS_FREE_WARM_GB=%q REGRESS_CLAIMED=%q REGRESS_RUST=%q bash -c %q dusk-regress %q' \
+    printf -v command 'exec env REGRESS_SOURCE=%q REGRESS_DAF=%q REGRESS_CONFIGURE=%q REGRESS_BUILD=%q REGRESS_TEST_BUILD=%q REGRESS_DAF_REV=%q REGRESS_DEDICATED=%q REGRESS_JOBS=%q REGRESS_COMMIT=%q REGRESS_DONOR=%q REGRESS_BRANCH=%q REGRESS_HOST=%q REGRESS_FREE_COLD_GB=%q REGRESS_FREE_WARM_GB=%q REGRESS_CLAIMED=%q REGRESS_RUST=%q REGRESS_REBUILD=%q bash -c %q dusk-regress %q' \
         "$MAC_REPO" "$MAC_DAF" "$MAC_CONFIGURE" "$MAC_BUILD_DIR" "$MAC_TEST_BUILD_DIR" \
         "$MAC_DAF_REV" "$MAC_DEDICATED" "$JOBS" "$HEAD_SHA" "$DONOR_REV" "$REMOTE_BRANCH" \
-        "$MAC_HOST" "$FREE_COLD_GB" "$FREE_WARM_GB" "$MAC_CLAIMED" "$MAC_RUST" "$MAC_SUPERVISOR" "$MAC_RUN_TOKEN"
+        "$MAC_HOST" "$FREE_COLD_GB" "$FREE_WARM_GB" "$MAC_CLAIMED" "$MAC_RUST" "${DUSK_REGRESS_REBUILD:-}" \
+        "$MAC_SUPERVISOR" "$MAC_RUN_TOKEN"
     printf '%s\n' "$MAC_RUN_TOKEN" >"$MAC_RUN_STATE"
     timeout --foreground "$deadline" ssh "${SSH_OPTS[@]}" "$MAC_HOST" "$command" || status=$?
     # 76: the supervisor found the claim gone before it started anything.
@@ -558,7 +559,7 @@ leg_build_app() {
 set -euo pipefail
 export PATH="$HOME/bin:$PATH"
 cd "$REGRESS_SOURCE"
-cmake --build "$REGRESS_BUILD" -j"$REGRESS_JOBS"
+cmake --build "$REGRESS_BUILD" ${REGRESS_REBUILD:+--clean-first} -j"$REGRESS_JOBS"
 REMOTE
 }
 
@@ -567,7 +568,7 @@ leg_build_tests() {
 set -euo pipefail
 export PATH="$HOME/bin:$PATH"
 cd "$REGRESS_SOURCE"
-cmake --build "$REGRESS_TEST_BUILD" --target dusk-studio-tests -j"$REGRESS_JOBS"
+cmake --build "$REGRESS_TEST_BUILD" ${REGRESS_REBUILD:+--clean-first} --target dusk-studio-tests -j"$REGRESS_JOBS"
 REMOTE
 }
 

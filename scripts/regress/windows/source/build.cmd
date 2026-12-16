@@ -1,5 +1,5 @@
 @echo off
-rem usage: build.cmd <commit>
+rem usage: build.cmd <commit> [--clean-first]
 rem CI's targets at CI's -j4. "-k 0" only keeps ninja going past a failure, so
 rem one pass collects every compile error; the verdict is the same.
 rem A build that did work records <commit> in stamps\built-commit in this same
@@ -20,7 +20,9 @@ if "%CONFIGURE%"=="1" (
   call "%~dp0configure.cmd" || exit /b 1
 )
 set "LOG=%ROOT%\tmp\build.log"
-cmake --build "%ROOT%\src\build-tests" --target DuskStudio dusk-studio-tests dusk-windows-software-opengl-probe -j4 -- -k 0 >"%LOG%" 2>&1
+set "REBUILD="
+if "%~2"=="--clean-first" set "REBUILD=--clean-first"
+cmake --build "%ROOT%\src\build-tests" %REBUILD% --target DuskStudio dusk-studio-tests dusk-windows-software-opengl-probe -j4 -- -k 0 >"%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
 type "%LOG%"
 "%DUSK_SCCACHE%" --show-stats
