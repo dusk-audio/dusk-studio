@@ -483,13 +483,15 @@ std::uintptr_t ModuleEditors::drawnWindowForScenario (EditorRef editor) const
     return 0;
 }
 
-void ModuleEditors::showChannelEqGraphForScenario (int track)
+bool ModuleEditors::showChannelEqGraphForScenario (int track, bool shown)
 {
    #if DUSKSTUDIO_HAS_DUSK_DSP
-    if (track >= 0 && track < SessionLayout::kNumTracks) channelEqSlot (track).graphShown = true;
+    if (track >= 0 && track < SessionLayout::kNumTracks)
+        return std::exchange (channelEqSlot (track).graphShown, shown);
    #else
-    (void) track;
+    (void) track; (void) shown;
    #endif
+    return false;
 }
 
 bool ModuleEditors::tapeDrawnForScenario() const
@@ -675,6 +677,14 @@ ModuleEditors::ChannelEq& ModuleEditors::channelEqSlot (int track)
             const int factor = session.oversamplingFactor.load (std::memory_order_relaxed);
             eq.response.update (session.track (track).strip, rate * factor);
             return eq.response.total();
+        };
+        view.britSpectrum = [this, track, &eq] () -> const duskaudio::SpectrumRing*
+        {
+            // A parked strip stops writing its ring. Live input can still run while stopped.
+            if (! eq.graphShown || (engine.getTransport().isStopped()
+                && session.track (track).strip.meterGateInputPeak.load (std::memory_order_relaxed) <= 0.0f))
+                return nullptr;
+            return &engine.getChannelStrip (track).britEqSpectrum();
         };
         view.digitalInstance = &engine.getChannelStrip (track).getDigitalEq();
         view.oversamplingFactor = [this] { return session.oversamplingFactor.load (std::memory_order_relaxed); };

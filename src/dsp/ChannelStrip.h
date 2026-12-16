@@ -65,6 +65,7 @@ public:
     // audio thread does at the top of each block, so a test can drive a bare
     // core exactly as a strip does.
     static void pushEqParameters (duskaudio::FourKEQDSP& core, const ChannelStripParams& params) noexcept;
+    const duskaudio::SpectrumRing& britEqSpectrum() const noexcept { return eq.postSpectrum(); }
     ChannelDigitalEq& getDigitalEq() noexcept { return digitalEq; }
     const ChannelDigitalEq& getDigitalEq() const noexcept { return digitalEq; }
 #endif

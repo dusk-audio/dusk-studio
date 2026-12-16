@@ -847,7 +847,9 @@ A four-band EQ with a clean type and two British console types. Click the header
 - **E-Type** has the brown character and a slightly more aggressive midrange. This is the default.
 - **G-Type** has the black character and a smoother high band.
 
-Multi-Q 2 opens to **BRIT** for either console voicing or **CLEAN** for the clean strip EQ. Click **CLEAN** or **BRIT** at the top left to switch types. In **BRIT**, choose **BROWN (E)** or **BLACK (G)**. Selecting **BRIT** recalls the last console voicing. Switching modes preserves the shared frequencies, gains, Q settings, pass-filter switches and shelf/bell settings for comparison. The Brit graph starts collapsed. Click **SHOW GRAPH** to open it. The Clean graph stays open with its input and output meters. Both graphs preview the current settings while the EQ is bypassed. Click outside the editor or press **Escape** to close it.
+Multi-Q 2 opens to **BRIT** for either console voicing or **CLEAN** for the clean strip EQ. Click **CLEAN** or **BRIT** at the top left to switch types. In **BRIT**, choose **BROWN (E)** or **BLACK (G)**. Selecting **BRIT** recalls the last console voicing. Switching modes preserves the shared frequencies, gains, Q settings, pass-filter switches and shelf/bell settings for comparison.
+
+The Brit graph starts collapsed. Click **SHOW GRAPH** to see the track's live spectrum behind the white EQ response curve. With all bands flat, the white line stays at 0 dB while the blue trace follows the audio. The Clean graph stays open with its input and output meters. Both graphs preview the current settings while the EQ is bypassed. Click outside the editor or press **Escape** to close it.
 
 Select one of the six bands below the Clean graph to open its detail controls. Each maps to the corresponding strip filter. Clean settings such as band routing, dynamics, and pass-filter slope remain saved when you switch to **BRIT**. The oversampling indicator follows the global **Effect Oversampling** setting. **Reset EQ** resets both the Clean settings and the shared strip controls.
 

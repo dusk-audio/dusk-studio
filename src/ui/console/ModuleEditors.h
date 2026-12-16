@@ -67,8 +67,8 @@ public:
     // The window of an open editor that draws itself, once it has drawn a frame; zero
     // otherwise, and for an editor drawn in a panel.
     std::uintptr_t drawnWindowForScenario (EditorRef editor) const;
-    // The track's channel EQ shows its response graph the next time it opens.
-    void showChannelEqGraphForScenario (int track);
+    // Returns the previous Brit graph visibility so the scenario can restore it.
+    bool showChannelEqGraphForScenario (int track, bool shown = true);
     // The master tape's editor is open and has drawn a frame.
     bool tapeDrawnForScenario() const;
     // Works one of the tape editor's controls, found by its parameter symbol.

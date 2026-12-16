@@ -2643,6 +2643,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) track; return false;
        #endif
     }
+    bool setStripEqGraphShown (int track, bool shown) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().showChannelEqGraphForScenario (track, shown);
+       #else
+        (void) track; (void) shown; return false;
+       #endif
+    }
     bool stripEqEditorEdit (int track, const std::string& symbol, float value) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
