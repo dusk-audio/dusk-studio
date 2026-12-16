@@ -42,6 +42,32 @@ RUN_CAPTURE=1
 TARBALL=""
 RELEASE_RUN=""
 
+DEV_MODE=""
+if [[ ${1:-} == quick || ${1:-} == standard ]]; then
+    DEV_MODE="$1"
+    shift
+    engine_cases=""
+    gui_cases=""
+    test_pattern=""
+    if [[ "$DEV_MODE" == standard ]]; then engine_cases=all; fi
+    while (($#)); do
+        [[ -n ${2:-} && $2 != --* ]] || regress_die "$1 needs a selector"
+        case "$1" in
+            --engine) engine_cases="$2" ;;
+            --gui) gui_cases="$2" ;;
+            --ctest)
+                [[ "$DEV_MODE" == quick ]] || regress_die "standard always runs all CTest cases"
+                test_pattern="$2" ;;
+            *) regress_die "unknown $DEV_MODE option '$1'" ;;
+        esac
+        shift 2
+    done
+    if [[ "${DUSK_REGRESS_DRY_RUN:-0}" == 1 ]]; then
+        printf '%s: ctest=%s engine=%s gui=%s\n' "$DEV_MODE" "$test_pattern" "$engine_cases" "$gui_cases"
+        exit 0
+    fi
+fi
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --perf)
@@ -748,6 +774,27 @@ else
         if regress_failed; then
             regress_summary "regress linux"
             exit 1
+        fi
+        if [[ -n "$DEV_MODE" ]]; then
+            selection=()
+            if [[ -n "$test_pattern" ]]; then
+                selection=(-R "$test_pattern")
+            elif [[ "$DEV_MODE" == quick && -z "$engine_cases$gui_cases" ]]; then
+                indices="$(python3 scripts/regress/quick.py)"
+                selection=(-I "0,0,1,$indices")
+            fi
+            if [[ "$DEV_MODE" == standard ]] || ((${#selection[@]})); then
+                regress_leg ctest ctest --test-dir build-tests --output-on-failure --parallel "$JOBS" \
+                    --no-tests=error "${selection[@]}"
+            fi
+            if [[ -n "$engine_cases$gui_cases" ]]; then
+                regress_at_exit null_audio_stop
+                null_audio_start || true
+                [[ -z "$engine_cases" ]] || scenarios_headless_leg engine "$engine_cases" 300
+                [[ -z "$gui_cases" ]] || scenarios_headless_leg gui "gui:$gui_cases" 900
+            fi
+            regress_summary "regress $DEV_MODE"
+            exit
         fi
         regress_leg "ctest" ctest --test-dir build-tests --output-on-failure --parallel "${JOBS}"
         regress_leg "ctest-runner-limits" leg_ctest_runner_limits

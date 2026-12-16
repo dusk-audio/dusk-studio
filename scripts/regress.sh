@@ -30,7 +30,17 @@ REGRESS_DIR="${REPO_ROOT}/scripts/regress"
 usage() {
     cat <<'EOF'
 usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [options]
+       scripts/regress.sh quick [--ctest regex] [--engine terms] [--gui terms]
+       scripts/regress.sh standard [--engine terms] [--gui terms]
        scripts/regress.sh clean [mac|windows|all] [--host <user@host>]
+
+  quick    Linux development checks. With no selectors, use changed paths
+           to select CTest cases plus smoke tests. Explicit selectors run
+           only the requested checks. Use comma-separated scenario names
+           or tag:area for --engine and --gui.
+  standard Linux development build, all CTest cases and the headless suite.
+           --engine narrows the headless selection and --gui adds window cases.
+           Neither development mode counts as prepush.
 
   linux    (default) build, tests, ctest, JUCE gate, self-test, IPC,
            scenario and manual figure legs
@@ -153,6 +163,7 @@ if [[ $# -gt 0 && "$1" != -* ]]; then
 fi
 
 case "$TARGET" in
+    quick | standard) exec bash "${REGRESS_DIR}/linux.sh" "$TARGET" "$@" ;;
     linux | mac | windows | windows-source | all | prepush) ;;
     clean) exec bash "${REGRESS_DIR}/clean.sh" "$@" ;;
     *)

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import signal
 import socket
@@ -42,6 +43,27 @@ with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
     child_environment = dict(os.environ, DUSK_REGRESS_RECORD_FILE=str(root / "results.tsv"),
                              TMPDIR=str(runner_tmp), DUSK_REGRESS_LOCK_DIR=str(locks),
                              DUSK_REGRESS_SERIAL_LOCAL="0")
+    select = runpy.run_path(str(repo / "scripts/regress/quick.py"))["select"]
+    inventory = """  Test  #1: low shelf
+  Test  #2: unrelated
+  Test #13: regression-runner-contract
+  Test #14: manual-coverage-contract
+  Test #17: release-mechanics-contract
+"""
+    cases = [{"name": "low shelf", "source-location": {"filename": "/work/tests/channel_strip_eq.cpp"}}]
+    assert list(select({"src/dsp/ChannelStrip.h"}, cases, inventory)) == ["1", "14"]
+    assert list(select({"scripts/regress.sh", ".github/workflows/linux-build.yml"}, cases, inventory)) == ["13", "14", "17"]
+    dry = dict(child_environment, DUSK_REGRESS_DRY_RUN="1")
+    for args, expected in ((["quick", "--gui", "gui.aux_sources"], "gui=gui.aux_sources"),
+                           (["standard"], "engine=all"), (["standard", "--ctest", "one"], None),
+                           (["quick", "--gui"], None), (["quick", "--clean"], None)):
+        result = subprocess.run(["bash", str(repo / "scripts/regress.sh"), *args], env=dry,
+                                capture_output=True, text=True, timeout=5)
+        if expected is None:
+            assert result.returncode != 0, args
+        else:
+            assert result.returncode == 0 and expected in result.stdout, (args, result.stderr)
+
     sandbox_harness = r'''
 set -euo pipefail
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/common.sh"
