@@ -89,22 +89,18 @@ bool parseTyped (const char* text, float& value, void*)
     return true;
 }
 
-ImU32 colour (int send) noexcept
-{
-    return imgui::consolePalette().auxFill[std::clamp (send, 0, 3)];
-}
-
 ImU32 captionColour (int send, const dw::Theme& theme) noexcept
 {
+    const int index = std::clamp (send, 0, 3);
     if (imgui::isLightTheme (theme))
     {
         static constexpr ImU32 ink[] {
             IM_COL32 (20, 65, 116, 255), IM_COL32 (68, 37, 92, 255),
             IM_COL32 (89, 56, 9, 255), IM_COL32 (22, 65, 36, 255)
         };
-        return ink[std::clamp (send, 0, 3)];
+        return ink[index];
     }
-    return dw::brighter (colour (send), 0.2f);
+    return dw::brighter (imgui::consolePalette().auxFill[index], 0.2f);
 }
 
 ImU32 outline (bool preFader) noexcept
@@ -252,7 +248,7 @@ void SendsSection::drawSend (StripContext& strip, int send)
     const auto tl = strip.topLeft (knobCell), br = strip.bottomRight (knobCell);
     const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
     dw::KnobStyle style;
-    style.fill = sends::colour (send);
+    style.fill = imgui::consolePalette().moduleKnob;
     style.outline = sends::outline (pre);
     const auto id = "##" + sendId (send);
     const float knob = sends::knobDb (shownDb);

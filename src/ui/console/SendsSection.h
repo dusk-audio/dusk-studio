@@ -21,8 +21,6 @@ float storedDb (float knob) noexcept;
 // A typed level: OFF, or a number with an optional '+' and unit. Text with no
 // number in it, the OFF caption's minus sign among it, changes nothing.
 bool parseTyped (const char* text, float& value, void* user);
-// The colour of aux K's knob and captions.
-ImU32 colour (int send) noexcept;
 ImU32 captionColour (int send, const DuskWidgets::Theme& theme) noexcept;
 // The outline that marks a pre-fader send; zero for post-fader.
 ImU32 outline (bool preFader) noexcept;

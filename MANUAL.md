@@ -939,7 +939,7 @@ The row of lamps under the controls shows real-time reduction in dB, regardless 
 
 ## Aux sends (MIXING stage)
 
-In the MIXING stage the input block is replaced by four send knobs, one per aux lane. Each knob is colour-matched to its destination aux.
+In the MIXING stage, four grey send knobs take the place of the input block. The coloured label above each knob identifies its destination aux.
 
 - **Range**: **OFF**, then −59.9 to +6 dB. The bottom of the knob's travel, where it would read −60 dB, is OFF: the send is silent, its caption shows `−` and a screen reader reads `OFF`.
 - **Pre / post fader**: right-click the knob to toggle. Post-fader is the default. In compact mode, click the **AUX** button's left status light to bypass/restore all four sends without losing their levels, click the **AUX** label to open the editor, or right-click anywhere on it for the per-send pre/post toggles plus **Reset sends** and **Open AUX editor...**.
@@ -1827,7 +1827,7 @@ Mixing is the act of balancing your tracks, shaping them with EQ and dynamics, p
 
 ## Aux sends in detail
 
-In the MIXING stage, each channel's four send knobs appear where the input block was in RECORDING. Each knob is colour-matched to its destination aux.
+In the MIXING stage, each channel's four send knobs appear where the input block was in RECORDING. The strip and the AUX editor use grey knobs with colour-coded destination labels.
 
 - **Post-fader** (default): pulling the channel fader down also pulls the send level down. Use for effects (reverb, delay) so the wet level stays proportional to the dry.
 - **Pre-fader**: the send is independent of the channel fader. Use for cue mixes (you can mute the channel in the main mix while still sending it to the headphone aux).
