@@ -64,24 +64,9 @@ jobs:
           hash="$( { clang++ --version; xcrun --show-sdk-path; xcrun --show-sdk-version; echo "$RUNNER_TEMP"; } | shasum -a 256 | cut -c1-16)"
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
 
-      - name: Cache pinned macOS 11 runtime and static libarchive
-        id: runtime
-        uses: actions/cache@v6
-        with:
-          path: |
-            ${{ runner.temp }}/dusk-runtime
-            ${{ runner.temp }}/libarchive
-          key: runtime-macos-15-${{ runner.arch }}-11.0-${{ steps.compiler.outputs.hash }}-${{ hashFiles('scripts/build-macos-runtime-deps.sh', '.github/workflows/macos-build.yml') }}
-
-      - name: Build or verify shared runtime dependencies (pinned, macOS 11)
-        env:
-          CACHE_HIT: ${{ steps.runtime.outputs.cache-hit }}
+      - name: Build shared runtime dependencies (pinned, macOS 11)
         run: |
-          if [[ "$CACHE_HIT" == true ]]; then
-            bash scripts/build-macos-runtime-deps.sh "${RUNNER_TEMP}/dusk-runtime" --verify-only
-          else
-            bash scripts/build-macos-runtime-deps.sh "${RUNNER_TEMP}/dusk-runtime"
-          fi
+          bash scripts/build-macos-runtime-deps.sh "${RUNNER_TEMP}/dusk-runtime"
           echo "PKG_CONFIG_LIBDIR=${RUNNER_TEMP}/dusk-runtime/lib/pkgconfig:${RUNNER_TEMP}/dusk-runtime/share/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Restore static libsodium
@@ -121,7 +106,6 @@ jobs:
           make install
 
       - name: Build static libarchive (pinned, macOS 11)
-        if: steps.runtime.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           archive="${RUNNER_TEMP}/libarchive-${LIBARCHIVE_VERSION}.tar.xz"

@@ -2,14 +2,14 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-    echo "usage: $0 <private-install-prefix> [jobs, 1-5 | --verify-only]" >&2
+    echo "usage: $0 <private-install-prefix> [jobs, 1-5]" >&2
     exit 2
 fi
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || {
     echo "error: an arm64 macOS build host is required" >&2; exit 1;
 }
 jobs="${2:-5}"
-[[ "$jobs" == --verify-only || "$jobs" =~ ^[1-5]$ ]] || { echo "error: jobs must be between 1 and 5" >&2; exit 2; }
+[[ "$jobs" =~ ^[1-5]$ ]] || { echo "error: jobs must be between 1 and 5" >&2; exit 2; }
 [[ ! -L "$1" ]] || { echo "error: use a private install prefix" >&2; exit 1; }
 prefix="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1")"
 [[ "$prefix" != / && "$prefix" != "$HOME" ]] || {
@@ -116,7 +116,6 @@ build_autotools() {
 }
 
 while IFS=$'\t' read -r name version url digest license; do
-    [[ "$jobs" != --verify-only ]] || break
     echo "Building $name $version ($license) for arm64 macOS 11.0"
     prepare_source "$name" "$url" "$digest"
     build_dir="$work/builds/$name"
@@ -199,7 +198,7 @@ CAPABILITIES
     $(pkg-config --cflags --libs sndfile suil-0)
 (cd "$work" && ./capabilities) | tee "$work/logs/capabilities.log"
 
-python3 - "$prefix" "$work" "$sdk" "$jobs" <<'MANIFEST'
+python3 - "$prefix" "$work" "$sdk" <<'MANIFEST'
 import csv, hashlib, json, re, subprocess, sys
 from pathlib import Path
 prefix, work, sdk = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
@@ -233,12 +232,7 @@ if not libraries:
     raise SystemExit('No source-built shared libraries were installed')
 manifest = dict(architecture='arm64', deployment_target='11.0', sdk=sdk, sources=sources,
                 libraries=libraries, capabilities='FLAC/Vorbis/Opus/MPEG writing; suil answers the Cocoa host and UI type query')
-path = prefix / 'runtime-deps-manifest.json'
-if sys.argv[4] == '--verify-only':
-    if json.loads(path.read_text()) != manifest:
-        raise SystemExit('Runtime dependency cache does not match its manifest')
-else:
-    path.write_text(json.dumps(manifest, indent=2) + '\n')
+(prefix / 'runtime-deps-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 print('Verified %d source-built shared libraries targeting macOS 11 or earlier' % len(libraries))
 MANIFEST
 echo "Runtime dependencies installed in $prefix"
