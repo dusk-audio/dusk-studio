@@ -317,43 +317,44 @@ void drawKeyBadge (Strip& strip, const Face& face, const Box& badge)
                              static_cast<int> (std::lround (badge.w)), static_cast<int> (std::lround (badge.h)) });
 }
 
-// A channel header's COMP label and mode dropdown, one group centred on the strip.
-// Where both do not fit, the dropdown keeps its arrow and gives up the mode's name.
+// The label and dropdown shrink together until only the arrow fits legibly.
 struct ModeHeader
 {
     Box label, mode;
+    float fit = 1.0f;
     bool named = true;
 };
 
-ModeHeader layoutModeHeader (const Pen& pen, ImFont* font, const Box& space, float left, float centre, float labelSize)
+constexpr float kModeInset = 5.0f;
+constexpr float kModeArrowCell = 13.0f;
+constexpr float kModeNameSize = 8.5f;
+
+ModeHeader layoutModeHeader (const Pen& pen, ImFont* font, const Box& space, float labelSize)
 {
-    static constexpr float kModeSize = 8.5f;
-    static constexpr float kArrow = 9.0f;
+    static constexpr float kArrowOnly = 11.0f;
     // The name goes before it is squeezed further than this.
     static constexpr float kNamedFloor = 0.85f;
     const auto width = [&pen, font] (const char* text, float size)
     {
         return font != nullptr ? font->CalcTextSizeA (pen.s (size), FLT_MAX, 0.0f, text).x / pen.scale : 0.0f;
     };
-    const float room = std::max (0.0f, space.right() - left);
     const float labelWidth = width ("COMP", labelSize);
     ModeHeader out;
     // The widest name, so the dropdown keeps its width from mode to mode.
     float gap = 4.0f;
-    float modeWidth = 4.0f + width ("OPTO", kModeSize) + kArrow;
-    out.named = (labelWidth + gap + modeWidth) * kNamedFloor <= room;
+    float modeWidth = kModeInset + width ("OPTO", kModeNameSize) + kModeArrowCell;
+    out.named = (labelWidth + gap + modeWidth) * kNamedFloor <= space.w;
     if (! out.named)
     {
         gap = 3.0f;
-        modeWidth = kArrow + 2.0f;
+        modeWidth = kArrowOnly;
     }
     const float need = labelWidth + gap + modeWidth;
-    const float fit = need > 0.0f ? std::min (1.0f, room / need) : 1.0f;
-    const float total = need * fit;
-    const float start = std::clamp (centre - total * 0.5f, left, std::max (left, left + room - total));
+    out.fit = need > 0.0f ? std::min (1.0f, space.w / need) : 1.0f;
     const float modeHeight = std::clamp (space.h - 4.0f, 1.0f, 12.0f);
-    out.label = { start, space.y, labelWidth * fit, space.h };
-    out.mode = { start + (labelWidth + gap) * fit, space.y + (space.h - modeHeight) * 0.5f, modeWidth * fit, modeHeight };
+    out.label = { space.x, space.y, labelWidth * out.fit, space.h };
+    out.mode = { space.right() - modeWidth * out.fit, space.y + (space.h - modeHeight) * 0.5f, modeWidth * out.fit,
+                 modeHeight };
     return out;
 }
 
@@ -379,14 +380,18 @@ void drawModeDropdown (Strip& strip, const Face& face, const ModeHeader& header,
     pen.fill (box, ctx.theme->fieldFill, 3.0f);
     if (live && hovered) pen.fill (box, rgba (0xffffffff, ImGui::IsItemActive() ? 0.22f : 0.12f), 3.0f);
     pen.stroke (box.reduced (0.5f), ctx.theme->pillBorder, 3.0f, 1.0f);
-    const float arrowSpace = header.named ? std::min (9.0f, box.w * 0.3f) : box.w;
-    const float tipX = box.right() - arrowSpace * 0.5f - (header.named ? 1.0f : 0.0f);
-    const float wing = std::min (2.5f, arrowSpace * 0.3f);
+    const float arrowCell = header.named ? kModeArrowCell * header.fit : box.w;
+    const float tipX = box.right() - arrowCell * 0.5f;
+    const float wing = std::min (2.5f, arrowCell * 0.3f);
     ctx.dl->AddTriangleFilled (pen.at (tipX - wing, box.centreY() - wing * 0.6f), pen.at (tipX + wing, box.centreY() - wing * 0.6f),
                                pen.at (tipX, box.centreY() + wing * 0.8f), palette.moduleDimInk);
     if (header.named)
-        pen.text (ctx.fonts->pillBold, 8.5f, { box.x + 3.0f, box.y, std::max (1.0f, box.w - 4.0f - arrowSpace), box.h },
-                  palette.moduleInk, compFaceTitle (face.face), 0.55f);
+    {
+        const float inset = kModeInset * header.fit;
+        pen.text (ctx.fonts->pillBold, kModeNameSize,
+                  { box.x + inset, box.y, std::max (1.0f, box.w - inset - arrowCell), box.h }, palette.moduleInk,
+                  compFaceTitle (face.face), 0.55f);
+    }
     const int picked = drawStripDropdown (strip.frame, console::Strip::channel, face.index, "comp.mode", pen.tl (box),
                                            pen.br (box), clicked, face.mode, { "OPTO", "FET", "VCA" });
     if (picked >= 0)
@@ -395,9 +400,6 @@ void drawModeDropdown (Strip& strip, const Face& face, const ModeHeader& header,
                               static_cast<int> (std::lround (hit.w)), static_cast<int> (std::lround (hit.h)) });
 }
 
-// The header: the status light, which switches the compressor in or out, and the
-// COMP label, which opens its editor. A channel's has the mode dropdown beside the
-// label. A frame of its own only as the compact pill.
 template <typename Strip>
 void drawHeader (Strip& strip, const Face& face, bool pill)
 {
@@ -410,9 +412,18 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
     const bool live = strip.frame.interactive;
     const float labelPad = 3.0f;
     const float defaultIndicatorWidth = std::max (1.0f, std::round (local.w * 0.2f));
-    const float indicatorWidth = face.editor == EditorKind::masterComp && ! pill
-        ? std::clamp (static_cast<float> (face.labelX) - local.x - labelPad, 1.0f, defaultIndicatorWidth)
-        : defaultIndicatorWidth;
+    const auto lampSize = [&local] (float cell)
+    {
+        return std::clamp (std::min (cell - 8.0f, local.h - 6.0f), 5.0f, 9.0f);
+    };
+    // The light stays centred in the default cell. A channel's light takes clicks only
+    // to just past its rim, so the COMP label can sit close beside it.
+    float indicatorWidth = defaultIndicatorWidth;
+    if (face.channel)
+        indicatorWidth = std::min (defaultIndicatorWidth,
+                                   std::round (defaultIndicatorWidth * 0.5f + lampSize (defaultIndicatorWidth) * 0.5f + 2.0f));
+    else if (face.editor == EditorKind::masterComp && ! pill)
+        indicatorWidth = std::clamp (static_cast<float> (face.labelX) - local.x - labelPad, 1.0f, defaultIndicatorWidth);
     // The full face's sidechain badge takes the header's right end.
     const float keyCut = ! pill && face.sidechain() && ! face.keyArea.isEmpty()
         ? std::max (0.0f, local.right() - static_cast<float> (face.keyArea.x)) : 0.0f;
@@ -431,10 +442,10 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
 
     auto* font = ctx.fonts->pillBold;
     const float labelSize = 10.5f;
-    const float left = std::max (labelSpace.x, static_cast<float> (face.labelX));
+    const float left = face.channel ? labelSpace.x : std::max (labelSpace.x, static_cast<float> (face.labelX));
     const float centre = static_cast<float> (strip.area.w) * 0.5f;
-    const bool hasModes = face.channel && labelSpace.right() - left >= 12.0f;
-    const auto group = hasModes ? layoutModeHeader (pen, font, labelSpace, left, centre, labelSize) : ModeHeader {};
+    const bool hasModes = face.channel && labelSpace.w >= 12.0f;
+    const auto group = hasModes ? layoutModeHeader (pen, font, labelSpace, labelSize) : ModeHeader {};
     const float modeLeft = std::max (group.label.right(), group.mode.x - 2.0f);
     const Box modeHit { modeLeft, labelSpace.y, group.mode.right() + 2.0f - modeLeft, labelSpace.h };
     const Box editorHit = hasModes ? Box { editorArea.x, editorArea.y, std::max (1.0f, modeHit.x - editorArea.x), editorArea.h }
@@ -460,7 +471,7 @@ void drawHeader (Strip& strip, const Face& face, bool pill)
     if (half ("##comp.editor", editorHit) && strip.frame.services.toggleEditor)
         strip.frame.services.toggleEditor ({ face.editor, face.index });
 
-    const float size = std::clamp (std::min (indicatorArea.w - 8.0f, indicatorArea.h - 6.0f), 5.0f, 9.0f);
+    const float size = lampSize (face.channel ? defaultIndicatorWidth : indicatorWidth);
     const float cx = indicatorArea.centreX() + (defaultIndicatorWidth - indicatorWidth) * 0.5f;
     const float cy = indicatorArea.centreY();
     pen.disc (cx, cy, size * 0.5f + 1.0f, rgba (0xff09090b));
