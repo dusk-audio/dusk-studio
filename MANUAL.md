@@ -847,7 +847,9 @@ A four-band EQ with a clean type and two British console types. Click the header
 - **E-Type** has the brown character and a slightly more aggressive midrange. This is the default.
 - **G-Type** has the black character and a smoother high band.
 
-Multi-Q 2 opens to **BRIT** for either console voicing or **CLEAN** for the clean strip EQ. Click **CLEAN** or **BRIT** at the top left to switch types. In **BRIT**, choose **BROWN (E)** or **BLACK (G)**. Selecting **BRIT** recalls the last console voicing. Switching modes preserves the shared frequencies, gains, Q settings, pass-filter switches and shelf/bell settings for comparison. The Brit graph starts collapsed. Click **SHOW GRAPH** to open it. The Clean graph stays open with its input and output meters. Both graphs preview the current settings while the EQ is bypassed. Click outside the editor or press **Escape** to close it.
+Multi-Q 2 opens to **BRIT** for either console voicing or **CLEAN** for the clean strip EQ. Click **CLEAN** or **BRIT** at the top left to switch types. In **BRIT**, choose **BROWN (E)** or **BLACK (G)**. Selecting **BRIT** recalls the last console voicing. Switching modes preserves the shared frequencies, gains, Q settings, pass-filter switches and shelf/bell settings for comparison.
+
+The Brit graph starts collapsed. Click **SHOW GRAPH** to see the track's live spectrum behind the white EQ response curve. With all bands flat, the white line stays at 0 dB while the blue trace follows the audio. The Clean graph stays open with its input and output meters. Both graphs preview the current settings while the EQ is bypassed. Click outside the editor or press **Escape** to close it.
 
 Select one of the six bands below the Clean graph to open its detail controls. Each maps to the corresponding strip filter. Clean settings such as band routing, dynamics, and pass-filter slope remain saved when you switch to **BRIT**. The oversampling indicator follows the global **Effect Oversampling** setting. **Reset EQ** resets both the Clean settings and the shared strip controls.
 
@@ -973,6 +975,8 @@ Below the fader:
 A track that is heard again after a mute or a solo while playing fades back in over 20 ms, through its bus alone when it is routed to one, and its compressor keeps the gain reduction it had while the track was out, so the track comes back at the level the compressor was holding it to.
 
 ## Bus assigns
+
+Click **1** through **4** beside the fader to toggle each bus. The buttons run from the **0 dB** mark down to **−∞**.
 
 Each channel can be routed to any combination of the four mix buses. Right-click the fader area for a bus-assign menu. Bus routing is **exclusive with the master send**: as soon as a channel is assigned to one or more buses, its direct send to master is removed and the signal reaches master only via the bus (which sums into master through its own fader and processing). With every bus deassigned, the channel sends directly to master as normal. This prevents the same signal arriving at master twice (once direct, once via the bus) and the +3 dB doubling that would otherwise occur.
 
@@ -1224,7 +1228,7 @@ The compressor runs at Multi-Comp 2's own 2×. Its delay is part of the chain's 
 
 The limiter is on by default. Click the **LIMITER** header to bypass or engage it. Bypass passes the dry stereo signal at the same delay, including lookahead. Live transitions blend the dry and limited signals.
 
-The outside meters show left and right sample peaks at the **INPUT** and **OUTPUT**. The input LEDs turn from amber to white above the threshold. The red **CLIP** light holds when an input sample exceeds 0 dBFS. The centre **GR** meter fills downwards as the limiter reduces gain. A number and a pale line hold each meter’s maximum. Double-click a number to clear that meter’s peak. Clearing the input peak also clears **CLIP**. **Reset I** clears all three peaks.
+The outside meters show left and right sample peaks at the **INPUT** and **OUTPUT**. The input LEDs turn from amber to white above the threshold. The red **CLIP** light stays on when an input sample exceeds 0 dBFS. Click the light or the **CLIP** label once to turn it off and clear the held input peak. The next overload lights it again. The centre **GR** meter fills downwards as the limiter reduces gain. A number and a pale line hold each meter’s maximum. Double-click a number to clear that meter’s peak. Clearing the input peak also clears **CLIP**. **Reset I** clears all three peaks.
 
 - Drag **Thresh** from 0 to −20 dB to add up to 20 dB of input gain. Lower settings drive more of the signal into limiting.
 - Drag **Ceiling** to set the output sample ceiling from −12 to 0 dB. The default is **−0.3 dB**. The limiter uses 4× oversampling to estimate peaks between samples. Reconstructed peaks can exceed the selected ceiling.

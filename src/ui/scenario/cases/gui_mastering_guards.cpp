@@ -3,6 +3,9 @@
 #include "../../../foundation/Json.h"
 #include "../../../session/SessionSerializer.h"
 #include "../../mastering/MasteringPageModel.h"
+#if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "../../imgui/DuskPanelWindow.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -52,7 +55,7 @@ const std::vector<Module>& modules()
           { "eq_band_0_q", "eq_band_4_q", "eq_lf_boost", "eq_hf_boost", "eq_hf_atten", "eq_tube_drive",
             "eq_output_gain_db" },
           { "fft" } },
-        { 2, "mastering-limiter", "LIMITER", "limiter_", {}, {} },
+        { 2, "mastering-limiter", "LIMITER", "limiter_", {}, { "limiter_clip" } },
         { 3, "mastering-phase", "PHASE", "phase_", {}, { "phase_display", "phase_reset", "phase_mono" } },
     };
     return all;
@@ -235,6 +238,70 @@ const ScenarioRegistrar masteringModuleControls { Scenario {
     "gui.mastering_module_controls", { "gui", "mastering" }, Needs::Engine | Needs::Gui,
     {}, {}, 90000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringModuleControls (host, ctx); }
+} };
+
+std::optional<ScenarioResult> runLimiterClipReset (GuiHost& host, ScenarioContext& ctx)
+{
+    if (auto skip = requireMasteringPanels (host, ctx)) return skip;
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    auto& params = ctx.session().mastering();
+    ctx.keep (params.heldLimiterInputDb);
+    ctx.keep (params.heldLimiterOutputDb);
+    ctx.keep (params.heldLimiterReductionDb);
+    ctx.keep (params.limiterEnabled);
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Mastering);
+    const int picked = host.masteringModuleIndex();
+    ctx.cleanup ([&host, picked] { host.restoreMasteringModule (picked); });
+    host.restoreMasteringModule (2);
+
+    static constexpr const char* kPanel = "mastering-limiter";
+    const auto lampDrawn = [&host] (bool lit)
+    {
+        const auto top = host.masteringControl (kPanel, "limiter_clip", 1.0f);
+        const auto bottom = host.masteringControl (kPanel, "limiter_clip", 0.0f);
+        const auto* window = imgui::DuskPanelWindow::openForScenario (kPanel);
+        const auto* frame = window != nullptr ? window->drawDataForScenario() : nullptr;
+        if (! top || ! bottom || frame == nullptr) return false;
+        // Only the left half of the CLIP hit area, clear of the red peak readouts.
+        const float left = (*top)[0] - ((*bottom)[1] - (*top)[1] + 1.0f);
+        const auto colour = lit ? IM_COL32 (244, 85, 65, 255) : IM_COL32 (80, 51, 54, 255);
+        for (const auto* list : frame->CmdLists)
+            for (const auto& v : list->VtxBuffer)
+                if (v.col == colour && v.pos.x >= left && v.pos.x <= (*top)[0]
+                    && v.pos.y >= (*top)[1] && v.pos.y <= (*bottom)[1])
+                    return true;
+        return false;
+    };
+    const bool enabled = params.limiterEnabled.load();
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [&params]
+    {
+        params.heldLimiterInputDb.store (2.0f);
+        params.heldLimiterOutputDb.store (-0.3f);
+        params.heldLimiterReductionDb.store (3.0f);
+    }, [&host] { return host.masteringControl (kPanel, "limiter_clip").has_value(); }, "CLIP was unavailable" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelClick (kPanel, "limiter_clip"), "CLIP did not take a click");
+    }, [lampDrawn] { return lampDrawn (true); }, "the overload did not light CLIP" });
+    steps->push_back ({ 0, [&ctx, &params, enabled]
+    {
+        ctx.expect (params.heldLimiterInputDb.load() < -90.0f, "CLIP did not clear the held input peak");
+        ctx.expect (params.limiterEnabled.load() == enabled, "CLIP toggled the limiter");
+        ctx.expect (std::abs (params.heldLimiterOutputDb.load() + 0.3f) < 0.001f, "CLIP changed the output hold");
+        ctx.expect (std::abs (params.heldLimiterReductionDb.load() - 3.0f) < 0.001f, "CLIP changed the reduction hold");
+        params.heldLimiterInputDb.store (0.1f);
+    }, [lampDrawn] { return lampDrawn (false) && ! lampDrawn (true); }, "one click did not clear CLIP" });
+    steps->push_back ({ 0, [] {}, [lampDrawn] { return lampDrawn (true); }, "the next overload did not relight CLIP" });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+   #endif
+    return std::nullopt;
+}
+
+const ScenarioRegistrar limiterClipReset { Scenario {
+    "gui.mastering_limiter_clip_reset", { "gui", "mastering" }, Needs::Engine | Needs::Gui,
+    {}, {}, 60000, runLimiterClipReset
 } };
 
 struct Pixels

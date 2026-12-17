@@ -225,9 +225,20 @@ std::optional<ScenarioResult> runChannelEqEditorOnDemand (GuiHost& host, Scenari
     if (! host.canEmbedPluginEditors() || ! ctx.engine().getTransport().isStopped())
         return ScenarioResult::skip ("requires a stopped transport and a window the EQ editor can embed into");
     ctx.cleanup (host.preserveKeyboardFocus());
+    if (auto early = seedSignal (host, ctx)) return early;
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     ctx.keep (strip.lmGainDb);
-    ctx.cleanup ([&host] { host.closeStripModuleEditors (kStripIndex); drainModals (host); });
+    ctx.keep (strip.eqDigitalMode);
+    ctx.keep (strip.eqEnabled);
+    strip.eqDigitalMode.store (false);
+    strip.eqEnabled.store (true);
+    const bool graphWasShown = host.setStripEqGraphShown (kStripIndex, true);
+    ctx.cleanup ([&host, graphWasShown]
+    {
+        host.closeStripModuleEditors (kStripIndex);
+        host.setStripEqGraphShown (kStripIndex, graphWasShown);
+        drainModals (host);
+    });
 
     static constexpr const char* kTag = "channel-eq-editor";
     const auto previousFrame = host.panelFrames ("console").value_or (0);
@@ -249,6 +260,8 @@ std::optional<ScenarioResult> runChannelEqEditorOnDemand (GuiHost& host, Scenari
         return true;
     });
     pushRests (host, ctx, *steps, kTag, "the channel EQ editor after the change");
+    pushDrawsWhileRolling (host, ctx, *steps, kTag, "the Brit spectrum during playback");
+    pushRests (host, ctx, *steps, kTag, "the channel EQ editor after playback");
     steps->push_back ({ 0, [&host] { host.closeStripModuleEditors (kStripIndex); } });
     runSteps (ctx, steps, [&host, &ctx]
     {

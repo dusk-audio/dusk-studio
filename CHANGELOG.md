@@ -5,7 +5,7 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - 2026-12-14
+## [0.18.0] - 2026-12-16
 
 ### Added
 
@@ -327,6 +327,8 @@ canonical source.
 
 ### Fixed
 
+- **BRIT channel EQ.** Click **SHOW GRAPH** to see the track's live
+  spectrum behind the white EQ response curve during playback.
 - **Soundfont editor.** The console stays visible behind the editor. Program
   selection stays available when switching between instruments with and
   without ARIA artwork, even when the editor reopens before its first frame.

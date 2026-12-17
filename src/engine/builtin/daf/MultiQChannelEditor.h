@@ -2,6 +2,8 @@
 
 #include "../DafPlugin.h"
 
+namespace duskaudio { class SpectrumRing; }
+
 namespace duskstudio::builtin
 {
 struct ChannelEqEditorView
@@ -15,6 +17,7 @@ struct ChannelEqEditorView
 
     using ResponseCurve = std::array<float, 96>;
     std::function<ResponseCurve()> response;
+    std::function<const duskaudio::SpectrumRing*()> britSpectrum;
     void* digitalInstance = nullptr;
     std::function<int()> oversamplingFactor;
     std::function<double()> effectiveSampleRate;

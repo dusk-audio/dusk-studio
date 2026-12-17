@@ -432,6 +432,7 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     eq.setMsMode (false);
     eq.setAutoGain (false);
     eq.setBypass (false);
+    britSpectrumActive.store (false, std::memory_order_relaxed);
     eq.prepare (prepSr, prepBs);
     eq.reset();
     // H8 idempotence: re-clear the memcmp cache + the false->true edge
@@ -641,6 +642,11 @@ void ChannelStrip::updateEqParameters (bool eqEnabled) noexcept
     eqModeInitialized = true;
 }
 
+const duskaudio::SpectrumRing* ChannelStrip::britEqSpectrum() const noexcept
+{
+    return britSpectrumActive.load (std::memory_order_relaxed) ? &eq.postSpectrum() : nullptr;
+}
+
 void ChannelStrip::runEq (float* left, float* right, int numSamples) noexcept
 {
     if (oversampleFactor > 1)
@@ -661,6 +667,7 @@ void ChannelStrip::processEqBlock (float* left, float* right, int numSamples) no
         const float* in[] = { left, right };
         float* out[] = { left, right };
         eq.processBlock (in, out, right != nullptr ? 2 : 1, numSamples);
+        wroteBritSpectrum = numSamples > 0;
     };
     if (! digitalEqMix.isSmoothing())
     {
@@ -1487,18 +1494,23 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                                          bool  isFrozen) noexcept
 {
     dusk::audio::ScopedNoDenormals noDenormals;
-    struct GateMeter
+    struct BlockMeters
     {
-        std::atomic<float>* target;
-        float peak = 0.0f;
+        ChannelStrip& strip;
+        float gatePeak = 0.0f;
 
-        ~GateMeter()
+        ~BlockMeters()
         {
-            if (target != nullptr)
-                target->store (peak, std::memory_order_relaxed);
+            if (strip.paramsRef != nullptr)
+                strip.paramsRef->meterGateInputPeak.store (gatePeak, std::memory_order_relaxed);
+           #if DUSKSTUDIO_HAS_DUSK_DSP
+            // Publish once at block exit, including every path that parks the EQ.
+            strip.britSpectrumActive.store (strip.wroteBritSpectrum, std::memory_order_relaxed);
+            strip.wroteBritSpectrum = false;
+           #endif
         }
     };
-    GateMeter gateMeter { paramsRef != nullptr ? &paramsRef->meterGateInputPeak : nullptr };
+    BlockMeters meters { *this };
 
     // Insert-mode crossfade gate. Run once at the top of every block.
     //   - If the user (or session-load) flipped insertMode, ramp the
@@ -1847,7 +1859,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         {
             const auto rng = findSignedMinMax (tempMono.data(), numSamples);
             const float pk = std::max (std::abs (rng.min), std::abs (rng.max));
-            gateMeter.peak = pk;
+            meters.gatePeak = pk;
             if (insertSkipEligible)
                 sourceSilent = pk <= 0.0f && ! keyHolds;
             // Before the rest below, so a resting strip still takes a new
@@ -2077,7 +2089,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             const float pk = std::max ({ std::abs (rL.min), std::abs (rL.max),
                                           std::abs (rR.min), std::abs (rR.max) });
             if (! isFrozen)
-                gateMeter.peak = pk;
+                meters.gatePeak = pk;
             if (insertSkipEligible)
                 sourceSilent = pk <= insertFloor && ! keyHolds;
             relatchPdcIfDrained (sourceSilent ? 0.0f : pk, numSamples);
