@@ -2643,6 +2643,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) track; return false;
        #endif
     }
+    bool setStripEqGraphShown (int track, bool shown) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return owner.consoleView != nullptr
+            && owner.consoleView->moduleEditorsForScenario().showChannelEqGraphForScenario (track, shown);
+       #else
+        (void) track; (void) shown; return false;
+       #endif
+    }
     bool stripEqEditorEdit (int track, const std::string& symbol, float value) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -4629,6 +4638,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                                                          : imgui::DuskPanelWindow::openForScenario (panel);
         const auto handle = window != nullptr ? window->nativeWindowHandleForScenario() : 0;
         if (handle == 0) return -1;
+        // A Wayland surface has no X11 stacking order, even when Xwayland is available.
+        if (window->usesWaylandForScenario()) return -2;
         const auto topmost = platform::topmostSiblingAtCentre (handle);
         if (! topmost) return -2;
         return *topmost == handle ? 1 : 0;

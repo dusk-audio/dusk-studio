@@ -35,6 +35,15 @@
         return view ? view->digitalInstance : nullptr;
     }
 
+    const duskaudio::SpectrumRing* studioOutputSpectrum() const
+    {
+        const auto* view = studioView();
+        if (view == nullptr) return nullptr;
+        if (choiceIdx(kParamEqType) == kBritishModeIndex)
+            return view->britSpectrum ? view->britSpectrum() : nullptr;
+        return multiQGetOutputSpectrum(view->digitalInstance);
+    }
+
     int studioOversampling() const
     {
         const auto* view = studioView();

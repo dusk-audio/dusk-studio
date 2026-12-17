@@ -552,6 +552,7 @@ public:
     virtual std::string stripModuleEditorTitle (int track, int module) const = 0;
     // The native channel EQ's first frame and host parameter exchange.
     virtual bool stripEqEditorDrawn (int track) const = 0;
+    virtual bool setStripEqGraphShown (int track, bool shown) = 0;
     virtual bool stripEqEditorEdit (int track, const std::string& symbol, float value) = 0;
     virtual std::optional<float> stripEqEditorShows (int track, const std::string& symbol) const = 0;
     virtual void closeStripModuleEditors (int track) = 0;

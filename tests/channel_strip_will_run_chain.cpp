@@ -147,6 +147,23 @@ TEST_CASE ("A strip's chain prediction matches its next block",
     }
 
    #if DUSKSTUDIO_HAS_DUSK_DSP
+    SECTION ("the Brit spectrum follows the EQ pass even when the input meter is silent")
+    {
+        Strip s { ChannelStrip::kInsertEmpty };
+        REQUIRE (s.block (tone.data(), nullptr, false, true));
+        REQUIRE (s.strip.britEqSpectrum() != nullptr);
+        REQUIRE (s.block (silence.data(), nullptr, false, true));
+        REQUIRE (s.strip.britEqSpectrum() != nullptr);
+        s.untilAsleep (silence.data(), nullptr);
+        REQUIRE (s.strip.britEqSpectrum() == nullptr);
+        REQUIRE (s.block (tone.data(), tone.data(), false, true));
+        REQUIRE (s.strip.britEqSpectrum() != nullptr);
+        REQUIRE_FALSE (s.block (tone.data(), tone.data(), false, false));
+        REQUIRE (s.strip.britEqSpectrum() == nullptr);
+        REQUIRE (s.block (tone.data(), tone.data(), false, true, true));
+        REQUIRE (s.strip.britEqSpectrum() == nullptr);
+    }
+
     SECTION ("an oversampled strip holds its tail for the filters' latency")
     {
         Strip s { ChannelStrip::kInsertEmpty };

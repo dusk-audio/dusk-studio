@@ -33,10 +33,11 @@ function(duskstudio_channel_eq_ui out plugin_dir)
     file(READ "${input}" source)
     string(REPLACE "\r\n" "\n" source "${source}")
 
-    # The embedded editor receives a view, whose Digital core supplies the live taps.
+    # The redraw check and the FFT must read the same EQ core.
     duskstudio_replace_channel_eq_text("#include \"MultiQAccess.hpp\""
             "#include \"MultiQChannelEditor.h\"\n#include \"MultiQChannelUiAccess.h\"\n#include <core/MultiQParams.hpp>")
     duskstudio_replace_channel_eq_text("getPluginInstancePointer()" "studioPluginPointer()")
+    duskstudio_replace_channel_eq_text("multiQGetOutputSpectrum(inst)" "studioOutputSpectrum()")
     duskstudio_replace_channel_eq_text("getSampleRate()" "studioSampleRate()")
     duskstudio_replace_channel_eq_section("    void onImGuiDisplay() override" "    // Control-area vertical remap" [=[    #include "MultiQChannelFace.inc"
 
@@ -154,7 +155,7 @@ function(duskstudio_channel_eq_ui out plugin_dir)
     endif()
     duskstudio_replace_channel_eq_text("${old_knob}" "${new_knob}")
 
-    duskstudio_replace_channel_eq_section("        if (showFft)\n            drawSpectrum(dl, GX0" "        dl->PopClipRect();" [=[        drawStudioResponse(dl, GX0, GX1, 2.f, [&](float db) { return GY0 + dbToNy(db) * (GY1 - GY0); },
+    duskstudio_replace_channel_eq_section("        const int N = 240;" "        dl->PopClipRect();" [=[        drawStudioResponse(dl, GX0, GX1, 2.f, [&](float db) { return GY0 + dbToNy(db) * (GY1 - GY0); },
                            studioResponse_, IM_COL32(236, 236, 236, 255));
 
 ]=])

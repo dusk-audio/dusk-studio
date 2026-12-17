@@ -22,6 +22,8 @@ def drive(binary, work):
              "gui.idle_window_paints_nothing",
              "gui.tape_playhead_vblank_only_while_moving"]
     cache = Path(binary).resolve().parents[2] / "CMakeCache.txt"
+    if not os.environ.get("DISPLAY"):
+        cases.append("gui.mastering_dropdowns_keep_modules")
     if os.environ.get("DISPLAY") and "DUSKSTUDIO_NATIVE_LV2:BOOL=ON" in cache.read_text():
         cases.append("gui.lv2_editor_reflects_state")
     config, music = work / "config", work / "music"
