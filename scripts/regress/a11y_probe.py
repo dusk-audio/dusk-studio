@@ -1,10 +1,12 @@
 """Read and drive the app's native accessibility trees through AT-SPI, as a screen reader does.
 
-Two in-app cases hold a native window open while this driver works on it, each
+Three in-app cases hold a native window open while this driver works on it, each
 writing "ready" into DUSKSTUDIO_A11Y_PROBE_DIR and waiting for "done" there:
-gui.a11y_fixture, a panel whose tree goes out through AccessKit, and
+gui.a11y_fixture, a panel whose tree goes out through AccessKit,
 gui.a11y_console, the console paged so most strips are off the page, whose bus 2
-the driver solos and whose automation menu it opens with a click. The driver finds the window on the private session's
+the driver solos and whose automation menu it opens with a click, and
+gui.a11y_mastering, where it opens the loudness Target menu.
+The driver finds the window on the private session's
 accessibility bus and checks the roles, names, values (number and text), Showing
 and focus it reports, then clicks, sets values and moves the focus through AT-SPI
 and reads the results back, under native Wayland and under X11 through Xwayland,
@@ -271,9 +273,29 @@ def probe_console(window, backend, report):
     report(f"{backend}: the console's titles, values, Showing and actions read back as the session holds them")
 
 
+def probe_mastering(window, backend, report):
+    controls = named_children(window)
+    failures = []
+    for title in ("Load mix...", "Load latest mixdown", "Export master...", "|<<", "Play", "Stop",
+                  "Reset I", "Target", "Mastering module"):
+        if title not in controls:
+            raise Failure(f"{backend}: the mastering page has no {title!r}")
+        node = controls[title]
+        check(node.get_role() == Atspi.Role.BUTTON, f"{title} is not a button", failures)
+        check(has(node, Atspi.StateType.SHOWING), f"{title} is not showing", failures)
+    target = controls["Target"]
+    check(value_text(target) == "Apple Music  (-16 LUFS / -1 dBTP)", f"Target reads {value_text(target)!r}", failures)
+    check(value_text(controls["Mastering module"]) == "Limiter", "Mastering module did not read Limiter", failures)
+    check(target.do_action(0), "Target refused a click", failures)
+    if failures:
+        raise Failure(f"{backend}: " + "; ".join(failures))
+    report(f"{backend}: read the mastering controls and pressed Target")
+
+
 CASES = {
     "fixture": (FIXTURE_CASE, FIXTURE_TITLE, probe_fixture),
     "console": (CONSOLE_CASE, CONSOLE_TITLE, probe_console),
+    "mastering": ("gui.a11y_mastering", "Mastering", probe_mastering),
 }
 
 
@@ -347,7 +369,7 @@ def drive(binary, work):
         registry.wait(timeout=10)
     if failures:
         raise Failure("; ".join(failures))
-    print("AT-SPI read and drove the fixture and the console under native Wayland and X11", flush=True)
+    print("AT-SPI read and drove the fixture, console and mastering page under native Wayland and X11", flush=True)
 
 
 if __name__ == "__main__":

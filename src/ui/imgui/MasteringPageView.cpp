@@ -609,13 +609,17 @@ std::vector<a11y::Node> MasteringPageView::accessibleNodes() const
         node.actions = a11y::Action::press | a11y::Action::focus;
         nodes.push_back (std::move (node));
     };
-    const auto picker = [&] (Control control, const char* label, std::string value)
+    const auto picker = [&] (Control control, const char* label, int index, int count, std::string value)
     {
         a11y::Node node;
         node.id = nodeId (control);
         node.role = a11y::Role::button;
         node.label = label;
         node.help = tooltipFor (control).value_or (std::string());
+        // AT-SPI exposes the picker's value text through its numeric Value interface.
+        node.value = index;
+        node.maximum = count - 1;
+        node.step = 1.0;
         node.valueText = std::move (value);
         if (const auto r = rectFor (control)) node.bounds = bounds (*r);
         node.actions = a11y::Action::press | a11y::Action::showMenu | a11y::Action::focus;
@@ -646,10 +650,13 @@ std::vector<a11y::Node> MasteringPageView::accessibleNodes() const
     readout ("short-term", layout.shortTerm.bounds, layout.shortTerm.shown, ms::loudnessText ("S", state.shortTerm));
     readout ("integrated", layout.integrated.bounds, layout.integrated.shown, ms::loudnessText ("I", state.integrated));
     button (Control::resetLoudness, "Reset I");
-    picker (Control::target, "Target", ms::targetLabel (state.target));
+    picker (Control::target, "Target", ms::clampTarget (state.target), ms::kNumTargets, ms::targetLabel (state.target));
     if (layout.compact)
-        picker (Control::compactPicker, "Mastering module",
-                ms::kModuleNames[static_cast<std::size_t> (std::clamp (state.compactModule, 0, ms::kNumModules - 1))]);
+    {
+        const int module = std::clamp (state.compactModule, 0, ms::kNumModules - 1);
+        picker (Control::compactPicker, "Mastering module", module, ms::kNumModules,
+                ms::kModuleNames[static_cast<std::size_t> (module)]);
+    }
     return nodes;
 }
 

@@ -1,4 +1,5 @@
 #include "../GuiScenarioSupport.h"
+#include "../../mastering/MasteringPageModel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -133,6 +134,57 @@ std::optional<ScenarioResult> runAccessibleConsole (GuiHost& host, ScenarioConte
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
+
+std::optional<ScenarioResult> runAccessibleMastering (GuiHost& host, ScenarioContext& ctx)
+{
+    const char* directory = std::getenv ("DUSKSTUDIO_A11Y_PROBE_DIR");
+    if (directory == nullptr || *directory == '\0')
+        return ScenarioResult::skip ("runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR");
+    if (! host.modalStackEmpty() || host.startupDialogOpen())
+        return ScenarioResult::skip ("requires a window with no modal");
+
+    const std::filesystem::path probe (directory);
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size and its limits are unavailable");
+    ctx.cleanup (host.preserveKeyboardFocus());
+    keepStage (host, ctx);
+    host.switchToStage (GuiHost::Stage::Mastering);
+    ctx.cleanup ([&host, size, module = host.masteringModuleIndex(),
+                  target = ctx.session().mastering().targetPresetIndex.load()]
+    {
+        drainModals (host);
+        host.restoreMasteringTarget (target);
+        host.restoreMasteringModule (module);
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    ctx.expect (host.resizeMainWindow (size[2], size[3]), "could not enter compact mode");
+    host.restoreMasteringTarget (2);
+    host.restoreMasteringModule (2);
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 0, [probe] { std::ofstream (probe / "ready") << "ready\n"; }, [&host]
+    {
+        return host.panelShown ("mastering-page") == 1 && host.panelFrames ("mastering-page").value_or (0) > 0;
+    }, "the mastering page never appeared" });
+    steps->push_back ({ 0, [] {}, [probe]
+    {
+        std::error_code ignored;
+        return std::filesystem::exists (probe / "done", ignored);
+    }, "the probe never wrote done", {}, kProbeBoundMs });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        const auto items = host.contextMenuItems();
+        for (int i = 0; i < mastering::kNumTargets; ++i)
+            ctx.expect (std::find (items.begin(), items.end(), mastering::targetLabel (i)) != items.end(),
+                        "missing loudness target " + mastering::targetLabel (i));
+    }, [&host] { return host.contextMenuNative(); }, "the probe did not open the Target menu" });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar accessibleMastering { Scenario {
+    "gui.a11y_mastering", { "gui", "a11y", "mastering" }, Needs::Engine | Needs::Gui,
+    {}, {}, 180000, runAccessibleMastering
+} };
 
 const ScenarioRegistrar accessibleConsole { Scenario {
     "gui.a11y_console", { "gui", "a11y", "console" }, Needs::Engine | Needs::Gui,
