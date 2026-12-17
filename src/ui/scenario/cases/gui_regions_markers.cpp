@@ -1861,6 +1861,17 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
                             && track.regions[1].timelineStart == second.timelineStart,
                             "release retargeted a region after undo reshaped the list");
         } });
+        // Finish mid-drag, as a timeout would. The suite checks for a held pointer after cleanup.
+        steps->push_back ({ 150, [&host, &ctx, &track, point, first]
+        {
+            *point = host.tapeRegionPoint (0, 0, "body");
+            if (! ctx.expect (point->size() == 2, "restored region body unavailable")) return;
+            const auto trace = traceTapePreview (host, (*point)[0], (*point)[1]);
+            if (! ctx.expect (! trace.beforePress && trace.afterMove && track.regions.size() == 2
+                              && track.regions.front().timelineStart > first.timelineStart,
+                              "no active drag preview at fixture teardown"))
+                ctx.note (trace.describe ((*point)[0], (*point)[1]));
+        } });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
