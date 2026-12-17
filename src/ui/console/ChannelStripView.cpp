@@ -439,11 +439,17 @@ int drawStripDropdown (ConsoleFrame& frame, Strip owner, int index, const char* 
     if (ImGui::IsPopupOpen ("##choices"))
     {
         const imgui::ScopedFormStyle style (frame.ctx);
+        // The panel has zero horizontal padding, which would clip the menu labels.
+        ImGui::PushStyleVar (ImGuiStyleVar_WindowPadding, { frame.ctx.s (6.0f), ImGui::GetStyle().WindowPadding.y });
         const auto& theme = ImGui::GetStyle();
         const float listHeight = ImGui::GetTextLineHeightWithSpacing() * static_cast<float> (choices.size())
                                + 2.0f * theme.WindowPadding.y;
+        float widest = 0.0f;
+        for (const auto* choice : choices)
+            widest = std::max (widest, ImGui::CalcTextSize (choice).x);
         const auto* viewport = ImGui::GetMainViewport();
-        const float width = std::min (viewport->WorkSize.x, std::max (br.x - tl.x, frame.ctx.s (86.0f)));
+        const float width = std::min (viewport->WorkSize.x,
+                                      std::max (br.x - tl.x, std::ceil (widest + 2.0f * theme.WindowPadding.x)));
         const float x = std::clamp (tl.x, viewport->WorkPos.x, viewport->WorkPos.x + viewport->WorkSize.x - width);
         const bool above = br.y + listHeight > viewport->WorkPos.y + viewport->WorkSize.y && tl.y > listHeight;
         ImGui::SetNextWindowPos ({ x, above ? tl.y : br.y }, ImGuiCond_Always, { 0.0f, above ? 1.0f : 0.0f });
@@ -465,6 +471,7 @@ int drawStripDropdown (ConsoleFrame& frame, Strip owner, int index, const char* 
             }
             ImGui::EndPopup();
         }
+        ImGui::PopStyleVar();
     }
     ImGui::PopID();
     return picked;

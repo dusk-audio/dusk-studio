@@ -7,6 +7,7 @@
 #include "RepaintGate.h"
 #include "NativeEmbeddedParent.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -19,26 +20,23 @@ class Session;
 class AudioEngine;
 namespace imgui { class DuskPanelWindow; class MiniTimelineView; }
 
-// A component that hosts a native child, with the bridges that carry what the child
-// receives back to the shell window it sits in, the component's parent: the keys
-// the child does not keep, the keyboard after a press, and the child's tooltips.
+// Shared JUCE component for the shell and the strips hosting native children.
 class NativeChildHost : public juce::Component
 {
 public:
     NativeChildHost();
     ~NativeChildHost() override;
 
-    // Whether native children cover the whole component, so that a press anywhere on
-    // it lands in one of them.
-    virtual bool nativeChildrenFill() const { return false; }
+    // Local x, y, width and height where children handle menu dismissal themselves.
+    virtual std::array<int, 4> nativeChildArea() const { return {}; }
 
     // The text of the tooltip the child has up beside it; empty while none is.
     const std::string& shellTooltipForScenario() const noexcept { return shownTooltip; }
 
 protected:
-    // Posts a key the child received, described as the shell's key handler reads
-    // one, to the shell. Dropped while a covering surface is up.
-    void forwardKeyToShell (const std::string& description);
+    // A strip forwards to its parent. The shell itself supplies a check that
+    // the sending page is still active when the posted key arrives.
+    void forwardKeyToShell (const std::string& description, std::function<bool()> handleHere = {});
     // Posts the keyboard's return to the shell: a press on a child moves the
     // system's focus into it, and the shell's shortcuts stop until it comes back.
     void returnFocusToShell();

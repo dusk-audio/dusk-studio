@@ -480,9 +480,11 @@ void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y
     // The press that opened the menu, and every later one on the children, reaches
     // the dim too under X11; a child closes the menu itself and must not see it
     // closed before its own press arrives.
-    if (owner.nativeChildrenFill() && sharedContextModal().isOpen())
+    const auto [left, top, width, height] = owner.nativeChildArea();
+    if (width > 0 && height > 0 && sharedContextModal().isOpen())
     {
-        const juce::Rectangle<int> area = host->getLocalArea (&owner, owner.getLocalBounds());
+        juce::Rectangle<int> area { left, top, width, height };
+        area = host->getLocalArea (&owner, area);
         sharedContextModal().leaveNativeChildArea (area.getX(), area.getY(), area.getWidth(), area.getHeight());
     }
 }

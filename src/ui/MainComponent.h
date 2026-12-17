@@ -10,6 +10,7 @@
 #include "DuskMenuBar.h"
 #include "DuskStudioLookAndFeel.h"
 #include "ConsoleView.h"
+#include "MiniTimelineStrip.h"
 #include "MultiImportTargetPicker.h"
 #include "AppConfig.h"
 #include "../engine/AudioEngine.h"
@@ -33,7 +34,7 @@ class PianoRollView;
 struct RecentSession;
 }
 
-class MainComponent final : public juce::Component,
+class MainComponent final : public NativeChildHost,
                              public juce::MenuBarModel,
                              private dusk::Timer
 {
@@ -46,6 +47,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
     void parentHierarchyChanged() override;
+    void visibilityChanged() override;
     void focusGained (FocusChangeType cause) override;
 
     // Capture tail for the views that render into a framework child, which the
@@ -438,9 +440,8 @@ private:
     // Every dialog opens via DuskFileBrowser (in-window EmbeddedModal)
     // which owns its own lifetime - no caller-side keep-alive. Standalone
     // juce::FileChooser had X11/Wayland positioning + stacking issues.
-    // The MASTERING page's place in the window. Declared before the page, whose
-    // windows reach it through their callbacks, so it goes after them.
-    std::unique_ptr<class MasteringPageHost> masteringHost;
+    std::array<int, 4> masteringBounds {};
+    std::array<int, 4> nativeChildArea() const override { return masteringBounds; }
     std::unique_ptr<class MasteringView> masteringView;
     struct MasteringShell makeMasteringShell();
     // x, y, width and height of the page in this component; zero while it has none.

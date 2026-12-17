@@ -492,36 +492,35 @@ void checkLabel (const CompRig& rig, const Rect& strip, int labelX, const std::s
     CHECK (drawn.right - drawn.left >= 0.7f * natural - 1.0f);
 }
 
-// A channel's COMP label and its mode dropdown sit side by side as one group, centred
-// on the strip where the header has room, and clear of the sidechain badge. A `tight`
-// header is one too narrow for the mode's name.
-void checkModeGroup (const CompRig& rig, int labelX, const char* mode, bool roomToCentre, bool tight)
+void checkModeGroup (const CompRig& rig, const char* mode, bool tight)
 {
     INFO ("mode group " << mode);
     ImFont* font = rig.fonts.pillBold;
+    const auto light = rig.boundsOf (kTrackPrefix + "comp.enabled");
     const auto editor = rig.boundsOf (kTrackPrefix + "comp.editor");
     const auto dropdown = rig.boundsOf (kTrackPrefix + "comp.mode");
     const auto badge = rig.boundsOf (kTrackPrefix + "comp.key");
     REQUIRE_FALSE (dropdown.isEmpty());
     const auto label = drawnLabel (font, 10.5f, "COMP", Rect { editor.x, editor.y, editor.w + 1, editor.h });
     REQUIRE (label.found());
-    CHECK (label.left >= static_cast<float> (labelX) - 1.0f);
+    // The light takes clicks to just past its rim, and the label starts 3 px on.
+    CHECK (label.left >= static_cast<float> (light.right()) + 2.0f);
+    CHECK (label.left <= static_cast<float> (light.right()) + 5.0f);
     CHECK (label.right <= static_cast<float> (dropdown.x) + 1.0f);
     CHECK (editor.right() <= dropdown.x);
     CHECK (dropdown.right() <= badge.x + 1);
+    CHECK (dropdown.right() >= badge.x - 4);
     CHECK (dropdown.w >= 10);
     const float natural = font->CalcTextSizeA (10.5f, FLT_MAX, 0.0f, "COMP").x;
     CHECK (label.right - label.left >= 0.6f * natural - 1.0f);
     // A header without the room keeps the dropdown's arrow and gives up the name.
     const bool named = drawnLabel (font, 8.5f, mode, dropdown).found();
     CHECK (named == ! tight);
-    if (! roomToCentre) return;
-    const float centre = static_cast<float> (rig.channelArea.x) + static_cast<float> (rig.channelArea.w) * 0.5f;
-    CHECK (std::abs ((label.left + static_cast<float> (dropdown.right())) * 0.5f - centre) <= 3.0f);
 }
 } // namespace
 
-TEST_CASE ("Native console strips: header labels sit centred on the strip and the COMP group clears the SC badge",
+TEST_CASE ("Native console strips: header labels sit centred on the strip, the channel COMP label beside its light "
+           "and its dropdown against the SC badge",
            "[console][imgui][comp]")
 {
     for (const bool compact : { true, false })
@@ -552,7 +551,7 @@ TEST_CASE ("Native console strips: header labels sit centred on the strip and th
                 // A regular strip's full headers have room to centre their labels.
                 const bool roomy = ! compact && width == 0;
                 checkLabel (rig, rig.channelArea, channelX, kTrackPrefix + "eq.editor", "EQ", roomy);
-                checkModeGroup (rig, channelX, title, roomy, width == 89 || width == 110);
+                checkModeGroup (rig, title, width == 89 || width == 110);
                 if (compact) checkLabel (rig, rig.channelArea, channelX, kTrackPrefix + "aux.editor", "AUX", false);
                 if (mode != comp::kOptoMode) continue;
 
@@ -658,6 +657,15 @@ TEST_CASE ("Native COMP faces: the header engages, opens the editor, picks the m
         CHECK (rig.menus.empty());
         CHECK_FALSE (rig.boundsOf (kTrackPrefix + "comp.mode.OPTO").isEmpty());
         CHECK_FALSE (rig.boundsOf (kTrackPrefix + "comp.mode.VCA").isEmpty());
+        {
+            // Selectable adds half the item spacing to each side of its hit area.
+            ImFont* form = rig.fonts.band;
+            const float longest = form->CalcTextSizeA (form->FontSize, FLT_MAX, 0.0f, "OPTO").x;
+            const float row = static_cast<float> (rig.boundsOf (kTrackPrefix + "comp.mode.OPTO").w)
+                            - ImGui::GetStyle().ItemSpacing.x;
+            CHECK (row >= longest - 1.0f);
+            CHECK (row <= std::max (longest + 1.0f, static_cast<float> (rig.boundsOf (kTrackPrefix + "comp.mode").w)));
+        }
         rig.click (kTrackPrefix + "comp.mode.FET");
         CHECK (comp::compModeOf (rig.strip()) == comp::kFetMode);
         CHECK (rig.strip().compModePicked.load());
