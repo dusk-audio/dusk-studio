@@ -5,7 +5,7 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - 2026-12-16
+## [0.18.0] - 2026-12-17
 
 ### Added
 
@@ -327,6 +327,9 @@ canonical source.
 
 ### Fixed
 
+- **MASTERING with a screen reader.** On Linux with AccessKit, the Target
+  picker reports the selected preset and the compact module picker reports
+  the selected module.
 - **BRIT channel EQ.** Click **SHOW GRAPH** to see the track's live
   spectrum behind the white EQ response curve during playback.
 - **Soundfont editor.** The console stays visible behind the editor. Program
