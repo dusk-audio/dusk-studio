@@ -33,7 +33,7 @@ struct NativeChildHost::Tooltip final : juce::Component
 NativeChildHost::NativeChildHost() = default;
 NativeChildHost::~NativeChildHost() = default;
 
-void NativeChildHost::forwardKeyToShell (const std::string& description)
+void NativeChildHost::forwardKeyToShell (const std::string& description, std::function<bool()> handleHere)
 {
     // The shell matches '?', '.' and the zoom keys on the character they type,
     // which a description does not carry.
@@ -43,10 +43,11 @@ void NativeChildHost::forwardKeyToShell (const std::string& description)
         key = { key.getKeyCode(), key.getModifiers(),
                 static_cast<juce::juce_wchar> (imgui::shellKeyText (*chord)) };
    #endif
-    dusk::callAsync ([this, guard = std::weak_ptr<char> (alive), key]
+    dusk::callAsync ([this, guard = std::weak_ptr<char> (alive), key, handleHere = std::move (handleHere)]
     {
         if (guard.expired() || ! isShowing() || PluginEditorHider::hasActiveSurface()) return;
-        if (juce::Component* shell = getParentComponent())
+        if (handleHere && ! handleHere()) return;
+        if (juce::Component* shell = handleHere ? this : getParentComponent())
             shell->keyPressed (key);
     });
 }

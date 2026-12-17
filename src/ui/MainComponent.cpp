@@ -617,55 +617,35 @@ private:
 };
 } // namespace
 
-// The shell still supplies the window origin, focus and shortcut routing.
-class MasteringPageHost final : public NativeChildHost
+MasteringShell MainComponent::makeMasteringShell()
 {
-public:
-    using NativeChildHost::forwardKeyToShell;
-
-    // The page window fills it, and the modules sit over the page.
-    bool nativeChildrenFill() const override { return true; }
-
-    void resized() override { notify(); }
-    void visibilityChanged() override { notify(); }
-    void parentHierarchyChanged() override { notify(); }
-
-    MasteringShell::Placement geometryOf (const mastering::Rect& r) const
+    MasteringShell shell;
+    shell.size = [this] { return std::array<int, 2> { masteringBounds[2], masteringBounds[3] }; };
+    shell.geometry = [this] (const mastering::Rect& r) -> MasteringShell::Placement
     {
         juce::Component* top = getTopLevelComponent();
         if (top == nullptr) return {};
-        const juce::Rectangle<int> area = getLocalBounds().withPosition (r.x, r.y).withSize (r.w, r.h);
+        const juce::Rectangle<int> area { masteringBounds[0] + r.x, masteringBounds[1] + r.y, r.w, r.h };
         const auto g = embedscale::childGeometryFor (*top, top->getLocalArea (this, area));
         return { { g.x, g.y, g.width, g.height, g.scale }, g.nativeParent };
-    }
-
-    std::function<void()> changed;
-
-private:
-    void notify()
-    {
-        if (changed) changed();
-    }
-};
-
-MasteringShell MainComponent::makeMasteringShell()
-{
-    auto* host = masteringHost.get();
-    MasteringShell shell;
-    shell.size = [host] { return std::array<int, 2> { host->getWidth(), host->getHeight() }; };
-    shell.geometry = [host] (const mastering::Rect& r) { return host->geometryOf (r); };
-    shell.shown = [host] { return shownInLayout (*host); };
+    };
+    shell.shown = [this] { return masteringBounds[2] > 0 && masteringBounds[3] > 0 && shownInLayout (*this); };
     shell.uncovered = [] { return ! PluginEditorHider::hasActiveSurface(); };
-    shell.windowFocused = [host]
+    shell.windowFocused = [this]
     {
-        juce::ComponentPeer* peer = host->getPeer();
+        juce::ComponentPeer* peer = getPeer();
         return peer != nullptr && peer->isFocused();
     };
-    shell.forwardKey = [host] (const std::string& description) { host->forwardKeyToShell (description); };
-    shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
-    shell.showMenu = [host] (dusk::MenuModel menu, float x, float y)
+    shell.forwardKey = [this] (const std::string& description)
     {
-        showContextMenu (std::move (menu), *host, static_cast<int> (std::lround (x)), static_cast<int> (std::lround (y)));
+        forwardKeyToShell (description, [this] { return ! tearingDown && masteringPageShowing(); });
+    };
+    shell.shortcut = [] (imgui::ShellShortcut shortcut) { dispatchShellShortcut (shortcut); };
+    shell.showMenu = [this] (dusk::MenuModel menu, float x, float y)
+    {
+        if (! masteringPageShowing()) return;
+        showContextMenu (std::move (menu), *this, masteringBounds[0] + static_cast<int> (std::lround (x)),
+                         masteringBounds[1] + static_cast<int> (std::lround (y)));
     };
     // Closing a list puts back the surfaces it hid, which must not happen inside the
     // frame of the window that was pressed.
@@ -699,13 +679,12 @@ MasteringShell MainComponent::makeMasteringShell()
 
 std::array<int, 4> MainComponent::masteringPageArea() const
 {
-    if (masteringHost == nullptr) return {};
-    return { masteringHost->getX(), masteringHost->getY(), masteringHost->getWidth(), masteringHost->getHeight() };
+    return masteringBounds;
 }
 
 bool MainComponent::masteringPageShowing() const
 {
-    return masteringHost != nullptr && masteringHost->isShowing();
+    return masteringBounds[2] > 0 && masteringBounds[3] > 0 && isShowing();
 }
 
 MainComponent::MainComponent()
@@ -1424,7 +1403,6 @@ MainComponent::~MainComponent()
     midiBindingsModal    .closeAndDeleteBodyNow();
     selfTestModal        .closeAndDeleteBodyNow();
     mixdownModal         .closeAndDeleteBodyNow();
-    if (masteringHost) masteringHost->changed = {};
     masteringView.reset();
     bounceModal          .closeAndDeleteBodyNow();
     scanModal            .closeAndDeleteBodyNow();
@@ -2502,7 +2480,8 @@ void MainComponent::resized()
     }
     else if (inMastering)
     {
-        if (masteringHost != nullptr) masteringHost->setBounds (area);
+        masteringBounds = { area.getX(), area.getY(), area.getWidth(), area.getHeight() };
+        if (masteringView) masteringView->shellChanged();
     }
     else if (inAux)
     {
@@ -3023,6 +3002,12 @@ void MainComponent::syncStageUi (AudioEngine::Stage s)
     const bool wantMixing    = (s == AudioEngine::Stage::Mixing);
     const bool wantFullscreenView = wantMastering || wantAux;
 
+    if (! wantMastering && masteringView)
+    {
+        masteringBounds = {};
+        masteringView->shellChanged();
+    }
+
     if (consoleView   != nullptr) consoleView  ->setVisible (! wantFullscreenView);
     if (transportBar  != nullptr) transportBar ->setVisible (! wantFullscreenView);
     if (tapeStrip     != nullptr) tapeStrip    ->setVisible (! wantFullscreenView && tapeStripExpanded);
@@ -3031,21 +3016,8 @@ void MainComponent::syncStageUi (AudioEngine::Stage s)
     // a row of 4 AUX send knobs while in Mixing.
     if (consoleView != nullptr) consoleView->setStripsMixingMode (wantMixing);
 
-    if (wantMastering)
-    {
-        if (masteringView == nullptr)
-        {
-            masteringHost = std::make_unique<MasteringPageHost>();
-            masteringView = std::make_unique<MasteringView> (session, engine, makeMasteringShell());
-            masteringHost->changed = [view = masteringView.get()] { view->shellChanged(); };
-            addAndMakeVisible (masteringHost.get());
-        }
-        masteringHost->setVisible (true);
-    }
-    else if (masteringHost != nullptr)
-    {
-        masteringHost->setVisible (false);
-    }
+    if (wantMastering && ! masteringView)
+        masteringView = std::make_unique<MasteringView> (session, engine, makeMasteringShell());
 
     if (wantAux)
     {
@@ -3248,6 +3220,12 @@ void MainComponent::focusCanvasOrTopModal()
 void MainComponent::parentHierarchyChanged()
 {
     takePendingCanvasFocus();
+    if (masteringView) masteringView->shellChanged();
+}
+
+void MainComponent::visibilityChanged()
+{
+    if (masteringView) masteringView->shellChanged();
 }
 
 bool MainComponent::keyStateChanged ([[maybe_unused]] bool isKeyDown)
