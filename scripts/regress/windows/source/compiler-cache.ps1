@@ -15,3 +15,11 @@ if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
 if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '9209ba7cc02278065b6795484228d8dda7125dd72f4a682a215fde0c195a4e0b') {
     throw 'Unexpected sccache executable digest'
 }
+
+# Let the OS reserve a private listener atomically for this build.
+$env:SCCACHE_SERVER_PORT = '0'
+$started = & $exe --start-server 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -or $started -notmatch 'Listening on address 127\.0\.0\.1:([1-9][0-9]*)\s*$') {
+    throw "Unable to start a private sccache server: $started"
+}
+Set-Content -LiteralPath "$env:TEMP\sccache.port" -Value $Matches[1] -Encoding Ascii

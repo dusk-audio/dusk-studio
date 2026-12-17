@@ -55,7 +55,11 @@ with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
     assert list(select({"src/dsp/ChannelStrip.h"}, cases, inventory)) == ["1", "14"]
     assert list(select({"scripts/regress.sh", ".github/workflows/linux-build.yml"}, cases, inventory)) == ["13", "14", "17"]
     dry = dict(child_environment, DUSK_REGRESS_DRY_RUN="1")
-    for args, expected in ((["quick", "--gui", "gui.aux_sources"], "gui=gui.aux_sources"),
+    for args, expected in ((["quick", "--gui", "gui.aux_sources"], "gui=gui.aux_sources budget=900"),
+                           (["quick", "--gui", "all"], "gui=all budget=3600"),
+                           (["standard", "--gui", "gui:all"], "gui=all budget=3600"),
+                           (["quick", "--gui", "gui.aux_sources, all"], "budget=3600"),
+                           (["quick", "--gui", "tag:gui"], "budget=3600"),
                            (["release", "--no-scenarios"], None),
                            (["standard"], "engine=all"), (["standard", "--ctest", "one"], None),
                            (["quick", "--gui"], None), (["quick", "--clean"], None)):
@@ -480,6 +484,11 @@ sleep 5
     assert result.returncode == 0 and "regress prepush: OK" in result.stdout, (result.stdout, result.stderr)
     assert cleaned == ["all", "--host", "u@h"], cleaned
     assert "mac/clean" in result.stdout, result.stdout
+    result, cleaned = regress("prepush", "--clean", "--host", "u@h",
+                              DUSK_REGRESS_SERIAL_LOCAL="1", REGRESS_TEST_LINUX="FAIL")
+    assert result.returncode == 1 and cleaned == ["mac", "--host", "u@h"], (result.stdout, cleaned)
+    result, cleaned = regress("release", REGRESS_TEST_LINUX="FAIL")
+    assert result.returncode == 1 and cleaned == ["mac"], (result.stdout, cleaned)
     result, cleaned = regress("prepush", "--clean", REGRESS_TEST_CLEAN="FAIL")
     assert result.returncode == 1 and "regress prepush: FAILED" in result.stdout, result.stdout
     assert cleaned == ["all"], cleaned
@@ -1124,6 +1133,17 @@ claim_unlock() {
     assert any(call["command"] == "ctest" and
                call["args"][:2] == ["--test-dir", str(test_build)] for call in calls), calls
 
+    alias = configured_source / "same build"
+    alias.symlink_to(app_build, target_is_directory=True)
+    for directory, cleans in ((alias, 1), (test_build, 2)):
+        result, calls = configured_run({"DUSK_REGRESS_REBUILD": "1",
+                                        "DUSK_REGRESS_MAC_TEST_BUILD_DIR": str(directory)})
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        builds = [call["args"] for call in calls if call["command"] == "cmake" and call["args"][:1] == ["--build"]]
+        assert "--clean-first" in builds[0] and "dusk-studio-tests" in builds[-1], builds
+        assert sum("--clean-first" in args for args in builds) == cleans, builds
+        assert any(call["command"] == "DuskStudio" for call in calls), calls
+
     for overrides in ({"REGRESS_TEST_MARKER": "false"},
                       {"REGRESS_TEST_DAF_HEAD": "3" * 40},
                       {"REGRESS_TEST_DAF_DIRTY": "1"},
@@ -1158,6 +1178,22 @@ claim_unlock() {
         assert result.returncode != 0, result.stdout
         assert "app binary missing:" in result.stdout + result.stderr, result
         assert "regress linux: OK" not in result.stdout, result.stdout
+
+    (linux_root.parent / "plugins").mkdir(exist_ok=True)
+    (linux_root / "DONOR_REV").write_text("0" * 40)
+    config = linux_root / ".config/dusk-audio/patreon.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"name_overrides":{"someone":"alias"}}')
+    for tool, code in ((required_tools / "gh", "exit 1"), (required_tools / "git", "exit 0"),
+                       (linux_root / "scripts/update-patrons.py", "touch dry-run-started")):
+        tool.write_text("#!/bin/sh\n" + code + "\n")
+        tool.chmod(0o755)
+    result = subprocess.run(["bash", str(linux_runners / "linux.sh"), "--scenarios-only", "--release-checks"],
+                            env=dict(child_environment, HOME=str(linux_root), DUSK_REGRESS_PATREON_CONFIG=str(config),
+                                     PATH=f"{required_tools}:{os.environ['PATH']}"),
+                            capture_output=True, text=True, timeout=5)
+    assert "STOP: local Patreon" in result.stdout and "[FAIL] patreon-freshness" in result.stdout, result.stdout
+    assert not (linux_root / "dry-run-started").exists()
 
     win_root = root / "windows-source"
     win_runners = win_root / "scripts/regress"
@@ -1824,6 +1860,8 @@ regress_capture_leg /opt/under-test/DuskStudio
     build_cmd = (source / "build.cmd").read_text()
     win_ci = (repo / ".github/workflows/windows-tests.yml").read_text()
     cache = (source / "compiler-cache.ps1").read_text()
+    assert "$env:SCCACHE_SERVER_PORT = '0'" in cache and "--start-server" in cache
+    assert 'set /p "SCCACHE_SERVER_PORT="<"%TEMP%\\sccache.port"' in build_cmd
     version = re.search(r"sccache-v([0-9.]+)-x86_64", cache).group(1)
     assert f"version: v{version}" in win_ci and version in build_cmd
     for launcher in ("CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER"):

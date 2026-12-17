@@ -54,7 +54,7 @@ if [[ ${1:-} == quick || ${1:-} == standard ]]; then
         [[ -n ${2:-} && $2 != --* ]] || regress_die "$1 needs a selector"
         case "$1" in
             --engine) engine_cases="$2" ;;
-            --gui) gui_cases="$2" ;;
+            --gui) gui_cases="${2#gui:}"; [[ -n "$gui_cases" ]] || regress_die "--gui needs a selector" ;;
             --ctest)
                 [[ "$DEV_MODE" == quick ]] || regress_die "standard always runs all CTest cases"
                 test_pattern="$2" ;;
@@ -62,8 +62,10 @@ if [[ ${1:-} == quick || ${1:-} == standard ]]; then
         esac
         shift 2
     done
+    gui_budget=900
+    if [[ ",$gui_cases," =~ ,[[:blank:]]*(all|tag:gui)[[:blank:]]*, ]]; then gui_budget=3600; fi
     if [[ "${DUSK_REGRESS_DRY_RUN:-0}" == 1 ]]; then
-        printf '%s: ctest=%s engine=%s gui=%s\n' "$DEV_MODE" "$test_pattern" "$engine_cases" "$gui_cases"
+        printf '%s: ctest=%s engine=%s gui=%s budget=%s\n' "$DEV_MODE" "$test_pattern" "$engine_cases" "$gui_cases" "$gui_budget"
         exit 0
     fi
 fi
@@ -419,14 +421,14 @@ leg_github_ruleset() {
 # secrets have to follow it before the tag.
 leg_patreon_freshness() {
     local donor_rev out
-    python3 - "$PATREON_CONFIG" <<'PY'
+    python3 - "$PATREON_CONFIG" <<'PY' || return 1
 import json
 import sys
 from pathlib import Path
 
-overrides = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")).get("name_overrides", {})
-if overrides:
-    raise SystemExit("STOP: local Patreon name_overrides are not available to release workflows")
+for config in {Path(sys.argv[1]), Path.home() / ".config/dusk-audio/patreon.json"}:
+    if json.loads(config.read_text(encoding="utf-8")).get("name_overrides"):
+        raise SystemExit("STOP: local Patreon name_overrides are not available to release workflows")
 PY
     donor_rev="$(tr -d '[:space:]' < DONOR_REV)"
     [[ "$donor_rev" =~ ^[0-9a-f]{40}$ ]] || {
@@ -792,7 +794,7 @@ else
                 regress_at_exit null_audio_stop
                 null_audio_start || true
                 [[ -z "$engine_cases" ]] || scenarios_headless_leg engine "$engine_cases" 300
-                [[ -z "$gui_cases" ]] || scenarios_headless_leg gui "gui:$gui_cases" 900
+                [[ -z "$gui_cases" ]] || scenarios_headless_leg gui "gui:$gui_cases" "$gui_budget"
             fi
             regress_summary "regress $DEV_MODE"
             exit

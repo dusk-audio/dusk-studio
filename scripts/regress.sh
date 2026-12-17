@@ -471,6 +471,7 @@ if [[ "$TARGET" == prepush ]]; then
         echo "prepush: linux then windows, mac in parallel; logs in ${LOG_DIR}"
         if ! wait "$linux_pid" || grep -q $'^linux\tFAIL\t' "$RECORD_FILE"; then
             rc=1
+            CLEAN_HOST=mac
             printf 'windows\tSKIP\tsource\t0\tLinux failed\n' >>"$RECORD_FILE"
             echo "prepush: Linux failed, skipping Windows"
         fi
@@ -509,7 +510,7 @@ if ((CLEAN)) && [[ -n "$STOPPED" ]]; then
     printf '\nregress %s: no clean, a runner was stopped (%s)\n' "$TARGET" "$STOPPED"
 elif ((CLEAN)); then
     clean_status=0
-    bash "${REGRESS_DIR}/clean.sh" all ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"} || clean_status=$?
+    bash "${REGRESS_DIR}/clean.sh" "$CLEAN_HOST" ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"} || clean_status=$?
     if ((clean_status != 0)); then
         rc=1
         grep -q $'\tFAIL\tclean\t' "$RECORD_FILE" \

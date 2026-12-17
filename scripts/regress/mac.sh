@@ -568,6 +568,7 @@ leg_build_tests() {
 set -euo pipefail
 export PATH="$HOME/bin:$PATH"
 cd "$REGRESS_SOURCE"
+if [[ "$REGRESS_BUILD" -ef "$REGRESS_TEST_BUILD" ]]; then unset REGRESS_REBUILD; fi
 cmake --build "$REGRESS_TEST_BUILD" ${REGRESS_REBUILD:+--clean-first} --target dusk-studio-tests -j"$REGRESS_JOBS"
 REMOTE
 }

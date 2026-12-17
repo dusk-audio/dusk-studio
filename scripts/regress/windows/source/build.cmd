@@ -11,8 +11,8 @@ cd /d "%ROOT%\src" || exit /b 1
 set "DUSK_SCCACHE=%LOCALAPPDATA%\DuskStudio\regress\0.16.0\sccache.exe"
 set "SCCACHE_DIR=%LOCALAPPDATA%\DuskStudio\regress\objects"
 set "SCCACHE_CACHE_SIZE=2G"
-set "SCCACHE_SERVER_PORT=42386"
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0compiler-cache.ps1" || exit /b 1
+set /p "SCCACHE_SERVER_PORT="<"%TEMP%\sccache.port" || exit /b 1
 set CONFIGURE=0
 if not exist build-tests\CMakeCache.txt set CONFIGURE=1
 fc /b "%~dp0configure.cmd" "%ROOT%\stamps\configure.cmd" >nul 2>&1 || set CONFIGURE=1

@@ -51,8 +51,8 @@ later runs rebuild only what the commit changed.
 
 The tree is a cache the runner owns, marked by `.dusk-regress-tree` at its root.
 The sccache executable and its 2 GB object cache persist under
-`%LOCALAPPDATA%\DuskStudio\regress` across tree cleanups. The compiler cache
-uses a dedicated server port (42386) and reports statistics in the build log.
+`%LOCALAPPDATA%\DuskStudio\regress` across tree cleanups. Each build starts
+its own server on an OS-assigned port and reports statistics in the build log.
 Keep the tree warm between reviews for incremental Ninja builds.
 The runner clears the bundle at the
 end of the run and `tmp\` (every step's `TEMP` and `TMP`) at the end and again
