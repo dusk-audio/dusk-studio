@@ -108,7 +108,7 @@ jobs:
         uses: actions/cache@2c8a9bd7457de244a408f35966fab2fb45fda9c8 # v6.0.0
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-windows-2022-x64-windows-static-${{ hashFiles('vcpkg.json') }}-${{ github.sha }}
+          key: vcpkg-windows-2022-x64-windows-static-${{ hashFiles('vcpkg.json') }}-${{ env.VCToolsVersion }}-${{ env.UCRTVersion }}
           restore-keys: |
             vcpkg-windows-2022-x64-windows-static-${{ hashFiles('vcpkg.json') }}-
             vcpkg-windows-2022-x64-windows-static-
@@ -270,4 +270,4 @@ jobs:
               exit 1
             }
           done
-          ctest --test-dir build-tests --output-on-failure
+          ctest --test-dir build-tests --output-on-failure --parallel 2

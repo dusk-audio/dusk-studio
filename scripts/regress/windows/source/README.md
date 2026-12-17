@@ -1,7 +1,7 @@
 # Windows source leg, guest side
 
 `scripts/regress/windows-source.sh` (and `scripts/regress.sh prepush`, which
-runs it beside the Linux and macOS legs) builds the checkout's HEAD in the
+runs it after Linux passes by default) builds the checkout's HEAD in the
 libvirt `win11` guest over ssh and runs CI's Windows checks there. On every run
 it replaces `<tree>\regress\` in the guest with this folder, `.cmd` files
 converted to CRLF, so nothing here is ever edited in the guest.
@@ -19,7 +19,8 @@ the host side is the only place that names it.
 | `built-check.ps1` | run by `build.cmd` after a build in which ninja did no work: fails (exit 87) when the commit differs from `stamps\built-commit` and a file the build reads changed between the two, by `build.ninja` (less its input-less `phony` edges, and the `RERUN_CMAKE` edge when CMake re-ran) and ninja's deps log, in absolute and build-relative form; records the commit on a pass, nothing on a warning, which a file it could not read also gives |
 | `build.cmd` | CI's three targets at `-j4`; runs `configure.cmd` first when the tree has no cache or `configure.cmd` changed since it last ran; takes the commit, records it in `stamps\built-commit` when ninja did work, and runs `built-check.ps1` when it did none |
 | `mesa.cmd`, `verify-mesa.ps1` | CI's "Verify packaged Mesa selects llvmpipe" step and the files its upload steps require |
-| `ctest.cmd` | `list` prints the inventory the host checks CI's required test names against; otherwise the whole suite, serially, as CI runs it |
+| `compiler-cache.ps1` | Fetches the pinned sccache archive on first use, checks its SHA-256 before extraction and checks the executable on every build. |
+| `ctest.cmd` | `list` prints the inventory for the host. The suite uses two workers with CTest's `RUN_SERIAL` cases exclusive. |
 | `cancel.ps1` | sent inline on a timeout or interrupt: ends every process whose command line names the tree, since closing the ssh session leaves them running |
 | `tidy.ps1` | sent inline at the end of every run past its preflight, pass or fail: removes `regress\head.bundle` and `tmp\`, then prints the tree's size by part and the drive's free space for the `footprint` row |
 | `clean.ps1` | sent inline by `scripts/regress.sh clean windows`: removes the tree (only with its marker, only when nothing runs in it) and the package runs' `%LOCALAPPDATA%\dusk-regress-*` folders (only with their `.dusk-regress-run` marker), and names everything it leaves |
@@ -49,7 +50,11 @@ later runs rebuild only what the commit changed.
 ## What a run leaves
 
 The tree is a cache the runner owns, marked by `.dusk-regress-tree` at its root.
-A run leaves the tree as it was built, and nothing else: the bundle goes at the
+The sccache executable and its 2 GB object cache persist under
+`%LOCALAPPDATA%\DuskStudio\regress` across tree cleanups. Each build starts
+its own server on an OS-assigned port and reports statistics in the build log.
+Keep the tree warm between reviews for incremental Ninja builds.
+The runner clears the bundle at the
 end of the run and `tmp\` (every step's `TEMP` and `TMP`) at the end and again
 at the start of the next. The `footprint` row names the tree's size and the
 drive's free space. To start over, or after the last run of a branch, run

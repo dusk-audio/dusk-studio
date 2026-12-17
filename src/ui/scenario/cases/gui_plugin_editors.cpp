@@ -1508,15 +1508,18 @@ std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioCont
         steps->push_back ({ 200, [&host, compact] { host.setStripCompact (0, compact); } });
         for (int module = 0; module < (compact ? 3 : 2); ++module)
         {
+            const auto editorOpen = [&host, module] { return host.stripModuleEditorOpen (0, module); };
+            const auto editorClosed = [&host, editorOpen] { return ! editorOpen() && host.consoleCover() <= 0.0f; };
             for (const bool bypassed : { true, false })
             {
                 steps->push_back ({ 200, [&host, &ctx, module]
-                { ctx.expect (host.clickStripModule (0, module, false, false), "status light is unavailable"); } });
+                { ctx.expect (host.clickStripModule (0, module, false, false), "status light is unavailable"); },
+                    editorClosed, "the status light stayed covered", {}, kSettleBoundMs });
                 steps->push_back ({ 200, [&host, &ctx, &params, module, bypassed]
                 {
                     const bool actual = module == 0 ? ! params.eqEnabled.load()
                                       : module == 1 ? ! params.compEnabled.load() : params.auxSendsBypassed.load();
-                    ctx.expect (actual == bypassed, "status light did not toggle section bypass");
+                    ctx.expect (actual == bypassed, "status light did not toggle bypass for module " + std::to_string (module));
                     for (int editor = 0; editor < 3; ++editor)
                         ctx.expect (! host.stripModuleEditorOpen (0, editor), "status light opened an editor");
                     for (int send = 0; send < 4; ++send)
@@ -1524,30 +1527,23 @@ std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioCont
                                     "bypass changed a send level");
                 } });
             }
-            steps->push_back ({ 200, [&host, &ctx, module]
+            steps->push_back ({ 0, [&host, &ctx, module]
             { ctx.expect (host.clickStripModule (0, module, true, false), "module label is unavailable"); } });
-            steps->push_back ({ 500, [&host, &ctx, module]
-            {
-                ctx.expect (host.stripModuleEditorOpen (0, module), "module label did not open its editor");
-                host.closeStripModuleEditors (0);
-            } });
+            steps->push_back ({ 0, [&host] { host.closeStripModuleEditors (0); },
+                editorOpen, "module label did not open its editor", {}, kSettleBoundMs });
             for (const bool label : { false, true })
             {
-                steps->push_back ({ 200, [&host, &ctx, module, label]
+                steps->push_back ({ 0, [&host, &ctx, module, label]
                 { ctx.expect (host.clickStripModule (0, module, label, true), "module right-click failed"); },
-                    [&host, module] { return ! host.stripModuleEditorOpen (0, module) && host.consoleCover() <= 0.0f; },
-                    "the section editor did not close", {}, kSettleBoundMs });
+                    editorClosed, "the section editor did not close", {}, kSettleBoundMs });
                 const auto* item = module == 2 ? "Open AUX editor..." : "Open editor...";
                 steps->push_back ({ 0, [&host, &ctx, item]
                 { ctx.expect (host.clickContextMenuItem (item), "section menu did not take its editor click"); },
                     [&host, item] { return host.panelFrames ("context-menu").value_or (2) >= 2
                         && host.contextMenuItemEnabled (item); },
                     "section menu did not offer its editor", {}, kSettleBoundMs });
-                steps->push_back ({ 500, [&host, &ctx, module]
-                {
-                    ctx.expect (host.stripModuleEditorOpen (0, module), "section menu did not open its editor");
-                    host.closeStripModuleEditors (0);
-                } });
+                steps->push_back ({ 0, [&host] { host.closeStripModuleEditors (0); },
+                    editorOpen, "section menu did not open its editor", {}, kSettleBoundMs });
             }
         }
     }

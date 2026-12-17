@@ -1204,7 +1204,7 @@ std::optional<ScenarioResult> runNativeConsoleOnDemand (GuiHost& host, ScenarioC
 }
 
 const ScenarioRegistrar audioEditor { Scenario {
-    "gui.idle_audio_editor_draws_on_demand", { "gui", "panel", "editor" }, Needs::Engine | Needs::Gui,
+    "gui.idle_audio_editor_draws_on_demand", { "gui", "panel", "editor", "renderer-budget" }, Needs::Engine | Needs::Gui,
     {}, {}, 180000, runAudioEditorOnDemand
 } };
 

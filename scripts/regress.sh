@@ -30,7 +30,20 @@ REGRESS_DIR="${REPO_ROOT}/scripts/regress"
 usage() {
     cat <<'EOF'
 usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [options]
+       scripts/regress.sh quick [--ctest regex] [--engine terms] [--gui terms]
+       scripts/regress.sh standard [--engine terms] [--gui terms]
+       scripts/regress.sh release
        scripts/regress.sh clean [mac|windows|all] [--host <user@host>]
+
+  quick    Linux development checks. With no selectors, use changed paths
+           to select CTest cases plus smoke tests. Explicit selectors run
+           only the requested checks. Use comma-separated scenario names
+           or tag:area for --engine and --gui.
+  standard Linux development build, all CTest cases and the headless suite.
+           --engine narrows the headless selection and --gui adds window cases.
+           Neither development mode counts as prepush.
+  release  Clean source builds and prepush with performance, realtime and
+           release readiness checks. Does not tag, package or publish.
 
   linux    (default) build, tests, ctest, JUCE gate, self-test, IPC,
            scenario and manual figure legs
@@ -112,8 +125,8 @@ usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [option
            stops.
 
   prepush  before asking for a push: the linux, mac and windows-source legs
-           and one result table. DUSK_REGRESS_SERIAL_LOCAL=1 runs Linux
-           before the Windows VM while mac runs on the separate build node.
+           and one result table. The Windows VM waits for Linux to pass.
+           mac runs concurrently on the separate build node.
            GUI scenarios are enabled by default on Linux.
            The linux options above go to linux and --host to mac; package
            options, the windows package options among them, are refused,
@@ -153,6 +166,13 @@ if [[ $# -gt 0 && "$1" != -* ]]; then
 fi
 
 case "$TARGET" in
+    quick | standard) exec bash "${REGRESS_DIR}/linux.sh" "$TARGET" "$@" ;;
+    release)
+        [[ $# == 0 ]] || { echo "error: release takes no options" >&2; exit 2; }
+        export DUSK_REGRESS_REBUILD=1 DUSK_REGRESS_SERIAL_LOCAL=1
+        TARGET=prepush
+        set -- --perf --rtsan --release-checks --clean
+        ;;
     linux | mac | windows | windows-source | all | prepush) ;;
     clean) exec bash "${REGRESS_DIR}/clean.sh" "$@" ;;
     *)
@@ -338,6 +358,7 @@ if [[ "$TARGET" == prepush ]]; then
 fi
 
 if [[ "${DUSK_REGRESS_DRY_RUN:-0}" == 1 ]]; then
+    [[ -z ${DUSK_REGRESS_REBUILD:-} ]] || echo "build:   --clean-first on all hosts"
     printf 'linux:   %s\n' "${LINUX_ARGS[*]-}"
     printf 'mac:     %s\n' "${MAC_ARGS[*]-}"
     if [[ "$TARGET" == prepush ]]; then
@@ -446,13 +467,20 @@ if [[ "$TARGET" == prepush ]]; then
     run_platform linux linux ${LINUX_ARGS[@]+"${LINUX_ARGS[@]}"} >"${LOG_DIR}/linux.log" 2>&1 &
     linux_pid=$!
     run_platform mac mac ${MAC_ARGS[@]+"${MAC_ARGS[@]}"} >"${LOG_DIR}/mac.log" 2>&1 &
-    if [[ "${DUSK_REGRESS_SERIAL_LOCAL:-0}" == 1 ]]; then
+    if [[ "${DUSK_REGRESS_SERIAL_LOCAL:-1}" != 0 ]]; then
         echo "prepush: linux then windows, mac in parallel; logs in ${LOG_DIR}"
-        wait "$linux_pid"
+        if ! wait "$linux_pid" || grep -q $'^linux\tFAIL\t' "$RECORD_FILE"; then
+            rc=1
+            CLEAN_HOST=mac
+            printf 'windows\tSKIP\tsource\t0\tLinux failed\n' >>"$RECORD_FILE"
+            echo "prepush: Linux failed, skipping Windows"
+        fi
     else
         echo "prepush: linux, mac and windows running; logs in ${LOG_DIR}"
     fi
-    run_platform windows windows-source >"${LOG_DIR}/windows.log" 2>&1 &
+    if ((rc == 0)); then
+        run_platform windows windows-source >"${LOG_DIR}/windows.log" 2>&1 &
+    fi
     wait
     set +m
     trap - INT TERM
@@ -482,7 +510,7 @@ if ((CLEAN)) && [[ -n "$STOPPED" ]]; then
     printf '\nregress %s: no clean, a runner was stopped (%s)\n' "$TARGET" "$STOPPED"
 elif ((CLEAN)); then
     clean_status=0
-    bash "${REGRESS_DIR}/clean.sh" all ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"} || clean_status=$?
+    bash "${REGRESS_DIR}/clean.sh" "$CLEAN_HOST" ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"} || clean_status=$?
     if ((clean_status != 0)); then
         rc=1
         grep -q $'\tFAIL\tclean\t' "$RECORD_FILE" \

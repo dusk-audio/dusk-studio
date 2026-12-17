@@ -42,6 +42,34 @@ RUN_CAPTURE=1
 TARBALL=""
 RELEASE_RUN=""
 
+DEV_MODE=""
+if [[ ${1:-} == quick || ${1:-} == standard ]]; then
+    DEV_MODE="$1"
+    shift
+    engine_cases=""
+    gui_cases=""
+    test_pattern=""
+    if [[ "$DEV_MODE" == standard ]]; then engine_cases=all; fi
+    while (($#)); do
+        [[ -n ${2:-} && $2 != --* ]] || regress_die "$1 needs a selector"
+        case "$1" in
+            --engine) engine_cases="$2" ;;
+            --gui) gui_cases="${2#gui:}"; [[ -n "$gui_cases" ]] || regress_die "--gui needs a selector" ;;
+            --ctest)
+                [[ "$DEV_MODE" == quick ]] || regress_die "standard always runs all CTest cases"
+                test_pattern="$2" ;;
+            *) regress_die "unknown $DEV_MODE option '$1'" ;;
+        esac
+        shift 2
+    done
+    gui_budget=900
+    if [[ ",$gui_cases," =~ ,[[:blank:]]*(all|tag:gui)[[:blank:]]*, ]]; then gui_budget=3600; fi
+    if [[ "${DUSK_REGRESS_DRY_RUN:-0}" == 1 ]]; then
+        printf '%s: ctest=%s engine=%s gui=%s budget=%s\n' "$DEV_MODE" "$test_pattern" "$engine_cases" "$gui_cases" "$gui_budget"
+        exit 0
+    fi
+fi
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --perf)
@@ -393,14 +421,14 @@ leg_github_ruleset() {
 # secrets have to follow it before the tag.
 leg_patreon_freshness() {
     local donor_rev out
-    python3 - "$PATREON_CONFIG" <<'PY'
+    python3 - "$PATREON_CONFIG" <<'PY' || return 1
 import json
 import sys
 from pathlib import Path
 
-overrides = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")).get("name_overrides", {})
-if overrides:
-    raise SystemExit("STOP: local Patreon name_overrides are not available to release workflows")
+for config in {Path(sys.argv[1]), Path.home() / ".config/dusk-audio/patreon.json"}:
+    if json.loads(config.read_text(encoding="utf-8")).get("name_overrides"):
+        raise SystemExit("STOP: local Patreon name_overrides are not available to release workflows")
 PY
     donor_rev="$(tr -d '[:space:]' < DONOR_REV)"
     [[ "$donor_rev" =~ ^[0-9a-f]{40}$ ]] || {
@@ -733,8 +761,44 @@ else
             regress_skip "$leg" "not run (--scenarios-only)"
         done
     else
-        regress_leg "build-app" run_build cmake --build build -j"${JOBS}"
-        regress_leg "build-tests" run_build cmake --build build-tests --target dusk-studio-tests -j"${JOBS}"
+        regress_leg "build-app" run_build cmake --build build ${DUSK_REGRESS_REBUILD:+--clean-first} -j"${JOBS}"
+    fi
+    if ((RUN_SCENARIOS && GUI_SCENARIOS)) && ! regress_failed && [[ -x "$APP_BIN" ]]; then
+        scenarios_list >/dev/null
+        windows_gui_catalog_leg
+    fi
+    if regress_failed; then
+        regress_summary "regress linux"
+        exit 1
+    fi
+    if ((!SCENARIOS_ONLY)); then
+        regress_leg "build-tests" run_build cmake --build build-tests ${DUSK_REGRESS_REBUILD:+--clean-first} \
+            --target dusk-studio-tests -j"${JOBS}"
+        if regress_failed; then
+            regress_summary "regress linux"
+            exit 1
+        fi
+        if [[ -n "$DEV_MODE" ]]; then
+            selection=()
+            if [[ -n "$test_pattern" ]]; then
+                selection=(-R "$test_pattern")
+            elif [[ "$DEV_MODE" == quick && -z "$engine_cases$gui_cases" ]]; then
+                indices="$(python3 scripts/regress/quick.py)"
+                selection=(-I "0,0,1,$indices")
+            fi
+            if [[ "$DEV_MODE" == standard ]] || ((${#selection[@]})); then
+                regress_leg ctest ctest --test-dir build-tests --output-on-failure --parallel "$JOBS" \
+                    --no-tests=error "${selection[@]}"
+            fi
+            if [[ -n "$engine_cases$gui_cases" ]]; then
+                regress_at_exit null_audio_stop
+                null_audio_start || true
+                [[ -z "$engine_cases" ]] || scenarios_headless_leg engine "$engine_cases" 300
+                [[ -z "$gui_cases" ]] || scenarios_headless_leg gui "gui:$gui_cases" "$gui_budget"
+            fi
+            regress_summary "regress $DEV_MODE"
+            exit
+        fi
         regress_leg "ctest" ctest --test-dir build-tests --output-on-failure --parallel "${JOBS}"
         regress_leg "ctest-runner-limits" leg_ctest_runner_limits
         regress_leg "juce-gate" bash tools/juce-gate.sh
@@ -799,9 +863,6 @@ if [[ -x "$APP_BIN" ]]; then
                 regress_leg "a11y-probe" leg_a11y_probe
             fi
             regress_scenarios_run "$APP_BIN" --gui
-            if ((!PACKAGE_MODE)); then
-                windows_gui_catalog_leg
-            fi
             # These cases need a seeded config the suite runs without: the
             # picker skips outright, and the defaults only see the empty one.
             regress_leg "gui-plugin-picker" bash tests/gui_plugin_picker.sh "$APP_BIN"

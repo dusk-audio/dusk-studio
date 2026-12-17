@@ -176,7 +176,7 @@ leg_update() {
 build_leg() {
     printf '\n--- build ---\n'
     local start=$SECONDS log="${RUN_DIR}/build.log" rc=0 note=""
-    win_run 7200 "$(remote_cmd build.cmd "$HEAD_SHA")" >"$log" 2>&1 || rc=$?
+    win_run 7200 "$(remote_cmd build.cmd "$HEAD_SHA" ${DUSK_REGRESS_REBUILD:+--clean-first})" >"$log" 2>&1 || rc=$?
     cat "$log"
     if ((rc == 87)); then
         note="$(tr -d '\r' <"$log" | grep -m1 '^error: ' || true)"
@@ -366,7 +366,7 @@ tidy_leg() {
         regress_record footprint FAIL "$((SECONDS - start))" "exit ${rc}: the bundle and tmp may still be in ${WIN_ROOT}"
     else
         regress_record footprint PASS "$((SECONDS - start))" \
-            "warm tree ${WIN_ROOT} $(regress_gb "$tree"), ${drive} $(regress_gb "$free") free"
+            "warm tree ${WIN_ROOT} $(regress_gb "$tree"), ${drive} $(regress_gb "$free") free, persistent sccache (2 GB limit)"
     fi
 }
 tidy_leg

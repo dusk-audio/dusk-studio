@@ -1284,7 +1284,7 @@ scenarios_gui_shard_count() {
     cores="$(nproc 2>/dev/null || echo 2)"
     shards=$((cores / 2))
     ((shards < 1)) && shards=1
-    ((shards > 4)) && shards=4
+    ((shards > 2)) && shards=2
     printf '%s' "$shards"
 }
 

@@ -430,7 +430,7 @@ std::optional<ScenarioResult> runAuxSources (GuiHost& host, ScenarioContext& ctx
     if (lane == nullptr || ! lane->captureSources (true))
         return ScenarioResult::fail ("first aux Sources panel is not showing");
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 500, [lane, &ctx, &session]
+    steps->push_back ({ 0, [lane, &ctx, &session]
     {
         const auto rows = lane->sourceRows();
         ctx.expect (rows.size() == Session::kNumTracks, "Sources did not paint all 24 channel rows");
@@ -444,15 +444,20 @@ std::optional<ScenarioResult> runAuxSources (GuiHost& host, ScenarioContext& ctx
         session.track (0).strip.auxSendDb[0].store (ChannelStripParams::kAuxSendOffDb);
         session.track (23).strip.auxSendDb[0].store (-3.5f);
         session.track (23).name = "Last channel";
-    } });
-    steps->push_back ({ 500, [lane, &ctx]
+    }, [lane] { return ! lane->sourceRows().empty(); },
+        "Sources did not draw the initial sends", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [lane, &ctx]
     {
         const auto rows = lane->sourceRows();
         ctx.expect (! rows.empty() && rows.front() == "1\tLead voice\t-inf\tmeter",
                     "Sources did not refresh a disabled send");
         ctx.expect (rows.size() == Session::kNumTracks && rows.back() == "24\tLast channel\t-3.5 dB\tmeter",
                     "Sources did not refresh the last channel name and send level");
-    } });
+    }, [lane]
+    {
+        const auto rows = lane->sourceRows();
+        return ! rows.empty() && rows.front() != "1\tLead voice\t-6.0 dB\tmeter";
+    }, "Sources did not redraw after the send changes", {}, kSettleBoundMs });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -2111,7 +2116,8 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
         {
             on.setEqMode (ChannelStripParams::EqMode::Digital);
             ctx.expect (host.clickStripModule (0, 0, true, false), "EQ module label is unavailable");
-        } });
+        }, [&host] { return host.hoverConsoleControl ("track.0.eq.editor"); },
+            "the EQ label did not become clickable", {}, kSettleBoundMs });
         steps->push_back ({ 0, [&host, &ctx, &on]
         {
             expectEqEditorValue (host, ctx, "band1_enabled", 1.0f);
