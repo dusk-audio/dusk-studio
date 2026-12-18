@@ -1384,8 +1384,8 @@ std::optional<ScenarioResult> runFileTemplateCreates (GuiHost& host, ScenarioCon
             if (! ctx.expect (host.focusFileName(), "the naming prompt has no name field")) return;
             typeReplacing (host, folder.string());
             ctx.expect (host.clickModalButton ("Save"), "the naming prompt has no Save button");
-        }, [modalIs] { return modalIs ("Name your new session"); },
-           "Band did not ask for the new session's folder" };
+        }, [&host, modalIs] { return modalIs ("Name your new session") && ! host.fileBrowserFolder().empty(); },
+           "Band did not open the folder browser for the new session" };
     };
 
     steps->push_back ({ 0, [&session] { session.track (0).strip.faderDb.store (-7.0f); } });

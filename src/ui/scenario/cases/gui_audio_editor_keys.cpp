@@ -880,8 +880,8 @@ std::optional<ScenarioResult> runAudioEditorSaveKeys (GuiHost& host, ScenarioCon
         ctx.expect (host.focusFileName(), "Save As over the editor did not open its browser");
         ctx.expect (fileBytes (sessionJson) == *written, "Save As wrote session.json before it asked where");
         drainModals (host);
-    }, [&host] { return ! host.audioEditorOpen() && ! host.modalStackEmpty(); },
-    "Save As pressed at the editor's child did not close the editor for its browser" });
+    }, [&host] { return ! host.audioEditorOpen() && ! host.fileBrowserFolder().empty(); },
+    "Save As did not close the audio editor and show the browser's folder" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
