@@ -305,7 +305,8 @@ void pushSaveAsSteps (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& st
         if (beforeSave) beforeSave();
         ctx.expect (host.clickModalButton ("Save"), "the Save As browser has no Save button");
     },
-    browserUp, "File > Save as... did not bring up the Save As browser",
+    [&host, browserUp] { return browserUp() && ! host.fileBrowserFolder().empty(); },
+    "File > Save as... did not show the Save As folder",
     [&host]
     {
         if (! host.contextMenuItems().empty()) host.clickContextMenuItem ("Save as...");
