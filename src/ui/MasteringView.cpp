@@ -405,9 +405,17 @@ void MasteringView::openPage (const MasteringShell::Placement& placement)
     };
     services.showMenu = [this] (dusk::MenuModel menu, float x, float y)
     {
-        later ([this, pendingMenu = std::move (menu), x, y]
+        later ([this, pendingMenu = std::move (menu), x, y]() mutable
         {
-            if (shell.showMenu) shell.showMenu (pendingMenu, x, y);
+            if (! shell.showMenu) return;
+            if (pendingMenu.presentation)
+            {
+                targetAnchorX = pendingTargetX = static_cast<int> (x);
+                targetMenu = std::move (pendingMenu);
+                shell.showMenu (targetMenu, x, y);
+            }
+            else
+                shell.showMenu (std::move (pendingMenu), x, y);
         });
     };
     services.passKeysOn = [this]
@@ -967,6 +975,25 @@ void MasteringView::timerCallback()
     }
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (uncoveredAtSync != uncovered()) scheduleSync();
+    if (targetMenu.presentation)
+    {
+        const auto open = targetMenu.presentation->open.lock();
+        if (! open || ! *open)
+            targetMenu = {};
+        else if (! syncPending && uncoveredAtSync && ! pageClosing)
+        {
+            // Wait for the right-aligned picker to stay put for a tick before
+            // presenting the same list, so a resize drag does not open it per pixel.
+            const auto target = currentLayout().target;
+            const int x = target.bounds.x;
+            if (target.shown && x != targetAnchorX && x == pendingTargetX)
+            {
+                targetAnchorX = x;
+                shell.showMenu (targetMenu, static_cast<float> (x), static_cast<float> (target.bounds.bottom()));
+            }
+            pendingTargetX = x;
+        }
+    }
    #endif
     if (std::exchange (catchUpTick, false))
         startTimerHz (30);

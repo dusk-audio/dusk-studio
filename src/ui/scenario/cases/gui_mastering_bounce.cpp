@@ -457,9 +457,11 @@ std::optional<ScenarioResult> runMasteringCompactCover (GuiHost& host, ScenarioC
     const auto originalStage = engine.getStage();
     host.switchToStage (GuiHost::Stage::Mastering);
     const int originalModule = host.masteringModuleIndex();
-    ctx.cleanup ([&host, size, originalStage, originalModule]
+    const int originalTarget = ctx.session().mastering().targetPresetIndex.load();
+    ctx.cleanup ([&host, size, originalStage, originalModule, originalTarget]
     {
         drainModals (host);
+        host.restoreMasteringTarget (originalTarget);
         host.restoreMasteringModule (originalModule);
         host.setMainWindowMinimumWidth (size[2]);
         host.resizeMainWindow (size[0], size[1]);
@@ -561,23 +563,42 @@ std::optional<ScenarioResult> runMasteringCompactCover (GuiHost& host, ScenarioC
         return host.modalStackEmpty() && host.masteringPanelsOpen() == host.masteringPanelsExpected()
             && host.masteringPagePoint ("compact-picker").empty() && ! host.masteringPagePoint ("target").empty();
     }, "the wide page and its modules did not return" });
-    steps->push_back ({ 300, [&host, &ctx, height]
+    steps->push_back ({ 300, [&host, &ctx]
     {
         ctx.expect (host.masteringPanelsOpen() == host.masteringPanelsExpected(), "opening the target popup closed a panel");
-        ctx.expect (host.resizeMainWindow (1040, height), "could not narrow beneath the target popup");
+        ctx.expect (host.contextMenuKey ("cursor up"), "could not highlight the last loudness target");
     }, [&host] { return host.contextMenuNative(); }, "the loudness target popup never opened" });
+    steps->push_back ({ 150, [&host, &ctx, height]
+    {
+        ctx.expect (host.resizeMainWindow (1040, height), "could not narrow beneath the target popup");
+    } });
     // The page's menu stays the topmost window over the module the narrow page keeps.
     steps->push_back ({ 400, [&host, &ctx]
     {
         ctx.expect (host.contextMenuNative(), "narrowing dismissed the target popup");
+        const auto menu = host.modalLayout();
+        ctx.expect (menu.size() >= 6 && menu[0] >= 0 && menu[1] >= 0 && menu[2] > 0 && menu[3] > 0
+                    && menu[0] + menu[2] <= menu[4] && menu[1] + menu[3] <= menu[5],
+                    "the open Target list extends outside the narrowed window");
         const int topmost = host.panelTopmostAtCentre ("context-menu");
         ctx.expect (topmost == 1 || topmost == -2, "a resized native panel covered the open target popup");
-        ctx.expect (host.contextMenuKey ("escape"), "the target popup did not accept Escape");
+        ctx.expect (host.contextMenuKey ("return"), "the resized target popup did not accept Return");
     }, [&host]
     {
         return host.masteringModulePickerShown() && host.masteringPanelsOpen() == 1
             && host.panelCoverDim ("mastering-phase") > 0.0f;
     }, "the narrowed page did not keep its picked module, dimmed, under the target popup" });
+    steps->push_back ({ 200, [&host, &ctx]
+    {
+        ctx.expect (host.clickMasteringTarget(), "the compact Target list did not reopen");
+    }, [&host, &ctx]
+    {
+        return host.modalStackEmpty() && ctx.session().mastering().targetPresetIndex.load() == 3;
+    }, "the Target list lost its keyboard selection during resize" });
+    steps->push_back ({ 150, [&host, &ctx]
+    {
+        ctx.expect (host.contextMenuKey ("escape"), "the target popup did not accept Escape");
+    }, [&host] { return host.contextMenuNative(); }, "the compact Target list did not open" });
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.masteringModuleIndex() == 3, "the target popup changed the compact selection"); },
                        [&host] { return host.modalStackEmpty() && host.masteringPanelsOpen() == 1; },

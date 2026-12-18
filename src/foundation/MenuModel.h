@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +39,15 @@ struct MenuItem
 class MenuModel
 {
 public:
+    // A host that reopens a list at a moving anchor can follow the current
+    // presentation without keeping its window alive.
+    struct Presentation
+    {
+        std::weak_ptr<const bool> open;
+        int highlighted = -1;
+    };
+    std::shared_ptr<Presentation> presentation;
+
     MenuModel& addItem (int id, std::string text, bool enabled = true, bool ticked = false,
                         std::function<void()> action = {})
     {

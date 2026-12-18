@@ -236,6 +236,8 @@ private:
    #if DUSKSTUDIO_HAS_NATIVE_UI
     std::unique_ptr<imgui::DuskPanelWindow> page;
     std::unique_ptr<mastering::MasterExport> exportPanel;
+    dusk::MenuModel targetMenu;
+    int targetAnchorX = 0, pendingTargetX = 0;
    #endif
     imgui::MasteringPageView* pageView = nullptr;
     std::uintptr_t pageParent = 0, shellParent = 0;
