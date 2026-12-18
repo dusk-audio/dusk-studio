@@ -2914,8 +2914,9 @@ std::optional<ScenarioResult> runPianoCc (GuiHost& host, ScenarioContext& ctx)
             const auto& events = track.midiRegions.current()[0].ccs;
             if (! ctx.expect (events.size() == 1, "editing a CC bar did not keep exactly one event")) return;
             const int expected = fraction > 1.0f ? 127 : fraction < 0.0f ? 0 : 95;
-            // At 80% the lane has only 80 pointer rows for 128 controller values.
-            const int tolerance = expected == 95 && host.uiScale() < 1.0 ? 1 : 0;
+            // At fractional scales the pointer snaps to a physical pixel within the lane.
+            const double scale = host.uiScale();
+            const int tolerance = expected == 95 && std::abs (scale - std::round (scale)) > 1.0e-6 ? 1 : 0;
             ctx.expect (events[0].controller == 1 && events[0].atTick == 240 && events[0].channel == 1
                         && std::abs (events[0].value - expected) <= tolerance,
                         "CC drawing did not preserve its controller/time or clamp its value");
