@@ -2126,9 +2126,8 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
             expectEqEditorValue (host, ctx, "band8_freq", ChannelStripParams::kLpfOffHz);
             expectEqEditorValue (host, ctx, "band4_enabled", 0.0f);
             expectEqEditorValue (host, ctx, "band6_enabled", 0.0f);
-            ctx.expect (host.stripEqEditorEdit (0, "band2_shape", 1.0f)
-                        && host.stripEqEditorEdit (0, "band7_shape", 1.0f),
-                        "the Digital shelves did not accept the bell shape");
+            ctx.expect (host.stripEqEditorEdit (0, "band2_shape", 1.0f),
+                        "the Digital LF shelf did not accept the bell shape");
             ctx.expect (host.stripEqEditorEdit (0, "band3_dyn_enabled", 1.0f)
                         && host.stripEqEditorEdit (0, "band3_dyn_threshold", -28.0f)
                         && host.stripEqEditorEdit (0, "band3_pan", 0.25f),
@@ -2141,6 +2140,10 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
         {
             expectEqEditorValue (host, ctx, "band1_enabled", 0.0f);
             expectEqEditorValue (host, ctx, "band8_freq", 8000.0f);
+            expectEqEditorValue (host, ctx, "british_lf_bell", 1.0f);
+            expectEqEditorValue (host, ctx, "british_hf_bell", 0.0f);
+            ctx.expect (host.stripEqEditorEdit (0, "band7_shape", 1.0f),
+                        "the Digital HF shelf did not accept the bell shape");
             boxReads ("Track 1 high-pass filter frequency", "OFF", "the strip's HPF switched off under it");
             boxReads ("Track 1 low-pass filter frequency", "8k", "the strip's LPF moved under it");
             ctx.expect (host.stripEqEditorEdit (0, "band1_enabled", 1.0f)

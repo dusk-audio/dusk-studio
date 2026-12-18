@@ -48,22 +48,6 @@ struct BandValue
     float high = 0.0f;
 };
 
-inline constexpr auto kBands = []
-{
-    std::array<BandValue, kParamBritishMode - kParamBritishHpfFreq> fields {};
-    fields[kParamBritishLfGain - kParamBritishHpfFreq] = { &Params::lfGainDb, Params::kBandGainMin, Params::kBandGainMax };
-    fields[kParamBritishLfFreq - kParamBritishHpfFreq] = { &Params::lfFreq, Params::kLfFreqMin, Params::kLfFreqMax };
-    fields[kParamBritishLmGain - kParamBritishHpfFreq] = { &Params::lmGainDb, Params::kBandGainMin, Params::kBandGainMax };
-    fields[kParamBritishLmFreq - kParamBritishHpfFreq] = { &Params::lmFreq, Params::kLmFreqMin, Params::kLmFreqMax };
-    fields[kParamBritishLmQ - kParamBritishHpfFreq] = { &Params::lmQ, Params::kBandQMin, Params::kBandQMax };
-    fields[kParamBritishHmGain - kParamBritishHpfFreq] = { &Params::hmGainDb, Params::kBandGainMin, Params::kBandGainMax };
-    fields[kParamBritishHmFreq - kParamBritishHpfFreq] = { &Params::hmFreq, Params::kHmFreqMin, Params::kHmFreqMax };
-    fields[kParamBritishHmQ - kParamBritishHpfFreq] = { &Params::hmQ, Params::kBandQMin, Params::kBandQMax };
-    fields[kParamBritishHfGain - kParamBritishHpfFreq] = { &Params::hfGainDb, Params::kBandGainMin, Params::kBandGainMax };
-    fields[kParamBritishHfFreq - kParamBritishHpfFreq] = { &Params::hfFreq, Params::kHfFreqMin, Params::kHfFreqMax };
-    return fields;
-}();
-
 inline constexpr int parameterCount() noexcept { return ::kParamCount; }
 
 inline int parameterIndex (std::string_view symbol) noexcept
@@ -76,9 +60,20 @@ inline int parameterIndex (std::string_view symbol) noexcept
 
 inline BandValue bandValue (int index) noexcept
 {
-    const int band = index - kParamBritishHpfFreq;
-    return band >= 0 && band < static_cast<int> (kBands.size())
-         ? kBands[static_cast<std::size_t> (band)] : BandValue {};
+    switch (index)
+    {
+        case kParamBritishLfGain: return { &Params::lfGainDb, Params::kBandGainMin, Params::kBandGainMax };
+        case kParamBritishLfFreq: return { &Params::lfFreq, Params::kLfFreqMin, Params::kLfFreqMax };
+        case kParamBritishLmGain: return { &Params::lmGainDb, Params::kBandGainMin, Params::kBandGainMax };
+        case kParamBritishLmFreq: return { &Params::lmFreq, Params::kLmFreqMin, Params::kLmFreqMax };
+        case kParamBritishLmQ: return { &Params::lmQ, Params::kBandQMin, Params::kBandQMax };
+        case kParamBritishHmGain: return { &Params::hmGainDb, Params::kBandGainMin, Params::kBandGainMax };
+        case kParamBritishHmFreq: return { &Params::hmFreq, Params::kHmFreqMin, Params::kHmFreqMax };
+        case kParamBritishHmQ: return { &Params::hmQ, Params::kBandQMin, Params::kBandQMax };
+        case kParamBritishHfGain: return { &Params::hfGainDb, Params::kBandGainMin, Params::kBandGainMax };
+        case kParamBritishHfFreq: return { &Params::hfFreq, Params::kHfFreqMin, Params::kHfFreqMax };
+        default: return {};
+    }
 }
 
 inline float filterControl (const Params& params, bool highPass, bool digital) noexcept
