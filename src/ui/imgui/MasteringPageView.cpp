@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 
 namespace duskstudio::imgui
@@ -201,6 +202,7 @@ void MasteringPageView::openMenu (Control control)
     dusk::MenuModel menu;
     if (control == Control::target)
     {
+        menu.presentation = std::make_shared<dusk::MenuModel::Presentation>();
         const int current = ms::clampTarget (state.target);
         for (int i = 0; i < ms::kNumTargets; ++i)
             menu.addItem (i + 1, ms::targetLabel (i), true, i == current,

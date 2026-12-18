@@ -22,6 +22,7 @@ struct ContextMenuLevel
 
     // A submenu opened from the keyboard starts with its first row lit.
     bool highlightFirst = false;
+    std::shared_ptr<dusk::MenuModel::Presentation> presentation;
 
     // Called from inside the panel's frame, so the host defers whatever opens or
     // closes a window. The row indexes `items`.

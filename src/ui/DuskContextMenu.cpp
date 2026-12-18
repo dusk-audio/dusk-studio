@@ -132,7 +132,7 @@ public:
     }
 
     // Opens the native child over this panel, once the modal has put it in place.
-    void present (bool highlightFirst)
+    void present (bool highlightFirst, const std::shared_ptr<dusk::MenuModel::Presentation>& presentation = {})
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
         juce::Component* top = getTopLevelComponent();
@@ -175,6 +175,7 @@ public:
         level.items = items;
         level.submenu = submenu;
         level.highlightFirst = highlightFirst;
+        level.presentation = presentation;
         level.openSubmenuRow = openSubmenuRow;
         level.scrolled = scrolled;
         level.chosen = [this, alivePanel] (int row, bool byKeyboard)
@@ -188,11 +189,13 @@ public:
             return;
         }
         native = true;
+        if (presentation) presentation->open = alive;
         // The scenario step after the one that opened the menu waits for its first frames.
         window->expectInputForScenario();
         repaint();
        #else
         (void) highlightFirst;
+        (void) presentation;
        #endif
     }
 
@@ -428,7 +431,7 @@ void showContextMenuAt (const dusk::MenuModel& model,
     sharedContextModal().show (host, std::move (panel), [menu] { dismissMenu (menu); }, true, true,
                                kEditorDimAlpha, false);
     sharedContextModal().repositionBody ({ x, y });
-    shown->present (false);
+    shown->present (false, model.presentation);
 }
 
 DuskContextMenuPanel* openMenuForScenario()

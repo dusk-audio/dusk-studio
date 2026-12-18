@@ -53,6 +53,9 @@ public:
             level.openSubmenuRow = std::make_shared<int> (-1);
         if (level.scrolled == nullptr)
             level.scrolled = std::make_shared<float> (0.0f);
+        if (level.presentation && level.presentation->highlighted >= 0
+            && level.presentation->highlighted < static_cast<int> (level.items.size()))
+            highlighted = level.presentation->highlighted;
         if (level.highlightFirst)
             highlighted = cm::step (level.items, -1, 1);
     }
@@ -136,6 +139,11 @@ public:
             reveal (highlighted);
         takeWheel (origin, body);
         takePointer (origin, body, ctx.scale);
+        if (level.presentation)
+        {
+            level.presentation->highlighted = highlighted;
+            if (dismissRequested) level.presentation->open.reset();
+        }
         paint (ctx, origin, body);
     }
 
@@ -148,6 +156,7 @@ private:
             return;
         if (item (row).kind == dusk::MenuItem::Kind::submenu)
             *level.openSubmenuRow = row;
+        if (level.presentation) level.presentation->open.reset();
         if (level.chosen)
             level.chosen (row, byKeyboard);
     }
