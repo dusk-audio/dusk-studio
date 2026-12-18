@@ -915,8 +915,14 @@ std::optional<ScenarioResult> runEditorsCloseOnStageChange (GuiHost& host, Scena
         auto* strip = host.strip (kStripIndex);
         return strip != nullptr && strip->hasOpenBuiltinEditor();
     };
-    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickInsert (kStripIndex, false), "the strip's insert is not on screen"); },
-        [pageClear] { return pageClear (Stage::Mixing); }, "Cmd/Ctrl+2 did not bring the console back clear" });
+    // The console's frame counter survives a stage change. Give the insert a
+    // hover frame on the uncovered surface before sending the click.
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.panelPointer ("console", "track.0.insert", 0.5f, false), "the insert did not take a hover"); },
+        [&host, pageClear] { return pageClear (Stage::Mixing) && ! host.insertPoint (kStripIndex).empty(); },
+        "Cmd/Ctrl+2 did not bring the strip's insert back into view" });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickInsert (kStripIndex, false), "the strip's insert is not on screen"); } });
     steps->push_back ({ 500, [stageKey] { stageKey ('4'); }, unitEditorUp, "DuskVerb 2's editor did not open" });
     steps->push_back ({ 0, [stageKey] { stageKey ('2'); },
         [unitEditorUp, pageClear] { return ! unitEditorUp() && pageClear (Stage::Aux); },

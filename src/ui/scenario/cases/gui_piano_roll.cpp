@@ -2795,6 +2795,9 @@ const ScenarioRegistrar pianoNoteCreation { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runPianoNoteCreation (host, ctx); }
 } };
 
+// An integral number of screen pixels at 80%, 100%, 125% and 150%.
+constexpr int kLaneDrag = 20;
+
 std::optional<ScenarioResult> runPianoVelocity (GuiHost& host, ScenarioContext& ctx)
 {
     auto& track = ctx.session().track (0);
@@ -2847,12 +2850,12 @@ std::optional<ScenarioResult> runPianoVelocity (GuiHost& host, ScenarioContext& 
     steps->push_back ({ 500, [&host, &ctx, height]
     {
         *height = host.pianoVelocityHeight();
-        ctx.expect (host.resizePianoVelocity (24), "the velocity strip resize handle was unavailable");
+        ctx.expect (host.resizePianoVelocity (kLaneDrag), "the velocity strip resize handle was unavailable");
     } });
     steps->push_back ({ 100, [&host, &ctx, height]
-    { ctx.expect (host.pianoVelocityHeight() == *height + 24, "dragging up did not grow the velocity strip"); } });
+    { ctx.expect (host.pianoVelocityHeight() == *height + kLaneDrag, "dragging up did not grow the velocity strip"); } });
     steps->push_back ({ 500, [&host, &ctx]
-    { ctx.expect (host.resizePianoVelocity (-24), "the velocity strip could not be shrunk"); } });
+    { ctx.expect (host.resizePianoVelocity (-kLaneDrag), "the velocity strip could not be shrunk"); } });
     steps->push_back ({ 100, [&host, &ctx, height]
     {
         ctx.expect (host.pianoVelocityHeight() == *height, "dragging down did not restore the velocity strip");
@@ -2901,28 +2904,33 @@ std::optional<ScenarioResult> runPianoCc (GuiHost& host, ScenarioContext& ctx)
         ctx.expect (host.pressPeerKey ("G", 'g'), "G did not select Grab mode");
         ctx.expect (host.togglePianoCc(), "the CC lane button was unavailable");
     }, [&host] { return host.pianoCompletedFrames() > 0; }, "the CC toolbar did not draw", {}, 3000 });
+    auto firstValue = std::make_shared<int> (-1);
     for (const float fraction : { 1.1f, -0.1f, 0.75f })
     {
         steps->push_back ({ 500, [&host, &ctx, fraction]
         { ctx.expect (host.dragPianoCc (240, fraction), "the CC lane was unavailable for drawing"); } });
-        steps->push_back ({ 100, [&ctx, &track, fraction]
+        steps->push_back ({ 100, [&host, &ctx, &track, fraction, firstValue]
         {
             const auto& events = track.midiRegions.current()[0].ccs;
             if (! ctx.expect (events.size() == 1, "editing a CC bar did not keep exactly one event")) return;
             const int expected = fraction > 1.0f ? 127 : fraction < 0.0f ? 0 : 95;
+            // At 80% the lane has only 80 pointer rows for 128 controller values.
+            const int tolerance = expected == 95 && host.uiScale() < 1.0 ? 1 : 0;
             ctx.expect (events[0].controller == 1 && events[0].atTick == 240 && events[0].channel == 1
-                        && events[0].value == expected, "CC drawing did not preserve its controller/time or clamp its value");
+                        && std::abs (events[0].value - expected) <= tolerance,
+                        "CC drawing did not preserve its controller/time or clamp its value");
+            *firstValue = events[0].value;
         } });
     }
     steps->push_back ({ 100, [&host, &ctx]
     { ctx.expect (host.pressPeerKey ("#6c", 'l'), "L did not select the next CC controller"); } });
     steps->push_back ({ 500, [&host, &ctx]
     { ctx.expect (host.dragPianoCc (960, 0.5f), "the second controller lane was unavailable"); } });
-    steps->push_back ({ 100, [&ctx, &track]
+    steps->push_back ({ 100, [&ctx, &track, firstValue]
     {
         const auto& events = track.midiRegions.current()[0].ccs;
         if (! ctx.expect (events.size() == 2, "drawing the second controller did not add one event")) return;
-        ctx.expect (events[0].controller == 1 && events[0].value == 95 && events[0].atTick == 240,
+        ctx.expect (events[0].controller == 1 && events[0].value == *firstValue && events[0].atTick == 240,
                     "changing the active controller altered its previous event");
         ctx.expect (events[1].controller == 7 && events[1].value == 64 && events[1].atTick == 960,
                     "the selected controller was not used for the new CC bar");
@@ -2931,12 +2939,12 @@ std::optional<ScenarioResult> runPianoCc (GuiHost& host, ScenarioContext& ctx)
     steps->push_back ({ 500, [&host, &ctx, height]
     {
         *height = host.pianoCcHeight();
-        ctx.expect (host.resizePianoCc (24), "the CC strip resize handle was unavailable");
+        ctx.expect (host.resizePianoCc (kLaneDrag), "the CC strip resize handle was unavailable");
     } });
     steps->push_back ({ 100, [&host, &ctx, height]
-    { ctx.expect (host.pianoCcHeight() == *height + 24, "dragging up did not grow the CC strip"); } });
+    { ctx.expect (host.pianoCcHeight() == *height + kLaneDrag, "dragging up did not grow the CC strip"); } });
     steps->push_back ({ 500, [&host, &ctx]
-    { ctx.expect (host.resizePianoCc (-24), "the CC strip could not be shrunk"); } });
+    { ctx.expect (host.resizePianoCc (-kLaneDrag), "the CC strip could not be shrunk"); } });
     steps->push_back ({ 100, [&host, &ctx, height]
     { ctx.expect (host.pianoCcHeight() == *height, "dragging down did not restore the CC strip"); } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });

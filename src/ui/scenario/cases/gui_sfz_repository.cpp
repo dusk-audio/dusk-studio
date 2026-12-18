@@ -1075,14 +1075,18 @@ std::optional<ScenarioResult> runWorkflow (GuiHost& host, ScenarioContext& ctx)
     }, "managed SFZ clone did not produce a native runtime" });
     steps->push_back ({ 0, [] {}, [&host] { return host.panelClick ("soundfont-editor", "browse"); },
                        "cloned SFZ editor did not offer Browse", {}, kSettleBoundMs });
-    steps->push_back ({ 0, [&host, &ctx, state]
+    steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.panelShown ("soundfont-editor") == 0, "the Soundfont editor covers its file browser");
-        if (! ctx.expect (host.focusFileName(), "soundfont browser has no editable file field")) return;
-        typeReplacing (host, (state->installed->directory / "Instruments/One.sfz").string());
-        ctx.expect (host.clickModalButton ("Open"), "soundfont browser did not offer Open");
+        ctx.expect (host.focusFileName(), "soundfont browser has no editable file field");
     }, [&host] { return ! host.fileBrowserFolder().empty() && ! host.fileBrowserScanning(); },
                        "Browse did not open a settled soundfont browser", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&host, &ctx, state]
+    {
+        typeReplacing (host, (state->installed->directory / "Instruments/One.sfz").string());
+        ctx.expect (host.clickModalButton ("Open"), "soundfont browser did not offer Open");
+    }, [&host] { return host.fileBrowserFocus() == "file"; },
+       "the soundfont browser's filename field did not take focus", [&host] { host.focusFileName(); }, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, state]
     {
         auto& slot = ctx.engine().getChannelStrip (1).getNativeMultisampleSlot();
