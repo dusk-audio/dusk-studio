@@ -255,7 +255,8 @@ public:
                  || request.url == "https://musical-artifacts.com/artifacts.json?formats=sfz&page=1&q=Piano")
         {
             pianoSearched.store (request.url.find ("q=Piano") != std::string::npos, std::memory_order_release);
-            reply = Json::array ({ { { "id", std::stoull (packId) }, { "name", "Community Piano" },
+            // Sort after the downloadable DuskGui pack. The compact list can fit just one row.
+            reply = Json::array ({ { { "id", std::stoull (packId) }, { "name", "Studio Piano" },
                                     { "author", "Fixture author" }, { "license", "cc-zero" },
                                     { "formats", Json::array ({ "sfz" }) } } });
         }
