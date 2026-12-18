@@ -556,7 +556,11 @@ std::optional<ScenarioResult> runMasteringCompactCover (GuiHost& host, ScenarioC
     { ctx.expect (host.resizeMainWindow (wide, height), "could not restore the wide workspace"); } });
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.clickMasteringTarget(), "wide loudness target picker is unavailable"); },
-                       [&host] { return host.masteringPanelsOpen() == host.masteringPanelsExpected(); }, "wide native children did not return" });
+                       [&host]
+    {
+        return host.modalStackEmpty() && host.masteringPanelsOpen() == host.masteringPanelsExpected()
+            && host.masteringPagePoint ("compact-picker").empty() && ! host.masteringPagePoint ("target").empty();
+    }, "the wide page and its modules did not return" });
     steps->push_back ({ 300, [&host, &ctx, height]
     {
         ctx.expect (host.masteringPanelsOpen() == host.masteringPanelsExpected(), "opening the target popup closed a panel");

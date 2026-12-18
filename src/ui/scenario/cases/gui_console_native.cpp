@@ -444,7 +444,10 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
         ctx.expect (host.contextMenuNative(), "the EQ menu was not drawn natively");
         ctx.expect (menuHas (host, "Black - G-series, modern"), "the EQ menu has no G-series item");
         ctx.expect (host.clickContextMenuItem ("Reset EQ"), "the EQ menu has no Reset EQ");
-    }, [&host] { return menuHas (host, "Reset EQ"); }, "a right-click on the EQ header opened no EQ menu" });
+    }, [&host]
+    {
+        return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled ("Reset EQ");
+    }, "a right-click on the EQ header did not offer Reset EQ" });
 
     steps->push_back ({ 0, [] {}, [&host, &strip]
     {
