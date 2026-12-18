@@ -354,12 +354,10 @@ std::optional<ScenarioResult> runNativeMidiLearn (GuiHost& host, ScenarioContext
 
     steps->push_back ({ 250, [&host, &ctx]
     { ctx.expect (host.clickInsert (kStripIndex, true), "insert context menu unavailable"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("MIDI Learn last-touched parameter"),
-                  "last-touched Learn action unavailable"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("MIDI Learn (this track)..."),
-                  "track Learn action unavailable"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn last-touched parameter"); },
+                       "last-touched Learn action unavailable", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn (this track)..."); },
+                       "track Learn action unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&engine, &session, &ctx]
     {
         const auto pending = session.midiLearnPending.load();
@@ -994,9 +992,8 @@ std::optional<ScenarioResult> runPickOpensBuiltinEditor (GuiHost& host, Scenario
     { ctx.expect (host.clickInsert (kStripIndex, true), "the loaded insert took no right-click"); },
                        [&host, editorUp] { return ! editorUp() && firstInsertExposed (host); },
                        "Utility's editor or its cover did not close", {}, kSettleBoundMs });
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Replace insert..."), "the insert menu has no Replace insert..."); },
-                       [&host] { return ! host.contextMenuItems().empty(); }, "the right-click opened no menu" });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("Replace insert..."); },
+                       "the insert menu has no Replace insert...", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickModalButton (kPluginButton), "the Replace chooser has no Plugin button"); },
                        [&host] { return ! host.modalStackEmpty(); }, "Replace insert... opened no chooser" });

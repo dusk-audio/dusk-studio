@@ -308,7 +308,7 @@ std::optional<ScenarioResult> runPianoOptions (GuiHost& host, ScenarioContext& c
         ctx.expect (reopened.muted && reopened.locked && session.pianoRollKeySnap != originalKeySnap,
                     "reopening the roll lost checkbox state");
         ctx.expect (host.clickPianoControl ("key-snap"), "reopened Key snap checkbox was not clicked");
-    } });
+    }, [&host] { return host.pianoCompletedFrames() > 0; }, "the reopened piano roll did not draw", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, &session, originalKeySnap]
     {
         ctx.expect (session.pianoRollKeySnap == originalKeySnap, "second Key snap click did not restore its state");
