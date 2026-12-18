@@ -572,22 +572,23 @@ std::optional<ScenarioResult> runMasteringCompactCover (GuiHost& host, ScenarioC
     {
         ctx.expect (host.resizeMainWindow (1040, height), "could not narrow beneath the target popup");
     } });
-    // The page's menu stays the topmost window over the module the narrow page keeps.
+    // Both menu windows have the same tag until the old child finishes closing.
     steps->push_back ({ 400, [&host, &ctx]
     {
-        ctx.expect (host.contextMenuNative(), "narrowing dismissed the target popup");
-        const auto menu = host.modalLayout();
-        ctx.expect (menu.size() >= 6 && menu[0] >= 0 && menu[1] >= 0 && menu[2] > 0 && menu[3] > 0
-                    && menu[0] + menu[2] <= menu[4] && menu[1] + menu[3] <= menu[5],
-                    "the open Target list extends outside the narrowed window");
         const int topmost = host.panelTopmostAtCentre ("context-menu");
-        ctx.expect (topmost == 1 || topmost == -2, "a resized native panel covered the open target popup");
+        ctx.expect (topmost == 1 || topmost == -2, "the resized Target list was not topmost ("
+                    + std::to_string (topmost) + ")");
         ctx.expect (host.contextMenuKey ("return"), "the resized target popup did not accept Return");
     }, [&host]
     {
+        const auto menu = host.modalLayout();
         return host.masteringModulePickerShown() && host.masteringPanelsOpen() == 1
-            && host.panelCoverDim ("mastering-phase") > 0.0f;
-    }, "the narrowed page did not keep its picked module, dimmed, under the target popup" });
+            && host.panelCoverDim ("mastering-phase") > 0.0f && host.contextMenuNative()
+            && menu.size() >= 6 && menu[0] >= 0 && menu[1] >= 0 && menu[2] > 0 && menu[3] > 0
+            && menu[0] + menu[2] <= menu[4] && menu[1] + menu[3] <= menu[5]
+            && host.nativePanelsClosing().empty() && host.panelFrames ("context-menu").value_or (0) > 0;
+    }, "the Target list did not settle inside the narrowed window above the dimmed Phase module",
+       {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx]
     {
         ctx.expect (host.clickMasteringTarget(), "the compact Target list did not reopen");
