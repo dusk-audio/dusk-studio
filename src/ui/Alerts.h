@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -23,6 +24,10 @@ struct DuskModalPlacement
 // when there is no main window to show it over.
 namespace alerts
 {
+#if DUSKSTUDIO_HAS_NATIVE_UI
+bool offerKey (const std::string& description, std::uint32_t character);
+#endif
+
 struct Action
 {
     std::string label;

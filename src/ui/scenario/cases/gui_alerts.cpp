@@ -137,7 +137,11 @@ std::optional<ScenarioResult> runAlertKeys (GuiHost& host, ScenarioContext& ctx)
     stillUp ("Escape on a decision");
     act ([&host] { return host.clickModalBackdrop(); }, "a click beside the decision");
     stillUp ("a click beside a decision");
-    key ("tab");
+    steps->push_back ({ 200, [&host, &ctx]
+    {
+        ctx.expect (host.panelInput ("alert", "focus-out"), "the decision could not yield the keyboard");
+        ctx.expect (host.pressKey ("tab"), "the window did not route Tab to the decision");
+    } });
     key ("tab");
     key ("return");
     answered ("Discard", "Tab, Tab and Return on a decision");
@@ -168,7 +172,7 @@ std::optional<ScenarioResult> runAlertKeys (GuiHost& host, ScenarioContext& ctx)
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (host.alertNative(), "the native view does not draw the alert"); },
                         [&host] { return ! host.modalStackEmpty(); }, "the alert did not open" });
-    key ("L", 'l');
+    steps->push_back ({ 200, [&host] { host.pressPeerKey ("L", 'l'); } });
     steps->push_back ({ 300, [&ctx, &transport, loopWas]
     { ctx.expect (transport.isLoopEnabled() != loopWas, "L under an alert that withholds shortcuts reached the loop"); } });
     key ("return");
