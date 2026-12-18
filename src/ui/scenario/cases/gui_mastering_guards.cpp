@@ -911,8 +911,11 @@ std::optional<ScenarioResult> runMasteringListsCloseOutside (GuiHost& host, Scen
         {
             ctx.expect (host.masteringPanelPointer (kOtherPanel, kOtherControl, 0.5f, true),
                         "the EQ dial was not on screen beside " + dropdown.name + "'s list");
-        }, [&host] { return ! host.modalStackEmpty() && host.modalHasKeyboardFocus(); },
-           dropdown.name + " did not open its list" });
+        }, [&host]
+        {
+            return host.contextMenuNative() && ! host.contextMenuItems().empty() && host.panelCoverDim (kOtherPanel) > 0.0f
+                && (host.modalHasKeyboardFocus() || host.panelHasKeyboard ("context-menu"));
+        }, dropdown.name + " did not open its list" });
         steps->push_back ({ 60, [&host, &ctx]
         { ctx.expect (host.masteringPanelPointer (kOtherPanel, kOtherControl, 0.5f, false), "the EQ panel lost its dial"); } });
         steps->push_back ({ 100, [&host]

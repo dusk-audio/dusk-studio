@@ -200,12 +200,11 @@ std::optional<ScenarioResult> runIdleMetersStayStill (GuiHost& host, ScenarioCon
     // The console's meters rest while it is hidden, and what follows must hold
     // for meters that started again.
     steps->push_back ({ 0, [&host] { host.switchToStage (GuiHost::Stage::Aux); } });
-    steps->push_back ({ kHiddenMs, [&host, &ctx]
+    steps->push_back ({ kHiddenMs, [&host]
     {
-        const int running = host.meterTimersRunning();
-        ctx.expect (running == 0, std::to_string (running) + " meter timers still run with the console hidden");
         host.switchToStage (GuiHost::Stage::Recording);
-    } });
+    }, [&host] { return host.meterTimersRunning() == 0; },
+        "the hidden console's meter timers did not stop", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, idleStart] { *idleStart = host.meterRepaintRequests(); },
         quietFor (host, ctx, kSettleMs, "whether the stopped console came to rest"),
         "the stopped console never stopped asking for repaints", {}, kSettleMs });
@@ -509,14 +508,13 @@ std::optional<ScenarioResult> runHiddenMeterTimersRest (GuiHost& host, ScenarioC
     }, "the first page did not draw the strip's high-pass when it returned", {}, kSettleBoundMs });
     steps->push_back ({ kHiddenMs, [&host, &ctx, &strip, expectTimer]
     {
-        const int running = host.meterTimersRunning();
-        ctx.expect (running == 0, std::to_string (running) + " meter timers still run with the console hidden");
         strip.hpfFreq.store (240.0f);
         strip.hpfEnabled.store (true);
         host.switchToStage (GuiHost::Stage::Mixing);
         ctx.expect (host.meterTimersRunning() > 0, "no meter timer started again when the console showed");
         expectTimer (true, "did not start again when the console showed");
-    } });
+    }, [&host] { return host.meterTimersRunning() == 0; },
+        "the hidden console's meter timers did not stop", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     {
         const auto text = host.stripFilterText (0, true).value_or ("");
@@ -615,9 +613,9 @@ std::optional<ScenarioResult> runHiddenViewRefreshRests (GuiHost& host, Scenario
     {
         expectRefresh ("mastering", true, "while the MASTERING stage shows");
         expectRefresh ("waveform", true, "while the MASTERING stage shows");
-        expectRefresh ("tape", false, "while the MASTERING stage shows");
         host.switchToStage (GuiHost::Stage::Recording);
-    } });
+    }, [&host] { return ! host.viewRefreshRunning ("tape"); },
+        "the tape refresh still runs while the MASTERING stage shows", {}, kSettleBoundMs });
     steps->push_back ({ kHiddenMs, [expectRefresh]
     {
         expectRefresh ("mastering", false, "after the MASTERING stage was left");

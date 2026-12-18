@@ -16,7 +16,9 @@
 #include <vector>
 
 #if defined(__APPLE__)
+ #include <fcntl.h>
  #include <sys/mount.h>
+ #include <unistd.h>
 #endif
 
 namespace duskstudio::filebrowser
@@ -100,10 +102,10 @@ void lookAtVolumes()
     for (std::filesystem::directory_iterator volume ("/Volumes", listing), end;
          ! listing && volume != end; volume.increment (listing))
     {
-        // Not the entry's own is_directory: that answers from the listing of
-        // /Volumes and never reaches the volume.
-        std::error_code ignored;
-        (void) std::filesystem::status (volume->path(), ignored);
+        // macOS can answer stat without asking for access, then block the
+        // browser's first directory open on the permission prompt.
+        const int fd = ::open (volume->path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd >= 0) ::close (fd);
     }
    #endif
 }

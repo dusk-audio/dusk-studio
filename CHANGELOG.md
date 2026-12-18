@@ -5,7 +5,7 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - 2026-12-17
+## [0.18.0] - 2026-12-18
 
 ### Added
 
@@ -327,6 +327,9 @@ canonical source.
 
 ### Fixed
 
+- **Keyboard navigation in alerts.** Clicking beside a decision could
+  send the next Tab to the main window. Tab now moves between the alert's
+  buttons and Return activates the focused button.
 - **MASTERING with a screen reader.** On Linux with AccessKit, the Target
   picker reports the selected preset and the compact module picker reports
   the selected module.

@@ -27,6 +27,7 @@ bool consoleUp (GuiHost& host)
 
 bool menuHas (const GuiHost& host, const std::string& text)
 {
+    if (host.panelFrames ("context-menu").value_or (2) < 2) return false;
     const auto items = host.contextMenuItems();
     return std::find (items.begin(), items.end(), text) != items.end();
 }
@@ -149,7 +150,8 @@ std::optional<ScenarioResult> runNativeConsoleSends (GuiHost& host, ScenarioCont
         {
             ctx.expect (host.contextMenuNative(), "the send menu was not drawn natively");
             ctx.expect (host.clickContextMenuItem (item), "the send menu has no " + item);
-        }, [&host] { return menuHas (host, "Track 1 AUX 1 send"); }, "a right-click on the send opened no send menu" });
+        }, [&host, item] { return menuHas (host, "Track 1 AUX 1 send") && host.contextMenuItemEnabled (item); },
+           "the send menu did not offer " + item });
         steps->push_back ({ 0, [] {}, [&host, &strip, pre]
         { return host.modalStackEmpty() && strip.auxSendPreFader[0].load() == pre; }, item + " did not take" });
         steps->push_back ({ 0, [&ctx, &strip, item]

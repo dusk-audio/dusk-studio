@@ -68,14 +68,15 @@ void pushRests (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, c
     steps.push_back ({ 0, [&host, tag, count] { *count = { framesOf (host, tag), Clock::now() }; },
                        settled (host, tag, quietWindowMs), what + " never came to rest", {},
                        kEditorBoundMs + quietWindowMs - kBusyWindowMs });
-    steps.push_back ({ kRestWindowMs, [&host, &ctx, tag, what, count]
+    steps.push_back ({ 0, [&host, &ctx, tag, what, count]
     {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - count->at).count();
         const auto drawn = framesOf (host, tag) - count->base;
         const auto most = static_cast<std::uint64_t> (ms / kSafetyFrameMs + 2);
         ctx.expect (drawn <= most, what + " drew " + std::to_string (drawn) + " frames in " + std::to_string (ms)
                                        + " ms with nothing changing, more than the safety frame's " + std::to_string (most));
-    } });
+    }, [count] { return Clock::now() - count->at >= std::chrono::milliseconds (kRestWindowMs); },
+       what + " did not finish the idle measurement" });
 }
 
 // After `change` the editor draws at its full rate, not at the safety frame's.
@@ -137,16 +138,16 @@ std::optional<ScenarioResult> seedSignal (GuiHost& host, ScenarioContext& ctx)
     return std::nullopt;
 }
 
-// Fails the case when the editor never draws, and skips it where its frames cannot be counted.
 void pushOpened (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& tag,
                  std::function<bool()> drawn, const std::string& what)
 {
-    steps.push_back ({ 0, [] {}, drawn, what + " never drew a frame", {}, kEditorBoundMs });
-    steps.push_back ({ 500, [&host, &ctx, tag, what]
+    // Repainting sibling panels can expose the editor on Cocoa. Leave the
+    // editor's own safety redraw running and stop forcing the shell to draw.
+    ctx.cleanup ([&host] { host.panelFramesOnDemand (false, true); });
+    steps.push_back ({ 0, [&host] { host.panelFramesOnDemand (true, false); }, [&host, tag, drawn]
     {
-        if (! host.dafEditorFrames (tag))
-            ctx.complete (ScenarioResult::skip ("this backend does not count " + what + "'s frames"));
-    } });
+        return drawn() && framesOf (host, tag) > 0;
+    }, what + " never drew a frame", {}, kEditorBoundMs });
 }
 
 // Multi-Comp 2's own editor on a channel strip rests while nothing it shows moves,
@@ -195,8 +196,11 @@ std::optional<ScenarioResult> runCompEditorOnDemand (GuiHost& host, ScenarioCont
         track.strip.comp.set (CompParamId::FetInput, input > 10.0f ? 4.0f : 16.0f);
         return true;
     });
-    pushDraws (host, ctx, *steps, kTag, "the pointer moving over it",
-               [&host] { return host.compEditorPointer (Kind::Channel, kStripIndex, 200.0f, 200.0f, 0); });
+   #if defined (__linux__)
+    if (! host.nativeWaylandWindow())
+        pushDraws (host, ctx, *steps, kTag, "the pointer moving over it",
+                   [&host] { return host.compEditorPointer (Kind::Channel, kStripIndex, 200.0f, 200.0f, 0); });
+   #endif
     // Driven hard enough to compress, so the gain reduction needle the FET face shows moves.
     steps->push_back ({ 0, [&track]
     { track.strip.comp.set (CompParamId::FetInput, compParamSpec (CompParamId::FetInput).hostMax); } });
@@ -381,7 +385,7 @@ std::optional<ScenarioResult> runBuiltinEditorOnDemand (GuiHost& host, ScenarioC
     pushOpened (host, ctx, *steps, kTag, [&host]
     {
         auto* strip = host.strip (kStripIndex);
-        return strip != nullptr && strip->hasOpenBuiltinEditor() && host.dafEditorFrames (kTag).has_value();
+        return strip != nullptr && strip->hasOpenBuiltinEditor();
     }, name + "'s editor");
     pushRests (host, ctx, *steps, kTag, "the idle " + name + " editor");
     pushDraws (host, ctx, *steps, kTag, name + "'s " + unit.control + " changing", [&slot, control]

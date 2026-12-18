@@ -221,10 +221,7 @@ public:
         {
             const auto description = key.getTextDescription().toStdString();
             const auto character = static_cast<std::uint32_t> (key.getTextCharacter());
-            if (! window->offerShellKey (description, character) && ! window->takeKeptKey (description, character))
-                return false;
-            window->expectInputForScenario();
-            return true;
+            return al::offerKey (description, character);
         }
        #endif
         if (key == juce::KeyPress::returnKey && al::defaultButton (spec) >= 0)
@@ -422,6 +419,20 @@ juce::Component* mainWindow()
 
 namespace alerts
 {
+#if DUSKSTUDIO_HAS_NATIVE_UI
+bool offerKey (const std::string& description, std::uint32_t character)
+{
+    AlertPanel* panel = topAlert();
+    auto* window = panel != nullptr ? panel->nativeWindow() : nullptr;
+    if (window == nullptr || ! window->isShown())
+        return false;
+    if (! window->offerShellKey (description, character) && ! window->takeKeptKey (description, character))
+        return false;
+    window->expectInputForScenario();
+    return true;
+}
+#endif
+
 bool info (std::string title, std::string message, std::function<void()> onDismiss, DuskModalPlacement placement)
 {
     juce::Component* host = mainWindow();

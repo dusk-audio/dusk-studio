@@ -72,13 +72,12 @@ public:
         try { return ui.setWindowEmbeddedVisible (visible); }
         catch (...) { return false; }
     }
-
-    uint64_t completedDisplayCount() const noexcept override { return ui.getCompletedDisplayCount(); }
    #else
     bool setEmbeddedGeometry (int, int, uint32_t, uint32_t, double) noexcept override { return false; }
     bool setEmbeddedVisible (bool) noexcept override { return false; }
-    uint64_t completedDisplayCount() const noexcept override { return 0; }
    #endif
+
+    uint64_t completedDisplayCount() const noexcept override { return ui.getCompletedDisplayCount(); }
 
     // A graphics driver that fails inside the editor's own event loop throws out
     // of it. The host closes the editor instead of losing the application.

@@ -1475,6 +1475,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     auto* const nativeDialog = EmbeddedModal::topNativeDialog();
     if (nativeDialog != nullptr && nativeDialog->offerKey (description, character, keyCode))
         return true;
+    // A backdrop click can leave the window holding the keyboard over a decision.
+    if (alerts::offerKey (description, character))
+        return true;
    #endif
 
     // Should an open modal's body lose the keyboard to this canvas, Escape

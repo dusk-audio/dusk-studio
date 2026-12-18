@@ -703,6 +703,11 @@ leg_scenarios_gui() {
     fi
     mac_run $((GUI_TIMEOUT + 180)) BUDGET="$GUI_TIMEOUT" >"$raw" 2>&1 <<'REMOTE' || true
 d="$HOME/$RUN/gui"
+# Fit the 1120-point layouts inside the Air's 960 usable screen points.
+config="$d/home/.config/Dusk Studio"
+mkdir -p -m 700 "$config" || exit 1
+echo 'ui_scale=0.8' >"$config/app-config.properties" || exit 1
+echo '400 80 1600 1120' >"$config/window-state.txt" || exit 1
 pid="$(open_app "$d" DUSKSTUDIO_RUN_SCENARIOS=gui DUSKSTUDIO_EXPECT_MP3=1 DUSKSTUDIO_FIXTURE_DIR="$FIXTURE_DIR")" || exit 1
 waited=0
 while kill -0 "$pid" 2>/dev/null && ((waited < BUDGET)); do
