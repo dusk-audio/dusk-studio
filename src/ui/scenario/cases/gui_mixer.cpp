@@ -606,14 +606,13 @@ std::optional<ScenarioResult> runSettingsUiScale (GuiHost& host, ScenarioContext
         ctx.expect (std::abs (width - launchWidth) <= 2 && std::abs (height - launchHeight) <= 2,
                     "the window went from " + std::to_string (launchWidth) + "x" + std::to_string (launchHeight)
                         + " to " + std::to_string (width) + "x" + std::to_string (height) + " on screen " + when);
-        // AppKit applies the minimum whenever it places the window, which this
-        // case does not provoke, so the floor is held to its on-screen width
-        // too. The height also carries the title bar, which the scale grows.
+        // Below 100% the minimum shrinks with the console. Zooming in past
+        // 100% must keep the minimum at its unscaled on-screen width.
         const int minimum = onScreen (now[2], host.uiScale());
-        const int launchMinimum = onScreen (launchWindow[2], originalScale);
-        ctx.expect (std::abs (minimum - launchMinimum) <= 2,
-                    "the window's minimum width went from " + std::to_string (launchMinimum) + " to "
-                        + std::to_string (minimum) + " on screen " + when);
+        const int expected = onScreen (launchWindow[2], std::max (1.0f, originalScale));
+        ctx.expect (std::abs (minimum - expected) <= 2,
+                    "expected a minimum width of " + std::to_string (expected) + " on screen, got "
+                        + std::to_string (minimum) + " " + when);
        #else
         (void) originalScale;
         ctx.expect (now[2] == launchWindow[2] && now[3] == launchWindow[3],
