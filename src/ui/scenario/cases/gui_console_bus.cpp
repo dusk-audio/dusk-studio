@@ -22,11 +22,6 @@ constexpr int kBus = 1;
 constexpr int kBoundMs = 30000;
 constexpr float kEditorDim = 0.82f;
 
-bool consoleUp (GuiHost& host)
-{
-    return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0;
-}
-
 bool menuHas (const GuiHost& host, const std::string& text)
 {
     const auto items = host.contextMenuItems();
@@ -53,7 +48,7 @@ std::uint32_t presetColour (const char* name)
 }
 
 // Bus 2 flat, centred, at unity, unmuted and unsoloed with automation off, in the
-// mixing stage at full screen; the cleanup puts all of it back.
+// mixing stage with full strips. Cleanup puts all of it back.
 std::optional<ScenarioResult> beginBusCase (GuiHost& host, ScenarioContext& ctx)
 {
     if (! host.modalStackEmpty() || host.startupDialogOpen())
@@ -84,15 +79,7 @@ std::optional<ScenarioResult> beginBusCase (GuiHost& host, ScenarioContext& ctx)
     for (auto* gain : { &strip.eqLfGainDb, &strip.eqMidGainDb, &strip.eqHfGainDb })
         gain->store (0.0f);
 
-    const auto size = host.mainWindowSize();
-    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
-    keepStage (host, ctx);
-    ctx.cleanup ([&host, size, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
-    {
-        host.restoreTrackFocus (tapeTrack, focused);
-        host.resizeMainWindow (size[0], size[1]);
-    });
-    keepFullscreenMode (host, ctx);
+    if (auto early = prepareFullConsole (host, ctx)) return early;
     ctx.cleanupOnceSettled ([&host]
     {
         return ! host.panelCapturesKeyboard ("console") && ! host.consoleEditorOpen ({ EditorKind::busEq, kBus });
@@ -103,14 +90,12 @@ std::optional<ScenarioResult> beginBusCase (GuiHost& host, ScenarioContext& ctx)
         if (host.consoleEditorOpen ({ EditorKind::busEq, kBus })) host.toggleConsoleEditor ({ EditorKind::busEq, kBus });
         if (host.panelCapturesKeyboard ("console")) host.panelInput ("console", "escape");
     });
-    host.switchToStage (GuiHost::Stage::Mixing);
-    if (! host.fullScreen()) host.pressKey ("F11");
     return std::nullopt;
 }
 
 std::function<bool()> busShown (GuiHost& host, const std::string& what)
 {
-    return [&host, what] { return host.fullScreen() && consoleUp (host) && ! host.consoleControlPoint (what).empty(); };
+    return [&host, what] { return fullConsoleDrawn (host) && ! host.consoleControlPoint (what).empty(); };
 }
 
 // A press at `from` down a control and a drag to `to` down another, released there.
@@ -309,16 +294,11 @@ std::optional<ScenarioResult> runNativeConsoleBusCompact (GuiHost& host, Scenari
     if (auto early = beginBusCase (host, ctx)) return early;
     auto& strip = ctx.session().bus (kBus).strip;
     const EditorRef panel { EditorKind::busEq, kBus };
-    const auto timeline = std::make_shared<std::optional<bool>>();
-    ctx.cleanup ([&host, timeline]
-    {
-        if (*timeline) host.setTimelineShown (**timeline);
-    });
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [] {}, busShown (host, control ("eq.lf")), "the console never showed bus 2's tone EQ",
                         {}, kBoundMs });
-    steps->push_back ({ 100, [&host, timeline] { *timeline = host.setTimelineShown (true); } });
+    steps->push_back ({ 100, [&host] { host.setTimelineShown (true); } });
     steps->push_back ({ 0, [] {}, [&host]
     {
         return host.consoleControlPoint (control ("eq.lf")).empty()

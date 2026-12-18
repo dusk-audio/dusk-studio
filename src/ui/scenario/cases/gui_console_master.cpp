@@ -41,8 +41,7 @@ bool shows (GuiHost& host, const std::string& control)
 }
 
 // The master at unity, unmuted, stereo, its Tube EQ flat and out, the tape out on
-// its default deck with automation off, in the mixing stage at full screen; the
-// cleanup puts all of it back.
+// its default deck with automation off, in the mixing stage with full strips.
 std::optional<ScenarioResult> beginMasterCase (GuiHost& host, ScenarioContext& ctx)
 {
     if (! host.modalStackEmpty() || host.startupDialogOpen())
@@ -76,16 +75,8 @@ std::optional<ScenarioResult> beginMasterCase (GuiHost& host, ScenarioContext& c
     master.tape.autoCal.store (true);
     master.tape.autoComp.store (true);
 
-    const auto size = host.mainWindowSize();
-    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
     static constexpr std::array masterEditors { EditorKind::masterEq, EditorKind::masterComp, EditorKind::masterTape };
-    keepStage (host, ctx);
-    ctx.cleanup ([&host, size, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
-    {
-        host.restoreTrackFocus (tapeTrack, focused);
-        host.resizeMainWindow (size[0], size[1]);
-    });
-    keepFullscreenMode (host, ctx);
+    if (auto early = prepareFullConsole (host, ctx)) return early;
     ctx.cleanupOnceSettled ([&host]
     {
         return ! host.panelCapturesKeyboard ("console")
@@ -99,14 +90,12 @@ std::optional<ScenarioResult> beginMasterCase (GuiHost& host, ScenarioContext& c
             if (host.consoleEditorOpen ({ kind, 0 })) host.toggleConsoleEditor ({ kind, 0 });
         if (host.panelCapturesKeyboard ("console")) host.panelInput ("console", "escape");
     });
-    host.switchToStage (GuiHost::Stage::Mixing);
-    if (! host.fullScreen()) host.pressKey ("F11");
     return std::nullopt;
 }
 
 std::function<bool()> masterShown (GuiHost& host, const std::string& what)
 {
-    return [&host, what] { return host.fullScreen() && consoleUp (host) && shows (host, what); };
+    return [&host, what] { return fullConsoleDrawn (host) && shows (host, what); };
 }
 
 // A press at `from` down a control and a drag to `to` down another, released there.
@@ -251,7 +240,8 @@ std::optional<ScenarioResult> runNativeConsoleMasterTape (GuiHost& host, Scenari
     const EditorRef editor { EditorKind::masterTape, 0 };
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 0, [] {}, masterShown (host, "master.tape.input"),
+    steps->push_back ({ 0, [] {}, [&host]
+    { return fullConsoleDrawn (host) && shows (host, "master.tape.input") && shows (host, "master.tape.expand"); },
                         "the console never showed the TAPE module with its controls open", {}, kBoundMs });
     pushClick (host, ctx, *steps, "master.tape.enabled", [&master] { return master.tapeEnabled.load(); },
                "the TAPE lamp did not engage the tape");

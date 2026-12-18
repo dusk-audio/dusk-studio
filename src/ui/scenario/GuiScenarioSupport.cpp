@@ -163,6 +163,38 @@ void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx)
     });
 }
 
+std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext& ctx)
+{
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    keepStage (host, ctx);
+    const bool timeline = host.setTimelineShown (false);
+    ctx.cleanup ([&host, size, timeline, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    {
+        host.restoreTrackFocus (tapeTrack, focused);
+        host.setTimelineShown (timeline);
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    host.switchToStage (GuiHost::Stage::Mixing);
+    // Only the external pointer driver needs full-screen alignment. A desktop
+    // transition can outlast the first console frame on macOS.
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") != nullptr)
+    {
+        keepFullscreenMode (host, ctx);
+        if (! host.fullScreen()) host.pressKey ("F11");
+    }
+    else if (! host.fullScreen() && ! host.resizeMainWindow (1600, 1120))
+        return ScenarioResult::fail ("could not size the window for full strips");
+    return std::nullopt;
+}
+
+bool fullConsoleDrawn (GuiHost& host)
+{
+    return (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr || host.fullScreen())
+        && host.timelineViewMatches (false) && ! host.stripCompact (0)
+        && host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0;
+}
+
 void dismissAlert (GuiHost& host)
 {
     if (! host.modalStackEmpty()) host.closeTopModal();

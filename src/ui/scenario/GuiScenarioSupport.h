@@ -68,6 +68,8 @@ std::optional<std::string> activePanelInputText (const std::string& panel);
 void appendPanelTextCommit (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                             const std::string& panel, const std::string& text);
 void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx);
+std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext& ctx);
+bool fullConsoleDrawn (GuiHost& host);
 
 // A failed open is a legitimate outcome for a fixture that ships no editor, and
 // it leaves the alert that says so on screen. Take it down so the next step sees
