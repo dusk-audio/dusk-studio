@@ -652,6 +652,8 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
                        "ARIA Program switcher did not offer the other instrument" });
     steps->push_back ({ 0, [&host, &ctx]
     {
+        ctx.expect (! host.panelClick ("soundfont-editor", "program"),
+                    "the pending program change still offered a Program target");
         if (auto* component = host.strip (0))
         {
             component->closeEditor();
@@ -661,7 +663,8 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
     steps->push_back ({ 0, [&host, &ctx, &engine, rendering]
     {
         ctx.expect (! host.panelClick ("soundfont-editor", "browse")
-                    && ! host.panelClick ("soundfont-editor", "clear"),
+                    && ! host.panelClick ("soundfont-editor", "clear")
+                    && ! host.panelClick ("soundfont-editor", "program"),
                     "reopening Soundfont enabled controls during its own pending replacement");
         engine.setAssetRenderActive (false);
         *rendering = false;

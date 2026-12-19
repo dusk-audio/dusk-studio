@@ -203,7 +203,7 @@ public:
             formLabel (ctx, at (kInset, top), ctx.s (62), ctx.s (kRowHeight), "Program", dw::Align::left);
             const auto tl = at (77, top);
             const auto br = at (337, top + kRowHeight);
-            rectangles.emplace ("program", ImVec4 { tl.x, tl.y, br.x, br.y });
+            if (! pending) rectangles.emplace ("program", ImVec4 { tl.x, tl.y, br.x, br.y });
             const int current = programs.selected;
             std::vector<ImVec4> items;
             if (formCombo (ctx, "##program", tl, br, programs.items.data(), programs.count(),
