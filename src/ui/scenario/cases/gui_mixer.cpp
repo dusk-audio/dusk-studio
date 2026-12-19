@@ -2712,12 +2712,9 @@ std::optional<ScenarioResult> runEqMidiLearnBand (GuiHost& host, ScenarioContext
             session.midiLearnPending.store (-1);
             ctx.expect (host.clickTitledControl (row.control, true), std::string (row.control) + " is unavailable");
         } });
-        steps->push_back ({ 150, [&host, &ctx, row]
-        {
-            ctx.expect (host.clickContextMenuItem ("MIDI Learn (this track)..."),
-                        std::string (row.control) + " offers no MIDI Learn");
-        } });
-        steps->push_back ({ 150, [&ctx, &session, row]
+        steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn (this track)..."); },
+                            std::string (row.control) + " offers no MIDI Learn", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [&ctx, &session, row]
         {
             const auto pending = session.midiLearnPending.load();
             const bool bound = pending >= 0 && unpackLearnTargetKind (pending) == row.kind
@@ -2726,7 +2723,8 @@ std::optional<ScenarioResult> runEqMidiLearnBand (GuiHost& host, ScenarioContext
                                    + std::to_string (pending >= 0 ? unpackTrackEqBand (unpackLearnTargetIndex (pending)) : -1)
                                    + ", expected " + std::to_string (row.band));
             session.midiLearnPending.store (-1);
-        } });
+        }, [&session] { return session.midiLearnPending.load() >= 0; },
+           std::string (row.control) + " did not arm MIDI Learn", {}, kSettleBoundMs });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

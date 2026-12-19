@@ -397,14 +397,14 @@ std::optional<ScenarioResult> runPianoKeyboardAudition (GuiHost& host, ScenarioC
         }, delivered (4), "the new region's key did not end", {}, 4000 });
     }
 
-    steps->push_back ({ 200, [&ctx, &host, &engine, base, beforeExtra]
+    steps->push_back ({ 0, [&ctx, &host, &engine, base, beforeExtra]
     {
         *base = engine.auditionMessagesDelivered();
         *beforeExtra = heardOn (ctx, kRollTrack);
         ctx.expect (host.pressPianoRollKey ("D"), "Draw mode was unavailable");
-        host.pianoNotePointer (kGridTick, 60, true);
-        host.pianoNotePointer (kGridTick + 240, 60, false);
-    } });
+        ctx.expect (host.pianoNotePointer (kGridTick, 60, true), "the stopped note press missed the grid");
+        ctx.expect (host.pianoNotePointer (kGridTick + 240, 60, false), "the stopped note release missed the grid");
+    }, [&host] { return host.pianoCompletedFrames() > 0; }, "the reopened piano roll did not draw", {}, 4000 });
     steps->push_back ({ 200, [&ctx, &host, &rollTrack, beforeExtra]
     {
         ctx.expect (rollTrack.midiRegions.current().front().notes.size() == 2,
@@ -513,13 +513,14 @@ std::optional<ScenarioResult> runPianoKeyboardAudition (GuiHost& host, ScenarioC
     {
         if (! host.pianoRollOpen()) host.openPianoRoll (kRollTrack, 0);
         ctx.expect (host.pianoRollOpen(), "a failed open made the old piano roll unusable");
-        host.pianoKeyPointer (69, false);
     }, [&ctx] { return heardOn (ctx, kRollTrack).voices == 0; },
         "a failed session open left the audition held", {}, 4000 });
-    steps->push_back ({ 200, [&host, &engine, base]
+    steps->push_back ({ 0, [] {}, [&host] { return host.pianoKeyPointer (69, false); },
+        "the keyboard after the failed open did not become ready", {}, 4000 });
+    steps->push_back ({ 0, [&ctx, &host, &engine, base]
     {
         *base = engine.auditionMessagesDelivered();
-        host.pianoKeyPointer (70, true);
+        ctx.expect (host.pianoKeyPointer (70, true), "the key press before the successful open missed the keyboard");
     } });
     steps->push_back ({ 0, [&ctx, &host, nextSession]
     { ctx.expect (host.openSession (nextSession), "the next audition session did not load"); },
