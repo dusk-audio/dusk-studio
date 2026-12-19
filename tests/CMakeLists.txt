@@ -1344,6 +1344,10 @@ if(DUSK_PLUGINS_PATH)
     set_source_files_properties(eq_knob_travel.cpp PROPERTIES
         INCLUDE_DIRECTORIES "${DUSK_PLUGINS_PATH}/plugins/4k-eq/daf-plugin")
 
+    # MultiCompModes.hpp must see the same Opto cell definition as the built-in.
+    set_source_files_properties(comp_donor_guards.cpp PROPERTIES
+        COMPILE_DEFINITIONS "${_duskstudio_multi_comp_2_definitions}")
+
     # The master tape is the Tape Machine 2 built-in, which also carries the
     # tape core tape_core_regression.cpp measures. The strips, buses and
     # master compress through the Multi-Comp 2 built-in.
