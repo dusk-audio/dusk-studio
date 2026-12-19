@@ -175,7 +175,8 @@ struct ModeMove
 // A loud phrase, `gapSeconds` of silence, then the next, through a strip that
 // may rest and one kept running. The next phrase is compressed too, or stays
 // under the threshold.
-Outcome stripPhrases (Source source, bool stereo, double gapSeconds, bool nextCompressed, ModeMove move = {})
+Outcome stripPhrases (Source source, bool stereo, double gapSeconds, bool nextCompressed,
+                      ModeMove move = {}, float fetReleaseMs = 400.0f)
 {
     ChannelStrip probe;
     ChannelStripParams probeParams;
@@ -192,6 +193,7 @@ Outcome stripPhrases (Source source, bool stereo, double gapSeconds, bool nextCo
     for (auto* rig : { &rested, &kept })
     {
         rig->params.compMode.store (move.from);
+        rig->params.comp.set (CompParamId::FetRelease, fetReleaseMs);
         rig->params.comp.set (CompParamId::OptoPeakReduction, 60.0f);
     }
 
@@ -301,12 +303,11 @@ TEST_CASE ("A strip whose compressor has let go rests, and meets the next phrase
    #endif
     INFO (nameOf (source));
 
-    // An idle strip still comes to rest, once FET has let go of its reduction
-    // and run its settle on silence, 16 s. What it froze then is within a
-    // hundredth of a dB of unity, and its slow populations, which only a
-    // compressed phrase reads, leave under 0.02 dB more against a compressor
-    // run on through the rest of the silence.
-    const auto out = stripPhrases (source, false, 21.0, true);
+    // At 1100 ms the meter reaches unity well before FET's slow state
+    // settles. At 400 ms the release itself takes most of the silence.
+    const float releaseMs = GENERATE (400.0f, 1100.0f);
+    CAPTURE (releaseMs);
+    const auto out = stripPhrases (source, false, 21.0, true, {}, releaseMs);
     REQUIRE (out.nextGrDb < -3.0f);
     requireLikeKept (out, 0.03f);
     REQUIRE (out.restedAt >= secondsToBlocks (16.0));
@@ -330,22 +331,20 @@ TEST_CASE ("A strip whose compressor's mode moved while it rested meets the next
 TEST_CASE ("A strip whose compressor's mode moved in its tail takes the switch before it rests",
            "[channel-strip][rest][compressor]")
 {
-    // Six seconds into FET's settle the count is past the second the VCA and
-    // Opto ask for. The switch starts the settle again, so the strip runs the
-    // plug-in's duck out in the silence and rests a second later.
+    // The new mode must finish its own settle after the switch duck.
     const int to = GENERATE (2, 0);
-    const auto out = stripPhrases (Source::Track, false, 8.0, true, ModeMove { 1, to, 6.0 });
+    const double settle = to == 0 ? 2.0 : 1.0;
+    const auto out = stripPhrases (Source::Track, false, 7.0 + settle, true, ModeMove { 1, to, 6.0 });
     requireLikeKept (out, 0.0f);
     REQUIRE_FALSE (out.restedBeforeMove);
-    REQUIRE (out.restedAt >= secondsToBlocks (6.9));
+    REQUIRE (out.restedAt >= secondsToBlocks (5.9 + settle));
     REQUIRE (out.restedToTheEnd);
 }
 
 TEST_CASE ("A strip rests on its compressor's release, not on a time since the phrase",
            "[channel-strip][rest][compressor]")
 {
-    // Opto lets go over about six seconds, far longer than the second it
-    // settles for: a strip resting on the settle alone would freeze it there.
+    // Opto takes about six seconds to release before the settle can start.
     const auto out = stripPhrases (Source::Track, false, 10.0, true, ModeMove { 0, -1, 0.0 });
     requireLikeKept (out, 0.02f);
     REQUIRE (out.restedAt >= secondsToBlocks (5.0));

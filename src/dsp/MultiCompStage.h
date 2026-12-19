@@ -68,12 +68,11 @@ public:
     // through the silence only once the plug-in has let go of its reduction
     // (released, its GR output, which is the gain it applies and has no
     // needle ballistics, within a hundredth of a dB of unity) and has gone on
-    // running on silence for restSettleSamples() more: its detectors keep
-    // moving under a reduction already let go, and FET BLACK's slow
-    // populations hold most; the settle is the last pushed mode's. Audio
-    // thread.
+    // running on silence for restSettleSamples() more. The strip also
+    // needs minimumSilenceSamples() in total, including release. Audio thread.
     bool released() const noexcept;
     int restSettleSamples() const noexcept;
+    int minimumSilenceSamples() const noexcept;
 
     // Whether pushParameters would send the plug-in anything: a setting that
     // moved since it last took them, which it takes in over a ramp or, for a
