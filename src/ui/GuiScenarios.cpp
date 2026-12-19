@@ -1321,6 +1321,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
        #endif
         return 0;
     }
+    std::uint64_t panelSystemRepaints (const std::string& logTag) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (const auto* window = imgui::DuskPanelWindow::openForScenario (logTag))
+            return window->systemRepaintsForScenario();
+       #else
+        (void) logTag;
+       #endif
+        return 0;
+    }
     std::string panelFrameCauses (const std::string& logTag) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI

@@ -416,6 +416,7 @@ public:
     };
     FrameCpu frameCpuForScenario() const noexcept;
     std::uint64_t observeFramesForScenario() noexcept;
+    std::uint64_t systemRepaintsForScenario() const noexcept;
     std::string frameCausesForScenario() const;
     void pauseFramesForScenario (bool paused) noexcept;
     bool capturesKeyboardForScenario() const noexcept;

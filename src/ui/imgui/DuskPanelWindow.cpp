@@ -1008,6 +1008,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             drawnAt = std::chrono::steady_clock::now();
             framesOwed = std::max (0, framesOwed - 1);
             // A frame nothing here asked for is the system's: an expose, a resize.
+            if (asked == nullptr) ++systemRepaints;
             latestFrameCause = asked != nullptr ? asked : "a repaint the system asked for";
             if (firstFrameCause == nullptr)
                 firstFrameCause = latestFrameCause;
@@ -1187,6 +1188,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     public:
         const char* firstFrameCause = nullptr;
         const char* latestFrameCause = nullptr;
+        std::uint64_t systemRepaints = 0;
         // Dear ImGui's frame time on the last frame drawn after a gap.
         std::optional<float> clockAfterGap;
         // Frames this widget has drawn since it opened.
@@ -1977,8 +1979,14 @@ std::uint64_t DuskPanelWindow::observeFramesForScenario() noexcept
     {
         widget->firstFrameCause = nullptr;
         widget->latestFrameCause = nullptr;
+        widget->systemRepaints = 0;
     }
     return impl->completedFrames;
+}
+std::uint64_t DuskPanelWindow::systemRepaintsForScenario() const noexcept
+{
+    const auto* widget = impl->panelWidget;
+    return widget != nullptr ? widget->systemRepaints : 0;
 }
 std::string DuskPanelWindow::frameCausesForScenario() const
 {
@@ -1986,7 +1994,8 @@ std::string DuskPanelWindow::frameCausesForScenario() const
     if (! isOpen() || widget == nullptr || widget->firstFrameCause == nullptr)
         return {};
     return std::string ("first for ") + widget->firstFrameCause
-           + ", latest for " + widget->latestFrameCause;
+           + ", latest for " + widget->latestFrameCause
+           + ", system repaints " + std::to_string (widget->systemRepaints);
 }
 void DuskPanelWindow::pauseFramesForScenario (bool paused) noexcept
 {

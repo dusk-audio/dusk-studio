@@ -119,6 +119,21 @@ std::function<bool()> idleWindow (GuiHost& host, ScenarioContext& ctx, Panels pa
             gated = count;
             analysed = report != nullptr && ! report->warming ? std::optional<std::uint64_t> (report->frames) : std::nullopt;
         }
+        // An expose restarts the panel's safety timer. Require an uninterrupted
+        // interval under the same deadline, counting every frame in it.
+        if (safetyFrame && start->at != Clock::time_point {})
+        {
+            for (const auto& tag : panels)
+            {
+                if (host.panelSystemRepaints (tag) == 0) continue;
+                ctx.note (tag + " received a system repaint during the safety frame measurement ("
+                          + host.panelFrameCauses (tag) + "), starting a new window");
+                host.panelFramesOnDemand (true, false);
+                start->at = {};
+                quiet = framesQuiet (host, panels);
+                break;
+            }
+        }
         if (start->at == Clock::time_point {})
         {
             if (phaseOn && (report == nullptr || report->warming)) return false;

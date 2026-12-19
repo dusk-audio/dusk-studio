@@ -349,6 +349,8 @@ public:
     virtual std::optional<std::uint64_t> panelFrames (const std::string& logTag) const = 0;
     // Return the frame count and begin recording causes for the next observation.
     virtual std::uint64_t observePanelFrames (const std::string& logTag) = 0;
+    // Frames drawn without a panel request since the start of this observation.
+    virtual std::uint64_t panelSystemRepaints (const std::string& logTag) const = 0;
     // The first and latest frame causes in the observation, if it drew anything.
     virtual std::string panelFrameCauses (const std::string& logTag) const = 0;
     // How far that panel's last frame drawn after a rest moved Dear ImGui's clock, in
