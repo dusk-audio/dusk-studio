@@ -12,7 +12,9 @@ canonical source.
 - **Appearance.** Choose **Dark** or **Light** in Settings. In Light mode,
   use the colour picker or enter a hex value to preview the background
   on the console, transport bar and Settings. **Reset colour** restores
-  the soft blue-grey. The theme and colour carry across restarts.
+  the soft blue-grey. Console menus, the track input selector, the insert
+  picker, hardware insert dialog, bus EQ and aux sends follow the theme.
+  The theme and colour carry across restarts.
 - **Channel noise gate.** Each channel has a **GATE** module between the
   insert and EQ. The horizontal threshold fader shows the input level in
   green while engaged, with separate **ATK** and **REL** knobs. A bypassed
@@ -126,8 +128,8 @@ canonical source.
   template's tracks, the way **New** in the Startup dialog does. The session
   you had open is left alone.
 - **Every compressor is Multi-Comp 2.** The channel, bus, master and
-  mastering compressors run Dusk Audio's Multi-Comp 2 plug-in, compiled
-  in, so a setting sounds as it does in the plug-in. A channel strip offers
+  mastering compressors use the Multi-Comp 2 v1.0.0 DSP with Studio's
+  sidechain controls and 24 dB Auto Makeup range. A channel strip offers
   its Opto, FET and VCA modes, the buses and the master its Bus mode, and
   the mastering chain its Multiband mode. **COMP** on a strip, a bus or the
   master opens the plug-in's own editor, which replaces Dusk Studio's old
@@ -327,6 +329,8 @@ canonical source.
 
 ### Fixed
 
+- **Console input.** The console accepts the next click immediately after
+  you close a menu or editor.
 - **Keyboard navigation in alerts.** Clicking beside a decision could
   send the next Tab to the main window. Tab now moves between the alert's
   buttons and Return activates the focused button.

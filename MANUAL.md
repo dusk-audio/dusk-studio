@@ -468,6 +468,8 @@ Open **Settings → Settings...**, then select the **Audio** tab to choose your 
 
 Choose **Dark** or **Light** under **Theme**. Dark uses the graphite background and is the default. Light uses a soft blue-grey background with dark labels and outlines around the buses.
 
+The console menus, track input selector, insert picker, **BUS EQ** and **AUX** sends follow the selected theme. The hardware insert dialog follows it too. The hardware controls inside an aux lane stay dark.
+
 In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console and the transport bar update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
 
 ### General
