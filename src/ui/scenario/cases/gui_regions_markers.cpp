@@ -1539,15 +1539,18 @@ std::optional<ScenarioResult> runTapeProtectedGestures (GuiHost& host, ScenarioC
     }
     const auto view = host.tapeView();
     const bool timeline = host.setTimelineShown (true);
-    ctx.cleanup ([&host, &engine, &session, original, timeline, view, snap = session.snapToGrid]
+    ctx.cleanup ([&host, &engine, &session, original, timeline, view, snap = session.snapToGrid,
+                  playhead = engine.getTransport().getPlayhead()]
     {
         for (int t = 0; t < 4; ++t) session.track (t).regions = original[(size_t) t];
         session.snapToGrid = snap;
+        engine.getTransport().locate (playhead);
         engine.getUndoManager().clearUndoHistory();
         host.setTimelineShown (timeline);
         host.restoreTapeView (view);
     });
     session.snapToGrid = false;
+    engine.getTransport().locate (0);
     engine.getUndoManager().clearUndoHistory();
     const auto unchanged = [&ctx, &session, fixture] (int track, const std::string& what)
     {

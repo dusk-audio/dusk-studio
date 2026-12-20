@@ -231,6 +231,8 @@ public:
     }
     int trackMoveLineYForScenario() const { return trackMoveLineY(); }
     bool trackMovePressedForScenario() const noexcept { return trackMove.pressed >= 0; }
+    bool pointerDragActiveForScenario() const noexcept;
+    void cancelPointerDragsForScenario() noexcept;
     bool nameEditorOpenForScenario() const { return nameEditor.isBeingEdited(); }
     // The track whose row the open name editor sits on, -1 when it is closed
     // or off that row.
@@ -297,6 +299,7 @@ private:
         int gap = 0;
     };
     TrackMoveDrag trackMove;
+    void clearPointerDrags() noexcept;
     void startTrackMove();
     void trackMovePointerAt (int y);
     void autoScrollTrackMove();

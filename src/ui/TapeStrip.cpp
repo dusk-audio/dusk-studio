@@ -665,6 +665,34 @@ bool TapeStrip::cancelTrackMoveDrag()
     return true;
 }
 
+void TapeStrip::clearPointerDrags() noexcept
+{
+    trackMove = {};
+    drag = {};
+    midiDrag.clear();
+    rulerSelection = {};
+    markerDrag = {};
+    tempoDrag = {};
+    bracketDrag = {};
+    rubberBandActive = false;
+    rubberBand = {};
+    fadeGuideX = -1;
+}
+
+bool TapeStrip::pointerDragActiveForScenario() const noexcept
+{
+    return isRegionDragActive() || trackMove.pressed >= 0
+        || rulerSelection.active || markerDrag.active
+        || tempoDrag.active || bracketDrag.active || rubberBandActive;
+}
+
+void TapeStrip::cancelPointerDragsForScenario() noexcept
+{
+    if (! pointerDragActiveForScenario()) return;
+    clearPointerDrags();
+    repaint();
+}
+
 void TapeStrip::prepareForTrackMove()
 {
     cancelTrackNameEdit();
@@ -1464,7 +1492,7 @@ void TapeStrip::mouseDown (const juce::MouseEvent& e)
 {
     // Deliver older edit notices before they can invalidate this click's new selection.
     engine.getUndoManager().dispatchPendingMessages();
-    trackMove = {};
+    clearPointerDrags();
     auto col = tracksColumnBounds();
     auto ruler = rulerBounds();
 

@@ -692,6 +692,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             launch.tapeZoom = view[0];
             launch.tapeScroll = view[1];
             launch.tapeRowScroll = view[2];
+            launch.tapeRowHeight = view[3];
         }
         if (owner.consoleView != nullptr)
         {
@@ -1083,6 +1084,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
         dispatchMouseButton (*peer, x, y, down, time, modifiers);
+        heldPointerPress = down;
         return true;
     }
     bool pianoPointer (float x, float y, bool down, int modifiers = 0)
@@ -4765,7 +4767,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 lines.push_back ("tape region drag still held");
             if (owner.tapeStrip->trackMovePressedForScenario())
                 lines.push_back ("tape name press or drag still held");
+            if (owner.tapeStrip->pointerDragActiveForScenario() && ! tapeRegionDragActive()
+                && ! owner.tapeStrip->trackMovePressedForScenario())
+                lines.push_back ("tape pointer drag still held");
         }
+        if (heldPointerPress)
+            lines.push_back ("pointer button still held");
 
         const auto& transport = owner.engine.getTransport();
         if (! transport.isStopped())
@@ -4910,9 +4917,10 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (owner.tapeStrip != nullptr)
         {
             owner.tapeStrip->cancelTrackNameEdit();
-            owner.tapeStrip->cancelTrackMoveDrag();
+            owner.tapeStrip->cancelPointerDragsForScenario();
         }
         if (heldTapePress) releaseTapeTrackName (-1);
+        if (heldPointerPress) pointerAt (-1.0f, -1.0f, false);
         faceButtonHeld = false;
         closeStartupDialog();
         closeAccessibilityFixture();
@@ -4960,6 +4968,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             view[0] = launch.tapeZoom;
             view[1] = launch.tapeScroll;
             view[2] = launch.tapeRowScroll;
+            view[4] = launch.tapeRowHeight;
             owner.tapeStrip->restoreViewForScenario (view);
         }
 
@@ -5027,6 +5036,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         double tapeZoom = 1.0;
         double tapeScroll = 0.0;
         double tapeRowScroll = 0.0;
+        double tapeRowHeight = TapeStrip::kRowHDefault;
         bool masterMute = false;
         int tapeSelectedTrack = -1;
         int consoleBank = 0;
@@ -5044,6 +5054,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     LaunchState launch;
     // Where a name drag went down, while the button is held.
     std::optional<std::pair<float, float>> heldTapePress;
+    // Whether a synthetic peer pointer button is still down.
+    bool heldPointerPress = false;
     // The button a compressor editor was last sent through the display server.
     bool faceButtonHeld = false;
     std::vector<std::string> startupErrors;
