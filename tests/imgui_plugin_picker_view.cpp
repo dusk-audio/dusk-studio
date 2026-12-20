@@ -37,6 +37,7 @@ public:
         io.DeltaTime = 1.0f / 60.0f;
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
+        io.Fonts->Flags |= ImFontAtlasFlags_NoBakedLines;
         io.Fonts->AddFontDefault();
         io.Fonts->Build();
         io.Fonts->SetTexID (static_cast<ImTextureID> (1));
@@ -67,7 +68,7 @@ public:
                                               | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar);
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &duskstudio::imgui::consolePalette().widgets;
+        ctx.theme = &duskstudio::imgui::consolePalette (light).widgets;
         ctx.fonts = &fonts;
         ctx.drag = &drag;
         ctx.scale = 1.0f;
@@ -129,6 +130,7 @@ public:
     std::unique_ptr<DuskPanelView> view;
     // The size the window gives the view, when it is not the one the view asks for.
     std::optional<ImVec2> granted;
+    bool light = false;
 
 private:
     ImGuiContext* context = nullptr;
@@ -348,4 +350,60 @@ TEST_CASE ("Plugin picker accessibility tree names the filter, the rows it shows
     REQUIRE (note != empty.end());
     REQUIRE (note->label == "No plugins match filter.");
     REQUIRE (note->parent == "picker.list");
+}
+
+TEST_CASE ("Plugin picker view follows Appearance with light surfaces, light buttons and dark ink")
+{
+    struct RestoreTint
+    {
+        unsigned int tint = duskstudio::imgui::lightTintRgb();
+        ~RestoreTint() { duskstudio::imgui::setLightTintRgb (tint); }
+    } restore;
+    duskstudio::imgui::setLightTintRgb (duskstudio::imgui::kDefaultLightTint);
+
+    Rig rig (6, true);
+    REQUIRE (rig.headless.view->followsAppearance());
+
+    const auto hasColour = [] (ImU32 expected)
+    {
+        const auto* data = ImGui::GetDrawData();
+        for (int list = 0; list < data->CmdListsCount; ++list)
+            for (const auto& v : data->CmdLists[list]->VtxBuffer)
+                if (v.col == expected)
+                    return true;
+        return false;
+    };
+    const auto glyphLumaRange = [] () -> std::pair<int, int>
+    {
+        const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+        const auto* data = ImGui::GetDrawData();
+        int lowest = 255, highest = 0;
+        for (int list = 0; list < data->CmdListsCount; ++list)
+            for (const auto& v : data->CmdLists[list]->VtxBuffer)
+            {
+                if (! (v.uv.x < white.x || white.x < v.uv.x || v.uv.y < white.y || white.y < v.uv.y)) continue;
+                const int r = static_cast<int> ((v.col >> IM_COL32_R_SHIFT) & 0xff);
+                const int g = static_cast<int> ((v.col >> IM_COL32_G_SHIFT) & 0xff);
+                const int b = static_cast<int> ((v.col >> IM_COL32_B_SHIFT) & 0xff);
+                const int luma = (r * 299 + g * 587 + b * 114) / 1000;
+                lowest = std::min (lowest, luma);
+                highest = std::max (highest, luma);
+            }
+        return { lowest, highest };
+    };
+
+    const auto& lightWidgets = duskstudio::imgui::consolePalette (true).widgets;
+    rig.headless.light = false;
+    rig.headless.frame();
+    CHECK_FALSE (hasColour (lightWidgets.panelFill));
+    CHECK (glyphLumaRange().second > 128);
+
+    rig.headless.light = true;
+    rig.headless.frame();
+    CHECK (hasColour (lightWidgets.panelFill));
+    CHECK (hasColour (lightWidgets.fieldFill));
+    CHECK (hasColour (lightWidgets.buttonOff));
+    const auto [minLuma, maxLuma] = glyphLumaRange();
+    CHECK (minLuma <= maxLuma);
+    CHECK (maxLuma < 128);
 }

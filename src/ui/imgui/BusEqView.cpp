@@ -53,6 +53,10 @@ void BusEqView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
         if (actions.set) actions.set (parameter, amount);
     };
 
+    const bool light = isLightTheme (*ctx.theme);
+    const auto& palette = consolePalette (light);
+    const auto& theme = *ctx.theme;
+
     const float right = width - kPad;
     static constexpr const char* kEllipsis = "\xe2\x80\xa6";
     const auto& name = session.bus (busIndex).name;
@@ -68,14 +72,14 @@ void BusEqView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
         shown = panelText (name, font, titleSize, titleWidth, kEllipsis);
     }
     dw::text (ctx, font, titleSize, at (kPad + kSwitchWidth, kPad + (kHeaderHeight - 12.0f) * 0.5f),
-              titleWidth, kTitleColour, shown.c_str());
+              titleWidth, light ? theme.textBright : kTitleColour, shown.c_str());
 
     const bool on = strip.eqEnabled.load (kRelaxed);
     enableTl = at (right - kSwitchWidth, kPad);
     enableBr = at (right, kPad + kHeaderHeight);
     dw::ButtonStyle switchStyle;
-    switchStyle.offFill = IM_COL32 (0x20, 0x20, 0x24, 0xff);
-    switchStyle.offText = IM_COL32 (0xd0, 0xc0, 0xa0, 0xff);
+    switchStyle.offFill = light ? theme.buttonOff : IM_COL32 (0x20, 0x20, 0x24, 0xff);
+    switchStyle.offText = light ? theme.textValue : IM_COL32 (0xd0, 0xc0, 0xa0, 0xff);
     switchStyle.onFill = IM_COL32 (0x60, 0xd0, 0x60, 0xff);
     switchStyle.onText = IM_COL32 (0x12, 0x12, 0x14, 0xff);
     switchStyle.fontSize = 12.0f;
@@ -85,12 +89,13 @@ void BusEqView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
     const float labelTop = kPad + kHeaderHeight + kHeaderGap;
     const float knobTop = labelTop + kLabelHeight;
     const float columnWidth = (width - 2.0f * kPad) / (float) buseq::knobCount;
-    const auto& palette = consolePalette();
     for (int knob = 0; knob < buseq::knobCount; ++knob)
     {
         const float x = kPad + columnWidth * (float) knob;
         const ImU32 accent = knob == buseq::hpf ? palette.filterWhite : kEqGreen;
-        dw::text (ctx, ctx.fonts->titleBold, ctx.s (16.0f), at (x, labelTop), columnWidth * scale, dw::brighter (accent, 0.2f),
+        const ImU32 labelColour = light ? (knob == buseq::hpf ? palette.moduleInk : palette.eqAccent)
+                                        : dw::brighter (accent, 0.2f);
+        dw::text (ctx, ctx.fonts->titleBold, ctx.s (16.0f), at (x, labelTop), columnWidth * scale, labelColour,
                   kLabels[knob]);
 
         auto& column = columns[(size_t) knob];
@@ -118,7 +123,8 @@ void BusEqView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
         }
         const auto reading = buseq::text (knob, value, true);
         dw::text (ctx, ctx.fonts->value, ctx.s (11.0f), { column.valueTl.x, column.valueTl.y + ctx.s (3.0f) },
-                  column.valueBr.x - column.valueTl.x, IM_COL32 (0xd0, 0xd0, 0xd0, 0xff), reading.c_str());
+                  column.valueBr.x - column.valueTl.x,
+                  light ? theme.textValue : IM_COL32 (0xd0, 0xd0, 0xd0, 0xff), reading.c_str());
     }
 }
 

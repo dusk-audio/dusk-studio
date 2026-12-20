@@ -40,6 +40,7 @@ public:
         io.DeltaTime = 1.0f / 60.0f;
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
+        io.Fonts->Flags |= ImFontAtlasFlags_NoBakedLines;
         io.Fonts->AddFontDefault();
         io.Fonts->Build();
         io.Fonts->SetTexID (static_cast<ImTextureID> (1));
@@ -69,7 +70,7 @@ public:
                                               | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar);
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &duskstudio::imgui::consolePalette().widgets;
+        ctx.theme = &duskstudio::imgui::consolePalette (light).widgets;
         ctx.fonts = &fonts;
         ctx.drag = &drag;
         ctx.scale = 1.0f;
@@ -147,6 +148,7 @@ public:
     void click (const std::string& control) { clickAt (point (control)); }
 
     std::unique_ptr<DuskPanelView> view;
+    bool light = false;
 
 private:
     ImGuiContext* context = nullptr;
@@ -464,4 +466,42 @@ TEST_CASE ("A hardware insert panel that goes stops its controller following the
     CHECK (devices.changeListenerCount() == 0);
     devices.notifyChange();
     CHECK (reads == 2);
+}
+
+TEST_CASE ("Hardware insert modal follows Appearance while the inline aux-lane panel stays dark")
+{
+    struct RestoreTint
+    {
+        unsigned int tint = duskstudio::imgui::lightTintRgb();
+        ~RestoreTint() { duskstudio::imgui::setLightTintRgb (tint); }
+    } restore;
+    duskstudio::imgui::setLightTintRgb (duskstudio::imgui::kDefaultLightTint);
+
+    Rig modalRig (true);
+    CHECK (modalRig.headless.view->followsAppearance());
+    Rig inlineRig (false);
+    CHECK_FALSE (inlineRig.headless.view->followsAppearance());
+
+    modalRig.headless.light = true;
+    modalRig.headless.frame();
+    const auto& lightWidgets = duskstudio::imgui::consolePalette (true).widgets;
+    const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+    bool sawPanelFill = false;
+    int maxGlyphLuma = 0;
+    const auto* data = ImGui::GetDrawData();
+    for (int list = 0; list < data->CmdListsCount; ++list)
+        for (const auto& v : data->CmdLists[list]->VtxBuffer)
+        {
+            if (v.col == lightWidgets.panelFill)
+                sawPanelFill = true;
+            if (v.uv.x < white.x || white.x < v.uv.x || v.uv.y < white.y || white.y < v.uv.y)
+            {
+                const int r = static_cast<int> ((v.col >> IM_COL32_R_SHIFT) & 0xff);
+                const int g = static_cast<int> ((v.col >> IM_COL32_G_SHIFT) & 0xff);
+                const int b = static_cast<int> ((v.col >> IM_COL32_B_SHIFT) & 0xff);
+                maxGlyphLuma = std::max (maxGlyphLuma, (r * 299 + g * 587 + b * 114) / 1000);
+            }
+        }
+    CHECK (sawPanelFill);
+    CHECK (maxGlyphLuma < 128);
 }

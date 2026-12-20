@@ -1,4 +1,5 @@
 #include "PluginPickerView.h"
+#include "DuskTheme.h"
 #include "PanelControls.h"
 #include "PanelText.h"
 #include "../a11y/AccessibilityBridge.h"
@@ -64,6 +65,7 @@ public:
     }
 
     bool wantsPlate() const override { return false; }
+    bool followsAppearance() const override { return true; }
     bool marksMissingGlyphs() const override { return true; }
     bool capturesKeyboard() const override { return keyboardActive; }
     bool escapeDismisses() const override { return false; }
@@ -119,22 +121,29 @@ public:
         drawnScale = ctx.scale;
         keyboardWasActive = keyboardActive;
 
-        ctx.dl->AddRectFilled (origin, ImVec2 (origin.x + body.x, origin.y + body.y), rgba (kFill));
+        const bool light = isLightTheme (*ctx.theme);
+        const auto& palette = consolePalette (light);
+        const auto& theme = *ctx.theme;
+        const ImU32 fillColour = light ? theme.panelFill : rgba (kFill);
+        const ImU32 titleColour = light ? theme.textBright : rgba (kTitle);
+        const ImU32 focusColour = light ? palette.focusRing : rgba (kFocus);
+
+        ctx.dl->AddRectFilled (origin, ImVec2 (origin.x + body.x, origin.y + body.y), fillColour);
         auto fonts = *ctx.fonts;
         fonts.band = fonts.label = fonts.textEntry != nullptr ? fonts.textEntry : ImGui::GetFont();
         auto form = ctx;
         form.fonts = &fonts;
         ImFont* const face = nameFace (fonts);
 
-        text (ctx, fonts.title != nullptr ? fonts.title : face, model->title(), laid.title, kTitleSize, kTitle);
+        text (ctx, fonts.title != nullptr ? fonts.title : face, model->title(), laid.title, kTitleSize, titleColour);
 
         const ScopedFormStyle style (form);
-        ImGui::PushStyleColor (ImGuiCol_NavCursor, ImGui::ColorConvertU32ToFloat4 (rgba (kFocus)));
-        drawFilter (ctx);
+        ImGui::PushStyleColor (ImGuiCol_NavCursor, ImGui::ColorConvertU32ToFloat4 (focusColour));
+        drawFilter (ctx, light);
         if (button (form, "##picker-group", laid.group, model->groupingText().c_str()))
             model->toggleGrouping();
         formTooltip (kGroupHelp);
-        drawList (ctx, face);
+        drawList (ctx, face, light);
         for (const auto& action : laid.actions)
         {
             const auto id = "##picker-" + pp::actionName (action.action);
@@ -157,7 +166,7 @@ private:
     }
 
     void text (const dw::Context& ctx, ImFont* font, const std::string& shown, const pp::Rect& r, float size,
-               unsigned int colour, bool centred = false) const
+               ImU32 colour, bool centred = false) const
     {
         if (shown.empty() || font == nullptr)
             return;
@@ -168,7 +177,7 @@ private:
         const auto tl = at (r.x, r.y);
         const float x = centred ? tl.x + (room - width) * 0.5f : tl.x;
         const float y = tl.y + (static_cast<float> (r.height) * drawnScale - px) * 0.5f;
-        ctx.dl->AddText (font, px, ImVec2 (std::round (x), std::round (y)), rgba (colour), cut.c_str());
+        ctx.dl->AddText (font, px, ImVec2 (std::round (x), std::round (y)), colour, cut.c_str());
     }
 
     // The form button answers only the pointer, so a navigation stop laid under it gives
@@ -186,8 +195,16 @@ private:
         return clicked || keyed;
     }
 
-    void drawFilter (const dw::Context& ctx)
+    void drawFilter (const dw::Context& ctx, bool light)
     {
+        const auto& palette = consolePalette (light);
+        const auto& theme = *ctx.theme;
+        const ImU32 fieldFill = light ? theme.fieldFill : rgba (kFieldFill);
+        const ImU32 fieldEdge = light ? theme.pillBorder : rgba (kFieldEdge);
+        const ImU32 focusColour = light ? palette.focusRing : rgba (kFocus);
+        const ImU32 fieldText = light ? theme.textBright : rgba (kFieldText);
+        const ImU32 hintColour = light ? IM_COL32 (0x5c, 0x60, 0x66, 0xff) : rgba (kHint);
+
         const auto& r = model->laidOut().filter;
         const auto tl = at (r.x, r.y);
         const auto br = at (r.x + r.width, r.y + r.height);
@@ -202,9 +219,9 @@ private:
             std::memcpy (field.data(), model->filter().data(), std::min (model->filter().size(), field.size() - 1));
         }
 
-        ctx.dl->AddRectFilled (tl, br, rgba (kFieldFill), ctx.s (3.0f));
+        ctx.dl->AddRectFilled (tl, br, fieldFill, ctx.s (3.0f));
         ctx.dl->AddRect (ImVec2 (tl.x + 0.5f, tl.y + 0.5f), ImVec2 (br.x - 0.5f, br.y - 0.5f),
-                         rgba (GImGui->ActiveId == id ? kFocus : kFieldEdge), ctx.s (3.0f), 0, ctx.s (1.0f));
+                         GImGui->ActiveId == id ? focusColour : fieldEdge, ctx.s (3.0f), 0, ctx.s (1.0f));
         ImFont* const face = ctx.fonts->textEntry != nullptr ? ctx.fonts->textEntry : ImGui::GetFont();
         ImGui::PushFont (face);
         ImGui::PushStyleVar (ImGuiStyleVar_FramePadding,
@@ -212,8 +229,8 @@ private:
         ImGui::PushStyleColor (ImGuiCol_FrameBg, ImVec4 (0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::PushStyleColor (ImGuiCol_FrameBgHovered, ImVec4 (0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::PushStyleColor (ImGuiCol_FrameBgActive, ImVec4 (0.0f, 0.0f, 0.0f, 0.0f));
-        ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (rgba (kFieldText)));
-        ImGui::PushStyleColor (ImGuiCol_TextDisabled, ImGui::ColorConvertU32ToFloat4 (rgba (kHint)));
+        ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (fieldText));
+        ImGui::PushStyleColor (ImGuiCol_TextDisabled, ImGui::ColorConvertU32ToFloat4 (hintColour));
         ImGui::SetCursorScreenPos (tl);
         ImGui::PushItemWidth (br.x - tl.x);
         // The caret would blink only while frames keep coming; a still one lets the
@@ -229,14 +246,23 @@ private:
         ImGui::PopFont();
     }
 
-    void drawList (const dw::Context& ctx, ImFont* face)
+    void drawList (const dw::Context& ctx, ImFont* face, bool light)
     {
+        const auto& palette = consolePalette (light);
+        const auto& theme = *ctx.theme;
+        const ImU32 listFill = light ? theme.fieldFill : rgba (kListFill);
+        const ImU32 headerFill = light ? dw::lerpColour (theme.panelFill, palette.moduleInk, 0.08f) : rgba (kHeaderFill);
+        const ImU32 headerText = light ? theme.textDim : rgba (kHeaderText);
+        const ImU32 rowHover = light ? IM_COL32 (0xb4, 0xc9, 0xdd, 0xff) : rgba (kRowHover);
+        const ImU32 rowText = light ? theme.textValue : rgba (kRowText);
+        const ImU32 emptyText = light ? theme.textDim : rgba (kEmptyText);
+
         const auto& laid = model->laidOut();
         const auto& list = laid.list;
         const auto tl = at (list.x, list.y);
         const auto br = at (list.x + list.width, list.y + list.height);
         auto& dl = *ctx.dl;
-        dl.AddRectFilled (tl, br, rgba (kListFill));
+        dl.AddRectFilled (tl, br, listFill);
         takePointer();
 
         const auto& shown = model->shown();
@@ -249,33 +275,41 @@ private:
             if (entry.header)
             {
                 dl.AddRectFilled (at (row.x + 4, row.y + 2), at (row.x + row.width - 4, row.y + row.height - 2),
-                                  rgba (kHeaderFill));
-                text (ctx, face, entry.text, { row.x + 12, row.y, row.width - 24, row.height }, kHeaderSize, kHeaderText);
+                                  headerFill);
+                text (ctx, face, entry.text, { row.x + 12, row.y, row.width - 24, row.height }, kHeaderSize, headerText);
                 continue;
             }
             if (hovered == placed.index)
-                dl.AddRectFilled (at (row.x, row.y), at (row.x + row.width, row.y + row.height), rgba (kRowHover));
-            text (ctx, face, entry.text, { row.x + 22, row.y, row.width - 44, row.height }, kRowSize, kRowText);
+                dl.AddRectFilled (at (row.x, row.y), at (row.x + row.width, row.y + row.height), rowHover);
+            text (ctx, face, entry.text, { row.x + 22, row.y, row.width - 44, row.height }, kRowSize, rowText);
         }
         if (shown.empty())
             text (ctx, face, kNoMatch, { list.x + 12, list.y + 12, list.width - 24, list.height - 24 },
-                  kEmptySize, kEmptyText, true);
+                  kEmptySize, emptyText, true);
         dl.PopClipRect();
-        drawScrollbar (dl);
+        drawScrollbar (ctx, light);
+        if (light)
+            dl.AddRect (ImVec2 (tl.x + 0.5f, tl.y + 0.5f), ImVec2 (br.x - 0.5f, br.y - 0.5f),
+                        theme.panelBorder, 0.0f, 0, ctx.s (1.0f));
     }
 
-    void drawScrollbar (ImDrawList& dl) const
+    void drawScrollbar (const dw::Context& ctx, bool light) const
     {
         const auto& bar = model->laidOut().scrollbar;
         const int most = model->maxScroll();
         if (most <= 0)
             return;
+        const auto& palette = consolePalette (light);
+        const auto& theme = *ctx.theme;
+        const ImU32 trackColour = light ? dw::lerpColour (theme.panelFill, palette.moduleInk, 0.05f) : rgba (kTrack);
+        const ImU32 thumbColour = light ? theme.pillDivider : rgba (kThumb);
         const int view = bar.height;
         const int content = view + most;
         const int thumb = std::max (20, view * view / content);
         const int thumbY = (view - thumb) * model->scroll() / most;
-        dl.AddRectFilled (at (bar.x, bar.y), at (bar.x + bar.width, bar.y + view), rgba (kTrack));
-        dl.AddRectFilled (at (bar.x + 1, bar.y + thumbY), at (bar.x + bar.width - 1, bar.y + thumbY + thumb), rgba (kThumb));
+        auto& dl = *ctx.dl;
+        dl.AddRectFilled (at (bar.x, bar.y), at (bar.x + bar.width, bar.y + view), trackColour);
+        dl.AddRectFilled (at (bar.x + 1, bar.y + thumbY), at (bar.x + bar.width - 1, bar.y + thumbY + thumb), thumbColour);
     }
 
     void takePointer()

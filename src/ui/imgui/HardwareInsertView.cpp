@@ -1,4 +1,5 @@
 #include "HardwareInsertView.h"
+#include "DuskTheme.h"
 #include "PanelControls.h"
 #include "PanelText.h"
 #include "../a11y/AccessibilityBridge.h"
@@ -58,6 +59,8 @@ public:
     }
 
     bool wantsPlate() const override { return false; }
+    // Modal hardware insert follows Appearance; the inline aux-lane form stays dark with its lane.
+    bool followsAppearance() const override { return modal; }
     bool marksMissingGlyphs() const override { return true; }
     bool capturesKeyboard() const override { return keyboardActive; }
     // Escape is Cancel here, so the view takes it rather than letting the window close.
@@ -123,8 +126,23 @@ public:
         drawnScale = ctx.scale;
         keyboardWasActive = keyboardActive;
 
+        const bool light = isLightTheme (*ctx.theme);
+        const auto& palette = consolePalette (light);
+        const auto& theme = *ctx.theme;
+        const ImU32 fillColour = light ? theme.panelFill : rgba (kFill);
+        const ImU32 titleColour = light ? theme.textBright : rgba (kTitle);
+        const ImU32 captionColour = light ? theme.textDim : rgba (kCaption);
+        const ImU32 focusColour = light ? palette.focusRing : rgba (kFocus);
+        const ImU32 statusPlainColour = light ? theme.textDim : rgba (kStatusPlain);
+        const ImU32 statusFailedColour = light ? IM_COL32 (0xa8, 0x20, 0x20, 0xff) : rgba (kStatusFailed);
+        const ImU32 statusDetectedColour = light ? palette.eqAccent : rgba (kStatusDetected);
+
         auto& dl = *ctx.dl;
-        dl.AddRectFilled (origin, ImVec2 (origin.x + body.x, origin.y + body.y), rgba (kFill));
+        const ImVec2 end (origin.x + body.x, origin.y + body.y);
+        dl.AddRectFilled (origin, end, fillColour);
+        if (light && modal)
+            dl.AddRect (ImVec2 (origin.x + 0.5f, origin.y + 0.5f), ImVec2 (end.x - 0.5f, end.y - 0.5f),
+                        theme.panelBorder, 0.0f, 0, ctx.s (1.0f));
 
         auto fonts = *ctx.fonts;
         fonts.band = fonts.label = fonts.textEntry != nullptr ? fonts.textEntry : ImGui::GetFont();
@@ -132,13 +150,13 @@ public:
         form.fonts = &fonts;
         ImFont* const face = nameFace (fonts);
 
-        text (ctx, fonts.title != nullptr ? fonts.title : face, "I/O", laid.title, kTitleSize, kTitle, 0);
+        text (ctx, fonts.title != nullptr ? fonts.title : face, "I/O", laid.title, kTitleSize, titleColour, 0);
         for (const auto* row : { &laid.outputGain, &laid.output, &laid.input, &laid.inputGain, &laid.ping,
                                  &laid.latency, &laid.dryWet, &laid.format })
-            text (ctx, face, row->caption, row->captionArea, kCaptionSize, kCaption, 1);
+            text (ctx, face, row->caption, row->captionArea, kCaptionSize, captionColour, 1);
 
         const ScopedFormStyle style (form);
-        ImGui::PushStyleColor (ImGuiCol_NavCursor, ImGui::ColorConvertU32ToFloat4 (rgba (kFocus)));
+        ImGui::PushStyleColor (ImGuiCol_NavCursor, ImGui::ColorConvertU32ToFloat4 (focusColour));
         takePointer();
         slider (form, "##hw-output-volume", laid.outputGain.control, controller->outputGainDb(), hw::kGainMinDb,
                 hw::kGainMaxDb, "%.1f dB", 0.0f, [this] (float v) { controller->setOutputGainDb (v); });
@@ -153,8 +171,8 @@ public:
                      "Make sure the outboard is connected.");
         const auto& status = controller->status();
         text (ctx, face, status.text, laid.status, kStatusSize,
-              status.tone == hw::Tone::failed ? kStatusFailed
-                  : status.tone == hw::Tone::detected ? kStatusDetected : kStatusPlain, -1);
+              status.tone == hw::Tone::failed ? statusFailedColour
+                  : status.tone == hw::Tone::detected ? statusDetectedColour : statusPlainColour, -1);
 
         slider (form, "##hw-latency", laid.latency.control, static_cast<float> (controller->routing().latencySamples),
                 0.0f, static_cast<float> (hw::kMaxLatencySamples), "%.0f sam", 0.0f,
@@ -198,7 +216,7 @@ private:
 
     // align: -1 left, 0 centre, 1 right.
     void text (const dw::Context& ctx, ImFont* font, const std::string& shown, const hw::Rect& r, float size,
-               unsigned int colour, int align) const
+               ImU32 colour, int align) const
     {
         if (shown.empty() || font == nullptr)
             return;
@@ -209,7 +227,7 @@ private:
         const auto tl = at (r.x, r.y);
         const float x = align < 0 ? tl.x : align > 0 ? tl.x + room - width : tl.x + (room - width) * 0.5f;
         const float y = tl.y + (static_cast<float> (r.height) * drawnScale - px) * 0.5f;
-        ctx.dl->AddText (font, px, ImVec2 (std::round (x), std::round (y)), rgba (colour), cut.c_str());
+        ctx.dl->AddText (font, px, ImVec2 (std::round (x), std::round (y)), colour, cut.c_str());
     }
 
     template <typename Set>
@@ -319,18 +337,28 @@ private:
             report (control, std::nullopt);
         const auto stop = ImGui::GetItemID();
 
+        const bool light = isLightTheme (*ctx.theme);
+        const auto& palette = consolePalette (light);
+        const auto& theme = *ctx.theme;
+        const ImU32 boxColour = light ? theme.fieldFill : rgba (kBox);
+        const ImU32 boxHoverColour = light ? dw::lerpColour (theme.fieldFill, palette.moduleInk, 0.08f) : rgba (kBoxHover);
+        const ImU32 boxEdgeColour = light ? theme.pillBorder : rgba (kBoxEdge);
+        const ImU32 boxOpenEdgeColour = light ? IM_COL32 (0x2f, 0x52, 0x76, 0xff) : rgba (kBoxOpenEdge);
+        const ImU32 arrowColour = light ? theme.textDim : rgba (kArrow);
+        const ImU32 valueColour = light ? theme.textValue : rgba (kValue);
+
         const bool open = listOpen() == control;
         auto& dl = *ctx.dl;
-        dl.AddRectFilled (tl, br, rgba (hovered == static_cast<int> (control) ? kBoxHover : kBox), ctx.s (3.0f));
+        dl.AddRectFilled (tl, br, hovered == static_cast<int> (control) ? boxHoverColour : boxColour, ctx.s (3.0f));
         dl.AddRect (ImVec2 (tl.x + 0.5f, tl.y + 0.5f), ImVec2 (br.x - 0.5f, br.y - 0.5f),
-                    rgba (open ? kBoxOpenEdge : kBoxEdge), ctx.s (3.0f), 0, ctx.s (1.0f));
+                    open ? boxOpenEdgeColour : boxEdgeColour, ctx.s (3.0f), 0, ctx.s (1.0f));
         const float arrowX = br.x - ctx.s (12.0f);
         const float arrowY = (tl.y + br.y) * 0.5f;
         dl.AddTriangleFilled (ImVec2 (arrowX - ctx.s (4.0f), arrowY - ctx.s (2.0f)),
                               ImVec2 (arrowX + ctx.s (4.0f), arrowY - ctx.s (2.0f)),
-                              ImVec2 (arrowX, arrowY + ctx.s (3.0f)), rgba (kArrow));
+                              ImVec2 (arrowX, arrowY + ctx.s (3.0f)), arrowColour);
         hw::Rect valueArea { r.x + 6, r.y, std::max (0, r.width - 26), r.height };
-        text (ctx, face, value, valueArea, kValueSize, kValue, -1);
+        text (ctx, face, value, valueArea, kValueSize, valueColour, -1);
         ImGui::RenderNavCursor (ImRect (tl, br), stop);
     }
 

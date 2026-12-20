@@ -8,6 +8,7 @@
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "DuskContextMenu.h"
  #include "a11y/AccessibilityBridge.h"
+ #include "imgui/DuskTheme.h"
  #include "imgui/MiniTimelineView.h"
 #endif
 
@@ -120,7 +121,8 @@ imgui::DuskPanelWindow::Geometry childGeometry (const NativeDialogBody& body, im
 #if DUSKSTUDIO_HAS_NATIVE_UI
 NativeDialogBody::NativeDialogBody (Spec shown, std::unique_ptr<imgui::DuskPanelView> view)
     : spec (std::move (shown)),
-      window (std::make_unique<imgui::DuskPanelWindow> (spec.className, spec.logTag, spec.title))
+      window (std::make_unique<imgui::DuskPanelWindow> (spec.className, spec.logTag, spec.title)),
+      followsAppearance_ (view != nullptr && view->followsAppearance())
 {
     setWantsKeyboardFocus (true);
     proxy.onVisibilityChanged = [this]
@@ -219,6 +221,22 @@ imgui::DuskPanelWindow* NativeDialogBody::nativeWindow() const noexcept
 }
 
 a11y::AccessibilityBridge& NativeDialogBody::accessibility() { return window->accessibility(); }
+
+bool NativeDialogBody::lightBackdropColours (std::uint32_t& fillArgb, std::uint32_t& borderArgb) noexcept
+{
+    if (! imgui::lightAppearance())
+        return false;
+    const auto toArgb = [] (unsigned int colour) noexcept -> std::uint32_t
+    {
+        return 0xff000000u | (((colour >> IM_COL32_R_SHIFT) & 255u) << 16)
+                           | (((colour >> IM_COL32_G_SHIFT) & 255u) << 8)
+                           | ((colour >> IM_COL32_B_SHIFT) & 255u);
+    };
+    const auto& widgets = imgui::consolePalette (true).widgets;
+    fillArgb = toArgb (widgets.panelFill);
+    borderArgb = toArgb (widgets.panelBorder);
+    return true;
+}
 
 void NativeDialogBody::dropList (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> onResult)
 {

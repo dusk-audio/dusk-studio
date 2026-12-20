@@ -258,9 +258,11 @@ bool formCombo (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br,
 bool formButton (dw::Context& ctx, const char* id, ImVec2 tl, ImVec2 br, const char* label)
 {
     ImFont* const font = formFont (ctx);
+    const bool light = isLightTheme (*ctx.theme);
+    const ImU32 fill = light ? ctx.theme->buttonOff : rgba (kFieldFill);
     dw::ButtonStyle style;
-    style.offFill = rgba (kFieldFill);
-    style.onFill = dw::brighter (rgba (kFieldFill), 0.25f);
+    style.offFill = fill;
+    style.onFill = light ? dw::darker (fill, 0.12f) : dw::brighter (fill, 0.25f);
     style.offText = ctx.theme->textBright;
     style.onText = ctx.theme->textBright;
     style.font = font;

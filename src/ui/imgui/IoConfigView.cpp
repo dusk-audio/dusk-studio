@@ -1,4 +1,5 @@
 #include "IoConfigView.h"
+#include "DuskTheme.h"
 #include "PanelText.h"
 
 #include <algorithm>
@@ -57,6 +58,7 @@ public:
     }
 
     bool wantsPlate() const override { return false; }
+    bool followsAppearance() const override { return true; }
     bool marksMissingGlyphs() const override { return true; }
 
     bool keepsKey (const KeyChord& chord) const override
@@ -206,10 +208,32 @@ private:
     {
         auto& dl = *ctx.dl;
         const float scale = ctx.scale;
-        dl.AddRectFilled (origin, ImVec2 (origin.x + body.x, origin.y + body.y), rgba (kFill));
+        const bool light = isLightTheme (*ctx.theme);
+        const auto& palette = consolePalette (light);
+        const auto& theme = *ctx.theme;
+
+        const ImU32 fillColour = light ? theme.panelFill : rgba (kFill);
+        const ImU32 titleColour = light ? theme.textBright : rgba (kTitle);
+        const ImU32 captionColour = light ? theme.textDim : rgba (kCaption);
+        const ImU32 boxColour = light ? theme.fieldFill : rgba (kBox);
+        const ImU32 boxHoverColour = light ? dw::lerpColour (theme.fieldFill, palette.moduleInk, 0.08f) : rgba (kBoxHover);
+        const ImU32 boxEdgeColour = light ? theme.pillBorder : rgba (kBoxEdge);
+        const ImU32 boxOpenEdgeColour = light ? IM_COL32 (0x2f, 0x52, 0x76, 0xff) : rgba (kBoxOpenEdge);
+        const ImU32 valueColour = light ? theme.textValue : rgba (kValue);
+        const ImU32 arrowColour = light ? theme.textDim : rgba (kArrow);
+        const ImU32 focusColour = light ? palette.focusRing : rgba (kFocus);
+        const ImU32 lampRimColour = light ? theme.pillBorder : rgba (kLampRim);
+        const ImU32 lampOffColour = light ? theme.ledOff : rgba (kLampOff);
+        const ImU32 lampOnColour = light ? IM_COL32 (0x24, 0x9e, 0x3b, 0xff) : rgba (kLampOn);
+
+        const ImVec2 end (origin.x + body.x, origin.y + body.y);
+        dl.AddRectFilled (origin, end, fillColour);
+        if (light)
+            dl.AddRect (ImVec2 (origin.x + 0.5f, origin.y + 0.5f), ImVec2 (end.x - 0.5f, end.y - 0.5f),
+                        theme.panelBorder, 0.0f, 0, ctx.s (1.0f));
         ImFont* const face = nameFace (*ctx.fonts);
 
-        const auto text = [&] (const std::string& shown, const io::Rect& r, float size, unsigned int colour,
+        const auto text = [&] (const std::string& shown, const io::Rect& r, float size, ImU32 colour,
                                bool alignRight, float pad)
         {
             const float px = ctx.s (size);
@@ -220,47 +244,47 @@ private:
             const float x = alignRight ? tl.x + static_cast<float> (r.width) * scale - ctx.s (pad) - width
                                        : tl.x + ctx.s (pad);
             const float y = tl.y + (static_cast<float> (r.height) * scale - px) * 0.5f;
-            dl.AddText (face, px, ImVec2 (std::round (x), std::round (y)), rgba (colour), cut.c_str());
+            dl.AddText (face, px, ImVec2 (std::round (x), std::round (y)), colour, cut.c_str());
         };
 
-        text (state.title, laid.title, kTitleSize, kTitle, false, 0.0f);
+        text (state.title, laid.title, kTitleSize, titleColour, false, 0.0f);
         if (laid.activity.width > 0)
         {
-            text ("activity", laid.activityCaption, kActivitySize, kCaption, true, 0.0f);
+            text ("activity", laid.activityCaption, kActivitySize, captionColour, true, 0.0f);
             const auto lampTl = at (origin, scale, laid.activity.x, laid.activity.y);
             const float radius = static_cast<float> (laid.activity.width) * scale * 0.5f - ctx.s (1.5f);
             const ImVec2 centre (lampTl.x + static_cast<float> (laid.activity.width) * scale * 0.5f,
                                  lampTl.y + static_cast<float> (laid.activity.height) * scale * 0.5f);
-            dl.AddCircle (centre, radius, rgba (kLampRim), 20, ctx.s (1.0f));
+            dl.AddCircle (centre, radius, lampRimColour, 20, ctx.s (1.0f));
             dl.AddCircleFilled (centre, std::max (0.0f, radius - ctx.s (1.5f)),
-                                rgba (state.activityLit ? kLampOn : kLampOff), 20);
+                                state.activityLit ? lampOnColour : lampOffColour, 20);
         }
 
         for (std::size_t i = 0; i < laid.rows.size(); ++i)
         {
             const auto& row = laid.rows[i];
-            text (io::caption (row.field, state.mode), row.caption, kCaptionSize, kCaption, true, 0.0f);
+            text (io::caption (row.field, state.mode), row.caption, kCaptionSize, captionColour, true, 0.0f);
 
             const auto tl = at (origin, scale, row.box.x, row.box.y);
             const auto br = at (origin, scale, row.box.x + row.box.width, row.box.y + row.box.height);
             const bool open = state.listOpen == row.field;
             const int index = static_cast<int> (i);
-            dl.AddRectFilled (tl, br, rgba (index == hovered ? kBoxHover : kBox), ctx.s (3.0f));
+            dl.AddRectFilled (tl, br, index == hovered ? boxHoverColour : boxColour, ctx.s (3.0f));
             if (ringShown && index == focused && ! open)
-                dl.AddRect (tl, br, rgba (kFocus), ctx.s (3.0f), 0, ctx.s (2.0f));
+                dl.AddRect (tl, br, focusColour, ctx.s (3.0f), 0, ctx.s (2.0f));
             else
                 dl.AddRect (ImVec2 (tl.x + 0.5f, tl.y + 0.5f), ImVec2 (br.x - 0.5f, br.y - 0.5f),
-                            rgba (open ? kBoxOpenEdge : kBoxEdge), ctx.s (3.0f), 0, ctx.s (1.0f));
+                            open ? boxOpenEdgeColour : boxEdgeColour, ctx.s (3.0f), 0, ctx.s (1.0f));
 
             const float arrowX = br.x - ctx.s (12.0f);
             const float arrowY = (tl.y + br.y) * 0.5f;
             dl.AddTriangleFilled (ImVec2 (arrowX - ctx.s (4.0f), arrowY - ctx.s (2.0f)),
                                   ImVec2 (arrowX + ctx.s (4.0f), arrowY - ctx.s (2.0f)),
-                                  ImVec2 (arrowX, arrowY + ctx.s (3.0f)), rgba (kArrow));
+                                  ImVec2 (arrowX, arrowY + ctx.s (3.0f)), arrowColour);
 
             io::Rect valueArea = row.box;
             valueArea.width = std::max (0, valueArea.width - 20);
-            text (state.values[slot (row.field)], valueArea, kValueSize, kValue, false, 6.0f);
+            text (state.values[slot (row.field)], valueArea, kValueSize, valueColour, false, 6.0f);
         }
     }
 

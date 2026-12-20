@@ -83,6 +83,7 @@ public:
     ImVec2 preferredSize() const override { return { bodyWidth, bodyHeight }; }
 
     float dimAlpha() const override { return 0.28f; }
+    bool  followsAppearance() const override { return true; }
     bool  takeDismissRequest() override { return std::exchange (dismissRequested, false); }
 
     std::optional<std::uint64_t> liveStamp() override
@@ -233,19 +234,22 @@ void BuiltinUnitViewImpl::drawRow (dw::Context& ctx, ImVec2 at, int paramIndex)
 void BuiltinUnitViewImpl::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
 {
     auto& dl = *ctx.dl;
+    const bool light = isLightTheme (*ctx.theme);
+    const auto& palette = consolePalette (light);
+    const auto& theme = *ctx.theme;
     const ImVec2 br { origin.x + size.x, origin.y + size.y };
 
-    dl.AddRectFilled (origin, br, rgba (kPanelFill), ctx.s (6.0f));
-    dl.AddRect (origin, br, rgba (kPanelBorder), ctx.s (6.0f), 0, ctx.s (1.0f));
+    dl.AddRectFilled (origin, br, light ? theme.panelFill : rgba (kPanelFill), ctx.s (6.0f));
+    dl.AddRect (origin, br, light ? theme.panelBorder : rgba (kPanelBorder), ctx.s (6.0f), 0, ctx.s (1.0f));
 
     ScopedFormStyle style (ctx);
 
     const ImVec2 header { origin.x + ctx.s (kOuterInset), origin.y + ctx.s (kOuterInset) };
     dw::text (ctx, ctx.fonts->title, ctx.s (13.0f), header, br.x - header.x,
-              rgba (kTitleText), title.c_str(), dw::Align::left);
+              light ? theme.textBright : rgba (kTitleText), title.c_str(), dw::Align::left);
     dl.AddLine ({ header.x, header.y + ctx.s (kHeaderH - 4.0f) },
                 { br.x - ctx.s (kOuterInset), header.y + ctx.s (kHeaderH - 4.0f) },
-                rgba (kAccent), ctx.s (1.0f));
+                light ? palette.sendPurple : rgba (kAccent), ctx.s (1.0f));
 
     const float columnW = ctx.s (kLabelW + kLabelGap + kControlW);
     const float rowPitch = ctx.s (kRowH + kRowGap);
