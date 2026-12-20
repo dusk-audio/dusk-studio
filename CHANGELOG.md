@@ -329,8 +329,9 @@ canonical source.
 
 ### Fixed
 
-- **Console input.** The console accepts the next click immediately after
-  you close a menu or editor.
+- **Console input.** Closing a menu or editor clears the dimming immediately.
+  If you dismiss an editor by clicking the dimmed area, the console may
+  ignore a second click within 300 ms of that press.
 - **Keyboard navigation in alerts.** Clicking beside a decision could
   send the next Tab to the main window. Tab now moves between the alert's
   buttons and Return activates the focused button.

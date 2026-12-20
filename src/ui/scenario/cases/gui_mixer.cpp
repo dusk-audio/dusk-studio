@@ -7,6 +7,7 @@
 #include "../../../session/SessionSerializer.h"
 
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "../../IoConfigModel.h"
  #include "../../imgui/DuskTheme.h"
 #endif
 
@@ -787,15 +788,18 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
 
     const auto original = host.lightAppearance();
     const auto originalTint = imgui::lightTintRgb();
+    const int originalMode = ctx.session().track (0).mode.load (std::memory_order_relaxed);
     const console::EditorRef ioEditor { console::EditorKind::channelInput, 0 };
     const console::EditorRef busEqEditor { console::EditorKind::busEq, 0 };
     const console::EditorRef sendsEditor { console::EditorKind::channelSends, 0 };
 
     const auto* envDir = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR");
     const bool keepCaptures = envDir != nullptr && *envDir != '\0';
+    if (! keepCaptures && ctx.tempDir().empty())
+        return ScenarioResult::fail ("could not create the scenario temporary directory");
     const std::filesystem::path captureDir = keepCaptures
         ? std::filesystem::u8path (envDir)
-        : std::filesystem::temp_directory_path() / "duskstudio-light-mode-modals";
+        : ctx.tempDir() / "duskstudio-light-mode-modals";
     std::error_code dirError;
     if (! keepCaptures) std::filesystem::create_directories (captureDir, dirError);
 
@@ -894,17 +898,21 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
         return host.consoleEditorOpen (ioEditor) && host.panelShown ("io-config") == 1
             && host.panelFrames ("io-config").value_or (0) > 1;
     }, "Track input selector did not open" });
-    steps->push_back ({ 150, [&host, &ctx, verifyLight]
+    steps->push_back ({ 150, [&host, &ctx, verifyLight, originalMode]
     {
         verifyLight ("context-menu", "light-context-menu.ppm");
-        ctx.expect (host.clickContextMenuItem ("Mono"), "Mode dropdown has no Mono");
+        const auto label = ioconfig::modeText (originalMode);
+        ctx.expect (host.clickContextMenuItem (label), "Mode dropdown has no " + label);
     }, [&host]
     {
         return host.panelShown ("context-menu") == 1 && host.panelFrames ("context-menu").value_or (0) > 1;
     }, "Mode dropdown did not open" });
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.panelInput ("io-config", "escape"), "io-config took no Escape"); },
-    [&host] { return host.panelShown ("context-menu") < 0; },
+    steps->push_back ({ 100, [&host, &ctx, originalMode]
+    {
+        ctx.expect (ctx.session().track (0).mode.load (std::memory_order_relaxed) == originalMode,
+                    "Mode dropdown changed track 1's mode");
+        ctx.expect (host.panelInput ("io-config", "escape"), "io-config took no Escape");
+    }, [&host] { return host.panelShown ("context-menu") < 0; },
     "Mode dropdown did not close" });
 
     // 2. Bus EQ modal (Mixing stage).
