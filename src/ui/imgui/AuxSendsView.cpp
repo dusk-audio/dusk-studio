@@ -74,8 +74,9 @@ void AuxSendsView::draw (dw::Context& ctx, ImVec2 origin, ImVec2 size)
     const auto at = [origin, scale] (float x, float y) { return ImVec2 { origin.x + x * scale, origin.y + y * scale }; };
     const float width = size.x / scale, height = size.y / scale;
 
+    const bool light = isLightTheme (*ctx.theme);
     sends::fittedText (ctx, ctx.fonts->titleBold, ctx.s (12.0f), at (kInset, kInset), at (width - kInset, kInset + kTitleHeight),
-                       kTitleColour, session.track (trackIndex).name.c_str());
+                       light ? ctx.theme->textBright : kTitleColour, session.track (trackIndex).name.c_str());
 
     const float top = kInset + kTitleHeight + kTitleGap;
     const float columnWidth = (width - 2.0f * kInset) / (float) P::kNumAuxSends;
@@ -135,9 +136,10 @@ void AuxSendsView::drawColumn (dw::Context& ctx, int send, const Column& column)
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked (ImGuiMouseButton_Left)) startRename (send);
     }
 
+    const bool light = isLightTheme (*ctx.theme);
     const ImVec2 centre { (column.knobTl.x + column.knobBr.x) * 0.5f, (column.knobTl.y + column.knobBr.y) * 0.5f };
     dw::KnobStyle style;
-    style.fill = consolePalette().moduleKnob;
+    style.fill = consolePalette (light).moduleKnob;
     style.outline = sends::outline (pre);
     const float knob = sends::knobDb (db);
     const auto r = dw::knob (ctx, "##send", centre, (column.knobBr.x - column.knobTl.x) * 0.5f, knob, sends::knobRange(),
@@ -175,7 +177,7 @@ void AuxSendsView::drawColumn (dw::Context& ctx, int send, const Column& column)
     dw::ValueEntryStyle entryStyle;
     entryStyle.font = ctx.fonts->labelBold;
     entryStyle.minFit = 0.5f;
-    entryStyle.colour = IM_COL32 (0xd8, 0xd8, 0xd8, 0xff);
+    entryStyle.colour = light ? ctx.theme->textValue : IM_COL32 (0xd8, 0xd8, 0xd8, 0xff);
     auto entryCtx = ctx;
     if (! live) entryCtx.entry = nullptr;
     const auto typed = dw::valueEntry (entryCtx, "##value", column.valueTl, column.valueBr, knob, caption.c_str(), codec,

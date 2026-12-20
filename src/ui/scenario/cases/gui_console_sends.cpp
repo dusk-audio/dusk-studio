@@ -20,11 +20,6 @@ using P = ChannelStripParams;
 constexpr const char* kSend = "track.0.aux.send1";
 constexpr int kBoundMs = 30000;
 
-bool consoleUp (GuiHost& host)
-{
-    return host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0;
-}
-
 bool menuHas (const GuiHost& host, const std::string& text)
 {
     if (host.panelFrames ("context-menu").value_or (2) < 2) return false;
@@ -37,8 +32,8 @@ bool closeTo (float value, float expected)
     return std::abs (value - expected) < 0.05f;
 }
 
-// Track 1's sends at -12 dB, post-fader and on, in the mixing stage at full screen,
-// where the strips are tall enough to show their sends; the cleanup puts all of it back.
+// Track 1's sends at -12 dB, post-fader and on, in the mixing stage with full
+// strips; the cleanup puts all of it back.
 std::optional<ScenarioResult> beginSendsCase (GuiHost& host, ScenarioContext& ctx)
 {
     if (! host.modalStackEmpty() || host.startupDialogOpen())
@@ -53,15 +48,7 @@ std::optional<ScenarioResult> beginSendsCase (GuiHost& host, ScenarioContext& ct
     }
     ctx.keep (strip.auxSendsBypassed);
     strip.auxSendsBypassed.store (false);
-    const auto size = host.mainWindowSize();
-    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
-    keepStage (host, ctx);
-    ctx.cleanup ([&host, size, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
-    {
-        host.restoreTrackFocus (tapeTrack, focused);
-        host.resizeMainWindow (size[0], size[1]);
-    });
-    keepFullscreenMode (host, ctx);
+    if (auto early = prepareFullConsole (host, ctx)) return early;
     const auto typing = [&host]
     {
         return host.panelCapturesKeyboard ("console") || host.panelCapturesKeyboard ("aux-sends");
@@ -74,14 +61,12 @@ std::optional<ScenarioResult> beginSendsCase (GuiHost& host, ScenarioContext& ct
         for (const auto* panel : { "console", "aux-sends" })
             if (host.panelCapturesKeyboard (panel)) host.panelInput (panel, "escape");
     });
-    host.switchToStage (GuiHost::Stage::Mixing);
-    if (! host.fullScreen()) host.pressKey ("F11");
     return std::nullopt;
 }
 
 std::function<bool()> sendsShown (GuiHost& host)
 {
-    return [&host] { return host.fullScreen() && consoleUp (host) && ! host.consoleControlPoint (kSend).empty(); };
+    return [&host] { return fullConsoleDrawn (host) && ! host.consoleControlPoint (kSend).empty(); };
 }
 
 // A strip's send turned by a drag inside one automation touch, set by a typed
@@ -105,14 +90,9 @@ std::optional<ScenarioResult> runNativeConsoleSends (GuiHost& host, ScenarioCont
                   + std::to_string (strip.auxSendDb[1].load()) + " dB, field "
                   + activePanelInputText ("aux-sends").value_or ("inactive"));
     });
-    const auto timeline = std::make_shared<std::optional<bool>>();
-    ctx.cleanup ([&host, timeline]
-    {
-        if (*timeline) host.setTimelineShown (**timeline);
-    });
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 0, [] {}, sendsShown (host), "the console never showed track 1's sends at full screen",
+    steps->push_back ({ 0, [] {}, sendsShown (host), "the console never showed track 1's sends",
                         {}, kBoundMs });
 
     steps->push_back ({ 100, [&host, &ctx]
@@ -171,7 +151,7 @@ std::optional<ScenarioResult> runNativeConsoleSends (GuiHost& host, ScenarioCont
                         "Reset to off did not turn the send off" });
 
     const EditorRef panel { EditorKind::channelSends, kStripIndex };
-    steps->push_back ({ 100, [&host, timeline] { *timeline = host.setTimelineShown (true); } });
+    steps->push_back ({ 100, [&host] { host.setTimelineShown (true); } });
     steps->push_back ({ 100, [&host, &ctx]
     { ctx.expect (host.panelClick ("console", "track.0.aux.editor"), "the AUX pill took no click"); },
                         [&host] { return ! host.consoleControlPoint ("track.0.aux.editor").empty(); },
@@ -231,7 +211,7 @@ std::optional<ScenarioResult> runNativeConsoleSendsRealInput (GuiHost& host, Sce
     const auto at = [&host] (std::string control) { return [&host, control] { return host.consoleControlPoint (control); }; };
     const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 0, [] {}, sendsShown (host), "the console never showed track 1's sends at full screen",
+    steps->push_back ({ 0, [] {}, sendsShown (host), "the console never showed track 1's sends",
                         {}, kBoundMs });
     // Under native Wayland the shell window never sees the pointer over the console's
     // child, so the driver lines up on the transport row.

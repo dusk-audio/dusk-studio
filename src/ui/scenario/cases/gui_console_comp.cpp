@@ -294,12 +294,22 @@ std::optional<ScenarioResult> runNativeConsoleBusComp (GuiHost& host, ScenarioCo
         ctx.expect (host.clickContextMenuItem ("Reset comp"), "the bus COMP menu has no Reset comp");
     }, [&host] { return menuHas (host, "Open editor..."); }, "a right-click on the bus COMP header opened no menu" });
 
-    steps->push_back ({ 0, [] {}, [&host, &bus]
+    steps->push_back ({ 0, [&host, &ctx, &bus]
+    {
+        ctx.expect (host.consoleCover() <= 0.0f, "closing the bus COMP menu left the console dimmed");
+        bus.comp.set (CompParamId::BusRatio, 0.0f);
+        ctx.expect (host.panelClick ("console", "bus.0.comp.ratio"), "the console has no ratio keys on bus 1");
+    }, [&host, &bus]
     {
         const auto& spec = compParamSpec (CompParamId::BusThreshold);
         return std::abs (bus.comp.get (CompParamId::BusThreshold) - spec.hostDefault) < 1.0e-4f
             && bus.compEnabled.load (std::memory_order_relaxed) && host.contextMenuItems().empty();
     }, "Reset comp did not return the bus threshold to its default with the compressor still in" });
+
+    steps->push_back ({ 0, [] {}, [&bus]
+    {
+        return std::lround (bus.comp.get (CompParamId::BusRatio)) == 1;
+    }, "clicking bus 1's middle ratio key right after Reset comp did not pick 4:1" });
 
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

@@ -1,4 +1,5 @@
 #include "ContextMenuView.h"
+#include "DuskTheme.h"
 #include "PanelMeasure.h"
 #include "PanelText.h"
 #include "../ContextMenuLayout.h"
@@ -62,6 +63,7 @@ public:
 
     ImVec2 preferredSize() const override { return size; }
     bool wantsPlate() const override { return false; }
+    bool followsAppearance() const override { return true; }
     bool escapeDismisses() const override { return false; }
     bool marksMissingGlyphs() const override { return true; }
     bool takeDismissRequest() override { return std::exchange (dismissRequested, false); }
@@ -257,10 +259,25 @@ private:
     void paint (const dw::Context& ctx, ImVec2 origin, ImVec2 body) const
     {
         auto& dl = *ctx.dl;
+        const bool light = isLightTheme (*ctx.theme);
+        const auto& theme = *ctx.theme;
+
+        const ImU32 fillColour = light ? theme.fieldFill : rgba (kFill);
+        const ImU32 borderColour = light ? theme.pillBorder : rgba (kBorder);
+        const ImU32 separatorColour = light ? dw::lerpColour (theme.fieldFill, theme.panelBorder, 0.45f)
+                                            : rgba (kSeparator);
+        const ImU32 headerColour = light ? IM_COL32 (0x36, 0x4c, 0x62, 0xff) : rgba (kHeader);
+        const ImU32 highlightColour = light ? IM_COL32 (0xb4, 0xc9, 0xdd, 0xff) : rgba (kHighlight);
+        const ImU32 textColour = light ? theme.textBright : rgba (kText);
+        const ImU32 disabledColour = light ? IM_COL32 (0x62, 0x66, 0x6c, 0xff) : rgba (kTextDisabled);
+        const ImU32 tickColour = light ? IM_COL32 (0x1f, 0x8a, 0x35, 0xff) : rgba (kTick);
+        const ImU32 arrowColour = light ? theme.textDim : rgba (kArrow);
+        const ImU32 thumbColour = light ? theme.pillDivider : rgba (kThumb);
+
         const ImVec2 end (origin.x + body.x, origin.y + body.y);
-        dl.AddRectFilled (origin, end, rgba (kFill), ctx.s (4.0f));
+        dl.AddRectFilled (origin, end, fillColour, ctx.s (4.0f));
         dl.AddRect (ImVec2 (origin.x + 0.5f, origin.y + 0.5f), ImVec2 (end.x - 0.5f, end.y - 0.5f),
-                    rgba (kBorder), ctx.s (4.0f), 0, ctx.s (1.0f));
+                    borderColour, ctx.s (4.0f), 0, ctx.s (1.0f));
 
         ImFont* const face = nameFace (*ctx.fonts);
         const float textSize = ctx.s (cm::kTextSize);
@@ -280,7 +297,7 @@ private:
             {
                 dl.AddLine (ImVec2 (origin.x + ctx.s (4.0f), std::round (middle) + 0.5f),
                             ImVec2 (end.x - ctx.s (4.0f), std::round (middle) + 0.5f),
-                            rgba (kSeparator), ctx.s (1.0f));
+                            separatorColour, ctx.s (1.0f));
                 continue;
             }
             if (entry.kind == dusk::MenuItem::Kind::header)
@@ -288,16 +305,16 @@ private:
                 const auto shown = panelText (dusk::text::toUpperCase (entry.text), face, headerSize,
                                               end.x - origin.x - ctx.s (20.0f), "...");
                 dl.AddText (face, headerSize, ImVec2 (origin.x + ctx.s (10.0f), std::round (middle - headerSize * 0.5f)),
-                            rgba (kHeader), shown.c_str());
+                            headerColour, shown.c_str());
                 continue;
             }
 
             const bool lit = entry.enabled && (row == highlighted || row == *level.openSubmenuRow);
             if (lit)
                 dl.AddRectFilled (ImVec2 (origin.x + ctx.s (2.0f), top), ImVec2 (end.x - ctx.s (2.0f), top + rowH),
-                                  rgba (kHighlight));
+                                  highlightColour);
             if (entry.ticked)
-                dl.AddCircleFilled (ImVec2 (origin.x + ctx.s (11.5f), middle), ctx.s (3.5f), rgba (kTick), 16);
+                dl.AddCircleFilled (ImVec2 (origin.x + ctx.s (11.5f), middle), ctx.s (3.5f), tickColour, 16);
             if (entry.colour != 0)
             {
                 const float half = ctx.s (static_cast<float> (cm::kSwatchSize)) * 0.5f;
@@ -310,19 +327,19 @@ private:
 
             const auto shown = panelText (entry.text, face, textSize, textRoom, "...");
             dl.AddText (face, textSize, ImVec2 (textX, std::round (middle - textSize * 0.5f)),
-                        rgba (entry.enabled ? kText : kTextDisabled), shown.c_str());
+                        entry.enabled ? textColour : disabledColour, shown.c_str());
 
             if (entry.kind == dusk::MenuItem::Kind::submenu)
             {
                 const float ax = end.x - ctx.s (12.0f);
                 dl.AddTriangleFilled (ImVec2 (ax, middle - ctx.s (4.0f)), ImVec2 (ax, middle + ctx.s (4.0f)),
                                       ImVec2 (ax + ctx.s (5.0f), middle),
-                                      rgba (entry.enabled ? kArrow : kTextDisabled));
+                                      entry.enabled ? arrowColour : disabledColour);
             }
         }
         ImVec2 thumbMin, thumbMax;
         if (thumbRect (origin, body, ctx.scale, thumbMin, thumbMax))
-            dl.AddRectFilled (thumbMin, thumbMax, rgba (kThumb), ctx.s (1.5f));
+            dl.AddRectFilled (thumbMin, thumbMax, thumbColour, ctx.s (1.5f));
         dl.PopClipRect();
     }
 
