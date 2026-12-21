@@ -574,13 +574,26 @@ ScenarioResult compModesKeepTheirSettings (ScenarioContext& ctx)
     strip.compMode.store (2);
     const double vcaAgain = playTone (ctx, 440.0, 0.5f, 0.0f).left;
 
+    strip.compMode.store (comp::kDigitalMode);
+    strip.comp.set (CompParamId::DigitalThreshold, -30.0f);
+    const double digital = playTone (ctx, 440.0, 0.5f, 0.0f).left;
+    strip.compMode.store (comp::kOptoMode);
+    strip.comp.set (CompParamId::OptoPeakReduction, 45.0f);
+    playTone (ctx, 440.0, 0.5f, 0.0f);
+    strip.compMode.store (comp::kDigitalMode);
+    const double digitalAgain = playTone (ctx, 440.0, 0.5f, 0.0f).left;
+    ctx.expect (db (digital, vca) < -3.0, "Digital did not compress the tone more than VCA");
+    ctx.expect (std::abs (db (digitalAgain, digital)) < 0.2, "Digital changed level after switching to Opto and back");
+
     ctx.note ("FET " + std::to_string (fet) + " -> " + std::to_string (fetAgain)
               + ", VCA " + std::to_string (vca) + " -> " + std::to_string (vcaAgain));
     ctx.expect (std::abs (db (fet, vca)) > 3.0, "the two settings did not sound different, so nothing was proven");
     ctx.expect (std::abs (db (fetAgain, fet)) < 0.2, "FET did not sound the same after a turn in VCA");
     ctx.expect (std::abs (db (vcaAgain, vca)) < 0.2, "VCA did not sound the same after a turn in FET");
     ctx.expect (std::abs (strip.comp.get (CompParamId::FetInput) - 20.0f) < 1.0e-6f
-                    && std::abs (strip.comp.get (CompParamId::VcaThreshold)) < 1.0e-6f,
+                    && std::abs (strip.comp.get (CompParamId::VcaThreshold)) < 1.0e-6f
+                    && std::abs (strip.comp.get (CompParamId::OptoPeakReduction) - 45.0f) < 1.0e-6f
+                    && std::abs (strip.comp.get (CompParamId::DigitalThreshold) + 30.0f) < 1.0e-6f,
                 "switching modes changed another mode's threshold");
     return ctx.verdict();
 }

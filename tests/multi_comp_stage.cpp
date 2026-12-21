@@ -159,6 +159,18 @@ TEST_CASE ("MultiCompStage: the delay is 73 samples at 44.1 and 48 kHz and 79 at
             MultiCompStage stage (k.kind);
             stage.prepare (rate.sr, kBlock, k.channels);
             CHECK (stage.latencySamples() == rate.latency);
+            if (k.kind != CompStage::Strip) continue;
+
+            CompParams comp;
+            comp.set (CompParamId::DigitalThreshold, 0.0f);
+            stage.pushParameters (comp, true, duskstudio::comp::kDigitalMode);
+            const int impulseAt = (int) (rate.sr * 0.1);
+            std::vector<float> left ((std::size_t) impulseAt + kBlock, 0.0f);
+            left[(std::size_t) impulseAt] = 0.5f;
+            auto right = left;
+            run (stage, left, k.channels == 2 ? &right : nullptr);
+            const auto peak = std::max_element (left.begin(), left.end());
+            CHECK (peak - left.begin() == impulseAt + rate.latency);
         }
 }
 
@@ -176,6 +188,7 @@ TEST_CASE ("MultiCompStage: an engaged stage reduces a hot sine and reports it",
         { "Opto", CompStage::Strip, 0, CompParamId::OptoPeakReduction, 80.0f },
         { "FET",  CompStage::Strip, 1, CompParamId::FetThreshold, -30.0f },
         { "VCA",  CompStage::Strip, 2, CompParamId::VcaThreshold, -40.0f },
+        { "Digital", CompStage::Strip, 6, CompParamId::DigitalThreshold, -30.0f },
         { "Bus",  CompStage::Bus,   0, CompParamId::BusThreshold, -20.0f },
     };
     for (const auto& c : cases)
@@ -235,7 +248,7 @@ TEST_CASE ("MultiCompStage: a Multiband stage reports each band's reduction, and
 
 TEST_CASE ("MultiCompStage: a mono layout reads one channel and matches a stereo run's left", "[compressor][multicomp]")
 {
-    for (int mode = 0; mode < 3; ++mode)
+    for (int mode : { 0, 1, 2, 6 })
     {
         CAPTURE (mode);
         MultiCompStage mono (CompStage::Strip), stereo (CompStage::Strip);
@@ -305,7 +318,7 @@ TEST_CASE ("MultiCompStage: pushed values reach the plug-in", "[compressor][mult
         CHECK_THAT (plugin.getParameterValue ((std::uint32_t) indexOf (stage, "mode")), WithinAbs (mode, 0.0f));
         CHECK_THAT (plugin.getParameterValue ((std::uint32_t) indexOf (stage, "daf_bypass")), WithinAbs (1.0f, 0.0f));
 
-        // A strip's mode follows compMode, clamped to its three faces.
+        // Invalid modes retain the legacy clamp to VCA.
         if (kind == CompStage::Strip)
         {
             stage.pushParameters (comp, true, 9);
@@ -345,7 +358,7 @@ TEST_CASE ("MultiCompStage: a reset stage plays silence as a fresh one does", "[
     // compressed sine, and its filters' decay after it, when silence follows.
     // Reset, the plug-in is back at the rest its activation leaves, so
     // silence comes out as it does from a fresh instance: exactly zero in
-    // FET, VCA and Bus, and in Opto the floor its modelled cell settles to,
+    // FET, VCA, Digital and Bus, and in Opto the floor its modelled cell settles to,
     // under 1e-12.
     struct Case
     {
@@ -362,6 +375,8 @@ TEST_CASE ("MultiCompStage: a reset stage plays silence as a fresh one does", "[
         { "FET, stereo",  CompStage::Strip, 1, 2, 0.0f },
         { "VCA, mono",    CompStage::Strip, 2, 1, 0.0f },
         { "VCA, stereo",  CompStage::Strip, 2, 2, 0.0f },
+        { "Digital, mono", CompStage::Strip, 6, 1, 0.0f },
+        { "Digital, stereo", CompStage::Strip, 6, 2, 0.0f },
         { "Bus",          CompStage::Bus,   0, 2, 0.0f },
     };
     const auto silence = [] (MultiCompStage& stage, int channels)
@@ -448,6 +463,12 @@ TEST_CASE ("MultiCompStage: the editor reads and writes the session behind each 
         CHECK (stripMode.load() == 2);
         stage.setSessionValue (comp, engaged, &stripMode, mode, 3.0f);   // Bus is no strip face
         CHECK (stripMode.load() == 2);
+        stage.setSessionValue (comp, engaged, &stripMode, mode, 6.0f);
+        CHECK (stripMode.load() == 6);
+        stage.pushParameters (comp, true, stripMode.load());
+        CHECK_THAT (stage.plugin().getParameterValue ((std::uint32_t) mode), WithinAbs (6.0f, 0.0f));
+        CHECK (stage.sessionParam (indexOf (stage, "digital_threshold")).has_value());
+        CHECK_FALSE (stage.sessionParam (indexOf (stage, "digital_lookahead")).has_value());
 
         CHECK (stage.isEngageParam (bypass));
         CHECK_FALSE (stage.isEngageParam (mode));

@@ -128,7 +128,7 @@ private:
     std::string testChannelRoutingTwoOut();
     std::string testChannelRoutingFourOut();
     std::string testMasterTapeAddsGain();   // sanity: tape ON should not silently drop signal
-    std::string testCompEachMode();         // -18 dBFS sine through Opto/FET/VCA; THD + alias floor
+    std::string testCompEachMode();         // -18 dBFS sine through Opto/FET/VCA/Digital; THD + alias floor
     std::string testCompHeavyGR();          // extreme settings: characterize harmonics at heavy GR
     std::string testCompPerTrack();         // all 16 tracks under Opto produce identical output
     std::string testParallelMatchesSerial(); // worker-pool mix == serial mix within float-reassoc tol

@@ -2001,19 +2001,13 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
 
     {
         const auto& comp = json::child (v, "comp");
-        auto loadI = [&] (const char* key, std::atomic<int>& dst,
-                          int fallback, int minimum, int maximum)
-        {
-            if (json::has (comp, key))
-                dst.store (std::clamp (json::getInt (comp, key, fallback), minimum, maximum));
-        };
         auto loadB = [&] (const char* key, std::atomic<bool>& dst)
         {
             if (json::has (comp, key)) dst.store (json::getBool (comp, key, false));
         };
         loadB ("enabled",     t.strip.compEnabled);
         loadB ("mode_picked", t.strip.compModePicked);
-        loadI ("mode", t.strip.compMode, 0, 0, 2);
+        t.strip.compMode.store (comp::stripModeOrClamped (json::getInt (comp, "mode", 0)));
         loadCompParams (t.strip.comp, CompStage::Strip, comp);
         // Sessions before the external key have neither: the compressor keys
         // itself. Session::repairKeySources settles the sources once every

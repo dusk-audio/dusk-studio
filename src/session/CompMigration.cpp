@@ -166,7 +166,10 @@ void migrateTrack (nlohmann::json& track)
     // into the detector (core/MultiCompVcaLaw.hpp kSidechainTiltMeasured), so
     // a flat side chain is the nearer match.
     putFixedDefaults (comp, { CompParamId::Mix, CompParamId::SidechainHp, CompParamId::AutoMakeup,
-                              CompParamId::OptoMeter, CompParamId::FetMeter });
+                              CompParamId::OptoMeter, CompParamId::FetMeter,
+                              CompParamId::DigitalThreshold, CompParamId::DigitalRatio, CompParamId::DigitalKnee,
+                              CompParamId::DigitalAttack, CompParamId::DigitalRelease, CompParamId::DigitalMix,
+                              CompParamId::DigitalOutput, CompParamId::DigitalAdaptive });
     track["comp"] = std::move (comp);
 }
 

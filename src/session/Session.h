@@ -416,10 +416,10 @@ struct ChannelStripParams
         return engages;
     }
 
-    // Comp: each mode (Opto / FET / VCA) keeps its own atomics and the
+    // Comp: each mode (Opto / FET / VCA / Digital) keeps its own atomics and the
     // UI swaps visible controls.
     std::atomic<bool>  compEnabled    { false };
-    std::atomic<int>   compMode       { 0 };       // 0=Opto, 1=FET, 2=VCA
+    std::atomic<int>   compMode       { 0 };       // 0=Opto, 1=FET, 2=VCA, 6=Digital
     // True once the user picks a mode - UI shows "COMP" otherwise so
     // first-time users see a clear "click here" affordance. DSP still
     // uses compMode regardless.

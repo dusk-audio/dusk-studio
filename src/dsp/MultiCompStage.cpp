@@ -25,25 +25,17 @@ constexpr const char* kKeyEnableSymbol     = "sidechain_enable";
 constexpr const char* kListenSymbol        = "global_sidechain_listen";
 constexpr const char* kBandGainReductionSymbols[kCompBandCount] = { "gr_low", "gr_lowmid", "gr_highmid", "gr_high" };
 
-// Multi-Comp 2's modes (its duskaudio::MultiCompMode): Opto, FET Black and VCA
-// are the strip's three, Bus is the console bus compressor, 7 the multiband.
-constexpr int kStripModeCount = 3;
-constexpr int kFetMode        = 1;
-constexpr int kVcaMode        = 2;
-constexpr int kBusMode        = 3;
-constexpr int kMultibandMode  = 7;
-
 constexpr float kReleasedDb = 0.01f;
 
 std::uint32_t faceMaskFor (CompStage kind) noexcept
 {
     switch (kind)
     {
-        case CompStage::Strip:     return 0x07u;
-        case CompStage::Bus:       return 1u << kBusMode;
+        case CompStage::Strip:     return 0x07u | (1u << comp::kDigitalMode);
+        case CompStage::Bus:       return 1u << comp::kBusMode;
         case CompStage::Multiband: break;
     }
-    return 1u << kMultibandMode;
+    return 1u << comp::kMultibandMode;
 }
 
 bool sameBits (float a, float b) noexcept
@@ -161,16 +153,16 @@ struct MultiCompStage::Impl
     {
         switch (kind)
         {
-            case CompStage::Strip:     return (float) std::clamp (stripMode, 0, kStripModeCount - 1);
-            case CompStage::Bus:       return (float) kBusMode;
+            case CompStage::Strip:     return (float) comp::stripModeOrClamped (stripMode);
+            case CompStage::Bus:       return (float) comp::kBusMode;
             case CompStage::Multiband: break;
         }
-        return (float) kMultibandMode;
+        return (float) comp::kMultibandMode;
     }
 
     int lastMode() const noexcept
     {
-        return std::isfinite (pushedMode) ? (int) pushedMode : (int) modeFor (kFetMode);
+        return std::isfinite (pushedMode) ? (int) pushedMode : (int) modeFor (comp::kFetMode);
     }
 
     void send (int index, float value, float& last) noexcept
@@ -376,7 +368,7 @@ bool MultiCompStage::released() const noexcept
 
 int MultiCompStage::restSettleSamples() const noexcept
 {
-    const double seconds = impl->lastMode() == kVcaMode ? 1.0 : 2.0;
+    const double seconds = impl->lastMode() == comp::kVcaMode ? 1.0 : 2.0;
     return (int) std::ceil (seconds * impl->sampleRate);
 }
 
@@ -384,7 +376,7 @@ int MultiCompStage::minimumSilenceSamples() const noexcept
 {
     // FET BLACK's slow state decays during release. Its meter can reach
     // unity either well before or after the first 16 seconds of silence.
-    return impl->lastMode() == kFetMode ? (int) std::ceil (16.0 * impl->sampleRate) : 0;
+    return impl->lastMode() == comp::kFetMode ? (int) std::ceil (16.0 * impl->sampleRate) : 0;
 }
 
 bool MultiCompStage::settingsMoved (const CompParams& comp, int stripMode, bool listen) const noexcept
@@ -514,9 +506,11 @@ void MultiCompStage::setSessionValue (CompParams& comp, std::atomic<bool>& engag
     }
     if (index == s.modeIndex)
     {
-        const long mode = std::lround (value);
-        if (s.kind == CompStage::Strip && stripMode != nullptr && mode >= 0 && mode < kStripModeCount)
-            stripMode->store ((int) mode, std::memory_order_relaxed);
+        if (s.kind != CompStage::Strip || stripMode == nullptr || value < 0 || value > comp::kDigitalMode)
+            return;
+        const int mode = (int) std::lround (value);
+        if (mode == comp::stripModeOrClamped (mode))
+            stripMode->store (mode, std::memory_order_relaxed);
         return;
     }
     if (const int id = s.idByIndex[(std::size_t) index]; id >= 0)
