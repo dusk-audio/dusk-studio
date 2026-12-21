@@ -83,7 +83,13 @@ std::string bindingSourceText (const MidiBinding& b)
     const std::string channel = b.channel == 0 ? "Ch -" : "Ch " + std::to_string (b.channel);
     if (b.trigger == MidiBindingTrigger::PitchBend)
         return channel + " PitchBend";
-    return channel + (b.trigger == MidiBindingTrigger::CC ? " CC " : " Note ") + std::to_string (b.dataNumber);
+    std::string source = channel + (b.trigger == MidiBindingTrigger::CC ? " CC " : " Note ")
+                       + std::to_string (b.dataNumber);
+    if (b.controller && b.controller->bankChannel != 0)
+        source += " Bank " + std::to_string (b.controller->bank);
+    if (b.controller && ! b.controller->input.empty())
+        source += " (" + b.controller->input + ")";
+    return source;
 }
 
 namespace midilearn

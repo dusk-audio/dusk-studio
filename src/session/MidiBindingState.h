@@ -49,6 +49,18 @@ Json writeMidiBinding (const MidiBinding& binding)
     entry["target_idx"]  = binding.targetIndex;
     entry["param_idx"]   = binding.paramIndex;
     entry["button_mode"] = static_cast<int> (binding.buttonMode);
+    if (binding.controller)
+    {
+        auto& source = entry["controller"] = Json::object();
+        const auto& cc = *binding.controller;
+        if (! cc.input.empty()) source["input"] = cc.input;
+        if (cc.bankChannel != 0)
+        {
+            source["bank_channel"] = cc.bankChannel;
+            source["bank"] = cc.bank;
+        }
+        if (! cc.curve.empty()) source["curve"] = cc.curve;
+    }
     if (binding.vst3Parameter)
         entry["vst3_parameter"] = detail::writeVst3Parameter<Json> (binding.vst3Parameter);
     const auto& banks = binding.vst3BankParameters;
@@ -60,6 +72,8 @@ Json writeMidiBinding (const MidiBinding& binding)
     }
     return entry;
 }
+
+bool readControllerSource (const dusk::json::Json& entry, MidiBinding& binding);
 
 inline void readVst3BindingParameters (const dusk::json::Json& entry, MidiBinding& binding)
 {

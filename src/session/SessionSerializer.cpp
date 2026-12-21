@@ -163,7 +163,7 @@ std::optional<Vst3BindingParameter> migrateLegacyVst3Slot (nlohmann::json& slot)
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 16;
+constexpr int kFormatVersion = 17;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
@@ -929,6 +929,13 @@ bool migrateSession (nlohmann::json& root, int from)
                 // Older readers clamp Digital to VCA. Keep any Digital keys already
                 // present and let loadCompParams supply defaults for missing ones.
                 if (root.is_object()) root["version"] = 16;
+                ++v;
+                break;
+
+            case 16:
+                // Earlier readers would apply a banked CC to every bank.
+                // Old bindings have no controller filters or response curves.
+                if (root.is_object()) root["version"] = 17;
                 ++v;
                 break;
 
@@ -3573,6 +3580,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                                            json::getInt (v, "param_idx", 0));
                 if (json::has (v, "button_mode"))
                     b.buttonMode = (MidiButtonMode) jlimit (0, 1, json::getInt (v, "button_mode", 0));
+                if (! readControllerSource (v, b)) continue;
                 readVst3BindingParameters (v, b);
                 if (! b.isValid())
                     continue;

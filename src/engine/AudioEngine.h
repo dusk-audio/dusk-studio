@@ -1246,6 +1246,7 @@ private:
     std::atomic<bool> midiSoftTakeover { false };
     static constexpr int kMaxPickupBindings = 512;
     const void* pickupSnapshotKey = nullptr;
+    std::uint64_t pickupGeneration = 0;
     std::array<std::uint8_t, kMaxPickupBindings> pickupLatched {};
     std::array<float,       kMaxPickupBindings> pickupPrevIn {};
 
@@ -1467,6 +1468,9 @@ private:
     // test-inject merge never allocate on the audio thread.
     std::vector<dusk::MidiBuffer> perInputMidi;
     std::vector<MidiButtonEdges> midiButtonEdges;
+    std::vector<std::array<int, 16>> controllerBanks;
+    dusk::MidiBuffer controllerPassthrough;
+    bool hasControllerBindings = false;
     // Per-track routing buffer feeding native MIDI consumers and the recorder.
     std::array<dusk::MidiBuffer, Session::kNumTracks> perTrackMidi;
     // The timeline scheduler's controller chase, audio thread only.

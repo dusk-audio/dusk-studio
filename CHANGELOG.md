@@ -175,9 +175,13 @@ canonical source.
   stay lined up, and drop it once the transport is stopped with all of them
   off. Switching a compressor in or out while playing never moves the
   timing. Bounces and freezes trim the delay out.
-- **Session format 16.** Saves and autosaves protect Digital compressor
-  settings from older readers. Sessions store Multi-Comp 2's settings for every
-  compressor, the mastering multiband's band settings included, which were
+- **MIDI bindings.** Controller presets can select a source bank with CC 0,
+  restrict a mapping to a MIDI input and adjust the response curve. The
+  TASCAM DP-24 preset maps fader and pan for 24 tracks and the stereo master fader.
+- **Session format 17.** Saves and autosaves protect banked MIDI bindings
+  and Digital compressor settings from older readers. Sessions store
+  Multi-Comp 2's settings for every compressor, the mastering multiband's
+  band settings included, which were
   lost when a session was reopened before, along with the channel EQ's
   Clean controls and shelf or bell switches and the master EQ's midrange.
   Sessions from earlier versions open with their compressor settings

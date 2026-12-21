@@ -122,8 +122,9 @@ private:
 // mutate()    : publishing thread; copy current, apply lambda, publish.
 // reclaim()   : publishing thread; frees what no open scope can still hold,
 //               as every publish also does.
-// generation(): publishing thread; how many publishes so far, so an edit can
-//               be checked to publish once however many entries it touches.
+// generation(): publication count. A reader comparing cached pointers across
+//               scopes can also check this count to detect address reuse.
+//               It is not an atomic pair with read().
 template <typename T>
 class AtomicSnapshot
 {
@@ -158,7 +159,7 @@ public:
         currentPtr.store (fresh.get(), std::memory_order_seq_cst);
         retired.push_back ({ std::move (owned), snapshot_epoch::advance() });
         owned = std::move (fresh);
-        ++publishes;
+        publishes.fetch_add (1, std::memory_order_release);
     }
 
     void reclaim() noexcept
@@ -173,7 +174,7 @@ public:
     // Retired values not yet freed.
     std::size_t retiredCount() const noexcept { return retired.size(); }
 
-    std::uint64_t generation() const noexcept { return publishes; }
+    std::uint64_t generation() const noexcept { return publishes.load (std::memory_order_acquire); }
 
     template <typename Fn>
     void mutate (Fn&& fn)
@@ -193,6 +194,6 @@ private:
     std::atomic<const T*> currentPtr { nullptr };
     std::unique_ptr<T>    owned;
     std::vector<Retired>  retired;   // oldest first, so epochs ascend
-    std::uint64_t         publishes = 0;
+    std::atomic<std::uint64_t> publishes { 0 };
 };
 } // namespace duskstudio

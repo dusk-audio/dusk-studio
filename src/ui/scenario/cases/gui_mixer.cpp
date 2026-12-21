@@ -3175,6 +3175,7 @@ std::optional<ScenarioResult> runMidiBindingsPanel (GuiHost& host, ScenarioConte
     fader.channel = 1; fader.dataNumber = 7; fader.target = MidiBindingTarget::TrackFader; fader.targetIndex = 0;
     MidiBinding pan;
     pan.channel = 2; pan.dataNumber = 10; pan.target = MidiBindingTarget::TrackPan; pan.targetIndex = 1;
+    pan.controller = MidiControllerSource { "port-A", 15, 1, {} };
     publish ({ fader, pan });
     const auto row = [&engine] (const MidiBinding& b)
     {
@@ -3252,9 +3253,12 @@ std::optional<ScenarioResult> runMidiBindingsPanel (GuiHost& host, ScenarioConte
     steps->push_back ({ 300, [browse, exported] { browse (exported, "Open"); } });
     steps->push_back ({ 300, [&host, &ctx, row, pan, bound, button]
     {
-        ctx.expect (bound().size() == 1 && bound()[0].target == MidiBindingTarget::TrackPan
+        const auto imported = bound();
+        ctx.expect (imported.size() == 1 && imported[0].target == MidiBindingTarget::TrackPan
+                    && imported[0].controller && imported[0].controller->bankChannel == 15
+                    && imported[0].controller->bank == 1 && imported[0].controller->input == "port-A"
                     && host.midiBindingRows() == std::vector<std::string> { row (pan) },
-                    "Import did not load the exported set");
+                    "Import did not restore the target, port and source bank");
         button ("Import...");
     } });
     steps->push_back ({ 300, [browse, broken] { browse (broken, "Open"); } });

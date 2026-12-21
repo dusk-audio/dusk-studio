@@ -34,7 +34,7 @@ Dusk Studio includes:
 - External hardware insert per channel and per aux, with automatic latency measurement.
 - A multi-sampler that plays `.sfz` files and `.sf2` SoundFonts on MIDI tracks, both through the built-in sfizz engine (SF2 files are converted to SFZ on load — no external synth required).
 - MIDI Clock and MIDI Time Code chase and emit.
-- Mackie Control surface support (tested against Tascam DP-24SD).
+- Mackie Control surfaces and MIDI bindings for controllers with multiple banks.
 - A piano roll for MIDI editing and an audio region editor with non-destructive trim, fade, and gain.
 - Every recording pass kept whole as a take on its track, with take lanes in the audio region editor for building a comp from the best parts.
 - Session save/load with automatic autosave every two minutes by default, atomic-write protection, a backup of every save, and every MIDI track and recorded pass kept as Standard MIDI Files.
@@ -505,7 +505,7 @@ In Light mode, use **Light background** to choose a colour or type a six-digit h
 
 ### Control surface
 
-- **MCU input** and **MCU output**: pick the MIDI ports your Mackie Control surface is connected to. Selecting both enables motorised-fader feedback and LED state mirroring.
+- **MCU Control Surface Input** and **MCU Control Surface Output**: pick the MIDI ports your Mackie Control surface is connected to. Selecting both enables motorised-fader feedback and LED state mirroring.
 
 ### MIDI bindings
 
@@ -1428,7 +1428,7 @@ A region that names no take (an imported file, a reversed or rendered region, or
 
 With **MIDI Merge** off, MIDI tracks keep their own take history. Each MIDI region holds up to **8 previous takes**; see *Take count and MIDI take cycling* under The tape strip. Merging preserves that history while adding to the current performance.
 
-Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 16 to protect Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 15 or earlier.
+Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 17 to protect banked MIDI bindings and Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 16 or earlier.
 
 Opening a newer format leaves the current session in place and raises the **Session needs a newer Dusk Studio** alert. The status bar reports **Session format [file version] is newer than supported format [supported version]. Upgrade Dusk Studio to open: [session name]**.
 
@@ -2321,11 +2321,11 @@ Dusk Studio emits quarter-frame messages while rolling, plus a full-frame sysex 
 
 ## Mackie Control surfaces
 
-To control Dusk Studio from an external surface (tested against the Tascam DP-24SD):
+Use these settings for a surface running in Mackie Control mode.
 
 1. Open **Settings → Settings...**, then select the **Control Surface** tab.
-2. Set **MCU input** to the surface's MIDI output.
-3. Set **MCU output** to the surface's MIDI input.
+2. Set **MCU Control Surface Input** to the surface's MIDI output.
+3. Set **MCU Control Surface Output** to the surface's MIDI input.
 
 Once connected:
 
@@ -2421,9 +2421,19 @@ Each row shows:
 
 At the bottom:
 
-- **Export…** writes the entire binding set to a JSON file. If that file is already there, it asks before replacing it.
-- **Import…** loads a binding set from JSON (replaces the current set).
+- **Export...** writes the entire binding set to a JSON file. If that file is already there, it asks before replacing it.
+- **Import...** loads a binding set from JSON (replaces the current set).
 - **Clear all** removes every binding (with confirmation).
+
+## Controllers with MIDI banks
+
+A controller can send Bank Select (CC 0) before a knob or fader value. A version 3 bindings preset can assign the same channel and CC to a different target in each bank. These banks belong to the sending MIDI port and are independent of the console page. A banked control waits for its first Bank Select after a preset change or reconnection. Mapped controller messages stay out of the recorded MIDI. Notes, timecode and unrelated controls still pass through.
+
+For a TASCAM DP-24, connect MIDI OUT to the interface's MIDI IN and enable control change transmission. Leave both MCU ports at **(none)** for the DP-24. Keep the interface as **MIDI Sync Source** if it also carries timecode.
+
+Download [TASCAM DP-24.json](https://raw.githubusercontent.com/dusk-audio/dusk-studio/main/presets/midi/TASCAM%20DP-24.json). Open **Settings → Settings... → MIDI Bindings → MIDI Bindings...**. Use **Export...** to back up existing mappings first. **Import...** loads the file and replaces the whole binding set. To reassign a mapped knob or fader, choose **MIDI Learn** on the new target and move the control. Studio keeps its input, bank and response curve. Save the session to keep the mappings.
+
+The preset maps fader and pan for tracks 1–24 plus the stereo master fader. A paired fader controls both track numbers when the recorder sends both values. Track faders reach +6 dB and the stereo master reaches 0 dB. The preset listens on all MIDI inputs. To restrict a mapping to one device, set its optional `controller.input` to the port identifier. In the preset, `bank_channel` is the channel sending CC 0 (1–16) and `bank` is the required value (0–127). An optional `curve` lists pairs of incoming CC values and target positions from 0 to 1. The first CC value must be 0, the last 127, and values must increase between them.
 
 \newpage
 

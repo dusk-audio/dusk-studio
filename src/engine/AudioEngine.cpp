@@ -1949,6 +1949,9 @@ void AudioEngine::rebuildMidiBanks()
     // the ring into an empty block under the drain's whole-block contract.
     perInputMidi.assign ((size_t) midiIn.getNumInputs(), dusk::MidiBuffer{});
     midiButtonEdges.assign (perInputMidi.size(), MidiButtonEdges{});
+    controllerBanks.resize (perInputMidi.size());
+    controllerPassthrough.reserveBytes (dusk::kMidiBlockBytes);
+    pickupSnapshotKey = nullptr;
     for (auto& m : perInputMidi) m.reserveBytes (dusk::kMidiBlockBytes);
 
     // Re-resolve the session's sync + MCU wiring against the fresh banks so a
@@ -5411,6 +5414,7 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
     const ResumeGuard resumeGuard { *this };
 
     for (auto& edges : midiButtonEdges) edges.reset();
+    pickupSnapshotKey = nullptr;
     for (std::size_t track = 0; track < midiDeferredPedals.size(); ++track)
         if (std::any_of (midiDeferredPedals[track].lanes.begin(), midiDeferredPedals[track].lanes.end(),
                          [] (auto lanes) { return lanes != 0; }))
@@ -6641,14 +6645,28 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // aren't RT-safe). Observe source edges before binding fanout, including
     // releases while no binding is published. Note releases only rearm edges;
     // they never drive controls or MIDI Learn.
+    const auto bindingGeneration = session.midiBindings.generation();
     const auto* bindings = session.midiBindings.read();
     const bool hasBindings = bindings != nullptr && ! bindings->empty();
+    if (bindings != pickupSnapshotKey || bindingGeneration != pickupGeneration)
+    {
+        pickupGeneration = bindingGeneration;
+        pickupSnapshotKey = bindings;
+        pickupLatched.fill (0);
+        pickupPrevIn.fill (-1.0f);
+        for (auto& banks : controllerBanks) banks.fill (-1);
+        hasControllerBindings = hasBindings && std::any_of (bindings->begin(), bindings->end(),
+            [] (const MidiBinding& b) { return b.controller.has_value(); });
+    }
     {
         for (std::size_t input = 0; input < perInputMidi.size(); ++input)
         {
-            const auto& buf = perInputMidi[input];
+            auto& buf = perInputMidi[input];
             auto& edges = midiButtonEdges[input];
             if (buf.isEmpty()) continue;
+            auto& banks = controllerBanks[input];
+            const auto& port = midiIn.getDevices()[input].identifier;
+            if (hasControllerBindings) controllerPassthrough.clear();
             for (const auto meta : buf)
             {
                 const auto& v = meta.getMessage();
@@ -6660,6 +6678,35 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                 if (raw == nullptr || size < 1) continue;
                 const auto type = (std::uint8_t) (raw[0] & 0xF0);
                 const int ch = type != 0xF0 ? (int) (raw[0] & 0x0F) + 1 : 0;
+                std::size_t controllerRow = 0;
+                if (hasControllerBindings)
+                {
+                    bool reserved = false;
+                    if (type == 0xB0 && size >= 3)
+                    {
+                        for (const auto& b : *bindings)
+                        {
+                            if (! b.controller) continue;
+                            const auto& cc = *b.controller;
+                            if (! cc.input.empty() && cc.input != port) continue;
+                            if (raw[1] == 0 && cc.bankChannel == ch)
+                            {
+                                banks[static_cast<std::size_t> (ch - 1)] = raw[2];
+                                reserved = true;
+                                break;
+                            }
+                            if (b.channel != ch || b.dataNumber != raw[1]) continue;
+                            reserved = true;
+                            if (! cc.selected (banks)) continue;
+                            controllerRow = static_cast<std::size_t> (&b - bindings->data()) + 1;
+                            break;
+                        }
+                    }
+                    if (! reserved)
+                        controllerPassthrough.addEvent (raw, size, meta.samplePosition);
+                    else if (controllerRow == 0)
+                        continue;
+                }
                 if (type == 0xB0 && size >= 3)
                 {
                     tg = MidiBindingTrigger::CC;
@@ -6700,7 +6747,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     && ! learnCaptureIsValid (session.midiLearnCapture.load (std::memory_order_relaxed)))
                 {
                     session.midiLearnCapture.store (
-                        packLearnCapture (tg, ch, dn), std::memory_order_relaxed);
+                        packLearnCapture (tg, ch, dn, controllerRow, bindingGeneration), std::memory_order_relaxed);
                 }
 
                 if (! hasBindings) continue;
@@ -6708,6 +6755,12 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                 {
                     if (! sourceBinding.sourceMatches (ch, dn, tg)) continue;
                     if (! sourceBinding.isValid()) continue;
+                    if (sourceBinding.controller)
+                    {
+                        const auto& cc = *sourceBinding.controller;
+                        if ((! cc.input.empty() && cc.input != port) || ! cc.selected (banks))
+                            continue;
+                    }
 
                     // Resolve bank-relative targets up front so the switch
                     // below stays one big case per absolute target. For
@@ -6816,7 +6869,8 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     }
                     else
                     {
-                        frac = (float) val / 127.0f;
+                        frac = sourceBinding.controller ? sourceBinding.controller->map (val)
+                                                        : (float) val / 127.0f;
                         pressed = (b.buttonMode == MidiButtonMode::Toggle)
                                       ? true : rising;
                     }
@@ -6831,18 +6885,20 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     if (midiSoftTakeover.load (std::memory_order_relaxed)
                         && b.trigger != MidiBindingTrigger::MmcCommand)
                     {
-                        if ((const void*) bindings != pickupSnapshotKey)
-                        {
-                            pickupSnapshotKey = bindings;
-                            pickupLatched.fill (0);
-                            pickupPrevIn.fill (-1.0f);
-                        }
                         const auto idx = (size_t) (&sourceBinding - bindings->data());
                         if (idx < pickupLatched.size() && ! pickupLatched[idx])
                         {
-                            const float cur = currentFracForTarget (session, b);
+                            float cur = currentFracForTarget (session, b);
                             if (cur >= 0.0f)   // continuous, readable target
                             {
+                                // A calibrated fader can top out below the software maximum.
+                                if (sourceBinding.controller && ! sourceBinding.controller->curve.empty())
+                                {
+                                    const auto& points = sourceBinding.controller->curve;
+                                    const auto limits = std::minmax_element (points.begin(), points.end(),
+                                        [] (const auto& a, const auto& other) { return a.second < other.second; });
+                                    cur = std::clamp (cur, limits.first->second, limits.second->second);
+                                }
                                 constexpr float kPickupEps = 2.0f / 127.0f;
                                 const float prev = pickupPrevIn[idx];
                                 const bool atCurrent = std::abs (frac - cur) <= kPickupEps;
@@ -7367,6 +7423,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     }
                 }
             }
+            if (hasControllerBindings) std::swap (buf, controllerPassthrough);
         }
     }
 

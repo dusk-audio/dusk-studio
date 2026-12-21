@@ -111,7 +111,7 @@ TEST_CASE ("SessionSerializer round-trips every stored compressor parameter", "[
     fill (a->mastering().comp, CompStage::Multiband, 3);
 
     auto document = saved (*a);
-    CHECK (document["version"].get<int>() == 16);
+    CHECK (document["version"].get<int>() == 17);
     const auto& track = document["tracks"][0]["comp"];
     checkKeys (track, CompStage::Strip);
     CHECK (track["mode"].get<int>() == 2);
@@ -151,7 +151,7 @@ TEST_CASE ("SessionSerializer round-trips every stored compressor parameter", "[
     CHECK (migrated->track (5).strip.compMode.load() == comp::kDigitalMode);
     checkEqual (a->track (5).strip.comp, migrated->track (5).strip.comp, CompStage::Strip);
     const auto resaved = saved (*migrated);
-    CHECK (resaved["version"] == 16);
+    CHECK (resaved["version"] == 17);
     CHECK (resaved["tracks"][5]["comp"] == document["tracks"][5]["comp"]);
 }
 

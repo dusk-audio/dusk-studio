@@ -661,6 +661,124 @@ ScenarioResult runBankRelative (ScenarioContext& ctx)
     return ctx.verdict();
 }
 
+ScenarioResult runControllerPreset (ScenarioContext& ctx)
+{
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    const bool hardware = engine.setHardwareMidiInputsEnabledForScenario (false);
+    const bool takeover = engine.getMidiSoftTakeover();
+    engine.setMidiSoftTakeover (false);
+    ctx.cleanup ([&engine, hardware, takeover]
+    { engine.setHardwareMidiInputsEnabledForScenario (hardware); engine.setMidiSoftTakeover (takeover); });
+    ctx.keep (session.syncSourceInputIdx);
+    ctx.keep (session.externalTimeCodeFrames);
+    ctx.keep (session.externalTimeCodeRolling);
+    ctx.keep (session.externalTimeCodeFrameRate);
+    ctx.keep (session.externalTimeCodeReversed);
+    ctx.keep (session.midiLearnPending);
+    ctx.keep (session.midiLearnCapture);
+    ctx.keep (session.master().faderDb);
+    restoreBindings (ctx);
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        auto& strip = session.track (t).strip;
+        ctx.keep (strip.faderGroupId);
+        ctx.keep (strip.faderDb);
+        ctx.keep (strip.pan);
+        strip.faderGroupId.store (0);
+        strip.faderDb.store (-8.0f);
+        strip.pan.store (0.0f);
+    }
+    session.syncSourceInputIdx.store (kInput);
+    const auto& device = engine.getMidiInputDevices().at (kInput).identifier;
+    const auto preset = [&]
+    {
+        std::vector<MidiBinding> rows;
+        for (int bank = 0; bank < 3; ++bank)
+        {
+            auto fader = ccBinding (7, MidiBindingTarget::TrackFader, bank * 8);
+            fader.channel = 1;
+            fader.controller = MidiControllerSource { device, 15, bank,
+                { { 0, 0.0f }, { 105, 90.0f / 102.0f }, { 127, 96.0f / 102.0f } } };
+            rows.push_back (fader);
+            auto pan = ccBinding (10, MidiBindingTarget::TrackPan, bank * 8);
+            pan.channel = 1;
+            pan.controller = MidiControllerSource { device, 15, bank, {} };
+            rows.push_back (pan);
+        }
+        auto master = ccBinding (7, MidiBindingTarget::MasterFader, 0);
+        master.channel = 16;
+        master.controller = MidiControllerSource { device, 0, 0, { { 0, 0.0f }, { 127, 90.0f / 102.0f } } };
+        rows.push_back (master);
+        auto stale = ccBinding (0, MidiBindingTarget::TrackFader, 0);
+        stale.channel = 15;
+        rows.push_back (stale);
+        return rows;
+    };
+    auto elsewhere = preset();
+    for (auto& row : elsewhere)
+        if (row.controller) row.controller->input = "another-input";
+    publish (session, std::move (elsewhere));
+    session.master().faderDb.store (-8.0f);
+    ctx.pumpWithMidi (kInput, cc (16, 7, 127));
+    ctx.expect (session.master().faderDb.load() < -7.9f, "wrong port drove the master");
+    ctx.expect (engine.midiRoutingTraceForScenario (kInput, 0, -1).inputEvents == 1,
+                "unrelated port lost its CC");
+    publish (session, preset());
+    session.midiLearnCapture.store (0);
+    session.midiLearnPending.store (packLearnTarget (MidiBindingTarget::TrackPan, 0));
+    ctx.pumpWithMidi (kInput, cc (15, 0, 2));
+    ctx.expect (! learnCaptureIsValid (session.midiLearnCapture.load()), "learn captured a bank selector");
+    auto block = cc (1, 7, 105);
+    for (int n = 0; n < 8; ++n)
+    {
+        const std::uint8_t qf[] { 0xF1, static_cast<std::uint8_t> ((n << 4) | (n == 7 ? 6 : 0)) };
+        block.addEvent (qf, 2, n * 8);
+    }
+    ctx.pumpWithMidi (kInput, std::move (block));
+    ctx.expect (session.externalTimeCodeFrames.load() == 2, "controller input blocked MTC");
+    ctx.expect (engine.midiRoutingTraceForScenario (kInput, 0, -1).inputEvents == 8,
+                "the mixer CC reached the instrument input");
+    ctx.pumpWithMidi (kInput, cc (1, 10, 127));
+    ctx.pumpWithMidi (kInput, cc (16, 7, 0));
+    ctx.expect (session.master().faderDb.load() <= -90.0f, "master did not mute");
+    ctx.pumpWithMidi (kInput, cc (16, 7, 127));
+    ctx.expect (std::abs (session.master().faderDb.load()) < 1e-5f, "master did not reach unity");
+    ctx.expect (std::abs (session.track (16).strip.faderDb.load()) < 1e-5f, "wrong source bank");
+    ctx.expect (session.track (16).strip.pan.load() > 0.99f, "pan did not reach track 17");
+    ctx.expect (std::abs (session.track (0).strip.faderDb.load() + 8.0f) < 1e-5f,
+                "the old bank-select binding also moved track 1");
+    const auto capture = session.midiLearnCapture.load();
+    ctx.expect (unpackLearnCaptureDataNumber (capture) == 7 && unpackLearnControllerRow (capture) == 5,
+                "learn did not retain the selected controller row");
+    session.midiLearnPending.store (-1);
+    ctx.pumpWithMidi (kInput, cc (15, 0, 3));
+    ctx.pumpWithMidi (kInput, cc (1, 7, 0));
+    ctx.expect (std::abs (session.track (16).strip.faderDb.load()) < 1e-5f, "unknown bank moved a track");
+    ctx.pumpWithMidi (kInput, cc (15, 0, 1));
+    ctx.pumpWithMidi (kInput, cc (1, 7, 127));
+    ctx.expect (std::abs (session.track (8).strip.faderDb.load() - 6.0f) < 1e-5f, "bank 1 lost its fader");
+    ctx.expect (learnCaptureMatchesGeneration (capture, session.midiBindings.generation()),
+                "learn did not capture the current preset");
+    publish (session, preset());
+    ctx.expect (! learnCaptureMatchesGeneration (capture, session.midiBindings.generation()),
+                "learn accepted a stale row after import");
+    ctx.pumpWithMidi (kInput, cc (1, 7, 0));
+    ctx.expect (session.track (8).strip.faderDb.load() > 5.9f, "stale selector after import");
+    engine.setMidiSoftTakeover (true);
+    ctx.pumpWithMidi (kInput, cc (15, 0, 2));
+    ctx.pumpWithMidi (kInput, cc (1, 7, 0));
+    ctx.expect (std::abs (session.track (16).strip.faderDb.load()) < 1e-5f, "controller bypassed pickup");
+    ctx.pumpWithMidi (kInput, cc (1, 7, 105));
+    ctx.pumpWithMidi (kInput, cc (1, 7, 127));
+    ctx.expect (session.track (16).strip.faderDb.load() > 5.9f, "pickup did not latch");
+    session.master().faderDb.store (4.0f);
+    ctx.pumpWithMidi (kInput, cc (16, 7, 127));
+    ctx.pumpWithMidi (kInput, cc (16, 7, 0));
+    ctx.expect (session.master().faderDb.load() <= -90.0f, "pickup unreachable at the master limit");
+    return ctx.verdict();
+}
+
 ScenarioResult runLearn (ScenarioContext& ctx)
 {
     auto& session = ctx.session();
@@ -815,6 +933,11 @@ const ScenarioRegistrar buttons { Scenario {
     Needs::Engine,
     {},
     [] (ScenarioContext& ctx) -> std::optional<ScenarioResult> { return runButtonModes (ctx); }
+} };
+
+const ScenarioRegistrar controllerPreset { Scenario {
+    "midi.controller_preset_and_timecode", { "midi", "bindings" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) -> std::optional<ScenarioResult> { return runControllerPreset (ctx); }
 } };
 
 const ScenarioRegistrar banked { Scenario {

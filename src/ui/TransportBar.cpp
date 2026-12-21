@@ -968,15 +968,23 @@ void TransportBar::timerCallback()
                     return;
                 }
             }
-            // Drop any existing binding from the same source before
-            // appending the new one - prevents stacking duplicate
-            // mappings if a user re-learns the same fader.
             s.midiBindings.mutate ([&] (std::vector<MidiBinding>& binds)
             {
+                if (const auto row = unpackLearnControllerRow (cap); row > 0)
+                {
+                    if (row > binds.size() || ! learnCaptureMatchesGeneration (cap, s.midiBindings.generation()))
+                        return;
+                    auto& existing = binds[row - 1];
+                    if (! existing.controller || ! existing.sourceMatches (b.channel, b.dataNumber, b.trigger))
+                        return;
+                    b.controller = std::move (existing.controller);
+                    existing = std::move (b);
+                    return;
+                }
                 binds.erase (std::remove_if (binds.begin(), binds.end(),
                     [&] (const MidiBinding& x)
                     {
-                        return x.sourceMatches (b.channel, b.dataNumber, b.trigger);
+                        return ! x.controller && x.sourceMatches (b.channel, b.dataNumber, b.trigger);
                     }), binds.end());
                 binds.push_back (b);
             });

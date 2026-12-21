@@ -97,7 +97,7 @@ TEST_CASE ("SessionSerializer round-trip preserves version field",
     auto root = juce::JSON::parse (target);
     REQUIRE (root.isObject());
     REQUIRE (root.hasProperty ("version"));
-    REQUIRE ((int) root["version"] == 16);
+    REQUIRE ((int) root["version"] == 17);
 
     dir.deleteRecursively();
 }
@@ -124,7 +124,7 @@ TEST_CASE ("SessionSerializer stamps the current version on a session carrying b
     const auto root = nlohmann::json::parse (
         target.loadFileAsString().toStdString(), nullptr, false);
     REQUIRE (root.is_object());
-    REQUIRE (root["version"].get<int>() == 16);
+    REQUIRE (root["version"].get<int>() == 17);
     REQUIRE (root["version"].get<int>() > kLastReleasedReaderMaxVersion);
 
     auto loadedPtr = std::make_unique<Session>();
@@ -149,7 +149,7 @@ TEST_CASE ("SessionSerializer refuses a future session before touching the live 
     // One version above this build's format, carrying values the loader would
     // otherwise write into the live Session.
     writeRaw (target,
-              R"({"version":17,"tempo":76.0,)"
+              R"({"version":18,"tempo":76.0,)"
               R"("tracks":[{"name":"From the future","builtin_id":"dusk.builtin.utility"}]})");
 
     auto livePtr = std::make_unique<Session>();
@@ -183,7 +183,7 @@ TEST_CASE ("SessionSerializer explains rejected loads and clears stale errors", 
     CHECK_FALSE (SessionSerializer::load (*live, path, &error));
     CHECK (error.failure == SessionLoadFailure::FileUnavailable);
     CHECK (error.fileVersion == 0);
-    CHECK (error.supportedVersion == 16);
+    CHECK (error.supportedVersion == 17);
     CHECK (live->track (0).name == "Keep this session");
 
     writeRaw (target, "not JSON");
@@ -192,25 +192,25 @@ TEST_CASE ("SessionSerializer explains rejected loads and clears stale errors", 
     CHECK (error.fileVersion == 0);
     CHECK (live->track (0).name == "Keep this session");
 
-    writeRaw (target, R"({"version":17,"tracks":[{"name":"Future"}]})");
+    writeRaw (target, R"({"version":18,"tracks":[{"name":"Future"}]})");
     CHECK_FALSE (SessionSerializer::load (*live, path, &error));
     CHECK (error.failure == SessionLoadFailure::NewerVersion);
-    CHECK (error.fileVersion == 17);
-    CHECK (error.supportedVersion == 16);
+    CHECK (error.fileVersion == 18);
+    CHECK (error.supportedVersion == 17);
     CHECK (live->track (0).name == "Keep this session");
 
     writeRaw (target, R"({"version":0,"tracks":[{"name":"Unsupported migration"}]})");
     CHECK_FALSE (SessionSerializer::load (*live, target, &error));
     CHECK (error.failure == SessionLoadFailure::MigrationFailed);
     CHECK (error.fileVersion == 0);
-    CHECK (error.supportedVersion == 16);
+    CHECK (error.supportedVersion == 17);
     CHECK (live->track (0).name == "Keep this session");
 
     writeRaw (target, R"({"version":11,"tracks":[{"name":"Loaded"}]})");
     REQUIRE (SessionSerializer::load (*live, target, &error));
     CHECK (error.failure == SessionLoadFailure::None);
     CHECK (error.fileVersion == 11);
-    CHECK (error.supportedVersion == 16);
+    CHECK (error.supportedVersion == 17);
     CHECK (live->track (0).name == "Loaded");
     dir.deleteRecursively();
 }
@@ -275,7 +275,7 @@ TEST_CASE ("SessionSerializer loads an unchanged format-10 file written by relea
     CHECK_FALSE (loaded->mastering().compEnabled.load());
     CHECK (loaded->mastering().limiterEnabled.load());
     const auto saved = nlohmann::json::parse (SessionSerializer::serialize (*loaded).toStdString());
-    CHECK (saved["version"].get<int>() == 16);
+    CHECK (saved["version"].get<int>() == 17);
     CHECK_THAT (saved["tracks"][0]["fader_db"].get<float>(), WithinAbs (-3.0f, 1.0e-6f));
     CHECK_THAT (saved["session_sample_rate"].get<double>(), WithinAbs (48000.0, 1.0e-6));
 
