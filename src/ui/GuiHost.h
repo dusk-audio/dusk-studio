@@ -263,6 +263,8 @@ public:
     virtual bool contextMenuItemEnabled (const std::string& text) const = 0;
     // A key at the open menu's native view: "cursor down", "return", "escape"...
     virtual bool contextMenuKey (const std::string& description) = 0;
+    // Simulate loss of the menu window without picking a row or sending Escape.
+    virtual bool closeContextMenuWindow() = 0;
     // True while the open menu is drawn by the native view rather than its stand-in.
     virtual bool contextMenuNative() const = 0;
     // The middle of the open menu's row reading `text`, x then y in the main window's

@@ -2,6 +2,7 @@
 
 #include "NotepadDocument.h"
 #include "NotepadEditorCore.h"
+#include "NotepadTheme.h"
 
 #include <DearImGui.hpp>
 
@@ -46,7 +47,7 @@ public:
     NotepadDocument::Selection selection() const noexcept;
     void requestFocus() noexcept { focusRequested = true; }
 
-    void draw (float bodySize);
+    void draw (float bodySize, const notepad::Palette& theme);
 
     void applyInlineStyle (NotepadDocument::InlineStyle style);
     void applyBlockStyle (NotepadDocument::BlockStyle style);
@@ -123,7 +124,7 @@ private:
     std::vector<const std::string*> matchingChordCandidates() const;
     const std::string* selectedChordCandidate() const;
     notepad::LabelWidthFn chordLabelWidth (float chordSize) const;
-    void render (ImVec2 frameMin, ImVec2 frameMax, float bodySize, bool active) const;
+    void render (ImVec2 frameMin, ImVec2 frameMax, float bodySize, bool active, const notepad::Palette& theme) const;
 
     std::size_t hitTest (ImVec2 position, ImVec2 frameMin, float bodySize) const;
     void resetBlink();

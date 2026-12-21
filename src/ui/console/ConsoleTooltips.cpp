@@ -19,7 +19,7 @@ constexpr const char* kEqHeader = "Click the status light to bypass/engage EQ; c
                                   "right-click for the EQ menu.";
 constexpr const char* kCompHeader = "Click the status light to bypass/engage compression; click COMP to open the "
                                     "editor; right-click for the COMP menu.";
-constexpr const char* kCompMode = "Compressor mode: click to pick Opto, FET or VCA. Each mode keeps its own settings.";
+constexpr const char* kCompMode = "Compressor mode: click to pick Opto, FET, VCA or Digital. Each mode keeps its own settings.";
 constexpr const char* kSidechain = "Sidechain: click to pick the track that drives this compressor, or None; red "
                                    "while a track feeds it. SC Listen plays what the detector hears.";
 constexpr const char* kThresholdTail = " Double-click returns to the default.";
@@ -180,7 +180,9 @@ std::string channelCompText (std::string_view name, const valuetext::CompText& c
         return "Attack, " + steps (compText, stage, CompParamId::FetAttack, " to ") + "; higher is faster.";
     if (name == "fetRelease"sv)
         return "Release, " + steps (compText, stage, CompParamId::FetRelease, " to ") + "; higher is faster.";
-    if (name == "fetOutput"sv || name == "vcaOutput"sv) return "Output gain (dB)";
+    if (name == "fetOutput"sv || name == "vcaOutput"sv || name == "digitalOutput"sv) return "Output gain (dB)";
+    if (name == "digitalThreshold"sv) return std::string ("Digital compressor threshold.") + kThresholdTail;
+    if (name == "digitalRatio"sv) return "Compression ratio, " + steps (compText, stage, CompParamId::DigitalRatio, " to ") + ".";
     if (name == "vcaThreshold"sv) return std::string ("VCA compressor threshold.") + kThresholdTail;
     if (name == "vcaCompression"sv)
         return "Compression, read as the ratio it sets: "

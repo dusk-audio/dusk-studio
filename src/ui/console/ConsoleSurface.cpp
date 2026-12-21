@@ -165,7 +165,8 @@ void ConsoleSurface::pressed()
 {
     pressOpen = true;
     pressDown = false;
-    pressCovered = coverDim() > 0.0f || (shell.coverJustPressed && shell.coverJustPressed());
+    pressCovered = coverDim() > 0.0f || (shell.menuUp && shell.menuUp())
+                || (shell.coverJustPressed && shell.coverJustPressed());
 }
 
 ImVec2 ConsoleSurface::toWindow (float x, float y) const

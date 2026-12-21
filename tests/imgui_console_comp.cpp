@@ -279,7 +279,7 @@ std::set<std::string> semanticIds (const ConsoleSemantics& semantics, const std:
 TEST_CASE ("Native COMP faces: every control drawn is a console semantics node, and the other way round",
            "[console][imgui][comp]")
 {
-    for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode })
+    for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode, comp::kDigitalMode })
     {
         CompRig rig;
         rig.strip().compMode.store (mode);
@@ -341,12 +341,19 @@ TEST_CASE ("Native COMP faces: the sidechain badge is always there and its click
     rig.click (kTrackPrefix + "comp.key");
     REQUIRE (rig.menus.size() == 1);
     const auto menu = rig.menus.front();
+    CHECK (menu.dropdown.visibleRows == 8);
+    CHECK (menu.dropdown.anchorHeight == rig.boundsOf (kTrackPrefix + "comp.key").h);
     CHECK (menu.find (menus::kCompKeyNone)->ticked);
     CHECK (menu.findText ("SC Listen") != nullptr);
     CHECK (menu.findText ("Key source") == nullptr);
     const int source = (kTrack + 1) % SessionLayout::kNumTracks;
     CHECK (menu.trigger (menus::kCompKeyTrack + source));
     CHECK (rig.strip().compKeySource.load() == source);
+
+    rig.click (kBusPrefix + "comp.key");
+    REQUIRE (rig.menus.size() == 2);
+    CHECK (rig.menus.back().dropdown.visibleRows == 8);
+    CHECK (rig.menus.back().dropdown.anchorHeight == rig.boundsOf (kBusPrefix + "comp.key").h);
 }
 
 TEST_CASE ("Compressor editor: the SIDECHAIN button names the source track and lights while one is set",
@@ -525,7 +532,7 @@ TEST_CASE ("Native console strips: header labels sit centred on the strip, the c
 {
     for (const bool compact : { true, false })
         for (const int width : { 0, 116, 110, 89 })
-            for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode })
+            for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode, comp::kDigitalMode })
             {
                 if ((width == 110 && compact) || (width != 0 && width != 110 && ! compact)) continue;
                 CompRig rig (compact);
@@ -660,12 +667,16 @@ TEST_CASE ("Native COMP faces: the header engages, opens the editor, picks the m
         {
             // Selectable adds half the item spacing to each side of its hit area.
             ImFont* form = rig.fonts.band;
-            const float longest = form->CalcTextSizeA (form->FontSize, FLT_MAX, 0.0f, "OPTO").x;
+            const float longest = form->CalcTextSizeA (form->FontSize, FLT_MAX, 0.0f, "DIGITAL").x;
             const float row = static_cast<float> (rig.boundsOf (kTrackPrefix + "comp.mode.OPTO").w)
                             - ImGui::GetStyle().ItemSpacing.x;
             CHECK (row >= longest - 1.0f);
             CHECK (row <= std::max (longest + 1.0f, static_cast<float> (rig.boundsOf (kTrackPrefix + "comp.mode").w)));
         }
+        rig.click (kTrackPrefix + "comp.mode.DIGITAL");
+        CHECK (comp::compModeOf (rig.strip()) == comp::kDigitalMode);
+        CHECK_FALSE (rig.strip().compEnabled.load());
+        rig.click (kTrackPrefix + "comp.mode");
         rig.click (kTrackPrefix + "comp.mode.FET");
         CHECK (comp::compModeOf (rig.strip()) == comp::kFetMode);
         CHECK (rig.strip().compModePicked.load());
@@ -677,7 +688,7 @@ TEST_CASE ("Native COMP faces: the header engages, opens the editor, picks the m
             rig.menus.clear();
             rig.click (kTrackPrefix + part, ImGuiMouseButton_Right);
             REQUIRE (rig.menus.size() == 1);
-            for (const int mode : { menus::kCompOpto, menus::kCompFet, menus::kCompVca })
+            for (const int mode : { menus::kCompOpto, menus::kCompFet, menus::kCompVca, menus::kCompDigital })
                 CHECK (rig.menus.front().find (mode) == nullptr);
             CHECK (rig.menus.front().find (menus::kCompEditor) != nullptr);
         }
@@ -769,7 +780,7 @@ TEST_CASE ("Native COMP faces: the gain reduction lamps under the controls light
     auto& track = rig.session->track (kTrack);
     track.strip.compEnabled.store (true);
     track.meterInputDb.store (-6.0f);
-    for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode })
+    for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode, comp::kDigitalMode })
     {
         INFO ("mode " << mode);
         track.strip.compMode.store (mode);
@@ -887,7 +898,7 @@ TEST_CASE ("Native COMP faces: every face draws the module rim and no fill of it
     for (const bool compact : { false, true })
     {
         CompRig rig (compact);
-        for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode })
+        for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode, comp::kDigitalMode })
         {
             INFO ((compact ? "compact" : "full") << " mode " << mode);
             rig.session->track (kTrack).strip.compMode.store (mode);

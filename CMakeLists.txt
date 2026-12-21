@@ -1129,6 +1129,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/IoConfigModel.cpp
     src/ui/GuiScenarios.cpp
     src/ui/scenario/GuiScenarioSupport.cpp
+    src/ui/scenario/ModalAppearanceChecks.cpp
     src/ui/scenario/cases/gui_alerts.cpp
     src/ui/scenario/cases/gui_accessibility.cpp
     src/ui/scenario/cases/gui_audio_editor.cpp

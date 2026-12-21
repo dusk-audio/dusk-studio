@@ -1,4 +1,5 @@
 #include "../GuiScenarioSupport.h"
+#include "../../ContextMenuLayout.h"
 #include "../../console/ConsoleMenus.h"
 #include "../../../dsp/MultiCompStage.h"
 #include "../../../session/SessionSerializer.h"
@@ -47,12 +48,13 @@ constexpr float kFaceTop = 72.0f;
 // VcaFaceplateLayout.
 constexpr float kVcaThresholdX = 178.0f, kVcaCompressionX = 385.0f, kVcaOutputX = 595.0f;
 constexpr float kVcaKnobY = 212.0f, kVcaKnobRadius = 34.0f, kVcaCompressionRadius = 42.0f;
+constexpr float kDigitalThresholdX = 582.0f, kDigitalThresholdY = 161.0f;
 // BusFaceplateLayout.
 constexpr float kBusRatioX = 536.0f, kBusMakeupX = 663.0f, kBusMixX = 949.0f;
 constexpr float kBusRow1Y = 152.0f, kBusKnobRadius = 23.0f;
 
 // The host's button, SIDECHAIN on a channel or a bus compressor: hostButtonX0 with a
-// channel's three tabs or a bus's none, to hostButtonX1.
+// channel's four tabs or a bus's none, to hostButtonX1.
 constexpr float kHostButtonX0 = 564.0f, kHostButtonX1 = 784.0f;
 
 constexpr float tabCentreX (int slot) { return kTabLeft + (float) slot * (kTabWidth + kTabGap) + 0.5f * kTabWidth; }
@@ -278,6 +280,7 @@ std::optional<ScenarioResult> runCompEditorStripFace (GuiHost& host, ScenarioCon
     track.strip.compMode.store (2);
     track.strip.compModePicked.store (false);
     comp.set (CompParamId::VcaThreshold, -45.0f);
+    comp.set (CompParamId::DigitalThreshold, -35.0f);
 
     auto editor = std::make_shared<Editor> (Editor { host, ctx, Kind::Channel, kStripIndex, "strip" });
     auto before = std::make_shared<Pixels>();
@@ -286,7 +289,7 @@ std::optional<ScenarioResult> runCompEditorStripFace (GuiHost& host, ScenarioCon
     const auto compression = around (mc2::kVcaCompressionX, mc2::kVcaKnobY, mc2::kVcaCompressionRadius + 8.0f, "COMPRESSION");
     const auto output = around (mc2::kVcaOutputX, mc2::kVcaKnobY, mc2::kVcaKnobRadius + 8.0f, "OUTPUT GAIN");
     const Area bypass { mc2::kBypassX0, mc2::kModeRowY0, mc2::kBypassX1, mc2::kModeRowY1, "BYPASS" };
-    const Area tabs { mc2::kTabLeft, mc2::kModeRowY0, mc2::tabCentreX (2) + 0.5f * mc2::kTabWidth, mc2::kModeRowY1, "the mode tabs" };
+    const Area tabs { mc2::kTabLeft, mc2::kModeRowY0, mc2::tabCentreX (3) + 0.5f * mc2::kTabWidth, mc2::kModeRowY1, "the mode tabs" };
     const Area faceArea { 0.0f, mc2::kFaceTop, mc2::kDesignWidth, mc2::kDesignHeight, "the face" };
 
     auto steps = std::make_shared<std::vector<Step>>();
@@ -344,6 +347,16 @@ std::optional<ScenarioResult> runCompEditorStripFace (GuiHost& host, ScenarioCon
         for (const auto id : compStageParams (CompStage::Strip))
             ctx.expect (std::abs (comp.get (id) - values->get (id)) < 1.0e-6f,
                         std::string ("a click on BYPASS moved ") + compParamSpec (id).symbol);
+    });
+    click (*steps, editor, before, mc2::tabCentreX (3), mc2::kModeRowCentreY, [&ctx, &track]
+    {
+        ctx.expect (track.strip.compMode.load() == comp::kDigitalMode, "the Digital tab did not select Digital");
+        ctx.expect (! track.strip.compEnabled.load(), "the Digital tab engaged the compressor");
+    });
+    drag (*steps, editor, before, mc2::kDigitalThresholdX, mc2::kDigitalThresholdY, 45.0f, [&ctx, &track, values, &comp]
+    {
+        expectOnly (ctx, CompStage::Strip, comp, *values, CompParamId::DigitalThreshold, "a drag on Digital THRESHOLD");
+        ctx.expect (track.strip.compEnabled.load(), "Digital THRESHOLD did not engage the compressor");
     });
     runSteps (ctx, steps, [&host, &ctx]
     {
@@ -481,7 +494,7 @@ std::optional<ScenarioResult> beginSidechainButtonCase (GuiHost& host, ScenarioC
     if (host.compEditorOpen (Kind::Channel, kStripIndex))
         return ScenarioResult::skip ("requires a closed compressor editor");
     if (track.frozen.load() || ! session.canKeyTrackFrom (kStripIndex, source))
-        return ScenarioResult::skip ("requires an unfrozen first track that track 2 can key");
+        return ScenarioResult::skip ("requires an unfrozen first track and an available sidechain source");
     ctx.keep (track.strip.compKeySource);
     ctx.keep (track.strip.compKeyListen);
     track.strip.compKeySource.store (ChannelStripParams::kNoKeySource);
@@ -517,8 +530,7 @@ bool showsSource (GuiHost& host, const Session& session, const ChannelStripParam
 }
 
 // A channel compressor's editor carries the face badge's sidechain pick: its SIDECHAIN
-// button, unlit as the row's switches without a source, opens the sidechain menu
-// where it is pressed, over the editor, which stays up; a press on the button with the
+// button opens a dropdown under the control. A press on the button with the
 // menu open closes it for good, however long the click is held; a track picked there
 // keys the compressor, the button says SC and the track, lit red, and the face's badge
 // names the track; None takes it back, both ways. The presses go through the display server to the editor's window;
@@ -531,7 +543,7 @@ std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, Scena
     return ScenarioResult::skip ("requires the native UI");
    #else
     if (! faceReadable (host)) return ScenarioResult::skip (kNoReadBack);
-    static constexpr int kSource = kStripIndex + 1;
+    static constexpr int kSource = Session::kNumTracks - 1;
     if (auto early = beginSidechainButtonCase (host, ctx, kSource)) return early;
     auto& session = ctx.session();
     auto& strip = session.track (kStripIndex).strip;
@@ -543,8 +555,8 @@ std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, Scena
         return menuHas (host, "None") && menuHas (host, label) && menuHas (host, "SC Listen")
             && host.panelFrames ("context-menu").value_or (0) > 0;
     };
-    // The list drops from the press: its first row is inside the editor's window.
-    const auto overEditor = [&host, &ctx]
+    const auto firstRow = std::make_shared<std::vector<int>>();
+    const auto overEditor = [&host, &ctx, firstRow]
     {
         const auto row = host.contextMenuItemPoint ("None");
         const auto bounds = host.compEditorBounds (Kind::Channel, kStripIndex);
@@ -552,15 +564,18 @@ std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, Scena
                         && row[1] >= bounds[1] && row[1] < bounds[1] + bounds[3],
                     "the sidechain menu's None row at " + joined (row) + " is not inside the editor at "
                         + joined (bounds));
+        if (firstRow->empty()) *firstRow = row;
+        ctx.expect (row == *firstRow, "the dropdown moved with the pointer instead of staying at SIDECHAIN");
+        ctx.expect (host.panelCoverDim ("comp-editor") <= 0.0f, "the sidechain dropdown dimmed the editor");
         ctx.expect (host.compEditorOpen (Kind::Channel, kStripIndex), "the sidechain menu closed the editor");
     };
     // The editor reports a click on its release: each one is held past the window in
     // which a press on the button counts as one made with its menu still open.
     static constexpr int kHeldMs = 600;
-    const auto press = [editor, face] (std::vector<Step>& steps)
+    const auto press = [editor, face] (std::vector<Step>& steps, float x)
     {
-        steps.push_back ({ 300, [editor, face] { editor->pointer (*face, mc2::kHostButtonCentreX, mc2::kModeRowCentreY, 1); } });
-        steps.push_back ({ kHeldMs, [editor, face] { editor->pointer (*face, mc2::kHostButtonCentreX, mc2::kModeRowCentreY, -1); } });
+        steps.push_back ({ 300, [editor, face, x] { editor->pointer (*face, x, mc2::kModeRowCentreY, 1); } });
+        steps.push_back ({ kHeldMs, [editor, face, x] { editor->pointer (*face, x, mc2::kModeRowCentreY, -1); } });
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
@@ -573,7 +588,7 @@ std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, Scena
     }, [&host, &strip]
     { return host.compEditorDrawn (Kind::Channel, kStripIndex) && showsNoSource (host, strip); },
        "the strip's compressor editor never drew its SIDECHAIN button with no source" });
-    press (*steps);
+    press (*steps, mc2::kHostButtonX0 + 12.0f);
     steps->push_back ({ 0, [overEditor] { overEditor(); }, menuUp, "a press on SIDECHAIN opened no sidechain menu" });
     // Under X11 the window's watch for presses outside a menu closes it, with nothing
     // picked, as the button goes down, before the editor hears of the click: the case
@@ -591,7 +606,17 @@ std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, Scena
         ctx.expect (host.contextMenuItems().empty(), "a press on SIDECHAIN with its menu open opened the menu again");
         ctx.expect (host.compEditorOpen (Kind::Channel, kStripIndex), "closing the sidechain menu closed the editor");
     } });
-    press (*steps);
+    press (*steps, mc2::kHostButtonCentreX);
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.closeContextMenuWindow(), "no sidechain dropdown window to close");
+    }, menuUp, "the sidechain dropdown did not reopen" });
+    steps->push_back ({ 0, [&host, &ctx, &strip]
+    {
+        ctx.expect (host.compEditorOpen (Kind::Channel, kStripIndex), "losing the dropdown closed the editor");
+        ctx.expect (showsNoSource (host, strip), "losing the dropdown changed the sidechain source");
+    }, [&host] { return host.contextMenuItems().empty(); }, "the dropdown stayed open after losing its window" });
+    press (*steps, mc2::kHostButtonX1 - 12.0f);
     steps->push_back ({ 0, [&host, &ctx, overEditor, label]
     {
         overEditor();
@@ -605,10 +630,13 @@ std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, Scena
     }, [&host, &session, &strip]
     { return host.contextMenuItems().empty() && showsSource (host, session, strip, kSource); },
        "picking " + label + " did not reach the compressor, the editor's button and the face's badge" });
-    press (*steps);
-    steps->push_back ({ 0, [&host, &ctx, overEditor]
+    press (*steps, mc2::kHostButtonCentreX);
+    steps->push_back ({ 0, [&host, &ctx, firstRow, label]
     {
-        overEditor();
+        const auto selected = host.contextMenuItemPoint (label);
+        ctx.expect (selected.size() >= 2 && firstRow->size() >= 2 && selected[1] >= (*firstRow)[1]
+                        && selected[1] <= (*firstRow)[1] + 7 * contextmenu::kRowHeight,
+                    "reopening the dropdown left the selected track out of view");
         ctx.expect (host.clickContextMenuItem ("None"), "the sidechain menu has no None");
     }, menuUp, "a press on the lit button opened no sidechain menu" });
     steps->push_back ({ 300, [editor, face, &ctx]
@@ -740,15 +768,17 @@ std::optional<ScenarioResult> runCompEditorSidechainRealInput (GuiHost& host, Sc
     auto& session = ctx.session();
     auto& strip = session.track (kStripIndex).strip;
     const auto label = console::menus::trackMenuLabel (session, kSource);
-    // The button's middle in the main window's pixels, where the editor's window puts it.
-    const auto button = [&host]
+    ctx.keep (strip.compEnabled);
+    const bool enabled = strip.compEnabled.load();
+    const auto modeRow = [&host] (float x)
     {
         const auto bounds = host.compEditorBounds (Kind::Channel, kStripIndex);
         if (bounds.size() < 4) return std::vector<int> {};
         const Face face (bounds[2], bounds[3]);
-        return std::vector<int> { bounds[0] + (int) std::lround (face.x (mc2::kHostButtonCentreX)),
+        return std::vector<int> { bounds[0] + (int) std::lround (face.x (x)),
                                   bounds[1] + (int) std::lround (face.y (mc2::kModeRowCentreY)) };
     };
+    const auto button = [modeRow] { return modeRow (mc2::kHostButtonCentreX); };
     const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
     const auto menuUp = [&host, label]
     {
@@ -762,6 +792,22 @@ std::optional<ScenarioResult> runCompEditorSidechainRealInput (GuiHost& host, Sc
         const auto bounds = host.mainWindowBounds();
         return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
     }, kBoundMs);
+    auto& pan = strip.pan;
+    ctx.keep (pan);
+    pan.store (0.0f);
+    const auto panPoint = [&host] { return host.consoleControlPoint ("track.0.pan"); };
+    pushRealInput (ctx, *steps, "click", [&host] { return host.consoleControlPoint (kBadge); },
+                   "the strip's SC badge", menuUp, kBoundMs);
+    pushRealInput (ctx, *steps, "wheel", panPoint, "-3 over pan while the dropdown is open", [] { return true; }, kBoundMs);
+    steps->push_back ({ 300, [&ctx, &pan, menuUp]
+    {
+        ctx.expect (menuUp(), "scrolling outside the dropdown closed it");
+        ctx.expect (std::abs (pan.load()) < 1.0e-6f, "scrolling behind the dropdown changed the pan");
+    } });
+    pushRealInput (ctx, *steps, "click", row ("None"), "close the badge dropdown",
+                   [&host] { return host.contextMenuItems().empty(); }, kBoundMs);
+    pushRealInput (ctx, *steps, "wheel", panPoint, "-3 over pan after closing the dropdown",
+                   [&pan] { return std::abs (pan.load()) > 1.0e-6f; }, kBoundMs);
     steps->push_back ({ 200, [&host] { host.openCompEditor (Kind::Channel, kStripIndex); } });
     steps->push_back ({ 300, [] {}, [&host, &strip]
     { return host.compEditorDrawn (Kind::Channel, kStripIndex) && showsNoSource (host, strip); },
@@ -778,6 +824,14 @@ std::optional<ScenarioResult> runCompEditorSidechainRealInput (GuiHost& host, Sc
     {
         ctx.expect (host.contextMenuItems().empty(), "a press on SIDECHAIN with its menu open opened the menu again");
         ctx.expect (host.compEditorOpen (Kind::Channel, kStripIndex), "closing the sidechain menu closed the editor");
+    } });
+    pushRealInput (ctx, *steps, "click", button, "open the dropdown before an outside press", menuUp, kBoundMs);
+    pushRealInput (ctx, *steps, "click", [modeRow] { return modeRow (mc2::kBypassCentreX); },
+                   "dismiss the dropdown over BYPASS", [&host] { return host.contextMenuItems().empty(); }, kBoundMs);
+    steps->push_back ({ 400, [&host, &ctx, &strip, enabled]
+    {
+        ctx.expect (strip.compEnabled.load() == enabled, "dismissing the dropdown also changed BYPASS");
+        ctx.expect (host.compEditorOpen (Kind::Channel, kStripIndex), "dismissing the dropdown closed the editor");
     } });
     pushRealInput (ctx, *steps, "click", button, "the SIDECHAIN button once more", menuUp, kBoundMs);
     pushRealInput (ctx, *steps, "click", row (label), "pick " + label + " to key track 1's compressor",

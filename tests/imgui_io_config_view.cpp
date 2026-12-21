@@ -36,7 +36,6 @@ public:
         imguiIo.DeltaTime = 1.0f / 60.0f;
         imguiIo.IniFilename = nullptr;
         imguiIo.LogFilename = nullptr;
-        imguiIo.Fonts->Flags |= ImFontAtlasFlags_NoBakedLines;
         imguiIo.Fonts->AddFontDefault();
         imguiIo.Fonts->Build();
         imguiIo.Fonts->SetTexID (static_cast<ImTextureID> (1));
@@ -66,7 +65,7 @@ public:
                                               | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar);
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &duskstudio::imgui::consolePalette (light).widgets;
+        ctx.theme = &duskstudio::imgui::consolePalette().widgets;
         ctx.fonts = &fonts;
         ctx.drag = &drag;
         ctx.scale = 1.0f;
@@ -107,7 +106,6 @@ public:
     }
 
     std::unique_ptr<DuskPanelView> view;
-    bool light = false;
 
 private:
     ImGuiContext* context = nullptr;
@@ -276,60 +274,4 @@ TEST_CASE ("Input settings name each row for assistive technology")
     REQUIRE (duskstudio::a11y::offers (nodes[2].actions, duskstudio::a11y::Action::showMenu));
     REQUIRE (duskstudio::imgui::ioConfigFieldForNode ("io.input_r") == io::Field::inputR);
     REQUIRE_FALSE (duskstudio::imgui::ioConfigFieldForNode ("io.activity").has_value());
-}
-
-TEST_CASE ("Input settings view follows Appearance with light surfaces and dark ink")
-{
-    struct RestoreTint
-    {
-        unsigned int tint = duskstudio::imgui::lightTintRgb();
-        ~RestoreTint() { duskstudio::imgui::setLightTintRgb (tint); }
-    } restore;
-    duskstudio::imgui::setLightTintRgb (duskstudio::imgui::kDefaultLightTint);
-
-    IoHarness harness (io::kMidi);
-    harness.state->title = "Track 1 Input";
-    REQUIRE (harness.headless.view->followsAppearance());
-
-    const auto hasColour = [] (ImU32 expected)
-    {
-        const auto* data = ImGui::GetDrawData();
-        for (int list = 0; list < data->CmdListsCount; ++list)
-            for (const auto& v : data->CmdLists[list]->VtxBuffer)
-                if (v.col == expected)
-                    return true;
-        return false;
-    };
-    const auto glyphLumaRange = [] () -> std::pair<int, int>
-    {
-        const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
-        const auto* data = ImGui::GetDrawData();
-        int lowest = 255, highest = 0;
-        for (int list = 0; list < data->CmdListsCount; ++list)
-            for (const auto& v : data->CmdLists[list]->VtxBuffer)
-            {
-                if (! (v.uv.x < white.x || white.x < v.uv.x || v.uv.y < white.y || white.y < v.uv.y)) continue;
-                const int r = static_cast<int> ((v.col >> IM_COL32_R_SHIFT) & 0xff);
-                const int g = static_cast<int> ((v.col >> IM_COL32_G_SHIFT) & 0xff);
-                const int b = static_cast<int> ((v.col >> IM_COL32_B_SHIFT) & 0xff);
-                const int luma = (r * 299 + g * 587 + b * 114) / 1000;
-                lowest = std::min (lowest, luma);
-                highest = std::max (highest, luma);
-            }
-        return { lowest, highest };
-    };
-
-    harness.headless.light = false;
-    harness.headless.frame();
-    const auto& lightWidgets = duskstudio::imgui::consolePalette (true).widgets;
-    CHECK_FALSE (hasColour (lightWidgets.panelFill));
-    CHECK (glyphLumaRange().second > 128);
-
-    harness.headless.light = true;
-    harness.headless.frame();
-    CHECK (hasColour (lightWidgets.panelFill));
-    CHECK (hasColour (lightWidgets.fieldFill));
-    const auto [minLuma, maxLuma] = glyphLumaRange();
-    CHECK (minLuma <= maxLuma);
-    CHECK (maxLuma < 128);
 }

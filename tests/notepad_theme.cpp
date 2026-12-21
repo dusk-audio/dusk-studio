@@ -25,6 +25,8 @@ void checkLegible (const notepad::Palette& p)
 TEST_CASE ("Notepad palette stays legible", "[notepad][theme]")
 {
     checkLegible (notepad::kStagePalette);
+    checkLegible (notepad::lightPalette (0xc9cfd1ff, 0xf1f3f3ff));
+    checkLegible (notepad::lightPalette (0xaaaaaaff, 0xeaeaeaff));
 }
 
 TEST_CASE ("Notepad palette keeps the chrome and writing surface distinguishable",

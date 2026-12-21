@@ -105,7 +105,6 @@ src/ui/PluginScanModal.h	11
 src/ui/ScreenshotCapture.cpp	36
 src/ui/SelfTestPanel.cpp	10
 src/ui/SelfTestPanel.h	7
-src/ui/ShortcutsPanel.h	36
 src/ui/SupportersPanel.h	41
 src/ui/SystemStatusBar.cpp	28
 src/ui/SystemStatusBar.h	11

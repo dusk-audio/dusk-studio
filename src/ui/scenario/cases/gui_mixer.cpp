@@ -7,6 +7,7 @@
 #include "../../../session/SessionSerializer.h"
 
 #if DUSKSTUDIO_HAS_NATIVE_UI
+ #include "../ModalAppearanceChecks.h"
  #include "../../IoConfigModel.h"
  #include "../../imgui/DuskTheme.h"
 #endif
@@ -711,6 +712,7 @@ std::optional<ScenarioResult> runSettingsAppearance (GuiHost& host, ScenarioCont
     const auto capture = [&host, &ctx] (const char* panel, const char* name)
     {
        #if defined (__linux__)
+        if (host.nativeWaylandWindow()) return;
         if (const auto* dir = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR"); dir != nullptr && *dir != '\0')
             ctx.expect (host.capturePanel (panel, std::filesystem::u8path (dir) / name),
                         std::string ("could not capture ") + panel);
@@ -806,12 +808,14 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
     ctx.cleanupOnceSettled ([&host, ioEditor, busEqEditor, sendsEditor]
     {
         return host.modalStackEmpty()
+            && ! host.startupDialogOpen()
             && ! host.consoleEditorOpen (ioEditor)
             && ! host.consoleEditorOpen (busEqEditor)
             && ! host.consoleEditorOpen (sendsEditor);
     }, kSettleBoundMs, "a modal stayed open during light-mode cleanup");
     ctx.cleanup ([&host, original, originalTint, ioEditor, busEqEditor, sendsEditor, keepCaptures, captureDir]
     {
+        if (host.startupDialogOpen()) host.closeStartupDialog();
         drainModals (host);
         if (host.consoleEditorOpen (ioEditor)) host.toggleConsoleEditor (ioEditor);
         if (host.consoleEditorOpen (busEqEditor)) host.toggleConsoleEditor (busEqEditor);
@@ -827,10 +831,12 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
 
     imgui::setLightTintRgb (imgui::kDefaultLightTint);
     host.setLightAppearance (true);
+    checkModalAppearance (ctx);
 
-    const auto verifyLight = [&host, &ctx, captureDir] (const char* panel, const char* file)
+    const auto verifyTheme = [&host, &ctx, captureDir] (const char* panel, const char* file, bool light = true)
     {
        #if defined (__linux__)
+        if (host.nativeWaylandWindow()) return;
         const auto path = captureDir / file;
         if (! ctx.expect (host.capturePanel (panel, path), std::string ("could not capture ") + panel))
             return;
@@ -852,10 +858,11 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
         for (std::size_t i = 0; i < pixels; ++i)
             sum += (0.299 * rgb[i * 3u] + 0.587 * rgb[i * 3u + 1u] + 0.114 * rgb[i * 3u + 2u]);
         const double meanLuma = sum / static_cast<double> (pixels);
-        ctx.note (std::string (panel) + " light mean luma = " + std::to_string (static_cast<int> (std::lround (meanLuma))));
-        ctx.expect (meanLuma > 140.0,
-                    std::string (panel) + " did not render light (mean luma " + std::to_string (meanLuma) + ")");
+        ctx.note (std::string (file) + " mean luma = " + std::to_string (static_cast<int> (std::lround (meanLuma))));
+        ctx.expect (light ? meanLuma > 140.0 : meanLuma < 100.0,
+                    std::string (file) + " rendered the wrong theme (mean luma " + std::to_string (meanLuma) + ")");
        #else
+        (void) light;
         (void) host;
         (void) ctx;
         (void) captureDir;
@@ -867,6 +874,7 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
     const auto captureOptional = [&host, &ctx, keepCaptures, captureDir] (const char* panel, const char* file)
     {
        #if defined (__linux__)
+        if (host.nativeWaylandWindow()) return;
         if (keepCaptures)
             ctx.expect (host.capturePanel (panel, captureDir / file), std::string ("could not capture ") + panel);
        #else
@@ -889,18 +897,18 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
     { ctx.expect (host.panelClick ("console", "track.0.io"), "track 1 has no I/O button"); },
     [&host] { return ! host.consoleControlPoint ("track.0.io").empty(); },
     "Recording stage did not show track 1's I/O button" });
-    steps->push_back ({ 150, [&host, &ctx, verifyLight]
+    steps->push_back ({ 150, [&host, &ctx, verifyTheme]
     {
-        verifyLight ("io-config", "light-io-config.ppm");
+        verifyTheme ("io-config", "light-io-config.ppm");
         ctx.expect (host.panelClick ("io-config", "mode"), "io-config has no Mode box");
     }, [&host, ioEditor]
     {
         return host.consoleEditorOpen (ioEditor) && host.panelShown ("io-config") == 1
             && host.panelFrames ("io-config").value_or (0) > 1;
     }, "Track input selector did not open" });
-    steps->push_back ({ 150, [&host, &ctx, verifyLight, originalMode]
+    steps->push_back ({ 150, [&host, &ctx, verifyTheme, originalMode]
     {
-        verifyLight ("context-menu", "light-context-menu.ppm");
+        verifyTheme ("context-menu", "light-context-menu.ppm");
         const auto label = ioconfig::modeText (originalMode);
         ctx.expect (host.clickContextMenuItem (label), "Mode dropdown has no " + label);
     }, [&host]
@@ -923,9 +931,9 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
     { ctx.expect (host.panelClick ("console", "bus.0.eq.editor"), "bus 1 has no EQ header"); },
     [&host] { return ! host.consoleControlPoint ("bus.0.eq.editor").empty(); },
     "Mixing stage did not show bus 1's EQ header" });
-    steps->push_back ({ 150, [&host, &ctx, verifyLight]
+    steps->push_back ({ 150, [&host, &ctx, verifyTheme]
     {
-        verifyLight ("bus-eq", "light-bus-eq.ppm");
+        verifyTheme ("bus-eq", "light-bus-eq.ppm");
         ctx.expect (host.panelInput ("bus-eq", "escape"), "bus-eq took no Escape");
     }, [&host, busEqEditor]
     {
@@ -941,9 +949,9 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
     { ctx.expect (host.panelClick ("console", "track.0.aux.editor"), "track 1 has no AUX pill"); },
     [&host] { return ! host.consoleControlPoint ("track.0.aux.editor").empty(); },
     "compact strip showed no AUX pill" });
-    steps->push_back ({ 150, [&host, &ctx, verifyLight]
+    steps->push_back ({ 150, [&host, &ctx, verifyTheme]
     {
-        verifyLight ("aux-sends", "light-aux-sends.ppm");
+        verifyTheme ("aux-sends", "light-aux-sends.ppm");
         ctx.expect (host.panelInput ("aux-sends", "escape"), "aux-sends took no Escape");
     }, [&host, sendsEditor]
     {
@@ -960,16 +968,44 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
     {
         return ! host.consoleEditorOpen (sendsEditor) && host.panelShown ("aux-sends") < 0;
     }, "AUX sends modal did not close" });
-    steps->push_back ({ 150, [&host, verifyLight, captureOptional]
+    steps->push_back ({ 150, [&host, verifyTheme, captureOptional]
     {
-        verifyLight ("plugin-picker", "light-plugin-picker.ppm");
+        verifyTheme ("plugin-picker", "light-plugin-picker.ppm");
         captureOptional ("main", "light-plugin-picker-main.ppm");
         drainModals (host);
     }, [&host]
     {
         return host.panelShown ("plugin-picker") == 1 && host.panelFrames ("plugin-picker").value_or (0) > 1;
     }, "plugin picker did not draw" });
-    steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty(); }, "plugin picker did not close" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.pressKey ("shift + /", '?'), "the shortcuts key was not handled");
+    }, [&host] { return host.modalStackEmpty(); }, "plugin picker did not close" });
+    steps->push_back ({ 200, [&host, verifyTheme]
+    {
+        verifyTheme ("shortcuts", "light-shortcuts.ppm");
+        drainModals (host);
+    }, [&host] { return host.shortcutsOpen(); }, "the shortcuts panel did not open" });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.openStartupDialog ({ ctx.tempDir() / "First", ctx.tempDir() / "Second" }, false),
+                    "the startup dialog did not open");
+    }, [&host] { return host.modalStackEmpty(); }, "the shortcuts panel did not close" });
+    steps->push_back ({ 400, [&host, &ctx, verifyTheme]
+    {
+        verifyTheme ("startup", "light-recent.ppm");
+        ctx.expect (host.clickStartupControl ("tab-new"), "could not select New");
+    } });
+    steps->push_back ({ 300, [&host, verifyTheme]
+    {
+        verifyTheme ("startup", "light-new.ppm");
+        host.setLightAppearance (false);
+    } });
+    steps->push_back ({ 300, [&host, verifyTheme]
+    {
+        verifyTheme ("startup", "dark-new.ppm", false);
+        host.closeStartupDialog();
+    } });
 
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

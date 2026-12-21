@@ -14,7 +14,10 @@ canonical source.
   on the console, transport bar and Settings. **Reset colour** restores
   the soft blue-grey. Console menus, the track input selector, the insert
   picker, hardware insert dialog, bus EQ and aux sends follow the theme.
-  The theme and colour carry across restarts.
+  Recent Sessions and New Session use the saved theme at startup. It
+  also applies to Keyboard Shortcuts, the audio and MIDI editors,
+  the virtual keyboard, SFZ Manager, alerts, freeze and master export
+  dialogs.
 - **Channel noise gate.** Each channel has a **GATE** module between the
   insert and EQ. The horizontal threshold fader shows the input level in
   green while engaged, with separate **ATK** and **REL** knobs. A bypassed
@@ -22,9 +25,10 @@ canonical source.
   saves its settings with the track. The compact strip shows the
   threshold fader when engaged. Click **GATE** to open all four settings.
 - **Compressor sidechain.** Click the **SC** badge at the top right of a
-  channel or bus compressor, click **SIDECHAIN** in the compressor's editor,
-  or right-click its **COMP** header and choose **Sidechain**. The list names
-  each track, such as **6: Drumloop**. A track feeds the detector after its
+  channel or bus compressor or **SIDECHAIN** in its editor to open a
+  scrollable dropdown without dimming the editor. You can also right-click
+  the **COMP** header and choose **Sidechain**. The list names each track,
+  such as **6: Drumloop**. A track feeds the detector after its
   insert, gate, EQ and compressor, so it can drive another compressor while muted
   and its fader moves leave the sidechain level alone. Choices that would
   create a loop are unavailable. The badge turns red with the source track's
@@ -103,7 +107,7 @@ canonical source.
   UI framework as the processing panels. Lists stay over the panels and close
   together when a press lands outside them.
 - **The console draws in DAF.** The channel, bus and master strips are one
-  DAF view, and the old console is gone. Opto, FET and VCA have their own
+  DAF view, and the old console is gone. Opto, FET, VCA and Digital have their own
   faces, and buses and the master show the Bus face. The console scrolls
   horizontally when the strips need more room and exposes its controls to
   screen readers through AccessKit. Resting the pointer on a control shows a
@@ -130,8 +134,10 @@ canonical source.
 - **Every compressor is Multi-Comp 2.** The channel, bus, master and
   mastering compressors use the Multi-Comp 2 v1.0.0 DSP with Studio's
   sidechain controls and 24 dB Auto Makeup range. A channel strip offers
-  its Opto, FET and VCA modes, the buses and the master its Bus mode, and
-  the mastering chain its Multiband mode. **COMP** on a strip, a bus or the
+  Opto, FET, VCA and **Digital**. Digital adds adjustable knee, attack,
+  release and adaptive release. Lookahead stays at 0 ms to keep tracks
+  aligned. The buses and master use Bus mode and the mastering chain
+  uses Multiband. **COMP** on a strip, a bus or the
   master opens the plug-in's own editor, which replaces Dusk Studio's old
   compressor panels. The strip knobs use the plug-in's ranges, readouts and
   defaults. On a bus and the
@@ -313,7 +319,7 @@ canonical source.
   Opening the timeline shows a graph preview when it fits.
 - **Console finish.** The buses and master sit closer together. Light
   mode gives them darker outlines. EQ, COMP and AUX names centre where
-  they fit. Channel compressors have an Opto, FET and VCA dropdown beside
+  they fit. Channel compressors have an Opto, FET, VCA and Digital dropdown beside
   **COMP**, and the
   full and compact faces show gain reduction on a row of lamps that fall
   back as the compressor releases. Compact strip buttons have matching

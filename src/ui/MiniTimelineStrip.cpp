@@ -226,15 +226,9 @@ bool NativeDialogBody::lightBackdropColours (std::uint32_t& fillArgb, std::uint3
 {
     if (! imgui::lightAppearance())
         return false;
-    const auto toArgb = [] (unsigned int colour) noexcept -> std::uint32_t
-    {
-        return 0xff000000u | (((colour >> IM_COL32_R_SHIFT) & 255u) << 16)
-                           | (((colour >> IM_COL32_G_SHIFT) & 255u) << 8)
-                           | ((colour >> IM_COL32_B_SHIFT) & 255u);
-    };
     const auto& widgets = imgui::consolePalette (true).widgets;
-    fillArgb = toArgb (widgets.panelFill);
-    borderArgb = toArgb (widgets.panelBorder);
+    fillArgb = imgui::opaqueArgb (widgets.panelFill);
+    borderArgb = imgui::opaqueArgb (widgets.panelBorder);
     return true;
 }
 

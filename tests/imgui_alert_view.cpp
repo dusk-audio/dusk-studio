@@ -3,6 +3,7 @@
 #include "ui/AlertLayout.h"
 #include "ui/imgui/AlertView.h"
 #include "ui/imgui/DuskTheme.h"
+#include "ModalAppearance.h"
 
 #include <memory>
 #include <string>
@@ -76,7 +77,7 @@ public:
         ImGui::DestroyContext (context);
     }
 
-    void frame()
+    void frame (bool light = false)
     {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos (ImVec2 (0.0f, 0.0f));
@@ -85,7 +86,7 @@ public:
                                               | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar);
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &duskstudio::imgui::consolePalette().widgets;
+        ctx.theme = &duskstudio::imgui::consolePalette (light).widgets;
         ctx.fonts = &fonts;
         ctx.drag = &drag;
         ctx.scale = 1.0f;
@@ -358,6 +359,7 @@ TEST_CASE ("Alert text input opens with its text selected and returns what was t
     SECTION ("typing replaces the selected text, and Return accepts it")
     {
         HeadlessAlert alert (al::textSpec ("Rename", "Name:", "Take 1"));
+        duskstudio::test::checkModalAppearance (alert);
         CHECK (alert.view->capturesKeyboard());
         alert.type ("Verse 2");
         alert.key (ImGuiKey_Enter);

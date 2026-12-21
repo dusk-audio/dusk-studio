@@ -62,7 +62,6 @@ public:
         io.DeltaTime = 1.0f / 60.0f;
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
-        io.Fonts->Flags |= ImFontAtlasFlags_NoBakedLines;
         io.Fonts->AddFontDefault();
         io.Fonts->Build();
         io.Fonts->SetTexID (static_cast<ImTextureID> (1));
@@ -83,7 +82,7 @@ public:
                           | ImGuiWindowFlags_NoScrollbar);
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &imgui::consolePalette (light).widgets;
+        ctx.theme = &imgui::consolePalette().widgets;
         ctx.fonts = &fonts;
         ctx.drag = &dragState;
         ctx.entry = &entry;
@@ -166,7 +165,6 @@ public:
     dw::Fonts fonts;
     dw::DragState dragState;
     dw::EntryState entry;
-    bool light = false;
 
 protected:
     virtual void draw (dw::Context& ctx) = 0;
@@ -739,33 +737,6 @@ TEST_CASE ("AUX sends panel: four sends under their names, driven through the co
         rig.type ("Plate");
         REQUIRE (rig.renames.size() == 1);
         CHECK (rig.renames.front() == std::make_pair (2, std::string ("Plate")));
-    }
-    SECTION ("follows Appearance with dark ink when Light")
-    {
-        struct RestoreTint
-        {
-            unsigned int tint = imgui::lightTintRgb();
-            ~RestoreTint() { imgui::setLightTintRgb (tint); }
-        } restore;
-        imgui::setLightTintRgb (imgui::kDefaultLightTint);
-
-        REQUIRE (rig.view->followsAppearance());
-        rig.light = true;
-        rig.frame();
-
-        const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
-        int maxGlyphLuma = 0;
-        const auto* data = ImGui::GetDrawData();
-        for (int list = 0; list < data->CmdListsCount; ++list)
-            for (const auto& v : data->CmdLists[list]->VtxBuffer)
-            {
-                if (! (v.uv.x < white.x || white.x < v.uv.x || v.uv.y < white.y || white.y < v.uv.y)) continue;
-                const int r = static_cast<int> ((v.col >> IM_COL32_R_SHIFT) & 0xff);
-                const int g = static_cast<int> ((v.col >> IM_COL32_G_SHIFT) & 0xff);
-                const int b = static_cast<int> ((v.col >> IM_COL32_B_SHIFT) & 0xff);
-                maxGlyphLuma = std::max (maxGlyphLuma, (r * 299 + g * 587 + b * 114) / 1000);
-            }
-        CHECK (maxGlyphLuma < 128);
     }
 }
 

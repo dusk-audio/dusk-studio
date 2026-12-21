@@ -54,7 +54,6 @@ public:
         io.DeltaTime = 1.0f / 60.0f;
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
-        io.Fonts->Flags |= ImFontAtlasFlags_NoBakedLines;
         io.Fonts->AddFontDefault();
         io.Fonts->Build();
         io.Fonts->SetTexID (static_cast<ImTextureID> (1));
@@ -86,7 +85,7 @@ public:
                                               | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar);
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &duskstudio::imgui::consolePalette (light).widgets;
+        ctx.theme = &duskstudio::imgui::consolePalette().widgets;
         ctx.fonts = &fonts;
         ctx.drag = &drag;
         ctx.scale = 1.0f;
@@ -144,7 +143,6 @@ public:
     std::unique_ptr<DuskPanelView> view;
     std::vector<int> chosen;
     bool lastByKeyboard = false;
-    bool light = false;
 
 private:
     float shownHeight = 0.0f;
@@ -460,6 +458,29 @@ TEST_CASE ("a context menu row is chosen when the button comes up on it, after a
 
 TEST_CASE ("a menu opens below its anchor, above it where the window ends, and a dropped list never covers its box")
 {
+    SECTION ("a four-row fallback list reaches every choice and scrolls back to the first")
+    {
+        dusk::MenuModel menu;
+        for (int i = 1; i <= 12; ++i) menu.addItem (i, std::to_string (i));
+        const auto& items = menu.items();
+        static constexpr int visible = 2 * cm::kPad + 4 * cm::kRowHeight;
+        float offset = 0.0f;
+        for (int first = 0; first <= 8; ++first)
+        {
+            for (int row = first; row < first + 4; ++row)
+            {
+                const int y = cm::shownRowTop (items, row, offset) + cm::kRowHeight / 2;
+                REQUIRE (y >= cm::kPad);
+                REQUIRE (y < visible - cm::kPad);
+                REQUIRE_FALSE (cm::scrollAtEdge (items, visible, y, offset));
+                REQUIRE (cm::shownRowAt (items, y, offset) == row);
+            }
+            CHECK (cm::scrollAtEdge (items, visible, visible - 1, offset) == (first < 8));
+        }
+        for (int i = 0; i < 8; ++i) REQUIRE (cm::scrollAtEdge (items, visible, 0, offset));
+        CHECK_FALSE (cm::scrollAtEdge (items, visible, 0, offset));
+        CHECK (cm::shownRowAt (items, cm::kPad, offset) == 0);
+    }
     SECTION ("a menu that fits below opens there")
     {
         const auto placed = cm::place (100, std::nullopt, 200, 600);
@@ -486,54 +507,4 @@ TEST_CASE ("a menu opens below its anchor, above it where the window ends, and a
         REQUIRE (above.y + above.height == 320);
         REQUIRE (above.height == 320 - 8);
     }
-}
-
-TEST_CASE ("a context menu view follows Appearance with a light surface and dark ink")
-{
-    struct RestoreTint
-    {
-        unsigned int tint = duskstudio::imgui::lightTintRgb();
-        ~RestoreTint() { duskstudio::imgui::setLightTintRgb (tint); }
-    } restore;
-    duskstudio::imgui::setLightTintRgb (duskstudio::imgui::kDefaultLightTint);
-
-    HeadlessMenu headless (levelOf (sample()));
-    REQUIRE (headless.view->followsAppearance());
-
-    const auto hasColour = [] (ImU32 expected)
-    {
-        const auto* data = ImGui::GetDrawData();
-        for (int list = 0; list < data->CmdListsCount; ++list)
-            for (const auto& v : data->CmdLists[list]->VtxBuffer)
-                if (v.col == expected)
-                    return true;
-        return false;
-    };
-    const auto maxGlyphLuma = []
-    {
-        const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
-        const auto* data = ImGui::GetDrawData();
-        int highest = 0;
-        for (int list = 0; list < data->CmdListsCount; ++list)
-            for (const auto& v : data->CmdLists[list]->VtxBuffer)
-            {
-                if (! (v.uv.x < white.x || white.x < v.uv.x || v.uv.y < white.y || white.y < v.uv.y)) continue;
-                const int r = static_cast<int> ((v.col >> IM_COL32_R_SHIFT) & 0xff);
-                const int g = static_cast<int> ((v.col >> IM_COL32_G_SHIFT) & 0xff);
-                const int b = static_cast<int> ((v.col >> IM_COL32_B_SHIFT) & 0xff);
-                highest = std::max (highest, (r * 299 + g * 587 + b * 114) / 1000);
-            }
-        return highest;
-    };
-
-    const auto& lightWidgets = duskstudio::imgui::consolePalette (true).widgets;
-    headless.light = false;
-    headless.frame();
-    CHECK_FALSE (hasColour (lightWidgets.fieldFill));
-    CHECK (maxGlyphLuma() > 128);
-
-    headless.light = true;
-    headless.frame();
-    CHECK (hasColour (lightWidgets.fieldFill));
-    CHECK (maxGlyphLuma() < 128);
 }

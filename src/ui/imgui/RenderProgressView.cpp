@@ -1,4 +1,5 @@
 #include "RenderProgressView.h"
+#include "DuskTheme.h"
 
 #include "PanelText.h"
 
@@ -240,35 +241,37 @@ void RenderProgressView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
         ImGui::EndTooltip();
     }
 
+    const auto& theme = *ctx.theme;
+    const bool light = isLightTheme (theme);
     auto* dl = ctx.dl;
     const ImVec2 end (at.x + bounds.x, at.y + bounds.y);
-    dl->AddRectFilled (at, end, rgba (kFill));
-    dl->AddRect ({ at.x + 0.5f, at.y + 0.5f }, { end.x - 0.5f, end.y - 0.5f }, rgba (kEdge), 0.0f, 0, ctx.s (1.0f));
+    dl->AddRectFilled (at, end, light ? theme.panelFill : rgba (kFill));
+    dl->AddRect ({ at.x + 0.5f, at.y + 0.5f }, { end.x - 0.5f, end.y - 0.5f }, light ? theme.panelBorder : rgba (kEdge), 0.0f, 0, ctx.s (1.0f));
 
-    const auto line = [&] (const Rect& r, const std::string& text, std::uint32_t colour, ImFont* font, float textSize)
+    const auto line = [&] (const Rect& r, const std::string& text, ImU32 colour, ImFont* font, float textSize)
     {
         if (text.empty() || r.w <= 0.0f) return;
         const float pixels = ctx.s (textSize);
         const auto shownText = panelText (text, font, pixels, r.w * scale, "...");
         const auto tl = toWindow (r.x, r.y);
         dl->AddText (font, pixels, { std::round (tl.x), std::round (tl.y + (r.h * scale - pixels) * 0.5f) },
-                     rgba (colour), shownText.c_str());
+                     colour, shownText.c_str());
         glyphs.add (font, shownText);
     };
-    line (laid.title, state.title, kTitle, face (ctx.fonts->valueLarge), 14.0f);
-    line (laid.status, state.status, kStatus, statusFont, 13.0f);
-    line (laid.warning, state.warning, kWarning, face (ctx.fonts->title), 13.0f);
+    line (laid.title, state.title, light ? theme.textBright : rgba (kTitle), face (ctx.fonts->valueLarge), 14.0f);
+    line (laid.status, state.status, light ? theme.textValue : rgba (kStatus), statusFont, 13.0f);
+    line (laid.warning, state.warning, light ? consolePalette (true).compGold : rgba (kWarning), face (ctx.fonts->title), 13.0f);
 
     const auto barTl = toWindow (laid.bar.x, laid.bar.y);
     const auto barBr = toWindow (laid.bar.x + laid.bar.w, laid.bar.y + laid.bar.h);
     const float fraction = std::clamp (state.progress, 0.0f, 1.0f);
-    dl->AddRectFilled (barTl, barBr, rgba (kBarFill), ctx.s (3.0f));
+    dl->AddRectFilled (barTl, barBr, light ? theme.fieldFill : rgba (kBarFill), ctx.s (3.0f));
     if (fraction > 0.0f)
         dl->AddRectFilled (barTl, { barTl.x + (barBr.x - barTl.x) * fraction, barBr.y }, rgba (kBarDone), ctx.s (3.0f));
     char percent[8];
     std::snprintf (percent, sizeof percent, "%d%%", progressPercent (state.progress));
     dw::text (ctx, face (ctx.fonts->title), ctx.s (13.0f), { barTl.x, (barTl.y + barBr.y - ctx.s (13.0f)) * 0.5f },
-              barBr.x - barTl.x, rgba (kBarText), percent);
+              barBr.x - barTl.x, light ? theme.textBright : rgba (kBarText), percent);
 
     for (int i = 0; i < kNumButtons; ++i)
     {
@@ -279,14 +282,15 @@ void RenderProgressView::draw (dw::Context& ctx, ImVec2 at, ImVec2 bounds)
         const auto& r = laid.buttons[i];
         const auto tl = toWindow (r.x, r.y);
         const auto br = toWindow (r.x + r.w, r.y + r.h);
-        const auto fill = armed == i && hovered == i ? lighter (kButtonFill, 0.20f)
-                        : hovered == i               ? lighter (kButtonFill, 0.05f)
-                                                     : kButtonFill;
-        dl->AddRectFilled (tl, br, rgba (fill, alpha), ctx.s (4.0f));
-        dl->AddRect ({ tl.x + 0.5f, tl.y + 0.5f }, { br.x - 0.5f, br.y - 0.5f }, rgba (kButtonEdge, alpha),
+        const auto base = light ? theme.buttonOff : rgba (kButtonFill);
+        const auto fill = armed == i && hovered == i ? lighter (base, 0.20f)
+                        : hovered == i               ? lighter (base, 0.05f)
+                                                     : base;
+        dl->AddRectFilled (tl, br, dw::withAlpha (fill, alpha), ctx.s (4.0f));
+        dl->AddRect ({ tl.x + 0.5f, tl.y + 0.5f }, { br.x - 0.5f, br.y - 0.5f }, dw::withAlpha (light ? theme.pillBorder : rgba (kButtonEdge), alpha),
                      ctx.s (4.0f), 0, ctx.s (1.0f));
         dw::text (ctx, face (ctx.fonts->title), ctx.s (13.0f), { tl.x, (tl.y + br.y - ctx.s (13.0f)) * 0.5f },
-                  br.x - tl.x, rgba (kButtonText, alpha), buttonLabel (button));
+                  br.x - tl.x, dw::withAlpha (light ? theme.textBright : rgba (kButtonText), alpha), buttonLabel (button));
     }
 }
 

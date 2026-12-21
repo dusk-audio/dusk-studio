@@ -1,6 +1,10 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#if DUSKSTUDIO_HAS_NATIVE_UI
+#include "imgui/DuskPanelWindow.h"
+#include "imgui/DuskTheme.h"
+#include <cmath>
+#include <string>
 #include <algorithm>
 #include <vector>
 
@@ -9,91 +13,78 @@ namespace duskstudio
 // In-window keyboard-shortcut reference. Opened from the Settings menu or the
 // '?' key (shown via EmbeddedModal). Static content - the bindings live in
 // MainComponent::keyPressed; this just makes them discoverable.
-class ShortcutsPanel final : public juce::Component
+class ShortcutsPanel final : public imgui::DuskPanelView
 {
 public:
     ShortcutsPanel()
     {
-        // Platform-correct command-key prefix (⌘ on macOS, "Ctrl+" elsewhere).
-        const auto mod = [] (int keyCode, int extraMods = 0)
-        {
-            return juce::KeyPress (keyCode,
-                                     juce::ModifierKeys (juce::ModifierKeys::commandModifier | extraMods), 0)
-                       .getTextDescriptionWithIcons();
-        };
-        const juce::String alt =
-           #if JUCE_MAC
-            juce::String (juce::CharPointer_UTF8 ("⌥"));   // ⌥
-           #else
-            "Alt+";
-           #endif
-        const auto utf8 = [] (const char* text) { return juce::String::fromUTF8 (text); };
+       #if defined (__APPLE__)
+        const std::string command = "Cmd+", alt = "Opt+";
+       #else
+        const std::string command = "Ctrl+", alt = "Alt+";
+       #endif
 
         sections = {
-            { "Stages", {
-                { mod ('1'), "Recording" }, { mod ('2'), "Mixing" },
-                { mod ('3'), "Mastering" }, { mod ('4'), "Aux" } } },
-            { "Channel pages", {
+            { "STAGES", {
+                { command + "1", "Recording" }, { command + "2", "Mixing" },
+                { command + "3", "Mastering" }, { command + "4", "Aux" } } },
+            { "CHANNEL PAGES", {
                 { "1", "Page 1" }, { "2", "Page 2" }, { "3", "Page 3" }, { "4", "Page 4" },
                 { "5", "Page 5" }, { "6", "Page 6" }, { "7", "Page 7" }, { "8", "Page 8" } } },
-            { "Transport", {
+            { "TRANSPORT", {
                 { "Space", "Play / Stop" }, { "R", "Record" },
                 { "Home", "Playhead to start" }, { ".", "Stop + rewind to start" },
-                { utf8 ("Shift+\xe2\x86\x90/\xe2\x86\x92"), "Prev / next marker" },
+                { "Shift+Left/Right", "Prev / next marker" },
                 { "B", "Tap tempo" }, { "Shift+C", "Count-in on / off" },
                 { "F", "Time / bars display" } } },
-            { "Markers & loop", {
+            { "MARKERS & LOOP", {
                 { "M", "Drop marker" }, { "[", "Set loop / punch in" },
                 { "]", "Set loop / punch out" }, { "L", "Toggle loop" },
                 { "P", "Toggle punch" } } },
-            { "Zoom", {
+            { "ZOOM", {
                 { "-", "Zoom out" }, { "=", "Zoom in" }, { "0", "Zoom to fit" } } },
-            { "Selected track", {
-                { utf8 ("\xe2\x86\x90 / \xe2\x86\x92"), "Focus prev / next strip" },
+            { "SELECTED TRACK", {
+                { "Left / Right", "Focus prev / next strip" },
                 { "A", "Arm" }, { "S", "Solo" }, { "X", "Mute" } } },
-            { "Tools & view", {
+            { "TOOLS & VIEW", {
                 { "G", "Grab / move edit mode" }, { "C", "Metronome on / off" },
                 { "K", "Virtual MIDI keyboard" }, { "T", "Show / hide timeline" },
                 { "U", "Tuner" }, { "Shift+M", "Time signature" },
-                { mod ('E'), "Split region at playhead / cursor" },
+                { command + "E", "Split region at playhead / cursor" },
                 { "F11", "Fullscreen" }, { alt + "T", "Cycle MIDI take (Shift = back)" },
                 { "?", "This shortcut list" } } },
-            { "Audio editor", {
+            { "AUDIO EDITOR", {
                 { "G / R / C", "Grab / Range / Cut tool" },
-                { utf8 ("\xe2\x86\x91 / \xe2\x86\x93"), "Take above / below" },
+                { "Up / Down", "Take above / below" },
                 { "T", "Solo take" },
-                { utf8 ("\xe2\x86\x90 / \xe2\x86\x92"), "Nudge a beat (Shift = bar)" },
+                { "Left / Right", "Nudge a beat (Shift = bar)" },
                 { "[ / ]", "Loop in / out (Shift = punch)" },
                 { "F", "Fade in over range (Shift = out)" },
                 { "Delete", "Delete regions or range" }, { "0", "Zoom to fit" } } },
-            { "File", {
-                { mod ('N'), "New session" }, { mod ('O'), "Open" }, { mod ('S'), "Save" },
-                { mod ('S', juce::ModifierKeys::shiftModifier), "Save as" },
-                { mod ('I'), "Import Audio or MIDI" }, { mod ('B'), "Bounce" }, { mod ('Q'), "Quit" } } },
+            { "FILE", {
+                { command + "N", "New session" }, { command + "O", "Open" }, { command + "S", "Save" },
+                { command + "Shift+S", "Save as" },
+                { command + "I", "Import Audio or MIDI" }, { command + "B", "Bounce" }, { command + "Q", "Quit" } } },
         };
-        setSize (560, 734);
     }
 
-    // Where paint puts each section title and each row, and the row height it
-    // settled on. A window shorter than the list squeezes the rows instead of
-    // dropping the last ones off the bottom.
+    ImVec2 preferredSize() const override { return { 560.0f, 734.0f }; }
+    bool wantsPlate() const override { return false; }
+    bool followsAppearance() const override { return true; }
+    bool drawsBoldCaptions() const override { return true; }
+    std::optional<std::uint64_t> liveStamp() override { return 0; }
+
     struct Layout
     {
-        using Box = juce::Rectangle<int>;
+        struct Box { int x, y, w, h; };
         int rowH = kRowH;
         std::vector<Box> titles, rows;
     };
 
-    Layout layout() const
+    Layout layout (int width, int height) const
     {
-        auto area = getLocalBounds().reduced (18, 14);
-        area.removeFromTop (kHeadingH + kHeadingGap);
-
-        // Two balanced columns.
-        const int gap = 16;
-        auto colL = area.removeFromLeft ((area.getWidth() - gap) / 2);
-        area.removeFromLeft (gap);
-        auto colR = area;
+        const int top = 14 + kHeadingH + kHeadingGap;
+        const int columnWidth = (width - 36 - 16) / 2;
 
         // Split sections across the two columns by row count so they fill evenly.
         int total = 0;
@@ -115,58 +106,70 @@ public:
         Layout out;
         while (out.rowH > kMinRowH
                && std::max (rowsHeight (0, splitAt, out.rowH), rowsHeight (splitAt, sections.size(), out.rowH))
-                      > colL.getHeight())
+                      > height - top - 14)
             --out.rowH;
 
-        const auto place = [this, &out] (auto col, size_t from, size_t to)
+        const auto place = [&] (int x, size_t from, size_t to)
         {
-            for (size_t i = from; i < to && i < sections.size(); ++i)
+            int y = top;
+            for (size_t i = from; i < to; ++i)
             {
-                out.titles.push_back (col.removeFromTop (kTitleH));
+                out.titles.push_back ({ x, y, columnWidth, kTitleH });
+                y += kTitleH;
                 for (size_t r = 0; r < sections[i].rows.size(); ++r)
-                    out.rows.push_back (col.removeFromTop (out.rowH));
-                col.removeFromTop (kSectionGap);
+                {
+                    out.rows.push_back ({ x, y, columnWidth, out.rowH });
+                    y += out.rowH;
+                }
+                y += kSectionGap;
             }
         };
-        place (colL, 0, splitAt);
-        place (colR, splitAt, sections.size());
+        place (18, 0, splitAt);
+        place (18 + columnWidth + 16, splitAt, sections.size());
         return out;
     }
 
-    void paint (juce::Graphics& g) override
+    void draw (DuskWidgets::Context& ctx, ImVec2 origin, ImVec2 size) override
     {
-        g.fillAll (juce::Colour (0xff141418));
-        g.setColour (juce::Colour (0xff2a2a32));
-        g.drawRect (getLocalBounds(), 1);
-
-        auto area = getLocalBounds().reduced (18, 14);
-        g.setColour (juce::Colours::white);
-        g.setFont (juce::Font (juce::FontOptions (17.0f, juce::Font::bold)));
-        g.drawText ("Keyboard Shortcuts", area.removeFromTop (kHeadingH),
-                     juce::Justification::centredLeft, false);
-
-        const auto placed = layout();
-        const float shrink = (float) (kRowH - placed.rowH);
+        const auto& theme = *ctx.theme;
+        const bool light = imgui::isLightTheme (theme);
+        const int width = static_cast<int> (std::lround (size.x / ctx.scale));
+        const int height = static_cast<int> (std::lround (size.y / ctx.scale));
+        const auto placed = layout (width, height);
+        const auto at = [&] (int x, int y)
+        {
+            return ImVec2 (origin.x + ctx.s (static_cast<float> (x)), origin.y + ctx.s (static_cast<float> (y)));
+        };
+        const auto label = [&] (Layout::Box box, ImFont* font, float px, ImU32 colour,
+                                const std::string& text, bool centred = false)
+        {
+            const auto pos = at (box.x, box.y);
+            const float room = ctx.s (static_cast<float> (box.w));
+            const float fontSize = std::min (ctx.s (px), room * font->FontSize /
+                std::max (1.0f, font->CalcTextSizeA (font->FontSize, 10000.0f, 0.0f, text.c_str()).x));
+            DuskWidgets::text (ctx, font, fontSize,
+                { pos.x, pos.y + (ctx.s (static_cast<float> (box.h)) - fontSize) * 0.5f },
+                room, colour, text.c_str(), centred ? DuskWidgets::Align::centre : DuskWidgets::Align::left);
+        };
+        const auto end = at (width, height);
+        ctx.dl->AddRectFilled (origin, end, light ? theme.panelFill : IM_COL32 (20, 20, 24, 255));
+        ctx.dl->AddRect (origin, end, light ? theme.panelBorder : IM_COL32 (42, 42, 50, 255));
+        label ({ 18, 14, width - 36, kHeadingH }, ctx.fonts->titleBold, 17, theme.textBright, "Keyboard Shortcuts");
+        const float shrink = static_cast<float> (kRowH - placed.rowH) * 0.5f;
         auto row = placed.rows.begin();
         for (size_t i = 0; i < sections.size(); ++i)
         {
-            const auto& s = sections[i];
-            g.setColour (juce::Colour (0xff8a9ad0));
-            g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-            g.drawText (s.title.toUpperCase(), placed.titles[i], juce::Justification::bottomLeft, false);
-            for (const auto& r : s.rows)
+            label (placed.titles[i], ctx.fonts->titleBold, 12,
+                   light ? IM_COL32 (36, 55, 108, 255) : IM_COL32 (138, 154, 208, 255), sections[i].title);
+            for (const auto& item : sections[i].rows)
             {
-                auto box = *row++;
-                g.setColour (juce::Colour (0xff20222a));
-                auto keyBox = box.removeFromLeft (70);
-                g.fillRoundedRectangle (keyBox.reduced (1, 1).toFloat(), 3.0f);
-                g.setColour (juce::Colour (0xffe0e0e0));
-                g.setFont (juce::Font (juce::FontOptions (11.0f - shrink * 0.5f, juce::Font::bold)));
-                g.drawText (r.keys, keyBox.reduced (4, 0), juce::Justification::centred, false);
-                g.setColour (juce::Colour (0xffb0b0b8));
-                g.setFont (juce::Font (juce::FontOptions (12.0f - shrink * 0.5f)));
-                g.drawText (r.action, box.withTrimmedLeft (8),
-                             juce::Justification::centredLeft, false);
+                const auto box = *row++;
+                ctx.dl->AddRectFilled (at (box.x + 1, box.y + 1), at (box.x + 81, box.y + box.h - 1),
+                                       light ? theme.fieldFill : IM_COL32 (32, 34, 42, 255), ctx.s (3));
+                label ({ box.x + 3, box.y, 76, box.h }, ctx.fonts->titleBold, 11 - shrink,
+                       light ? theme.textBright : IM_COL32 (224, 224, 224, 255), item.keys, true);
+                label ({ box.x + 90, box.y, box.w - 90, box.h }, ctx.fonts->band, 12 - shrink,
+                       light ? theme.textValue : IM_COL32 (176, 176, 184, 255), item.action);
             }
         }
     }
@@ -180,8 +183,9 @@ private:
     static constexpr int kHeadingH = 26;
     static constexpr int kHeadingGap = 8;
 
-    struct Row { juce::String keys, action; };
-    struct Section { juce::String title; std::vector<Row> rows; };
+    struct Row { std::string keys, action; };
+    struct Section { std::string title; std::vector<Row> rows; };
     std::vector<Section> sections;
 };
 } // namespace duskstudio
+#endif

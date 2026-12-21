@@ -531,7 +531,7 @@ ChannelLayout ChannelStripView::layoutFor (const Session& session, const Console
     input.compact = model.compact();
     // The timeline's own compact mode is the one the user asked for.
     input.timelineShown = model.userCompact;
-    input.compMode = shown.compFace == CompressorFace::fet ? 1 : shown.compFace == CompressorFace::vca ? 2 : 0;
+    input.compMode = static_cast<int> (shown.compFace);
     input.stereo = shown.meterStereo;
     input.gateEngaged = session.track (track).strip.gateEnabled.load (std::memory_order_acquire);
     for (const auto& section : sections)

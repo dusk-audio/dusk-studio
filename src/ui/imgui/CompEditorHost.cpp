@@ -125,6 +125,8 @@ struct CompEditorHost::Impl final : private dusk::Timer
             shown->seedEditor (*target.comp, target.engaged->load (std::memory_order_relaxed), mode);
             return shown->plugin().createEditor (parent, width, height, scale, std::move (editorCallbacks), error);
         };
+        // Reflect edits the fixed-latency strip cannot accept, such as Digital lookahead.
+        unit.reflectConformedEdits = true;
         unit.paramCount = [this] { return shown != nullptr ? (int) shown->plugin().params().size() : 0; };
         unit.paramValue = [this] (int index)
             { return shown != nullptr ? compEditorValue (*shown, target, index) : 0.0f; };
@@ -207,20 +209,24 @@ struct CompEditorHost::Impl final : private dusk::Timer
         return lit;
     }
 
-    // The press point in the parent's units: the window covers the geometry the
-    // host placed it at, so its pixels map onto that whatever the backing scale.
+    // Multi-Comp invokes this inside its button's frame. Read its bounds before
+    // returning to the donor, then map the editor pixels to the parent's units.
     static void buttonPressed (void* context, float x, float y, float width, float height)
     {
         auto& self = *static_cast<Impl*> (context);
         if (! self.button.pressed || width <= 0.0f || height <= 0.0f) return;
         const auto g = self.callbacks.geometry ? self.editorGeometry (self.callbacks.geometry())
                                                : DafEditorHost::Geometry {};
-        const int px = g.x + (int) std::lround ((double) x / width * g.width);
-        const int py = g.y + (int) std::lround ((double) y / height * g.height);
+        const bool inFrame = ImGui::GetCurrentContext() != nullptr;
+        const auto origin = inFrame ? ImGui::GetItemRectMin() : ImVec2 { x, y };
+        const auto end = inFrame ? ImGui::GetItemRectMax() : origin;
+        const int left = g.x + (int) std::lround ((double) origin.x / width * g.width);
+        const int top = g.y + (int) std::lround ((double) origin.y / height * g.height);
+        const int bottom = g.y + (int) std::lround ((double) end.y / height * g.height);
         const auto at = buttonWentDown();
-        dusk::callAsync ([guard = std::weak_ptr<char> (self.alive), &self, px, py, at]
+        dusk::callAsync ([guard = std::weak_ptr<char> (self.alive), &self, left, top, bottom, at]
         {
-            if (! guard.expired() && self.button.pressed) self.button.pressed (px, py, at);
+            if (! guard.expired() && self.button.pressed) self.button.pressed (left, top, bottom, at);
         });
     }
 

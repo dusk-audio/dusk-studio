@@ -28,7 +28,7 @@ struct Parameter
         eqReset,             // every EQ control to its default; the EQ stays engaged or not
         compEnabled,
         compParam,           // sub = CompParamId; a move engages the compressor
-        compMode,            // 0 Opto, 1 FET, 2 VCA
+        compMode,            // 0 Opto, 1 FET, 2 VCA, 6 Digital
         // Back to the plug-in's default: sub = CompParamId for one control, -1 for
         // every control of the stage. The compressor stays engaged or not as it was.
         compReset,

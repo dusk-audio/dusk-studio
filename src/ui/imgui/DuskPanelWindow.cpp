@@ -822,7 +822,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 owner.callbacks.pressed();
             if (event.press && owner.takesPanelCover())
             {
-                if (PanelCover::darkestOver (owner.openedStamp) > 0.0f)
+                if (PanelCover::over (owner.openedStamp))
                 {
                     PanelCover::dismissOver (owner.openedStamp);
                     return true;
@@ -847,7 +847,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         bool onScroll (const ScrollEvent& event) override
         {
             noteActivity ("a scroll");
-            if (owner.coverDim() > 0.0f)
+            // A transparent menu also blocks the wheel on views that draw their own dim.
+            if (owner.coverDim() > 0.0f || (! owner.coversPanels && PanelCover::over (owner.openedStamp)))
                 return true;
             return DGL::ImGuiTopLevelWidget::onScroll (event);
         }
@@ -1216,12 +1217,12 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     // too, nor when its view draws that cover itself.
     bool takesPanelCover() const
     {
-        return coversPanels <= 0.0f && (view == nullptr || ! view->drawsCover());
+        return ! coversPanels && (view == nullptr || ! view->drawsCover());
     }
 
     bool coveringPanels() const noexcept
     {
-        return coversPanels > 0.0f && host.isOpen() && host.isShown();
+        return coversPanels && host.isOpen() && host.isShown();
     }
 
     void coverPanels (float dim)
@@ -1229,7 +1230,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         coversPanels = std::min (dim, 1.0f);
         if (panelCover != nullptr)
             return;
-        panelCover = std::make_unique<PanelCover> ([this] { return coveringPanels() ? coversPanels : 0.0f; },
+        panelCover = std::make_unique<PanelCover> ([this] { return coveringPanels() ? coversPanels : std::nullopt; },
                                                    [this]
                                                    {
                                                        // A copy: the answer may close this window.
@@ -1248,7 +1249,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                     && panelCover->isOver (window->impl->openedStamp))
                     window->impl->latePressUntil = until;
         }
-        coversPanels = 0.0f;
+        coversPanels.reset();
         panelCover.reset();
     }
 
@@ -1586,7 +1587,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     std::optional<CaptureRegion> captureRegion;
     int framesDrawn = 0;
     bool shown = true;
-    float coversPanels = 0.0f;
+    std::optional<float> coversPanels;
     std::unique_ptr<PanelCover> panelCover;
     std::uint64_t openedStamp = 0;
     std::chrono::steady_clock::time_point latePressUntil {};
@@ -1603,10 +1604,10 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
     DuskImGuiHost host;
 };
 
-void DuskPanelWindow::setCoversPanels (float dim)
+void DuskPanelWindow::setCoversPanels (std::optional<float> dim)
 {
-    if (dim > 0.0f)
-        impl->coverPanels (dim);
+    if (dim)
+        impl->coverPanels (*dim);
     else
         impl->stopCoveringPanels();
 }

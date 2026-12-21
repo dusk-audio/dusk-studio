@@ -118,6 +118,7 @@ public:
 
     ImVec2 preferredSize() const override { return ImVec2 (kPanelW, kPanelH); }
 
+    bool followsAppearance() const override { return true; }
     bool inputSettledForScenario() const override
     {
         return mouseHeld.note < 0 && std::all_of (held.begin(), held.end(),
@@ -155,7 +156,7 @@ public:
     {
         const float scale = ctx.scale;
         ctx.dl->AddRectFilled (origin, ImVec2 (origin.x + size.x, origin.y + size.y),
-                               rgba (0x1a1a20ff));
+                               isLightTheme (*ctx.theme) ? ctx.theme->panelFill : rgba (0x1a1a20ff));
 
         drawHeader (ctx, origin, size);
 
@@ -193,16 +194,18 @@ private:
     void drawHeader (dw::Context& ctx, ImVec2 origin, ImVec2 size)
     {
         const float scale = ctx.scale;
+        const auto& theme = *ctx.theme;
+        const bool light = isLightTheme (theme);
         const float top = origin.y;
         const float bottom = top + scale * kHeaderH;
 
         dw::text (ctx, ctx.fonts->title, scale * 13.0f,
                   ImVec2 (origin.x + scale * 10.0f, top + scale * 4.0f), size.x,
-                  rgba (0xd0d0d0ff), "VIRTUAL MIDI KEYBOARD", dw::Align::left);
+                  light ? theme.textBright : rgba (0xd0d0d0ff), "VIRTUAL MIDI KEYBOARD", dw::Align::left);
 
         dw::ButtonStyle style;
-        style.offFill = rgba (0x262630ff);
-        style.offText = rgba (0xd0d0d4ff);
+        style.offFill = light ? theme.buttonOff : rgba (0x262630ff);
+        style.offText = light ? theme.textValue : rgba (0xd0d0d4ff);
         style.fontSize = 10.0f;
 
         float right = origin.x + size.x;
@@ -232,7 +235,7 @@ private:
         dw::text (ctx, ctx.fonts->band, scale * 12.0f,
                   ImVec2 (origin.x + scale * 10.0f, top + scale * 5.0f),
                   (right - scale * 4.0f) - (origin.x + scale * 10.0f),
-                  rgba (0x8090a0ff), status, dw::Align::right);
+                  light ? theme.textDim : rgba (0x8090a0ff), status, dw::Align::right);
     }
 
     void handleTyping()

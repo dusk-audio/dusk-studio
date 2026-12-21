@@ -4,7 +4,7 @@
 #include "ChannelStripView.h"
 #include "MasterStripView.h"
 
-// The compressor faces of the native console: Opto, FET and VCA on a channel
+// The compressor faces of the native console: Opto, FET, VCA and Digital on a channel
 // strip, the Bus face on a bus and on the master. Each fills the strip's COMP slot
 // with the face's header, controls and gain reduction ladder, or in compact mode
 // one pill with a gain reduction readout.

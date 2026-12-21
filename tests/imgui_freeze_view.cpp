@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "ui/imgui/DuskTheme.h"
+#include "ModalAppearance.h"
 #include "ui/imgui/FreezeView.h"
 #include <DearImGui/imgui_internal.h>
 
@@ -77,7 +78,7 @@ public:
         ImGui::DestroyContext (context);
     }
 
-    void frame()
+    void frame (bool light = false)
     {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos (ImVec2 (0.0f, 0.0f));
@@ -86,7 +87,7 @@ public:
                                               | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar);
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &duskstudio::imgui::consolePalette().widgets;
+        ctx.theme = &duskstudio::imgui::consolePalette (light).widgets;
         ctx.fonts = &fonts;
         ctx.drag = &drag;
         ctx.scale = 1.0f;
@@ -166,6 +167,7 @@ struct Rig
 TEST_CASE ("Freeze view is the size of its layout and keeps Escape for its button", "[freeze]")
 {
     Rig rig;
+    duskstudio::test::checkModalAppearance (rig.headless);
     const auto size = rig.headless.view->preferredSize();
     CHECK (static_cast<int> (size.x) == fz::layout().width);
     CHECK (static_cast<int> (size.y) == fz::layout().height);

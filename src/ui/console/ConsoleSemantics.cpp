@@ -1,4 +1,5 @@
 #include "ConsoleSemantics.h"
+#include "CompFacePalette.h"
 
 #include "../AuxSendText.h"
 #include "../../engine/CompModeMap.h"
@@ -349,12 +350,12 @@ void channelComp (Builder& b, const Session& session, const std::string& p, cons
 {
     const auto& strip = session.track (track).strip;
     const int mode = comp::compModeOf (strip);
-    static constexpr const char* kModuleLabels[] { "COMP - OPTO", "COMP - FET", "COMP - VCA" };
-    b.module (p + ".comp", p, std::string (kModuleLabels[mode]) + " module", kModuleLabels[mode],
+    const auto* modeName = compFaceTitle (static_cast<CompressorFace> (mode));
+    const auto label = std::string ("COMP - ") + modeName;
+    b.module (p + ".comp", p, label + " module", label,
               { Kind::compEnabled, track }, strip.compEnabled.load (kRelaxed));
-    static constexpr const char* kModeNames[] { "OPTO", "FET", "VCA" };
-    b.button (p + ".comp.mode", p + ".comp", tn + " compressor mode", "Opto, FET or VCA", true).valueText
-        = kModeNames[mode];
+    b.button (p + ".comp.mode", p + ".comp", tn + " compressor mode", "Opto, FET, VCA or Digital", true).valueText
+        = modeName;
     compKey (b, p, tn, strip.compKeySource.load (kRelaxed), strip.compKeyListen.load (kRelaxed));
     const auto knob = [&] (const char* name, const char* title, const char* help, CompParamId id, bool learn)
     {
@@ -383,6 +384,12 @@ void channelComp (Builder& b, const Session& session, const std::string& p, cons
         knob ("fetRatio", "FET ratio",
               "FET compressor ratio: 4 to 1, 8 to 1, 12 to 1, 20 to 1, or All-buttons-in mode.",
               CompParamId::FetRatio, false);
+    }
+    else if (mode == comp::kDigitalMode)
+    {
+        knob ("digitalThreshold", "Digital threshold", "Digital compressor threshold (dB)", CompParamId::DigitalThreshold, true);
+        knob ("digitalRatio", "Digital ratio", "Compression ratio", CompParamId::DigitalRatio, false);
+        knob ("digitalOutput", "Digital output", "Output gain (dB)", CompParamId::DigitalOutput, true);
     }
     else
     {

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 namespace duskstudio::imgui
 {
@@ -15,9 +16,9 @@ namespace duskstudio::imgui
 class PanelCover final
 {
 public:
-    // dim answers how dark the cover is now, zero while it covers nothing.
+    // No value means inactive. Zero intercepts outside presses without dimming.
     // dismissed hears of a press on a panel under it.
-    PanelCover (std::function<float()> dim, std::function<void()> dismissed);
+    PanelCover (std::function<std::optional<float>()> dim, std::function<void()> dismissed);
     ~PanelCover();
 
     PanelCover (const PanelCover&) = delete;
@@ -29,8 +30,9 @@ public:
     // Whether this cover lies over the panel that opened with `opened`.
     bool isOver (std::uint64_t opened) const noexcept { return opened < id; }
 
-    // The darkest cover up over the panel that opened with `opened`; zero when none is.
-    static float darkestOver (std::uint64_t opened);
+    // The darkest active cover over the panel that opened with `opened`.
+    static std::optional<float> over (std::uint64_t opened);
+    static float darkestOver (std::uint64_t opened) { return over (opened).value_or (0.0f); }
     // The darkest cover up over anything, for the page that lies under them all.
     static float darkest() { return darkestOver (0); }
 

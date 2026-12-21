@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace duskstudio::console
 {
@@ -304,9 +305,16 @@ void drawKeyBadge (Strip& strip, const Face& face, const Box& badge)
     const auto text = keyed ? "SC" + std::to_string (face.keySource + 1) : std::string ("SC");
     const bool hovered = dw::hitArea (ctx, "##comp.key", pen.tl (badge), pen.br (badge));
     const bool live = strip.frame.interactive;
-    if (live && (ImGui::IsItemClicked (ImGuiMouseButton_Left) || (hovered && ImGui::IsMouseReleased (ImGuiMouseButton_Right))))
-        strip.showMenu (menus::sidechainMenu (strip.frame.session, strip.frame.controller,
-                                              face.channel ? console::Strip::channel : console::Strip::bus, face.index));
+    if (live && strip.frame.showMenu
+        && (ImGui::IsItemClicked (ImGuiMouseButton_Left) || (hovered && ImGui::IsMouseReleased (ImGuiMouseButton_Right))))
+    {
+        auto menu = menus::sidechainMenu (strip.frame.session, strip.frame.controller,
+                                          face.channel ? console::Strip::channel : console::Strip::bus, face.index);
+        menu.dropdown.anchorHeight = static_cast<int> (std::lround (badge.h));
+        strip.menuShown = true;
+        strip.frame.showMenu (std::move (menu), static_cast<float> (strip.area.x) + badge.x,
+                              static_cast<float> (strip.area.y) + badge.y);
+    }
     pen.fill (badge, keyed ? static_cast<ImU32> (imgui::consolePalette().armOn) : rgba (0xff2a2e2c), 3.0f);
     if (live && hovered) pen.fill (badge, rgba (0xffffffff, ImGui::IsItemActive() ? 0.22f : 0.12f), 3.0f);
     if (face.keyListen) pen.stroke (badge.reduced (0.5f), rgba (0xffffffff), 3.0f, 1.0f);
@@ -325,15 +333,15 @@ struct ModeHeader
     bool named = true;
 };
 
-constexpr float kModeInset = 5.0f;
-constexpr float kModeArrowCell = 13.0f;
+constexpr float kModeInset = 2.5f;
+constexpr float kModeArrowCell = 9.0f;
 constexpr float kModeNameSize = 8.5f;
 
 ModeHeader layoutModeHeader (const Pen& pen, ImFont* font, const Box& space, float labelSize)
 {
     static constexpr float kArrowOnly = 11.0f;
     // The name goes before it is squeezed further than this.
-    static constexpr float kNamedFloor = 0.85f;
+    static constexpr float kNamedFloor = 0.80f;
     const auto width = [&pen, font] (const char* text, float size)
     {
         return font != nullptr ? font->CalcTextSizeA (pen.s (size), FLT_MAX, 0.0f, text).x / pen.scale : 0.0f;
@@ -342,7 +350,7 @@ ModeHeader layoutModeHeader (const Pen& pen, ImFont* font, const Box& space, flo
     ModeHeader out;
     // The widest name, so the dropdown keeps its width from mode to mode.
     float gap = 4.0f;
-    float modeWidth = kModeInset + width ("OPTO", kModeNameSize) + kModeArrowCell;
+    float modeWidth = kModeInset + width ("DIGITAL", kModeNameSize) + kModeArrowCell;
     out.named = (labelWidth + gap + modeWidth) * kNamedFloor <= space.w;
     if (! out.named)
     {
@@ -358,7 +366,6 @@ ModeHeader layoutModeHeader (const Pen& pen, ImFont* font, const Box& space, flo
     return out;
 }
 
-// The mode dropdown: a click lists Opto, FET and VCA.
 template <typename Strip>
 void drawModeDropdown (Strip& strip, const Face& face, const ModeHeader& header, const Box& hit)
 {
@@ -393,9 +400,10 @@ void drawModeDropdown (Strip& strip, const Face& face, const ModeHeader& header,
                   compFaceTitle (face.face), 0.55f);
     }
     const int picked = drawStripDropdown (strip.frame, console::Strip::channel, face.index, "comp.mode", pen.tl (box),
-                                           pen.br (box), clicked, face.mode, { "OPTO", "FET", "VCA" });
+                                           pen.br (box), clicked, face.mode == comp::kDigitalMode ? 3 : face.mode,
+                                           { "OPTO", "FET", "VCA", "DIGITAL" });
     if (picked >= 0)
-        send (strip, Kind::compMode, face.index, 0, static_cast<float> (picked));
+        send (strip, Kind::compMode, face.index, 0, static_cast<float> (picked == 3 ? comp::kDigitalMode : picked));
     strip.note ("comp.mode", { static_cast<int> (std::lround (hit.x)), static_cast<int> (std::lround (hit.y)),
                               static_cast<int> (std::lround (hit.w)), static_cast<int> (std::lround (hit.h)) });
 }
@@ -721,13 +729,6 @@ void foldDisplay (imgui::StampHash& hash, bool bypassed, int tenths)
     hash.add (bypassed).add (tenths);
 }
 
-int channelMode (CompressorFace face) noexcept
-{
-    if (face == CompressorFace::fet) return comp::kFetMode;
-    if (face == CompressorFace::vca) return comp::kVcaMode;
-    return comp::kOptoMode;
-}
-
 Face outputFace (const CompParams& params, bool enabled, const OutputDisplay& shown, int index)
 {
     Face face;
@@ -764,7 +765,7 @@ void CompSection::draw (StripContext& strip)
 
     Face face;
     face.face = shown.compFace;
-    face.mode = channelMode (shown.compFace);
+    face.mode = static_cast<int> (shown.compFace);
     face.stage = CompStage::Strip;
     face.enabledKind = Kind::compEnabled;
     face.paramKind = Kind::compParam;
@@ -808,6 +809,13 @@ void CompSection::draw (StripContext& strip)
         face.ratioCount = 5;
         face.ratioCaption = "RATIO";
     }
+    else if (face.mode == comp::kDigitalMode)
+    {
+        face.controls[0] = { &layout.compPrimary, "digitalThreshold", CompParamId::DigitalThreshold, "THRESH", true, true, thresh };
+        face.controls[1] = { &layout.vcaRatio, "digitalRatio", CompParamId::DigitalRatio, "RATIO" };
+        face.controls[2] = { &layout.vcaOutput, "digitalOutput", CompParamId::DigitalOutput, narrow ? "OUT" : "OUTPUT", false, true, makeup };
+        face.controlCount = 3;
+    }
     else
     {
         face.controls[0] = { &layout.compPrimary, "vcaThreshold", CompParamId::VcaThreshold, "THRESH", true, true, thresh };
@@ -822,7 +830,7 @@ void CompSection::stamp (imgui::StampHash& hash, const Session& session, const C
 {
     const auto& source = session.track (track).strip;
     const auto& shown = model.channel (track);
-    foldFace (hash, source.comp, channelMode (shown.compFace), source.compEnabled.load (kRelaxed));
+    foldFace (hash, source.comp, static_cast<int> (shown.compFace), source.compEnabled.load (kRelaxed));
     hash.add (source.compKeySource.load (kRelaxed)).add (source.compKeyListen.load (kRelaxed));
     foldDisplay (hash, shown.compBypassed, shown.grTenths);
     if (! model.compact())

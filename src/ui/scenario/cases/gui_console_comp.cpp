@@ -89,11 +89,11 @@ void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& st
     const auto drawn = [&host, frames] { return host.panelFrames ("console").value_or (0) > *frames + 2; };
     const auto mark = [&host, frames] { *frames = host.panelFrames ("console").value_or (0); };
 
-    static constexpr const char* kModes[] { "opto", "fet", "vca" };
+    static constexpr const char* kModes[] { "opto", "fet", "vca", "digital" };
     static constexpr float kFactors[] { 1.0f, 1.5f, 2.0f };
     for (const bool compact : { false, true })
         for (const float factor : kFactors)
-            for (int mode = 0; mode < 3; ++mode)
+            for (int mode = 0; mode < 4; ++mode)
                 for (const bool engaged : { true, false })
                 {
                     steps.push_back ({ 0, [&host, &session, &strip, &bus, &master, timeline, compact, factor,
@@ -105,7 +105,7 @@ void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& st
                         if (! *timeline) *timeline = shown;
                         host.restoreUiScale (originalScale * factor);
                         host.restoreMainWindowBounds (captureBounds);
-                        strip.compMode.store (mode, std::memory_order_relaxed);
+                        strip.compMode.store (mode == 3 ? comp::kDigitalMode : mode, std::memory_order_relaxed);
                         for (auto* enabled : { &strip.compEnabled, &bus.compEnabled, &master.compEnabled })
                             enabled->store (engaged, std::memory_order_release);
                         mark();
@@ -120,7 +120,7 @@ void addFaceCaptures (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& st
                     }, drawn, "the console did not draw the face for " + name });
                 }
 
-    // Tracks 1 to 3 in the three modes, all keyed, on a window big enough for full
+    // Tracks 1 to 3 in the original three modes, all keyed, on a window big enough for full
     // faces at 2x: compact with the timeline, then full with the tape both ways.
     for (int track = 1; track < 3; ++track)
     {
@@ -242,6 +242,21 @@ std::optional<ScenarioResult> runNativeConsoleComp (GuiHost& host, ScenarioConte
 
     steps->push_back ({ 0, [] {}, [&strip] { return ! strip.compEnabled.load (std::memory_order_relaxed); },
                         "a click on the COMP light did not take the compressor out" });
+
+    steps->push_back ({ 150, [&host, &ctx]
+    {
+        ctx.expect (host.panelClick ("console", "track.0.comp.mode"), "the mode dropdown did not reopen");
+    } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.expect (host.panelClick ("console", "track.0.comp.mode.DIGITAL"), "could not select Digital");
+    }, [&host] { return ! host.consoleControlPoint ("track.0.comp.mode.DIGITAL").empty(); },
+       "the mode dropdown has no DIGITAL item" });
+    steps->push_back ({ 0, [&strip, &ctx]
+    {
+        ctx.expect (comp::compModeOf (strip) == comp::kDigitalMode && ! strip.compEnabled.load(),
+                    "selecting Digital must leave the compressor bypassed");
+    }, [&host] { return host.stripCompLabel (0) == "DIGITAL"; }, "the strip did not show Digital" });
 
     if (directory) addFaceCaptures (host, ctx, *steps, *directory);
 

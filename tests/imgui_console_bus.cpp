@@ -83,7 +83,6 @@ public:
         io.DeltaTime = 1.0f / 60.0f;
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
-        io.Fonts->Flags |= ImFontAtlasFlags_NoBakedLines;
         io.Fonts->AddFontDefault();
         io.Fonts->Build();
         io.Fonts->SetTexID (static_cast<ImTextureID> (1));
@@ -104,7 +103,7 @@ public:
                           | ImGuiWindowFlags_NoScrollbar);
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &imgui::consolePalette (light).widgets;
+        ctx.theme = &imgui::consolePalette().widgets;
         ctx.fonts = &fonts;
         ctx.drag = &dragState;
         ctx.entry = &entry;
@@ -186,7 +185,6 @@ public:
     dw::DragState dragState;
     dw::EntryState entry;
     int vertices = 0;
-    bool light = false;
 
 protected:
     virtual void draw (dw::Context& ctx) = 0;
@@ -808,40 +806,6 @@ TEST_CASE ("Bus EQ panel: the switch and four knobs write the bus's tone EQ", "[
         CHECK (renamed != before);
         rig.session->bus (kBus).strip.eqLfGainDb.store (1.0f);
         CHECK (rig.view->liveStamp() != renamed);
-    }
-    SECTION ("follows Appearance with dark ink and light EQ switch when Light")
-    {
-        struct RestoreTint
-        {
-            unsigned int tint = imgui::lightTintRgb();
-            ~RestoreTint() { imgui::setLightTintRgb (tint); }
-        } restore;
-        imgui::setLightTintRgb (imgui::kDefaultLightTint);
-
-        REQUIRE (rig.view->followsAppearance());
-        rig.light = true;
-        rig.frame();
-
-        const auto& lightWidgets = imgui::consolePalette (true).widgets;
-        const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
-        bool sawButtonOff = false;
-        int maxGlyphLuma = 0;
-        const auto* data = ImGui::GetDrawData();
-        for (int list = 0; list < data->CmdListsCount; ++list)
-            for (const auto& v : data->CmdLists[list]->VtxBuffer)
-            {
-                if (v.col == lightWidgets.buttonOff)
-                    sawButtonOff = true;
-                if (v.uv.x < white.x || white.x < v.uv.x || v.uv.y < white.y || white.y < v.uv.y)
-                {
-                    const int r = static_cast<int> ((v.col >> IM_COL32_R_SHIFT) & 0xff);
-                    const int g = static_cast<int> ((v.col >> IM_COL32_G_SHIFT) & 0xff);
-                    const int b = static_cast<int> ((v.col >> IM_COL32_B_SHIFT) & 0xff);
-                    maxGlyphLuma = std::max (maxGlyphLuma, (r * 299 + g * 587 + b * 114) / 1000);
-                }
-            }
-        CHECK (sawButtonOff);
-        CHECK (maxGlyphLuma < 128);
     }
 }
 

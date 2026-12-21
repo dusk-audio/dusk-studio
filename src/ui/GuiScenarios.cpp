@@ -1076,6 +1076,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             top->giveAwayKeyboardFocus();
         return [this] { owner.focusCanvasOrTopModal(); };
     }
+    void notePointerButton (bool down)
+    {
+        heldPointerPress = down;
+        if (! down) heldTapePress.reset();
+    }
     bool pointerAt (float x, float y, bool down, int modifiers = 0)
     {
         const ScenarioInputScope input (owner.guiScenarioPointerInput);
@@ -1084,7 +1089,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
         dispatchMouseButton (*peer, x, y, down, time, modifiers);
-        heldPointerPress = down;
+        notePointerButton (down);
         return true;
     }
     bool pianoPointer (float x, float y, bool down, int modifiers = 0)
@@ -1159,6 +1164,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
         dispatchMouseWheel (*peer, point.x, point.y, delta, command, shift, false, time);
+        notePointerButton (false);
         return true;
     }
     bool tapeRulerPointer (float fraction, bool down, bool shift) override
@@ -2098,6 +2104,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return contextMenuKeyForScenario (description);
     }
+    bool closeContextMenuWindow() override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (auto* window = openPanel ("context-menu"))
+        {
+            window->close();
+            return true;
+        }
+       #endif
+        return false;
+    }
     bool contextMenuNative() const override { return contextMenuNativeForScenario(); }
     std::vector<int> contextMenuItemPoint (const std::string& text) const override
     {
@@ -2958,14 +2975,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             if (owner.consoleView == nullptr || track < 0 || track >= Session::kNumTracks
                 || ! consoleDrew ("track." + std::to_string (track) + ".comp"))
                 return {};
-            switch (owner.consoleView->consoleModelForScenario().channel (track).compFace)
-            {
-                case CompressorFace::opto: return "OPTO";
-                case CompressorFace::fet: return "FET";
-                case CompressorFace::vca: return "VCA";
-                case CompressorFace::bus: break;
-            }
-            return {};
+            return console::compFaceTitle (owner.consoleView->consoleModelForScenario().channel (track).compFace);
         }
         return {};
     }
@@ -2985,6 +2995,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             { "opto_peak_reduction", ".comp.peakReduction" }, { "opto_gain", ".comp.optoGain" },
             { "opto_limit", ".comp.limit" }, { "fet_input", ".comp.fetInput" }, { "bus_threshold", ".comp.threshold" },
             { "fet_attack", ".comp.fetAttack" }, { "vca_output", ".comp.vcaOutput" }, { "bus_attack", ".comp.attack" },
+            { "digital_ratio", ".comp.digitalRatio" },
             { "bus_release", ".comp.release" }, { "bus_makeup", ".comp.makeup" }, { "bus_ratio", ".comp.ratio" },
         };
         for (const auto& [symbol, id] : controls)
@@ -3699,14 +3710,19 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool shortcutsOpen() const override { return owner.shortcutsModal.isOpen(); }
     std::vector<int> shortcutsLayout() const override
     {
-        const auto* panel = dynamic_cast<const ShortcutsPanel*> (owner.shortcutsModal.getBody());
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* panel = dynamic_cast<const NativeDialogBody*> (owner.shortcutsModal.getBody());
         if (panel == nullptr) return {};
-        const auto placed = panel->layout();
-        std::vector<int> out { panel->getWidth(), panel->getHeight(), placed.rowH,
+        const int width = panel->getWidth(), height = panel->getHeight();
+        const auto placed = ShortcutsPanel().layout (width, height);
+        std::vector<int> out { width, height, placed.rowH,
                                ShortcutsPanel::kRowH, ShortcutsPanel::kMinRowH };
         for (const auto& row : placed.rows)
-            out.insert (out.end(), { row.getX(), row.getY(), row.getWidth(), row.getHeight() });
+            out.insert (out.end(), { row.x, row.y, row.w, row.h });
         return out;
+       #else
+        return {};
+       #endif
     }
     void startMixdown() override { owner.menuItemSelected (1010, 0); }
 
@@ -4026,6 +4042,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         {
             dispatchMouseButton (*peer, x, y, true, time + click * 40, modifiers);
             dispatchMouseButton (*peer, x, y, false, time + click * 40 + 20, modifiers);
+            notePointerButton (false);
         }
         return true;
     }
@@ -4253,6 +4270,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
         dispatchMouseButton (*peer, x, y, down, time);
+        notePointerButton (down);
         return true;
     }
     static std::int64_t pointerTime()
@@ -4322,6 +4340,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         dispatchMouseButton (*peer, startX, startY, true, time);
         dispatchMouseButton (*peer, endX, endY, true, time + 40);
         dispatchMouseButton (*peer, endX, endY, false, time + 80);
+        notePointerButton (false);
         return true;
     }
 
@@ -4917,7 +4936,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (owner.tapeStrip != nullptr)
         {
             owner.tapeStrip->cancelTrackNameEdit();
-            owner.tapeStrip->cancelPointerDragsForScenario();
+            owner.tapeStrip->cancelPointerDrags();
         }
         if (heldTapePress) releaseTapeTrackName (-1);
         if (heldPointerPress) pointerAt (-1.0f, -1.0f, false);

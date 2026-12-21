@@ -418,6 +418,14 @@ public:
     explicit EmbeddedModal (BodyDrawsFrame) : bodyDrawsFrame_ (true) {}
     ~EmbeddedModal() override { close(); }
 
+    void themeBackdrop()
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (backdrop_ != nullptr)
+            backdrop_->lightColours = &NativeDialogBody::lightBackdropColours;
+       #endif
+    }
+
     static bool trackMoveMustWait()
     {
         for (const auto* modal : activeModalStack())
@@ -528,7 +536,7 @@ public:
            #if DUSKSTUDIO_HAS_NATIVE_UI
             if (const auto* native = dynamic_cast<const NativeDialogBody*> (body_.get()))
                 if (native->followsAppearance())
-                    backdrop_->lightColours = &NativeDialogBody::lightBackdropColours;
+                    themeBackdrop();
            #endif
             backdrop_->setBounds (bodyBounds.expanded (kBackdropMargin));
             parent.addAndMakeVisible (backdrop_.get());

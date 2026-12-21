@@ -93,6 +93,23 @@ TEST_CASE ("comp editor: a mode tab sets the strip's mode and marks it picked wi
     CHECK_FALSE (s.engaged.load());
     CHECK_THAT (compEditorValue (stage, s.target(), mode), WithinAbs (2.0f, 0.0f));
 
+    SECTION ("Digital keeps the strip's fixed latency and its own mix")
+    {
+        s.picked.store (false);
+        compEditorEdit (stage, s.target(), mode, 6.0f);
+        CHECK (s.mode.load() == 6);
+        CHECK (s.picked.load());
+        const int lookahead = indexOf (stage, "digital_lookahead");
+        REQUIRE (lookahead >= 0);
+        compEditorEdit (stage, s.target(), lookahead, 5.0f);
+        CHECK_THAT (compEditorValue (stage, s.target(), lookahead), WithinAbs (0.0f, 0.0f));
+        CHECK_FALSE (s.engaged.load());
+        compEditorEdit (stage, s.target(), indexOf (stage, "digital_mix"), 35.0f);
+        CHECK (s.engaged.load());
+        CHECK_THAT (s.comp.get (CompParamId::DigitalMix), WithinAbs (35.0f, 0.0f));
+        CHECK_THAT (s.comp.get (CompParamId::Mix), WithinAbs (100.0f, 0.0f));
+    }
+
     SECTION ("a face mode change shows in the editor")
     {
         s.mode.store (1);

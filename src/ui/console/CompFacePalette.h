@@ -1,11 +1,16 @@
 #pragma once
 
+#include "../../session/CompParams.h"
 #include <algorithm>
 #include <cmath>
 
 namespace duskstudio
 {
-enum class CompressorFace { opto, fet, vca, bus };
+enum class CompressorFace
+{
+    opto = comp::kOptoMode, fet = comp::kFetMode, vca = comp::kVcaMode,
+    bus = comp::kBusMode, digital = comp::kDigitalMode
+};
 }
 
 // The compressor faces' titles and geometry.
@@ -18,6 +23,7 @@ constexpr const char* compFaceTitle (CompressorFace face) noexcept
         case CompressorFace::opto: return "OPTO";
         case CompressorFace::fet:  return "FET";
         case CompressorFace::vca:  return "VCA";
+        case CompressorFace::digital: return "DIGITAL";
         case CompressorFace::bus:
         default:                   return "COMP";
     }

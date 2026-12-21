@@ -7,6 +7,7 @@
 #include "NotepadTheme.h"
 #include "../foundation/AppConfigDir.h"
 #include "imgui/DuskImGuiHost.h"
+#include "imgui/DuskTheme.h"
 #include "imgui/PanelFontFallback.h"
 
 #include <DearImGui.hpp>
@@ -451,9 +452,9 @@ private:
         // drawn instead - in the label's own font, and past the "##" id tail.
         if (active)
         {
-            ImGui::PushStyleColor (ImGuiCol_Button, colour (notepad::kStagePalette.rule));
+            ImGui::PushStyleColor (ImGuiCol_Button, colour (palette.rule));
             ImGui::PushStyleColor (ImGuiCol_ButtonHovered,
-                                   colour (notepad::kStagePalette.shell));
+                                   colour (palette.shell));
         }
         if (labelFont != nullptr)
             ImGui::PushFont (labelFont);
@@ -492,7 +493,7 @@ private:
     {
         ImGui::PushStyleVar (ImGuiStyleVar_ChildRounding, 0.0f);
         ImGui::PushStyleVar (ImGuiStyleVar_WindowPadding, ImVec2 (22.0f, 13.0f));
-        ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (notepad::kStagePalette.shell));
+        ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (palette.shell));
         ImGui::BeginChild ("ribbon", ImVec2 (0.0f, height),
                            ImGuiChildFlags_AlwaysUseWindowPadding,
                            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -636,7 +637,7 @@ private:
 
     void drawEditor (float height)
     {
-        ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (notepad::kStagePalette.shell));
+        ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (palette.shell));
         ImGui::PushStyleVar (ImGuiStyleVar_WindowPadding, ImVec2 (22.0f, 18.0f));
         ImGui::BeginChild ("workspace", ImVec2 (0.0f, height),
                            ImGuiChildFlags_AlwaysUseWindowPadding,
@@ -652,14 +653,14 @@ private:
         {
             ImGui::PushStyleVar (ImGuiStyleVar_ChildRounding, 0.0f);
             ImGui::PushStyleVar (ImGuiStyleVar_WindowPadding, ImVec2 (34.0f, 26.0f));
-            ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (notepad::kStagePalette.stage));
+            ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (palette.stage));
             // A borderless child drops WindowPadding unless asked, which left the
             // lyric running edge to edge with no gutter.
             ImGui::BeginChild ("chart", ImVec2 (editorWidth, available.y),
                                ImGuiChildFlags_AlwaysUseWindowPadding,
                                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-            editor.draw (ImGui::GetFontSize());
+            editor.draw (ImGui::GetFontSize(), palette);
 
             ImGui::EndChild();
             ImGui::PopStyleColor();
@@ -672,7 +673,7 @@ private:
 
     void drawMarkdownEditor (float height)
     {
-        ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (notepad::kStagePalette.shell));
+        ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (palette.shell));
         ImGui::PushStyleVar (ImGuiStyleVar_WindowPadding, ImVec2 (22.0f, 18.0f));
         ImGui::BeginChild ("markdown-workspace", ImVec2 (0.0f, height),
                            ImGuiChildFlags_AlwaysUseWindowPadding,
@@ -684,11 +685,11 @@ private:
 
         if (editorWidth > 0.0f && available.y > 0.0f)
         {
-            ImGui::PushStyleColor (ImGuiCol_FrameBg, colour (notepad::kStagePalette.stage));
+            ImGui::PushStyleColor (ImGuiCol_FrameBg, colour (palette.stage));
             ImGui::PushStyleColor (ImGuiCol_FrameBgHovered,
-                                   colour (notepad::kStagePalette.stage));
+                                   colour (palette.stage));
             ImGui::PushStyleColor (ImGuiCol_FrameBgActive,
-                                   colour (notepad::kStagePalette.stage));
+                                   colour (palette.stage));
             ImGui::PushStyleVar (ImGuiStyleVar_FramePadding, ImVec2 (34.0f, 26.0f));
             if (monoFont != nullptr)
                 ImGui::PushFont (monoFont);
@@ -720,8 +721,16 @@ private:
         ImGui::PopStyleColor();
     }
 
+    notepad::Palette palette = notepad::kStagePalette;
+
     void draw (float width, float height)
     {
+        const bool light = imgui::lightAppearance();
+        const auto& widgets = imgui::consolePalette (light).widgets;
+        const auto rgba = [] (ImU32 value) { return (imgui::opaqueArgb (value) << 8) | 0xffu; };
+        palette = light ? notepad::lightPalette (rgba (widgets.panelFill),
+                            rgba (DuskWidgets::lerpColour (widgets.panelFill, IM_COL32_WHITE, 0.75f)))
+                        : notepad::kStagePalette;
         auto& style = ImGui::GetStyle();
         style.WindowBorderSize = 0.0f;
         style.FrameBorderSize = 0.0f;
@@ -729,23 +738,23 @@ private:
         style.PopupRounding = 5.0f;
         style.ScrollbarRounding = 4.0f;
         style.ItemSpacing = ImVec2 (8.0f, 6.0f);
-        style.Colors[ImGuiCol_Button] = colour (0x2b2c35ff);
-        style.Colors[ImGuiCol_ButtonHovered] = colour (0x393b47ff);
-        style.Colors[ImGuiCol_ButtonActive] = colour (0x4a4c5aff);
-        style.Colors[ImGuiCol_FrameBg] = colour (0x292a33ff);
-        style.Colors[ImGuiCol_FrameBgHovered] = colour (0x32343eff);
-        style.Colors[ImGuiCol_FrameBgActive] = colour (0x373944ff);
-        style.Colors[ImGuiCol_Header] = colour (0x393b47ff);
-        style.Colors[ImGuiCol_HeaderHovered] = colour (0x4a4c5aff);
-        style.Colors[ImGuiCol_PopupBg] = colour (notepad::kStagePalette.shell);
-        style.Colors[ImGuiCol_Border] = colour (notepad::kStagePalette.rule);
-        style.Colors[ImGuiCol_Text] = colour (notepad::kStagePalette.lyric);
-        style.Colors[ImGuiCol_TextDisabled] = colour (notepad::kStagePalette.muted);
+        style.Colors[ImGuiCol_Button] = colour (light ? rgba (widgets.buttonOff) : 0x2b2c35ff);
+        style.Colors[ImGuiCol_ButtonHovered] = colour (light ? rgba (widgets.fieldFill) : 0x393b47ff);
+        style.Colors[ImGuiCol_ButtonActive] = colour (light ? palette.rule : 0x4a4c5aff);
+        style.Colors[ImGuiCol_FrameBg] = colour (light ? rgba (widgets.fieldFill) : 0x292a33ff);
+        style.Colors[ImGuiCol_FrameBgHovered] = colour (light ? palette.stage : 0x32343eff);
+        style.Colors[ImGuiCol_FrameBgActive] = colour (light ? palette.rule : 0x373944ff);
+        style.Colors[ImGuiCol_Header] = colour (light ? rgba (widgets.fieldFill) : 0x393b47ff);
+        style.Colors[ImGuiCol_HeaderHovered] = colour (light ? palette.rule : 0x4a4c5aff);
+        style.Colors[ImGuiCol_PopupBg] = colour (palette.shell);
+        style.Colors[ImGuiCol_Border] = colour (palette.rule);
+        style.Colors[ImGuiCol_Text] = colour (palette.lyric);
+        style.Colors[ImGuiCol_TextDisabled] = colour (palette.muted);
 
         ImGui::SetNextWindowPos (ImVec2 (0.0f, 0.0f));
         ImGui::SetNextWindowSize (ImVec2 (width, height));
         ImGui::PushStyleVar (ImGuiStyleVar_WindowPadding, ImVec2 (0.0f, 0.0f));
-        ImGui::PushStyleColor (ImGuiCol_WindowBg, colour (notepad::kStagePalette.shell));
+        ImGui::PushStyleColor (ImGuiCol_WindowBg, colour (palette.shell));
         ImGui::Begin ("Session Notepad", nullptr,
                       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
                       | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar
@@ -754,7 +763,7 @@ private:
         ImGui::SetCursorPos (ImVec2 (22.0f, 14.0f));
         ImGui::TextUnformatted ("SESSION NOTEPAD");
         ImGui::SetCursorPos (ImVec2 (22.0f, 34.0f));
-        ImGui::PushStyleColor (ImGuiCol_Text, colour (notepad::kStagePalette.muted));
+        ImGui::PushStyleColor (ImGuiCol_Text, colour (palette.muted));
         ImGui::TextUnformatted ("Lyrics and session notes");
         ImGui::PopStyleColor();
 
@@ -786,13 +795,13 @@ private:
         if (bands.status > 0.0f)
         {
             ImGui::SetCursorPos (ImVec2 (0.0f, statusTop));
-            ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (notepad::kStagePalette.shell));
+            ImGui::PushStyleColor (ImGuiCol_ChildBg, colour (palette.shell));
             ImGui::PushStyleVar (ImGuiStyleVar_WindowPadding, ImVec2 (18.0f, statusPadding));
             ImGui::BeginChild ("status", ImVec2 (0.0f, bands.status),
                                ImGuiChildFlags_AlwaysUseWindowPadding,
                                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             ImGui::PushStyleColor (ImGuiCol_Text,
-                                  saveFailed ? colour (0xe48a8aff) : colour (notepad::kStagePalette.muted));
+                                  saveFailed ? colour (light ? 0x651a20ff : 0xe48a8aff) : colour (palette.muted));
             const char* saveState = saveFailed
                                   ? "Save failed, the notes are still unsaved"
                                   : documentDirty && hasSessionFile
@@ -822,7 +831,7 @@ private:
                      + (chordNames.size() == 1 ? " chord" : " chords");
             if (! key.empty())
                 summary += "  |  key of " + key;
-            ImGui::PushStyleColor (ImGuiCol_Text, colour (notepad::kStagePalette.muted));
+            ImGui::PushStyleColor (ImGuiCol_Text, colour (palette.muted));
             const auto summaryWidth = ImGui::CalcTextSize (summary.c_str()).x;
             ImGui::SameLine (std::max (300.0f, width - summaryWidth - 20.0f));
             ImGui::TextUnformatted (summary.c_str());

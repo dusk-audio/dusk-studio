@@ -1,6 +1,5 @@
 #include "NotepadEditor.h"
 #include "NotepadChords.h"
-#include "NotepadTheme.h"
 
 #include <DearImGui/imgui_internal.h>
 
@@ -1022,13 +1021,13 @@ void NotepadEditor::transposeChords (int semitones)
     documentMutated();
 }
 
-void NotepadEditor::render (ImVec2 frameMin, ImVec2 frameMax, float bodySize, bool active) const
+void NotepadEditor::render (ImVec2 frameMin, ImVec2 frameMax, float bodySize, bool active,
+                            const notepad::Palette& theme) const
 {
     auto* const drawList = ImGui::GetWindowDrawList();
     const auto& text = document.documentText();
     const auto target = selection();
 
-    const auto& theme = notepad::kStagePalette;
     const auto textColour = colourOf (theme.lyric);
     const auto mutedColour = colourOf (theme.muted);
     // Links and code spans are demoted furniture: they read through weight and
@@ -1255,7 +1254,7 @@ void NotepadEditor::render (ImVec2 frameMin, ImVec2 frameMax, float bodySize, bo
     drawList->PopClipRect();
 }
 
-void NotepadEditor::draw (float bodySize)
+void NotepadEditor::draw (float bodySize, const notepad::Palette& theme)
 {
     auto& g = *ImGui::GetCurrentContext();
     auto* const host = ImGui::GetCurrentWindow();
@@ -1342,6 +1341,6 @@ void NotepadEditor::draw (float bodySize)
     }
     scrollY = std::clamp (scrollY, 0.0f, std::max (0.0f, layout.contentHeight - size.y));
 
-    render (frameMin, frameMax, bodySize, active);
+    render (frameMin, frameMax, bodySize, active, theme);
 }
 } // namespace duskstudio

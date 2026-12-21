@@ -25,7 +25,7 @@ This manual covers Dusk Studio (Beta). It is written for musicians and engineers
 Dusk Studio includes:
 
 - 24 tracks of audio or MIDI recording, paged on screen to fit the window and addressed by a control surface in three banks of 8.
-- Each channel runs through phase invert, insert, noise gate, HPF, 4-band EQ, LPF, compressor (Opto/FET/VCA), pan, and fader before routing to master, buses, and aux sends.
+- Each channel runs through phase invert, insert, noise gate, HPF, 4-band EQ, LPF, compressor (Opto/FET/VCA/Digital), pan, and fader before routing to master, buses, and aux sends.
 - Four aux return lanes, each with one plugin or hardware insert slot.
 - Four mix buses, each with a 3-band tone EQ, a highpass and a console-style bus compressor.
 - A master bus with tape saturation, a tube program EQ, bus compressor, and mono-sum check.
@@ -111,7 +111,7 @@ Switch to **MIXING** stage. Each strip's `I/O` button gives way to its aux send 
 - Insert slot (one plugin or one hardware insert per channel).
 - HPF / LPF.
 - 4-band EQ.
-- Compressor (Opto / FET / VCA, picked by right-click on the COMP header).
+- Compressor (Opto / FET / VCA / Digital, selected from the dropdown beside **COMP**).
 - Four aux sends (post-fader by default; right-click any send knob to flip pre-fader).
 - Pan and fader.
 - Bus assigns (right-click the fader area).
@@ -191,7 +191,7 @@ In compact mode (window narrower than 1850 px) labels shorten: `TIMELINE` become
 | 3   | HPF                 | High-pass filter, 20–300 Hz. LED green when on.                                                             |
 | 4   | LPF                 | Low-pass filter, 3 kHz–20 kHz.                                                                              |
 | 5   | 4-band EQ           | LF and HF switch between shelf and bell. LM and HM are bell bands. Click the left status light to bypass or engage, click **EQ** to open Multi-Q 2, or right-click the header for the EQ menu. |
-| 6   | Compressor          | Multi-Comp 2's Opto / FET / VCA. Click the header's left status light to bypass or engage, click **COMP** to open Multi-Comp 2's editor, pick the mode from the dropdown at the header's right end, or right-click the header for the COMP menu (reset, open editor, sidechain). |
+| 6   | Compressor          | Multi-Comp 2's Opto / FET / VCA / Digital. Click the header's left status light to bypass or engage, click **COMP** to open Multi-Comp 2's editor, pick the mode from the dropdown at the header's right end, or right-click the header for the COMP menu (reset, open editor, sidechain). |
 | 7   | Aux 1 send          | Post-fader by default; right-click to flip pre-fader.                                                       |
 | 8   | Aux 2 send          |                                                                                                             |
 | 9   | Aux 3 send          |                                                                                                             |
@@ -468,7 +468,9 @@ Open **Settings → Settings...**, then select the **Audio** tab to choose your 
 
 Choose **Dark** or **Light** under **Theme**. Dark uses the graphite background and is the default. Light uses a soft blue-grey background with dark labels and outlines around the buses.
 
-The console menus, track input selector, insert picker, **BUS EQ** and **AUX** sends follow the selected theme. The hardware insert dialog follows it too. The hardware controls inside an aux lane stay dark.
+The **Recent Sessions** and **New Session** screens use your saved theme when Dusk Studio starts. **Keyboard Shortcuts**, the audio and MIDI editors, the virtual keyboard, **SFZ Manager**, alerts, freeze and master export dialogs also follow the theme.
+
+On the console, the theme applies to menus, the track input selector, insert picker, **BUS EQ**, **AUX** sends and hardware insert dialog. The hardware controls inside an aux lane stay dark.
 
 In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console and the transport bar update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
 
@@ -886,11 +888,11 @@ The E-Type and G-Type shapes and console character are calibrated against measur
 
 ![The channel compressor editor in VCA mode.](docs/images/fx-02-comp.png)
 
-The channel compressor is Dusk Audio's Multi-Comp 2 plug-in, compiled into Dusk Studio and running the plug-in's own DSP, so a setting sounds the same here as in the plug-in. A channel strip offers three of its modes, **Opto**, **FET** and **VCA**, one at a time. Settings are remembered per mode: switch from FET back to Opto and your Opto settings are exactly as you left them.
+The channel compressor is Dusk Audio's Multi-Comp 2 plug-in, compiled into Dusk Studio and running the plug-in's own DSP, so a setting sounds the same here as in the plug-in. A channel strip offers four of its modes, **Opto**, **FET**, **VCA** and **Digital**, one at a time. Settings are remembered per mode: switch from FET back to Opto and your Opto settings are exactly as you left them.
 
-The header reads **COMP** beside its status light, and the dropdown at its right end names the mode, **OPTO**, **FET** or **VCA**, including when bypassed. Click it to choose from those three names in a list that fits the longest name and is at least as wide as the dropdown. The list highlights the current mode. Where a compact or narrow header has no room for the name, the dropdown keeps its arrow and opens the same list. Click **COMP** to open the editor and the left status light to bypass or engage the compressor. Right-click anywhere on the header for **Reset comp**, **Open editor...** and **Sidechain**. **Reset comp** returns every compressor setting of the strip, in all three modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
+The header reads **COMP** beside its status light, and the dropdown at its right end names the mode, **OPTO**, **FET**, **VCA** or **DIGITAL**, including when bypassed. Click it to choose from those four names in a list that fits the longest name and is at least as wide as the dropdown. The list highlights the current mode. Where a compact or narrow header has no room for the name, the dropdown keeps its arrow and opens the same list. Click **COMP** to open the editor and the left status light to bypass or engage the compressor. Right-click anywhere on the header for **Reset comp**, **Open editor...** and **Sidechain**. **Reset comp** returns every compressor setting of the strip, in all four modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
 
-**Sidechain.** Click the **SC** badge in the top right corner of a channel or bus compressor's face, click **SIDECHAIN** in the compressor's editor, or right-click the compressor's header and open **Sidechain**. **None** uses the compressor's own input. Choose a track to feed the detector from it. The list shows each track's number and name, such as **6: Drumloop**, or **Track 6** while the track keeps its default name. Choices that would create a loop are unavailable. While a track feeds the sidechain the badge turns red and shows its number, **SC2** for Track 2. The compact header shows the active badge at its right edge. The editor's button turns red too and names the track, such as **SC 6: Drumloop**. With the compressor engaged, **SC Listen** plays what its detector hears. The badge is outlined in white while Listen is on.
+**Sidechain.** Click the **SC** badge on a channel or bus compressor or **SIDECHAIN** in its editor to open the source dropdown. Scroll to see more tracks. If the list opens against a blank background, move the pointer along its top or bottom edge to scroll. Press **Escape** or click outside the list to close it. You can also right-click the compressor's header and open **Sidechain**. **None** uses the compressor's own input. Choose a track to feed the detector from it. The list shows each track's number and name, such as **6: Drumloop**, or **Track 6** while the track keeps its default name. Choices that would create a loop are unavailable. While a track feeds the sidechain the badge turns red and shows its number, **SC2** for Track 2. The compact header shows the active badge at its right edge. The editor's button turns red too and names the track, such as **SC 6: Drumloop**. With the compressor engaged, **SC Listen** plays what its detector hears. The badge is outlined in white while Listen is on.
 
 The sidechain signal is taken after the source track's insert, gate, EQ and compressor, before its fader, pan, mute and solo. You can ride the source fader or mute the source while it continues to drive the detector. A frozen source supplies its printed audio. Delay compensation aligns the sidechain and the destination signal. The session saves the sidechain source and Listen switch and follows a moved source.
 
@@ -899,10 +901,11 @@ Every mode draws on the strip's own colour, as each section of a strip does. Gai
 - **Opto** has **REDUCTION**, **GAIN** and the **COMPRESS** / **LIMIT** switch.
 - **FET** has **INPUT**, **ATTACK**, **RELEASE**, and **OUTPUT** in one row. Click a ratio in the **RATIO** bank below to select it.
 - **VCA** has **THRESH**, **COMPRESSION** and **OUTPUT**.
+- **Digital** has **THRESH**, **RATIO** and **OUTPUT**.
 
 Each of these is one of Multi-Comp 2's own controls: it travels the plug-in's whole range, reads as the plug-in prints it, and a double-click returns it to the plug-in's default. Every knob takes a vertical drag; hold **Shift** while dragging for fine adjustment, and use the scroll wheel for small steps. Moving a knob engages the compressor, and so does switching **LIMIT** on; switching it off does not. A double-click on the mode's main knob, **REDUCTION**, **INPUT** or **THRESH**, returns only that control to its default and leaves the status light alone. Right-click that knob, or the mode's **GAIN** or **OUTPUT** knob, to MIDI Learn it.
 
-**The editor.** **COMP** opens Multi-Comp 2's own editor over a dimmed window, scaled down if the window is too small to hold it. The channel compressor shows the track name centered above the editor and follows a rename while open. The tabs along its top, **OPTO**, **FET BLACK** and **VCA**, pick the mode as the strip's dropdown does. **AUTO MAKEUP** replaces the face's own make-up or output control with an automatic one, and that control dims and stops turning while it is on: it matches the output's level to the input's, measured over about two seconds, by as much as 24 dB either way, and reaches that level within about a second of playback starting. **BYPASS** is the same switch as the status light. On a channel or bus compressor, **SIDECHAIN**, left of **AUTO MAKEUP**, opens the same sidechain list as the face's **SC** badge where you click it, over the editor, which stays open; see **Sidechain** above. The editor opens on the compressor's settings as they stand, **BYPASS** included, whether or not the track has played since they changed. The face holds the mode's controls the strip has no room for as well, among them **MIX**, the sidechain filter (**SC HP** on Opto, **PULL/SC** on VCA) and the meter switches. A tab leaves the status light alone; any other control engages the compressor, as on the strip. Click outside the editor or press **Escape** to close it. The plug-in's settings drawer is not offered: stereo link, drive, the sidechain EQ, true peak, analog noise and the FET's threshold, transient and curve stay at the plug-in's defaults, and a FET threshold carried over from an older session keeps playing with no control of its own.
+**The editor.** **COMP** opens Multi-Comp 2's own editor over a dimmed window, scaled down if the window is too small to hold it. The channel compressor shows the track name centered above the editor and follows a rename while open. The tabs along its top, **OPTO**, **FET BLACK**, **VCA** and **DIGITAL**, pick the mode as the strip's dropdown does. **AUTO MAKEUP** replaces the face's own make-up or output control with an automatic one, and that control dims and stops turning while it is on: it matches the output's level to the input's, measured over about two seconds, by as much as 24 dB either way, and reaches that level within about a second of playback starting. **BYPASS** is the same switch as the status light. On a channel or bus compressor, **SIDECHAIN**, left of **AUTO MAKEUP**, opens the source dropdown beside the button. The editor stays open at full brightness while you choose a track. The editor opens on the compressor's settings as they stand, **BYPASS** included, whether or not the track has played since they changed. The face holds the mode's controls the strip has no room for as well, among them **MIX**, the sidechain filter (**SC HP** on Opto, **PULL/SC** on VCA) and the meter switches. Picking a tab leaves the status light alone. Turning a knob engages the compressor, as on the strip. Click outside the editor or press **Escape** to close it. The plug-in's settings drawer is not offered: stereo link, drive, the sidechain EQ, true peak, analog noise and the FET's threshold, transient and curve stay at the plug-in's defaults, and a FET threshold carried over from an older session keeps playing with no control of its own.
 
 **Oversampling and latency.** The compressor always runs at Multi-Comp 2's own 2× oversampling, whatever **Effect Oversampling** is set to: that is the setting its sound was matched to the plug-in at. A bypassed compressor is not run at all. While any channel's compressor is engaged, every channel carries the compressor's delay, about 73 samples at 44.1 and 48 kHz and 79 at 96 kHz, so the tracks stay lined up whichever of them are compressed. The delay stays until the transport is stopped with every channel's compressor bypassed, so switching one in or out while playing never moves the timing; the first compressor engaged fades in once the delay is in place. Delay compensation covers it, bounces and freezes trim it out, and a take recorded with **PRINT** on is placed without it (see *Print mode* under Recording).
 
@@ -940,6 +943,12 @@ A clean, predictable compressor.
 The VCA has no attack or release control. The VCA face in the editor has a **PULL/SC** switch under its threshold, out by default. Out, the compressor hears lows and mids alike. In, it tilts the sidechain so lows drive the compressor less and mids and highs drive it more, which keeps bass from pumping it.
 
 The row of lamps under the controls shows real-time reduction in dB, regardless of mode.
+
+### Digital
+
+Choose **DIGITAL** for direct control over the compression curve and timing. Set **THRESH** and **RATIO** on the strip, then use **OUTPUT** to match the level. Open **COMP** to adjust **KNEE**, **ATTACK** and **RELEASE**. A wider knee brings in compression more gradually around the threshold. **ADAPTIVE RELEASE** lets the release time respond to the signal.
+
+Digital remembers its own **MIX** setting. **LOOKAHEAD** stays at 0 ms so switching modes keeps the tracks aligned.
 
 ## Aux sends (MIXING stage)
 
@@ -2328,7 +2337,7 @@ Once connected:
 - **Mute / Solo / Arm / Select** buttons mirror and drive the on-screen buttons. LEDs reflect state.
 - **V-pot** rotaries drive pan, sends, the channel EQ, or compressor depending on the **assign mode**. Press **Pan**, **Send** (repeated presses cycle sends 1–4), **EQ**, or the **Track** button (mapped to the compressor in Dusk Studio) to switch. The surface's **Plugin** and **Inst** assign buttons are not mapped.
 - In **EQ** assign mode the encoders act on the *selected* channel: 1 = HPF frequency, 2 = LF gain, 3 = LF frequency, 4 = LM gain, 5 = LM frequency, 6 = HM gain, 7 = HF gain, 8 = HF frequency. Turning an encoder engages the channel's EQ if it was bypassed, as moving the knob does. Turning the HPF encoder up from OFF switches the HPF on and engages the EQ, and turning it back down to OFF switches the HPF off and leaves the EQ engaged. Pushing an encoder resets it to its knob's default without engaging the EQ: the HPF to OFF, switched off; a gain to 0 dB; LF to 200 Hz, LM to 1 kHz, HF to 8 kHz. An HPF that a converted older session holds past its knob's range stays there when turned further out, and steps in from the end of the range when turned back.
-- In **compressor** assign mode the encoders act on the *selected* channel: 1 = threshold, 2 = ratio, 3 = attack, 4 = release, 5 = makeup. Each moves the control the active mode plays for that role across the plug-in's whole range: the threshold is Opto's peak reduction, FET's input or VCA's threshold, and turning it right means less compression in every mode; the ratio is FET's ratio or VCA's compression. Turning an encoder engages the compressor if it was bypassed, as the strip's knobs do. Pushing an encoder returns its control to the plug-in's default without engaging the compressor. Opto has no ratio, attack or release, and VCA no attack or release, so those encoders do nothing in those modes. A continuous control moves a hundredth of its range per detent. The FET ratio is a five-position switch, so its encoder moves one position per turn of the wrist however fast you spin it.
+- In **compressor** assign mode the encoders act on the *selected* channel: 1 = threshold, 2 = ratio, 3 = attack, 4 = release, 5 = makeup. Each moves the control the active mode plays for that role across the plug-in's whole range: the threshold is Opto's peak reduction, FET's input or the threshold in VCA and Digital, and turning it right means less compression in every mode; the ratio is **RATIO** in FET and Digital or **COMPRESSION** in VCA. Turning an encoder engages the compressor if it was bypassed, as the strip's knobs do. Pushing an encoder returns its control to the plug-in's default without engaging the compressor. Opto has no ratio, attack or release, and VCA no attack or release, so those encoders do nothing in those modes. A continuous control moves a hundredth of its range per detent. The FET ratio is a five-position switch, so its encoder moves one position per turn of the wrist however fast you spin it.
 - **Transport buttons** map to Play, Stop, Record, Rewind, Forward, Loop.
 - **Jog wheel** scrubs the playhead.
 - **Touch sense** drives Touch automation: touching a fader on the surface puts it into touch-write mode while you hold it. Grabbing and letting go of the same fader on screen meanwhile does not end it; the pass ends when both have let go.
@@ -2932,7 +2941,7 @@ If the interface saved in your settings is held by another application when Dusk
 - If that lands on a **different** working device or backend, you keep working and see *"Your saved audio setup for … could not be opened … Audio has switched to …"*. Your saved setup is **not** changed — it's tried again on the next launch once you free it.
 - If nothing opens, you get a clear warning. With no device open the playhead and meters won't move, recording is disabled, and plugin and soundfont loading is refused — the channel strips take their sample rate and block size from the running device, so there is nothing to prepare an insert against until one opens. The timeline and the piano roll still show and edit the session, timed at the rate the device last ran at; with none since launch, at the rate the session was saved at (48 kHz for a new one). Files you import are converted to that rate, and a Mackie surface's timecode counts at it.
 
-Either way, free the device in the other app (or run `pactl suspend-sink <sink-name> 1` to release a PipeWire/PulseAudio hold), then pick it again in the **Audio** tab under **Settings → Settings...**. Your saved setup returns automatically next launch once it's free.
+Click **Open Audio Settings** in the warning to go directly to the **Audio** tab. If you chose **Continue**, you can reach the same tab under **Settings → Settings...**. Free the device in the other app (or run `pactl suspend-sink <sink-name> 1` to release a PipeWire/PulseAudio hold), then select it again. Your saved setup returns automatically next launch once it's free.
 
 # Accessibility
 
@@ -3256,7 +3265,7 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 | EQ HF    | Frequency      | 1.5–16 kHz                    | 8 kHz    |
 | EQ HF    | Gain           | ±15 dB                        | 0 dB     |
 | Comp     | Enable         | Off / On                      | Off      |
-| Comp     | Mode           | Opto / FET / VCA              | Opto     |
+| Comp     | Mode           | Opto / FET / VCA / Digital    | Opto     |
 | Comp     | Auto makeup    | Off / On                      | Off      |
 | Comp     | Mix            | 0–100%                        | 100%     |
 | Opto     | Reduction      | 0–100                         | 0        |
@@ -3270,6 +3279,14 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 | VCA      | Threshold      | −55 to 0 dB                   | −27 dB   |
 | VCA      | Compression (RAT) | 1.0:1 to INF               | about 4.2:1 |
 | VCA      | Output (MAK)   | −20 to +20 dB                 | 0 dB     |
+| Digital  | Threshold      | −60 to 0 dB                   | −20 dB   |
+| Digital  | Ratio          | 1:1 to 100:1                  | 4:1      |
+| Digital  | Knee           | 0–20 dB                       | 6 dB     |
+| Digital  | Attack         | 0.01–500 ms                   | 10 ms    |
+| Digital  | Release        | 1–5000 ms                     | 100 ms   |
+| Digital  | Adaptive release | Off / On                    | Off      |
+| Digital  | Mix            | 0–100%                        | 100%     |
+| Digital  | Output         | −24 to +24 dB                 | 0 dB     |
 | Send 1–4 | Level          | OFF, or −59.9 to +6 dB                 | OFF      |
 | Send 1–4 | Pre/Post       | Pre / Post                    | Post     |
 | Pan      | Position       | −1.0 to +1.0                  | 0        |

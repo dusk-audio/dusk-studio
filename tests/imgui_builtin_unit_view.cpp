@@ -57,7 +57,7 @@ public:
         ImVec2 textMax {};   // the far corner of the last glyph drawn
     };
 
-    Frame frame (imgui::DuskPanelView& view, ImVec2 size, bool light = false)
+    Frame frame (imgui::DuskPanelView& view, ImVec2 size)
     {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos (ImVec2 (0.0f, 0.0f));
@@ -68,7 +68,7 @@ public:
 
         dw::Context ctx;
         ctx.dl = ImGui::GetWindowDrawList();
-        ctx.theme = &imgui::consolePalette (light).widgets;
+        ctx.theme = &imgui::consolePalette().widgets;
         ctx.fonts = &fonts;
         ctx.drag = &drag;
         ctx.scale = scale;
@@ -226,45 +226,4 @@ TEST_CASE ("the built-in editor keeps every parameter reachable", "[builtin][img
             }
         }
     }
-}
-
-TEST_CASE ("the built-in editor follows Appearance with light surfaces and dark ink", "[builtin][imgui]")
-{
-    struct RestoreTint
-    {
-        unsigned int tint = imgui::lightTintRgb();
-        ~RestoreTint() { imgui::setLightTintRgb (tint); }
-    } restore;
-    imgui::setLightTintRgb (imgui::kDefaultLightTint);
-
-    builtin::NativeBuiltinSlot slot;
-    std::string error;
-    REQUIRE (slot.loadUnit ("dusk.builtin.utility", 48000.0, 256, error));
-
-    auto view = imgui::makeBuiltinUnitView (slot, "Utility", {});
-    REQUIRE (view->followsAppearance());
-
-    HeadlessPanel panel (1.0f);
-    panel.frame (*view, view->preferredSize(), true);
-
-    const auto& lightWidgets = imgui::consolePalette (true).widgets;
-    const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
-    bool sawPanelFill = false;
-    int maxGlyphLuma = 0;
-    const auto* data = ImGui::GetDrawData();
-    for (int list = 0; list < data->CmdListsCount; ++list)
-        for (const auto& v : data->CmdLists[list]->VtxBuffer)
-        {
-            if (v.col == lightWidgets.panelFill)
-                sawPanelFill = true;
-            if (v.uv.x < white.x || white.x < v.uv.x || v.uv.y < white.y || white.y < v.uv.y)
-            {
-                const int r = static_cast<int> ((v.col >> IM_COL32_R_SHIFT) & 0xff);
-                const int g = static_cast<int> ((v.col >> IM_COL32_G_SHIFT) & 0xff);
-                const int b = static_cast<int> ((v.col >> IM_COL32_B_SHIFT) & 0xff);
-                maxGlyphLuma = std::max (maxGlyphLuma, (r * 299 + g * 587 + b * 114) / 1000);
-            }
-        }
-    CHECK (sawPanelFill);
-    CHECK (maxGlyphLuma < 128);
 }

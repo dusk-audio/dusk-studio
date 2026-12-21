@@ -1,4 +1,5 @@
 #include "PluginScanModal.h"
+#include "ModalColours.h"
 #include "../engine/PluginManager.h"
 #include "../engine/PluginScanMessage.h"
 #include <cstdio>
@@ -15,21 +16,21 @@ PluginScanModal::PluginScanModal (PluginManager& mgr,
 
     titleLabel.setText ("Scanning plugins...", juce::dontSendNotification);
     titleLabel.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::bold)));
-    titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe0e0e0));
+    titleLabel.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffe0e0e0)));
     addAndMakeVisible (titleLabel);
 
     statusLabel.setText ("Starting...", juce::dontSendNotification);
     statusLabel.setFont (juce::Font (juce::FontOptions (12.0f)));
-    statusLabel.setColour (juce::Label::textColourId, juce::Colour (0xffa0a0a0));
+    statusLabel.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::muted, 0xffa0a0a0)));
     statusLabel.setMinimumHorizontalScale (1.0f);   // ellipsise long paths, don't shrink
     addAndMakeVisible (statusLabel);
 
-    progressBar.setColour (juce::ProgressBar::backgroundColourId, juce::Colour (0xff101012));
+    progressBar.setColour (juce::ProgressBar::backgroundColourId, juce::Colour (modalcolours::argb (modalcolours::field, 0xff101012)));
     progressBar.setColour (juce::ProgressBar::foregroundColourId, juce::Colour (0xff5fa8ff));
     addAndMakeVisible (progressBar);
 
-    cancelButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff202024));
-    cancelButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffd0d0d0));
+    cancelButton.setColour (juce::TextButton::buttonColourId, juce::Colour (modalcolours::argb (modalcolours::button, 0xff202024)));
+    cancelButton.setColour (juce::TextButton::textColourOffId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffd0d0d0)));
     cancelButton.onClick = [this] { requestCancel(); };
     addAndMakeVisible (cancelButton);
 
@@ -171,6 +172,6 @@ void PluginScanModal::resized()
 
 void PluginScanModal::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff202024));
+    g.fillAll (juce::Colour (modalcolours::argb (modalcolours::panel, 0xff202024)));
 }
 } // namespace duskstudio
