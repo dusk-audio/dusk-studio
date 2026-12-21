@@ -501,6 +501,10 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
             <Knob x="40" y="40" w="44" h="44" image="Knob.png" frames="2" param="20"/>
             <Slider x="150" y="20" w="32" h="140" image_handle="Knob.png" param="21"/>
             <Slider x="210" y="20" w="32" h="140" image_bg="Knob.png" param="22"/>
+            <OptionMenu x="280" y="40" w="160" h="28" param="23">
+                <OptionItem name="Natural" value="0"/>
+                <OptionItem name="Bright" value="1"/>
+            </OptionMenu>
             </GUI>)")
         || ! dusk::fs::writeStringToFile (bank, R"(<AriaBank name="Conversion">
             <AriaProgram name="Sine" gui="Fixture GUI.xml">
