@@ -110,8 +110,8 @@ TEST_CASE ("SessionSerializer round-trips every stored compressor parameter", "[
     a->mastering().compEnabled.store (true);
     fill (a->mastering().comp, CompStage::Multiband, 3);
 
-    const auto document = saved (*a);
-    CHECK (document["version"].get<int>() == 15);
+    auto document = saved (*a);
+    CHECK (document["version"].get<int>() == 16);
     const auto& track = document["tracks"][0]["comp"];
     checkKeys (track, CompStage::Strip);
     CHECK (track["mode"].get<int>() == 2);
@@ -143,6 +143,16 @@ TEST_CASE ("SessionSerializer round-trips every stored compressor parameter", "[
     CHECK (b->mastering().compEnabled.load());
     checkEqual (a->mastering().comp, b->mastering().comp, CompStage::Multiband);
     checkDefaults (b->track (1).strip.comp, CompStage::Strip);
+
+    // Some format 15 builds already wrote Digital settings.
+    document["version"] = 15;
+    auto migrated = std::make_unique<Session>();
+    load (*migrated, document);
+    CHECK (migrated->track (5).strip.compMode.load() == comp::kDigitalMode);
+    checkEqual (a->track (5).strip.comp, migrated->track (5).strip.comp, CompStage::Strip);
+    const auto resaved = saved (*migrated);
+    CHECK (resaved["version"] == 16);
+    CHECK (resaved["tracks"][5]["comp"] == document["tracks"][5]["comp"]);
 }
 
 TEST_CASE ("SessionSerializer clamps corrupt compressor values on load", "[session][serializer][comp][corruption]")

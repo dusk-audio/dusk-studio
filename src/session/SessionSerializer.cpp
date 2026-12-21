@@ -163,7 +163,7 @@ std::optional<Vst3BindingParameter> migrateLegacyVst3Slot (nlohmann::json& slot)
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 15;
+constexpr int kFormatVersion = 16;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
@@ -922,6 +922,13 @@ bool migrateSession (nlohmann::json& root, int from)
             case 14:
                 // Migrated VST3 bindings can address stable parameter IDs.
                 if (root.is_object()) root["version"] = 15;
+                ++v;
+                break;
+
+            case 15:
+                // Older readers clamp Digital to VCA. Keep any Digital keys already
+                // present and let loadCompParams supply defaults for missing ones.
+                if (root.is_object()) root["version"] = 16;
                 ++v;
                 break;
 
