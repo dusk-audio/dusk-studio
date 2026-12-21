@@ -64,7 +64,9 @@ bool sameProvenance (const TakeProvenance& a, const TakeProvenance& b) noexcept
 {
     return a.capturedAtMs == b.capturedAtMs
         && a.loopPassOrdinal == b.loopPassOrdinal
-        && a.partialPass == b.partialPass;
+        && a.partialPass == b.partialPass
+        && a.printed == b.printed
+        && a.stripSettings == b.stripSettings;
 }
 
 bool sameMidiNote (const MidiNote& a, const MidiNote& b) noexcept
@@ -402,6 +404,7 @@ bool RecordManager::startRecording (double sampleRate, std::int64_t startSample,
     activeCaptureTrackMask.store (0, std::memory_order_relaxed);
     activeMidiCaptureTrackMask.store (0, std::memory_order_relaxed);
     activeStereoCaptureTrackMask.store (0, std::memory_order_relaxed);
+    activePrintCaptureTrackMask.store (0, std::memory_order_relaxed);
 
     const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
 
@@ -411,6 +414,7 @@ bool RecordManager::startRecording (double sampleRate, std::int64_t startSample,
     std::uint32_t captureTrackMask = 0;
     std::uint32_t midiCaptureTrackMask = 0;
     std::uint32_t stereoCaptureTrackMask = 0;
+    std::uint32_t printCaptureTrackMask = 0;
 
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
@@ -521,6 +525,7 @@ bool RecordManager::startRecording (double sampleRate, std::int64_t startSample,
             activeCaptureTrackMask.store (0, std::memory_order_relaxed);
             activeMidiCaptureTrackMask.store (0, std::memory_order_relaxed);
             activeStereoCaptureTrackMask.store (0, std::memory_order_relaxed);
+            activePrintCaptureTrackMask.store (0, std::memory_order_relaxed);
             return false;
         }
 
@@ -534,6 +539,13 @@ bool RecordManager::startRecording (double sampleRate, std::int64_t startSample,
             lastSetupFailures.push_back (t);
             continue;
         }
+        auto& track = session.track (t);
+        if (track.stripSettingsId == 0)
+            track.stripSettingsId = newStripSettingsId();
+        perTrack->printed = track.printEffects.load (std::memory_order_relaxed);
+        perTrack->stripSettings = track.stripSettingsId;
+        if (perTrack->printed)
+            printCaptureTrackMask |= std::uint32_t { 1 } << t;
         writers[(size_t) t] = std::move (perTrack);
         captureTrackMask |= std::uint32_t { 1 } << t;
         if (trackMode == (int) Track::Mode::Stereo)
@@ -552,6 +564,7 @@ bool RecordManager::startRecording (double sampleRate, std::int64_t startSample,
     capturedMidiTrackMask = midiCaptureTrackMask;
     activeMidiCaptureTrackMask.store (midiCaptureTrackMask, std::memory_order_relaxed);
     activeStereoCaptureTrackMask.store (stereoCaptureTrackMask, std::memory_order_relaxed);
+    activePrintCaptureTrackMask.store (printCaptureTrackMask, std::memory_order_relaxed);
     active.store (true, std::memory_order_release);
     return true;
 }
@@ -763,6 +776,7 @@ void RecordManager::stopRecording (std::int64_t endSample)
     activeCaptureTrackMask.store (0, std::memory_order_release);
     activeMidiCaptureTrackMask.store (0, std::memory_order_release);
     activeStereoCaptureTrackMask.store (0, std::memory_order_release);
+    activePrintCaptureTrackMask.store (0, std::memory_order_release);
 
     // Every audio-thread call bumps audioInFlight before it touches a writer or
     // a MIDI capture, so once it reads zero none of them is in use.
@@ -1345,7 +1359,8 @@ void RecordManager::stopRecording (std::int64_t endSample)
                 passTake.numChannels = slot->numChannels;
                 passTake.provenance = {
                     gestureCapturedAtMs, pass.passOrdinal,
-                    ! pass.endsPass || pass.lengthInSamples < captureLength
+                    ! pass.endsPass || pass.lengthInSamples < captureLength,
+                    slot->printed, slot->stripSettings
                 };
                 passTakes.push_back (std::move (passTake));
             }
@@ -1358,6 +1373,8 @@ void RecordManager::stopRecording (std::int64_t endSample)
             take.lengthInSamples = frames - trim;
             take.sourceOffset = trim;
             take.numChannels = slot->numChannels;
+            take.provenance.printed = slot->printed;
+            take.provenance.stripSettings = slot->stripSettings;
             passTakes.push_back (std::move (take));
         }
 

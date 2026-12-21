@@ -38,7 +38,7 @@ juce::Colour colourFor (int k, int salt)
 
 TakeProvenance provenanceFor (int k)
 {
-    return { 1000 + k, k + 1, odd (k) };
+    return { 1000 + k, k + 1, odd (k), ! odd (k), (StripSettingsId) (5000 + k) };
 }
 
 // Moves every field a save writes off its default, to a value that differs
@@ -107,6 +107,7 @@ void fillTrack (Track& t, int k)
     s.faderGroupId = k % 5;
     t.inputMonitor = odd (k);
     t.printEffects = ! odd (k);
+    t.stripSettingsId = (StripSettingsId) (7000 + k);
     t.inputSource = odd (k) ? k : kInputFollowsTrack;
     t.inputSourceR = odd (k) ? kInputFollowsTrack : 30 + k;
     t.midiInputIndex = k;

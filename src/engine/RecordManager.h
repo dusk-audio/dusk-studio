@@ -124,6 +124,11 @@ public:
     {
         return activeStereoCaptureTrackMask.load (std::memory_order_acquire);
     }
+    // The audio tracks whose PRINT was on when the recording started.
+    std::uint32_t getActivePrintCaptureTrackMask() const noexcept
+    {
+        return activePrintCaptureTrackMask.load (std::memory_order_acquire);
+    }
 
     // Message thread. Closes writers, finalizes WAV, adds each pass as a take
     // on its track and places the newest on the timeline. Waits for any
@@ -332,6 +337,8 @@ private:
         juce::File file;
         std::int64_t framesWritten = 0;
         int numChannels = 1;
+        bool printed = false;
+        StripSettingsId stripSettings = 0;
         std::atomic<std::uint64_t> writeFailures { 0 };
         std::array<PassDescriptor, kMaxLoopPassesPerGesture> loopPasses {};
         int loopPassCount = 0;
@@ -391,6 +398,7 @@ private:
     std::atomic<std::uint32_t> activeCaptureTrackMask { 0 };
     std::atomic<std::uint32_t> activeMidiCaptureTrackMask { 0 };
     std::atomic<std::uint32_t> activeStereoCaptureTrackMask { 0 };
+    std::atomic<std::uint32_t> activePrintCaptureTrackMask { 0 };
 
     // Audio thread bumps BEFORE inspecting active / writer / midiCapture
     // and decrements on exit. stopRecording clears active then waits here

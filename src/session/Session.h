@@ -508,11 +508,24 @@ struct ChannelStripParams
     static constexpr float kBandQMin = 0.4f, kBandQMax = 4.0f;
 };
 
+// Names one set of channel settings: phase, insert, gate, EQ and compressor.
+// 0 = unknown.
+using StripSettingsId = std::uint64_t;
+
+// An id not used before in this session or any other, so a region pasted from
+// another session never matches a strip here. Message thread only.
+StripSettingsId newStripSettingsId();
+
 struct TakeProvenance
 {
     std::int64_t capturedAtMs = 0;
     int loopPassOrdinal = 0;
     bool partialPass = false;
+    // Recorded with PRINT: the audio holds the channel's insert, gate, EQ and
+    // compressor.
+    bool printed = false;
+    // The settings on the strip while it was recorded, printed or not.
+    StripSettingsId stripSettings = 0;
 };
 
 static_assert (std::is_trivially_copyable<TakeProvenance>::value,
@@ -1183,6 +1196,9 @@ struct Track
     // Recorded WAV captures post-EQ/post-comp signal. Off so the user
     // can re-EQ/re-comp at mix time.
     std::atomic<bool> printEffects { false };
+    // Names the settings on the strip, given the first time a recording needs
+    // it. Turning a knob keeps it. Message thread only.
+    StripSettingsId stripSettingsId = 0;
     // -2 = follow track index (default); -1 = no input; 0..N = device input.
     std::atomic<int>  inputSource { -2 };
     // R of stereo. -2 = inputSource + 1 (paired adjacent).

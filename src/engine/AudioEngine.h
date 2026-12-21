@@ -1861,7 +1861,7 @@ private:
     bool         lastBlockWasLoopRecording = false;
 
     // How each armed track records the take in progress: its input, or its
-    // strip's output (PRINT), fixed at the first block it captures, and that
+    // strip's output (PRINT), as the recorder has it at Record, and that
     // output's delay. A printed track writes each input sample once the strip
     // has delayed it, on what captureSchedule says the take kept of the input,
     // so it lands where its input would. Audio thread; record() resets them

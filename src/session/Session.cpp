@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 
@@ -106,6 +107,7 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (dst.recordArmed, src.recordArmed);
     f.atomic (dst.inputMonitor, src.inputMonitor);
     f.atomic (dst.printEffects, src.printEffects);
+    f.value (dst.stripSettingsId, src.stripSettingsId);
     f.atomic (dst.inputSource, src.inputSource);
     f.atomic (dst.inputSourceR, src.inputSourceR);
     f.atomic (dst.midiInputIndex, src.midiInputIndex);
@@ -228,6 +230,16 @@ struct Land
     }
 };
 } // namespace
+
+StripSettingsId newStripSettingsId()
+{
+    // 63 bits, because the session file reads ids back as signed numbers.
+    std::random_device random;
+    StripSettingsId id = 0;
+    while (id == 0)
+        id = ((StripSettingsId) (random() & 0x7fffffffu) << 32) | random();
+    return id;
+}
 
 bool Track::hasDefaultName (int slot) const
 {

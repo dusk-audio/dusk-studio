@@ -178,8 +178,9 @@ canonical source.
 - **MIDI bindings.** Controller presets can select a source bank with CC 0,
   restrict a mapping to a MIDI input and adjust the response curve. The
   TASCAM DP-24 preset maps fader and pan for 24 tracks and the stereo master fader.
-- **Session format 17.** Saves and autosaves protect banked MIDI bindings
-  and Digital compressor settings from older readers. Sessions store
+- **Session format 18.** Saves and autosaves protect the mark on takes
+  recorded with PRINT, banked MIDI bindings and Digital compressor settings
+  from older readers. Sessions store
   Multi-Comp 2's settings for every compressor, the mastering multiband's
   band settings included, which were
   lost when a session was reopened before, along with the channel EQ's

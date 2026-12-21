@@ -906,6 +906,7 @@ struct CloneTrackAction::Impl
     bool  recordArmed = false;
     bool  inputMonitor = false;
     bool  printEffects = false;
+    StripSettingsId stripSettingsId = 0;
     int   inputSource = -2, inputSourceR = -2;
     int   midiInputIndex = -1, midiChannel = 0;
     std::string midiInputIdentifier;
@@ -1104,6 +1105,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.recordArmed    = t.recordArmed.load    (std::memory_order_relaxed);
     s.inputMonitor   = t.inputMonitor.load   (std::memory_order_relaxed);
     s.printEffects   = t.printEffects.load   (std::memory_order_relaxed);
+    s.stripSettingsId = t.stripSettingsId;
     s.inputSource    = t.inputSource.load    (std::memory_order_relaxed);
     s.inputSourceR   = t.inputSourceR.load   (std::memory_order_relaxed);
     s.midiInputIndex = t.midiInputIndex.load (std::memory_order_relaxed);
@@ -1353,6 +1355,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     t.recordArmed.store    (s.recordArmed,    std::memory_order_relaxed);
     t.inputMonitor.store   (s.inputMonitor,   std::memory_order_relaxed);
     t.printEffects.store   (s.printEffects,   std::memory_order_relaxed);
+    t.stripSettingsId      = s.stripSettingsId;
     t.inputSource.store    (s.inputSource,    std::memory_order_relaxed);
     t.inputSourceR.store   (s.inputSourceR,   std::memory_order_relaxed);
     t.midiInputIndex.store (s.midiInputIndex, std::memory_order_relaxed);

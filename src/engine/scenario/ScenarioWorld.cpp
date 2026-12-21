@@ -139,6 +139,7 @@ std::vector<std::string> ScenarioWorld::reset()
         track.recordArmed.store (false, std::memory_order_relaxed);
         track.inputMonitor.store (false, std::memory_order_relaxed);
         track.inputSource.store (-2, std::memory_order_relaxed);
+        track.stripSettingsId = 0;
         track.frozen.store (false, std::memory_order_relaxed);
         track.name = std::to_string (t + 1);
         strip.faderDb.store (0.0f, std::memory_order_relaxed);

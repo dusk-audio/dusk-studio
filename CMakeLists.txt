@@ -1059,6 +1059,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/pipeline_selftest.cpp
     src/engine/scenario/cases/print_alignment.cpp
     src/engine/scenario/cases/print_freeze.cpp
+    src/engine/scenario/cases/print_playback.cpp
     src/engine/scenario/cases/realtime_restore.cpp
     src/engine/scenario/cases/region_editing.cpp
     src/engine/scenario/cases/scan_cancel_au.cpp

@@ -7573,6 +7573,8 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         ? recordManager.getActiveMidiCaptureTrackMask() : std::uint32_t { 0 };
     const auto stereoCaptureTrackMask = recordManagerActive
         ? recordManager.getActiveStereoCaptureTrackMask() : std::uint32_t { 0 };
+    const auto printCaptureTrackMask = recordManagerActive
+        ? recordManager.getActivePrintCaptureTrackMask() : std::uint32_t { 0 };
     if (loopRecordingActive && lastBlockWasLoopRecording
         && blockStartSamples != lastBlockEndSample)
     {
@@ -8667,14 +8669,14 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         // Tell the strip whether the recorder is going to ask for the
         // post-effects buffer this block - if so, the strip MUST run its
         // DSP even when it's not passing to master. Otherwise we let it
-        // skip the heavy pass to save CPU on silent tracks. PRINT is read
-        // once, at the track's first block of the take, so the take never
-        // switches between its input and the strip's delayed output.
+        // skip the heavy pass to save CPU on silent tracks. The recorder
+        // reads PRINT once, when the take starts, so the take never switches
+        // between its input and the strip's delayed output.
         auto& print = printCaptures[(size_t) t];
         if (isRecording && armed && deviceInput != nullptr && ! print.latched)
         {
             print.latched = true;
-            print.print = session.track (t).printEffects.load (std::memory_order_relaxed);
+            print.print = (printCaptureTrackMask & trackBit) != 0;
             print.from = captureClock;
             anyPrintCapture = anyPrintCapture || print.print;
         }

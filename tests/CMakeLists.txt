@@ -294,6 +294,7 @@ add_executable(dusk-studio-tests
     record_midi_overdub_diff.cpp
     record_midi_take_files.cpp
     record_offset_placement.cpp
+    record_print_provenance.cpp
     record_stop_waits_for_audio.cpp
     playback_loop_read.cpp
     playback_read_capture.cpp

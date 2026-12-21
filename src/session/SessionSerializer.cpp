@@ -163,13 +163,15 @@ std::optional<Vst3BindingParameter> migrateLegacyVst3Slot (nlohmann::json& slot)
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 17;
+constexpr int kFormatVersion = 18;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
     return provenance.capturedAtMs > 0
         || provenance.loopPassOrdinal > 0
-        || provenance.partialPass;
+        || provenance.partialPass
+        || provenance.printed
+        || provenance.stripSettings != 0;
 }
 
 inline void addTakeProvenance (JObj& parent, const TakeProvenance& provenance)
@@ -183,7 +185,16 @@ inline void addTakeProvenance (JObj& parent, const TakeProvenance& provenance)
         value["loop_pass"] = provenance.loopPassOrdinal;
     if (provenance.partialPass)
         value["partial"] = true;
+    if (provenance.printed)
+        value["printed"] = true;
+    if (provenance.stripSettings != 0)
+        value["strip_settings"] = provenance.stripSettings;
     parent["take_provenance"] = std::move (value);
+}
+
+inline std::uint64_t parseId (const nlohmann::json& parent, const char* key) noexcept
+{
+    return (std::uint64_t) std::max ((std::int64_t) 0, json::getInt64 (parent, key, 0));
 }
 
 inline TakeProvenance parseTakeProvenance (const nlohmann::json& parent) noexcept
@@ -195,12 +206,9 @@ inline TakeProvenance parseTakeProvenance (const nlohmann::json& parent) noexcep
     provenance.loopPassOrdinal = std::max (
         0, json::getInt (value, "loop_pass", 0));
     provenance.partialPass = json::getBool (value, "partial", false);
+    provenance.printed = json::getBool (value, "printed", false);
+    provenance.stripSettings = parseId (value, "strip_settings");
     return provenance;
-}
-
-inline TakeId parseTakeId (const nlohmann::json& parent, const char* key) noexcept
-{
-    return (TakeId) std::max ((std::int64_t) 0, json::getInt64 (parent, key, 0));
 }
 
 // Tape settings used to live in the master's plugin-state blob: base64 of
@@ -939,6 +947,13 @@ bool migrateSession (nlohmann::json& root, int from)
                 ++v;
                 break;
 
+            case 17:
+                // Earlier readers drop the mark on a take recorded with PRINT.
+                // Older files carry none, so their takes load unmarked.
+                if (root.is_object()) root["version"] = 18;
+                ++v;
+                break;
+
             default:
                 std::fprintf (stderr,
                               "[Dusk Studio/SessionSerializer] no migrator from v%d to v%d\n",
@@ -1185,6 +1200,8 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     obj["fader_group"]    = t.strip.faderGroupId.load();
     obj["input_monitor"]  = t.inputMonitor.load();
     obj["print_effects"]  = t.printEffects.load();
+    if (t.stripSettingsId != 0)
+        obj["strip_settings_id"] = t.stripSettingsId;
     obj["input_source"]   = t.inputSource.load();
     obj["input_source_r"] = t.inputSourceR.load();
     // midi_input_idx is the legacy raw-int form (kept for back-compat
@@ -1773,6 +1790,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     setInt   (t.strip.faderGroupId, "fader_group");
     setBool  (t.inputMonitor,       "input_monitor");
     setBool  (t.printEffects,       "print_effects");
+    t.stripSettingsId = parseId (v, "strip_settings_id");
     setInt   (t.inputSource,        "input_source");
     setInt   (t.inputSourceR,       "input_source_r");
     // MIDI input: the stable identifier is the source of truth when present;
@@ -2135,7 +2153,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
             r.muted           = json::getBool (rv, "muted", false);
             r.locked          = json::getBool (rv, "locked", false);
             r.provenance      = parseTakeProvenance (rv);
-            r.takeId          = parseTakeId (rv, "take_id");
+            r.takeId          = parseId (rv, "take_id");
             if (const auto& reversed = json::child (rv, "reversed_from"); ! reversed.empty())
             {
                 // A reverse's source is not audio the region plays, so it is not
@@ -2146,7 +2164,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
                 from.file            = resolvePortablePath (json::getString (reversed, "file"), sessionDir, notPlayed);
                 from.sourceOffset    = std::max ((std::int64_t) 0, (std::int64_t) json::getInt64 (reversed, "source_offset", 0));
                 from.lengthInSamples = std::max ((std::int64_t) 0, (std::int64_t) json::getInt64 (reversed, "length", 0));
-                from.takeId          = parseTakeId (reversed, "take_id");
+                from.takeId          = parseId (reversed, "take_id");
                 r.reversedFrom = std::move (from);
             }
 
@@ -2161,7 +2179,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     {
         if (! tv.is_object()) continue;
         AudioTake take;
-        take.id              = parseTakeId (tv, "id");
+        take.id              = parseId (tv, "id");
         take.name            = json::getString (tv, "name");
         take.file            = resolvePortablePath (json::getString (tv, "file"),
                                                     sessionDir, missingFiles);
