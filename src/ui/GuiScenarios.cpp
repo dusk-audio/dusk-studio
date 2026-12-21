@@ -2979,6 +2979,51 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         }
         return {};
     }
+    CompDrawing stripCompDrawing (int track) const override
+    {
+        CompDrawing result;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = openPanel ("console");
+        const auto* data = window ? window->drawDataForScenario() : nullptr;
+        if (! data) return result;
+        const auto prefix = "track." + std::to_string (track) + ".";
+        const auto face = window->controlRectForScenario (prefix + "comp");
+        const auto gr = window->controlRectForScenario (prefix + "gr");
+        const auto editor = window->controlRectForScenario (prefix + "comp.editor");
+        const auto mode = window->controlRectForScenario (prefix + "comp.mode");
+        if (! face || ! gr || ! editor || ! mode) return result;
+        const auto key = window->controlRectForScenario (prefix + "comp.key");
+        result.headerFits = editor->z <= mode->x + 1 && mode->z <= (key ? key->x : face->z) + 1
+                         && mode->w <= gr->y + 1;
+        if (const auto row = window->controlRectForScenario (prefix + "comp.mode.DIGITAL"))
+            result.choiceFits = row->z - row->x >= mode->z - mode->x - 1;
+
+        const auto& palette = imgui::consolePalette();
+        float left = face->z, right = face->x, top = face->w, bottom = face->y;
+        for (int i = 0; i < data->CmdListsCount; ++i)
+            for (const auto& vertex : data->CmdLists[i]->VtxBuffer)
+            {
+                const auto p = vertex.pos;
+                if (p.x < face->x - 1 || p.x > face->z + 1 || p.y < face->y - 1 || p.y > face->w + 1) continue;
+                if (vertex.col == palette.moduleRim)
+                {
+                    left = std::min (left, p.x);
+                    right = std::max (right, p.x);
+                    top = std::min (top, p.y);
+                    bottom = std::max (bottom, p.y);
+                }
+                if (p.x < gr->x || p.x > gr->z || p.y < gr->y || p.y > gr->w) continue;
+                const float reach = gr->z - p.x;
+                if (vertex.col == palette.widgets.meterLow) result.green = std::max (result.green, reach);
+                if (vertex.col == palette.widgets.meterMid) result.yellow = std::max (result.yellow, reach);
+                if (vertex.col == palette.widgets.meterHigh) result.red = std::max (result.red, reach);
+            }
+        result.framed = right - left >= face->z - face->x - 3 && bottom - top >= face->w - face->y - 3;
+       #else
+        (void) track;
+       #endif
+        return result;
+    }
     static std::string drawnCompControl (StripKind kind, int index, const std::string& control)
     {
         std::string prefix;

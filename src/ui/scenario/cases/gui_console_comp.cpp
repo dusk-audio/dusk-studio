@@ -185,14 +185,19 @@ std::optional<ScenarioResult> runNativeConsoleComp (GuiHost& host, ScenarioConte
     if (! host.modalStackEmpty() || host.startupDialogOpen())
         return ScenarioResult::skip ("requires a window with no modal");
 
-    auto& strip = ctx.session().track (0).strip;
+    auto& track = ctx.session().track (0);
+    auto& strip = track.strip;
     keepChannelComp (ctx, strip);
     strip.compMode.store (comp::kOptoMode);
     strip.compEnabled.store (false);
     strip.comp.set (CompParamId::OptoLimit, 0.0f);
-    ctx.cleanup ([&host, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    const bool timeline = host.setTimelineShown (false);
+    const bool compact = host.setStripCompact (0, false);
+    ctx.cleanup ([&host, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip(), timeline, compact]
     {
         drainModals (host);
+        host.setStripCompact (0, compact);
+        host.setTimelineShown (timeline);
         host.restoreTrackFocus (tapeTrack, focused);
     });
 
@@ -214,7 +219,7 @@ std::optional<ScenarioResult> runNativeConsoleComp (GuiHost& host, ScenarioConte
     steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.contextMenuNative(), "the COMP menu was not drawn natively");
-        ctx.expect (! menuHas (host, "FET"), "the COMP menu lists the modes");
+        ctx.expect (! menuHas (host, "FET") && ! menuHas (host, "DIGITAL"), "the COMP menu lists the modes");
         ctx.expect (host.contextMenuKey ("escape"), "the COMP menu took no Escape");
     }, [&host] { return menuHas (host, "Reset comp"); }, "a right-click on the COMP header opened no COMP menu" });
 
@@ -243,20 +248,88 @@ std::optional<ScenarioResult> runNativeConsoleComp (GuiHost& host, ScenarioConte
     steps->push_back ({ 0, [] {}, [&strip] { return ! strip.compEnabled.load (std::memory_order_relaxed); },
                         "a click on the COMP light did not take the compressor out" });
 
-    steps->push_back ({ 150, [&host, &ctx]
+    steps->push_back ({ 150, [&host, &ctx, &strip]
     {
+        strip.compModePicked.store (false);
         ctx.expect (host.panelClick ("console", "track.0.comp.mode"), "the mode dropdown did not reopen");
     } });
     steps->push_back ({ 0, [&host, &ctx]
     {
+        ctx.expect (host.stripCompDrawing (0).choiceFits, "the Digital row is narrower than the mode control");
         ctx.expect (host.panelClick ("console", "track.0.comp.mode.DIGITAL"), "could not select Digital");
     }, [&host] { return ! host.consoleControlPoint ("track.0.comp.mode.DIGITAL").empty(); },
        "the mode dropdown has no DIGITAL item" });
-    steps->push_back ({ 0, [&strip, &ctx]
+    steps->push_back ({ 0, [&host, &strip, &ctx]
     {
-        ctx.expect (comp::compModeOf (strip) == comp::kDigitalMode && ! strip.compEnabled.load(),
+        ctx.expect (comp::compModeOf (strip) == comp::kDigitalMode && strip.compModePicked.load(),
+                    "the dropdown did not mark Digital as picked");
+        ctx.expect (! strip.compEnabled.load(),
                     "selecting Digital must leave the compressor bypassed");
-    }, [&host] { return host.stripCompLabel (0) == "DIGITAL"; }, "the strip did not show Digital" });
+        const auto face = host.stripCompDrawing (0);
+        ctx.expect (face.headerFits && face.framed, "the Digital header overlaps or its rim is incomplete");
+    }, [&host]
+    {
+        return host.stripCompLabel (0) == "DIGITAL" && host.consoleControlValue ("track.0.comp.mode") == "DIGITAL"
+            && ! host.consoleControlPoint ("track.0.comp.digitalThreshold").empty();
+    }, "the strip did not draw and expose Digital" });
+
+    const auto checkKnob = [&] (const std::string& name, const std::string& tip)
+    {
+        const auto id = "track.0.comp." + name;
+        steps->push_back ({ 0, [&host, &ctx, id]
+        {
+            const auto point = host.consoleControlPoint (id);
+            const auto meter = host.consoleControlPoint ("track.0.gr");
+            ctx.expect (point.size() >= 2 && meter.size() >= 2 && point[1] < meter[1], id + " is missing or below the meter");
+            ctx.expect (! host.consoleControlValue (id).empty(), id + " has no accessible value");
+            ctx.expect (host.hoverConsoleControl (id), "could not hover " + id);
+        } });
+        steps->push_back ({ 0, [] {}, [&host, tip] { return host.consoleTooltip().rfind (tip, 0) == 0; },
+                            id + " did not show its tooltip" });
+    };
+    checkKnob ("digitalThreshold", "Digital compressor threshold.");
+    checkKnob ("digitalRatio", "Compression ratio, ");
+    checkKnob ("digitalOutput", "Output gain (dB)");
+
+    steps->push_back ({ 0, [&host, &ctx, &track]
+    {
+        host.hoverConsoleControl ("track.0.meter");
+        // Hold the input and reduction steady across the console's meter polls.
+        auto& engine = ctx.engine();
+        if (! engine.isProcessingSuspended())
+        {
+            engine.suspendProcessing();
+            ctx.cleanup ([&engine] { engine.resumeProcessing(); });
+        }
+        ctx.keep (track.meterInputDb);
+        ctx.keep (track.meterGrDb);
+        track.meterInputDb.store (-6.0f);
+        track.strip.compEnabled.store (true);
+    } });
+    auto threeDb = std::make_shared<float> (0.0f);
+    for (const int reduction : { 3, 6, 10, 20 })
+    {
+        steps->push_back ({ 0, [&track, reduction] { track.meterGrDb.store (-static_cast<float> (reduction)); } });
+        steps->push_back ({ 0, [] {}, [&host, reduction, threeDb]
+        {
+            const auto face = host.stripCompDrawing (0);
+            if (reduction == 3) *threeDb = face.green;
+            return face.green > (reduction == 3 ? 0.0f : *threeDb)
+                && (reduction >= 10 ? face.yellow > face.green : face.yellow <= 0)
+                && (reduction >= 20 ? face.red > face.yellow : face.red <= 0);
+        }, "wrong Digital lamps at " + std::to_string (reduction) + " dB reduction" });
+    }
+    steps->push_back ({ 0, [&strip] { strip.compEnabled.store (false); } });
+    steps->push_back ({ 0, [&host] { host.setStripCompact (0, true); }, [&host]
+    {
+        const auto face = host.stripCompDrawing (0);
+        return face.framed && face.green <= 0 && face.yellow <= 0 && face.red <= 0;
+    }, "the bypassed Digital face kept its lamps lit" });
+    steps->push_back ({ 0, [&host] { host.setStripCompact (0, false); }, [&host]
+    {
+        const auto face = host.stripCompDrawing (0);
+        return face.framed && face.headerFits && host.consoleControlPoint ("track.0.comp.digitalThreshold").empty();
+    }, "the compact Digital face did not draw its header and rim" });
 
     if (directory) addFaceCaptures (host, ctx, *steps, *directory);
 

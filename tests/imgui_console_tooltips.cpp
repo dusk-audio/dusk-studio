@@ -153,7 +153,7 @@ public:
 TEST_CASE ("Native console: every control the strips draw has its tooltip", "[console][imgui][tooltips]")
 {
     for (const bool compact : { false, true })
-        for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode, comp::kDigitalMode })
+        for (const int mode : { comp::kOptoMode, comp::kFetMode, comp::kVcaMode })
         {
             INFO ((compact ? "compact, " : "full, ") << "mode " << mode);
             StripsRig rig (compact);

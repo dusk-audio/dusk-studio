@@ -634,6 +634,13 @@ public:
     virtual std::string consoleTooltip() const = 0;
     // The COMP header's label on a channel strip, as the strip shows it.
     virtual std::string stripCompLabel (int track) const = 0;
+    struct CompDrawing
+    {
+        bool framed = false, headerFits = false, choiceFits = false;
+        // Distance from the right edge of the meter to the leftmost lit lamp.
+        float green = 0, yellow = 0, red = 0;
+    };
+    virtual CompDrawing stripCompDrawing (int track) const = 0;
     // A compressor control on the face of a channel strip, a bus or the master,
     // worked through the window as the mouse works it: "handle", the threshold
     // handle on the gain-reduction meter, or the parameter symbol of a knob or of
