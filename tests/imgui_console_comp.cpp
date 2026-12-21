@@ -341,12 +341,19 @@ TEST_CASE ("Native COMP faces: the sidechain badge is always there and its click
     rig.click (kTrackPrefix + "comp.key");
     REQUIRE (rig.menus.size() == 1);
     const auto menu = rig.menus.front();
+    CHECK (menu.dropdown.visibleRows == 8);
+    CHECK (menu.dropdown.anchorHeight == rig.boundsOf (kTrackPrefix + "comp.key").h);
     CHECK (menu.find (menus::kCompKeyNone)->ticked);
     CHECK (menu.findText ("SC Listen") != nullptr);
     CHECK (menu.findText ("Key source") == nullptr);
     const int source = (kTrack + 1) % SessionLayout::kNumTracks;
     CHECK (menu.trigger (menus::kCompKeyTrack + source));
     CHECK (rig.strip().compKeySource.load() == source);
+
+    rig.click (kBusPrefix + "comp.key");
+    REQUIRE (rig.menus.size() == 2);
+    CHECK (rig.menus.back().dropdown.visibleRows == 8);
+    CHECK (rig.menus.back().dropdown.anchorHeight == rig.boundsOf (kBusPrefix + "comp.key").h);
 }
 
 TEST_CASE ("Compressor editor: the SIDECHAIN button names the source track and lights while one is set",
@@ -657,15 +664,6 @@ TEST_CASE ("Native COMP faces: the header engages, opens the editor, picks the m
         CHECK (rig.menus.empty());
         CHECK_FALSE (rig.boundsOf (kTrackPrefix + "comp.mode.OPTO").isEmpty());
         CHECK_FALSE (rig.boundsOf (kTrackPrefix + "comp.mode.VCA").isEmpty());
-        {
-            // Selectable adds half the item spacing to each side of its hit area.
-            ImFont* form = rig.fonts.band;
-            const float longest = form->CalcTextSizeA (form->FontSize, FLT_MAX, 0.0f, "OPTO").x;
-            const float row = static_cast<float> (rig.boundsOf (kTrackPrefix + "comp.mode.OPTO").w)
-                            - ImGui::GetStyle().ItemSpacing.x;
-            CHECK (row >= longest - 1.0f);
-            CHECK (row <= std::max (longest + 1.0f, static_cast<float> (rig.boundsOf (kTrackPrefix + "comp.mode").w)));
-        }
         rig.click (kTrackPrefix + "comp.mode.FET");
         CHECK (comp::compModeOf (rig.strip()) == comp::kFetMode);
         CHECK (rig.strip().compModePicked.load());

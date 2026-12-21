@@ -452,9 +452,9 @@ dusk::MenuModel ConsoleAccessibility::trackMenu (int track, const std::string& n
     if (name == "eq.hpf") return learn (MidiBindingTarget::TrackHpfFreq);
     if (name == "comp" || name == "comp.key") return menus::channelCompMenu (session, controller, strips, track);
     if (name == "comp.mode") return menus::compModeMenu (session, controller, track);
-    if (name == "comp.peakReduction" || name == "comp.fetInput" || name == "comp.vcaThreshold")
+    if (name == "comp.peakReduction" || name == "comp.fetInput" || name == "comp.vcaThreshold" || name == "comp.digitalThreshold")
         return learn (MidiBindingTarget::TrackCompThresh);
-    if (name == "comp.optoGain" || name == "comp.fetOutput" || name == "comp.vcaOutput")
+    if (name == "comp.optoGain" || name == "comp.fetOutput" || name == "comp.vcaOutput" || name == "comp.digitalOutput")
         return learn (MidiBindingTarget::TrackCompMakeup);
     if (name.rfind ("aux.send", 0) == 0)
     {

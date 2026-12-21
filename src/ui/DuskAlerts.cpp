@@ -346,6 +346,10 @@ void present (juce::Component& parent, EmbeddedModal& modal, al::Spec spec, Answ
                 /*dismissOnClickOutside*/ cancel >= 0, /*dismissOnEscape*/ cancel >= 0,
                 dimAlpha, /*hidePluginEditors*/ true, /*useOverlay*/ true, forwardShortcuts);
     shown->present (forwardShortcuts);
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (shown->drawnNatively())
+        modal.themeBackdrop();
+   #endif
 }
 
 void presentInfo (juce::Component& parent, std::string title, std::string message,

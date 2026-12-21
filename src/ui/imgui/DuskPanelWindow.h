@@ -297,9 +297,9 @@ public:
 
     // While this window is open and shown it covers every other panel, as an open menu
     // does: each draws `dim` over itself and takes no press or wheel, and a press on one
-    // reports `dismissed` here, as a press outside this panel would. 0, the default,
-    // covers nothing. Windows that cover do not cover each other. See PanelCover.
-    void setCoversPanels (float dim);
+    // reports `dismissed` here. A dropdown uses zero for a transparent cover.
+    // No value stops covering. Windows that cover do not cover each other. See PanelCover.
+    void setCoversPanels (std::optional<float> dim);
 
     bool open (std::uintptr_t nativeParent, Geometry geometry);
 

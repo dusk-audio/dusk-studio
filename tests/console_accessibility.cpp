@@ -341,6 +341,11 @@ TEST_CASE ("Console accessibility reaches every compressor's editor and COMP men
     {
         rig.session->track (3).strip.compMode.store (0);
         REQUIRE (rig.act ("track.3.comp.mode", action) == a11y::ActionResult::done);
+        const auto* digital = rig.lastMenu.findText ("DIGITAL");
+        REQUIRE (digital != nullptr);
+        REQUIRE (rig.lastMenu.trigger (digital->id));
+        CHECK (rig.session->track (3).strip.compMode.load() == 6);
+        REQUIRE (rig.act ("track.3.comp.mode", action) == a11y::ActionResult::done);
         const auto* vca = rig.lastMenu.findText ("VCA");
         REQUIRE (vca != nullptr);
         REQUIRE (rig.lastMenu.trigger (vca->id));

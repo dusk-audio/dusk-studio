@@ -163,20 +163,29 @@ void buildOperations (Matrix& state)
                         sub == 1 || sub == 2 ? p + ".q" + s : std::string(),
                         sub == 1 || sub == 2 ? Mapping::Linear : Mapping::Noop, 0.4, 4, p + ".eq", bank);
             }
-            // The threshold runs toward less compression: Opto's peak reduction
-            // and FET's input down from their tops, VCA's threshold up.
-            for (int mode = 0; mode < 3; ++mode)
+            // Threshold moves toward less compression, reversing Opto and FET.
+            struct CompRange
             {
-                static constexpr const char* thresholds[] { ".opto_peak_reduction", ".fet_input", ".vca_threshold" };
-                static constexpr double thresholdLow[] { 100, 40, -55 };
-                static constexpr double thresholdHigh[] { 0, -20, 0 };
-                static constexpr const char* makeups[] { ".opto_gain", ".fet_output", ".vca_output" };
+                int mode;
+                const char* threshold;
+                double start, end;
+                const char* output;
+                double minimum, maximum;
+            };
+            static constexpr CompRange ranges[] {
+                { 0, ".opto_peak_reduction", 100, 0, ".opto_gain", 0, 100 },
+                { 1, ".fet_input", 40, -20, ".fet_output", -20, 20 },
+                { 2, ".vca_threshold", -55, 0, ".vca_output", -20, 20 },
+                { 6, ".digital_threshold", -60, 0, ".digital_output", -24, 24 },
+            };
+            for (const auto& range : ranges)
+            {
                 append (state, target (Target::TrackCompThresh, Target::TrackCompThreshBank), index,
-                        p + thresholds[mode], Mapping::Linear, thresholdLow[mode], thresholdHigh[mode],
-                        p + ".comp", bank, -1, p + ".compMode", mode);
+                        p + range.threshold, Mapping::Linear, range.start, range.end,
+                        p + ".comp", bank, -1, p + ".compMode", range.mode);
                 append (state, target (Target::TrackCompMakeup, Target::TrackCompMakeupBank), index,
-                        p + makeups[mode], Mapping::Linear, mode == 0 ? 0 : -20, mode == 0 ? 100 : 20,
-                        p + ".comp", bank, -1, p + ".compMode", mode);
+                        p + range.output, Mapping::Linear, range.minimum, range.maximum,
+                        p + ".comp", bank, -1, p + ".compMode", range.mode);
             }
             for (const int parameter : { 0, 2 })
                 append (state, target (Target::TrackPluginParam, Target::TrackPluginParamBank), index,
@@ -281,7 +290,7 @@ void next (ScenarioContext& ctx, const std::shared_ptr<Matrix>& state)
         if (++state->position == (filter ? 4 : 3)) { state->position = 0; ++state->operation; }
     }
     ctx.expect (state->visited.size() == 49, "the matrix did not exercise all 49 target kinds");
-    ctx.expect (state->messages == 6708, "the matrix did not execute all endpoint, interior and button messages");
+    ctx.expect (state->messages == 7092, "the matrix did not execute all endpoint, interior and button messages");
     ctx.note (std::to_string (state->messages) + " MIDI messages checked against "
               + std::to_string (state->controls.size()) + " controls after every dispatch");
     std::printf ("MIDI binding matrix: %d messages, %zu controls, %zu target kinds\n",

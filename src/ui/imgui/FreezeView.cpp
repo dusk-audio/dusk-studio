@@ -1,4 +1,5 @@
 #include "FreezeView.h"
+#include "DuskTheme.h"
 #include "PanelControls.h"
 #include "PanelText.h"
 #include "../a11y/AccessibilityBridge.h"
@@ -55,6 +56,7 @@ public:
         return ImVec2 (static_cast<float> (laid.width), static_cast<float> (laid.height));
     }
 
+    bool followsAppearance() const override { return true; }
     bool wantsPlate() const override { return false; }
     bool marksMissingGlyphs() const override { return true; }
     bool escapeDismisses() const override { return false; }
@@ -118,8 +120,10 @@ public:
     {
         drawnOrigin = origin;
         drawnScale = ctx.scale;
+        const auto& theme = *ctx.theme;
+        const bool light = isLightTheme (theme);
         auto& dl = *ctx.dl;
-        dl.AddRectFilled (origin, ImVec2 (origin.x + body.x, origin.y + body.y), rgba (kFill));
+        dl.AddRectFilled (origin, ImVec2 (origin.x + body.x, origin.y + body.y), light ? theme.panelFill : rgba (kFill));
         const auto shown = controller.lock();
         if (shown == nullptr)
         {
@@ -133,12 +137,12 @@ public:
         form.fonts = &fonts;
         ImFont* const face = nameFace (fonts);
 
-        text (ctx, face, shown->title(), laid.title, kTitleSize, kTitle);
-        text (ctx, face, shown->status(), laid.status, kStatusSize, kStatus);
+        text (ctx, face, shown->title(), laid.title, kTitleSize, light ? theme.textBright : rgba (kTitle));
+        text (ctx, face, shown->status(), laid.status, kStatusSize, light ? theme.textValue : rgba (kStatus));
         bar (ctx, face, shown->progress());
 
         const ScopedFormStyle style (form);
-        ImGui::PushStyleColor (ImGuiCol_NavCursor, ImGui::ColorConvertU32ToFloat4 (rgba (kFocus)));
+        ImGui::PushStyleColor (ImGuiCol_NavCursor, ImGui::ColorConvertU32ToFloat4 (light ? consolePalette (true).focusRing : rgba (kFocus)));
         ImGui::BeginDisabled (! shown->buttonEnabled());
         const bool clicked = button (form, shown->buttonLabel());
         ImGui::EndDisabled();
@@ -157,7 +161,7 @@ private:
     }
 
     void text (const dw::Context& ctx, ImFont* font, const std::string& shown, const fz::Rect& r, float size,
-               unsigned int colour) const
+               ImU32 colour) const
     {
         if (shown.empty() || font == nullptr)
             return;
@@ -165,7 +169,7 @@ private:
         const auto cut = panelText (shown, font, px, static_cast<float> (r.width) * drawnScale, "...");
         const auto tl = at (r.x, r.y);
         const float y = tl.y + (static_cast<float> (r.height) * drawnScale - px) * 0.5f;
-        ctx.dl->AddText (font, px, ImVec2 (std::round (tl.x), std::round (y)), rgba (colour), cut.c_str());
+        ctx.dl->AddText (font, px, ImVec2 (std::round (tl.x), std::round (y)), colour, cut.c_str());
     }
 
     void bar (const dw::Context& ctx, ImFont* font, float progress) const
@@ -174,12 +178,14 @@ private:
         const auto tl = at (r.x, r.y);
         const auto br = at (r.x + r.width, r.y + r.height);
         const float rounding = ctx.s (3.0f);
+        const auto& theme = *ctx.theme;
+        const bool light = isLightTheme (theme);
         auto& dl = *ctx.dl;
-        dl.AddRectFilled (tl, br, rgba (kBarTrack), rounding);
+        dl.AddRectFilled (tl, br, light ? theme.fieldFill : rgba (kBarTrack), rounding);
         const float filled = (br.x - tl.x) * std::clamp (progress, 0.0f, 1.0f);
         if (filled > 0.0f)
             dl.AddRectFilled (tl, ImVec2 (tl.x + filled, br.y), rgba (kBarFill), rounding);
-        dl.AddRect (ImVec2 (tl.x + 0.5f, tl.y + 0.5f), ImVec2 (br.x - 0.5f, br.y - 0.5f), rgba (kBarEdge), rounding,
+        dl.AddRect (ImVec2 (tl.x + 0.5f, tl.y + 0.5f), ImVec2 (br.x - 0.5f, br.y - 0.5f), light ? theme.panelBorder : rgba (kBarEdge), rounding,
                     0, ctx.s (1.0f));
         if (font == nullptr)
             return;
@@ -187,7 +193,7 @@ private:
         const float px = ctx.s (kBarTextSize);
         const float width = font->CalcTextSizeA (px, FLT_MAX, 0.0f, label.c_str()).x;
         dl.AddText (font, px, ImVec2 (std::round ((tl.x + br.x - width) * 0.5f), std::round ((tl.y + br.y - px) * 0.5f)),
-                    rgba (kBarText), label.c_str());
+                    light ? theme.textBright : rgba (kBarText), label.c_str());
     }
 
     // The form button only answers the pointer, so a navigation stop laid under it

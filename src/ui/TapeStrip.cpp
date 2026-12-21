@@ -665,6 +665,78 @@ bool TapeStrip::cancelTrackMoveDrag()
     return true;
 }
 
+void TapeStrip::clearPointerDrags() noexcept
+{
+    trackMove = {};
+    drag = {};
+    midiDrag.clear();
+    rulerSelection = {};
+    markerDrag = {};
+    tempoDrag = {};
+    bracketDrag = {};
+    rubberBandActive = false;
+    fadeGuideX = -1;
+}
+
+bool TapeStrip::pointerDragActiveForScenario() const noexcept
+{
+    return isRegionDragActive() || trackMove.pressed >= 0
+        || rulerSelection.active || markerDrag.active
+        || tempoDrag.active || bracketDrag.active || rubberBandActive;
+}
+
+void TapeStrip::cancelPointerDrags()
+{
+    if (! pointerDragActiveForScenario()) return;
+
+    // A drag previews edits in the live session before mouseUp creates the undo action.
+    if (midiDrag.active())
+    {
+        auto& snapshot = session.track (midiDrag.track).midiRegions;
+        auto& regions = snapshot.currentMutable();
+        if (midiDrag.regionIdx < (int) regions.size())
+        {
+            auto& start = regions[(size_t) midiDrag.regionIdx].timelineStart;
+            if (start != midiDrag.origTimelineStart)
+            {
+                start = midiDrag.origTimelineStart;
+                snapshot.editedInPlace();
+            }
+        }
+    }
+    if (drag.op != RegionOp::None)
+    {
+        const auto restore = [this] (const auto& captured)
+        {
+            auto& regions = session.track (captured.track).regions;
+            if (captured.regionIdx >= 0 && captured.regionIdx < (int) regions.size())
+                captured.restore (regions[(size_t) captured.regionIdx]);
+        };
+        restore (drag);
+        for (const auto& other : drag.additional) restore (other);
+    }
+    if (markerDrag.moved)
+    {
+        auto& markers = session.getMarkers();
+        if (markerDrag.index >= 0 && markerDrag.index < (int) markers.size())
+            markers[(size_t) markerDrag.index].timelineSamples = markerDrag.originSample;
+        std::stable_sort (markers.begin(), markers.end(), [] (const Marker& a, const Marker& b)
+        { return a.timelineSamples < b.timelineSamples; });
+    }
+    if (tempoDrag.moved) engine.setTempoPoints (std::move (tempoDrag.orig));
+    if (bracketDrag.active)
+    {
+        auto& transport = engine.getTransport();
+        if (bracketDrag.type == BracketHit::PunchIn || bracketDrag.type == BracketHit::PunchOut
+            || bracketDrag.type == BracketHit::PunchBar)
+            transport.setPunchRange (bracketDrag.origStart, bracketDrag.origEnd);
+        else
+            transport.setLoopRange (bracketDrag.origStart, bracketDrag.origEnd);
+    }
+    clearPointerDrags();
+    pointerOverlayDirty = true;
+}
+
 void TapeStrip::prepareForTrackMove()
 {
     cancelTrackNameEdit();
@@ -793,8 +865,7 @@ void TapeStrip::refreshAfterSessionLoad()
     heldSelectionHistory.clear();
     selectedTracks.clear();
     trackAnchor = -1;
-    drag = ActiveDrag{};
-    midiDrag.clear();
+    clearPointerDrags();
     cancelTrackNameEdit();
 
     rebuildVisibleTrackOrder (/*relayoutParent*/ true);
@@ -1293,9 +1364,9 @@ void TapeStrip::timerCallback()
     // Detect track color / name / take-badge / region changes and repaint the
     // whole strip if anything changed. Cheap - there are 24 tracks and we just
     // compare a String, a Colour, a short badge text and two counts each tick.
-    bool stateChanged = false;
+    bool stateChanged = std::exchange (pointerOverlayDirty, false);
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    stateChanged = regionPreviews->poll();
+    stateChanged = regionPreviews->poll() || stateChanged;
    #endif
     bool namesChanged = false;
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -1464,7 +1535,7 @@ void TapeStrip::mouseDown (const juce::MouseEvent& e)
 {
     // Deliver older edit notices before they can invalidate this click's new selection.
     engine.getUndoManager().dispatchPendingMessages();
-    trackMove = {};
+    cancelPointerDrags();
     auto col = tracksColumnBounds();
     auto ruler = rulerBounds();
 
@@ -2528,7 +2599,6 @@ void TapeStrip::mouseUp (const juce::MouseEvent& e)
             }
         }
         rubberBandActive = false;
-        rubberBand = {};
         repaint();
         return;
     }
@@ -2645,12 +2715,7 @@ void TapeStrip::mouseUp (const juce::MouseEvent& e)
     {
         AudioRegion afterState  = regions[(size_t) drag.regionIdx];
         AudioRegion beforeState = afterState;
-        beforeState.timelineStart   = drag.origTimelineStart;
-        beforeState.lengthInSamples = drag.origLength;
-        beforeState.sourceOffset    = drag.origSourceOffset;
-        beforeState.fadeInSamples   = drag.origFadeIn;
-        beforeState.fadeOutSamples  = drag.origFadeOut;
-        beforeState.gainDb          = drag.origGainDb;
+        drag.restore (beforeState);
 
         commit (drag.track, drag.regionIdx, beforeState, afterState);
     }
@@ -2660,8 +2725,7 @@ void TapeStrip::mouseUp (const juce::MouseEvent& e)
         if (a.regionIdx < 0 || a.regionIdx >= (int) addRegions.size()) continue;
         AudioRegion addAfter  = addRegions[(size_t) a.regionIdx];
         AudioRegion addBefore = addAfter;
-        addBefore.timelineStart = a.origTimelineStart;
-        addBefore.gainDb        = a.origGainDb;
+        a.restore (addBefore);
         commit (a.track, a.regionIdx, addBefore, addAfter);
     }
 

@@ -37,7 +37,7 @@ struct ChannelLayoutInput
     bool eqControlsExpanded = false; // the user opened the EQ controls under the timeline
     bool eqGraphShown = false;
     int compactEqBand = 3;         // 0 HF, 1 HM, 2 LM, 3 LF: the band compact mode shows
-    int compMode = 0;              // 0 Opto, 1 FET, 2 VCA
+    int compMode = 0;              // 0 Opto, 1 FET, 2 VCA, 6 Digital
     bool stereo = false;           // two meter bars rather than one
     bool gateEngaged = false;
 };
@@ -66,11 +66,11 @@ struct ChannelLayout
     // COMP. The full face, or in compact mode one pill.
     Rect compCompactPill, compArea, compHeader;
     bool narrowCaptions = false;
-    KnobCell compPrimary;                 // Opto peak reduction, FET input, VCA threshold
+    KnobCell compPrimary;                 // Opto peak reduction, FET input, VCA or Digital threshold
     KnobCell optoGain;
     Rect optoLimit;
     KnobCell fetAttack, fetRelease, fetOutput, fetRatio;
-    KnobCell vcaRatio, vcaOutput;
+    KnobCell vcaRatio, vcaOutput;         // Shared with Digital.
     Rect compKey; // the sidechain badge's place, the top right corner of the face
 
     // Sends, or in compact mode one pill.

@@ -724,7 +724,7 @@ std::string AudioPipelineSelfTest::testCompEachMode()
 
     struct ModeSpec { int idx; const char* label; };
     const ModeSpec modes[] = {
-        { 0, "Opto" }, { 1, "FET" }, { 2, "VCA" }
+        { 0, "Opto" }, { 1, "FET" }, { 2, "VCA" }, { comp::kDigitalMode, "Digital" }
     };
 
     std::string table;
@@ -737,12 +737,13 @@ std::string AudioPipelineSelfTest::testCompEachMode()
         t0s.compEnabled.store (true, std::memory_order_relaxed);
         t0s.compMode   .store (m.idx, std::memory_order_relaxed);
 
-        // Moderate, mode-appropriate settings so all 3 actually engage on a
+        // Moderate, mode-appropriate settings so all modes engage on a
         // -18 dBFS sine + audibly compress without slamming the donor's
         // hard ±2.0 clip: the old core's values as a format-11 session holding
         // them plays them now.
         setStripComp (t0s, { 50.0f, 60.0f, 12.0f, 0.0f, 1.0f, 1, 200.0f,
                              -24.0f, 4.0f, 0.0f });
+        t0s.comp.set (CompParamId::DigitalThreshold, -24.0f);
 
         std::vector<float> buf;
         captureToneOutput (engine, sr, bs, 16, 2, inputAmp, kToneHz,
@@ -778,7 +779,7 @@ std::string AudioPipelineSelfTest::testCompEachMode()
     }
 
     return dusk::text::format (
-        "%s Channel comp (Opto / FET / VCA) on -18 dBFS @ 1 kHz\n%s",
+        "%s Channel comp (Opto / FET / VCA / Digital) on -18 dBFS @ 1 kHz\n%s",
         fmtPassFail (allPass).c_str(),
         table.c_str());
 }
@@ -814,7 +815,8 @@ std::string AudioPipelineSelfTest::testCompHeavyGR()
                                 0.0f, 4.0f, 0.0f } },
         // VCA: -36 dB thresh + 20:1 ratio + +12 dB makeup = brick limiter
         { 2, "VCA-brick",     { 50.0f, 50.0f, 0.0f, 0.0f, 1.0f, 0, 200.0f,
-                                -36.0f, 20.0f, 12.0f } }
+                                -36.0f, 20.0f, 12.0f } },
+        { comp::kDigitalMode, "Digital", {} }
     };
 
     std::string table;
@@ -824,7 +826,14 @@ std::string AudioPipelineSelfTest::testCompHeavyGR()
         auto& t0s = session.track (0).strip;
         t0s.compEnabled.store (true, std::memory_order_relaxed);
         t0s.compMode   .store (s.idx, std::memory_order_relaxed);
-        setStripComp (t0s, s.settings);
+        if (s.idx == comp::kDigitalMode)
+        {
+            t0s.comp.resetToDefaults (CompStage::Strip);
+            t0s.comp.set (CompParamId::DigitalThreshold, -36.0f);
+            t0s.comp.set (CompParamId::DigitalRatio, 1.0f);
+        }
+        else
+            setStripComp (t0s, s.settings);
 
         std::vector<float> buf;
         captureToneOutput (engine, sr, bs, 16, 2, inputAmp, kToneHz,

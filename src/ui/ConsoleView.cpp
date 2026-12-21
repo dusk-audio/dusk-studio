@@ -17,6 +17,7 @@
  #include "imgui/AuxSendsView.h"
  #include "imgui/BusEqView.h"
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/PanelCover.h"
 #else
  #error "The console is a native DAF view: configure with DAF (-DDAF_PATH or ../DAF) and DUSKSTUDIO_ENABLE_NATIVE_UI=ON"
 #endif
@@ -203,6 +204,7 @@ console::ShellServices ConsoleView::makeShellServices()
             DuskComboBox::dismissOpenListForOutsidePress();
             dismissContextMenu();
         });
+        if (moduleEditors.sidechainListOpen()) return;
         if (const auto covering = editors.top())
             later ([this, editor = *covering] { editors.pressOutside (editor); });
     };
@@ -215,11 +217,15 @@ console::ShellServices ConsoleView::makeShellServices()
                              static_cast<int> (std::lround (y)),
                              [this, guard = std::weak_ptr<char> (alive)] (int)
                              {
-                                 if (! guard.expired()) menuOpen = false;
+                                 if (! guard.expired())
+                                 {
+                                     menuOpen = false;
+                                     coverAlpha = coverOverConsole();
+                                 }
                              });
         });
     };
-    shell.menuUp = [this] { return menuOpen; };
+    shell.menuUp = [this] { return menuOpen || contextMenuOpen(); };
     shell.unavailable = [this] { consoleUnavailable(); };
     return shell;
 }
@@ -711,7 +717,15 @@ console::EditorShell ConsoleView::makeEditorShell()
     };
     shell.cover = [this] (console::EditorRef editor, float alpha) { coverFor (editor, alpha); };
     shell.uncover = [this] (console::EditorRef editor) { uncoverFor (editor); };
-    shell.place = [this] (int width, int height) { return placeChild (width, height, true); };
+    shell.place = [this] (int width, int height)
+    {
+        auto child = placeChild (width, height, true);
+        // The fallback popup hides the console, but the compressor owns a separate
+        // child above it. Keep that child alive outside the parent until dismissal.
+        if (moduleEditors.sidechainListOpen() && ! surfaceUncovered())
+            child.x = -static_cast<int> (child.width);
+        return child;
+    };
     shell.placePanel = [this] (int width, int height) { return placeChild (width, height, false); };
     shell.consoleGeometry = [this] { return consoleGeometry(); };
     shell.dropList = [this] (dusk::MenuModel menu, int x, int boxTop, int boxBottom, std::function<void (int)> picked)
@@ -747,8 +761,9 @@ void ConsoleView::coverFor (console::EditorRef editor, float alpha)
     coveredFor = editor;
     editorDim = std::make_unique<DimOverlay> (alpha);
     editorDim->setBounds (top->getLocalBounds());
-    editorDim->onClick = [this, editor] { editors.pressOutside (editor); };
+    editorDim->onClick = [this, editor] { if (! moduleEditors.sidechainListOpen()) editors.pressOutside (editor); };
     top->addAndMakeVisible (editorDim.get());
+    coverAlpha = coverOverConsole();
     editorHider.hideUnder (*top, { editorDim.get() }, PluginEditorHider::EveryEditorButConsole {});
 }
 
@@ -757,6 +772,7 @@ void ConsoleView::uncoverFor (console::EditorRef editor)
     if (coveredFor != editor) return;
     coveredFor.reset();
     editorDim.reset();
+    coverAlpha = coverOverConsole();
     editorHider.restore();
     restoreModalFocus();
 }
@@ -819,11 +835,17 @@ float ConsoleView::coverOverConsole() const
     return alpha;
 }
 
-// An editor's own dim reaches the console on the next tick; the console takes no
-// input from the moment the editor is up.
+// Re-checks live overlays while coverAlpha is non-zero so closing a menu or
+// modal frees console input immediately instead of waiting for the 30 Hz tick.
 float ConsoleView::consoleDim() const
 {
-    return editors.top() ? std::max (coverAlpha, kEditorDimAlpha) : coverAlpha;
+    const float cover = coverAlpha > 0.0f ? coverOverConsole() : coverAlpha;
+    return editors.top() ? std::max (cover, kEditorDimAlpha) : cover;
+}
+
+float ConsoleView::consoleCoverForScenario() const
+{
+    return std::max (consoleDim(), imgui::PanelCover::darkest());
 }
 
 void ConsoleView::closeForSessionReplace()

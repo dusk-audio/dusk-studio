@@ -132,7 +132,8 @@ private:
     // 1 Load saved session, 2 Cancel. False when no prompt is up.
     bool answerRecoveryPrompt (int choice);
 
-    void openAudioSettings();
+    enum class SettingsStart { remembered, audio };
+    void openAudioSettings (SettingsStart start = SettingsStart::remembered);
     void closeAudioSettings();
    #if DUSKSTUDIO_HAS_NATIVE_UI
     // A JUCE modal opened over the native settings panel would land behind it, so the

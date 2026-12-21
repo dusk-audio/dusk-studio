@@ -163,7 +163,7 @@ std::optional<Vst3BindingParameter> migrateLegacyVst3Slot (nlohmann::json& slot)
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 15;
+constexpr int kFormatVersion = 16;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
@@ -922,6 +922,13 @@ bool migrateSession (nlohmann::json& root, int from)
             case 14:
                 // Migrated VST3 bindings can address stable parameter IDs.
                 if (root.is_object()) root["version"] = 15;
+                ++v;
+                break;
+
+            case 15:
+                // Older readers clamp Digital to VCA. Keep any Digital keys already
+                // present and let loadCompParams supply defaults for missing ones.
+                if (root.is_object()) root["version"] = 16;
                 ++v;
                 break;
 
@@ -2001,19 +2008,13 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
 
     {
         const auto& comp = json::child (v, "comp");
-        auto loadI = [&] (const char* key, std::atomic<int>& dst,
-                          int fallback, int minimum, int maximum)
-        {
-            if (json::has (comp, key))
-                dst.store (std::clamp (json::getInt (comp, key, fallback), minimum, maximum));
-        };
         auto loadB = [&] (const char* key, std::atomic<bool>& dst)
         {
             if (json::has (comp, key)) dst.store (json::getBool (comp, key, false));
         };
         loadB ("enabled",     t.strip.compEnabled);
         loadB ("mode_picked", t.strip.compModePicked);
-        loadI ("mode", t.strip.compMode, 0, 0, 2);
+        t.strip.compMode.store (comp::stripModeOrClamped (json::getInt (comp, "mode", 0)));
         loadCompParams (t.strip.comp, CompStage::Strip, comp);
         // Sessions before the external key have neither: the compressor keys
         // itself. Session::repairKeySources settles the sources once every

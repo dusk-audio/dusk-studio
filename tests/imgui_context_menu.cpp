@@ -458,6 +458,29 @@ TEST_CASE ("a context menu row is chosen when the button comes up on it, after a
 
 TEST_CASE ("a menu opens below its anchor, above it where the window ends, and a dropped list never covers its box")
 {
+    SECTION ("a four-row fallback list reaches every choice and scrolls back to the first")
+    {
+        dusk::MenuModel menu;
+        for (int i = 1; i <= 12; ++i) menu.addItem (i, std::to_string (i));
+        const auto& items = menu.items();
+        static constexpr int visible = 2 * cm::kPad + 4 * cm::kRowHeight;
+        float offset = 0.0f;
+        for (int first = 0; first <= 8; ++first)
+        {
+            for (int row = first; row < first + 4; ++row)
+            {
+                const int y = cm::shownRowTop (items, row, offset) + cm::kRowHeight / 2;
+                REQUIRE (y >= cm::kPad);
+                REQUIRE (y < visible - cm::kPad);
+                REQUIRE_FALSE (cm::scrollAtEdge (items, visible, y, offset));
+                REQUIRE (cm::shownRowAt (items, y, offset) == row);
+            }
+            CHECK (cm::scrollAtEdge (items, visible, visible - 1, offset) == (first < 8));
+        }
+        for (int i = 0; i < 8; ++i) REQUIRE (cm::scrollAtEdge (items, visible, 0, offset));
+        CHECK_FALSE (cm::scrollAtEdge (items, visible, 0, offset));
+        CHECK (cm::shownRowAt (items, cm::kPad, offset) == 0);
+    }
     SECTION ("a menu that fits below opens there")
     {
         const auto placed = cm::place (100, std::nullopt, 200, 600);

@@ -463,7 +463,10 @@ std::optional<ScenarioResult> runTapeRuler (GuiHost& host, ScenarioContext& ctx)
     steps->push_back ({ 300, [&host, &ctx]
     {
         ctx.expect (host.tapeRulerPointer (0.18f, true), "ruler click failed");
-        host.tapeRulerPointer (0.18f, false);
+        ctx.expect (host.tapeWheel (0.18f, 0.0f, false, false), "wheel release failed");
+        const auto diff = host.launchStateDiff();
+        ctx.expect (std::find (diff.begin(), diff.end(), "pointer button still held") == diff.end(),
+                    "wheel release left a stale pointer press");
     } });
     steps->push_back ({ 150, [&host, &ctx, &transport, &session]
     {
@@ -509,6 +512,33 @@ std::optional<ScenarioResult> runTapeRuler (GuiHost& host, ScenarioContext& ctx)
         checkLoop();
         ctx.expect (transport.isPunchEnabled() && transport.getPunchIn() == host.tapeRulerSample (0.55f)
                     && transport.getPunchOut() == host.tapeRulerSample (0.7f), "punch does not match the dragged range");
+    } });
+    steps->push_back ({ 150, [&host, &ctx, &engine, &session]
+    {
+        const auto before = session.tempoMap.points();
+        auto& undo = engine.getUndoManager();
+        ctx.cleanup ([&engine, before]
+        {
+            engine.setTempoPoints (before);
+            engine.getUndoManager().clearUndoHistory();
+        });
+        const auto start = host.tapeRulerSample (0.2f);
+        const auto moved = host.tapeRulerSample (0.25f);
+        undo.beginNewTransaction ("Add tempo point");
+        undo.perform (new SetTempoMapAction (engine, before, { { 0, session.tempoBpm.load() }, { start, 110.0f } }));
+        const auto pointAt = [&session] (std::int64_t sample)
+        {
+            const auto& points = session.tempoMap.points();
+            return points.size() == 2 && points.back().timelineSamples == sample;
+        };
+        host.tapeRulerPointer (0.2f, true);
+        host.tapeRulerPointer (0.25f, true);
+        ctx.expect (pointAt (moved), "tempo point preview did not move");
+        host.pressPeerKey ("command + Z", controlCharacter ('z'));
+        ctx.expect (pointAt (moved), "undo changed the tempo map during a drag");
+        host.tapeRulerPointer (0.25f, false);
+        host.pressPeerKey ("command + Z", controlCharacter ('z'));
+        ctx.expect (pointAt (start), "undo after release did not restore the original tempo point");
     } });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
@@ -1539,15 +1569,18 @@ std::optional<ScenarioResult> runTapeProtectedGestures (GuiHost& host, ScenarioC
     }
     const auto view = host.tapeView();
     const bool timeline = host.setTimelineShown (true);
-    ctx.cleanup ([&host, &engine, &session, original, timeline, view, snap = session.snapToGrid]
+    ctx.cleanup ([&host, &engine, &session, original, timeline, view, snap = session.snapToGrid,
+                  playhead = engine.getTransport().getPlayhead()]
     {
         for (int t = 0; t < 4; ++t) session.track (t).regions = original[(size_t) t];
         session.snapToGrid = snap;
+        engine.getTransport().locate (playhead);
         engine.getUndoManager().clearUndoHistory();
         host.setTimelineShown (timeline);
         host.restoreTapeView (view);
     });
     session.snapToGrid = false;
+    engine.getTransport().locate (0);
     engine.getUndoManager().clearUndoHistory();
     const auto unchanged = [&ctx, &session, fixture] (int track, const std::string& what)
     {
@@ -1861,7 +1894,7 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
                             && track.regions[1].timelineStart == second.timelineStart,
                             "release retargeted a region after undo reshaped the list");
         } });
-        // Finish mid-drag, as a timeout would. The suite checks for a held pointer after cleanup.
+        // Reset mid-drag while the regions that own the preview still exist.
         steps->push_back ({ 150, [&host, &ctx, &track, point, first]
         {
             *point = host.tapeRegionPoint (0, 0, "body");
@@ -1871,6 +1904,11 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
                               && track.regions.front().timelineStart > first.timelineStart,
                               "no active drag preview at fixture teardown"))
                 ctx.note (trace.describe ((*point)[0], (*point)[1]));
+            host.resetForScenario();
+            point->clear();
+            ctx.expect (! host.tapeRegionDragActive() && track.regions.size() == 2
+                        && track.regions.front().timelineStart == first.timelineStart,
+                        "cancelling a held drag left its preview in the session");
         } });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });

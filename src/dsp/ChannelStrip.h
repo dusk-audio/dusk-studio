@@ -49,7 +49,7 @@
 
 namespace duskstudio
 {
-// 4K-style HPF + 4-band EQ + FET/Opto/VCA comp + per-aux sends + pan +
+// 4K-style HPF + 4-band EQ + Multi-Comp 2 + per-aux sends + pan +
 // fader + SIP gating.
 class ChannelStrip
 {

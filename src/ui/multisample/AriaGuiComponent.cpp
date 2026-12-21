@@ -3,6 +3,7 @@
 #include "../../engine/multisample/AriaBank.h"
 #include "../../foundation/DesktopLaunch.h"
 #include "../../foundation/Text.h"
+#include "../imgui/DuskTheme.h"
 #include "../imgui/PanelFontFallback.h"
 #include "../imgui/PanelTextItems.h"
 #include "../imgui/SfzArtwork.h"
@@ -304,11 +305,15 @@ void AriaSkin::drawMenu (dw::Context& ctx, const AriaWidget& widget, Control& co
     ImGui::PushStyleVar (ImGuiStyleVar_FramePadding, ImVec2 (ctx.s (4.0f), pad));
     ImGui::PushStyleVar (ImGuiStyleVar_FrameRounding, ctx.s (2.0f));
     ImGui::PushStyleVar (ImGuiStyleVar_FrameBorderSize, ctx.s (1.0f));
-    ImGui::PushStyleColor (ImGuiCol_FrameBg, rgba (0xcc101014));
-    ImGui::PushStyleColor (ImGuiCol_Border, rgba (0x80ffffff));
+    const bool dark = ! imgui::isLightTheme (*ctx.theme);
+    if (dark)
+    {
+        ImGui::PushStyleColor (ImGuiCol_FrameBg, rgba (0xcc101014));
+        ImGui::PushStyleColor (ImGuiCol_Border, rgba (0x80ffffff));
+    }
     const char* preview = widget.options.empty() ? "" : widget.options[selected].text.c_str();
     const bool expanded = imgui::beginTextCombo ("##option-list");
-    ImGui::PopStyleColor (2);
+    if (dark) ImGui::PopStyleColor (2);
     ImGui::PopStyleVar (3);
     if (! expanded)
     {

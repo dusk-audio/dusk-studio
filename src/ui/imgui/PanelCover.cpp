@@ -11,7 +11,7 @@ namespace
 struct Entry
 {
     std::uint64_t id;
-    std::function<float()> dim;
+    std::function<std::optional<float>()> dim;
     std::function<void()> dismissed;
 };
 
@@ -25,13 +25,13 @@ std::vector<Entry>& covers()
 // which lies over which.
 std::uint64_t nextStamp = 1;
 
-float dimOf (const Entry& entry)
+std::optional<float> dimOf (const Entry& entry)
 {
-    return entry.dim ? std::clamp (entry.dim(), 0.0f, 1.0f) : 0.0f;
+    return entry.dim ? entry.dim() : std::nullopt;
 }
 } // namespace
 
-PanelCover::PanelCover (std::function<float()> dim, std::function<void()> dismissed)
+PanelCover::PanelCover (std::function<std::optional<float>()> dim, std::function<void()> dismissed)
     : id (nextStamp++)
 {
     covers().push_back ({ id, std::move (dim), std::move (dismissed) });
@@ -50,12 +50,13 @@ std::uint64_t PanelCover::stamp()
     return nextStamp++;
 }
 
-float PanelCover::darkestOver (std::uint64_t opened)
+std::optional<float> PanelCover::over (std::uint64_t opened)
 {
-    float dim = 0.0f;
+    std::optional<float> dim;
     for (const auto& entry : covers())
         if (opened < entry.id)
-            dim = std::max (dim, dimOf (entry));
+            if (const auto value = dimOf (entry))
+                dim = std::max (dim.value_or (0.0f), std::clamp (*value, 0.0f, 1.0f));
     return dim;
 }
 
@@ -63,7 +64,7 @@ void PanelCover::dismissOver (std::uint64_t opened)
 {
     std::vector<std::uint64_t> up;
     for (const auto& entry : covers())
-        if (opened < entry.id && dimOf (entry) > 0.0f)
+        if (opened < entry.id && dimOf (entry).has_value())
             up.push_back (entry.id);
 
     for (const auto coverId : up)

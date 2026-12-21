@@ -44,6 +44,7 @@ public:
     // Destroys the track's editors before returning, for a track about to move: the
     // engine strip they draw is handed to another slot.
     void dropTrack (int track);
+    bool sidechainListOpen() const noexcept { return sidechainList.open().has_value(); }
 
     imgui::CompEditorHost* compEditorForScenario (EditorRef editor) const noexcept;
     // The channel EQ editor of the track is open and has drawn a frame.
@@ -81,7 +82,7 @@ private:
     bool openComp (EditorRef editor);
     std::unique_ptr<imgui::CompEditorHost> makeCompHost (EditorRef editor);
     // A channel or bus compressor editor's SIDECHAIN button, which opens the face badge's
-    // sidechain menu where it was pressed.
+    // dropdown anchored to the button.
     imgui::CompEditorButton sidechainButton (EditorRef editor);
     bool openChannelEq (int track);
    #if DUSKSTUDIO_HAS_DUSK_DSP

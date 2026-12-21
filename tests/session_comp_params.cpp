@@ -126,7 +126,9 @@ TEST_CASE ("CompParams stage lists name what each stage stores", "[session][comp
         "mix", "sidechain_hp", "auto_makeup",
         "opto_peak_reduction", "opto_gain", "opto_limit", "opto_meter",
         "fet_input", "fet_output", "fet_attack", "fet_release", "fet_ratio", "fet_threshold", "fet_meter",
-        "vca_threshold", "vca_compression", "vca_output" });
+        "vca_threshold", "vca_compression", "vca_output",
+        "digital_threshold", "digital_ratio", "digital_knee", "digital_attack",
+        "digital_release", "digital_mix", "digital_output", "digital_adaptive" });
     CHECK (symbolsOf (CompStage::Bus) == std::vector<std::string> {
         "sidechain_hp", "auto_makeup", "bus_threshold", "bus_ratio", "bus_attack", "bus_release",
         "bus_makeup", "bus_mix", "bus_headroom", "bus_fade_rate", "bus_fade" });

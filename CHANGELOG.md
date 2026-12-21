@@ -12,7 +12,12 @@ canonical source.
 - **Appearance.** Choose **Dark** or **Light** in Settings. In Light mode,
   use the colour picker or enter a hex value to preview the background
   on the console, transport bar and Settings. **Reset colour** restores
-  the soft blue-grey. The theme and colour carry across restarts.
+  the soft blue-grey. Console menus, the track input selector, the insert
+  picker, hardware insert dialog, bus EQ and aux sends follow the theme.
+  Recent Sessions and New Session use the saved theme at startup. It
+  also applies to Keyboard Shortcuts, the audio and MIDI editors,
+  the virtual keyboard, SFZ Manager, alerts, freeze and master export
+  dialogs.
 - **Channel noise gate.** Each channel has a **GATE** module between the
   insert and EQ. The horizontal threshold fader shows the input level in
   green while engaged, with separate **ATK** and **REL** knobs. A bypassed
@@ -20,9 +25,11 @@ canonical source.
   saves its settings with the track. The compact strip shows the
   threshold fader when engaged. Click **GATE** to open all four settings.
 - **Compressor sidechain.** Click the **SC** badge at the top right of a
-  channel or bus compressor, click **SIDECHAIN** in the compressor's editor,
-  or right-click its **COMP** header and choose **Sidechain**. The list names
-  each track, such as **6: Drumloop**. A track feeds the detector after its
+  channel or bus compressor or **SIDECHAIN** in its editor to open a
+  scrollable dropdown without dimming the editor. **SIDECHAIN**, **AUTO MAKEUP**
+  and **BYPASS** sit at the top right of the editor. You can also right-click
+  the **COMP** header and choose **Sidechain**. The list names each track,
+  such as **6: Drumloop**. A track feeds the detector after its
   insert, gate, EQ and compressor, so it can drive another compressor while muted
   and its fader moves leave the sidechain level alone. Choices that would
   create a loop are unavailable. The badge turns red with the source track's
@@ -101,7 +108,7 @@ canonical source.
   UI framework as the processing panels. Lists stay over the panels and close
   together when a press lands outside them.
 - **The console draws in DAF.** The channel, bus and master strips are one
-  DAF view, and the old console is gone. Opto, FET and VCA have their own
+  DAF view, and the old console is gone. Opto, FET, VCA and Digital have their own
   faces, and buses and the master show the Bus face. The console scrolls
   horizontally when the strips need more room and exposes its controls to
   screen readers through AccessKit. Resting the pointer on a control shows a
@@ -126,10 +133,12 @@ canonical source.
   template's tracks, the way **New** in the Startup dialog does. The session
   you had open is left alone.
 - **Every compressor is Multi-Comp 2.** The channel, bus, master and
-  mastering compressors run Dusk Audio's Multi-Comp 2 plug-in, compiled
-  in, so a setting sounds as it does in the plug-in. A channel strip offers
-  its Opto, FET and VCA modes, the buses and the master its Bus mode, and
-  the mastering chain its Multiband mode. **COMP** on a strip, a bus or the
+  mastering compressors use the Multi-Comp 2 v1.0.0 DSP with Studio's
+  sidechain controls and 24 dB Auto Makeup range. A channel strip offers
+  Opto, FET, VCA and **Digital**. Digital adds adjustable knee, attack,
+  release and adaptive release. Lookahead stays at 0 ms to keep tracks
+  aligned. The buses and master use Bus mode and the mastering chain
+  uses Multiband. **COMP** on a strip, a bus or the
   master opens the plug-in's own editor, which replaces Dusk Studio's old
   compressor panels. The strip knobs use the plug-in's ranges, readouts and
   defaults. On a bus and the
@@ -166,7 +175,8 @@ canonical source.
   stay lined up, and drop it once the transport is stopped with all of them
   off. Switching a compressor in or out while playing never moves the
   timing. Bounces and freezes trim the delay out.
-- **Session format 14.** Sessions store Multi-Comp 2's settings for every
+- **Session format 16.** Saves and autosaves protect Digital compressor
+  settings from older readers. Sessions store Multi-Comp 2's settings for every
   compressor, the mastering multiband's band settings included, which were
   lost when a session was reopened before, along with the channel EQ's
   Clean controls and shelf or bell switches and the master EQ's midrange.
@@ -311,7 +321,7 @@ canonical source.
   Opening the timeline shows a graph preview when it fits.
 - **Console finish.** The buses and master sit closer together. Light
   mode gives them darker outlines. EQ, COMP and AUX names centre where
-  they fit. Channel compressors have an Opto, FET and VCA dropdown beside
+  they fit. Channel compressors have an Opto, FET, VCA and Digital dropdown beside
   **COMP**, and the
   full and compact faces show gain reduction on a row of lamps that fall
   back as the compressor releases. Compact strip buttons have matching
@@ -327,6 +337,9 @@ canonical source.
 
 ### Fixed
 
+- **Console input.** Closing a menu or editor clears the dimming immediately.
+  If you dismiss an editor by clicking the dimmed area, the console may
+  ignore a second click within 300 ms of that press.
 - **Keyboard navigation in alerts.** Clicking beside a decision could
   send the next Tab to the main window. Tab now moves between the alert's
   buttons and Return activates the focused button.
@@ -369,11 +382,10 @@ canonical source.
   or Phase panel now closes at a click anywhere else on the page. It used to
   keep the keyboard, so **Space** did nothing and Down and Return could pick
   an entry out of sight.
-- **Opening a menu no longer turns the window black.** Under a menu bar menu
-  or a right-click menu, the console, the mini timeline, the MASTERING
-  modules, the aux lanes and an editor drawn inside an aux lane stay on
-  screen, dimmed like the rest of the window. A click on any of them closes
-  the menu and does nothing else.
+- **File, View and Settings** leave the window at full brightness.
+  Right-click menus dim the window. In both cases the console, mini
+  timeline, MASTERING modules, aux lanes and their editors stay visible.
+  Clicking outside the menu closes it without changing a control.
 - **Editors left over another stage.** **Cmd/Ctrl+1** to **4** with the
   master's tape editor, a channel strip's DuskVerb 2, Tape Echo 2 or Sunset
   editor, or the piano roll open changed the stage and left the editor and

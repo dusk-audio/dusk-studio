@@ -385,14 +385,14 @@ struct DafEditorHost::Impl final : private dusk::Timer
     {
         if (editor == nullptr || closeRequested)
             return;
-        const float dim = PanelCover::darkestOver (openedStamp);
+        const auto cover = PanelCover::over (openedStamp);
         const auto now = std::chrono::steady_clock::now();
-        if (dim > 0.0f)
+        if (cover)
             covered = true;
         else if (std::exchange (covered, false))
             latePressUntil = now + PanelCover::kLatePress;
-        shownCover = dim;
-        editor->setHostCover (dim, dim > 0.0f || now < latePressUntil);
+        shownCover = cover.value_or (0.0f);
+        editor->setHostCover (shownCover, cover.has_value() || now < latePressUntil);
     }
 
     // An editor that has stopped drawing is pumped at kRestingPumpMs, so it reads

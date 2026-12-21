@@ -26,7 +26,7 @@ namespace comp
 //
 // A role's fraction (0..1) is its position along the role's own direction. For
 // the threshold that is a threshold's direction, up being less compression, in
-// every mode: VCA and Bus have a threshold, while Opto's PEAK REDUCTION and
+// every mode: VCA, Digital and Bus have a threshold, while Opto's PEAK REDUCTION and
 // FET's INPUT compress more as they turn up, so their threshold fraction runs
 // against the host value. A binding's apply and its soft-takeover read-back
 // are these two functions and stay exact inverses.
@@ -41,13 +41,6 @@ namespace comp
 // RT-safe: no allocation, no locks, relaxed loads and stores per the param
 // convention. Callable from the audio thread (McuReceiver, the binding apply
 // and read-back) and the message thread alike.
-
-// Multi-Comp 2's modes as the mixer runs them: a strip's compMode picks one of
-// the first three; the buses and the master run the Bus mode.
-constexpr int kOptoMode = 0;
-constexpr int kFetMode  = 1;
-constexpr int kVcaMode  = 2;
-constexpr int kBusMode  = 3;
 
 enum class Role { Threshold, Makeup, Ratio, Attack, Release };
 
@@ -76,7 +69,7 @@ inline float valueToFrac (Domain d, float value) noexcept
 
 inline int compModeOf (const ChannelStripParams& strip) noexcept
 {
-    return std::clamp (strip.compMode.load (std::memory_order_relaxed), kOptoMode, kVcaMode);
+    return stripModeOrClamped (strip.compMode.load (std::memory_order_relaxed));
 }
 
 struct RoleParam
@@ -100,6 +93,7 @@ constexpr RoleParam roleParam (int mode, Role role) noexcept
                 case kOptoMode: return { true, Id::OptoPeakReduction, true };
                 case kFetMode:  return { true, Id::FetInput, true };
                 case kVcaMode:  return { true, Id::VcaThreshold, false };
+                case kDigitalMode: return { true, Id::DigitalThreshold, false };
                 case kBusMode:  return { true, Id::BusThreshold, false };
                 default: break;
             }
@@ -110,6 +104,7 @@ constexpr RoleParam roleParam (int mode, Role role) noexcept
                 case kOptoMode: return { true, Id::OptoGain, false };
                 case kFetMode:  return { true, Id::FetOutput, false };
                 case kVcaMode:  return { true, Id::VcaOutput, false };
+                case kDigitalMode: return { true, Id::DigitalOutput, false };
                 case kBusMode:  return { true, Id::BusMakeup, false };
                 default: break;
             }
@@ -119,6 +114,7 @@ constexpr RoleParam roleParam (int mode, Role role) noexcept
             {
                 case kFetMode:  return { true, Id::FetRatio, false };
                 case kVcaMode:  return { true, Id::VcaCompression, false };
+                case kDigitalMode: return { true, Id::DigitalRatio, false };
                 case kBusMode:  return { true, Id::BusRatio, false };
                 default: break;
             }
@@ -127,6 +123,7 @@ constexpr RoleParam roleParam (int mode, Role role) noexcept
             switch (mode)
             {
                 case kFetMode:  return { true, Id::FetAttack, false };
+                case kDigitalMode: return { true, Id::DigitalAttack, false };
                 case kBusMode:  return { true, Id::BusAttack, false };
                 default: break;
             }
@@ -135,6 +132,7 @@ constexpr RoleParam roleParam (int mode, Role role) noexcept
             switch (mode)
             {
                 case kFetMode:  return { true, Id::FetRelease, false };
+                case kDigitalMode: return { true, Id::DigitalRelease, false };
                 case kBusMode:  return { true, Id::BusRelease, false };
                 default: break;
             }

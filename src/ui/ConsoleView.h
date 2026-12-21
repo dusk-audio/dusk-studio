@@ -159,7 +159,7 @@ public:
     // which on Windows is every key and elsewhere one the child was not focused to take:
     // the field's.
     bool offerKey (const std::string& description, std::uint32_t character);
-    float consoleCoverForScenario() const { return consoleDim(); }
+    float consoleCoverForScenario() const;
     // Where the console's panel drew a control, in the top-level window: x, y.
     std::vector<int> panelControlPointForScenario (const std::string& control) const;
     // A request to the native console as assistive technology makes it.

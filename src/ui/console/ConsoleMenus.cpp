@@ -325,6 +325,7 @@ dusk::MenuModel compModeMenu (const Session& session, ConsoleController& control
     item (kCompOpto, "OPTO", comp::kOptoMode);
     item (kCompFet, "FET", comp::kFetMode);
     item (kCompVca, "VCA", comp::kVcaMode);
+    item (kCompDigital, "DIGITAL", comp::kDigitalMode);
     return menu;
 }
 
@@ -404,6 +405,7 @@ SidechainButtonFace sidechainButtonFace (const Session& session, Strip strip, in
 dusk::MenuModel sidechainMenu (const Session& session, ConsoleController& controller, Strip strip, int index)
 {
     dusk::MenuModel menu;
+    menu.dropdown.visibleRows = 8;
     addSidechainSources (menu, session, controller, strip, index);
     menu.addSeparator();
     addSidechainListen (menu, session, controller, strip, index);

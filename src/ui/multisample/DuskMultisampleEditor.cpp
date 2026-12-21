@@ -28,6 +28,7 @@ constexpr float kRowHeight = 25.0f;
 class SoundfontEditor final : public DuskPanelView
 {
 public:
+    bool followsAppearance() const override { return true; }
     explicit SoundfontEditor (SoundfontEditorActions callbacks)
         : actions (std::move (callbacks)), status (actions.status)
     {

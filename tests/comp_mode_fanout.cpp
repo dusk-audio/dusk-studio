@@ -16,8 +16,8 @@ namespace
 using Id = CompParamId;
 using comp::Role;
 
-constexpr int kStripModes[] = { comp::kOptoMode, comp::kFetMode, comp::kVcaMode };
-constexpr int kAllModes[]   = { comp::kOptoMode, comp::kFetMode, comp::kVcaMode, comp::kBusMode };
+constexpr int kStripModes[] = { comp::kOptoMode, comp::kFetMode, comp::kVcaMode, comp::kDigitalMode };
+constexpr int kAllModes[]   = { comp::kOptoMode, comp::kFetMode, comp::kVcaMode, comp::kDigitalMode, comp::kBusMode };
 constexpr Role kRoles[]     = { Role::Threshold, Role::Makeup, Role::Ratio, Role::Attack, Role::Release };
 
 float hostMin (Id id) { return compParamSpec (id).hostMin; }
@@ -70,6 +70,12 @@ TEST_CASE ("comp roles map each mode onto Multi-Comp 2's own controls", "[comp]"
     check (comp::kVcaMode, Role::Attack,    false, Id::Mix, false);
     check (comp::kVcaMode, Role::Release,   false, Id::Mix, false);
 
+    check (comp::kDigitalMode, Role::Threshold, true, Id::DigitalThreshold, false);
+    check (comp::kDigitalMode, Role::Makeup, true, Id::DigitalOutput, false);
+    check (comp::kDigitalMode, Role::Ratio, true, Id::DigitalRatio, false);
+    check (comp::kDigitalMode, Role::Attack, true, Id::DigitalAttack, false);
+    check (comp::kDigitalMode, Role::Release, true, Id::DigitalRelease, false);
+
     check (comp::kBusMode, Role::Threshold, true, Id::BusThreshold, false);
     check (comp::kBusMode, Role::Makeup,    true, Id::BusMakeup, false);
     check (comp::kBusMode, Role::Ratio,     true, Id::BusRatio, false);
@@ -84,7 +90,8 @@ TEST_CASE ("comp makeup fans out to the active mode's audible param", "[comp][ma
 
     for (const auto& [mode, id] : { std::pair<int, Id> { comp::kOptoMode, Id::OptoGain },
                                     std::pair<int, Id> { comp::kFetMode,  Id::FetOutput },
-                                    std::pair<int, Id> { comp::kVcaMode,  Id::VcaOutput } })
+                                    std::pair<int, Id> { comp::kVcaMode,  Id::VcaOutput },
+                                    std::pair<int, Id> { comp::kDigitalMode, Id::DigitalOutput } })
     {
         CAPTURE (mode);
         strip.comp.resetToDefaults (CompStage::Strip);
@@ -111,7 +118,8 @@ TEST_CASE ("comp makeup reset returns each mode to the plug-in's unity default",
 
     for (const auto& [mode, id] : { std::pair<int, Id> { comp::kOptoMode, Id::OptoGain },
                                     std::pair<int, Id> { comp::kFetMode,  Id::FetOutput },
-                                    std::pair<int, Id> { comp::kVcaMode,  Id::VcaOutput } })
+                                    std::pair<int, Id> { comp::kVcaMode,  Id::VcaOutput },
+                                    std::pair<int, Id> { comp::kDigitalMode, Id::DigitalOutput } })
     {
         CAPTURE (mode);
         strip.compMode.store (mode, std::memory_order_relaxed);
@@ -167,7 +175,8 @@ TEST_CASE ("comp makeup saturates at each mode's host range", "[comp][makeup]")
 
     for (const auto& [mode, id] : { std::pair<int, Id> { comp::kOptoMode, Id::OptoGain },
                                     std::pair<int, Id> { comp::kFetMode,  Id::FetOutput },
-                                    std::pair<int, Id> { comp::kVcaMode,  Id::VcaOutput } })
+                                    std::pair<int, Id> { comp::kVcaMode,  Id::VcaOutput },
+                                    std::pair<int, Id> { comp::kDigitalMode, Id::DigitalOutput } })
     {
         CAPTURE (mode);
         strip.compMode.store (mode, std::memory_order_relaxed);
@@ -223,6 +232,10 @@ TEST_CASE ("comp makeup binding sweeps each mode's host range", "[comp][makeup][
         strip.compMode.store (comp::kVcaMode, std::memory_order_relaxed);
         comp::applyTrackRoleFrac (strip, Role::Makeup, frac);
         REQUIRE_THAT (strip.comp.get (Id::VcaOutput), WithinAbs (-20.0f + frac * 40.0f, 1e-4f));
+
+        strip.compMode.store (comp::kDigitalMode, std::memory_order_relaxed);
+        comp::applyTrackRoleFrac (strip, Role::Makeup, frac);
+        REQUIRE_THAT (strip.comp.get (Id::DigitalOutput), WithinAbs (-24.0f + frac * 48.0f, 1e-4f));
     }
 }
 
@@ -320,7 +333,8 @@ TEST_CASE ("comp threshold reset returns to the plug-in's default in every mode"
     auto& strip = s.track (0).strip;
     for (const auto& [mode, id, expected] : { std::tuple<int, Id, float> { comp::kOptoMode, Id::OptoPeakReduction, 0.0f },
                                               std::tuple<int, Id, float> { comp::kFetMode,  Id::FetInput, 0.0f },
-                                              std::tuple<int, Id, float> { comp::kVcaMode,  Id::VcaThreshold, -27.0f } })
+                                              std::tuple<int, Id, float> { comp::kVcaMode,  Id::VcaThreshold, -27.0f },
+                                              std::tuple<int, Id, float> { comp::kDigitalMode, Id::DigitalThreshold, -20.0f } })
     {
         CAPTURE (mode);
         strip.compMode.store (mode, std::memory_order_relaxed);
@@ -358,6 +372,11 @@ TEST_CASE ("comp threshold binding runs toward less compression in every mode", 
         strip.compMode.store (comp::kVcaMode, std::memory_order_relaxed);
         comp::applyTrackRoleFrac (strip, Role::Threshold, frac);
         REQUIRE_THAT (strip.comp.get (Id::VcaThreshold), WithinAbs (-55.0f + frac * 55.0f, 1e-4f));
+        REQUIRE_THAT (comp::trackRoleFrac (strip, Role::Threshold), WithinAbs (frac, 1e-6f));
+
+        strip.compMode.store (comp::kDigitalMode, std::memory_order_relaxed);
+        comp::applyTrackRoleFrac (strip, Role::Threshold, frac);
+        REQUIRE_THAT (strip.comp.get (Id::DigitalThreshold), WithinAbs (-60.0f + frac * 60.0f, 1e-4f));
         REQUIRE_THAT (comp::trackRoleFrac (strip, Role::Threshold), WithinAbs (frac, 1e-6f));
     }
 }

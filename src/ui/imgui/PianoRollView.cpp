@@ -1,6 +1,7 @@
 #include "PianoRollView.h"
 #include "PanelControls.h"
 #include "PanelText.h"
+#include "RegionEditorColours.h"
 #include "RulerDensity.h"
 #include "../AppConfig.h"
 #include "../PianoRollEdit.h"
@@ -214,8 +215,11 @@ public:
         return handleKey (*chord);
     }
 
+    bool followsAppearance() const override { return true; }
+
     void draw (dw::Context& ctx, ImVec2 at, ImVec2 size) override
     {
+        editorColours = RegionEditorColours (*ctx.theme);
         nameGlyphs = {};
         const bool isCovered = covered();
         if (isCovered && ! wasCovered)
@@ -237,7 +241,7 @@ public:
         if (! isCovered) followRegionEdits();
         followPlayhead();
         const ScopedFormStyle style (ctx);
-        fill (ctx, { 0, 0, static_cast<float> (width), static_cast<float> (height) }, 0xff181820);
+        fill (ctx, { 0, 0, static_cast<float> (width), static_cast<float> (height) }, editorColours.background);
         drawGrid (ctx);
         ImGui::BeginDisabled (isCovered);
         drawToolbar (ctx);
@@ -317,6 +321,7 @@ public:
     }
 
 private:
+    RegionEditorColours editorColours;
     Session& session;
     AudioEngine& engine;
     int trackIdx, regionIdx;
@@ -392,12 +397,12 @@ private:
     { ctx.dl->AddRectFilled (screen ({ b.x, b.y }), screen ({ b.right(), b.bottom() }), argb (colour, alpha)); }
     void line (dw::Context& ctx, ImVec2 a, ImVec2 b, std::uint32_t colour, float thickness = 1.0f) const
     { ctx.dl->AddLine (screen (a), screen (b), argb (colour), ctx.s (thickness)); }
-    void text (dw::Context& ctx, Box b, const std::string& value, std::uint32_t colour = 0xffb0b0b8, float fontSize = 12) const
+    void text (dw::Context& ctx, Box b, const std::string& value, std::uint32_t colour = 0, float fontSize = 12) const
     {
         if (b.w <= 0 || b.h <= 0) return;
         ctx.dl->PushClipRect (screen ({ b.x, b.y }), screen ({ b.right(), b.bottom() }), true);
         dw::text (ctx, ctx.fonts->band, ctx.s (fontSize), screen ({ b.x, b.y + (b.h - fontSize) * 0.5f }),
-                  ctx.s (b.w), argb (colour), value.c_str(), dw::Align::left);
+                  ctx.s (b.w), argb (colour != 0 ? colour : editorColours.headerText), value.c_str(), dw::Align::left);
         ctx.dl->PopClipRect();
     }
     void remember (std::string name, Box b, bool enabled = true) { controls.push_back ({ std::move (name), b, enabled }); }
@@ -1140,7 +1145,9 @@ private:
     }
     void drawGrid (dw::Context& ctx)
     {
-        fill (ctx, { 0, static_cast<float> (toolbarHeight), static_cast<float> (width), kHeaderHeight }, 0xff202028);
+        const bool light = isLightTheme (*ctx.theme);
+        const auto gridLine = light ? editorColours.beatLine : 0xff2a2a32;
+        fill (ctx, { 0, static_cast<float> (toolbarHeight), static_cast<float> (width), kHeaderHeight }, editorColours.headerFill);
         ctx.dl->PushClipRect (screen ({ 0, grid.y }), screen ({ static_cast<float> (width), grid.bottom() }), true);
         for (int note = 0; note < 128; ++note)
         {
@@ -1150,14 +1157,14 @@ private:
             const bool black = pitch == 1 || pitch == 3 || pitch == 6 || pitch == 8 || pitch == 10;
             fill (ctx, { 0, y, kKeyboardWidth, kNoteHeight }, note == auditionNote && ! black ? 0xff4a90d8 : 0xffc2c2ca);
             if (black) fill (ctx, { 0, y, 48, kNoteHeight - 1 }, note == auditionNote ? 0xff3a78b8 : 0xff242428);
-            fill (ctx, { grid.x, y, grid.w, kNoteHeight }, black ? 0xff141418 : 0xff1c1c24);
+            fill (ctx, { grid.x, y, grid.w, kNoteHeight }, black ? (light ? editorColours.background : 0xff141418) : editorColours.laneFill);
             if (! isInScale (note)) fill (ctx, { grid.x, y, grid.w, kNoteHeight }, 0xff000000, 0.30f);
             line (ctx, { 0, y + kNoteHeight }, { kKeyboardWidth, y + kNoteHeight }, 0xff85858f);
-            line (ctx, { grid.x, y + kNoteHeight }, { grid.right(), y + kNoteHeight }, note % 12 == 0 ? 0xff45454f : 0xff2a2a32);
+            line (ctx, { grid.x, y + kNoteHeight }, { grid.right(), y + kNoteHeight }, note % 12 == 0 ? (light ? editorColours.barLine : 0xff45454f) : gridLine);
             if (note % 12 == 0) text (ctx, { 44, y, 30, kNoteHeight }, "C" + std::to_string (note / 12 - 1), 0xff404048, 11);
         }
         ctx.dl->PopClipRect();
-        line (ctx, { grid.x, grid.y }, { grid.x, grid.bottom() }, 0xff5a5a64);
+        line (ctx, { grid.x, grid.y }, { grid.x, grid.bottom() }, editorColours.barLine);
         const auto* r = region();
         if (r == nullptr) { text (ctx, grid, "MIDI region unavailable"); return; }
         ctx.dl->PushClipRect (screen ({ grid.x, rulerArea.y }), screen ({ grid.right(), grid.bottom() }), true);
@@ -1169,20 +1176,20 @@ private:
         for (auto bar = (first / ticksPerBar / step) * step; bar <= last / ticksPerBar + 1; bar += step)
         {
             const float x = xForTick (bar * ticksPerBar);
-            line (ctx, { x, rulerArea.y }, { x, grid.bottom() }, 0xff5a5a64);
+            line (ctx, { x, rulerArea.y }, { x, grid.bottom() }, editorColours.barLine);
             if (barMode) text (ctx, { x + 3, rulerArea.y, 60, rulerArea.h }, std::to_string (bar + 1));
         }
         const auto beatStep = pixelsPerTick * kMidiTicksPerQuarter >= 9 ? kMidiTicksPerQuarter : ticksPerBar * step;
         for (auto tick = first / beatStep * beatStep; tick <= last; tick += beatStep)
         {
             const float x = xForTick (tick);
-            if (tick % ticksPerBar != 0) line (ctx, { x, rulerArea.bottom() - 9 }, { x, grid.bottom() }, 0xff3c3c46);
+            if (tick % ticksPerBar != 0) line (ctx, { x, rulerArea.bottom() - 9 }, { x, grid.bottom() }, editorColours.beatLine);
         }
         const auto snap = effectiveSnapTicks();
         if (snap > 0 && pixelsPerTick * static_cast<float> (snap) >= 6)
             for (auto tick = first / snap * snap; tick <= last; tick += snap)
                 if (tick % ticksPerBar != 0 && tick % beatStep != 0)
-                    line (ctx, { xForTick (tick), grid.y }, { xForTick (tick), grid.bottom() }, 0xff2a2a32);
+                    line (ctx, { xForTick (tick), grid.y }, { xForTick (tick), grid.bottom() }, gridLine);
         if (! barMode)
         {
             const auto sr = engine.getTimelineSampleRate();
@@ -1196,7 +1203,7 @@ private:
                 const float x = xForTick (tick);
                 char stamp[40]; std::snprintf (stamp, sizeof (stamp), "%lld:%02d", static_cast<long long> (sec / 60), static_cast<int> (sec) % 60);
                 text (ctx, { x + 3, rulerArea.y, 64, rulerArea.h }, stamp);
-                line (ctx, { x, rulerArea.y }, { x, rulerArea.bottom() }, 0xff5a5a64);
+                line (ctx, { x, rulerArea.y }, { x, rulerArea.bottom() }, editorColours.barLine);
             }
         }
         const float end = xForTick (r->lengthInTicks);
@@ -1227,14 +1234,14 @@ private:
         std::int64_t offset = 0;
         if (const auto* preview = recordingPreview (offset))
             for (auto n : preview->notes) { n.startTick += offset; note (n, false, true); }
-        line (ctx, { xForTick (editCursorTick), grid.y }, { xForTick (editCursorTick), grid.bottom() }, 0xffffd060);
+        line (ctx, { xForTick (editCursorTick), grid.y }, { xForTick (editCursorTick), grid.bottom() }, editorColours.editCursor);
         const auto sr = engine.getTimelineSampleRate();
         const auto playhead = engine.getTransport().getPlayhead();
         const double tick = session.samplesToTicksFractional (playhead, sr) - session.samplesToTicksFractional (r->timelineStart, sr);
         if (playhead >= r->timelineStart && (tick <= r->lengthInTicks || engine.getRecordManager().isActive()))
         {
             const float x = static_cast<float> (kKeyboardWidth - scrollX + tick * pixelsPerTick);
-            line (ctx, { x, grid.y }, { x, grid.bottom() }, 0xffffe8c0);
+            line (ctx, { x, grid.y }, { x, grid.bottom() }, editorColours.playhead);
         }
         if (drag == Drag::box && rubberBand.w > 0 && rubberBand.h > 0)
         {
@@ -1272,18 +1279,18 @@ private:
         {
             const auto area = cc ? ccArea : velocityArea;
             if (area.h <= 0) continue;
-            fill (ctx, area, 0xff121218);
-            fill (ctx, { 0, area.y, kKeyboardWidth, area.h }, 0xff202028);
+            fill (ctx, area, isLightTheme (*ctx.theme) ? editorColours.laneFill : 0xff121218);
+            fill (ctx, { 0, area.y, kKeyboardWidth, area.h }, editorColours.headerFill);
             fill (ctx, { area.x, area.y - 5, area.w, 5 }, 0xff30303c);
             line (ctx, { area.x + area.w * 0.5f - 12, area.y - 3 }, { area.x + area.w * 0.5f + 12, area.y - 3 }, 0xff707078);
-            text (ctx, { 4, area.y, 44, 20 }, cc ? "CC " + std::to_string (activeCcController) : "Velocity", 0xffb0b0b8, 11);
+            text (ctx, { 4, area.y, 44, 20 }, cc ? "CC " + std::to_string (activeCcController) : "Velocity", editorColours.headerText, 11);
             if (area.h >= 80)
             {
-                text (ctx, { 50, area.y, 24, 20 }, "127", 0xff909098, 10);
-                text (ctx, { 44, area.y + area.h * 0.5f - 8, 28, 16 }, "64", 0xff909098, 10);
-                line (ctx, { area.x, area.y + area.h * 0.5f }, { area.right(), area.y + area.h * 0.5f }, 0xff24242e);
+                text (ctx, { 50, area.y, 24, 20 }, "127", isLightTheme (*ctx.theme) ? editorColours.headerText : 0xff909098, 10);
+                text (ctx, { 44, area.y + area.h * 0.5f - 8, 28, 16 }, "64", isLightTheme (*ctx.theme) ? editorColours.headerText : 0xff909098, 10);
+                line (ctx, { area.x, area.y + area.h * 0.5f }, { area.right(), area.y + area.h * 0.5f }, isLightTheme (*ctx.theme) ? editorColours.beatLine : 0xff24242e);
             }
-            if (area.h >= 48) text (ctx, { 44, area.bottom() - 16, 28, 16 }, "0", 0xff909098, 10);
+            if (area.h >= 48) text (ctx, { 44, area.bottom() - 16, 28, 16 }, "0", isLightTheme (*ctx.theme) ? editorColours.headerText : 0xff909098, 10);
             remember (cc ? "cc-strip" : "velocity-strip", area);
             if (r == nullptr) continue;
             ctx.dl->PushClipRect (screen ({ area.x, area.y }), screen ({ area.right(), area.bottom() }), true);
@@ -1324,10 +1331,15 @@ private:
         if (b.h > 28) { b.y += (b.h - 28) * 0.5f; b.h = 28; }
         ImGui::BeginDisabled (! enabled);
         dw::ButtonStyle style; style.fontSize = 11;
+        if (isLightTheme (*ctx.theme))
+        {
+            style.onFill = argb (editorColours.selection);
+            style.onText = IM_COL32_WHITE;
+        }
         if (std::string (id) == "chase")
         {
-            style.offFill = argb (0xff222226); style.onFill = argb (0xff406030);
-            style.offText = argb (0xff909094); style.onText = argb (0xffe0e0e0);
+            style.offFill = argb (editorColours.chaseOff); style.onFill = argb (0xff406030);
+            style.offText = argb (editorColours.chaseTextOff); style.onText = argb (0xffe0e0e0);
         }
         if (! enabled) { style.offText = argb (kDisabledInk); style.onFill = argb (kDisabledInk); }
         const bool clicked = dw::textButton (ctx, id, screen ({ b.x, b.y }), screen ({ b.right(), b.bottom() }), label, on, style).clicked;
@@ -1343,14 +1355,14 @@ private:
         ImGui::EndDisabled();
         remember (id, b, enabled);
         const float y = b.y + (b.h - 14) * 0.5f;
-        const auto ink = argb (0xffd0d0d8, enabled ? 1.0f : 0.4f);
+        const auto ink = argb (editorColours.readoutText, enabled ? 1.0f : 0.4f);
         ctx.dl->AddRect (screen ({ b.x + 2, y }), screen ({ b.x + 16, y + 14 }), ink, ctx.s (3), 0, ctx.s (1.2f));
         if (on)
         {
             const ImVec2 points[] { screen ({ b.x + 5, y + 7 }), screen ({ b.x + 8, y + 10 }), screen ({ b.x + 13, y + 4 }) };
             ctx.dl->AddPolyline (points, 3, ink, ImDrawFlags_None, ctx.s (1.8f));
         }
-        text (ctx, { b.x + 21, b.y, b.w - 21, b.h }, label, enabled ? 0xffd0d0d8 : kDisabledInk);
+        text (ctx, { b.x + 21, b.y, b.w - 21, b.h }, label, enabled ? editorColours.readoutText : kDisabledInk);
         return enabled && clicked;
     }
     bool icon (dw::Context& ctx, const char* id, Box b, Glyph glyph, const char* tooltip, bool enabled = true, bool on = false)
@@ -1364,10 +1376,10 @@ private:
         ImGui::EndDisabled();
         remember (id, b, enabled);
         const auto centre = screen ({ b.x + b.w * 0.5f, b.y + b.h * 0.5f });
-        const auto disc = argb (on ? 0xff305a82 : 0xff262630);
+        const auto disc = argb (on ? 0xff305a82 : editorColours.iconDisc);
         ctx.dl->AddCircleFilled (centre, ctx.s (16), enabled && hovered ? dw::brighter (disc, down ? 0.14f : 0.08f) : disc, 32);
-        ctx.dl->AddCircle (centre, ctx.s (16), argb (0xff3a3a44), 32, ctx.s (down ? 2.0f : 1.4f));
-        const auto colour = argb (0xffd0d0d0, enabled ? 1.0f : 0.35f);
+        ctx.dl->AddCircle (centre, ctx.s (16), argb (editorColours.iconRim), 32, ctx.s (down ? 2.0f : 1.4f));
+        const auto colour = argb (on ? 0xffd0d0d0 : editorColours.iconGlyph, enabled ? 1.0f : 0.35f);
         const auto p = [&] (float x, float y) { return ImVec2 (centre.x + ctx.s (x), centre.y + ctx.s (y)); };
         const auto stroke = [&] (float x, float y, float x1, float y1) { ctx.dl->AddLine (p (x, y), p (x1, y1), colour, ctx.s (1.5f)); };
         if (glyph == Glyph::undo || glyph == Glyph::redo)
@@ -1425,7 +1437,7 @@ private:
     }
     void drawToolbar (dw::Context& ctx)
     {
-        fill (ctx, { 0, 0, static_cast<float> (width), static_cast<float> (toolbarHeight) }, 0xff20202c);
+        fill (ctx, { 0, 0, static_cast<float> (width), static_cast<float> (toolbarHeight) }, editorColours.iconRowFill);
         const auto boxes = toolbarBoxes();
         std::size_t index = 0;
         const auto next = [&] { return boxes[index++]; };
@@ -1477,26 +1489,27 @@ private:
             const float nameWidth = std::min (130.0f, room * 0.45f);
             const auto name = track.name;
             title ({ x, boxes[11].y, nameWidth, 36 }, name == std::to_string (trackIdx + 1) ? "Track " + name : name,
-                   dw::brighter (argb (track.colour), 0.3f));
+                   isLightTheme (*ctx.theme) ? dw::darker (argb (track.colour), 0.55f)
+                                            : dw::brighter (argb (track.colour), 0.3f));
             if (const auto* r = region())
                 title ({ x + nameWidth + 8, boxes[11].y, room - nameWidth - 8, 36 },
-                       r->label.isEmpty() ? "MIDI region" : r->label.toStdString(), argb (0xffd0d0d8));
+                       r->label.isEmpty() ? "MIDI region" : r->label.toStdString(), argb (editorColours.readoutText));
         }
-        line (ctx, { 0, static_cast<float> (toolbarHeight - 1) }, { static_cast<float> (width), static_cast<float> (toolbarHeight - 1) }, 0xff5a5a64);
+        line (ctx, { 0, static_cast<float> (toolbarHeight - 1) }, { static_cast<float> (width), static_cast<float> (toolbarHeight - 1) }, editorColours.barLine);
     }
 
     void drawStatus (dw::Context& ctx)
     {
         const float top = static_cast<float> (height - statusHeight);
-        fill (ctx, { 0, top, static_cast<float> (width), static_cast<float> (statusHeight) }, 0xff181820);
-        line (ctx, { 0, top }, { static_cast<float> (width), top }, 0xff5a5a64);
+        fill (ctx, { 0, top, static_cast<float> (width), static_cast<float> (statusHeight) }, editorColours.background);
+        line (ctx, { 0, top }, { static_cast<float> (width), top }, editorColours.barLine);
         auto boxes = statusBoxes();
         for (auto& box : boxes) box.y += top;
         const auto readout = [&] (Box b, const std::string& value)
         {
             if (b.w <= 0) return;
-            ctx.dl->AddRect (screen ({ b.x, b.y }), screen ({ b.right(), b.bottom() }), argb (0xff3a3a44));
-            text (ctx, { b.x + 4, b.y, b.w - 8, b.h }, value, 0xffd0d0d8);
+            ctx.dl->AddRect (screen ({ b.x, b.y }), screen ({ b.right(), b.bottom() }), argb (editorColours.iconRim));
+            text (ctx, { b.x + 4, b.y, b.w - 8, b.h }, value, editorColours.readoutText);
         };
         const auto* r = region();
         const auto sr = engine.getTimelineSampleRate();
@@ -1543,11 +1556,11 @@ private:
         const double regionPixels = r != nullptr ? static_cast<double> (r->lengthInTicks) * pixelsPerTick : 0;
         const double total = std::max (regionPixels, static_cast<double> (scrollX) + grid.w);
         const Box bar { kKeyboardWidth, ccArea.bottom(), grid.w, kScrollBarH };
-        fill (ctx, bar, 0xff15151b);
+        fill (ctx, bar, editorColours.scrollTrack);
         const float thumbWidth = std::clamp (static_cast<float> (grid.w * grid.w / std::max (1.0, total)), 20.0f, std::max (20.0f, bar.w));
         const double maxScroll = std::max (0.0, total - grid.w);
         const float thumbX = bar.x + static_cast<float> (maxScroll > 0 ? scrollX / maxScroll : 0) * (bar.w - thumbWidth);
-        ctx.dl->AddRectFilled (screen ({ thumbX, bar.y + 2 }), screen ({ thumbX + thumbWidth, bar.bottom() - 2 }), argb (0xff4a4a54), ctx.s (4));
+        ctx.dl->AddRectFilled (screen ({ thumbX, bar.y + 2 }), screen ({ thumbX + thumbWidth, bar.bottom() - 2 }), argb (editorColours.scrollThumb), ctx.s (4));
         ImGui::SetCursorScreenPos (screen ({ bar.x, bar.y }));
         ImGui::InvisibleButton ("##piano-scroll", { bar.w * scaleFactor, bar.h * scaleFactor });
         if (ImGui::IsItemActive() && ImGui::IsMousePosValid())

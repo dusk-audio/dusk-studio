@@ -48,6 +48,14 @@ public:
     };
     std::shared_ptr<Presentation> presentation;
 
+    // A dropdown opens from the top left of its control and scrolls after this many rows.
+    struct Dropdown
+    {
+        int anchorHeight = 0;
+        int visibleRows = 0;
+    };
+    Dropdown dropdown;
+
     MenuModel& addItem (int id, std::string text, bool enabled = true, bool ticked = false,
                         std::function<void()> action = {})
     {

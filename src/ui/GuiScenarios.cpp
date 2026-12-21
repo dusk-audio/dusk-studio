@@ -692,6 +692,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             launch.tapeZoom = view[0];
             launch.tapeScroll = view[1];
             launch.tapeRowScroll = view[2];
+            launch.tapeRowHeight = view[3];
         }
         if (owner.consoleView != nullptr)
         {
@@ -1075,6 +1076,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             top->giveAwayKeyboardFocus();
         return [this] { owner.focusCanvasOrTopModal(); };
     }
+    void notePointerButton (bool down)
+    {
+        heldPointerPress = down;
+        if (! down) heldTapePress.reset();
+    }
     bool pointerAt (float x, float y, bool down, int modifiers = 0)
     {
         const ScenarioInputScope input (owner.guiScenarioPointerInput);
@@ -1083,6 +1089,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
         dispatchMouseButton (*peer, x, y, down, time, modifiers);
+        notePointerButton (down);
         return true;
     }
     bool pianoPointer (float x, float y, bool down, int modifiers = 0)
@@ -1157,6 +1164,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds> (
             std::chrono::system_clock::now().time_since_epoch()).count();
         dispatchMouseWheel (*peer, point.x, point.y, delta, command, shift, false, time);
+        notePointerButton (false);
         return true;
     }
     bool tapeRulerPointer (float fraction, bool down, bool shift) override
@@ -2096,6 +2104,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return contextMenuKeyForScenario (description);
     }
+    bool closeContextMenuWindow() override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (auto* window = openPanel ("context-menu"))
+        {
+            window->close();
+            return true;
+        }
+       #endif
+        return false;
+    }
     bool contextMenuNative() const override { return contextMenuNativeForScenario(); }
     std::vector<int> contextMenuItemPoint (const std::string& text) const override
     {
@@ -2956,16 +2975,54 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             if (owner.consoleView == nullptr || track < 0 || track >= Session::kNumTracks
                 || ! consoleDrew ("track." + std::to_string (track) + ".comp"))
                 return {};
-            switch (owner.consoleView->consoleModelForScenario().channel (track).compFace)
-            {
-                case CompressorFace::opto: return "OPTO";
-                case CompressorFace::fet: return "FET";
-                case CompressorFace::vca: return "VCA";
-                case CompressorFace::bus: break;
-            }
-            return {};
+            return console::compFaceTitle (owner.consoleView->consoleModelForScenario().channel (track).compFace);
         }
         return {};
+    }
+    CompDrawing stripCompDrawing (int track) const override
+    {
+        CompDrawing result;
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* window = openPanel ("console");
+        const auto* data = window ? window->drawDataForScenario() : nullptr;
+        if (! data) return result;
+        const auto prefix = "track." + std::to_string (track) + ".";
+        const auto face = window->controlRectForScenario (prefix + "comp");
+        const auto gr = window->controlRectForScenario (prefix + "gr");
+        const auto editor = window->controlRectForScenario (prefix + "comp.editor");
+        const auto mode = window->controlRectForScenario (prefix + "comp.mode");
+        if (! face || ! gr || ! editor || ! mode) return result;
+        const auto key = window->controlRectForScenario (prefix + "comp.key");
+        result.headerFits = editor->z <= mode->x + 1 && mode->z <= (key ? key->x : face->z) + 1
+                         && mode->w <= gr->y + 1;
+        if (const auto row = window->controlRectForScenario (prefix + "comp.mode.DIGITAL"))
+            result.choiceFits = row->z - row->x >= mode->z - mode->x - 1;
+
+        const auto& palette = imgui::consolePalette();
+        float left = face->z, right = face->x, top = face->w, bottom = face->y;
+        for (int i = 0; i < data->CmdListsCount; ++i)
+            for (const auto& vertex : data->CmdLists[i]->VtxBuffer)
+            {
+                const auto p = vertex.pos;
+                if (p.x < face->x - 1 || p.x > face->z + 1 || p.y < face->y - 1 || p.y > face->w + 1) continue;
+                if (vertex.col == palette.moduleRim)
+                {
+                    left = std::min (left, p.x);
+                    right = std::max (right, p.x);
+                    top = std::min (top, p.y);
+                    bottom = std::max (bottom, p.y);
+                }
+                if (p.x < gr->x || p.x > gr->z || p.y < gr->y || p.y > gr->w) continue;
+                const float reach = gr->z - p.x;
+                if (vertex.col == palette.widgets.meterLow) result.green = std::max (result.green, reach);
+                if (vertex.col == palette.widgets.meterMid) result.yellow = std::max (result.yellow, reach);
+                if (vertex.col == palette.widgets.meterHigh) result.red = std::max (result.red, reach);
+            }
+        result.framed = right - left >= face->z - face->x - 3 && bottom - top >= face->w - face->y - 3;
+       #else
+        (void) track;
+       #endif
+        return result;
     }
     static std::string drawnCompControl (StripKind kind, int index, const std::string& control)
     {
@@ -2983,6 +3040,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             { "opto_peak_reduction", ".comp.peakReduction" }, { "opto_gain", ".comp.optoGain" },
             { "opto_limit", ".comp.limit" }, { "fet_input", ".comp.fetInput" }, { "bus_threshold", ".comp.threshold" },
             { "fet_attack", ".comp.fetAttack" }, { "vca_output", ".comp.vcaOutput" }, { "bus_attack", ".comp.attack" },
+            { "digital_ratio", ".comp.digitalRatio" },
             { "bus_release", ".comp.release" }, { "bus_makeup", ".comp.makeup" }, { "bus_ratio", ".comp.ratio" },
         };
         for (const auto& [symbol, id] : controls)
@@ -3697,14 +3755,19 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool shortcutsOpen() const override { return owner.shortcutsModal.isOpen(); }
     std::vector<int> shortcutsLayout() const override
     {
-        const auto* panel = dynamic_cast<const ShortcutsPanel*> (owner.shortcutsModal.getBody());
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        const auto* panel = dynamic_cast<const NativeDialogBody*> (owner.shortcutsModal.getBody());
         if (panel == nullptr) return {};
-        const auto placed = panel->layout();
-        std::vector<int> out { panel->getWidth(), panel->getHeight(), placed.rowH,
+        const int width = panel->getWidth(), height = panel->getHeight();
+        const auto placed = ShortcutsPanel().layout (width, height);
+        std::vector<int> out { width, height, placed.rowH,
                                ShortcutsPanel::kRowH, ShortcutsPanel::kMinRowH };
         for (const auto& row : placed.rows)
-            out.insert (out.end(), { row.getX(), row.getY(), row.getWidth(), row.getHeight() });
+            out.insert (out.end(), { row.x, row.y, row.w, row.h });
         return out;
+       #else
+        return {};
+       #endif
     }
     void startMixdown() override { owner.menuItemSelected (1010, 0); }
 
@@ -4024,6 +4087,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         {
             dispatchMouseButton (*peer, x, y, true, time + click * 40, modifiers);
             dispatchMouseButton (*peer, x, y, false, time + click * 40 + 20, modifiers);
+            notePointerButton (false);
         }
         return true;
     }
@@ -4251,6 +4315,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         juce::ComponentPeer* peer = owner.getPeer();
         if (peer == nullptr) return false;
         dispatchMouseButton (*peer, x, y, down, time);
+        notePointerButton (down);
         return true;
     }
     static std::int64_t pointerTime()
@@ -4320,6 +4385,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         dispatchMouseButton (*peer, startX, startY, true, time);
         dispatchMouseButton (*peer, endX, endY, true, time + 40);
         dispatchMouseButton (*peer, endX, endY, false, time + 80);
+        notePointerButton (false);
         return true;
     }
 
@@ -4765,7 +4831,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
                 lines.push_back ("tape region drag still held");
             if (owner.tapeStrip->trackMovePressedForScenario())
                 lines.push_back ("tape name press or drag still held");
+            if (owner.tapeStrip->pointerDragActiveForScenario() && ! tapeRegionDragActive()
+                && ! owner.tapeStrip->trackMovePressedForScenario())
+                lines.push_back ("tape pointer drag still held");
         }
+        if (heldPointerPress)
+            lines.push_back ("pointer button still held");
 
         const auto& transport = owner.engine.getTransport();
         if (! transport.isStopped())
@@ -4910,9 +4981,10 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (owner.tapeStrip != nullptr)
         {
             owner.tapeStrip->cancelTrackNameEdit();
-            owner.tapeStrip->cancelTrackMoveDrag();
+            owner.tapeStrip->cancelPointerDrags();
         }
         if (heldTapePress) releaseTapeTrackName (-1);
+        if (heldPointerPress) pointerAt (-1.0f, -1.0f, false);
         faceButtonHeld = false;
         closeStartupDialog();
         closeAccessibilityFixture();
@@ -4960,6 +5032,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             view[0] = launch.tapeZoom;
             view[1] = launch.tapeScroll;
             view[2] = launch.tapeRowScroll;
+            view[4] = launch.tapeRowHeight;
             owner.tapeStrip->restoreViewForScenario (view);
         }
 
@@ -5027,6 +5100,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         double tapeZoom = 1.0;
         double tapeScroll = 0.0;
         double tapeRowScroll = 0.0;
+        double tapeRowHeight = TapeStrip::kRowHDefault;
         bool masterMute = false;
         int tapeSelectedTrack = -1;
         int consoleBank = 0;
@@ -5044,6 +5118,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     LaunchState launch;
     // Where a name drag went down, while the button is held.
     std::optional<std::pair<float, float>> heldTapePress;
+    // Whether a synthetic peer pointer button is still down.
+    bool heldPointerPress = false;
     // The button a compressor editor was last sent through the display server.
     bool faceButtonHeld = false;
     std::vector<std::string> startupErrors;

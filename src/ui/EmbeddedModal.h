@@ -306,6 +306,8 @@ public:
     imgui::DuskPanelWindow* nativeWindow() const noexcept;
     a11y::AccessibilityBridge& accessibility();
     RenderInProgress* render() const noexcept { return spec.render.get(); }
+    bool followsAppearance() const noexcept { return followsAppearance_; }
+    static bool lightBackdropColours (std::uint32_t& fillArgb, std::uint32_t& borderArgb) noexcept;
 
     // A list dropped from a box in the body, below it or, where it does not fit,
     // above it; the body stays up and undimmed behind it.
@@ -329,6 +331,7 @@ private:
     NativePanelProxy proxy;
     std::unique_ptr<imgui::DuskPanelWindow> window;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+    bool followsAppearance_ = false;
 };
 #endif
 
@@ -414,6 +417,14 @@ public:
     explicit EmbeddedModal (SafeAcrossTrackMove) : safeAcrossTrackMove_ (true) {}
     explicit EmbeddedModal (BodyDrawsFrame) : bodyDrawsFrame_ (true) {}
     ~EmbeddedModal() override { close(); }
+
+    void themeBackdrop()
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (backdrop_ != nullptr)
+            backdrop_->lightColours = &NativeDialogBody::lightBackdropColours;
+       #endif
+    }
 
     static bool trackMoveMustWait()
     {
@@ -522,6 +533,11 @@ public:
         if (! bodyDrawsFrame_)
         {
             backdrop_ = std::make_unique<Backdrop>();
+           #if DUSKSTUDIO_HAS_NATIVE_UI
+            if (const auto* native = dynamic_cast<const NativeDialogBody*> (body_.get()))
+                if (native->followsAppearance())
+                    themeBackdrop();
+           #endif
             backdrop_->setBounds (bodyBounds.expanded (kBackdropMargin));
             parent.addAndMakeVisible (backdrop_.get());
         }
@@ -1193,15 +1209,20 @@ private:
         Backdrop() { setOpaque (false); setInterceptsMouseClicks (false, false); }
         void userTriedToCloseWindow() override { if (auto callback = onClose) callback(); }
         std::function<void()> onClose;
+        bool (*lightColours) (std::uint32_t&, std::uint32_t&) noexcept = nullptr;
         void paint (juce::Graphics& g) override
         {
+            std::uint32_t fill = 0xff202024u;
+            std::uint32_t border = 0xff3a3a42u;
+            if (lightColours != nullptr)
+                lightColours (fill, border);
             const auto r = getLocalBounds().toFloat();
             g.setColour (juce::Colour (0xff141418).withAlpha (0.55f));
             g.fillRoundedRectangle (r.translated (0.0f, 4.0f), 8.0f);
-            g.setColour (juce::Colour (0xff202024));
+            g.setColour (juce::Colour (fill));
             if (isOnDesktop()) g.fillAll();
             else g.fillRoundedRectangle (r, 8.0f);
-            g.setColour (juce::Colour (0xff3a3a42));
+            g.setColour (juce::Colour (border));
             g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f);
         }
     };

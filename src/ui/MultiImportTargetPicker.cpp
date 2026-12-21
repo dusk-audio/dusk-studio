@@ -1,4 +1,5 @@
 #include "MultiImportTargetPicker.h"
+#include "ModalColours.h"
 #include "DuskComboBox.h"
 #include "../foundation/Text.h"
 
@@ -86,12 +87,12 @@ struct MultiImportTargetPicker::Row : public juce::Component
     {
         nameLabel.setText (summary.file.getFileName(), juce::dontSendNotification);
         nameLabel.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-        nameLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe0e0e0));
+        nameLabel.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffe0e0e0)));
         addAndMakeVisible (nameLabel);
 
         summaryLabel.setText (summaryText (summary), juce::dontSendNotification);
         summaryLabel.setFont (juce::Font (juce::FontOptions (11.0f)));
-        summaryLabel.setColour (juce::Label::textColourId, juce::Colour (0xff909094));
+        summaryLabel.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::muted, 0xff909094)));
         addAndMakeVisible (summaryLabel);
 
         rebuildPicker ({});  // initial population - no exclusions yet
@@ -150,7 +151,7 @@ struct MultiImportTargetPicker::Row : public juce::Component
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat().reduced (1.0f);
-        g.setColour (juce::Colour (0xff202028));
+        g.setColour (juce::Colour (modalcolours::argb (modalcolours::button, 0xff202028)));
         g.fillRoundedRectangle (r, 4.0f);
         const bool assigned = chosenTrack() >= 0;
         const auto dot = juce::Rectangle<float> (8.0f, getHeight() / 2.0f - 4.0f, 8.0f, 8.0f);
@@ -193,7 +194,7 @@ MultiImportTargetPicker::MultiImportTargetPicker (Session& s,
     headerTitle.setText ("Import " + juce::String ((int) summaries.size()) + " files",
                           juce::dontSendNotification);
     headerTitle.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
-    headerTitle.setColour (juce::Label::textColourId, juce::Colour (0xfff0f0f0));
+    headerTitle.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xfff0f0f0)));
     addAndMakeVisible (headerTitle);
 
     juce::String subtitle = "Pick a target track for each file. Each track "
@@ -215,7 +216,7 @@ MultiImportTargetPicker::MultiImportTargetPicker (Session& s,
     }
     headerSubtitle.setText (subtitle, juce::dontSendNotification);
     headerSubtitle.setFont (juce::Font (juce::FontOptions (11.5f)));
-    headerSubtitle.setColour (juce::Label::textColourId, juce::Colour (0xff909094));
+    headerSubtitle.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::muted, 0xff909094)));
     addAndMakeVisible (headerSubtitle);
 
     listViewport.setViewedComponent (&listContainer, false);
@@ -235,13 +236,13 @@ MultiImportTargetPicker::MultiImportTargetPicker (Session& s,
         rows.push_back (std::move (row));
     }
 
-    cancelButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff404048));
-    cancelButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffd0d0d0));
+    cancelButton.setColour (juce::TextButton::buttonColourId, juce::Colour (modalcolours::argb (modalcolours::button, 0xff404048)));
+    cancelButton.setColour (juce::TextButton::textColourOffId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffd0d0d0)));
     cancelButton.onClick = [this] { if (onCancel) onCancel(); };
     addAndMakeVisible (cancelButton);
 
-    autoAssignButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xff2a3a48));
-    autoAssignButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffd0e0f0));
+    autoAssignButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (modalcolours::argb (modalcolours::button, 0xff2a3a48)));
+    autoAssignButton.setColour (juce::TextButton::textColourOffId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffd0e0f0)));
     autoAssignButton.setTooltip ("Assign each file to a track in order "
                                   "(file 1 -> track 1, file 2 -> track 2, ...). "
                                   "You can still change any row by hand.");
@@ -275,7 +276,7 @@ MultiImportTargetPicker::~MultiImportTargetPicker() = default;
 
 void MultiImportTargetPicker::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff181820));
+    g.fillAll (juce::Colour (modalcolours::argb (modalcolours::panel, 0xff181820)));
 }
 
 void MultiImportTargetPicker::resized()

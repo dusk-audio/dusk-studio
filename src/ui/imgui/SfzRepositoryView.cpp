@@ -121,6 +121,7 @@ public:
     ~SfzRepositoryView() override { service.artwork().cancel(); }
     void reserveAtlasImages (ImFontAtlas& atlas) override { preview.reserve (atlas, previewCanvas.data(), 512, 320); }
     void rasteriseAtlasImages (ImFontAtlas& atlas) override { preview.rasterise (atlas); }
+    bool followsAppearance() const override { return true; }
     bool marksMissingGlyphs() const override { return true; }
     bool capturesKeyboard() const override { return keyboardActive; }
     bool escapeDismisses() const override { return ! keyboardWasActive; }
@@ -164,6 +165,7 @@ public:
 
     void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override
     {
+        light = isLightTheme (*ctx.theme);
         keyboardWasActive = keyboardActive;
         frameMutation = false;
         controls.clear();
@@ -228,6 +230,7 @@ public:
     }
 
 private:
+    bool light = false;
     enum class Intent { None, Browse, Resolve, Install, Refresh, Remove, Verify };
     struct BrowserRow
     {
@@ -353,7 +356,7 @@ private:
         }
         const auto at = ImGui::GetCursorScreenPos();
         const ImVec2 end { at.x + ImGui::GetContentRegionAvail().x, at.y + height };
-        ImGui::GetWindowDrawList()->AddRectFilled (at, end, IM_COL32 (24, 27, 32, 255), ctx.s (5));
+        ImGui::GetWindowDrawList()->AddRectFilled (at, end, light ? ctx.theme->fieldFill : IM_COL32 (24, 27, 32, 255), ctx.s (5));
         if (ready && previewPixels == artwork.pixels) preview.draw (*ImGui::GetWindowDrawList(), at, end);
         ImGui::Dummy ({ end.x - at.x, height });
         remember ("preview");
@@ -458,11 +461,11 @@ private:
     {
         if (primary)
         {
-            const auto accent = consolePalette (false).focusRing;
+            const auto accent = consolePalette (light).focusRing;
             ImGui::PushStyleColor (ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4 (accent));
             ImGui::PushStyleColor (ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4 (dw::brighter (accent, 0.15f)));
             ImGui::PushStyleColor (ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4 (dw::darker (accent, 0.1f)));
-            ImGui::PushStyleColor (ImGuiCol_Text, ImVec4 (0.07f, 0.07f, 0.08f, 1));
+            ImGui::PushStyleColor (ImGuiCol_Text, light ? ImVec4 (1, 1, 1, 1) : ImVec4 (0.07f, 0.07f, 0.08f, 1));
         }
         ImGui::PushID (name);
         ImGui::BeginDisabled (! enabled || frameMutation);
@@ -600,7 +603,7 @@ private:
             const auto declared = license.path.empty() ? license.text.substr (0, license.text.find ('\n')) : std::string();
             label = "Declared license: " + (declared.empty() ? std::string ("not recognized") : declared);
         }
-        ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (consolePalette (false).eqAccent));
+        ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (consolePalette (light).eqAccent));
         ImGui::TextWrapped ("%s", panelTextWrapped (label).c_str());
         ImGui::PopStyleColor();
     }
@@ -609,7 +612,7 @@ private:
     {
         const bool caution = license.id == "Unknown" || license.id == "Other"
             || license.id.find ("-NC") != std::string::npos || license.id.find ("-ND") != std::string::npos;
-        if (caution) ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (consolePalette (false).compGold));
+        if (caution) ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (consolePalette (light).compGold));
         ImGui::TextWrapped ("%s", panelTextWrapped (license.constraints).c_str());
         if (caution) ImGui::PopStyleColor();
     }

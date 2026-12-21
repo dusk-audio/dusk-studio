@@ -101,6 +101,7 @@ TEST_CASE ("SessionSerializer round-trips every stored compressor parameter", "[
     a->track (0).strip.compMode.store (2);
     a->track (0).strip.compModePicked.store (true);
     fill (a->track (0).strip.comp, CompStage::Strip, 1);
+    a->track (5).strip.compMode.store (6);
     fill (a->track (5).strip.comp, CompStage::Strip, 4);
     a->bus (2).strip.compEnabled.store (true);
     fill (a->bus (2).strip.comp, CompStage::Bus, 2);
@@ -109,8 +110,8 @@ TEST_CASE ("SessionSerializer round-trips every stored compressor parameter", "[
     a->mastering().compEnabled.store (true);
     fill (a->mastering().comp, CompStage::Multiband, 3);
 
-    const auto document = saved (*a);
-    CHECK (document["version"].get<int>() == 15);
+    auto document = saved (*a);
+    CHECK (document["version"].get<int>() == 16);
     const auto& track = document["tracks"][0]["comp"];
     checkKeys (track, CompStage::Strip);
     CHECK (track["mode"].get<int>() == 2);
@@ -133,6 +134,7 @@ TEST_CASE ("SessionSerializer round-trips every stored compressor parameter", "[
     CHECK (b->track (0).strip.compMode.load() == 2);
     CHECK (b->track (0).strip.compModePicked.load());
     checkEqual (a->track (0).strip.comp, b->track (0).strip.comp, CompStage::Strip);
+    CHECK (b->track (5).strip.compMode.load() == 6);
     checkEqual (a->track (5).strip.comp, b->track (5).strip.comp, CompStage::Strip);
     CHECK (b->bus (2).strip.compEnabled.load());
     checkEqual (a->bus (2).strip.comp, b->bus (2).strip.comp, CompStage::Bus);
@@ -141,6 +143,16 @@ TEST_CASE ("SessionSerializer round-trips every stored compressor parameter", "[
     CHECK (b->mastering().compEnabled.load());
     checkEqual (a->mastering().comp, b->mastering().comp, CompStage::Multiband);
     checkDefaults (b->track (1).strip.comp, CompStage::Strip);
+
+    // Some format 15 builds already wrote Digital settings.
+    document["version"] = 15;
+    auto migrated = std::make_unique<Session>();
+    load (*migrated, document);
+    CHECK (migrated->track (5).strip.compMode.load() == comp::kDigitalMode);
+    checkEqual (a->track (5).strip.comp, migrated->track (5).strip.comp, CompStage::Strip);
+    const auto resaved = saved (*migrated);
+    CHECK (resaved["version"] == 16);
+    CHECK (resaved["tracks"][5]["comp"] == document["tracks"][5]["comp"]);
 }
 
 TEST_CASE ("SessionSerializer clamps corrupt compressor values on load", "[session][serializer][comp][corruption]")
@@ -204,13 +216,12 @@ TEST_CASE ("SessionSerializer clamps corrupt compressor values on load", "[sessi
 // Session B plays its own compressors, at the stage's default for whatever it
 // leaves out, never at session A's values: on a track, a bus, the master and the
 // mastering chain alike, for a missing comp object, a key missing inside one
-// and a missing engage switch. The strip's check covers every mode's values,
-// since a strip stores all three.
+// and a missing engage switch. The strip's check covers every mode's values.
 TEST_CASE ("SessionSerializer gives a compressor value a session leaves out the stage's default", "[session][serializer][comp]")
 {
     auto a = std::make_unique<Session>();
     a->track (0).strip.compEnabled.store (true);
-    a->track (0).strip.compMode.store (2);
+    a->track (0).strip.compMode.store (comp::kDigitalMode);
     a->track (0).strip.compModePicked.store (true);
     fill (a->track (0).strip.comp, CompStage::Strip, 2);
     a->bus (0).strip.compEnabled.store (true);

@@ -1,4 +1,5 @@
 #include "SelfTestPanel.h"
+#include "ModalColours.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/AudioPipelineSelfTest.h"
 #include "../foundation/MessageThread.h"
@@ -18,8 +19,8 @@ SelfTestPanel::SelfTestPanel (AudioEngine& e,
     logView.setReturnKeyStartsNewLine (false);
     logView.setFont (juce::Font (juce::Font::getDefaultMonospacedFontName(), 12.0f, 0));
     logView.setPopupMenuEnabled (false);   // XWayland popup flash (see DuskComboBox)
-    logView.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff101012));
-    logView.setColour (juce::TextEditor::textColourId, juce::Colour (0xffd0d0d0));
+    logView.setColour (juce::TextEditor::backgroundColourId, juce::Colour (modalcolours::argb (modalcolours::field, 0xff101012)));
+    logView.setColour (juce::TextEditor::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffd0d0d0)));
     logView.setText ("Press [Run] to execute the audio pipeline self-test. "
                      "The test mutates session state during the run and restores "
                      "it on completion. The audio engine is detached from the "
@@ -43,7 +44,7 @@ SelfTestPanel::SelfTestPanel (AudioEngine& e,
 
 void SelfTestPanel::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff202024));
+    g.fillAll (juce::Colour (modalcolours::argb (modalcolours::panel, 0xff202024)));
 }
 
 void SelfTestPanel::resized()

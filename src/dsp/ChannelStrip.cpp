@@ -705,8 +705,13 @@ const CompStageBlock& ChannelStrip::compStageBlock() const noexcept
 
 std::int64_t ChannelStrip::silentTailDrainSamples() const noexcept
 {
-    return (std::int64_t) pdcAppliedSamples + 2 * osLatencySamples + compAlign.tailSamples()
-         + keyPostApplied;
+    const auto drain = (std::int64_t) pdcAppliedSamples + 2 * osLatencySamples + compAlign.tailSamples()
+                     + keyPostApplied;
+   #if DUSKSTUDIO_HAS_DUSK_DSP
+    if (compAlign.compressorRunning())
+        return std::max<std::int64_t> (drain, runningCompressor().minimumSilenceSamples());
+   #endif
+    return drain;
 }
 
 void ChannelStrip::restartSilentTail() noexcept

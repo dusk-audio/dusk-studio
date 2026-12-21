@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <utility>
@@ -245,7 +246,7 @@ TEST_CASE ("a plug-in editor dims under a shell menu and a press on it ends the 
 {
     Rig rig;
     REQUIRE (rig.host.open (kParent, rig.wanted));
-    float menuDim = 0.0f;
+    std::optional<float> menuDim;
     int dismissals = 0;
     auto menu = std::make_unique<duskstudio::imgui::PanelCover> ([&menuDim] { return menuDim; },
                                                                  [&dismissals] { ++dismissals; });
@@ -254,11 +255,13 @@ TEST_CASE ("a plug-in editor dims under a shell menu and a press on it ends the 
     REQUIRE_THAT (rig.unit.live->coverDim, WithinAbs (0.0, 1e-9));
     REQUIRE_FALSE (rig.unit.live->coverBlocks);
 
-    menuDim = 0.82f;
+    SECTION ("a dropdown intercepts the outside press without dimming the editor") { menuDim = 0.0f; }
+    SECTION ("a regular menu dims the editor") { menuDim = 0.82f; }
+    REQUIRE (menuDim.has_value());
     rig.host.tick();
-    REQUIRE_THAT (rig.unit.live->coverDim, WithinAbs (0.82, 1e-6));
+    REQUIRE_THAT (rig.unit.live->coverDim, WithinAbs (*menuDim, 1e-6));
     REQUIRE (rig.unit.live->coverBlocks);
-    REQUIRE_THAT (rig.host.coverForScenario(), WithinAbs (0.82, 1e-6));
+    REQUIRE_THAT (rig.host.coverForScenario(), WithinAbs (*menuDim, 1e-6));
 
     // A press the editor held back ends the menu, once.
     rig.unit.live->heldPresses = 1;

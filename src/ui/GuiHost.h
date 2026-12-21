@@ -263,6 +263,8 @@ public:
     virtual bool contextMenuItemEnabled (const std::string& text) const = 0;
     // A key at the open menu's native view: "cursor down", "return", "escape"...
     virtual bool contextMenuKey (const std::string& description) = 0;
+    // Simulate loss of the menu window without picking a row or sending Escape.
+    virtual bool closeContextMenuWindow() = 0;
     // True while the open menu is drawn by the native view rather than its stand-in.
     virtual bool contextMenuNative() const = 0;
     // The middle of the open menu's row reading `text`, x then y in the main window's
@@ -632,6 +634,13 @@ public:
     virtual std::string consoleTooltip() const = 0;
     // The COMP header's label on a channel strip, as the strip shows it.
     virtual std::string stripCompLabel (int track) const = 0;
+    struct CompDrawing
+    {
+        bool framed = false, headerFits = false, choiceFits = false;
+        // Distance from the right edge of the meter to the leftmost lit lamp.
+        float green = 0, yellow = 0, red = 0;
+    };
+    virtual CompDrawing stripCompDrawing (int track) const = 0;
     // A compressor control on the face of a channel strip, a bus or the master,
     // worked through the window as the mouse works it: "handle", the threshold
     // handle on the gain-reduction meter, or the parameter symbol of a knob or of

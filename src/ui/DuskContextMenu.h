@@ -32,23 +32,27 @@ void showContextMenu (const juce::PopupMenu& menu,
                        std::function<void (int)> onResult = {},
                        juce::Point<int> screenPos = { -1, -1 });
 
+enum class MenuOrigin { context, menuBar };
+
 // Convenience overload - anchors at the screen position only, no
 // target component. Used by call sites that already capture the cursor
 // position (e.g. right-clicks routed through MouseEvent::getScreenPosition).
 void showContextMenu (const juce::PopupMenu& menu,
                        juce::Component& hostParent,
                        juce::Point<int> screenPos,
-                       std::function<void (int)> onResult);
+                       std::function<void (int)> onResult,
+                       MenuOrigin origin = MenuOrigin::context);
 
 class NativeChildHost;
 
 // A menu built as data, for a native child the window hosts (the console): opened at
-// a point in `owner`'s own coordinates. The child stays up behind the menu, dimmed, as
-// every native surface does under any menu. Where the menu does not fit below the
-// point it opens above it, its bottom at `bottomAbove` when given, so a list dropped
-// from a box opens above the whole box rather than over it.
+// a point in `owner`'s own coordinates. The child stays up behind the menu.
+// If the menu does not fit below the point, it opens above it. When given,
+// `bottomAbove` keeps the list clear of the box it dropped from.
 void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y,
                       std::function<void (int)> onResult = {}, std::optional<int> bottomAbove = std::nullopt);
+
+bool contextMenuOpen();
 
 // Closes the open menu, as a click outside it does. False when none is open.
 bool dismissContextMenu();

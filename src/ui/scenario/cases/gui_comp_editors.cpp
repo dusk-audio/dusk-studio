@@ -474,7 +474,7 @@ void expectStripDefaults (ScenarioContext& ctx, const CompParams& comp, const st
 }
 
 // Reset comp in a channel strip's COMP menu returns every strip compressor
-// value, in all three modes, to the plug-in's default, and leaves the mode, the
+// value, in all four modes, to the plug-in's default, and leaves the mode, the
 // mode the user picked and the status light as they were, engaged or not.
 std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext& ctx)
 {
@@ -504,8 +504,8 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
     // One knob a mode on the face, then every other value as the editor, MIDI
     // or a loaded session leaves it.
     struct Move { CompParamId id; std::optional<int> nextMode; };
-    const Move moves[] { { CompParamId::OptoGain, 2 }, { CompParamId::VcaOutput, 1 },
-                         { CompParamId::FetAttack, std::nullopt } };
+    const Move moves[] { { CompParamId::OptoGain, 2 }, { CompParamId::VcaOutput, comp::kDigitalMode },
+                         { CompParamId::DigitalRatio, 1 }, { CompParamId::FetAttack, std::nullopt } };
     auto steps = std::make_shared<std::vector<Step>>();
     for (const auto move : moves)
     {
@@ -526,7 +526,7 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
         CompParams faceMoves;
         faceMoves.copyFrom (strip.comp);
         moveEveryStripValue (strip.comp);
-        for (const auto id : { CompParamId::OptoGain, CompParamId::VcaOutput, CompParamId::FetAttack })
+        for (const auto id : { CompParamId::OptoGain, CompParamId::VcaOutput, CompParamId::DigitalRatio, CompParamId::FetAttack })
             strip.comp.set (id, faceMoves.get (id));
         ctx.expect (strip.compEnabled.load() && strip.compMode.load() == 1 && strip.compModePicked.load(),
                     "the strip is not an engaged FET strip with its mode picked before the reset");
@@ -672,15 +672,17 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
     for (const bool compact : { false, true })
     {
         steps->push_back ({ 0, [&host, compact] { host.setStripCompact (kStripIndex, compact); } });
-        for (int mode = 0; mode < 3; ++mode)
+        struct Face { int mode; const char* title; };
+        for (const auto face : { Face { 0, "OPTO" }, Face { 1, "FET" }, Face { 2, "VCA" }, Face { 6, "DIGITAL" } })
         {
-            static constexpr const char* kFaceTitles[] { "OPTO", "FET", "VCA" };
+            const int mode = face.mode;
+            const char* expected = face.title;
             steps->push_back ({ 0, [&strip, mode] { strip.compMode.store (mode); } });
-            steps->push_back ({ 100, [&host, &ctx, compact, mode]
+            steps->push_back ({ 100, [&host, &ctx, compact, expected]
             {
                 const auto title = host.stripCompLabel (kStripIndex);
-                ctx.expect (title == kFaceTitles[mode], std::string (compact ? "Compact" : "Regular")
-                            + " bypassed strip showed '" + title + "' instead of " + kFaceTitles[mode]);
+                ctx.expect (title == expected, std::string (compact ? "Compact" : "Regular")
+                            + " bypassed strip showed '" + title + "' instead of " + expected);
             } });
         }
     }

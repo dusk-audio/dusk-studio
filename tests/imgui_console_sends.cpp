@@ -778,9 +778,9 @@ TEST_CASE ("The console faces bake every mark a send caption draws", "[console][
         }
 }
 
-// The aux return lanes and the AUX sends panel do not follow Appearance, so they
-// stay dark while the console is Light, and the helpers they share with the
-// console must answer for the theme they draw with.
+// The aux return lanes do not follow Appearance, so they stay dark while the
+// console is Light, and the helpers they share with the console must answer for
+// the theme they draw with.
 TEST_CASE ("Console helpers shared with a dark panel keep its colours while the console is Light", "[console][sends]")
 {
     struct RestoreAppearance

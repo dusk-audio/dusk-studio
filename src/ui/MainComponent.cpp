@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "ModalColours.h"
 #include <cerrno>
 #include <climits>
 #include <cmath>
@@ -363,13 +364,13 @@ public:
     {
         title.setText ("Importing DP-24/32 session...", juce::dontSendNotification);
         title.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
-        title.setColour (juce::Label::textColourId, juce::Colour (0xffe8e8e8));
+        title.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffe8e8e8)));
         addAndMakeVisible (title);
-        bar.setColour (juce::ProgressBar::backgroundColourId, juce::Colour (0xff101012));
+        bar.setColour (juce::ProgressBar::backgroundColourId, juce::Colour (modalcolours::argb (modalcolours::field, 0xff101012)));
         bar.setColour (juce::ProgressBar::foregroundColourId, juce::Colour (0xff5fa8ff));
         addAndMakeVisible (bar);
-        cancelButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff202024));
-        cancelButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffd0d0d0));
+        cancelButton.setColour (juce::TextButton::buttonColourId, juce::Colour (modalcolours::argb (modalcolours::button, 0xff202024)));
+        cancelButton.setColour (juce::TextButton::textColourOffId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffd0d0d0)));
         cancelButton.onClick = [this]
         {
             job.signalThreadShouldExit();
@@ -385,7 +386,7 @@ public:
 
     std::function<void()> onFinished;
 
-    void paint (juce::Graphics& g) override { g.fillAll (juce::Colour (0xff202024)); }
+    void paint (juce::Graphics& g) override { g.fillAll (juce::Colour (modalcolours::argb (modalcolours::panel, 0xff202024))); }
     void resized() override
     {
         auto area = getLocalBounds().reduced (16);
@@ -463,12 +464,12 @@ public:
         setDescription (body);
         titleLabel.setText (title, juce::dontSendNotification);
         titleLabel.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
-        titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe8e8e8));
+        titleLabel.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffe8e8e8)));
         addAndMakeVisible (titleLabel);
 
         bodyLabel.setText (body, juce::dontSendNotification);
         bodyLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
-        bodyLabel.setColour (juce::Label::textColourId, juce::Colour (0xffc0c0c8));
+        bodyLabel.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffc0c0c8)));
         bodyLabel.setJustificationType (juce::Justification::topLeft);
         bodyLabel.setMinimumHorizontalScale (1.0f);
         addAndMakeVisible (bodyLabel);
@@ -488,8 +489,8 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff1a1a20));
-        g.setColour (juce::Colour (0xff2a2a32));
+        g.fillAll (juce::Colour (modalcolours::argb (modalcolours::panel, 0xff1a1a20)));
+        g.setColour (juce::Colour (modalcolours::argb (modalcolours::border, 0xff2a2a32)));
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 6.0f, 1.0f);
     }
 
@@ -517,13 +518,13 @@ public:
 private:
     static void styleAccent (juce::TextButton& b)
     {
-        b.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff4a7c9e));
+        b.setColour (juce::TextButton::buttonColourId, juce::Colour (modalcolours::argb (modalcolours::accent, 0xff4a7c9e)));
         b.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
     }
     static void styleNeutral (juce::TextButton& b)
     {
-        b.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2a2a30));
-        b.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe0e0e0));
+        b.setColour (juce::TextButton::buttonColourId, juce::Colour (modalcolours::argb (modalcolours::button, 0xff2a2a30)));
+        b.setColour (juce::TextButton::textColourOffId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffe0e0e0)));
     }
 
     juce::Label      titleLabel;
@@ -548,7 +549,7 @@ public:
         setTitle ("Recover from autosave?");
         titleLabel.setText (getTitle(), juce::dontSendNotification);
         titleLabel.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
-        titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe8e8e8));
+        titleLabel.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffe8e8e8)));
         addAndMakeVisible (titleLabel);
 
         bodyLabel.setText (
@@ -561,17 +562,17 @@ public:
               "discard it?",
             juce::dontSendNotification);
         bodyLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
-        bodyLabel.setColour (juce::Label::textColourId, juce::Colour (0xffc0c0c8));
+        bodyLabel.setColour (juce::Label::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffc0c0c8)));
         bodyLabel.setJustificationType (juce::Justification::topLeft);
         bodyLabel.setMinimumHorizontalScale (1.0f);
         addAndMakeVisible (bodyLabel);
 
-        recoverButton .setColour (juce::TextButton::buttonColourId,  juce::Colour (0xff4a7c9e));
+        recoverButton .setColour (juce::TextButton::buttonColourId,  juce::Colour (modalcolours::argb (modalcolours::accent, 0xff4a7c9e)));
         recoverButton .setColour (juce::TextButton::textColourOffId, juce::Colours::white);
-        loadButton    .setColour (juce::TextButton::buttonColourId,  juce::Colour (0xff2a2a30));
-        loadButton    .setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe0e0e0));
-        cancelButton  .setColour (juce::TextButton::buttonColourId,  juce::Colour (0xff2a2a30));
-        cancelButton  .setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe0e0e0));
+        loadButton    .setColour (juce::TextButton::buttonColourId,  juce::Colour (modalcolours::argb (modalcolours::button, 0xff2a2a30)));
+        loadButton    .setColour (juce::TextButton::textColourOffId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffe0e0e0)));
+        cancelButton  .setColour (juce::TextButton::buttonColourId,  juce::Colour (modalcolours::argb (modalcolours::button, 0xff2a2a30)));
+        cancelButton  .setColour (juce::TextButton::textColourOffId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffe0e0e0)));
 
         recoverButton.onClick = [this] { const auto action = onRecover; if (action) action(); };
         loadButton   .onClick = [this] { const auto action = onLoad;    if (action) action(); };
@@ -584,8 +585,8 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff1a1a20));
-        g.setColour (juce::Colour (0xff2a2a32));
+        g.fillAll (juce::Colour (modalcolours::argb (modalcolours::panel, 0xff1a1a20)));
+        g.setColour (juce::Colour (modalcolours::argb (modalcolours::border, 0xff2a2a32)));
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 6.0f, 1.0f);
     }
 
@@ -1173,7 +1174,7 @@ MainComponent::MainComponent()
         {
             if (auto* self = safeThis.getComponent())
                 showDuskConfirm (*self, "Audio device unavailable", deviceMsg,
-                                 "Open Audio Settings", [self] { self->openAudioSettings(); },
+                                 "Open Audio Settings", [self] { self->openAudioSettings (SettingsStart::audio); },
                                  "Continue", [] {});
         });
     }
@@ -1916,6 +1917,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // only fires when no text editor has focus.
     if (code == 'M' && noMods)
     {
+        if (tapeStrip != nullptr && tapeStrip->isMarkerDragActive()) return true;
         const auto playhead = engine.getTransport().getPlayhead();
         um.beginNewTransaction ("Add marker");
         auto* add = new AddMarkerAction (session, playhead);
@@ -2214,6 +2216,7 @@ void MainComponent::maybeStartStartupPluginScan()
                               /*onDismiss*/ [scan] { scan->requestCancel(); },
                               /*dismissOnClickOutside*/ false,
                               /*dismissOnEscape*/ true);
+        self->scanModal.themeBackdrop();
     });
 }
 
@@ -2630,9 +2633,10 @@ void MainComponent::restoreUiScaleForScenario (float scale)
    #endif
 }
 
-void MainComponent::openAudioSettings()
+void MainComponent::openAudioSettings (SettingsStart start)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) start;
     setStatusText ("Audio settings unavailable: built without the native UI");
    #else
     if (audioSettingsWindow != nullptr && audioSettingsWindow->isOpen())
@@ -2695,7 +2699,7 @@ void MainComponent::openAudioSettings()
 
     juce::Component::SafePointer<MainComponent> safeThis (this);
     imgui::AudioSettingsHost host;
-    host.initialTab = audioSettingsTab;
+    host.initialTab = start == SettingsStart::audio ? 1 : audioSettingsTab;
     host.tabChanged = [safeThis] (int tab)
     {
         if (auto* self = safeThis.getComponent()) self->audioSettingsTab = tab;
@@ -2866,6 +2870,7 @@ void MainComponent::openAudioSettings()
                                            back->selfTestModal.close();
                                            back->openAudioSettings();
                                        });
+            owner->selfTestModal.themeBackdrop();
         });
     };
 
@@ -2923,10 +2928,7 @@ void MainComponent::handOffAudioSettings (std::function<void()> showModal)
 
 bool MainComponent::openAudioSettingsForCapture (const std::string& capturePath)
 {
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    audioSettingsTab = 1;
-   #endif
-    openAudioSettings();
+    openAudioSettings (SettingsStart::audio);
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (audioSettingsWindow == nullptr || ! audioSettingsWindow->isOpen())
         return false;
@@ -2941,7 +2943,22 @@ bool MainComponent::openAudioSettingsForCapture (const std::string& capturePath)
 void MainComponent::openShortcuts()
 {
     if (shortcutsModal.isOpen()) return;
-    shortcutsModal.show (*this, std::make_unique<ShortcutsPanel>());
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    NativeDialogBody::Spec spec;
+    spec.className = "dusk-studio-shortcuts";
+    spec.logTag = "shortcuts";
+    spec.title = "Keyboard Shortcuts";
+    spec.dismissed = [this] { shortcutsModal.close(); };
+    auto body = std::make_unique<NativeDialogBody> (std::move (spec), std::make_unique<ShortcutsPanel>());
+    auto* shown = body.get();
+    shortcutsModal.show (*this, std::move (body));
+    if (! shown->present())
+    {
+        const auto reason = shown->openFailure();
+        shortcutsModal.close();
+        alerts::info ("Keyboard Shortcuts", reason);
+    }
+   #endif
 }
 
 void MainComponent::switchToStage (AudioEngine::Stage s)
@@ -3611,6 +3628,7 @@ void MainComponent::guardUnsavedThen (const juce::String& title,
                       /*dismissOnClickOutside*/ false, /*dismissOnEscape*/ false,
                       /*dimAlpha*/ 0.55f, /*hidePluginEditors*/ true,
                       /*useOverlay*/ true, /*forwardShortcuts*/ false);
+    quitModal.themeBackdrop();
 }
 
 namespace
@@ -4623,6 +4641,7 @@ void MainComponent::requestQuit()
                        /*dismissOnEscape*/        false,
                        /*dimAlpha*/ 0.55f, /*hidePluginEditors*/ true,
                        /*useOverlay*/ true, /*forwardShortcuts*/ false);
+    quitModal.themeBackdrop();
 }
 
 void MainComponent::leakAllPluginInstancesForShutdown()
@@ -4966,6 +4985,7 @@ bool MainComponent::loadSessionFromJson (const juce::File& sessionJson,
                               /*dismissOnClickOutside*/ true, /*dismissOnEscape*/ true,
                               /*dimAlpha*/ 0.55f, /*hidePluginEditors*/ true,
                               /*useOverlay*/ true, /*forwardShortcuts*/ false);
+        recoveryModal.themeBackdrop();
         return true;
     }
 
@@ -6043,6 +6063,7 @@ void MainComponent::runDpImport (const dp::SongScan& scan,
 
     dpImportJob = std::move (job);
     dpImportProgressModal.show (*this, std::move (panel), {}, false, false);
+    dpImportProgressModal.themeBackdrop();
     static_cast<DpImportJob*> (dpImportJob.get())->startThread();
 }
 
@@ -6415,6 +6436,7 @@ void MainComponent::openMultiImportPicker (juce::Array<juce::File> files,
     // Cancel or Import. Esc still routes to the body's key handling
     // (no onDismiss installed -> Esc is currently a no-op too).
     importTargetModal.show (*this, std::move (picker), {}, /*dismissOnClickOutside*/ false);
+    importTargetModal.themeBackdrop();
 }
 
 // MenuBarModel
@@ -7538,8 +7560,8 @@ void MainComponent::followTrackMove (const TrackMovePlan& plan)
 
 void MainComponent::undoOrRedo (bool redo)
 {
-    // Region previews name vector slots that a history step can reshape.
-    if (tapeStrip != nullptr && tapeStrip->isRegionDragActive()) return;
+    // History can reshape the region, marker or tempo list under a live preview.
+    if (tapeStrip != nullptr && tapeStrip->hasLiveEditDrag()) return;
     auto& um = engine.getUndoManager();
     if ((redo ? um.getRedoDescription() : um.getUndoDescription()) == kMoveTracksTransaction)
     {

@@ -106,6 +106,23 @@ inline int rowAt (const Items& items, int y) noexcept
     return -1;
 }
 
+inline int shownRowAt (const Items& items, int y, float scrolled) noexcept
+{
+    return rowAt (items, y + static_cast<int> (std::lround (scrolled)));
+}
+
+// Without a child window there is no wheel handler. Moving along either
+// padded edge scrolls an item at a time, leaving the row centres stable.
+inline bool scrollAtEdge (const Items& items, int visibleHeight, int y, float& scrolled) noexcept
+{
+    if (y >= kPad && y < visibleHeight - kPad) return false;
+    const int limit = std::max (0, height (items) - visibleHeight);
+    const int current = static_cast<int> (std::lround (scrolled));
+    const int target = std::clamp (current + (y < kPad ? -kRowHeight : kRowHeight), 0, limit);
+    scrolled = static_cast<float> (target);
+    return current != target;
+}
+
 // An item or a submenu the user can pick; headers and separators never are.
 inline bool choosable (const dusk::MenuItem& item) noexcept
 {

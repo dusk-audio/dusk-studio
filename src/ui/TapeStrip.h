@@ -115,6 +115,8 @@ public:
     // press that has not dragged yet is left to end as a click.
     bool cancelTrackMoveDrag();
     bool isRegionDragActive() const noexcept { return drag.op != RegionOp::None || midiDrag.active(); }
+    bool isMarkerDragActive() const noexcept { return markerDrag.active; }
+    bool hasLiveEditDrag() const noexcept { return isRegionDragActive() || markerDrag.active || tempoDrag.active; }
     // Around every track move, its undo and redo included. Before: the rename
     // and any name drag, which name tracks by slot, are dropped. After: the
     // picked tracks and any region drag follow their tracks, region picks are
@@ -231,6 +233,8 @@ public:
     }
     int trackMoveLineYForScenario() const { return trackMoveLineY(); }
     bool trackMovePressedForScenario() const noexcept { return trackMove.pressed >= 0; }
+    bool pointerDragActiveForScenario() const noexcept;
+    void cancelPointerDrags();
     bool nameEditorOpenForScenario() const { return nameEditor.isBeingEdited(); }
     // The track whose row the open name editor sits on, -1 when it is closed
     // or off that row.
@@ -297,6 +301,7 @@ private:
         int gap = 0;
     };
     TrackMoveDrag trackMove;
+    void clearPointerDrags() noexcept;
     void startTrackMove();
     void trackMovePointerAt (int y);
     void autoScrollTrackMove();
@@ -539,6 +544,16 @@ private:
         std::int64_t origFadeOut       = 0;
         float       origGainDb        = 0.0f;
 
+        void restore (AudioRegion& region) const noexcept
+        {
+            region.timelineStart = origTimelineStart;
+            region.lengthInSamples = origLength;
+            region.sourceOffset = origSourceOffset;
+            region.fadeInSamples = origFadeIn;
+            region.fadeOutSamples = origFadeOut;
+            region.gainDb = origGainDb;
+        }
+
         // Captured at mouseDown by (track, regionIdx) - the latter can
         // be reordered between mouseDown and mouseUp by concurrent
         // record / undo, so the pair at capture time is the stable form.
@@ -549,6 +564,12 @@ private:
             int regionIdx;
             std::int64_t origTimelineStart;
             float       origGainDb;
+
+            void restore (AudioRegion& region) const noexcept
+            {
+                region.timelineStart = origTimelineStart;
+                region.gainDb = origGainDb;
+            }
         };
         std::vector<AdditionalOrig> additional;
     };
@@ -755,6 +776,7 @@ private:
     // empty track-row space. Audio regions whose painted rect intersects
     // get added; MIDI skipped (its click path is separate). Screen
     // coords so painter + intersection test share frame of reference.
+    bool                  pointerOverlayDirty = false;
     bool                  rubberBandActive = false;
     juce::Rectangle<int>  rubberBand;
 

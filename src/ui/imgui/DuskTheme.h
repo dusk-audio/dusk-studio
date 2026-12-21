@@ -1,6 +1,7 @@
 #pragma once
 
 #include <DuskWidgets.hpp>
+#include <cstdint>
 
 namespace duskstudio::imgui
 {
@@ -72,6 +73,13 @@ void setLightTintRgb (unsigned int rgb) noexcept;
 // Appearance setting stays dark while the console is Light, so a helper shared
 // with one asks the theme it draws with, not lightAppearance().
 bool isLightTheme (const DuskWidgets::Theme& theme) noexcept;
+
+inline std::uint32_t opaqueArgb (ImU32 colour) noexcept
+{
+    return 0xff000000u | (((colour >> IM_COL32_R_SHIFT) & 255u) << 16)
+                       | (((colour >> IM_COL32_G_SHIFT) & 255u) << 8)
+                       | ((colour >> IM_COL32_B_SHIFT) & 255u);
+}
 
 // A strip's automation mode switch, the same on every strip: OFF reads as a plain
 // label, so the foot of the strip stays uncrowded, and the other modes fill.

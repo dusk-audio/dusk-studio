@@ -40,10 +40,9 @@ struct CompEditorButton
     // The caption, and true while the button is lit; read as the editor draws.
     // An empty caption hides the button.
     std::function<bool (std::string& caption)> state;
-    // A press on the button, at x, y in the units of the editor's geometry from
-    // the native parent's origin, with when its mouse button went down for a click.
+    // The button bounds in the native parent's units and the time the press began.
     // Posted, so it runs after the editor's frame.
-    std::function<void (int x, int y, std::optional<std::chrono::steady_clock::time_point> downAt)> pressed;
+    std::function<void (int left, int top, int bottom, std::optional<std::chrono::steady_clock::time_point> downAt)> pressed;
 };
 
 // What the editor shows for one of the plug-in's parameter indices.

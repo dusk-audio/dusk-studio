@@ -129,6 +129,9 @@ TEST_CASE ("Console semantics: each compressor face has its own controls, by sta
     strip.compMode.store (2);
     CHECK (ids() == with ({ "track.0.comp.vcaThreshold", "track.0.comp.vcaCompression", "track.0.comp.vcaOutput" }));
     CHECK (rig.node ("Track 1 VCA threshold").id == "track.0.comp.vcaThreshold");
+    strip.compMode.store (6);
+    CHECK (ids() == with ({ "track.0.comp.digitalThreshold", "track.0.comp.digitalRatio", "track.0.comp.digitalOutput" }));
+    CHECK (rig.node ("Track 1 compressor mode").valueText == "DIGITAL");
     CHECK (rig.node ("Bus 1 compressor threshold").id == "bus.0.comp.threshold");
     CHECK (rig.node ("Master compressor threshold").id == "master.comp.threshold");
     CHECK (rig.node ("Master gain reduction").id == "master.gr");

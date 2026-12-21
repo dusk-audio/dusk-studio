@@ -41,6 +41,14 @@ constexpr std::array<CompParamSpec, kCompParamCount> kSpecs {{
     { "vca_threshold",       -55.0f,   0.0f, -27.0f,        false },
     { "vca_compression",       0.0f, 100.0f,  50.4944f,     false },
     { "vca_output",          -20.0f,  20.0f,   0.0f,        false },
+    { "digital_threshold",   -60.0f,   0.0f, -20.0f,        false },
+    { "digital_ratio",         0.0f,   1.0f,   0.246941686f, false },
+    { "digital_knee",          0.0f,  20.0f,   6.0f,        false },
+    { "digital_attack",        0.0f,   1.0f,   0.309158534f, false },
+    { "digital_release",       0.0f,   1.0f,   0.208305538f, false },
+    { "digital_mix",           0.0f, 100.0f, 100.0f,        false },
+    { "digital_output",      -24.0f,  24.0f,   0.0f,        false },
+    { "digital_adaptive",      0.0f,   1.0f,   0.0f,        true  },
     { "bus_threshold",       -30.0f,  15.0f,   0.0f,        false },
     { "bus_ratio",             0.0f,   2.0f,   0.0f,        true  },
     { "bus_attack",            0.0f,   5.0f,   2.0f,        true  },
@@ -69,6 +77,9 @@ constexpr Id kStripParams[] {
     Id::OptoPeakReduction, Id::OptoGain, Id::OptoLimit, Id::OptoMeter,
     Id::FetInput, Id::FetOutput, Id::FetAttack, Id::FetRelease, Id::FetRatio, Id::FetThreshold, Id::FetMeter,
     Id::VcaThreshold, Id::VcaCompression, Id::VcaOutput,
+    // Lookahead stays at zero because strip delay compensation is fixed at prepare.
+    Id::DigitalThreshold, Id::DigitalRatio, Id::DigitalKnee, Id::DigitalAttack,
+    Id::DigitalRelease, Id::DigitalMix, Id::DigitalOutput, Id::DigitalAdaptive,
 };
 
 constexpr Id kBusParams[] {

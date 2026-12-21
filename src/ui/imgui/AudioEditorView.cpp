@@ -1,6 +1,7 @@
 #include "AudioEditorView.h"
 #include "PanelControls.h"
 #include "PanelText.h"
+#include "RegionEditorColours.h"
 #include "RegionTrim.h"
 #include "RulerDensity.h"
 #include "TakeLaneLayout.h"
@@ -73,42 +74,15 @@ constexpr float kWheelPanPixels = 12.5f;
 // shown most recently rather than one per region or take.
 constexpr std::size_t kMaxSources = 12;
 
-constexpr std::uint32_t kBackground = 0xff181820;
-constexpr std::uint32_t kIconRowFill = 0xff20202c;
-constexpr std::uint32_t kHeaderFill = 0xff202028;
-constexpr std::uint32_t kHeaderText = 0xffb0b0b8;
-constexpr std::uint32_t kBarLine = 0xff5a5a64;
-constexpr std::uint32_t kBeatLine = 0xff3c3c46;
-constexpr std::uint32_t kWaveformFill = 0xff80b0e0;
-constexpr std::uint32_t kGainLine = 0xff80e070;
 constexpr std::uint32_t kGainChip = 0xff80ff70;
 constexpr std::uint32_t kGainChipInk = 0xff182018;
-constexpr std::uint32_t kFadeStroke = 0xffe0c060;
 constexpr std::uint32_t kFadeDisc = 0xffffd040;
 constexpr std::uint32_t kTrimStrip = 0xff707078;
 constexpr std::uint32_t kSliceBoundary = 0xff404048;
-constexpr std::uint32_t kEditCursor = 0xffffd060;
-constexpr std::uint32_t kPlayhead = 0xffffe8c0;
 constexpr std::uint32_t kLoop = 0xff3aa860;
 constexpr std::uint32_t kPunch = 0xffd05a5a;
-constexpr std::uint32_t kIconDisc = 0xff262630;
-constexpr std::uint32_t kIconRim = 0xff3a3a44;
-constexpr std::uint32_t kIconGlyph = 0xffd0d0d0;
-constexpr std::uint32_t kReadoutText = 0xffd0d0d8;
-constexpr std::uint32_t kReadoutOutline = 0xff3a3a44;
-constexpr std::uint32_t kChaseOff = 0xff222226;
 constexpr std::uint32_t kChaseOn = 0xff406030;
-constexpr std::uint32_t kChaseTextOff = 0xff909094;
 constexpr std::uint32_t kChaseTextOn = 0xffe0e0e0;
-constexpr std::uint32_t kAutoFill = 0xff282830;
-constexpr std::uint32_t kScrollTrack = 0xff15151b;
-constexpr std::uint32_t kScrollThumb = 0xff4a4a54;
-constexpr std::uint32_t kRange = 0xffffd060;
-constexpr std::uint32_t kSelection = 0xff80c0ff;
-constexpr std::uint32_t kLaneFill = 0xff1c1c24;
-constexpr std::uint32_t kLaneHeaderFill = 0xff24242e;
-constexpr std::uint32_t kAudition = 0xff60b0e0;
-constexpr std::uint32_t kNotice = 0xffe0a050;
 constexpr std::uint32_t kDanger = 0xff803838;
 
 // A take's colour, the same in its lane and on the regions cut from it. Keyed by id,
@@ -676,8 +650,11 @@ public:
         return false;
     }
 
+    bool followsAppearance() const override { return true; }
+
     void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override
     {
+        editorColours = RegionEditorColours (*ctx.theme);
         popupWasOpen = popupOpen;
         ++frame;
         nameGlyphs = {};
@@ -715,7 +692,7 @@ public:
         firePendingPromote();
 
         auto* const dl = ctx.dl;
-        dl->AddRectFilled (layout.body.tl(), layout.body.br(), argb (kBackground));
+        dl->AddRectFilled (layout.body.tl(), layout.body.br(), argb (editorColours.background));
 
         drawToolbar (ctx);
         drawStatusBar (ctx);
@@ -725,7 +702,7 @@ public:
             const auto centre = layout.body.at (0.0f, 0.5f);
             dw::text (ctx, ctx.fonts->valueLarge, ctx.s (14.0f),
                       ImVec2 (centre.x, centre.y - ctx.s (7.0f)), layout.body.width(),
-                      argb (kHeaderText), "region unavailable");
+                      argb (editorColours.headerText), "region unavailable");
             drag = Drag::none;
             drawPopups (ctx);
             finishFrame();
@@ -841,6 +818,7 @@ public:
     }
 
 private:
+    RegionEditorColours editorColours;
     Session& session;
     AudioEngine& engine;
     int trackIdx;
@@ -3238,13 +3216,13 @@ private:
         const auto disc = box.reduced (ctx.s (2.0f), ctx.s (2.0f));
         const auto centre = disc.at (0.5f, 0.5f);
         const float radius = disc.width() * 0.5f;
-        auto fill = argb (kIconDisc);
+        auto fill = argb (editorColours.iconDisc);
         if (enabled && down) fill = dw::brighter (fill, 0.14f);
         else if (enabled && hovered) fill = dw::brighter (fill, 0.08f);
         dl->AddCircleFilled (centre, radius, fill, 32);
-        dl->AddCircle (centre, radius, argb (kIconRim), 32, ctx.s (down ? 2.0f : 1.4f));
+        dl->AddCircle (centre, radius, argb (editorColours.iconRim), 32, ctx.s (down ? 2.0f : 1.4f));
         drawGlyph (dl, glyph, centre, disc.width() / ctx.scale * 0.30f, ctx.scale,
-                   argb (kIconGlyph, enabled ? 1.0f : 0.35f));
+                   argb (editorColours.iconGlyph, enabled ? 1.0f : 0.35f));
         return clicked;
     }
 
@@ -3372,8 +3350,8 @@ private:
     {
         auto* const dl = ctx.dl;
         const auto& icons = layout.icons;
-        dl->AddRectFilled (icons.tl(), icons.br(), argb (kIconRowFill));
-        hline (dl, icons.y1 - ctx.s (1.0f), icons.x0, icons.x1, argb (kBarLine), ctx.s (1.0f));
+        dl->AddRectFilled (icons.tl(), icons.br(), argb (editorColours.iconRowFill));
+        hline (dl, icons.y1 - ctx.s (1.0f), icons.x0, icons.x1, argb (editorColours.barLine), ctx.s (1.0f));
 
         const bool haveRegion = region() != nullptr;
         auto& undo = engine.getUndoManager();
@@ -3395,9 +3373,9 @@ private:
         inner.takeRight (ctx.s (8.0f));
 
         dw::ButtonStyle chaseStyle;
-        chaseStyle.offFill = argb (kChaseOff);
+        chaseStyle.offFill = argb (editorColours.chaseOff);
         chaseStyle.onFill = argb (kChaseOn);
-        chaseStyle.offText = argb (kChaseTextOff);
+        chaseStyle.offText = argb (editorColours.chaseTextOff);
         chaseStyle.onText = argb (kChaseTextOn);
         chaseStyle.fontSize = 11.0f;
         if (toggleButton (ctx, "Chase", right (ctx.s (56.0f)).sizedKeepingCentre (ctx.s (56.0f), dia - ctx.s (8.0f)),
@@ -3435,8 +3413,8 @@ private:
         {
             const float w = std::min (ctx.s (130.0f), inner.width());
             dw::ButtonStyle pill;
-            pill.offFill = argb (kAutoFill);
-            pill.offText = argb (kReadoutText);
+            pill.offFill = argb (editorColours.autoFill);
+            pill.offText = argb (editorColours.readoutText);
             pill.fontSize = 11.0f;
             const auto box = inner.takeLeft (w).sizedKeepingCentre (w, dia - ctx.s (6.0f));
             const auto* entry = automationEntry();
@@ -3456,9 +3434,10 @@ private:
             const auto& track = session.track (trackIdx);
             const auto nameBox = inner.takeLeft (std::min (ctx.s (130.0f), inner.width() * 0.5f))
                                      .reduced (ctx.s (8.0f), ctx.s (2.0f));
+            const auto nameInk = isLightTheme (*ctx.theme) ? dw::darker (argb (track.colour), 0.55f)
+                                                           : dw::brighter (argb (track.colour), 0.3f);
             nameGlyphs.add (nameFace (*ctx.fonts), clippedName (ctx, nameBox, nameFace (*ctx.fonts), 12.5f,
-                                                                dw::brighter (argb (track.colour), 0.3f),
-                                                                track.name));
+                                                                nameInk, track.name));
 
             // Read again: the buttons above may have split or undone the region.
             const auto titleBox = inner.reduced (ctx.s (8.0f), ctx.s (2.0f));
@@ -3468,7 +3447,7 @@ private:
                     const auto label = r->labelUtf8();
                     const auto title = label.empty() ? defaultTitle (*r) : label;
                     nameGlyphs.add (nameFace (*ctx.fonts),
-                                    clippedName (ctx, titleBox, nameFace (*ctx.fonts), 12.5f, argb (kReadoutText), title));
+                                    clippedName (ctx, titleBox, nameFace (*ctx.fonts), 12.5f, argb (editorColours.readoutText), title));
                     addControl ("Title", titleBox, true);
                     if (doubleClicked (ctx, "##title", titleBox))
                         beginEdit (Field::title, title);
@@ -3596,6 +3575,11 @@ private:
         const float h = dia - ctx.s (8.0f);
         dw::ButtonStyle style;
         style.fontSize = 11.0f;
+        if (isLightTheme (*ctx.theme))
+        {
+            style.onFill = argb (editorColours.selection);
+            style.onText = IM_COL32_WHITE;
+        }
         for (const auto& mode : kModes)
         {
             if (area.width() < ctx.s (44.0f)) return;
@@ -3646,9 +3630,9 @@ private:
 
     void readout (dw::Context& ctx, const Box& box, const char* str, dw::Align align)
     {
-        ctx.dl->AddRectFilled (box.tl(), box.br(), argb (kBackground));
-        ctx.dl->AddRect (box.tl(), box.br(), argb (kReadoutOutline), 0.0f, 0, ctx.s (1.0f));
-        clippedText (ctx, box.reduced (ctx.s (4.0f), 0.0f), ctx.fonts->band, 12.0f, argb (kReadoutText),
+        ctx.dl->AddRectFilled (box.tl(), box.br(), argb (editorColours.background));
+        ctx.dl->AddRect (box.tl(), box.br(), argb (editorColours.iconRim), 0.0f, 0, ctx.s (1.0f));
+        clippedText (ctx, box.reduced (ctx.s (4.0f), 0.0f), ctx.fonts->band, 12.0f, argb (editorColours.readoutText),
                      str, align);
     }
 
@@ -3661,7 +3645,7 @@ private:
         const float side = ctx.s (14.0f);
         const Box tick { box.x0 + ctx.s (2.0f), box.at (0.0f, 0.5f).y - side * 0.5f,
                          box.x0 + ctx.s (2.0f) + side, box.at (0.0f, 0.5f).y + side * 0.5f };
-        const auto ink = argb (kReadoutText, enabled ? 1.0f : 0.4f);
+        const auto ink = argb (editorColours.readoutText, enabled ? 1.0f : 0.4f);
         ctx.dl->AddRect (tick.tl(), tick.br(), ink, ctx.s (3.0f), 0, ctx.s (1.2f));
         if (on)
         {
@@ -3677,8 +3661,8 @@ private:
     {
         auto* const dl = ctx.dl;
         const auto& status = layout.status;
-        dl->AddRectFilled (status.tl(), status.br(), argb (kBackground));
-        hline (dl, status.y0, status.x0, status.x1, argb (kBarLine), ctx.s (1.0f));
+        dl->AddRectFilled (status.tl(), status.br(), argb (editorColours.background));
+        hline (dl, status.y0, status.x0, status.x1, argb (editorColours.barLine), ctx.s (1.0f));
 
         const auto* r = region();
         auto inner = status.reduced (ctx.s (8.0f), ctx.s (4.0f));
@@ -3886,10 +3870,10 @@ private:
             const ImVec2 tl (static_cast<float> (slice.x0), lanes.y0);
             const ImVec2 br (static_cast<float> (slice.x1), lanes.y1);
             if (! focused)
-                dl->AddRectFilled (tl, br, argb (kBackground, 0.6f));
+                dl->AddRectFilled (tl, br, argb (editorColours.background, 0.6f));
 
             const auto custom = reg.customArgb();
-            const auto base = argbIsTransparent (custom) ? argb (kWaveformFill) : argb (custom);
+            const auto base = argbIsTransparent (custom) ? argb (editorColours.waveformFill) : argb (custom);
             const auto* snapshot = slice.source != nullptr ? &slice.source->snapshot : nullptr;
             if (snapshot == nullptr || snapshot->state == WaveformSource::State::Failed)
             {
@@ -3922,7 +3906,7 @@ private:
         }
 
         if (const auto x = shownSeamX())
-            vline (dl, *x, lanes.y0, lanes.y1, argb (kEditCursor, 0.75f), ctx.s (1.5f));
+            vline (dl, *x, lanes.y0, lanes.y1, argb (editorColours.editCursor, 0.75f), ctx.s (1.5f));
 
         for (const auto& reg : regions)
         {
@@ -3932,7 +3916,7 @@ private:
                     vline (dl, xForTimeline (edge), lanes.y0, lanes.y1, argb (kSliceBoundary, 0.55f), ctx.s (1.0f));
         }
 
-        hline (dl, lanes.at (0.0f, 0.5f).y, lanes.x0, lanes.x1, argb (kBeatLine, 0.6f), ctx.s (1.0f));
+        hline (dl, lanes.at (0.0f, 0.5f).y, lanes.x0, lanes.x1, argb (editorColours.beatLine, 0.6f), ctx.s (1.0f));
 
         // The regions a group edit would also touch.
         for (const int index : additional)
@@ -3943,7 +3927,7 @@ private:
             const auto b = std::min (reg.timelineStart + reg.lengthInSamples, anchorStart + anchorLength);
             if (b > a)
                 dl->AddRectFilled (ImVec2 (xForTimeline (a), lanes.y0), ImVec2 (xForTimeline (b), lanes.y1),
-                                   argb (kSelection, 0.18f));
+                                   argb (editorColours.selection, 0.18f));
         }
     }
 
@@ -3954,9 +3938,9 @@ private:
         const float xb = std::floor (xForFileSample (std::max (rangeStartSample, rangeEndSample)));
         if (xb <= xa) return;
         const auto& wave = layout.wave;
-        ctx.dl->AddRectFilled (ImVec2 (xa, wave.y0), ImVec2 (xb, wave.y1), argb (kRange, 0.18f));
-        vline (ctx.dl, xa, wave.y0, wave.y1, argb (kRange, 0.6f), ctx.s (1.0f));
-        vline (ctx.dl, xb, wave.y0, wave.y1, argb (kRange, 0.6f), ctx.s (1.0f));
+        ctx.dl->AddRectFilled (ImVec2 (xa, wave.y0), ImVec2 (xb, wave.y1), argb (editorColours.range, 0.18f));
+        vline (ctx.dl, xa, wave.y0, wave.y1, argb (editorColours.range, 0.6f), ctx.s (1.0f));
+        vline (ctx.dl, xb, wave.y0, wave.y1, argb (editorColours.range, 0.6f), ctx.s (1.0f));
     }
 
     void drawSnapGuide (const dw::Context& ctx) const
@@ -3964,7 +3948,7 @@ private:
         if (snapGuide < 0) return;
         const float x = xForTimeline (snapGuide);
         if (x >= layout.wave.x0 && x < layout.wave.x1)
-            vline (ctx.dl, x, layout.wave.y0, layout.wave.y1, argb (kSelection, 0.85f), ctx.s (1.0f));
+            vline (ctx.dl, x, layout.wave.y0, layout.wave.y1, argb (editorColours.selection, 0.85f), ctx.s (1.0f));
     }
 
     // The slice's peaks between `top` and `bottom`, one band per channel, each column
@@ -4018,8 +4002,8 @@ private:
     {
         auto* const dl = ctx.dl;
         const auto& ruler = layout.ruler;
-        dl->AddRectFilled (ruler.tl(), ruler.br(), argb (kHeaderFill));
-        hline (dl, ruler.y1 - ctx.s (1.0f), ruler.x0, ruler.x1, argb (kBarLine), ctx.s (1.0f));
+        dl->AddRectFilled (ruler.tl(), ruler.br(), argb (editorColours.headerFill));
+        hline (dl, ruler.y1 - ctx.s (1.0f), ruler.x0, ruler.x1, argb (editorColours.barLine), ctx.s (1.0f));
 
         const double sr = sampleRate();
         const auto anchorEnd = anchorStart + anchorLength;
@@ -4030,7 +4014,7 @@ private:
         {
             ++rulerMarks;
             dw::text (ctx, ctx.fonts->band, fontSize, ImVec2 (x + ctx.s (3.0f), textY), ctx.s (60.0f),
-                      argb (kHeaderText), str, dw::Align::left);
+                      argb (editorColours.headerText), str, dw::Align::left);
         };
 
         const auto mode = static_cast<TimeDisplayMode> (session.timeDisplayMode.load (std::memory_order_relaxed));
@@ -4078,7 +4062,7 @@ private:
                     const float x = xForTimeline (t);
                     if (x >= ruler.x0 && x <= ruler.x1)
                     {
-                        vline (dl, x, ruler.y0, ruler.y1, argb (kBarLine), ctx.s (1.0f));
+                        vline (dl, x, ruler.y0, ruler.y1, argb (editorColours.barLine), ctx.s (1.0f));
                         if (bar % step == 0 && x >= numbersFrom)
                         {
                             char number[24];
@@ -4092,10 +4076,10 @@ private:
                 for (int beat = 0; beat < beatsPerBar; ++beat)
                 {
                     if (beat > 0)
-                        tickAt (barTick + beat * ticksPerBeat, beatTop, argb (kBarLine, 0.55f));
+                        tickAt (barTick + beat * ticksPerBeat, beatTop, argb (editorColours.barLine, 0.55f));
                     for (int sub = 1; sub < subdivisions; ++sub)
                         tickAt (barTick + beat * ticksPerBeat + sub * ticksPerBeat / subdivisions, subTop,
-                                argb (kBarLine, 0.30f));
+                                argb (editorColours.barLine, 0.30f));
                 }
             }
             return;
@@ -4110,7 +4094,7 @@ private:
             if (t < anchorStart || t > anchorEnd) continue;
             const float x = xForTimeline (t);
             if (x < ruler.x0 || x > ruler.x1) continue;
-            vline (dl, x, ruler.y0, ruler.y1, argb (kBarLine), ctx.s (1.0f));
+            vline (dl, x, ruler.y0, ruler.y1, argb (editorColours.barLine), ctx.s (1.0f));
             char stamp[24];
             std::snprintf (stamp, sizeof (stamp), "%d:%02d", static_cast<int> (second / 60.0),
                            static_cast<int> (second) % 60);
@@ -4146,7 +4130,7 @@ private:
                 if (t < anchorStart || t > anchorEnd) continue;
                 const float x = xForTimeline (t);
                 if (x < wave.x0 || x > wave.x1) continue;
-                vline (ctx.dl, x, wave.y0, wave.y1, argb (kBarLine, beat == 0 ? 0.28f : 0.12f), ctx.s (1.0f));
+                vline (ctx.dl, x, wave.y0, wave.y1, argb (editorColours.barLine, beat == 0 ? 0.28f : 0.12f), ctx.s (1.0f));
             }
     }
 
@@ -4212,7 +4196,7 @@ private:
         FadeShape prevOut = FadeShape::EqualPower, nextIn = FadeShape::EqualPower;
         overlapNeighbours (overlapPrev, overlapNext, prevOut, nextIn);
 
-        const auto curve = argb (kFadeStroke, 0.9f);
+        const auto curve = argb (editorColours.fadeStroke, 0.9f);
         const auto crossfadeFill = IM_COL32 (255, 255, 255, 0x18);
         const auto zone = [&] (float x0, float x1, FadeShape first, bool firstRising,
                                bool crossfade, FadeShape second)
@@ -4287,7 +4271,7 @@ private:
         const auto& lanes = layout.lanes;
 
         const float gy = gainLineY();
-        dl->AddRectFilled (ImVec2 (lanes.x0, gy - ctx.s (1.0f)), ImVec2 (lanes.x1, gy + ctx.s (1.0f)), argb (kGainLine));
+        dl->AddRectFilled (ImVec2 (lanes.x0, gy - ctx.s (1.0f)), ImVec2 (lanes.x1, gy + ctx.s (1.0f)), argb (editorColours.gainLine));
         const float cx = layout.wave.at (0.5f, 0.0f).x;
         const ImVec2 chipTl (cx - ctx.s (22.0f), gy - ctx.s (5.0f));
         const ImVec2 chipBr (cx + ctx.s (22.0f), gy + ctx.s (5.0f));
@@ -4302,7 +4286,7 @@ private:
         {
             const auto centre = disc.at (0.5f, 0.5f);
             dl->AddCircleFilled (centre, disc.width() * 0.5f, argb (kFadeDisc), 24);
-            dl->AddCircle (centre, disc.width() * 0.5f - ctx.s (1.0f), argb (kBackground), 24, ctx.s (2.0f));
+            dl->AddCircle (centre, disc.width() * 0.5f - ctx.s (1.0f), argb (editorColours.background), 24, ctx.s (2.0f));
         }
 
         // Barely-there strips at the focused slice's edges; the grab target is the
@@ -4319,10 +4303,10 @@ private:
         const auto& wave = layout.wave;
         const float x = std::floor (xForFileSample (cursorSample()));
         if (x < wave.x0 - ctx.s (1.0f) || x > wave.x1 + ctx.s (1.0f)) return;
-        vline (ctx.dl, x, wave.y0, wave.y1, argb (kEditCursor, 0.7f), ctx.s (1.0f));
+        vline (ctx.dl, x, wave.y0, wave.y1, argb (editorColours.editCursor, 0.7f), ctx.s (1.0f));
         const float mid = x + ctx.s (0.5f);
         ctx.dl->AddTriangleFilled (ImVec2 (mid - ctx.s (4.0f), wave.y0), ImVec2 (mid + ctx.s (4.0f), wave.y0),
-                                   ImVec2 (mid, wave.y0 + ctx.s (5.0f)), argb (kEditCursor));
+                                   ImVec2 (mid, wave.y0 + ctx.s (5.0f)), argb (editorColours.editCursor));
     }
 
     // -1 when the playhead is outside the track's span or off the visible lanes.
@@ -4344,13 +4328,13 @@ private:
         // Dark flanks hold the line's contrast over the bright waveform.
         vline (ctx.dl, x - w, wave.y0, wave.y1, IM_COL32 (0, 0, 0, 128), w);
         vline (ctx.dl, x + w, wave.y0, wave.y1, IM_COL32 (0, 0, 0, 128), w);
-        vline (ctx.dl, x, wave.y0, wave.y1, argb (kPlayhead), w);
+        vline (ctx.dl, x, wave.y0, wave.y1, argb (editorColours.playhead), w);
     }
 
     void drawScrollBar (dw::Context& ctx)
     {
         const auto& bar = layout.scroll;
-        ctx.dl->AddRectFilled (bar.tl(), bar.br(), argb (kScrollTrack));
+        ctx.dl->AddRectFilled (bar.tl(), bar.br(), argb (editorColours.scrollTrack));
         if (anchorLength <= 0 || pixelsPerSample <= 0.0f) return;
 
         const float total = static_cast<float> (anchorLength);
@@ -4384,7 +4368,7 @@ private:
                 0, maxScroll());
 
         const bool hot = ImGui::IsItemHovered() || scrollDragging;
-        ctx.dl->AddRectFilled (thumb.tl(), thumb.br(), argb (kScrollThumb, hot ? 1.0f : 0.8f), ctx.s (3.0f));
+        ctx.dl->AddRectFilled (thumb.tl(), thumb.br(), argb (editorColours.scrollThumb, hot ? 1.0f : 0.8f), ctx.s (3.0f));
     }
 
     bool menuItem (const char* label, bool enabled = true, bool checked = false)
@@ -4765,14 +4749,14 @@ private:
     std::pair<std::string, ImU32> takeCaption() const
     {
         if (noticeShowing())
-            return { notice, argb (kNotice) };
+            return { notice, argb (editorColours.notice) };
         const AudioTake* auditioned = session.takeAudition.trackIdx == trackIdx
                                     ? takeWithId (session.takeAudition.takeId) : nullptr;
         if (auditioned != nullptr)
-            return { "Solo \"" + auditioned->name + "\": the track plays only this take.", argb (kAudition) };
+            return { "Solo \"" + auditioned->name + "\": the track plays only this take.", argb (editorColours.audition) };
         return { "Click a take to use it for that section, drag across it to pick any range, or drag a divider to "
                  "move a split.",
-                 argb (kHeaderText, 0.75f) };
+                 argb (editorColours.headerText, 0.75f) };
     }
 
     void drawTakeLanes (dw::Context& ctx)
@@ -4784,18 +4768,18 @@ private:
             return;
         auto* const dl = ctx.dl;
         const bool dividerLive = dragDivider (ctx, caption);
-        dl->AddRectFilled (caption.tl(), caption.br(), argb (kHeaderFill, dividerLive ? 1.0f : 0.92f));
-        hline (dl, caption.y0, caption.x0, caption.x1, argb (kBarLine), ctx.s (dividerLive ? 2.0f : 1.0f));
+        dl->AddRectFilled (caption.tl(), caption.br(), argb (editorColours.headerFill, dividerLive ? 1.0f : 0.92f));
+        hline (dl, caption.y0, caption.x0, caption.x1, argb (editorColours.barLine), ctx.s (dividerLive ? 2.0f : 1.0f));
         const ImVec2 grip (caption.x1 - ctx.s (28.0f), caption.at (0.5f, 0.5f).y);
         for (const float dy : { -2.0f, 2.0f })
-            hline (dl, grip.y + ctx.s (dy), grip.x - ctx.s (14.0f), grip.x + ctx.s (14.0f), argb (kHeaderText, 0.5f),
+            hline (dl, grip.y + ctx.s (dy), grip.x - ctx.s (14.0f), grip.x + ctx.s (14.0f), argb (editorColours.headerText, 0.5f),
                    ctx.s (1.0f));
 
         auto line = caption.reduced (ctx.s (8.0f), 0.0f);
         char title[32];
         if (count == 1) std::snprintf (title, sizeof (title), "1 take");
         else            std::snprintf (title, sizeof (title), "%d takes", count);
-        clippedText (ctx, line.takeLeft (ctx.s (72.0f)), ctx.fonts->value, 11.0f, argb (kReadoutText), title,
+        clippedText (ctx, line.takeLeft (ctx.s (72.0f)), ctx.fonts->value, 11.0f, argb (editorColours.readoutText), title,
                      dw::Align::left);
 
         const auto [status, statusColour] = takeCaption();
@@ -4804,7 +4788,7 @@ private:
         const auto& viewport = layout.takeLanes;
         if (viewport.height() <= 0.0f)
             return;
-        dl->AddRectFilled (viewport.tl(), viewport.br(), argb (kBackground));
+        dl->AddRectFilled (viewport.tl(), viewport.br(), argb (editorColours.background));
 
         LaneAction action;
         dl->PushClipRect (viewport.tl(), viewport.br(), true);
@@ -4815,7 +4799,7 @@ private:
                 drawTakeLane (ctx, lane, *takeInLane (lane), action);
         }
         if (const auto x = shownSeamX())
-            vline (dl, *x, viewport.y0, viewport.y1, argb (kEditCursor, 0.75f), ctx.s (1.5f));
+            vline (dl, *x, viewport.y0, viewport.y1, argb (editorColours.editCursor, 0.75f), ctx.s (1.5f));
         dl->PopClipRect();
 
         const float content = takelanes::contentHeight (count, layout.laneHeight);
@@ -4827,7 +4811,7 @@ private:
             const float travel = std::max (0.0f, trackH - thumbH);
             const float y = viewport.y0 + travel * laneScroll / std::max (1.0f, content - shown);
             dl->AddRectFilled (ImVec2 (viewport.x1 - ctx.s (4.0f), y), ImVec2 (viewport.x1 - ctx.s (1.0f), y + thumbH),
-                               argb (kScrollThumb, 0.8f), ctx.s (1.5f));
+                               argb (editorColours.scrollThumb, 0.8f), ctx.s (1.5f));
         }
 
         runLaneAction (action);
@@ -4885,7 +4869,7 @@ private:
         const auto box = laneBox (lane);
         const auto band = laneWave (lane);
         const bool auditioned = isAuditioned (take.id);
-        dl->AddRectFilled (box.tl(), box.br(), argb (kLaneFill));
+        dl->AddRectFilled (box.tl(), box.br(), argb (editorColours.laneFill));
 
         const auto spans = takeCoverage (session.track (trackIdx), take.id);
         const auto colour = takeColour (take.id);
@@ -4932,7 +4916,7 @@ private:
             {
                 const float x = xForTimeline (edge);
                 if (x > band.x0 && x < band.x1)
-                    vline (dl, x, band.y0, band.y1, argb (kHeaderText, 0.35f), ctx.s (1.0f));
+                    vline (dl, x, band.y0, band.y1, argb (editorColours.headerText, 0.35f), ctx.s (1.0f));
             }
 
         // Under the pointer, the section a click would give this take.
@@ -4961,22 +4945,22 @@ private:
             const float xb = clippedX (xForTimeline (hi));
             if (xb > xa)
             {
-                dl->AddRectFilled (ImVec2 (xa, band.y0), ImVec2 (xb, band.y1), argb (kRange, 0.25f));
-                vline (dl, xa, band.y0, band.y1, argb (kRange, 0.9f), ctx.s (1.0f));
-                vline (dl, xb, band.y0, band.y1, argb (kRange, 0.9f), ctx.s (1.0f));
+                dl->AddRectFilled (ImVec2 (xa, band.y0), ImVec2 (xb, band.y1), argb (editorColours.range, 0.25f));
+                vline (dl, xa, band.y0, band.y1, argb (editorColours.range, 0.9f), ctx.s (1.0f));
+                vline (dl, xb, band.y0, band.y1, argb (editorColours.range, 0.9f), ctx.s (1.0f));
             }
         }
 
         drawLaneHeader (ctx, lane, take, ! spans.empty(), auditioned, action);
         if (auditioned)
-            dl->AddRect (box.tl(), box.br(), argb (kAudition), 0.0f, 0, ctx.s (1.5f));
+            dl->AddRect (box.tl(), box.br(), argb (editorColours.audition), 0.0f, 0, ctx.s (1.5f));
     }
 
     void drawLaneHeader (dw::Context& ctx, int lane, const AudioTake& take, bool used, bool auditioned,
                          LaneAction& action)
     {
         const auto header = laneHeader (lane);
-        ctx.dl->AddRectFilled (header.tl(), header.br(), argb (kLaneHeaderFill));
+        ctx.dl->AddRectFilled (header.tl(), header.br(), argb (editorColours.laneHeaderFill));
         const bool live = headerShown (header);
         auto inner = header.reduced (ctx.s (4.0f), ctx.s (1.0f));
         const float buttonH = inner.height();
@@ -5004,12 +4988,13 @@ private:
                 if (button ("confirm", 52.0f, "Delete", false, danger))
                     action = { LaneAction::Kind::confirmDelete, take.id };
                 clippedText (ctx, inner.takeRight (std::min (inner.width() * 0.5f, ctx.s (260.0f))), ctx.fonts->value,
-                             10.5f, argb (kNotice), "Delete this take and the regions cut from it?", dw::Align::right);
+                             10.5f, argb (editorColours.notice), "Delete this take and the regions cut from it?", dw::Align::right);
             }
             else
             {
                 dw::ButtonStyle audition = plain;
-                audition.onFill = argb (kAudition);
+                audition.onFill = argb (editorColours.audition);
+                if (isLightTheme (*ctx.theme)) audition.onText = IM_COL32_WHITE;
                 if (button ("delete", 48.0f, "Delete", false, plain))
                     action = { LaneAction::Kind::askDelete, take.id };
                 if (button ("audition", 22.0f, "S", auditioned, audition))
@@ -5031,7 +5016,7 @@ private:
         {
             nameGlyphs.add (nameFace (*ctx.fonts),
                             clippedName (ctx, nameBox.reduced (ctx.s (2.0f), 0.0f), nameFace (*ctx.fonts), 11.5f,
-                                         argb (used ? kReadoutText : kHeaderText, used ? 1.0f : 0.8f), take.name));
+                                         argb (used ? editorColours.readoutText : editorColours.headerText, used ? 1.0f : 0.8f), take.name));
             if (live)
             {
                 const auto name = takeControlName ("name", take.id);
@@ -5047,7 +5032,7 @@ private:
         char length[32];
         std::snprintf (length, sizeof (length), "%.1f s",
                        static_cast<double> (take.lengthInSamples) / sampleRate());
-        clippedText (ctx, inner.reduced (ctx.s (6.0f), 0.0f), ctx.fonts->value, 10.5f, argb (kHeaderText, 0.6f),
+        clippedText (ctx, inner.reduced (ctx.s (6.0f), 0.0f), ctx.fonts->value, 10.5f, argb (editorColours.headerText, 0.6f),
                      length, dw::Align::left);
     }
 
@@ -5380,9 +5365,9 @@ private:
         const float xb = std::clamp (xForTimeline (hi), wave.x0, wave.x1);
         if (xb <= xa)
             return;
-        ctx.dl->AddRectFilled (ImVec2 (xa, wave.y0), ImVec2 (xb, wave.y1), argb (kRange, 0.08f));
-        vline (ctx.dl, xa, wave.y0, wave.y1, argb (kRange, 0.45f), ctx.s (1.0f));
-        vline (ctx.dl, xb, wave.y0, wave.y1, argb (kRange, 0.45f), ctx.s (1.0f));
+        ctx.dl->AddRectFilled (ImVec2 (xa, wave.y0), ImVec2 (xb, wave.y1), argb (editorColours.range, 0.08f));
+        vline (ctx.dl, xa, wave.y0, wave.y1, argb (editorColours.range, 0.45f), ctx.s (1.0f));
+        vline (ctx.dl, xb, wave.y0, wave.y1, argb (editorColours.range, 0.45f), ctx.s (1.0f));
     }
 
     void drawNoRegionHint (dw::Context& ctx) const
@@ -5391,9 +5376,9 @@ private:
             return;
         const auto centre = layout.wave.at (0.0f, 0.5f);
         dw::text (ctx, ctx.fonts->valueLarge, ctx.s (14.0f), ImVec2 (centre.x, centre.y - ctx.s (16.0f)),
-                  layout.wave.width(), argb (kHeaderText), "No region plays on this track");
+                  layout.wave.width(), argb (editorColours.headerText), "No region plays on this track");
         dw::text (ctx, ctx.fonts->value, ctx.s (11.0f), ImVec2 (centre.x, centre.y + ctx.s (4.0f)), layout.wave.width(),
-                  argb (kHeaderText, 0.7f), "Click or drag across a take below to put it on the track.");
+                  argb (editorColours.headerText, 0.7f), "Click or drag across a take below to put it on the track.");
     }
 
     void finishFrame()

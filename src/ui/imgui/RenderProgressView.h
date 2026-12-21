@@ -70,6 +70,7 @@ public:
     explicit RenderProgressView (RenderProgressServices services);
 
     ImVec2 preferredSize() const override { return { static_cast<float> (kWidth), static_cast<float> (kHeight) }; }
+    bool followsAppearance() const override { return true; }
     bool wantsPlate() const override { return false; }
     bool escapeDismisses() const override { return false; }
     bool marksMissingGlyphs() const override { return true; }

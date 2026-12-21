@@ -374,8 +374,9 @@ bool applyParameter (Session& session, const Parameter& p, float amount, const T
         }
         case Kind::compMode:
         {
+            if (! track || amount < 0 || amount > comp::kDigitalMode) return false;
             const int mode = (int) std::lround (amount);
-            if (! track || mode < comp::kOptoMode || mode > comp::kVcaMode) return false;
+            if (mode != comp::stripModeOrClamped (mode)) return false;
             auto& strip = session.track (p.index).strip;
             strip.compMode.store (mode, kRelaxed);
             strip.compModePicked.store (true, kRelaxed);

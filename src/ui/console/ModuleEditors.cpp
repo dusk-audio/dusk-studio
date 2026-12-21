@@ -566,19 +566,19 @@ imgui::CompEditorButton ModuleEditors::sidechainButton (EditorRef editor)
         caption = std::move (face.caption);
         return face.lit;
     };
-    // The list drops from the press as from a box, over the editor, which stays up. A
-    // press on the button with its list open closes the list.
-    button.pressed = [this, strip, editor] (int x, int y, std::optional<std::chrono::steady_clock::time_point> downAt)
+    button.pressed = [this, strip, editor] (int left, int top, int bottom,
+                                            std::optional<std::chrono::steady_clock::time_point> downAt)
     {
         const auto console = shell.consoleGeometry ? shell.consoleGeometry() : ChildGeometry {};
         if (! isOpen (editor) || ! shell.dropListOver || console.scaleFactor <= 0.0) return;
         if (! sidechainList.press (editor, downAt, [this] { if (shell.closeList) shell.closeList(); }))
             return;
-        const int at[2] = { (int) std::lround ((x - console.x) / console.scaleFactor),
-                            (int) std::lround ((y - console.y) / console.scaleFactor) };
+        const int x = (int) std::lround ((left - console.x) / console.scaleFactor);
+        const int boxTop = (int) std::lround ((top - console.y) / console.scaleFactor);
+        const int boxBottom = (int) std::lround ((bottom - console.y) / console.scaleFactor);
         sidechainList.opened (editor);
-        shell.dropListOver (editor, menus::sidechainMenu (session, controller, strip, editor.index), at[0], at[1],
-                            at[1], [this, guard = std::weak_ptr<char> (alive), editor] (int id)
+        shell.dropListOver (editor, menus::sidechainMenu (session, controller, strip, editor.index), x, boxTop,
+                            boxBottom, [this, guard = std::weak_ptr<char> (alive), editor] (int id)
         {
             if (! guard.expired()) sidechainList.closed (editor, id != 0);
         });

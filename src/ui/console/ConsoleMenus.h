@@ -129,6 +129,7 @@ dusk::MenuModel masterEqSectionMenu (ConsoleController& controller, const StripS
 inline constexpr int kCompOpto = 2;
 inline constexpr int kCompFet = 3;
 inline constexpr int kCompVca = 4;
+inline constexpr int kCompDigital = 5;
 inline constexpr int kCompReset = 10;
 inline constexpr int kCompEditor = 11;
 inline constexpr int kCompKeyNone = 20;
@@ -163,7 +164,7 @@ struct CompMenuActions
 
 // A compressor header's menu: Reset comp, then Open editor...
 dusk::MenuModel compMenu (const CompMenuActions& actions);
-// The list a channel compressor's mode dropdown opens: Opto, FET and VCA, the mode
+// The list a channel compressor's mode dropdown opens: Opto, FET, VCA and Digital, the mode
 // that plays ticked.
 dusk::MenuModel compModeMenu (const Session& session, ConsoleController& controller, int track);
 dusk::MenuModel channelCompMenu (const Session& session, ConsoleController& controller, const StripServices& services,

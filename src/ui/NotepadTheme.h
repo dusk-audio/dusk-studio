@@ -21,6 +21,11 @@ inline constexpr Palette kStagePalette {
     0x15161bff, 0x1b1d24ff, 0xe4e5eaff, 0x8a8d99ff, 0xe89b34ff, 0x2a2d37ff
 };
 
+inline constexpr Palette lightPalette (std::uint32_t shell, std::uint32_t stage)
+{
+    return { shell, stage, 0x101113ff, 0x303336ff, 0x673400ff, 0xb4c9ddff };
+}
+
 // Selection and code washes are derived from a named colour rather than named
 // themselves, so they stay in step with the palette.
 inline constexpr std::uint32_t withAlpha (std::uint32_t rgba, std::uint8_t alpha) noexcept

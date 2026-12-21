@@ -37,16 +37,6 @@ constexpr float kRowH = 24.0f;
 constexpr float kHeaderRowH = 22.0f;
 constexpr float kFooterButtonW = 90.0f;
 
-constexpr unsigned int kBg = 0x202024ff;
-constexpr unsigned int kSidebarBg = 0x181820ff;
-constexpr unsigned int kBorder = 0x32323aff;
-constexpr unsigned int kSelection = 0x305a82ff;
-constexpr unsigned int kTextHi = 0xe8e8e8ff;
-constexpr unsigned int kTextMid = 0xb0b0b8ff;
-constexpr unsigned int kTextLo = 0x707078ff;
-constexpr unsigned int kAccent = 0x80b0ffff;
-constexpr unsigned int kAmber = 0xe0a050ff;
-
 // The blink draws the eye, then the badge settles on steady amber rather than
 // strobing for as long as the dialog is open.
 constexpr auto kBlinkInterval = std::chrono::milliseconds (500);
@@ -56,6 +46,25 @@ ImU32 rgba (unsigned int hex)
 {
     return IM_COL32 ((hex >> 24) & 0xff, (hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff);
 }
+
+struct StartupColours
+{
+    ImU32 background, sidebar, border, heading, text, muted, accent, banner, active, button, disabled;
+};
+
+StartupColours startupColours (const dw::Theme& theme)
+{
+    if (isLightTheme (theme))
+        return { theme.panelFill, theme.buttonOff, theme.panelBorder, theme.textBright, theme.textValue,
+                 theme.textDim, rgba (0x174572ff), consolePalette (true).compGold, theme.fieldFill,
+                 theme.buttonOff, theme.panelFill };
+    return { rgba (0x202024ff), rgba (0x181820ff), rgba (0x32323aff), rgba (0xe8e8e8ff),
+             rgba (0xb0b0b8ff), rgba (0x707078ff), rgba (0x80b0ffff), rgba (0xe0a050ff),
+             rgba (0x282830ff), rgba (0x2a2a30ff), rgba (0x28303aff) };
+}
+
+const ImU32 selection = rgba (0x305a82ff);
+const ImU32 selectionText = rgba (0xe8e8e8ff);
 
 ImVec2 centre (ImVec2 tl, ImVec2 br)
 {
@@ -170,6 +179,8 @@ void inferAudioFormat (const std::filesystem::path& sessionDir, std::string& sam
 class StartupViewImpl final : public StartupView
 {
 public:
+    bool followsAppearance() const override { return true; }
+
     StartupViewImpl (std::vector<RecentSession> recentSessions,
                      std::vector<std::string> templates, const unsigned char* brandRgba,
                      int brandW, int brandH, std::function<void()> downloads)
@@ -255,22 +266,23 @@ public:
 
     void draw (dw::Context& ctx, ImVec2 origin, ImVec2 size) override
     {
+        colours = startupColours (*ctx.theme);
         const float scale = ctx.scale;
         const ImVec2 br (origin.x + size.x, origin.y + size.y);
-        ctx.dl->AddRectFilled (origin, br, rgba (kBg));
+        ctx.dl->AddRectFilled (origin, br, colours.background);
         scenarioRows.assign (recents.size(), ImVec2());
         nameGlyphs = {};
         scenarioTemplates.assign (templateNames.size(), ImVec2());
 
         const float sidebarRight = origin.x + scale * kSidebarW;
-        ctx.dl->AddRectFilled (origin, ImVec2 (sidebarRight, br.y), rgba (kSidebarBg));
+        ctx.dl->AddRectFilled (origin, ImVec2 (sidebarRight, br.y), colours.sidebar);
         ctx.dl->AddLine (ImVec2 (sidebarRight - scale, origin.y),
-                         ImVec2 (sidebarRight - scale, br.y), rgba (kBorder), scale);
+                         ImVec2 (sidebarRight - scale, br.y), colours.border, scale);
 
         const float footerTop = br.y - scale * kFooterH;
         ctx.dl->AddLine (ImVec2 (sidebarRight, footerTop), ImVec2 (br.x, footerTop),
-                         rgba (kBorder), scale);
-        ctx.dl->AddRect (origin, br, rgba (kBorder), 0.0f, 0, scale);
+                         colours.border, scale);
+        ctx.dl->AddRect (origin, br, colours.border, 0.0f, 0, scale);
 
         drawSidebar (ctx, origin, sidebarRight);
         drawFooter (ctx, footerTop, br);
@@ -281,6 +293,8 @@ public:
     }
 
 private:
+    StartupColours colours {};
+
     void drawSidebar (dw::Context& ctx, ImVec2 origin, float right)
     {
         const float scale = ctx.scale;
@@ -292,7 +306,7 @@ private:
         y += scale * (kBrandIconH + 4.0f);
 
         dw::text (ctx, ctx.fonts->pill, scale * 10.0f, ImVec2 (left, y), width,
-                  rgba (kTextMid), "DUSK STUDIO");
+                  colours.text, "DUSK STUDIO");
         y += scale * (kWordmarkH + 16.0f);
 
         // RECENT and NEW are panels this dialog draws; OPEN is the action it
@@ -311,10 +325,10 @@ private:
                   const char* label, bool active)
     {
         dw::ButtonStyle style;
-        style.offFill = active ? rgba (0x282830ff) : rgba (kSidebarBg);
-        style.onFill = rgba (0x282830ff);
-        style.offText = active ? rgba (kAccent) : rgba (kTextMid);
-        style.onText = rgba (kAccent);
+        style.offFill = active ? colours.active : colours.sidebar;
+        style.onFill = colours.active;
+        style.offText = active ? colours.accent : colours.text;
+        style.onText = colours.accent;
         style.fontSize = 11.0f;
         style.rounding = 0.0f;
         const ImVec2 br (at.x + width, at.y + ctx.scale * kTabH);
@@ -330,17 +344,17 @@ private:
         float right = br.x - scale * 16.0f;
 
         dw::ButtonStyle open;
-        open.offFill = rgba (0x305a82ff);
-        open.onFill = rgba (0x305a82ff);
-        open.offText = rgba (kTextHi);
-        open.onText = rgba (kTextHi);
+        open.offFill = selection;
+        open.onFill = selection;
+        open.offText = selectionText;
+        open.onText = selectionText;
         open.fontSize = 12.0f;
 
         const bool canOpen = selectedRow >= 0 && selectedRow < static_cast<int> (recents.size());
         if (! canOpen)
         {
-            open.offFill = rgba (0x28303aff);
-            open.offText = rgba (kTextLo);
+            open.offFill = colours.disabled;
+            open.offText = colours.muted;
         }
         const ImVec2 openTl (right - scale * kFooterButtonW, buttonTop);
         const ImVec2 openBr (right, buttonBottom);
@@ -352,10 +366,10 @@ private:
         right -= scale * (kFooterButtonW + 8.0f);
 
         dw::ButtonStyle quit;
-        quit.offFill = rgba (0x2a2a30ff);
-        quit.onFill = rgba (0x2a2a30ff);
-        quit.offText = rgba (kTextHi);
-        quit.onText = rgba (kTextHi);
+        quit.offFill = colours.button;
+        quit.onFill = colours.button;
+        quit.offText = colours.heading;
+        quit.onText = colours.heading;
         quit.fontSize = 12.0f;
         const ImVec2 quitTl (right - scale * kFooterButtonW, buttonTop);
         const ImVec2 quitBr (right, buttonBottom);
@@ -384,13 +398,13 @@ private:
         }
 
         dw::text (ctx, ctx.fonts->title, scale * 16.0f, ImVec2 (left, y), right - left,
-                  rgba (kTextHi), "Recent Sessions", dw::Align::left);
+                  colours.heading, "Recent Sessions", dw::Align::left);
         y += scale * (kHeadingH + 8.0f);
 
         if (recents.empty())
         {
             dw::text (ctx, ctx.fonts->band, scale * 13.0f,
-                      ImVec2 (left, (y + br.y) * 0.5f), right - left, rgba (kTextLo),
+                      ImVec2 (left, (y + br.y) * 0.5f), right - left, colours.muted,
                       "No recent sessions yet.");
             return;
         }
@@ -406,11 +420,11 @@ private:
         float y = tl.y;
 
         dw::text (ctx, ctx.fonts->title, scale * 16.0f, ImVec2 (tl.x, y), br.x - tl.x,
-                  rgba (kTextHi), "New Session", dw::Align::left);
+                  colours.heading, "New Session", dw::Align::left);
         y += scale * (kHeadingH + 4.0f);
 
         dw::text (ctx, ctx.fonts->band, scale * 12.0f, ImVec2 (tl.x, y), br.x - tl.x,
-                  rgba (kTextLo), "Start from:", dw::Align::left);
+                  colours.muted, "Start from:", dw::Align::left);
         y += scale * (kHeadingH + 4.0f);
 
         for (int i = 0; i < (int) templateNames.size(); ++i)
@@ -419,10 +433,10 @@ private:
             const ImVec2 rowBr (br.x, y + scale * kTemplateRowH);
 
             dw::ButtonStyle style;
-            style.offFill = rgba (kSidebarBg);
-            style.onFill = rgba (0x282830ff);
-            style.offText = rgba (kTextMid);
-            style.onText = rgba (kAccent);
+            style.offFill = colours.sidebar;
+            style.onFill = colours.active;
+            style.offText = colours.text;
+            style.onText = colours.accent;
             style.fontSize = 13.0f;
             style.rounding = 2.0f;
 
@@ -456,7 +470,7 @@ private:
 
         dw::text (ctx, ctx.fonts->band, scale * 12.0f,
                   ImVec2 (at.x, at.y + scale * 5.0f), width,
-                  bannerLit() ? rgba (kAmber) : rgba (kTextLo), updateBanner.c_str(),
+                  bannerLit() ? colours.banner : colours.muted, updateBanner.c_str(),
                   dw::Align::left);
     }
 
@@ -471,19 +485,19 @@ private:
         const float nameW = std::max (scale * 80.0f, (br.x - tl.x) - fixed);
 
         const float headerBottom = tl.y + scale * kHeaderRowH;
-        dl.AddRectFilled (tl, ImVec2 (br.x, headerBottom), rgba (kSidebarBg));
+        dl.AddRectFilled (tl, ImVec2 (br.x, headerBottom), colours.sidebar);
         float x = tl.x;
         for (const auto& column : kColumns)
         {
             const float w = column.width > 0.0f ? column.width * scale : nameW;
             dw::text (ctx, ctx.fonts->band, scale * 12.0f,
                       ImVec2 (x + scale * 8.0f, tl.y + scale * 4.0f), w - scale * 16.0f,
-                      rgba (kTextMid), column.title, dw::Align::left);
+                      colours.text, column.title, dw::Align::left);
             x += w;
             if (x < br.x)
-                dl.AddLine (ImVec2 (x, tl.y), ImVec2 (x, headerBottom), rgba (kBorder), scale);
+                dl.AddLine (ImVec2 (x, tl.y), ImVec2 (x, headerBottom), colours.border, scale);
         }
-        dl.AddRect (tl, br, rgba (kBorder), 0.0f, 0, scale);
+        dl.AddRect (tl, br, colours.border, 0.0f, 0, scale);
 
         const float rowsTop = tl.y + scale * kHeaderRowH;
         const float rowH = scale * kRowH;
@@ -517,7 +531,7 @@ private:
             const ImVec2 rowTl (tl.x + scale, rowsTop + rowH * static_cast<float> (i));
             const ImVec2 rowBr (br.x - scale, rowTl.y + rowH);
             const bool selected = index == selectedRow;
-            dl.AddRectFilled (rowTl, rowBr, selected ? rgba (kSelection) : rgba (kBg));
+            dl.AddRectFilled (rowTl, rowBr, selected ? selection : colours.background);
             scenarioRows[static_cast<std::size_t> (index)] = centre (rowTl, rowBr);
 
             char id[32];
@@ -544,7 +558,7 @@ private:
                 ImFont* const font = c == 0 ? nameFace (*ctx.fonts) : ctx.fonts->band;
                 dw::text (ctx, font, scale * 13.0f,
                           ImVec2 (cellX + scale * 8.0f, rowTl.y + scale * 5.0f),
-                          w - scale * 16.0f, selected ? rgba (kTextHi) : rgba (kTextMid),
+                          w - scale * 16.0f, selected ? selectionText : colours.text,
                           text, dw::Align::left);
                 if (c == 0)
                     nameGlyphs.add (font, text);

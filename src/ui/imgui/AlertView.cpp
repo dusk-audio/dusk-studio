@@ -1,4 +1,5 @@
 #include "AlertView.h"
+#include "DuskTheme.h"
 #include "PanelMeasure.h"
 #include "PanelText.h"
 
@@ -60,6 +61,7 @@ public:
         return ImVec2 (static_cast<float> (preferred.width), static_cast<float> (preferred.height));
     }
 
+    bool followsAppearance() const override { return true; }
     bool wantsPlate() const override { return false; }
     bool escapeDismisses() const override { return false; }
     bool marksMissingGlyphs() const override { return true; }
@@ -177,16 +179,18 @@ private:
 
     void paint (const dw::Context& ctx, ImVec2 origin, ImVec2 body) const
     {
+        const auto& theme = *ctx.theme;
+        const bool light = isLightTheme (theme);
         auto& dl = *ctx.dl;
         const float scale = ctx.scale;
-        dl.AddRectFilled (origin, ImVec2 (origin.x + body.x, origin.y + body.y), rgba (kFill));
+        dl.AddRectFilled (origin, ImVec2 (origin.x + body.x, origin.y + body.y), light ? theme.panelFill : rgba (kFill));
 
         ImFont* const face = nameFace (*ctx.fonts);
         const float titleSize = ctx.s (al::kTitleSize);
         const auto title = panelText (content.spec.title, face, titleSize,
                                       static_cast<float> (laid.title.width) * scale, "...");
         const auto titleAt = at (origin, scale, laid.title.x, laid.title.y);
-        dl.AddText (face, titleSize, ImVec2 (std::round (titleAt.x), std::round (titleAt.y)), rgba (kTitle), title.c_str());
+        dl.AddText (face, titleSize, ImVec2 (std::round (titleAt.x), std::round (titleAt.y)), light ? theme.textBright : rgba (kTitle), title.c_str());
 
         const float bodySize = ctx.s (al::kBodySize);
         const auto clipMin = at (origin, scale, laid.body.x, laid.body.y);
@@ -199,7 +203,7 @@ private:
                 break;
             const auto line = panelText (laid.lines[i]);
             const auto lineAt = at (origin, scale, laid.body.x, top);
-            dl.AddText (face, bodySize, ImVec2 (std::round (lineAt.x), std::round (lineAt.y)), rgba (kBody), line.c_str());
+            dl.AddText (face, bodySize, ImVec2 (std::round (lineAt.x), std::round (lineAt.y)), light ? theme.textValue : rgba (kBody), line.c_str());
         }
         dl.PopClipRect();
 
@@ -212,32 +216,37 @@ private:
             const bool down = index == armed && index == hovered;
             const auto tl = at (origin, scale, r.x, r.y);
             const auto br = at (origin, scale, r.x + r.width, r.y + r.height);
-            const unsigned int fill = down               ? kButtonDown
-                                    : button.destructive ? (index == hovered ? kDestructiveHover : kDestructive)
-                                                         : (index == hovered ? kButtonHover : kButton);
-            dl.AddRectFilled (tl, br, rgba (fill), ctx.s (4.0f));
+            const bool hover = index == hovered;
+            const ImU32 fill = down ? rgba (kButtonDown)
+                             : button.destructive ? rgba (hover ? kDestructiveHover : kDestructive)
+                             : light ? (hover ? theme.fieldFill : theme.buttonOff)
+                                     : rgba (hover ? kButtonHover : kButton);
+            dl.AddRectFilled (tl, br, fill, ctx.s (4.0f));
             if (index == focused)
-                dl.AddRect (tl, br, rgba (kFocus), ctx.s (4.0f), 0, ctx.s (2.0f));
+                dl.AddRect (tl, br, light ? consolePalette (true).focusRing : rgba (kFocus), ctx.s (4.0f), 0, ctx.s (2.0f));
             else
                 dl.AddRect (ImVec2 (tl.x + 0.5f, tl.y + 0.5f), ImVec2 (br.x - 0.5f, br.y - 0.5f),
-                            rgba (kButtonEdge), ctx.s (4.0f), 0, ctx.s (1.0f));
+                            light ? theme.pillBorder : rgba (kButtonEdge), ctx.s (4.0f), 0, ctx.s (1.0f));
             const auto label = panelText (button.label, face, labelSize, br.x - tl.x - ctx.s (8.0f), "...");
             const float labelWidth = face != nullptr
                 ? face->CalcTextSizeA (labelSize, FLT_MAX, 0.0f, label.c_str()).x : 0.0f;
             dl.AddText (face, labelSize,
                         ImVec2 (std::round ((tl.x + br.x - labelWidth) * 0.5f), std::round ((tl.y + br.y - labelSize) * 0.5f)),
-                        rgba (down ? kTitle : kBody), label.c_str());
+                        light && ! down && ! button.destructive ? theme.textBright : rgba (down ? kTitle : kBody), label.c_str());
         }
     }
 
     void drawField (const dw::Context& ctx, ImVec2 origin)
     {
         const float scale = ctx.scale;
+        const auto& theme = *ctx.theme;
+        const bool light = isLightTheme (theme);
         const auto tl = at (origin, scale, laid.field.x, laid.field.y);
         const auto br = at (origin, scale, laid.field.x + laid.field.width, laid.field.y + laid.field.height);
-        ctx.dl->AddRectFilled (tl, br, rgba (kFieldFill), ctx.s (3.0f));
+        ctx.dl->AddRectFilled (tl, br, light ? theme.fieldFill : rgba (kFieldFill), ctx.s (3.0f));
         ctx.dl->AddRect (ImVec2 (tl.x + 0.5f, tl.y + 0.5f), ImVec2 (br.x - 0.5f, br.y - 0.5f),
-                         rgba (fieldActive ? kFocus : kFieldEdge), ctx.s (3.0f), 0, ctx.s (1.0f));
+                         light ? (fieldActive ? consolePalette (true).focusRing : theme.pillBorder)
+                               : rgba (fieldActive ? kFocus : kFieldEdge), ctx.s (3.0f), 0, ctx.s (1.0f));
 
         ImFont* const face = ctx.fonts->textEntry != nullptr ? ctx.fonts->textEntry : ImGui::GetFont();
         ImGui::PushFont (face);
@@ -245,7 +254,7 @@ private:
         ImGui::PushStyleVar (ImGuiStyleVar_FramePadding,
                              ImVec2 (inset, std::max (0.0f, (br.y - tl.y - ImGui::GetFontSize()) * 0.5f)));
         ImGui::PushStyleColor (ImGuiCol_FrameBg, ImVec4 (0.0f, 0.0f, 0.0f, 0.0f));
-        ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (rgba (kFieldText)));
+        ImGui::PushStyleColor (ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4 (light ? theme.fieldText : rgba (kFieldText)));
         ImGui::SetCursorScreenPos (tl);
         ImGui::PushItemWidth (br.x - tl.x);
         // The cursor would blink only while frames keep coming; a still one lets the

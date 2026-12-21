@@ -37,7 +37,7 @@ public:
     // The delay the stage adds while it runs, in every mode.
     int latencySamples() const noexcept;
 
-    // The mode is stripMode clamped to 0..2 on a Strip and the kind's own on
+    // The mode is the selected channel mode on a Strip and the kind's own on
     // the others; the plug-in's bypass is !enabled and its SC Listen, which
     // plays what its detector hears in place of the programme, is listen.
     void pushParameters (const CompParams& comp, bool enabled, int stripMode,
@@ -68,12 +68,11 @@ public:
     // through the silence only once the plug-in has let go of its reduction
     // (released, its GR output, which is the gain it applies and has no
     // needle ballistics, within a hundredth of a dB of unity) and has gone on
-    // running on silence for restSettleSamples() more: its detectors keep
-    // moving under a reduction already let go, and FET BLACK's slow
-    // populations hold most; the settle is the last pushed mode's. Audio
-    // thread.
+    // running on silence for restSettleSamples() more. The strip also
+    // needs minimumSilenceSamples() in total, including release. Audio thread.
     bool released() const noexcept;
     int restSettleSamples() const noexcept;
+    int minimumSilenceSamples() const noexcept;
 
     // Whether pushParameters would send the plug-in anything: a setting that
     // moved since it last took them, which it takes in over a ramp or, for a
@@ -132,7 +131,7 @@ public:
     // The session value behind each of the plug-in's parameter indices, which
     // is what its editor reads and writes. The bypass parameter is the engage
     // switch inverted. The mode parameter is the strip's compMode on a Strip
-    // (a write outside 0..2 is ignored) and the kind's fixed mode elsewhere,
+    // (a write outside 0, 1, 2 and 6 is ignored) and the kind's fixed mode elsewhere,
     // which writes leave alone. An output, and a parameter outside the kind's
     // list, reads the plug-in and ignores writes. Message thread.
     float sessionValue (const CompParams& comp, bool engaged, int stripMode,

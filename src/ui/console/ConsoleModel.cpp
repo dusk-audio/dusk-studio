@@ -14,8 +14,6 @@ namespace
 {
 constexpr auto kRelaxed = std::memory_order_relaxed;
 
-constexpr std::array<CompressorFace, 3> kChannelFaces { CompressorFace::opto, CompressorFace::fet,
-                                                        CompressorFace::vca };
 constexpr auto kFaderLane = static_cast<std::size_t> (AutomationParam::FaderDb);
 
 float faderDisplay (int mode, bool held, const AutomationLane& lane,
@@ -150,7 +148,7 @@ void ConsoleModel::sampleChannel (int track, const Track& source, Clock::time_po
     }
     shown.peakReadout.update (shown.meterL.peak);
 
-    shown.compFace = kChannelFaces[(size_t) std::clamp (comp::compModeOf (strip), 0, 2)];
+    shown.compFace = static_cast<CompressorFace> (comp::compModeOf (strip));
     shown.compBypassed = ! strip.compEnabled.load (kRelaxed);
     shown.reduction.step (source.meterInputDb.load (kRelaxed), source.meterGrDb.load (kRelaxed),
                           ! shown.compBypassed);

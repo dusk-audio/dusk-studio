@@ -142,7 +142,7 @@ private:
                               if (chosenId <= 0) return;
                               if (m != nullptr)
                                   m->menuItemSelected (chosenId, idx);
-                          });
+                          }, MenuOrigin::menuBar);
     }
 
     juce::MenuBarModel* model = nullptr;
