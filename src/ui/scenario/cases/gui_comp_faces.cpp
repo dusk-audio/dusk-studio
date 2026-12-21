@@ -43,7 +43,7 @@ constexpr float kDesignWidth = 1120.0f, kDesignHeight = 380.0f, kCanvasTop = 44.
 // ModeRowLayout, and kFaceAreaTop under it.
 constexpr float kModeRowY0 = 46.0f, kModeRowY1 = 70.0f;
 constexpr float kTabLeft = 16.0f, kTabWidth = 92.0f, kTabGap = 4.0f;
-constexpr float kBypassX0 = 918.0f, kBypassX1 = 1004.0f;
+constexpr float kBypassX0 = kDesignWidth - kTabLeft - 86.0f, kBypassX1 = kDesignWidth - kTabLeft;
 constexpr float kFaceTop = 72.0f;
 // VcaFaceplateLayout.
 constexpr float kVcaThresholdX = 178.0f, kVcaCompressionX = 385.0f, kVcaOutputX = 595.0f;
@@ -55,7 +55,7 @@ constexpr float kBusRow1Y = 152.0f, kBusKnobRadius = 23.0f;
 
 // The host's button, SIDECHAIN on a channel or a bus compressor: hostButtonX0 with a
 // channel's four tabs or a bus's none, to hostButtonX1.
-constexpr float kHostButtonX0 = 564.0f, kHostButtonX1 = 784.0f;
+constexpr float kHostButtonX0 = 664.0f, kHostButtonX1 = 884.0f;
 
 constexpr float tabCentreX (int slot) { return kTabLeft + (float) slot * (kTabWidth + kTabGap) + 0.5f * kTabWidth; }
 constexpr float kModeRowCentreY = 0.5f * (kModeRowY0 + kModeRowY1);

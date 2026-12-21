@@ -26,7 +26,8 @@ canonical source.
   threshold fader when engaged. Click **GATE** to open all four settings.
 - **Compressor sidechain.** Click the **SC** badge at the top right of a
   channel or bus compressor or **SIDECHAIN** in its editor to open a
-  scrollable dropdown without dimming the editor. You can also right-click
+  scrollable dropdown without dimming the editor. **SIDECHAIN**, **AUTO MAKEUP**
+  and **BYPASS** sit at the top right of the editor. You can also right-click
   the **COMP** header and choose **Sidechain**. The list names each track,
   such as **6: Drumloop**. A track feeds the detector after its
   insert, gate, EQ and compressor, so it can drive another compressor while muted
