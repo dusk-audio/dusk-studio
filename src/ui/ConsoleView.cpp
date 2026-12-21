@@ -225,7 +225,7 @@ console::ShellServices ConsoleView::makeShellServices()
                              });
         });
     };
-    shell.menuUp = [this] { return menuOpen; };
+    shell.menuUp = [this] { return menuOpen || contextMenuOpen(); };
     shell.unavailable = [this] { consoleUnavailable(); };
     return shell;
 }

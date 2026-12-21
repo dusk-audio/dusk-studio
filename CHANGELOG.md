@@ -382,11 +382,10 @@ canonical source.
   or Phase panel now closes at a click anywhere else on the page. It used to
   keep the keyboard, so **Space** did nothing and Down and Return could pick
   an entry out of sight.
-- **Opening a menu no longer turns the window black.** Under a menu bar menu
-  or a right-click menu, the console, the mini timeline, the MASTERING
-  modules, the aux lanes and an editor drawn inside an aux lane stay on
-  screen, dimmed like the rest of the window. A click on any of them closes
-  the menu and does nothing else.
+- **File, View and Settings** leave the window at full brightness.
+  Right-click menus dim the window. In both cases the console, mini
+  timeline, MASTERING modules, aux lanes and their editors stay visible.
+  Clicking outside the menu closes it without changing a control.
 - **Editors left over another stage.** **Cmd/Ctrl+1** to **4** with the
   master's tape editor, a channel strip's DuskVerb 2, Tape Echo 2 or Sunset
   editor, or the piano roll open changed the stage and left the editor and

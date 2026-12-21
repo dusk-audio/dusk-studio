@@ -1333,7 +1333,7 @@ const ScenarioRegistrar auxBuiltinEditorLifetime { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runAuxBuiltinEditorLifetime (host, ctx); }
 } };
 
-// A unit's editor in an aux lane stays up and dims under a menu, and the real press
+// A unit's editor in an aux lane stays undimmed under Settings, and the real press
 // on it that ends the menu reaches none of its controls. Under X11 the window behind
 // the editor can close the menu on its own copy of that press before the editor
 // reads its copy, so the editor goes on holding presses back for a moment after the
@@ -1348,9 +1348,6 @@ std::optional<ScenarioResult> runAuxBuiltinEditorRealMenuPress (GuiHost& host, S
    #else
     static constexpr const char* kUnit = "dusk.builtin.delay";
     static constexpr const char* kEditorTag = "aux-plugin-editor";
-    static constexpr float kEditorDim = 0.82f;
-    // The dim as the editor's last frame drew it, in 1/64 steps.
-    static constexpr float kCoverStep = 1.0f / 64.0f;
     static constexpr int kBoundMs = 30000;
 
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
@@ -1447,16 +1444,16 @@ std::optional<ScenarioResult> runAuxBuiltinEditorRealMenuPress (GuiHost& host, S
     steps->push_back ({ 0, [before, params, held] { *before = { params(), held() }; }, [&host, editorUp, dim]
     {
         return host.contextMenuNative() && ! host.contextMenuItems().empty() && editorUp()
-            && dim() >= kEditorDim - kCoverStep;
-    }, "Tape Echo 2's editor did not stay up and dim under the Settings menu", {}, kBoundMs });
-    pushRealInput (ctx, *steps, "click", onEditor, "end the menu with a press on the dimmed editor",
+            && host.panelFrames ("context-menu").value_or (0) > 0 && dim() >= 0.0f && dim() < 1.0e-3f;
+    }, "Tape Echo 2's editor did not stay undimmed under the Settings menu", {}, kBoundMs });
+    pushRealInput (ctx, *steps, "click", onEditor, "end the menu with a press on the editor",
                    [&host] { return host.modalStackEmpty(); }, kBoundMs);
     steps->push_back ({ 300, [&ctx, before, params, held]
     {
         ctx.expect (held() > before->held, "the press that ended the menu was not held back from the editor");
         ctx.expect (params() == before->params, "the press that ended the menu changed Tape Echo 2");
     }, [editorUp, dim] { return editorUp() && dim() >= 0.0f && dim() < 1.0e-3f; },
-        "Tape Echo 2's editor did not come back undimmed once the menu closed", {}, kBoundMs });
+        "Tape Echo 2's editor was not undimmed once the menu closed", {}, kBoundMs });
 
     // Well after the menu has gone, a press reaches the editor again.
     steps->push_back ({ 1000, [before, held] { before->held = held(); } });

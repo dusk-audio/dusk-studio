@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A context menu opened, walked and closed with the compositor's own pointer and
-# keyboard, and a unit's editor in an aux lane dimmed under a menu and holding back
+# keyboard, and a unit's editor in an aux lane staying bright under Settings and blocking
 # the press that ends it, under native Wayland and under X11 through Xwayland, in a
 # private headless GNOME session.
 set -uo pipefail

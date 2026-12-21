@@ -461,11 +461,8 @@ std::optional<ScenarioResult> runNativeConsoleTrackMove (GuiHost& host, Scenario
    #endif
 }
 
-// A menu bar menu draws over every native panel, which stays up under it, dimmed with
-// the rest of the window, rather than stepping aside and leaving the window black: the
-// console and the mini timeline on MIXING, the page and its modules on MASTERING, the
-// lanes on AUX. Each is back undimmed once the menu closes, and a press on one closes
-// the menu without reaching anything under it.
+// The menu bar keeps the panels visible at full brightness. A press on one
+// dismisses the menu without reaching the control underneath.
 std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -503,18 +500,15 @@ std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, Scenar
        #endif
     };
 
-    // A panel's dim as its last frame drew it, read back in 1/64 steps; the console
-    // draws its own, and a plug-in editor reports the dim it was handed.
-    static constexpr float kCoverStep = 1.0f / 64.0f;
     const auto cover = [&host] (const std::string& panel)
     { return panel == "console" ? host.consoleCover() : host.panelCoverDim (panel); };
-    const auto allShown = [&host, cover] (const std::vector<std::string>& panels, bool dimmed)
+    const auto allShown = [&host, cover] (const std::vector<std::string>& panels)
     {
-        return std::all_of (panels.begin(), panels.end(), [&host, cover, dimmed] (const std::string& panel)
+        return std::all_of (panels.begin(), panels.end(), [&host, cover] (const std::string& panel)
         {
             const float dim = cover (panel);
             return (host.panelShown (panel) == 1 || host.dafEditorFrames (panel).has_value())
-                && (dimmed ? dim >= kEditorDim - kCoverStep : dim >= 0.0f && dim < 1.0e-3f);
+                && dim >= 0.0f && dim < 1.0e-3f;
         });
     };
 
@@ -524,7 +518,7 @@ std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, Scenar
     {
         steps->push_back ({ 0, [&host, &ctx, menu]
         { ctx.expect (host.clickMenuBar (menu), "the " + menu + " menu is unavailable"); },
-            [&host, allShown, panels] { return host.modalStackEmpty() && allShown (panels, false); },
+            [&host, allShown, panels] { return host.modalStackEmpty() && allShown (panels); },
             "the " + stage + " panels were not up and undimmed before the " + menu + " menu opened", {}, kSettleBoundMs });
         steps->push_back ({ 0, [&host, &ctx, keepWindow, stage, menu]
         {
@@ -542,10 +536,10 @@ std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, Scenar
         }, [&host, allShown, panels]
         {
             if (host.contextMenuItems().empty()) return false;
-            return ! host.contextMenuNative() || allShown (panels, true);
-        }, "the " + stage + " panels did not stay up and dim under the " + menu + " menu", {}, kSettleBoundMs });
-        steps->push_back ({ 0, [] {}, [&host, allShown, panels] { return host.modalStackEmpty() && allShown (panels, false); },
-                            "the " + stage + " panels did not come back undimmed once the menu closed", {}, kSettleBoundMs });
+            return ! host.contextMenuNative() || (host.panelFrames ("context-menu").value_or (0) > 0 && allShown (panels));
+        }, "the " + stage + " panels did not stay visible and undimmed under the " + menu + " menu", {}, kSettleBoundMs });
+        steps->push_back ({ 0, [] {}, [&host, allShown, panels] { return host.modalStackEmpty() && allShown (panels); },
+                            "the " + stage + " panels were not undimmed once the menu closed", {}, kSettleBoundMs });
     };
 
     const std::vector<std::string> mixing { "console", "mini-timeline" };
@@ -558,33 +552,43 @@ std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, Scenar
     for (const std::string menu : { "File", "View", "Settings" })
         underMenu ("MIXING", mixing, menu);
 
-    // A press on the dimmed ribbon closes the menu and does not seek.
+    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickMenuBar ("File"), "the File menu is unavailable"); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.panelPointer ("console", "track.0.insert", 0.5f, true), "the console has no track.0.insert"); },
+        [&host] { return ! host.contextMenuItems().empty(); }, "File did not open" });
+    steps->push_back ({ 300, [&host, &ctx]
+    { ctx.expect (host.panelPointer ("console", "track.0.insert", 0.5f, false), "the insert press did not let go"); },
+        [&host] { return host.modalStackEmpty(); }, "a press on the console did not dismiss File" });
+    steps->push_back ({ 500, [&host, &ctx]
+    { ctx.expect (host.modalStackEmpty(), "the press that dismissed File also opened the insert slot"); } });
+
+    // A press on the ribbon closes the menu and does not seek.
     auto before = std::make_shared<std::int64_t> (0);
     steps->push_back ({ 0, [&host, &ctx, &transport, before]
     {
         *before = transport.getPlayhead();
         ctx.expect (host.clickMenuBar ("Settings"), "the Settings menu is unavailable");
-    }, [&host, allShown, mixing] { return host.modalStackEmpty() && allShown (mixing, false); },
+    }, [&host, allShown, mixing] { return host.modalStackEmpty() && allShown (mixing); },
         "the MIXING panels were not up before the press on the ribbon", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, &engine, before]
     {
         if (! host.contextMenuNative())
         {
-            ctx.note ("the Settings menu over the ribbon is drawn by its stand-in, which dims nothing");
+            ctx.note ("the Settings menu over the ribbon is drawn by its stand-in");
             host.closeTopModal();
             return;
         }
         const auto target = *before + static_cast<std::int64_t> (engine.getCurrentSampleRate() * 10.0);
-        ctx.expect (host.clickMiniSample (target), "the dimmed mini timeline took no press");
+        ctx.expect (host.clickMiniSample (target), "the mini timeline took no press");
     }, [&host, allShown]
     {
         if (host.contextMenuItems().empty()) return false;
-        return ! host.contextMenuNative() || allShown ({ "mini-timeline" }, true);
-    }, "the mini timeline did not dim under the Settings menu", {}, kSettleBoundMs });
+        return ! host.contextMenuNative() || (host.panelFrames ("context-menu").value_or (0) > 0 && allShown ({ "mini-timeline" }));
+    }, "the mini timeline did not stay undimmed under the Settings menu", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&ctx, &transport, before]
     {
         ctx.expect (transport.getPlayhead() == *before, "the press that closed the menu moved the playhead");
-    }, [&host] { return host.modalStackEmpty(); }, "a press on the dimmed mini timeline left the menu open", {},
+    }, [&host] { return host.modalStackEmpty(); }, "a press on the mini timeline left the menu open", {},
         kSettleBoundMs });
 
     steps->push_back ({ 0, [&host] { host.switchToStage (GuiHost::Stage::Mastering); } });

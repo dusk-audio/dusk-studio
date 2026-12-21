@@ -62,6 +62,7 @@ struct OpenMenu
     std::function<void (int)> onResult;
     bool reported = false;
     bool dropdown = false;
+    float dimAlpha = kEditorDimAlpha;
     // The native child host it was opened from, which must stay up behind every level.
     const NativeChildHost* openedFrom = nullptr;
 
@@ -146,7 +147,7 @@ public:
                                                             submenu ? "context-submenu" : "context-menu", "Menu");
         window->setShellKeys (imgui::PanelShellKeys::dialog);
         window->setKeepOnTop (true);
-        window->setCoversPanels (menu->dropdown ? 0.0f : kEditorDimAlpha);
+        window->setCoversPanels (menu->dimAlpha);
         const auto alivePanel = alive;
         imgui::DuskPanelWindow::Callbacks callbacks;
         callbacks.dismissed = [this, alivePanel]
@@ -419,7 +420,8 @@ void showContextMenuAt (const dusk::MenuModel& model,
                         int screenY,
                         std::function<void (int)> onResult,
                         const NativeChildHost* openedFrom,
-                        std::optional<int> bottomAbove = std::nullopt)
+                        std::optional<int> bottomAbove = std::nullopt,
+                        MenuOrigin origin = MenuOrigin::context)
 {
     if (model.empty())
     {
@@ -431,6 +433,8 @@ void showContextMenuAt (const dusk::MenuModel& model,
     menu->onResult = std::move (onResult);
     menu->openedFrom = openedFrom;
     menu->dropdown = model.dropdown.visibleRows > 0;
+    if (menu->dropdown || origin == MenuOrigin::menuBar)
+        menu->dimAlpha = 0.0f;
     auto panel = std::make_unique<DuskContextMenuPanel> (model.items(), menu, false);
     const int w = panel->getWidth();
     // Taller than the window, the menu takes the window's height and scrolls.
@@ -453,7 +457,7 @@ void showContextMenuAt (const dusk::MenuModel& model,
 
     auto* shown = panel.get();
     sharedContextModal().show (host, std::move (panel), [menu] { dismissMenu (menu); }, true, true,
-                               kEditorDimAlpha, false, /*useOverlay*/ ! menu->dropdown);
+                               menu->dimAlpha, false, /*useOverlay*/ ! menu->dropdown);
     sharedContextModal().repositionBody ({ x, y });
     shown->present (placed.height, false, model.presentation);
     if (menu->dropdown && ! shown->drawnNatively())
@@ -486,11 +490,12 @@ void showContextMenu (const juce::PopupMenu& menu,
 void showContextMenu (const juce::PopupMenu& menu,
                        juce::Component& hostParent,
                        juce::Point<int> screenPos,
-                       std::function<void (int)> onResult)
+                       std::function<void (int)> onResult,
+                       MenuOrigin origin)
 {
     auto* host = hostParent.getTopLevelComponent();
     if (host == nullptr) host = &hostParent;
-    showContextMenuAt (modelOf (menu), *host, screenPos.x, screenPos.y, std::move (onResult), nullptr);
+    showContextMenuAt (modelOf (menu), *host, screenPos.x, screenPos.y, std::move (onResult), nullptr, std::nullopt, origin);
 }
 
 void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y, std::function<void (int)> onResult,
@@ -521,6 +526,11 @@ void showContextMenu (dusk::MenuModel menu, NativeChildHost& owner, int x, int y
         area = host->getLocalArea (&owner, area);
         sharedContextModal().leaveNativeChildArea (area.getX(), area.getY(), area.getWidth(), area.getHeight());
     }
+}
+
+bool contextMenuOpen()
+{
+    return sharedContextModal().isOpen();
 }
 
 bool dismissContextMenu()
