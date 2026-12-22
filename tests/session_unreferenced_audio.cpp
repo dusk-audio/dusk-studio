@@ -591,6 +591,24 @@ TEST_CASE ("Clean out reports a directory it cannot read", "[session][cleanout]"
     dir.deleteRecursively();
 }
 
+TEST_CASE ("Clean out reports a freeze folder it cannot look at", "[session][cleanout][freeze]")
+{
+    if (::geteuid() == 0)
+        SKIP ("root reads a directory whatever its permissions say");
+
+    const auto dir = makeScratch();
+    duskstudio::Session session;
+    session.setSessionDirectory (dir);
+    const auto audio = session.getAudioDirectory();
+    REQUIRE (audio.getChildFile ("freeze").createDirectory().wasOk());
+    REQUIRE (::chmod (audio.getFullPathName().toRawUTF8(), 0400) == 0);
+
+    CHECK (duskstudio::findUnreferencedAudio (session).scanFailed);
+
+    ::chmod (audio.getFullPathName().toRawUTF8(), 0700);
+    dir.deleteRecursively();
+}
+
 TEST_CASE ("Clean out offers no files when it cannot list the backups", "[session][cleanout]")
 {
     if (::geteuid() == 0)

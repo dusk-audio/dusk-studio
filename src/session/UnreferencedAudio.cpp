@@ -285,6 +285,7 @@ UnreferencedAudio findUnreferencedAudio (const Session& session, const AudioRegi
     scan (audioDir, isWavName);
     const auto freezeDir = audioDir / freezefiles::kFolder;
     if (std::filesystem::exists (freezeDir, error)) scan (freezeDir, isFreezeRender);
+    else if (error) found.scanFailed = true;
     return found;
 }
 } // namespace duskstudio
