@@ -92,21 +92,23 @@ std::optional<ScenarioResult> runTimelineOpensWithWaveforms (GuiHost& host, Scen
         session.track (i + 1).mode.store ((int) Track::Mode::Mono);
     }
 
-    auto before = std::make_shared<GuiHost::TapeWaveforms>();
+    auto wanted = std::make_shared<int> (0);
+    auto unread = std::make_shared<int> (0);
     auto paints = std::make_shared<int> (0);
     auto steps = std::make_shared<std::vector<Step>>();
-    const auto pushOpensComplete = [&host, &ctx, steps, before, paints] (const std::string& after, const std::string& capture)
+    const auto pushOpensComplete = [&host, &ctx, steps, wanted, unread, paints] (const std::string& after,
+                                                                                const std::string& capture)
     {
-        steps->push_back ({ 0, [&host, before, paints]
+        steps->push_back ({ 0, [&host, unread, paints]
         {
-            before->paintedUnread = host.tapeWaveforms().paintedUnread;
+            *unread = host.tapeWaveforms().paintedUnread;
             *paints = host.tapePaints();
             host.setTimelineShown (true);
-        }, [&host, before] { return host.tapeWaveforms().read >= before->read + kPastedRegions; },
+        }, [&host, wanted] { return host.tapeWaveforms().read >= *wanted; },
             "the folded timeline did not read its regions' waveforms after " + after, {}, 5000 });
-        steps->push_back ({ 0, [&host, &ctx, before, after]
+        steps->push_back ({ 0, [&host, &ctx, unread, after]
         {
-            const int bare = host.tapeWaveforms().paintedUnread - before->paintedUnread;
+            const int bare = host.tapeWaveforms().paintedUnread - *unread;
             ctx.expect (bare == 0, "the timeline opened with " + std::to_string (bare) + " regions without their waveform after "
                                        + after);
             for (int track = 1; track <= kPastedRegions; ++track)
@@ -128,9 +130,9 @@ std::optional<ScenarioResult> runTimelineOpensWithWaveforms (GuiHost& host, Scen
     };
 
     steps->push_back ({ 300, [&host] { host.setTimelineShown (false); } });
-    steps->push_back ({ 300, [&host, &ctx, &engine, &session, pasted, before]
+    steps->push_back ({ 300, [&host, &ctx, &engine, &session, pasted, wanted]
     {
-        *before = host.tapeWaveforms();
+        *wanted = host.tapeWaveforms().read + kPastedRegions;
         auto& undo = engine.getUndoManager();
         undo.beginNewTransaction ("Paste regions");
         for (int i = 0; i < kPastedRegions; ++i)
@@ -139,14 +141,15 @@ std::optional<ScenarioResult> runTimelineOpensWithWaveforms (GuiHost& host, Scen
     } });
     pushOpensComplete ("a paste", "timeline-opened-after-paste");
 
-    steps->push_back ({ 0, [&host, &ctx, &session, folder, before]
+    steps->push_back ({ 0, [&host, &ctx, &session, folder, wanted]
     {
         host.setTimelineShown (false);
         const auto saved = folder / "session.json";
         if (! ctx.expect (SessionSerializer::save (session, saved), "could not save the session")) return;
         reopenSavedSession (host, saved);
-        before->read = 0;
-        ctx.expect (host.tapeWaveforms().read < kPastedRegions, "opening a session kept the waveforms of the one before");
+        // The seeded region's file is read again too.
+        *wanted = kPastedRegions + 1;
+        ctx.expect (host.tapeWaveforms().read < *wanted, "opening a session kept the waveforms of the one before");
         ctx.expect (host.timelineViewMatches (false), "opening a session unfolded the timeline");
     } });
     pushOpensComplete ("a session opened", "timeline-opened-after-session");
