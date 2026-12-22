@@ -243,6 +243,11 @@ TEST_CASE ("Console tooltips: texts that follow the strip's state", "[console][t
     SECTION ("PRINT, FREEZE on a MIDI track, and a frozen track")
     {
         CHECK (text ("track.3.print", session).rfind ("PRINT - when on, the recorded WAV captures", 0) == 0);
+        track.regions.resize (1);
+        CHECK (text ("track.3.print", session).rfind ("FREEZE - render this track (insert + EQ + comp)", 0) == 0);
+        track.recordArmed.store (true);
+        CHECK (text ("track.3.print", session).rfind ("PRINT - when on, the recorded WAV captures", 0) == 0);
+        track.recordArmed.store (false);
         track.mode.store ((int) Track::Mode::Midi);
         CHECK (text ("track.3.print", session)
                == "FREEZE - render this track (instrument + EQ + comp) to audio and bypass that DSP to free CPU. "
@@ -252,6 +257,33 @@ TEST_CASE ("Console tooltips: texts that follow the strip's state", "[console][t
         CHECK (text ("track.3.print", session)
                == "FROZEN - the insert + EQ + comp are rendered to audio and bypassed to free CPU. Click to "
                   "unfreeze and edit again.");
+    }
+    SECTION ("PRINT and FREEZE, with the settings the strip shows on a track that has two sets")
+    {
+        const auto ends = [&] (const std::string& with)
+        {
+            const auto said = text ("track.3.print", session);
+            return said.size() >= with.size() && said.compare (said.size() - with.size(), with.size(), with) == 0;
+        };
+        const std::string recording = " The channel shows the settings you record with.";
+        const std::string mixing = " The channel shows the settings you mix with. ARM and PRINT, both lit, bring back "
+                                   "the ones you record with.";
+        track.regions.resize (1);
+        track.recordArmed.store (true);
+        CHECK (ends (" effects only at playback."));
+        track.settingsAside = StripSettings::clean();
+        track.recordingSettingsOnStrip = true;
+        CHECK (ends (recording));
+        CHECK (console::stripSettingsText (track) == recording);
+        REQUIRE (track.putSettingsOnStrip (false));
+        CHECK (ends (mixing));
+        track.recordArmed.store (false);
+        CHECK (ends (mixing));
+        track.frozen.store (true);
+        CHECK (console::stripSettingsText (track).empty());
+        track.frozen.store (false);
+        track.mode.store ((int) Track::Mode::Midi);
+        CHECK (console::stripSettingsText (track).empty());
     }
     SECTION ("the insert slot as it is")
     {

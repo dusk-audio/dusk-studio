@@ -100,10 +100,22 @@ bool StripSettings::sameAs (const StripSettings& other) const noexcept
     return compare.same;
 }
 
+bool Track::printButtonFreezes() const noexcept
+{
+    return frozen.load (kRelaxed) || mode.load (kRelaxed) == (int) Mode::Midi
+        || (! regions.empty() && ! recordArmed.load (kRelaxed));
+}
+
 bool Track::armedToPrint() const noexcept
 {
-    return mode.load (kRelaxed) != (int) Mode::Midi && ! frozen.load (kRelaxed)
-        && recordArmed.load (kRelaxed) && printEffects.load (kRelaxed);
+    return recordArmed.load (kRelaxed) && printEffects.load (kRelaxed) && ! printButtonFreezes();
+}
+
+StripSettingsId Track::recordingSettingsId()
+{
+    auto& id = settingsAside && ! recordingSettingsOnStrip ? settingsAside->id : stripSettingsId;
+    if (id == 0) id = newStripSettingsId();
+    return id;
 }
 
 bool Track::sortSettings()

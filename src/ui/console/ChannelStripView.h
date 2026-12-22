@@ -183,6 +183,7 @@ struct ChannelDrawnState
 {
     std::string groupLabel, highPassText, lowPassText;
     std::string ioText, insertText;
+    std::string printText; // "PRINT (lit)" while it is on
     int groupMaster = -1;
     bool groupFilled = false;
     bool armLit = false;

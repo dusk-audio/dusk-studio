@@ -82,6 +82,9 @@ public:
     virtual void clickSolo() = 0;
     virtual bool clickArm() = 0;
     virtual bool armLit() const = 0;
+    // What the PRINT / FREEZE button reads, "PRINT (lit)" while PRINT is on.
+    virtual bool clickPrint() = 0;
+    virtual std::string printButton() const = 0;
     virtual bool midiActivityVisible() const = 0;
     virtual bool midiActivityLit() const = 0;
     virtual bool inputSettingsOpen() const = 0;

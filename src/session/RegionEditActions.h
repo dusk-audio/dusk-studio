@@ -295,6 +295,7 @@ private:
 //     [minStart, maxEnd), their fades and crossfades included
 //     (mixRegionsAsPlayed), and replaces the selection with one region
 //     pointing at that file, which names no take.
+// Refused for regions that were not all recorded alike (regionsRecordedAlike).
 // `indices` must list the track-relative region indices the user wants
 // joined; ctor sorts a copy by timelineStart so the action records a
 // stable order. perform() captures the before-state of every involved
@@ -346,6 +347,36 @@ private:
     AudioRegion beforeState;
     AudioRegion afterState;
     bool firstPerformDone = false;
+};
+
+// Says whether audio on a track was recorded with PRINT, for takes whose
+// session does not know: the regions given, the takes they were cut from, and
+// every other region cut from those.
+class MarkPrintedAction final : public dusk::UndoableAction
+{
+    friend struct TransactionPreflight;
+public:
+    MarkPrintedAction (Session& session, AudioEngine& engine, int trackIdx,
+                       const std::vector<int>& regionIndices, bool printed);
+
+    bool perform() override { return apply (true); }
+    bool undo()    override { return apply (false); }
+    int  getSizeInUnits() override { return 1; }
+
+private:
+    struct Mark
+    {
+        int regionIdx = -1;   // -1 = the take
+        TakeId takeId = 0;
+        TakeProvenance before, after;
+    };
+
+    bool apply (bool forward);
+
+    Session& session;
+    AudioEngine& engine;
+    int trackIdx;
+    std::vector<Mark> marks;
 };
 
 // MIDI counterpart to DeleteRegionAction. Erase/insert reshape the

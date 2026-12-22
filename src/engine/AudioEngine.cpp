@@ -1686,6 +1686,17 @@ bool AudioEngine::freezePrepare (int trackIndex, std::filesystem::path& outFile,
     if (contentEnd <= 0)
         { lastFreezeError = "Track has no content to freeze"; return false; }
 
+    // A hardware insert goes on running on a frozen track.
+    if (! isMidi && ! track.strip.insertBypassed.load (std::memory_order_relaxed)
+        && strips[(size_t) trackIndex]->insertMode.load (std::memory_order_acquire) == ChannelStrip::kInsertHardware
+        && std::any_of (track.regions.begin(), track.regions.end(),
+                        [&track] (const AudioRegion& r) { return track.printedThroughStrip (r.provenance); }))
+    {
+        lastFreezeError = "Takes recorded with PRINT already hold this track's hardware insert, and the insert keeps "
+                          "working on a frozen track, so they would go through it twice. Bypass the insert first.";
+        return false;
+    }
+
     const double sr = getCurrentSampleRate();
     if (sr <= 0.0)
         { lastFreezeError = "Audio device not running"; return false; }

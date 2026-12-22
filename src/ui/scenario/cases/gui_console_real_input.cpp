@@ -2,6 +2,7 @@
 #include "../../console/ConsoleMenus.h"
 #include "../../../engine/CompModeMap.h"
 #include "../../../session/MidiBindings.h"
+#include "../../../session/TakeComp.h"
 
 #include <algorithm>
 #include <cmath>
@@ -272,20 +273,48 @@ std::optional<ScenarioResult> runConsoleRealInputStrip (GuiHost& host, ScenarioC
     return std::nullopt;
 }
 
+// Track 1 holding one take that was printed through the gate, with PRINT on.
+void seedPrintedTake (ScenarioContext& ctx)
+{
+    auto& track = ctx.session().track (0);
+    const auto id = addLevelTake (ctx, track, "Printed", 0, kTakeCaseLength, 0.1f);
+    auto region = id ? regionFromTake (track.takes.front(), 0, kTakeCaseLength) : std::nullopt;
+    if (! ctx.expect (region.has_value(), "could not write the printed take")) return;
+    region->provenance.printed = true;
+    region->provenance.stripSettings = track.recordingSettingsId();
+    track.takes.front().provenance = region->provenance;
+    track.strip.gateEnabled.store (true);
+    track.printEffects.store (true);
+    track.regions = { *region };
+}
+
+// The button and the settings the strip shows: with ARM and PRINT lit the ones the
+// take was printed through, which hold the gate, and otherwise the ones to mix with.
+std::function<bool()> stripShows (GuiHost& host, ScenarioContext& ctx, std::string button, bool recording)
+{
+    return [&host, &ctx, button = std::move (button), recording]
+    {
+        const auto& track = ctx.session().track (0);
+        const auto* strip = host.strip (0);
+        return strip != nullptr && strip->printButton() == button && track.settingsAside
+            && track.recordingSettingsOnStrip == recording && track.strip.gateEnabled.load() == recording;
+    };
+}
+
 // In RECORDING, in a window too narrow for one page with the timeline shown: IN, ARM
-// and PRINT, the I/O button, the compact EQ pill's lamp against its label, digits and
+// and PRINT, on an empty track and then on one with a printed take, whose settings
+// change with them, the I/O button, the compact EQ pill's lamp against its label, digits and
 // Left/Right taken by the shell after a press on the console, and an alert the
 // console steps aside for, closed by a press on its button.
 std::optional<ScenarioResult> runConsoleRealInputRecord (GuiHost& host, ScenarioContext& ctx)
 {
     if (auto early = realInputPreconditions (host)) return early;
-    if (! ctx.engine().getTransport().isStopped()) return ScenarioResult::skip ("requires the transport stopped");
+    if (auto early = beginTakeCase (host, ctx)) return early;
     const auto size = host.mainWindowSize();
     if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
     auto& session = ctx.session();
     auto& track = session.track (0);
     auto& strip = track.strip;
-    if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
     ctx.cleanup ([&host, size] { host.resizeMainWindow (size[0], size[1]); });
     keepStage (host, ctx);
     keepTrackOne (host, ctx);
@@ -328,6 +357,17 @@ std::optional<ScenarioResult> runConsoleRealInputRecord (GuiHost& host, Scenario
                    [&host, &track] { return track.recordArmed.load() && host.modalStackEmpty(); }, kBoundMs);
     pushRealInput (ctx, *steps, "click", at (host, "track.0.print"), "track 1's PRINT",
                    [&track] { return track.printEffects.load(); }, kBoundMs);
+    steps->push_back ({ 0, [&ctx] { seedPrintedTake (ctx); } });
+    steps->push_back ({ 0, [] {}, stripShows (host, ctx, "PRINT (lit)", true),
+                        "a printed take did not give the armed track settings of its own to be mixed with", {}, kBoundMs });
+    pushRealInput (ctx, *steps, "click", at (host, "track.0.print"), "track 1's PRINT, off",
+                   stripShows (host, ctx, "PRINT", false), kBoundMs);
+    pushRealInput (ctx, *steps, "click", at (host, "track.0.print"), "track 1's PRINT, on again",
+                   stripShows (host, ctx, "PRINT (lit)", true), kBoundMs);
+    pushRealInput (ctx, *steps, "click", at (host, "track.0.arm"), "track 1's ARM, off",
+                   stripShows (host, ctx, "FREEZE", false), kBoundMs);
+    pushRealInput (ctx, *steps, "click", at (host, "track.0.arm"), "track 1's ARM, on again",
+                   stripShows (host, ctx, "PRINT (lit)", true), kBoundMs);
     pushRealInput (ctx, *steps, "click", at (host, "track.0.io"), "track 1's I/O button",
                    [&host] { return ! host.ioControlPoint (0, "mode").empty(); }, kBoundMs);
     pushRealInput (ctx, *steps, "key", {}, "Escape",
@@ -362,6 +402,44 @@ std::optional<ScenarioResult> runConsoleRealInputRecord (GuiHost& host, Scenario
     pushRealInput (ctx, *steps, "click", [&host] { return host.alertControlPoint ("OK"); }, "the alert's OK",
                    [&host] { return host.modalStackEmpty() && consoleUp (host); }, kBoundMs);
 
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+// ARM, PRINT and the stage change a track with a printed take over between the
+// settings it records with and the ones it is mixed with.
+std::optional<ScenarioResult> runPrintButtonSettings (GuiHost& host, ScenarioContext& ctx)
+{
+    if (auto early = beginTakeCase (host, ctx)) return early;
+    keepStage (host, ctx);
+    auto& track = ctx.session().track (0);
+    ctx.keep (track.recordArmed);
+    ctx.session().setTrackArmed (0, false);
+    host.switchToStage (GuiHost::Stage::Recording);
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto then = [&] (std::function<bool()> press, const std::string& what, const char* button, bool recording)
+    {
+        steps->push_back ({ 100, [&ctx, press = std::move (press), what]
+                            { ctx.expect (press(), "could not " + what); } });
+        steps->push_back ({ 0, [] {}, stripShows (host, ctx, button, recording),
+                            what + " did not leave the strip with " + button + " and the settings to "
+                                + (recording ? "record" : "mix") + " with" });
+    };
+    const auto arm = [&host] { return host.strip (0) != nullptr && host.strip (0)->clickArm(); };
+    const auto print = [&host] { return host.strip (0) != nullptr && host.strip (0)->clickPrint(); };
+    const auto stage = [&host] (GuiHost::Stage to) { return [&host, to] { host.switchToStage (to); return true; }; };
+
+    steps->push_back ({ 0, [&ctx] { seedPrintedTake (ctx); }, [&host] { return consoleUp (host); }, "the console never showed" });
+    then ([] { return true; }, "seed a printed take", "FREEZE", false);
+    then (arm, "arm the track", "PRINT (lit)", true);
+    then (print, "switch PRINT off", "PRINT", false);
+    then (print, "switch PRINT on again", "PRINT (lit)", true);
+    steps->push_back ({ 100, stage (GuiHost::Stage::Mixing), [] { return true; }, "" });
+    steps->push_back ({ 0, [] {}, [&track] { return ! track.recordingSettingsOnStrip && ! track.strip.gateEnabled.load(); },
+                        "MIXING left the settings to record with on the strip" });
+    then (stage (GuiHost::Stage::Recording), "go back to RECORDING", "PRINT (lit)", true);
+    then (arm, "disarm the track", "FREEZE", false);
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -440,6 +518,12 @@ const ScenarioRegistrar consoleRealInputStrip { Scenario {
     "gui.console_real_input_strip", { "gui", "console" }, Needs::Engine | Needs::Gui,
     {}, {}, 150000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runConsoleRealInputStrip (host, ctx); }
+} };
+
+const ScenarioRegistrar printButtonSettings { Scenario {
+    "gui.print_button_settings", { "gui", "console", "record", "print" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runPrintButtonSettings (host, ctx); }
 } };
 
 const ScenarioRegistrar consoleRealInputRecord { Scenario {

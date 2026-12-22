@@ -3,6 +3,7 @@
 #include "../../AudioEngine.h"
 #include "../../PlaybackEngine.h"
 #include "../../audiofile/FileReader.h"
+#include "../../../session/RegionEditActions.h"
 #include "../../../session/Session.h"
 #include "../../../dsp/ChannelStrip.h"
 
@@ -397,6 +398,77 @@ ScenarioResult settingsChangeWhilePlaying (ScenarioContext& ctx)
     return ctx.verdict();
 }
 
+// A session from before takes said how they were recorded plays a printed one
+// through the strip again. Marked by hand on one of its regions, the take, the
+// rest of what was cut from it and the channel's settings follow.
+ScenarioResult takeMarkedByHand (ScenarioContext& ctx)
+{
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    auto& track = session.track (kTrack);
+    auto& strip = track.strip;
+    auto& undo = engine.getUndoManager();
+    setUpChannel (ctx);
+    ctx.cleanup ([&undo] { undo.clearUndoHistory(); });
+    track.printEffects.store (true);
+    compress (strip);
+    if (recordTone (ctx, 1000.0) == nullptr) return ctx.verdict();
+    arm (ctx, false);
+    const double once = playedRms (ctx, kFrom, kSpan);
+
+    track.putSettingsOnStrip (true);
+    track.settingsAside.reset();
+    track.recordingSettingsOnStrip = false;
+    track.stripSettingsId = 0;
+    track.takes.front().provenance.printed = false;
+    track.takes.front().provenance.stripSettings = 0;
+    track.regions.front().provenance = track.takes.front().provenance;
+    undo.clearUndoHistory();
+    if (! ctx.expect (undo.perform (new SplitRegionAction (session, engine, kTrack, 0, kFrom))
+                          && track.regions.size() == 2, "could not split the take"))
+        return ctx.verdict();
+
+    const auto expectAll = [&] (bool printed, const std::string& when)
+    {
+        engine.settleStripSettings();
+        const bool marks = track.takes.front().provenance.printed == printed
+            && std::all_of (track.regions.begin(), track.regions.end(),
+                            [printed] (const AudioRegion& r) { return r.provenance.printed == printed; });
+        ctx.expect (marks, when + ", the take and its two regions do not all say so");
+        const double off = db (playedRms (ctx, kFrom, kSpan) / once);
+        ctx.note (when + ": the take plays " + std::to_string (off) + " dB off a printed one");
+        if (printed)
+            ctx.expect (std::abs (off) < 0.05 && StripSettings (strip).sameAs (StripSettings::clean()),
+                        when + ", the take does not play as a printed one on a clean channel");
+        else
+            ctx.expect (std::abs (off) > 1.0 && compresses (strip),
+                        when + ", the take does not play through the channel it was on");
+    };
+    const auto mark = [&] (int regionIdx, bool printed)
+    {
+        undo.beginNewTransaction ("Mark");
+        return undo.perform (new MarkPrintedAction (session, engine, kTrack, { regionIdx }, printed));
+    };
+
+    expectAll (false, "unmarked");
+    ctx.expect (mark (0, true), "could not mark the first region");
+    expectAll (true, "marked");
+    ctx.expect (undo.undo(), "could not undo the mark");
+    expectAll (false, "with the mark undone");
+    ctx.expect (undo.redo(), "could not redo the mark");
+    expectAll (true, "with the mark redone");
+    ctx.expect (mark (1, false), "could not take the mark off by the second region");
+    expectAll (false, "with the mark taken off");
+
+    track.frozen.store (true);
+    ctx.expect (! mark (0, true), "a frozen track took a mark");
+    track.frozen.store (false);
+    return ctx.verdict();
+}
+
+const ScenarioRegistrar markedByHandRegistrar { Scenario {
+    "strip.old_take_marked_as_printed", { "strip", "record", "undo", "print" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return takeMarkedByHand (ctx); } } };
 const ScenarioRegistrar playsOnceRegistrar { Scenario {
     "strip.printed_take_plays_once", { "strip", "record", "dsp" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return printedTakePlaysOnce (ctx); } } };

@@ -8,8 +8,8 @@
 
 namespace duskstudio
 {
-// Both take the regions in the order playback sums them: by timeline start,
-// equal starts in track order.
+// The functions that take regions alone want them in the order playback sums
+// them: by timeline start, equal starts in track order.
 
 // True when the regions play one unbroken stretch of one file: each either
 // carries on where the one before stops, or overlaps or meets what came before
@@ -17,6 +17,11 @@ namespace duskstudio
 // as a comp section switched back to its own take does. Such regions join by
 // lengthening the first, with nothing rendered.
 bool regionsPlayOneFileStretch (const std::vector<AudioRegion>& regions);
+
+// True when one region can stand for these: all of them were recorded with
+// PRINT through the same strip settings, or none was. Playback takes a region
+// around the strip or through it as a whole.
+bool regionsRecordedAlike (const std::vector<AudioRegion>& regions, const std::vector<int>& indices);
 
 struct JoinedFades
 {

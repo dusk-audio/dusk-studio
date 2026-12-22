@@ -28,10 +28,8 @@ bool consoleUp (GuiHost& host)
 
 std::string printTip (const Track& track)
 {
-    const bool midi = track.mode.load() == static_cast<int> (Track::Mode::Midi);
     if (track.frozen.load()) return "FROZEN - ";
-    if (midi || ! track.regions.empty()) return "FREEZE - ";
-    return "PRINT - ";
+    return track.printButtonFreezes() ? "FREEZE - " : "PRINT - ";
 }
 
 // The pointer resting on a strip's name shows its tooltip once the hover delay has

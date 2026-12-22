@@ -129,6 +129,59 @@ bool load (Session& session, const nlohmann::json& root)
 }
 } // namespace
 
+TEST_CASE ("The strip's button is PRINT where the next recording can use it, and FREEZE elsewhere",
+           "[session][strip-settings]")
+{
+    Session session;
+    auto& track = session.track (4);
+    CHECK_FALSE (track.printButtonFreezes());
+    track.printEffects = true;
+    CHECK_FALSE (track.armedToPrint());
+    track.recordArmed = true;
+    CHECK_FALSE (track.printButtonFreezes());
+    CHECK (track.armedToPrint());
+
+    track.regions = { regionOf (true, kRecording) };
+    CHECK_FALSE (track.printButtonFreezes());
+    CHECK (track.armedToPrint());
+    track.recordArmed = false;
+    CHECK (track.printButtonFreezes());
+    CHECK_FALSE (track.armedToPrint());
+
+    track.recordArmed = true;
+    SECTION ("a frozen track")
+    {
+        track.frozen = true;
+        CHECK (track.printButtonFreezes());
+        CHECK_FALSE (track.armedToPrint());
+    }
+    SECTION ("a MIDI track")
+    {
+        track.mode = (int) Track::Mode::Midi;
+        CHECK (track.printButtonFreezes());
+        CHECK_FALSE (track.armedToPrint());
+        track.regions.clear();
+        CHECK (track.printButtonFreezes());
+    }
+}
+
+TEST_CASE ("The settings a track records with have an id of their own on or off the strip",
+           "[session][strip-settings]")
+{
+    Session session;
+    auto& single = session.track (0);
+    const auto given = single.recordingSettingsId();
+    CHECK (given != 0);
+    CHECK (single.stripSettingsId == given);
+    CHECK (single.recordingSettingsId() == given);
+
+    TwoSets t;
+    CHECK (t.track.recordingSettingsId() == kRecording);
+    REQUIRE (t.track.putSettingsOnStrip (false));
+    CHECK (t.track.recordingSettingsId() == kRecording);
+    CHECK (t.track.stripSettingsId == 0);
+}
+
 TEST_CASE ("A set of channel settings takes every setting off a strip and puts it on another",
            "[session][strip-settings]")
 {

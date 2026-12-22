@@ -36,6 +36,11 @@ struct TooltipView
     bool tapeControlsShown = false;
 };
 
+// Which of a track's two sets of settings its strip shows, as a sentence to put
+// after another. Empty for a track that has one, and where neither can be
+// recorded with.
+std::string stripSettingsText (const Track& track);
+
 // The tooltip of a strip control by its id, "track.3.mute", "bus.0.fader.value" or
 // "master.tape.expand"; a readout says what its control says. Empty for a control
 // that has none.

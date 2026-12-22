@@ -337,6 +337,7 @@ struct TransactionPreflight
         if (const auto* edit = dynamic_cast<const RenameTakeAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const JoinRegionsAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const ReverseRegionAction*> (&action)) return unlocked (edit->trackIdx);
+        if (const auto* edit = dynamic_cast<const MarkPrintedAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const DeleteMidiRegionAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const CloneTrackAction*> (&action))
             return ! engine.getTransport().isRecording()
@@ -1614,6 +1615,65 @@ bool CloneTrackAction::undo()
     return true;
 }
 
+// MarkPrintedAction
+
+MarkPrintedAction::MarkPrintedAction (Session& s, AudioEngine& e, int t,
+                                      const std::vector<int>& regionIndices, bool printed)
+    : session (s), engine (e), trackIdx (t)
+{
+    if (trackIdx < 0 || trackIdx >= Session::kNumTracks) return;
+    auto& track = session.track (trackIdx);
+    const auto& regions = track.regions;
+    const auto holds = [] (const auto& list, auto value)
+    {
+        return std::find (list.begin(), list.end(), value) != list.end();
+    };
+    std::vector<TakeId> cutFrom;
+    for (const int index : regionIndices)
+        if (indexValid (session, trackIdx, index) && regions[(std::size_t) index].takeId != 0)
+            cutFrom.push_back (regions[(std::size_t) index].takeId);
+
+    // A track goes back to one set of strip settings when it holds a dry take
+    // made with them, so undo leaves such takes behind on a track that has one.
+    const bool oneSet = ! track.settingsAside;
+    const auto settings = track.recordingSettingsId();
+    const auto mark = [&] (int regionIdx, TakeId takeId, const TakeProvenance& now)
+    {
+        if (now.printed == printed) return;
+        Mark m { regionIdx, takeId, now, now };
+        m.after.printed = printed;
+        if (printed) m.after.stripSettings = settings;
+        if (printed && oneSet) m.before.stripSettings = settings;
+        marks.push_back (m);
+    };
+    for (int i = 0; i < (int) regions.size(); ++i)
+        if (holds (regionIndices, i) || holds (cutFrom, regions[(std::size_t) i].takeId))
+            mark (i, 0, regions[(std::size_t) i].provenance);
+    for (const auto& take : track.takes)
+        if (holds (cutFrom, take.id))
+            mark (-1, take.id, take.provenance);
+}
+
+bool MarkPrintedAction::apply (bool forward)
+{
+    if (marks.empty() || frozenLocked (session, trackIdx)) return false;
+    if (std::any_of (marks.begin(), marks.end(), [this] (const Mark& m)
+        { return m.regionIdx >= 0 && ! indexValid (session, trackIdx, m.regionIdx); }))
+        return false;
+    auto& track = session.track (trackIdx);
+    for (const auto& m : marks)
+    {
+        const auto& provenance = forward ? m.after : m.before;
+        if (m.regionIdx >= 0)
+            track.regions[(std::size_t) m.regionIdx].provenance = provenance;
+        else
+            for (auto& take : track.takes)
+                if (take.id == m.takeId) take.provenance = provenance;
+    }
+    refreshPlayback (engine, trackIdx);
+    return true;
+}
+
 // JoinRegionsAction
 
 JoinRegionsAction::JoinRegionsAction (Session& s, AudioEngine& e,
@@ -1644,7 +1704,7 @@ bool JoinRegionsAction::perform()
     if (trackIdx < 0 || trackIdx >= Session::kNumTracks) return false;
     if (frozenLocked (session, trackIdx)) return false;
     auto& regs = session.track (trackIdx).regions;
-    if (indices.size() < 2) return false;
+    if (indices.size() < 2 || ! regionsRecordedAlike (regs, indices)) return false;
 
     if (! firstPerformDone)
     {

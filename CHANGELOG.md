@@ -87,7 +87,10 @@ canonical source.
   **ARM** and **PRINT** are lit in RECORDING, where they act on your input
   alone, so a retake or a punch-in matches the first take. The ones it is
   mixed with start out clean and act on the printed take once, in MIXING, in
-  bounces, stems and FREEZE. The session saves both.
+  bounces, stems and FREEZE. The session saves both. **PRINT** stays on an
+  armed track that holds takes, so you can switch it for a retake; the button
+  is **FREEZE** once the track is disarmed, and its tooltip says which
+  settings the channel shows.
 - **Stalled plug-in count.** The DSP readout ends in `STALL n` when a plug-in
   that stopped responding held a block up for seconds: one that kept a
   Multicore DSP thread busy for more than 2 seconds, or one the audio thread
@@ -186,8 +189,8 @@ canonical source.
   restrict a mapping to a MIDI input and adjust the response curve. The
   TASCAM DP-24 preset maps fader and pan for 24 tracks and the stereo master fader.
 - **Session format 18.** Saves and autosaves protect the mark on takes
-  recorded with PRINT, banked MIDI bindings and Digital compressor settings
-  from older readers. Sessions store
+  recorded with PRINT, a track's recording and mixing settings, banked MIDI
+  bindings and Digital compressor settings from older readers. Sessions store
   Multi-Comp 2's settings for every compressor, the mastering multiband's
   band settings included, which were
   lost when a session was reopened before, along with the channel EQ's
@@ -352,9 +355,12 @@ canonical source.
 - **A take recorded with PRINT on was processed twice.** Its file already held
   the channel's insert, gate, EQ and compressor, and playback, bounces and
   freezes ran it through all of them again. It now plays past the ones it was
-  recorded through, in time with dry takes on any track. Takes
-  recorded by 0.17 development builds and earlier carry no mark and play as
-  before.
+  recorded through, in time with dry takes on any track. Takes recorded with
+  0.17 development builds and earlier carry no mark and play as before. Tick
+  **Recorded with PRINT** in the audio region editor's right-click menu to
+  mark one. Printed and dry regions do not join into one, and a track with
+  takes printed through its hardware insert does not freeze with the insert
+  in.
 - **Punching in on a track played silence before and after the punch.** The
   track being recorded was silent from the moment Record was pressed, count-in,
   pre-roll and post-roll included, so the part you were playing into was never

@@ -2,6 +2,7 @@
 #include "../session/MarkerEditActions.h"
 #include "../session/ParamEditAction.h"
 #include "../session/RegionEditActions.h"
+#include "../session/RegionJoin.h"
 #include "../session/SnapHelpers.h"
 #include "DuskAlerts.h"
 #include "DuskContextMenu.h"
@@ -3191,7 +3192,8 @@ void TapeStrip::showRegionContextMenu (const RegionHit& hit, juce::Point<int> sc
                 });
 
     // Join regions: enabled when at least two regions on this track are
-    // selected (counting the primary + additional) and none is locked.
+    // selected (counting the primary + additional), none is locked and all
+    // were recorded alike.
     // Same-source abutting selections collapse cheaply; everything else
     // renders a glued WAV.
     std::vector<RegionId> joinIds;
@@ -3203,8 +3205,11 @@ void TapeStrip::showRegionContextMenu (const RegionHit& hit, juce::Point<int> sc
     std::vector<int> joinIdxs;
     for (const auto& id : joinIds)
         joinIdxs.push_back (id.regionIdx);
-    const auto joinable = [joinIds] (const TapeStrip& strip)
-    { return joinIds.size() >= 2 && strip.editableAudioRegions (joinIds).size() == joinIds.size(); };
+    const auto joinable = [joinIds, joinIdxs, track = hit.track] (const TapeStrip& strip)
+    {
+        return joinIds.size() >= 2 && strip.editableAudioRegions (joinIds).size() == joinIds.size()
+            && regionsRecordedAlike (strip.session.track (track).regions, joinIdxs);
+    };
     m.addItem ("Join selected regions", joinable (*this), false,
                 [safeThis = juce::Component::SafePointer<TapeStrip> (this),
                  track = hit.track, joinIdxs, joinable]

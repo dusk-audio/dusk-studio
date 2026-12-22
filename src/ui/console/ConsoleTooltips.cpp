@@ -121,15 +121,16 @@ std::string printText (const Track& track)
 {
     const bool frozen = track.frozen.load (kRelaxed);
     const bool midi = track.mode.load (kRelaxed) == static_cast<int> (Track::Mode::Midi);
-    if (! frozen && ! midi && track.regions.empty())
-        return "PRINT - when on, the recorded WAV captures the post-EQ/post-comp signal (effects baked in). "
-               "Off = clean input recorded; effects only at playback.";
+    if (! track.printButtonFreezes())
+        return "PRINT - when on, the recorded WAV captures the signal after the insert, gate, EQ and comp, and the "
+               "take plays back past them. Off = clean input recorded; effects only at playback."
+             + stripSettingsText (track);
     const std::string what = midi ? "instrument + EQ + comp" : "insert + EQ + comp";
     if (frozen)
         return "FROZEN - the " + what + " are rendered to audio and bypassed to free CPU. Click to unfreeze and edit "
                "again.";
     return "FREEZE - render this track (" + what + ") to audio and bypass that DSP to free CPU. Click again to "
-           "unfreeze.";
+           "unfreeze." + stripSettingsText (track);
 }
 
 std::string insertText (const StripResidue& residue)
@@ -337,6 +338,16 @@ std::string masterText (std::string_view control, const StripServices& services,
     return {};
 }
 } // namespace
+
+std::string stripSettingsText (const Track& track)
+{
+    if (! track.settingsAside || track.frozen.load (kRelaxed)
+        || track.mode.load (kRelaxed) == static_cast<int> (Track::Mode::Midi))
+        return {};
+    return track.recordingSettingsOnStrip
+        ? " The channel shows the settings you record with."
+        : " The channel shows the settings you mix with. ARM and PRINT, both lit, bring back the ones you record with.";
+}
 
 std::string tooltipText (std::string_view id, const Session& session, const StripServices& services,
                          const TooltipView& view)

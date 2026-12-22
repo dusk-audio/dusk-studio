@@ -279,6 +279,35 @@ TEST_CASE ("Console semantics: EQ, filters, the compressor and switches write as
     CHECK_THAT (rig.session->auxLane (1).params.returnLevelDb.load(), WithinAbs (-6.0, 1.0e-5));
 }
 
+TEST_CASE ("Console semantics: PRINT is a switch where the next recording can use it, and a freeze button elsewhere",
+           "[console][semantics]")
+{
+    static const std::string print = "Track 2 print effects on record", freeze = "Track 2 freeze track";
+    Rig rig;
+    auto& track = rig.session->track (1);
+    const auto offers = [&rig] (const std::string& title) { return rig.semantics.findByTitle (title).has_value(); };
+    track.regions.resize (1);
+    CHECK (offers (freeze));
+    CHECK_FALSE (offers (print));
+    REQUIRE (rig.act (freeze, Action::press) == ActionResult::done);
+    CHECK (rig.pressed == std::vector<std::string> { "track.1.print" });
+    CHECK_FALSE (track.printEffects.load());
+
+    track.recordArmed.store (true);
+    CHECK (offers (print));
+    CHECK_FALSE (offers (freeze));
+    REQUIRE (rig.act (print, Action::toggle) == ActionResult::done);
+    CHECK (track.printEffects.load());
+    CHECK (rig.node (print).checked == true);
+
+    track.settingsAside = StripSettings::clean();
+    track.recordingSettingsOnStrip = true;
+    CHECK (rig.node (print).help.find ("the settings you record with") != std::string::npos);
+    track.recordArmed.store (false);
+    REQUIRE (track.putSettingsOnStrip (false));
+    CHECK (rig.node (freeze).help.find ("the settings you mix with") != std::string::npos);
+}
+
 TEST_CASE ("Console semantics: stale, locked, covered and read-only controls refuse", "[console][semantics]")
 {
     Rig rig;

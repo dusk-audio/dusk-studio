@@ -1026,8 +1026,7 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
     if (! layout.print.isEmpty())
     {
         const bool frozen = source.frozen.load (kRelaxed);
-        const bool freeze = frozen || source.mode.load (kRelaxed) == static_cast<int> (Track::Mode::Midi)
-                         || ! source.regions.empty();
+        const bool freeze = source.printButtonFreezes();
         auto style = lit;
         if (frozen)
         {
@@ -1038,6 +1037,8 @@ void ChannelStripView::drawRecordControls (StripContext& strip)
         const auto* label = frozen ? "\xe2\x9d\x84" : freeze ? "FREEZE" : "PRINT";
         const auto r = outlinedButton (ctx, "##print", strip.topLeft (layout.print), strip.bottomRight (layout.print),
                                        label, on, style, compact);
+        if (strip.scenarioState != nullptr)
+            strip.scenarioState->printText = std::string (label) + (on ? " (lit)" : "");
         if (r.clicked && strip.frame.interactive)
         {
             if (freeze) press (StripPress::print);

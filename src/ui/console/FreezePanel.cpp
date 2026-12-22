@@ -80,9 +80,7 @@ bool FreezePanel::pressPrint (int track)
 {
     if (track < 0 || track >= Session::kNumTracks) return false;
     const auto& source = session.track (track);
-    const bool frozen = source.frozen.load (std::memory_order_relaxed);
-    const bool midi = source.mode.load (std::memory_order_relaxed) == (int) Track::Mode::Midi;
-    if (! frozen && ! midi && source.regions.empty())
+    if (! source.printButtonFreezes())
         return false;
     // Freezing and unfreezing rebuild playback, and the render detaches the audio
     // callback: mid-take that ends the recording, mid-playback it glitches.
@@ -94,7 +92,7 @@ bool FreezePanel::pressPrint (int track)
     }
     if (refusedWhileStopping())
         return false;
-    if (frozen)
+    if (source.frozen.load (std::memory_order_relaxed))
     {
         engine.unfreezeTrack (track);
         return false;

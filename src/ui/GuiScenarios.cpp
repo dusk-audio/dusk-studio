@@ -402,6 +402,20 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
         return false;
     }
 
+    bool clickPrint() override
+    {
+        return usesNativeConsole() && clickDrawnControl (".print");
+    }
+
+    std::string printButton() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (usesNativeConsole())
+            if (const auto* drawn = drawnState()) return drawn->printText;
+       #endif
+        return {};
+    }
+
     bool inputSettingsOpen() const override
     {
         return owner.consoleView != nullptr && owner.consoleView->editorOpen ({ console::EditorKind::channelInput, index });

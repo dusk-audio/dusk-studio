@@ -86,7 +86,7 @@ Click **IN** only when you also want to hear that live input through Dusk Studio
 
 ![Channel strip 1 armed with an input selected, IN off, and the live input meter visible.](docs/images/qg-03-arm-track.png)
 
-If you want to track _through_ the channel's EQ and compressor, also engage **PRINT**. The recorded file will contain the post-effects signal. With PRINT off (the default) you can tweak EQ and compression after the take without re-recording. PRINT shows on an **empty audio track**; once the track holds a take — and on every MIDI track — the button becomes **FREEZE** instead (render the track to audio and bypass its DSP to save CPU — see [ARM, IN, PRINT/FREEZE](#arm-in-printfreeze-recording-stage)).
+If you want to track _through_ the channel's EQ and compressor, also engage **PRINT**. The recorded file will contain the post-effects signal. The take plays back past those effects, so nothing is applied twice. With PRINT off (the default) you can tweak EQ and compression after the take without re-recording. PRINT shows on an audio track that is **empty or armed**. On one that holds a take and is not armed, and on every MIDI track, the button is **FREEZE** instead (render the track to audio and bypass its DSP to save CPU — see [ARM, IN, PRINT/FREEZE](#arm-in-printfreeze-recording-stage)).
 
 ## Record
 
@@ -215,7 +215,7 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 | #   | Name             | Description                                                                                                   |
 | --- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | 1   | I/O button       | The track's mode and inputs. Click it for the input settings: **Mode** (**Mono**, **Stereo** or **MIDI**), then the audio inputs, or the MIDI port, channel and output. **In N (follow)** matches input N to track N. |
-| 2   | ARM / IN / PRINT&nbsp;·&nbsp;FREEZE | ARM marks for record. IN enables input monitoring. PRINT (empty audio track) commits EQ + comp + insert to the recorded file; once a track has a take — and on MIDI tracks — the button is FREEZE: render to audio + bypass the DSP to save CPU. |
+| 2   | ARM / IN / PRINT&nbsp;·&nbsp;FREEZE | ARM marks for record. IN enables input monitoring. PRINT (audio track, empty or armed) commits EQ + comp + insert to the recorded file. On a track that holds a take and is not armed, and on MIDI tracks, the button is FREEZE: render to audio + bypass the DSP to save CPU. |
 | 3   | Activity lamp    | In a MIDI track's input settings: blinks green when MIDI arrives on the chosen channel.                       |
 
 ## The bus strip
@@ -796,11 +796,11 @@ A note you are holding ends when the track stops listening to it: choosing anoth
   - ARM refuses to light on an audio track while the open audio device offers no input channels, because a recording that follows would write nothing. The transport bar says so: **No input device. Choose one in Settings > Audio.** Pick an input there and ARM works again. A device change that takes the inputs away disarms the audio tracks and raises the same message, so ARM is never lit over a device that cannot feed it. MIDI tracks record from a MIDI input and are not affected.
   - ARM also refuses on an audio track whose input the device does not have, or that is set to **None**. A new session routes each track to the input with its own number, so on a device with one input (a laptop microphone, say) every track after the first starts out pointing at an input that is not there. Clicking ARM on such a track says which input is missing and opens the track's input settings; choose an input, then arm it again. Inputs the current device does not offer are greyed out in that list. Switching to a device with fewer inputs disarms the tracks it cannot feed.
 - **IN**: input monitor, green when on. When on, you hear the live input through the channel strip. Useful for tracking with effects.
-- **PRINT** (empty audio track) lights green and commits the channel's insert, gate, EQ, and compressor to the recorded file. Leave it off to record dry and adjust these controls after the take.
-- **FREEZE** (MIDI tracks, and audio tracks once recorded): the same button reads **FREEZE**. Click it to render the track to an audio file and bypass the DSP that produced it, to reclaim CPU — the frozen track plays back from the rendered audio with the fader, pan, and aux sends still live so you can keep mixing. While it renders, a panel shows its progress. **Cancel** stops the render and writes nothing; once the render has stopped the button reads **Close**, and a successful freeze is already in place when it does. Tab puts the keyboard on the button, Return or Space presses it, and Esc presses it from anywhere in the panel. A click outside the panel does not close it. The button turns to a snowflake while frozen; click it again to unfreeze (the rendered file is discarded). Frozen state is saved with the session, and a frozen track is locked — unfreeze first to edit, re-record, or change its mode.
+- **PRINT** (audio tracks that are empty or armed) lights green and commits the channel's insert, gate, EQ, and compressor to the recorded file. Leave it off to record dry and adjust these controls after the take. A take recorded with it plays back past them (see *Print mode*).
+- **FREEZE** (MIDI tracks, and audio tracks that hold a take and are not armed): the same button reads **FREEZE**. Click it to render the track to an audio file and bypass the DSP that produced it, to reclaim CPU — the frozen track plays back from the rendered audio with the fader, pan, and aux sends still live so you can keep mixing. While it renders, a panel shows its progress. **Cancel** stops the render and writes nothing; once the render has stopped the button reads **Close**, and a successful freeze is already in place when it does. Tab puts the keyboard on the button, Return or Space presses it, and Esc presses it from anywhere in the panel. A click outside the panel does not close it. The button turns to a snowflake while frozen; click it again to unfreeze (the rendered file is discarded). Frozen state is saved with the session, and a frozen track is locked — unfreeze first to edit, re-record, or change its mode.
   - On a **MIDI track** freeze bakes the instrument plugin plus the channel gate, EQ, and compressor. This frees CPU once you're happy with a part.
-  - On an **audio track** the PRINT button becomes FREEZE once the track holds a recorded take. Freeze bakes the recorded audio through its insert, gate, EQ, and compressor, and saves CPU by skipping these effects on playback.
-  - A frozen track still accepts a **hardware insert**: the baked audio is a source like any other, so you can route it through outboard gear (its measured loop latency is compensated as usual). The insert picker on a frozen MIDI track offers effects rather than instruments — the instrument is baked into the audio. A plugin insert added while frozen doesn't process until you unfreeze (the frozen audio plays through untouched).
+  - On an **audio track** the PRINT button becomes FREEZE once the track holds a recorded take, and is PRINT again while the track is armed. Freeze bakes the recorded audio through its insert, gate, EQ, and compressor, and saves CPU by skipping these effects on playback. A take recorded with PRINT is baked past the ones it was printed through.
+  - A frozen track still accepts a **hardware insert**: the baked audio is a source like any other, so you can route it through outboard gear (its measured loop latency is compensated as usual). That insert keeps working on the frozen track, so takes that were printed through it would go through it twice: such a track refuses to freeze until you bypass the insert. The insert picker on a frozen MIDI track offers effects rather than instruments — the instrument is baked into the audio. A plugin insert added while frozen doesn't process until you unfreeze (the frozen audio plays through untouched).
 
 ## Insert slot
 
@@ -1344,7 +1344,7 @@ A MIDI track that holds regions of its own plays them the same way. While it rec
 
 ## Print mode
 
-Click **PRINT** to record through the channel's insert, gate, EQ, and compressor. Leave it off to record dry and adjust these effects after the take. PRINT is off by default.
+Click **PRINT** to record through the channel's insert, gate, EQ, and compressor. Leave it off to record dry and adjust these effects after the take. PRINT is off by default. The button is there on an audio track that is empty or armed; on one that holds a take and is not armed it reads **FREEZE**, so arm the track to switch PRINT.
 
 A printed take already holds what the channel did to it, so it plays past the insert, gate, EQ and compressor it was recorded through, straight to the fader and pan. Nothing is applied twice, in playback, in a bounce or in a freeze.
 
@@ -1353,13 +1353,15 @@ A printed take already holds what the channel did to it, so it plays past the in
 - The **recording settings** are the ones the takes were printed through. The channel shows them while **ARM** and **PRINT** are both lit in the RECORDING stage. They act on your input alone, and the track plays its takes past them, so a retake or a punch-in goes through the sound you tracked with. Change them before you press Record if you want another sound.
 - The **mixing settings** are on the channel the rest of the time: with ARM or PRINT off, and in the MIXING, AUX and MASTERING stages. They start out clean, with everything switched off and the insert bypassed, and act on the printed takes once. Bounces, stems and FREEZE always use them, whatever is armed.
 
-The channel changes over when you press ARM or go to another stage, and does so without a click while the song plays. Record pressed in another stage with ARM and PRINT lit prints through the recording settings too; the mixing settings come back when the take ends. The fader, pan, mute, solo, bus assigns, aux sends, fader group and automation are the same in both. The session saves both sets.
+The channel changes over when you press ARM or PRINT or go to another stage, and does so without a click while the song plays. The tooltip of the PRINT button says which of the two the channel shows. Record pressed in another stage with ARM and PRINT lit prints through the recording settings too; the mixing settings come back when the take ends. The fader, pan, mute, solo, bus assigns, aux sends, fader group and automation are the same in both. The session saves both sets.
 
 The insert itself is shared: each set only remembers whether it is bypassed. A plugin you pick while mixing is bypassed in the recording settings, so it does not get into the next take, and the other way round. A plugin that is in both has one set of controls, so turning them in the mix changes what the next retake prints, and so does replacing it.
 
 A track that holds a dry take too has one set of settings. Its printed takes play past them and its dry takes through them. While ARM and PRINT are lit in RECORDING its dry takes play past them as well, so that they act on your input alone. To treat the printed takes in the mix, move the dry ones to another track. A printed take moved to another track plays through that track's channel like any other recording.
 
 The channel goes back to one set when the printed takes are deleted or their recording is undone, as long as you have not touched the mixing settings.
+
+**Takes from earlier versions.** Takes say how they were recorded since Dusk Studio 0.18. A take printed with an earlier version does not, so it plays through the channel as it did there, and what was printed is applied again. To put that right, right-click the take in the audio region editor and tick **Recorded with PRINT**; the item is under **Properties** too. The mark covers the take and every region cut from it, and says that they were printed through the settings the track records with now, so the channel gets its mixing settings as it does after a new printed take. Clear the tick on a dry take that was marked by mistake. The mark is one undo step.
 
 A channel's EQ adds a little of the console's colour even when it is switched out. Printed takes have it already, so a channel with mixing settings that plays printed takes only adds none until you switch its EQ in.
 
@@ -1451,7 +1453,7 @@ A region that names no take (an imported file, a reversed or rendered region, or
 
 With **MIDI Merge** off, MIDI tracks keep their own take history. Each MIDI region holds up to **8 previous takes**; see *Take count and MIDI take cycling* under The tape strip. Merging preserves that history while adding to the current performance.
 
-Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 18 to protect the mark on takes recorded with PRINT, banked MIDI bindings and Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 17 or earlier.
+Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 18 to protect the mark on takes recorded with PRINT, a track's recording and mixing settings, banked MIDI bindings and Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 17 or earlier.
 
 Opening a newer format leaves the current session in place and raises the **Session needs a newer Dusk Studio** alert. The status bar reports **Session format [file version] is newer than supported format [supported version]. Upgrade Dusk Studio to open: [session name]**.
 
@@ -1543,7 +1545,7 @@ A right-click on any region shows a context menu:
 
 - **Loop region**: set the transport loop to span the region's boundaries.
 - **Split at playhead**.
-- **Join selected regions** (enabled when two or more regions are selected): glue them into one. Regions that together play one unbroken stretch of one recording at one gain become a single region of it, with no fade left at the joins. Otherwise the join renders a new file that plays as the regions did, fades and crossfades included. The file is stereo when any of the joined regions plays a stereo file, so it sounds the same on a mono track or a stereo one.
+- **Join selected regions** (enabled when two or more regions are selected): glue them into one. Regions that together play one unbroken stretch of one recording at one gain become a single region of it, with no fade left at the joins. Otherwise the join renders a new file that plays as the regions did, fades and crossfades included. The file is stereo when any of the joined regions plays a stereo file, so it sounds the same on a mono track or a stereo one. Regions recorded with PRINT join only with regions that were printed through the same settings.
 - **Label**: type a custom name.
 - **Mute** the region (silences it without deleting it).
 - **Lock** the region (prevents accidental edits).
@@ -1551,7 +1553,7 @@ A right-click on any region shows a context menu:
 - **Color**: a palette of 8 accent hues plus **Reset to track colour**.
 - **Delete region**.
 
-On a locked region, **Split at playhead** and **Delete region** are unavailable, and **Join selected regions** is unavailable while any of the selected regions is locked.
+On a locked region, **Split at playhead** and **Delete region** are unavailable, and **Join selected regions** is unavailable while any of the selected regions is locked, or when some were recorded with PRINT and others were not.
 
 Normalize is not on this menu — it lives in the audio region editor (double-click the region).
 
@@ -1657,7 +1659,7 @@ The top is a row of icon buttons. Hover over one for its name and shortcut:
 - **Split** at the edit cursor (also **Cmd/Ctrl+E**; unavailable on a locked region or a frozen track).
 - **Normalize** (sets the region's gain so its peak lands just below 0 dBFS, within the gain limits, whatever gain it had before; pressing it again changes nothing; unavailable on a locked region or a frozen track).
 - **Reverse** (the same non-destructive reverse as the tape strip's **Reverse region**; unavailable on a locked region or a frozen track).
-- **Properties** (label, mute, lock, colour and delete actions, with file name, sample rate, channel count and length shown below).
+- **Properties** (label, mute, lock, PRINT mark, colour and delete actions, with file name, sample rate, channel count and length shown below).
 - **Grab**, **Range**, **Cut**, **Draw**, then the editor's own **Snap** toggle, set apart from the timeline's, and the grid resolution, which the editor shares with the timeline: picking one here changes the timeline's too.
 - **Auto: Off**, which picks an automation lane to show over the waveform (see *Editing breakpoints in the region editor* under Mixing).
 - The track name and the region's title. Double-click the title to rename the region in place; Enter keeps the new name, Esc keeps the old one, and accepting the title as shown (the take's name, or the file name for a region with no named take) leaves the region unlabelled.
@@ -1691,9 +1693,9 @@ Below the toolbar:
 
 ## Menus
 
-Right-click the waveform for **Loop region** (or **Loop selection** with a range drawn, looping the range; with several regions selected it loops from the first to the last), which sets the transport loop, turns looping on and moves the playhead to its start; then **Split at edit cursor**, **Cut range**, **Join selected regions**, **Reset gain (0 dB)**, **Reset fades**, **Mute** / **Unmute**, **Lock** / **Unlock** and **Reverse**. **Split at edit cursor**, **Cut range**, **Reset gain (0 dB)**, **Reset fades** and **Reverse** are unavailable on a locked region or a frozen track, and **Join selected regions** while any of the selected regions is locked or the track is frozen. Right-click a fade disc for its curve shape.
+Right-click the waveform for **Loop region** (or **Loop selection** with a range drawn, looping the range; with several regions selected it loops from the first to the last), which sets the transport loop, turns looping on and moves the playhead to its start; then **Split at edit cursor**, **Cut range**, **Join selected regions**, **Reset gain (0 dB)**, **Reset fades**, **Mute** / **Unmute**, **Lock** / **Unlock**, **Recorded with PRINT** and **Reverse**. **Recorded with PRINT** is ticked on a take that was, and a click marks the selected regions as recorded with it or without it (see *Print mode* under Recording); it works on a locked region and is unavailable on a frozen track. **Split at edit cursor**, **Cut range**, **Reset gain (0 dB)**, **Reset fades** and **Reverse** are unavailable on a locked region or a frozen track, and **Join selected regions** while any of the selected regions is locked, when some were recorded with PRINT and others were not, or while the track is frozen. Right-click a fade disc for its curve shape.
 
-The **Properties** button opens a menu headed with the track and region number: **Add label...** (or **Rename label...**), **Mute region**, **Lock region**, **Color** and **Delete region**, with the file name, sample rate, channel count and length below. **Delete region** is unavailable on a locked region or a frozen track.
+The **Properties** button opens a menu headed with the track and region number: **Add label...** (or **Rename label...**), **Mute region**, **Lock region**, **Recorded with PRINT**, **Color** and **Delete region**, with the file name, sample rate, channel count and length below. **Delete region** is unavailable on a locked region or a frozen track.
 
 ## Take lanes
 
@@ -3222,17 +3224,24 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 
 ### Transport is rolling
 
-- **When**: You press **PRINT** to freeze or unfreeze a track while the transport is playing or recording.
+- **When**: You press **FREEZE**, or the snowflake on a frozen track, while the transport is playing or recording.
 - **Text**: "Stop playback or recording before freezing or unfreezing a track."
 - **Buttons**: OK.
-- **Action**: Stop the transport, then press **PRINT** again.
+- **Action**: Stop the transport, then press the button again.
 
 ### Freeze
 
-- **When**: You press **PRINT** while a freeze that was cancelled, or whose panel closed, is still stopping.
+- **When**: You press **FREEZE** while a freeze that was cancelled, or whose panel closed, is still stopping.
 - **Text**: "The cancelled freeze is still stopping. Try again in a moment."
 - **Buttons**: OK.
 - **Action**: Wait a moment, then try again. A render that had already finished when it was cancelled is kept as the track's freeze.
+
+### Freeze failed
+
+- **When**: The freeze panel opens on a track that cannot be frozen, or its render fails. The panel says why. The text below is for a track that holds takes printed through the hardware insert its channel has in.
+- **Text**: "Takes recorded with PRINT already hold this track's hardware insert, and the insert keeps working on a frozen track, so they would go through it twice. Bypass the insert first."
+- **Buttons**: **Close**.
+- **Action**: Click the insert's LED to bypass it, then press **FREEZE** again. Nothing was rendered.
 
 ## Tape strip
 

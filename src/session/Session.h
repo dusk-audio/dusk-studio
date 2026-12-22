@@ -1218,8 +1218,15 @@ struct Track
     {
         return takesAroundStrip || printedThroughStrip (take);
     }
+    // The strip has one button for both. It reads PRINT where it can change what
+    // is recorded next, on an audio track that is empty or has ARM lit, and
+    // freezes or unfreezes the track everywhere else. Message thread only.
+    bool printButtonFreezes() const noexcept;
     // ARM and PRINT are lit on an audio track that can record.
     bool armedToPrint() const noexcept;
+    // Names the settings the track records with, giving them an id if nothing
+    // has asked for it yet. Message thread only.
+    StripSettingsId recordingSettingsId();
     // Gives the track its second set once all it plays was printed through its
     // only one, clean, with the insert bypassed; and leaves it with the set it
     // records with once nothing was mixed and the takes that called for two are

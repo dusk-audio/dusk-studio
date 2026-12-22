@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <optional>
 
 namespace duskstudio
 {
@@ -49,6 +50,19 @@ bool regionsPlayOneFileStretch (const std::vector<AudioRegion>& regions)
         reach = std::max (reach, endOf (cur));
     }
     return true;
+}
+
+bool regionsRecordedAlike (const std::vector<AudioRegion>& regions, const std::vector<int>& indices)
+{
+    const auto printedThrough = [&regions] (int index) -> std::optional<StripSettingsId>
+    {
+        const auto& take = regions[(std::size_t) index].provenance;
+        return take.printed ? std::optional<StripSettingsId> (take.stripSettings) : std::nullopt;
+    };
+    return std::all_of (indices.begin(), indices.end(), [&] (int index)
+    {
+        return index >= 0 && index < (int) regions.size() && printedThrough (index) == printedThrough (indices.front());
+    });
 }
 
 bool mixRegionsAsPlayed (const std::vector<AudioRegion>& regions,

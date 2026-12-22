@@ -1379,6 +1379,11 @@ std::optional<ScenarioResult> runAudioEditorMenus (GuiHost& host, ScenarioContex
         ctx.expect (host.clickContextMenuItem ("Unlock"), "the menu has no Unlock");
     } });
     steps->push_back ({ 150, [] {}, [region] { return ! region().locked; }, "Unlock did not unlock the region" });
+    menuItem (24000, "Recorded with PRINT");
+    steps->push_back ({ 150, undone, [region] { return region().provenance.printed; },
+                        "Recorded with PRINT did not mark the region" });
+    steps->push_back ({ 150, [] {}, [region] { return ! region().provenance.printed; },
+                        "Undo did not take the mark off the region" });
     menuItem (24000, "Reverse");
     steps->push_back ({ 150, undone, [region, original] { return region().file != original.file; },
                         "Reverse from the menu did not give the region a reversed file" });
@@ -1413,6 +1418,15 @@ std::optional<ScenarioResult> runAudioEditorMenus (GuiHost& host, ScenarioContex
         host.audioEditorPointer (at[0], at[1], false, command);
     }, [&track] { return track.regions.size() == 2 && track.regions[0].lengthInSamples + track.regions[1].lengthInSamples == kTakeCaseLength; },
        "Undo did not bring the cut range back, or the split did not split" });
+    steps->push_back ({ 150, [&track] { track.regions[1].provenance.printed = true; } });
+    steps->push_back ({ 150, rightClick (12000) });
+    steps->push_back ({ 150, [&host, &ctx, &track]
+    {
+        ctx.expect (! host.clickContextMenuItem ("Join selected regions"),
+                    "a region recorded with PRINT was offered for a join with one that was not");
+        track.regions[1].provenance.printed = false;
+        ctx.expect (host.pressAudioEditorKey ("escape"), "Escape did not reach the menu");
+    } });
     menuItem (12000, "Join selected regions");
     steps->push_back ({ 150, [] {}, [&track] { return track.regions.size() == 1 && track.regions[0].lengthInSamples == kTakeCaseLength; },
                         "Join selected regions did not join the two halves" });
@@ -1451,6 +1465,12 @@ std::optional<ScenarioResult> runAudioEditorPropertiesMenu (GuiHost& host, Scena
     steps->push_back ({ 150, [] {}, [region] { return region().label.toStdString() == "Hook" && region().locked; },
                         "Add label... and Lock region did not label and lock the region" });
     properties ("Unlock region");
+    properties ("Recorded with PRINT");
+    steps->push_back ({ 150, [] {}, [region] { return region().provenance.printed; },
+                        "Recorded with PRINT did not mark the region" });
+    properties ("Recorded with PRINT");
+    steps->push_back ({ 150, [] {}, [region] { return ! region().provenance.printed; },
+                        "Recorded with PRINT did not take the mark off again" });
     properties ("Color");
     steps->push_back ({ 150, pick ("Red"), [region] { return ! region().locked; }, "Unlock region did not unlock the region" });
     steps->push_back ({ 150, [] {}, [region] { return region().customColour.getARGB() == 0xffd05f5fu; }, "Color > Red did not colour the region" });

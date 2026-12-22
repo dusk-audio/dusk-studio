@@ -334,6 +334,45 @@ ScenarioResult frozenHardwareInsert (ScenarioContext& ctx)
     return ctx.verdict();
 }
 
+// A hardware insert keeps running on a frozen track, so one that some of the
+// takes were printed through is refused while it is in.
+ScenarioResult freezeRefusesPrintedHardware (ScenarioContext& ctx)
+{
+    auto& engine = ctx.engine();
+    auto& track = ctx.session().track (kTrack);
+    auto& strip = engine.getChannelStrip (kTrack);
+    restoreStrip (ctx);
+    ctx.keep (track.strip.insertBypassed);
+    ctx.cleanup ([&strip, &track, mode = strip.insertMode.load(), id = track.stripSettingsId]
+    {
+        strip.insertMode.store (mode);
+        track.stripSettingsId = id;
+    });
+    track.mode.store ((int) Track::Mode::Mono);
+    strip.insertMode.store (ChannelStrip::kInsertHardware);
+    AudioRegion dry, printed;
+    dry.lengthInSamples = printed.lengthInSamples = 48000;
+    printed.timelineStart = 48000;
+    printed.provenance.printed = true;
+    printed.provenance.stripSettings = track.recordingSettingsId();
+
+    const auto freezes = [&] (std::vector<AudioRegion> regions, bool bypassed)
+    {
+        track.regions = std::move (regions);
+        track.strip.insertBypassed.store (bypassed);
+        std::filesystem::path file;
+        std::int64_t length = 0;
+        return engine.freezePrepare (kTrack, file, length);
+    };
+    ctx.expect (freezes ({ dry }, false), "a dry take did not freeze: " + engine.getLastFreezeError());
+    ctx.expect (! freezes ({ dry, printed }, false), "a take printed through the hardware insert would freeze with it in");
+    ctx.expect (engine.getLastFreezeError().find ("hardware insert") != std::string::npos,
+                "the refusal does not name the hardware insert: " + engine.getLastFreezeError());
+    ctx.expect (freezes ({ dry, printed }, true),
+                "a bypassed hardware insert held up the freeze: " + engine.getLastFreezeError());
+    return ctx.verdict();
+}
+
 struct Click
 {
     std::int64_t at = -1;
@@ -525,6 +564,9 @@ std::optional<ScenarioResult> run (ScenarioResult (*body) (ScenarioContext&), Sc
 const ScenarioRegistrar frozenHardwareRegistrar { Scenario {
     "strip.frozen_hardware_insert", { "strip", "freeze", "hardware" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return frozenHardwareInsert (ctx); } } };
+const ScenarioRegistrar printedHardwareRegistrar { Scenario {
+    "strip.freeze_refuses_printed_hardware", { "strip", "freeze", "hardware", "print" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return freezeRefusesPrintedHardware (ctx); } } };
 const ScenarioRegistrar printRegistrar { Scenario {
     "strip.print_commits_the_strip", { "strip", "record", "dsp" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return run (printCommitsTheStrip, ctx); } } };

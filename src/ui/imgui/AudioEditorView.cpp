@@ -17,6 +17,7 @@
 #include "../../foundation/VectorOps.h"
 #include "../../session/AutomationLaneEdit.h"
 #include "../../session/RegionEditActions.h"
+#include "../../session/RegionJoin.h"
 #include "../../session/Session.h"
 #include "../../session/SnapHelpers.h"
 #include "../../session/TakeComp.h"
@@ -2182,24 +2183,29 @@ private:
             nudgeOne (index);
     }
 
+    // The focused region and every selected one, in list order.
+    std::vector<int> selectedIndices() const
+    {
+        std::vector<int> indices = additional;
+        indices.push_back (regionIdx);
+        std::sort (indices.begin(), indices.end());
+        indices.erase (std::unique (indices.begin(), indices.end()), indices.end());
+        return indices;
+    }
+
     bool joinable() const
     {
         if (additional.empty() || ! focusedEditable()) return false;
         const auto& regions = trackRegions();
-        return std::none_of (additional.begin(), additional.end(), [&regions] (int index)
-        {
-            return index < 0 || index >= static_cast<int> (regions.size())
-                || regions[static_cast<std::size_t> (index)].locked;
-        });
+        return regionsRecordedAlike (regions, selectedIndices())
+            && std::none_of (additional.begin(), additional.end(), [&regions] (int index)
+               { return regions[static_cast<std::size_t> (index)].locked; });
     }
 
     void joinSelected()
     {
         if (! joinable()) return;
-        std::vector<int> indices = additional;
-        indices.push_back (regionIdx);
-        std::sort (indices.begin(), indices.end());
-        indices.erase (std::unique (indices.begin(), indices.end()), indices.end());
+        const auto indices = selectedIndices();
         auto& undo = engine.getUndoManager();
         undo.beginNewTransaction (("Join " + std::to_string (indices.size()) + " regions").c_str());
         // The joined region takes the slot of the earliest-starting region it replaced,
@@ -2231,6 +2237,16 @@ private:
         // The reversed region plays a new file, which the range's samples do not address.
         if (undo.perform (new ReverseRegionAction (session, engine, trackIdx, regionIdx)))
             rangeActive = false;
+    }
+
+    void togglePrinted()
+    {
+        const auto* r = region();
+        if (r == nullptr || trackFrozen()) return;
+        const bool printed = ! r->provenance.printed;
+        auto& undo = engine.getUndoManager();
+        undo.beginNewTransaction (printed ? "Mark as recorded with PRINT" : "Mark as recorded without PRINT");
+        undo.perform (new MarkPrintedAction (session, engine, trackIdx, selectedIndices(), printed));
     }
 
     template <typename Edit>
@@ -4408,6 +4424,13 @@ private:
         return false;
     }
 
+    void drawPrintedItem()
+    {
+        const auto* r = region();
+        if (r != nullptr && menuItem ("Recorded with PRINT", ! trackFrozen(), r->provenance.printed))
+            togglePrinted();
+    }
+
     void drawContextMenu()
     {
         if (! beginMenu (kContextMenu))
@@ -4435,6 +4458,7 @@ private:
             editFocused (muted ? "Unmute" : "Mute", [] (AudioRegion& a) { a.muted = ! a.muted; });
         if (menuItem (locked ? "Unlock" : "Lock"))
             editFocused (locked ? "Unlock" : "Lock", [] (AudioRegion& a) { a.locked = ! a.locked; });
+        drawPrintedItem();
         ImGui::Separator();
         if (menuItem ("Reverse", ! editLocked)) reverseRegion();
         ImGui::EndPopup();
@@ -4519,6 +4543,7 @@ private:
         ImGui::Separator();
         if (menuItem (muted ? "Unmute region" : "Mute region")) toggleMute();
         if (menuItem (locked ? "Unlock region" : "Lock region")) toggleLock();
+        drawPrintedItem();
         ImGui::Separator();
         const bool colourOpen = ImGui::BeginMenu ("Color");
         addControl ("menu:Color", Box { ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y,
