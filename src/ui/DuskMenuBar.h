@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "DuskContextMenu.h"
+#include "ModalColours.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,14 +34,13 @@ public:
         for (int i = 0; i < (int) hits.size(); ++i)
         {
             const auto r = hits[(size_t) i];
-            if (i == hoveredIdx || i == activeIdx)
+            const bool lit = i == hoveredIdx || i == activeIdx;
+            if (lit)
             {
-                g.setColour (juce::Colour (0xff2a2a32));
+                g.setColour (juce::Colour (modalcolours::argb (modalcolours::button, 0xff2a2a32)));
                 g.fillRect (r);
             }
-            g.setColour ((i == hoveredIdx || i == activeIdx)
-                           ? juce::Colours::white
-                           : juce::Colour (0xfff0f0f4));
+            g.setColour (juce::Colour (modalcolours::argb (modalcolours::text, lit ? 0xffffffff : 0xfff0f0f4)));
             g.drawText (names[i], r.reduced (kHPad, 0),
                          juce::Justification::centredLeft, false);
         }

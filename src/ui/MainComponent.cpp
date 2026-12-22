@@ -745,22 +745,11 @@ MainComponent::MainComponent()
     menuBar.setModel (this);
     addAndMakeVisible (menuBar);
 
-    // Stage selector - segmented look. The active stage gets a brighter
-    // fill so the user always knows where they are.
-    auto styleStageButton = [] (juce::TextButton& b, juce::Colour onColour)
+    for (auto* button : { &recordingStageBtn, &mixingStageBtn, &masteringStageBtn, &auxStageBtn })
     {
-        b.setClickingTogglesState (true);
-        b.setRadioGroupId (1001);
-        b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff202024));
-        b.setColour (juce::TextButton::buttonOnColourId, onColour);
-        b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xff909094));
-        b.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
-    };
-    // Stage tab accent colours. Saturations chosen so each active tab
-    // has comparable visual weight - the prior aux 0xff9080c0 read as
-    // washed-out next to the saturated red / blue / purple of the other
-    // three, making the AUX active state look like an outline rather
-    // than a filled tab.
+        button->setClickingTogglesState (true);
+        button->setRadioGroupId (1001);
+    }
     // TransportBar must be added BEFORE the stage tabs + bank buttons so
     // those overlay controls naturally render on top in JUCE's child
     // z-order. Constructing + addAndMakeVisible'ing it here means we
@@ -778,10 +767,6 @@ MainComponent::MainComponent()
     };
     addAndMakeVisible (transportBar.get());
 
-    styleStageButton (recordingStageBtn, juce::Colour (0xffd03030));   // red, like REC
-    styleStageButton (mixingStageBtn,    juce::Colour (0xff5a8ad0));   // mix-desk blue
-    styleStageButton (auxStageBtn,       juce::Colour (0xff6e5ad0));   // aux indigo-violet
-    styleStageButton (masteringStageBtn, juce::Colour (0xff8a5ad0));   // mastering purple
     // isCommandDown() is Cmd on macOS, Ctrl elsewhere - keep the hint in sync.
    #if JUCE_MAC
     const juce::String modKey = "Cmd";
@@ -834,6 +819,28 @@ MainComponent::MainComponent()
             btn->setColour (juce::TextButton::textColourOffId, light ? juce::Colour (0xff20282d) : juce::Colours::lightgrey);
             btn->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff121214));
         }
+
+        // Stage selector - segmented look. The active stage gets a brighter
+        // fill so the user always knows where they are, at saturations that
+        // give each one the same weight.
+        const auto styleStageButton = [] (juce::TextButton& b, std::uint32_t on)
+        {
+            b.setColour (juce::TextButton::buttonColourId,
+                         juce::Colour (modalcolours::argb (modalcolours::button, 0xff202024)));
+            b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (on));
+            b.setColour (juce::TextButton::textColourOffId,
+                         juce::Colour (modalcolours::argb (modalcolours::muted, 0xff909094)));
+            b.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        };
+        styleStageButton (recordingStageBtn, 0xffd03030);   // red, like REC
+        styleStageButton (mixingStageBtn,    0xff5a8ad0);   // mix-desk blue
+        styleStageButton (auxStageBtn,       0xff6e5ad0);   // aux indigo-violet
+        styleStageButton (masteringStageBtn, 0xff8a5ad0);   // mastering purple
+        // Dim, so the session-name readout doesn't compete with the menu bar
+        // and system meters for visual priority.
+        statusLabel.setColour (juce::Label::textColourId,
+                               juce::Colour (modalcolours::argb (modalcolours::muted, 0xff909094)));
+        repaint();
     };
     transportBar->onAppearanceChange();
     hdrZoomOutBtn.setTooltip ("Zoom out (-)");
@@ -890,10 +897,7 @@ MainComponent::MainComponent()
     // the menu bar - see getMenuForIndex() and menuItemSelected() below.
 
     statusLabel.setJustificationType (juce::Justification::centredLeft);
-    // Dim grey + smaller font so the top bar's session-name readout
-    // doesn't compete with the menu bar / system meters for visual
-    // priority. Full path attached as tooltip via setStatusForPath.
-    statusLabel.setColour (juce::Label::textColourId, juce::Colour (0xff909094));
+    // Full path attached as tooltip via setStatusForPath.
     statusLabel.setFont (juce::Font (juce::FontOptions (11.5f)));
     setStatusForPath ("Session", session.getSessionDirectory());
     addAndMakeVisible (statusLabel);
@@ -1446,7 +1450,7 @@ MainComponent::~MainComponent()
 
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff0d0d0f));
+    g.fillAll (juce::Colour (modalcolours::argb (modalcolours::panel, 0xff0d0d0f)));
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)

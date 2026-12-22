@@ -730,6 +730,12 @@ std::optional<ScenarioResult> runSettingsAppearance (GuiHost& host, ScenarioCont
     steps->push_back ({ 200, [&host] { host.closeAudioSettings(); } });
     const auto checkTransport = [&host, &ctx] (bool light)
     {
+        // The row above the bar: its status readout is dark ink on Light.
+        host.pinDspReadings (DspReadings {});
+        const auto readout = host.dspReadoutPaint();
+        host.pinDspReadings (std::nullopt);
+        ctx.expect ((((readout >> 8) & 255) < 128) == light,
+                    "The row above the transport did not follow Appearance");
         if (host.midiMergeControls()[0] != 0) return;
         const auto painted = host.midiMergePaint();
         ctx.expect (painted != 0 && (((painted >> 8) & 255) > 128) == light,

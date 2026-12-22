@@ -472,7 +472,7 @@ The **Recent Sessions** and **New Session** screens use your saved theme when Du
 
 On the console, the theme applies to menus, the track input selector, insert picker, **BUS EQ**, **AUX** sends and hardware insert dialog. The hardware controls inside an aux lane stay dark.
 
-In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console and the transport bar update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
+In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console, the transport bar and the menu bar row above it update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
 
 ### General
 

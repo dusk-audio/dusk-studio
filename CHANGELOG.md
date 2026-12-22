@@ -11,8 +11,8 @@ canonical source.
 
 - **Appearance.** Choose **Dark** or **Light** in Settings. In Light mode,
   use the colour picker or enter a hex value to preview the background
-  on the console, transport bar and Settings. **Reset colour** restores
-  the soft blue-grey. Console menus, the track input selector, the insert
+  on the console, menu bar row, transport bar and Settings. **Reset colour**
+  restores the soft blue-grey. Console menus, the track input selector, the insert
   picker, hardware insert dialog, bus EQ and aux sends follow the theme.
   Recent Sessions and New Session use the saved theme at startup. It
   also applies to Keyboard Shortcuts, the audio and MIDI editors,

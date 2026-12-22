@@ -145,8 +145,8 @@ void SystemStatusBar::paint (juce::Graphics& g)
     static const juce::Font chordFont (juce::FontOptions (
         juce::Font::getDefaultMonospacedFontName(), 18.0f, juce::Font::bold));
 
-    g.fillAll (juce::Colour (kStatusBarBackground));
-    g.setColour (juce::Colour (0xff2a2a32));
+    g.fillAll (juce::Colour (statusBarBackground()));
+    g.setColour (juce::Colour (modalcolours::argb (modalcolours::border, 0xff2a2a32)));
     g.drawRect (getLocalBounds(), 1);
 
     auto bounds = getLocalBounds().reduced (8, 0);
@@ -167,7 +167,7 @@ void SystemStatusBar::paint (juce::Graphics& g)
     {
         auto chordBounds = bounds.removeFromRight (220);
         bounds.removeFromRight (8);
-        g.setColour (juce::Colour (0xffe8e8f0));
+        g.setColour (juce::Colour (modalcolours::argb (modalcolours::text, 0xffe8e8f0)));
         g.setFont (chordFont);
         g.drawText (chordInfo, chordBounds, juce::Justification::centredRight, false);
         // Restore the status-bar font for the audio / DSP segments below.
@@ -177,7 +177,7 @@ void SystemStatusBar::paint (juce::Graphics& g)
     // Audio segment goes red when the device opened with no outputs -
     // matches the "NO OUTPUTS" text override applied in timerCallback.
     // Cached on the same tick so colour matches the rendered string.
-    g.setColour (lastAudioWarn ? juce::Colour (0xffe05050) : juce::Colour (0xffb0b0b8));
+    g.setColour (juce::Colour (dspSeverityColour (lastAudioWarn ? DspSeverity::disruption : DspSeverity::normal)));
     g.drawText (audioInfo, bounds, juce::Justification::centredLeft, false);
 
     // The severity comes from the same tick as dspInfo; re-querying the engine
@@ -208,7 +208,8 @@ std::uint32_t SystemStatusBar::dspPaintForScenario()
 {
     const auto image = createComponentSnapshot (dspSegmentBounds());
     const auto channel = [] (std::uint32_t argb, int shift) { return (int) ((argb >> shift) & 0xff); };
-    std::uint32_t strongest = kStatusBarBackground;
+    const auto background = statusBarBackground();
+    std::uint32_t strongest = background;
     int strongestDistance = 0;
     for (int y = 0; y < image.getHeight(); ++y)
         for (int x = 0; x < image.getWidth(); ++x)
@@ -216,7 +217,7 @@ std::uint32_t SystemStatusBar::dspPaintForScenario()
             const auto argb = image.getPixelAt (x, y).getARGB();
             int distance = 0;
             for (const int shift : { 16, 8, 0 })
-                distance += std::abs (channel (argb, shift) - channel (kStatusBarBackground, shift));
+                distance += std::abs (channel (argb, shift) - channel (background, shift));
             if (distance > strongestDistance)
             {
                 strongestDistance = distance;
