@@ -649,6 +649,21 @@ void PlaybackEngine::freeSlot (TrackSlot& slot)
     slot.fadePos = -1;
 }
 
+bool PlaybackEngine::cutsIntoRegionRt (int trackIndex, std::int64_t position) noexcept
+{
+    AudioInFlightScope guard (audioInFlight);
+    if (! streamsActive.load (std::memory_order_seq_cst)) return false;
+    const auto* stream = slots[(size_t) trackIndex].current.load (std::memory_order_relaxed);
+    if (stream == nullptr) return false;
+    for (const auto& r : stream->regions)
+    {
+        if (r.timelineStart >= position) break;
+        if (r.reader != nullptr && ! r.muted.load() && position < r.timelineStart + r.lengthInSamples)
+            return true;
+    }
+    return false;
+}
+
 void PlaybackEngine::readForTrack (int trackIndex,
                                    std::int64_t playheadSamples,
                                    float* outL,

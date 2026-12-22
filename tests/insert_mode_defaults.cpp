@@ -173,6 +173,25 @@ TEST_CASE ("Appendix A: aux insert defaults to Empty and routes every mode",
     }
 }
 
+TEST_CASE ("The first block an aux lane plays after prepare is at its return level", "[aux-lane]")
+{
+    AuxLaneParams params;
+    params.liveReturnLevelDb.store (-12.0f);
+    auto strip = std::make_unique<AuxLaneStrip>();
+    strip->bind (params);
+    // A second prepare, as a render makes, starts over.
+    for (int prepared = 0; prepared < 2; ++prepared)
+    {
+        CAPTURE (prepared);
+        strip->prepare (48000.0, kFrames);
+        Block left, right;
+        left.fill (0.5f); right.fill (-0.5f);
+        strip->processStereoBlock (left.data(), right.data(), kFrames, nullptr, 0, nullptr, 0);
+        for (const float sample : left) CHECK_THAT (sample, WithinAbs (0.5 * 0.251189, 1.0e-5));
+        for (const float sample : right) CHECK_THAT (sample, WithinAbs (-0.5 * 0.251189, 1.0e-5));
+    }
+}
+
 TEST_CASE ("Aux cue keeps processed audio while the master return is muted", "[aux-lane][cue]")
 {
     for (const bool hardwareMode : { false, true })

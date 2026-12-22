@@ -1857,6 +1857,8 @@ private:
     //   - playhead discontinuity (loop wrap, scrub): notes whose Note
     //     Off is past the jump never fire - synth stuck.
     bool         wasRolling          = false;
+    // Set by a prepare, for the block behind it.
+    bool         justPrepared        = false;
     std::int64_t  lastBlockEndSample  = 0;
     bool         lastBlockWasLoopRecording = false;
 

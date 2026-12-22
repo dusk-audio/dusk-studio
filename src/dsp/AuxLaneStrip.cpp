@@ -4,6 +4,7 @@
 #include "../foundation/ScopedNoDenormals.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace duskstudio
 {
@@ -251,7 +252,7 @@ void AuxLaneStrip::prepare (double sampleRate, int blockSize)
 
     constexpr double rampSeconds = 0.020;
     returnGain.reset (sampleRate, rampSeconds);
-    returnGain.setCurrentAndTargetValue (1.0f);
+    returnGainPrimed = false;
     for (auto& s : slots)
         s.prepareToPlay (sampleRate, std::max (1, blockSize));
 
@@ -503,7 +504,8 @@ void AuxLaneStrip::updateGainTarget() noexcept
     const float gain = (db <= ChannelStripParams::kFaderInfThreshDb)
                          ? 0.0f
                          : dusk::audio::decibelsToGain (db);
-    returnGain.setTargetValue (gain);
+    if (std::exchange (returnGainPrimed, true)) returnGain.setTargetValue (gain);
+    else                                        returnGain.setCurrentAndTargetValue (gain);
 }
 
 void AuxLaneStrip::processStereoBlock (float* L, float* R, int numSamples,

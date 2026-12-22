@@ -122,6 +122,31 @@ TEST_CASE ("master program EQ plays in the master chain", "[master][eq][order]")
     REQUIRE_THAT (rmsDb (b.r), WithinAbs (rmsDb (b.l), 0.01));
 }
 
+TEST_CASE ("the master's first block after prepare plays at its fader", "[master]")
+{
+    MasterBusParams params;
+    params.liveFaderDb.store (-12.0f);
+    MasterBus master;
+    master.bind (params);
+    // A second prepare, as a render makes, starts over.
+    for (int prepared = 0; prepared < 2; ++prepared)
+    {
+        CAPTURE (prepared);
+        master.prepare (kSr, kBlock, 1);
+        const auto out = drive (master, 1000.0, 0.25f, 0.25f, 12, 0);
+        // The tape's dry path delays the tone by a constant, within a block.
+        const auto peakIn = [&out] (std::size_t block)
+        {
+            float peak = 0.0f;
+            for (std::size_t i = 0; i < (std::size_t) kBlock; ++i)
+                peak = std::max (peak, std::abs (out.l[block * (std::size_t) kBlock + i]));
+            return peak;
+        };
+        CHECK_THAT (peakIn (0), WithinRel (peakIn (11), 0.01f));
+        CHECK_THAT (peakIn (11), WithinRel (0.25f * 0.2512f, 0.02f));
+    }
+}
+
 TEST_CASE ("master program EQ comes before the master compressor", "[master][eq][order]")
 {
     // With the compressor in gain reduction, boosting the tone at the EQ

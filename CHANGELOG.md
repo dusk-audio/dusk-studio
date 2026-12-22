@@ -342,6 +342,12 @@ canonical source.
 
 ### Fixed
 
+- **The first sound after a silence lost its attack.** A track whose audio
+  starts later than Play had its first sound faded in over 20 ms, and so did
+  a region that starts right where Play is pressed and the first sound of a
+  mixdown, bounce or stem. Each now starts at its level, and the bus, aux
+  return and master faders stand at their settings from a render's first
+  sample. Playback that starts in the middle of a region still fades in.
 - **Console input.** Closing a menu or editor clears the dimming immediately.
   If you dismiss an editor by clicking the dimmed area, the console may
   ignore a second click within 300 ms of that press.

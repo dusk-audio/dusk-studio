@@ -607,7 +607,7 @@ From left to right:
   that comes from MIDI clock or MTC chase leaves the playhead where the master
   stopped.
 - **Rewind** (◀◀). Brief press jumps to the previous marker; if there is no previous marker, jumps to bar 1. Hold for more than 400 milliseconds to scrub backwards at 10× speed.
-- **Play** (▶). Toggles play. If loop is enabled and the playhead is outside the loop region, the playhead snaps to the loop start before playback begins.
+- **Play** (▶). Toggles play. If loop is enabled and the playhead is outside the loop region, the playhead snaps to the loop start before playback begins. A region plays at its level from its first sample; playback that begins inside a region fades in over 20 milliseconds so it does not click.
 - **Forward** (▶▶). Brief press jumps to the next marker (no overshoot past the last one). Hold to scrub forward at 10× speed.
 - **Record** (●). Toggles record. Requires at least one track armed.
 - **Loop** (⟳). Toggles loop playback.

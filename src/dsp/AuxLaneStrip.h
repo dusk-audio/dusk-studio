@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-#include "../foundation/Decibels.h"
 #include "../foundation/SmoothedValue.h"
 #include "../foundation/TransportPosition.h"
 #include "../session/Session.h"
@@ -42,17 +41,7 @@ public:
     AuxLaneStrip() = default;
 
     void prepare (double sampleRate, int blockSize);
-    void bind (const AuxLaneParams& params) noexcept
-    {
-        paramsRef = &params;
-        // Seed the smoother so the first block doesn't ramp unity ->
-        // bound value (audible jump on load when lane saved at e.g. -10 dB).
-        const float db = params.returnLevelDb.load (std::memory_order_relaxed);
-        const float gain = (db <= ChannelStripParams::kFaderInfThreshDb)
-                             ? 0.0f
-                             : dusk::audio::decibelsToGain (db);
-        returnGain.setCurrentAndTargetValue (gain);
-    }
+    void bind (const AuxLaneParams& params) noexcept { paramsRef = &params; }
 
     void bindPluginManager (PluginManager& mgr) noexcept
     {
@@ -248,6 +237,8 @@ public:
 private:
     const AuxLaneParams* paramsRef = nullptr;
     dusk::audio::SmoothedValue<float> returnGain { 1.0f };
+    // False from prepare until the first block, which starts at the setting.
+    bool returnGainPrimed = false;
     float preReturnPeak = 0.0f;
 
     std::array<PluginSlot, kMaxPlugins> slots;

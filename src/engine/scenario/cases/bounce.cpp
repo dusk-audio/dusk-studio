@@ -410,6 +410,73 @@ std::optional<ScenarioResult> masterMixFile (ScenarioContext& ctx)
     return std::nullopt;
 }
 
+// The first sound of a render, and one after a silence, prints at the level
+// its strip, bus, aux lane and the master are set to: nothing fades it in, and
+// no gain is still on its way to its setting.
+std::optional<ScenarioResult> firstSoundsPrintAtTheirLevel (ScenarioContext& ctx)
+{
+    static constexpr int kPeriod = 48;
+    static constexpr int kLength = 250 * kPeriod;
+    static constexpr std::int64_t kLater = 2 * kLength;
+    const auto source = ctx.tempDir() / "tone.wav";
+    if (! writeMono (source, sine ((float) kRate / (float) kPeriod, 0.5f, kLength)))
+        return ScenarioResult::fail ("could not write the source take");
+    auto& session = ctx.session();
+    auto& busFader = session.bus (0).strip.faderDb;
+    auto& auxReturn = session.auxLane (0).params.returnLevelDb;
+    ctx.keep (busFader);
+    ctx.keep (auxReturn);
+    busFader.store (-12.0f, std::memory_order_relaxed);
+    auxReturn.store (-12.0f, std::memory_order_relaxed);
+    session.master().faderDb.store (-6.0f, std::memory_order_relaxed);
+    placeRegion (ctx, 0, source, 0, kLength);
+    placeRegion (ctx, 1, source, kLater, kLength);
+    session.track (0).strip.busAssign[0].store (true, std::memory_order_relaxed);
+    session.track (0).strip.faderDb.store (-3.0f, std::memory_order_relaxed);
+    session.track (1).strip.auxSendDb[0].store (0.0f, std::memory_order_relaxed);
+    for (const int track : { 0, 1 })
+        ctx.engine().getChannelStrip (track).insertMode.store (ChannelStrip::kInsertEmpty, std::memory_order_release);
+
+    Render render;
+    render.tailSeconds = 0.2;
+    const auto out = ctx.sessionDir() / "bounce.wav";
+    renderThen (ctx, out, render, [&ctx, out] (bool ok, const std::string& error)
+    {
+        const auto mix = readBack (out);
+        if (! ctx.expect (ok && mix.has_value(), "the bounce failed: " + error))
+        {
+            ctx.complete (ctx.verdict());
+            return;
+        }
+        const auto peakAt = [&mix] (std::int64_t from)
+        {
+            float peak = 0.0f;
+            for (int i = 0; i < kPeriod; ++i)
+                peak = std::max (peak, std::abs (mix->left[(std::size_t) (from + i)]));
+            return peak;
+        };
+        for (const std::int64_t start : { std::int64_t (0), kLater })
+        {
+            const float settled = peakAt (start + kLength / 2);
+            float lowest = settled, highest = settled;
+            for (int period = 0; period < 25; ++period)
+            {
+                const float peak = peakAt (start + period * kPeriod);
+                lowest = std::min (lowest, peak);
+                highest = std::max (highest, peak);
+            }
+            const auto label = "the sound at " + std::to_string (start);
+            ctx.note (label + ": settled " + std::to_string (settled) + ", first 25 ms between "
+                      + std::to_string (lowest) + " and " + std::to_string (highest));
+            ctx.expect (settled > 0.02f, label + " did not print");
+            ctx.expect (lowest > 0.95f * settled && highest < 1.05f * settled,
+                        label + " did not start at its level");
+        }
+        ctx.complete (ctx.verdict());
+    });
+    return std::nullopt;
+}
+
 // Naming the bounce .mp3 picks the MP3 container.
 std::optional<ScenarioResult> mp3Bounce (ScenarioContext& ctx)
 {
@@ -3924,6 +3991,9 @@ std::optional<ScenarioResult> pendingInstrumentRefusesRender (ScenarioContext& c
 const ScenarioRegistrar mixRegistrar { Scenario {
     "bounce.master_mix_file", { "bounce" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return masterMixFile (ctx); }, 120000 } };
+const ScenarioRegistrar firstSoundRegistrar { Scenario {
+    "bounce.first_sounds_print_at_level", { "bounce", "aux", "bus" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return firstSoundsPrintAtTheirLevel (ctx); }, 120000 } };
 const ScenarioRegistrar wholeSongLoopRegistrar { Scenario {
     "bounce.whole_song_ignores_playback_loop", { "bounce", "stems", "freeze", "loop" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return wholeSongIgnoresPlaybackLoop (ctx); }, 180000 } };

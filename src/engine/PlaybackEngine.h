@@ -127,6 +127,11 @@ public:
                        std::int64_t loopStart = -1,
                        std::int64_t loopEnd   = -1) noexcept;
 
+    // Whether playback that starts at `position` cuts into one of the track's
+    // regions, rather than starting on its first sample or ahead of it. Audio
+    // thread.
+    bool cutsIntoRegionRt (int trackIndex, std::int64_t position) noexcept;
+
 private:
     Session& session;
     const Transport* transport = nullptr;

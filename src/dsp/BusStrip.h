@@ -59,6 +59,8 @@ private:
     dusk::audio::SmoothedValue<float> faderGain { 1.0f };
     dusk::audio::SmoothedValue<float> panGainL  { 1.0f };
     dusk::audio::SmoothedValue<float> panGainR  { 1.0f };
+    // False from prepare until the first block, which starts at the settings.
+    bool gainsPrimed = false;
 
     // Linear and native-rate: it never aliases and adds no latency.
     BusToneEq toneEq;

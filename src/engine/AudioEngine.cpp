@@ -5420,6 +5420,7 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
                          [] (auto lanes) { return lanes != 0; }))
             midiChaseAfterDrop[track] = true;
     midiDeferredPedals = {};
+    justPrepared = true;
 
     // A finished render's cancel flag dies with its BounceEngine, and only the
     // next callback would clear the pointer; a slot processed directly before
@@ -7647,6 +7648,10 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     //   - Playhead discontinuity while still rolling (loop wrap, scrub).
     // Both cases produce stuck synth voices without an explicit flush.
     const bool isRolling = isPlaying || isRecording;
+    // A prepare puts every strip at rest, so the first block behind one is a
+    // start even where the last one was rolling: one render behind another.
+    const bool startsOver = std::exchange (justPrepared, false);
+    const bool transportJustStarted = isRolling && (startsOver || ! wasRolling);
     const bool transportJustStopped = wasRolling && ! isRolling;
     const bool playheadJumped = isRolling
                               && lastBlockEndSample != 0
@@ -7921,6 +7926,12 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             // stopped frozen track otherwise has no input at all.
             monoIn = silentInputScratch.data();
         }
+
+        // The strip had nothing to play while stopped. Its fade-in is for a
+        // start in the middle of a region; one that begins here or later, or an
+        // instrument's first note, keeps its attack.
+        if (transportJustStarted && ! playbackEngine.cutsIntoRegionRt (t, blockStartSamples))
+            strips[(size_t) t]->skipFadeIn();
 
         // Input meter - armed tracks always show live input (so the user can
         // set gain for tracking even with monitor muted). Un-armed tracks

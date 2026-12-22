@@ -362,6 +362,10 @@ public:
     // strip to skip DSP when also passByGate==false.
     void setNeedsProcessedMono (bool needed) noexcept { needsProcessedMono = needed; }
 
+    // The next block does not cut into a sound, so the strip starts it at its
+    // settings instead of fading it in. Engine, audio thread, before the block.
+    void skipFadeIn() noexcept { restedInMix = true; }
+
     float getCurrentGrDb() const noexcept { return currentGrDb.load (std::memory_order_relaxed); }
 
     // Post-fader / post-pan output peak (dB) for this block - the track's
@@ -643,6 +647,9 @@ private:
     void drainPdcForSkip() noexcept;
     bool silentTailActive = false;
     bool chainRested = false;
+    // The strip rested in the mix last block, or skipFadeIn: nothing was
+    // sounding, so the next sound starts at the level the gains are set to.
+    bool restedInMix = false;
     std::int64_t silentTailInputSamples = 0;
     int silentTailQuietSamples = 0;
     int silentTailHoldSamples = 0;
@@ -799,7 +806,7 @@ private:
     // silent for the tail's drain, the output quiet for the hold and a running
     // compressor released and settled, when the chain rests. Leaves the gain
     // smoothers where they are.
-    bool silentTailSettled (bool sourceSilent, int numSamples, bool eqRuns) noexcept;
+    bool silentTailSettled (bool sourceSilent, int numSamples, bool eqRuns, bool passing) noexcept;
 
     std::atomic<float> currentGrDb { 0.0f };
 #if DUSKSTUDIO_HAS_DUSK_DSP
@@ -823,8 +830,9 @@ private:
     std::atomic<float*> stemCapR { nullptr };
 
     // `passing` false leaves the fader and send gains on the ramp to zero
-    // parkGainSmoothers gave them.
-    void updateGainTargets (bool passing) noexcept;
+    // parkGainSmoothers gave them. `afterRest`, the gains take their settings
+    // at once: a ramp would only fade in the attack of the next sound.
+    void updateGainTargets (bool passing, bool afterRest) noexcept;
     // Ramps the fader and aux-send gains toward zero across a block the strip
     // does not mix, one skip per smoother, so the next block it mixes fades in
     // from where the ramp got to. The bus gains are its route, which stays put:

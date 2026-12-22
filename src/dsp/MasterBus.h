@@ -55,6 +55,8 @@ public:
 private:
     const MasterBusParams* paramsRef = nullptr;
     dusk::audio::SmoothedValue<float> faderGain { 1.0f };
+    // False from prepare until the first block, which starts at the setting.
+    bool faderPrimed = false;
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
     MasterTape                  tape;

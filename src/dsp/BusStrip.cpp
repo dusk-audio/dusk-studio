@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace duskstudio
 {
@@ -29,11 +30,9 @@ void BusStrip::prepare (double sampleRate, int blockSize)
     meterBlockSize = std::max (1, blockSize);
     meterRmsAlpha  = std::exp (-((float) meterBlockSize / (float) sampleRateForMeter) / 0.3f);
     faderGain.reset (sampleRate, 0.020);
-    faderGain.setCurrentAndTargetValue (1.0f);
     panGainL .reset (sampleRate, 0.020);
     panGainR .reset (sampleRate, 0.020);
-    panGainL .setCurrentAndTargetValue (1.0f);
-    panGainR .setCurrentAndTargetValue (1.0f);
+    gainsPrimed = false;
 
     // Seed the EQ from the session first so the opening block plays the
     // stored setting instead of gliding in from flat.
@@ -120,6 +119,10 @@ void BusStrip::updateGainTargets() noexcept
     const float angle = (p + 1.0f) * (kHalfPi * 0.5f);
     panGainL.setTargetValue (std::cos (angle) * kSqrt2);
     panGainR.setTargetValue (std::sin (angle) * kSqrt2);
+
+    if (! std::exchange (gainsPrimed, true))
+        for (auto* smoothed : { &faderGain, &panGainL, &panGainR })
+            smoothed->setCurrentAndTargetValue (smoothed->getTargetValue());
 }
 
 void BusStrip::processInPlace (float* L, float* R, int numSamples,

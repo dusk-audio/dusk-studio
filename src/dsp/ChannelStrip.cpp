@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace duskstudio
 {
@@ -85,8 +86,10 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     activeInsertGain.reset (sampleRate, rampSeconds);
     activeInsertMode = insertMode.load (std::memory_order_relaxed);
     latchedInsertRequest = -1;
+    const bool insertBypassed = paramsRef != nullptr
+        && paramsRef->insertBypassed.load (std::memory_order_relaxed);
     activeInsertGain.setCurrentAndTargetValue (
-        activeInsertMode == kInsertEmpty ? 0.0f : 1.0f);
+        activeInsertMode == kInsertEmpty || insertBypassed ? 0.0f : 1.0f);
     insertScratchL.assign ((size_t) std::max (1, blockSize), 0.0f);
     insertScratchR.assign ((size_t) std::max (1, blockSize), 0.0f);
     insertDryHistoryL.assign ((size_t) kMaxPdcSamples, 0.0f);
@@ -99,6 +102,7 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     insertDryAlign.setCurrentAndTargetValue (0.0f);
     insertDryFilled = 0;
     insertDryAlignWanted = false;
+    restedInMix = false;
     silentTailActive = false;
     silentTailInputSamples = 0;
     silentTailQuietSamples = 0;
@@ -470,9 +474,15 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     pdcSilentRun = pdcCapacity;
 }
 
-void ChannelStrip::updateGainTargets (bool passing) noexcept
+void ChannelStrip::updateGainTargets (bool passing, bool afterRest) noexcept
 {
     if (paramsRef == nullptr) return;
+
+    const auto aim = [afterRest] (dusk::audio::SmoothedValue<float>& gain, float target) noexcept
+    {
+        if (afterRest) gain.setCurrentAndTargetValue (target);
+        else           gain.setTargetValue (target);
+    };
 
     // Read liveFaderDb / liveMute, not faderDb / mute: AudioEngine routes
     // the effective values (manual setpoint OR Read-mode automation)
@@ -489,7 +499,7 @@ void ChannelStrip::updateGainTargets (bool passing) noexcept
         const float gain = (muted || faderDb <= ChannelStripParams::kFaderInfThreshDb)
                            ? 0.0f
                            : dusk::audio::decibelsToGain (faderDb);
-        faderGain.setTargetValue (gain);
+        aim (faderGain, gain);
     }
 
     // Read livePan (engine routes manual pan or lane value through it),
@@ -497,15 +507,15 @@ void ChannelStrip::updateGainTargets (bool passing) noexcept
     const float p     = std::clamp (paramsRef->livePan.load (std::memory_order_relaxed),
                                     -1.0f, 1.0f);
     const float angle = (p + 1.0f) * (kHalfPi * 0.5f);
-    panGainL.setTargetValue (std::cos (angle));
-    panGainR.setTargetValue (std::sin (angle));
+    aim (panGainL, std::cos (angle));
+    aim (panGainR, std::sin (angle));
 
     // The master gets what the buses leave (1 - the largest bus gain), so a
     // route ramping in under the fader's fade-in would put part of a bus-routed
     // strip on the master around its bus. With the fader at zero nothing the
     // strip sends is heard: it takes its route at once, after a prepare or a
     // route changed while it was out.
-    const bool silent = faderGain.getCurrentValue() <= 0.0f;
+    const bool silent = afterRest || faderGain.getCurrentValue() <= 0.0f;
     for (int i = 0; i < kNumBuses; ++i)
     {
         const float route = paramsRef->busAssign[(size_t) i].load (std::memory_order_relaxed) ? 1.0f : 0.0f;
@@ -525,7 +535,7 @@ void ChannelStrip::updateGainTargets (bool passing) noexcept
                             ? 0.0f
                             : dusk::audio::decibelsToGain (db);
         if (passing)
-            auxSendGain[(size_t) i].setTargetValue (g);
+            aim (auxSendGain[(size_t) i], g);
         auxSendPre[(size_t) i] =
             paramsRef->auxSendPreFader[(size_t) i].load (std::memory_order_relaxed);
     }
@@ -759,7 +769,7 @@ void ChannelStrip::countCompressorTail (int numSamples) noexcept
    #endif
 }
 
-bool ChannelStrip::silentTailSettled (bool sourceSilent, int numSamples, bool eqRuns) noexcept
+bool ChannelStrip::silentTailSettled (bool sourceSilent, int numSamples, bool eqRuns, bool passing) noexcept
 {
     // The plug-in takes a moved setting in over a ramp, and a mode over a duck
     // that mutes it: in a silence it runs through from here, at rest or
@@ -789,6 +799,7 @@ bool ChannelStrip::silentTailSettled (bool sourceSilent, int numSamples, bool eq
     currentGrDb.store (0.0f, std::memory_order_relaxed);
    #endif
     chainRested = true;
+    restedInMix = passing;
     return true;
 }
 
@@ -1564,6 +1575,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     lastProcessedR   = nullptr;
     lastProcessedSamples = 0;
     chainRested = false;
+    const bool afterRest = std::exchange (restedInMix, false);
     keyOutL = keyOutR = busKeyOutL = busKeyOutR = nullptr;
     keyOutSamples = 0;
     // Default the output meter to silence; the accumulate paths below overwrite
@@ -1705,7 +1717,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
         const float peakR = (stereo && inR != nullptr) ? peakAbs (inR, numSamples) : 0.0f;
         sourceSilent = peakL <= 0.0f && peakR <= 0.0f && ! keyHolds;
         // Smoothers stay frozen once the audible tail has settled.
-        if (silentTailSettled (sourceSilent, numSamples, ! isFrozen))
+        if (silentTailSettled (sourceSilent, numSamples, ! isFrozen, passByGate))
         {
             pdcSilentRun += numSamples;
             if (! isFrozen)
@@ -1716,7 +1728,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
     else if (! insertSkipEligible)
         restartSilentTail();
 
-    updateGainTargets (passByGate);
+    updateGainTargets (passByGate, afterRest);
     const bool eqEnabled = paramsRef->eqEnabled.load (std::memory_order_acquire);
 #if DUSKSTUDIO_HAS_DUSK_DSP
     updateEqParameters (eqEnabled);
@@ -1871,7 +1883,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             // delay and goes on reporting the one it will play at. What the
             // strip calls silence is a silent gap to the delay too.
             relatchPdcIfDrained (sourceSilent ? 0.0f : pk, numSamples);
-            if (insertSkipEligible && silentTailSettled (sourceSilent, numSamples, true))
+            if (insertSkipEligible && silentTailSettled (sourceSilent, numSamples, true, passByGate))
             {
                 runGate (nullptr, nullptr, numSamples);
                 lastProcessedPtr = tempMono.data();
@@ -2098,7 +2110,8 @@ void ChannelStrip::processAndAccumulate (const float* inL,
             if (insertSkipEligible)
                 sourceSilent = pk <= insertFloor && ! keyHolds;
             relatchPdcIfDrained (sourceSilent ? 0.0f : pk, numSamples);
-            if (insertSkipEligible && ! checkAfterEq && silentTailSettled (sourceSilent, numSamples, ! isFrozen))
+            if (insertSkipEligible && ! checkAfterEq
+                && silentTailSettled (sourceSilent, numSamples, ! isFrozen, passByGate))
             {
                 runGate (nullptr, nullptr, numSamples);
                 lastProcessedPtr = L;
@@ -2144,7 +2157,7 @@ void ChannelStrip::processAndAccumulate (const float* inL,
                 sourceSilent = std::max ({ std::abs (l.min), std::abs (l.max),
                                            std::abs (r.min), std::abs (r.max) }) <= insertFloor;
             }
-            if (silentTailSettled (sourceSilent, numSamples, ! isFrozen))
+            if (silentTailSettled (sourceSilent, numSamples, ! isFrozen, passByGate))
             {
                 lastProcessedPtr = L;
                 lastProcessedR = R;
