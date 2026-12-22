@@ -7,8 +7,6 @@
 #include "../../builtin/BuiltinRegistry.h"
 #include "../../audiofile/FileReader.h"
 #include "../../audiofile/FileWriter.h"
-#include "../../device/DeviceManager.h"
-#include "../../device/IODevice.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../foundation/AutoResetEvent.h"
 #include "../../../foundation/Decibels.h"
@@ -20,12 +18,14 @@
 #include <atomic>
 #include <cerrno>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,8 +37,10 @@
 #if defined (_WIN32)
  #include <aclapi.h>
  #include <sddl.h>
-#elif defined (__linux__)
- #include <dlfcn.h>
+#else
+ #include <sys/resource.h>
+#endif
+#if defined (__linux__)
  #include <sys/xattr.h>
  #include <unistd.h>
 #endif
@@ -170,6 +172,8 @@ struct Render
     double tailSeconds = 5.0;
     int wavBitDepth = 24;
     OfflineRenderQuality quality = OfflineRenderQuality::High;
+    bool realtime = false;             // clocked by the blocks the scenario pumps
+    std::int64_t freezeSamples = 0;    // FreezeTrack: how much of track 1 to print
 };
 
 // One bounce in flight. The worker hands its device detach and reattach back to
@@ -206,8 +210,10 @@ std::shared_ptr<BounceRun> startRender (ScenarioContext& ctx, const std::filesys
     const bool started = render.mode == BounceEngine::Mode::MasteringChain
         ? run->bounce->startMasterExport (out, render.sampleRate, 1024, render.tailSeconds,
                                          render.format, 320, render.wavBitDepth)
+        : render.mode == BounceEngine::Mode::FreezeTrack
+        ? run->bounce->startFreeze (0, out, render.freezeSamples, render.sampleRate)
         : run->bounce->start (out, render.sampleRate, 1024, render.tailSeconds,
-                              render.mode, render.format, 320, render.wavBitDepth);
+                              render.mode, render.format, 320, render.wavBitDepth, render.realtime);
     if (! started)
     {
         ctx.complete (ScenarioResult::fail ("the bounce refused to start: "
@@ -230,132 +236,6 @@ void renderThen (ScenarioContext& ctx, const std::filesystem::path& out, const R
 }
 
 // -------------------------------------------------------- the master mix file
-
-std::optional<ScenarioResult> finalizationFailures (ScenarioContext& ctx)
-{
-#if ! defined (__linux__) || ! defined (DUSKSTUDIO_HAS_PIPEWIRE)
-    (void) ctx;
-    return ScenarioResult::skip ("requires the native PipeWire fault harness");
-#else
-    const auto arm = reinterpret_cast<void (*) (int, const char*)> (dlsym (RTLD_DEFAULT, "dusk_audiofile_arm"));
-    const auto hits = reinterpret_cast<int (*)()> (dlsym (RTLD_DEFAULT, "dusk_audiofile_hits"));
-    const auto disarm = reinterpret_cast<void (*)()> (dlsym (RTLD_DEFAULT, "dusk_audiofile_disarm"));
-    const char* runtime = std::getenv ("PIPEWIRE_RUNTIME_DIR");
-    if (arm == nullptr || hits == nullptr || disarm == nullptr || runtime == nullptr
-        || std::string (runtime).find ("/tmp/dusk-pw.") != 0)
-        return ScenarioResult::skip ("requires the owned null graph and native fault fixture");
-    disarm();
-    auto& engine = ctx.engine();
-    auto& session = ctx.session();
-    ctx.keep (session.oversamplingFactor);
-    ctx.keep (session.deviceCaptureChannels);
-    ctx.keep (session.track (0).strip.auxSendDb[0]);
-    ctx.keep (session.auxLane (0).params.returnLevelDb);
-    session.oversamplingFactor.store (1);
-    session.track (0).strip.auxSendDb[0].store (0.0f);
-    session.auxLane (0).params.returnLevelDb.store (0.0f);
-    constexpr int length = 8192;
-    const auto source = ctx.tempDir() / "finalization-source.wav";
-    if (! writeMono (source, sine (440.0f, 0.125f, length)))
-        return ScenarioResult::fail ("could not write the finalization source");
-    placeRegion (ctx, 0, source, 0, length);
-    ctx.cleanup ([&engine, disarm]
-    {
-        disarm();
-        engine.stop();
-        engine.detachAudioCallback();
-        engine.getDeviceManager().closeDevice();
-        engine.prepareForSelfTest (kRate, ScenarioContext::kBlockSize);
-    });
-    engine.reattachAudioCallback();
-    const auto openError = engine.getDeviceManager().initialise (2, 2, {}, false);
-    if (! ctx.expect (openError.empty(), "the private duplex device did not open: " + openError))
-        return ctx.verdict();
-    auto* device = engine.getDeviceManager().getCurrentDevice();
-    if (! ctx.expect (device != nullptr && device->isOpen() && device->isPlaying()
-                      && device->getActiveInputChannels().count() == 2,
-                      "the finalization fixture is not a live duplex graph")) return ctx.verdict();
-
-    auto next = std::make_shared<std::function<void (int)>>();
-    std::weak_ptr<std::function<void (int)>> weakNext = next;
-    *next = [&ctx, &engine, &session, arm, hits, disarm, weakNext] (int pass)
-    {
-        if (pass == 12) { ctx.complete (ctx.verdict()); return; }
-        disarm();
-        const int kind = pass / 2;
-        const bool inject = (pass % 2) != 0;
-        const bool realtime = kind >= 4;
-        const bool stems = kind == 2 || kind == 5;
-        const bool freeze = kind == 3;
-        const bool mp3 = kind == 1;
-        const auto label = std::string (realtime ? "realtime " : "offline ")
-                         + (stems ? "stems" : freeze ? "freeze" : mp3 ? "MP3 mix" : "WAV mix");
-        const auto out = ctx.sessionDir() / ("finalization-" + std::to_string (pass) + (mp3 ? ".mp3" : ".wav"));
-        std::vector<std::filesystem::path> outputs { out };
-        if (stems)
-        {
-            outputs.clear();
-            for (const auto& target : BounceEngine::collectStemTargets (session, out))
-                outputs.push_back (target.file);
-            if (! ctx.expect (outputs.size() == 2, label + ": the fixture did not name track and aux stems"))
-            { ctx.complete (ctx.verdict()); return; }
-        }
-        auto armed = std::make_shared<bool> (false);
-        auto run = std::make_shared<BounceRun>();
-        run->bounce = std::make_unique<BounceEngine> (engine, session, OfflineRenderQuality::MatchPlayback);
-        ctx.cleanup ([run, disarm] { disarm(); run->bounce.reset(); });
-        run->bounce->onProgressUpdated = [arm, armed, inject, mp3, target = outputs.back()] (float progress)
-        {
-            if (inject && progress >= 1.0f && ! *armed)
-            { arm (mp3 ? 5 : 3, target.c_str()); *armed = true; }
-        };
-        run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
-        { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
-        const auto mode = stems ? BounceEngine::Mode::Stems : BounceEngine::Mode::MasterMix;
-        const auto format = mp3 ? BounceEngine::Format::Mp3 : BounceEngine::Format::Wav;
-        const bool started = freeze ? run->bounce->startFreeze (0, out, length, kRate, 1024)
-            : run->bounce->start (out, kRate, 1024, 0.0, mode, format, 320, 24, realtime);
-        if (! ctx.expect (started, label + ": the render refused to start"))
-        { ctx.complete (ctx.verdict()); return; }
-        auto self = weakNext.lock();
-        ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
-            kRenderTimeoutMs, [&ctx, run, self, armed, outputs, hits, disarm, pass, inject, mp3, label]
-            {
-                const int faultCount = hits();
-                disarm();
-                if (inject)
-                {
-                    ctx.expect (*armed && faultCount == 1, label + ": finalization did not hit the native fault");
-                    ctx.expect (! run->ok && ! run->error.empty(), label + ": finalization failure reported success");
-                    for (const auto& output : outputs)
-                        ctx.expect (! std::filesystem::exists (output), label + ": finalization failure kept an opened output");
-                }
-                else
-                {
-                    ctx.expect (run->ok && run->error.empty(), label + ": normal finalization failed: " + run->error);
-                    for (const auto& output : outputs)
-                    {
-                        if (mp3)
-                        {
-                            const auto bytes = dusk::fs::loadFileAsString (output);
-                            ctx.expect (bytes.size() > 1000 && bytes.find ("Info") != std::string::npos,
-                                        label + ": the MP3 header was not finalized");
-                        }
-                        else
-                        {
-                            const auto audio = readBack (output);
-                            ctx.expect (audio && audio->info.numFrames == length && audio->peak() > 0.01f,
-                                        label + ": the finalized WAV lost its duration or samples");
-                        }
-                    }
-                }
-                if (self) (*self) (pass + 1);
-            }, label + ": the render did not finish");
-    };
-    (*next) (0);
-    return std::nullopt;
-#endif
-}
 
 // The default bounce: stereo 24-bit WAV at the session rate, as long as the
 // last region plus a fixed 5 s tail, with the timeline in place from sample 0.
@@ -598,7 +478,14 @@ std::optional<ScenarioResult> capturesPostMasterFader (ScenarioContext& ctx)
 
 // ---------------------------------------------------------------- cancel
 
-// Cancel ends the render and leaves no truncated file behind.
+int filesIn (const std::filesystem::path& folder)
+{
+    std::error_code ignored;
+    return (int) std::distance (std::filesystem::directory_iterator (folder, ignored),
+                                std::filesystem::directory_iterator());
+}
+
+// Cancel ends the render and leaves neither a truncated file nor a temporary one.
 std::optional<ScenarioResult> cancelLeavesNoFile (ScenarioContext& ctx)
 {
     const auto source = ctx.tempDir() / "tone.wav";
@@ -607,13 +494,14 @@ std::optional<ScenarioResult> cancelLeavesNoFile (ScenarioContext& ctx)
     placeRegion (ctx, 0, source, (std::int64_t) (120.0 * kRate), 48000);
 
     const auto out = ctx.sessionDir() / "cancelled.wav";
+    const int before = filesIn (ctx.sessionDir());
     auto run = startRender (ctx, out, Render {});
     if (run == nullptr) return std::nullopt;
     run->bounce->cancel();
     ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire)
                                   && ! run->bounce->isRendering(); },
                    kRenderTimeoutMs,
-                   [&ctx, run, out]
+                   [&ctx, run, out, before]
                    {
                        ctx.expect (! run->ok, "a cancelled bounce reported success");
                        ctx.expect (run->error == BounceEngine::kCancelledError,
@@ -621,6 +509,8 @@ std::optional<ScenarioResult> cancelLeavesNoFile (ScenarioContext& ctx)
                        std::error_code fsError;
                        ctx.expect (! std::filesystem::exists (out, fsError),
                                    "a cancelled bounce left its file behind");
+                       ctx.expect (filesIn (ctx.sessionDir()) == before,
+                                   "a cancelled bounce left something else behind");
                        ctx.complete (ctx.verdict());
                    },
                    "the cancelled bounce never finished");
@@ -1739,10 +1629,9 @@ bool namesRefusal (const std::string& error, const std::filesystem::path& target
    #endif
 }
 
-// A render whose target exists but cannot be opened leaves it byte for byte,
-// says why, and deletes only the files it created or truncated itself: a
-// Mixdown, an MP3 bounce, a master export, a stem set refused at its third
-// stem, and a freeze.
+// A render whose target exists but cannot be opened leaves it byte for byte and
+// says why: a Mixdown, an MP3 bounce, a master export, a stem set refused at its
+// third stem, which leaves the other stems as they were too, and a freeze.
 std::optional<ScenarioResult> refusedTargetLeftAsItWas (ScenarioContext& ctx)
 {
     static constexpr int kLength = 4800;
@@ -1766,7 +1655,7 @@ std::optional<ScenarioResult> refusedTargetLeftAsItWas (ScenarioContext& ctx)
         stems.push_back (target.file);
     if (stems.size() != 4)
         return ScenarioResult::fail ("expected four track stems, got " + std::to_string (stems.size()));
-    // Stem 1 is new, stem 2 is truncated, stem 3 refuses, stem 4 is never reached.
+    // Stem 1 is new, stem 2 has an earlier file, stem 3 refuses, stem 4 is never reached.
     if (! writeBytes (stems[1], previous) || ! makeRefusedTarget (ctx, stems[2], previous)
         || ! writeBytes (stems[3], previous))
         return ScenarioResult::fail ("could not lay out the previous stems");
@@ -1826,9 +1715,8 @@ std::optional<ScenarioResult> refusedTargetLeftAsItWas (ScenarioContext& ctx)
             ctx.expect (namesRefusal (error, stems[2]), "the stem error does not say why: " + error);
             std::error_code existsError;
             ctx.expect (! std::filesystem::exists (stems[0], existsError),
-                        "the stem the bounce created was left behind");
-            ctx.expect (! std::filesystem::exists (stems[1], existsError),
-                        "the stem the bounce truncated was left behind");
+                        "a stem of the refused set was left behind");
+            keptAsItWas (stems[1], "the stem before the refused one");
             keptAsItWas (stems[2], "the refused stem");
             keptAsItWas (stems[3], "the stem after the refused one");
             freezeLeg();
@@ -1897,6 +1785,207 @@ std::optional<ScenarioResult> refusedTargetLeftAsItWas (ScenarioContext& ctx)
         keptAsItWas (mixdown, "the refused mixdown.wav");
         mp3Leg();
     });
+    return std::nullopt;
+}
+
+// ------------------------------------------- a render over an earlier file
+
+// Makes every file write in the process fail from fill() until clear(), as a
+// full disk does.
+class FullDisk
+{
+public:
+    ~FullDisk() { clear(); }
+
+    void fill() noexcept
+    {
+       #if ! defined (_WIN32)
+        if (full.load() || ::getrlimit (RLIMIT_FSIZE, &before) != 0) return;
+        handler = std::signal (SIGXFSZ, SIG_IGN);
+        auto none = before;
+        none.rlim_cur = 0;
+        full.store (::setrlimit (RLIMIT_FSIZE, &none) == 0);
+       #endif
+    }
+
+    void clear() noexcept
+    {
+       #if ! defined (_WIN32)
+        if (! full.exchange (false)) return;
+        ::setrlimit (RLIMIT_FSIZE, &before);
+        std::signal (SIGXFSZ, handler);
+       #endif
+    }
+
+    bool isFull() const noexcept { return full.load(); }
+
+private:
+    std::atomic<bool> full { false };
+   #if ! defined (_WIN32)
+    struct rlimit before {};
+    void (*handler) (int) = SIG_DFL;
+   #endif
+};
+
+enum class Ending { Finished, Cancelled, DiskFull, DiskFullAtTheEnd, StemTaken };
+
+struct OverwriteLeg
+{
+    std::string label;
+    Render render;
+    Ending ending;
+};
+
+std::vector<OverwriteLeg> overwriteLegs (std::int64_t length)
+{
+    using Mode = BounceEngine::Mode;
+    using Format = BounceEngine::Format;
+    std::vector<std::pair<std::string, Render>> kinds;
+    const auto addKind = [&kinds, length] (const char* name, Mode mode, Format format, bool realtime)
+    {
+        Render render;
+        render.mode = mode;
+        render.format = format;
+        render.tailSeconds = 0.1;
+        render.quality = OfflineRenderQuality::MatchPlayback;
+        render.realtime = realtime;
+        render.freezeSamples = length;
+        kinds.emplace_back (name, render);
+    };
+    addKind ("WAV mix", Mode::MasterMix, Format::Wav, false);
+   #if DUSKSTUDIO_HAS_LAME
+    addKind ("MP3 mix", Mode::MasterMix, Format::Mp3, false);
+   #endif
+    addKind ("stems", Mode::Stems, Format::Wav, false);
+    addKind ("freeze", Mode::FreezeTrack, Format::Wav, false);
+    addKind ("realtime mix", Mode::MasterMix, Format::Wav, true);
+    addKind ("realtime stems", Mode::Stems, Format::Wav, true);
+
+    std::vector<OverwriteLeg> legs;
+    for (const auto& [name, render] : kinds)
+    {
+        legs.push_back ({ name + ", cancelled", render, Ending::Cancelled });
+       #if ! defined (_WIN32)
+        legs.push_back ({ name + ", disk full part way", render, Ending::DiskFull });
+        legs.push_back ({ name + ", disk full at the end", render, Ending::DiskFullAtTheEnd });
+       #endif
+        if (render.mode == Mode::Stems)
+            legs.push_back ({ name + ", a stem's name taken meanwhile", render, Ending::StemTaken });
+        legs.push_back ({ name + ", finished", render, Ending::Finished });
+    }
+    return legs;
+}
+
+// A render over an earlier file takes its place only once it is complete, and a
+// stem set only when every stem can. Cancelled, out of disk space part way or as
+// the file is finished, or kept from placing one stem, it leaves every earlier
+// file byte for byte and nothing of its own. A freeze writes to a new name, so
+// an unfinished one leaves no file.
+std::optional<ScenarioResult> unfinishedRenderKeepsPrevious (ScenarioContext& ctx)
+{
+    static constexpr int kLength = 24000;
+    const auto source = ctx.tempDir() / "tone.wav";
+    if (! writeMono (source, sine (440.0f, 0.25f, kLength)))
+        return ScenarioResult::fail ("could not write the source take");
+    placeRegion (ctx, 0, source, 0, kLength);
+    placeRegion (ctx, 1, source, 0, kLength);
+
+    const auto legs = std::make_shared<const std::vector<OverwriteLeg>> (overwriteLegs (kLength));
+    const auto disk = std::make_shared<FullDisk>();
+    ctx.cleanup ([disk] { disk->clear(); });
+
+    auto next = std::make_shared<std::function<void (std::size_t)>>();
+    std::weak_ptr<std::function<void (std::size_t)>> weakNext = next;
+    *next = [&ctx, legs, disk, weakNext] (std::size_t index)
+    {
+        if (index == legs->size()) { ctx.complete (ctx.verdict()); return; }
+        const auto& leg = (*legs)[index];
+        const auto ending = leg.ending;
+        const auto label = leg.label;
+        const bool freeze = leg.render.mode == BounceEngine::Mode::FreezeTrack;
+        const bool realtime = leg.render.realtime;
+        const bool mp3 = leg.render.format == BounceEngine::Format::Mp3;
+
+        const std::string earlier = "an earlier render, kept byte for byte";
+        const auto folder = ctx.sessionDir() / ("render-" + std::to_string (index));
+        std::error_code folderError;
+        std::filesystem::create_directories (folder, folderError);
+        const auto out = folder / (mp3 ? "song.mp3" : "song.wav");
+        std::vector<std::filesystem::path> outputs { out };
+        if (leg.render.mode == BounceEngine::Mode::Stems)
+        {
+            outputs.clear();
+            for (const auto& target : BounceEngine::collectStemTargets (ctx.session(), out))
+                outputs.push_back (target.file);
+        }
+        const auto taken = outputs.back();
+        for (const auto& output : outputs)
+            if (! freeze && ! (ending == Ending::StemTaken && output == taken)
+                && ! ctx.expect (writeBytes (output, earlier), label + ": could not lay out the earlier file"))
+            {
+                ctx.complete (ctx.verdict());
+                return;
+            }
+
+        auto run = startRender (ctx, out, leg.render, {}, [ending, disk, taken, earlier] (BounceEngine& bounce, float progress)
+        {
+            if (progress <= 0.0f) return;
+            std::error_code ignored;
+            if (ending == Ending::Cancelled) bounce.cancel();
+            if (ending == Ending::DiskFull || (ending == Ending::DiskFullAtTheEnd && progress >= 1.0f)) disk->fill();
+            if (ending == Ending::StemTaken && ! std::filesystem::exists (taken, ignored)) writeBytes (taken, earlier);
+        });
+        if (run == nullptr) return;
+
+        auto self = weakNext.lock();
+        ctx.waitUntil ([&ctx, run, realtime]
+        {
+            if (realtime) ctx.pump (8);
+            return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering();
+        }, kRenderTimeoutMs,
+        [&ctx, self, run, disk, index, ending, label, freeze, mp3, earlier, folder, outputs, taken]
+        {
+            const bool wasFull = disk->isFull();
+            disk->clear();
+            ctx.note (label + ": " + (run->ok ? "finished" : run->error));
+
+            const bool finished = ending == Ending::Finished;
+            ctx.expect (run->ok == finished, label + ": reported " + (run->ok ? "success" : "'" + run->error + "'"));
+            if (ending == Ending::Cancelled)
+                ctx.expect (run->error == BounceEngine::kCancelledError && run->bounce->getRenderedSamples() > 0,
+                            label + ": did not cancel after writing samples: '" + run->error + "'");
+            if (ending == Ending::DiskFull || ending == Ending::DiskFullAtTheEnd)
+                ctx.expect (wasFull && ! run->error.empty() && run->error != BounceEngine::kCancelledError,
+                            label + ": did not report the full disk: '" + run->error + "'");
+            if (ending == Ending::StemTaken)
+                ctx.expect (run->error.rfind ("Could not replace " + taken.filename().u8string() + ": ", 0) == 0,
+                            label + ": did not name the stem: '" + run->error + "'");
+
+            ctx.expect (filesIn (folder) == (freeze && ! finished ? 0 : (int) outputs.size()),
+                        label + ": left " + std::to_string (filesIn (folder)) + " files in the folder");
+            for (const auto& output : outputs)
+            {
+                const auto name = output.filename().u8string();
+                const auto bytes = fileBytes (output);
+                if (! finished)
+                {
+                    ctx.expect (freeze ? ! bytes : bytes == earlier, label + ": did not leave " + name + " as it was");
+                    continue;
+                }
+                if (mp3)
+                {
+                    ctx.expect (bytes && bytes->size() > 1000 && bytes->find ("Info") != std::string::npos,
+                                label + ": the MP3 header was not finalized");
+                    continue;
+                }
+                const auto audio = readBack (output);
+                ctx.expect (audio && audio->info.numFrames >= kLength && audio->peak() > 0.01f,
+                            label + ": " + name + " lost its duration or samples");
+            }
+            if (self) (*self) (index + 1);
+        }, label + ": the render never finished");
+    };
+    (*next) (0);
     return std::nullopt;
 }
 
@@ -3390,19 +3479,10 @@ std::optional<ScenarioResult> instrumentLoopOffPastTheSeam (ScenarioContext& ctx
 
 std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext& ctx, bool failFinalization)
 {
-    void (*arm) (int, const char*) = nullptr;
-    int (*hits)() = nullptr;
-    void (*disarm)() = nullptr;
-   #if defined (__linux__)
+   #if defined (_WIN32)
     if (failFinalization)
-    {
-        arm = reinterpret_cast<decltype (arm)> (dlsym (RTLD_DEFAULT, "dusk_audiofile_arm"));
-        hits = reinterpret_cast<decltype (hits)> (dlsym (RTLD_DEFAULT, "dusk_audiofile_hits"));
-        disarm = reinterpret_cast<decltype (disarm)> (dlsym (RTLD_DEFAULT, "dusk_audiofile_disarm"));
-    }
+        return ScenarioResult::skip ("filling the disk takes a POSIX file size limit");
    #endif
-    if (failFinalization && (arm == nullptr || hits == nullptr || disarm == nullptr))
-        return ScenarioResult::skip ("requires the native audio file fault fixture");
 
     static constexpr int frames = 8192;
     const auto source = ctx.tempDir() / "master-source.wav";
@@ -3500,42 +3580,27 @@ std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext
     auto& player = ctx.engine().getMasteringPlayer();
     if (! player.loadFile (source)) return ScenarioResult::fail ("could not load the source mix");
     ctx.cleanup ([&player] { player.unloadFile(); });
-    if (disarm != nullptr) { disarm(); ctx.cleanup (disarm); }
+    const auto disk = std::make_shared<FullDisk>();
+    ctx.cleanup ([disk] { disk->clear(); });
     Render render;
     render.mode = BounceEngine::Mode::MasteringChain;
     render.tailSeconds = 0.0;
     auto run = startRender (ctx, out, render, {},
-        [out, arm] (BounceEngine& bounce, float progress)
+        [failFinalization, disk] (BounceEngine& bounce, float progress)
         {
-            if (arm == nullptr)
-            {
-                if (progress > 0.0f) bounce.cancel();
-            }
-            else if (progress >= 1.0f)
-            {
-                auto target = out;
-                for (const auto& entry : std::filesystem::directory_iterator (out.parent_path()))
-                {
-                    const auto staged = entry.path() / out.filename();
-                    if (entry.is_directory() && std::filesystem::is_regular_file (staged))
-                    {
-                        target = staged;
-                        break;
-                    }
-                }
-                arm (3, target.u8string().c_str());
-            }
+            if (failFinalization && progress >= 1.0f) disk->fill();
+            if (! failFinalization && progress > 0.0f) bounce.cancel();
         });
     if (run == nullptr) return std::nullopt;
 
     ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
-        kRenderTimeoutMs, [&ctx, run, render, out, original, accessPreserved, hits, disarm]
+        kRenderTimeoutMs, [&ctx, run, render, out, original, accessPreserved, failFinalization, disk]
         {
-            if (hits != nullptr)
+            if (failFinalization)
             {
-                ctx.expect (hits() == 1 && ! run->ok && run->error.find ("Writer flush failed") == 0,
-                            "the export did not report the injected finalization failure");
-                disarm();
+                ctx.expect (disk->isFull() && ! run->ok && run->error.find ("Writer flush failed") == 0,
+                            "the export did not report the disk filling up as it finished");
+                disk->clear();
             }
             else
                 ctx.expect (! run->ok && run->error == BounceEngine::kCancelledError
@@ -4180,6 +4245,9 @@ const ScenarioRegistrar armedToPrintRegistrar { Scenario {
 const ScenarioRegistrar refusedRegistrar { Scenario {
     "bounce.refused_target_left_as_it_was", { "bounce", "stems", "freeze" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return refusedTargetLeftAsItWas (ctx); }, 120000 } };
+const ScenarioRegistrar overwriteRegistrar { Scenario {
+    "bounce.unfinished_render_keeps_previous_file", { "bounce", "stems", "freeze", "mp3" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return unfinishedRenderKeepsPrevious (ctx); }, 120000 } };
 const ScenarioRegistrar exportRegistrar { Scenario {
     "bounce.export_master_post_limiter", { "bounce", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return exportMasterPostLimiter (ctx); }, 120000 } };
@@ -4210,8 +4278,5 @@ const ScenarioRegistrar exportMp3Registrar { Scenario {
 const ScenarioRegistrar exportDitherRegistrar { Scenario {
     "bounce.export_master_cd_dither_is_tpdf", { "bounce", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return exportMasterDither (ctx); }, 120000 } };
-const ScenarioRegistrar finalizationRegistrar { Scenario {
-    "bounce.native_finalization_failures", { "bounce", "stems", "freeze", "realtime" }, Needs::Engine, {},
-    [] (ScenarioContext& ctx) { return finalizationFailures (ctx); }, 120000 } };
 } // namespace
 } // namespace duskstudio::scenario

@@ -3080,11 +3080,11 @@ void MainComponent::askBounceRealtime (std::function<void (bool realtime)> launc
                      "Offline",  [safe, launch] { if (safe != nullptr) launch (false); });
 }
 
-// Mixdown, Bounce and Bounce stems write their files in place and delete them
-// when cancelled or failed. A Mastering player still holding one would play the
-// truncated render, or on Windows keep the delete from happening, while the page
-// named the old mix. Called only once the render has been accepted: a render
-// that never starts leaves the mix, and where it stood, alone.
+// Mixdown, Bounce and Bounce stems replace their files when they finish. A
+// Mastering player still holding one would go on playing the old mix, or on
+// Windows keep the replacement from happening. Called only once the render has
+// been accepted: a render that never starts leaves the mix, and where it stood,
+// alone.
 void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
 {
     auto& player = engine.getMasteringPlayer();
@@ -3093,8 +3093,8 @@ void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
     if (masteringView != nullptr) masteringView->followSource();
 }
 
-// A render that wrote the session's mix brings it back; one that was cancelled
-// or failed leaves the page reporting the mix as failing to load.
+// Loads the session's mix again after a render over it: the new file when it
+// finished, the one it left in place when it was cancelled or failed.
 void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& target)
 {
     const auto& source = session.mastering().sourceFile;

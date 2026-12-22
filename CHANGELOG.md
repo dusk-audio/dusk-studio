@@ -375,6 +375,13 @@ canonical source.
   it included, and the part between them becomes a previous take of the new
   region. A loop pass picked from a region's takes also ends with pitch bend
   and expression at rest, and no longer turns the volume to zero.
+- **A cancelled or failed render deleted the file it was to replace.**
+  Cancelling a mixdown, bounce, stem bounce or realtime bounce, quitting
+  during one or running out of disk space deleted the earlier file of that
+  name, and **MASTERING** lost the mix it had loaded. A render now writes
+  beside the file and replaces it only once it is complete, a stem set all
+  together, and **MASTERING** has its mix back when you close a render that
+  did not finish.
 - **Clean out deleted audio that a saved copy of the session still plays.** It
   looked only at the session as it stood, so a backup, the autosave or the
   last save could lose recordings it needs. It now keeps every file one of

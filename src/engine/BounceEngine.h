@@ -223,6 +223,10 @@ public:
     // wavBitDepth: 24 (default) or 16 - 16 gets TPDF dither at ±1 LSB
     // before the truncation (CD / distribution target).
     //
+    // The render writes to a temporary file beside its target and takes the
+    // target's place once it is complete, a stem set all together. Cancelled or
+    // failed, it leaves what was there.
+    //
     // realtimeCapture (MasterMix / Stems only): instead of detaching the
     // engine, the session PLAYS live and the callback streams the capture
     // taps to disk - the only path that prints hardware inserts, since the
@@ -415,7 +419,6 @@ private:
     const int    renderOversamplingFactor;
 
     std::filesystem::path outputFile;
-    std::filesystem::path masterExportPath;
     std::filesystem::path freezeOutput;
     // Mode::Stems: what collectStemTargets found when start() ran on the
     // message thread, before the worker exists. The worker only reads it.
@@ -446,10 +449,19 @@ private:
     bool launchRender();
     std::int64_t computeBounceLength (double sampleRate, double tail) const;
 
-    struct StagedMasterExport;
+    struct StagedRender;
     std::unique_ptr<dusk::audio::IFileWriteSink>
-        makeStagedMasterWriter (const std::filesystem::path& path, std::string& errOut,
-                                StagedMasterExport& staged) const;
+        makeStagedWriter (const std::filesystem::path& path, std::string& errOut,
+                          StagedRender& staged) const;
+
+    // Puts finished renders in place of their targets, all of them or none.
+    // Returns what went wrong, empty when they are all in place.
+    static std::string publish (std::vector<StagedRender>& renders);
+
+    // Ends a render whose files are closed: publishes them when it succeeded
+    // and nobody cancelled, and removes the temporary files either way. Reads
+    // the cancel once, so a set already in place is never reported cancelled.
+    bool finishRenders (std::vector<StagedRender>& renders, bool succeeded);
 
     // A failed sink open cleans up a path this call created or truncated.
     std::unique_ptr<dusk::audio::IFileWriteSink>
