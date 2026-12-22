@@ -109,11 +109,16 @@ constexpr std::int64_t kFrom = 24000, kSpan = 12000;
 void setUpChannel (ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
-    auto& track = ctx.session().track (kTrack);
+    auto& session = ctx.session();
+    auto& track = session.track (kTrack);
     ctx.cleanup ([&engine, stage = engine.getStage()] { engine.setStage (stage); });
     ctx.cleanup ([&strip = track.strip, was = StripSettings (track.strip)] { was.putOn (strip); });
     ctx.keep (track.printEffects);
     ctx.keep (track.strip.faderDb);
+    // Session refuses to arm a track past the capture width, and the default
+    // device may have no input at all.
+    ctx.keep (session.deviceCaptureChannels);
+    session.deviceCaptureChannels.store (1);
     track.mode.store ((int) Track::Mode::Mono);
     track.inputSource.store (0);
     engine.setStage (AudioEngine::Stage::Recording);

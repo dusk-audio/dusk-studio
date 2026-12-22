@@ -412,9 +412,13 @@ std::optional<ScenarioResult> runPrintButtonSettings (GuiHost& host, ScenarioCon
 {
     if (auto early = beginTakeCase (host, ctx)) return early;
     keepStage (host, ctx);
-    auto& track = ctx.session().track (0);
+    auto& session = ctx.session();
+    auto& track = session.track (0);
     ctx.keep (track.recordArmed);
-    ctx.session().setTrackArmed (0, false);
+    // ARM is refused on a device without the track's input.
+    ctx.keep (session.deviceCaptureChannels);
+    session.deviceCaptureChannels.store (1);
+    session.setTrackArmed (0, false);
     host.switchToStage (GuiHost::Stage::Recording);
 
     auto steps = std::make_shared<std::vector<Step>>();

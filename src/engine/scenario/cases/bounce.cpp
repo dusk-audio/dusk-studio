@@ -1498,6 +1498,7 @@ std::optional<ScenarioResult> armedToPrintRendersTheMix (ScenarioContext& ctx)
     ctx.cleanup ([&engine, stage = engine.getStage()] { engine.setStage (stage); });
     ctx.cleanup ([&strip, was = StripSettings (strip)] { was.putOn (strip); });
     ctx.keep (track.printEffects);
+    ctx.keep (session.deviceCaptureChannels);
     const auto source = ctx.tempDir() / "printed-source.wav";
     if (! writeMono (source, sine (1000.0f, kLevel, kLength)))
         return ScenarioResult::fail ("could not write the printed take");
@@ -1517,18 +1518,27 @@ std::optional<ScenarioResult> armedToPrintRendersTheMix (ScenarioContext& ctx)
     strip.lmGainDb.store (9.0f);
     strip.eqEnabled.store (true);
 
+    // Session refuses to arm a track past the capture width, and the engine
+    // disarms one when a render hands the device back. The default device may
+    // have no input at all.
+    const auto arm = [&engine, &session] (bool on)
+    {
+        session.deviceCaptureChannels.store (1);
+        session.setTrackArmed (0, on);
+        engine.settleStripSettings();
+    };
+
     auto disarmed = std::make_shared<Rendered>();
     auto next = std::make_shared<std::function<void (int)>>();
     std::weak_ptr<std::function<void (int)>> weakNext = next;
-    *next = [&ctx, &engine, &session, &track, &strip, disarmed, weakNext] (int pass)
+    *next = [&ctx, &engine, &session, &track, &strip, disarmed, weakNext, arm] (int pass)
     {
         if (pass == 6) { ctx.complete (ctx.verdict()); return; }
         const int kind = pass / 2;
         const bool armed = pass % 2 != 0;
         const auto label = std::string (kind == 0 ? "mix" : kind == 1 ? "stem" : "freeze")
                          + (armed ? ", armed" : ", disarmed");
-        session.setTrackArmed (0, armed);
-        engine.settleStripSettings();
+        arm (armed);
         ctx.expect (strip.phaseInvert.load() == armed, label + ": the channel has the wrong settings before the render");
         const auto out = ctx.sessionDir() / ("armed-render-" + std::to_string (pass) + ".wav");
         auto output = out;
@@ -1549,11 +1559,11 @@ std::optional<ScenarioResult> armedToPrintRendersTheMix (ScenarioContext& ctx)
         if (! ctx.expect (started, label + ": the render did not start")) { ctx.complete (ctx.verdict()); return; }
         auto self = weakNext.lock();
         ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
-            kRenderTimeoutMs, [&ctx, &engine, &track, &strip, disarmed, run, self, output, armed, label, pass]
+            kRenderTimeoutMs, [&ctx, &track, &strip, disarmed, run, self, output, armed, label, pass, arm]
             {
                 ctx.expect (run->ok, label + ": the render failed: " + run->error);
                 ctx.expect (! track.recordingSettingsOnStrip, label + ": the render ran on the recording settings");
-                engine.settleStripSettings();
+                arm (armed);
                 ctx.expect (strip.phaseInvert.load() == armed, label + ": the channel did not get its settings back");
                 const auto audio = readBack (output);
                 if (ctx.expect (audio.has_value(), label + ": the file is missing"))
