@@ -1340,7 +1340,7 @@ Click **IN** to monitor the live input through the channel strip. When the IN li
 
 **IN** adds your input to what the track plays. On a track that already holds a take you hear the take and yourself together, in playback and before and after a punch. With **IN** off nothing of the input is heard, and the track still plays its take wherever the recording captures nothing.
 
-A MIDI track that holds regions of its own plays them the same way. While it records with **IN** off, its instrument plays those regions alone and does not hear your keys; the recording and the track's **MIDI out** port still get them. Turn **IN** on to hear yourself.
+A MIDI track that holds regions of its own plays them the same way. While it records with **IN** off, its instrument plays those regions alone and does not hear your keys; the recording and the track's **MIDI out** port still get them. Turn **IN** on to hear yourself. With **MIDI Merge** on you hear your keys while you record, whatever **IN** is set to (see *MIDI Merge*).
 
 ## Print mode
 
@@ -1392,7 +1392,7 @@ You can also right-click the ruler to set the punch in and out points separately
 
 When the new take begins, a 64-sample raised-cosine fade-in shapes its edge against the existing material. When the new take ends, a 64-sample fade-out shapes the other edge. The result is a click-free splice.
 
-While you record, the old take fades out over 64 samples from the punch-in and back in over 64 samples from the punch-out. Between them it is silent, and you hear your input alone with **IN** on, or nothing with it off. The old take never gets into the new one: with **PRINT** on it plays past the insert, gate, EQ and compressor, which work on your input alone. On a MIDI track the notes of the old regions end at the punch-in, and a note they still hold at the punch-out sounds again there. An edit you make to the track while it records is heard wherever the old take plays.
+While you record, the old take fades out over 64 samples from the punch-in and back in over 64 samples from the punch-out. Between them it is silent, and you hear your input alone with **IN** on, or nothing with it off. The old take never gets into the new one: with **PRINT** on it plays past the insert, gate, EQ and compressor, which work on your input alone. On a MIDI track the notes of the old regions end at the punch-in, and a note they still hold at the punch-out sounds again there; with **MIDI Merge** on they play on through the punch instead. An edit you make to the track while it records is heard wherever the old take plays.
 
 ## Loop recording
 
