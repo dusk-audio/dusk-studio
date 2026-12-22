@@ -1264,6 +1264,9 @@ private:
     std::uint64_t pickupGeneration = 0;
     std::array<std::uint8_t, kMaxPickupBindings> pickupLatched {};
     std::array<float,       kMaxPickupBindings> pickupPrevIn {};
+    // Which bindings with a source bank have their button down, keyed the same
+    // way. A press counts in each bank on its own, a release in all of them.
+    std::array<std::uint8_t, kMaxPickupBindings> bankedButtonDown {};
 
     // Master-stage PDC for aux-lane plugin latency. A latent send effect
     // (linear-phase EQ, lookahead comp on a return) delays only the WET

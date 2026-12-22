@@ -6747,6 +6747,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         pickupSnapshotKey = bindings;
         pickupLatched.fill (0);
         pickupPrevIn.fill (-1.0f);
+        bankedButtonDown.fill (0);
         for (auto& banks : controllerBanks) banks.fill (-1);
         hasControllerBindings = hasBindings && std::any_of (bindings->begin(), bindings->end(),
             [] (const MidiBinding& b) { return b.controller.has_value(); });
@@ -6767,18 +6768,20 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                 const int size = v.getRawDataSize();
                 MidiBindingTrigger tg = MidiBindingTrigger::CC;
                 int dn = 0, val = 0;
-                bool rising = false, noteRelease = false;
+                bool noteRelease = false;
                 if (raw == nullptr || size < 1) continue;
                 const auto type = (std::uint8_t) (raw[0] & 0xF0);
                 const int ch = type != 0xF0 ? (int) (raw[0] & 0x0F) + 1 : 0;
+                bool rising = type == 0xB0 && size >= 3 && edges.controller (ch, raw[1], raw[2]);
                 std::size_t controllerRow = 0;
                 if (hasControllerBindings)
                 {
                     bool reserved = false;
                     if (type == 0xB0 && size >= 3)
                     {
-                        for (const auto& b : *bindings)
+                        for (std::size_t row = 0; row < bindings->size(); ++row)
                         {
+                            const auto& b = (*bindings)[row];
                             if (! b.controller) continue;
                             const auto& cc = *b.controller;
                             if (! cc.input.empty() && cc.input != port) continue;
@@ -6790,9 +6793,8 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                             }
                             if (b.channel != ch || b.dataNumber != raw[1]) continue;
                             reserved = true;
-                            if (! cc.selected (banks)) continue;
-                            controllerRow = static_cast<std::size_t> (&b - bindings->data()) + 1;
-                            break;
+                            if (raw[2] < 64 && row < bankedButtonDown.size()) bankedButtonDown[row] = 0;
+                            if (controllerRow == 0 && cc.selected (banks)) controllerRow = row + 1;
                         }
                     }
                     if (! reserved)
@@ -6805,7 +6807,6 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     tg = MidiBindingTrigger::CC;
                     dn = raw[1];
                     val = raw[2];
-                    rising = edges.controller (ch, dn, val);
                 }
                 else if ((type == 0x90 || type == 0x80) && size >= 3)
                 {
@@ -6848,11 +6849,15 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                 {
                     if (! sourceBinding.sourceMatches (ch, dn, tg)) continue;
                     if (! sourceBinding.isValid()) continue;
+                    const auto row = static_cast<std::size_t> (&sourceBinding - bindings->data());
+                    bool buttonDown = rising;
                     if (sourceBinding.controller)
                     {
                         const auto& cc = *sourceBinding.controller;
                         if ((! cc.input.empty() && cc.input != port) || ! cc.selected (banks))
                             continue;
+                        if (cc.bankChannel != 0 && row < bankedButtonDown.size())
+                            buttonDown = val >= 64 && std::exchange (bankedButtonDown[row], std::uint8_t { 1 }) == 0;
                     }
 
                     // Resolve bank-relative targets up front so the switch
@@ -6965,7 +6970,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                         frac = sourceBinding.controller ? sourceBinding.controller->map (val)
                                                         : (float) val / 127.0f;
                         pressed = (b.buttonMode == MidiButtonMode::Toggle)
-                                      ? true : rising;
+                                      ? true : buttonDown;
                     }
 
                     // Soft takeover (pickup): an absolute controller snaps the
@@ -6978,8 +6983,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     if (midiSoftTakeover.load (std::memory_order_relaxed)
                         && b.trigger != MidiBindingTrigger::MmcCommand)
                     {
-                        const auto idx = (size_t) (&sourceBinding - bindings->data());
-                        if (idx < pickupLatched.size() && ! pickupLatched[idx])
+                        if (row < pickupLatched.size() && ! pickupLatched[row])
                         {
                             float cur = currentFracForTarget (session, b);
                             if (cur >= 0.0f)   // continuous, readable target
@@ -6993,17 +6997,17 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                                     cur = std::clamp (cur, limits.first->second, limits.second->second);
                                 }
                                 constexpr float kPickupEps = 2.0f / 127.0f;
-                                const float prev = pickupPrevIn[idx];
+                                const float prev = pickupPrevIn[row];
                                 const bool atCurrent = std::abs (frac - cur) <= kPickupEps;
                                 const bool crossed   = prev >= 0.0f
                                                       && (prev - cur) * (frac - cur) <= 0.0f;
                                 if (atCurrent || crossed)
                                 {
-                                    pickupLatched[idx] = 1;
+                                    pickupLatched[row] = 1;
                                 }
                                 else
                                 {
-                                    pickupPrevIn[idx] = frac;
+                                    pickupPrevIn[row] = frac;
                                     continue;   // dormant until pickup
                                 }
                             }

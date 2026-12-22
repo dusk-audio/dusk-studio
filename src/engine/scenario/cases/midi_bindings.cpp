@@ -779,6 +779,66 @@ ScenarioResult runControllerPreset (ScenarioContext& ctx)
     return ctx.verdict();
 }
 
+// Buttons a controller sends in more than one bank: a press counts in each bank
+// on its own, and a button let go anywhere is up everywhere.
+ScenarioResult runBankedButtons (ScenarioContext& ctx)
+{
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    auto& first = session.track (3).strip.mute;
+    auto& second = session.track (4).strip.mute;
+    ctx.keep (first); ctx.keep (second);
+    restoreBindings (ctx);
+    const bool hardware = engine.setHardwareMidiInputsEnabledForScenario (false);
+    ctx.cleanup ([&engine, hardware] { engine.setHardwareMidiInputsEnabledForScenario (hardware); });
+    const auto button = [&engine] (int bank, int track, MidiButtonMode mode)
+    {
+        auto b = ccBinding (40, MidiBindingTarget::TrackMute, track);
+        b.channel = 1;
+        b.buttonMode = mode;
+        b.controller = MidiControllerSource { engine.getMidiInputDevices().at (kInput).identifier, 15, bank, {} };
+        return b;
+    };
+    const auto select = [&ctx] (int bank) { ctx.pumpWithMidi (kInput, cc (15, 0, bank)); };
+    const auto send = [&ctx] (int value) { ctx.pumpWithMidi (kInput, cc (1, 40, value)); };
+    const auto expect = [&] (bool one, bool two, const std::string& when)
+    {
+        ctx.expect (first.load() == one && second.load() == two,
+                    when + ": track 4 is " + (first.load() ? "muted" : "not muted") + " and track 5 "
+                        + (second.load() ? "muted" : "not muted"));
+    };
+    const auto start = [&] (std::vector<MidiBinding> rows)
+    {
+        first.store (false);
+        second.store (false);
+        publish (session, std::move (rows));
+        send (0);
+    };
+
+    start ({ button (0, 3, MidiButtonMode::Press) });
+    select (0); send (127);
+    expect (true, false, "a press in bank A");
+    select (2); send (0); select (0); send (127);
+    expect (false, false, "a press after a release in a bank that maps nothing");
+    select (2); send (127); send (0); select (0);
+    expect (false, false, "a press in a bank that maps nothing");
+    send (127); send (127);
+    expect (true, false, "a press sent twice");
+
+    start ({ button (0, 3, MidiButtonMode::Press), button (1, 4, MidiButtonMode::Press) });
+    select (0); send (127); select (1); send (127);
+    expect (true, true, "the first press in each of two banks");
+    select (0); send (127);
+    expect (true, true, "bank A's button sent again while it is still down");
+    send (0); send (127); select (1); send (127);
+    expect (false, false, "a second press in each bank");
+
+    start ({ button (0, 3, MidiButtonMode::Toggle), button (1, 4, MidiButtonMode::Toggle) });
+    select (0); send (127); send (0); send (127); select (1); send (0);
+    expect (true, true, "latching buttons, which count every message");
+    return ctx.verdict();
+}
+
 ScenarioResult runLearn (ScenarioContext& ctx)
 {
     auto& session = ctx.session();
@@ -938,6 +998,11 @@ const ScenarioRegistrar buttons { Scenario {
 const ScenarioRegistrar controllerPreset { Scenario {
     "midi.controller_preset_and_timecode", { "midi", "bindings" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) -> std::optional<ScenarioResult> { return runControllerPreset (ctx); }
+} };
+
+const ScenarioRegistrar bankedButtons { Scenario {
+    "midi.banked_buttons_press_in_each_bank", { "midi", "bindings" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return runBankedButtons (ctx); }
 } };
 
 const ScenarioRegistrar banked { Scenario {

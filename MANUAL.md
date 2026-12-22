@@ -2454,7 +2454,7 @@ At the bottom:
 
 ## Controllers with MIDI banks
 
-A controller can send Bank Select (CC 0) before a knob or fader value. A version 3 bindings preset can assign the same channel and CC to a different target in each bank. These banks belong to the sending MIDI port and are independent of the console page. A banked control waits for its first Bank Select after a preset change or reconnection. Mapped controller messages stay out of the recorded MIDI. Notes, timecode and unrelated controls still pass through.
+A controller can send Bank Select (CC 0) before a knob or fader value. A version 3 bindings preset can assign the same channel and CC to a different target in each bank. These banks belong to the sending MIDI port and are independent of the console page. A banked control waits for its first Bank Select after a preset change or reconnection. Mapped controller messages stay out of the recorded MIDI. Notes, timecode and unrelated controls still pass through. A button mapped in two banks is pressed in each of them on its own, and letting it go releases it in every bank.
 
 For a TASCAM DP-24, connect MIDI OUT to the interface's MIDI IN and enable control change transmission. Leave both MCU ports at **(none)** for the DP-24. Keep the interface as **MIDI Sync Source** if it also carries timecode.
 
