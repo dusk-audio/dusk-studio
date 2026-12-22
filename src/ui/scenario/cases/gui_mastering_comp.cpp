@@ -8,7 +8,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -22,7 +21,6 @@ namespace duskstudio::scenario::gui
 namespace
 {
 constexpr const char* kPanel = "mastering-comp";
-constexpr const char* kNoReadBack = "reads the editor window back through the X server";
 // GuiHost's pointer modifier bits: Cmd on macOS, Ctrl elsewhere.
 constexpr int kCommand = 2;
 
@@ -33,16 +31,6 @@ void keepComp (ScenarioContext& ctx, CompParams& comp)
 }
 
 std::string symbolOf (CompParamId id) { return compParamSpec (id).symbol; }
-
-bool panelReadable (GuiHost& host)
-{
-   #if defined (__linux__)
-    return ! host.nativeWaylandWindow();
-   #else
-    (void) host;
-    return false;
-   #endif
-}
 
 bool same (float a, float b) { return ! (a < b) && ! (b < a); }
 
@@ -587,25 +575,11 @@ const ScenarioRegistrar masteringCompMeters { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringCompMeters (host, ctx); }
 } };
 
-// Pure black in a PPM the panel's window was read back into; -1 when it does not read.
-int blackPixels (const std::filesystem::path& ppm)
+int blackPixels (const Capture& capture)
 {
-    std::FILE* in = std::fopen (ppm.u8string().c_str(), "rb");
-    if (in == nullptr) return -1;
-    int width = 0, height = 0, maxValue = 0;
-    int black = -1;
-    if (std::fscanf (in, "P6 %d %d %d", &width, &height, &maxValue) == 3 && std::fgetc (in) != EOF
-        && width > 0 && height > 0 && maxValue == 255)
-    {
-        std::vector<unsigned char> rgb ((std::size_t) width * (std::size_t) height * 3);
-        if (std::fread (rgb.data(), 1, rgb.size(), in) == rgb.size())
-        {
-            black = 0;
-            for (std::size_t i = 0; i < rgb.size(); i += 3)
-                black += rgb[i] == 0 && rgb[i + 1] == 0 && rgb[i + 2] == 0 ? 1 : 0;
-        }
-    }
-    std::fclose (in);
+    int black = 0;
+    for (std::size_t i = 0; i < capture.rgb.size(); i += 3)
+        black += capture.rgb[i] == 0 && capture.rgb[i + 1] == 0 && capture.rgb[i + 2] == 0 ? 1 : 0;
     return black;
 }
 
@@ -638,7 +612,8 @@ std::optional<ScenarioResult> runMasteringCompPanelPainted (GuiHost& host, Scena
         const auto ppm = ctx.tempDir() / "mastering-comp.ppm";
         if (ctx.expect (host.capturePanel (kPanel, ppm), "the multiband panel could not be read back"))
         {
-            const int black = blackPixels (ppm);
+            const auto capture = readCapture (ppm);
+            const int black = capture ? blackPixels (*capture) : -1;
             ctx.expect (black == 0, "the multiband column left " + std::to_string (black) + " pixels unpainted");
         }
         ctx.complete (ctx.verdict());

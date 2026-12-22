@@ -348,6 +348,61 @@ StripHandle* readyStrip (GuiHost& host, ScenarioContext& ctx)
     return strip;
 }
 
+bool panelReadable (GuiHost& host)
+{
+   #if defined (__linux__)
+    return ! host.nativeWaylandWindow();
+   #else
+    (void) host;
+    return false;
+   #endif
+}
+
+const unsigned char* Capture::pixel (int x, int y) const
+{
+    if (x < 0 || y < 0 || x >= width || y >= height) return nullptr;
+    return &rgb[(static_cast<std::size_t> (y) * static_cast<std::size_t> (width) + static_cast<std::size_t> (x)) * 3u];
+}
+
+double Capture::meanLuma (int x, int y, int w, int h) const
+{
+    double sum = 0.0;
+    int count = 0;
+    for (int row = y; row < y + h; ++row)
+        for (int column = x; column < x + w; ++column)
+            if (const auto* at = pixel (column, row))
+            {
+                sum += 0.299 * at[0] + 0.587 * at[1] + 0.114 * at[2];
+                ++count;
+            }
+    return count > 0 ? sum / count : -1.0;
+}
+
+std::optional<Capture> readCapture (const std::filesystem::path& ppm)
+{
+    std::ifstream in (ppm, std::ios::binary);
+    std::string magic;
+    Capture capture;
+    int maxValue = 0;
+    in >> magic >> capture.width >> capture.height >> maxValue;
+    if (! in || magic != "P6" || capture.width <= 0 || capture.height <= 0 || maxValue != 255) return std::nullopt;
+    in.get();
+    capture.rgb.resize (static_cast<std::size_t> (capture.width) * static_cast<std::size_t> (capture.height) * 3u);
+    if (! in.read (reinterpret_cast<char*> (capture.rgb.data()), static_cast<std::streamsize> (capture.rgb.size())))
+        return std::nullopt;
+    return capture;
+}
+
+void keepCapture (const std::filesystem::path& ppm)
+{
+    const auto* destination = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR");
+    if (destination == nullptr || *destination == '\0') return;
+    const auto directory = std::filesystem::u8path (destination);
+    std::error_code error;
+    std::filesystem::create_directories (directory, error);
+    std::filesystem::copy_file (ppm, directory / ppm.filename(), std::filesystem::copy_options::overwrite_existing, error);
+}
+
 void expectNamesReadable (GuiHost& host, ScenarioContext& ctx, const std::string& panel,
                           int characters, const std::string& capture)
 {

@@ -145,6 +145,25 @@ StripHandle* readyStrip (GuiHost& host, ScenarioContext& ctx);
 void expectNamesReadable (GuiHost& host, ScenarioContext& ctx, const std::string& panel,
                           int characters, const std::string& capture);
 
+// Only an X11 window can be read back.
+constexpr const char* kNoReadBack = "reads the window back through the X server";
+bool panelReadable (GuiHost& host);
+
+// A window GuiHost::capturePanel wrote out, as the display showed it.
+struct Capture
+{
+    int width = 0, height = 0;
+    std::vector<unsigned char> rgb;
+
+    const unsigned char* pixel (int x, int y) const;
+    // The mean brightness inside a rectangle, 0 to 255; -1 when none of it is in the window.
+    double meanLuma (int x, int y, int w, int h) const;
+};
+std::optional<Capture> readCapture (const std::filesystem::path& ppm);
+
+// With DUSKSTUDIO_SCENARIO_CAPTURE_DIR set a capture is also kept there, for a reviewer.
+void keepCapture (const std::filesystem::path& ppm);
+
 enum class Format { Clap, Lv2, Vst3 };
 
 constexpr std::int64_t kTakeCaseLength = 96000;

@@ -841,56 +841,23 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
 
     const auto verifyTheme = [&host, &ctx, captureDir] (const char* panel, const char* file, bool light = true)
     {
-       #if defined (__linux__)
-        if (host.nativeWaylandWindow()) return;
+        if (! panelReadable (host)) return;
         const auto path = captureDir / file;
         if (! ctx.expect (host.capturePanel (panel, path), std::string ("could not capture ") + panel))
             return;
-        std::ifstream in (path, std::ios::binary);
-        std::string magic;
-        int width = 0, height = 0, maxValue = 0;
-        in >> magic >> width >> height >> maxValue;
-        in.get();
-        if (! ctx.expect (in && magic == "P6" && width > 0 && height > 0 && maxValue == 255,
-                          std::string ("invalid PPM captured for ") + panel))
+        const auto capture = readCapture (path);
+        if (! ctx.expect (capture.has_value(), std::string ("the capture of ") + panel + " does not read"))
             return;
-        std::vector<unsigned char> rgb (static_cast<std::size_t> (width) * static_cast<std::size_t> (height) * 3u);
-        in.read (reinterpret_cast<char*> (rgb.data()), static_cast<std::streamsize> (rgb.size()));
-        if (! ctx.expect (in.gcount() == static_cast<std::streamsize> (rgb.size()),
-                          std::string ("truncated PPM captured for ") + panel))
-            return;
-        double sum = 0.0;
-        const std::size_t pixels = static_cast<std::size_t> (width) * static_cast<std::size_t> (height);
-        for (std::size_t i = 0; i < pixels; ++i)
-            sum += (0.299 * rgb[i * 3u] + 0.587 * rgb[i * 3u + 1u] + 0.114 * rgb[i * 3u + 2u]);
-        const double meanLuma = sum / static_cast<double> (pixels);
+        const double meanLuma = capture->meanLuma (0, 0, capture->width, capture->height);
         ctx.note (std::string (file) + " mean luma = " + std::to_string (static_cast<int> (std::lround (meanLuma))));
         ctx.expect (light ? meanLuma > 140.0 : meanLuma < 100.0,
                     std::string (file) + " rendered the wrong theme (mean luma " + std::to_string (meanLuma) + ")");
-       #else
-        (void) light;
-        (void) host;
-        (void) ctx;
-        (void) captureDir;
-        (void) panel;
-        (void) file;
-       #endif
     };
 
     const auto captureOptional = [&host, &ctx, keepCaptures, captureDir] (const char* panel, const char* file)
     {
-       #if defined (__linux__)
-        if (host.nativeWaylandWindow()) return;
-        if (keepCaptures)
+        if (keepCaptures && panelReadable (host))
             ctx.expect (host.capturePanel (panel, captureDir / file), std::string ("could not capture ") + panel);
-       #else
-        (void) host;
-        (void) ctx;
-        (void) keepCaptures;
-        (void) captureDir;
-        (void) panel;
-        (void) file;
-       #endif
     };
 
     auto steps = std::make_shared<std::vector<Step>>();

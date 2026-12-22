@@ -14,7 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -29,7 +28,6 @@ namespace duskstudio::scenario::gui
 {
 namespace
 {
-constexpr const char* kNoReadBack = "reads the editor window back through the X server";
 // The most of a module's panel one flat rectangle of a single colour may cover.
 constexpr double kFlatCeiling = 0.40;
 
@@ -304,37 +302,6 @@ const ScenarioRegistrar limiterClipReset { Scenario {
     {}, {}, 60000, runLimiterClipReset
 } };
 
-struct Pixels
-{
-    int width = 0, height = 0;
-    std::vector<unsigned char> rgb;
-};
-
-std::optional<Pixels> readPpm (const std::filesystem::path& ppm)
-{
-    std::ifstream in (ppm, std::ios::binary);
-    std::string magic;
-    Pixels pixels;
-    int maxValue = 0;
-    in >> magic >> pixels.width >> pixels.height >> maxValue;
-    if (! in || magic != "P6" || pixels.width <= 0 || pixels.height <= 0 || maxValue != 255) return std::nullopt;
-    in.get();
-    pixels.rgb.resize ((std::size_t) pixels.width * (std::size_t) pixels.height * 3u);
-    if (! in.read (reinterpret_cast<char*> (pixels.rgb.data()), (std::streamsize) pixels.rgb.size()))
-        return std::nullopt;
-    return pixels;
-}
-
-bool panelReadable (GuiHost& host)
-{
-   #if defined (__linux__)
-    return ! host.nativeWaylandWindow();
-   #else
-    (void) host;
-    return false;
-   #endif
-}
-
 // Each of the four module panels read back as the display shows it, in a 1424 x
 // 1120 window and in the smallest one: no flat rectangle of one colour covers more
 // than kFlatCeiling of a panel. A module whose controls went missing, or sit behind
@@ -365,7 +332,7 @@ std::optional<ScenarioResult> runMasteringPanelsFilled (GuiHost& host, ScenarioC
         if (! ctx.expect (host.capturePanel (panel, ppm), "could not read the " + panel + " panel back in "
                                                               + layout.name))
             return;
-        const auto image = readPpm (ppm);
+        const auto image = readCapture (ppm);
         if (! ctx.expect (image.has_value(), "the " + panel + " capture in " + layout.name + " does not read"))
             return;
         const auto flat = pixels::largestUniformRect (image->rgb.data(), image->width, image->height);
@@ -529,7 +496,7 @@ void pushDropdownSteps (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& 
             if (ctx.expect (host.capturePanel (dropdown.owner, ppm), dropdown.owner + " could not be read back with "
                                                                      + dropdown.name + " open in " + where))
             {
-                const auto image = readPpm (ppm);
+                const auto image = readCapture (ppm);
                 if (ctx.expect (image.has_value(), "the " + dropdown.owner + " capture does not read"))
                 {
                     const double share = pixels::largestUniformShare (image->rgb.data(), image->width, image->height);

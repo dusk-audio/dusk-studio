@@ -29,8 +29,6 @@ namespace
 using Kind = GuiHost::StripKind;
 using Pixels = GuiHost::FacePixels;
 
-constexpr const char* kNoReadBack = "reads the editor window back through the X server";
-
 // Multi-Comp 2's layout, multicompp::ui_detail in the donor's
 // plugins/multi-comp/daf-plugin/MultiCompUI.cpp: design pixels on its 1120 x
 // 380 canvas, whose 44 px header a host that frames the editor itself
@@ -179,16 +177,6 @@ void expectOnly (ScenarioContext& ctx, CompStage kind, const CompParams& comp, c
                             + " to " + std::to_string (comp.get (id)));
 }
 
-bool faceReadable (GuiHost& host)
-{
-   #if defined (__linux__)
-    return ! host.nativeWaylandWindow();
-   #else
-    (void) host;
-    return false;
-   #endif
-}
-
 // The reads and the pointer of one compressor editor.
 struct Editor
 {
@@ -217,6 +205,15 @@ struct Editor
         return ctx.expect (sent, "the pointer did not reach the " + name + " editor");
     }
 };
+
+// Holds the next step until the area looks different from the last read. A loaded
+// machine can take longer to draw a change than any fixed delay.
+void waitRedrawn (std::vector<Step>& steps, std::shared_ptr<Editor> editor, std::shared_ptr<Pixels> before,
+                  const Area& area, const std::string& what)
+{
+    steps.push_back ({ 0, [] {}, [editor, before, area] { return changedIn (*before, editor->read(), area)[0] > 0; },
+                       what + " never redrew " + area.name + " on the face", {}, 5000 });
+}
 
 // A press and release at one point of the face, a step apart, as a click.
 void click (std::vector<Step>& steps, std::shared_ptr<Editor> editor, std::shared_ptr<Pixels> size,
@@ -253,7 +250,7 @@ std::optional<ScenarioResult> runCompEditorStripFace (GuiHost& host, ScenarioCon
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! faceReadable (host)) return ScenarioResult::skip (kNoReadBack);
+    if (! panelReadable (host)) return ScenarioResult::skip (kNoReadBack);
     auto& engine = ctx.engine();
     auto& track = ctx.session().track (kStripIndex);
     if (! engine.getTransport().isStopped() || ! host.modalStackEmpty())
@@ -301,6 +298,7 @@ std::optional<ScenarioResult> runCompEditorStripFace (GuiHost& host, ScenarioCon
         *before = editor->read();
         comp.set (CompParamId::VcaThreshold, -5.0f);
     } });
+    waitRedrawn (*steps, editor, before, threshold, "THRESHOLD set in the session");
     steps->push_back ({ 300, [editor, before, &ctx, &track, threshold, compression, output]
     {
         const auto after = editor->read();
@@ -308,6 +306,7 @@ std::optional<ScenarioResult> runCompEditorStripFace (GuiHost& host, ScenarioCon
         *before = after;
         track.strip.compEnabled.store (true);
     } });
+    waitRedrawn (*steps, editor, before, bypass, "the status light switching the compressor in");
     steps->push_back ({ 300, [editor, before, &ctx, &track, bypass, tabs, compression]
     {
         const auto after = editor->read();
@@ -316,6 +315,7 @@ std::optional<ScenarioResult> runCompEditorStripFace (GuiHost& host, ScenarioCon
         track.strip.compEnabled.store (false);
         track.strip.compMode.store (1);
     } });
+    waitRedrawn (*steps, editor, before, faceArea, "the FET mode set in the session");
     steps->push_back ({ 300, [editor, before, &ctx, faceArea]
     {
         const auto after = editor->read();
@@ -387,7 +387,7 @@ std::optional<ScenarioResult> runCompEditorBusFace (GuiHost& host, ScenarioConte
     return ScenarioResult::skip ("requires the native UI");
    #else
     static constexpr int kBus = 0;
-    if (! faceReadable (host)) return ScenarioResult::skip (kNoReadBack);
+    if (! panelReadable (host)) return ScenarioResult::skip (kNoReadBack);
     auto& engine = ctx.engine();
     if (! engine.getTransport().isStopped() || ! host.modalStackEmpty())
         return ScenarioResult::skip ("requires stopped transport and no modal");
@@ -424,6 +424,7 @@ std::optional<ScenarioResult> runCompEditorBusFace (GuiHost& host, ScenarioConte
         *before = editor->read();
         comp.set (CompParamId::BusMakeup, 12.0f);
     } });
+    waitRedrawn (*steps, editor, before, makeup, "MAKE-UP set in the session");
     steps->push_back ({ 300, [editor, before, &ctx, &bus, makeup, ratio, mix]
     {
         const auto after = editor->read();
@@ -431,6 +432,7 @@ std::optional<ScenarioResult> runCompEditorBusFace (GuiHost& host, ScenarioConte
         *before = after;
         bus.compEnabled.store (true);
     } });
+    waitRedrawn (*steps, editor, before, bypass, "the status light switching the compressor in");
     steps->push_back ({ 300, [editor, before, &ctx, &bus, &comp, values, bypass, ratio, mix]
     {
         const auto after = editor->read();
@@ -542,7 +544,7 @@ std::optional<ScenarioResult> runCompEditorSidechainButton (GuiHost& host, Scena
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! faceReadable (host)) return ScenarioResult::skip (kNoReadBack);
+    if (! panelReadable (host)) return ScenarioResult::skip (kNoReadBack);
     static constexpr int kSource = Session::kNumTracks - 1;
     if (auto early = beginSidechainButtonCase (host, ctx, kSource)) return early;
     auto& session = ctx.session();
@@ -673,7 +675,7 @@ std::optional<ScenarioResult> runCompEditorSidechainSessionSwitch (GuiHost& host
     (void) ctx;
     return ScenarioResult::skip ("requires the native UI");
    #else
-    if (! faceReadable (host)) return ScenarioResult::skip (kNoReadBack);
+    if (! panelReadable (host)) return ScenarioResult::skip (kNoReadBack);
     static constexpr int kSource = kStripIndex + 1;
     auto& session = ctx.session();
     const auto originalDir = currentSessionDirectory (session);
