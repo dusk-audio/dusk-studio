@@ -3187,6 +3187,34 @@ Two variants:
 - **Buttons**: OK.
 - **Action**: Reinstall the plugin or pick a different one. Check the session log for the underlying error.
 
+### Couldn't load [plug-in]
+
+- **When**: What you picked for a channel insert or an aux slot could not be loaded. The title says what it was: "Couldn't load CLAP plugin", "Couldn't load LV2 plugin", "Couldn't load VST3 plugin", "Couldn't load Audio Unit", "Couldn't load built-in unit" or "Couldn't load soundfont".
+- **Text**: "[name]: [reason]", or the reason alone for a soundfont.
+- **Buttons**: OK.
+- **Action**: Fix what the reason names, or pick something else. The insert is empty now, whatever it held before; only a soundfont that fails leaves the instrument you had playing.
+
+### Bank load failed
+
+- **When**: The soundfont you opened is a `.bank.xml` that lists no program Dusk Studio can load.
+- **Text**: "Bank manifest had no programs."
+- **Buttons**: OK.
+- **Action**: Open one of the pack's `.sfz` files instead.
+
+### Couldn't relink soundfont
+
+- **When**: **Relink this slot** in the **SFZ Manager** could not bring an offline slot back with the pack and program you selected.
+- **Text**: The reason, or "Select an installed version of the same pack for an offline slot. Its saved instrument state must be readable."
+- **Buttons**: OK.
+- **Action**: The slot stays offline and keeps its reference. Select an installed version of the same source and pack, as *Instrument library* describes, and press **Relink this slot** again.
+
+### Couldn't open [format] editor
+
+- **When**: A CLAP, LV2, VST3 or Audio Unit plug-in did not put its editor in Dusk Studio's window.
+- **Text**: "[plug-in] [[format]]: [reason]"
+- **Buttons**: OK.
+- **Action**: The plug-in keeps processing; only its editor is unavailable. Another format of the same plug-in may open one.
+
 ### Plug-in editor needs Xwayland
 
 - **When**: In experimental native Wayland mode (see System requirements), you open an X11 plug-in editor from a channel insert or an aux lane slot and no Xwayland display is reachable. No editor opens.

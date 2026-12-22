@@ -28,7 +28,6 @@
   #include "multisample/SoundfontFile.h"
 #endif
 #include "Alerts.h"
-#include "DuskAlerts.h"
 #include "FileBrowser.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/PluginSlot.h"
@@ -58,7 +57,6 @@ constexpr const char* kPeerBoundStandardVst3EditorTag =
 template <typename Editor, typename Instance>
 bool attachNativePluginEditor (Editor& editor,
                                Instance& instance,
-                               juce::Component& alertParent,
                                hosting::NativeEditorFormat format,
                                const std::string& pluginName)
 {
@@ -71,12 +69,7 @@ bool attachNativePluginEditor (Editor& editor,
             std::fputs (line.c_str(), stderr);
             std::fputc ('\n', stderr);
         },
-        [&alertParent] (const std::string& title, const std::string& message)
-        {
-            showDuskAlert (alertParent,
-                           juce::String::fromUTF8 (title.c_str()),
-                           juce::String::fromUTF8 (message.c_str()));
-        });
+        [] (const std::string& title, const std::string& message) { alerts::info (title, message); });
 }
 
 } // namespace
@@ -976,17 +969,15 @@ void ChannelStripComponent::openPluginEditor()
             self->closePluginEditor();
     };
 
-    auto requireForeignDisplay = [parent]
+    auto requireForeignDisplay = []
     {
        #if JUCE_LINUX
         if (! platform::hasUsableX11Display())
         {
-            showDuskAlert (*parent, "Plug-in editor needs Xwayland",
-                           "Enable Xwayland to open this plug-in's editor. Audio processing can continue without it.");
+            alerts::info ("Plug-in editor needs Xwayland",
+                          "Enable Xwayland to open this plug-in's editor. Audio processing can continue without it.");
             return false;
         }
-       #else
-        (void) parent;
        #endif
         return true;
     };
@@ -1004,7 +995,7 @@ void ChannelStripComponent::openPluginEditor()
         {
             clapEditor = std::make_unique<ClapPluginEditorComponent>();
             if (! attachNativePluginEditor (
-                    *clapEditor, *inst, *this, hosting::NativeEditorFormat::Clap,
+                    *clapEditor, *inst, hosting::NativeEditorFormat::Clap,
                     hosting::nativePluginName (slot.getPath(), slot.getPluginId())))
             {
                 clapEditor.reset();
@@ -1028,7 +1019,7 @@ void ChannelStripComponent::openPluginEditor()
         {
             lv2Editor = std::make_unique<Lv2PluginEditorComponent>();
             if (! attachNativePluginEditor (
-                    *lv2Editor, *inst, *this, hosting::NativeEditorFormat::Lv2,
+                    *lv2Editor, *inst, hosting::NativeEditorFormat::Lv2,
                     hosting::nativePluginName (slot.getPath(), slot.getPluginId())))
             {
                 lv2Editor.reset();
@@ -1052,7 +1043,7 @@ void ChannelStripComponent::openPluginEditor()
         {
             vst3Editor = std::make_unique<Vst3PluginEditorComponent>();
             if (! attachNativePluginEditor (
-                    *vst3Editor, *inst, *this, hosting::NativeEditorFormat::Vst3,
+                    *vst3Editor, *inst, hosting::NativeEditorFormat::Vst3,
                     hosting::nativePluginName (slot.getPath(), slot.getPluginId())))
             {
                 vst3Editor.reset();
@@ -1078,7 +1069,7 @@ void ChannelStripComponent::openPluginEditor()
             if (pluginName.empty())
                 pluginName = hosting::nativePluginName (slot.getPath(), slot.getPluginId());
             if (! attachNativePluginEditor (
-                    *auEditor, *inst, *this, hosting::NativeEditorFormat::AudioUnit,
+                    *auEditor, *inst, hosting::NativeEditorFormat::AudioUnit,
                     pluginName))
             {
                 auEditor.reset();
@@ -1536,8 +1527,8 @@ bool ChannelStripComponent::loadNativeClapForChannel (const juce::File& clapFile
     if (! ok)
     {
         std::fprintf (stderr, "[chan clap] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load CLAP plugin",
-                       clapFile.getFileNameWithoutExtension() + ":\n" + juce::String (err));
+        alerts::info ("Couldn't load CLAP plugin",
+                      clapFile.getFileNameWithoutExtension().toStdString() + ":\n" + err);
         // The runtime slot is now empty - clear the persisted native-CLAP refs so a
         // save doesn't carry a stale path/state for a slot the user sees as empty.
         track.nativeClapPath = {};
@@ -1614,8 +1605,8 @@ bool ChannelStripComponent::loadNativeLv2ForChannel (const juce::File& bundleDir
     if (! ok)
     {
         std::fprintf (stderr, "[chan lv2] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load LV2 plugin",
-                       bundleDir.getFileNameWithoutExtension() + ":\n" + juce::String (err));
+        alerts::info ("Couldn't load LV2 plugin",
+                      bundleDir.getFileNameWithoutExtension().toStdString() + ":\n" + err);
         track.nativeLv2Path = {};
         track.nativeLv2PluginId = {};
         track.nativeLv2StateBase64 = {};
@@ -1687,8 +1678,8 @@ bool ChannelStripComponent::loadNativeVst3ForChannel (const juce::File& vst3File
     if (! ok)
     {
         std::fprintf (stderr, "[chan vst3] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load VST3 plugin",
-                       vst3File.getFileNameWithoutExtension() + ":\n" + juce::String (err));
+        alerts::info ("Couldn't load VST3 plugin",
+                      vst3File.getFileNameWithoutExtension().toStdString() + ":\n" + err);
         track.nativeVst3Path = {};
         track.nativeVst3PluginId = {};
         track.nativeVst3StateBase64 = {};
@@ -1754,7 +1745,7 @@ bool ChannelStripComponent::loadNativeAuForChannel (const juce::String& componen
     if (! ok)
     {
         std::fprintf (stderr, "[chan au] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load Audio Unit", componentId + ":\n" + juce::String (err));
+        alerts::info ("Couldn't load Audio Unit", componentId.toStdString() + ":\n" + err);
         // loadNativeAu evicts every other host before it can fail, so the whole
         // insert is empty now - drop all of the slot's persisted references, not
         // just the AU pair (matches AuxLaneComponent::loadNativeAuForSlot).
@@ -1868,7 +1859,7 @@ bool ChannelStripComponent::loadBuiltinForChannel (const std::string& unitId)
     if (! ok)
     {
         std::fprintf (stderr, "[chan builtin] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load built-in unit", unitId + ":\n" + err);
+        alerts::info ("Couldn't load built-in unit", unitId + ":\n" + err);
         refreshPluginSlotButton();
         return false;
     }
@@ -1936,7 +1927,9 @@ bool ChannelStripComponent::loadNativeMultisampleForChannel (const std::filesyst
             if (self == nullptr) return;
             if (! success)
             {
-                showDuskAlert (*self, "Couldn't load soundfont", error.c_str());
+                // A newer pick that took this one's place is still loading.
+                if (! self->engine.hasPendingMultisampleLoad (self->trackIndex))
+                    alerts::info ("Couldn't load soundfont", error);
                 return;
             }
             self->dropPluginEditor (NativeEditorTeardown::Destroy);
@@ -1954,7 +1947,7 @@ bool ChannelStripComponent::loadNativeMultisampleForChannel (const std::filesyst
         });
     if (! started)
     {
-        showDuskAlert (*this, "Couldn't load soundfont", "The soundfont load could not be queued. Try again after other library work finishes.");
+        alerts::info ("Couldn't load soundfont", "The soundfont load could not be queued. Try again after other library work finishes.");
     }
     return started;
 }
@@ -2078,12 +2071,10 @@ std::unique_ptr<imgui::DuskPanelView> ChannelStripComponent::makeSfzLibraryView(
         },
         [safe, sourceOpen = sfzSourceOpenForScenario] (const std::string& url)
         {
-            if (auto* self = safe.getComponent())
-            {
-                if (sourceOpen) sourceOpen (url);
-                else if (! dusk::desktop::openHttpsUrl (url))
-                    showDuskAlert (*self, "SFZ Manager", "The source website could not be opened.");
-            }
+            if (safe.getComponent() == nullptr) return;
+            if (sourceOpen) sourceOpen (url);
+            else if (! dusk::desktop::openHttpsUrl (url))
+                alerts::info ("SFZ Manager", "The source website could not be opened.");
         },
         [safe, alive = std::weak_ptr<char> (soundfontLifetime), this]
         {
@@ -2121,7 +2112,12 @@ std::unique_ptr<imgui::DuskPanelView> ChannelStripComponent::makeSfzLibraryView(
                     {
                         if (auto* target = safe.getComponent())
                         {
-                            if (! success) { showDuskAlert (*target, "Couldn't relink soundfont", error.c_str()); return; }
+                            if (! success)
+                            {
+                                if (! target->engine.hasPendingMultisampleLoad (target->trackIndex))
+                                    alerts::info ("Couldn't relink soundfont", error);
+                                return;
+                            }
                             target->refreshPluginSlotButton();
                             target->closeSfzLibrary();
                             target->openEditorForPick();
@@ -2130,7 +2126,7 @@ std::unique_ptr<imgui::DuskPanelView> ChannelStripComponent::makeSfzLibraryView(
                     {
                         if (auto* target = safe.getComponent()) target->dropPluginEditor (NativeEditorTeardown::Destroy);
                     });
-                if (! queued) showDuskAlert (*self, "Couldn't relink soundfont",
+                if (! queued) alerts::info ("Couldn't relink soundfont",
                     "Select an installed version of the same pack for an offline slot. Its saved instrument state must be readable.");
             }
         });

@@ -11,7 +11,7 @@
 #if DUSKSTUDIO_HAS_NATIVE_AU
   #include "AuPluginEditorComponent.h"
 #endif
-#include "DuskAlerts.h"
+#include "Alerts.h"
 #include "DuskContextMenu.h"
 #include "EmbeddedModal.h"   // kPluginEditorTag
 #include "HardwareInsertModel.h"
@@ -1170,8 +1170,8 @@ void AuxLaneComponent::loadNativeClapForSlot (int slotIdx, const juce::File& cla
     if (! ok)
     {
         std::fprintf (stderr, "[aux clap] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load CLAP plugin",
-                       clapFile.getFileNameWithoutExtension() + ":\n" + err);
+        alerts::info ("Couldn't load CLAP plugin",
+                      clapFile.getFileNameWithoutExtension().toStdString() + ":\n" + err);
         // Slot is empty now - drop any persisted refs (incl. a previous plugin's state
         // blob) so a save doesn't carry a stale path/state for a slot the user sees empty.
         lane.nativeClapPath[(size_t) slotIdx].clear();
@@ -1229,8 +1229,8 @@ void AuxLaneComponent::loadNativeLv2ForSlot (int slotIdx, const juce::File& bund
     if (! ok)
     {
         std::fprintf (stderr, "[aux lv2] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load LV2 plugin",
-                       bundleDir.getFileNameWithoutExtension() + ":\n" + juce::String (err));
+        alerts::info ("Couldn't load LV2 plugin",
+                      bundleDir.getFileNameWithoutExtension().toStdString() + ":\n" + err);
         lane.nativeLv2Path[(size_t) slotIdx].clear();
         lane.nativeLv2PluginId[(size_t) slotIdx].clear();
         lane.nativeLv2StateBase64[(size_t) slotIdx].clear();
@@ -1283,8 +1283,8 @@ void AuxLaneComponent::loadNativeVst3ForSlot (int slotIdx, const juce::File& vst
     if (! ok)
     {
         std::fprintf (stderr, "[aux vst3] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load VST3 plugin",
-                       vst3File.getFileNameWithoutExtension() + ":\n" + juce::String (err));
+        alerts::info ("Couldn't load VST3 plugin",
+                      vst3File.getFileNameWithoutExtension().toStdString() + ":\n" + err);
         lane.nativeVst3Path[(size_t) slotIdx].clear();
         lane.nativeVst3PluginId[(size_t) slotIdx].clear();
         lane.nativeVst3StateBase64[(size_t) slotIdx].clear();
@@ -1331,7 +1331,7 @@ void AuxLaneComponent::loadNativeAuForSlot (int slotIdx, const juce::String& com
     if (! ok)
     {
         std::fprintf (stderr, "[aux au] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load Audio Unit", componentId + ":\n" + juce::String (err));
+        alerts::info ("Couldn't load Audio Unit", componentId.toStdString() + ":\n" + err);
         lane.pluginDescriptor[(size_t) slotIdx].reset();
         lane.pluginLegacyDescriptionXml[(size_t) slotIdx].clear();
         lane.pluginStateBase64[(size_t) slotIdx].clear();
@@ -1412,7 +1412,7 @@ void AuxLaneComponent::loadBuiltinForSlot (int slotIdx, const std::string& unitI
     if (! ok)
     {
         std::fprintf (stderr, "[aux builtin] load failed: %s\n", err.c_str());
-        showDuskAlert (*this, "Couldn't load built-in unit", unitId + ":\n" + err);
+        alerts::info ("Couldn't load built-in unit", unitId + ":\n" + err);
         refreshSlotControls (slotIdx);
         rebuildSlots();
         return;
@@ -2084,24 +2084,23 @@ void AuxLaneComponent::rebuildSlots (int requestedEditor)
                 layoutEditorForSlot (i);
             }
         };
-        auto requireForeignDisplay = [parent = getTopLevelComponent(), showForeign]
+        auto requireForeignDisplay = [showForeign]
         {
            #if JUCE_LINUX
             if (showForeign && ! platform::hasUsableX11Display())
             {
-                showDuskAlert (*parent, "Plug-in editor needs Xwayland",
-                               "Enable Xwayland to open this plug-in's editor. Audio processing can continue without it.");
+                alerts::info ("Plug-in editor needs Xwayland",
+                              "Enable Xwayland to open this plug-in's editor. Audio processing can continue without it.");
                 return false;
             }
            #else
-            (void) parent;
             (void) showForeign;
            #endif
             return true;
         };
-        [[maybe_unused]] auto reportEditorFailure = [this, showForeign] (const std::string& title, const std::string& message)
+        [[maybe_unused]] auto reportEditorFailure = [showForeign] (const std::string& title, const std::string& message)
         {
-            if (showForeign) showDuskAlert (*getTopLevelComponent(), title.c_str(), message.c_str());
+            if (showForeign) alerts::info (title, message);
         };
 
         if (mode == AuxLaneStrip::kInsertHardware)

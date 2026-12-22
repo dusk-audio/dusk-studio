@@ -146,7 +146,7 @@ TEST_CASE ("automatic aux editor attachment logs without a modal",
                                     "bool attachNativePluginEditor (Editor& editor,");
     REQUIRE (body.find ("enforceNativeEditorAttachPolicy") != std::string::npos);
     REQUIRE (body.find ("stderr") != std::string::npos);
-    REQUIRE (body.find ("showDuskAlert") == std::string::npos);
+    REQUIRE (body.find ("alerts::") == std::string::npos);
 }
 
 TEST_CASE ("native reactivation failure quarantines rather than unloads",

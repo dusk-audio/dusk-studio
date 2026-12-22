@@ -1811,6 +1811,7 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
     {
         ctx.expect (host.modalText().rfind ("Couldn't open VST3 editor", 0) == 0,
                     what + " did not try the plugin's editor: '" + host.modalText() + "'");
+        ctx.expect (host.modalBodyOnTop(), what + " raised an alert the window does not show");
         dismissAlert (host);
         ctx.expect (host.modalStackEmpty() && ! component->hasOpenEditor(),
                     what + " left the refused editor up");

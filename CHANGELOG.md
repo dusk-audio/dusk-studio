@@ -392,6 +392,11 @@ canonical source.
   a track wrote the same file, so a session or backup saved while the track
   was frozen opened with the audio of whichever freeze came last. Each freeze
   now renders to a file of its own.
+- **A plug-in or soundfont that failed to load on a channel said nothing.** The
+  alert opened where the window does not show it, and the editing shortcuts
+  stopped working until **Esc** closed it. A plug-in's editor that could not
+  open on a channel, and one that failed on an aux lane you had left, did the
+  same.
 - **The first sound after a silence lost its attack.** A track whose audio
   starts later than Play had its first sound faded in over 20 ms, and so did
   a region that starts right where Play is pressed and the first sound of a
