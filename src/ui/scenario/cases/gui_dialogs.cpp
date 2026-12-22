@@ -3,6 +3,7 @@
 #include "../../../dsp/AuxLaneStrip.h"
 #include "../../../dsp/ChannelStrip.h"
 #include "../../../engine/builtin/BuiltinRegistry.h"
+#include "../../../session/FreezeFiles.h"
 #include "../../PluginPickerModel.h"
 
 #include <chrono>
@@ -363,9 +364,18 @@ constexpr int kFreezeBoundMs = 30000;
 constexpr const char* kStoppingAlert = "Freeze\nThe cancelled freeze is still stopping. Try again in a moment.";
 constexpr const char* kRollingAlert = "Transport is rolling\nStop playback or recording before freezing or unfreezing a track.";
 
-std::filesystem::path freezeFile (ScenarioContext& ctx)
+std::filesystem::path freezeFolder (ScenarioContext& ctx)
 {
-    return currentSessionDirectory (ctx.session()) / "audio" / "freeze" / "freeze_track01.wav";
+    return currentSessionDirectory (ctx.session()) / "audio" / freezefiles::kFolder;
+}
+
+// Whether a freeze of track 1 has left a render in the session.
+bool freezeFileLeft (ScenarioContext& ctx)
+{
+    std::error_code error;
+    for (std::filesystem::directory_iterator it (freezeFolder (ctx), error), end; ! error && it != end; it.increment (error))
+        if (freezefiles::isRenderOf (it->path().filename().u8string(), 0)) return true;
+    return false;
 }
 
 // A freeze whose panel the drain closes over its render still owns the engine and the
@@ -528,12 +538,11 @@ std::optional<ScenarioResult> beginFreezeCase (GuiHost& host, ScenarioContext& c
     if (strip == nullptr) return ScenarioResult::fail ("the first strip is unavailable");
     auto& track = ctx.session().track (0);
     if (track.frozen.load()) return ScenarioResult::skip ("requires an unfrozen first track");
-    std::error_code ignored;
-    if (std::filesystem::exists (freezeFile (ctx), ignored))
-        return ScenarioResult::skip ("requires no freeze file for the first track");
+    if (freezeFileLeft (ctx)) return ScenarioResult::skip ("requires no freeze file for the first track");
     // A render makes the session's freeze folder; one the session did not have goes with
     // the case, once the render has let go and the track is unfrozen.
-    const auto folder = freezeFile (ctx).parent_path();
+    const auto folder = freezeFolder (ctx);
+    std::error_code ignored;
     if (! std::filesystem::exists (folder, ignored))
         ctx.cleanup ([folder]
         {
@@ -573,7 +582,6 @@ std::optional<ScenarioResult> runFreezeCloseMidRender (GuiHost& host, ScenarioCo
     if (auto early = beginFreezeCase (host, ctx, kSeconds)) return early;
     auto& engine = ctx.engine();
     auto& track = ctx.session().track (0);
-    const auto file = freezeFile (ctx);
 
     const console::EditorRef panel { console::EditorKind::channelFreeze, 0 };
     auto steps = std::make_shared<std::vector<Step>>();
@@ -601,11 +609,10 @@ std::optional<ScenarioResult> runFreezeCloseMidRender (GuiHost& host, ScenarioCo
         ctx.expect (host.modalStackEmpty(), "the still-stopping alert did not close");
     }, [&host, &engine] { return host.renderRunning() && ! engine.isAudioCallbackRegistered(); },
        "the freeze never took the audio callback over", {}, kFreezeBoundMs });
-    steps->push_back ({ 0, [&ctx, &engine, &track, file]
+    steps->push_back ({ 0, [&ctx, &engine, &track]
     {
         ctx.expect (engine.isAudioCallbackRegistered(), "the audio callback was not attached again after the freeze stopped");
-        std::error_code missing;
-        ctx.expect (! std::filesystem::exists (file, missing), "the cancelled freeze left " + file.string());
+        ctx.expect (! freezeFileLeft (ctx), "the cancelled freeze left its render");
         ctx.expect (! track.frozen.load(), "the cancelled freeze froze the track");
     }, [&host] { return host.hostedRenderCount() == 0 && ! host.renderRunning(); },
        "the cancelled freeze was never let go", {}, kFreezeBoundMs });
@@ -640,15 +647,14 @@ std::optional<ScenarioResult> runFreezeRefusedWhileRolling (GuiHost& host, Scena
         transport.setPlayhead (0);
         engine.play();
     } });
-    steps->push_back ({ 0, [&host, &ctx, &track, file = freezeFile (ctx), panel]
+    steps->push_back ({ 0, [&host, &ctx, &track, panel]
     {
         host.pressStripPrint (0);
         ctx.expect (host.modalText() == kRollingAlert,
                     "PRINT while rolling raised \"" + host.modalText() + "\", not the transport alert");
         ctx.expect (! host.consoleEditorOpen (panel), "PRINT while rolling opened the freeze panel");
         ctx.expect (! host.renderRunning() && host.hostedRenderCount() == 0, "PRINT while rolling started a render");
-        std::error_code missing;
-        ctx.expect (! track.frozen.load() && ! std::filesystem::exists (file, missing), "PRINT while rolling froze the track");
+        ctx.expect (! track.frozen.load() && ! freezeFileLeft (ctx), "PRINT while rolling froze the track");
         host.closeTopModal();
         ctx.expect (host.modalStackEmpty(), "the transport alert did not close");
     }, [&transport] { return transport.isPlaying(); }, "the transport did not roll", {}, kFreezeBoundMs });

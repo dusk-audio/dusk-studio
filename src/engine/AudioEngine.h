@@ -251,8 +251,9 @@ public:
     // Track FREEZE (message thread). The render is ASYNC (BounceEngine::
     // startFreeze on a worker thread) so a long render never wedges the UI, so
     // the engine exposes the two message-thread halves the dialog drives:
-    //   freezePrepare - validate the track (MIDI, not already frozen, has
-    //     content) and compute the output WAV path + render length. Returns
+    //   freezePrepare - validate the track (not already frozen, has content, no
+    //     hardware insert its takes were printed through) and compute the output
+    //     WAV path, a new one for every render, and the render length. Returns
     //     false + getLastFreezeError() on reject; renders nothing.
     //   commitFreeze  - after the worker render lands, point frozenRegion at the
     //     WAV, bypass the instrument, flag the track frozen (release), and

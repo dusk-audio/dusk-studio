@@ -1,11 +1,13 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "session/FreezeFiles.h"
 #include "session/Session.h"
 #include "session/SessionSerializer.h"
 #include "engine/AudioEngine.h"
 
 #include <juce_core/juce_core.h>
 #include <set>
+#include <string>
 #include <type_traits>
 
 static_assert (! std::is_convertible_v<duskstudio::SessionUndoManager*, dusk::UndoManager*>);
@@ -272,6 +274,32 @@ TEST_CASE ("Session undo snapshots follow pruning coalescing and redo branches",
         }
     }
 
+}
+
+// A saved session names the render it was frozen with. Were a later one to take
+// the same name, that session would open onto audio it never had.
+TEST_CASE ("Every freeze render has a name of its own that says whose it is", "[session][freeze]")
+{
+    namespace freezefiles = duskstudio::freezefiles;
+    std::set<std::string> names;
+    for (int i = 0; i < 100; ++i)
+    {
+        const auto name = freezefiles::newName (6);
+        CAPTURE (name);
+        CHECK (names.insert (name).second);
+        CHECK (name.size() == std::string ("freeze_track07-0123456789abcdef.wav").size());
+        CHECK (freezefiles::isRenderOf (name, 6));
+        CHECK_FALSE (freezefiles::isRenderOf (name, 7));
+    }
+    CHECK (freezefiles::isRenderOf ("freeze_track07.wav", 6));
+    CHECK (freezefiles::isRenderOf ("freeze_track24-0123456789abcdef.wav", 23));
+    for (const char* name : { "freeze_track08.wav", "freeze_track07", "freeze_track07-.wav", "freeze_track07-0123.wav",
+                              "freeze_track07-0123456789ABCDEF.wav", "freeze_track07-0123456789abcdef_2.wav",
+                              "freeze_track07_0123456789abcdef.wav", "my freeze_track07.wav", "" })
+    {
+        CAPTURE (name);
+        CHECK_FALSE (freezefiles::isRenderOf (name, 6));
+    }
 }
 
 // Freeze persistence contract: a frozen MIDI track must reload frozen, with

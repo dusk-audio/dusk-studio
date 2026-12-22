@@ -375,6 +375,10 @@ canonical source.
   it included, and the part between them becomes a previous take of the new
   region. A loop pass picked from a region's takes also ends with pitch bend
   and expression at rest, and no longer turns the volume to zero.
+- **A later freeze replaced the audio an earlier save plays.** Every freeze of
+  a track wrote the same file, so a session or backup saved while the track
+  was frozen opened with the audio of whichever freeze came last. Each freeze
+  now renders to a file of its own.
 - **The first sound after a silence lost its attack.** A track whose audio
   starts later than Play had its first sound faded in over 20 ms, and so did
   a region that starts right where Play is pressed and the first sound of a

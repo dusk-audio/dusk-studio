@@ -19,6 +19,7 @@
 #include "McuController.h"
 #include "FaderBindingMap.h"
 #include "CompModeMap.h"
+#include "../session/FreezeFiles.h"
 #include "../session/RegionEditActions.h"
 #include "../session/MidiMerge.h"
 #include "../session/MidiRecovery.h"
@@ -1708,15 +1709,11 @@ bool AudioEngine::freezePrepare (int trackIndex, std::filesystem::path& outFile,
     std::filesystem::create_directories (audioDir, made);
     if (! std::filesystem::is_directory (audioDir, made))
         { lastFreezeError = "Could not create audio directory"; return false; }
-    // Freeze WAVs live in a dedicated subdir so they can never overwrite (and later be
-    // deleted by unfreezeTrack) a user file that happens to share the freeze name.
-    const auto freezeDir = audioDir / "freeze";
+    const auto freezeDir = audioDir / freezefiles::kFolder;
     std::filesystem::create_directories (freezeDir, made);
     if (! std::filesystem::is_directory (freezeDir, made))
         { lastFreezeError = "Could not create freeze directory"; return false; }
-    char name[32] {};
-    std::snprintf (name, sizeof name, "freeze_track%02d.wav", trackIndex + 1);
-    outFile = freezeDir / name;
+    outFile = freezeDir / freezefiles::newName (trackIndex);
     return true;
 }
 
@@ -1781,19 +1778,14 @@ void AudioEngine::unfreezeTrack (int trackIndex)
     // point frozenAudioPath at an unrelated user file, and deleteFile() is
     // destructive.
     const juce::File wav (track.frozenAudioPath);
-    // Match the EXACT name freezePrepare generates for THIS track, not just the
-    // "freeze_track*" prefix - so a corrupt path can't delete another track's
-    // freeze WAV (or any other freeze_track*.wav) by accident.
-    const auto expectedName = "freeze_track"
-                            + juce::String (trackIndex + 1).paddedLeft ('0', 2) + ".wav";
     const auto audioDir  = session.getAudioDirectory();
-    const auto freezeDir = audioDir.getChildFile ("freeze");
+    const auto freezeDir = audioDir.getChildFile (freezefiles::kFolder);
     const auto parent    = wav.getParentDirectory();
     // Current freezes live in <audio>/freeze/; older sessions wrote straight into
-    // <audio>/. Accept either parent so both round-trip, but still require the exact
-    // per-track name so a corrupt path can't delete an unrelated file.
+    // <audio>/. The name has to be one of this track's, so a corrupt path can't
+    // delete another track's render.
     const bool engineOwned = (parent == freezeDir || parent == audioDir)
-                          && wav.getFileName() == expectedName;
+                          && freezefiles::isRenderOf (wav.getFileName().toStdString(), trackIndex);
     if (engineOwned && wav.existsAsFile())
         wav.deleteFile();
     track.frozenAudioPath.clear();
