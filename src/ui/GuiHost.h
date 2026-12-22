@@ -259,6 +259,10 @@ public:
     // Modifiers as tapeRegionPointer takes them: 1 Shift, 4 right button.
     virtual bool tapeRulerPointer (float fraction, bool down, int modifiers = 0) = 0;
     virtual std::int64_t tapeRulerSample (float fraction) const = 0;
+    // The audio files whose waveform the tape strip has in memory, and the regions
+    // it has painted since launch while their waveform was still to come.
+    struct TapeWaveforms { int read = 0, paintedUnread = 0; };
+    virtual TapeWaveforms tapeWaveforms() const = 0;
     virtual bool clickContextMenuItem (const std::string& text) = 0;
     virtual bool clickFileMenu() = 0;
     // A menu bar title by name: "File", "View" or "Settings".

@@ -17,6 +17,7 @@
  #include "imgui/AuxSendsView.h"
  #include "imgui/BusEqView.h"
  #include "imgui/DuskPanelWindow.h"
+ #include "imgui/DuskTheme.h"
  #include "imgui/PanelCover.h"
 #else
  #error "The console is a native DAF view: configure with DAF (-DDAF_PATH or ../DAF) and DUSKSTUDIO_ENABLE_NATIVE_UI=ON"
@@ -1058,7 +1059,8 @@ void ConsoleView::applyBankChange()
 
 void ConsoleView::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff121214));
+    // Seen while a dialog has the console's native child hidden.
+    g.fillAll (juce::Colour (imgui::opaqueArgb (imgui::consolePalette().consoleBack)));
 }
 
 void ConsoleView::resized()

@@ -2,6 +2,7 @@
 
 #include "DuskPanelWindow.h"
 #include "../GuiHost.h"
+#include "../TimelineColours.h"
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +40,7 @@ public:
 
     ImVec2 preferredSize() const override { return { 800.0f, 20.0f }; }
     bool wantsPlate() const override { return false; }
+    bool followsAppearance() const override { return true; }
     bool escapeDismisses() const override { return false; }
     bool claimsShortcut (ShellShortcut) const override { return true; }
     bool marksMissingGlyphs() const override { return true; }
@@ -85,17 +87,18 @@ public:
         scale = ctx.scale;
         glyphs = {};
         markerPaint.clear();
+        const TimelineColours colours (*ctx.theme);
         const ImVec2 bottom (at.x + size.x, at.y + size.y);
         auto* dl = ctx.dl;
-        dl->AddRectFilled (at, bottom, rgba (0xff15151a), ctx.s (3.0f));
+        dl->AddRectFilled (at, bottom, rgba (colours.ribbon), ctx.s (3.0f));
         dl->AddRect ({ at.x + 0.5f, at.y + 0.5f }, { bottom.x - 0.5f, bottom.y - 0.5f },
-                     rgba (0xff32323a), ctx.s (3.0f), 0, ctx.s (0.8f));
+                     rgba (colours.ribbonEdge), ctx.s (3.0f), 0, ctx.s (0.8f));
         const float mid = at.y + size.y * 0.5f;
         const float left = xForSample (0), right = xForSample (state.end);
-        dl->AddLine ({ left, mid }, { right, mid }, rgba (0xff3a3a44), ctx.s (1.5f));
+        dl->AddLine ({ left, mid }, { right, mid }, rgba (colours.ribbonLine), ctx.s (1.5f));
         for (const float x : { left, right })
             dl->AddLine ({ x, mid - size.y * 0.25f }, { x, mid + size.y * 0.25f },
-                         rgba (0xff90a0b0), ctx.s (1.6f));
+                         rgba (colours.ribbonEnd), ctx.s (1.6f));
 
         const int active = activeMarker();
 
@@ -106,8 +109,7 @@ public:
             const float x = xForSample (marker.sample);
             const float height = size.y * (current ? 0.80f : 0.52f);
             const float width = ctx.s (current ? 2.0f : 1.4f);
-            const auto colour = markerColour (marker.colour);
-            const auto tick = current ? brighter (colour, 0.30f) : alpha (colour, 217);
+            const auto tick = colours.ribbonMarker (markerColour (marker.colour), current, 0.30f, 0.85f);
             dl->AddLine ({ x, mid - height * 0.5f }, { x, mid + height * 0.5f }, rgba (tick), width);
             markerPaint.push_back ({ marker.name, tick, 0, height, width });
         }
@@ -124,10 +126,9 @@ public:
             const bool current = static_cast<int> (i) == active;
             const auto shown = panelText (marker.name, font, fontSize, available - ctx.s (6.0f), "...");
             const float width = std::min (available, font->CalcTextSizeA (fontSize, 1.0e10f, 0.0f, shown.c_str()).x + ctx.s (6.0f));
-            const auto colour = markerColour (marker.colour);
-            const auto label = current ? brighter (colour, 0.35f) : alpha (colour, 230);
+            const auto label = colours.ribbonMarker (markerColour (marker.colour), current, 0.35f, 0.90f);
             dl->AddRectFilled ({ x, at.y + ctx.s (2.0f) }, { x + width, bottom.y - ctx.s (2.0f) },
-                               rgba (alpha (0xff15151a, current ? 230 : 184)), ctx.s (2.0f));
+                               rgba (dusk::argb::withAlpha (colours.ribbon, current ? 0.90f : 0.72f)), ctx.s (2.0f));
             const ImVec4 clip (x + ctx.s (3.0f), at.y, x + width - ctx.s (3.0f), bottom.y);
             dl->AddText (font, fontSize, { clip.x, mid - fontSize * 0.5f }, rgba (label),
                          shown.c_str(), nullptr, 0.0f, &clip);
@@ -140,10 +141,10 @@ public:
         }
         const float playhead = xForSample (state.playhead);
         dl->AddLine ({ playhead, at.y + ctx.s (1.0f) }, { playhead, bottom.y - ctx.s (1.0f) },
-                     rgba (0xffe04040), ctx.s (1.4f));
+                     rgba (colours.playhead), ctx.s (1.4f));
         dl->AddTriangleFilled ({ playhead - ctx.s (3.0f), at.y + ctx.s (1.0f) },
                                { playhead + ctx.s (3.0f), at.y + ctx.s (1.0f) },
-                               { playhead, at.y + ctx.s (4.0f) }, rgba (0xffe04040));
+                               { playhead, at.y + ctx.s (4.0f) }, rgba (colours.playhead));
 
         const bool hovered = DuskWidgets::hitArea (ctx, "mini-timeline", at, bottom);
         const auto mouse = ImGui::GetIO().MousePos;
@@ -182,14 +183,6 @@ private:
         return active;
     }
     static std::uint32_t markerColour (std::uint32_t c) { return (c >> 24) != 0 ? c : 0xffe0a050; }
-    static std::uint32_t alpha (std::uint32_t c, std::uint32_t a) { return (c & 0x00ffffff) | (a << 24); }
-    static std::uint32_t brighter (std::uint32_t c, float amount)
-    {
-        auto result = c & 0xff000000;
-        for (unsigned shift : { 0u, 8u, 16u })
-            result |= static_cast<std::uint32_t> (255.0f - (255 - ((c >> shift) & 255)) / (1.0f + amount)) << shift;
-        return result;
-    }
     static ImU32 rgba (std::uint32_t c) { return IM_COL32 ((c >> 16) & 255, (c >> 8) & 255, c & 255, c >> 24); }
     float xForSample (std::int64_t sample) const
     {

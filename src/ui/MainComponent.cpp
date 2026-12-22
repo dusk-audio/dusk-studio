@@ -856,6 +856,7 @@ MainComponent::MainComponent()
         // and system meters for visual priority.
         statusLabel.setColour (juce::Label::textColourId,
                                juce::Colour (modalcolours::argb (modalcolours::muted, 0xff909094)));
+        if (tapeStrip != nullptr) tapeStrip->refreshColours();
         repaint();
     };
     transportBar->onAppearanceChange();

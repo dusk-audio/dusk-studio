@@ -179,6 +179,8 @@ public:
     // zoom/scroll to the loaded content (a session saved while zoomed-in must not
     // open with its regions scrolled off-screen), and repaints unconditionally.
     void refreshAfterSessionLoad();
+    // The theme changed: the painted colours are read afresh, these are set again.
+    void refreshColours();
     // Drops an open rename unapplied, and any name click still waiting to page
     // the console.
     void cancelTrackNameEdit();
@@ -216,6 +218,8 @@ public:
     std::int64_t dropPointSampleForScenario (int track) const { return sampleAtX (dropPointForScenario (track).x); }
     int dropLineXForScenario() const { return dropAccepted ? dropHoverX : -1; }
     int paintsForScenario() const noexcept { return paints; }
+    int waveformsReadForScenario() const;
+    int regionsPaintedUnreadForScenario() const;
     bool playheadOnVBlankForScenario() const noexcept { return playheadOnVBlank; }
     int xForSampleForScenario (std::int64_t sample) const { return xForSample (sample); }
     // Stands in for the Alt key a drop reads; nullopt goes back to the key.

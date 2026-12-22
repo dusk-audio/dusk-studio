@@ -10,6 +10,7 @@
 #include "EditCursors.h"
 #include "DroppedFiles.h"
 #include "FadeCurve.h"
+#include "TimelineColours.h"
 #include "TimelineFollow.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
 # include "imgui/TapeRegionPreviews.h"
@@ -160,10 +161,6 @@ TapeStrip::TapeStrip (Session& s, AudioEngine& e)
 
     showAllToggle.setClickingTogglesState (true);
     showAllToggle.setLookAndFeel (&pillButtonLnF);
-    showAllToggle.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff3c3c48));
-    showAllToggle.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2f5d86));
-    showAllToggle.setColour (juce::TextButton::textColourOffId,  juce::Colours::white);
-    showAllToggle.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
     showAllToggle.setMouseClickGrabsKeyboardFocus (false);
     showAllToggle.setWantsKeyboardFocus (false);
     showAllToggle.setTooltip ("Show every track row, including empty unarmed tracks.");
@@ -179,9 +176,6 @@ TapeStrip::TapeStrip (Session& s, AudioEngine& e)
     addAndMakeVisible (showAllToggle);
 
     nameEditor.setFont (trackLabelFont());
-    // Opaque, because the editor is wider than a short name column and would
-    // otherwise show the lane's regions through the text.
-    nameEditor.setColour (juce::Label::backgroundWhenEditingColourId, juce::Colour (0xff15151c));
     disableLabelEditorPopup (nameEditor);
     nameEditor.onEditorHide = [this] { nameEditor.setVisible (false); };
     nameEditor.onTextChange = [this] { commitTrackName(); };
@@ -196,6 +190,8 @@ TapeStrip::TapeStrip (Session& s, AudioEngine& e)
         if (labelPressTrack >= 0 && stillPicked && onTrackLabelClicked)
             onTrackLabelClicked (labelPressTrack);
     };
+
+    refreshColours();
 
     // Seed the visible list so naturalHeight() returns something sane
     // before the first resized()/timer tick.
@@ -212,6 +208,19 @@ TapeStrip::~TapeStrip()
     stopTimer();
     showAllToggle.setLookAndFeel (nullptr);
     engine.getUndoManager().removeChangeListener (this);
+}
+
+void TapeStrip::refreshColours()
+{
+    const auto colours = TimelineColours::current();
+    showAllToggle.setColour (juce::TextButton::buttonColourId,   juce::Colour (colours.button));
+    showAllToggle.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2f5d86));
+    showAllToggle.setColour (juce::TextButton::textColourOffId,  juce::Colour (colours.buttonText));
+    showAllToggle.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
+    // Opaque, because the editor is wider than a short name column and would
+    // otherwise show the lane's regions through the text.
+    nameEditor.setColour (juce::Label::backgroundWhenEditingColourId, juce::Colour (colours.nameField));
+    repaint();
 }
 
 void TapeStrip::undoHistoryChanged()
@@ -235,6 +244,9 @@ void TapeStrip::undoHistoryChanged()
     // the visible row set so tracks that just gained or lost content
     // appear / disappear without the user toggling SHOW ALL.
     rebuildVisibleTrackOrder();
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    regionPreviews->readAhead (session);
+   #endif
     repaint();
 }
 
@@ -728,6 +740,7 @@ void TapeStrip::refreshAfterSessionLoad()
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI
     regionPreviews->clear();
+    regionPreviews->readAhead (session);
    #endif
     // New session in the same component instance: drop any edit state that
     // points at the PREVIOUS session's regions, so shortcuts (delete / cut /
@@ -1095,6 +1108,24 @@ std::uint32_t TapeStrip::regionAccentForScenario (int track, int region) const
     const auto& regions = session.track (track).regions;
     return region >= 0 && region < (int) regions.size()
                ? regionAccent (track, regions[(size_t) region]).getARGB() : 0u;
+}
+
+int TapeStrip::waveformsReadForScenario() const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return regionPreviews->filesReadForScenario();
+   #else
+    return 0;
+   #endif
+}
+
+int TapeStrip::regionsPaintedUnreadForScenario() const
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return regionPreviews->paintedUnreadForScenario();
+   #else
+    return 0;
+   #endif
 }
 
 std::vector<std::string> TapeStrip::undoHistory() const
@@ -3487,22 +3518,23 @@ void TapeStrip::showTrackContextMenu (std::vector<int> tracks, juce::Point<int> 
 void TapeStrip::paint (juce::Graphics& g)
 {
     ++paints;
-    g.fillAll (juce::Colour (0xff0e0e10));
+    const auto colours = TimelineColours::current();
+    g.fillAll (juce::Colour (colours.background));
 
     auto label = labelColumnBounds();
     auto col   = tracksColumnBounds();
 
     // Time ruler at the top of the tracks column
     auto ruler = rulerBounds();
-    g.setColour (juce::Colour (0xff181820));
+    g.setColour (juce::Colour (colours.ruler));
     g.fillRect (ruler);
-    g.setColour (juce::Colour (0xff2a2a30));
+    g.setColour (juce::Colour (colours.rulerEdge));
     g.drawHorizontalLine (ruler.getBottom() - 1, (float) ruler.getX(), (float) ruler.getRight());
 
     const double px = pixelsPerSecond();
     const double sr = engine.getTimelineSampleRate();
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    regionPreviews->beginFrame (session, sr);
+    regionPreviews->beginFrame (session, sr, colours.waveform);
     const auto previewBox = [] (const juce::Rectangle<int>& region, int start, int end)
     {
         const juce::Rectangle<int> inside = region.reduced (1, 1);
@@ -3513,10 +3545,17 @@ void TapeStrip::paint (juce::Graphics& g)
    #endif
     if (px > 0.0)
     {
-        g.setColour (juce::Colour (0xff707074));
+        g.setColour (juce::Colour (colours.barTick));
         g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
                                                     9.5f, juce::Font::plain)));
 
+        // A tempo's handle and BPM stand where its bar's number would.
+        const auto underTempo = [this, &ruler] (int x, int characters)
+        {
+            for (int i = 0; i <= characters; ++i)
+                if (hitTestTempoPoint (x + i * 6, ruler.getY()) != -1) return true;
+            return false;
+        };
         const auto mode = (TimeDisplayMode) session.timeDisplayMode.load (std::memory_order_relaxed);
         if (mode == TimeDisplayMode::Bars)
         {
@@ -3552,7 +3591,7 @@ void TapeStrip::paint (juce::Graphics& g)
             const double pxPerBeat = pxPerBar / (double) bpb;
             if (pxPerBeat >= 6.0 && barStep == 1)
             {
-                g.setColour (juce::Colour (0xff3a3a40));
+                g.setColour (juce::Colour (colours.beatTick));
                 const float beatY0 = (float) ruler.getY() + (float) kRulerTickBandH * 0.55f;
                 const float beatY1 = (float) ruler.getY() + (float) kRulerTickBandH;
                 for (int bar = firstBar; barX (bar) <= col.getRight(); ++bar)
@@ -3567,7 +3606,7 @@ void TapeStrip::paint (juce::Graphics& g)
                     }
                     if (bar - firstBar > 100000) break;   // safety
                 }
-                g.setColour (juce::Colour (0xff707074));
+                g.setColour (juce::Colour (colours.barTick));
             }
 
             for (int bar = firstBar; ; bar += barStep)
@@ -3578,9 +3617,10 @@ void TapeStrip::paint (juce::Graphics& g)
                 {
                     g.drawVerticalLine (x, (float) ruler.getY() + 6.0f,
                                           (float) ruler.getY() + (float) kRulerTickBandH);
-                    g.drawText (juce::String (bar + 1),
-                                 x + 3, ruler.getY(), 60, kRulerTickBandH - 1,
-                                 juce::Justification::centredLeft, false);
+                    const auto number = std::to_string (bar + 1);
+                    if (! underTempo (x + 3, (int) number.size()))
+                        g.drawText (number, x + 3, ruler.getY(), 60, kRulerTickBandH - 1,
+                                     juce::Justification::centredLeft, false);
                 }
                 if (bar - firstBar > 200000) break;       // safety
             }
@@ -3603,8 +3643,9 @@ void TapeStrip::paint (juce::Graphics& g)
                 const int mins = (int) (sec / 60.0);
                 const int secs = (int) sec % 60;
                 const auto timeLabel = juce::String::formatted ("%d:%02d", mins, secs);
-                g.drawText (timeLabel, x + 3, ruler.getY(), 60, kRulerTickBandH - 1,
-                             juce::Justification::centredLeft, false);
+                if (! underTempo (x + 3, timeLabel.length()))
+                    g.drawText (timeLabel, x + 3, ruler.getY(), 60, kRulerTickBandH - 1,
+                                 juce::Justification::centredLeft, false);
             }
         }
     }
@@ -3630,7 +3671,7 @@ void TapeStrip::paint (juce::Graphics& g)
         // visible rows the same shade. visualRowForTrack returns -1 for
         // hidden tracks (row is then empty, so fillRect is a no-op).
         const int visualRow = visualRowForTrack (t);
-        g.setColour (visualRow % 2 == 0 ? juce::Colour (0xff141418) : juce::Colour (0xff101014));
+        g.setColour (juce::Colour (visualRow % 2 == 0 ? colours.evenRow : colours.oddRow));
         g.fillRect (row);
 
         // Track label on the left (color stripe + name from session, falling
@@ -3647,7 +3688,7 @@ void TapeStrip::paint (juce::Graphics& g)
         }
         g.setColour (trackColour.withAlpha (0.85f));
         g.fillRect (labelRow.removeFromLeft (3));
-        g.setColour (juce::Colour (rowSelected ? 0xffffffff : 0xffd0d0d0));
+        g.setColour (juce::Colour (rowSelected ? colours.selectedName : colours.name));
         g.setFont (trackLabelFont());
         const auto& trackName = session.track (t).name;
         const juce::String displayLabel (trackName.empty() ? std::to_string (t + 1) : trackName);
@@ -3658,9 +3699,9 @@ void TapeStrip::paint (juce::Graphics& g)
                      juce::Justification::centredLeft, false);
         if (! takeBadge.isEmpty())
         {
-            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.setColour (juce::Colour (colours.badge));
             g.fillRoundedRectangle (takeBadge.toFloat(), 1.5f);
-            g.setColour (juce::Colour (0xffa0c0e0));
+            g.setColour (juce::Colour (colours.badgeText));
             g.setFont (takeBadgeFont());
             g.drawText (takeBadgeText (t), takeBadge, juce::Justification::centred, false);
         }
@@ -3682,32 +3723,11 @@ void TapeStrip::paint (juce::Graphics& g)
 
             const bool isSelected = isRegionSelected (t, ri);
 
-            const auto accent = regionAccent (t, region);
-
-            // Block fill - region colour, slightly darker so the row label
-            // still pops. Selected regions get a brighter mix so they read
-            // as the focused thing. Muted regions get desaturated + half
-            // alpha so they read as "skipped" without disappearing.
-            auto fillColour = accent.withMultipliedSaturation (0.85f)
-                                      .withMultipliedBrightness (0.65f);
-            if (isSelected) fillColour = fillColour.brighter (0.30f);
-            if (region.muted)
-                fillColour = fillColour.withMultipliedSaturation (0.20f)
-                                       .withMultipliedAlpha (0.45f);
-            g.setColour (fillColour);
+            const std::uint32_t accent = regionAccent (t, region).getARGB();
+            g.setColour (juce::Colour (colours.regionFill (accent, false, isSelected, region.muted)));
             g.fillRoundedRectangle (regionRect.toFloat(), 2.0f);
-
-            // Outline - thicker + white-ish when selected.
-            if (isSelected)
-            {
-                g.setColour (juce::Colours::white.withAlpha (0.85f));
-                g.drawRoundedRectangle (regionRect.toFloat().reduced (0.5f), 2.0f, 1.6f);
-            }
-            else
-            {
-                g.setColour (accent.withAlpha (0.9f));
-                g.drawRoundedRectangle (regionRect.toFloat().reduced (0.5f), 2.0f, 0.8f);
-            }
+            g.setColour (juce::Colour (isSelected ? colours.selectedRim : colours.regionRim (accent, false, region.muted)));
+            g.drawRoundedRectangle (regionRect.toFloat().reduced (0.5f), 2.0f, isSelected ? 1.6f : 0.8f);
 
            #if DUSKSTUDIO_HAS_NATIVE_UI
             regionPreviews->audio (g, t, ri, region, previewBox (regionRect, x0, x1));
@@ -3726,14 +3746,14 @@ void TapeStrip::paint (juce::Graphics& g)
                                             .withTrimmedRight (padX);
                 if (labelArea.getWidth() > 0)
                 {
-                    g.setColour (juce::Colours::black.withAlpha (0.55f));
+                    g.setColour (juce::Colour (colours.labelShadow));
                     g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
                     // Single-pixel shadow at +1,+1 makes the label
                     // legible regardless of region accent brightness.
                     g.drawText (region.label,
                                  labelArea.translated (1, 1),
                                  juce::Justification::topLeft, true);
-                    g.setColour (juce::Colours::white.withAlpha (0.92f));
+                    g.setColour (juce::Colour (colours.label));
                     g.drawText (region.label, labelArea,
                                  juce::Justification::topLeft, true);
                 }
@@ -3774,10 +3794,9 @@ void TapeStrip::paint (juce::Graphics& g)
                     juce::Rectangle<int> badge (regionRect.getRight() - badgeW,
                                                   regionRect.getY() + 1,
                                                   badgeW, badgeH);
-                    g.setColour (juce::Colours::black.withAlpha (0.55f));
+                    g.setColour (juce::Colour (colours.badge));
                     g.fillRoundedRectangle (badge.toFloat(), 1.5f);
-                    g.setColour (region.gainDb > 0 ? juce::Colour (0xffffd060)
-                                                     : juce::Colour (0xff70c0ff));
+                    g.setColour (juce::Colour (region.gainDb > 0 ? colours.gainUp : colours.gainDown));
                     g.setFont (juce::Font (juce::FontOptions (8.0f, juce::Font::bold)));
                     g.drawText (label, badge, juce::Justification::centred, false);
                 }
@@ -3794,7 +3813,7 @@ void TapeStrip::paint (juce::Graphics& g)
                 const auto fadeOutSamples = std::max ((std::int64_t) 0, region.fadeOutSamples);
                 const double pxPerSample = (double) regionRect.getWidth()
                     / (double) region.lengthInSamples;
-                const auto fadeCol = juce::Colours::yellow.withAlpha (0.85f);
+                const juce::Colour fadeCol (colours.fade);
                 const float topY    = (float) regionRect.getY();
                 const float bottomY = (float) regionRect.getBottom();
 
@@ -3858,8 +3877,8 @@ void TapeStrip::paint (juce::Graphics& g)
                      < regions[(size_t) b].timelineStart;
             });
 
-            const auto xfFill  = juce::Colour (0x22ffffff);
-            const auto xfCurve = juce::Colours::yellow.withAlpha (0.9f);
+            const juce::Colour xfFill (colours.crossfadeFill);
+            const juce::Colour xfCurve (colours.crossfade);
 
             for (size_t i = 0; i + 1 < order.size(); ++i)
             {
@@ -3903,29 +3922,11 @@ void TapeStrip::paint (juce::Graphics& g)
             const bool isMidiSelected = (t == selectedMidiTrack
                                           && mri == selectedMidiRegion);
 
-            // Block fill - desaturated region accent (custom colour
-            // when set, otherwise track) with a subtle inset so it
-            // reads "MIDI" vs the brighter audio block colour. Selected
-            // regions brighten the fill + paint a white outline,
-            // mirroring the audio selection look. Muted regions get
-            // further desaturated + half alpha to read as "skipped".
-            const auto base = regionAccent (t, region);
-            auto midiFill = base.withMultipliedSaturation (0.5f).withMultipliedBrightness (0.55f);
-            if (isMidiSelected) midiFill = midiFill.brighter (0.30f);
-            if (region.muted)
-                midiFill = midiFill.withMultipliedSaturation (0.20f).withMultipliedAlpha (0.45f);
-            g.setColour (midiFill);
+            const std::uint32_t accent = regionAccent (t, region).getARGB();
+            g.setColour (juce::Colour (colours.regionFill (accent, true, isMidiSelected, region.muted)));
             g.fillRoundedRectangle (regionRect.toFloat(), 2.0f);
-            if (isMidiSelected)
-            {
-                g.setColour (juce::Colours::white.withAlpha (0.85f));
-                g.drawRoundedRectangle (regionRect.toFloat().reduced (0.5f), 2.0f, 1.6f);
-            }
-            else
-            {
-                g.setColour (base.withAlpha (region.muted ? 0.45f : 0.85f));
-                g.drawRoundedRectangle (regionRect.toFloat().reduced (0.5f), 2.0f, 0.8f);
-            }
+            g.setColour (juce::Colour (isMidiSelected ? colours.selectedRim : colours.regionRim (accent, true, region.muted)));
+            g.drawRoundedRectangle (regionRect.toFloat().reduced (0.5f), 2.0f, isMidiSelected ? 1.6f : 0.8f);
 
            #if DUSKSTUDIO_HAS_NATIVE_UI
             regionPreviews->midi (g, t, mri, region, previewBox (regionRect, x0, x1),
@@ -3946,11 +3947,11 @@ void TapeStrip::paint (juce::Graphics& g)
                                             .withTrimmedRight (4);
                 if (labelArea.getWidth() > 0)
                 {
-                    g.setColour (juce::Colours::black.withAlpha (0.55f));
+                    g.setColour (juce::Colour (colours.labelShadow));
                     g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
                     g.drawText (region.label, labelArea.translated (1, 1),
                                  juce::Justification::topLeft, true);
-                    g.setColour (juce::Colours::white.withAlpha (0.92f));
+                    g.setColour (juce::Colour (colours.label));
                     g.drawText (region.label, labelArea,
                                  juce::Justification::topLeft, true);
                 }
@@ -3981,9 +3982,9 @@ void TapeStrip::paint (juce::Graphics& g)
                 juce::Rectangle<int> badge (regionRect.getX() + 2,
                                               regionRect.getY() + 1,
                                               badgeW, badgeH);
-                g.setColour (juce::Colours::black.withAlpha (0.55f));
+                g.setColour (juce::Colour (colours.badge));
                 g.fillRoundedRectangle (badge.toFloat(), 1.5f);
-                g.setColour (juce::Colour (0xffa0c0e0));
+                g.setColour (juce::Colour (colours.badgeText));
                 g.setFont (juce::Font (juce::FontOptions (8.0f, juce::Font::bold)));
                 g.drawText (badgeLabel, badge, juce::Justification::centred, false);
             }
@@ -4025,7 +4026,7 @@ void TapeStrip::paint (juce::Graphics& g)
             const auto last = pointPx (fadeLane.pointsConst().back());
             curve.lineTo (rightX, last.y);
 
-            g.setColour (juce::Colour (0xff7fdfff).withAlpha (0.85f));  // soft cyan
+            g.setColour (juce::Colour (colours.automation));
             g.strokePath (curve, juce::PathStrokeType (1.2f));
         }
 
@@ -4087,7 +4088,7 @@ void TapeStrip::paint (juce::Graphics& g)
     }   // end row-clip scope - ruler-band chrome below stays unclipped
 
     // Vertical separator between labels and tracks
-    g.setColour (juce::Colour (0xff2a2a32));
+    g.setColour (juce::Colour (colours.columnEdge));
     g.drawVerticalLine (col.getX() - 1, 0.0f, (float) getHeight());
 
     // Loop / punch brackets
@@ -4192,9 +4193,9 @@ void TapeStrip::paint (juce::Graphics& g)
         const int x1 = std::min (col.getRight(), xForSample (sb));
         if (x1 > x0)
         {
-            g.setColour (juce::Colour (0xffd0d0d8).withAlpha (0.18f));
+            g.setColour (juce::Colour (colours.rulerSelection).withAlpha (0.18f));
             g.fillRect (x0, kRulerH, x1 - x0, getHeight() - kRulerH);
-            g.setColour (juce::Colour (0xffd0d0d8).withAlpha (0.85f));
+            g.setColour (juce::Colour (colours.rulerSelection).withAlpha (0.85f));
             g.fillRect (x0, ruler.getBottom() - 4, x1 - x0, 4);
         }
     }
@@ -4203,9 +4204,9 @@ void TapeStrip::paint (juce::Graphics& g)
     // Loop in green (visually distinct from punch's red), punch in red -
     // matches the colour language the user expects from pro DAWs.
     drawRange (transport.getLoopStart(),  transport.getLoopEnd(),
-                juce::Colour (0xff3aa860), transport.isLoopEnabled(), "Loop");
+                juce::Colour (colours.loop), transport.isLoopEnabled(), "Loop");
     drawRange (transport.getPunchIn(),    transport.getPunchOut(),
-                juce::Colour (0xffd05a5a), transport.isPunchEnabled(), "Punch");
+                juce::Colour (colours.punch), transport.isPunchEnabled(), "Punch");
 
     // Markers
     // Flag in the ruler's pill band + vertical guideline through tracks.
@@ -4224,7 +4225,7 @@ void TapeStrip::paint (juce::Graphics& g)
             if (x < col.getX() - 80 || x > col.getRight()) continue;
 
             // Guideline through the track area.
-            g.setColour (marker.colour.withAlpha (0.35f));
+            g.setColour (marker.colour.withAlpha (colours.markerLineAlpha));
             g.drawVerticalLine (x, (float) col.getY(), (float) getHeight());
 
             // Flag positioned in the pill band of the ruler so it sits at
@@ -4250,7 +4251,7 @@ void TapeStrip::paint (juce::Graphics& g)
     const int phX = xForSample (playhead);
     if (phX >= col.getX() && phX <= col.getRight())
     {
-        g.setColour (juce::Colour (0xffe04040));
+        g.setColour (juce::Colour (colours.playhead));
         g.drawVerticalLine (phX, 0.0f, (float) getHeight());
     }
 
@@ -4260,13 +4261,13 @@ void TapeStrip::paint (juce::Graphics& g)
     // waveform/grid behind the fade. Cleared on mouseUp.
     if (fadeGuideX >= col.getX() && fadeGuideX <= col.getRight())
     {
-        g.setColour (juce::Colour (0xff5ad6e0).withAlpha (0.85f));
+        g.setColour (juce::Colour (colours.fadeGuide));
         g.drawVerticalLine (fadeGuideX, (float) kRulerH, (float) getHeight());
     }
 
     // Rubber-band overlay (Shift/Cmd + drag box-select)
     // Drawn last so it sits on top of every region / playhead / marker.
-    const auto accent = juce::Colour (0xff70b0e0);   // Dusk Studio accent blue
+    const juce::Colour accent (colours.accent);
     if (rubberBandActive && ! rubberBand.isEmpty())
     {
         g.setColour (accent.withAlpha (0.15f));
@@ -4536,7 +4537,7 @@ void TapeStrip::paintTempoPoints (juce::Graphics& g)
     auto ruler = rulerBounds();
     auto col   = tracksColumnBounds();
     const int yTop = ruler.getY();
-    const auto amber = juce::Colour (0xffd0a050);
+    const juce::Colour amber (TimelineColours::current().tempo);
     g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
 
     const auto drawHandle = [&] (std::int64_t sample, float bpm, bool dim)

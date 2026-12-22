@@ -1,6 +1,7 @@
 #include "DuskAlerts.h"
 #include "AlertLayout.h"
 #include "EmbeddedModal.h"
+#include "ModalColours.h"
 #include "../foundation/MessageThread.h"
 #include "../foundation/Text.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -163,15 +164,16 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff1a1a22));
+        g.fillAll (juce::Colour (modalcolours::argb (modalcolours::panel, 0xff1a1a22)));
         if (nativeShown())
             return;
 
-        g.setColour (juce::Colours::white);
+        g.setColour (juce::Colour (modalcolours::argb (modalcolours::text, 0xffffffff)));
         g.setFont (juce::Font (juce::FontOptions (al::kTitleSize, juce::Font::bold)));
         g.drawText (spec.title, toBounds (laid.title), juce::Justification::topLeft, true);
 
-        g.setColour (juce::Colour (0xffd0d0d4));
+        const auto ink = modalcolours::argb (modalcolours::text, 0xffd0d0d4);
+        g.setColour (juce::Colour (ink));
         g.setFont (juce::Font (juce::FontOptions (al::kBodySize)));
         for (std::size_t i = 0; i < laid.lines.size(); ++i)
         {
@@ -186,12 +188,13 @@ public:
         for (std::size_t i = 0; i < spec.buttons.size(); ++i)
         {
             const juce::Rectangle<float> area = toBounds (laid.buttons[i]).toFloat();
-            const bool down = static_cast<int> (i) == armed;
-            g.setColour (juce::Colour (down ? 0xff5a4880u : spec.buttons[i].destructive ? 0xff7a3030u : 0xff262630u));
+            const bool down = static_cast<int> (i) == armed, destructive = spec.buttons[i].destructive;
+            g.setColour (juce::Colour (down ? 0xff5a4880u : destructive ? 0xff7a3030u
+                                            : modalcolours::argb (modalcolours::button, 0xff262630)));
             g.fillRoundedRectangle (area, 4.0f);
-            g.setColour (juce::Colour (0xff3a3a44));
+            g.setColour (juce::Colour (modalcolours::argb (modalcolours::border, 0xff3a3a44)));
             g.drawRoundedRectangle (area.reduced (0.5f), 4.0f, 1.0f);
-            g.setColour (juce::Colour (0xffd0d0d4));
+            g.setColour (juce::Colour (down || destructive ? 0xffd0d0d4u : ink));
             g.drawText (spec.buttons[i].label, area, juce::Justification::centred, true);
         }
     }
@@ -290,9 +293,9 @@ private:
             editor = std::make_unique<juce::TextEditor>();
             editor->setText (spec.initialText, false);
             editor->setPopupMenuEnabled (false);
-            editor->setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff14141a));
-            editor->setColour (juce::TextEditor::textColourId, juce::Colour (0xffe0e0e4));
-            editor->setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff34343c));
+            editor->setColour (juce::TextEditor::backgroundColourId, juce::Colour (modalcolours::argb (modalcolours::field, 0xff14141a)));
+            editor->setColour (juce::TextEditor::textColourId, juce::Colour (modalcolours::argb (modalcolours::text, 0xffe0e0e4)));
+            editor->setColour (juce::TextEditor::outlineColourId, juce::Colour (modalcolours::argb (modalcolours::border, 0xff34343c)));
             editor->setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xff6a5aa0));
             editor->setSelectAllWhenFocused (true);
             editor->onReturnKey = [this] { press (al::defaultButton (spec), editorText()); };
@@ -347,10 +350,7 @@ void present (juce::Component& parent, EmbeddedModal& modal, al::Spec spec, Answ
                 /*dismissOnClickOutside*/ cancel >= 0, /*dismissOnEscape*/ cancel >= 0,
                 dimAlpha, /*hidePluginEditors*/ true, /*useOverlay*/ true, forwardShortcuts);
     shown->present (forwardShortcuts);
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    if (shown->drawnNatively())
-        modal.themeBackdrop();
-   #endif
+    modal.themeBackdrop();
 }
 
 struct WaitingInfo

@@ -1192,6 +1192,11 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     {
         return owner.tapeStrip != nullptr ? owner.tapeStrip->rulerSampleForScenario (fraction) : -1;
     }
+    TapeWaveforms tapeWaveforms() const override
+    {
+        if (owner.tapeStrip == nullptr) return {};
+        return { owner.tapeStrip->waveformsReadForScenario(), owner.tapeStrip->regionsPaintedUnreadForScenario() };
+    }
     bool dropFilesOnTrack (int track, const std::vector<std::filesystem::path>& files) override
     {
         auto* tape = owner.tapeStrip.get();

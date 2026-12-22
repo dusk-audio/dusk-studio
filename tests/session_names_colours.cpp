@@ -10,6 +10,8 @@
 #include <juce_graphics/juce_graphics.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -144,6 +146,25 @@ TEST_CASE ("Default strip colours match JUCE's fromHSV", "[session][names]")
                     const float hue = (float) h / 36.0f;
                     CAPTURE (hue, s, v, a);
                     CHECK (dusk::argb::fromHsv (hue, s, v, a) == juce::Colour::fromHSV (hue, s, v, a).getARGB());
+                }
+}
+
+TEST_CASE ("Scaled and brightened colours match JUCE's", "[session][names]")
+{
+    const std::array<std::uint32_t, 6> levels { 0, 37, 96, 128, 208, 255 };
+    for (const auto r : levels)
+        for (const auto g : levels)
+            for (const auto b : levels)
+                for (const float amount : { 0.0f, 0.2f, 0.3f, 0.55f, 0.65f, 0.85f, 1.0f, 1.4f })
+                {
+                    const std::uint32_t mine = 0x80000000u | (r << 16) | (g << 8) | b;
+                    const juce::Colour theirs (mine);
+                    CAPTURE (mine, amount);
+                    CHECK (dusk::argb::scaleHsv (mine, amount, 1.0f) == theirs.withMultipliedSaturation (amount).getARGB());
+                    CHECK (dusk::argb::scaleHsv (mine, 1.0f, amount) == theirs.withMultipliedBrightness (amount).getARGB());
+                    CHECK (dusk::argb::brighter (mine, amount) == theirs.brighter (amount).getARGB());
+                    const float alpha = std::min (amount, 1.0f);
+                    CHECK (dusk::argb::withAlpha (mine, alpha) == theirs.withAlpha (alpha).getARGB());
                 }
 }
 

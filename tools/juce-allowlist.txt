@@ -108,7 +108,7 @@ src/ui/SelfTestPanel.h	7
 src/ui/SupportersPanel.h	41
 src/ui/SystemStatusBar.cpp	27
 src/ui/SystemStatusBar.h	11
-src/ui/TapeStrip.cpp	263
+src/ui/TapeStrip.cpp	262
 src/ui/TapeStrip.h	49
 src/ui/TransportBar.cpp	168
 src/ui/TransportBar.h	32

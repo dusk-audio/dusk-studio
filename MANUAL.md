@@ -470,9 +470,11 @@ Choose **Dark** or **Light** under **Theme**. Dark uses the graphite background 
 
 The **Recent Sessions** and **New Session** screens use your saved theme when Dusk Studio starts. **Keyboard Shortcuts**, the audio and MIDI editors, the virtual keyboard, **SFZ Manager**, alerts, freeze and master export dialogs also follow the theme.
 
-On the console, the theme applies to the channel EQ and its graph, menus, the track input selector, insert picker, **BUS EQ**, **AUX** sends and hardware insert dialog. The hardware controls inside an aux lane stay dark.
+On the console, the theme applies to the channel EQ and its graph, menus, the track input selector, insert picker, **BUS EQ**, **AUX** sends and hardware insert dialog. The **MASTERING** and **AUX** stages stay dark.
 
-In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console, the transport bar and the menu bar row above it update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
+The tape strip follows the theme in both of its forms: the names, ruler, rows and regions of the expanded **TIMELINE**, and the mini timeline it collapses into.
+
+In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console, the timeline, the transport bar and the menu bar row above it update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
 
 ### General
 
@@ -1511,7 +1513,7 @@ Click the ruler to seek the playhead. Drag across the ruler, then choose **Set l
 
 ## Regions
 
-Audio regions show the waveform of the source audio inside the region's trim. MIDI regions draw notes at their positions and pitches, with each mark spanning the note's duration inside the region. The left edge of each region is its start and the right edge is its end.
+Audio regions show the waveform of the source audio inside the region's trim. Dusk Studio reads the waveforms in the background, also while the **TIMELINE** is collapsed, so they are there when you expand it. Right after you open a large session the last ones can take a few seconds to appear. MIDI regions draw notes at their positions and pitches, with each mark spanning the note's duration inside the region. The left edge of each region is its start and the right edge is its end.
 
 A MIDI region plays only what lies inside it. A note that runs past the right edge stops at the edge, and a note that starts after it does not play. A note still sounding at a loop end stops there, without cutting the notes you play live.
 
@@ -1589,7 +1591,7 @@ Press **M** to drop a marker at the current playhead. A marker pill appears in t
 - Right-click for **Rename** and **Delete**.
 - **Rewind** and **Forward** transport buttons jump to the previous and next marker.
 
-Once a song has markers, the mini timeline strip (shown below the transport when the **TIMELINE** is collapsed) draws a tick for **every** marker and name flags where space permits, with the **current section** — the most recent marker at or before the playhead — brightened. It tracks the arrangement as you play. Click a marker (tick or name) to jump to it; **double-click** a marker to rename it.
+Once a song has markers, the mini timeline strip (shown below the transport when the **TIMELINE** is collapsed) draws a tick for **every** marker and name flags where space permits, with the **current section** — the most recent marker at or before the playhead — brightened, or darkened in Light mode. It tracks the arrangement as you play. Click a marker (tick or name) to jump to it; **double-click** a marker to rename it.
 
 ## Loop and punch brackets
 
@@ -1669,7 +1671,7 @@ The top is a row of icon buttons. Hover over one for its name and shortcut:
 
 The region editor's edit-mode toolbar offers **Grab**, **Range**, **Cut**, **Draw**. Most editing uses Grab. Range lets you highlight a time band for split or fade-fit. The range belongs to the region you drew it on: clicking another region with Grab or Cut clears it, and so does a split or a trim that leaves the region holding none of it. Cut splits the region at every click. Draw is the automation pencil: with an automation lane selected (see below) it draws a freehand breakpoint curve; with no lane selected it does nothing (it never moves the region).
 
-**Tempo** is edited on the **timeline ruler** (the top band of the tape strip), in any edit mode — it's where the tempo map is edited (the transport BPM field shows the tempo at the playhead; double-click it to set that tempo directly — in a session with tempo changes it edits the change governing the playhead). **Double-click a tempo marker (its triangle or BPM number) to change its value**; double-click the dimmed bar-1 handle to set the starting tempo. **Drag a tempo marker left or right to move it** (it snaps to the grid when SNAP is on; the bar-1 starting tempo stays anchored). **Right-click** the ruler for the full menu: its *Tempo* section offers **Set tempo here…** on an empty spot (adds a tempo change at that bar — type the BPM); **Set tempo… / Delete tempo** on an existing marker (right-clicking anywhere in the ruler column under the number lands on it); and **Set starting tempo…** on the bar-1 handle before any changes exist. The bar grid re-flows to follow, and **MIDI playback and the metronome track the tempo changes** too. The first change you add seeds a point at bar 1 from the starting tempo, so the bars before it keep that tempo. (Audio regions are never time-stretched — only MIDI follows the tempo map.)
+**Tempo** is edited on the **timeline ruler** (the top band of the tape strip), in any edit mode — it's where the tempo map is edited (the transport BPM field shows the tempo at the playhead; double-click it to set that tempo directly — in a session with tempo changes it edits the change governing the playhead). **Double-click a tempo marker (its triangle or BPM number) to change its value**; double-click the dimmed bar-1 handle to set the starting tempo. **Drag a tempo marker left or right to move it** (it snaps to the grid when SNAP is on; the bar-1 starting tempo stays anchored). **Right-click** the ruler for the full menu: its *Tempo* section offers **Set tempo here…** on an empty spot (adds a tempo change at that bar — type the BPM); **Set tempo… / Delete tempo** on an existing marker (right-clicking anywhere in the ruler column under the number lands on it); and **Set starting tempo…** on the bar-1 handle before any changes exist. A bar with a tempo marker shows the tempo in place of its number. The bar grid re-flows to follow, and **MIDI playback and the metronome track the tempo changes** too. The first change you add seeds a point at bar 1 from the starting tempo, so the bars before it keep that tempo. (Audio regions are never time-stretched — only MIDI follows the tempo map.)
 
 The **Snap** toggle and its grid-resolution button sit in the header, to the left of the zoom (− / + / Fit) cluster — visible whenever the **TIMELINE** is open. Click **Snap** to turn grid snapping on/off; click the resolution button (e.g. *1/4 Note*) to pick the grid (Bar, 1/2, 1/4, 1/8, 1/16, 1/32, plus triplet and dotted variants). The setting is saved with the session.
 

@@ -14,7 +14,8 @@ canonical source.
   on the console, menu bar row, transport bar and Settings. **Reset colour**
   restores the soft blue-grey. The channel EQ and its graph, console menus,
   the track input selector, the insert picker, hardware insert dialog, bus EQ
-  and aux sends follow the theme.
+  and aux sends follow the theme, and so does the timeline, expanded or
+  collapsed into the mini timeline. The MASTERING and AUX stages stay dark.
   Recent Sessions and New Session use the saved theme at startup. It
   also applies to Keyboard Shortcuts, the audio and MIDI editors,
   the virtual keyboard, SFZ Manager, alerts, freeze and master export
@@ -299,6 +300,9 @@ canonical source.
 - **One dialog for the timeline's prompts.** Naming a marker, labelling a
   region and setting a tempo from a right-click menu open the same dialog as
   a double-click, in the theme you use.
+- **Waveforms are ready when the timeline opens.** Regions no longer fill in
+  one after another once **TIMELINE** is expanded. Dusk Studio reads their
+  waveforms while it is collapsed, after a session opens and after each edit.
 - **A still console stays still.** The VU meters, gain-reduction meters, level
   meters, peak readouts and section lights repaint only when what they show
   has changed, so a stopped console with no input no longer redraws them 30
@@ -486,6 +490,8 @@ canonical source.
   Right-click menus dim the window. In both cases the console, mini
   timeline, MASTERING modules, aux lanes and their editors stay visible.
   Clicking outside the menu closes it without changing a control.
+- **Bar 1 on the timeline's ruler.** The starting tempo was printed over the
+  bar's number. A bar with a tempo marker now shows the tempo in its place.
 - **Tempo prompts on the timeline's ruler.** They showed the tempo rounded to
   a whole number, so opening one on 96.5 BPM and pressing **OK** without
   typing changed the song to 97. They now show up to two decimals, and an
