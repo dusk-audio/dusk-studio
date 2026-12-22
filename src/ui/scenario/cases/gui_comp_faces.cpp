@@ -767,6 +767,7 @@ std::optional<ScenarioResult> runCompEditorSidechainRealInput (GuiHost& host, Sc
     static constexpr int kSource = kStripIndex + 1;
     static constexpr int kBoundMs = 30000;
     if (auto early = beginSidechainButtonCase (host, ctx, kSource)) return early;
+    if (auto early = prepareFullConsole (host, ctx)) return early;
     auto& session = ctx.session();
     auto& strip = session.track (kStripIndex).strip;
     const auto label = console::menus::trackMenuLabel (session, kSource);
@@ -789,6 +790,9 @@ std::optional<ScenarioResult> runCompEditorSidechainRealInput (GuiHost& host, Sc
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
+    // A folded COMP header has a badge only while a track is picked.
+    steps->push_back ({ 0, [] {}, [&host] { return fullConsoleDrawn (host) && ! host.consoleControlPoint (kBadge).empty(); },
+                        "the full console never drew the strip's SC badge", {}, kBoundMs });
     pushRealPointerAlignment (host, ctx, *steps, [&host]
     {
         const auto bounds = host.mainWindowBounds();
