@@ -8,8 +8,10 @@ in small steps and lets go, "wheel <x> <y> <steps>" turns the wheel there, up fo
 negative count, "[real-input] key <name>" taps a key by its keysym name,
 with "ctrl+" for the Control key held, "type <text>" taps one key for each letter,
 digit, space, minus or full stop, Shift held for a capital, "clip <text>" puts the
-text on the session's clipboard from outside the app, and "window" / "move" / "shift"
-line the pointer up with the window as in native_mastering_lists.py. A pointer kind
+text on the session's clipboard from outside the app, "cover" opens another program's
+window over the app and gives it the keyboard, and "uncover" closes that window.
+"window <x> <y> <w> <h>" says where the app's window is, "move <x> <y>" puts the pointer
+at a place in it, and "shift <dx> <dy>" how far from there it landed. A pointer kind
 may name modifiers held while it acts, "shift+down" or "alt+click"; those of a "down"
 are let go after its "up".
 
@@ -29,8 +31,9 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gnome_file_drop import Desktop, Failure
+from gnome_file_drop import Desktop, Failure, read_lines, wait_for
 
+ACTIVATION = Path(__file__).resolve().parent / "gnome_window_activation.py"
 KEYSYMS = {"Escape": 0xff1b, "Up": 0xff52, "Down": 0xff54, "Left": 0xff51, "Right": 0xff53, "Return": 0xff0d,
            "Tab": 0xff09, "space": 0x20, "minus": 0x2d, "period": 0x2e}
 CHARACTERS = {" ": "space", "-": "minus", ".": "period"}
@@ -38,6 +41,34 @@ MODIFIERS = {"shift": 0xffe1, "ctrl": 0xffe3, "alt": 0xffe9}
 SHIFT_L = MODIFIERS["shift"]
 POINTER_KINDS = ("click", "rclick", "dclick", "down", "wheel")
 DRIVE_BACKENDS = ("wayland", "x11")
+
+
+class Cover:
+    """gnome_window_activation.py's GTK window, maximized over the app. Mutter keeps
+    a window opened after the user's last click from taking the keyboard, so a click
+    on it gives it the keyboard, as the user's would; the case checks the app saw
+    its window lose it."""
+
+    def __init__(self, desktop, log):
+        self.log = str(log)
+        self.process = subprocess.Popen([sys.executable, "-I", str(ACTIVATION), "cover"],
+                                        env=dict(os.environ, GTK_A11Y="none"),
+                                        stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+        if not wait_for(lambda: "MAPPED" in read_lines(self.log), 20):
+            self.close()
+            raise Failure("the cover window did not map")
+        time.sleep(1.0)
+        desktop.click(960, 540)
+        # A click that missed it would have landed on the app instead.
+        if not wait_for(lambda: any(line.startswith("POINTER ") for line in read_lines(self.log)), 5, step=0.1):
+            self.close()
+            raise Failure("the click meant for the cover window did not reach it")
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            self.process.wait(timeout=10)
+        time.sleep(0.5)
 
 
 class RemoteDesktopInput:
@@ -67,6 +98,9 @@ class RemoteDesktopInput:
 
     def clip(self, text):
         subprocess.run(["wl-copy", "--", text], check=True, timeout=10)
+
+    def cover(self, log):
+        return Cover(self.desktop, log)
 
     def close(self):
         subprocess.run(["wl-copy", "--clear"], check=False, timeout=10)
@@ -120,6 +154,9 @@ class XTestInput:
 
     def clip(self, text):
         raise Failure("the X11-only driver has no clipboard to put '" + text + "' on")
+
+    def cover(self, _log):
+        raise Failure("the X11-only driver has no window to cover the app with")
 
     def close(self):
         try:
@@ -237,6 +274,7 @@ def run_backend(device, binary, work, backend, cases, extra_env):
     inputs = 0
     held = None
     held_modifiers = ()
+    cover = None
     with out_path.open("w") as output, err_path.open("w") as errors:
         app = subprocess.Popen([binary], env=env, stdout=output, stderr=errors)
         deadline = time.monotonic() + max(240, 60 + 120 * len(cases))
@@ -318,8 +356,16 @@ def run_backend(device, binary, work, backend, cases, extra_env):
                         text = line.split(" ", 2)[2]
                         print(f"{backend}: clip {text}", flush=True)
                         device.clip(text)
+                    elif words[1] == "cover":
+                        print(f"{backend}: another window takes the keyboard", flush=True)
+                        cover = device.cover(base / "cover.log")
+                    elif words[1] == "uncover" and cover is not None:
+                        cover.close()
+                        cover = None
                 time.sleep(0.05)
         finally:
+            if cover is not None:
+                cover.close()
             if held is not None:
                 device.button("left", False)
                 hold(device, held_modifiers, False)

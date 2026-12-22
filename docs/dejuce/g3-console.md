@@ -797,8 +797,8 @@ shipped four defects in one day that only real pointer input found. A new case,
 - extends the `[real-input]` protocol of `gui_mastering_guards.cpp` with press,
   move, release, wheel, key and type;
 - is driven through Mutter's RemoteDesktop in a private headless GNOME, by
-  generalising `scripts/regress/native_mastering_lists.py` (the `Desktop` class
-  in `gnome_file_drop.py` already has click, drag, key and tap);
+  `scripts/regress/native_real_input.py` (the `Desktop` class in
+  `gnome_file_drop.py` already has click, drag, key and tap);
 - runs once on native Wayland (`DUSKSTUDIO_NATIVE_WAYLAND=1`), once on Xwayland,
   and once on Xvfb with XTest and no `WAYLAND_DISPLAY`, the X11-only machine;
 - is wired as leg `native-console-input` in `scripts/regress/linux.sh`, with a

@@ -10,6 +10,6 @@ APP="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
 source "$HERE/gnome-session.sh"
 gnome_session_setup native-mastering-lists
 rc=0
-gnome_session_run 600 "$HERE/native_mastering_lists.py" "$APP" "$GNOME_WORK/app" || rc=$?
+gnome_session_run 600 "$HERE/native_real_input.py" "$APP" "$GNOME_WORK/app" gui.mastering_real_list_picks || rc=$?
 ((rc == 0)) || GNOME_KEEP=1
 exit "$rc"
