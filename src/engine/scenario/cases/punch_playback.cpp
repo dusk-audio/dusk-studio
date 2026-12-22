@@ -556,8 +556,8 @@ struct MidiPunch
     }
 
     // Ends the case with what the port was sent from the first note up to
-    // Stop's own reset, once the pump thread has handed all of it over. What
-    // precedes the first note set the track up.
+    // Stop's own reset, and no note after that, once the pump thread has handed
+    // all of it over. What precedes the first note set the track up.
     void finish (std::vector<std::string> expected)
     {
         const auto drained = std::make_shared<std::pair<std::size_t, int>> (0, 0);
@@ -574,8 +574,9 @@ struct MidiPunch
                 const auto captured = recorder->captured();
                 auto m = std::find_if (captured.begin(), captured.end(),
                                        [] (const auto& message) { return (message.bytes[0] & 0xE0) == 0x80; });
-                for (std::size_t i = 0; i < expected.size() && m != captured.end(); ++i, ++m)
-                    sent += " " + describe (m->bytes[0], m->bytes[1], m->bytes[2], m->sampleOffset);
+                for (std::size_t i = 0; m != captured.end(); ++i, ++m)
+                    if (i < expected.size() || ((m->bytes[0] & 0xF0) == 0x90 && m->bytes[2] > 0))
+                        sent += " " + describe (m->bytes[0], m->bytes[1], m->bytes[2], m->sampleOffset);
                 for (const auto& message : expected) wanted += " " + message;
                 c.note ("the port was sent" + sent);
                 c.expect (sent == wanted, "the output port was sent" + sent + ", not" + wanted);

@@ -1313,7 +1313,7 @@ if(DUSK_PLUGINS_PATH)
         bus_strip.cpp
         channel_strip_signal_order.cpp
         channel_strip_tape_return.cpp
-    channel_strip_printed_takes.cpp
+        channel_strip_printed_takes.cpp
         mastering_chain.cpp
         mastering_digital_eq.cpp
         # The mastering stage's native panels draw the chain through the widget kit, so

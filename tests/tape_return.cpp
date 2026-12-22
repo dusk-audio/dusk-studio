@@ -113,6 +113,10 @@ struct Player
             out = unit.mix (inL, inR, settings.chainDelay, settings.returnDelay);
         outL.insert (outL.end(), out.left, out.left + count);
         outR.insert (outR.end(), out.right, out.right + count);
+        // std::max passes over a NaN, so the measures above would not see one.
+        const auto finite = [] (float sample) { return std::isfinite (sample); };
+        if (! std::all_of (out.left, out.left + count, finite) || ! std::all_of (out.right, out.right + count, finite))
+            FAIL ("not a number in the block at " << position);
         position += count;
     }
 

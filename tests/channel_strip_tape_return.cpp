@@ -250,6 +250,9 @@ private:
     {
         if (block != nullptr) to.insert (to.end(), block, block + kBlock);
         else                  to.insert (to.end(), (std::size_t) kBlock, 0.0f);
+        // std::max passes over a NaN, so the measures below would not see one.
+        if (! std::all_of (to.end() - kBlock, to.end(), [] (float sample) { return std::isfinite (sample); }))
+            FAIL ("not a number in the block that ends at " << to.size());
     }
 
     bool freezing = false;
