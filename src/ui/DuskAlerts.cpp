@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -352,15 +353,60 @@ void present (juce::Component& parent, EmbeddedModal& modal, al::Spec spec, Answ
    #endif
 }
 
+struct WaitingInfo
+{
+    std::string title, message;
+    std::function<void()> onDismiss;
+    bool forwardShortcuts = true;
+};
+
+// Info alerts raised while one was up, oldest first.
+std::deque<WaitingInfo>& waitingInfos()
+{
+    static std::deque<WaitingInfo> waiting;
+    return waiting;
+}
+
+// Whether the same words are up or waiting. A key held down can be refused for the
+// same reason many times over.
+bool alreadyTold (const std::string& title, const std::string& message)
+{
+    const auto* up = dynamic_cast<const AlertPanel*> (alertModal().getBody());
+    if (up != nullptr && up->shownSpec().title == title && up->shownSpec().message == message)
+        return true;
+    return std::any_of (waitingInfos().begin(), waitingInfos().end(), [&] (const WaitingInfo& waiting)
+                        { return waiting.title == title && waiting.message == message; });
+}
+
+// An alert the last answer raised goes first, and this runs again when that one is answered.
+void showNextInfo()
+{
+    if (waitingInfos().empty() || alertModal().isOpen())
+        return;
+    auto next = std::move (waitingInfos().front());
+    waitingInfos().pop_front();
+    al::info (std::move (next.title), std::move (next.message), std::move (next.onDismiss),
+              { nullptr, next.forwardShortcuts });
+}
+
 void presentInfo (juce::Component& parent, std::string title, std::string message,
                   std::function<void()> onDismiss, DuskModalPlacement placement)
 {
-    auto* modal = placement.modal != nullptr ? placement.modal : &alertModal();
+    const bool shared = placement.modal == nullptr;
+    auto* modal = shared ? &alertModal() : placement.modal;
+    if (shared && modal->isOpen())
+    {
+        if (onDismiss || ! alreadyTold (title, message))
+            waitingInfos().push_back ({ std::move (title), std::move (message), std::move (onDismiss),
+                                        placement.forwardShortcuts });
+        return;
+    }
     present (parent, *modal, al::infoSpec (std::move (title), std::move (message)),
-             [modal, onDismiss] (int, const std::string&)
+             [modal, shared, onDismiss] (int, const std::string&)
              {
                  modal->close();
                  if (onDismiss) onDismiss();
+                 if (shared) showNextInfo();
              },
              kAlertDim, placement.forwardShortcuts);
 }
@@ -523,6 +569,8 @@ void showDuskTextInput (juce::Component& parent,
                           if (onAccept) onAccept (juce::String::fromUTF8 (text.c_str()));
                       });
 }
+
+void showWaitingAlertForScenario() { showNextInfo(); }
 
 std::vector<std::string> confirmationTextForScenario()
 {

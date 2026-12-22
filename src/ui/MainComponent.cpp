@@ -132,23 +132,29 @@ juce::Array<juce::File> toFileArray (const std::vector<std::filesystem::path>& p
     return out;
 }
 
-auto pluginRestoreFailureBody (const std::vector<AudioEngine::PluginLoadFailure>& failures)
+// Posted, so that a session load can finish drawing before the alert covers it.
+void postAlert (std::string title, std::string body)
 {
-    juce::String body =
-        "These plug-ins could not be loaded, restored, or reactivated and are "
-        "offline. Saved references and state were preserved where available:\n\n";
+    dusk::callAsync ([title = std::move (title), body = std::move (body)] { alerts::info (title, body); });
+}
+
+// The slots a restore or reactivation left offline, in one alert.
+void postPluginRestoreAlerts (const std::vector<AudioEngine::PluginLoadFailure>& failures)
+{
+    std::string offline;
     for (const auto& failure : failures)
-    {
-        const auto line = pluginstate::restoreFailureLine (
-            failure.location, failure.pluginName,
-            failure.format, failure.reason);
-        body += "    " + juce::String::fromUTF8 (line.c_str()) + "\n";
-    }
-    body += "\nResolve the reported error. For a saved-state failure, correct the "
-            "plug-in installation or compatibility issue and reload the session. "
-            "For a device or render-rate failure, restore a supported audio setting "
-            "or remove and reload the plug-in.";
-    return body;
+        offline += "    " + pluginstate::restoreFailureLine (failure.location, failure.pluginName,
+                                                             failure.format, failure.reason) + "\n";
+
+    if (! offline.empty())
+        postAlert ("Plug-in unavailable",
+                   "These plug-ins could not be loaded, restored, or reactivated and are "
+                   "offline. Saved references and state were preserved where available:\n\n"
+                   + offline
+                   + "\nResolve the reported error. For a saved-state failure, correct the "
+                     "plug-in installation or compatibility issue and reload the session. "
+                     "For a device or render-rate failure, restore a supported audio setting "
+                     "or remove and reload the plug-in.");
 }
 
 // Note count and rendered length for the import picker's file card. False when
@@ -1142,17 +1148,7 @@ MainComponent::MainComponent()
     // Surface deferred session restores and later device/render-rate
     // reactivation failures through the same detailed in-window path used by
     // immediate restores.
-    engine.setPluginRestoreAlertSink ([this] (std::vector<AudioEngine::PluginLoadFailure> failures)
-    {
-        auto body = pluginRestoreFailureBody (failures);
-        juce::Component::SafePointer<MainComponent> safeThis (this);
-        dusk::callAsync (
-            [body = std::move (body), safeThis]
-            {
-                if (auto* self = safeThis.getComponent())
-                    showDuskAlert (*self, "Plug-in unavailable", body);
-            });
-    });
+    engine.setPluginRestoreAlertSink (postPluginRestoreAlerts);
 
     // The notepad and an embedded modal must never share the window (see
     // beforeModalShown). The notepad saves whenever it closes, so the alerts
@@ -5217,22 +5213,15 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
             if (! err.empty() || std::abs (after - session.sessionSampleRate) > 0.5)
             {
                 warnedSampleRateMismatch = true;
-                const auto body =
-                    "This session's audio was made at "
-                    + juce::String ((int) session.sessionSampleRate) + " Hz, but the "
-                    "audio device is running at " + juce::String ((int) after) + " Hz "
-                    "and could not be switched"
-                    + (! err.empty() ? juce::String (":\n\n    " + err) : juce::String (".")) +
-                    "\n\nEvery recorded track will play at the wrong speed and pitch "
-                    "until the device runs at the session's rate. Pick a device or "
-                    "rate of " + juce::String ((int) session.sessionSampleRate)
-                    + " Hz in Settings, or expect to re-record.";
-                juce::Component::SafePointer<MainComponent> safeThis (this);
-                dusk::callAsync ([body, safeThis]
-                {
-                    if (auto* self = safeThis.getComponent())
-                        showDuskAlert (*self, "Sample-rate mismatch", body);
-                });
+                const auto rate = std::to_string ((int) session.sessionSampleRate);
+                postAlert ("Sample-rate mismatch",
+                           "This session's audio was made at " + rate + " Hz, but the "
+                           "audio device is running at " + std::to_string ((int) after) + " Hz "
+                           "and could not be switched"
+                           + (err.empty() ? std::string (".") : ":\n\n    " + err) +
+                           "\n\nEvery recorded track will play at the wrong speed and pitch "
+                           "until the device runs at the session's rate. Pick a device or "
+                           "rate of " + rate + " Hz in Settings, or expect to re-record.");
             }
             else
             {
@@ -5270,37 +5259,21 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
         auxView->dropAllNativeEditors (NativeEditorTeardown::AbandonInstance);
 
     engine.consumePluginStateAfterLoad();
-    // Surface any plugin restore failures as a single summary dialog so
-    // the user doesn't think a saved-with-Diva mix is intact when Diva
-    // failed to instantiate. Deferred via callAsync so the load path
-    // can finish drawing the freshly-loaded session before the modal
-    // pops on top.
-    {
-        const auto& failures = engine.getLastPluginLoadFailures();
-        if (! failures.empty())
-        {
-            auto body = pluginRestoreFailureBody (failures);
-            juce::Component::SafePointer<MainComponent> safeThis (this);
-            dusk::callAsync (
-                [body = std::move (body), safeThis]
-                {
-                    if (auto* self = safeThis.getComponent())
-                        showDuskAlert (*self, "Plug-in unavailable", body);
-                });
-        }
-    }
+    // Surface any plugin restore failures so the user doesn't think a
+    // saved-with-Diva mix is intact when Diva failed to instantiate.
+    postPluginRestoreAlerts (engine.getLastPluginLoadFailures());
 
     // Same surface for unresolved audio files - without it a moved or
     // hand-edited session loads "successfully" and plays silence with no
     // hint why.
     if (! session.missingAudioFilesAfterLoad.empty() || session.masteringSourceMissingAfterLoad)
     {
-        juce::String body;
+        std::string body;
         if (! session.missingAudioFilesAfterLoad.empty())
         {
             body = "These audio files referenced by the session could not be found:\n\n";
             for (const auto& p : session.missingAudioFilesAfterLoad)
-                body += "    " + p + "\n";
+                body += "    " + p.toStdString() + "\n";
             body += "\nTheir regions will play silent. If the session folder was "
                     "moved, copy the files back into its audio/ subfolder and "
                     "reload the session.";
@@ -5309,19 +5282,13 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
         // folder itself, and what it costs is the Mastering stage.
         if (session.masteringSourceMissingAfterLoad)
         {
-            if (body.isNotEmpty()) body += "\n\n";
+            if (! body.empty()) body += "\n\n";
             body += "The mastering mix this session had loaded could not be found:\n\n    "
-                    + session.mastering().sourceFile.getFullPathName()
+                    + toPath (session.mastering().sourceFile).u8string()
                     + "\n\nThe MASTERING stage opens without a mix. Put the file back "
                       "and reload the session, or load another mix.";
         }
-        juce::Component::SafePointer<MainComponent> safeThis (this);
-        dusk::callAsync (
-            [body = std::move (body), safeThis]
-            {
-                if (auto* self = safeThis.getComponent())
-                    showDuskAlert (*self, "Missing audio files", body);
-            });
+        postAlert ("Missing audio files", std::move (body));
     }
     const auto tAfterPlugins = juce::Time::getMillisecondCounterHiRes();
     engine.consumeTransportStateAfterLoad();

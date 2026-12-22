@@ -29,7 +29,7 @@
 #include "DpImportDialog.h"
 #include "ImportTargetPicker.h"
 #include "MultiImportTargetPicker.h"
-#include "DuskAlerts.h"
+#include "Alerts.h"
 #include "MiniTimelineStrip.h"
 #include "GuiHost.h"
 #include "MasteringView.h"
@@ -3691,15 +3691,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void closeTopModal() override
     {
         auto& stack = EmbeddedModal::activeModalStack();
-        if (! stack.empty()) stack.back()->close();
+        if (! stack.empty())
+        {
+            stack.back()->close();
+            showWaitingAlertForScenario();
+        }
         else if (const auto dialog = owner.consoleView != nullptr ? owner.consoleView->dialogForScenario() : std::nullopt)
             owner.consoleView->closeEditor (*dialog);
     }
 
-    void raiseAlert (const std::string& title, const std::string& message) override
-    {
-        showDuskAlert (owner, juce::String::fromUTF8 (title.c_str()), juce::String::fromUTF8 (message.c_str()));
-    }
+    void raiseAlert (const std::string& title, const std::string& message) override { alerts::info (title, message); }
 
     void autosaveTick() override { owner.writeAutosave(); }
     bool autosaveRunning() const override { return owner.isTimerRunning(); }
@@ -4982,9 +4983,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (juce::ComponentPeer* peer = owner.getPeer())
             platform::bringWindowToFront (*peer);
 
-        auto& stack = EmbeddedModal::activeModalStack();
-        for (int guard = 0; guard < 32 && ! stack.empty(); ++guard)
-            stack.back()->close();
+        for (int guard = 0; guard < 32 && ! EmbeddedModal::activeModalStack().empty(); ++guard)
+            closeTopModal();
         abandonPendingFlows();
         panelFramesOnDemand (false, true);
 

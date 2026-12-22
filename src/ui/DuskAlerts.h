@@ -27,7 +27,9 @@ namespace duskstudio
 // decision has no default. `parent` should be the top-level component
 // (typically MainComponent) so the modal covers the whole window. Each
 // helper owns a separate static EmbeddedModal so multiple modal kinds can
-// stack. These adapt the JUCE-free alerts:: functions in Alerts.h.
+// stack. An alert raised while one is up waits for its turn; the other
+// kinds replace the one before them. These adapt the JUCE-free alerts::
+// functions in Alerts.h.
 
 void showDuskAlert (juce::Component& parent,
                      juce::String title,

@@ -3164,6 +3164,7 @@ void AudioEngine::record()
         std::fprintf (stderr, "[Dusk Studio/AudioEngine] record(): already recording, ignored.\n");
         return;
     }
+    recordManager.clearSetupFailures();
 
     performPendingDspRestartIfIdle();
 
@@ -3302,7 +3303,8 @@ void AudioEngine::record()
         std::fprintf (stderr, "[Dusk Studio/AudioEngine] record(): startRecording failed; "
                               "no armed track could be set up (e.g. all frozen, or the take "
                               "file could not be created).\n");
-        if (onRecordBlocked_)
+        // The window names the tracks the manager lists, so this is for the rest.
+        if (onRecordBlocked_ && recordManager.getLastSetupFailures().empty())
             onRecordBlocked_ ("Recording could not start.\n\nThe armed track(s) could not be "
                               "set up - a frozen track can't record (unfreeze it first), or "
                               "the take file could not be created.");

@@ -397,6 +397,11 @@ canonical source.
   stopped working until **Esc** closed it. A plug-in's editor that could not
   open on a channel, and one that failed on an aux lane you had left, did the
   same.
+- **An alert hid the one before it.** A session with plug-ins offline and audio
+  missing showed only the alert about the audio, and the other was never read.
+  Alerts now wait for each other. A Record that no armed track could start
+  raised two; it now raises one, which names the tracks and says that nothing
+  is being recorded.
 - **The first sound after a silence lost its attack.** A track whose audio
   starts later than Play had its first sound faded in over 20 ms, and so did
   a region that starts right where Play is pressed and the first sound of a

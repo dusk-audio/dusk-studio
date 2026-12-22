@@ -230,14 +230,17 @@ public:
         return active.load (std::memory_order_acquire) && loopPlan.enabled;
     }
 
-    // Populated when createOutputStream returns null (disk full /
-    // permission denied / parent dir missing) or the writer can't be
-    // constructed. TransportBar surfaces this as an AlertWindow so
-    // the user doesn't lose a take silently.
+    // The armed tracks whose take file or writer the last start could not
+    // create (disk full, permission denied, folder missing). TransportBar
+    // names them, so that no take is lost silently.
     const std::vector<int>& getLastSetupFailures() const noexcept
     {
         return lastSetupFailures;
     }
+
+    // For a Record that is refused before it gets to startRecording, which
+    // would leave the list of an earlier one standing.
+    void clearSetupFailures() noexcept { lastSetupFailures.clear(); }
 
     // Loop passes one gesture can keep per audio track. The pass bounds are
     // sized with the writer at startRecording; a pass past the limit is not

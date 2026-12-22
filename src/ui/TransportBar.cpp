@@ -9,6 +9,7 @@
 #include "../util/StringParsing.h"
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <utility>
 
 namespace duskstudio
@@ -999,22 +1000,20 @@ void TransportBar::surfaceRecordSetupFailures()
     const auto& failed = engine.getRecordManager().getLastSetupFailures();
     if (failed.empty()) return;
 
-    juce::String trackList;
-    for (size_t i = 0; i < failed.size(); ++i)
-    {
-        if (i > 0) trackList += ", ";
-        trackList += juce::String (failed[i] + 1);
-    }
-    const juce::String body =
-        "These armed tracks could not start recording:\n\n"
-        "    Tracks " + trackList + "\n\n"
-        "Common causes: disk full, missing write permission on the "
-        "session's audio folder, or a corrupted audio directory. The "
-        "other armed tracks are recording normally; the listed tracks "
-        "are NOT capturing audio. Stop the transport and check the "
-        "session folder before continuing.";
-    if (auto* tlw = getTopLevelComponent())
-        showDuskAlert (*tlw, "Recording setup failed", body);
+    std::string tracks;
+    for (const int track : failed)
+        tracks += (tracks.empty() ? "" : ", ") + std::to_string (track + 1);
+    alerts::info ("Recording setup failed",
+                  "These armed tracks could not start recording:\n\n"
+                  "    Tracks " + tracks + "\n\n"
+                  "Common causes: disk full, missing write permission on the "
+                  "session's audio folder, or a corrupted audio directory. "
+                  + (engine.getTransport().isRecording()
+                         ? "The other armed tracks are recording normally; the listed "
+                           "tracks are NOT capturing audio. Stop the transport and check "
+                           "the session folder before continuing."
+                         : "Nothing is being recorded. Check the session folder, then "
+                           "press Record again."));
 }
 
 void TransportBar::notifyRecordStopped()
@@ -1022,9 +1021,7 @@ void TransportBar::notifyRecordStopped()
     const auto& errs = engine.getRecordManager().getLastRecordErrors();
     if (errs.empty()) return;
 
-    if (auto* tlw = getTopLevelComponent())
-        showDuskAlert (*tlw, "Recording errors",
-                       juce::String (RecordManager::describeRecordErrors (errs)));
+    alerts::info ("Recording errors", RecordManager::describeRecordErrors (errs));
 }
 
 void TransportBar::refreshButtonStates()

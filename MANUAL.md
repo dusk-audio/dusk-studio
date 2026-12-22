@@ -3014,7 +3014,7 @@ If a control has the wrong title, an unreadable value, or doesn't surface to you
 
 # Messages
 
-A dictionary of every alert, confirmation, and inline status banner Dusk Studio can show. Use this chapter as a reference when a dialog you don't recognise appears, or when you want to know exactly what each button does.
+A dictionary of every alert, confirmation, and inline status banner Dusk Studio can show. Use this chapter as a reference when a dialog you don't recognise appears, or when you want to know exactly what each button does. When there is more than one alert to read, each waits until you close the one before it.
 
 The format for each entry:
 
@@ -3029,9 +3029,9 @@ The format for each entry:
 ### Recording setup failed
 
 - **When**: One or more armed tracks couldn't start recording (disk full, write permission missing, corrupted audio folder).
-- **Text**: "These armed tracks could not start recording: Tracks [list]. Common causes: disk full, missing write permission on the session's audio folder, or a corrupted audio directory. The other armed tracks are recording normally; the listed tracks are NOT capturing audio. Stop the transport and check the session folder before continuing."
+- **Text**: "These armed tracks could not start recording: Tracks [list]. Common causes: disk full, missing write permission on the session's audio folder, or a corrupted audio directory. The other armed tracks are recording normally; the listed tracks are NOT capturing audio. Stop the transport and check the session folder before continuing." When none of the armed tracks could start, it ends "Nothing is being recorded. Check the session folder, then press Record again." instead.
 - **Buttons**: OK.
-- **Action**: Stop playback. Free disk space, fix permissions, or repair the audio folder, then re-arm.
+- **Action**: Stop the transport if it is recording. Free disk space, fix permissions, or repair the audio folder, then press Record again.
 
 ### Recording errors
 

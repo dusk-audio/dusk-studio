@@ -820,8 +820,9 @@ Accessibility > What's still rough	arrow keys move a focus ring across strips; A
 Accessibility > What's still rough	known gaps	n/a			describes what is not yet supported
 Accessibility > Filing issues	where to report	n/a			link
 
+Messages	an alert raised while one is up waits until it is closed; one that repeats what is up or waiting is dropped	auto	scenario:gui.alerts_wait_their_turn		three alerts raised at once and one from an answer, closed by OK, Return, Esc and a click outside
 Messages > Recording	recording alerts	n/a			index; entries are held below
-Messages > Recording > Recording setup failed	lists the tracks that could not start	auto	scenario:gui.recording_setup_alert		Record button against an obstructed temporary audio directory; alert names both failed writers and OK dismisses it
+Messages > Recording > Recording setup failed	lists the tracks that could not start, and says so when nothing is being recorded	auto	scenario:gui.recording_setup_alert		Record button against an obstructed temporary audio directory; the one alert names both failed writers and OK dismisses it; a Record with no track armed after it does not name them again
 Messages > Recording > Recording errors	reports per-track errors after the take; the free-space advice only after a failed write	auto	test:RecordManager surfaces MIDI FIFO overflow at stopRecording;test:The recording errors alert advises on free space only when a write failed;test:RecordManager keeps a finished take its file check cannot reopen;test:RecordManager shares one re-open retry budget across a Stop
 Messages > Session	session alerts	n/a			index; entries are held below
 Messages > Session > Recover from autosave?	offered when the autosave is newer; three choices	auto	scenario:gui.autosave_writes_and_recovers
