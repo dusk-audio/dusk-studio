@@ -62,6 +62,7 @@
 #include "../session/ParamEditAction.h"
 #include "../session/RegionEditActions.h"
 #include "../session/RecentSessions.h"
+#include "../session/SavedLv2States.h"
 #include "../session/SessionBackups.h"
 #include "../session/SessionSerializer.h"
 #include "../foundation/AtomicFile.h"
@@ -138,13 +139,15 @@ void postAlert (std::string title, std::string body)
     dusk::callAsync ([title = std::move (title), body = std::move (body)] { alerts::info (title, body); });
 }
 
-// The slots a restore or reactivation left offline, in one alert.
+// One alert for the slots a restore or reactivation left offline and one for the
+// plug-ins that run without files they use.
 void postPluginRestoreAlerts (const std::vector<AudioEngine::PluginLoadFailure>& failures)
 {
-    std::string offline;
+    std::string offline, incomplete;
     for (const auto& failure : failures)
-        offline += "    " + pluginstate::restoreFailureLine (failure.location, failure.pluginName,
-                                                             failure.format, failure.reason) + "\n";
+        (failure.loaded ? incomplete : offline)
+            += "    " + pluginstate::restoreFailureLine (failure.location, failure.pluginName,
+                                                         failure.format, failure.reason) + "\n";
 
     if (! offline.empty())
         postAlert ("Plug-in unavailable",
@@ -155,6 +158,13 @@ void postPluginRestoreAlerts (const std::vector<AudioEngine::PluginLoadFailure>&
                      "plug-in installation or compatibility issue and reload the session. "
                      "For a device or render-rate failure, restore a supported audio setting "
                      "or remove and reload the plug-in.");
+    if (! incomplete.empty())
+        postAlert ("Missing plug-in files",
+                   "These plug-ins loaded with their saved settings, but without every "
+                   "file they use:\n\n"
+                   + incomplete
+                   + "\nPut a file shown with its folder back there and open the session "
+                     "again. Load any other file again in the plug-in.");
 }
 
 // Note count and rendered length for the import picker's file card. False when
@@ -4103,6 +4113,9 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         // A successful manual save makes the autosave stale - drop it so the
         // recovery prompt doesn't fire on the next clean load.
         deleteAutosaveFor (dir);
+       #if DUSKSTUDIO_HAS_NATIVE_LV2
+        savedlv2states::dropUnnamed (directoryPath);
+       #endif
         // Remember the JSON so the next autosave tick can recognise an
         // idle (no further edits) state and skip the write.
         setLastSavedSessionJson    (json);

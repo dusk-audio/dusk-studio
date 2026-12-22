@@ -995,6 +995,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/midi/MidiFileWriter.cpp
     src/session/MidiRecovery.cpp
     src/session/MidiRecoveryWriter.cpp
+    src/session/SavedLv2States.cpp
     src/session/SessionBackups.cpp
     src/engine/NativePluginCache.cpp
     src/engine/PlaybackEngine.cpp
@@ -1029,6 +1030,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/engine_muted_midi_track_skips_chain.cpp
     src/engine/scenario/cases/engine_rt_callback_full_load.cpp
     src/engine/scenario/cases/import_smf_irregular.cpp
+    src/engine/scenario/cases/lv2_earlier_saves.cpp
     src/engine/scenario/cases/lv2_file_state_inside_session.cpp
     src/engine/scenario/cases/lv2_large_store_timing_bound.cpp
     src/engine/scenario/cases/lv2_params_numbering_stable.cpp

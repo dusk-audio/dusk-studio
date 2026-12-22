@@ -219,6 +219,8 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
             lv2ReloadFailed.store (! reason.empty(), std::memory_order_relaxed);
             if (! reason.empty())
                 nativeRestoreFailures.push_back ({ "LV2", pluginName, reason });
+            else if (auto missing = hosting::missingFilesReason (nativeLv2Slot.missingStateFiles()); ! missing.empty())
+                nativeRestoreFailures.push_back ({ "LV2", pluginName, std::move (missing), -1, true });
         }
         // Consumed either way - a CLAP-suppressed pending must not replay on a
         // later prepare() once the CLAP is unloaded.

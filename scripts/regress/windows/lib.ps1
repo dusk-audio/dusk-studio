@@ -300,7 +300,7 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # The ordinary GUI scenarios every build registers. Only a package run reaches
 # the phase that checks it, so the Linux windows-gui-catalog leg compares it
 # with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 436 }
+function Get-RegressWindowsGuiCatalogCount { return 440 }
 
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
@@ -326,6 +326,7 @@ function Get-RegressWindowsGuiSkips {
         'gui.fresh_sandbox_crash_saves_clean' = 'needs sandboxed plug-ins and a child that can be killed by pid'
         'gui.freeze_real_picks' = 'requires a driver sending real pointer input'
         'gui.hardware_insert_real_picks' = 'requires a driver sending real pointer input'
+        'gui.lv2_backups_open_with_their_files' = 'missing fixture: file_state.lv2'
         'gui.lv2_editor_reflects_state' = 'missing fixture: file_state.lv2'
         'gui.lv2_midi_learn' = 'missing fixture: file_state.lv2'
         'gui.mastering_comp_panel_painted' = 'reads the editor window back through the X server'

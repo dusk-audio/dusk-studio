@@ -392,6 +392,16 @@ canonical source.
   a track wrote the same file, so a session or backup saved while the track
   was frozen opened with the audio of whichever freeze came last. Each freeze
   now renders to a file of its own.
+- **An older session backup opened with its LV2 plug-ins offline.** A backup
+  from two or more saves back could not load an LV2 plug-in whose settings had
+  changed since, and two failed saves in a row did the same to `session.json`.
+  Every backup now opens with the settings it was saved with, and files an LV2
+  plug-in stored in the session stay in `state/` for as long as a backup needs
+  them, through Save As too. If they are gone the plug-in loads all the same,
+  and a new **Missing plug-in files** alert names them.
+- **Save As and LV2 plug-ins' files.** A sample or folder of yours that an LV2
+  plug-in links to stays a link in the new session, as after any other save.
+  Save As copied a linked folder whole and failed when a linked file was gone.
 - **A plug-in or soundfont that failed to load on a channel said nothing.** The
   alert opened where the window does not show it, and the editing shortcuts
   stopped working until **Esc** closed it. A plug-in's editor that could not

@@ -172,6 +172,8 @@ struct Lv2Instance::Impl
     // carried file-backed generations with a default-state save.
     bool stateRestoreFailed = false;
     unsigned refusedPathSerial = 0;
+    // Files the last restore asked for that are not there, named for the user.
+    std::vector<std::string> missingStateFiles;
 
     // lv2/state.h documents no NULL return from the path callbacks, and plugins
     // fopen what they get back unchecked, so a refusal has to hand over a path
@@ -201,8 +203,12 @@ struct Lv2Instance::Impl
         // A refused blob value must not fall through as the relative string it
         // came in as: the plugin would resolve it against the process working
         // directory and read a file outside the session entirely.
-        return absolute.empty() ? self->refusedStatePath()
-                                : ::strdup (absolute.c_str());
+        if (absolute.empty()) return self->refusedStatePath();
+        auto& missing = self->missingStateFiles;
+        auto name = statepaths::missingFileName (self->stateDir, std::filesystem::u8path (absolute));
+        if (! name.empty() && std::find (missing.begin(), missing.end(), name) == missing.end())
+            missing.push_back (std::move (name));
+        return ::strdup (absolute.c_str());
     }
     static char* abstractPathCb (LV2_State_Map_Path_Handle handle, const char* absolutePath)
     {
@@ -1438,7 +1444,8 @@ bool Lv2Instance::saveState (std::vector<uint8_t>& out) const
         impl->world, &impl->mapFeature, &impl->unmapFeature, state,
         "urn:duskstudio:lv2state", savePath.c_str(), stateFile);
     lilv_state_free (state);
-    if (saveResult != 0)
+    statepaths::keepLinksToMissingFiles (impl->stateDir / "cur", next);
+    if (saveResult != 0 || ! statepaths::stampFiles (next, ec))
     {
         statepaths::discardNextGeneration (impl->stateDir);
         return false;
@@ -1484,22 +1491,32 @@ bool Lv2Instance::loadState (const std::vector<uint8_t>& in)
 bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
                                      bool recoverFileGeneration, bool& restoreRan)
 {
+    impl->missingStateFiles.clear();
     if (impl->instance == nullptr || impl->world == nullptr || in.empty())
         return false;
 
+    const std::string_view persistedState {
+        reinterpret_cast<const char*> (in.data()), in.size() };
     LilvState* state = nullptr;
-    if (! impl->stateDir.empty() && recoverFileGeneration)
+    bool filesGone = false;
+    std::error_code recoveryError;
+    bool useFolder = ! impl->stateDir.empty() && recoverFileGeneration;
+    if (useFolder && ! statepaths::recoverGeneration (impl->stateDir, persistedState, recoveryError))
     {
-        const std::string_view persistedState {
-            reinterpret_cast<const char*> (in.data()), in.size() };
-        std::error_code recoveryError;
-        if (! statepaths::recoverGeneration (impl->stateDir, persistedState,
-                                             recoveryError))
+        // A state without files is all in the session, whatever the folder
+        // holds. One whose files are gone still has its settings: it gets a cur/
+        // of its own, where no other generation's files pass for them.
+        useFolder = statepaths::mayNameFiles (persistedState);
+        if (useFolder
+            && (recoveryError != std::errc::state_not_recoverable
+                || ! statepaths::makeRoomForGeneration (impl->stateDir, recoveryError)))
         {
             impl->stateRestoreFailed = true;
             return false;
         }
-
+    }
+    if (useFolder)
+    {
         // Reconciliation has just settled which generations survive, so this is
         // the one moment a full shared-store sweep is worth its walk. Saves
         // sweep only when they wrote a replacement revision.
@@ -1514,13 +1531,13 @@ bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
             return false;
         }
 
-        // A blob predating generation management matches no generation. Adopt
-        // it into cur/ rather than leaving it to the string parser, whose state
-        // carries no directory: any resolver reached without the host's mapPath,
-        // lilv's own included, then resolves the blob's relative paths against
-        // the process working directory. recoverGeneration has already refused
-        // every case where cur/ holds a state.ttl these bytes do not match, so
-        // this cannot overwrite a live generation.
+        // A blob predating generation management, or one whose generation is
+        // gone, matches none. Adopt it into cur/ rather than leaving it to the
+        // string parser, whose state carries no directory: any resolver reached
+        // without the host's mapPath, lilv's own included, then resolves the
+        // blob's relative paths against the process working directory. No cur/
+        // reaches this point with a state.ttl these bytes do not match, so this
+        // cannot overwrite a live generation.
         bool adopted = false;
         if (saved.empty())
         {
@@ -1556,6 +1573,7 @@ bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
             std::error_code ignored;
             std::filesystem::remove (stateFile, ignored);
         }
+        filesGone = statepaths::stampedWithFiles (persistedState) && ! statepaths::holdsFiles (cur);
     }
 
     // A blob carried across reactivation holds absolute paths and no state
@@ -1602,7 +1620,15 @@ bool Lv2Instance::loadStateInternal (const std::vector<uint8_t>& in,
     }
     restoreRan = true;
     lilv_state_free (state);
+    // Not every plug-in asks the host for the files it wants.
+    if (filesGone && impl->missingStateFiles.empty())
+        impl->missingStateFiles.push_back ("files saved with it");
     return ! impl->stateRestoreFailed;
+}
+
+const std::vector<std::string>& Lv2Instance::missingStateFiles() const noexcept
+{
+    return impl->missingStateFiles;
 }
 
 void*       Lv2Instance::lilvWorld()        const noexcept { return impl->world; }

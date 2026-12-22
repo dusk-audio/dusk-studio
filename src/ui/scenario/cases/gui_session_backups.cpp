@@ -1,10 +1,13 @@
 #include "../GuiScenarioSupport.h"
 #include "../../LocalTimeText.h"
 #include "../../SessionOpenAlerts.h"
+#include "../../../dsp/AuxLaneStrip.h"
+#include "../../../dsp/ChannelStrip.h"
 #include "../../../session/SessionBackups.h"
 #include "../../../session/SessionSerializer.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -577,6 +580,143 @@ const ScenarioRegistrar openBackupFromFileMenu { Scenario {
     "gui.open_backup_from_file_menu", { "gui", "session" }, Needs::Engine | Needs::Gui,
     {}, {}, 25000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runOpenBackupFromFileMenu (host, ctx); }
+} };
+
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+constexpr int kLv2BackupTrack = 2;
+constexpr int kLv2BackupLane = 1;
+
+std::array<lv2::NativeLv2Slot*, 2> lv2BackupSlots (AudioEngine& engine)
+{
+    return { &engine.getChannelStrip (kLv2BackupTrack).getNativeLv2Slot(),
+             &engine.getAuxLaneStrip (kLv2BackupLane).getNativeLv2Slot (0) };
+}
+
+const lv2::Lv2Instance::ParamInfo* gainOf (const lv2::NativeLv2Slot& slot)
+{
+    for (int i = 0; i < slot.paramCount(); ++i)
+        if (const auto* param = slot.paramInfo (i); param != nullptr && param->name == "Gain") return param;
+    return nullptr;
+}
+
+bool lv2GainsAre (AudioEngine& engine, double gain)
+{
+    for (const auto* slot : lv2BackupSlots (engine))
+    {
+        double now = -1.0;
+        const auto* param = gainOf (*slot);
+        if (param == nullptr || ! slot->getParamValue (param->id, now) || std::abs (now - gain) > 1.0e-6)
+            return false;
+    }
+    return true;
+}
+#endif
+
+// A backup from several saves ago opens with its LV2 plug-ins as they were then,
+// files too, also in the folder a Save As made. Once those files are gone an
+// alert names them, and the one about missing audio waits for its turn.
+std::optional<ScenarioResult> runLv2BackupsOpen (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_LV2
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("built without the native LV2 host");
+   #else
+    if (auto early = beginBackupCase (host, ctx)) return early;
+    auto& session = ctx.session();
+    auto& engine = ctx.engine();
+    const auto folder = ctx.tempDir() / "LV2 backups";
+    const auto copy = ctx.tempDir() / "LV2 backups copy";
+    const auto audio = folder / "audio" / "Ramp.wav";
+    std::error_code error;
+    fs::create_directories (audio.parent_path(), error);
+    if (! writeRampFixture (audio, 48000.0, 4800) || ! saveFixture (folder, folder / "session.json", -4.0f, audio))
+        return ScenarioResult::fail ("could not write the session");
+    reopenSavedSession (host, folder / "session.json");
+    if (currentSessionDirectory (session) != folder) return ScenarioResult::fail ("could not open the session");
+
+    static constexpr const char* plugin = "urn:duskstudio:test:file-state";
+    static constexpr const char* payload = "dusk-lv2-file-state-v1";
+    const auto fixture = *ctx.fixture ("file_state.lv2");
+    std::string loadError;
+    engine.suspendProcessing();
+    const bool loaded = engine.getChannelStrip (kLv2BackupTrack).loadNativeLv2 (fixture, loadError, plugin)
+                     && engine.getAuxLaneStrip (kLv2BackupLane).loadNativeLv2 (0, fixture, loadError, plugin);
+    engine.resumeProcessing();
+    engine.getChannelStrip (kLv2BackupTrack).insertMode.store (ChannelStrip::kInsertPlugin);
+    engine.getAuxLaneStrip (kLv2BackupLane).insertMode[0].store (AuxLaneStrip::kInsertPlugin);
+    if (! ctx.expect (loaded, "could not load the file-state LV2: " + loadError)) return ctx.verdict();
+
+    const auto oldest = std::make_shared<std::string>();
+    auto steps = std::make_shared<std::vector<Step>>();
+    for (const double gain : { 0.25, 0.50, 0.75, 1.0 })
+    {
+        steps->push_back ({ 100, [&engine, gain]
+        {
+            for (auto* slot : lv2BackupSlots (engine))
+                if (const auto* param = gainOf (*slot)) slot->setParamValue (param->id, gain);
+        } });
+        pushFileMenuSteps (host, ctx, *steps, "Save");
+        steps->push_back ({ 500, [&host, &ctx, folder, oldest]
+        {
+            ctx.expect (host.statusMessage() == "Saved: LV2 backups", "Save reported '" + host.statusMessage() + "'");
+            const auto names = backupsIn (folder);
+            if (oldest->empty() && ctx.expect (! names.empty(), "Save kept no backup")) *oldest = names.back();
+        } });
+    }
+    pushSaveAsSteps (host, ctx, *steps, copy);
+    steps->push_back ({ 500, [&host, &ctx, &session, folder, copy, oldest]
+    {
+        std::error_code removeError;
+        if (! ctx.expect (currentSessionDirectory (session) == copy, "Save As did not move the session")) return;
+        ctx.expect (fs::remove_all (folder, removeError) > 0 && ! removeError, "could not remove the old folder");
+        ctx.expect (host.openSession (copy / "backups" / *oldest), "the oldest backup did not open");
+    } });
+    steps->push_back ({ 500, [&host, &ctx, &engine, copy]
+    {
+        ctx.expect (host.modalStackEmpty(), "opening the oldest backup raised '" + host.modalText() + "'");
+        ctx.expect (lv2GainsAre (engine, 0.25), "the oldest backup did not bring back Gain 0.25 on both plug-ins");
+        for (const char* slot : { "track03", "aux2_slot1" })
+            ctx.expect (fileBytes (copy / "state" / "lv2" / slot / "cur" / "payload.txt") == payload,
+                        std::string ("the plug-in's file did not come back for ") + slot);
+    } });
+
+    steps->push_back ({ 0, [&host, &ctx, copy, oldest]
+    {
+        std::error_code removeError;
+        fs::remove_all (copy / "state", removeError);
+        fs::remove (copy / "audio" / "Ramp.wav", removeError);
+        ctx.expect (host.openSession (copy / "backups" / *oldest), "the backup did not open without its files");
+    } });
+    steps->push_back ({ 0, [&host, &ctx, &engine]
+    {
+        ctx.expect (host.modalText() == "Missing plug-in files\n"
+                                        "These plug-ins loaded with their saved settings, but without every file "
+                                        "they use:\n\n"
+                                        "    Track 3 - file-state-fixture [LV2]: payload.txt not found\n"
+                                        "    Aux 2 slot 1 - file-state-fixture [LV2]: payload.txt not found\n"
+                                        "\nPut a file shown with its folder back there and open the session again. "
+                                        "Load any other file again in the plug-in.",
+                    "the first alert read '" + host.modalText() + "'");
+        ctx.expect (lv2GainsAre (engine, 0.25), "the plug-ins did not load with the backup's settings");
+        ctx.expect (host.clickModalButton ("OK"), "the first alert did not offer OK");
+    },
+    [&host] { return ! host.modalStackEmpty(); }, "a backup whose files are gone raised no alert" });
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickModalButton ("OK"), "the second alert did not offer OK"); },
+    [&host] { return host.modalText().rfind ("Missing audio files\n", 0) == 0; },
+    "the alert about missing audio did not follow the one about plug-in files" });
+    steps->push_back ({ 300, [&host, &ctx]
+    { ctx.expect (host.modalStackEmpty(), "the last OK left '" + host.modalText() + "' up"); } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar lv2BackupsOpen { Scenario {
+    "gui.lv2_backups_open_with_their_files", { "gui", "session", "lv2" }, Needs::Engine | Needs::Gui,
+    { "file_state.lv2" }, {}, 45000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runLv2BackupsOpen (host, ctx); }
 } };
 
 // A session from a newer Dusk Studio says so and offers nothing: a backup or

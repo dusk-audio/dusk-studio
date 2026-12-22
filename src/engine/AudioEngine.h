@@ -924,6 +924,8 @@ public:
         std::string pluginName;
         std::string format;
         std::string reason;
+        // The plug-in runs with its saved settings; reason says what it lacks.
+        bool loaded = false;
     };
     const std::vector<PluginLoadFailure>& getLastPluginLoadFailures() const noexcept
     {

@@ -107,6 +107,8 @@ void AuxLaneStrip::prepare (double sampleRate, int blockSize)
                                                    std::memory_order_relaxed);
                 if (! reason.empty())
                     nativeRestoreFailures.push_back ({ "LV2", pluginName, reason, s });
+                else if (auto missing = hosting::missingFilesReason (nls.missingStateFiles()); ! missing.empty())
+                    nativeRestoreFailures.push_back ({ "LV2", pluginName, std::move (missing), s, true });
             }
             // Consumed either way - a CLAP-suppressed pending must not replay on a
             // later prepare() once the CLAP is unloaded.

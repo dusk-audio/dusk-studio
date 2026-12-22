@@ -41,6 +41,8 @@ public:
     // saveState/loadState (see Lv2Instance::setStateDirectory).
     void setStateDirectory (const std::filesystem::path& dir)
         { if (instance != nullptr) instance->setStateDirectory (dir); }
+    std::vector<std::string> missingStateFiles() const
+        { return instance != nullptr ? instance->missingStateFiles() : std::vector<std::string> {}; }
 
     // Parameters (message thread for read/enumerate; setParamValue is the control
     // entry - staged and applied on the next audio block). No-op / empty when unloaded.

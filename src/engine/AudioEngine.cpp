@@ -4665,6 +4665,11 @@ void AudioEngine::consumePluginStateAfterLoad()
                         dusk::text::format ("Track %d", t + 1),
                         lv2File.stem().u8string(), "LV2", reason });
                 }
+                else if (auto missing = hosting::missingFilesReason (strip.getNativeLv2Slot().missingStateFiles());
+                         ! missing.empty())
+                    lastPluginLoadFailures.push_back ({
+                        dusk::text::format ("Track %d", t + 1),
+                        lv2File.stem().u8string(), "LV2", std::move (missing), true });
             }
             else
             {
@@ -5066,6 +5071,11 @@ void AudioEngine::consumePluginStateAfterLoad()
                             dusk::text::format ("Aux %d slot %d", a + 1, s + 1),
                             lv2File.stem().u8string(), "LV2", reason });
                     }
+                    else if (auto missing = hosting::missingFilesReason (strip.getNativeLv2Slot (s).missingStateFiles());
+                             ! missing.empty())
+                        lastPluginLoadFailures.push_back ({
+                            dusk::text::format ("Aux %d slot %d", a + 1, s + 1),
+                            lv2File.stem().u8string(), "LV2", std::move (missing), true });
                 }
                 else
                 {
@@ -5789,7 +5799,7 @@ void AudioEngine::collectDeferredNativeRestoreFailures()
     {
         PluginLoadFailure row {
             std::move (location), std::move (failure.pluginName),
-            std::move (failure.format), std::move (failure.reason)
+            std::move (failure.format), std::move (failure.reason), failure.loaded
         };
         std::fprintf (stderr, "[Dusk Studio/session] %s\n",
                       pluginstate::restoreFailureLine (

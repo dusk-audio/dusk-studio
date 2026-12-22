@@ -3725,7 +3725,12 @@ struct FolderTree
     std::vector<std::filesystem::path> folders, files;   // relative to the tree
 };
 
-enum class FolderLinks { Ignore, Dereference, Preserve };
+// What the walk does with a link. State follows one that stands for a folder
+// of the state tree, down to state/lv2/<slot>/<generation>, and lists those in
+// a generation as they are: they lead to the slot's own shared files or to a
+// sample library of the user's, which may be gone.
+enum class FolderLinks { Ignore, State, Preserve };
+constexpr int kGenerationDepth = 3;
 
 bool copyFailed (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& file,
                  const std::filesystem::path& folder)
@@ -3743,16 +3748,17 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
     const auto root = dusk::fs::nativeIOPath (oldTree);
     const auto newRoot = dusk::fs::nativeIOPath (newDir);
     std::error_code ec;
-    const bool dereferenceLinks = links == FolderLinks::Dereference;
-    const auto options = dereferenceLinks ? stdfs::directory_options::follow_directory_symlink
-                                          : stdfs::directory_options::none;
-    const auto rootStatus = dereferenceLinks ? stdfs::status (root, ec) : stdfs::symlink_status (root, ec);
+    const bool state = links == FolderLinks::State;
+    const auto options = state ? stdfs::directory_options::follow_directory_symlink
+                               : stdfs::directory_options::none;
+    const auto rootStatus = state ? stdfs::status (root, ec) : stdfs::symlink_status (root, ec);
     if (! stdfs::is_directory (rootStatus)) return true;
     for (stdfs::recursive_directory_iterator it (root, options, ec), end;
          ! ec && it != end; it.increment (ec))
     {
         std::error_code entryError;
-        const auto type = (dereferenceLinks ? it->status (entryError) : it->symlink_status (entryError)).type();
+        const bool follow = state && it.depth() < kGenerationDepth;
+        const auto type = (follow ? it->status (entryError) : it->symlink_status (entryError)).type();
         if (entryError) return copyFailed (res, it->path(), newDir / tree.name);
         if (type == stdfs::file_type::directory)
         {
@@ -3762,7 +3768,7 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
                 it.disable_recursion_pending();
                 continue;
             }
-            if (dereferenceLinks && it->is_symlink (entryError))
+            if (follow && it->is_symlink (entryError))
                 for (auto parent = it->path().parent_path(); ; parent = parent.parent_path())
                 {
                     if (stdfs::equivalent (it->path(), parent, sameError))
@@ -3772,8 +3778,11 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
             tree.folders.push_back (it->path().lexically_relative (root));
         }
         else if (type == stdfs::file_type::regular
-                 || (links == FolderLinks::Preserve && type == stdfs::file_type::symlink))
+                 || (links != FolderLinks::Ignore && type == stdfs::file_type::symlink))
+        {
             tree.files.push_back (it->path().lexically_relative (root));
+            if (type == stdfs::file_type::symlink) it.disable_recursion_pending();
+        }
         else if (links == FolderLinks::Preserve)
             return copyFailed (res, it->path(), newDir / tree.name);
     }
@@ -3929,26 +3938,6 @@ bool copyFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
     return true;
 }
 
-bool stageStateTree (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
-                     const std::filesystem::path& stage, const FolderTree& tree)
-{
-    namespace stdfs = std::filesystem;
-    const auto oldTree = oldDir / tree.name;
-    const auto newTree = stage.parent_path() / tree.name;
-    const auto stageTree = stage / tree.name;
-    std::error_code ec;
-    if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree), ec))
-        return copyFailed (res, oldTree, newTree.parent_path());
-    for (const auto& folder : tree.folders)
-        if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree / folder), ec))
-            return copyFailed (res, oldTree / folder, (newTree / folder).parent_path());
-    for (const auto& file : tree.files)
-        if (! stdfs::copy_file (dusk::fs::nativeIOPath (oldTree / file),
-                               dusk::fs::nativeIOPath (stageTree / file), ec))
-            return copyFailed (res, oldTree / file, (newTree / file).parent_path());
-    return true;
-}
-
 std::filesystem::path relativeWithin (const std::filesystem::path& path, const std::filesystem::path& root)
 {
     if (root.empty()) return {};
@@ -4079,15 +4068,60 @@ std::optional<StateLink> relocatedStateLink (const std::filesystem::path& file, 
     return StateLink { ! materialize && link.is_absolute() ? link : resolved, materialize, directory };
 }
 
-bool prepareStateLink (const std::filesystem::path& staged, const StateLink& link, std::error_code& ec)
+bool makeStateLink (const std::filesystem::path& path, const StateLink& link, std::error_code& ec)
 {
     namespace stdfs = std::filesystem;
-    const auto temporary = dusk::fs::nativeIOPath (staged);
-    if (! stdfs::remove (temporary, ec)) return false;
-    if (link.materialize) return stdfs::copy_file (dusk::fs::nativeIOPath (link.value), temporary, ec);
-    if (link.directory) stdfs::create_directory_symlink (link.value, temporary, ec);
-    else stdfs::create_symlink (link.value, temporary, ec);
+    if (link.materialize) return stdfs::copy_file (dusk::fs::nativeIOPath (link.value), path, ec);
+    if (link.directory) stdfs::create_directory_symlink (link.value, path, ec);
+    else stdfs::create_symlink (link.value, path, ec);
     return ! ec;
+}
+
+bool prepareStateLink (const std::filesystem::path& staged, const StateLink& link, std::error_code& ec)
+{
+    const auto temporary = dusk::fs::nativeIOPath (staged);
+    return std::filesystem::remove (temporary, ec) && makeStateLink (temporary, link, ec);
+}
+
+bool isGone (const std::filesystem::path& path)
+{
+    std::error_code ec;
+    return std::filesystem::status (dusk::fs::nativeIOPath (path), ec).type()
+        == std::filesystem::file_type::not_found;
+}
+
+bool stageStateTree (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
+                     const std::filesystem::path& stage, const FolderTree& tree)
+{
+    namespace stdfs = std::filesystem;
+    const auto oldTree = oldDir / tree.name;
+    const auto newTree = stage.parent_path() / tree.name;
+    const auto stageTree = stage / tree.name;
+    std::error_code ec;
+    if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree), ec))
+        return copyFailed (res, oldTree, newTree.parent_path());
+    for (const auto& folder : tree.folders)
+        if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree / folder), ec))
+            return copyFailed (res, oldTree / folder, (newTree / folder).parent_path());
+    const auto realTree = stdfs::weakly_canonical (oldTree, ec);
+    if (ec) return copyFailed (res, oldTree, newTree.parent_path());
+    for (const auto& file : tree.files)
+    {
+        const auto input = dusk::fs::nativeIOPath (oldTree / file);
+        const auto output = dusk::fs::nativeIOPath (stageTree / file);
+        if (std::distance (file.begin(), file.end()) > kGenerationDepth
+            && stdfs::is_symlink (stdfs::symlink_status (input, ec)))
+        {
+            // A slot folder that is a link itself has its files elsewhere.
+            const auto slot = stdfs::weakly_canonical (oldTree / *file.begin() / *std::next (file.begin()), ec);
+            const auto link = relocatedStateLink (oldTree / file, stageTree / file, realTree, stageTree, slot);
+            // Where no link can be made, what it leads to goes in, unless that is gone.
+            if ((link && makeStateLink (output, *link, ec)) || isGone (input)) continue;
+        }
+        stdfs::copy (input, output, stdfs::copy_options::recursive, ec);
+        if (ec) return copyFailed (res, oldTree / file, (newTree / file).parent_path());
+    }
+    return true;
 }
 } // namespace
 
@@ -4148,8 +4182,13 @@ bool SessionSerializer::publishStateTree (ConsolidationResult& res)
         auto relative = newTree.filename() / file;
         const auto input = stageTree / file;
         const auto target = newDir / relative;
-        if (const auto link = links.find (file); link != links.end() && ! prepareStateLink (input, link->second, ec))
-            return copyFailed (res, input, target.parent_path());
+        if (const auto link = links.find (file); link != links.end())
+        {
+            // A file of the old session's that was gone already is still missing.
+            if (link->second.materialize && isGone (link->second.value)) continue;
+            if (! prepareStateLink (input, link->second, ec))
+                return copyFailed (res, input, target.parent_path());
+        }
         if (! areStateDirectories (newDir, relative.parent_path()))
             return copyFailed (res, input, target.parent_path());
         const auto identity = publishStateLeaf (input, target, ec);
@@ -4321,7 +4360,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         return res;
     }
     FolderTree stateTree { "state", {}, {} };
-    if (carriesState && ! listFolderTree (res, oldPath, newPath, stateTree, FolderLinks::Dereference))
+    if (carriesState && ! listFolderTree (res, oldPath, newPath, stateTree, FolderLinks::State))
     {
         res.ok = false;
         return res;

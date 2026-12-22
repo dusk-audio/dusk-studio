@@ -89,6 +89,25 @@ double paramValue (const duskstudio::lv2::Lv2Instance& instance,
     return value;
 }
 
+void start (duskstudio::lv2::Lv2Instance& instance, const duskstudio::lv2::Lv2Bundle& bundle,
+            const fs::path& stateDir, const char* plugin = kPluginUri)
+{
+    std::string error;
+    instance.setStateDirectory (stateDir);
+    REQUIRE (instance.create (bundle, plugin, error));
+    REQUIRE (instance.activate (48000.0, 32, error));
+}
+
+std::vector<uint8_t> saveWithGain (duskstudio::lv2::Lv2Instance& instance, double gain)
+{
+    const auto* param = findParam (instance, "Gain");
+    REQUIRE (param != nullptr);
+    instance.setParamValue (param->id, gain);
+    std::vector<uint8_t> blob;
+    REQUIRE (instance.saveState (blob));
+    return blob;
+}
+
 void requireRestoredAudio (duskstudio::lv2::Lv2Instance& instance)
 {
     constexpr int frames = 32;
@@ -215,8 +234,8 @@ TEST_CASE ("LV2 file-backed save replaces an incomplete staging generation",
     REQUIRE (readFile (stateDir / "cur" / "payload.txt") == kPayload);
 }
 
-TEST_CASE ("LV2 failed file-backed restore cannot overwrite carried generations",
-           "[lv2][state][integration][regression][issue-357]")
+TEST_CASE ("LV2 restore takes the generation an interrupted rotation set aside and keeps the newer ones",
+           "[lv2][state][integration][regression][issue-357][issue-1102]")
 {
     TempDirectory temp ("dusk-lv2-file-state-integration-");
     const auto stateDir = temp.path() / "state";
@@ -232,8 +251,8 @@ TEST_CASE ("LV2 failed file-backed restore cannot overwrite carried generations"
     std::vector<uint8_t> carriedBlob;
     REQUIRE (source.saveState (carriedBlob));
 
-    // Only prev.old matches the carried session blob. With newer cur/ and prev/
-    // both present this is deliberately ambiguous and recovery must refuse it.
+    // Only prev.old matches the carried session blob, with a newer cur/ and
+    // prev/ both present.
     fs::copy (stateDir / "cur", stateDir / "prev.old", fs::copy_options::recursive);
     fs::copy (stateDir / "cur", stateDir / "prev", fs::copy_options::recursive);
     std::ofstream (stateDir / "cur" / duskstudio::lv2::statepaths::kStateFileName,
@@ -245,18 +264,157 @@ TEST_CASE ("LV2 failed file-backed restore cannot overwrite carried generations"
     restored.setStateDirectory (stateDir);
     REQUIRE (restored.create (bundle, kPluginUri, error));
     REQUIRE (restored.activate (48000.0, 32, error));
-    REQUIRE_FALSE (restored.loadState (carriedBlob));
+    REQUIRE (restored.loadState (carriedBlob));
+    REQUIRE (restored.missingStateFiles().empty());
+    requireRestoredAudio (restored);
 
-    std::vector<uint8_t> replacement { 1, 2, 3 };
-    REQUIRE_FALSE (restored.saveState (replacement));
-    REQUIRE (replacement.empty());
-    REQUIRE (readFile (stateDir / "prev.old"
-                       / duskstudio::lv2::statepaths::kStateFileName)
-             == std::string (carriedBlob.begin(), carriedBlob.end()));
-    REQUIRE (readFile (stateDir / "cur"
-                       / duskstudio::lv2::statepaths::kStateFileName)
-             == "new current");
+    std::vector<uint8_t> replacement;
+    REQUIRE (restored.saveState (replacement));
     REQUIRE_FALSE (fs::exists (stateDir / "next"));
+    for (const auto* newer : { "new current", "new previous" })
+    {
+        INFO (newer);
+        std::error_code ec;
+        REQUIRE (duskstudio::lv2::statepaths::recoverGeneration (stateDir, newer, ec));
+        REQUIRE (readFile (stateDir / "cur" / "payload.txt") == kPayload);
+    }
+}
+
+TEST_CASE ("LV2 state from any earlier save restores with its settings and files",
+           "[lv2][state][integration][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto stateDir = temp.path() / "state";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+
+    static constexpr double gains[] { 0.125, 0.25, 0.5, 0.75 };
+    std::vector<std::vector<uint8_t>> saves;
+    duskstudio::lv2::Lv2Instance source;
+    start (source, bundle, stateDir);
+    for (const double gain : gains) saves.push_back (saveWithGain (source, gain));
+    source.deactivate();
+
+    // Oldest first, each saved again the way opening a backup does, then the
+    // newest: the walk of a user who looks for the right backup.
+    for (const std::size_t save : { 0u, 2u, 1u, 3u, 0u })
+    {
+        INFO ("save " << save);
+        duskstudio::lv2::Lv2Instance restored;
+        start (restored, bundle, stateDir);
+        REQUIRE (restored.loadState (saves[save]));
+        CHECK (restored.missingStateFiles().empty());
+        CHECK_THAT (paramValue (restored, "Gain"), Catch::Matchers::WithinAbs (gains[save], 1.0e-6));
+        requireRestoredAudio (restored);
+        std::vector<uint8_t> again;
+        REQUIRE (restored.saveState (again));
+    }
+}
+
+TEST_CASE ("LV2 state whose files are gone restores its settings and names the files",
+           "[lv2][state][integration][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto stateDir = temp.path() / "state";
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+
+    duskstudio::lv2::Lv2Instance source;
+    start (source, bundle, stateDir);
+    const auto older = saveWithGain (source, 0.5);
+    const auto external = temp.path() / "samples" / "hall.wav";
+    std::vector<std::string> expected { "payload.txt" };
+
+    SECTION ("the whole state folder is gone")
+    {
+        source.deactivate();
+        fs::remove_all (stateDir);
+    }
+    SECTION ("only the older generation is gone, and the current one has a file of that name")
+    {
+        (void) saveWithGain (source, 0.75);
+        source.deactivate();
+        fs::remove_all (stateDir / "prev");
+    }
+    SECTION ("the file is gone from the generation")
+    {
+        source.deactivate();
+        fs::remove (stateDir / "cur" / "payload.txt");
+    }
+    SECTION ("the file was the user's own, and is gone from where it was")
+    {
+        source.deactivate();
+        fs::create_directories (stateDir / "link");
+        fs::create_symlink (external, stateDir / "link" / "hall.wav");
+        fs::remove (stateDir / "cur" / "payload.txt");
+        fs::create_symlink ("../link/hall.wav", stateDir / "cur" / "payload.txt");
+        expected = { external.u8string() };
+    }
+
+    std::vector<uint8_t> saved;
+    {
+        duskstudio::lv2::Lv2Instance restored;
+        start (restored, bundle, stateDir);
+        REQUIRE (restored.loadState (older));
+        CHECK (restored.missingStateFiles() == expected);
+        CHECK_THAT (paramValue (restored, "Gain"), Catch::Matchers::WithinAbs (0.5, 1.0e-6));
+
+        // Opening a backup saves the session at once.
+        REQUIRE (restored.saveState (saved));
+    }
+
+    const auto reopen = [&] (const std::vector<std::string>& missing)
+    {
+        duskstudio::lv2::Lv2Instance reopened;
+        start (reopened, bundle, stateDir);
+        REQUIRE (reopened.loadState (saved));
+        CHECK (reopened.missingStateFiles() == missing);
+        CHECK_THAT (paramValue (reopened, "Gain"), Catch::Matchers::WithinAbs (0.5, 1.0e-6));
+        if (missing.empty()) requireRestoredAudio (reopened);
+    };
+    reopen (expected);
+
+    // The user's own file is found again once it is back, on a drive that was
+    // not plugged in for example, though the session was saved without it.
+    if (expected.front() == external.u8string())
+    {
+        fs::create_directories (external.parent_path());
+        std::ofstream (external, std::ios::binary) << kPayload;
+        reopen ({});
+    }
+}
+
+TEST_CASE ("LV2 state without files restores whatever the state folder holds",
+           "[lv2][state][integration][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-file-state-integration-");
+    const auto stateDir = temp.path() / "state";
+    const auto stateFile = stateDir / "cur" / duskstudio::lv2::statepaths::kStateFileName;
+    duskstudio::lv2::Lv2Bundle bundle;
+    std::string error;
+    REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+
+    duskstudio::lv2::Lv2Instance source;
+    start (source, bundle, stateDir, kControlPluginUri);
+    const auto older = saveWithGain (source, 0.5);
+    for (const double gain : { 0.625, 0.75, 0.875 }) (void) saveWithGain (source, gain);
+    source.deactivate();
+
+    SECTION ("three newer saves") {}
+    SECTION ("nothing, because the folder is gone") { fs::remove_all (stateDir); }
+    SECTION ("a generation that cannot be read")
+    {
+        fs::remove (stateFile);
+        fs::create_directories (stateFile);
+    }
+
+    duskstudio::lv2::Lv2Instance restored;
+    start (restored, bundle, stateDir, kControlPluginUri);
+    REQUIRE (restored.loadState (older));
+    CHECK (restored.missingStateFiles().empty());
+    CHECK_THAT (paramValue (restored, "Gain"), Catch::Matchers::WithinAbs (0.5, 1.0e-6));
 }
 
 TEST_CASE ("LV2 restore leaves cur alone when its state.ttl cannot be read",

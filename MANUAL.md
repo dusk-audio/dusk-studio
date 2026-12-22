@@ -2130,7 +2130,7 @@ In practice the differences are small:
 
 One caveat: a plugin's saved state does not generally transfer between hosting layers. If a session carried a plugin under the standard LV2 host and you load the same plugin as a native row (or vice versa), it starts from its defaults — set it up once and save. Sessions that carried a VST3 or an Audio Unit under the standard host are the exception: Dusk Studio moves the plugin to the native host on first load, with the component and controller state the standard host saved for a VST3 and the component identifier and property-list state for an Audio Unit, and the next save writes only the native form. A VST3 whose saved state cannot be read stays offline instead, its reference and state kept for the next save.
 
-**LV2-Native** file-backed state (a sampler's loaded bank, a convolution reverb's impulse response) is snapshotted into the session's `state/lv2/` folder on save and travels with the session — including through **Save As**. The folder keeps the previous save as a fallback generation; treat it as part of the session like `audio/`.
+**LV2-Native** plugins can use files as well as settings. A file the plugin writes itself, such as a looper's recording, is stored in the session's `state/lv2/` folder at each save and goes along through **Save As**. A file of yours, such as a sampler's bank or a convolution reverb's impulse response, stays where it is, and the folder holds only a link to it: to open the session on another computer, take that file along and put it at the same path. The folder holds the files of the last two saves, and those of an older save for as long as `session.json`, its autosave or a session backup needs them. Treat it as part of the session like `audio/`.
 
 ## Out-of-process sandboxing
 
@@ -2181,6 +2181,7 @@ When you load a session:
 - If the plugin is found on the system, it is loaded and the saved state is applied.
 - If the plugin is missing or moved, the slot shows `⚠ <name> (offline)`, with the saved plugin name. The saved description and state are preserved; the next session save round-trips them unmodified, so you do not lose the data by opening a session on a machine without that plugin installed. Reinstall the plugin and reload to restore.
 - If the saved state is unreadable or the plugin rejects it, Dusk Studio unloads the plugin and leaves the slot offline. A rejection writes a terminal line such as `[Dusk Studio/session] track VST3 1 rejected its saved state (4096 bytes); slot left offline to preserve the saved state`, and the **Plug-in unavailable** alert lists the track or aux slot, plugin name, format, and exact reason. The original plugin reference and state text remain in the session and survive later saves instead of being replaced by the plugin's defaults.
+- If files that an **LV2-Native** plugin's saved state uses are gone, the plugin loads with its saved settings, and the **Missing plug-in files** alert names the files.
 
 ## Multi-sample instruments
 
@@ -2486,7 +2487,7 @@ MySession/
     └── tracks/
 ```
 
-`session.json` holds every parameter, region, marker, plugin description, and plugin state in JSON form. `audio/` holds the recorded WAVs and any audio files you imported. `backups/` holds a copy of `session.json` from each save, and `midi/` holds the session's MIDI as Standard MIDI Files; *Backups and recovery* describes both. Other files appear when the session needs them: `session.json.autosave` once an autosave catches changes the last save does not have (see *Autosave*), `notepad.md` once the session has notes, and a `state/` folder for LV2 plug-ins that keep files of their own.
+`session.json` holds every parameter, region, marker, plugin description, and plugin state in JSON form. `audio/` holds the recorded WAVs and any audio files you imported. `backups/` holds a copy of `session.json` from each save, and `midi/` holds the session's MIDI as Standard MIDI Files; *Backups and recovery* describes both. Other files appear when the session needs them: `session.json.autosave` once an autosave catches changes the last save does not have (see *Autosave*), `notepad.md` once the session has notes, and a `state/` folder once a track or an aux lane has an LV2 plug-in.
 
 Because the session is a folder, you can copy or back up a session by copying the whole directory. Move it to another machine and the relative paths to the audio files remain valid.
 
@@ -2540,9 +2541,11 @@ When `session.json` will not open, the **Session won't open** alert offers the a
 
 ### Session backups
 
-Every save also keeps a copy of the `session.json` it wrote in the session's `backups/` folder, named by the time it was saved in UTC, such as `20261108-143005Z_session.json` (a second copy in the same second ends `_002`, and so on), so sorting by name puts them in the order they were saved, and the newest backup is your last save unless that save could not write its backup, for example on a full disk; such a failure does not stop the save. A `session.json` that changed without a save, such as one edited by hand, one saved by an older Dusk Studio, or a damaged one, is kept there too, named by the time of the save that replaces it. **New Session** keeps a copy of the session it creates, and **Save As** takes `backups/` and the session-local audio those backups reference along to the new folder. An autosave keeps no backup. If the clock moves backwards, new filenames continue after the newest existing backup, using the next copy number or second, so their names still sort in save order. Until the clock catches up, those filename times can be ahead of the clock. Dusk Studio never replaces a backup. It keeps the 20 newest and, of older ones, the newest of each of the last 30 days, and removes the rest; it never removes any other file in `backups/`. **File → Clean out unreferenced files...** keeps every audio file a backup plays. Delete a backup you no longer want to let it free the audio only that backup uses.
+Every save also keeps a copy of the `session.json` it wrote in the session's `backups/` folder, named by the time it was saved in UTC, such as `20261108-143005Z_session.json` (a second copy in the same second ends `_002`, and so on), so sorting by name puts them in the order they were saved, and the newest backup is your last save unless that save could not write its backup, for example on a full disk; such a failure does not stop the save. A `session.json` that changed without a save, such as one edited by hand, one saved by an older Dusk Studio, or a damaged one, is kept there too, named by the time of the save that replaces it. **New Session** keeps a copy of the session it creates, and **Save As** takes `backups/` along to the new folder with what those backups use from the session: the session-local audio, and the files in `state/`. An autosave keeps no backup. If the clock moves backwards, new filenames continue after the newest existing backup, using the next copy number or second, so their names still sort in save order. Until the clock catches up, those filename times can be ahead of the clock. Dusk Studio never replaces a backup. It keeps the 20 newest and, of older ones, the newest of each of the last 30 days, and removes the rest; it never removes any other file in `backups/`. **File → Clean out unreferenced files...** keeps every audio file a backup plays. Delete a backup you no longer want to let it free the audio only that backup uses.
 
 To go back to a backup, open it with **File → Open…** and choose the file in `backups/`, or choose **Open Newest Backup** when a session will not open (see **Session won't open** under *Messages*). Either way the backup opens as the session in its folder, is saved as `session.json` at once, and the `session.json` it replaces is kept in `backups/`. A backup opened from the command line or your file manager is kept until it has opened, even when the unsaved-changes prompt saves the session it belongs to first and that save would otherwise remove it as one too many.
+
+A backup brings every plug-in back with the settings it had at that save. An LV2 plug-in that had stored files with the session then, such as a looper's recording, gets those back as well: they stay in `state/` for as long as a backup needs them. If you deleted them, the plug-in still loads with its settings, and the **Missing plug-in files** alert names what is gone (see *Messages*).
 
 ### MIDI recovery files
 
@@ -3136,6 +3139,13 @@ Two variants:
 - **Text**: "These plug-ins could not be loaded, restored, or reactivated and are offline. Saved references and state were preserved where available: [per-plugin: location — plugin name [format]: exact failure reason]. Resolve the reported error. For a saved-state failure, correct the plug-in installation or compatibility issue and reload the session. For a device or render-rate failure, restore a supported audio setting or remove and reload the plug-in."
 - **Buttons**: OK.
 - **Action**: Follow the reason shown for that slot. Saved references and state for offline plug-ins round-trip through the next save; reactivation failures also recover automatically if a later device configuration succeeds. A plug-in taken offline for changing its inputs or outputs comes back on its own once it stops, or when the take ends if you are recording, as Hardware inserts, Latency compensation describes.
+
+### Missing plug-in files
+
+- **When**: Opening a session or a backup loaded an LV2 plug-in with its saved settings, but files it used are gone: a file of yours that was moved, deleted or is on a drive that is not connected, or one the plug-in had stored in the session's `state/` folder.
+- **Text**: "These plug-ins loaded with their saved settings, but without every file they use: [per-plugin: location — plugin name [LV2]: file names not found]. Put a file shown with its folder back there and open the session again. Load any other file again in the plug-in." It names up to four files for each plug-in, and how many more there are.
+- **Buttons**: OK.
+- **Action**: A file shown with its folder is one of yours. Once it is back at that path, opening the session finds it, even if you saved the session without it. One shown by its name alone was stored in the session: load it again in the plug-in, or copy `state/` back from a copy of the session folder.
 
 ### About Dusk Studio
 
