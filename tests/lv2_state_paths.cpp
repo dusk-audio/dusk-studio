@@ -780,6 +780,33 @@ TEST_CASE ("LV2 missing files are named the way the user knows them",
    #endif
 }
 
+#if defined(__linux__) || defined(__APPLE__)
+// next/ holds the links lilv makes: for a file out of cur/ that is missing, to a
+// copy it could not make, and for another file of the user's under a name that
+// cur/ has too, to a new link of its own.
+TEST_CASE ("LV2 save keeps the link to a missing file and leaves another file's link alone",
+           "[lv2][state][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto dir = temp.path() / "track01";
+    const auto samples = temp.path() / "samples";
+    for (const char* folder : { "cur", "next", "link" }) stdfs::create_directories (dir / folder);
+    for (const char* name : { "hall.wav", "bank.wav" })
+    {
+        stdfs::create_symlink (samples / name, dir / "link" / name);
+        stdfs::create_symlink (stdfs::path ("../link") / name, dir / "cur" / name);
+    }
+    writeText (samples / "bank.wav", "the bank before");
+    stdfs::create_symlink ("../copy/hall.wav", dir / "next" / "hall.wav");
+    stdfs::create_symlink (samples / "unplugged" / "bank.wav", dir / "link" / "bank.wav.2");
+    stdfs::create_symlink ("../link/bank.wav.2", dir / "next" / "bank.wav");
+
+    keepLinksToMissingFiles (dir / "cur", dir / "next");
+    CHECK (stdfs::read_symlink (dir / "next" / "hall.wav") == "../link/hall.wav");
+    CHECK (stdfs::read_symlink (dir / "next" / "bank.wav") == "../link/bank.wav.2");
+}
+#endif
+
 TEST_CASE ("LV2 restore accepts the empty cur directory shipped by legacy sessions",
            "[lv2][state][regression][issue-385]")
 {

@@ -585,6 +585,8 @@ void dropKeptGenerations (const std::filesystem::path& stateDir, const IsNamed& 
 // lilv takes a file that was missing already for one of the session's own, and
 // links the new generation to a copy it could not make. The link in cur/ leads
 // to the user's file, on a drive that may only be unplugged, so that one stays.
+// A link into link/ is right as it is, missing file or not: it can lead to
+// another file than cur/ has under the same name.
 inline void keepLinksToMissingFiles (const std::filesystem::path& cur, const std::filesystem::path& next)
 {
     std::error_code ec;
@@ -593,10 +595,13 @@ inline void keepLinksToMissingFiles (const std::filesystem::path& cur, const std
     const std::filesystem::recursive_directory_iterator end;
     while (! ec && it != end)
     {
-        std::error_code target;
-        if (std::filesystem::is_symlink (it->symlink_status (ec))
-            && std::filesystem::status (it->path(), target).type() == std::filesystem::file_type::not_found)
-            dangling.push_back (it->path());
+        if (std::filesystem::is_symlink (it->symlink_status (ec)))
+        {
+            std::error_code failed;
+            const auto target = it->path().parent_path() / std::filesystem::read_symlink (it->path(), failed);
+            if (! failed && std::filesystem::symlink_status (target, failed).type() == std::filesystem::file_type::not_found)
+                dangling.push_back (it->path());
+        }
         if (! ec) it.increment (ec);
     }
     for (const auto& link : dangling)
