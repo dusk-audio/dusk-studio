@@ -1206,11 +1206,14 @@ end, and FUSE mounts under it are unmounted. The leg needs a PipeWire socket,
 the private null graph or the machine's; without one the app would open the
 sound card through ALSA, so it skips instead.
 
-Every private GNOME session of the runner starts Mutter with
+The private GNOME sessions of the runner start Mutter with
 `MUTTER_DEBUG_DISABLE_ANIMATIONS=1`. Without GNOME Shell, Mutter's default
 plugin animates a size change itself, and a second one that starts during the
 first one's animation leaves the window frozen: the pointer then finds the
-layout from before the change until the session ends. In the native Wayland half
+layout from before the change until the session ends. The two activation legs
+set `GNOME_ANIMATIONS=1` and keep the animations, because they minimize the
+window: with animations off the plugin scales it to nothing and never back, so
+the pointer goes through it once it returns. In the native Wayland half
 of the real-input legs `native_real_input.py` also sets `WAYLAND_DEBUG=client`,
 so `app/wayland/app.err` in a kept folder names the surface each press reached.
 

@@ -21,6 +21,7 @@ APP="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
 # shellcheck source=scripts/regress/gnome-session.sh
 source "$HERE/gnome-session.sh"
 gnome_session_setup gnome-activation
+GNOME_ANIMATIONS=1
 
 rc=0
 gnome_session_run 400 "$HERE/gnome_window_activation.py" "$APP" "$GNOME_WORK/app" || rc=$?

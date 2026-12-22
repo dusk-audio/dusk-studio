@@ -12,6 +12,8 @@
 # Mutter's own window animations are off. Without GNOME Shell its default plugin draws
 # them, and a second size change during the first one's animation leaves the window
 # frozen: the pointer then finds the layout from before the change until the session ends.
+# GNOME_ANIMATIONS=1 keeps them, for a leg that minimizes a window: with them off the
+# plugin scales that window to nothing and never back.
 
 GNOME_SESSION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/regress/common.sh
@@ -86,14 +88,15 @@ gnome_session_setup() {
 gnome_session_run() {
     local seconds="$1"
     shift
-    local -a backend_args=()
+    local -a backend_args=() animation_env=(MUTTER_DEBUG_DISABLE_ANIMATIONS=1)
     if [[ "${GNOME_NATIVE_ONLY:-0}" == 1 ]]; then backend_args+=(--no-x11); fi
+    if [[ "${GNOME_ANIMATIONS:-0}" == 1 ]]; then animation_env=(); fi
     # shellcheck disable=SC2016  # the session command expands its own arguments
     env -i PATH="/usr/local/bin:/usr/bin:/bin" HOME="$GNOME_HOME" USER="$(id -un)" LANG=C.UTF-8 TMPDIR="$GNOME_WORK/tmp" \
         XDG_RUNTIME_DIR="$GNOME_RT" XDG_CONFIG_HOME="$GNOME_HOME/.config" XDG_DATA_HOME="$GNOME_HOME/.local/share" \
         XDG_CACHE_HOME="$GNOME_HOME/.cache" XDG_STATE_HOME="$GNOME_HOME/.local/state" \
         XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 \
-        MUTTER_DEBUG_DISABLE_ANIMATIONS=1 \
+        "${animation_env[@]}" \
         ${GNOME_PIPEWIRE_DIR:+PIPEWIRE_RUNTIME_DIR="$GNOME_PIPEWIRE_DIR"} \
         timeout "$seconds" dbus-run-session -- \
         mutter --wayland "${backend_args[@]}" --headless --virtual-monitor 1920x1080 --wayland-display "dusk-regress-$$" -- \
