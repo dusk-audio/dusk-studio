@@ -219,6 +219,21 @@ TEST_CASE ("A region the strip's own settings did not print plays through the ch
     requireLevel (block.chainR, kPrintLevel);
 }
 
+TEST_CASE ("Everything a track plays goes to the tape return while its strip is set up to print",
+           "[playback][tape-routes]")
+{
+    Rig rig;
+    rig.track().takesAroundStrip = true;
+    rig.start ({ rig.dry (0, 1024), rig.printed (1024, 1024, kOtherStrip), rig.printed (2048, 1024) });
+
+    const auto block = rig.read (0, 3072);
+
+    requireRoutes (block.routes, false, true);
+    requireLevel (block.tapeL, 0, 1024, kDryLevel);
+    requireLevel (block.tapeL, 1024, 3072, kPrintLevel);
+    requireLevel (block.chainL, 0.0f);
+}
+
 TEST_CASE ("The routes of a read are the ones the track's streams report without one",
            "[playback][tape-routes]")
 {
@@ -652,6 +667,49 @@ TEST_CASE ("A block that plays nothing of a track takes its rebuild at once",
 
     rig.engine.service();
     CHECK_FALSE (rig.engine.hasPendingWork());
+}
+
+TEST_CASE ("A track counts as feeding its strip's chain until the last stream that does has faded out",
+           "[playback][tape-routes][live-swap]")
+{
+    static constexpr int kBlock = 256, kFade = 512;
+    Rig rig;
+    const auto feeds = [&rig] { return rig.engine.feedsChain (kTrack); };
+    rig.start ({ rig.dry (0, kFrames) });
+    CHECK_FALSE (feeds());
+    (void) rig.read (0, kBlock);
+    CHECK (feeds());
+
+    SECTION ("through the fade to the tape return")
+    {
+        rig.track().takesAroundStrip = true;
+        rig.rebuildAt (kBlock);
+        for (int at = 0; at < kFade; at += kBlock)
+        {
+            CHECK (feeds());
+            (void) rig.read (kBlock + at, kBlock);
+        }
+        CHECK (feeds());
+        (void) rig.read (kBlock + kFade, kBlock);
+        CHECK_FALSE (feeds());
+
+        rig.track().takesAroundStrip = false;
+        rig.rebuildAt (2 * kBlock + kFade);
+        (void) rig.read (2 * kBlock + kFade, kBlock);
+        CHECK (feeds());
+    }
+    SECTION ("until a block that leaves the track unheard takes the change at once")
+    {
+        rig.track().takesAroundStrip = true;
+        rig.rebuildAt (kBlock);
+        (void) rig.engine.routesRt (kTrack, false);
+        CHECK_FALSE (feeds());
+    }
+    SECTION ("until playback stops")
+    {
+        rig.engine.stopPlayback();
+        CHECK_FALSE (feeds());
+    }
 }
 
 TEST_CASE ("A frozen track plays its frozen file through the chain route only",

@@ -1882,6 +1882,7 @@ bool ChannelStripComponent::loadBuiltinForChannel (const std::string& unitId)
 
 void ChannelStripComponent::openEditorForPick()
 {
+    track.engagePickedInsert();
     if (engine.getChannelStrip (trackIndex).isBuiltinLoaded())
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI

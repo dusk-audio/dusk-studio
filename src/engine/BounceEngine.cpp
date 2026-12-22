@@ -745,6 +745,7 @@ void BounceEngine::run()
     if (! runOnMessageThread ([this]
         {
             engine.detachAudioCallback();
+            engine.settleStripSettings();
             engine.setRenderOversamplingOverride (renderOversamplingFactor);
             engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
         }))
@@ -1009,6 +1010,7 @@ bool BounceEngine::runStemsMode()
     if (! runOnMessageThread ([this]
         {
             engine.detachAudioCallback();
+            engine.settleStripSettings();
             engine.setRenderOversamplingOverride (renderOversamplingFactor);
             engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
         }))
@@ -1521,6 +1523,7 @@ bool BounceEngine::renderFreezeTrack (int trackIndex, const std::filesystem::pat
     if (! runOnMessageThread ([this]
         {
             engine.detachAudioCallback();
+            engine.settleStripSettings();
             engine.setRenderOversamplingOverride (renderOversamplingFactor);
             engine.prepareForSelfTest (renderSampleRate, renderBlockSize);
         }))

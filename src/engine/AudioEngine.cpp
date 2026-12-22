@@ -2814,6 +2814,7 @@ void AudioEngine::play (PlaybackEngine::Audition audition)
     const auto rollStart = transport.getPlayhead();
     transport.setPlayhead (rollStart);
     transport.setRollStart (rollStart);
+    settleStripSettings();
     playbackEngine.preparePlayback (audition);
     transport.setState (Transport::State::Playing);
     schedulePlaybackService();
@@ -2876,10 +2877,60 @@ void AudioEngine::stop()
         }
 
         playbackEngine.stopPlayback();
+        settleStripSettings();
     }
 
     queuePendingMidiTakeFiles();
     performPendingDspRestartIfIdle();
+}
+
+void AudioEngine::settleStripSettings (bool takeStarting)
+{
+    if (std::this_thread::get_id() != ownerThread) return;
+    const bool rendering = offlineRenderActive.load (std::memory_order_acquire)
+                        || assetRenderHolds.load (std::memory_order_acquire) != 0;
+    const bool canPrint = ! rendering && (takeStarting || getStage() == Stage::Recording);
+    // A stopped transport, a render and Record build the streams afresh before
+    // anything plays.
+    const bool playing = ! rendering && ! takeStarting && ! transport.isStopped();
+    const auto capturing = recordManager.getActiveCaptureTrackMask();
+    const auto printing  = recordManager.getActivePrintCaptureTrackMask();
+
+    TrackSlotMask rerouted {};
+    bool anyRerouted = false, compressorStarts = false;
+    for (int t = 0; t < Session::kNumTracks; ++t)
+    {
+        auto& track = session.track (t);
+        const auto bit = std::uint32_t { 1 } << t;
+        const bool captured = (capturing & bit) != 0;
+        const bool prints = captured ? (printing & bit) != 0 : canPrint && track.armedToPrint();
+
+        // Which sets a track has waits for the take in progress on it.
+        bool changed = ! captured && track.sortSettings();
+        bool reroute = changed;
+        if (prints)
+        {
+            reroute = ! std::exchange (track.takesAroundStrip, true) || reroute;
+            if (! playing || ! (reroute || playbackEngine.feedsChain (t)))
+                changed = track.putSettingsOnStrip (true) || changed;
+        }
+        else
+        {
+            changed = track.putSettingsOnStrip (false) || changed;
+            reroute = std::exchange (track.takesAroundStrip, false) || changed;
+        }
+        rerouted[(size_t) t] = reroute;
+        anyRerouted = anyRerouted || reroute;
+        if (takeStarting && changed)
+        {
+            strips[(size_t) t]->restartChain();
+            compressorStarts = compressorStarts || track.strip.compEnabled.load (std::memory_order_relaxed);
+        }
+    }
+    if (compressorStarts && ! stripCompStage.block().settledOn())
+        stripCompStage.snap (true);
+    if (playing && anyRerouted)
+        refreshPlayback (rerouted);
 }
 
 void AudioEngine::pressStop()
@@ -2950,6 +3001,7 @@ AudioEngine::TransportService AudioEngine::serviceTransportRequests()
             break;
         case PendingTransportAction::None:   break;
     }
+    settleStripSettings();
     return done;
 }
 
@@ -3233,6 +3285,8 @@ void AudioEngine::record()
     captureClock = 0;
     anyPrintCapture = false;
     longestPrintDelay = 0;
+
+    settleStripSettings (true);
 
     std::optional<std::int64_t> linearMidiEndSample;
     if (! loopPlan.enabled && transport.isPunchEnabled())

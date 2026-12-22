@@ -394,6 +394,8 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
     {
         src.colour = colourWas;
         src.stripSettingsId = settingsWas;
+        src.settingsAside.reset();
+        src.recordingSettingsOnStrip = false;
         src.midiInputIdentifier = midiInWas;
         src.midiOutputIdentifier = midiOutWas;
         src.hardwareInsert.routing.publish (std::make_unique<HardwareInsertRouting> (routingWas));
@@ -478,6 +480,13 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
                                                                                  : spec.hostDefault - 1.0f)
                                              : spec.hostDefault + 0.37f * (farEnd - spec.hostDefault));
     }
+
+    // The settings on the strip are the ones the track records with; it is
+    // mixed with others, which wait aside.
+    src.settingsAside.emplace (st);
+    src.settingsAside->id = newStripSettingsId();
+    src.settingsAside->lfGainDb = -4.0f;
+    src.recordingSettingsOnStrip = true;
 
     auto& hw = src.hardwareInsert;
     set (hw.enabled, true);

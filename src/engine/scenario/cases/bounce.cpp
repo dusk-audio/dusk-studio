@@ -1594,6 +1594,97 @@ std::optional<ScenarioResult> defaultRenderRateWithoutDevice (ScenarioContext& c
     return std::nullopt;
 }
 
+// A channel armed with PRINT in RECORDING has the settings it records with on
+// it. A render is of the mix, so it goes through the ones the channel is mixed
+// with, and the channel gets the others back after it.
+std::optional<ScenarioResult> armedToPrintRendersTheMix (ScenarioContext& ctx)
+{
+    static constexpr int kLength = 24000;
+    static constexpr float kLevel = 0.125f;
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    auto& track = session.track (0);
+    auto& strip = track.strip;
+    ctx.cleanup ([&engine, stage = engine.getStage()] { engine.setStage (stage); });
+    ctx.cleanup ([&strip, was = StripSettings (strip)] { was.putOn (strip); });
+    ctx.keep (track.printEffects);
+    const auto source = ctx.tempDir() / "printed-source.wav";
+    if (! writeMono (source, sine (1000.0f, kLevel, kLength)))
+        return ScenarioResult::fail ("could not write the printed take");
+    placeRegion (ctx, 0, source, 0, kLength);
+    track.stripSettingsId = newStripSettingsId();
+    track.regions.front().provenance.printed = true;
+    track.regions.front().provenance.stripSettings = track.stripSettingsId;
+
+    engine.setStage (AudioEngine::Stage::Recording);
+    track.printEffects.store (true);
+    strip.phaseInvert.store (true);
+    engine.settleStripSettings();
+    if (! ctx.expect (track.settingsAside.has_value() && ! strip.phaseInvert.load(),
+                      "the channel of a printed take did not come up clean"))
+        return ctx.verdict();
+    strip.setEqFreq (ChannelStripParams::EqFreq::Lm, 1000.0f);
+    strip.lmGainDb.store (9.0f);
+    strip.eqEnabled.store (true);
+
+    auto disarmed = std::make_shared<Rendered>();
+    auto next = std::make_shared<std::function<void (int)>>();
+    std::weak_ptr<std::function<void (int)>> weakNext = next;
+    *next = [&ctx, &engine, &session, &track, &strip, disarmed, weakNext] (int pass)
+    {
+        if (pass == 6) { ctx.complete (ctx.verdict()); return; }
+        const int kind = pass / 2;
+        const bool armed = pass % 2 != 0;
+        const auto label = std::string (kind == 0 ? "mix" : kind == 1 ? "stem" : "freeze")
+                         + (armed ? ", armed" : ", disarmed");
+        session.setTrackArmed (0, armed);
+        engine.settleStripSettings();
+        ctx.expect (strip.phaseInvert.load() == armed, label + ": the channel has the wrong settings before the render");
+        const auto out = ctx.sessionDir() / ("armed-render-" + std::to_string (pass) + ".wav");
+        auto output = out;
+        if (kind == 1)
+        {
+            const auto targets = BounceEngine::collectStemTargets (session, out);
+            if (! ctx.expect (targets.size() == 1, "the fixture did not name one stem"))
+            { ctx.complete (ctx.verdict()); return; }
+            output = targets.front().file;
+        }
+        auto run = std::make_shared<BounceRun>();
+        run->bounce = std::make_unique<BounceEngine> (engine, session, OfflineRenderQuality::MatchPlayback);
+        ctx.cleanup ([run] { run->bounce.reset(); });
+        run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
+        { raw->ok = ok; raw->error = std::move (error); raw->finished.store (true, std::memory_order_release); };
+        const bool started = kind == 2 ? run->bounce->startFreeze (0, out, kLength, kRate, 1024)
+            : run->bounce->start (out, kRate, 1024, 0.0, kind == 0 ? BounceEngine::Mode::MasterMix : BounceEngine::Mode::Stems);
+        if (! ctx.expect (started, label + ": the render did not start")) { ctx.complete (ctx.verdict()); return; }
+        auto self = weakNext.lock();
+        ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
+            kRenderTimeoutMs, [&ctx, &engine, &track, &strip, disarmed, run, self, output, armed, label, pass]
+            {
+                ctx.expect (run->ok, label + ": the render failed: " + run->error);
+                ctx.expect (! track.recordingSettingsOnStrip, label + ": the render ran on the recording settings");
+                engine.settleStripSettings();
+                ctx.expect (strip.phaseInvert.load() == armed, label + ": the channel did not get its settings back");
+                const auto audio = readBack (output);
+                if (ctx.expect (audio.has_value(), label + ": the file is missing"))
+                {
+                    // A mix has the pan law's 3 dB off it.
+                    const float lift = audio->peak() / (pass / 2 == 2 ? kLevel : kLevel * 0.70710678f);
+                    ctx.note (label + ": the take is up by " + std::to_string (lift));
+                    ctx.expect (lift > 2.0f, label + ": the mixing EQ is not in the file");
+                    if (! armed) *disarmed = *audio;
+                    float difference = audio->left.size() == disarmed->left.size() ? 0.0f : 1.0f;
+                    for (std::size_t n = 0; n < std::min (audio->left.size(), disarmed->left.size()); ++n)
+                        difference = std::max (difference, std::abs (audio->left[n] - disarmed->left[n]));
+                    ctx.expect (difference < 1.0e-6f, label + ": the file is not the one a disarmed channel gives");
+                }
+                if (self) (*self) (pass + 1);
+            }, "a render of a channel armed to print never finished");
+    };
+    (*next) (0);
+    return std::nullopt;
+}
+
 // ------------------------------------------------------ a refused target
 
 std::optional<std::string> fileBytes (const std::filesystem::path& path)
@@ -4083,6 +4174,9 @@ const ScenarioRegistrar loopOffRegistrar { Scenario {
 const ScenarioRegistrar cancelRegistrar { Scenario {
     "bounce.cancel_leaves_no_file", { "bounce" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return cancelLeavesNoFile (ctx); }, 120000 } };
+const ScenarioRegistrar armedToPrintRegistrar { Scenario {
+    "bounce.armed_to_print_renders_the_mix", { "bounce", "freeze", "print" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return armedToPrintRendersTheMix (ctx); }, 180000 } };
 const ScenarioRegistrar refusedRegistrar { Scenario {
     "bounce.refused_target_left_as_it_was", { "bounce", "stems", "freeze" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return refusedTargetLeftAsItWas (ctx); }, 120000 } };

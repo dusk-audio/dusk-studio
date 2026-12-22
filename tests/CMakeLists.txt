@@ -311,6 +311,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/engine/MasteringPlayer.cpp
     session_missing_sections.cpp
     session_key_source.cpp
+    strip_settings.cpp
     session_save_as_consolidation.cpp
     session_automation_load_publish.cpp
     session_notepad_sidecar.cpp
@@ -361,6 +362,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/session/CompMigration.cpp
     ${CMAKE_SOURCE_DIR}/src/session/CompParams.cpp
     ${CMAKE_SOURCE_DIR}/src/session/Session.cpp
+    ${CMAKE_SOURCE_DIR}/src/session/StripSettings.cpp
     ${CMAKE_SOURCE_DIR}/src/session/SessionSerializer.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/MidiSyncReceiver.cpp
     ${CMAKE_SOURCE_DIR}/src/session/MidiBindingsPreset.cpp
@@ -1307,6 +1309,7 @@ if(DUSK_PLUGINS_PATH)
         bus_strip.cpp
         channel_strip_signal_order.cpp
         channel_strip_tape_return.cpp
+    channel_strip_printed_takes.cpp
         mastering_chain.cpp
         mastering_digital_eq.cpp
         # The mastering stage's native panels draw the chain through the widget kit, so

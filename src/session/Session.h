@@ -25,6 +25,7 @@
 #include "MidiPlayback.h"
 #include "MidiBindings.h"
 #include "SessionLayout.h"
+#include "StripSettings.h"
 #include "TrackMove.h"
 #include "MasteringPhaseParams.h"
 #include "../dsp/StripGate.h"
@@ -333,6 +334,11 @@ struct ChannelStripParams
     std::atomic<bool>  eqDigitalMode { false };
     // Auto-arms on first knob adjustment.
     std::atomic<bool>  eqEnabled   { false };
+    // The strip has the settings the track is mixed with, and all it plays was
+    // recorded with PRINT. That audio holds the console's colour, which the EQ
+    // core adds with the EQ out too, so the core stands aside until the EQ is
+    // switched in. Follows from the track (Track::sortSettings); not saved.
+    std::atomic<bool>  printedTakesOnly { false };
 
     enum class EqMode { EType, GType, Digital };
 
@@ -507,14 +513,6 @@ struct ChannelStripParams
     static constexpr float kBandGainMin = -15.0f, kBandGainMax = 15.0f;
     static constexpr float kBandQMin = 0.4f, kBandQMax = 4.0f;
 };
-
-// Names one set of channel settings: phase, insert, gate, EQ and compressor.
-// 0 = unknown.
-using StripSettingsId = std::uint64_t;
-
-// An id not used before in this session or any other, so a region pasted from
-// another session never matches a strip here. Message thread only.
-StripSettingsId newStripSettingsId();
 
 struct TakeProvenance
 {
@@ -1199,12 +1197,42 @@ struct Track
     // Names the settings on the strip, given the first time a recording needs
     // it. Turning a knob keeps it. Message thread only.
     StripSettingsId stripSettingsId = 0;
+    // A track that plays nothing but takes recorded with PRINT has two sets of
+    // settings: the ones it records with, which those takes hold, and the ones
+    // it is mixed with. The set that is not on the strip waits here, under its
+    // own id. A track with one set has none. Message thread only.
+    std::optional<StripSettings> settingsAside;
+    // Which of the two is on the strip. Message thread only.
+    bool recordingSettingsOnStrip = false;
+    // The strip is set up to record with PRINT, so nothing the track plays goes
+    // through it. Not saved. Message thread only.
+    bool takesAroundStrip = false;
+
     // The take was recorded with PRINT through the settings on the strip now,
     // so its audio already holds what the strip would do to it.
     bool printedThroughStrip (const TakeProvenance& take) const noexcept
     {
         return take.printed && take.stripSettings != 0 && take.stripSettings == stripSettingsId;
     }
+    bool playsAroundStrip (const TakeProvenance& take) const noexcept
+    {
+        return takesAroundStrip || printedThroughStrip (take);
+    }
+    // ARM and PRINT are lit on an audio track that can record.
+    bool armedToPrint() const noexcept;
+    // Gives the track its second set once all it plays was printed through its
+    // only one, clean, with the insert bypassed; and leaves it with the set it
+    // records with once nothing was mixed and the takes that called for two are
+    // gone. Returns whether the settings on the strip changed. Message thread.
+    bool sortSettings();
+    // On a track with two sets, puts the one it records with or the one it is
+    // mixed with on the strip. Returns whether that changed the strip. Message
+    // thread.
+    bool putSettingsOnStrip (bool recording);
+    // Switches the insert in after the user picked one: in the settings on the
+    // strip, and out in the ones aside, which were made without it. Message
+    // thread.
+    void engagePickedInsert() noexcept;
     // -2 = follow track index (default); -1 = no input; 0..N = device input.
     std::atomic<int>  inputSource { -2 };
     // R of stereo. -2 = inputSource + 1 (paired adjacent).

@@ -81,6 +81,13 @@ canonical source.
   a file manager that holds a session's files but no `session.json` opens
   into this alert. Any other folder without a `session.json` is still
   ignored.
+- **Recording and mixing settings.** A track recorded with PRINT on now has
+  two sets of channel settings, for the phase switch, insert bypass, gate, EQ
+  and compressor. The ones it was recorded through are on the channel while
+  **ARM** and **PRINT** are lit in RECORDING, where they act on your input
+  alone, so a retake or a punch-in matches the first take. The ones it is
+  mixed with start out clean and act on the printed take once, in MIXING, in
+  bounces, stems and FREEZE. The session saves both.
 - **Stalled plug-in count.** The DSP readout ends in `STALL n` when a plug-in
   that stopped responding held a block up for seconds: one that kept a
   Multicore DSP thread busy for more than 2 seconds, or one the audio thread
@@ -344,8 +351,8 @@ canonical source.
 
 - **A take recorded with PRINT on was processed twice.** Its file already held
   the channel's insert, gate, EQ and compressor, and playback, bounces and
-  freezes ran it through all of them again. It now plays past them, straight
-  to the fader and pan, in time with dry takes on any track. Takes
+  freezes ran it through all of them again. It now plays past the ones it was
+  recorded through, in time with dry takes on any track. Takes
   recorded by 0.17 development builds and earlier carry no mark and play as
   before.
 - **Punching in on a track played silence before and after the punch.** The

@@ -152,6 +152,13 @@ public:
     // thread.
     bool cutsIntoRegionRt (int trackIndex, std::int64_t position) noexcept;
 
+    // Whether the track's streams had a route to its strip's chain in the last
+    // block that ran, a rebuild still fading out included. Message thread.
+    bool feedsChain (int trackIndex) const noexcept
+    {
+        return slots[(size_t) trackIndex].feedsChain.load (std::memory_order_relaxed);
+    }
+
 private:
     Session& session;
     const Transport* transport = nullptr;
@@ -257,6 +264,7 @@ private:
         // found no free retired entry holds here until one frees.
         PerTrackStream* fadingFrom = nullptr;
         int             fadePos    = -1;
+        std::atomic<bool> feedsChain { false };
     };
     std::array<TrackSlot, Session::kNumTracks> slots;
 

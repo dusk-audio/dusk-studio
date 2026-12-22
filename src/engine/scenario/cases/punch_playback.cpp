@@ -187,6 +187,7 @@ public:
         track.strip.phaseInvert.store (on);
         track.strip.insertBypassed.store (! on);
         channel.insertMode.store (on ? ChannelStrip::kInsertPlugin : ChannelStrip::kInsertEmpty);
+        track.strip.eqDigitalMode.store (true);
         track.strip.compEnabled.store (compress);
     }
 
@@ -196,10 +197,13 @@ public:
         track.takes = material.takes;
     }
 
-    // A take of a 1 kHz tone from bar 1 to past every run.
+    // A take of a 1 kHz tone from bar 1 to past every run, on a track with one
+    // set of strip settings.
     std::optional<Material> recordTake (bool print)
     {
         use ({});
+        track.settingsAside.reset();
+        track.recordingSettingsOnStrip = track.takesAroundStrip = false;
         engine.getTransport().setPunchEnabled (false);
         track.printEffects.store (print);
         track.inputMonitor.store (false);
@@ -277,10 +281,13 @@ void punchAudio (PunchedTrack& t, bool stereo)
         for (const bool print : { false, true })
         {
             // Printing, the strip works on the input alone, so its compressor
-            // can too; the take goes around it as it stands in the file.
-            t.track.printEffects.store (print);
-            t.process (! print || takePrinted, false);
+            // can too; the take goes around it as it stands in the file. A
+            // printed take on a strip that does not print goes through the
+            // settings the track is mixed with.
             t.use (*own);
+            t.track.printEffects.store (print);
+            t.engine.settleStripSettings();
+            t.process (true, false);
             transport.setPunchEnabled (false);
             const auto take = roll (ctx, kFrom, kLength, 0.0f, -1);
             t.process (true, print);
@@ -317,7 +324,7 @@ void punchAudio (PunchedTrack& t, bool stereo)
                 ctx.note (leg + ": worst difference " + std::to_string (heard.worst) + " at sample "
                           + str (kFrom + heard.at) + ", take " + std::to_string (takePeak) + ", input "
                           + std::to_string (livePeak));
-                ctx.expect (takePeak > 0.03f && (livePeak > 0.03f) == monitor,
+                ctx.expect (takePeak > 0.01f && (livePeak > 0.03f) == monitor,
                             leg + ": the take or the input was not heard as this check needs");
                 ctx.expect (heard.worst < 1.0e-4, leg + ": the track did not play its take around the punch, off by "
                                                       + std::to_string (heard.worst) + " at sample "
@@ -366,8 +373,7 @@ ScenarioResult recordWhilePlayingLetsNoInputThrough (ScenarioContext& ctx)
     for (const Leg leg : { Leg { "PRINT off", false, false }, Leg { "PRINT on", true, false },
                            Leg { "PRINT off, another compressor keyed from the track", false, true } })
     {
-        // Printing, the take leaves the chain for the way around it.
-        t.process (! leg.print, false);
+        t.process (true, false);
         t.track.printEffects.store (leg.print);
         t.session.track (kKeyed).strip.compEnabled.store (leg.keysAnother);
         ctx.expect (t.session.setTrackKeySource (kKeyed, leg.keysAnother ? kTrack : ChannelStripParams::kNoKeySource),

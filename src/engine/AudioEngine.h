@@ -577,6 +577,16 @@ public:
     TransportService serviceTransportRequests();
     void record();
 
+    // Puts on every channel strip the settings it is to have now. An audio
+    // track armed with PRINT in the Recording stage has the ones it records
+    // with, and so has one a take is being printed on; everything else the
+    // ones it is mixed with, and every track while a render runs. Run by
+    // serviceTransportRequests, by Play, Record and Stop, and by a render
+    // before it starts. While the transport rolls, a take leaves the strip
+    // before the settings it records with come onto it and returns after they
+    // have gone. Message thread; does nothing on another one.
+    void settleStripSettings() { settleStripSettings (false); }
+
     // Message thread. Detach + reattach the audio callback so DSP re-prepares
     // (oversampling factor, worker-pool size). Deferred until the transport is
     // next observed stopped while it is rolling so a live take or playback
@@ -1123,6 +1133,10 @@ private:
     std::atomic<unsigned> assetRenderHolds { 0 };
     std::mutex assetPauseMutex;
     void updateAssetWorkPause() noexcept;
+    // takeStarting: Record is about to open its files, with the audio thread
+    // out, so every armed track with PRINT on takes its recording settings at
+    // once, in any stage, and its strip starts on them.
+    void settleStripSettings (bool takeStarting);
     const std::thread::id ownerThread = std::this_thread::get_id();
     // Restarting DSP must not re-enter the device manager's callback iteration.
     std::atomic<unsigned> deviceLifecycleDepth { 0 };

@@ -352,7 +352,7 @@ PlaybackEngine::buildTrackStream (int t, Audition audition, std::int64_t warmAt,
         rs.gainLinear.store (dusk::audio::decibelsToGain (
             std::clamp (region.gainDb, -60.0f, 24.0f), -60.0f));
         rs.muted.store (region.muted);
-        rs.onTape = ! frozen && track.printedThroughStrip (region.provenance);
+        rs.onTape = ! frozen && track.playsAroundStrip (region.provenance);
         (rs.onTape ? stream->routes.tape : stream->routes.chain) = true;
         stream->regions.push_back (std::move (rs));
     }
@@ -649,6 +649,7 @@ void PlaybackEngine::freeSlot (TrackSlot& slot)
         delete retired.exchange (nullptr, std::memory_order_acq_rel);
     delete std::exchange (slot.fadingFrom, nullptr);
     slot.fadePos = -1;
+    slot.feedsChain.store (false, std::memory_order_relaxed);
 }
 
 PlaybackEngine::Routes PlaybackEngine::routesOf (const TrackSlot& slot) noexcept
@@ -688,8 +689,13 @@ PlaybackEngine::Routes PlaybackEngine::routesRt (int trackIndex, bool heard) noe
     AudioInFlightScope guard (audioInFlight);
     if (! streamsActive.load (std::memory_order_seq_cst)) return {};
     auto& slot = slots[(size_t) trackIndex];
+    const auto noted = [&slot] (Routes routes) noexcept
+    {
+        slot.feedsChain.store (routes.chain, std::memory_order_relaxed);
+        return routes;
+    };
     const auto routes = routesOf (slot);
-    if (pinStreamsForLocateBlock || (heard && (routes.chain || routes.tape))) return routes;
+    if (pinStreamsForLocateBlock || (heard && (routes.chain || routes.tape))) return noted (routes);
 
     if (slot.fadePos >= 0) slot.fadePos = kSwapFadeSamples;
     retireFadedRt (slot);
@@ -700,7 +706,7 @@ PlaybackEngine::Routes PlaybackEngine::routesRt (int trackIndex, bool heard) noe
             slot.fadePos = kSwapFadeSamples;
             retireFadedRt (slot);
         }
-    return routesOf (slot);
+    return noted (routesOf (slot));
 }
 
 bool PlaybackEngine::cutsIntoRegionRt (int trackIndex, std::int64_t position) noexcept
@@ -770,6 +776,7 @@ PlaybackEngine::Routes PlaybackEngine::readForTrack (int trackIndex,
         }
 
     auto routes = routesOf (slot);
+    slot.feedsChain.store (routes.chain, std::memory_order_relaxed);
     Outputs out { outL, outR, nullptr, nullptr };
     if (tapeL == nullptr)
         routes = { routes.chain || routes.tape, false };

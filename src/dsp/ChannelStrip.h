@@ -67,6 +67,12 @@ public:
     static constexpr int kNumAuxSends = ChannelStripParams::kNumAuxSends;
 
     void prepare (double sampleRate, int blockSize, int oversamplingFactor = 1);
+    // Starts the gate, the EQ, the compressor and the insert's bypass from rest
+    // at the settings the strip has now, where a block would fade a moved one
+    // in. For a take that is to hold them from its first sample. The plug-in in
+    // the insert runs on. Message thread, with the callback out; the owner
+    // settles the compressor stage.
+    void restartChain();
     void bind (const ChannelStripParams& params) noexcept { paramsRef = &params; }
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
@@ -748,6 +754,10 @@ private:
     static EqSnapshot eqSnapshotFor (const ChannelStripParams& params, bool eqEnabled) noexcept;
     static void applyEqSnapshot (duskaudio::FourKEQDSP& core, const EqSnapshot& p) noexcept;
     void updateEqParameters (bool eqEnabled) noexcept;
+    // What prepare does for the strip from its EQ on.
+    void prepareChain (int oversamplingFactor);
+    // See ChannelStripParams::printedTakesOnly.
+    bool eqCoreStandsAside (bool eqEnabled) const noexcept;
     void runEq (float* left, float* right, int numSamples) noexcept;
     void processEqBlock (float* left, float* right, int numSamples) noexcept;
 

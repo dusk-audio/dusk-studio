@@ -41,6 +41,7 @@ void HardwareInsertDialog::engage (int track)
     if (strip.nativeInsertRestoreFailed() && hooks.unloadInsert)
         hooks.unloadInsert (track);
     strip.insertMode.store (ChannelStrip::kInsertHardware, std::memory_order_release);
+    session.track (track).engagePickedInsert();
     if (hooks.insertChanged) hooks.insertChanged (track);
 }
 

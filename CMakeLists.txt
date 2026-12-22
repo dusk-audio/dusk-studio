@@ -1102,6 +1102,7 @@ target_sources(DuskStudio PRIVATE
     src/session/CompMigration.cpp
     src/session/CompParams.cpp
     src/session/Session.cpp
+    src/session/StripSettings.cpp
     src/session/SessionSerializer.cpp
     src/session/UnreferencedAudio.cpp
     src/session/SessionTemplates.cpp

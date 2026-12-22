@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace duskstudio
@@ -386,6 +387,21 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
         pendingBuiltinState.clear();
     }
 
+    prepareChain (oversamplingFactor);
+}
+
+void ChannelStrip::restartChain()
+{
+    if (paramsRef == nullptr || preparedSampleRate <= 0.0) return;
+    // As after a silence long enough to shut it.
+    runGate (nullptr, nullptr, std::numeric_limits<int>::max());
+    activeInsertGain.setCurrentAndTargetValue (
+        activeInsertMode == kInsertEmpty || paramsRef->insertBypassed.load (std::memory_order_relaxed) ? 0.0f : 1.0f);
+    prepareChain (oversampleFactor);
+}
+
+void ChannelStrip::prepareChain (int oversamplingFactor)
+{
     // Oversampling: wrap the EQ in a Dusk Studio-side oversampler when the user
     // picks 2× / 4× in Audio Settings. The EQ's always-on console saturation
     // aliases hard at native rate; the wrap moves it to the oversampled rate so
@@ -396,7 +412,8 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     const int factor = (oversamplingFactor == 2 || oversamplingFactor == 4)
                             ? oversamplingFactor : 1;
     oversampleFactor = factor;
-    const int bsClamped = std::max (1, blockSize);
+    const double sampleRate = preparedSampleRate;
+    const int bsClamped = preparedBlockSize;
     oversampler.setFactor (factor);
     oversampler.prepare (bsClamped);
     osMonoScratchR.assign ((size_t) bsClamped, 0.0f);
@@ -428,14 +445,16 @@ void ChannelStrip::prepare (double sampleRate, int blockSize, int oversamplingFa
     //
     // The EQ core runs 1x internally (setOversampling(0)) - the strip's wrap is
     // the only oversampling, so its console saturation is band-limited there,
-    // not doubled. M/S, auto-gain and bypass are neutralised once; the variable
-    // band / HPF / type / saturation params are pushed per block by
-    // updateEqParameters through the memcmp gate. setOversampling must precede
-    // prepare (prepare reads it to choose the internal factor).
+    // not doubled. M/S and auto-gain are neutralised once; the variable band /
+    // HPF / type / saturation params are pushed per block by updateEqParameters
+    // through the memcmp gate. setOversampling must precede prepare (prepare
+    // reads it to choose the internal factor), and so must the bypass, which
+    // prepare takes without a fade.
     eq.setOversampling (0);
     eq.setMsMode (false);
     eq.setAutoGain (false);
-    eq.setBypass (false);
+    eq.setBypass (paramsRef != nullptr
+                  && eqCoreStandsAside (paramsRef->eqEnabled.load (std::memory_order_acquire)));
     britSpectrumActive.store (false, std::memory_order_relaxed);
     eq.prepare (prepSr, prepBs);
     eq.reset();
@@ -625,8 +644,14 @@ void ChannelStrip::pushEqParameters (duskaudio::FourKEQDSP& core, const ChannelS
     applyEqSnapshot (core, eqSnapshotFor (params, params.eqEnabled.load (std::memory_order_acquire)));
 }
 
+bool ChannelStrip::eqCoreStandsAside (bool eqEnabled) const noexcept
+{
+    return ! eqEnabled && paramsRef->printedTakesOnly.load (std::memory_order_relaxed);
+}
+
 void ChannelStrip::updateEqParameters (bool eqEnabled) noexcept
 {
+    eq.setBypass (eqCoreStandsAside (eqEnabled));
     const bool selectDigital = paramsRef->eqDigitalMode.load (std::memory_order_acquire);
     const float mix = digitalEqMix.getCurrentValue();
 
