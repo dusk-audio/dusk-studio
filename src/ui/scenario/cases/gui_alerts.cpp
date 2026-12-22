@@ -373,7 +373,7 @@ std::optional<ScenarioResult> runAlertRealPicks (GuiHost& host, ScenarioContext&
     input ("click", button ("Save"), "press Save", closedWith ("Save"));
 
     raise ([answers] { raiseTextInput (answers, "Take 1"); }, "the text input");
-    send ("type", "verse");
+    input ("type", {}, "verse", [] { return true; });
     send ("key", "space");
     send ("clip", "chorus");
     send ("key", "ctrl+v");

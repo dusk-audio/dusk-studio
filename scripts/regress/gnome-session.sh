@@ -8,6 +8,10 @@
 # through. Without it gnome_session_setup brings up the private null graph
 # itself, and falls back to the machine's graph if that fails, as the other
 # legs do. Set DUSK_REGRESS_SCENARIO_KEEP=1 to keep the scratch directory.
+#
+# Mutter's own window animations are off. Without GNOME Shell its default plugin draws
+# them, and a second size change during the first one's animation leaves the window
+# frozen: the pointer then finds the layout from before the change until the session ends.
 
 GNOME_SESSION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/regress/common.sh
@@ -89,6 +93,7 @@ gnome_session_run() {
         XDG_RUNTIME_DIR="$GNOME_RT" XDG_CONFIG_HOME="$GNOME_HOME/.config" XDG_DATA_HOME="$GNOME_HOME/.local/share" \
         XDG_CACHE_HOME="$GNOME_HOME/.cache" XDG_STATE_HOME="$GNOME_HOME/.local/state" \
         XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1 \
+        MUTTER_DEBUG_DISABLE_ANIMATIONS=1 \
         ${GNOME_PIPEWIRE_DIR:+PIPEWIRE_RUNTIME_DIR="$GNOME_PIPEWIRE_DIR"} \
         timeout "$seconds" dbus-run-session -- \
         mutter --wayland "${backend_args[@]}" --headless --virtual-monitor 1920x1080 --wayland-display "dusk-regress-$$" -- \

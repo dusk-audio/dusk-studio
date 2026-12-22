@@ -222,6 +222,8 @@ def run_backend(device, binary, work, backend, cases, extra_env):
     env.update(extra_env)
     if backend == "wayland":
         env["DUSKSTUDIO_NATIVE_WAYLAND"] = "1"
+        # A press that does not take leaves no other trace of the surface it reached.
+        env.setdefault("WAYLAND_DEBUG", "client")
     else:
         env.pop("DUSKSTUDIO_NATIVE_WAYLAND", None)
         if not env.get("DISPLAY"):

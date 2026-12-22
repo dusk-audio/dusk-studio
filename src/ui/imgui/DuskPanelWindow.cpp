@@ -2095,6 +2095,12 @@ DuskPanelWindow* DuskPanelWindow::openForScenario (const std::string& logTag) no
             return window;
     return nullptr;
 }
+bool DuskPanelWindow::takesTextForScenario()
+{
+    const auto& windows = liveWindows();
+    return std::any_of (windows.begin(), windows.end(),
+                        [] (const auto* window) { return window->activeInputTextForScenario().has_value(); });
+}
 std::vector<std::string> DuskPanelWindow::closingForScenario()
 {
     std::vector<std::string> tags;

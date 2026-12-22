@@ -174,7 +174,7 @@ def run(binary, with_x11=False):
                XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local/share"),
                XDG_CACHE_HOME=str(home / ".cache"), XDG_STATE_HOME=str(home / ".local/state"),
                XDG_SESSION_TYPE="wayland", XDG_CURRENT_DESKTOP="GNOME", GSETTINGS_BACKEND="memory",
-               LIBGL_ALWAYS_SOFTWARE="1")
+               LIBGL_ALWAYS_SOFTWARE="1", MUTTER_DEBUG_DISABLE_ANIMATIONS="1")
     command = ["dbus-run-session", "--", "mutter", "--wayland", "--no-x11", "--headless",
                "--virtual-monitor", "1920x1080", "--wayland-display", "dusk-native-embed", "--",
                sys.executable, "-I", str(Path(__file__).resolve()), "drive", binary, str(work)]

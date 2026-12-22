@@ -1281,7 +1281,7 @@ std::optional<ScenarioResult> runMarkerRealRename (GuiHost& host, ScenarioContex
     input ("rclick", marker, "open the marker's menu",
            [&host, rename] { return host.contextMenuNative() && ! rename().empty(); });
     input ("click", rename, "pick Rename", [&host] { return host.alertNative(); });
-    steps->push_back ({ 300, [] { requestRealInput ("type", {}, "Chorus"); } });
+    input ("type", {}, "Chorus", [] { return true; });
     input ("key", {}, "Return", [&host, &markers = ctx.session().getMarkers()]
     { return host.modalStackEmpty() && markers.size() == 1 && markers.front().name == "Chorus"; });
     steps->push_back ({ 300, [&ctx]

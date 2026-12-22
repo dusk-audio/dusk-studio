@@ -758,16 +758,36 @@ void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<
     }, "the driver's pointer could not be lined up with the window", {}, boundMs });
 }
 
+static bool panelTakesText()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return imgui::DuskPanelWindow::takesTextForScenario();
+   #else
+    return true;
+   #endif
+}
+
 void pushRealInput (ScenarioContext& ctx, std::vector<Step>& steps, const std::string& kind,
                     std::function<std::vector<int>()> where, const std::string& what,
                     std::function<bool()> done, int boundMs)
 {
-    steps.push_back ({ 300, [&ctx, kind, where, what]
+    const auto ask = [&ctx, kind, where, what]
     {
         const auto at = where ? where() : std::vector<int> {};
         if (ctx.expect (! where || at.size() >= 2, "nothing to aim at to " + what))
             requestRealInput (kind, at, what);
-    } });
-    steps.push_back ({ 0, [] {}, std::move (done), "the real input to " + what + " did not take", {}, boundMs });
+    };
+    Step input { 300, ask };
+    if (kind == "type")
+    {
+        input.until = panelTakesText;
+        input.timeout = "no field took the keyboard to type " + what;
+        input.boundMs = boundMs;
+    }
+    steps.push_back (std::move (input));
+    // Dear ImGui times a double-click by its frames, so one slow frame between the two
+    // presses makes them two clicks.
+    steps.push_back ({ 0, [] {}, std::move (done), "the real input to " + what + " did not take",
+                       kind == "dclick" ? std::function<void()> (ask) : nullptr, boundMs });
 }
 } // namespace duskstudio::scenario::gui

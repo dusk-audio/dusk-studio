@@ -240,6 +240,8 @@ void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<
                                std::function<std::vector<int>()> aim, int boundMs);
 
 // One real input, then a wait of up to boundMs for `done`. `where` is empty for a key.
+// "type" waits for a panel's text field to take characters first, and a "dclick" that
+// did not take is sent once more.
 void pushRealInput (ScenarioContext& ctx, std::vector<Step>& steps, const std::string& kind,
                     std::function<std::vector<int>()> where, const std::string& what,
                     std::function<bool()> done, int boundMs);
