@@ -711,7 +711,7 @@ MainComponent::MainComponent()
     // strips is enabled per-strip via setWantsKeyboardFocus on each
     // ChannelStripComponent in resized().
     setTitle ("Dusk Studio mixer");
-    setDescription ("16-channel portastudio-style mixer");
+    setDescription ("24-channel portastudio-style mixer");
 
     // JUCE's TooltipWindow never disables click interception, and ours is
     // parented in-window and anchored into the menu row - every visible tip
