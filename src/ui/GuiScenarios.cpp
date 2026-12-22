@@ -1181,12 +1181,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         notePointerButton (false);
         return true;
     }
-    bool tapeRulerPointer (float fraction, bool down, bool shift) override
+    bool tapeRulerPointer (float fraction, bool down, int modifiers) override
     {
         auto* tape = owner.tapeStrip.get();
         if (tape == nullptr || ! tape->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (tape, tape->rulerPointForScenario (fraction)).toFloat();
-        return pointerAt (point.x, point.y, down, shift ? 1 : 0);
+        return pointerAt (point.x, point.y, down, modifiers);
     }
     std::int64_t tapeRulerSample (float fraction) const override
     {
@@ -4237,11 +4237,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickTapeMarker (int index, bool right) override
     {
+        const auto at = tapeMarkerPoint (index);
+        return at.size() == 2 && clickAt ((float) at[0], (float) at[1], 1, right);
+    }
+    std::vector<int> tapeMarkerPoint (int index) const override
+    {
         auto* tape = owner.tapeStrip.get();
         if (tape == nullptr || ! tape->isShowing()
-            || index < 0 || index >= (int) owner.session.getMarkers().size()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (tape, tape->markerPointForScenario (index)).toFloat();
-        return clickAt (point.x, point.y, 1, right);
+            || index < 0 || index >= (int) owner.session.getMarkers().size()) return {};
+        const auto point = owner.getTopLevelComponent()->getLocalPoint (tape, tape->markerPointForScenario (index));
+        return { point.x, point.y };
     }
 
     bool clickTapeTrackName (int track, int clicks, int modifiers) override

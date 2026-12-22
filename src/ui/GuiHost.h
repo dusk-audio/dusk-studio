@@ -256,7 +256,8 @@ public:
     virtual std::vector<double> tapeView() const = 0;
     virtual void restoreTapeView (const std::vector<double>& view) = 0;
     virtual bool tapeWheel (float fraction, float delta, bool command, bool shift) = 0;
-    virtual bool tapeRulerPointer (float fraction, bool down, bool shift = false) = 0;
+    // Modifiers as tapeRegionPointer takes them: 1 Shift, 4 right button.
+    virtual bool tapeRulerPointer (float fraction, bool down, int modifiers = 0) = 0;
     virtual std::int64_t tapeRulerSample (float fraction) const = 0;
     virtual bool clickContextMenuItem (const std::string& text) = 0;
     virtual bool clickFileMenu() = 0;
@@ -925,6 +926,9 @@ public:
     virtual bool clickTapeTakeBadge (int track, int clicks = 1) = 0;
     // A marker pill in the tape ruler: clicked, or dragged to a ruler fraction.
     virtual bool clickTapeMarker (int index, bool right) = 0;
+    // Where clickTapeMarker clicks, x then y in the main window's pixels; empty
+    // without that marker or with the timeline folded.
+    virtual std::vector<int> tapeMarkerPoint (int index) const = 0;
     virtual bool dragTapeMarker (int index, float toFraction) = 0;
     // A track's name in the tape strip's label column, clicked once or
     // double-clicked, with modifiers as pianoNotePointer takes them (1 Shift,

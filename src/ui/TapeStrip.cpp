@@ -4,11 +4,10 @@
 #include "../session/RegionEditActions.h"
 #include "../session/RegionJoin.h"
 #include "../session/SnapHelpers.h"
-#include "DuskAlerts.h"
+#include "Alerts.h"
 #include "DuskContextMenu.h"
 #include "DuskLabelEditor.h"
 #include "EditCursors.h"
-#include "EmbeddedModal.h"
 #include "DroppedFiles.h"
 #include "FadeCurve.h"
 #include "TimelineFollow.h"
@@ -76,166 +75,41 @@ std::optional<std::uint32_t> chosenRegionColour (int chosen)
     return kRegionPalette[entry].argb;
 }
 
-// Process-wide static modal for the tape strip's text-input dialogs
-// (marker rename, audio region label, MIDI region label). One in-
-// window EmbeddedModal at a time across all three sites; close() is
-// idempotent so re-entry is safe.
-EmbeddedModal& sharedTapeStripTextInputModal()
+// Asks for a tempo and hands it on, clamped to the range. Text that is not a number
+// changes nothing.
+void promptBpm (const std::string& prompt, float current, std::function<void (float)> onBpm)
 {
-    static EmbeddedModal m;
-    return m;
-}
-
-// Dusk-styled text-input panel - title + prompt + TextEditor + OK /
-// Cancel. Replaces juce::AlertWindow + addTextEditor for every
-// rename flow that lived on this strip so the dialog renders inside
-// the main window's component tree (no native popups on the
-// X11 / Wayland stack). Duplicated body across TapeStrip /
-// PianoRollComponent rather than centralised because per the H2
-// scope we touch only these two files; the duplication is ~70 LOC
-// and worth promoting to a shared header in a follow-up pass.
-class TextInputPanel final : public juce::Component
-{
-public:
-    TextInputPanel (juce::String title, juce::String prompt,
-                      juce::String initial, juce::String acceptLabel,
-                      std::function<void (juce::String)> onAccept)
-        : titleStr (std::move (title)),
-          promptStr (std::move (prompt)),
-          onAcceptFn (std::move (onAccept))
-    {
-        setOpaque (true);
-        editor.setText (initial, false);
-        editor.setSelectAllWhenFocused (true);
-        editor.setPopupMenuEnabled (false);   // XWayland popup flash (see DuskComboBox)
-        editor.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff15151c));
-        editor.setColour (juce::TextEditor::outlineColourId,    juce::Colour (0xff3a3a42));
-        editor.setColour (juce::TextEditor::textColourId,       juce::Colours::white);
-        editor.setColour (juce::TextEditor::highlightColourId,  juce::Colour (0xff5a4880));
-        editor.onReturnKey = [this] { commit(); };
-        editor.onEscapeKey = [this] { dismiss(); };
-        addAndMakeVisible (editor);
-
-        auto style = [] (juce::TextButton& b, juce::Colour fill)
+    alerts::textInput ("Tempo", prompt, bpmText (current),
+        [onBpm = std::move (onBpm)] (const std::string& text)
         {
-            b.setColour (juce::TextButton::buttonColourId,   fill);
-            b.setColour (juce::TextButton::buttonOnColourId, fill.brighter (0.15f));
-            b.setColour (juce::TextButton::textColourOffId,  juce::Colours::white);
-            b.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
-            b.setMouseClickGrabsKeyboardFocus (false);
-        };
-        okBtn.setButtonText (acceptLabel.isEmpty() ? juce::String ("OK") : acceptLabel);
-        style (okBtn,     juce::Colour (0xff5a4880));
-        style (cancelBtn, juce::Colour (0xff262630));
-        okBtn.onClick     = [this] { commit(); };
-        cancelBtn.onClick = [this] { dismiss(); };
-        addAndMakeVisible (okBtn);
-        addAndMakeVisible (cancelBtn);
-
-        setSize (420, 160);
-        setWantsKeyboardFocus (true);
-    }
-
-    std::function<void()> onDismissFn;
-
-    void paint (juce::Graphics& g) override
-    {
-        g.fillAll (juce::Colour (0xff1a1a22));
-        auto r = getLocalBounds().reduced (18);
-        g.setColour (juce::Colours::white);
-        g.setFont (juce::Font (juce::FontOptions (14.5f, juce::Font::bold)));
-        g.drawText (titleStr, r.removeFromTop (22),
-                     juce::Justification::topLeft, false);
-        r.removeFromTop (6);
-        g.setColour (juce::Colour (0xffc0c0c8));
-        g.setFont (juce::Font (juce::FontOptions (12.0f)));
-        g.drawText (promptStr, r.removeFromTop (18),
-                     juce::Justification::topLeft, false);
-    }
-
-    void resized() override
-    {
-        auto r = getLocalBounds().reduced (18);
-        r.removeFromTop (22 + 6 + 18 + 8);
-        editor.setBounds (r.removeFromTop (26));
-        r.removeFromTop (14);
-        auto buttons = r.removeFromTop (28);
-        cancelBtn.setBounds (buttons.removeFromRight (90));
-        buttons.removeFromRight (8);
-        okBtn    .setBounds (buttons.removeFromRight (90));
-    }
-
-    void visibilityChanged() override
-    {
-        if (! isVisible()) return;
-        // Deferred: at this point the modal host may not have finished
-        // showing, and a synchronous grab silently fails - the user then
-        // has to click into the field before typing.
-        juce::Component::SafePointer<TextInputPanel> safe (this);
-        dusk::callAsync ([safe]
-        {
-            // Modal may be dismissed between scheduling and now; skip the grab
-            // if the panel is no longer on screen.
-            if (safe != nullptr && safe->isShowing())
-                safe->editor.grabKeyboardFocus();
+            float parsed = 0.0f;
+            if (parseFullFloat (text, parsed)) onBpm (std::clamp (parsed, 30.0f, 300.0f));
         });
-    }
-
-private:
-    void commit()
-    {
-        if (onAcceptFn) onAcceptFn (editor.getText());
-        dismiss();
-    }
-    void dismiss() { if (onDismissFn) onDismissFn(); }
-
-    juce::String titleStr, promptStr;
-    juce::TextEditor editor;
-    juce::TextButton okBtn { "OK" };
-    juce::TextButton cancelBtn { "Cancel" };
-    std::function<void (juce::String)> onAcceptFn;
-};
-
-void showEmbeddedTextInput (juce::Component& parent,
-                              juce::String title, juce::String prompt,
-                              juce::String initialValue,
-                              juce::String acceptLabel,
-                              std::function<void (juce::String)> onAccept)
-{
-    auto panel = std::make_unique<TextInputPanel> (std::move (title),
-                                                      std::move (prompt),
-                                                      std::move (initialValue),
-                                                      std::move (acceptLabel),
-                                                      std::move (onAccept));
-    panel->onDismissFn = [] { sharedTapeStripTextInputModal().close(); };
-    sharedTapeStripTextInputModal().show (parent, std::move (panel),
-        /*onDismiss*/ [] { sharedTapeStripTextInputModal().close(); });
 }
+
+// Whether an answer is the tempo its prompt showed, which has two decimals.
+bool sameTempo (float a, float b) { return std::abs (a - b) < 0.005f; }
 } // namespace
-void TapeStrip::promptRenameMarker (int markerIdx, const juce::String& title)
+
+void TapeStrip::promptRenameMarker (int markerIdx, const std::string& title)
 {
     const auto& markers = session.getMarkers();
     if (markerIdx < 0 || markerIdx >= (int) markers.size()) return;
 
-    auto* host = getTopLevelComponent();
-    if (host == nullptr) host = this;
     juce::Component::SafePointer<TapeStrip> safeThis (this);
-    showEmbeddedTextInput (*host, title, "New name:",
-        markers[(size_t) markerIdx].name, "Rename",
-        [safeThis, markerIdx] (juce::String newName)
+    alerts::textInput (title, "New name:", markers[(size_t) markerIdx].name.toStdString(),
+        [safeThis, markerIdx] (const std::string& newName)
         {
-            if (safeThis == nullptr) return;
-            const auto trimmed = newName.trim();
-            if (trimmed.isEmpty()) return;
+            if (safeThis == nullptr || newName.empty()) return;
             auto& s = safeThis->session;
             const auto& m = s.getMarkers();
             if (markerIdx < 0 || markerIdx >= (int) m.size()) return;
-            const auto oldName = m[(size_t) markerIdx].name;
-            if (oldName == trimmed) return;
+            const auto oldName = m[(size_t) markerIdx].name.toStdString();
+            if (oldName == newName) return;
             auto& um = safeThis->engine.getUndoManager();
             um.beginNewTransaction ("Rename marker");
             um.perform (new ParamEditAction (
-                [&s, idx = markerIdx, trimmed] { s.renameMarker (idx, trimmed); },
+                [&s, idx = markerIdx, newName] { s.renameMarker (idx, newName); },
                 [&s, idx = markerIdx, oldName] { s.renameMarker (idx, oldName); }));
             safeThis->repaint();
         });
@@ -2741,34 +2615,9 @@ void TapeStrip::mouseDoubleClick (const juce::MouseEvent& e)
     // Right-click double doesn't make sense for create-region.
     if (e.mods.isRightButtonDown()) return;
 
-    // Marker double-click: rename. Mirrors the right-click "Rename" item -
-    // same modal and the same undoable ParamEditAction path so Cmd+Z reverts.
     if (const int markerIdx = hitTestMarker (e.x, e.y); markerIdx >= 0)
     {
-        const auto& markers = session.getMarkers();
-        if (markerIdx >= (int) markers.size()) return;
-        const juce::String current = markers[(size_t) markerIdx].name;
-        auto* host = getTopLevelComponent();
-        if (host == nullptr) host = this;
-        juce::Component::SafePointer<TapeStrip> safeThis (this);
-        showDuskTextInput (*host, "Rename marker", "New name:", current,
-            [safeThis, markerIdx] (const juce::String& newName)
-            {
-                if (safeThis == nullptr) return;
-                const auto trimmed = newName.trim();
-                if (trimmed.isEmpty()) return;
-                auto& s = safeThis->session;
-                const auto& m2 = s.getMarkers();
-                if (markerIdx < 0 || markerIdx >= (int) m2.size()) return;
-                const auto oldName = m2[(size_t) markerIdx].name;
-                if (oldName == trimmed) return;
-                auto& um = safeThis->engine.getUndoManager();
-                um.beginNewTransaction ("Rename marker");
-                um.perform (new ParamEditAction (
-                    [&s, idx = markerIdx, trimmed] { s.renameMarker (idx, trimmed); },
-                    [&s, idx = markerIdx, oldName] { s.renameMarker (idx, oldName); }));
-                safeThis->repaint();
-            });
+        promptRenameMarker (markerIdx);
         return;
     }
 
@@ -3255,23 +3104,19 @@ void TapeStrip::showRegionContextMenu (const RegionHit& hit, juce::Point<int> sc
                 [safeThis = juce::Component::SafePointer<TapeStrip> (this),
                  hitCopy = hit, currentLabel]
                 {
-                    if (safeThis == nullptr) return;
-                    auto* host = safeThis->getTopLevelComponent();
-                    if (host == nullptr) host = safeThis.getComponent();
-                    showEmbeddedTextInput (*host, "Region label",
-                        "Type a label for this region:",
-                        currentLabel, "OK",
-                        [safeThis, hitCopy] (juce::String newLabel)
+                    alerts::textInput ("Region label", "Type a label for this region:",
+                        currentLabel.toStdString(),
+                        [safeThis, hitCopy] (const std::string& newLabel)
                         {
                             if (safeThis == nullptr) return;
                             auto& regs = safeThis->session.track (hitCopy.track).regions;
                             if (hitCopy.regionIdx < 0
                                 || hitCopy.regionIdx >= (int) regs.size()) return;
                             const auto& current = regs[(size_t) hitCopy.regionIdx];
-                            if (current.label == newLabel) return;
+                            if (current.label.toStdString() == newLabel) return;
                             AudioRegion afterState  = current;
                             AudioRegion beforeState = current;
-                            afterState.label = std::move (newLabel);
+                            afterState.label = newLabel;
                             auto& um = safeThis->engine.getUndoManager();
                             um.beginNewTransaction (afterState.label.isEmpty()
                                                        ? "Clear region label"
@@ -3379,9 +3224,8 @@ void TapeStrip::showMidiRegionContextMenu (int trackIdx, int regionIdx,
 
     m.addSeparator();
 
-    // Rename / clear-label. AlertWindow modal text input, same flow
-    // as the audio version. Mutation goes through
-    // midiRegions.currentMutable(): the audio thread never reads a label.
+    // Rename / clear-label, same flow as the audio version. Mutation goes
+    // through midiRegions.currentMutable(): the audio thread never reads a label.
     const auto currentLabel = region.label;
     const juce::String renameLabel = currentLabel.isEmpty()
         ? juce::String ("Add label...")
@@ -3390,21 +3234,18 @@ void TapeStrip::showMidiRegionContextMenu (int trackIdx, int regionIdx,
                 [safeThis = juce::Component::SafePointer<TapeStrip> (this),
                  trackIdx, regionIdx, currentLabel]
                 {
-                    if (safeThis == nullptr) return;
-                    auto* host = safeThis->getTopLevelComponent();
-                    if (host == nullptr) host = safeThis.getComponent();
-                    showEmbeddedTextInput (*host, "MIDI region label",
-                        "Type a label for this region:",
-                        currentLabel, "OK",
-                        [safeThis, trackIdx, regionIdx] (juce::String newLabel)
+                    alerts::textInput ("MIDI region label", "Type a label for this region:",
+                        currentLabel.toStdString(),
+                        [safeThis, trackIdx, regionIdx] (const std::string& newLabel)
                         {
                             if (safeThis == nullptr) return;
                             const auto& live = safeThis->session.track (trackIdx)
                                                   .midiRegions.current();
                             if (regionIdx < 0 || regionIdx >= (int) live.size()) return;
                             MidiRegion before = live[(size_t) regionIdx];
+                            if (before.label.toStdString() == newLabel) return;
                             MidiRegion after  = before;
-                            after.label = std::move (newLabel);
+                            after.label = newLabel;
                             auto& um = safeThis->engine.getUndoManager();
                             um.beginNewTransaction ("Label MIDI region");
                             safeThis->performInPlace (new MidiRegionEditAction (safeThis->session,
@@ -4625,19 +4466,10 @@ void TapeStrip::promptAddTempoPoint (std::int64_t sample)
 {
     // Prompt for the BPM first and add the point only on Accept, so Cancel
     // leaves no stray marker on the grid.
-    auto* host = getTopLevelComponent();
-    if (host == nullptr) host = this;
-    showEmbeddedTextInput (*host, "Tempo", "BPM (30-300):",
-        juce::String ((int) std::round (session.bpmAt (sample))), "Add",
-        [safeThis = juce::Component::SafePointer<TapeStrip> (this), sample] (juce::String s)
+    promptBpm ("BPM (30-300):", session.bpmAt (sample),
+        [safeThis = juce::Component::SafePointer<TapeStrip> (this), sample] (float b)
         {
             if (safeThis == nullptr) return;
-            // Validate BEFORE clamping: getFloatValue() returns 0 for junk, and
-            // jlimit would then silently turn that into a 30 BPM entry.
-            const auto t = s.trim();
-            float parsed = 0.0f;
-            if (! parseFullFloat (t.toStdString(), parsed)) return;
-            const float b = jlimit (30.0f, 300.0f, parsed);
             auto vec = safeThis->session.tempoMap.points();
             // First point ever: seed a base anchor at the origin so the span
             // before this change keeps the starting tempo.
@@ -4658,21 +4490,15 @@ void TapeStrip::editTempoPointBpm (std::int64_t atSample)
     for (const auto& p : pts)
         if (p.timelineSamples == atSample) { currentBpm = p.bpm; break; }
 
-    auto* host = getTopLevelComponent();
-    if (host == nullptr) host = this;
-    showEmbeddedTextInput (*host, "Tempo", "BPM (30-300):",
-        juce::String ((int) std::round (currentBpm)), "Set",
-        [safeThis = juce::Component::SafePointer<TapeStrip> (this), atSample]
-        (juce::String s)
+    promptBpm ("BPM (30-300):", currentBpm,
+        [safeThis = juce::Component::SafePointer<TapeStrip> (this), atSample] (float b)
         {
             if (safeThis == nullptr) return;
-            const auto t = s.trim();
-            float parsed = 0.0f;
-            if (! parseFullFloat (t.toStdString(), parsed)) return;
-            const float b = jlimit (30.0f, 300.0f, parsed);
             auto vec = safeThis->session.tempoMap.points();
-            for (auto& p : vec)
-                if (p.timelineSamples == atSample) p.bpm = b;
+            const auto point = std::find_if (vec.begin(), vec.end(), [atSample] (const TempoPoint& p)
+                                             { return p.timelineSamples == atSample; });
+            if (point == vec.end() || sameTempo (point->bpm, b)) return;
+            point->bpm = b;
             safeThis->commitTempoPoints (std::move (vec), "Set tempo");
         });
 }
@@ -4682,17 +4508,11 @@ void TapeStrip::editBaseTempo()
     // Starting tempo when no map exists yet. Seeds a single bar-0 point, which
     // reads as a constant tempo and keeps the edit on the (undoable) tempo-map
     // path like every other tempo edit.
-    auto* host = getTopLevelComponent();
-    if (host == nullptr) host = this;
-    showEmbeddedTextInput (*host, "Tempo", "Starting BPM (30-300):",
-        juce::String ((int) std::round (session.tempoBpm.load (std::memory_order_relaxed))), "Set",
-        [safeThis = juce::Component::SafePointer<TapeStrip> (this)] (juce::String s)
+    promptBpm ("Starting BPM (30-300):", session.tempoBpm.load (std::memory_order_relaxed),
+        [safeThis = juce::Component::SafePointer<TapeStrip> (this)] (float b)
         {
-            if (safeThis == nullptr) return;
-            const auto t = s.trim();
-            float parsed = 0.0f;
-            if (! parseFullFloat (t.toStdString(), parsed)) return;
-            const float b = jlimit (30.0f, 300.0f, parsed);
+            if (safeThis == nullptr
+                || sameTempo (safeThis->session.tempoBpm.load (std::memory_order_relaxed), b)) return;
             safeThis->commitTempoPoints ({ { 0, b } }, "Set starting tempo");
         });
 }

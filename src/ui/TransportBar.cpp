@@ -50,16 +50,6 @@ constexpr int      kNoticeMaxW          = 480;
 constexpr std::uint32_t kMidiMergeOn    = 0xff5878b0;
 } // namespace
 
-namespace
-{
-// BPM can be fractional (the tempo field accepts e.g. 127.9). Show up to two
-// decimals but trim trailing zeros so whole tempos read "120", not "120.00".
-juce::String formatBpm (double bpm)
-{
-    return juce::String (bpm, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
-}
-} // namespace
-
 TransportIconButton::TransportIconButton (const juce::String& name, Icon icon,
                                             juce::Colour active)
     : juce::Button (name), iconType (icon), activeColour (active)
@@ -612,7 +602,7 @@ TransportBar::TransportBar (AudioEngine& engineRef) : engine (engineRef)
     bpmValue.setJustificationType (juce::Justification::centred);
     bpmValue.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
                                                       14.0f, juce::Font::bold)));
-    bpmValue.setText (formatBpm (engine.getSession().tempoBpm.load()),
+    bpmValue.setText (bpmText (engine.getSession().tempoBpm.load()),
                        juce::dontSendNotification);
     // Shows the tempo at the playhead (following the tempo map). Not a
     // free-typing Label editor - double-click routes through the same
@@ -1050,7 +1040,7 @@ void TransportBar::refreshButtonStates()
     // AT THE PLAYHEAD (follows the tempo map), not the constant bar-1 tempo -
     // otherwise this clobbers the playhead-driven value timerCallback just set.
     if (! bpmValue.isBeingEdited())
-        bpmValue.setText (formatBpm (
+        bpmValue.setText (bpmText (
                               engine.getSession().bpmAt (engine.getTransport().getPlayhead())),
                            juce::dontSendNotification);
 
@@ -1376,16 +1366,8 @@ void TransportBar::promptEditTempoAtPlayhead()
     const auto playhead = engine.getTransport().getPlayhead();
     const float current = s.bpmAt (playhead);
 
-    // Preserve fractional BPM in the prefill (e.g. a tapped 127.6) -
-    // rounding it would make an untouched OK commit a spurious edit.
-    const juce::String prefill =
-        std::abs (current - std::round (current)) < 0.005f
-            ? juce::String ((int) std::round (current))
-            : juce::String (current, 2);
-
     juce::Component::SafePointer<TransportBar> safe (this);
-    showDuskTextInput (*tlw, "Tempo", "BPM (30-300):",
-        prefill,
+    showDuskTextInput (*tlw, "Tempo", "BPM (30-300):", bpmText (current),
         [safe, playhead] (const juce::String& text)
         {
             if (safe == nullptr) return;
@@ -1418,7 +1400,7 @@ void TransportBar::promptEditTempoAtPlayhead()
             um.perform (new SetTempoMapAction (safe->engine,
                                                s2.tempoMap.points(),
                                                std::move (vec)));
-            safe->bpmValue.setText (formatBpm (b),
+            safe->bpmValue.setText (bpmText (b),
                                       juce::dontSendNotification);
         });
 }
@@ -1575,7 +1557,7 @@ void TransportBar::confirmAndApplyBpm (float newBpm, float oldBpm)
     // round-trips fractional BPM, so an untouched OK stays a true no-op.
     if (std::abs (newBpm - oldBpm) < 0.005f)
     {
-        bpmValue.setText (formatBpm (newBpm), juce::dontSendNotification);
+        bpmValue.setText (bpmText (newBpm), juce::dontSendNotification);
         return;
     }
 
@@ -1587,7 +1569,7 @@ void TransportBar::confirmAndApplyBpm (float newBpm, float oldBpm)
         auto pts = s.tempoMap.points();
         pts.front().bpm = newBpm;
         engine.setTempoPoints (std::move (pts));
-        bpmValue.setText (formatBpm (newBpm), juce::dontSendNotification);
+        bpmValue.setText (bpmText (newBpm), juce::dontSendNotification);
         return;
     }
 
@@ -1613,7 +1595,7 @@ void TransportBar::confirmAndApplyBpm (float newBpm, float oldBpm)
     if (empty)
     {
         applyTempoChange (s, newBpm, engine.getTimelineSampleRate());
-        bpmValue.setText (formatBpm (newBpm), juce::dontSendNotification);
+        bpmValue.setText (bpmText (newBpm), juce::dontSendNotification);
         return;
     }
 
@@ -1653,14 +1635,14 @@ void TransportBar::confirmAndApplyBpm (float newBpm, float oldBpm)
                            if (safe == nullptr) return;
                            applyTempoChange (safe->engine.getSession(), newBpm,
                                                safe->engine.getTimelineSampleRate());
-                           safe->bpmValue.setText (formatBpm (newBpm),
+                           safe->bpmValue.setText (bpmText (newBpm),
                                                      juce::dontSendNotification);
                        },
                        /*secondary*/   "Cancel",
                        /*onSecondary*/ [safe, oldBpm]
                        {
                            if (safe == nullptr) return;
-                           safe->bpmValue.setText (formatBpm (oldBpm),
+                           safe->bpmValue.setText (bpmText (oldBpm),
                                                      juce::dontSendNotification);
                        });
 }

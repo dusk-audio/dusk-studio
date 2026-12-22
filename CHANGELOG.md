@@ -296,6 +296,9 @@ canonical source.
   MASTERING page and its overview while another stage shows, and the
   transport bar's display on the stages that do not show it stop their
   refresh work until they are shown again.
+- **One dialog for the timeline's prompts.** Naming a marker, labelling a
+  region and setting a tempo from a right-click menu open the same dialog as
+  a double-click, in the theme you use.
 - **A still console stays still.** The VU meters, gain-reduction meters, level
   meters, peak readouts and section lights repaint only when what they show
   has changed, so a stopped console with no input no longer redraws them 30
@@ -483,6 +486,10 @@ canonical source.
   Right-click menus dim the window. In both cases the console, mini
   timeline, MASTERING modules, aux lanes and their editors stay visible.
   Clicking outside the menu closes it without changing a control.
+- **Tempo prompts on the timeline's ruler.** They showed the tempo rounded to
+  a whole number, so opening one on 96.5 BPM and pressing **OK** without
+  typing changed the song to 97. They now show up to two decimals, and an
+  unchanged tempo stays as it is.
 - **Editors left over another stage.** **Cmd/Ctrl+1** to **4** with the
   master's tape editor, a channel strip's DuskVerb 2, Tape Echo 2 or Sunset
   editor, or the piano roll open changed the stage and left the editor and
