@@ -53,7 +53,7 @@ struct EditorShell
     std::function<void (imgui::ShellShortcut shortcut)> shortcut;
     // The SFZ Manager's contents for a track; null when the build has no multisample support.
     std::function<std::unique_ptr<imgui::DuskPanelView> (int track)> sfzLibraryView;
-    // Hands the keyboard back to the shell after a gesture in an editor.
+    // Hands the keyboard back to the shell after a press on a panel with no use for it.
     std::function<void()> returnFocus;
     std::function<void (const std::string& title, const std::string& message)> alert;
 };

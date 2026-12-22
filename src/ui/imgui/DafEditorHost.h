@@ -24,11 +24,14 @@ std::filesystem::path firstFrameMarkerPath (const std::string& logTag);
 // Wayland geometry changes retain the window; other backends rebuild for scale.
 //
 // It also carries the traffic between editor and unit: an edit reaches the unit's
-// parameter, a gesture marks that parameter as the last touched and hands keyboard
-// focus back when it ends - unless the editor's loop worked several parameters at
-// once, which is a program loading rather than a hand on a control - and every
-// value the unit holds, its meters included, is pushed into the editor as it
-// opens and as it changes.
+// parameter, a gesture marks that parameter as the last touched - unless the
+// editor's loop worked several parameters at once, which is a program loading
+// rather than a hand on a control - and every value the unit holds, its meters
+// included, is pushed into the editor as it opens and as it changes.
+//
+// The editor keeps the keyboard a press in it brought, and with it the keys typed
+// into its fields. Any other key goes on to the shell: DAF passes it on, except on
+// Wayland, where SharedWaylandApplication takes the keyboard back for it.
 //
 // The host owns the editor's size. A user-resizable editor asking for one of its
 // own is left where the host put it, because the host is what knows the room.
@@ -68,10 +71,6 @@ public:
         // The editor has finished closing, whether the caller asked for it or a
         // graphics failure forced it.
         std::function<void()> closed;
-
-        // A gesture in the editor has ended. The shell takes keyboard focus back
-        // here, so the transport keys work again after a knob drag.
-        std::function<void()> gestureEnded;
 
         // Where the editor belongs now, polled every tick so a host resized
         // underneath it follows.
@@ -119,6 +118,9 @@ public:
     // One turn: pump the editor, push what the unit's parameters now hold, and
     // follow the caller's geometry.
     void tick();
+
+    // True while a value or a name is being typed in the open editor.
+    bool typingForScenario() const;
 
     // Works one control of the open editor through the callbacks it was handed,
     // gesture start, edit and gesture end, as a drag in the editor would. False

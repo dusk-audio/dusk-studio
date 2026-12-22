@@ -5,6 +5,7 @@
 
 #include <Application.hpp>
 #include <WaylandInput.hpp>
+#include <wayland-client-protocol.h>
 
 #include <algorithm>
 #include <chrono>
@@ -15,6 +16,15 @@
 
 namespace duskstudio::imgui
 {
+namespace
+{
+std::weak_ptr<SharedWaylandApplication>& sharedApplication()
+{
+    static std::weak_ptr<SharedWaylandApplication> shared;
+    return shared;
+}
+}
+
 struct SharedWaylandApplication::Registration::State
 {
     platform::NativeEmbeddedParent parent;
@@ -61,9 +71,45 @@ struct SharedWaylandApplication::Impl
                 return platform::writeWaylandClipboard (self.connection, self.clipboard);
             }
         });
-        inputRegistration = platform::attachWaylandInput (connection, app->getWaylandInput(), app);
+        auto input = app->getWaylandInput();
+        input.keyboard = askingListener (*input.keyboard);
+        inputRegistration = platform::attachWaylandInput (connection, input, app);
         if (inputRegistration == 0)
             throw std::runtime_error ("the shared Wayland input stream is unavailable");
+    }
+
+    // DAF gives a child the keyboard on every press in it, and then takes every key,
+    // used or not. The other window systems pass an unused one on to the window around
+    // the child; here the child loses the keyboard before a press it has no use for.
+    // DAF hands every application the same listener.
+    static const wl_keyboard_listener* askingListener (const wl_keyboard_listener& given)
+    {
+        static const wl_keyboard_listener& child = given;
+        static const wl_keyboard_listener asking = []
+        {
+            auto listener = child;
+            listener.key = [] (void* data, wl_keyboard* proxy, std::uint32_t serial, std::uint32_t time,
+                               std::uint32_t key, std::uint32_t state)
+            {
+                if (state == WL_KEYBOARD_KEY_STATE_PRESSED)
+                    if (const auto shared = sharedApplication().lock())
+                        shared->impl->releaseUnusedKeyboard();
+                child.key (data, proxy, serial, time, key, state);
+            };
+            return listener;
+        }();
+        return &asking;
+    }
+
+    void releaseUnusedKeyboard()
+    {
+        const auto input = app->getWaylandInput();
+        if (! input.hasKeyboardFocus (input.data))
+            return;
+        for (const auto& client : liveClients())
+            if (client->callbacks != nullptr && client->callbacks->usesKeyboard && client->callbacks->usesKeyboard())
+                return;
+        input.releaseFocus (input.data);
     }
 
     void disconnectInput()
@@ -121,15 +167,6 @@ SharedWaylandApplication::Registration::~Registration()
 std::weak_ptr<void> SharedWaylandApplication::Registration::lifetime() const noexcept
 {
     return state->callbacks;
-}
-
-namespace
-{
-std::weak_ptr<SharedWaylandApplication>& sharedApplication()
-{
-    static std::weak_ptr<SharedWaylandApplication> shared;
-    return shared;
-}
 }
 
 std::shared_ptr<SharedWaylandApplication> SharedWaylandApplication::acquire (

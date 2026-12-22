@@ -143,21 +143,14 @@ struct DafEditorHost::Impl final : private dusk::Timer
         builtin::DafEditorCallbacks editorCallbacks;
         editorCallbacks.gesture = [this] (std::uint32_t index, bool started)
         {
-            if (tearingDown) return;
+            if (tearingDown || ! started) return;
             if (! turn.open)
             {
-                deliver ({ false, started ? (int) index : -1, false, ! started });
+                deliver ({ false, (int) index, false });
                 return;
             }
-            if (started)
-            {
-                turn.several = turn.several || (turn.started >= 0 && turn.started != (int) index);
-                turn.started = (int) index;
-            }
-            else
-            {
-                turn.ended = true;
-            }
+            turn.several = turn.several || (turn.started >= 0 && turn.started != (int) index);
+            turn.started = (int) index;
         };
         editorCallbacks.parameterEdited = [this] (std::uint32_t index, float value)
         {
@@ -201,7 +194,8 @@ struct DafEditorHost::Impl final : private dusk::Timer
                             [this] (const char* message) {
                                 log ("the shared editor event pump failed: %s", message);
                                 finishClose (true);
-                            }
+                            },
+                            [this] { return typing(); }
                         });
                 }
                 else
@@ -265,6 +259,8 @@ struct DafEditorHost::Impl final : private dusk::Timer
     }
 
     bool isOpen() const noexcept { return editor != nullptr || closeRequested; }
+
+    bool typing() const { return editor != nullptr && ! closeRequested && editor->wantsKeyboard(); }
 
     void setGeometry (Geometry geometry)
     {
@@ -438,15 +434,12 @@ struct DafEditorHost::Impl final : private dusk::Timer
     // The gestures of one turn of the editor's own loop. A hand works one control
     // at a time, so a turn that opens gestures on several parameters is a program
     // being loaded - a preset picked in the editor or a MIDI program change synced
-    // into it, a gesture per parameter - and is neither a touch for MIDI Learn nor
-    // a drag to hand the keyboard back from, which would take it from a preset
-    // name being typed.
+    // into it, a gesture per parameter - and is no touch for MIDI Learn.
     struct Turn
     {
         bool open = false;
         int started = -1;
         bool several = false;
-        bool ended = false;
     };
 
     void beginTurn()
@@ -470,12 +463,8 @@ struct DafEditorHost::Impl final : private dusk::Timer
 
     void deliver (const Turn& worked)
     {
-        if (worked.several)
-            return;
-        if (worked.started >= 0 && unit.noteTouched)
+        if (! worked.several && worked.started >= 0 && unit.noteTouched)
             unit.noteTouched (worked.started);
-        if (worked.ended && callbacks.gestureEnded)
-            callbacks.gestureEnded();
     }
 
     void applyEdit (int index, float value)
@@ -630,6 +619,8 @@ bool DafEditorHost::hasRenderedFrame() const noexcept
 }
 
 void DafEditorHost::tick() { impl->tick(); }
+
+bool DafEditorHost::typingForScenario() const { return impl->typing(); }
 
 bool DafEditorHost::editForScenario (int index, float value)
 {

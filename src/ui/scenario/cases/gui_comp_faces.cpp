@@ -864,5 +864,83 @@ const ScenarioRegistrar compEditorSidechainRealInput { Scenario {
     {}, {}, 150000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runCompEditorSidechainRealInput (host, ctx); }
 } };
+
+// A compressor editor and the window system's own keyboard. A double-click on a DIGITAL
+// knob ends the press's gesture and opens the knob's value field at once, and the keys
+// then go to the field. With nothing being typed, Space reaches the transport, after an
+// edit and after a press that turns no control. Runs only with a driver, which
+// DUSKSTUDIO_REAL_INPUT_DRIVER names.
+std::optional<ScenarioResult> runCompEditorKeysRealInput (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    static constexpr int kBoundMs = 30000;
+    if (auto early = beginSidechainButtonCase (host, ctx, kStripIndex + 1)) return early;
+    auto& engine = ctx.engine();
+    auto& strip = ctx.session().track (kStripIndex).strip;
+    keepComp (ctx, strip.comp);
+    ctx.keep (strip.compEnabled);
+    ctx.keep (strip.compMode);
+    ctx.keep (strip.compModePicked);
+    ctx.cleanup ([&engine] { engine.stop(); });
+    strip.compMode.store (comp::kDigitalMode);
+    strip.comp.set (CompParamId::DigitalThreshold, -35.0f);
+
+    const auto onFace = [&host] (float x, float y)
+    {
+        return [&host, x, y]
+        {
+            const auto bounds = host.compEditorBounds (Kind::Channel, kStripIndex);
+            if (bounds.size() < 4) return std::vector<int> {};
+            const Face face (bounds[2], bounds[3]);
+            return std::vector<int> { bounds[0] + (int) std::lround (face.x (x)),
+                                      bounds[1] + (int) std::lround (face.y (y)) };
+        };
+    };
+    const auto playing = [&engine] { return engine.getTransport().isPlaying(); };
+    const auto typing = [&host] { return host.compEditorTyping (Kind::Channel, kStripIndex); };
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    pushRealPointerAlignment (host, ctx, *steps, [&host]
+    {
+        const auto bounds = host.mainWindowBounds();
+        return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
+    }, kBoundMs);
+    steps->push_back ({ 200, [&host] { host.openCompEditor (Kind::Channel, kStripIndex); } });
+    steps->push_back ({ 500, [] {}, [&host] { return host.compEditorDrawn (Kind::Channel, kStripIndex); },
+                        "the strip's compressor editor never drew a frame", {}, kBoundMs });
+    pushRealInput (ctx, *steps, "dclick", onFace (mc2::kDigitalThresholdX, mc2::kDigitalThresholdY),
+                   "open THRESHOLD's value field", typing, kBoundMs);
+    for (const char* const key : { "minus", "1", "2" })
+        pushRealInput (ctx, *steps, "key", {}, key, [] { return true; }, kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "Return", [&strip]
+    { return std::abs (strip.comp.get (CompParamId::DigitalThreshold) + 12.0f) < 0.01f; }, kBoundMs);
+    steps->push_back ({ 0, [&ctx, playing] { ctx.expect (! playing(), "typing a value started the transport"); },
+                        [typing] { return ! typing(); }, "the value field stayed open after Return", {}, kBoundMs });
+    pushRealInput (ctx, *steps, "key", {}, "space", playing, kBoundMs);
+    pushRealInput (ctx, *steps, "click", onFace (mc2::kTabLeft + 20.0f, mc2::kDesignHeight - 12.0f),
+                   "press the face beside its controls", [] { return true; }, kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "space", [playing] { return ! playing(); }, kBoundMs);
+    runSteps (ctx, steps, [&host, &ctx]
+    {
+        host.closeCompEditor (Kind::Channel, kStripIndex);
+        ctx.waitUntil ([&host] { return ! host.compEditorOpen (Kind::Channel, kStripIndex); }, kSettleBoundMs,
+                       [&ctx] { ctx.complete (ctx.verdict()); }, "the strip compressor editor did not close");
+    });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar compEditorKeysRealInput { Scenario {
+    "gui.comp_editor_keys_real_input", { "gui", "strip", "comp" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runCompEditorKeysRealInput (host, ctx); }
+} };
 } // namespace
 } // namespace duskstudio::scenario::gui

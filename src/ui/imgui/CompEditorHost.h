@@ -67,8 +67,9 @@ public:
     ~CompEditorHost();
 
     // closed runs once the editor has gone, whether asked to or forced by a
-    // graphics failure or a rebuild that could not open.
-    void setCallbacks (DafEditorHost::Callbacks callbacks);
+    // graphics failure or a rebuild that could not open. titlePressed runs on a
+    // press on the track's name above the editor, which takes the keyboard.
+    void setCallbacks (DafEditorHost::Callbacks callbacks, std::function<void()> titlePressed = {});
 
     // The editor's own button; set it before the editor first opens.
     void setButton (CompEditorButton button);
@@ -88,6 +89,8 @@ public:
     // The stage the open editor draws; null while none is open.
     const MultiCompStage* shownStage() const noexcept;
 
+    // True while a value is being typed in the open editor.
+    bool typingForScenario() const;
     // By the plug-in's parameter symbol: work one control through the
     // callbacks the editor was handed, and read what the editor shows.
     bool editForScenario (const std::string& symbol, float value);

@@ -242,16 +242,16 @@ struct CompEditorHost::Impl final : private dusk::Timer
              - std::chrono::duration_cast<std::chrono::steady_clock::duration> (std::chrono::duration<double> (held));
     }
 
-    void setCallbacks (DafEditorHost::Callbacks given)
+    void setCallbacks (DafEditorHost::Callbacks given, std::function<void()> onTitlePress)
     {
         callbacks = std::move (given);
+        titlePressed = std::move (onTitlePress);
         DafEditorHost::Callbacks wrapped;
         wrapped.closed = [this]
         {
             forget();
             if (callbacks.closed) callbacks.closed();
         };
-        wrapped.gestureEnded = [this] { if (callbacks.gestureEnded) callbacks.gestureEnded(); };
         wrapped.geometry = [this]
         {
             return callbacks.geometry ? editorGeometry (callbacks.geometry()) : DafEditorHost::Geometry {};
@@ -281,7 +281,7 @@ struct CompEditorHost::Impl final : private dusk::Timer
                 { return guard.expired() ? std::string {} : name(); }));
             DuskPanelWindow::Callbacks titleCallbacks;
             titleCallbacks.dismissed = [this] { close(); };
-            titleCallbacks.pressed = [this] { if (callbacks.gestureEnded) callbacks.gestureEnded(); };
+            titleCallbacks.pressed = [this] { if (titlePressed) titlePressed(); };
             titleCallbacks.geometry = [this, geometry]
                 { return titleGeometry (callbacks.geometry ? callbacks.geometry() : geometry); };
             title->setCallbacks (std::move (titleCallbacks));
@@ -356,6 +356,7 @@ struct CompEditorHost::Impl final : private dusk::Timer
     std::shared_ptr<char> alive = std::make_shared<char>();
     DafEditorHost host;
     DafEditorHost::Callbacks callbacks;
+    std::function<void()> titlePressed;
     MultiCompStage* shown = nullptr;
     std::uintptr_t nativeParent = 0;
     bool closing = false;
@@ -369,9 +370,9 @@ CompEditorHost::CompEditorHost (std::function<MultiCompStage&()> runningStage, C
 
 CompEditorHost::~CompEditorHost() = default;
 
-void CompEditorHost::setCallbacks (DafEditorHost::Callbacks callbacks)
+void CompEditorHost::setCallbacks (DafEditorHost::Callbacks callbacks, std::function<void()> titlePressed)
 {
-    impl->setCallbacks (std::move (callbacks));
+    impl->setCallbacks (std::move (callbacks), std::move (titlePressed));
 }
 
 void CompEditorHost::setButton (CompEditorButton button)
@@ -407,6 +408,8 @@ const MultiCompStage* CompEditorHost::shownStage() const noexcept
 {
     return impl->host.isOpen() ? impl->shown : nullptr;
 }
+
+bool CompEditorHost::typingForScenario() const { return impl->host.typingForScenario(); }
 
 bool CompEditorHost::editForScenario (const std::string& symbol, float value)
 {

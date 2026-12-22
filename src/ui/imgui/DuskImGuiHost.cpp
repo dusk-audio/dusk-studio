@@ -108,6 +108,19 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
         }
     };
 
+    class ChildWindow final : public DGL::Window
+    {
+    public:
+        using DGL::Window::Window;
+        bool hasKeyboard() const noexcept { return focused; }
+
+    protected:
+        void onFocus (bool focus, DGL::CrossingMode) override { focused = focus; }
+
+    private:
+        bool focused = false;
+    };
+
     Impl (DuskImGuiHost& ownerRef, Identity id, std::filesystem::path marker)
         : owner (ownerRef), identity (std::move (id)),
           probe (std::move (marker))
@@ -187,7 +200,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
                 windowApplication = app.get();
             }
             embeddedParent = parent;
-            window = std::make_unique<DGL::Window> (
+            window = std::make_unique<ChildWindow> (
                 *windowApplication, parent.handle, geometry.width, geometry.height, geometry.scaleFactor, false);
             // A display without a usable GL configuration leaves Pugl with an
             // unrealised view: no native handle, and a size hint that never took.
@@ -284,7 +297,9 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
                     [this] (const char* message) {
                         owner.log ("graphics driver failed during the shared event pump: %s", message);
                         failPump();
-                    }
+                    },
+                    // A panel sends the shell the shortcuts it wants there itself.
+                    [this] { return window != nullptr && window->hasKeyboard(); }
                 });
            #endif
         }
@@ -640,7 +655,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
     PanelFirstFrame probe;
     Callbacks callbacks;
     std::string lastFailure;
-    std::unique_ptr<DGL::Window> window;
+    std::unique_ptr<ChildWindow> window;
     std::unique_ptr<DGL::TopLevelWidget> widget;
     platform::NativeEmbeddedParent embeddedParent;
     double appliedScaleFactor = 1.0;

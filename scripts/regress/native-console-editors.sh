@@ -8,7 +8,8 @@
 # dragged, READ picked from its automation menu and the American deck picked under
 # TAPE, and a console too wide for its window scrolled by its bar and the wheel,
 # then the strip's EQ switches, knob gestures, fader, readout, switches and
-# assigns, its RECORDING switches, pill, keys and an alert, and its menus' picks, with
+# assigns, its RECORDING switches, pill, keys and an alert, and its menus' picks, and a
+# value typed into a compressor editor whose other keys reach the transport, with
 # the compositor's own pointer and keyboard, under native Wayland and under X11
 # through Xwayland, in a private headless GNOME session. Cases named after the binary
 # run instead of the whole list.
@@ -22,7 +23,7 @@ if ((${#CASES[@]} == 0)); then
         gui.native_console_rename_real_input gui.native_console_bus_real_input
         gui.native_console_rename_keys_real_input gui.native_console_master_real_input
         gui.native_console_scroll_real_input gui.console_real_input_strip
-        gui.console_real_input_record gui.console_real_input_menus)
+        gui.console_real_input_record gui.console_real_input_menus gui.comp_editor_keys_real_input)
 fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"

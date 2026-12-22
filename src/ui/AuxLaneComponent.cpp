@@ -1537,13 +1537,6 @@ void AuxLaneComponent::openBuiltinEditorHostForSlot (int slotIdx, std::uintptr_t
         repaint();
         scheduleBuiltinViewSync();
     };
-    // A click into the editor takes the keyboard with it, so the shell takes it
-    // back at the end of every gesture and the transport keys keep working.
-    callbacks.gestureEnded = []
-    {
-        if (auto* target = EmbeddedModal::focusRestoreTarget().getComponent())
-            target->grabKeyboardFocus();
-    };
     callbacks.geometry = [this, slotIdx] { return builtinEditorGeometry (slotIdx); };
     host->setCallbacks (std::move (callbacks));
 

@@ -807,7 +807,9 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/NativeNotepadWindow.cpp)
     target_include_directories(dusk_native_ui PRIVATE
         "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui"
-        "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/dusk")
+        "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/dusk"
+        # SharedWaylandApplication.cpp's protocol types; found by the check above.
+        $<$<BOOL:${DUSKSTUDIO_HAS_SHARED_WAYLAND}>:${DUSK_NATIVE_WAYLAND_INCLUDE_DIRS}>)
 
     target_link_libraries(dusk_native_ui PRIVATE
         dusk_bidi_text

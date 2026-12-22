@@ -98,6 +98,14 @@ public:
         ui.parameterChanged (index, value);
     }
 
+    // The UI answers every key it is offered with whether a field in it is open. This
+    // offers the release of no key, which leaves nothing for it to act on.
+    bool wantsKeyboard() noexcept override
+    {
+        try { return ui.handlePluginKeyboardVST (false, true, 0, 0, 0); }
+        catch (...) { return false; }
+    }
+
     uint32_t width() const noexcept override  { return ui.getWidth(); }
     uint32_t height() const noexcept override { return ui.getHeight(); }
     uintptr_t nativeWindow() const noexcept override { return ui.getNativeWindowHandle(); }

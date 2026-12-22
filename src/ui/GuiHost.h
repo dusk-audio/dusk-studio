@@ -587,6 +587,8 @@ public:
     virtual bool openCompEditor (StripKind kind, int index) = 0;
     virtual bool compEditorOpen (StripKind kind, int index) const = 0;
     virtual bool compEditorDrawn (StripKind kind, int index) const = 0;
+    // Whether a value is being typed in the open editor.
+    virtual bool compEditorTyping (StripKind kind, int index) const = 0;
     // Works one control of the open editor, by its parameter symbol, through the
     // callbacks a drag in the editor calls.
     virtual bool compEditorEdit (StripKind kind, int index, const std::string& paramSymbol, float value) = 0;

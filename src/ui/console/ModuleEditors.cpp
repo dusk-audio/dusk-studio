@@ -598,12 +598,11 @@ bool ModuleEditors::openComp (EditorRef editor)
         // Raw `this`: the destructor shuts every host down first.
         imgui::DafEditorHost::Callbacks callbacks;
         callbacks.closed = [this, editor] { shell.uncover (editor); };
-        callbacks.gestureEnded = [this] { shell.returnFocus(); };
         callbacks.geometry = [this, comp = host.get()]
         {
             return hostGeometry (shell.place ((int) comp->designWidth(), (int) comp->designHeight()));
         };
-        host->setCallbacks (std::move (callbacks));
+        host->setCallbacks (std::move (callbacks), [this] { shell.returnFocus(); });
         if (editor.kind != EditorKind::masterComp)
             host->setButton (sidechainButton (editor));
     }
@@ -640,7 +639,6 @@ bool ModuleEditors::openMasterEq()
 
         imgui::DafEditorHost::Callbacks callbacks;
         callbacks.closed = [this, editor] { shell.uncover (editor); };
-        callbacks.gestureEnded = [this] { shell.returnFocus(); };
         callbacks.geometry = [this]
         {
             const auto [width, height] = builtin::masterTubeEditorDesignSize (masterEqGraphShown);
@@ -740,7 +738,6 @@ ModuleEditors::ChannelEq& ModuleEditors::channelEqSlot (int track)
             engine.getChannelStrip (track).getDigitalEq().setSolo (-1, false);
             shell.uncover (editor);
         };
-        callbacks.gestureEnded = [this] { shell.returnFocus(); };
         callbacks.geometry = [this, track, &eq]
         {
             const bool digital = session.track (track).strip.eqMode() == ChannelStripParams::EqMode::Digital;
@@ -862,7 +859,6 @@ bool ModuleEditors::openUnitPlugin (int track)
         // Raw `this`: the destructor shuts every host down first.
         imgui::DafEditorHost::Callbacks callbacks;
         callbacks.closed = [this, editor] { shell.uncover (editor); };
-        callbacks.gestureEnded = [this] { shell.returnFocus(); };
         callbacks.geometry = [this, designSize]
         {
             const auto [width, height] = designSize();
@@ -1001,7 +997,6 @@ bool ModuleEditors::openTape()
 
         imgui::DafEditorHost::Callbacks callbacks;
         callbacks.closed = [this, editor] { shell.uncover (editor); };
-        callbacks.gestureEnded = [this] { shell.returnFocus(); };
         callbacks.geometry = [this]
         {
             const auto& tape = engine.getMasterBus().getTape().plugin();

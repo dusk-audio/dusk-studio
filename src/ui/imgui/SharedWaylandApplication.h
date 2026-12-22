@@ -48,6 +48,9 @@ public:
         std::function<void(bool)> end;
         std::function<void()> invalidParent;
         std::function<void(const char*)> failed;
+        // Whether the client is using the keyboard, asked at a key press while a child
+        // has it. When no client is, the press and the keys after it go to the shell.
+        std::function<bool()> usesKeyboard;
     };
 
     class Registration final

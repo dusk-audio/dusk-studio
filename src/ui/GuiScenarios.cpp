@@ -2904,6 +2904,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return false;
        #endif
     }
+    bool compEditorTyping (StripKind kind, int index) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* editor = compEditorHost (kind, index);
+        return editor != nullptr && editor->typingForScenario();
+       #else
+        (void) kind; (void) index;
+        return false;
+       #endif
+    }
     bool compEditorEdit (StripKind kind, int index, const std::string& paramSymbol, float value) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
