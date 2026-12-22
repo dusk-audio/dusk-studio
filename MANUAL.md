@@ -3014,7 +3014,7 @@ If a control has the wrong title, an unreadable value, or doesn't surface to you
 
 # Messages
 
-A dictionary of every alert, confirmation, and inline status banner Dusk Studio can show. Use this chapter as a reference when a dialog you don't recognise appears, or when you want to know exactly what each button does. When there is more than one alert to read, each waits until you close the one before it.
+A dictionary of every alert, confirmation, and inline status banner Dusk Studio can show. Use this chapter as a reference when a dialog you don't recognise appears, or when you want to know exactly what each button does. When there is more than one alert to read, each waits until you close the one before it. An alert that only says why a window or panel could not open is not listed.
 
 The format for each entry:
 
@@ -3025,6 +3025,13 @@ The format for each entry:
 - **Action** — what to do next.
 
 ## Recording
+
+### Cannot record
+
+- **When**: You press **Record** when there is nothing to record or nowhere to record it: no track is armed, no audio device is open, or the loop is too short or lies outside the punch range. Also when the audio device changed as the take was about to start.
+- **Text**: "No track is armed. Click ARM on the strip you want to record into, then press Record again.", "No audio device is open. Open Settings → Audio and select a device before recording.", "Loop recording could not start. The loop must be at least 128 samples long.", "Loop recording could not start. The punch range must overlap the active loop." or "Recording could not start because the audio device changed. Check Audio Settings, then press Record again."
+- **Buttons**: OK.
+- **Action**: Do what the text asks, then press **Record** again. Nothing was recorded.
 
 ### Recording setup failed
 
@@ -3077,6 +3084,13 @@ The format for each entry:
 - **Plugin capture text**: "Dusk Studio could not capture plug-in state:" followed by one "[Track n or Aux n slot m] - [plugin]: [reason]" line per failing plugin, then "Save anyway saves the session with the last saved state of each plug-in listed, so any changes made in it since are lost. Cancel saves nothing, and the session's files and saved plug-in state stay as they are."
 - **Buttons**: OK for a file-write failure. **Save anyway** / **Cancel** for a plugin capture failure.
 - **Action**: For a file-write failure, use **Save As…** to land the session somewhere writable. For a plugin capture failure, **Cancel** and resolve the named plugin's failure if you can, then save again. Choose **Save anyway** when you cannot and would rather keep everything else: the listed plugins go back to their last saved state on the next load. If another plugin fails while Save anyway runs, the alert comes back listing it too. Do not quit before saving; your in-memory state is intact.
+
+### Notepad save failed
+
+- **When**: The session's notes couldn't be written to `notepad.md`, when you save or when you open another session.
+- **Text**: "Dusk Studio could not write: [path]. The session was not saved. Your notes are still open in memory. Check disk space and folder permissions, then save again." When you open another session: "Dusk Studio could not write the current session's notepad, so it did not switch sessions - loading now would discard your notes. They are still open in memory. If this session has never been saved, save it first; otherwise check disk space and folder permissions, then try again."
+- **Buttons**: OK.
+- **Action**: Free disk space or fix the folder's permissions, then save again, or use **Save As…** to land the session somewhere writable.
 
 ### Folder holds another session
 
@@ -3144,6 +3158,20 @@ Two variants:
 - **Import failed**: titled "Import audio failed", with the importer's message, for example "Audio file reports an empty or invalid stream" — Buttons: OK.
 - **MIDI unreadable**: "Could not read MIDI file." — Buttons: OK.
 - **MIDI batch failure**: "[error message from MIDI importer]" — Buttons: OK.
+
+### Overwrite stems?
+
+- **When**: **Bounce stems...** would write over stems that are already there.
+- **Text**: "These stem files already exist and will be overwritten: [list]. Continue?"
+- **Buttons**: **Overwrite** (destructive, red) / **Cancel**.
+- **Action**: Cancel writes nothing; bounce again under another name to keep the old stems.
+
+### Hardware inserts in session
+
+- **When**: You start a mixdown, a bounce or a stem bounce while a hardware insert is in use.
+- **Text**: "An offline bounce cannot run external gear, so hardware inserts print dry. A realtime bounce plays the session once through the interface and prints them."
+- **Buttons**: **Realtime** / **Offline**.
+- **Action**: Choose **Realtime** to hear the outboard gear in the file, **Offline** for a fast bounce without it.
 
 ### Replace file?
 
@@ -3252,6 +3280,26 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 
 ## Channel strip
 
+### No input for [track]
+
+- **When**: You press **ARM** on a track whose input the audio device does not have, or that has no input selected.
+- **Text**: "[track] records from In [n], and the audio device has [count] input(s). Choose an input for this track, then arm it again." or "[track] has no input selected. Choose one, then arm the track again."
+- **Buttons**: OK, which opens the track's input settings.
+- **Action**: Pick an input the device has, then arm the track.
+
+### Track is frozen
+
+- **When**: You arm a frozen track, pick another mode for it, or open one of its regions in the audio editor or the piano roll.
+- **Text**: "Unfreeze this track to record.", "Unfreeze this track before changing its mode.", "Unfreeze this track to edit its audio." or "Unfreeze this track to edit its MIDI."
+- **Buttons**: OK.
+- **Action**: Click the snowflake on the strip to unfreeze the track, then try again.
+
+### Recording in progress
+
+- **When**: You pick another mode for a track while recording.
+- **Text**: "Stop recording before changing this track's mode."
+- **Buttons**: OK.
+
 ### Can't clone track
 
 - **When**: You choose **Clone to track...** while the transport is playing or recording, or when the source or destination track is frozen.
@@ -3305,6 +3353,34 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **Action**: Resize the window to try again. If the console still does not open, check the graphics driver.
 
 ## Audio device
+
+### Audio device unavailable
+
+- **When**: Dusk Studio starts and the audio device in your settings can't be opened. See *Audio device in use, or won't open at startup* under *Troubleshooting*.
+- **Text**: When another device opened instead: "Your saved audio setup for [device] could not be opened - it may be in use by another application (another DAW, browser audio, or anything holding an exclusive driver) or no longer available. Audio has switched to [device] so you can keep working. To use your original setup, free it in the other app, then reselect it in Audio Settings. Dusk Studio did not change your saved setup - it will be tried again next launch." When none did, it starts "No audio device could be opened." and ends "The playhead and meters will not move, recording is disabled, and plugins and soundfonts cannot be loaded until a device is open. Free the device in the other app, then open Audio Settings and select one."
+- **Buttons**: **Open Audio Settings** / **Continue**.
+- **Action**: Free the device in the other application, then select it in the **Audio** tab.
+
+### Audio device disconnected
+
+- **When**: The audio device goes away while Dusk Studio runs. See *Audio device disconnected mid-session* under *Troubleshooting*.
+- **Text**: "The active audio device has disconnected. Open Audio Settings to select a new device."
+- **Buttons**: OK.
+- **Action**: Reconnect it, or pick another device in the **Audio** tab. A take in progress is kept up to where it stopped.
+
+### Audio device error
+
+- **When**: A device, rate, buffer size or period count you pick in the **Audio** tab is refused by the driver.
+- **Text**: The driver's reason. For the period count: "Could not reopen the audio device with [n] periods: [reason]" and then what Dusk Studio went back to.
+- **Buttons**: OK.
+- **Action**: Pick another setting. The tab shows what is in use.
+
+### Sample-rate mismatch
+
+- **When**: The device runs at another rate than the session's audio was made at: you open a session and the device can't be switched to its rate, or you change the rate in the **Audio** tab.
+- **Text**: On opening: "This session's audio was made at [session rate] Hz, but the audio device is running at [device rate] Hz and could not be switched. Every recorded track will play at the wrong speed and pitch until the device runs at the session's rate. Pick a device or rate of [session rate] Hz in Settings, or expect to re-record." After a change: "The audio device now runs at [device rate] Hz but this session's audio was made at [session rate] Hz. Recorded tracks will play at the wrong speed and pitch, and new recordings will not match the old ones. Switch the device back to [session rate] Hz in Settings unless this is deliberate."
+- **Buttons**: OK.
+- **Action**: Set the device to the session's rate before you record or mix.
 
 ### Sample rate changed
 
