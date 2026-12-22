@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <set>
@@ -617,6 +618,176 @@ TEST_CASE ("Native EQ section: a pass filter's switch lights green only while th
         CHECK (litAndLabelled (rig, "eq.hpf.enabled").first > 0);
         CHECK (litAndLabelled (rig, "eq.lpf.enabled").first == 0);
         CHECK (litAndLabelled (rig, "eq.lpf.enabled").second);
+    }
+}
+
+namespace
+{
+struct Painted
+{
+    ImU32 back = 0; // the first solid colour drawn in the box: its own fill
+    std::set<ImU32> marks, letters;
+};
+
+Painted paintedIn (const EqRig& rig, const Rect& box)
+{
+    const auto tl = rig.window ((float) box.x, (float) box.y);
+    const auto br = rig.window ((float) box.right(), (float) box.bottom());
+    const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+    Painted painted;
+    for (const auto& v : rig.vertices)
+    {
+        if (v.pos.x < tl.x || v.pos.x > br.x || v.pos.y < tl.y || v.pos.y > br.y) continue;
+        if ((v.col >> IM_COL32_A_SHIFT) != 255) continue;
+        // The section's rim touches the graph button's corner.
+        if (v.col == imgui::consolePalette().moduleRim) continue;
+        const bool glyph = std::abs (v.uv.x - white.x) > 1.0e-7f || std::abs (v.uv.y - white.y) > 1.0e-7f;
+        if (glyph) painted.letters.insert (v.col);
+        else if (painted.back == 0) painted.back = v.col;
+        else if (v.col != painted.back) painted.marks.insert (v.col);
+    }
+    return painted;
+}
+
+Rect graphBox (const EqRig& rig)
+{
+    const auto graph = rig.layout().eqGraph;
+    REQUIRE_FALSE (graph.isEmpty());
+    return { rig.area.x + graph.x, rig.area.y + graph.y, graph.w, graph.h };
+}
+
+double luminance (ImU32 colour)
+{
+    const auto channel = [colour] (int shift)
+    {
+        const double c = static_cast<double> ((colour >> shift) & 0xff) / 255.0;
+        return c <= 0.03928 ? c / 12.92 : std::pow ((c + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel (IM_COL32_R_SHIFT) + 0.7152 * channel (IM_COL32_G_SHIFT)
+         + 0.0722 * channel (IM_COL32_B_SHIFT);
+}
+
+double contrast (ImU32 a, ImU32 b)
+{
+    const double la = luminance (a), lb = luminance (b);
+    return (std::max (la, lb) + 0.05) / (std::min (la, lb) + 0.05);
+}
+} // namespace
+
+TEST_CASE ("Native EQ section: the graph and the unlit switches take the console's appearance",
+           "[console][imgui][eq]")
+{
+    struct RestoreAppearance
+    {
+        bool light = imgui::lightAppearance();
+        unsigned int tint = imgui::lightTintRgb();
+        ~RestoreAppearance()
+        {
+            imgui::setLightAppearance (light);
+            imgui::setLightTintRgb (tint);
+        }
+    } restore;
+    SECTION ("Dark") { imgui::setLightAppearance (false); }
+    SECTION ("Light")
+    {
+        imgui::setLightAppearance (true);
+        imgui::setLightTintRgb (imgui::kDefaultLightTint);
+    }
+    SECTION ("Light on the darkest background it allows")
+    {
+        imgui::setLightAppearance (true);
+        imgui::setLightTintRgb (0x000000);
+    }
+
+    EqRig rig;
+    auto& strip = rig.strip();
+    strip.eqEnabled.store (true);
+    strip.eqHfBell.store (false);
+    strip.eqLfBell.store (false);
+    strip.hpfEnabled.store (false);
+    strip.lpfEnabled.store (false);
+    rig.eq->toggleGraph (false);
+    rig.frame();
+    const auto graph = graphBox (rig);
+
+    const auto check = [&] (const char* what, const Rect& box)
+    {
+        INFO (what);
+        const auto painted = paintedIn (rig, box);
+        if (imgui::lightAppearance()) CHECK (luminance (painted.back) > 0.5);
+        else CHECK (luminance (painted.back) < 0.05);
+        double strongest = 0.0;
+        for (const auto mark : painted.marks) strongest = std::max (strongest, contrast (mark, painted.back));
+        for (const auto letter : painted.letters) CHECK (contrast (letter, painted.back) >= 4.5);
+        CHECK ((strongest >= 4.5 || ! painted.letters.empty()));
+    };
+    check ("graph", graph);
+    for (const char* control : { "eq.graph", "eq.hpf.enabled", "eq.lpf.enabled", "eq.hf.shape", "eq.lf.shape" })
+        check (control, rig.boundsOf (control));
+
+    const auto flat = paintedIn (rig, graph);
+    CHECK_FALSE (flat.letters.empty());
+    for (auto* gain : { &strip.hfGainDb, &strip.hmGainDb, &strip.lmGainDb, &strip.lfGainDb })
+    {
+        gain->store (6.0f);
+        rig.frame();
+        const auto boosted = paintedIn (rig, graph);
+        gain->store (0.0f);
+        std::vector<ImU32> dot;
+        std::set_difference (boosted.marks.begin(), boosted.marks.end(), flat.marks.begin(), flat.marks.end(),
+                             std::back_inserter (dot));
+        REQUIRE (dot.size() == 1);
+        CHECK (contrast (dot.front(), boosted.back) >= 4.0);
+    }
+}
+
+TEST_CASE ("Native EQ section: the graph draws one response line, with a dot on it for each adjusted band",
+           "[console][imgui][eq]")
+{
+    for (const auto mode : { EqMode::EType, EqMode::GType, EqMode::Digital })
+    {
+        CAPTURE (mode);
+        EqRig rig;
+        auto& strip = rig.strip();
+        strip.setEqMode (mode);
+        strip.eqEnabled.store (true);
+        rig.eq->toggleGraph (false);
+        rig.frame();
+        const auto graph = graphBox (rig);
+        const auto flat = paintedIn (rig, graph).marks;
+        strip.hfGainDb.store (7.0f);
+        strip.hmGainDb.store (-9.0f);
+        strip.lmGainDb.store (8.0f);
+        strip.lfGainDb.store (4.0f);
+        rig.frame();
+        const auto adjusted = paintedIn (rig, graph).marks;
+        std::vector<ImU32> dots;
+        std::set_difference (adjusted.begin(), adjusted.end(), flat.begin(), flat.end(), std::back_inserter (dots));
+        REQUIRE (dots.size() == 4);
+
+        static constexpr ImU32 kLine = IM_COL32 (0xf4, 0xf5, 0xf0, 0xff);
+        static constexpr ImU32 kRgb = ~IM_COL32_A_MASK;
+        for (const auto colour : dots)
+        {
+            CAPTURE (colour);
+            ImVec2 lo { FLT_MAX, FLT_MAX }, hi { -FLT_MAX, -FLT_MAX };
+            for (const auto& v : rig.vertices)
+            {
+                if ((v.col & IM_COL32_A_MASK) == 0 || (v.col & kRgb) != (colour & kRgb)) continue;
+                if (v.pos.x < (float) graph.x || v.pos.x > (float) graph.right()
+                    || v.pos.y < (float) graph.y || v.pos.y > (float) graph.bottom()) continue;
+                lo = { std::min (lo.x, v.pos.x), std::min (lo.y, v.pos.y) };
+                hi = { std::max (hi.x, v.pos.x), std::max (hi.y, v.pos.y) };
+            }
+            CHECK (hi.x - lo.x <= 6.0f);
+            CHECK (hi.y - lo.y <= 6.0f);
+            const ImVec2 centre { (lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f };
+            float fromLine = FLT_MAX;
+            for (const auto& v : rig.vertices)
+                if (v.col == kLine)
+                    fromLine = std::min (fromLine, std::hypot (v.pos.x - centre.x, v.pos.y - centre.y));
+            CHECK (fromLine <= 1.5f);
+        }
     }
 }
 

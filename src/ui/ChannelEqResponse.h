@@ -5,7 +5,6 @@
 #if DUSKSTUDIO_HAS_DUSK_DSP
  #include <dsp/FourKEQDSP.hpp>
  #include "../dsp/ChannelDigitalEq.h"
- #include "../foundation/Decibels.h"
 #endif
 
 #include <algorithm>
@@ -73,18 +72,7 @@ public:
             previousDigitalRate = rate;
             const auto digitalDesign = ChannelDigitalEq::design (settings, rate);
             for (std::size_t band = 0; band < kBandCount; ++band)
-            {
-                const auto digitalBand = ChannelDigitalEq::kConsoleBands[band];
-                auto& curve = bandCurves[band];
-                activeBands[band] = digitalDesign.bandActive (digitalBand);
-                if (! activeBands[band])
-                {
-                    curve.fill (0.0f);
-                    continue;
-                }
-                for (std::size_t point = 0; point < curve.size(); ++point)
-                    curve[point] = digitalDesign.bandDbAt (digitalBand, frequencyAt (point));
-            }
+                activeBands[band] = digitalDesign.bandActive (ChannelDigitalEq::kConsoleBands[band]);
             for (std::size_t point = 0; point < kPointCount; ++point)
                 combinedCurve[point] = digitalDesign.dbAt (frequencyAt (point));
             return true;
@@ -126,26 +114,10 @@ public:
 
         previousControls = c;
         const auto designed = Eq::designCurve (c);
-        std::array<duskaudio::Biquad, kBandCount> filters {};
-        for (std::size_t i = 0; i < filters.size(); ++i)
-        {
-            activeBands[i] = designed.hasBand[i];
-            filters[i].setCoeffs (designed.bands[i]);
-            if (! activeBands[i])
-                bandCurves[i].fill (0.0f);
-        }
-
-        static constexpr double twoPi = 6.28318530717958647692;
+        for (std::size_t band = 0; band < kBandCount; ++band)
+            activeBands[band] = designed.hasBand[band];
         for (std::size_t point = 0; point < kPointCount; ++point)
-        {
-            const float hz = frequencyAt (point);
-            combinedCurve[point] = Eq::curveDbAt (designed, hz);
-            const double omega = twoPi * static_cast<double> (hz) / designed.sampleRate;
-            for (std::size_t i = 0; i < filters.size(); ++i)
-                if (activeBands[i])
-                    bandCurves[i][point] = static_cast<float> (dusk::audio::gainToDecibels (
-                        filters[i].magnitude (omega)));
-        }
+            combinedCurve[point] = Eq::curveDbAt (designed, frequencyAt (point));
         return true;
        #else
         (void) effectiveSampleRate;
@@ -154,7 +126,6 @@ public:
     }
 
     const Curve& total() const noexcept { return combinedCurve; }
-    const Curve& band (std::size_t index) const noexcept { return bandCurves[index]; }
     bool bandActive (std::size_t index) const noexcept { return activeBands[index]; }
     bool isBypassed() const noexcept { return bypassed; }
 
@@ -166,7 +137,6 @@ private:
     bool lastDigital = false;
    #endif
     Curve combinedCurve {};
-    std::array<Curve, kBandCount> bandCurves {};
     std::array<bool, kBandCount> activeBands {};
     bool bypassed = true;
 };

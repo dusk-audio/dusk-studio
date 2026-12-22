@@ -12,8 +12,9 @@ canonical source.
 - **Appearance.** Choose **Dark** or **Light** in Settings. In Light mode,
   use the colour picker or enter a hex value to preview the background
   on the console, menu bar row, transport bar and Settings. **Reset colour**
-  restores the soft blue-grey. Console menus, the track input selector, the insert
-  picker, hardware insert dialog, bus EQ and aux sends follow the theme.
+  restores the soft blue-grey. The channel EQ and its graph, console menus,
+  the track input selector, the insert picker, hardware insert dialog, bus EQ
+  and aux sends follow the theme.
   Recent Sessions and New Session use the saved theme at startup. It
   also applies to Keyboard Shortcuts, the audio and MIDI editors,
   the virtual keyboard, SFZ Manager, alerts, freeze and master export
@@ -333,7 +334,9 @@ canonical source.
   colour-coded knobs, from **HF** through **HM** and **LM** to **LF**.
   Compact strips show one band at a time. With the timeline closed, the
   graph starts hidden. Use the curve button to show it where space allows.
-  Opening the timeline shows a graph preview when it fits.
+  Opening the timeline shows a graph preview when it fits. The graph draws
+  the combined response as one line, with a dot at each adjusted band's
+  frequency.
 - **Console finish.** The buses and master sit closer together. Light
   mode gives them darker outlines. EQ, COMP and AUX names centre where
   they fit. Channel compressors have an Opto, FET, VCA and Digital dropdown beside

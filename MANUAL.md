@@ -470,7 +470,7 @@ Choose **Dark** or **Light** under **Theme**. Dark uses the graphite background 
 
 The **Recent Sessions** and **New Session** screens use your saved theme when Dusk Studio starts. **Keyboard Shortcuts**, the audio and MIDI editors, the virtual keyboard, **SFZ Manager**, alerts, freeze and master export dialogs also follow the theme.
 
-On the console, the theme applies to menus, the track input selector, insert picker, **BUS EQ**, **AUX** sends and hardware insert dialog. The hardware controls inside an aux lane stay dark.
+On the console, the theme applies to the channel EQ and its graph, menus, the track input selector, insert picker, **BUS EQ**, **AUX** sends and hardware insert dialog. The hardware controls inside an aux lane stay dark.
 
 In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console, the transport bar and the menu bar row above it update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
 
@@ -857,7 +857,7 @@ The Brit graph starts collapsed. Click **SHOW GRAPH** to see the track's live sp
 
 Select one of the six bands below the Clean graph to open its detail controls. Each maps to the corresponding strip filter. Clean settings such as band routing, dynamics, and pass-filter slope remain saved when you switch to **BRIT**. The oversampling indicator follows the global **Effect Oversampling** setting. **Reset EQ** resets both the Clean settings and the shared strip controls.
 
-With the timeline closed, each track's response graph starts hidden. Where the strip has room, click the curve button in the EQ header to show or hide it. The white line is the combined response. Each adjusted band has a shaded curve in its own color and a dot at its frequency. The grid covers -18 to +18 dB in 6 dB steps, with a brighter line at 0 dB.
+With the timeline closed, each track's response graph starts hidden. Where the strip has room, click the curve button in the EQ header to show or hide it. One line shows the combined response, white in the Dark theme and black in Light. Each adjusted band puts a dot in its own color on the line, at the band's frequency. The grid covers -18 to +18 dB in 6 dB steps, with a stronger line at 0 dB.
 
 Below the filters, the four rows run from **HF** (cyan) at the top through **HM** (green) and **LM** (amber) to **LF** (red) at the bottom. Each row starts with **Gain** and **Freq**. The third control sets **Q** for the two mid bands. On **HF** and **LF**, click the curve button to switch between shelf and bell. The bell lights green. The knobs match the band color, with each value directly below its knob.
 
