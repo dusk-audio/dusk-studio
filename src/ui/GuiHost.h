@@ -1025,6 +1025,9 @@ public:
     enum class Recovery { Recover, LoadSaved, Cancel };
     virtual bool answerRecovery (Recovery) = 0;
 
+    // Takes the main window's present place and size as the ones it launched with.
+    virtual void rememberLaunchWindow() = 0;
+
     // Every way the window now differs from how it launched, one readable line
     // each. Empty means clean. The suite runner reads this between scenarios,
     // so a case that leaves the window changed is named by the run rather than

@@ -713,11 +713,6 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             launch.consoleBank = owner.consoleView->getBank();
             launch.consoleFocus = owner.consoleView->getFocusedStrip();
         }
-        if (juce::ComponentPeer* peer = owner.getPeer())
-        {
-            const auto bounds = peer->getBounds();
-            launch.window = { bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight() };
-        }
     }
 
     const std::vector<std::string>& firstLaunchErrors() const override { return startupErrors; }
@@ -4818,6 +4813,13 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return owner.answerRecoveryPrompt ((int) choice);
     }
 
+    void rememberLaunchWindow() override
+    {
+        const auto bounds = mainWindowBounds();
+        if (bounds.size() >= launch.window.size())
+            std::copy_n (bounds.begin(), launch.window.size(), launch.window.begin());
+    }
+
     std::vector<std::string> launchStateDiff() const override
     {
         std::vector<std::string> lines;
@@ -5158,6 +5160,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
 namespace scenario
 {
+std::vector<int> guiMainWindowBounds (GuiHost& host) { return host.mainWindowBounds(); }
+void guiRememberLaunchWindow (GuiHost& host) { host.rememberLaunchWindow(); }
 std::vector<std::string> guiLaunchStateDiff (GuiHost& host) { return host.launchStateDiff(); }
 void guiResetForScenario (GuiHost& host) { host.resetForScenario(); }
 std::vector<std::string> guiNativePanelsClosing (GuiHost& host) { return host.nativePanelsClosing(); }
