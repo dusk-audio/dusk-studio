@@ -761,7 +761,7 @@ MainComponent::MainComponent()
     menuBar.setModel (this);
     addAndMakeVisible (menuBar);
 
-    for (auto* button : { &recordingStageBtn, &mixingStageBtn, &masteringStageBtn, &auxStageBtn })
+    for (juce::TextButton* button : { &recordingStageBtn, &mixingStageBtn, &masteringStageBtn, &auxStageBtn })
     {
         button->setClickingTogglesState (true);
         button->setRadioGroupId (1001);
