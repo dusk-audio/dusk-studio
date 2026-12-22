@@ -39,11 +39,6 @@ constexpr int kRenderTimeoutMs = 90000;
 // free of the framework header.
 using SessionFile = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
 
-std::filesystem::path pathOf (const SessionFile& file)
-{
-    return std::filesystem::u8path (file.getFullPathName().toStdString());
-}
-
 double db (double level, double reference)
 {
     return 20.0 * std::log10 (std::max (level, 1.0e-9) / std::max (reference, 1.0e-9));
@@ -157,13 +152,13 @@ ScenarioResult printCommitsTheStrip (ScenarioContext& ctx)
     const auto* dry = recordTone (ctx, 60.0, kAmp, 1.0);
     if (! ctx.expect (dry != nullptr, "recording with PRINT off made no take"))
         return ctx.verdict();
-    const double dryTake = db (fileRms (pathOf (dry->file), from, to), dryRms);
+    const double dryTake = db (fileRms (dry->filePath(), from, to), dryRms);
 
     track.printEffects.store (true);
     const auto* printed = recordTone (ctx, 60.0, kAmp, 1.0);
     if (! ctx.expect (printed != nullptr, "recording with PRINT on made no take"))
         return ctx.verdict();
-    const double printedTake = db (fileRms (pathOf (printed->file), from, to), dryRms);
+    const double printedTake = db (fileRms (printed->filePath(), from, to), dryRms);
 
     ctx.note ("60 Hz take against the input: PRINT off " + std::to_string (dryTake)
               + " dB, PRINT on " + std::to_string (printedTake) + " dB");
@@ -178,7 +173,7 @@ ScenarioResult printCommitsTheStrip (ScenarioContext& ctx)
     const auto* compressed = recordTone (ctx, 1000.0, 0.5f, 1.0);
     if (ctx.expect (compressed != nullptr, "recording with the compressor on made no take"))
     {
-        const double squeezed = db (fileRms (pathOf (compressed->file), from, to), 0.5 / std::sqrt (2.0));
+        const double squeezed = db (fileRms (compressed->filePath(), from, to), 0.5 / std::sqrt (2.0));
         ctx.note ("1 kHz take with the compressor printed: " + std::to_string (squeezed) + " dB");
         ctx.expect (squeezed < -3.0, "with PRINT on the take does not carry the compressor");
     }
@@ -204,7 +199,7 @@ ScenarioResult printCommitsTheStrip (ScenarioContext& ctx)
             track.printEffects.store (print);
             const auto* take = recordTone (ctx, 1000.0, kAmp, 1.0);
             if (! ctx.expect (take != nullptr, "recording with a Utility insert made no take")) continue;
-            const double measured = db (fileRms (pathOf (take->file), from, to), dryRms);
+            const double measured = db (fileRms (take->filePath(), from, to), dryRms);
             const double expected = print ? static_cast<double> (gain) : 0.0;
             ctx.note ("Utility " + std::to_string (gain) + " dB, PRINT " + (print ? "on: " : "off: ")
                       + std::to_string (measured) + " dB in the recorded file");
@@ -217,12 +212,12 @@ ScenarioResult printCommitsTheStrip (ScenarioContext& ctx)
 
 // ------------------------------------------------------------------ FREEZE
 
-// A click at `at` in a mono source, placed on track 1 at `start`.
-bool placeClick (ScenarioContext& ctx, std::int64_t start, std::int64_t at, std::int64_t length)
+// Mono audio in a file called `name`, as a region on the track from `start` on.
+bool placeAudio (ScenarioContext& ctx, int trackIndex, const char* name, const std::vector<float>& samples,
+                 std::int64_t start)
 {
-    std::vector<float> samples ((std::size_t) length, 0.0f);
-    samples[(std::size_t) at] = 0.5f;
-    const auto path = ctx.tempDir() / "click.wav";
+    const auto path = ctx.tempDir() / name;
+    const auto length = (std::int64_t) samples.size();
     dusk::audio::WriteSpec spec;
     spec.sampleRate = kRate;
     spec.numChannels = 1;
@@ -238,9 +233,18 @@ bool placeClick (ScenarioContext& ctx, std::int64_t start, std::int64_t at, std:
     region.timelineStart = start;
     region.lengthInSamples = length;
     region.numChannels = 1;
-    auto& track = ctx.session().track (kTrack);
+    auto& track = ctx.session().track (trackIndex);
     track.mode.store ((int) Track::Mode::Mono);
     track.regions.push_back (region);
+    return true;
+}
+
+// A click at `at` in a mono source, placed on track 1 at `start`.
+bool placeClick (ScenarioContext& ctx, std::int64_t start, std::int64_t at, std::int64_t length)
+{
+    std::vector<float> samples ((std::size_t) length, 0.0f);
+    samples[(std::size_t) at] = 0.5f;
+    if (! placeAudio (ctx, kTrack, "click.wav", samples, start)) return false;
     ctx.engine().getPlaybackEngine().preparePlayback();
     return true;
 }
@@ -601,22 +605,8 @@ ScenarioResult savedFreezeOutlivesLaterOnes (ScenarioContext& ctx)
 
     const auto place = [&] (int track, const char* name, float level)
     {
-        const std::vector<float> samples ((std::size_t) kLength, level);
-        const float* channels[] = { samples.data() };
-        const auto path = ctx.tempDir() / name;
-        dusk::audio::WriteSpec spec;
-        spec.sampleRate = kRate;
-        spec.numChannels = 1;
-        spec.bitsPerSample = 32;
-        auto writer = dusk::audio::FileWriter::create (path, spec);
-        if (writer == nullptr || ! writer->write (channels, 1, kLength) || ! writer->flush()) return false;
-        AudioRegion region;
-        region.file = SessionFile (path.u8string().c_str());
-        region.lengthInSamples = kLength;
-        region.numChannels = 1;
-        session.track (track).mode.store ((int) Track::Mode::Mono);
-        session.track (track).regions = { region };
-        return true;
+        session.track (track).regions.clear();
+        return placeAudio (ctx, track, name, std::vector<float> ((std::size_t) kLength, level), 0);
     };
     if (! place (0, "loud.wav", 0.5f) || ! place (1, "quiet.wav", 0.02f))
         return ScenarioResult::fail ("could not write the source takes");
@@ -626,7 +616,7 @@ ScenarioResult savedFreezeOutlivesLaterOnes (ScenarioContext& ctx)
     const auto freezeAndSave = [&] (double& level)
     {
         if (! freezeNow (ctx, 0)) return false;
-        level = fileRms (pathOf (session.track (0).frozenRegion.file), kFrom, kTo);
+        level = fileRms (session.track (0).frozenRegion.filePath(), kFrom, kTo);
         return ctx.expect (level > 0.1, "the first render holds no audio")
             && ctx.expect (SessionSerializer::save (session, savedSession), "the session did not save");
     };
@@ -638,11 +628,11 @@ ScenarioResult savedFreezeOutlivesLaterOnes (ScenarioContext& ctx)
         const auto& track = opened->track (0);
         if (! track.frozen.load())
         {
-            ctx.expect (track.regions.size() == 1 && pathOf (track.regions.front().file).filename() == "loud.wav",
+            ctx.expect (track.regions.size() == 1 && track.regions.front().filePath().filename() == "loud.wav",
                         what + " opened live without its region");
             return;
         }
-        const double off = db (fileRms (pathOf (track.frozenRegion.file), kFrom, kTo), level);
+        const double off = db (fileRms (track.frozenRegion.filePath(), kFrom, kTo), level);
         ctx.expect (std::abs (off) < 0.1,
                     what + " opens frozen onto audio " + std::to_string (off) + " dB from what it was saved with");
     };
@@ -651,7 +641,7 @@ ScenarioResult savedFreezeOutlivesLaterOnes (ScenarioContext& ctx)
     if (! freezeAndSave (level)) return ctx.verdict();
     const auto kept = sessionbackups::keepCurrent (folder, std::chrono::system_clock::now());
     if (! ctx.expect (kept.written.size() == 1, "the saved session left no backup")) return ctx.verdict();
-    const auto first = pathOf (session.track (0).frozenRegion.file);
+    const auto first = session.track (0).frozenRegion.filePath();
     engine.unfreezeTrack (0);
     ctx.expect (! std::filesystem::exists (first), "unfreezing left the render behind");
     session.track (0).regions.front().gainDb = -18.0f;
@@ -671,7 +661,7 @@ ScenarioResult savedFreezeOutlivesLaterOnes (ScenarioContext& ctx)
     for (const char* name : { "freeze_track02-0123456789abcdef.wav", "my loop.wav" })
     {
         if (! freezeNow (ctx, 0)) return ctx.verdict();
-        const auto other = pathOf (session.track (0).frozenRegion.file).parent_path() / name;
+        const auto other = session.track (0).frozenRegion.filePath().parent_path() / name;
         std::error_code copied;
         std::filesystem::copy_file (ctx.tempDir() / "quiet.wav", other, copied);
         session.track (0).frozenAudioPath = other.u8string().c_str();
