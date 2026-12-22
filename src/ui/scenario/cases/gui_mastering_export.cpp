@@ -1019,6 +1019,13 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
     steps->push_back ({ 100, [&host, &ctx, refused]
     {
         refused ("Session not saved: finish or cancel the render first", "File > Save as...");
+        ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export");
+    } });
+    steps->push_back ({ 150, [&host, &ctx]
+    { ctx.expect (host.clickContextMenuItem ("Clean out unreferenced files..."), "the File menu has no Clean out"); } });
+    steps->push_back ({ 100, [&host, &ctx, refused]
+    {
+        refused ("Nothing cleaned out: finish or cancel the render first", "File > Clean out unreferenced files...");
         ctx.expect (host.clickModalButton ("Cancel"), "the export did not offer Cancel");
     } });
     runSteps (ctx, steps, [&host, &ctx, &engine]

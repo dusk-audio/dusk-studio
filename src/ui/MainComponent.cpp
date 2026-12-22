@@ -3803,16 +3803,16 @@ bool MainComponent::createNewSessionAt (const juce::File& dir, SessionTemplate t
 // and cycles every plug-in to read its state, and Save As moves the player onto
 // the copied mix: the first cuts into the render, the second silences the rest.
 // A DP import writes into the audio folder the session had when it started, so
-// Save As would leave the regions it brings in pointing at the old folder.
-bool MainComponent::saveRefusedWhileBusy()
+// Save As would leave the regions it brings in pointing at the old folder. And
+// nothing points at the files either one is writing until it is done, so Clean
+// out would take them for strays.
+bool MainComponent::refusedWhileBusy (const char* refusal)
 {
-    if (dpImportJob != nullptr)
-    {
-        setStatusText ("Session not saved: finish or cancel the DP import first");
-        return true;
-    }
-    if (runningRenders().empty()) return false;
-    setStatusText ("Session not saved: finish or cancel the render first");
+    const char* busy = dpImportJob != nullptr     ? "DP import"
+                     : ! runningRenders().empty() ? "render"
+                                                  : nullptr;
+    if (busy == nullptr) return false;
+    setStatusText ((std::string (refusal) + ": finish or cancel the " + busy + " first").c_str());
     return true;
 }
 
@@ -3897,7 +3897,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
                                     std::string& captureError)
 {
     captureError.clear();
-    if (requestedDir == juce::File() || saveRefusedWhileBusy()) return false;
+    if (requestedDir == juce::File() || refusedWhileBusy ("Session not saved")) return false;
 
     const bool firstSave = ! sessionOnDisk;
     const auto oldDir = session.getSessionDirectory();
@@ -4780,7 +4780,7 @@ bool MainComponent::saveGoesInPlace() const
 
 void MainComponent::saveSessionAndThen (std::function<void(bool)> onComplete)
 {
-    if (saveRefusedWhileBusy())
+    if (refusedWhileBusy ("Session not saved"))
     {
         if (onComplete) onComplete (false);
         return;
@@ -4830,7 +4830,7 @@ void MainComponent::saveAsPrompt()
     // step. The typed name becomes the session folder; the navigated
     // directory becomes its parent. Replaces the old two-step modal-then-
     // chooser flow which only let the user browse, never type.
-    if (saveRefusedWhileBusy()) return;
+    if (refusedWhileBusy ("Session not saved")) return;
     auto startDir = session.getSessionDirectory().getParentDirectory();
     if (! startDir.isDirectory())
         startDir = toFile (defaultSessionsFolder());
@@ -6830,10 +6830,17 @@ UnreferencedAudio findCleanOutCandidates (const Session& session, AudioEngine& e
     const auto& clipboard = engine.getRegionClipboard();
     return findUnreferencedAudio (session, clipboard.hasContent ? &clipboard.region : nullptr);
 }
+
+std::string totalling (std::int64_t bytes)
+{
+    const auto tenths = (bytes * 10 + 512 * 1024) / (1024 * 1024);
+    return " totalling " + std::to_string (tenths / 10) + "." + std::to_string (tenths % 10) + " MB";
+}
 } // namespace
 
 bool MainComponent::refuseCleanOut()
 {
+    if (refusedWhileBusy ("Nothing cleaned out")) return true;
     if (engine.getRecordManager().isActive())
     {
         showDuskAlert (*this, "Clean out", kCleanOutWhileRecording);
@@ -6870,6 +6877,15 @@ void MainComponent::cleanOutUnreferencedFiles()
                           "and that its folder can be opened, then try again.");
         return;
     }
+    if (const auto& unreadable = unreferenced.unreadableSavedCopy; ! unreadable.empty())
+    {
+        const auto name = unreadable.lexically_relative (toPath (session.getSessionDirectory())).generic_u8string();
+        showDuskAlert (*this, "Clean out",
+                          "Could not read " + name + " in this session's folder, so there is no "
+                          "telling which audio it still plays. Check its permissions. If it is "
+                          "damaged, move it out of the folder, then try again.");
+        return;
+    }
     if (! session.getAudioDirectory().isDirectory())
     {
         showDuskAlert (*this, "Clean out",
@@ -6878,23 +6894,29 @@ void MainComponent::cleanOutUnreferencedFiles()
         return;
     }
 
+    const auto stay = totalling (unreferenced.savedCopiesBytes)
+                    + " stay: this session has let go of them, but its last save, its autosave "
+                      "or a backup in backups/ still plays them.";
     if (unreferenced.files.empty())
     {
+        const std::string none ("No unreferenced files found. ");
         showDuskAlert (*this, "Clean out",
-                          "No unreferenced files found. The audio "
-                          "directory is already clean.");
+                          unreferenced.savedCopiesFiles == 0
+                              ? none + "The audio directory is already clean."
+                              : none + std::to_string (unreferenced.savedCopiesFiles) + " file(s)" + stay
+                                  + " To free them, save the session, delete the backups you no "
+                                    "longer want, then clean out again.");
         return;
     }
 
-    const auto sizeMB = (double) unreferenced.totalBytes / (1024.0 * 1024.0);
-    const auto msg = "Found " + juce::String ((int) unreferenced.files.size())
-                   + " unreferenced .wav file(s) totalling "
-                   + juce::String (sizeMB, 1) + " MB.\n\n"
-                   + "These were created by past record passes that no "
-                     "longer have any region or take pointing at them. "
-                     "Deleting cannot be undone, and the session's undo "
-                     "history will be cleared (undone edits may still "
-                     "reference these files).";
+    auto msg = "Found " + std::to_string (unreferenced.files.size()) + " unreferenced .wav file(s)"
+             + totalling (unreferenced.totalBytes)
+             + ".\n\nNo region, take or frozen track points at them any more. "
+               "Deleting cannot be undone, and the session's undo "
+               "history will be cleared (undone edits may still "
+               "reference these files).";
+    if (unreferenced.savedCopiesFiles > 0)
+        msg += "\n\n" + std::to_string (unreferenced.savedCopiesFiles) + " more file(s)" + stay;
 
     juce::Component::SafePointer<MainComponent> safeThis (this);
     showDuskConfirm (*this, "Clean out unreferenced files", msg,
@@ -6910,9 +6932,10 @@ void MainComponent::cleanOutUnreferencedFiles()
                            if (self->refuseCleanOut()) return;
                            const auto current = findCleanOutCandidates (self->session, self->engine).files;
                            int deleted = 0;
+                           std::error_code kept;
                            for (const auto& path : listed)
                                if (std::find (current.begin(), current.end(), path) != current.end()
-                                   && juce::File (juce::String (path.u8string())).deleteFile())
+                                   && std::filesystem::remove (dusk::fs::nativeIOPath (path), kept))
                                    ++deleted;
                            // The undo stack holds full before-states of
                            // deleted regions; Ctrl+Z after this would
@@ -6920,10 +6943,8 @@ void MainComponent::cleanOutUnreferencedFiles()
                            // deleted = nothing dangling, keep the history.
                            if (deleted > 0)
                                self->engine.getUndoManager().clearUndoHistory();
-                           self->statusLabel.setText (
-                               "Deleted " + juce::String (deleted)
-                                   + " unreferenced file(s).",
-                               juce::dontSendNotification);
+                           self->setStatusText (("Deleted " + std::to_string (deleted)
+                                                     + " unreferenced file(s).").c_str());
                        },
                        /*secondary*/   "Cancel",
                        /*onSecondary*/ {},

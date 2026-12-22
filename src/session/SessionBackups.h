@@ -79,6 +79,10 @@ Result keepSaved (const std::filesystem::path& sessionDir, std::chrono::system_c
 std::vector<std::string> namesToRemove (std::vector<std::string> names,
                                         std::chrono::system_clock::time_point now);
 
+// Every backup of the session, oldest first. An error means the folder could
+// not be read to its end, so some may be missing from the list.
+std::vector<std::filesystem::path> all (const std::filesystem::path& sessionDir, std::error_code& error);
+
 // The newest backup of the session, or, when before is a backup in its
 // backups folder, the newest one older than that.
 std::optional<std::filesystem::path> newest (const std::filesystem::path& sessionDir,

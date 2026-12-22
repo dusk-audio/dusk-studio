@@ -375,6 +375,12 @@ canonical source.
   it included, and the part between them becomes a previous take of the new
   region. A loop pass picked from a region's takes also ends with pitch bend
   and expression at rest, and no longer turns the volume to zero.
+- **Clean out deleted audio that a saved copy of the session still plays.** It
+  looked only at the session as it stood, so a backup, the autosave or the
+  last save could lose recordings it needs. It now keeps every file one of
+  them plays and says how many stay. It also finds freeze renders nothing
+  plays any more, and refuses while a render or a DP-24/32 import runs, whose
+  files it could have listed.
 - **A later freeze replaced the audio an earlier save plays.** Every freeze of
   a track wrote the same file, so a session or backup saved while the track
   was frozen opened with the audio of whichever freeze came last. Each freeze

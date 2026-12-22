@@ -84,6 +84,25 @@ TEST_CASE ("A session backup is named by the UTC second it was saved in, with co
     }
 }
 
+TEST_CASE ("The backups of a session are listed oldest first, and nothing else in their folder", "[session][backups]")
+{
+    const duskstudio::test::TempDirectory temp ("dusk-session-backups-all-");
+    const auto folder = temp.path() / "backups";
+    std::error_code error = std::make_error_code (std::errc::io_error);
+    CHECK (backups::all (temp.path(), error).empty());
+    CHECK_FALSE (error);
+
+    stdfs::create_directory (folder);
+    for (const char* name : { "20261109-000000Z_session.json", "20261108-143005Z_session_002.json",
+                              "20261108-143005Z_session.json", "session.json", "20261108-143005Z_notes.txt" })
+        write (folder / name, "{}");
+    CHECK (backups::all (temp.path(), error)
+           == std::vector<stdfs::path> { folder / "20261108-143005Z_session.json",
+                                         folder / "20261108-143005Z_session_002.json",
+                                         folder / "20261109-000000Z_session.json" });
+    CHECK_FALSE (error);
+}
+
 TEST_CASE ("A session backup's name gives back when it was saved", "[session][backups]")
 {
     CHECK (backups::savedAtOf ("/x/backups/20261108-143005Z_session.json") == utc (kNovember8th143005));
