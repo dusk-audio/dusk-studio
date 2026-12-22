@@ -368,6 +368,13 @@ canonical source.
   the punch-out, on every loop pass too, whether **IN** is on or off, and on
   MIDI tracks as well. With PRINT on nothing of the old take gets into the new
   one.
+- **A MIDI punch played together with the notes it was meant to replace.**
+  With **MIDI Merge** off, a take recorded over part of a longer region left
+  that region whole, so the old and the new notes sounded at once. The region
+  now keeps its notes before and after the take, a pedal or bend held across
+  it included, and the part between them becomes a previous take of the new
+  region. A loop pass picked from a region's takes also ends with pitch bend
+  and expression at rest, and no longer turns the volume to zero.
 - **The first sound after a silence lost its attack.** A track whose audio
   starts later than Play had its first sound faded in over 20 ms, and so did
   a region that starts right where Play is pressed and the first sound of a

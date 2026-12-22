@@ -1,5 +1,6 @@
 #include "RecordManager.h"
 #include "FileImporter.h"
+#include "MidiReplace.h"
 #include "audiofile/FileReader.h"
 #include "audiofile/FileWriter.h"
 #include "../session/TakeComp.h"
@@ -53,12 +54,6 @@ private:
 // in one spot would otherwise grow it without bound; the oldest entries go.
 constexpr int kMaxMidiTakesPerRegion = 8;
 std::atomic<std::uint64_t> nextMidiCaptureGestureId { 1 };
-
-void trimMidiTakeHistory (MidiRegion& region) noexcept
-{
-    if ((int) region.previousTakes.size() > kMaxMidiTakesPerRegion)
-        region.previousTakes.resize ((size_t) kMaxMidiTakesPerRegion);
-}
 
 bool sameProvenance (const TakeProvenance& a, const TakeProvenance& b) noexcept
 {
@@ -121,56 +116,6 @@ bool sameMidiRegion (const MidiRegion& a, const MidiRegion& b) noexcept
                        b.previousTakes.begin(), sameMidiTake);
 }
 
-bool sliceMidiTake (const MidiTakeRef& source,
-                    std::int64_t containingSamples,
-                    std::int64_t sliceOffsetSamples,
-                    std::int64_t sliceLengthSamples,
-                    MidiTakeRef& result)
-{
-    if (containingSamples <= 0 || source.lengthInTicks <= 0
-        || sliceOffsetSamples < 0 || sliceLengthSamples <= 0
-        || sliceOffsetSamples + sliceLengthSamples > containingSamples)
-        return false;
-
-    const auto sampleToTick = [&source, containingSamples] (std::int64_t sample)
-    {
-        return (std::int64_t) std::llround (
-            (double) sample * (double) source.lengthInTicks
-            / (double) containingSamples);
-    };
-    const auto firstTick = std::clamp<std::int64_t> (
-        sampleToTick (sliceOffsetSamples), 0, source.lengthInTicks);
-    const auto lastTick = std::clamp<std::int64_t> (
-        sampleToTick (sliceOffsetSamples + sliceLengthSamples),
-        firstTick, source.lengthInTicks);
-    if (lastTick <= firstTick)
-        return false;
-
-    result = {};
-    result.lengthInTicks = lastTick - firstTick;
-    result.provenance = source.provenance;
-    for (const auto& note : source.notes)
-    {
-        const auto noteStart = note.startTick;
-        const auto noteEnd = note.startTick + note.lengthInTicks;
-        const auto overlapStart = std::max (noteStart, firstTick);
-        const auto overlapEnd = std::min (noteEnd, lastTick);
-        if (overlapEnd <= overlapStart) continue;
-        auto sliced = note;
-        sliced.startTick = overlapStart - firstTick;
-        sliced.lengthInTicks = std::max<std::int64_t> (
-            1, overlapEnd - overlapStart);
-        result.notes.push_back (sliced);
-    }
-    for (const auto& cc : source.ccs)
-    {
-        if (cc.atTick < firstTick || cc.atTick >= lastTick) continue;
-        auto sliced = cc;
-        sliced.atTick -= firstTick;
-        result.ccs.push_back (sliced);
-    }
-    return true;
-}
 } // namespace
 
 RecordManager::RecordManager (Session& s) : RecordManager (s, {}) {}
@@ -863,6 +808,14 @@ void RecordManager::stopRecording (std::int64_t endSample)
     const float bpm = captureTicksBpm;
     const std::int64_t totalSamples = loopPlan.enabled
         ? std::max<std::int64_t> (0, endSample - recordStartSample) : finalMidiEnd;
+    const auto commitMidiTake = [this, bpm] (int track, MidiRegion take, std::int64_t coveredSamples)
+    {
+        session.track (track).midiRegions.mutate ([&] (std::vector<MidiRegion>& regions)
+        {
+            placeMidiTake (regions, std::move (take), coveredSamples, kMaxMidiTakesPerRegion,
+                           recordTempoMap.empty() ? nullptr : &recordTempoMap, recordSampleRate, bpm);
+        });
+    };
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
         auto& cap = midiCaptures[(size_t) t];
@@ -1042,20 +995,7 @@ void RecordManager::stopRecording (std::int64_t endSample)
                     passRegion.notes.push_back (committed);
                 }
 
-                if (followed)
-                {
-                    for (int key = 0; key < (int) controllerState.size(); ++key)
-                    {
-                        if (! controllerValid[(size_t) key]) continue;
-                        const auto& value = controllerState[(size_t) key];
-                        if (value.kind != MidiCc::Kind::ControlChange || value.value <= 0) continue;
-                        auto reset = value;
-                        reset.value = 0;
-                        reset.atTick = std::max<std::int64_t> (
-                            0, passRegion.lengthInTicks - 1);
-                        passRegion.ccs.push_back (reset);
-                    }
-                }
+                if (followed) returnControllers (passRegion.ccs, passRegion.lengthInTicks);
                 return passRegion;
             };
 
@@ -1103,59 +1043,18 @@ void RecordManager::stopRecording (std::int64_t endSample)
             for (const auto& pass : nonemptyPasses)
                 recordedMidiPasses.push_back ({ t, pass, midiJournalHandles[(size_t) t].id, pass.provenance.loopPassOrdinal });
 
+            // The older regions make room for the longest pass, so a pass picked
+            // later never plays over one of them.
+            std::int64_t coveredSamples = 0;
+            for (const auto& pass : nonemptyPasses)
+                coveredSamples = std::max (coveredSamples, pass.lengthInSamples);
+
             MidiRegion region = std::move (nonemptyPasses.back());
             for (auto it = nonemptyPasses.rbegin() + 1;
                  it != nonemptyPasses.rend(); ++it)
-            {
                 region.previousTakes.push_back (makeMidiTakeRef (*it));
-                trimMidiTakeHistory (region);
-            }
 
-            const auto newStart = region.timelineStart;
-            const auto newEnd = newStart + region.lengthInSamples;
-            session.track (t).midiRegions.mutate (
-                [&region, newStart, newEnd] (std::vector<MidiRegion>& regions)
-                {
-                    for (auto it = regions.begin(); it != regions.end(); )
-                    {
-                        const auto existingStart = it->timelineStart;
-                        const auto existingEnd = existingStart + it->lengthInSamples;
-                        const bool fullyContained = existingStart >= newStart
-                                                 && existingEnd <= newEnd;
-                        if (fullyContained)
-                        {
-                            region.previousTakes.push_back (makeMidiTakeRef (*it));
-                            for (auto& deeper : it->previousTakes)
-                                region.previousTakes.push_back (std::move (deeper));
-                            trimMidiTakeHistory (region);
-                            it = regions.erase (it);
-                            continue;
-                        }
-
-                        // A final partial pass may sit inside a longer MIDI
-                        // region. Preserve the longer region on the timeline,
-                        // but add compatible, range-sliced payloads after the
-                        // loop-pass history so cycling remains aligned.
-                        if (existingStart <= newStart && existingEnd >= newEnd)
-                        {
-                            const auto sliceOffset = newStart - existingStart;
-                            const auto sliceLength = newEnd - newStart;
-                            MidiTakeRef sliced;
-                            if (sliceMidiTake (makeMidiTakeRef (*it),
-                                               it->lengthInSamples,
-                                               sliceOffset, sliceLength, sliced))
-                                region.previousTakes.push_back (std::move (sliced));
-                            for (const auto& deeper : it->previousTakes)
-                                if (sliceMidiTake (deeper, it->lengthInSamples,
-                                                   sliceOffset, sliceLength, sliced))
-                                    region.previousTakes.push_back (std::move (sliced));
-                            trimMidiTakeHistory (region);
-                        }
-                        ++it;
-                    }
-                    regions.push_back (std::move (region));
-                });
-
+            commitMidiTake (t, std::move (region), coveredSamples);
             cap.reset();
             continue;
         }
@@ -1242,39 +1141,8 @@ void RecordManager::stopRecording (std::int64_t endSample)
             continue;
         }
 
-        // Take-history capture. Any existing MIDI region whose
-        // timeline range sits fully inside the new take's range gets
-        // moved into the new region's previousTakes (with its own
-        // deeper history forwarded so an overdub-of-an-overdub doesn't
-        // lose grandparent takes). Partial overlaps are intentionally
-        // NOT absorbed - the user can still see / cycle to the older
-        // takes via the badge UI; partial-overlap merging would need
-        // a tick-domain split routine that's out of scope here.
         recordedMidiPasses.push_back ({ t, region, midiJournalHandles[(size_t) t].id, 1 });
-        const std::int64_t newStart = region.timelineStart;
-        const std::int64_t newEnd   = newStart + region.lengthInSamples;
-        session.track (t).midiRegions.mutate (
-            [&region, newStart, newEnd] (std::vector<MidiRegion>& mregs)
-            {
-                for (auto it = mregs.begin(); it != mregs.end(); )
-                {
-                    const auto exStart = it->timelineStart;
-                    const auto exEnd   = it->timelineStart + it->lengthInSamples;
-                    const bool fullyContained = exStart >= newStart && exEnd <= newEnd;
-                    if (! fullyContained) { ++it; continue; }
-
-                    region.previousTakes.push_back (makeMidiTakeRef (*it));
-
-                    for (auto& deeper : it->previousTakes)
-                        region.previousTakes.push_back (std::move (deeper));
-
-                    trimMidiTakeHistory (region);
-
-                    it = mregs.erase (it);
-                }
-
-                mregs.push_back (std::move (region));
-            });
+        commitMidiTake (t, std::move (region), totalSamples);
 
         cap.reset();
     }

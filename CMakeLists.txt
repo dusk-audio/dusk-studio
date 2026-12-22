@@ -1006,6 +1006,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/sfz/SfzLibrary.cpp
     src/ui/multisample/SfzLibraryPanel.cpp
     src/engine/MidiCaptureStream.cpp
+    src/engine/MidiReplace.cpp
     src/engine/RecordManager.cpp
     src/engine/ShutdownPhases.cpp
     src/engine/scenario/ScenarioContext.cpp

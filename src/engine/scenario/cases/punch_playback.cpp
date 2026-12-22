@@ -650,6 +650,24 @@ std::optional<ScenarioResult> punchedNotes (ScenarioContext& ctx, bool monitor)
         }
     ctx.expect (liveNotes == 1, "the recording holds " + str (liveNotes) + " live notes");
 
+    const auto& committed = p.track.midiRegions.current();
+    if (ctx.expect (committed.size() == 3, "the punch left " + str ((int) committed.size()) + " regions, not one each side of it"))
+    {
+        const auto& head = committed[0];
+        const auto& tail = committed[1];
+        const auto& take = committed[2];
+        ctx.expect (head.notes.size() == 1 && head.notes[0].noteNumber == 60
+                        && head.notes[0].startTick + head.notes[0].lengthInTicks == tickAt (kPunchIn),
+                    "the part before the punch does not end its held note at the punch-in");
+        ctx.expect (tail.timelineStart == kPunchOut && tail.notes.size() == 2 && tail.notes[0].noteNumber == 60
+                        && tail.notes[0].startTick == 0 && tail.notes[1].noteNumber == 64
+                        && tickAt (kPunchOut) + tail.notes[1].startTick == tickAt (40000),
+                    "the part after the punch does not play what was heard there while recording");
+        ctx.expect (take.previousTakes.size() == 1 && std::any_of (take.previousTakes[0].notes.begin(), take.previousTakes[0].notes.end(),
+                        [] (const MidiNote& note) { return note.noteNumber == 62; }),
+                    "the note the punch covered is not in the take's history");
+    }
+
     const auto in = [] (std::int64_t sample) { return (int) ((sample - kFrom) % kFrames); };
     p.finish ({ p.describe (0x90, 60, 100, in (19400)), p.describe (0x80, 60, 0, in (kPunchIn)),
                 p.describe (0x90, kLiveKey, 100, in (kKeyDown)), p.describe (0x80, kLiveKey, 0, in (kKeyUp)),
