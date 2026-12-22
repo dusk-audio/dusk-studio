@@ -1441,7 +1441,7 @@ void AudioEngine::recomputePdc() noexcept
     const int deepest = pdc::computeCompensations (latency, comp, Session::kNumTracks);
     for (int t = 0; t < Session::kNumTracks; ++t)
     {
-        strips[(size_t) t]->setPdcCompensationSamples (comp[t]);
+        strips[(size_t) t]->setPdcCompensationSamples (comp[t], latency[t]);
         const auto delays = keyrouting::delaysFor (keys, t, keyLatency);
         strips[(size_t) t]->setKeyDelays (delays.compensation, delays.pre, delays.post);
     }
@@ -1852,10 +1852,12 @@ bool AudioEngine::moveTracks (const TrackMovePlan& requested, const TrackSlotMas
     const auto chaseAfterDropWas = midiChaseAfterDrop;
     const auto midiAheadWas = midiScheduledAhead;
     const auto midiUpToWas = midiScheduledUpTo;
+    const auto midiSilencedWas = midiTimelineSilenced;
     const auto timelineSeenWas = midiTimelineSeen;
     const auto deferredPedalsWere = midiDeferredPedals;
     const auto timelineSoundingWas = std::make_unique<decltype (midiTimelineSounding)> (midiTimelineSounding);
     const auto timelineControlsWas = std::make_unique<decltype (midiTimelineControls)> (midiTimelineControls);
+    const auto liveMidiHeldWas = std::make_unique<decltype (liveMidiHeld)> (liveMidiHeld);
     const auto auditionGatesWere = auditionGates;
     auditionQueue.renumberTracks ([&plan] (int was) { return plan.oldToNew[(size_t) was]; });
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -1868,10 +1870,12 @@ bool AudioEngine::moveTracks (const TrackMovePlan& requested, const TrackSlotMas
         midiChaseAfterDrop[(size_t) t] = chaseAfterDropWas[from];
         midiScheduledAhead[(size_t) t] = midiAheadWas[from];
         midiScheduledUpTo[(size_t) t] = midiUpToWas[from];
+        midiTimelineSilenced[(size_t) t] = midiSilencedWas[from];
         midiTimelineSeen[(size_t) t] = timelineSeenWas[from];
         midiDeferredPedals[(size_t) t] = deferredPedalsWere[from];
         midiTimelineSounding[(size_t) t] = (*timelineSoundingWas)[from];
         midiTimelineControls[(size_t) t] = (*timelineControlsWas)[from];
+        liveMidiHeld[(size_t) t] = (*liveMidiHeldWas)[from];
         strip->bind (session.track (t).strip);
         strip->bindHardwareInsert (session.track (t).hardwareInsert);
     }
@@ -2598,13 +2602,9 @@ void AudioEngine::refreshPlayback (const TrackSlotMask& tracks)
         playbackEngine.preparePlayback (PlaybackEngine::Audition::Honour);
         return;
     }
-    // A track the recorder captures plays its input, not its streams, until Stop,
-    // whatever its arm button says since the take started.
-    const auto captured = transport.isRecording() && recordManager.isActive()
-                        ? recordManager.getActiveCaptureTrackMask() : std::uint32_t { 0 };
     bool rebuilt = false;
     for (int t = 0; t < Session::kNumTracks; ++t)
-        if (tracks[(size_t) t] && (captured & (std::uint32_t { 1 } << t)) == 0)
+        if (tracks[(size_t) t])
         {
             playbackEngine.refreshTrackPlayback (t, PlaybackEngine::Audition::Honour);
             rebuilt = true;
@@ -5679,8 +5679,12 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
     for (auto& v : busR)      v.assign ((size_t) bs, 0.0f);
     for (auto& v : auxLaneL)  v.assign ((size_t) bs, 0.0f);
     for (auto& v : auxLaneR)  v.assign ((size_t) bs, 0.0f);
-    for (auto& v : playbackScratch)  v.assign ((size_t) bs, 0.0f);
-    for (auto& v : playbackScratchR) v.assign ((size_t) bs, 0.0f);
+    for (auto* scratch : { &playbackScratch, &playbackScratchR, &tapeScratch, &tapeScratchR })
+        for (auto& v : *scratch) v.assign ((size_t) bs, 0.0f);
+    observedReadL.assign ((size_t) bs, 0.0f);
+    observedReadR.assign ((size_t) bs, 0.0f);
+    ownTakeWindow.prepare (bs);
+    for (auto& gain : liveInputGain) gain.reset (sr, 0.02);
     // Live input, scheduled events, and loop-seam reset/chase messages share
     // this routing buffer: one input-block ceiling for each of the two live
     // sources, and three for what the engine generates, the worst
@@ -5690,6 +5694,7 @@ void AudioEngine::prepareForSelfTest (double sr, int bs)
     liveRecordMidiScratch.reserveBytes (2 * dusk::kMidiBlockBytes);
     midiClockOutScratch.reserveBytes (dusk::kMidiBlockBytes);
     midiOutTrackScratch.reserveBytes (dusk::kMidiRoutingBlockBytes);
+    midiOutMergeScratch.reserveBytes (dusk::kMidiRoutingBlockBytes + 2 * dusk::kMidiBlockBytes);
     silentInputScratch.assign ((size_t) bs, 0.0f);
     keySilence.assign ((size_t) bs, 0.0f);
 
@@ -6007,6 +6012,28 @@ void AudioEngine::writeMasterMixToOutput (float* const* outputChannelData,
     const int enc = mp > 0 ? mp : outputpair::encodePair (0, 1);
     outputpair::tapStereoPairInto (outputChannelData, numOutputChannels,
                                      mixL.data(), mixR.data(), numSamples, enc);
+}
+
+void AudioEngine::addLiveInput (int track, const float* inL, const float* inR, float* outL, float* outR,
+                                const float* takeGain, int numSamples) noexcept
+{
+    // With no right input a stereo track hears the left on both sides, as the
+    // recorder writes it.
+    if (inR == nullptr) inR = inL;
+    auto& gain = liveInputGain[(size_t) track];
+    if (takeGain == nullptr && ! gain.isSmoothing())
+    {
+        dusk::audio::vecAdd (outL, inL, numSamples);
+        if (outR != nullptr) dusk::audio::vecAdd (outR, inR, numSamples);
+        return;
+    }
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float monitored = gain.getNextValue();
+        const float level = takeGain != nullptr ? 1.0f - takeGain[i] * (1.0f - monitored) : monitored;
+        outL[i] += inL[i] * level;
+        if (outR != nullptr) outR[i] += inR[i] * level;
+    }
 }
 
 void AudioEngine::accumulateStrip (int t, float* mL, float* mR,
@@ -7560,13 +7587,24 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                               ? recordManager.getLoopCapturePlan()
                               : RecordManager::LoopCapturePlan {};
     const bool loopRecordingActive = recordManagerActive && loopRecordPlan.enabled;
-    if (recordManagerActive && ! loopRecordingActive)
+    // Where the recording captures MIDI. Its start stays put when the punch-in
+    // moves during the take.
+    std::int64_t midiCaptureStart = 0;
+    std::int64_t midiCaptureEnd = 0;
+    if (loopRecordingActive)
     {
-        std::optional<std::int64_t> midiEnd;
+        midiCaptureStart = loopRecordPlan.captureStartSample;
+        midiCaptureEnd = loopRecordPlan.captureEndSample;
+    }
+    else if (recordManagerActive)
+    {
+        midiCaptureStart = activeRecordStart.load (std::memory_order_relaxed);
+        std::optional<std::int64_t> punchedOut;
         if (transport.isPunchEnabled())
-            midiEnd = transport.getPunchOut() > transport.getPunchIn()
-                ? transport.getPunchOut() : activeRecordStart.load (std::memory_order_relaxed);
-        recordManager.setLinearMidiCaptureEndSample (midiEnd);
+            punchedOut = transport.getPunchOut() > transport.getPunchIn()
+                ? transport.getPunchOut() : midiCaptureStart;
+        recordManager.setLinearMidiCaptureEndSample (punchedOut);
+        midiCaptureEnd = punchedOut.value_or (std::numeric_limits<std::int64_t>::max());
     }
     const auto captureTrackMask = recordManagerActive
         ? recordManager.getActiveCaptureTrackMask() : std::uint32_t { 0 };
@@ -7658,6 +7696,45 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                               && blockStartSamples != lastBlockEndSample;
     const bool flushHangingMidi = transportJustStopped || playheadJumped;
     wasRolling = isRolling;
+    const bool recordingJustStarted = isRecording && ! wasRecording;
+    wasRecording = isRecording;
+
+    // Where it captures audio, on every pass of a loop recording: past count-in
+    // and pre-roll, inside the punch window as it stands now.
+    std::int64_t captureStart = 0;
+    std::int64_t captureEnd = 0;
+    if (loopRecordingActive)
+    {
+        captureStart = loopRecordPlan.captureStartSample;
+        captureEnd = loopRecordPlan.captureEndSample;
+    }
+    else if (recordManagerActive)
+    {
+        captureStart = activeRecordStart.load (std::memory_order_relaxed);
+        captureEnd = std::numeric_limits<std::int64_t>::max();
+        if (transport.isPunchEnabled())
+        {
+            const auto punchIn  = transport.getPunchIn();
+            const auto punchOut = transport.getPunchOut();
+            captureStart = std::max (captureStart, punchIn);
+            captureEnd = punchOut > punchIn ? punchOut : captureStart;
+        }
+    }
+    if (recordManagerActive)
+    {
+        ownTakeWindow.beginBlock();
+        forEachLoopTimelineSpan (
+            blockStartSamples, numSamples, loopRecordingActive,
+            loopRecordPlan.loopStartSample, loopRecordPlan.loopEndSample,
+            [&] (const LoopTimelineSpan& span) noexcept
+            {
+                ownTakeWindow.cover (span, captureStart, captureEnd);
+            });
+    }
+    else if (isRolling)
+        ownTakeWindow.play();
+    else
+        ownTakeWindow.stop();
 
     // The piano roll keyboard's notes for this block, merged into their tracks
     // below. An offline render leaves them queued, as it must stay
@@ -7798,19 +7875,30 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         const bool willReadFromDisk = isPlaying || (isRecording
             && (isFrozen || ! armed || (midiTrack && recordManager.isMidiMergeCapture())));
 
+        // A track being recorded plays what it already holds up to where the
+        // recording starts to capture and again from where it stops, so a punch
+        // is heard in its place.
+        const bool recordsOver = isRecording && capturedTrack && ! willReadFromDisk;
+        const auto ownRoutes = recordsOver ? playbackEngine.routesRt (t, ! midiTrack && ownTakeWindow.heard())
+                                           : PlaybackEngine::Routes {};
+        const bool playsOwnTake = ! midiTrack && (ownRoutes.chain || ownRoutes.tape);
+        const auto* ownMidi = recordsOver && midiTrack ? session.track (t).midiRegions.read() : nullptr;
+        const bool playsOwnMidi = ownMidi != nullptr && ownMidi->size() > 0;
+
         // Audio-input monitor gate. IN is the ONLY control over live-input
         // monitoring. ARM is purely a recorder-enable; it does NOT gate
         // monitor passthrough. Safety against feedback comes from IN
         // defaulting to false - the user must explicitly click IN to
-        // open the live-input -> master path. Disk playback always passes
-        // (independent of IN).
+        // open the live-input -> master path. What a track plays off the
+        // timeline always passes (independent of IN).
         // A frozen track plays its baked WAV only - never live input. When stopped it
         // stays silent instead of monitoring the device through a frozen (bypassed) strip.
         // While the piano roll's keyboard plays a MIDI track (midi::AuditionGate) its
         // strip passes as it does for the timeline, IN or not. Only the keyboard's
         // notes are heard that way: live input still needs IN (pullsLiveMidi below).
         const bool auditionHeard = midiTrack && ! isFrozen && auditionGates[(size_t) t].isOpen();
-        const bool monitorPasses = willReadFromDisk ? true : ((monitorEnabled || auditionHeard) && ! isFrozen);
+        const bool monitorPasses = willReadFromDisk || playsOwnTake || playsOwnMidi
+                                || ((monitorEnabled || auditionHeard) && ! isFrozen);
 
         // SIP-style bus solo (matches Pro Tools / Logic / Cubase): when any
         // bus is soloed, a track is audible ONLY if it feeds a soloed bus.
@@ -7833,9 +7921,12 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                           && monitorPasses && busSoloPasses;
 
         // Resolve the input source for this track.
-        const int inputIdx = session.resolveInputForTrack (t);
-        const float* deviceInput = (inputIdx >= 0 && inputIdx < numInputChannels)
-                                    ? inputChannelData[(size_t) inputIdx] : nullptr;
+        const auto inputChannel = [&] (int index) noexcept -> const float*
+        {
+            return index >= 0 && index < numInputChannels ? inputChannelData[(size_t) index] : nullptr;
+        };
+        const float* deviceInput  = inputChannel (session.resolveInputForTrack (t));
+        const float* deviceInputR = inputChannel (session.resolveInputRForTrack (t));
 
         // Tuner: when this track is the selected target, feed the device
         // input to the YIN-style PitchDetector. Allocation-free; the
@@ -7850,6 +7941,23 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             session.tuneLatestLevel.store (pitchDetector.getLatestLevel(), std::memory_order_relaxed);
         }
 
+        // Tell the strip whether the recorder is going to ask for the
+        // post-effects buffer this block - if so, the strip MUST run its
+        // DSP even when it's not passing to master. Otherwise we let it
+        // skip the heavy pass to save CPU on silent tracks. The recorder
+        // reads PRINT once, when the take starts, so the take never switches
+        // between its input and the strip's delayed output.
+        auto& print = printCaptures[(size_t) t];
+        if (isRecording && armed && deviceInput != nullptr && ! print.latched)
+        {
+            print.latched = true;
+            print.print = (printCaptureTrackMask & trackBit) != 0;
+            print.from = captureClock;
+            anyPrintCapture = anyPrintCapture || print.print;
+        }
+        const bool needPrintBuffer = isRecording && armed && deviceInput != nullptr && print.print;
+        strips[(size_t) t]->setNeedsProcessedMono (needPrintBuffer);
+
         // Choose the source the channel strip will process.
         //   - Playing & not armed: read previous take from disk (un-armed
         //     playback tracks).
@@ -7859,30 +7967,58 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         //     recorded. Without this, hitting Play after a stop produced
         //     silence on the just-recorded track (the live input branch
         //     fired instead of disk read).
-        //   - Recording & armed: live input feeds the strip; the recorder
-        //     captures via writeInputBlock below. The IN toggle gates
-        //     master accumulation (passByGate / monitorPasses), not whether
-        //     the strip processes.
+        //   - Recording & armed: live input feeds the strip, beside the take
+        //     the track already holds where the recording captures nothing;
+        //     the recorder captures via writeInputBlock below. The IN toggle
+        //     gates whether the live input is heard, not whether the strip
+        //     processes it.
         //   - Stopped & armed (or stopped + IN on, un-armed): live input
         //     for monitoring.
         //   - Stopped & un-armed & IN off: monoIn null -> strip is silent.
+        // Stereo tracks fill both channels, mono tracks have no right one. A
+        // frozen track's baked WAV is always stereo.
         const float* monoIn = nullptr;
+        const float* monoInR = nullptr;
         const bool stereoTrackInput = isRecording && capturedTrack
             ? (stereoCaptureTrackMask & trackBit) != 0
             : liveTrackMode == (int) Track::Mode::Stereo;
+        float* const diskL = playbackScratch[(size_t) t].data();
+        float* const diskR = stereoTrackInput || isFrozen ? playbackScratchR[(size_t) t].data() : nullptr;
+        float* const tapeL = tapeScratch[(size_t) t].data();
+        float* const tapeR = stereoTrackInput ? tapeScratchR[(size_t) t].data() : nullptr;
+        TapeReturn::Block tape;
+
+        auto& inputGain = liveInputGain[(size_t) t];
+        if (isRolling && ! transportJustStarted
+            && (willReadFromDisk || (playsOwnTake && ! needPrintBuffer)))
+            inputGain.setTargetValue (monitorEnabled ? 1.0f : 0.0f);
+        else
+            inputGain.setCurrentAndTargetValue (monitorEnabled ? 1.0f : 0.0f);
+        const bool inputHeard = inputGain.isSmoothing() || inputGain.getCurrentValue() > 0.0f;
 
         if (willReadFromDisk)
         {
-            // Stereo tracks read both channels from disk; mono tracks pass
-            // nullptr for outR which makes readForTrack skip the second
-            // channel entirely. A frozen track's baked WAV is always stereo.
-            float* outR = (stereoTrackInput || isFrozen) ? playbackScratchR[(size_t) t].data() : nullptr;
-            playbackEngine.readForTrack (t, blockStartSamples,
-                                          playbackScratch[(size_t) t].data(), outR,
-                                          numSamples, loopReadStart, loopReadEnd);
+            // A take the strip printed already holds what its chain would do to
+            // it, so it plays on the tape return. A frozen track's WAV holds the
+            // whole strip and plays through its frozen path.
+            const bool splitsRoutes = ! midiTrack && ! isFrozen;
+            const auto routes = playbackEngine.readForTrack (t, blockStartSamples, diskL, diskR,
+                                                             numSamples, loopReadStart, loopReadEnd,
+                                                             splitsRoutes ? tapeL : nullptr,
+                                                             splitsRoutes ? tapeR : nullptr);
             if (playbackReadObserver != nullptr)
+            {
+                const auto bothRoutes = [&] (const float* chain, const float* returned, std::vector<float>& sum) noexcept
+                {
+                    if (chain == nullptr || ! routes.tape) return chain;
+                    dusk::audio::vecCopy (sum.data(), chain, numSamples);
+                    dusk::audio::vecAdd (sum.data(), returned, numSamples);
+                    return (const float*) sum.data();
+                };
                 playbackReadObserver (playbackReadContext, t, blockStartSamples, loopReadStart, loopReadEnd,
-                                      playbackScratch[(size_t) t].data(), outR, numSamples);
+                                      bothRoutes (diskL, tapeL, observedReadL),
+                                      bothRoutes (diskR, tapeR, observedReadR), numSamples);
+            }
 
             // Live-audio play-along overlay, the audio twin of the MIDI overlay
             // below. Playing forces willReadFromDisk, so without this an
@@ -7891,25 +8027,86 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             // on top of the take so the strip, and its aux sends, process both,
             // matching Record. Frozen (baked WAV, no live input), MIDI (served by
             // its own overlay) and offline renders (deterministic) are excluded.
-            if (monitorEnabled && ! midiTrack && ! isFrozen && ! offlineRender
-                && deviceInput != nullptr)
-            {
-                dusk::audio::vecAdd (playbackScratch[(size_t) t].data(), deviceInput, numSamples);
-                if (stereoTrackInput)
-                {
-                    const int rIdxMon = session.resolveInputRForTrack (t);
-                    if (rIdxMon >= 0 && rIdxMon < numInputChannels
-                        && inputChannelData[(size_t) rIdxMon] != nullptr)
-                        dusk::audio::vecAdd (playbackScratchR[(size_t) t].data(),
-                                             inputChannelData[(size_t) rIdxMon], numSamples);
-                }
-            }
+            const bool playsAlong = splitsRoutes && ! offlineRender && deviceInput != nullptr && inputHeard;
+            if (playsAlong)
+                addLiveInput (t, deviceInput, deviceInputR, diskL, diskR, nullptr, numSamples);
+            if (routes.tape)
+                tape = { tapeL, tapeR, nullptr, routes.chain || playsAlong ? 1.0f : 0.0f };
 
-            monoIn = playbackScratch[(size_t) t].data();
+            monoIn = diskL;
+            monoInR = diskR;
+        }
+        else if (playsOwnTake)
+        {
+            const bool heard = ownTakeWindow.heard();
+            tape.chainChanged = recordingJustStarted;
+            const auto window = [&] (std::initializer_list<float*> channels) noexcept
+            {
+                if (ownTakeWindow.whole()) return;
+                const auto* gain = ownTakeWindow.gain();
+                for (auto* channel : channels)
+                    if (channel != nullptr)
+                        for (int i = 0; i < numSamples; ++i) channel[i] *= gain[i];
+            };
+            if (needPrintBuffer)
+            {
+                // The recorder prints the chain's output, so the chain gets the
+                // input alone and the whole take goes around it.
+                if (heard)
+                {
+                    playbackEngine.readForTrack (t, blockStartSamples, tapeL, tapeR, numSamples,
+                                                 loopReadStart, loopReadEnd);
+                    window ({ tapeL, tapeR });
+                    tape.left = tapeL;
+                    tape.right = tapeR;
+                }
+                tape.chainLevel = monitorEnabled ? 1.0f : 0.0f;
+                monoIn = deviceInput;
+                monoInR = stereoTrackInput ? deviceInputR : nullptr;
+            }
+            else
+            {
+                PlaybackEngine::Routes routes;
+                if (heard)
+                {
+                    routes = playbackEngine.readForTrack (t, blockStartSamples, diskL, diskR, numSamples,
+                                                          loopReadStart, loopReadEnd, tapeL, tapeR);
+                    window ({ diskL, diskR });
+                    if (routes.tape)
+                    {
+                        window ({ tapeL, tapeR });
+                        tape.left = tapeL;
+                        tape.right = tapeR;
+                    }
+                }
+                else
+                {
+                    dusk::audio::vecClear (diskL, numSamples);
+                    if (diskR != nullptr) dusk::audio::vecClear (diskR, numSamples);
+                }
+
+                // A compressor keyed from this track goes on hearing its input
+                // where the take is silent, with IN off too. The chain then runs
+                // on it unheard, but for the take's own stretch.
+                const bool keys = blockKeys.keysStrip[(size_t) t] || blockKeys.keysBus[(size_t) t];
+                const float* takeGain = keys ? ownTakeWindow.gain() : nullptr;
+                if (deviceInput != nullptr && (inputHeard || keys))
+                    addLiveInput (t, deviceInput, deviceInputR, diskL, diskR, takeGain, numSamples);
+                if (keys)
+                {
+                    tape.chainGate = routes.chain ? takeGain : nullptr;
+                    tape.chainLevel = monitorEnabled ? 1.0f : 0.0f;
+                }
+                else
+                    tape.chainLevel = ownRoutes.chain || (inputHeard && deviceInput != nullptr) ? 1.0f : 0.0f;
+                monoIn = diskL;
+                monoInR = diskR;
+            }
         }
         else if (deviceInput != nullptr && (armed || monitorEnabled) && ! isFrozen)
         {
             monoIn = deviceInput;
+            monoInR = stereoTrackInput ? deviceInputR : nullptr;
         }
         else if ((! isFrozen && strips[(size_t) t]->getPluginSlot().isLoaded())
                  || session.track (t).hardwareInsert.pingPending.load (std::memory_order_acquire))
@@ -7923,10 +8120,13 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             // source, and the slot needs to be serviced to run the
             // chirp + capture. The ping feed ignores frozen state: the
             // frozen strip path runs the hardware slot too, and a
-            // stopped frozen track otherwise has no input at all.
+            // stopped frozen track otherwise has no input at all. A stereo
+            // track's silent R makes ChannelStrip enter the stereo path, so
+            // the donor plugin's stereo output is preserved end-to-end.
             monoIn = silentInputScratch.data();
+            monoInR = stereoTrackInput || isFrozen ? silentInputScratch.data() : nullptr;
         }
-
+        strips[(size_t) t]->setTapeReturn (tape);
         // The strip had nothing to play while stopped. Its fade-in is for a
         // start in the middle of a region; one that begins here or later, or an
         // instrument's first note, keeps its attack.
@@ -7940,19 +8140,24 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         // even though the strip's DSP is still running on deviceInput (so a
         // PRINT-mode recorder can capture post-effects audio).
         const float* meterSrc = nullptr;
+        const float* meterTape = nullptr;
         if (armed && deviceInput != nullptr)
             meterSrc = deviceInput;
-        else if ((isPlaying || isRecording) && ! armed)
+        else if (isRolling && ! armed)
+        {
             meterSrc = monoIn;
+            meterTape = tape.left;
+        }
         else if (monitorEnabled && deviceInput != nullptr)
             meterSrc = deviceInput;
 
         float inputPeak = 0.0f;
-        if (meterSrc != nullptr && numSamples > 0)
-        {
-            const auto rng = findSignedMinMax (meterSrc, numSamples);
-            inputPeak = std::max (std::abs (rng.min), std::abs (rng.max));
-        }
+        for (const auto* metered : { meterSrc, meterTape })
+            if (metered != nullptr && numSamples > 0)
+            {
+                const auto rng = findSignedMinMax (metered, numSamples);
+                inputPeak = std::max ({ inputPeak, std::abs (rng.min), std::abs (rng.max) });
+            }
         const float inputDb = (inputPeak > 1e-5f)
                               ? dusk::audio::gainToDecibels (inputPeak, -100.0f)
                               : -100.0f;
@@ -7963,17 +8168,12 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         // stereo recording. Mono / Midi tracks get -100 so the UI can fall
         // back to a single LED bar without gating on mode.
         float inputRDb = -100.0f;
-        const int rIdx = session.resolveInputRForTrack (t);
-        if (rIdx >= 0 && rIdx < numInputChannels)
+        if (deviceInputR != nullptr && (armed || monitorEnabled) && numSamples > 0)
         {
-            const float* deviceInputR = inputChannelData[(size_t) rIdx];
-            if (deviceInputR != nullptr && (armed || monitorEnabled) && numSamples > 0)
-            {
-                const auto rng = findSignedMinMax (deviceInputR, numSamples);
-                const float peak = std::max (std::abs (rng.min), std::abs (rng.max));
-                if (peak > 1e-5f)
-                    inputRDb = dusk::audio::gainToDecibels (peak, -100.0f);
-            }
+            const auto rng = findSignedMinMax (deviceInputR, numSamples);
+            const float peak = std::max (std::abs (rng.min), std::abs (rng.max));
+            if (peak > 1e-5f)
+                inputRDb = dusk::audio::gainToDecibels (peak, -100.0f);
         }
         session.track (t).meterInputRDb.store (inputRDb, std::memory_order_relaxed);
 
@@ -8015,16 +8215,20 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         // takes live input except in an offline render, which must stay
         // deterministic. Recording auditions live MIDI as well as any merged
         // timeline. Outside recording, timeline playback needs IN for live
-        // input. A record-armed track also auditions the on-screen keyboard,
-        // so it plays from the keyboard however the instrument was loaded,
-        // unless its input already is the keyboard and events would double.
+        // input, and so does a recording around which the track plays its own
+        // notes: its strip passes for them. The output port is no part of the
+        // strip and takes the input being recorded either way. A record-armed
+        // track also auditions the on-screen keyboard, so it plays from the
+        // keyboard however the instrument was loaded, unless its input already
+        // is the keyboard and events would double.
         // While the piano roll's keyboard is all that opens the strip, no live
         // input is taken, so IN off keeps it silent; the route that narrows
         // resets what the track held ahead of the keyboard's note.
         const bool capturesLiveMidi = isRecording && armed && midiTrack && ! offlineRender;
         const bool openedByAudition = auditionHeard && ! monitorEnabled && ! willReadFromDisk;
         const bool pullsLiveMidi = midiTrack && ! offlineRender && ! openedByAudition
-                                && (capturesLiveMidi || monitorEnabled || ! (willReadFromDisk && ! isFrozen));
+                                && (monitorEnabled
+                                    || (! playsOwnMidi && (capturesLiveMidi || ! willReadFromDisk || isFrozen)));
         midi::LiveMidiRoute inputRoute;
         if (pullsLiveMidi || capturesLiveMidi)
         {
@@ -8039,9 +8243,14 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                 inputRoute.keyboard = keyboard;
             inputRoute.channel = session.track (t).midiChannel.load (std::memory_order_relaxed);
         }
-        const auto liveRoute = pullsLiveMidi ? inputRoute : midi::LiveMidiRoute {};
-        const bool liveRouteNarrowed = midi::liveRouteNarrows (lastLiveMidiRoute[(size_t) t], liveRoute);
-        lastLiveMidiRoute[(size_t) t] = liveRoute;
+        const bool portTakesLive = pullsLiveMidi || (capturesLiveMidi && playsOwnMidi);
+        const LiveMidiRoutes liveRoutes { pullsLiveMidi ? inputRoute : midi::LiveMidiRoute {},
+                                          portTakesLive ? inputRoute : midi::LiveMidiRoute {} };
+        const auto routesWere = std::exchange (lastLiveMidiRoute[(size_t) t], liveRoutes);
+        const bool liveRouteNarrowed = midi::liveRouteNarrows (routesWere.port, liveRoutes.port);
+        const bool liveLeavesInstrument = ! liveRouteNarrowed
+            && midi::liveRouteNarrows (routesWere.instrument, liveRoutes.instrument);
+        auto& liveHeld = liveMidiHeld[(size_t) t];
 
         // A MIDI track reports 0 to PDC (recomputePdc), so its instrument's
         // latency comes out of the timeline window instead: the window runs
@@ -8058,7 +8267,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         // ones a rise passes over at the top of the block, and held voices are
         // left alone. Only a rise past kMaxMidiLatencyBridge is a locate,
         // released and chased the way a playhead jump is.
-        const bool schedulesTimelineMidi = midiTrack && willReadFromDisk && ! isFrozen;
+        const bool schedulesTimelineMidi = midiTrack && ! isFrozen && (willReadFromDisk || playsOwnMidi);
         const int scheduledAhead = midiScheduledAhead[(size_t) t];
         int instrumentLatency = 0;
         int midiWindowAhead = 0;
@@ -8080,6 +8289,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         else
         {
             midiScheduledAhead[(size_t) t] = -1;
+            midiTimelineSilenced[(size_t) t] = false;
         }
         const bool insertFedAgain = midiTrack && ! isFrozen
                                  && strips[(size_t) t]->owesMidiReset();
@@ -8193,6 +8403,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             for (std::size_t channel = 0; channel < liftedPedals.size(); ++channel)
                 liftPedals (sampleOffset, channel, (std::uint16_t) (1u << midischedule::HeldControls::Pedal64));
             timelineSounding.clear();
+            liveHeld = {};
             return true;
         };
         auto addNoteOffsAt = [&] (midischedule::NoteCount& notes, int sampleOffset) noexcept
@@ -8289,22 +8500,31 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                                : emitTimelineRelease (0)))
             midiEventsDropped = true;
 
-        // The track stopped playing its timeline while the transport rolls
-        // (Record pressed with it armed): nothing will end the notes the
-        // timeline left sounding, or let its pedal up, but these. Nothing of
-        // the timeline holds anything there any more.
+        // The timeline stops playing at sampleOffset while the transport rolls
+        // on: nothing will end the notes it left sounding, or let its pedal up,
+        // but these.
+        auto endTimelineAt = [&] (int sampleOffset) noexcept
+        {
+            midiTimelineHeldScratch.clear();
+            bool ended = readTimelineHeld();
+            if (ended)
+            {
+                noteLiftedPedals (sampleOffset);
+                ended = midischedule::releaseBeyond (heldNotes, midiTimelineHeldScratch,
+                            [&] (std::uint8_t status, std::uint8_t data1, std::uint8_t data2, int) noexcept
+                            {
+                                return addGeneratedMidi (status, data1, data2, sampleOffset);
+                            }) == midischedule::Outcome::complete
+                    && returnControls (heldControls, sampleOffset);
+            }
+            if (! ended) midiEventsDropped = true;
+        };
+        // Record pressed with the track armed: nothing of its timeline plays any
+        // more.
         if (midiTrack && ! schedulesTimelineMidi
             && (timelineSounding.total > 0 || controlsBeforeBlock.count() > 0))
         {
-            midiTimelineHeldScratch.clear();
-            const bool released = readTimelineHeld()
-                && midischedule::releaseBeyond (heldNotes, midiTimelineHeldScratch,
-                       [&] (std::uint8_t status, std::uint8_t data1, std::uint8_t data2, int sampleOffset) noexcept
-                       {
-                           return addGeneratedMidi (status, data1, data2, sampleOffset);
-                       }) == midischedule::Outcome::complete
-                && returnControls (heldControls, 0);
-            if (! released) midiEventsDropped = true;
+            endTimelineAt (0);
             timelineSounding.clear();
         }
 
@@ -8323,11 +8543,15 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                     const int ch = (status & 0xF0) != 0xF0 ? (int) (status & 0x0F) + 1 : 0;
                     if (ch != chFilter) continue;
                 }
-                if (! capture && ! midiEventsDropped
-                    && ! perTrackMidi[(size_t) t].addEvent (v.getRawData(),
-                                                            v.getRawDataSize(),
-                                                            meta.samplePosition))
-                    midiEventsDropped = true;
+                if (! capture && ! midiEventsDropped)
+                {
+                    if (perTrackMidi[(size_t) t].addEvent (v.getRawData(), v.getRawDataSize(),
+                                                           meta.samplePosition))
+                        midischedule::hearTimeline (liveHeld.notes, liveHeld.controls,
+                                                    v.getRawData(), v.getRawDataSize());
+                    else
+                        midiEventsDropped = true;
+                }
                 if (capture && ! liveRecordOverflow
                     && ! liveRecordMidiScratch.addEvent (v.getRawData(),
                                                          v.getRawDataSize(),
@@ -8494,6 +8718,87 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             if (refreshDeferredPedals && windowLength <= 0)
                 deferredPedals = carriedPedals;
 
+            const auto playSpan = [&] (const LoopTimelineSpan& span, bool chase) noexcept
+            {
+                // What the span cannot carry, or the scan budget leaves
+                // unread, may hold a note-off: the block gives way to the
+                // reset below either way.
+                if (generatedMidiBudget.discretionaryBytesAvailable() < kGeneratedEventBytes
+                    || midiScheduleScansRemaining <= 0)
+                {
+                    midiEventsDropped = true;
+                    return;
+                }
+
+                // The timeline changed since the last block: the notes it
+                // started that it no longer ends end here. After a reset
+                // at the head there are none left to end. A pedal the
+                // edited timeline still holds there keeps them ringing, as
+                // it would have; the controllers chase to what it holds,
+                // and those it no longer sets go back to their defaults
+                // after the note-offs, which a pedal-up behind them still
+                // lets go.
+                bool restoreControls = false;
+                int strandedAt = 0;
+                midischedule::HeldControls chasedLanes;
+                if (span.bufferOffset == 0 && strandedCheckDue)
+                {
+                    strandedCheckDue = false;
+                    strandedAt = bufferOffsetOf (span.bufferOffset);
+                    bool releasedAny = false;
+                    const auto released = midischedule::releaseStranded (
+                        midiTimeline, useMap ? tm : nullptr, sr, bpm,
+                        span.timelineStart, midiScheduleScansRemaining, timelineSounding,
+                        midiTimelineHeldScratch,
+                        [&] (std::uint8_t status, std::uint8_t data1, std::uint8_t data2,
+                             std::int64_t) noexcept
+                        {
+                            releasedAny = true;
+                            return addGeneratedMidi (status, data1, data2, strandedAt);
+                        }, &pending);
+                    // An edit can take a pedal away without ending a
+                    // note. A merge recording looks here every block,
+                    // and moves the controllers only when the timeline
+                    // changed or a note ended.
+                    const bool edited = releasedAny || timelineStamp != midiTimelineSeen[(size_t) t];
+                    if (released != midischedule::Outcome::complete
+                        || (edited && ! readTimelineHeld()))
+                    {
+                        midiEventsDropped = true;
+                        return;
+                    }
+                    restoreControls = edited && (heldControls.count() > 0 || refreshDeferredPedals);
+                }
+
+                const auto outcome = midischedule::scheduleSpan (
+                    midiTimeline, useMap ? tm : nullptr, sr, bpm,
+                    { span.timelineStart, span.timelineStart + span.length, chase || restoreControls,
+                      span.timelineStart - windowToBuffer - span.bufferOffset, ! chase && restoreControls },
+                    midiScheduleScansRemaining, midiControllerChase,
+                    [&] (std::uint8_t status, std::uint8_t data1, std::uint8_t data2,
+                         std::int64_t sampleInSpan) noexcept
+                    {
+                        if (restoreControls && sampleInSpan == 0)
+                        {
+                            const std::array<std::uint8_t, 3> message { status, data1, data2 };
+                            chasedLanes.touch (message.data(), (status & 0xF0) == 0xD0 ? 2 : 3);
+                        }
+                        const int at = bufferOffsetOf (span.bufferOffset + (int) sampleInSpan);
+                        return addTimelineMidi (status, data1, data2, at);
+                    }, &pending);
+                if (outcome == midischedule::Outcome::complete && restoreControls
+                    && ! returnControls (heldControls.without (chasedLanes), strandedAt))
+                    midiEventsDropped = true;
+                if (outcome == midischedule::Outcome::scanBudgetSpent)
+                    midiEventsDropped = true;
+            };
+
+            // What the recording captures replaces the track's own notes, so the
+            // timeline ends where that starts and is chased back in where it
+            // stops, wherever the window has got to.
+            const auto silentFrom = playsOwnMidi ? midiCaptureStart : 0;
+            const auto silentTo   = playsOwnMidi ? midiCaptureEnd : 0;
+            auto& silenced = midiTimelineSilenced[(size_t) t];
             forEachLoopTimelineSpan (
                 windowStart, windowLength, midiLoopActive, loopReadStart, loopReadEnd,
                 [&] (const LoopTimelineSpan& span) noexcept
@@ -8516,82 +8821,22 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                         return;
                     }
 
-                    // What the span cannot carry, or the scan budget leaves
-                    // unread, may hold a note-off: the block gives way to the
-                    // reset below either way.
-                    if (generatedMidiBudget.discretionaryBytesAvailable() < kGeneratedEventBytes
-                        || midiScheduleScansRemaining <= 0)
+                    forEachPartAround (span, silentFrom, silentTo,
+                                       [&] (const LoopTimelineSpan& part, bool silent) noexcept
                     {
-                        midiEventsDropped = true;
-                        return;
-                    }
-
-                    // A first scheduling window can start inside held notes,
-                    // even when no previous callback established a discontinuity.
-                    const bool chase = midiTrack && (seam
-                                    || (span.bufferOffset == 0 && (perTrackFlush || scheduledAhead < 0)));
-
-                    // The timeline changed since the last block: the notes it
-                    // started that it no longer ends end here. After a reset
-                    // at the head there are none left to end. A pedal the
-                    // edited timeline still holds there keeps them ringing, as
-                    // it would have; the controllers chase to what it holds,
-                    // and those it no longer sets go back to their defaults
-                    // after the note-offs, which a pedal-up behind them still
-                    // lets go.
-                    bool restoreControls = false;
-                    int strandedAt = 0;
-                    midischedule::HeldControls chasedLanes;
-                    if (span.bufferOffset == 0 && strandedCheckDue)
-                    {
-                        strandedCheckDue = false;
-                        strandedAt = bufferOffsetOf (span.bufferOffset);
-                        bool releasedAny = false;
-                        const auto released = midischedule::releaseStranded (
-                            midiTimeline, useMap ? tm : nullptr, sr, bpm,
-                            span.timelineStart, midiScheduleScansRemaining, timelineSounding,
-                            midiTimelineHeldScratch,
-                            [&] (std::uint8_t status, std::uint8_t data1, std::uint8_t data2,
-                                 std::int64_t) noexcept
-                            {
-                                releasedAny = true;
-                                return addGeneratedMidi (status, data1, data2, strandedAt);
-                            }, &pending);
-                        // An edit can take a pedal away without ending a
-                        // note. A merge recording looks here every block,
-                        // and moves the controllers only when the timeline
-                        // changed or a note ended.
-                        const bool edited = releasedAny || timelineStamp != midiTimelineSeen[(size_t) t];
-                        if (released != midischedule::Outcome::complete
-                            || (edited && ! readTimelineHeld()))
+                        const bool wasSilent = std::exchange (silenced, silent);
+                        if (silent)
                         {
-                            midiEventsDropped = true;
+                            if (! wasSilent) endTimelineAt (bufferOffsetOf (part.bufferOffset));
+                            if (part.bufferOffset == 0) strandedCheckDue = false;
                             return;
                         }
-                        restoreControls = edited && (heldControls.count() > 0 || refreshDeferredPedals);
-                    }
-
-                    const auto outcome = midischedule::scheduleSpan (
-                        midiTimeline, useMap ? tm : nullptr, sr, bpm,
-                        { span.timelineStart, span.timelineStart + span.length, chase || restoreControls,
-                          span.timelineStart - windowToBuffer - span.bufferOffset, ! chase && restoreControls },
-                        midiScheduleScansRemaining, midiControllerChase,
-                        [&] (std::uint8_t status, std::uint8_t data1, std::uint8_t data2,
-                             std::int64_t sampleInSpan) noexcept
-                        {
-                            if (restoreControls && sampleInSpan == 0)
-                            {
-                                const std::array<std::uint8_t, 3> message { status, data1, data2 };
-                                chasedLanes.touch (message.data(), (status & 0xF0) == 0xD0 ? 2 : 3);
-                            }
-                            const int at = bufferOffsetOf (span.bufferOffset + (int) sampleInSpan);
-                            return addTimelineMidi (status, data1, data2, at);
-                        }, &pending);
-                    if (outcome == midischedule::Outcome::complete && restoreControls
-                        && ! returnControls (heldControls.without (chasedLanes), strandedAt))
-                        midiEventsDropped = true;
-                    if (outcome == midischedule::Outcome::scanBudgetSpent)
-                        midiEventsDropped = true;
+                        // A first scheduling window can start inside held notes,
+                        // even when no previous callback established a discontinuity.
+                        const bool head = part.bufferOffset == 0 && (perTrackFlush || scheduledAhead < 0);
+                        playSpan (part, midiTrack && ((seam && part.bufferOffset == span.bufferOffset)
+                                                      || head || wasSilent));
+                    });
                 });
             if (! strandedCheckDue)
                 midiTimelineSeen[(size_t) t] = timelineStamp;
@@ -8640,6 +8885,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             jassert (reset);
             (void) reset;
             timelineSounding.clear();
+            liveHeld = {};
             if (midiTrack)
             {
                 timelineControls = controlsBeforeBlock;
@@ -8648,7 +8894,11 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             }
             midiChaseAfterDrop[(size_t) t] = true;
         }
-        if (midiTrack && ! perTrackMidi[(size_t) t].isEmpty())
+        // Live notes the recorder takes and the instrument does not, its strip
+        // passing for the track's own notes with IN off. The lamp and the output
+        // port still get them.
+        const bool sendsPastInstrument = playsOwnMidi && ! pullsLiveMidi && ! liveRecordMidiScratch.isEmpty();
+        if (midiTrack && (sendsPastInstrument || ! perTrackMidi[(size_t) t].isEmpty()))
             session.track (t).midiActivity.store (true, std::memory_order_relaxed);
 
         // External MIDI output. When this MIDI track has a hardware port
@@ -8657,7 +8907,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         // loaded instrument plugin (if any) does. Handed to the pump thread
         // via the out-bank's lock-free RT queue, which validates the port
         // under its mutex. Empty buffer skipped to avoid pointless slot use.
-        if (! offlineRender && midiTrack && ! perTrackMidi[(size_t) t].isEmpty())
+        if (! offlineRender && midiTrack && (sendsPastInstrument || ! perTrackMidi[(size_t) t].isEmpty()))
         {
             const int outIdx = session.track (t).midiOutputIndex.load (
                                   std::memory_order_relaxed);
@@ -8668,8 +8918,15 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                 // nothing, since a partial copy on cap overflow could split
                 // paired events (note on/off); empty means the block was
                 // dropped and there is nothing to send.
-                midi::copyMidiSorted (perTrackMidi[(size_t) t], midiOutTrackScratch,
-                                      midiOutSortScratch);
+                const auto* outgoing = &perTrackMidi[(size_t) t];
+                if (sendsPastInstrument)
+                {
+                    dusk::copyEventsWhole (*outgoing, midiOutMergeScratch);
+                    for (const auto meta : liveRecordMidiScratch)
+                        midiOutMergeScratch.addEvent (meta.data, meta.numBytes, meta.samplePosition);
+                    outgoing = &midiOutMergeScratch;
+                }
+                midi::copyMidiSorted (*outgoing, midiOutTrackScratch, midiOutSortScratch);
                 if (! midiOutTrackScratch.isEmpty())
                     midiOut.queueRt (outIdx, t, midiOutTrackScratch,
                                      currentSampleRate.load (std::memory_order_relaxed),
@@ -8677,48 +8934,26 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
             }
         }
 
-        // Tell the strip whether the recorder is going to ask for the
-        // post-effects buffer this block - if so, the strip MUST run its
-        // DSP even when it's not passing to master. Otherwise we let it
-        // skip the heavy pass to save CPU on silent tracks. The recorder
-        // reads PRINT once, when the take starts, so the take never switches
-        // between its input and the strip's delayed output.
-        auto& print = printCaptures[(size_t) t];
-        if (isRecording && armed && deviceInput != nullptr && ! print.latched)
+        // Behind the port's copy, which goes on taking the input: what live
+        // input holds on the instrument ends there, but for what the timeline
+        // holds too.
+        if (midiTrack && liveLeavesInstrument)
         {
-            print.latched = true;
-            print.print = (printCaptureTrackMask & trackBit) != 0;
-            print.from = captureClock;
-            anyPrintCapture = anyPrintCapture || print.print;
-        }
-        const bool needPrintBuffer = isRecording && armed && deviceInput != nullptr && print.print;
-        strips[(size_t) t]->setNeedsProcessedMono (needPrintBuffer);
-
-        // Stereo input source for stereo tracks. Two paths:
-        //   - Disk playback: PlaybackEngine wrote the R channel into
-        //     playbackScratchR above (when stereoTrackInput is true), so
-        //     point monoInR at that buffer.
-        //   - Live input: source from the user's R input mapping.
-        const float* monoInR = nullptr;
-        if ((stereoTrackInput || isFrozen) && monoIn != nullptr)
-        {
-            if (willReadFromDisk)
+            const auto add = [&] (const std::uint8_t* data, int numBytes) noexcept
             {
-                monoInR = playbackScratchR[(size_t) t].data();
-            }
-            else if (monoIn == silentInputScratch.data())
-            {
-                // Generator-style insert on a stereo track: feed a silent
-                // R buffer so ChannelStrip enters the stereo path and the
-                // donor plugin's stereo output is preserved end-to-end.
-                monoInR = silentInputScratch.data();
-            }
-            else
-            {
-                const int rIdxStrip = session.resolveInputRForTrack (t);
-                if (rIdxStrip >= 0 && rIdxStrip < numInputChannels)
-                    monoInR = inputChannelData[(size_t) rIdxStrip];
-            }
+                return perTrackMidi[(size_t) t].addEvent (data, numBytes, 0);
+            };
+            const auto lanes = liveHeld.controls.without (timelineControls);
+            const bool ended = midischedule::releaseBeyond (liveHeld.notes, timelineSounding,
+                    [&] (std::uint8_t status, std::uint8_t key, std::uint8_t velocity, int) noexcept
+                    {
+                        const std::array<std::uint8_t, 3> message { status, key, velocity };
+                        return add (message.data(), 3);
+                    }) == midischedule::Outcome::complete
+                && lanes.forEachPedalDefault (add)
+                && lanes.forEachOtherDefault (lanes.otherCount(), add) >= 0;
+            if (! ended) midiChaseAfterDrop[(size_t) t] = true;
+            liveHeld = {};
         }
 
         // MIDI tracks have no audio input - their gate is just mute/solo.
@@ -8732,7 +8967,7 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         // therefore false (the plugin path is bypassed); the frozen flag drives
         // the strip. stereoInput true so the R channel is recognised.
         strips[(size_t) t]->latchInsertRequest();
-        trackJobs[(size_t) t] = { monoIn, monoInR, deviceInput,
+        trackJobs[(size_t) t] = { monoIn, monoInR, deviceInput, deviceInputR,
                                   midiTrack && ! isFrozen, stripPasses, armed,
                                   stereoTrackInput || isFrozen, isFrozen,
                                   strips[(size_t) t]->mayRunHardwareInsert() };
@@ -8795,35 +9030,16 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
 
     perfLap (PerfSections::kStrips);
 
-    // The part of this block a linear take keeps - from activeRecordStart
-    // (past count-in and pre-roll) and inside the punch window - shared by
-    // every armed track. Outside samples are discarded, NOT written as zeros,
-    // so the WAV's frame count equals the punch window length. Loop capture
-    // uses the immutable per-pass spans instead.
+    // The part of this block a linear take keeps, shared by every armed track.
+    // Outside samples are discarded, NOT written as zeros, so the WAV's frame
+    // count equals the punch window length. Loop capture uses the immutable
+    // per-pass spans instead.
     int linearCaptureOffset = 0;
     int linearCaptureLength = 0;
     if (recordManagerActive && ! loopRecordingActive)
     {
-        const auto recStart = activeRecordStart.load (std::memory_order_relaxed);
-        std::int64_t effIn  = recStart;
-        std::int64_t effOut = std::numeric_limits<std::int64_t>::max();
-        if (transport.isPunchEnabled())
-        {
-            const auto pIn  = transport.getPunchIn();
-            const auto pOut = transport.getPunchOut();
-            if (pOut > pIn)
-            {
-                effIn  = std::max (effIn, pIn);
-                effOut = pOut;
-            }
-            else
-            {
-                effIn = effOut;
-            }
-        }
-
-        const auto sliceStart = std::max (blockStartSamples, effIn);
-        const auto sliceEnd   = std::min (blockStartSamples + numSamples, effOut);
+        const auto sliceStart = std::max (blockStartSamples, captureStart);
+        const auto sliceEnd   = std::min (blockStartSamples + numSamples, captureEnd);
         if (sliceEnd > sliceStart)
         {
             linearCaptureOffset = (int) (sliceStart - blockStartSamples);
@@ -8904,10 +9120,9 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
         // instead, "printing" the channel-strip processing to the WAV.
         if (isRecording && job.armed && job.deviceInput != nullptr)
         {
-            // Default sources: deviceInput on L; deviceInputR on R for stereo
-            // tracks (resolved earlier as monoInR).
+            // Default sources: the device input, on R for stereo tracks only.
             const float* recL = job.deviceInput;
-            const float* recR = job.stereoInput ? job.monoInR : nullptr;
+            const float* recR = job.stereoInput ? job.deviceInputR : nullptr;
             auto& print = printCaptures[(size_t) t];
             if (print.print)
             {

@@ -98,4 +98,31 @@ void forEachLoopTimelineSpan (std::int64_t blockStart,
         }
     }
 }
+
+// The parts of a span before, inside and after the timeline range [from, to),
+// in order and without the empty ones: fn (part, inside). An empty range has
+// nothing inside it.
+template <typename Callback>
+void forEachPartAround (const LoopTimelineSpan& span, std::int64_t from, std::int64_t to,
+                        Callback&& callback)
+    noexcept (noexcept (std::declval<Callback&>() (std::declval<const LoopTimelineSpan&>(), true)))
+{
+    const auto offsetOf = [&span] (std::int64_t edge) noexcept
+    {
+        if (edge <= span.timelineStart) return 0;
+        const auto distance = static_cast<std::uint64_t> (edge) - static_cast<std::uint64_t> (span.timelineStart);
+        return distance < static_cast<std::uint64_t> (span.length) ? static_cast<int> (distance) : span.length;
+    };
+    const auto part = [&] (int begin, int end, bool inside)
+    {
+        if (end > begin)
+            callback (LoopTimelineSpan { span.timelineStart + begin, span.bufferOffset + begin, end - begin,
+                                         begin == 0 && span.wrappedBefore }, inside);
+    };
+    const int inFrom = to > from ? offsetOf (from) : span.length;
+    const int inTo   = to > from ? offsetOf (to) : span.length;
+    part (0, inFrom, false);
+    part (inFrom, inTo, true);
+    part (inTo, span.length, false);
+}
 } // namespace duskstudio

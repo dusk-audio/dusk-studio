@@ -27,6 +27,8 @@ constexpr int kTrack = 5;
 constexpr std::int64_t kSecond = 48000;
 // RecordManager's click-mask crossfade at a punch edge.
 constexpr std::int64_t kPunchFade = 64;
+// How long the strip and the master go on after a tone stops.
+constexpr std::int64_t kRingOut = kSecond / 10;
 
 void armTrack (ScenarioContext& ctx)
 {
@@ -42,14 +44,6 @@ void armTrack (ScenarioContext& ctx)
     track.inputSource.store (-2, std::memory_order_relaxed);
     track.recordArmed.store (true, std::memory_order_relaxed);
     ctx.session().recomputeRtCounters();
-}
-
-AudioRegion regionAt (std::int64_t start, std::int64_t length)
-{
-    AudioRegion r;
-    r.timelineStart = start;
-    r.lengthInSamples = length;
-    return r;
 }
 
 std::int64_t endOf (const AudioRegion& r) { return r.timelineStart + r.lengthInSamples; }
@@ -379,7 +373,8 @@ ScenarioResult playFadesInOnlyIntoARegion (ScenarioContext& ctx)
 
 // Punch: pre-roll plays from before the punch-in, the take covers exactly the
 // punch range with raised-cosine crossfades against the audio it cuts into,
-// and post-roll rolls past the punch-out, then stops on its own.
+// and post-roll rolls past the punch-out, then stops on its own. The audio the
+// track already holds is heard up to the punch-in and from the punch-out on.
 ScenarioResult punchPreAndPostRoll (ScenarioContext& ctx)
 {
     auto& session = ctx.session();
@@ -401,9 +396,15 @@ ScenarioResult punchPreAndPostRoll (ScenarioContext& ctx)
     session.postRollEnabled.store (true, std::memory_order_relaxed);
     session.postRollSeconds.store (0.5f, std::memory_order_relaxed);
 
+    // The click plays through a pre-roll, and is not what is listened for.
+    ctx.keep (session.metronomeVolDb);
+    session.metronomeVolDb.store (-200.0f, std::memory_order_relaxed);
+
     const std::int64_t punchIn = 2 * kSecond, punchOut = 3 * kSecond;
     auto& regs = session.track (kTrack).regions;
-    regs.push_back (regionAt (kSecond, 3 * kSecond));
+    if (! ctx.expect (placeAudio (ctx, kTrack, tone (3 * kSecond)), "could not write the track's audio"))
+        return ctx.verdict();
+    regs.front().timelineStart = kSecond;
     transport.setPunchRange (punchIn, punchOut);
     transport.setPunchEnabled (true);
     armTrack (ctx);
@@ -434,10 +435,15 @@ ScenarioResult punchPreAndPostRoll (ScenarioContext& ctx)
     ctx.pump (1);
 
     std::int64_t stoppedAt = -1;
+    float heardBefore = 0.0f, heardInside = 0.0f, heardAfter = 0.0f;
     for (int block = 0; block < 10000; ++block)
     {
-        ctx.pump (1);
+        const auto from = transport.getPlayhead();
+        const float heard = ctx.pump (1);
         const auto playhead = transport.getPlayhead();
+        if (playhead <= punchIn) heardBefore = std::max (heardBefore, heard);
+        else if (from >= punchIn + kRingOut && playhead <= punchOut) heardInside = std::max (heardInside, heard);
+        else if (from >= punchOut) heardAfter = std::max (heardAfter, heard);
         if (engine.serviceTransportRequests().stopped)
         {
             stoppedAt = playhead;
@@ -449,6 +455,11 @@ ScenarioResult punchPreAndPostRoll (ScenarioContext& ctx)
     ctx.expect (transport.isStopped(), "post-roll never stopped the transport");
     ctx.expect (stoppedAt >= postRollEnd && stoppedAt < postRollEnd + ScenarioContext::kBlockSize,
                 "post-roll did not stop in the block that passed punch-out plus half a second");
+    ctx.note ("heard before the punch " + std::to_string (heardBefore) + ", inside " + std::to_string (heardInside)
+              + ", after " + std::to_string (heardAfter));
+    ctx.expect (heardBefore > 0.05f && heardAfter > 0.05f,
+                "the audio on the track was not heard on both sides of the punch");
+    ctx.expect (heardInside < 1.0e-4f, "the audio the punch replaces was heard inside it");
 
     const AudioRegion* take = nullptr;
     const AudioRegion* before = nullptr;

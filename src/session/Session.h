@@ -1199,6 +1199,12 @@ struct Track
     // Names the settings on the strip, given the first time a recording needs
     // it. Turning a knob keeps it. Message thread only.
     StripSettingsId stripSettingsId = 0;
+    // The take was recorded with PRINT through the settings on the strip now,
+    // so its audio already holds what the strip would do to it.
+    bool printedThroughStrip (const TakeProvenance& take) const noexcept
+    {
+        return take.printed && take.stripSettings != 0 && take.stripSettings == stripSettingsId;
+    }
     // -2 = follow track index (default); -1 = no input; 0..N = device input.
     std::atomic<int>  inputSource { -2 };
     // R of stereo. -2 = inputSource + 1 (paired adjacent).

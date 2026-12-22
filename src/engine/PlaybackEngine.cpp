@@ -87,9 +87,9 @@ void PlaybackEngine::prepare (int maxBlockSize, double sampleRate)
     fillPool.configure (sampleRate);
     // Pre-allocate the stereo scratch buffer once. Channel 1 is unused for
     // mono regions but allocated so the audio-thread read path never has to
-    // grow on a stereo region.
+    // grow on a stereo region. A fade holds the tape return's pair too.
     if (! readScratch.setSize (2, std::max (1, maxBlockSize))
-        || ! fadeScratch.setSize (2, std::max (1, maxBlockSize)))
+        || ! fadeScratch.setSize (4, std::max (1, maxBlockSize)))
         std::fprintf (stderr,
                       "[Dusk Studio/PlaybackEngine] prepare: could not allocate a "
                       "%d-sample read scratch; region playback stays silent until "
@@ -352,6 +352,8 @@ PlaybackEngine::buildTrackStream (int t, Audition audition, std::int64_t warmAt,
         rs.gainLinear.store (dusk::audio::decibelsToGain (
             std::clamp (region.gainDb, -60.0f, 24.0f), -60.0f));
         rs.muted.store (region.muted);
+        rs.onTape = ! frozen && track.printedThroughStrip (region.provenance);
+        (rs.onTape ? stream->routes.tape : stream->routes.chain) = true;
         stream->regions.push_back (std::move (rs));
     }
 
@@ -649,6 +651,58 @@ void PlaybackEngine::freeSlot (TrackSlot& slot)
     slot.fadePos = -1;
 }
 
+PlaybackEngine::Routes PlaybackEngine::routesOf (const TrackSlot& slot) noexcept
+{
+    Routes routes;
+    const auto add = [&routes] (const PerTrackStream* stream) noexcept
+    {
+        if (stream == nullptr) return;
+        routes.chain = routes.chain || stream->routes.chain;
+        routes.tape  = routes.tape  || stream->routes.tape;
+    };
+    add (slot.current.load (std::memory_order_relaxed));
+    if (slot.fadePos >= 0 && slot.fadePos < kSwapFadeSamples)
+        add (slot.fadingFrom);
+    return routes;
+}
+
+void PlaybackEngine::retireFadedRt (TrackSlot& slot) noexcept
+{
+    if (slot.fadePos < kSwapFadeSamples) return;
+    if (slot.fadingFrom != nullptr)
+        for (auto& retired : slot.retired)
+        {
+            PerTrackStream* empty = nullptr;
+            if (retired.compare_exchange_strong (empty, slot.fadingFrom, std::memory_order_release,
+                                                 std::memory_order_relaxed))
+            {
+                slot.fadingFrom = nullptr;
+                break;
+            }
+        }
+    if (slot.fadingFrom == nullptr) slot.fadePos = -1;
+}
+
+PlaybackEngine::Routes PlaybackEngine::routesRt (int trackIndex, bool heard) noexcept
+{
+    AudioInFlightScope guard (audioInFlight);
+    if (! streamsActive.load (std::memory_order_seq_cst)) return {};
+    auto& slot = slots[(size_t) trackIndex];
+    const auto routes = routesOf (slot);
+    if (pinStreamsForLocateBlock || (heard && (routes.chain || routes.tape))) return routes;
+
+    if (slot.fadePos >= 0) slot.fadePos = kSwapFadeSamples;
+    retireFadedRt (slot);
+    if (slot.fadePos < 0)
+        if (auto* next = slot.incoming.exchange (nullptr, std::memory_order_acq_rel))
+        {
+            slot.fadingFrom = slot.current.exchange (next, std::memory_order_acq_rel);
+            slot.fadePos = kSwapFadeSamples;
+            retireFadedRt (slot);
+        }
+    return routesOf (slot);
+}
+
 bool PlaybackEngine::cutsIntoRegionRt (int trackIndex, std::int64_t position) noexcept
 {
     AudioInFlightScope guard (audioInFlight);
@@ -664,25 +718,31 @@ bool PlaybackEngine::cutsIntoRegionRt (int trackIndex, std::int64_t position) no
     return false;
 }
 
-void PlaybackEngine::readForTrack (int trackIndex,
-                                   std::int64_t playheadSamples,
-                                   float* outL,
-                                   float* outR,
-                                   int numSamples,
-                                   std::int64_t loopStart,
-                                   std::int64_t loopEnd) noexcept
+PlaybackEngine::Routes PlaybackEngine::readForTrack (int trackIndex,
+                                                     std::int64_t playheadSamples,
+                                                     float* outL,
+                                                     float* outR,
+                                                     int numSamples,
+                                                     std::int64_t loopStart,
+                                                     std::int64_t loopEnd,
+                                                     float* tapeL,
+                                                     float* tapeR) noexcept
 {
-    if (outL == nullptr) return;
-    std::memset (outL, 0, sizeof (float) * (size_t) numSamples);
-    if (outR != nullptr)
-        std::memset (outR, 0, sizeof (float) * (size_t) numSamples);
+    if (outL == nullptr) return {};
+    const auto clear = [numSamples] (const Outputs& outputs) noexcept
+    {
+        for (auto* channel : outputs.channels())
+            if (channel != nullptr)
+                std::memset (channel, 0, sizeof (float) * (size_t) numSamples);
+    };
+    clear ({ outL, outR, nullptr, nullptr });
 
     // Bump BEFORE checking streamsActive: stopPlayback clears the flag,
     // then drains this counter, so any read that got past the check is
     // waited on before the readers are destroyed. Reads that bump after
     // the flag cleared bail here and output stays silent.
     AudioInFlightScope guard (audioInFlight);
-    if (! streamsActive.load (std::memory_order_seq_cst)) return;
+    if (! streamsActive.load (std::memory_order_seq_cst)) return {};
 
     auto& slot = slots[(size_t) trackIndex];
     auto* current = slot.current.load (std::memory_order_relaxed);
@@ -709,64 +769,56 @@ void PlaybackEngine::readForTrack (int trackIndex,
             }
         }
 
+    auto routes = routesOf (slot);
+    Outputs out { outL, outR, nullptr, nullptr };
+    if (tapeL == nullptr)
+        routes = { routes.chain || routes.tape, false };
+    else if (routes.tape)
+    {
+        out.tapeLeft = tapeL;
+        out.tapeRight = tapeR;
+        clear ({ nullptr, nullptr, tapeL, tapeR });
+    }
+
     if (current != nullptr)
-        readStream (*current, playheadSamples, outL, outR, numSamples, loopStart, loopEnd);
+        readStream (*current, playheadSamples, out, numSamples, loopStart, loopEnd);
 
     if (slot.fadePos < 0)
-        return;
+        return routes;
 
     if (slot.fadePos < kSwapFadeSamples)
     {
-        float* fadeL = nullptr;
-        float* fadeR = nullptr;
+        Outputs old;
         int oldAvailable = numSamples;
         if (slot.fadingFrom != nullptr && numSamples <= fadeScratch.numSamples())
         {
-            fadeL = fadeScratch.channel (0);
-            fadeR = outR != nullptr ? fadeScratch.channel (1) : nullptr;
-            std::memset (fadeL, 0, sizeof (float) * (size_t) numSamples);
-            if (fadeR != nullptr)
-                std::memset (fadeR, 0, sizeof (float) * (size_t) numSamples);
-            oldAvailable = readStream (*slot.fadingFrom, playheadSamples, fadeL, fadeR, numSamples, loopStart, loopEnd);
+            old = { fadeScratch.channel (0),
+                    out.right     != nullptr ? fadeScratch.channel (1) : nullptr,
+                    out.tapeLeft  != nullptr ? fadeScratch.channel (2) : nullptr,
+                    out.tapeRight != nullptr ? fadeScratch.channel (3) : nullptr };
+            clear (old);
+            oldAvailable = readStream (*slot.fadingFrom, playheadSamples, old, numSamples, loopStart, loopEnd);
         }
+        const auto to = out.channels();
+        const auto from = old.channels();
         const int fading = std::min (numSamples, kSwapFadeSamples - slot.fadePos);
         for (int i = 0; i < fading; ++i)
         {
             // A missing old span cannot contribute to the transition.
             const float in = i >= oldAvailable ? 1.0f
                 : 0.5f - 0.5f * std::cos (kPi * (float) (slot.fadePos + i) / (float) kSwapFadeSamples);
-            const float out = 1.0f - in;
-            outL[i] = outL[i] * in + (fadeL != nullptr ? fadeL[i] * out : 0.0f);
-            if (outR != nullptr)
-                outR[i] = outR[i] * in + (fadeR != nullptr ? fadeR[i] * out : 0.0f);
+            for (size_t c = 0; c < to.size(); ++c)
+                if (to[c] != nullptr)
+                    to[c][i] = to[c][i] * in + (from[c] != nullptr ? from[c][i] * (1.0f - in) : 0.0f);
         }
         slot.fadePos = oldAvailable < fading ? kSwapFadeSamples : slot.fadePos + fading;
     }
 
-    // Faded out: the old streams go back to the message thread to be freed. With
-    // every retired entry still taken they wait here, and so does the next rebuild.
-    if (slot.fadePos >= kSwapFadeSamples)
-    {
-        if (slot.fadingFrom == nullptr)
-        {
-            slot.fadePos = -1;
-            return;
-        }
-        for (auto& retired : slot.retired)
-        {
-            PerTrackStream* empty = nullptr;
-            if (retired.compare_exchange_strong (empty, slot.fadingFrom, std::memory_order_release,
-                                                 std::memory_order_relaxed))
-            {
-                slot.fadingFrom = nullptr;
-                slot.fadePos = -1;
-                return;
-            }
-        }
-    }
+    retireFadedRt (slot);
+    return routes;
 }
 
-int PlaybackEngine::readStream (PerTrackStream& stream, std::int64_t playheadSamples, float* outL, float* outR,
+int PlaybackEngine::readStream (PerTrackStream& stream, std::int64_t playheadSamples, const Outputs& out,
                                  int numSamples, std::int64_t loopStart, std::int64_t loopEnd) noexcept
 {
     const std::int64_t loopLen = loopEnd - loopStart;
@@ -774,7 +826,7 @@ int PlaybackEngine::readStream (PerTrackStream& stream, std::int64_t playheadSam
                               && playheadSamples < loopEnd;
     if (! splitAtLoop)
     {
-        return readSpanForTrack (stream, playheadSamples, outL, outR, 0, numSamples);
+        return readSpanForTrack (stream, playheadSamples, out, 0, numSamples);
     }
 
     // Loop-aware read: fill the block piecewise, wrapping the read position
@@ -792,7 +844,7 @@ int PlaybackEngine::readStream (PerTrackStream& stream, std::int64_t playheadSam
         }
         const int span = (int) std::min ((std::int64_t) (numSamples - done),
                                             loopEnd - pos);
-        const int missing = readSpanForTrack (stream, pos, outL, outR, done, span);
+        const int missing = readSpanForTrack (stream, pos, out, done, span);
         if (missing < done + span) firstMissing = std::min (firstMissing, missing);
         done += span;
         pos  += span;
@@ -803,24 +855,24 @@ int PlaybackEngine::readStream (PerTrackStream& stream, std::int64_t playheadSam
         const int seam = (int) offset;
         // Fade out into the seam, fade in out of it - raised-cosine, zero
         // slope at both ends, same shape as the punch click-mask.
-        for (int i = 1; i <= kLoopSeamFade; ++i)
+        for (auto* channel : out.channels())
         {
-            const int idx = seam - i;
-            if (idx < 0) break;
-            // g rises with distance from the seam: ~0 at the sample next to
-            // the wrap, 1 at the far edge of the fade window - so multiply by
-            // g directly to silence the seam and leave the far edge untouched.
-            const float g = 0.5f - 0.5f * std::cos (kPi * (float) i / (float) kLoopSeamFade);
-            outL[idx] *= g;
-            if (outR != nullptr) outR[idx] *= g;
-        }
-        for (int i = 0; i < kLoopSeamFade; ++i)
-        {
-            const int idx = seam + i;
-            if (idx >= numSamples) break;
-            const float g = 0.5f - 0.5f * std::cos (kPi * (float) i / (float) kLoopSeamFade);
-            outL[idx] *= g;
-            if (outR != nullptr) outR[idx] *= g;
+            if (channel == nullptr) continue;
+            for (int i = 1; i <= kLoopSeamFade; ++i)
+            {
+                const int idx = seam - i;
+                if (idx < 0) break;
+                // g rises with distance from the seam: ~0 at the sample next to
+                // the wrap, 1 at the far edge of the fade window - so multiply by
+                // g directly to silence the seam and leave the far edge untouched.
+                channel[idx] *= 0.5f - 0.5f * std::cos (kPi * (float) i / (float) kLoopSeamFade);
+            }
+            for (int i = 0; i < kLoopSeamFade; ++i)
+            {
+                const int idx = seam + i;
+                if (idx >= numSamples) break;
+                channel[idx] *= 0.5f - 0.5f * std::cos (kPi * (float) i / (float) kLoopSeamFade);
+            }
         }
         if (loopLen >= numSamples - offset) break;
         offset += loopLen;
@@ -830,14 +882,10 @@ int PlaybackEngine::readStream (PerTrackStream& stream, std::int64_t playheadSam
 
 int PlaybackEngine::readSpanForTrack (PerTrackStream& slotRef,
                                        std::int64_t playheadSamples,
-                                       float* outL,
-                                       float* outR,
+                                       const Outputs& out,
                                        int outBase,
                                        int numSamples) noexcept
 {
-    outL += outBase;
-    if (outR != nullptr) outR += outBase;
-
     const std::int64_t blockEnd = playheadSamples + numSamples;
     int firstMissing = outBase + numSamples;
 
@@ -918,8 +966,8 @@ int PlaybackEngine::readSpanForTrack (PerTrackStream& slotRef,
         // SUM (instead of REPLACE) into the output buffer(s) under the
         // region's envelope, the one the join render bakes. Summing lets two
         // regions overlap during a crossfade window. Mono regions duplicate
-        // the L channel into outR (when outR is non-null) so the strip's
-        // stereo path sees a center-panned signal.
+        // the L channel into the right output (when there is one) so the
+        // strip's stereo path sees a center-panned signal.
         const auto envelope = regionEnvelope (r.fadeInSamples, r.fadeInShape,
                                               r.fadeOutSamples, r.fadeOutShape,
                                               r.overlapPrevLen, r.overlapNextLen);
@@ -928,8 +976,10 @@ int PlaybackEngine::readSpanForTrack (PerTrackStream& slotRef,
         const float regionGain = r.gainLinear.load();
         const std::int64_t sinceStart = firstWithin - r.timelineStart;
         const std::int64_t untilEnd   = regionEnd - firstWithin;
-        float* dstL = outL + outOffset;
-        float* dstR = outR != nullptr ? outR + outOffset : nullptr;
+        const bool onTape = r.onTape && out.tapeLeft != nullptr;
+        float* right = onTape ? out.tapeRight : out.right;
+        float* dstL = (onTape ? out.tapeLeft : out.left) + outBase + outOffset;
+        float* dstR = right != nullptr ? right + outBase + outOffset : nullptr;
         const auto faded = [&] (int from, int to) noexcept
         {
             for (int i = from; i < to; ++i)

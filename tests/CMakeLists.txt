@@ -128,6 +128,8 @@ add_executable(dusk-studio-tests
     channel_strip_hardware_insert_lanes.cpp
     channel_strip_idle_gains.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/ChannelStrip.cpp
+    tape_return.cpp
+    ${CMAKE_SOURCE_DIR}/src/dsp/TapeReturn.cpp
     comp_stage_align.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/CompStageAlign.cpp
     insert_mode_defaults.cpp
@@ -223,6 +225,7 @@ add_executable(dusk-studio-tests
     dsp_readout_severity.cpp
     loop_timeline.cpp
     capture_schedule.cpp
+    own_take_window.cpp
     generated_midi_budget.cpp
     midi_bindings_preset.cpp
     midi_button_edges.cpp
@@ -300,6 +303,7 @@ add_executable(dusk-studio-tests
     playback_read_capture.cpp
     playback_take_audition.cpp
     playback_live_swap.cpp
+    playback_tape_routes.cpp
     playback_rolling_seek_threads.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/PlaybackEngine.cpp
     mastering_player_resample.cpp
@@ -1302,6 +1306,7 @@ if(DUSK_PLUGINS_PATH)
         tape_core_regression.cpp
         bus_strip.cpp
         channel_strip_signal_order.cpp
+        channel_strip_tape_return.cpp
         mastering_chain.cpp
         mastering_digital_eq.cpp
         # The mastering stage's native panels draw the chain through the widget kit, so

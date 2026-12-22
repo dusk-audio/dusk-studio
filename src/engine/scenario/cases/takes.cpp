@@ -1847,14 +1847,15 @@ ScenarioResult seamMoveWhileRollingSwapsOnce (ScenarioContext& ctx)
     return ctx.verdict();
 }
 
-// While recording, an edit on the track the take captures leaves its streams alone,
-// since the track plays its input rather than its regions, and one on any other
-// track is heard at once. Which tracks those are is fixed when the take starts:
-// disarming the captured track does not end its capture, and arming another does
-// not start one.
-ScenarioResult editsWhileRecordingLeaveTheCapturedTrack (ScenarioContext& ctx)
+// An edit made while recording is heard on the track being recorded too, where
+// it plays its own take: at once before the punch-in, and at the punch-out for
+// one made while the recording had taken the take's place. Disarming the track
+// changes nothing of that, since what a take captures is fixed when it starts.
+ScenarioResult editsWhileRecordingAreHeard (ScenarioContext& ctx)
 {
     static constexpr int kOther = kTrack + 1;
+    static constexpr std::int64_t kPunchIn = 40 * ScenarioContext::kBlockSize;
+    static constexpr std::int64_t kPunchOut = 80 * ScenarioContext::kBlockSize;
     auto& session = ctx.session();
     auto& engine = ctx.engine();
     auto& transport = engine.getTransport();
@@ -1878,42 +1879,57 @@ ScenarioResult editsWhileRecordingLeaveTheCapturedTrack (ScenarioContext& ctx)
     other.inputMonitor.store (false);
     promoteTakeRange (session, captured, *capturedQuiet, 0, 96000);
     promoteTakeRange (session, other, *otherQuiet, 0, 96000);
+    for (auto* roll : { &session.countInEnabled, &session.preRollEnabled, &session.postRollEnabled })
+    {
+        ctx.keep (*roll);
+        roll->store (false);
+    }
+    // The click sounds up to the punch-in whether it is on or not.
+    ctx.keep (session.metronomeVolDb);
+    session.metronomeVolDb.store (-200.0f);
+    ctx.cleanup ([&transport] { transport.setPunchEnabled (false); });
+    transport.setPunchRange (kPunchIn, kPunchOut);
+    transport.setPunchEnabled (true);
     transport.setPlayhead (0);
     engine.record();
     if (! ctx.expect (transport.isRecording(), "Record did not start with the track armed")) return ctx.verdict();
 
-    const float before = ctx.pump (8);
-    if (! ctx.expect (before > 1.0e-3f, "the other track is not heard while recording")) return ctx.verdict();
-
-    const auto counts = [&playback] { return std::make_pair (playback.rebuildCount(), playback.swapCount()); };
+    const auto playsOver = [&ctx, &transport] (const char* what, std::int64_t until, float tracks, float level)
+    {
+        ctx.pump (8);
+        const float peak = ctx.pump (8);
+        if (ctx.expect (transport.getPlayhead() < until, std::string (what) + ": measured past its stretch"))
+            ctx.expect (std::abs (peak - tracks * level) < 0.02f * level,
+                        std::string (what) + ": the mix peaks at " + std::to_string (peak) + ", not "
+                            + std::to_string (tracks * level));
+    };
     const auto switchTo = [&] (int t, TakeId id)
     {
+        const auto swaps = playback.swapCount();
         undo.beginNewTransaction ("Switch take");
-        const bool done = undo.perform (new PromoteTakeRangeAction (session, engine, t, id, 0, 96000));
+        ctx.expect (undo.perform (new PromoteTakeRangeAction (session, engine, t, id, 0, 96000)),
+                    "switching track " + std::to_string (t + 1) + "'s take was refused");
         handOver (ctx);
         ctx.pump (4);
         handOver (ctx);
-        return done;
+        ctx.expect (playback.swapCount() == swaps + 1 && ! playback.hasPendingWork(),
+                    "the audio thread did not take track " + std::to_string (t + 1) + "'s edit");
     };
 
-    auto was = counts();
-    ctx.expect (switchTo (kTrack, capturedLoud->id), "switching the recording track's take was refused");
-    ctx.expect (counts() == was, "an edit on the track being recorded rebuilt its streams");
-
+    // One quiet take's share of the mix; the loud ones play four of it.
+    const float quiet = ctx.pump (8) * 0.5f;
+    if (! ctx.expect (quiet > 1.0e-3f, "the takes are not heard while recording")) return ctx.verdict();
+    switchTo (kTrack, capturedLoud->id);
     session.setTrackArmed (kTrack, false);
-    was = counts();
-    ctx.expect (switchTo (kTrack, capturedQuiet->id), "switching the disarmed track's take was refused");
-    ctx.expect (counts() == was && ! playback.hasPendingWork(),
-                "disarming the track mid-take let an edit on it rebuild streams it does not play until Stop");
+    playsOver ("an edit before the punch-in", kPunchIn, 5.0f, quiet);
 
-    session.setTrackArmed (kOther, true);
-    if (! ctx.expect (other.recordArmed.load(), "the other track did not arm")) return ctx.verdict();
-    was = counts();
-    ctx.expect (switchTo (kOther, otherLoud->id), "switching the other track's take was refused");
-    const float after = ctx.pump (4);
-    ctx.expect (counts().second == was.second + 1 && after > before * 3.5f && after < before * 4.5f,
-                "arming a track the take does not capture kept an edit on it from being heard ("
-                    + std::to_string (before) + " to " + std::to_string (after) + ")");
+    while (transport.getPlayhead() < kPunchIn + 2 * ScenarioContext::kBlockSize) ctx.pump (1);
+    switchTo (kTrack, capturedQuiet->id);
+    playsOver ("inside the punch", kPunchOut, 1.0f, quiet);
+    while (transport.getPlayhead() < kPunchOut) ctx.pump (1);
+    playsOver ("an edit made inside the punch", 96000, 2.0f, quiet);
+    switchTo (kOther, otherLoud->id);
+    playsOver ("an edit on another track", 96000, 5.0f, quiet);
     return ctx.verdict();
 }
 
@@ -2241,8 +2257,8 @@ const ScenarioRegistrar rollingSeamRegistrar { Scenario {
     "take.seam_move_while_rolling_swaps_once", { "take", "comp", "playback", "undo" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return run (seamMoveWhileRollingSwapsOnce, ctx); } } };
 const ScenarioRegistrar recordingEditsRegistrar { Scenario {
-    "take.edits_while_recording_leave_the_captured_track", { "take", "comp", "playback", "record" }, Needs::Engine, {},
-    [] (ScenarioContext& ctx) { return run (editsWhileRecordingLeaveTheCapturedTrack, ctx); } } };
+    "take.edits_while_recording_are_heard", { "take", "comp", "playback", "record", "punch" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return run (editsWhileRecordingAreHeard, ctx); } } };
 const ScenarioRegistrar renderAfterEditRegistrar { Scenario {
     "take.render_after_a_rolling_edit", { "take", "comp", "playback", "bounce" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return renderAfterARollingEdit (ctx); }, 120000 } };

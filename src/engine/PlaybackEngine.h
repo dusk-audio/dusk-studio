@@ -112,6 +112,15 @@ public:
     // (split / join / move) fall through to the next preparePlayback.
     void refreshLiveRegionParams();
 
+    // Where a track's regions, sounding now or not, meet its strip: at the top
+    // of its chain, or on its tape return for a take printed through that
+    // chain. A track playing its frozen file has the chain's route only.
+    struct Routes
+    {
+        bool chain = false;
+        bool tape = false;
+    };
+
     // Sums every active region for `trackIndex` at `playheadSamples`
     // into outL (always written) and outR (nullptr for mono). Regions
     // sum additively for punch crossfades.
@@ -122,10 +131,21 @@ public:
     // seam never plays material past the loop point or skips the loop
     // downbeat. A short raised-cosine declick ramp is applied around
     // each in-block seam. Pass -1/-1 for a plain linear read.
-    void readForTrack (int trackIndex, std::int64_t playheadSamples,
-                       float* outL, float* outR, int numSamples,
-                       std::int64_t loopStart = -1,
-                       std::int64_t loopEnd   = -1) noexcept;
+    //
+    // With a tape pair (tapeR nullptr for mono), the regions the strip printed
+    // go there instead of into outL / outR. The pair is written only when the
+    // result says tape.
+    Routes readForTrack (int trackIndex, std::int64_t playheadSamples,
+                         float* outL, float* outR, int numSamples,
+                         std::int64_t loopStart = -1,
+                         std::int64_t loopEnd   = -1,
+                         float* tapeL = nullptr,
+                         float* tapeR = nullptr) noexcept;
+
+    // The routes the track's streams take, for a block that may read none of
+    // them. Where the block plays nothing of the track, unheard or with nothing
+    // to play, a rebuild that waits is taken at once. Audio thread.
+    Routes routesRt (int trackIndex, bool heard) noexcept;
 
     // Whether playback that starts at `position` cuts into one of the track's
     // regions, rather than starting on its first sample or ahead of it. Audio
@@ -185,6 +205,7 @@ private:
         std::int64_t overlapPrevLen  = 0;
         std::int64_t overlapNextLen  = 0;
         int         numChannels     = 1;
+        bool        onTape          = false;
         // refreshLiveRegionParams overwrites these while the audio thread
         // reads them; a block that reads one a block stale is benign.
         LiveField<float> gainLinear { 1.0f };
@@ -212,6 +233,7 @@ private:
         PerTrackStream& operator= (const PerTrackStream&) = delete;
 
         std::vector<RegionStream> regions;  // sorted by timelineStart
+        Routes routes;
         bool loopCacheReady = true;
         std::int64_t loopCacheStart = -1;
         std::int64_t warmStart = 0, warmEnd = 0;
@@ -280,10 +302,28 @@ private:
                        std::int64_t loopStart, std::int64_t loopEnd) const noexcept;
     void resetLocateWait() noexcept;
 
-    // One track's streams summed into outL / outR, loop-aware as readForTrack
+    // Where a read sums: the chain's pair and the tape return's, which is null
+    // when every region goes to the chain's. A null right is a mono read.
+    struct Outputs
+    {
+        float* left = nullptr;
+        float* right = nullptr;
+        float* tapeLeft = nullptr;
+        float* tapeRight = nullptr;
+
+        std::array<float*, 4> channels() const noexcept { return { left, right, tapeLeft, tapeRight }; }
+    };
+
+    static Routes routesOf (const TrackSlot& slot) noexcept;
+    // Hands streams that have faded out back to the message thread to be freed.
+    // With every retired entry still taken they wait here, and so does the next
+    // rebuild.
+    static void retireFadedRt (TrackSlot& slot) noexcept;
+
+    // One track's streams summed into the outputs, loop-aware as readForTrack
     // describes. Returns the first incomplete span's offset, or numSamples.
     // The outputs must be cleared first.
-    int readStream (PerTrackStream& stream, std::int64_t playheadSamples, float* outL, float* outR,
+    int readStream (PerTrackStream& stream, std::int64_t playheadSamples, const Outputs& out,
                      int numSamples, std::int64_t loopStart, std::int64_t loopEnd) noexcept;
 
     // The track whose streams play an auditioned take, which
@@ -294,11 +334,11 @@ private:
     std::atomic<int> auditionedTrack { -1 };
     std::atomic<TakeId> auditionedTake { 0 };
 
-    // One linear (non-wrapping) read span summed into the output at
+    // One linear (non-wrapping) read span summed into the outputs at
     // outOffset. The public readForTrack handles clearing, the in-flight
     // guard and loop splitting, then delegates here per span.
     int readSpanForTrack (PerTrackStream& slot, std::int64_t spanStart,
-                           float* outL, float* outR, int outOffset,
+                           const Outputs& out, int outOffset,
                            int numSamples) noexcept;
 
     // Fill one track's loop-start caches for the given head. Message

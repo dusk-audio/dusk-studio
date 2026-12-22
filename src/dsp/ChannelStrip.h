@@ -38,6 +38,7 @@
 #include "CompStageAlign.h"
 #include "HardwareInsertSlot.h"
 #include "StripGate.h"
+#include "TapeReturn.h"
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
   // The strip runs the donor EQ stages inside its own StereoOversampler.
@@ -45,6 +46,14 @@
   #include "ChannelDigitalEq.h"
   #include <dsp/FourKEQDSP.hpp>
   #include "MultiCompStage.h"
+#endif
+
+// For the strip's helpers that processAndAccumulate calls once a block: code
+// added to its body has slowed the loops of strips that do mix.
+#if defined(_MSC_VER)
+  #define DUSK_STRIP_NOINLINE __declspec(noinline)
+#else
+  #define DUSK_STRIP_NOINLINE __attribute__((noinline))
 #endif
 
 namespace duskstudio
@@ -73,11 +82,15 @@ public:
     // Cross-track Plugin Delay Compensation. The engine's PDC aggregator
     // (AudioEngine::recomputePdc) sets each strip's compensation = the session's
     // deepest track latency minus this track's own, so every track lines up on
-    // every route (master / buses / aux). Message thread only.
+    // every route (master / buses / aux). Message thread only. insertLatency is
+    // the latency of the track's own insert that n was worked out from: audio
+    // on the tape return skips the insert and waits for both.
     static constexpr int kMaxPdcSamples = 16384;   // ~340 ms @ 48k, matches HW insert
-    void setPdcCompensationSamples (int n) noexcept
+    void setPdcCompensationSamples (int n, int insertLatency = 0) noexcept
     {
-        pdcTargetSamples.store (std::clamp (n, 0, kMaxPdcSamples), std::memory_order_relaxed);
+        const int compensation = std::clamp (n, 0, kMaxPdcSamples);
+        pdcTargetSamples.store (compensation, std::memory_order_relaxed);
+        pdcPathTarget.store (compensation + std::clamp (insertLatency, 0, kMaxPdcSamples), std::memory_order_relaxed);
     }
     int getPdcCompensationSamples() const noexcept
     {
@@ -362,6 +375,14 @@ public:
     // strip to skip DSP when also passByGate==false.
     void setNeedsProcessedMono (bool needed) noexcept { needsProcessedMono = needed; }
 
+    // The next block's tape return: audio that goes around the insert, gate,
+    // EQ and compressor, and how much of what they put out is heard beside it.
+    // It runs sample for sample with inL / inR, and it is heard, keys other
+    // compressors and is frozen as the chain's output is; getLastProcessedMono
+    // never holds it. A strip with no input plays none. Engine, audio thread,
+    // before the block, which takes it; without a call the block has none.
+    void setTapeReturn (const TapeReturn::Block& block) noexcept { tapeBlock = block; }
+
     // The next block does not cut into a sound, so the strip starts it at its
     // settings instead of fading it in. Engine, audio thread, before the block.
     void skipFadeIn() noexcept { restedInMix = true; }
@@ -641,6 +662,7 @@ private:
     dusk::audio::IntDelayLine pdcDelayL;
     dusk::audio::IntDelayLine pdcDelayR;
     std::atomic<int> pdcTargetSamples { 0 };
+    std::atomic<int> pdcPathTarget { 0 };   // with the insert's own latency
     int          pdcAppliedSamples = 0;
     std::int64_t  pdcSilentRun = 0;
     void relatchPdcIfDrained (float blockPeakAbs, int numSamples) noexcept;
@@ -662,13 +684,7 @@ private:
     bool silentTailOwed() const noexcept;
     // The running compressor has settings it has not taken in.
     bool compressorSettingsMoved() const noexcept;
-    // Kept out of line, as parkGainSmoothers is.
-#if defined(_MSC_VER)
-    __declspec(noinline)
-#elif defined(__GNUC__)
-    __attribute__((noinline))
-#endif
-    void countCompressorTail (int numSamples) noexcept;
+    DUSK_STRIP_NOINLINE void countCompressorTail (int numSamples) noexcept;
 
     // Rounded group delay for PDC / frozen alignment. Twice this bounds the
     // full FIR support that the silent-source drain must let through.
@@ -744,15 +760,9 @@ private:
     MultiCompStage stereoComp { CompStage::Strip };
     // The compressor stage on L (and R on a stereo block) in place: this
     // block's width's compressor when engaged, the stage's plain delay when
-    // not, nothing while the stage's latency is off. Kept out of line, as
-    // parkGainSmoothers is.
-#if defined(_MSC_VER)
-    __declspec(noinline)
-#elif defined(__GNUC__)
-    __attribute__((noinline))
-#endif
-    void runCompressor (float* L, float* R, int numSamples, bool engaged,
-                        const float* keyL, const float* keyR) noexcept;
+    // not, nothing while the stage's latency is off.
+    DUSK_STRIP_NOINLINE void runCompressor (float* L, float* R, int numSamples, bool engaged,
+                                            const float* keyL, const float* keyR) noexcept;
     // The compressor of the width the strip last ran.
     const MultiCompStage& runningCompressor() const noexcept;
 #endif
@@ -783,21 +793,35 @@ private:
     std::int64_t keyPostSilentRun = 0;
     // The source's key for this block into keyL / keyR (silentKey when it
     // published none); true when it is silent.
-#if defined(_MSC_VER)
-    __declspec(noinline)
-#elif defined(__GNUC__)
-    __attribute__((noinline))
-#endif
-    bool readKey (int numSamples, const float*& keyL, const float*& keyR) const noexcept;
+    DUSK_STRIP_NOINLINE bool readKey (int numSamples, const float*& keyL, const float*& keyR) const noexcept;
     // Publishes the block's key from the compressor's output (R null on a
     // mono block) and runs the key delay on it in place.
-#if defined(_MSC_VER)
-    __declspec(noinline)
-#elif defined(__GNUC__)
-    __attribute__((noinline))
-#endif
-    void publishKey (float* L, float* R, int numSamples) noexcept;
+    DUSK_STRIP_NOINLINE void publishKey (float* L, float* R, int numSamples) noexcept;
     void clearKeyDelay() noexcept;
+    TapeReturn tapeReturn;
+    TapeReturn::Block tapeBlock;
+    // The delays the return plays at: insert, compensation and key together,
+    // and the key delay after them.
+    int tapePathSamples = 0;
+    int tapeKeyPost = 0;
+    // The bus key with the return added; the strip key's goes to keyTapCopy.
+    std::vector<float> busKeyCopyL, busKeyCopyR;
+    // The latency of the insert in that mode, and the compressor stage's
+    // where its fade is heading.
+    int insertLatencySamples (int mode) const noexcept;
+    int compStageLatencySamples() const noexcept;
+    // Something other than the mix reads what the chain makes of the next
+    // block, or a plug-in in it has to run, so the chain runs unheard.
+    // `mode` is the insert mode the block runs at, `req` the one asked for.
+    bool chainWantedUnheard (bool isMidi, int mode, int req) const noexcept;
+    // One block of a chain that is neither heard nor wanted: it does not run.
+    // Its delays, filters and compressor start from rest when it next does; an
+    // insert goes on from where it was, as it does on a strip that was muted.
+    DUSK_STRIP_NOINLINE void restShutChain (int numSamples) noexcept;
+    // Puts the return beside the chain's output: in the keys the block
+    // published and in what the freeze tap and the fader get, srcL / srcR.
+    DUSK_STRIP_NOINLINE void joinTapeReturn (const float*& srcL, const float*& srcR, bool isMidi,
+                                             int numSamples) noexcept;
     // Input-silent samples the strip must still run before its output has
     // settled: the PDC delay, the oversampler's full FIR support and the
     // compressor stage's tail.
@@ -836,14 +860,9 @@ private:
     // Ramps the fader and aux-send gains toward zero across a block the strip
     // does not mix, one skip per smoother, so the next block it mixes fades in
     // from where the ramp got to. The bus gains are its route, which stays put:
-    // the buses' sends are post-fader, so the fader fades them too. Kept out of
-    // line: code added to processAndAccumulate's body has slowed the loops of
-    // strips that do mix.
-#if defined(_MSC_VER)
-    __declspec(noinline)
-#elif defined(__GNUC__)
-    __attribute__((noinline))
-#endif
-    void parkGainSmoothers (int numSamples) noexcept;
+    // the buses' sends are post-fader, so the fader fades them too.
+    DUSK_STRIP_NOINLINE void parkGainSmoothers (int numSamples) noexcept;
 };
 } // namespace duskstudio
+
+#undef DUSK_STRIP_NOINLINE

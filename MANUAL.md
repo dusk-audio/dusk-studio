@@ -1338,9 +1338,15 @@ Click **ARM**. The button lights red. Until at least one track is armed, Record 
 
 Click **IN** to monitor the live input through the channel strip. When the IN light is on, you hear yourself in real time, processed by the channel's EQ and compressor (and any plugin you have loaded on the insert).
 
+**IN** adds your input to what the track plays. On a track that already holds a take you hear the take and yourself together, in playback and before and after a punch. With **IN** off nothing of the input is heard, and the track still plays its take wherever the recording captures nothing.
+
+A MIDI track that holds regions of its own plays them the same way. While it records with **IN** off, its instrument plays those regions alone and does not hear your keys; the recording and the track's **MIDI out** port still get them. Turn **IN** on to hear yourself.
+
 ## Print mode
 
 Click **PRINT** to record through the channel's insert, gate, EQ, and compressor. Leave it off to record dry and adjust these effects after the take. PRINT is off by default.
+
+A printed take already holds what the channel did to it, so it plays past the insert, gate, EQ and compressor, straight to the fader and pan. Nothing is applied twice, in playback, in a bounce or in a freeze. A dry take on the same track goes through all of them as before.
 
 The channel delays what passes through it: by the compressors' 73 samples at 44.1 and 48 kHz and 79 at 96 kHz while any channel compressor is engaged, by the EQ at 2× and 4× **Effect Oversampling**, by an insert plugin's latency and by the track's delay compensation (see *Latency compensation*). A printed take is placed with that delay taken out, so it lands on the timeline where a dry take of the same input lands, to the sample. At 4× the EQ's delay is 26.5 samples, and the take is placed to the nearest sample. A punch window holds what you played inside it, and each loop pass holds what you played in that pass, up to the wrap.
 
@@ -1354,7 +1360,7 @@ When you press Stop, what you played in the last moments is still inside the cha
 
 Toggle **C/I** on the transport bar. The next time you press Record, the metronome will click for one full bar before recording actually starts. The playhead rolls back by one bar so that the first recorded sample lines up with the intended start position.
 
-The count-in always uses the metronome click, even if you have the click disabled for normal playback.
+The count-in always uses the metronome click, even if you have the click disabled for normal playback. A track being recorded plays what it already holds during the count-in, up to the sample the recording starts on.
 
 ## Punch recording
 
@@ -1363,11 +1369,13 @@ To overdub a specific section without erasing material before or after:
 1. Set the **punch in** and **punch out** points. Drag across the timeline ruler and choose **Set punch in / out here**, or right-click the ruler at each point and choose **Set punch in here** and **Set punch out here**. You can also press **Shift+[** and **Shift+]** at the playhead. Every way turns punch on as soon as the in point sits before the out point.
 2. Check that the **Punch** button on the transport bar is lit. **P** or the button turns punch off and on again without moving the brackets.
 3. Right-click the **Punch** button to set the **pre-roll** seconds (how much existing material plays back before the punch-in) and the **post-roll** seconds (how long the transport keeps rolling past the punch-out before auto-stopping). Each has an enable toggle in the same menu, so you can switch a roll off without losing its seconds value. Post-roll defaults to 0 (off).
-4. Press Record. Playback begins at the pre-roll position, or where the playhead already is if that is further back. Recording begins exactly at the punch-in sample and ends exactly at the punch-out sample, on a track with **PRINT** on too. The audio before and after is untouched.
+4. Press Record. Playback begins at the pre-roll position, or where the playhead already is if that is further back. The track plays what it already holds up to the punch-in, and again from the punch-out, so you hear the part you are playing into. Recording begins exactly at the punch-in sample and ends exactly at the punch-out sample, on a track with **PRINT** on too. The audio before and after is untouched.
 
 You can also right-click the ruler to set the punch in and out points separately. Punch arms automatically once the in point is before the out point; equal points leave it off.
 
 When the new take begins, a 64-sample raised-cosine fade-in shapes its edge against the existing material. When the new take ends, a 64-sample fade-out shapes the other edge. The result is a click-free splice.
+
+While you record, the old take fades out over 64 samples from the punch-in and back in over 64 samples from the punch-out. Between them it is silent, and you hear your input alone with **IN** on, or nothing with it off. The old take never gets into the new one: with **PRINT** on it plays past the insert, gate, EQ and compressor, which work on your input alone. On a MIDI track the notes of the old regions end at the punch-in, and a note they still hold at the punch-out sounds again there. An edit you make to the track while it records is heard wherever the old take plays.
 
 ## Loop recording
 
@@ -1379,7 +1387,7 @@ To repeat a section while you experiment:
 
 In loop play, the transport wraps at the loop boundary indefinitely. At each wrap a MIDI track ends only what its regions were playing: their notes stop with note-offs, and a pedal, mod wheel, expression, pitch bend or pressure the regions moved goes back to its default unless the loop start sets it again. Notes the regions hold across the loop start sound again, and a pedal the loop start holds goes back down just after their notes have ended. With **IN** on, keys you hold through the track's input, your own sustain pedal, and the release and reverb tails still ringing carry on across the wrap. An instrument has one key of each pitch and one sustain pedal per channel, so a key a region is playing too, on the same channel, ends with the region's note, and your pedal comes up with the regions' own when they hold one on your channel. A seek or scrub while the transport rolls, and pressing Play with **IN** on, do the same. A wrap, seek or Play that would have to end more than 48 of the regions' notes and pedals at once sends all notes off and all sound off on every channel instead, and that ends what you hold too. Loop recording also wraps and creates a new take on each pass. On an audio track every pass is kept as a take on the track, up to **1,024 passes** in one loop take, and the newest pass is placed on the timeline; pick between the passes in the audio editor's take lanes. With **PRINT** on, a pass holds what you played in it up to the wrap, though the channel delivers the last moments of it after the transport has wrapped. With **MIDI Merge** off, a MIDI track keeps the current pass plus up to **8 previous passes** attached to one range-aligned region, so you can cycle performances after stopping. With **MIDI Merge** on, each pass adds its performance to the region instead. A loop must be at least 128 samples long to record.
 
-With Punch enabled, each pass records only the overlap between the loop and punch ranges. Pressing Record anywhere inside the loop aligns the gesture to that effective capture start before count-in or pre-roll begins, so every pass covers the same timeline range. Punch post-roll auto-stop is suspended during loop recording; press Stop when you are finished.
+With Punch enabled, each pass records only the overlap between the loop and punch ranges, and plays what the track held when you pressed Record over the rest of the loop. Pressing Record anywhere inside the loop aligns the gesture to that effective capture start before count-in or pre-roll begins, so every pass covers the same timeline range. Punch post-roll auto-stop is suspended during loop recording; press Stop when you are finished.
 
 Silent audio passes remain available as takes. Empty MIDI passes are omitted because they contain no note or controller performance to recall.
 

@@ -147,3 +147,150 @@ TEST_CASE ("LoopTimeline does not call back for an empty block",
 
     REQUIRE (callbacks == 0);
 }
+
+namespace
+{
+struct Part
+{
+    LoopTimelineSpan span;
+    bool inside = false;
+};
+
+std::vector<Part> collectParts (const LoopTimelineSpan& span, std::int64_t from, std::int64_t to)
+{
+    std::vector<Part> parts;
+    duskstudio::forEachPartAround (span, from, to, [&parts] (const LoopTimelineSpan& part, bool inside)
+    {
+        parts.push_back ({ part, inside });
+    });
+    return parts;
+}
+
+void requirePart (const Part& part, bool inside, std::int64_t timelineStart, int bufferOffset, int length,
+                  bool wrappedBefore)
+{
+    REQUIRE (part.inside == inside);
+    requireSpan (part.span, timelineStart, bufferOffset, length, wrappedBefore);
+}
+} // namespace
+
+TEST_CASE ("A span is cut into the parts before, inside and after a range", "[loop][timeline]")
+{
+    const LoopTimelineSpan span { 1000, 40, 100, false };
+
+    SECTION ("the range lies within the span")
+    {
+        const auto parts = collectParts (span, 1010, 1070);
+        REQUIRE (parts.size() == 3);
+        requirePart (parts[0], false, 1000, 40, 10, false);
+        requirePart (parts[1], true, 1010, 50, 60, false);
+        requirePart (parts[2], false, 1070, 110, 30, false);
+    }
+    SECTION ("the range starts before the span or with it")
+    {
+        for (const std::int64_t from : { 500, 999, 1000 })
+        {
+            CAPTURE (from);
+            const auto parts = collectParts (span, from, 1001);
+            REQUIRE (parts.size() == 2);
+            requirePart (parts[0], true, 1000, 40, 1, false);
+            requirePart (parts[1], false, 1001, 41, 99, false);
+        }
+    }
+    SECTION ("the range ends after the span or with it")
+    {
+        for (const std::int64_t to : { 1100, 1101, 5000 })
+        {
+            CAPTURE (to);
+            const auto parts = collectParts (span, 1099, to);
+            REQUIRE (parts.size() == 2);
+            requirePart (parts[0], false, 1000, 40, 99, false);
+            requirePart (parts[1], true, 1099, 139, 1, false);
+        }
+    }
+    SECTION ("the range covers the span")
+    {
+        for (const std::int64_t margin : { 0, 1, 700 })
+        {
+            CAPTURE (margin);
+            const auto parts = collectParts (span, 1000 - margin, 1100 + margin);
+            REQUIRE (parts.size() == 1);
+            requirePart (parts[0], true, 1000, 40, 100, false);
+        }
+    }
+    SECTION ("the range misses the span")
+    {
+        for (const std::int64_t from : { 100, 950, 1100, 1101, 9000 })
+        {
+            CAPTURE (from);
+            const auto parts = collectParts (span, from, from + 50);
+            REQUIRE (parts.size() == 1);
+            requirePart (parts[0], false, 1000, 40, 100, false);
+        }
+    }
+}
+
+TEST_CASE ("An empty or reversed range has nothing of a span inside it", "[loop][timeline]")
+{
+    const LoopTimelineSpan span { 1000, 40, 100, true };
+    for (const std::int64_t from : { 900, 1000, 1050, 1100, 1200 })
+        for (const std::int64_t to : { from, from - 1, from - 400 })
+        {
+            CAPTURE (from, to);
+            const auto parts = collectParts (span, from, to);
+            REQUIRE (parts.size() == 1);
+            requirePart (parts[0], false, 1000, 40, 100, true);
+        }
+}
+
+TEST_CASE ("A span is cut around a range that reaches the ends of the timeline", "[loop][timeline]")
+{
+    static constexpr auto kFirst = std::numeric_limits<std::int64_t>::min();
+    static constexpr auto kLast = std::numeric_limits<std::int64_t>::max();
+    const LoopTimelineSpan span { 1000, 0, 100, false };
+
+    const auto open = collectParts (span, 1030, kLast);
+    REQUIRE (open.size() == 2);
+    requirePart (open[0], false, 1000, 0, 30, false);
+    requirePart (open[1], true, 1030, 30, 70, false);
+
+    const auto all = collectParts (span, kFirst, kLast);
+    REQUIRE (all.size() == 1);
+    requirePart (all[0], true, 1000, 0, 100, false);
+
+    const auto none = collectParts (span, kLast, kLast);
+    REQUIRE (none.size() == 1);
+    requirePart (none[0], false, 1000, 0, 100, false);
+
+    const auto lowest = collectParts ({ kFirst, 0, 100, false }, kFirst + 40, kLast);
+    REQUIRE (lowest.size() == 2);
+    requirePart (lowest[0], false, kFirst, 0, 40, false);
+    requirePart (lowest[1], true, kFirst + 40, 40, 60, false);
+
+    const auto highest = collectParts ({ kLast - 100, 0, 100, false }, kFirst, kLast - 60);
+    REQUIRE (highest.size() == 2);
+    requirePart (highest[0], true, kLast - 100, 0, 40, false);
+    requirePart (highest[1], false, kLast - 60, 40, 60, false);
+}
+
+TEST_CASE ("Only the first part of a span that follows a wrap follows it too", "[loop][timeline]")
+{
+    const LoopTimelineSpan span { -50, 10, 100, true };
+
+    const auto before = collectParts (span, -20, 20);
+    REQUIRE (before.size() == 3);
+    requirePart (before[0], false, -50, 10, 30, true);
+    requirePart (before[1], true, -20, 40, 40, false);
+    requirePart (before[2], false, 20, 80, 30, false);
+
+    const auto inside = collectParts (span, -50, 0);
+    REQUIRE (inside.size() == 2);
+    requirePart (inside[0], true, -50, 10, 50, true);
+    requirePart (inside[1], false, 0, 60, 50, false);
+}
+
+TEST_CASE ("An empty span has no parts", "[loop][timeline]")
+{
+    REQUIRE (collectParts ({ 1000, 40, 0, true }, 900, 1100).empty());
+    REQUIRE (collectParts ({ 1000, 40, 0, true }, 1000, 1000).empty());
+}

@@ -342,6 +342,19 @@ canonical source.
 
 ### Fixed
 
+- **A take recorded with PRINT on was processed twice.** Its file already held
+  the channel's insert, gate, EQ and compressor, and playback, bounces and
+  freezes ran it through all of them again. It now plays past them, straight
+  to the fader and pan, in time with dry takes on any track. Takes
+  recorded by 0.17 development builds and earlier carry no mark and play as
+  before.
+- **Punching in on a track played silence before and after the punch.** The
+  track being recorded was silent from the moment Record was pressed, count-in,
+  pre-roll and post-roll included, so the part you were playing into was never
+  heard. It now plays what it already holds up to the punch-in and again from
+  the punch-out, on every loop pass too, whether **IN** is on or off, and on
+  MIDI tracks as well. With PRINT on nothing of the old take gets into the new
+  one.
 - **The first sound after a silence lost its attack.** A track whose audio
   starts later than Play had its first sound faded in over 20 ms, and so did
   a region that starts right where Play is pressed and the first sound of a

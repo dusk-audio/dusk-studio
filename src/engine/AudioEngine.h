@@ -50,6 +50,7 @@
 #include "AudioWorkerPool.h"
 #include "CaptureSchedule.h"
 #include "MasteringPlayer.h"
+#include "OwnTakeWindow.h"
 #include "PlaybackEngine.h"
 #include "PluginManager.h"
 #include "PluginStateManifest.h"
@@ -551,8 +552,8 @@ public:
     // Brings playback up to date after the regions or takes of `tracks`
     // changed. Stopped, every track's streams are rebuilt. Rolling, the tracks
     // named are rebuilt live and crossfaded in once the message thread is done
-    // with the edit, so an edit of several actions is heard whole, except a
-    // track the recorder is capturing; the rest pick up gain and mute changes.
+    // with the edit, so an edit of several actions is heard whole; the rest
+    // pick up gain and mute changes.
     // Does nothing while an offline render runs. Message thread only.
     void refreshPlayback (const TrackSlotMask& tracks);
     // Halts the transport and commits any take without moving the playhead.
@@ -1355,6 +1356,15 @@ private:
     // DSP pass across cores.)
     std::array<std::vector<float>, Session::kNumTracks> playbackScratch;
     std::array<std::vector<float>, Session::kNumTracks> playbackScratchR;
+    // The takes the strip printed, which play on its tape return.
+    std::array<std::vector<float>, Session::kNumTracks> tapeScratch;
+    std::array<std::vector<float>, Session::kNumTracks> tapeScratchR;
+    // One track's whole read, both routes together, for playbackReadObserver.
+    std::vector<float> observedReadL, observedReadR;
+    OwnTakeWindow ownTakeWindow;
+    // How much of its live input a rolling track adds to the take its strip
+    // plays. The strip passes either way, so IN needs its own ramp here.
+    std::array<dusk::audio::SmoothedValue<float>, Session::kNumTracks> liveInputGain;
     // Fed to strips with a generator-style insert when the track has no
     // audio source - lets the insert emit even without input or playback.
     std::vector<float> silentInputScratch;
@@ -1368,6 +1378,7 @@ private:
         const float* monoIn      = nullptr;
         const float* monoInR     = nullptr;
         const float* deviceInput = nullptr;   // raw input for the recorder
+        const float* deviceInputR = nullptr;
         bool         isMidi      = false;
         bool         passes      = false;
         bool         armed       = false;
@@ -1445,6 +1456,11 @@ private:
     // there. NEVER call while the audio callback is attached.
     void reconcileWorkerPool (int target);
 
+    // Adds a track's live input to outL / outR (null on a mono track) at its IN
+    // gain. With takeGain, how loud its take plays there, the input also comes
+    // up to full where the take goes silent. Audio thread.
+    void addLiveInput (int track, const float* inL, const float* inR, float* outL, float* outR,
+                       const float* takeGain, int numSamples) noexcept;
     void accumulateStrip (int t, float* mL, float* mR,
                           const std::array<float*, ChannelStrip::kNumBuses>& bL,
                           const std::array<float*, ChannelStrip::kNumBuses>& bR,
@@ -1484,6 +1500,9 @@ private:
     dusk::MidiBuffer liveRecordMidiScratch;
     // Dusk MIDI is copied into this before midiOut.queueRt. Pre-reserved.
     dusk::MidiBuffer midiOutTrackScratch;
+    // A track's block with live notes its instrument does not get, for its
+    // output port. Pre-reserved.
+    dusk::MidiBuffer midiOutMergeScratch;
     midi::MidiSortScratch midiOutSortScratch;
 
     // SPSC handoff. Producer must not touch testInjectMidi while
@@ -1511,11 +1530,27 @@ private:
     std::atomic<std::uint64_t> auditionDrains { 0 };
     std::uint64_t auditionOnAtDrain = std::numeric_limits<std::uint64_t>::max();
 
-    // The live MIDI each track took last block. A block whose route narrows
-    // (midi::liveRouteNarrows) resets the track's instrument, since the
-    // note-off for a key held through the change never reaches it. Audio
-    // thread, except that a track move remaps it with the callback suspended.
-    std::array<midi::LiveMidiRoute, Session::kNumTracks> lastLiveMidiRoute {};
+    // The live MIDI each track took last block, on its instrument and on its
+    // output port, which hears all the instrument does. A block whose port
+    // route narrows (midi::liveRouteNarrows) resets both, since the note-off
+    // for a key held through the change never reaches them. Audio thread,
+    // except that a track move remaps it with the callback suspended.
+    struct LiveMidiRoutes
+    {
+        midi::LiveMidiRoute instrument;
+        midi::LiveMidiRoute port;
+    };
+    std::array<LiveMidiRoutes, Session::kNumTracks> lastLiveMidiRoute {};
+
+    // What live input holds on each track's instrument, to end there and
+    // nowhere else when only the instrument stops taking it. Same threading as
+    // lastLiveMidiRoute.
+    struct LiveMidiHeld
+    {
+        midischedule::NoteCount    notes;
+        midischedule::HeldControls controls;
+    };
+    std::array<LiveMidiHeld, Session::kNumTracks> liveMidiHeld {};
 
     // Set when a track's MIDI block lost events and went out as a bare reset
     // instead: the next block resets again and chases the timeline's held
@@ -1535,6 +1570,11 @@ private:
     // and resets and chases at its head. Read only while midiScheduledAhead is
     // not -1; same threading.
     std::array<std::int64_t, Session::kNumTracks> midiScheduledUpTo {};
+
+    // Whether that window ended where the recording replaces the track's own
+    // notes, which ended there: the next stretch the timeline plays chases what
+    // it holds back in. Same threading as midiScheduledAhead.
+    std::array<bool, Session::kNumTracks> midiTimelineSilenced {};
 
     // The notes each track's timeline started on its instrument and has not
     // ended, and the timeline they were scheduled from: the regions' edit
@@ -1859,6 +1899,7 @@ private:
     bool         wasRolling          = false;
     // Set by a prepare, for the block behind it.
     bool         justPrepared        = false;
+    bool         wasRecording        = false;
     std::int64_t  lastBlockEndSample  = 0;
     bool         lastBlockWasLoopRecording = false;
 
