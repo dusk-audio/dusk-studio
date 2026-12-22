@@ -704,6 +704,26 @@ public:
         return 0;
     }
 
+    // Where a stretch of `quarterNotes` that ends at `sample` begins. The first
+    // tempo runs on before the timeline origin. Valid only when !empty().
+    std::int64_t quarterNotesBefore (std::int64_t sample, double quarterNotes, double sr) const noexcept
+    {
+        for (size_t i = points_.size(); i-- > 0;)
+        {
+            const bool first = i == 0;
+            const std::int64_t segStart = points_[i].timelineSamples;
+            if (! first && segStart >= sample) continue;
+
+            const double perQuarter = sr * 60.0 / (double) points_[i].bpm;
+            const double held = (double) (sample - segStart) / perQuarter;
+            if (first || quarterNotes <= held)
+                return sample - (std::int64_t) (perQuarter * quarterNotes);
+            quarterNotes -= held;
+            sample = segStart;
+        }
+        return sample;
+    }
+
 private:
     std::vector<TempoPoint> points_;
 };
@@ -1876,6 +1896,13 @@ public:
         return tempoMap.empty()
                  ? tempoBpm.load (std::memory_order_relaxed)
                  : tempoMap.bpmAt (sample);
+    }
+    // `sample` itself when the beat grid is off.
+    std::int64_t quarterNotesBefore (std::int64_t sample, double quarterNotes, double sr) const noexcept
+    {
+        if (! tempoMap.empty()) return tempoMap.quarterNotesBefore (sample, quarterNotes, sr);
+        const auto bpm = (double) tempoBpm.load (std::memory_order_relaxed);
+        return bpm > 0.0 ? sample - (std::int64_t) (sr * 60.0 / bpm * quarterNotes) : sample;
     }
     std::atomic<bool>  metronomeEnabled  { false };
     std::atomic<float> metronomeVolDb    { -12.0f };

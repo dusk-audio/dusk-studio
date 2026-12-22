@@ -1386,8 +1386,8 @@ void AudioEngine::setTempoPoints (std::vector<TempoPoint> pts)
 {
     session.tempoMap.setPoints (std::move (pts));
     // Keep the constant tempoBpm mirroring the bar-1 tempo so the transport
-    // readout, count-in, and the empty-map fallback all show the right number
-    // while a map is active. release pairs with the audio thread's acquire.
+    // readout and the empty-map fallback show the right number while a map is
+    // active. release pairs with the audio thread's acquire.
     if (! session.tempoMap.empty())
         session.tempoBpm.store (session.tempoMap.points().front().bpm,
                                  std::memory_order_release);
@@ -3337,17 +3337,13 @@ void AudioEngine::record()
     // Roll playhead back one bar; audio between pre-roll start and
     // startSample is gated out of the recorder so WAV time-zero still
     // maps to startSample.
+    auto countInStart = startSample;
     if (session.countInEnabled.load (std::memory_order_relaxed))
-    {
-        const float bpm     = session.tempoBpm.load    (std::memory_order_relaxed);
-        const int   beatsBar = session.beatsPerBar.load (std::memory_order_relaxed);
-        if (bpm > 0.0f && beatsBar > 0)
-        {
-            const auto countInSamples =
-                (std::int64_t) (sr * 60.0 / (double) bpm * (double) beatsBar);
-            transport.setPlayhead (startSample - countInSamples);
-        }
-    }
+        countInStart = session.quarterNotesBefore (
+            startSample, (double) session.beatsPerBar.load (std::memory_order_relaxed), sr);
+    if (countInStart < startSample)
+        transport.setPlayhead (countInStart);
+    activeCountInStart.store (countInStart, std::memory_order_relaxed);
 
     // Hear existing material BEFORE punch-in. Same gating as count-in.
     // Stacks with count-in (whichever rolls back further wins).
@@ -9657,10 +9653,10 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     // bus. Click is post-master so it never gets EQ'd or compressed by
     // the master strip - it's purely a monitoring aid.
     // Apply per-mode metronome flags from the right-click menu:
-    //   - clickWhileRecording / clickWhilePlaying gate the engine-side
-    //     "is the click eligible at all this block?" decision.
-    //   - onlyDuringCountIn overrides both during a record pass - the
-    //     click stops the instant the take's first sample arrives.
+    //   - clickWhileRecording / clickWhilePlaying say whether a take and
+    //     playback click.
+    //   - onlyDuringCountIn overrides the first - the click stops the
+    //     instant the take's first sample arrives.
     //   - polyphonic forwarded to Metronome.setPolyphonic so a new
     //     click can trigger before the previous body finishes.
     const bool wantWhileRec  = session.metronomeClickWhileRecording.load (std::memory_order_relaxed);
@@ -9675,32 +9671,25 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
     metronome.setVolumeDb   (session.metronomeVolDb.load (std::memory_order_relaxed));
     metronome.setPolyphonic (polyphonic);
     {
-        const auto recStart   = activeRecordStart.load (std::memory_order_relaxed);
-        const bool inCountIn = isRecording && blockStartSamples < recStart
-                            && (! loopRecordingActive
-                                || loopRecordPassAtBlockStart == 1);
+        const auto recStart     = activeRecordStart.load (std::memory_order_relaxed);
+        const auto countInStart = activeCountInStart.load (std::memory_order_relaxed);
 
-        // Decide whether the click is eligible this block.
-        //   - Recording (post-count-in): gated by clickWhileRecording AND
-        //     NOT (onlyDuringCountIn). If onlyDuringCountIn is set the
-        //     click is suppressed once the take begins.
+        // Whether a stretch of the block may start clicks:
+        //   - Count-in bar: always. The user enabled count-in to get these
+        //     clicks, so they sound with the CLICK toggle off too.
+        //   - The rest of the way to the take, a punch pre-roll or the wait
+        //     for the punch-in: while the CLICK toggle is on.
+        //   - Recording: gated by clickWhileRecording AND NOT
+        //     (onlyDuringCountIn).
         //   - Playing: gated by clickWhilePlaying.
-        //   - Count-in pre-roll: ALWAYS forced on - user enabled count-in
-        //     specifically to get the lead-in clicks regardless of the
-        //     CLICK toggle.
-        bool clickRolling = false;
-        if (isRecording)
-            clickRolling = inCountIn
-                              ? true
-                              : (wantWhileRec && ! onlyCountIn);
-        else if (isPlaying)
-            clickRolling = wantWhilePlay;
-
         // The click is a monitoring aid and must never print: an offline
-        // bounce captures the mix it is about to be added to, so suppress it
-        // for the render. (Realtime bounces capture pre-click, upstream.)
-        if (offlineRender)
-            clickRolling = false;
+        // bounce captures the mix it is about to be added to, so a render
+        // starts none. (Realtime bounces capture pre-click, upstream.)
+        const bool clicksInRoll = ! offlineRender
+                               && (isRecording ? wantWhileRec && ! onlyCountIn
+                                               : isPlaying && wantWhilePlay);
+        const bool rollsIntoTake = isRecording
+                                && (! loopRecordingActive || loopRecordPassAtBlockStart == 1);
 
         // The post-master click follows every mix delay. Master-stage PDC
         // uses the applied delay because its target can change mid-roll.
@@ -9709,36 +9698,54 @@ void AudioEngine::audioDeviceIOCallback (const float* const* inputChannelData,
                              + stripCompStage.latencySamples() + busCompStage.latencySamples()
                              + masterDryPdcApplied + master.getOversamplingLatencySamples()
                              + masterCompStage.latencySamples() + getMasterTapeLatencySamples();
-        const auto clickStart = blockStartSamples - (std::int64_t) mixLatency;
+        auto clickStart = blockStartSamples - (std::int64_t) mixLatency;
+        // It crosses a loop seam that much after the playhead, so behind a wrap
+        // it first plays out the end of the loop. A seek takes it along at once.
+        const auto loopLength = loopReadEnd - loopReadStart;
+        if (loopLength > 0 && clickStart < loopReadStart && blockStartSamples == lastBlockEndSample
+            && lastClickEndSample > clickStart && (lastClickEndSample - clickStart) % loopLength == 0)
+            clickStart = lastClickEndSample;
+
         const double clickRate = currentSampleRate.load (std::memory_order_relaxed);
-        if (! clickRolling || (! metronome.isEnabled() && ! inCountIn)
-            || tmMetro == nullptr || tmMetro->empty() || clickRate <= 0.0)
-        {
-            metronome.process (clickStart, clickRolling, mixL.data(), mixR.data(), numSamples, inCountIn);
-        }
-        else
-        {
-            const auto& points = tmMetro->points();
-            auto next = std::upper_bound (points.begin(), points.end(), clickStart,
-                [] (std::int64_t sample, const TempoPoint& point) { return sample < point.timelineSamples; });
-            int offset = 0;
-            while (offset < numSamples)
+        const bool followsMap = tmMetro != nullptr && ! tmMetro->empty() && clickRate > 0.0;
+        forEachLoopTimelineSpan (clickStart, numSamples, loopLength > 0, loopReadStart, loopReadEnd,
+            [&] (const LoopTimelineSpan& span) noexcept
             {
-                const auto start = clickStart + offset;
-                int count = numSamples - offset;
-                if (next != points.end())
-                    count = (int) std::min<std::int64_t> (count, next->timelineSamples - start);
-                const float bpm = tmMetro->bpmAt (start);
-                const double quarterNote = start < 0
-                    ? (double) start * (double) points.front().bpm / (60.0 * clickRate)
-                    : tmMetro->samplesToTicksFractional (start, clickRate) / (double) kMidiTicksPerQuarter;
-                metronome.setBpm (bpm);
-                metronome.process (start, clickRolling, mixL.data() + offset, mixR.data() + offset,
-                                    count, inCountIn, quarterNote);
-                offset += count;
-                if (next != points.end() && clickStart + offset == next->timelineSamples) ++next;
-            }
-        }
+                const auto spanEnd = span.timelineStart + span.length;
+                for (auto start = span.timelineStart; start < spanEnd;)
+                {
+                    auto end = spanEnd;
+                    bool clicks = clicksInRoll, countIn = false;
+                    if (rollsIntoTake && ! span.wrappedBefore && start < recStart)
+                    {
+                        clicks  = ! offlineRender;
+                        countIn = start >= countInStart;
+                        end = std::min (end, countIn ? recStart : countInStart);
+                    }
+
+                    auto quarterNote = std::numeric_limits<double>::quiet_NaN();
+                    if (followsMap && clicks && (countIn || metronome.isEnabled()))
+                    {
+                        const auto& points = tmMetro->points();
+                        const auto next = std::upper_bound (points.begin(), points.end(), start,
+                            [] (std::int64_t sample, const TempoPoint& point) { return sample < point.timelineSamples; });
+                        if (next != points.end())
+                            end = std::min (end, next->timelineSamples);
+                        quarterNote = start < 0
+                            ? (double) start * (double) points.front().bpm / (60.0 * clickRate)
+                            : tmMetro->samplesToTicksFractional (start, clickRate) / (double) kMidiTicksPerQuarter;
+                        metronome.setBpm (tmMetro->bpmAt (start));
+                    }
+
+                    const auto offset = span.bufferOffset + (int) (start - span.timelineStart);
+                    metronome.process (start, clicks, mixL.data() + offset, mixR.data() + offset,
+                                       (int) (end - start), countIn, quarterNote);
+                    start = end;
+                }
+                lastClickEndSample = spanEnd;
+            });
+        if (! isRolling)
+            lastClickEndSample = std::numeric_limits<std::int64_t>::min();
     }
 
     writeMasterMixToOutput (outputChannelData, numOutputChannels, numSamples);

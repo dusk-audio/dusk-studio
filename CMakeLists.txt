@@ -1037,6 +1037,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/lv2_worker_bounce.cpp
     src/engine/scenario/cases/managed_sfz_relink.cpp
     src/engine/scenario/cases/markers.cpp
+    src/engine/scenario/cases/metronome_click.cpp
     src/engine/scenario/cases/midi_bindings.cpp
     src/engine/scenario/cases/midi_target_matrix.cpp
     src/engine/scenario/cases/midi_dropped_block_releases.cpp

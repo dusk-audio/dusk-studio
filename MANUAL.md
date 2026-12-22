@@ -614,7 +614,7 @@ From left to right:
 - **Punch** (◉). Toggles punch recording. Right-click to enable/disable pre-roll and post-roll and set their seconds.
 - **Virtual keyboard** (⌨). Opens an on-screen MIDI keyboard — see below.
 - **Notepad**. Opens the session notepad — see below.
-- **Metronome** (♩). Toggles the click. Right-click for click settings.
+- **Metronome** (♩). Toggles the click. Right-click to choose when it sounds: **Click while recording**, **Only during count-in**, which keeps it out of the take, and **Click while playing**. **Polyphonic clicks** in the same menu lets a click ring out under the next one.
 - **C/I**. Toggles count-in (one bar of click before record starts).
 - **BPM**. The tempo at the playhead (it follows tempo-map changes). Double-click it to set the tempo directly (in a session with tempo changes, this edits the change governing the playhead); you can also set it from the timeline ruler. **TAP** sets the starting tempo.
 - **TAP**. Click on each beat; Dusk Studio averages the last four intervals and sets the tempo. A gap longer than two seconds starts a new tap sequence.
@@ -1377,7 +1377,7 @@ When you press Stop, what you played in the last moments is still inside the cha
 
 Toggle **C/I** on the transport bar. The next time you press Record, the metronome will click for one full bar before recording actually starts. The playhead rolls back by one bar so that the first recorded sample lines up with the intended start position.
 
-The count-in always uses the metronome click, even if you have the click disabled for normal playback. A track being recorded plays what it already holds during the count-in, up to the sample the recording starts on.
+The count-in always uses the metronome click, even if you have the click disabled for normal playback. It clicks once on each beat of that bar, at the tempo the song has there, and with the metronome off it ends with the bar: the first beat of the take is silent. A track being recorded plays what it already holds during the count-in, up to the sample the recording starts on.
 
 ## Punch recording
 
@@ -1386,7 +1386,7 @@ To overdub a specific section without erasing material before or after:
 1. Set the **punch in** and **punch out** points. Drag across the timeline ruler and choose **Set punch in / out here**, or right-click the ruler at each point and choose **Set punch in here** and **Set punch out here**. You can also press **Shift+[** and **Shift+]** at the playhead. Every way turns punch on as soon as the in point sits before the out point.
 2. Check that the **Punch** button on the transport bar is lit. **P** or the button turns punch off and on again without moving the brackets.
 3. Right-click the **Punch** button to set the **pre-roll** seconds (how much existing material plays back before the punch-in) and the **post-roll** seconds (how long the transport keeps rolling past the punch-out before auto-stopping). Each has an enable toggle in the same menu, so you can switch a roll off without losing its seconds value. Post-roll defaults to 0 (off).
-4. Press Record. Playback begins at the pre-roll position, or where the playhead already is if that is further back. The track plays what it already holds up to the punch-in, and again from the punch-out, so you hear the part you are playing into. Recording begins exactly at the punch-in sample and ends exactly at the punch-out sample, on a track with **PRINT** on too. The audio before and after is untouched.
+4. Press Record. Playback begins at the pre-roll position, or where the playhead already is if that is further back. The track plays what it already holds up to the punch-in, and again from the punch-out, so you hear the part you are playing into. The stretch before the punch-in clicks while the metronome is on, whatever its right-click menu says about recording; with **C/I** on, the last bar before the punch-in clicks with the metronome off too. Recording begins exactly at the punch-in sample and ends exactly at the punch-out sample, on a track with **PRINT** on too. The audio before and after is untouched.
 
 You can also right-click the ruler to set the punch in and out points separately. Punch arms automatically once the in point is before the out point; equal points leave it off.
 

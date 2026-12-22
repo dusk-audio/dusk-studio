@@ -25,15 +25,14 @@ public:
 
     // Audio thread.
     //   playheadStartSample - the absolute sample position at the START of
-    //     this block (NOT the end). Beat boundaries are detected by comparing
-    //     against the previous call's end position; the metronome itself is
-    //     stateless across non-contiguous transport jumps (e.g. seeking will
-    //     re-anchor it on the next call).
+    //     this block (NOT the end). A position that does not follow on from
+    //     the previous call's end (a seek, a loop seam) finds its own first
+    //     beat, as a new roll does: one it lands on, or the next one.
     //   transportRolling - when false, in-flight clicks are still rendered
     //     to completion but no NEW clicks are triggered. Lets a click that
     //     started just before a Stop ring out instead of cutting hard.
     //   forceEnable      - bypasses the user's CLICK toggle. The audio
-    //     engine sets this during count-in pre-roll so the click plays
+    //     engine sets this for the count-in bar so the click plays
     //     even if the user hasn't manually engaged the metronome.
     //   quarterNoteAtStart - integrated timeline phase for a constant-tempo
     //     segment. Omit when the tempo is constant across the whole timeline.
@@ -91,5 +90,6 @@ private:
     // Cached for beat-edge detection.
     std::int64_t lastBeatIdx = std::numeric_limits<std::int64_t>::min();
     bool        lastBeatSeeded = false;
+    std::int64_t nextPosition = 0;
 };
 } // namespace duskstudio

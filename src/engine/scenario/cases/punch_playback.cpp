@@ -153,9 +153,6 @@ public:
             ctx.keep (*flag);
             flag->store (false);
         }
-        // The click sounds up to the punch-in whether it is on or not.
-        ctx.keep (session.metronomeVolDb);
-        session.metronomeVolDb.store (-200.0f);
         ctx.keep (strip.compMode);
         ctx.keep (track.inputSourceR);
         ctx.keep (session.deviceCaptureChannels);
@@ -417,7 +414,6 @@ ScenarioResult countInPlaysTheTakeBeforeIt (ScenarioContext& ctx)
     if (! own) return ctx.verdict();
 
     const auto take = roll (ctx, kStart - kBar, kLength, 0.0f, -1);
-    t.session.metronomeVolDb.store (-12.0f);
     t.session.countInEnabled.store (true);
     t.use ({});
     const auto click = roll (ctx, kStart, kLength, kLive, 0);

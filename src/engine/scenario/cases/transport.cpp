@@ -396,10 +396,6 @@ ScenarioResult punchPreAndPostRoll (ScenarioContext& ctx)
     session.postRollEnabled.store (true, std::memory_order_relaxed);
     session.postRollSeconds.store (0.5f, std::memory_order_relaxed);
 
-    // The click plays through a pre-roll, and is not what is listened for.
-    ctx.keep (session.metronomeVolDb);
-    session.metronomeVolDb.store (-200.0f, std::memory_order_relaxed);
-
     const std::int64_t punchIn = 2 * kSecond, punchOut = 3 * kSecond;
     auto& regs = session.track (kTrack).regions;
     if (! ctx.expect (placeAudio (ctx, kTrack, tone (3 * kSecond)), "could not write the track's audio"))

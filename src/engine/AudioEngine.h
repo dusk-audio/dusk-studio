@@ -1883,6 +1883,10 @@ private:
     // INT64_MIN = no record active.
     std::atomic<std::int64_t> activeRecordStart { std::numeric_limits<std::int64_t>::min() };
 
+    // First sample of the count-in bar. Equal to activeRecordStart without one,
+    // so a punch pre-roll or the wait for a punch-in is not taken for it.
+    std::atomic<std::int64_t> activeCountInStart { std::numeric_limits<std::int64_t>::min() };
+
     // 1-based pass containing the next callback's first sample. Reset from the
     // message thread before entering Recording; advanced only by the audio
     // thread when the snapshotted loop gesture crosses its end boundary.
@@ -1921,6 +1925,9 @@ private:
     bool         justPrepared        = false;
     bool         wasRecording        = false;
     std::int64_t  lastBlockEndSample  = 0;
+    // Where the last rolling block left the click, which trails the playhead by
+    // the mix delay. min() = not rolling. Audio thread only.
+    std::int64_t  lastClickEndSample = std::numeric_limits<std::int64_t>::min();
     bool         lastBlockWasLoopRecording = false;
 
     // How each armed track records the take in progress: its input, or its

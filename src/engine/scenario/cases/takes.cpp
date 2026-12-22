@@ -1884,9 +1884,6 @@ ScenarioResult editsWhileRecordingAreHeard (ScenarioContext& ctx)
         ctx.keep (*roll);
         roll->store (false);
     }
-    // The click sounds up to the punch-in whether it is on or not.
-    ctx.keep (session.metronomeVolDb);
-    session.metronomeVolDb.store (-200.0f);
     ctx.cleanup ([&transport] { transport.setPunchEnabled (false); });
     transport.setPunchRange (kPunchIn, kPunchOut);
     transport.setPunchEnabled (true);

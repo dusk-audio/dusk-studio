@@ -191,10 +191,10 @@ TEST_CASE ("Metronome keeps beat phase and accents through tempo changes", "[met
             CAPTURE (change, blockSize, polyphonic);
             const auto actual = renderTempoChange (0, 167000, change, blockSize, polyphonic, false);
             if (change == 96000)
-                checkBeatBodies (actual, 0, { { 24000, 1 }, { 48000, 2 }, { 72000, 3 },
+                checkBeatBodies (actual, 0, { { 0, 0 }, { 24000, 1 }, { 48000, 2 }, { 72000, 3 },
                                                { 96000, 4 }, { 128000, 5 }, { 160000, 6 } });
             else
-                checkBeatBodies (actual, 0, { { 24000, 1 }, { 48000, 2 }, { 72000, 3 },
+                checkBeatBodies (actual, 0, { { 0, 0 }, { 24000, 1 }, { 48000, 2 }, { 72000, 3 },
                                                { 100000, 4 }, { 132000, 5 }, { 164000, 6 } });
         }
 }
@@ -205,7 +205,90 @@ TEST_CASE ("Metronome keeps forced count-in beats anchored before the tempo map 
     {
         CAPTURE (blockSize);
         const auto actual = renderTempoChange (-48000, 115000, 48000, blockSize, false, true);
-        checkBeatBodies (actual, -48000, { { -24000, -1 }, { 0, 0 }, { 24000, 1 },
+        checkBeatBodies (actual, -48000, { { -48000, -2 }, { -24000, -1 }, { 0, 0 }, { 24000, 1 },
                                             { 48000, 2 }, { 80000, 3 }, { 112000, 4 } });
     }
+}
+
+TEST_CASE ("Metronome: a count-in ends short of a bar line on half a sample", "[metronome][tempo-map][count-in]")
+{
+    // 128 BPM at 44.1 kHz puts every eighth beat from the fourth on half a
+    // sample. The take starts at the whole sample above it.
+    static constexpr double kRate = 44100.0;
+    static constexpr double kBeat = 20671.875;
+    static constexpr int kLead = 20671, kTail = 1024;
+    // The phase as the tempo map sums it, with the rounding errors that brings.
+    const double ticksPerSample = 128.0 * (480.0 / (kRate * 60.0));
+    for (const int beat : { 4, 12, 20, 28 })
+        for (const int blockSize : { 64, 256, 257, 1024 })
+        {
+            CAPTURE (beat, blockSize);
+            duskstudio::Metronome metronome;
+            metronome.prepare (kRate);
+            metronome.setBpm (128.0f);
+            metronome.setVolumeDb (0.0f);
+            const auto take = (std::int64_t) std::llround ((double) beat * kBeat);
+            std::vector<float> left ((size_t) (kLead + kTail)), right (left.size());
+            const auto from = take - kLead;
+            for (auto at = from; at < take + kTail; )
+            {
+                const bool countIn = at < take;
+                const int count = (int) std::min<std::int64_t> (blockSize, (countIn ? take : take + kTail) - at);
+                metronome.process (at, countIn, left.data() + (at - from), right.data() + (at - from),
+                                   count, countIn, (double) at * ticksPerSample / 480.0);
+                at += count;
+            }
+            CHECK (*std::max_element (left.begin(), left.begin() + kLead) > 0.5f);
+            CHECK_THAT (*std::max_element (left.begin() + kLead, left.end()), WithinAbs (0.0f, 1.0e-9f));
+        }
+}
+
+TEST_CASE ("Metronome: a roll, an enable or a jump starts on the next beat", "[metronome]")
+{
+    enum class After { silentRoll, stop, jump };
+    auto after = After::jump;
+    SECTION ("a count-in bar opens in a roll that was silent") { after = After::silentRoll; }
+    SECTION ("a second roll") { after = After::stop; }
+    SECTION ("a seek or a loop seam") { after = After::jump; }
+
+    // Where the click starts to count: on a beat, a rounding error behind one,
+    // or between two. Beats are 24000 samples apart.
+    struct Start { std::int64_t at; std::vector<std::pair<std::int64_t, int>> beats; };
+    const Start starts[] = { { 192000, { { 192000, 8 }, { 216000, 9 } } },
+                             { 192002, { { 192002, 8 }, { 216000, 9 } } },
+                             { 193000, { { 216000, 9 } } } };
+    for (const auto& start : starts)
+        for (const int blockSize : { 64, 257, 1024 })
+            for (const bool polyphonic : { false, true })
+            {
+                CAPTURE (start.at, blockSize, polyphonic);
+                duskstudio::Metronome metronome;
+                metronome.prepare (kSr);
+                metronome.setBpm (120.0f);
+                metronome.setVolumeDb (0.0f);
+                metronome.setPolyphonic (polyphonic);
+                metronome.setEnabled (after != After::silentRoll);
+                const auto roll = [&] (std::int64_t from, std::int64_t to, bool rolling, bool forced)
+                {
+                    std::vector<float> left ((size_t) (to - from)), right (left.size());
+                    for (auto at = from; at < to; )
+                    {
+                        const int count = (int) std::min<std::int64_t> (blockSize, to - at);
+                        metronome.process (at, rolling, left.data() + (at - from), right.data() + (at - from),
+                                           count, forced);
+                        at += count;
+                    }
+                    return left;
+                };
+
+                const bool forced = after == After::silentRoll;
+                roll (24000, 73000, true, forced);
+                if (after == After::silentRoll)
+                {
+                    const auto silent = roll (73000, start.at, true, false);
+                    CHECK_THAT (*std::max_element (silent.begin(), silent.end()), WithinAbs (0.0f, 1.0e-9f));
+                }
+                if (after == After::stop) roll (73000, 74000, false, false);
+                checkBeatBodies (roll (start.at, start.at + 25000, true, forced), start.at, start.beats);
+            }
 }

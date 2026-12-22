@@ -378,6 +378,19 @@ canonical source.
   it included, and the part between them becomes a previous take of the new
   region. A loop pass picked from a region's takes also ends with pitch bend
   and expression at rest, and no longer turns the volume to zero.
+- **The metronome clicked before a punch-in with the button off.** The
+  pre-roll, and the stretch from where Record was pressed to the punch-in,
+  always clicked. Both now click while the metronome is on. With **C/I** on,
+  the last bar before the punch-in clicks with the metronome off too.
+- **Stray, missing and misplaced count-in clicks.** With the metronome off, a
+  second count-in started with a click off the beat and the take's first beat
+  could click. With no delay in the mix the first click was missing. After a
+  tempo change the count-in was a bar of the song's first tempo. It is now the
+  bar before the take, at the tempo the song has there, with one click on each
+  beat.
+- **The metronome clicked twice at a loop's start.** Every wrap added a click
+  ahead of the one on the beat, and moving the playhead while playing added
+  one where it landed.
 - **A cancelled or failed render deleted the file it was to replace.**
   Cancelling a mixdown, bounce, stem bounce or realtime bounce, quitting
   during one or running out of disk space deleted the earlier file of that

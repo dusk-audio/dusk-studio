@@ -7,6 +7,10 @@ namespace duskstudio
 {
 constexpr float kPi = 3.14159265358979323846f;
 
+// A roll that starts on a beat clicks it. The start and the beat are each
+// rounded to a sample, so the beat can lie a few samples behind the start.
+constexpr double kStartTolerance = 4.0;
+
 void Metronome::prepare (double sampleRate)
 {
     sr = sampleRate;
@@ -33,6 +37,10 @@ void Metronome::process (std::int64_t playheadStart, bool transportRolling,
                                   || enabled.load (std::memory_order_relaxed);
     const bool poly = polyphonic.load (std::memory_order_relaxed);
 
+    if (! transportRolling || ! effectiveEnabled || playheadStart != nextPosition)
+        lastBeatSeeded = false;
+    nextPosition = playheadStart + numSamples;
+
     if (! effectiveEnabled)
     {
         // Disabled - but if a click was already sounding, finish it so we
@@ -43,8 +51,6 @@ void Metronome::process (std::int64_t playheadStart, bool transportRolling,
         if (! anyInFlight) return;
     }
 
-    if (! transportRolling) lastBeatSeeded = false;
-
     const float bpm = bpm_.load (std::memory_order_relaxed);
     if (bpm <= 0.0f) return;
 
@@ -52,10 +58,12 @@ void Metronome::process (std::int64_t playheadStart, bool transportRolling,
     if (samplesPerBeat < 1.0) return;
     const bool mappedPhase = std::isfinite (quarterNoteAtStart);
     std::int64_t mappedBeat = mappedPhase ? (std::int64_t) std::floor (quarterNoteAtStart) : 0;
+    // A beat on half a sample rounds up, as the timeline's bar lines do: rounded
+    // down it would click just ahead of the take or loop that starts on it.
     const auto mappedBoundary = [&] (std::int64_t beat) noexcept
     {
         return (std::int64_t) std::llround ((double) playheadStart
-            + ((double) beat - quarterNoteAtStart) * samplesPerBeat);
+            + ((double) beat - quarterNoteAtStart) * samplesPerBeat + 1.0e-3);
     };
     std::int64_t nextMappedBeat = mappedPhase ? mappedBoundary (mappedBeat + 1) : 0;
 
@@ -128,10 +136,12 @@ void Metronome::process (std::int64_t playheadStart, bool transportRolling,
 
             if (! lastBeatSeeded)
             {
-                lastBeatIdx = beatIdx;
+                const double beatStart = mappedPhase ? (double) mappedBoundary (mappedBeat)
+                                                     : (double) beatIdx * samplesPerBeat;
+                lastBeatIdx = (double) absSample - beatStart < kStartTolerance ? beatIdx - 1 : beatIdx;
                 lastBeatSeeded = true;
             }
-            else if (beatIdx != lastBeatIdx)
+            if (beatIdx != lastBeatIdx)
             {
                 const int beatInBar = (int) (((beatIdx % bpb) + bpb) % bpb);
                 // Downbeat (beat 0) higher pitch + the accent in
