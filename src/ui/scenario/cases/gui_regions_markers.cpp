@@ -290,14 +290,15 @@ std::optional<ScenarioResult> runMiniTimelineMarkers (GuiHost& host, ScenarioCon
         session.getMarkers()[0].colour = decltype (session.getMarkers()[0].colour) (0xff308090);
         host.captureMiniMarkers (true);
     } });
-    steps->push_back ({ 200, [&host, &ctx]
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickMiniMarker (0), "moved marker label did not accept native input"); },
+    [&host]
     {
         const auto rows = host.miniMarkerPaint();
-        ctx.expect (rows.size() == 3 && rows[0].name == "Moved##日本語", "direct marker edit did not refresh the native view");
-        ctx.expect (host.clickMiniMarker (0), "moved marker label did not accept native input");
-    } });
-    steps->push_back ({ 200, [&ctx, &session, &transport]
-    { ctx.expect (transport.getPlayhead() == session.getMarkers()[0].timelineSamples, "moved marker hit geometry was stale"); } });
+        return rows.size() == 3 && rows[0].name == "Moved##日本語" && rows[0].labelWidth > 0;
+    }, "direct marker edit did not refresh the native view" });
+    steps->push_back ({ 0, [] {}, [&session, &transport]
+    { return transport.getPlayhead() == session.getMarkers()[0].timelineSamples; }, "moved marker hit geometry was stale" });
     steps->push_back ({ 200, [&host]
     { host.raiseAlert ("Marker navigation", "Return to the mini timeline after closing this message."); } });
     steps->push_back ({ 200, [&host, &ctx]
