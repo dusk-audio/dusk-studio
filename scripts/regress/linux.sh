@@ -248,9 +248,8 @@ leg_native_mastering_lists() {
 }
 
 # A context menu opened, walked and closed with the compositor's own pointer and
-# keyboard, under native Wayland and under X11 through Xwayland: X11 hands the window
-# behind the menu a copy of every press, and the keys reach whichever of the two
-# holds the keyboard.
+# keyboard, under native Wayland and under X11 through Xwayland, where the keys reach
+# whichever of the menu and the window behind it holds the keyboard.
 leg_native_context_menu() {
     native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
     native_session_run scripts/regress/native-context-menu.sh "$APP_BIN"

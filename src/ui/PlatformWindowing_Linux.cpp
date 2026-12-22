@@ -791,6 +791,24 @@ void runX11EditorTeardown (std::uint64_t editorWindowId,
     teardown();
 }
 
+void keepPressesInChild (std::uintptr_t nativeChild)
+{
+    if (nativeChild == 0)
+        return;
+    auto* display = ::XOpenDisplay (nullptr);
+    if (display == nullptr)
+        return;
+
+    {
+        const std::lock_guard<std::mutex> lock (editorTeardownTrapMutex);
+        const ScopedCaptureErrorTrap errors (display);
+        ::XSetWindowAttributes attributes {};
+        attributes.do_not_propagate_mask = ButtonPressMask | ButtonReleaseMask;
+        ::XChangeWindowAttributes (display, (::Window) nativeChild, CWDontPropagate, &attributes);
+    }
+    ::XCloseDisplay (display);
+}
+
 bool x11WindowIsInside (std::uint64_t window, std::uint64_t ancestor)
 {
     if (window == 0 || ancestor == 0 || window == ancestor)

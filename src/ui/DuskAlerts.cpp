@@ -199,7 +199,7 @@ public:
         }
     }
 
-    // Over a native child the press is the child's: X11 hands JUCE a copy of it.
+    // Drawn natively, the press is the native child's.
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (drawnNatively())

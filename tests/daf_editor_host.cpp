@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "ui/NativeEmbeddedParent.h"
 #include "ui/imgui/DafEditorHost.h"
 #include "ui/imgui/PanelCover.h"
 
@@ -207,7 +208,24 @@ struct Rig
     int closes = 0;
     int focusHandbacks = 0;
 };
+
+#if defined (__linux__)
+std::uintptr_t keptPressesIn = 0;
+#endif
 } // namespace
+
+#if defined (__linux__)
+// Stands in for the one that asks the X server.
+void duskstudio::platform::keepPressesInChild (std::uintptr_t nativeChild) { keptPressesIn = nativeChild; }
+
+TEST_CASE ("a plug-in editor keeps its presses from the window around it", "[builtin][daf][editor]")
+{
+    Rig rig;
+    keptPressesIn = 0;
+    REQUIRE (rig.host.open (kParent, rig.wanted));
+    REQUIRE (keptPressesIn == rig.unit.live->nativeWindow());
+}
+#endif
 
 TEST_CASE ("a plug-in editor host pushes every value in when it opens", "[builtin][daf][editor]")
 {

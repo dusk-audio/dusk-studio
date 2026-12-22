@@ -842,7 +842,7 @@ std::optional<ScenarioResult> runMasteringListsCloseOutside (GuiHost& host, Scen
                                "Space did not play the mix after " + dropdown.name + " closed when " + how });
         }
     // The page's own lists, which a press in a panel's child reaches only through
-    // the panel: no display server but X11 hands the window a copy of it.
+    // the panel.
     const int target = mastering.targetPresetIndex.load();
     const int picked = host.masteringModuleIndex();
     ctx.cleanup ([&host, target, picked]
@@ -943,14 +943,14 @@ std::string moduleUnder (GuiHost& host, const std::vector<int>& point)
 // straight into its widget: the multiband presets, the limiter's Mode and the Phase
 // display in their panels, the loudness Target menu and the Export master menu, and
 // under X11 the compact module picker's menu, which a pick reaches where it lies over
-// a module. Each pick takes. A list in a panel closes, picking nothing, at a press on
-// the page or on another panel, and, under X11, when another window takes the
-// keyboard. The Target menu closes, and stays closed, at a press on its picker, and
-// closes at a press on a dimmed panel, picking nothing there or in it. Under X11 a
-// window widened under the compact picker's menu reopens the other modules under it,
-// and a pick at a spot over one of them still reaches the menu. Runs only with a
-// driver sending the clicks, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or
-// "wayland".
+// a module. Each pick takes, and Space after one plays the mix. A list in a panel
+// closes, picking nothing, at a press on the page or on another panel, and, under X11,
+// when another window takes the keyboard. The Target menu closes, and stays closed, at
+// a press on its picker, and closes at a press on a dimmed panel, picking nothing there
+// or in it. Under X11 a window widened under the compact picker's menu reopens the
+// other modules under it, and a pick at a spot over one of them still reaches the menu.
+// Runs only with a driver sending the clicks, which DUSKSTUDIO_REAL_INPUT_DRIVER names:
+// "x11" or "wayland".
 std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, ScenarioContext& ctx)
 {
     const char* driver = std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER");
@@ -1065,6 +1065,8 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
                    [&mastering, state, capturing]
                    { return ! capturing ("mastering-limiter") && mastering.limiterMode.load() == state->wanted; },
                    kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "space", [&player] { return player.isPlaying(); }, kBoundMs);
+    steps->push_back ({ 0, [&player] { player.stop(); } });
 
     // The Phase display.
     steps->push_back ({ 0, [&host, state]

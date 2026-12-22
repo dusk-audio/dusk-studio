@@ -1334,11 +1334,11 @@ const ScenarioRegistrar auxBuiltinEditorLifetime { Scenario {
 } };
 
 // A unit's editor in an aux lane stays undimmed under Settings, and the real press
-// on it that ends the menu reaches none of its controls. Under X11 the window behind
-// the editor can close the menu on its own copy of that press before the editor
-// reads its copy, so the editor goes on holding presses back for a moment after the
-// menu has gone; a press once that moment has passed reaches it again. Runs only
-// with a driver sending the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names.
+// on it that ends the menu reaches none of its controls. The editor goes on holding
+// presses back for a moment after the menu has gone; a press once that moment has
+// passed reaches it again, and leaves the keyboard with the shell, whose Space starts
+// the transport. Runs only with a driver sending the input, which
+// DUSKSTUDIO_REAL_INPUT_DRIVER names.
 std::optional<ScenarioResult> runAuxBuiltinEditorRealMenuPress (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -1460,6 +1460,8 @@ std::optional<ScenarioResult> runAuxBuiltinEditorRealMenuPress (GuiHost& host, S
     pushRealInput (ctx, *steps, "click", onEditor, "press the editor with no menu open", [] { return true; }, kBoundMs);
     steps->push_back ({ 1500, [&ctx, before, held]
     { ctx.expect (held() == before->held, "a press on the editor long after the menu closed was held back"); } });
+    pushRealInput (ctx, *steps, "key", {}, "space", [&engine] { return engine.getTransport().isPlaying(); }, kBoundMs);
+    steps->push_back ({ 0, [&engine] { engine.stop(); } });
 
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

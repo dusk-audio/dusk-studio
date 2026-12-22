@@ -196,8 +196,8 @@ console::ShellServices ConsoleView::makeShellServices()
     shell.returnFocus = [this] { returnFocusToShell(); };
     shell.tooltip = [this] (const std::string& text, float x, float y) { showShellTooltip (text, x, y); };
     // Closing the list puts back the surfaces it hid, which must not happen inside the console's frame.
-    // A press on the console while an editor covers it is a press outside that editor. Under X11
-    // the editor's dim may get its own copy of the press, so only the editor up at the press closes.
+    // A press on the console while an editor covers it is a press outside that editor. The editor's
+    // dim may have closed it by then, so only the editor up at the press closes.
     shell.pressed = [this]
     {
         dusk::callAsync ([]

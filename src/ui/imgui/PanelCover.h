@@ -41,8 +41,7 @@ public:
     static void dismissOver (std::uint64_t opened);
 
     // How long a press on a panel that was under a cover still belongs to it once
-    // it has gone. X11 hands the shell a copy of a press on a child as well, and
-    // the shell's copy can end the cover before the child reads its own.
+    // it has gone: another window can end the cover before the panel reads the press.
     static constexpr std::chrono::milliseconds kLatePress { 300 };
 
 private:

@@ -85,6 +85,13 @@ bool keyboardFocusInNativeChild (std::uintptr_t nativeWindow);
 // prevents a recycled surface address from becoming a different embed parent.
 NativeEmbeddedParent describeEmbeddedParent (std::uintptr_t handle);
 bool isEmbeddedParentAlive (const NativeEmbeddedParent& parent);
+
+// Keeps the presses on an X11 child from the shell's window around it. The shell listens
+// to every input device there, so it is sent a copy of each one, and a busy message
+// thread reads that copy after the child has acted on its own: the press that picked
+// from a list also lands on whatever the list had covered. Takes an X11 window ID, never
+// a Wayland surface; no other window system delivers a press twice. Message thread only.
+void keepPressesInChild (std::uintptr_t nativeChild);
 #else
 inline NativeEmbeddedParent describeEmbeddedParent (std::uintptr_t handle)
 {
@@ -96,5 +103,7 @@ inline bool isEmbeddedParentAlive (const NativeEmbeddedParent& parent)
 {
     return parent.handle != 0;
 }
+
+inline void keepPressesInChild (std::uintptr_t) {}
 #endif
 } // namespace duskstudio::platform

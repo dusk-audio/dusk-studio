@@ -2,6 +2,7 @@
 #include "DuskImGuiScale.h"
 #include "../../foundation/AppConfigDir.h"
 #include "../../foundation/MessageThread.h"
+#include "../NativeEmbeddedParent.h"
 #include "PanelCover.h"
 #include "PumpPacing.h"
 #include "SharedWaylandApplication.h"
@@ -221,6 +222,11 @@ struct DafEditorHost::Impl final : private dusk::Timer
             log ("%s", lastFailure.c_str());
             return false;
         }
+
+       #if DUSKSTUDIO_HAS_SHARED_WAYLAND
+        if (sharedApplication == nullptr)
+       #endif
+            platform::keepPressesInChild (editor->nativeWindow());
 
         embeddedParent = nativeParent;
         appliedScaleFactor = geometry.scaleFactor;

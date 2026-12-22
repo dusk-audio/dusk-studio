@@ -259,6 +259,8 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
             window->setSize (geometry.width, geometry.height);
            #endif
 
+            if (parent.backend == platform::NativeEmbeddedParent::Backend::platform)
+                platform::keepPressesInChild (window->getNativeWindowHandle());
             placeInStack();
             if (! shown)
                 showChild (false);

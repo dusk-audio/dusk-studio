@@ -1733,8 +1733,7 @@ TEST_CASE ("a pick held down in a mastering list takes, whatever asks the lists 
     panel.frame (*view);
     panel.pressPointer (true);
     panel.frame (*view);
-    // An X11 server can hand the page the same press, and the page asks every panel
-    // to close its lists before the release arrives.
+    // The page can ask every panel to close its lists before the release arrives.
     view->closeLists();
     panel.frame (*view);
     panel.pressPointer (false);

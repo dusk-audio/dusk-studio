@@ -1622,10 +1622,10 @@ const ScenarioRegistrar contextMenuKeys { Scenario {
 
 // The track name menu and its Color submenu, opened, walked and closed with real
 // pointer and keyboard input, which reaches the native menu the way the user's does
-// - under X11 with a copy of each press for the window behind it - rather than
-// straight into its widget. The console stays up under the menu, dimmed, and the
-// press on it that closes the menu reaches none of its controls. Runs only with a
-// driver sending the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+// rather than straight into its widget. The console stays up under the menu, dimmed,
+// and the press on it that closes the menu reaches none of its controls. Runs only
+// with a driver sending the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or
+// "wayland".
 std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
