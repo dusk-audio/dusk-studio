@@ -386,9 +386,11 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
             startTimer (intervalMs);
     }
 
+    // An owner can ask again on every tick until isOpen() turns false. Only the first
+    // call acts: each restart would put the pump off, and with it the teardown.
     void close()
     {
-        if (window == nullptr)
+        if (window == nullptr || closeRequested)
             return;
         closeRequested = true;
         closeWasPumped = false;

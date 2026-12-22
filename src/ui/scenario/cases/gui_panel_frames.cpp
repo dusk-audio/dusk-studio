@@ -703,6 +703,7 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
 
     static constexpr const char* kUnit = "dusk.builtin.utility";
     builtin::NativeBuiltinSlot* loadedSlot = nullptr;
+    std::function<void()> closePanel;
     auto steps = std::make_shared<std::vector<Step>>();
     keepStage (host, ctx);
     ctx.cleanup (host.preserveKeyboardFocus());
@@ -786,6 +787,7 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
                     && ! host.consoleControlPoint ("track." + std::to_string (trackIndex) + ".insert").empty());
             }, "the selected track's insert did not draw", {}, kDrawBoundMs });
         loadedSlot = &strip.getBuiltinSlot();
+        closePanel = [&host, trackIndex] { host.closeBuiltin (trackIndex); };
     }
 
     const std::string tag = inlineAux ? "aux-builtin" : "builtin-editor";
@@ -811,6 +813,17 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
                  [&host, tag] { return host.panelInput (tag, "hover"); }, Cause::input);
     pushStaysStill (host, ctx, *steps, panels, "the Utility panel after the changes");
     pushFloor (host, ctx, *steps, panels, "the idle Utility panel");
+    if (closePanel)
+    {
+        // As the console asks on every tick once a unit has left its slot, until the
+        // panel is gone.
+        steps->push_back ({ 0, closePanel });
+        steps->push_back ({ 0, [] {}, [&host, closePanel]
+        {
+            closePanel();
+            return host.nativePanelsClosing().empty();
+        }, "Utility's panel never closed while it was asked to again and again", {}, 2000 });
+    }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif
