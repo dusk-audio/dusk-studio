@@ -94,9 +94,10 @@ public:
     static constexpr int kMaxPdcSamples = 16384;   // ~340 ms @ 48k, matches HW insert
     void setPdcCompensationSamples (int n, int insertLatency = 0) noexcept
     {
-        const int compensation = std::clamp (n, 0, kMaxPdcSamples);
-        pdcTargetSamples.store (compensation, std::memory_order_relaxed);
-        pdcPathTarget.store (compensation + std::clamp (insertLatency, 0, kMaxPdcSamples), std::memory_order_relaxed);
+        pdcTargetSamples.store (std::clamp (n, 0, kMaxPdcSamples), std::memory_order_relaxed);
+        // Last, so a reader that takes this one first never pairs it with the
+        // compensation from before it.
+        pdcInsertSamples.store (std::clamp (insertLatency, 0, kMaxPdcSamples), std::memory_order_release);
     }
     int getPdcCompensationSamples() const noexcept
     {
@@ -668,7 +669,7 @@ private:
     dusk::audio::IntDelayLine pdcDelayL;
     dusk::audio::IntDelayLine pdcDelayR;
     std::atomic<int> pdcTargetSamples { 0 };
-    std::atomic<int> pdcPathTarget { 0 };   // with the insert's own latency
+    std::atomic<int> pdcInsertSamples { 0 };   // the insert latency it was worked out from
     int          pdcAppliedSamples = 0;
     std::int64_t  pdcSilentRun = 0;
     void relatchPdcIfDrained (float blockPeakAbs, int numSamples) noexcept;

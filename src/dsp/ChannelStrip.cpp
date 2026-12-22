@@ -1316,13 +1316,13 @@ void ChannelStrip::joinTapeReturn (const float*& srcL, const float*& srcR, bool 
     // Like the chain's delay lines, the return takes a new length once nothing
     // of either sounds, so a take on it stays in time with the tracks that
     // still play at the old one. A freeze render's never changes.
+    const int insertLatency = pdcInsertSamples.load (std::memory_order_acquire);
     const int compensation = getPdcCompensationSamples();
     const int keyCompensation = keyCompTarget.load (std::memory_order_relaxed);
-    const int path = pdcPathTarget.load (std::memory_order_relaxed);
     const int keyPost = keyPostTarget.load (std::memory_order_relaxed);
     if (freezeCapL != nullptr)
     {
-        tapePathSamples = path - compensation + getFreezeCaptureDelaySamples();
+        tapePathSamples = insertLatency + getFreezeCaptureDelaySamples();
         tapeKeyPost = 0;
     }
     else
@@ -1331,7 +1331,7 @@ void ChannelStrip::joinTapeReturn (const float*& srcL, const float*& srcR, bool 
                                                     || keyPostApplied != keyPost);
         if (! chainWaits && tapeReturn.drained())
         {
-            tapePathSamples = path + keyCompensation;
+            tapePathSamples = insertLatency + compensation + keyCompensation;
             tapeKeyPost = keyPost;
         }
     }
