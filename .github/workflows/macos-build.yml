@@ -381,6 +381,30 @@ jobs:
           perl -e 'alarm shift @ARGV; exec @ARGV' 90 \
             env DUSKSTUDIO_RUN_SELFTEST=1 \
             build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio
+          perl -e 'alarm shift @ARGV; exec @ARGV' 90 \
+            env DUSKSTUDIO_RUN_IPC_SELFTEST=1 \
+            build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio
+
+      # Here rather than in a job of its own, which would be the sixth at once.
+      # A failed step does not hold up the ones after it: they say nothing about
+      # each other, and a Mac can take long to come by.
+      - name: Scenario suite
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        run: |
+          bash scripts/regress/mac-gui-part.sh \
+            "$PWD/build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \
+            "$PWD/build:$PWD/tests/fixtures" engine "$PWD/engine-suite" || true
+          # Fails for whatever failed above, and names it in the summary.
+          python3 scripts/regress/gui_parts.py check --suite engine --system mac engine-suite
+
+      - name: Keep the scenario suite's logs
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: engine-suite-mac
+          path: engine-suite/
+          retention-days: 3
+          overwrite: true
 
       - name: Pictures of the desktop (trial)
         run: |
@@ -389,6 +413,7 @@ jobs:
           nohup bash -c 'for i in $(seq -w 1 40); do sleep 20; screencapture -x "window-suite/desktop-$i.png"; done' >/dev/null 2>&1 &
 
       - name: Window suite
+        if: ${{ !cancelled() }}
         run: |
           bash scripts/regress/mac-gui-part.sh \
             "$PWD/build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \

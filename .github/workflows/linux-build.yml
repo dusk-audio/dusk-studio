@@ -277,6 +277,9 @@ jobs:
           timeout 60 xvfb-run --auto-servernum \
             env DUSKSTUDIO_RUN_SELFTEST=1 \
             build-linux/DuskStudio_artefacts/Release/DuskStudio
+          timeout 60 xvfb-run --auto-servernum \
+            env DUSKSTUDIO_RUN_IPC_SELFTEST=1 \
+            build-linux/DuskStudio_artefacts/Release/DuskStudio
 
       - name: Engine CLAP state round-trip (xvfb)
         run: |

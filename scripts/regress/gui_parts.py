@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Runs the window suite (the gui.* scenarios) in parts, and counts the parts.
+With --suite engine it does the same for the scenarios that need no window.
 
 run     deals the suite out, runs one part of it on this machine and writes what
         every case did to <out>/result.json, with one log of the lot in
@@ -42,19 +43,21 @@ RERUN_LIMIT = 5
 # up to this often, so one bad case does not hide the others.
 RESUME_LIMIT = 3
 
-CASE_ROW = re.compile(r"^(gui\.[A-Za-z0-9_]+)(?: \[([^\]]*)\])?$")
+CASE_ROW = {
+    "window": re.compile(r"^(gui\.[A-Za-z0-9_]+)(?: \[([^\]]*)\])?$"),
+    "engine": re.compile(r"^((?!gui\.)[a-z0-9_]+\.[A-Za-z0-9_.]+)(?: \[([^\]]*)\])?$")}
 RESULT_ROW = re.compile(r"^\[(PASS|FAIL|SKIP)\] ([^ :]+)(.*)$")
 FOOTER_ROW = re.compile(r"^=== scenarios: (\d+) pass, (\d+) fail, (\d+) skip ===$")
 MS = re.compile(r"\((\d+) ms\)$")
 
 
-def read_catalog(text):
-    """The ordinary window cases of a scenario list, and those that need the
-    machine to themselves: editor frame rates on software GL depend on how many
-    instances render at once."""
+def read_catalog(text, suite="window"):
+    """The ordinary cases a scenario list has for a suite, and those that need
+    the machine to themselves: editor frame rates on software GL depend on how
+    many instances render at once."""
     cases, timed = [], set()
     for line in text.splitlines():
-        row = CASE_ROW.match(line.strip())
+        row = CASE_ROW[suite].match(line.strip())
         if not row:
             continue
         name, tags = row[1], {tag.strip() for tag in (row[2] or "").split(",")}
@@ -163,7 +166,8 @@ class Part:
             self.serial += 1
             tag = f"instance{self.serial}"
         spec, log = self.out / f"{tag}.spec", self.out / f"{tag}.log"
-        spec.write_text("gui:" + ",".join(names), encoding="utf-8")
+        selector = "gui:" if self.args.suite == "window" else ""
+        spec.write_text(selector + ",".join(names), encoding="utf-8")
         environment = dict(os.environ)
         if self.args.instances > 1:
             # llvmpipe would give every instance a thread per core.
@@ -206,9 +210,9 @@ class Part:
 
     def run(self):
         args = self.args
-        cases, timed = read_catalog(pathlib.Path(args.list).read_text(encoding="utf-8-sig"))
+        cases, timed = read_catalog(pathlib.Path(args.list).read_text(encoding="utf-8-sig"), args.suite)
         if not cases:
-            raise SystemExit("gui_parts: the scenario list has no window case")
+            raise SystemExit(f"gui_parts: the scenario list has no {args.suite} case")
         times = read_times(args.times)
         groups, alone = deal_part(cases, timed, times, args.part[0], args.part[1], args.instances)
         begun = time.monotonic()
@@ -278,7 +282,7 @@ class Part:
             lines.append(f"### gui instance {index} of {len(self.launches)} (rc {done.status})")
             lines += [("    instance summary: " + line[len("=== scenarios: "):])
                       if line.startswith("=== scenarios: ") else line for line in done.log.splitlines()]
-        lines += [f"[FAIL] window suite: {problem}" for problem in self.problems]
+        lines += [f"[FAIL] {self.args.suite} suite: {problem}" for problem in self.problems]
         lines += [f"[UNSTEADY] {row['case']}: failed, then passed on its own: {row['first']}"
                   for row in self.unsteady]
         if all(done.footer for done in self.launches) and len(results) == len(dealt):
@@ -335,7 +339,8 @@ def catalog_count():
 
 
 def check(reports, system, skips, expected_count):
-    """Every reason the parts together are not one whole, passing suite."""
+    """Every reason the parts together are not one whole, passing suite. Only the
+    window suite has an expected_count."""
     faults = []
     if not reports:
         return ["no part left a result"]
@@ -346,7 +351,7 @@ def check(reports, system, skips, expected_count):
     catalog = reports[0]["catalog"]
     if any(report["catalog"] != catalog or report["parts"] != parts for report in reports):
         faults.append("the parts did not deal the same suite")
-    if len(catalog) != expected_count:
+    if expected_count is not None and len(catalog) != expected_count:
         faults.append(f"the build has {len(catalog)} window cases, lib.ps1 counts {expected_count}")
     dealt = {}
     for report in reports:
@@ -380,10 +385,10 @@ def check(reports, system, skips, expected_count):
     return faults
 
 
-def summary_text(reports, system, faults):
+def summary_text(reports, system, faults, suite="window"):
     rows = [row for report in reports for row in report["results"]]
     counts = {v: sum(row["verdict"] == v for row in rows) for v in ("PASS", "FAIL", "SKIP")}
-    lines = [f"### Window suite, {system}",
+    lines = [f"### {suite.capitalize()} suite, {system}",
              f"{counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIP']} skipped, "
              f"in {len(reports)} part(s)", "", "| Part | Cases | Seconds |", "|---|---|---|"]
     for report in sorted(reports, key=lambda r: r["part"]):
@@ -418,8 +423,10 @@ def run_command(args):
 
 def check_command(args):
     reports = load_reports(args.results)
-    faults = check(reports, args.system, read_skips(args.system), catalog_count())
-    text = summary_text(reports, args.system, faults)
+    window = args.suite == "window"
+    skips = read_skips(args.system if window else f"{args.system}-engine")
+    faults = check(reports, args.system, skips, catalog_count() if window else None)
+    text = summary_text(reports, args.system, faults, args.suite)
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
@@ -453,6 +460,7 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
+    run.add_argument("--suite", choices=tuple(CASE_ROW), default="window")
     run.add_argument("--list", required=True, help="what the app prints for DUSKSTUDIO_RUN_SCENARIOS=list")
     run.add_argument("--times", action="append", default=[], help="case times; the first file that has a case counts")
     run.add_argument("--part", type=part_number, default=(1, 1))
@@ -466,6 +474,7 @@ def main(argv):
     run.set_defaults(action=run_command)
     checker = commands.add_parser("check")
     checker.add_argument("--system", required=True, choices=("linux", "mac", "windows"))
+    checker.add_argument("--suite", choices=tuple(CASE_ROW), default="window")
     checker.add_argument("results", nargs="+", help="result.json files or folders that hold them")
     checker.set_defaults(action=check_command)
     timer = commands.add_parser("times")

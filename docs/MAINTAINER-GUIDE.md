@@ -484,7 +484,7 @@ RTSan (Clang's RealtimeSanitizer) checks the audio thread rules at run time. A f
 
 ### CI
 
-`.github/workflows/` builds Release on Linux (amd64 + arm64), macOS, and Windows, and runs the Catch2 suite via ctest. On Linux amd64, macOS and Windows it also runs the window suite in parts, and on Linux the self-test, the headless scenarios and the desktop legs (Part 9b, "What GitHub runs"). It runs ASan/TSan variants on Linux, and an RTSan build of the app through the self-test and the headless scenarios. If CI is red and local is green, it's almost always a dependency-discovery flag difference (`DUSKSTUDIO_SKIP_FORK_CHECK`, explicit `JUCE_PATH`/`DUSK_PLUGINS_PATH`).
+`.github/workflows/` builds Release on Linux (amd64 + arm64), macOS, and Windows, and runs the Catch2 suite via ctest. On Linux amd64, macOS and Windows it also runs the self-tests, the headless scenarios and the window suite in parts, and on Linux the desktop legs (Part 9b, "What GitHub runs"). It runs ASan/TSan variants on Linux, and an RTSan build of the app through the self-test and the headless scenarios. If CI is red and local is green, it's almost always a dependency-discovery flag difference (`DUSKSTUDIO_SKIP_FORK_CHECK`, explicit `JUCE_PATH`/`DUSK_PLUGINS_PATH`).
 
 ---
 
@@ -574,7 +574,7 @@ General approach: reproduce in a test if at all possible (the suite runs in mill
 
 GitHub does the bulk of the testing. Every push to a pull request is compiled on
 Linux, macOS and Windows, and each system's unit tests and window suite run
-there, split over machines that work side by side, as do the self-test, the
+there, split over machines that work side by side, as do the self-tests, the
 headless scenarios and the desktop legs of Linux. What is left
 for the computers here is what GitHub's machines cannot do: the speed checks,
 which need this box's processor, and the cases that need a real mouse and
@@ -650,6 +650,7 @@ finds it, until GitHub drops it.
 | Job | What it proves |
 |---|---|
 | Window suite, part *n* of *m* | an even share of the `gui` cases, dealt by the times in `tools/gui-case-times.tsv`. A case that fails runs once more alone; if it passes then, the summary lists it as unsteady, and if not, the part fails. |
+| Self-test + scenarios | the audio and the sandbox self-test and every headless scenario. On macOS these are steps of the window suite's part 1, because the account gets five Macs at once. |
 | Desktop legs (Linux only) | the native-\* legs, `a11y-probe`, the black-box and file-drop legs and `capture-screenshots` of the table under "Linux" below, each in its private session on Ubuntu 26.04. `scripts/regress/native-legs.sh` runs them there, and a leg that would skip fails. |
 | the last job | the name the branch rules ask for. It fails unless every job before it succeeded and `scripts/regress/gui_parts.py check` finds that each case the app lists ran exactly once, and that the skipped ones are those in `tools/gui-case-skips.tsv`, with the reasons given there. |
 
@@ -657,6 +658,9 @@ A case GitHub's machines cannot run is a row in `tools/gui-case-skips.tsv`: the
 system, the case and the reason the app prints. A new skip fails the check until
 it has its row, and so does a row whose case ran. When the parts drift apart, take
 new times from a run's results with `python3 scripts/regress/gui_parts.py times`.
+The headless scenarios of macOS and Windows go through the same script
+(`--suite engine`) and the same table, as the systems `mac-engine` and
+`windows-engine`.
 
 ### Hands-on runs
 
@@ -2087,23 +2091,19 @@ not run the gate again, so a platform job that failed can be retried;
    `supporters` job fetches the live list once and every platform build
    compiles it. Without those secrets, stop: the workflow warns and ships the
    committed list.
-3. Rebuild the app and tests, run the full test suite and JUCE gate, then run
-   the integration self-test on a private Xvfb display. Never launch the
-   release binary on the live Wayland session.
+3. Run `scripts/regress.sh prepush` and the JUCE gate. GitHub builds the commit
+   on every system once it is pushed.
 
    ```bash
    (
      set -e
-     cmake --build build -j6
-     cmake --build build-tests --target dusk-studio-tests -j6
-     ctest --test-dir build-tests --output-on-failure
+     export TMPDIR="$HOME/dusk-scratch/tmp"
+     scripts/regress.sh prepush
      bash tools/juce-gate.sh
-     scripts/run-selftest-xvfb.sh
    )
    ```
 
-   Stop if any command or self-test check fails. A known-slow cold plugin scan
-   can use `DUSKSTUDIO_SELFTEST_TIMEOUT=180s`; do not remove the timeout.
+   Stop if either fails.
 4. Commit the reviewed metadata and verified changelog. Record the exact
    commit with `RELEASE_COMMIT=$(git rev-parse HEAD)`. The guarded checks in
    the next step confirm that commit contains `RELEASE_VERSION`.
@@ -2142,6 +2142,14 @@ not run the gate again, so a platform job that failed can be retried;
    `--date "$(date -u +%F)"`. Do not continue if any guard fails. If the
    landing method rewrote the commit, identify the exact landed commit,
    re-record `RELEASE_COMMIT`, and repeat the metadata and containment checks.
+
+   Then check out `RELEASE_COMMIT`, wait for GitHub's checks of it, and run the
+   whole-release pass ("What to run" in Part 9b), half an hour or less with all
+   three systems. It stops at the first thing that fails:
+
+   ```bash
+   TMPDIR="$HOME/dusk-scratch/tmp" scripts/regress.sh release
+   ```
 6. Tag the exact guarded commit and push only that tag:
 
    ```bash

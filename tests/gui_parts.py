@@ -20,7 +20,9 @@ gui_parts = importlib.util.module_from_spec(spec)
 sys.dont_write_bytecode = True
 spec.loader.exec_module(gui_parts)
 
-LIST = """device.list_all
+LIST = """device.list_all [device]
+engine.starts
+session.mint [helper,session]
 gui.first [gui]
 gui.helper_mint [gui,helper]
 gui.budget [gui,renderer-budget]
@@ -30,6 +32,7 @@ gui.third
 gui.fourth
 gui.fifth
 """
+ENGINE_CASES = ["device.list_all", "engine.starts"]
 CASES = ["gui.first", "gui.budget", "gui.long", "gui.second", "gui.third", "gui.fourth", "gui.fifth"]
 
 # Behaviour per case comes from <state>/<case>: "fail" always fails, "once" fails
@@ -76,14 +79,14 @@ sys.exit(1 if counts[1] else 0)
 '''
 
 
-def prepare(root, part="1/1", instances=1, rerun=True, **modes):
+def prepare(root, part="1/1", instances=1, rerun=True, suite="window", **modes):
     state = pathlib.Path(tempfile.mkdtemp(dir=root))
     for name, mode in modes.items():
         (state / name.replace("gui_", "gui.", 1)).write_text(mode)
     (state / "list").write_text(LIST)
     (state / "app.py").write_text(FAKE_APP)
     (state / "times").write_text("gui.long\t9000\ngui.first\t1000\n")
-    command = [sys.executable, str(SCRIPT), "run", "--list", str(state / "list"), "--part", part,
+    command = [sys.executable, str(SCRIPT), "run", "--suite", suite, "--list", str(state / "list"), "--part", part,
                "--times", str(state / "none"), "--times", str(state / "times"),
                "--instances", str(instances), "--budget", "20", "--out", str(state / "out"),
                "--record", str(state / "kept" / "times")]
@@ -106,6 +109,7 @@ def faults(*reports, skips=None, count=len(CASES)):
 def main():
     cases, timed = gui_parts.read_catalog(LIST)
     assert cases == CASES and timed == {"gui.budget"}, (cases, timed)
+    assert gui_parts.read_catalog(LIST, "engine") == (ENGINE_CASES, set())
 
     # Every split covers the suite once, in suite order within an instance, and
     # the longest case does not share its part while another part is idle.
@@ -173,9 +177,14 @@ def main():
         code, again, _, runs, _ = run(root, **{"dead-start": "x"})
         assert code == 0 and len(runs) == 2 and again["restarted"] == ["instance1 (status 141)"], again
 
+        # The suite without a window: its own cases, by name, and no count to meet.
+        code, engine, log, runs, _ = run(root, suite="engine")
+        assert code == 0 and runs == [",".join(ENGINE_CASES)] and "2 pass, 0 fail, 0 skip" in log, runs
+        assert not faults(engine, count=None)
+
         # A stop ends the apps too, also while one runs from the main thread, as the
-        # frame-rate case does after both instances.
-        for instances, hanging in ((1, "gui_long"), (2, "gui_budget")):
+        # frame-rate case does after both instances. Windows has no signal to catch.
+        for instances, hanging in ((1, "gui_long"), (2, "gui_budget")) if os.name == "posix" else ():
             state, command, environment = prepare(root, instances=instances, **{hanging: "hang"})
             stopped = subprocess.Popen(command, env=environment)
             deadline = time.monotonic() + 20
@@ -200,7 +209,7 @@ def main():
     windows = gui_parts.read_skips("windows")
     assert len(windows) > 40 and windows["gui.lv2_midi_learn"] == "missing fixture: file_state.lv2"
     assert gui_parts.catalog_count() > 400
-    for system in ("linux", "mac"):
+    for system in ("linux", "mac", "mac-engine", "windows-engine"):
         gui_parts.read_skips(system)
     known = gui_parts.read_times([REPO / "tools/gui-case-times.tsv"])
     assert len(known) > 400, "tools/gui-case-times.tsv lost its times"

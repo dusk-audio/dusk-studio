@@ -2,6 +2,7 @@
 # One part of the window suite against a built app on this Mac, in the desktop
 # session it is called from:
 #   mac-gui-part.sh <app executable> <fixture roots> <part, such as 2/4> <out folder>
+# With "engine" for the part it runs the scenarios that need no window instead.
 # gui_parts.py deals the suite and starts each app instance through this script:
 #   mac-gui-part.sh --launch <spec file> <log file> <seconds>
 # macOS ships bash 3.2, so nothing newer is used here.
@@ -52,9 +53,11 @@ export DUSK_REGRESS_APP="$1" DUSK_REGRESS_FIXTURE_ROOTS="$2"
 out="$4"
 mkdir -p "$out"
 app_run list "$out/list" 60 || { echo "error: the app listed no scenarios:" >&2; cat "$out/list" >&2; exit 1; }
+selection=(--part "$3")
+[[ "$3" == engine ]] && selection=(--suite engine)
 rc=0
 python3 "$HERE/gui_parts.py" run --list "$out/list" --times "$HERE/../../tools/gui-case-times.tsv" \
-    --part "$3" --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" \
+    "${selection[@]}" --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" \
     -- bash "$HERE/mac-gui-part.sh" --launch || rc=$?
 [[ -f "$out/all.log" ]] && cat "$out/all.log"
 exit "$rc"

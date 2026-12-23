@@ -1,6 +1,8 @@
 # One part of the window suite against a built app on this machine, in the
 # desktop session it is called from:
 #   gui-part.ps1 -App <exe> -Fixtures <roots> -Part 2/6 -Out <folder>
+# With "engine" for the part it runs the two self-tests and the scenarios that
+# need no window instead.
 # gui_parts.py deals the suite and starts each app instance through this script,
 # with the app and the fixture roots in the environment:
 #   gui-part.ps1 -Launch <spec file> <log file> <seconds>
@@ -26,8 +28,9 @@ if ($Launch) {
         Stop-RegressApps
         $envs = New-RegressSandbox 'gui'
         $envs['DUSKSTUDIO_FIXTURE_DIR'] = $env:DUSK_REGRESS_FIXTURE_ROOTS
-        $envs['DUSKSTUDIO_RUN_SCENARIOS'] = $spec
-        if ($spec -cne 'list') {
+        if ($spec -cmatch '^DUSKSTUDIO_RUN_[A-Z_]*SELFTEST$') { $envs[$spec] = '1' }
+        else { $envs['DUSKSTUDIO_RUN_SCENARIOS'] = $spec }
+        if ($spec.StartsWith('gui:')) {
             $envs['DUSKSTUDIO_SETTINGS_SCAN_TEST'] = '1'
             Initialize-RegressPickerCache $envs['DUSKSTUDIO_CONFIG_DIR'] @($env:DUSK_REGRESS_FIXTURE_ROOTS -split ';' | Where-Object { $_ })
         }
@@ -92,9 +95,21 @@ $list = Join-Path $Out 'list'
 & $launcher[0] $launcher[1..6] "$list.spec" $list 60
 if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath $list; throw "the app listed no scenarios (exit $LASTEXITCODE)" }
 $budget = if ($env:DUSK_REGRESS_GUI_BUDGET) { $env:DUSK_REGRESS_GUI_BUDGET } else { 900 }
+$selection = '--part', $Part
+if ($Part -ceq 'engine') {
+    $selection = '--suite', 'engine'
+    foreach ($test in 'DUSKSTUDIO_RUN_SELFTEST', 'DUSKSTUDIO_RUN_IPC_SELFTEST') {
+        $log = Join-Path $Out "$test.log"
+        [IO.File]::WriteAllText("$log.spec", $test)
+        & $launcher[0] $launcher[1..6] "$log.spec" $log 300
+        $code = $LASTEXITCODE
+        Get-Content -LiteralPath $log -Encoding UTF8
+        if ($code -ne 0) { throw "$test ended with exit $code" }
+    }
+}
 & python (Join-Path $PSScriptRoot '../gui_parts.py') run --list $list `
     --times (Join-Path $PSScriptRoot '../../../tools/gui-case-times.tsv') `
-    --part $Part --budget $budget --rerun-failed --out $Out '--' $launcher
+    $selection --budget $budget --rerun-failed --out $Out '--' $launcher
 $code = $LASTEXITCODE
 if (Test-Path -LiteralPath "$Out\all.log") { Get-Content -LiteralPath "$Out\all.log" -Encoding UTF8 }
 exit $code
