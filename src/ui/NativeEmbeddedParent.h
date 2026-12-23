@@ -73,6 +73,13 @@ private:
 // is left as it was, so this does nothing there. Message thread only.
 void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t nativeParent);
 
+// Whether the keyboard rests in a child, with no mouse button held. On Windows the
+// shell's message loop gives it to a child whose press it takes off the queue, and
+// only sometimes: a child that pumps its own messages often takes the press first.
+// Cocoa and X11 pass a key the child has no use for on to the window around it, so
+// this is false there. Message thread only.
+bool keyboardRestsInChild (std::uintptr_t nativeChild);
+
 // Puts a new child over its siblings. X11, Wayland and Cocoa stack it there by
 // themselves, so this does nothing on them. Win32 links a new WS_CHILD below its
 // siblings and the framework only ever positions it with SWP_NOZORDER, so a child
