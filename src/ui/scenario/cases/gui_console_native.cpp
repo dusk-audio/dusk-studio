@@ -17,15 +17,6 @@ namespace duskstudio::scenario::gui
 {
 namespace
 {
-// The stacking probe asks an X server, so native Wayland has no answer; elsewhere
-// -2 means the display server could not say which window is on top.
-bool topmostOrUnknown (GuiHost& host, const std::string& panel)
-{
-    if (host.nativeWaylandWindow()) return true;
-    const int answer = host.panelTopmostAtCentre (panel);
-    return answer == 1 || answer == -2;
-}
-
 std::optional<ScenarioResult> runNativeConsoleSkeleton (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -498,7 +489,7 @@ std::optional<ScenarioResult> runNativeConsoleRenameRealInput (GuiHost& host, Sc
         return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
     }, kBoundMs);
     pushRealInput (ctx, *steps, "dclick", nameAt, "the name of track 1",
-                   [&host] { return host.panelHasKeyboard ("console"); }, kBoundMs);
+                   [&host] { return host.consoleCapturesKeyboard(); }, kBoundMs);
     // Typed after the second press has let go: a field that closed on the release
     // takes none of it, and the name stays as it was.
     pushRealInput (ctx, *steps, "type", {}, "renamed", [] { return true; }, kBoundMs);

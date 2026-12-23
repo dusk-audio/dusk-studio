@@ -730,6 +730,43 @@ TEST_CASE ("Loop MIDI resets and chases sustain across a seam",
     REQUIRE (region.ccs[1].atTick == 3);
 }
 
+TEST_CASE ("A loop MIDI pass ends with bend and expression at rest and leaves the volume",
+           "[recording][recordmanager][loop-takes][midi][cc]")
+{
+    const auto temp = makeSessionDir ("dusk-loop-midi-rest-seam-");
+    Session session;
+    armTrack (session, temp.dir, Track::Mode::Midi);
+    RecordManager manager (session);
+    REQUIRE (manager.startRecording (960.0, 100, 0, loopPlan()));
+
+    auto first = oneNote (60);
+    addController (first, 1, 7, 100, 2);
+    addController (first, 1, 11, 80, 3);
+    const std::uint8_t bend[] = { 0xE0, 0, 96 };
+    first.addEvent (bend, 3, 4);
+    writeMidiPass (manager, 1, 100, first, 8);
+    writeMidiPass (manager, 2, 100, oneNote (64), 8);
+    manager.stopRecording (108);
+
+    const auto region = session.track (0).midiRegions.current().at (0);
+    REQUIRE (region.previousTakes.size() == 1);
+    const auto lastOf = [&region] (MidiCc::Kind kind, int controller)
+    {
+        MidiCc last;
+        last.atTick = -1;
+        for (const auto& control : region.previousTakes[0].ccs)
+            if (control.kind == kind && control.controller == controller && control.atTick >= last.atTick)
+                last = control;
+        return last;
+    };
+    CHECK (lastOf (MidiCc::Kind::ControlChange, 7).value == 100);
+    CHECK (lastOf (MidiCc::Kind::ControlChange, 7).atTick == 2);
+    CHECK (lastOf (MidiCc::Kind::ControlChange, 11).value == 127);
+    CHECK (lastOf (MidiCc::Kind::ControlChange, 11).atTick == 7);
+    CHECK (lastOf (MidiCc::Kind::PitchBend, 0).value == 8192);
+    CHECK (lastOf (MidiCc::Kind::PitchBend, 0).atTick == 7);
+}
+
 TEST_CASE ("Loop MIDI rejects malformed channel message sizes and data bytes",
            "[recording][recordmanager][loop-takes][midi][malformed]")
 {
@@ -895,7 +932,7 @@ TEST_CASE ("Loop MIDI splits one original callback across a seam without rereadi
     REQUIRE (region.previousTakes[0].notes[0].lengthInTicks == 1);
 }
 
-TEST_CASE ("Final partial MIDI keeps containing history after loop passes without removal",
+TEST_CASE ("A short last MIDI pass leaves the older region to the longest pass, as a take",
            "[recording][recordmanager][loop-takes][midi][history][punch]")
 {
     const auto temp = makeSessionDir ("dusk-loop-midi-partial-history-");
@@ -904,10 +941,11 @@ TEST_CASE ("Final partial MIDI keeps containing history after loop passes withou
 
     MidiRegion existing;
     existing.timelineStart = 100;
-    existing.lengthInSamples = 8;
-    existing.lengthInTicks = 8;
+    existing.lengthInSamples = 12;
+    existing.lengthInTicks = 12;
     existing.provenance = { 91, 0, false };
     existing.notes.push_back ({ 1, 48, 90, 0, 6 });
+    existing.notes.push_back ({ 1, 50, 90, 9, 2 });
     MidiTakeRef deeper;
     deeper.lengthInTicks = 8;
     deeper.notes.push_back ({ 1, 47, 80, 0, 7 });
@@ -925,25 +963,24 @@ TEST_CASE ("Final partial MIDI keeps containing history after loop passes withou
 
     const auto regions = session.track (0).midiRegions.current();
     REQUIRE (regions.size() == 2);
-    const auto current = std::find_if (regions.begin(), regions.end(), [] (const MidiRegion& r)
-    {
-        return r.provenance.loopPassOrdinal == 2;
-    });
-    REQUIRE (current != regions.end());
-    REQUIRE (current->previousTakes.size() == 3);
-    REQUIRE (current->previousTakes[0].provenance.loopPassOrdinal == 1);
-    REQUIRE (current->previousTakes[1].provenance.capturedAtMs == 91);
-    REQUIRE (current->previousTakes[1].lengthInTicks == 3);
-    REQUIRE (current->previousTakes[1].notes.size() == 1);
-    REQUIRE (current->previousTakes[1].notes[0].lengthInTicks == 3);
-    REQUIRE (current->previousTakes[2].provenance.capturedAtMs == 90);
-    REQUIRE (current->previousTakes[2].lengthInTicks == 3);
-    REQUIRE (current->previousTakes[2].notes.size() == 1);
-    REQUIRE (current->previousTakes[2].notes[0].lengthInTicks == 3);
-    REQUIRE (std::any_of (regions.begin(), regions.end(), [] (const MidiRegion& r)
-    {
-        return r.provenance.capturedAtMs == 91 && r.lengthInSamples == 8;
-    }));
+    REQUIRE (regions[0].provenance.capturedAtMs == 91);
+    REQUIRE (regions[0].timelineStart == 108);
+    REQUIRE (regions[0].lengthInSamples == 4);
+    REQUIRE (regions[0].notes == std::vector<MidiNote> { { 1, 50, 90, 1, 2 } });
+    REQUIRE (regions[0].previousTakes.empty());
+
+    const auto& current = regions[1];
+    REQUIRE (current.provenance.loopPassOrdinal == 2);
+    REQUIRE (current.lengthInSamples == 3);
+    REQUIRE (current.previousTakes.size() == 3);
+    REQUIRE (current.previousTakes[0].provenance.loopPassOrdinal == 1);
+    REQUIRE (current.previousTakes[0].lengthInTicks == 8);
+    REQUIRE (current.previousTakes[1].provenance.capturedAtMs == 91);
+    REQUIRE (current.previousTakes[1].lengthInTicks == 8);
+    REQUIRE (current.previousTakes[1].notes == std::vector<MidiNote> { { 1, 48, 90, 0, 6 } });
+    REQUIRE (current.previousTakes[2].provenance.capturedAtMs == 90);
+    REQUIRE (current.previousTakes[2].lengthInTicks == 8);
+    REQUIRE (current.previousTakes[2].notes == std::vector<MidiNote> { { 1, 47, 80, 0, 7 } });
 }
 
 TEST_CASE ("Loop commit diff snapshots provenance and takes for undo",

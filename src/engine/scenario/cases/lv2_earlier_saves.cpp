@@ -1,0 +1,246 @@
+#include "../Scenario.h"
+#include "../ScenarioContext.h"
+#include "../../AudioEngine.h"
+#include "../../../dsp/AuxLaneStrip.h"
+#include "../../../dsp/ChannelStrip.h"
+#include "../../../foundation/Fs.h"
+#include "../../../session/SavedLv2States.h"
+#include "../../../session/Session.h"
+#include "../../../session/SessionBackups.h"
+#include "../../../session/SessionSerializer.h"
+
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <string>
+#include <system_error>
+#include <utility>
+
+namespace duskstudio::scenario
+{
+namespace
+{
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+namespace fs = std::filesystem;
+constexpr int kTrackIndex = 0;
+
+using PluginSlots = std::array<std::pair<lv2::NativeLv2Slot*, std::string>, 2>;
+
+PluginSlots slotsOf (AudioEngine& engine)
+{
+    return { { { &engine.getChannelStrip (kTrackIndex).getNativeLv2Slot(), "on the track" },
+               { &engine.getAuxLaneStrip (0).getNativeLv2Slot (0), "in the aux lane" } } };
+}
+
+// One LV2 plug-in on a track and in an aux lane, saved and opened as the window
+// does it.
+class SavedPlugins
+{
+public:
+    explicit SavedPlugins (ScenarioContext& context) : ctx (context) {}
+
+    bool load (const fs::path& fixture, const char* plugin)
+    {
+        std::string error;
+        ctx.cleanup ([&engine = ctx.engine()]
+        {
+            for (const auto& entry : slotsOf (engine)) entry.first->unload();
+        });
+        for (const auto& [slot, where] : slots())
+            if (! ctx.expect (slot->load (fixture, ScenarioContext::kSampleRate, ScenarioContext::kBlockSize,
+                                          error, plugin), "could not load the plug-in " + where + ": " + error))
+                return false;
+        return true;
+    }
+
+    void setGain (double gain)
+    {
+        for (const auto& [slot, where] : slots())
+            if (const auto* param = gainOf (*slot); ctx.expect (param != nullptr, "no Gain to set " + where))
+                slot->setParamValue (param->id, gain);
+    }
+
+    // What a save does up to the writing of session.json, where it can fail.
+    void captureState()
+    {
+        ctx.expect (ctx.engine().publishPluginStateForSave (true), "the plug-ins' state could not be captured");
+    }
+
+    // Returns the backup the save leaves.
+    fs::path save()
+    {
+        captureState();
+        const auto file = sessionFile();
+        ctx.expect (SessionSerializer::save (ctx.session(), file), "the session could not be saved");
+        sessionbackups::keepSaved (ctx.sessionDir(), std::chrono::system_clock::now(),
+                                   dusk::fs::loadFileAsString (file));
+        savedlv2states::dropUnnamed (ctx.sessionDir());
+        return sessionbackups::newest (ctx.sessionDir()).value_or (fs::path {});
+    }
+
+    fs::path saveWith (double gain)
+    {
+        setGain (gain);
+        return save();
+    }
+
+    // The window saves an opened backup as session.json at once.
+    void open (const fs::path& file)
+    {
+        ctx.expect (SessionSerializer::load (ctx.session(), file), "could not open " + file.u8string());
+        ctx.engine().consumePluginStateAfterLoad();
+        if (file != sessionFile()) save();
+    }
+
+    void expectRestored (const std::string& what, double gain, bool withItsFiles)
+    {
+        for (const auto& failure : ctx.engine().getLastPluginLoadFailures())
+            ctx.expect (false, what + ": " + failure.location + " reports " + failure.reason);
+        expectGain (what, gain);
+        if (withItsFiles) expectAudio (what, true);
+    }
+
+    void expectGain (const std::string& what, double gain)
+    {
+        for (const auto& [slot, where] : slots())
+        {
+            double now = -1.0;
+            const auto* param = gainOf (*slot);
+            if (ctx.expect (param != nullptr && slot->getParamValue (param->id, now),
+                            what + ": the plug-in " + where + " is offline"))
+                ctx.expect (std::abs (now - gain) < 1.0e-6, what + ": Gain " + where + " is " + std::to_string (now)
+                                                            + ", not " + std::to_string (gain));
+        }
+    }
+
+    // The file-state plug-in passes audio only while it has read its file back.
+    void expectAudio (const std::string& what, bool passes)
+    {
+        for (const auto& [slot, where] : slots())
+        {
+            std::array<float, ScenarioContext::kBlockSize> left {}, right {};
+            left.fill (0.25f);
+            right.fill (-0.5f);
+            slot->processStereo (left.data(), right.data(), left.data(), right.data(), ScenarioContext::kBlockSize);
+            const bool passed = left.front() > 0.2f && right.front() < -0.4f;
+            ctx.expect (passed == passes, what + ": the plug-in " + where
+                                          + (passes ? " did not find its file" : " plays a file that is gone"));
+        }
+    }
+
+    fs::path sessionFile() const { return ctx.sessionDir() / "session.json"; }
+    fs::path stateFolder() const { return ctx.sessionDir() / "state"; }
+
+    int keptGenerations() const
+    {
+        int kept = 0;
+        std::error_code error;
+        for (fs::recursive_directory_iterator it (stateFolder(), error), end; ! error && it != end; it.increment (error))
+            if (it->path().filename().u8string().rfind ("kept-", 0) == 0) ++kept;
+        return kept;
+    }
+
+private:
+    PluginSlots slots() { return slotsOf (ctx.engine()); }
+
+    static const lv2::Lv2Instance::ParamInfo* gainOf (const lv2::NativeLv2Slot& slot)
+    {
+        for (int i = 0; i < slot.paramCount(); ++i)
+            if (const auto* param = slot.paramInfo (i); param != nullptr && param->name == "Gain") return param;
+        return nullptr;
+    }
+
+    ScenarioContext& ctx;
+};
+
+ScenarioResult runEarlierSaves (ScenarioContext& ctx, const char* fixture, const char* plugin, bool keepsFiles)
+{
+    SavedPlugins plugins (ctx);
+    if (! plugins.load (*ctx.fixture (fixture), plugin)) return ctx.verdict();
+
+    const auto oldest = plugins.saveWith (0.25);
+    const auto older = plugins.saveWith (0.50);
+    const auto newest = plugins.saveWith (0.75);
+    ctx.expect (oldest != older && older != newest, "the three saves left no backup each");
+    ctx.expect ((plugins.keptGenerations() > 0) == keepsFiles,
+                "a state older than the last two saves is kept for its files, and only for those");
+
+    plugins.open (newest);
+    plugins.expectRestored ("the newest backup", 0.75, keepsFiles);
+    plugins.open (older);
+    plugins.expectRestored ("the backup before it", 0.50, keepsFiles);
+    plugins.open (oldest);
+    plugins.expectRestored ("the backup before that", 0.25, keepsFiles);
+
+    plugins.open (older);
+    plugins.save();
+    plugins.open (newest);
+    plugins.expectRestored ("the save left for an older one", 0.75, keepsFiles);
+
+    // Two saves that get as far as the plug-ins' state and then cannot write
+    // session.json leave the last good one to open as it was.
+    plugins.setGain (0.10);
+    plugins.captureState();
+    plugins.setGain (0.20);
+    plugins.captureState();
+    plugins.open (plugins.sessionFile());
+    plugins.expectRestored ("session.json after two failed saves", 0.75, keepsFiles);
+
+    std::error_code error;
+    fs::remove_all (plugins.stateFolder(), error);
+    plugins.open (oldest);
+    if (! keepsFiles)
+    {
+        plugins.expectRestored ("a backup without the state folder", 0.25, false);
+        return ctx.verdict();
+    }
+
+    const auto expectNamed = [&ctx, &plugins] (const std::string& what)
+    {
+        const auto& failures = ctx.engine().getLastPluginLoadFailures();
+        ctx.expect (failures.size() == 2, what + " reported " + std::to_string (failures.size())
+                                          + " plug-ins without their file, not 2");
+        for (const auto& failure : failures)
+            ctx.expect (failure.loaded && failure.reason == "payload.txt not found",
+                        what + ": " + failure.location + " reports " + failure.reason);
+        plugins.expectGain (what, 0.25);
+        plugins.expectAudio (what, false);
+    };
+    expectNamed ("a backup whose files are gone");
+    plugins.open (plugins.sessionFile());
+    expectNamed ("the session saved from it");
+    return ctx.verdict();
+}
+#endif
+
+std::optional<ScenarioResult> earlierSaves (ScenarioContext& ctx, const char* fixture, const char* plugin,
+                                            bool keepsFiles)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_LV2
+    return runEarlierSaves (ctx, fixture, plugin, keepsFiles);
+   #else
+    (void) ctx; (void) fixture; (void) plugin; (void) keepsFiles;
+    return ScenarioResult::skip ("built without the native LV2 host");
+   #endif
+}
+
+const ScenarioRegistrar settingsRegistrar { Scenario {
+    "lv2.earlier_saves_open_with_their_settings",
+    { "lv2", "state", "session", "backups" },
+    Needs::Engine,
+    { "state_probe.lv2" },
+    [] (ScenarioContext& ctx)
+    { return earlierSaves (ctx, "state_probe.lv2", "urn:duskstudio:test:state-probe", false); }
+} };
+
+const ScenarioRegistrar filesRegistrar { Scenario {
+    "lv2.earlier_saves_open_with_their_files",
+    { "lv2", "state", "session", "backups" },
+    Needs::Engine,
+    { "file_state.lv2" },
+    [] (ScenarioContext& ctx)
+    { return earlierSaves (ctx, "file_state.lv2", "urn:duskstudio:test:file-state", true); }
+} };
+} // namespace
+} // namespace duskstudio::scenario

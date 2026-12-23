@@ -307,9 +307,39 @@ TEST_CASE ("consolidateInto edge cases", "[session][serializer][consolidate]")
 
         const auto res = SessionSerializer::consolidateInto (s, dirB);
         REQUIRE (res.ok);
+        REQUIRE (fs::remove_all (pathOf (dirA) / "state") > 0);
         CHECK (dusk::fs::loadFileAsString (output / "cur/bank.bin") == "owned state");
-        CHECK (fs::is_regular_file (fs::symlink_status (output / "cur/bank.bin")));
+        CHECK (fs::read_symlink (output / "cur/bank.bin") == "../copy/bank.bin");
         CHECK (fs::is_empty (output / "link"));
+    }
+
+    SECTION ("state files of the user's own stay links, a folder and a file that is gone too")
+    {
+        namespace fs = std::filesystem;
+        const auto slot = fs::path ("state/lv2/track01");
+        const auto source = pathOf (dirA) / slot;
+        const auto output = pathOf (dirB) / slot;
+        const auto library = pathOf (extDir) / "library";
+        const auto unplugged = pathOf (extDir) / "unplugged/hall.wav";
+        REQUIRE (fs::create_directories (source / "prev"));
+        REQUIRE (fs::create_directory (source / "link"));
+        REQUIRE (fs::create_directory (library));
+        REQUIRE (dusk::fs::writeStringToFile (library / "kick.wav", "kick"));
+        std::error_code ec;
+        fs::create_directory_symlink (library, source / "link/library", ec);
+        if (ec)
+            SKIP ("this filesystem cannot make a symbolic link");
+        fs::create_directory_symlink ("../link/library", source / "prev/library");
+        fs::create_symlink (unplugged, source / "link/hall.wav");
+        fs::create_symlink ("../link/hall.wav", source / "prev/hall.wav");
+
+        const auto res = SessionSerializer::consolidateInto (s, dirB);
+        INFO (res.errorMessage);
+        REQUIRE (res.ok);
+        CHECK (fs::read_symlink (output / "link/library") == library);
+        CHECK (fs::read_symlink (output / "link/hall.wav") == unplugged);
+        CHECK (fs::read_symlink (output / "prev/hall.wav") == "../link/hall.wav");
+        CHECK (dusk::fs::loadFileAsString (output / "prev/library/kick.wav") == "kick");
     }
 
     SECTION ("generated links to owned state survive removal of the source session state")
@@ -662,6 +692,61 @@ TEST_CASE ("revertConsolidation restores every path and removes what the Save As
         adapter.process (relocated, left.data(), right.data(), frames);
         CHECK_THAT (left.front(), Catch::Matchers::WithinAbs (0.25f, 1.0e-7f));
         CHECK_THAT (right.front(), Catch::Matchers::WithinAbs (-0.5f, 1.0e-7f));
+    }
+
+    SECTION ("the LV2 state of every earlier save goes along, also one that lost its file")
+    {
+        const auto dirB = parent.getChildFile ("Earlier States");
+        const auto slot = std::filesystem::path ("state/lv2/track02");
+        const auto directory = pathOf (dirA) / slot;
+        lv2::Lv2Bundle bundle;
+        std::string error;
+        REQUIRE (bundle.load (DUSKSTUDIO_FILE_STATE_LV2_FIXTURE_PATH, error));
+        const auto start = [&] (lv2::Lv2Instance& instance, const std::filesystem::path& stateDirectory)
+        {
+            instance.setStateDirectory (stateDirectory);
+            REQUIRE (instance.create (bundle, "urn:duskstudio:test:file-state", error));
+            REQUIRE (instance.activate (48000.0, 32, error));
+            REQUIRE (instance.paramCount() > 0);
+            REQUIRE (instance.paramInfo (0)->name == "Gain");
+        };
+
+        std::array<std::vector<std::uint8_t>, 4> saves;
+        {
+            lv2::Lv2Instance original;
+            start (original, directory);
+            for (std::size_t i = 0; i + 1 < saves.size(); ++i)
+            {
+                original.setParamValue (original.paramInfo (0)->id, 0.25 * (double) i);
+                REQUIRE (original.saveState (saves[i]));
+            }
+            original.deactivate();
+        }
+        {
+            // Restored first, the plug-in's file is one of the session's own
+            // that the new generation links to.
+            lv2::Lv2Instance reopened;
+            start (reopened, directory);
+            REQUIRE (reopened.loadState (saves[2]));
+            reopened.setParamValue (reopened.paramInfo (0)->id, 1.0);
+            REQUIRE (reopened.saveState (saves[3]));
+            reopened.deactivate();
+        }
+        REQUIRE (std::filesystem::is_symlink (directory / "cur/payload.txt"));
+        REQUIRE (std::filesystem::remove (std::filesystem::canonical (directory / "cur/payload.txt")));
+
+        const auto res = SessionSerializer::consolidateInto (s, dirB);
+        INFO (res.errorMessage);
+        REQUIRE (res.ok);
+        REQUIRE (std::filesystem::remove_all (directory) > 0);
+        for (std::size_t i = 0; i < saves.size(); ++i)
+        {
+            INFO ("save " << i);
+            lv2::Lv2Instance relocated;
+            start (relocated, pathOf (dirB) / slot);
+            REQUIRE (relocated.loadState (saves[i]));
+            CHECK (relocated.missingStateFiles().size() == (i == 3 ? 1u : 0u));
+        }
     }
    #endif
 }

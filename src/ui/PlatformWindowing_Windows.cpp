@@ -284,6 +284,12 @@ void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t native
         ::SetFocus (parent);
 }
 
+void raiseChildOverSiblings (std::uintptr_t nativeChild)
+{
+    ::SetWindowPos (reinterpret_cast<HWND> (nativeChild), HWND_TOP, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
 bool keyboardFocusInNativeChild (std::uintptr_t nativeWindow)
 {
     auto* const window = reinterpret_cast<HWND> (nativeWindow);

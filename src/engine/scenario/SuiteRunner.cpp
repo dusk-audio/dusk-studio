@@ -120,9 +120,27 @@ void SuiteRunner::start()
         return;
     }
 
-    // The window is judged against launch state, so prove it is at launch state
-    // before anything has had a chance to move it.
-    sweepWindow (kLaunchSweep, [this] { runNext(); });
+    awaitWindowStill (guiMainWindowBounds (*guiHost), 0, kWindowPolls);
+}
+
+void SuiteRunner::awaitWindowStill (std::vector<int> bounds, int stillPolls, int pollsLeft)
+{
+    if (stillPolls >= kWindowStillPolls || pollsLeft <= 0)
+    {
+        guiRememberLaunchWindow (*guiHost);
+        // The window is judged against launch state, so prove it is at launch state
+        // before anything has had a chance to move it.
+        sweepWindow (kLaunchSweep, [this] { runNext(); });
+        return;
+    }
+    std::weak_ptr<char> guard = aliveToken;
+    dusk::Timer::callAfterDelay (kWindowPollMs, [this, guard, held = std::move (bounds), stillPolls, pollsLeft]() mutable
+    {
+        if (guard.expired()) return;
+        auto seen = guiMainWindowBounds (*guiHost);
+        const bool still = seen == held;
+        awaitWindowStill (std::move (seen), still ? stillPolls + 1 : 0, pollsLeft - 1);
+    });
 }
 
 bool SuiteRunner::select()

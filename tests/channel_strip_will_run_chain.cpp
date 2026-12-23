@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "dsp/ChannelStrip.h"
 
@@ -16,6 +17,7 @@
 
 namespace
 {
+using Catch::Matchers::WithinAbs;
 using duskstudio::ChannelStrip;
 
 constexpr int kBlock = 64;
@@ -272,6 +274,105 @@ TEST_CASE ("A strip's chain prediction matches its next block",
         for (std::size_t i = 0; i < big.size(); ++i) big[i] = 0.25f;
         REQUIRE_FALSE (s.block (big.data(), nullptr, false, true, false, 2 * kBlock));
     }
+}
+
+// A resting strip does not tick its gains. One that came back into the mix in
+// the silence, as every track that starts later than Play does, or whose
+// settings moved in it, still plays the next sound at its settings from the
+// first sample, as a strip that had them all along does.
+TEST_CASE ("A sound after a silence starts at the strip's settings",
+           "[channel-strip][smoothing]")
+{
+    enum class Before { noInput, notPassing, itsFirstBlock, otherSettings };
+    const Before before = GENERATE (Before::noInput, Before::notPassing,
+                                    Before::itsFirstBlock, Before::otherSettings);
+    const bool insert = GENERATE (false, true);
+    const bool stereo = GENERATE (false, true);
+    CAPTURE ((int) before, insert, stereo);
+
+    const Block tone = toneBlock (0.25f);
+    const auto nextSound = [&] (bool changes)
+    {
+        Strip s { insert ? ChannelStrip::kInsertPlugin : ChannelStrip::kInsertEmpty };
+        std::string error;
+        if (insert) REQUIRE (s.strip.loadBuiltin ("dusk.builtin.utility", error));
+        const auto feed = [&] (const Block& in, bool passes)
+        {
+            s.block (in.data(), stereo ? in.data() : nullptr, false, passes);
+        };
+        const auto dial = [&s] (float faderDb, float pan, float sendDb, bool bus)
+        {
+            s.params.liveFaderDb.store (faderDb);
+            s.params.livePan.store (pan);
+            s.params.liveAuxSendDb[0].store (sendDb);
+            s.params.busAssign[1].store (bus);
+        };
+
+        dial (-3.0f, 0.4f, -6.0f, true);
+        if (changes && before == Before::otherSettings) dial (-40.0f, -1.0f, -100.0f, false);
+        if (! changes || before != Before::itsFirstBlock)
+        {
+            for (int b = 0; b < 40; ++b) feed (tone, true);
+            for (int b = 0; b < 200; ++b) feed (silence, true);
+        }
+        for (int b = 0; b < 40 && changes; ++b)
+        {
+            if (before == Before::noInput) s.block (nullptr, nullptr, false, true);
+            else if (before == Before::notPassing) feed (silence, false);
+        }
+        dial (-3.0f, 0.4f, -6.0f, true);
+        for (int b = 0; b < 200; ++b) feed (silence, true);
+        REQUIRE (s.strip.chainRestedLastBlock());
+
+        for (auto* output : { &s.masterL, &s.masterR, &s.busL[1], &s.busR[1], &s.auxL[0], &s.auxR[0] })
+            output->fill (0.0f);
+        feed (tone, true);
+        return std::array<Block, 6> { s.masterL, s.masterR, s.busL[1], s.busR[1], s.auxL[0], s.auxR[0] };
+    };
+
+    const auto expected = nextSound (false);
+    const auto actual = nextSound (true);
+    float peak = 0.0f, worst = 0.0f;
+    for (std::size_t c = 0; c < expected.size(); ++c)
+        for (std::size_t i = 0; i < expected[c].size(); ++i)
+        {
+            peak = std::max (peak, std::abs (expected[c][i]));
+            worst = std::max (worst, std::abs (expected[c][i] - actual[c][i]));
+        }
+    REQUIRE (peak > 0.1f);
+    CHECK_THAT (worst, WithinAbs (0.0, 1.0e-6));
+}
+
+// Without input a strip parks its fader, and fades in when it next plays: the
+// engine lifts that for playback that cuts into nothing.
+TEST_CASE ("A strip told to skip its fade-in plays its first block at its settings",
+           "[channel-strip][smoothing]")
+{
+    const bool skips = GENERATE (false, true);
+    const bool fresh = GENERATE (false, true);
+    CAPTURE (skips, fresh);
+    const Block tone = toneBlock (0.25f);
+    Strip s { ChannelStrip::kInsertEmpty };
+    s.params.liveFaderDb.store (-3.0f);
+    const auto peakOfBlock = [&]
+    {
+        s.masterL.fill (0.0f);
+        s.masterR.fill (0.0f);
+        s.block (tone.data(), nullptr, false, true);
+        float peak = 0.0f;
+        for (const float sample : s.masterL) peak = std::max (peak, std::abs (sample));
+        return peak;
+    };
+    for (int b = 0; b < 40 && ! fresh; ++b) peakOfBlock();
+    for (int b = 0; b < 40 && ! fresh; ++b) s.block (nullptr, nullptr, false, true);
+
+    if (skips) s.strip.skipFadeIn();
+    const float first = peakOfBlock();
+    for (int b = 0; b < 40; ++b) peakOfBlock();
+    const float settled = peakOfBlock();
+    REQUIRE (settled > 0.05f);
+    if (skips) CHECK (first > 0.95f * settled);
+    else       CHECK (first < 0.1f * settled);
 }
 
 // A resting strip skips its chain, gate and all, but the gate goes on through

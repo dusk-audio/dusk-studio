@@ -87,3 +87,27 @@ TEST_CASE ("TempoMap: setPoints sorts and clamps bpm, preserving positions", "[T
     REQUIRE (std::abs (m.samplesToTicks (24000, kSr)
                         - duskstudio::samplesToTicks (24000, kSr, 100.0f)) <= 1);
 }
+
+TEST_CASE ("TempoMap: quarter notes back from a position cross tempo changes", "[TempoMap]")
+{
+    // 120 bpm for four seconds, then 60: a quarter note is 24000 samples, then 48000.
+    TempoMap m;
+    m.setPoints ({ { 0, 120.0f }, { 192000, 60.0f } });
+
+    REQUIRE (m.quarterNotesBefore (480000, 4.0, kSr) == 288000);
+    REQUIRE (m.quarterNotesBefore (288000, 4.0, kSr) == 144000);
+    REQUIRE (m.quarterNotesBefore (192000, 4.0, kSr) == 96000);
+    // The first tempo runs on before the timeline starts.
+    REQUIRE (m.quarterNotesBefore (0, 4.0, kSr) == -96000);
+}
+
+TEST_CASE ("Session: quarter notes back follow the constant tempo without a map", "[TempoMap]")
+{
+    duskstudio::Session session;
+    session.tempoBpm.store (120.0f);
+    REQUIRE (session.quarterNotesBefore (96000, 4.0, kSr) == 0);
+    REQUIRE (session.quarterNotesBefore (0, 4.0, kSr) == -96000);
+    // No tempo, no beats to count.
+    session.tempoBpm.store (0.0f);
+    REQUIRE (session.quarterNotesBefore (96000, 4.0, kSr) == 96000);
+}

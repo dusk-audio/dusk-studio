@@ -27,6 +27,8 @@ constexpr int kTrack = 5;
 constexpr std::int64_t kSecond = 48000;
 // RecordManager's click-mask crossfade at a punch edge.
 constexpr std::int64_t kPunchFade = 64;
+// How long the strip and the master go on after a tone stops.
+constexpr std::int64_t kRingOut = kSecond / 10;
 
 void armTrack (ScenarioContext& ctx)
 {
@@ -42,14 +44,6 @@ void armTrack (ScenarioContext& ctx)
     track.inputSource.store (-2, std::memory_order_relaxed);
     track.recordArmed.store (true, std::memory_order_relaxed);
     ctx.session().recomputeRtCounters();
-}
-
-AudioRegion regionAt (std::int64_t start, std::int64_t length)
-{
-    AudioRegion r;
-    r.timelineStart = start;
-    r.lengthInSamples = length;
-    return r;
 }
 
 std::int64_t endOf (const AudioRegion& r) { return r.timelineStart + r.lengthInSamples; }
@@ -314,9 +308,73 @@ ScenarioResult countInRollsBackABar (ScenarioContext& ctx)
     return ctx.verdict();
 }
 
+// Mono audio on `track` from the timeline start, in one region.
+bool placeAudio (ScenarioContext& ctx, int track, const std::vector<float>& samples)
+{
+    using SessionFile = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
+    using SessionString = std::decay_t<decltype (std::declval<const Session&>()
+                                                     .getSessionDirectory().getFullPathName())>;
+    const auto source = ctx.tempDir() / ("audio-" + std::to_string (track) + ".wav");
+    const auto length = (std::int64_t) samples.size();
+    dusk::audio::WriteSpec spec;
+    spec.sampleRate = (double) kSecond;
+    spec.numChannels = 1;
+    spec.bitsPerSample = 32;
+    auto writer = dusk::audio::FileWriter::create (source, spec);
+    const float* channels[] { samples.data() };
+    if (writer == nullptr || ! writer->write (channels, 1, length) || ! writer->flush()) return false;
+    AudioRegion region;
+    region.file = SessionFile (SessionString::fromUTF8 (source.u8string().c_str()));
+    region.lengthInSamples = length;
+    region.numChannels = 1;
+    ctx.keep (ctx.session().track (track).mode);
+    ctx.session().track (track).mode.store ((int) Track::Mode::Mono, std::memory_order_relaxed);
+    ctx.session().track (track).regions = { region };
+    return true;
+}
+
+std::vector<float> tone (std::int64_t length)
+{
+    std::vector<float> samples ((std::size_t) length);
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        samples[i] = 0.5f * (float) std::sin (6.283185307179586 * 1000.0 * (double) i / (double) kSecond);
+    return samples;
+}
+
+// Play on a region's first sample plays its attack at the track's level. Into
+// the middle of one the strip fades in, so the cut is no click.
+ScenarioResult playFadesInOnlyIntoARegion (ScenarioContext& ctx)
+{
+    if (! ctx.expect (placeAudio (ctx, kTrack, tone (kSecond)), "could not write the track's audio"))
+        return ctx.verdict();
+    ctx.session().track (kTrack).regions.front().timelineStart = kSecond;
+
+    auto& engine = ctx.engine();
+    const auto levelOfFirstBlock = [&] (std::int64_t from)
+    {
+        engine.getTransport().setPlayhead (from);
+        ctx.pump (8);
+        engine.play();
+        const float first = ctx.pump (1);
+        ctx.pump (40);
+        const float settled = ctx.pump (1);
+        engine.stop();
+        ctx.note ("Play at " + std::to_string (from) + ": first block " + std::to_string (first)
+                  + ", settled " + std::to_string (settled));
+        ctx.expect (settled > 0.05f, "the region was not heard");
+        return first / std::max (settled, 1.0e-6f);
+    };
+    ctx.expect (levelOfFirstBlock (kSecond) > 0.95f,
+                "Play on a region's first sample faded its attack in");
+    ctx.expect (levelOfFirstBlock (kSecond + kSecond / 4) < 0.5f,
+                "Play into the middle of a region cut in at full level");
+    return ctx.verdict();
+}
+
 // Punch: pre-roll plays from before the punch-in, the take covers exactly the
 // punch range with raised-cosine crossfades against the audio it cuts into,
-// and post-roll rolls past the punch-out, then stops on its own.
+// and post-roll rolls past the punch-out, then stops on its own. The audio the
+// track already holds is heard up to the punch-in and from the punch-out on.
 ScenarioResult punchPreAndPostRoll (ScenarioContext& ctx)
 {
     auto& session = ctx.session();
@@ -340,7 +398,9 @@ ScenarioResult punchPreAndPostRoll (ScenarioContext& ctx)
 
     const std::int64_t punchIn = 2 * kSecond, punchOut = 3 * kSecond;
     auto& regs = session.track (kTrack).regions;
-    regs.push_back (regionAt (kSecond, 3 * kSecond));
+    if (! ctx.expect (placeAudio (ctx, kTrack, tone (3 * kSecond)), "could not write the track's audio"))
+        return ctx.verdict();
+    regs.front().timelineStart = kSecond;
     transport.setPunchRange (punchIn, punchOut);
     transport.setPunchEnabled (true);
     armTrack (ctx);
@@ -371,10 +431,15 @@ ScenarioResult punchPreAndPostRoll (ScenarioContext& ctx)
     ctx.pump (1);
 
     std::int64_t stoppedAt = -1;
+    float heardBefore = 0.0f, heardInside = 0.0f, heardAfter = 0.0f;
     for (int block = 0; block < 10000; ++block)
     {
-        ctx.pump (1);
+        const auto from = transport.getPlayhead();
+        const float heard = ctx.pump (1);
         const auto playhead = transport.getPlayhead();
+        if (playhead <= punchIn) heardBefore = std::max (heardBefore, heard);
+        else if (from >= punchIn + kRingOut && playhead <= punchOut) heardInside = std::max (heardInside, heard);
+        else if (from >= punchOut) heardAfter = std::max (heardAfter, heard);
         if (engine.serviceTransportRequests().stopped)
         {
             stoppedAt = playhead;
@@ -386,6 +451,11 @@ ScenarioResult punchPreAndPostRoll (ScenarioContext& ctx)
     ctx.expect (transport.isStopped(), "post-roll never stopped the transport");
     ctx.expect (stoppedAt >= postRollEnd && stoppedAt < postRollEnd + ScenarioContext::kBlockSize,
                 "post-roll did not stop in the block that passed punch-out plus half a second");
+    ctx.note ("heard before the punch " + std::to_string (heardBefore) + ", inside " + std::to_string (heardInside)
+              + ", after " + std::to_string (heardAfter));
+    ctx.expect (heardBefore > 0.05f && heardAfter > 0.05f,
+                "the audio on the track was not heard on both sides of the punch");
+    ctx.expect (heardInside < 1.0e-4f, "the audio the punch replaces was heard inside it");
 
     const AudioRegion* take = nullptr;
     const AudioRegion* before = nullptr;
@@ -779,26 +849,7 @@ constexpr std::int64_t kLevelRegionLength = 40 * kSecond;
 // is one its readers did not hold when the transport got there.
 bool placeLevelRegion (ScenarioContext& ctx, int track)
 {
-    using SessionFile = std::decay_t<decltype (std::declval<const Session&>().getSessionDirectory())>;
-    using SessionString = std::decay_t<decltype (std::declval<const Session&>()
-                                                     .getSessionDirectory().getFullPathName())>;
-    const auto source = ctx.tempDir() / ("level-" + std::to_string (track) + ".wav");
-    dusk::audio::WriteSpec spec;
-    spec.sampleRate = (double) kSecond;
-    spec.numChannels = 1;
-    spec.bitsPerSample = 32;
-    auto writer = dusk::audio::FileWriter::create (source, spec);
-    const std::vector<float> level ((std::size_t) kLevelRegionLength, 0.25f);
-    const float* channels[] { level.data() };
-    if (writer == nullptr || ! writer->write (channels, 1, kLevelRegionLength) || ! writer->flush()) return false;
-    AudioRegion region;
-    region.file = SessionFile (SessionString::fromUTF8 (source.u8string().c_str()));
-    region.lengthInSamples = kLevelRegionLength;
-    region.numChannels = 1;
-    ctx.keep (ctx.session().track (track).mode);
-    ctx.session().track (track).mode.store ((int) Track::Mode::Mono, std::memory_order_relaxed);
-    ctx.session().track (track).regions = { region };
-    return true;
+    return placeAudio (ctx, track, std::vector<float> ((std::size_t) kLevelRegionLength, 0.25f));
 }
 
 // A chase run at one block size: its own buffers, a rolling MTC master, and
@@ -1119,6 +1170,9 @@ const ScenarioRegistrar clickAlignmentRegistrar { Scenario {
 const ScenarioRegistrar clickTempoMapRegistrar { Scenario {
     "transport.click_keeps_tempo_map_phase", { "transport", "metronome", "tempo-map", "pdc" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return run (clickKeepsTempoMapPhase, ctx); } } };
+const ScenarioRegistrar playAttackRegistrar { Scenario {
+    "transport.play_keeps_a_region_attack", { "transport", "playback" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return run (playFadesInOnlyIntoARegion, ctx); } } };
 const ScenarioRegistrar punchRegistrar { Scenario {
     "transport.punch_pre_and_post_roll", { "transport", "record", "punch" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return run (punchPreAndPostRoll, ctx); } } };

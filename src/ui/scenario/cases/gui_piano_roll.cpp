@@ -1657,10 +1657,9 @@ std::optional<ScenarioResult> runPianoRollShowsEachTake (GuiHost& host, Scenario
             ctx.expect (host.pianoRowOnScreen (pitch, scratch) == 0,
                         "after undoing both passes the roll still shows pitch " + std::to_string (pitch));
     } });
-    // A pass inside the later region covers neither region, so it lands as a
-    // region of its own after both, and the roll moves to it.
+    // A pass over the later region's note takes its place, and the roll moves to it.
     if (laterRegion)
-        pass (69, 300, "a pass inside the later region", 0, seed[1].timelineStart, 2);
+        pass (69, 300, "a pass over the later region", 1, seed[1].timelineStart, 1);
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif

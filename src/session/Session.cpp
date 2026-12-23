@@ -1,4 +1,4 @@
-#include "Session.h"
+#include "StripSettingsFields.h"
 #include "TrackMove.h"
 #include "../foundation/Argb.h"
 #include "../foundation/Text.h"
@@ -16,9 +16,9 @@ namespace
 constexpr auto kRelaxed = std::memory_order_relaxed;
 
 // Every field a track carries, in the order a landing has to store them in: the
-// frequencies and voicing before the dial words that pair with them, a frozen
-// region before the flag that gates it, the lanes before the mode that plays
-// them. Staging, refreshing and landing a moved track all walk this one list.
+// strip's settings as eachStripSetting has them, a frozen region before the flag
+// that gates it, the lanes before the mode that plays them. Staging, refreshing
+// and landing a moved track all walk this one list.
 template <typename Src, typename Fields>
 void eachTrackField (Track& dst, Src& src, Fields& f)
 {
@@ -31,8 +31,6 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (d.pan, s.pan);
     f.atomic (d.mute, s.mute);
     f.atomic (d.solo, s.solo);
-    f.atomic (d.phaseInvert, s.phaseInvert);
-    f.atomic (d.insertBypassed, s.insertBypassed);
     f.atomic (d.faderGroupId, s.faderGroupId);
     for (size_t i = 0; i < d.busAssign.size(); ++i)
         f.atomic (d.busAssign[i], s.busAssign[i]);
@@ -43,42 +41,8 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
         f.atomic (d.auxSendPreFader[i], s.auxSendPreFader[i]);
     }
 
-    f.atomic (d.gateThresholdDb, s.gateThresholdDb);
-    f.atomic (d.gateAttackMs, s.gateAttackMs);
-    f.atomic (d.gateReleaseMs, s.gateReleaseMs);
-    f.atomic (d.gateEnabled, s.gateEnabled, std::memory_order_release);
-    f.atomic (d.hpfEnabled, s.hpfEnabled);
-    f.atomic (d.hpfFreq, s.hpfFreq);
-    f.atomic (d.lpfEnabled, s.lpfEnabled);
-    f.atomic (d.lpfFreq, s.lpfFreq);
-    f.atomic (d.lfGainDb, s.lfGainDb);
-    f.atomic (d.lfFreq, s.lfFreq);
-    f.atomic (d.eqLfBell, s.eqLfBell);
-    f.atomic (d.lmGainDb, s.lmGainDb);
-    f.atomic (d.lmFreq, s.lmFreq);
-    f.atomic (d.lmQ, s.lmQ);
-    f.atomic (d.hmGainDb, s.hmGainDb);
-    f.atomic (d.hmFreq, s.hmFreq);
-    f.atomic (d.hmQ, s.hmQ);
-    f.atomic (d.hfGainDb, s.hfGainDb);
-    f.atomic (d.hfFreq, s.hfFreq);
-    f.atomic (d.eqHfBell, s.eqHfBell);
-    for (std::size_t i = 0; i < d.digitalEq.values.size(); ++i)
-        f.atomic (d.digitalEq.values[i], s.digitalEq.values[i]);
-    f.value (d.digitalEq.presets, s.digitalEq.presets);
-    f.atomic (d.eqBlackMode, s.eqBlackMode);
-    f.dial (d.hpfDial, s.hpfDial);
-    f.dial (d.lpfDial, s.lpfDial);
-    f.atomic (d.eqDigitalMode, s.eqDigitalMode, std::memory_order_release);
-    f.atomic (d.eqEnabled, s.eqEnabled, std::memory_order_release);
-
-    f.atomic (d.compEnabled, s.compEnabled);
-    f.atomic (d.compMode, s.compMode);
-    f.atomic (d.compModePicked, s.compModePicked);
-    for (std::size_t i = 0; i < kCompParamCount; ++i)
-        f.atomic (d.comp.atom ((CompParamId) i), s.comp.atom ((CompParamId) i));
-    f.atomic (d.compKeySource, s.compKeySource);
-    f.atomic (d.compKeyListen, s.compKeyListen);
+    f.atomic (d.printedTakesOnly, s.printedTakesOnly);
+    eachStripSetting (d, s, f);
 
     f.atomic (d.liveFaderDb, s.liveFaderDb);
     f.atomic (d.livePan, s.livePan);
@@ -106,6 +70,10 @@ void eachTrackField (Track& dst, Src& src, Fields& f)
     f.atomic (dst.recordArmed, src.recordArmed);
     f.atomic (dst.inputMonitor, src.inputMonitor);
     f.atomic (dst.printEffects, src.printEffects);
+    f.value (dst.stripSettingsId, src.stripSettingsId);
+    f.value (dst.settingsAside, src.settingsAside);
+    f.value (dst.recordingSettingsOnStrip, src.recordingSettingsOnStrip);
+    f.value (dst.takesAroundStrip, src.takesAroundStrip);
     f.atomic (dst.inputSource, src.inputSource);
     f.atomic (dst.inputSourceR, src.inputSourceR);
     f.atomic (dst.midiInputIndex, src.midiInputIndex);
@@ -227,6 +195,43 @@ struct Land
         to.snapshot.publishDeferred (std::move (stage.lanes[p]));
     }
 };
+
+// The tracks a strip keys from: with the settings on it, and with the set the
+// track keeps aside, which can take the strip at any time.
+using KeySources = std::array<int, 2>;
+
+KeySources keySourcesOf (const Track& t) noexcept
+{
+    return { t.strip.compKeySource.load (kRelaxed),
+             t.settingsAside ? t.settingsAside->compKeySource : ChannelStripParams::kNoKeySource };
+}
+
+std::array<KeySources, Session::kNumTracks> keySourcesOf (const std::array<Track, Session::kNumTracks>& tracks) noexcept
+{
+    std::array<KeySources, Session::kNumTracks> sources {};
+    for (std::size_t t = 0; t < tracks.size(); ++t)
+        sources[t] = keySourcesOf (tracks[t]);
+    return sources;
+}
+
+// Whether strip `from` keys from strip `source`, directly or through others,
+// with either of its settings on any of them.
+bool keysFrom (const std::array<KeySources, Session::kNumTracks>& sources, int from, int source) noexcept
+{
+    std::array<bool, Session::kNumTracks> seen {};
+    std::array<int, Session::kNumTracks> reached {};
+    std::size_t count = 0;
+    seen[(std::size_t) from] = true;
+    reached[count++] = from;
+    for (std::size_t i = 0; i < count; ++i)
+        for (const int next : sources[(std::size_t) reached[i]])
+        {
+            if (next == source) return true;
+            if (next < 0 || next >= Session::kNumTracks || std::exchange (seen[(std::size_t) next], true)) continue;
+            reached[count++] = next;
+        }
+    return false;
+}
 } // namespace
 
 bool Track::hasDefaultName (int slot) const
@@ -505,14 +510,17 @@ void Session::landTrackMove (StagedTrackMove& staged)
         }
 
     // A key names its source by slot, so every key follows its source.
-    const auto followKey = [&staged] (std::atomic<int>& source)
+    const auto followKey = [&staged] (auto& source)
     {
-        const int was = source.load (kRelaxed);
+        const int was = source;
         if (was >= 0 && was < kNumTracks)
-            source.store (staged.plan.oldToNew[(size_t) was], kRelaxed);
+            source = staged.plan.oldToNew[(size_t) was];
     };
     for (auto& t : tracks)
+    {
         followKey (t.strip.compKeySource);
+        if (t.settingsAside) followKey (t.settingsAside->compKeySource);
+    }
     for (auto& b : buses)
         followKey (b.strip.compKeySource);
 
@@ -526,16 +534,7 @@ bool Session::canKeyTrackFrom (int trackIndex, int sourceTrack) const noexcept
     if (trackIndex < 0 || trackIndex >= kNumTracks) return false;
     if (sourceTrack == ChannelStripParams::kNoKeySource) return true;
     if (sourceTrack < 0 || sourceTrack >= kNumTracks || sourceTrack == trackIndex) return false;
-    // Follow the source's own key upstream: reaching this track is a loop.
-    int at = sourceTrack;
-    for (int step = 0; step < kNumTracks; ++step)
-    {
-        const int next = tracks[(size_t) at].strip.compKeySource.load (kRelaxed);
-        if (next == trackIndex) return false;
-        if (next < 0 || next >= kNumTracks) return true;
-        at = next;
-    }
-    return false;
+    return ! keysFrom (keySourcesOf (tracks), sourceTrack, trackIndex);
 }
 
 bool Session::setTrackKeySource (int trackIndex, int sourceTrack) noexcept
@@ -558,43 +557,28 @@ int Session::repairKeySources() noexcept
 {
     static constexpr int kNone = ChannelStripParams::kNoKeySource;
     int changed = 0;
-    std::array<int, kNumTracks> source {};
+    const auto keep = [&changed] (auto& source, int kept)
+    {
+        if (source == kept) return;
+        source = kept;
+        ++changed;
+    };
+    auto sources = keySourcesOf (tracks);
+    for (int t = 0; t < kNumTracks; ++t)
+        for (int& s : sources[(size_t) t])
+            if (s < 0 || s >= kNumTracks || s == t) s = kNone;
     for (int t = 0; t < kNumTracks; ++t)
     {
-        const int s = tracks[(size_t) t].strip.compKeySource.load (kRelaxed);
-        source[(size_t) t] = s >= 0 && s < kNumTracks && s != t ? s : kNone;
-    }
-    // A strip on a loop meets itself again within kNumTracks steps upstream.
-    std::array<bool, kNumTracks> onLoop {};
-    for (int t = 0; t < kNumTracks; ++t)
-    {
-        int at = source[(size_t) t];
-        for (int step = 0; step < kNumTracks && at != kNone; ++step)
-        {
-            if (at == t) { onLoop[(size_t) t] = true; break; }
-            at = source[(size_t) at];
-        }
-    }
-    for (int t = 0; t < kNumTracks; ++t)
-    {
-        auto& atom = tracks[(size_t) t].strip.compKeySource;
-        const int kept = onLoop[(size_t) t] ? kNone : source[(size_t) t];
-        if (atom.load (kRelaxed) != kept)
-        {
-            atom.store (kept, kRelaxed);
-            ++changed;
-        }
+        auto& track = tracks[(size_t) t];
+        // A source that keys from this strip in its turn closes a loop.
+        const auto offLoop = [&sources, t] (int s) { return s != kNone && ! keysFrom (sources, s, t) ? s : kNone; };
+        keep (track.strip.compKeySource, offLoop (sources[(size_t) t][0]));
+        if (track.settingsAside)
+            keep (track.settingsAside->compKeySource, offLoop (sources[(size_t) t][1]));
     }
     for (auto& b : buses)
-    {
-        auto& atom = b.strip.compKeySource;
-        const int s = atom.load (kRelaxed);
-        if (s != kNone && (s < 0 || s >= kNumTracks))
-        {
-            atom.store (kNone, kRelaxed);
-            ++changed;
-        }
-    }
+        if (const int s = b.strip.compKeySource; s != kNone && (s < 0 || s >= kNumTracks))
+            keep (b.strip.compKeySource, kNone);
     return changed;
 }
 

@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -299,33 +298,6 @@ void pushOpened (GuiHost& host, std::vector<Step>& steps, const Panels& panels,
     steps.push_back ({ 0, [&host] { host.panelFramesOnDemand (true, false); } });
 }
 
-struct Capture
-{
-    int width = 0, height = 0;
-    std::vector<unsigned char> rgb;
-
-    const unsigned char* pixel (int x, int y) const
-    {
-        if (x < 0 || y < 0 || x >= width || y >= height) return nullptr;
-        return &rgb[(static_cast<std::size_t> (y) * static_cast<std::size_t> (width) + static_cast<std::size_t> (x)) * 3u];
-    }
-};
-
-std::optional<Capture> readCapture (const std::filesystem::path& ppm)
-{
-    std::ifstream in (ppm, std::ios::binary);
-    std::string magic;
-    Capture capture;
-    int maxValue = 0;
-    in >> magic >> capture.width >> capture.height >> maxValue;
-    if (! in || magic != "P6" || capture.width <= 0 || capture.height <= 0 || maxValue != 255) return std::nullopt;
-    in.get();
-    capture.rgb.resize (static_cast<std::size_t> (capture.width) * static_cast<std::size_t> (capture.height) * 3u);
-    if (! in.read (reinterpret_cast<char*> (capture.rgb.data()), static_cast<std::streamsize> (capture.rgb.size())))
-        return std::nullopt;
-    return capture;
-}
-
 // The middle of the pixels along `row` that `wanted` picks; empty when there are none.
 std::optional<double> columnOf (const Capture& capture, int row, bool (*wanted) (const unsigned char*))
 {
@@ -388,19 +360,12 @@ void pushPlayheadShown (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& 
     steps.push_back ({ 0, [&host, &ctx, what, capture]
     {
         const auto ppm = ctx.tempDir() / capture;
-        if (const auto* destination = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR");
-            destination != nullptr && *destination != '\0')
-        {
-            const auto directory = std::filesystem::u8path (destination);
-            std::error_code error;
-            std::filesystem::create_directories (directory, error);
-            host.capturePanel ("mini-timeline", directory / capture);
-        }
         if (! host.capturePanel ("mini-timeline", ppm))
         {
             ctx.note ("this platform cannot read the mini timeline back, so the playhead " + what + " is not checked");
             return;
         }
+        keepCapture (ppm);
         const auto drawn = playheadIn (ppm);
         if (! ctx.expect (drawn.has_value(), "the mini timeline read back " + what + " shows no playhead")) return;
         const double scale = host.uiScale();
@@ -703,6 +668,7 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
 
     static constexpr const char* kUnit = "dusk.builtin.utility";
     builtin::NativeBuiltinSlot* loadedSlot = nullptr;
+    std::function<void()> closePanel;
     auto steps = std::make_shared<std::vector<Step>>();
     keepStage (host, ctx);
     ctx.cleanup (host.preserveKeyboardFocus());
@@ -786,6 +752,7 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
                     && ! host.consoleControlPoint ("track." + std::to_string (trackIndex) + ".insert").empty());
             }, "the selected track's insert did not draw", {}, kDrawBoundMs });
         loadedSlot = &strip.getBuiltinSlot();
+        closePanel = [&host, trackIndex] { host.closeBuiltin (trackIndex); };
     }
 
     const std::string tag = inlineAux ? "aux-builtin" : "builtin-editor";
@@ -811,6 +778,17 @@ std::optional<ScenarioResult> runBuiltinOnDemand (GuiHost& host, ScenarioContext
                  [&host, tag] { return host.panelInput (tag, "hover"); }, Cause::input);
     pushStaysStill (host, ctx, *steps, panels, "the Utility panel after the changes");
     pushFloor (host, ctx, *steps, panels, "the idle Utility panel");
+    if (closePanel)
+    {
+        // As the console asks on every tick once a unit has left its slot, until the
+        // panel is gone.
+        steps->push_back ({ 0, closePanel });
+        steps->push_back ({ 0, [] {}, [&host, closePanel]
+        {
+            closePanel();
+            return host.nativePanelsClosing().empty();
+        }, "Utility's panel never closed while it was asked to again and again", {}, 2000 });
+    }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif
@@ -840,17 +818,6 @@ bool isEditorPlayhead (const unsigned char* pixel)
 bool isEditorWaveform (const unsigned char* pixel)
 {
     return pixel[2] >= 0x70 && pixel[2] >= pixel[0] + 0x30 && pixel[2] >= pixel[1];
-}
-
-// With DUSKSTUDIO_SCENARIO_CAPTURE_DIR set a capture is also kept there, for a reviewer.
-void keepCapture (const std::filesystem::path& ppm)
-{
-    const auto* destination = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR");
-    if (destination == nullptr || *destination == '\0') return;
-    const auto directory = std::filesystem::u8path (destination);
-    std::error_code error;
-    std::filesystem::create_directories (directory, error);
-    std::filesystem::copy_file (ppm, directory / ppm.filename(), std::filesystem::copy_options::overwrite_existing, error);
 }
 
 // What the audio editor shows once it comes to rest is its last frame: the capture's

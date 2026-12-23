@@ -133,6 +133,7 @@ void checkTake (const AudioTake& take, const ExpectedTake& expected)
 TEST_CASE ("SessionSerializer round-trips track takes and the regions that name them",
            "[session][serializer][takes]")
 {
+    static constexpr StripSettingsId kWidestSettingsId = std::numeric_limits<std::int64_t>::max();
     const auto dir = makeTempSessionDir();
     const auto target = dir.getChildFile ("session.json");
 
@@ -147,7 +148,7 @@ TEST_CASE ("SessionSerializer round-trips track takes and the regions that name 
     first.timelineStart = 48000;
     first.lengthInSamples = 96000;
     first.sourceOffset = 0;
-    first.provenance = { 1111, 0, false };
+    first.provenance = { 1111, 0, false, true, kWidestSettingsId };
 
     AudioTake second;
     second.id = saved->allocateTakeId();
@@ -168,6 +169,7 @@ TEST_CASE ("SessionSerializer round-trips track takes and the regions that name 
     third.sourceOffset = 300;
 
     track.takes = { first, second, third };
+    track.stripSettingsId = kWidestSettingsId;
 
     AudioRegion fromSecond;
     fromSecond.file = second.file;
@@ -188,6 +190,7 @@ TEST_CASE ("SessionSerializer round-trips track takes and the regions that name 
     AudioRegion imported;
     imported.file = dir.getChildFile ("audio/loop.wav");
     imported.lengthInSamples = 4800;
+    fromSecond.provenance = { 0, 0, false, true, 901 };
     track.regions = { fromThird, fromSecond, alsoFromSecond, imported };
 
     REQUIRE (SessionSerializer::save (*saved, target));
@@ -199,13 +202,18 @@ TEST_CASE ("SessionSerializer round-trips track takes and the regions that name 
     CHECK_FALSE (savedTrack["takes"][0].contains ("num_channels"));
     CHECK (savedTrack["takes"][1]["num_channels"].get<int>() == 2);
     CHECK_FALSE (savedTrack["takes"][2].contains ("take_provenance"));
+    CHECK_FALSE (savedTrack["takes"][1]["take_provenance"].contains ("printed"));
+    CHECK_FALSE (root["tracks"][4].contains ("strip_settings_id"));
     CHECK (savedTrack["takes"][1]["file"].get<std::string>() == "audio/pass_b.wav");
     CHECK_FALSE (savedTrack["regions"][3].contains ("take_id"));
     CHECK_FALSE (root["tracks"][4].contains ("takes"));
 
     auto loaded = std::make_unique<Session>();
     loaded->setSessionDirectory (dir);
+    loaded->track (4).stripSettingsId = 77;
     REQUIRE (SessionSerializer::load (*loaded, target));
+    CHECK (loaded->track (5).stripSettingsId == kWidestSettingsId);
+    CHECK (loaded->track (4).stripSettingsId == 0);
 
     const auto& takes = loaded->track (5).takes;
     REQUIRE (takes.size() == 3);
@@ -224,6 +232,8 @@ TEST_CASE ("SessionSerializer round-trips track takes and the regions that name 
         CHECK (got.provenance.capturedAtMs == want.provenance.capturedAtMs);
         CHECK (got.provenance.loopPassOrdinal == want.provenance.loopPassOrdinal);
         CHECK (got.provenance.partialPass == want.provenance.partialPass);
+        CHECK (got.provenance.printed == want.provenance.printed);
+        CHECK (got.provenance.stripSettings == want.provenance.stripSettings);
     }
 
     const auto& regions = loaded->track (5).regions;
@@ -232,6 +242,9 @@ TEST_CASE ("SessionSerializer round-trips track takes and the regions that name 
     CHECK (regions[1].takeId == second.id);
     CHECK (regions[2].takeId == second.id);
     CHECK (regions[3].takeId == 0);
+    CHECK (regions[1].provenance.printed);
+    CHECK (regions[1].provenance.stripSettings == 901);
+    CHECK_FALSE (regions[2].provenance.printed);
     CHECK (loaded->allocateTakeId() == third.id + 1);
 
     dir.deleteRecursively();
@@ -246,7 +259,7 @@ TEST_CASE ("Loading a v8 session turns audio take history into track takes",
     {
         auto root = original;
         REQUIRE (migrateSession (root, 8));
-        CHECK (root["version"].get<int>() == 16);
+        CHECK (root["version"].get<int>() == 18);
 
         // Playback parity: a region gains take_id and loses previous_takes,
         // and nothing else about it moves.
@@ -317,7 +330,7 @@ TEST_CASE ("Loading a v8 session turns audio take history into track takes",
 
     REQUIRE (SessionSerializer::save (*loaded, target));
     const auto resaved = readJson (target);
-    CHECK (resaved["version"].get<int>() == 16);
+    CHECK (resaved["version"].get<int>() == 18);
     for (const auto& track : resaved["tracks"])
         for (const auto& region : track["regions"])
             CHECK_FALSE (region.contains ("previous_takes"));
@@ -337,7 +350,7 @@ TEST_CASE ("Loading a v9 session turns audio take history into track takes",
 
     auto root = original;
     REQUIRE (migrateSession (root, 9));
-    CHECK (root["version"].get<int>() == 16);
+    CHECK (root["version"].get<int>() == 18);
     CHECK (root["tracks"][0]["lv2_state_tag"] == "track18");
     for (const auto& region : root["tracks"][0]["regions"])
         CHECK_FALSE (region.contains ("previous_takes"));

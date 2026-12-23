@@ -62,6 +62,7 @@
 #include "../session/ParamEditAction.h"
 #include "../session/RegionEditActions.h"
 #include "../session/RecentSessions.h"
+#include "../session/SavedLv2States.h"
 #include "../session/SessionBackups.h"
 #include "../session/SessionSerializer.h"
 #include "../foundation/AtomicFile.h"
@@ -132,23 +133,38 @@ juce::Array<juce::File> toFileArray (const std::vector<std::filesystem::path>& p
     return out;
 }
 
-auto pluginRestoreFailureBody (const std::vector<AudioEngine::PluginLoadFailure>& failures)
+// Posted, so that a session load can finish drawing before the alert covers it.
+void postAlert (std::string title, std::string body)
 {
-    juce::String body =
-        "These plug-ins could not be loaded, restored, or reactivated and are "
-        "offline. Saved references and state were preserved where available:\n\n";
+    dusk::callAsync ([title = std::move (title), body = std::move (body)] { alerts::info (title, body); });
+}
+
+// One alert for the slots a restore or reactivation left offline and one for the
+// plug-ins that run without files they use.
+void postPluginRestoreAlerts (const std::vector<AudioEngine::PluginLoadFailure>& failures)
+{
+    std::string offline, incomplete;
     for (const auto& failure : failures)
-    {
-        const auto line = pluginstate::restoreFailureLine (
-            failure.location, failure.pluginName,
-            failure.format, failure.reason);
-        body += "    " + juce::String::fromUTF8 (line.c_str()) + "\n";
-    }
-    body += "\nResolve the reported error. For a saved-state failure, correct the "
-            "plug-in installation or compatibility issue and reload the session. "
-            "For a device or render-rate failure, restore a supported audio setting "
-            "or remove and reload the plug-in.";
-    return body;
+        (failure.loaded ? incomplete : offline)
+            += "    " + pluginstate::restoreFailureLine (failure.location, failure.pluginName,
+                                                         failure.format, failure.reason) + "\n";
+
+    if (! offline.empty())
+        postAlert ("Plug-in unavailable",
+                   "These plug-ins could not be loaded, restored, or reactivated and are "
+                   "offline. Saved references and state were preserved where available:\n\n"
+                   + offline
+                   + "\nResolve the reported error. For a saved-state failure, correct the "
+                     "plug-in installation or compatibility issue and reload the session. "
+                     "For a device or render-rate failure, restore a supported audio setting "
+                     "or remove and reload the plug-in.");
+    if (! incomplete.empty())
+        postAlert ("Missing plug-in files",
+                   "These plug-ins loaded with their saved settings, but without every "
+                   "file they use:\n\n"
+                   + incomplete
+                   + "\nPut a file shown with its folder back there and open the session "
+                     "again. Load any other file again in the plug-in.");
 }
 
 // Note count and rendered length for the import picker's file card. False when
@@ -695,7 +711,7 @@ MainComponent::MainComponent()
     // strips is enabled per-strip via setWantsKeyboardFocus on each
     // ChannelStripComponent in resized().
     setTitle ("Dusk Studio mixer");
-    setDescription ("16-channel portastudio-style mixer");
+    setDescription ("24-channel portastudio-style mixer");
 
     // JUCE's TooltipWindow never disables click interception, and ours is
     // parented in-window and anchored into the menu row - every visible tip
@@ -745,22 +761,11 @@ MainComponent::MainComponent()
     menuBar.setModel (this);
     addAndMakeVisible (menuBar);
 
-    // Stage selector - segmented look. The active stage gets a brighter
-    // fill so the user always knows where they are.
-    auto styleStageButton = [] (juce::TextButton& b, juce::Colour onColour)
+    for (juce::TextButton* button : { &recordingStageBtn, &mixingStageBtn, &masteringStageBtn, &auxStageBtn })
     {
-        b.setClickingTogglesState (true);
-        b.setRadioGroupId (1001);
-        b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xff202024));
-        b.setColour (juce::TextButton::buttonOnColourId, onColour);
-        b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xff909094));
-        b.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
-    };
-    // Stage tab accent colours. Saturations chosen so each active tab
-    // has comparable visual weight - the prior aux 0xff9080c0 read as
-    // washed-out next to the saturated red / blue / purple of the other
-    // three, making the AUX active state look like an outline rather
-    // than a filled tab.
+        button->setClickingTogglesState (true);
+        button->setRadioGroupId (1001);
+    }
     // TransportBar must be added BEFORE the stage tabs + bank buttons so
     // those overlay controls naturally render on top in JUCE's child
     // z-order. Constructing + addAndMakeVisible'ing it here means we
@@ -778,10 +783,6 @@ MainComponent::MainComponent()
     };
     addAndMakeVisible (transportBar.get());
 
-    styleStageButton (recordingStageBtn, juce::Colour (0xffd03030));   // red, like REC
-    styleStageButton (mixingStageBtn,    juce::Colour (0xff5a8ad0));   // mix-desk blue
-    styleStageButton (auxStageBtn,       juce::Colour (0xff6e5ad0));   // aux indigo-violet
-    styleStageButton (masteringStageBtn, juce::Colour (0xff8a5ad0));   // mastering purple
     // isCommandDown() is Cmd on macOS, Ctrl elsewhere - keep the hint in sync.
    #if JUCE_MAC
     const juce::String modKey = "Cmd";
@@ -834,6 +835,29 @@ MainComponent::MainComponent()
             btn->setColour (juce::TextButton::textColourOffId, light ? juce::Colour (0xff20282d) : juce::Colours::lightgrey);
             btn->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff121214));
         }
+
+        // Stage selector - segmented look. The active stage gets a brighter
+        // fill so the user always knows where they are, at saturations that
+        // give each one the same weight.
+        const auto styleStageButton = [] (juce::TextButton& b, std::uint32_t on)
+        {
+            b.setColour (juce::TextButton::buttonColourId,
+                         juce::Colour (modalcolours::argb (modalcolours::button, 0xff202024)));
+            b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (on));
+            b.setColour (juce::TextButton::textColourOffId,
+                         juce::Colour (modalcolours::argb (modalcolours::muted, 0xff909094)));
+            b.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        };
+        styleStageButton (recordingStageBtn, 0xffd03030);   // red, like REC
+        styleStageButton (mixingStageBtn,    0xff5a8ad0);   // mix-desk blue
+        styleStageButton (auxStageBtn,       0xff6e5ad0);   // aux indigo-violet
+        styleStageButton (masteringStageBtn, 0xff8a5ad0);   // mastering purple
+        // Dim, so the session-name readout doesn't compete with the menu bar
+        // and system meters for visual priority.
+        statusLabel.setColour (juce::Label::textColourId,
+                               juce::Colour (modalcolours::argb (modalcolours::muted, 0xff909094)));
+        if (tapeStrip != nullptr) tapeStrip->refreshColours();
+        repaint();
     };
     transportBar->onAppearanceChange();
     hdrZoomOutBtn.setTooltip ("Zoom out (-)");
@@ -890,10 +914,7 @@ MainComponent::MainComponent()
     // the menu bar - see getMenuForIndex() and menuItemSelected() below.
 
     statusLabel.setJustificationType (juce::Justification::centredLeft);
-    // Dim grey + smaller font so the top bar's session-name readout
-    // doesn't compete with the menu bar / system meters for visual
-    // priority. Full path attached as tooltip via setStatusForPath.
-    statusLabel.setColour (juce::Label::textColourId, juce::Colour (0xff909094));
+    // Full path attached as tooltip via setStatusForPath.
     statusLabel.setFont (juce::Font (juce::FontOptions (11.5f)));
     setStatusForPath ("Session", session.getSessionDirectory());
     addAndMakeVisible (statusLabel);
@@ -1138,17 +1159,7 @@ MainComponent::MainComponent()
     // Surface deferred session restores and later device/render-rate
     // reactivation failures through the same detailed in-window path used by
     // immediate restores.
-    engine.setPluginRestoreAlertSink ([this] (std::vector<AudioEngine::PluginLoadFailure> failures)
-    {
-        auto body = pluginRestoreFailureBody (failures);
-        juce::Component::SafePointer<MainComponent> safeThis (this);
-        dusk::callAsync (
-            [body = std::move (body), safeThis]
-            {
-                if (auto* self = safeThis.getComponent())
-                    showDuskAlert (*self, "Plug-in unavailable", body);
-            });
-    });
+    engine.setPluginRestoreAlertSink (postPluginRestoreAlerts);
 
     // The notepad and an embedded modal must never share the window (see
     // beforeModalShown). The notepad saves whenever it closes, so the alerts
@@ -1446,7 +1457,7 @@ MainComponent::~MainComponent()
 
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff0d0d0f));
+    g.fillAll (juce::Colour (modalcolours::argb (modalcolours::panel, 0xff0d0d0f)));
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
@@ -3076,11 +3087,11 @@ void MainComponent::askBounceRealtime (std::function<void (bool realtime)> launc
                      "Offline",  [safe, launch] { if (safe != nullptr) launch (false); });
 }
 
-// Mixdown, Bounce and Bounce stems write their files in place and delete them
-// when cancelled or failed. A Mastering player still holding one would play the
-// truncated render, or on Windows keep the delete from happening, while the page
-// named the old mix. Called only once the render has been accepted: a render
-// that never starts leaves the mix, and where it stood, alone.
+// Mixdown, Bounce and Bounce stems replace their files when they finish. A
+// Mastering player still holding one would go on playing the old mix, or on
+// Windows keep the replacement from happening. Called only once the render has
+// been accepted: a render that never starts leaves the mix, and where it stood,
+// alone.
 void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
 {
     auto& player = engine.getMasteringPlayer();
@@ -3089,8 +3100,8 @@ void MainComponent::releaseMasteringMixFor (const std::filesystem::path& target)
     if (masteringView != nullptr) masteringView->followSource();
 }
 
-// A render that wrote the session's mix brings it back; one that was cancelled
-// or failed leaves the page reporting the mix as failing to load.
+// Loads the session's mix again after a render over it: the new file when it
+// finished, the one it left in place when it was cancelled or failed.
 void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& target)
 {
     const auto& source = session.mastering().sourceFile;
@@ -3799,16 +3810,16 @@ bool MainComponent::createNewSessionAt (const juce::File& dir, SessionTemplate t
 // and cycles every plug-in to read its state, and Save As moves the player onto
 // the copied mix: the first cuts into the render, the second silences the rest.
 // A DP import writes into the audio folder the session had when it started, so
-// Save As would leave the regions it brings in pointing at the old folder.
-bool MainComponent::saveRefusedWhileBusy()
+// Save As would leave the regions it brings in pointing at the old folder. And
+// nothing points at the files either one is writing until it is done, so Clean
+// out would take them for strays.
+bool MainComponent::refusedWhileBusy (const char* refusal)
 {
-    if (dpImportJob != nullptr)
-    {
-        setStatusText ("Session not saved: finish or cancel the DP import first");
-        return true;
-    }
-    if (runningRenders().empty()) return false;
-    setStatusText ("Session not saved: finish or cancel the render first");
+    const char* busy = dpImportJob != nullptr     ? "DP import"
+                     : ! runningRenders().empty() ? "render"
+                                                  : nullptr;
+    if (busy == nullptr) return false;
+    setStatusText ((std::string (refusal) + ": finish or cancel the " + busy + " first").c_str());
     return true;
 }
 
@@ -3893,7 +3904,7 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
                                     std::string& captureError)
 {
     captureError.clear();
-    if (requestedDir == juce::File() || saveRefusedWhileBusy()) return false;
+    if (requestedDir == juce::File() || refusedWhileBusy ("Session not saved")) return false;
 
     const bool firstSave = ! sessionOnDisk;
     const auto oldDir = session.getSessionDirectory();
@@ -4103,6 +4114,9 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         // A successful manual save makes the autosave stale - drop it so the
         // recovery prompt doesn't fire on the next clean load.
         deleteAutosaveFor (dir);
+       #if DUSKSTUDIO_HAS_NATIVE_LV2
+        savedlv2states::dropUnnamed (directoryPath);
+       #endif
         // Remember the JSON so the next autosave tick can recognise an
         // idle (no further edits) state and skip the write.
         setLastSavedSessionJson    (json);
@@ -4776,7 +4790,7 @@ bool MainComponent::saveGoesInPlace() const
 
 void MainComponent::saveSessionAndThen (std::function<void(bool)> onComplete)
 {
-    if (saveRefusedWhileBusy())
+    if (refusedWhileBusy ("Session not saved"))
     {
         if (onComplete) onComplete (false);
         return;
@@ -4826,7 +4840,7 @@ void MainComponent::saveAsPrompt()
     // step. The typed name becomes the session folder; the navigated
     // directory becomes its parent. Replaces the old two-step modal-then-
     // chooser flow which only let the user browse, never type.
-    if (saveRefusedWhileBusy()) return;
+    if (refusedWhileBusy ("Session not saved")) return;
     auto startDir = session.getSessionDirectory().getParentDirectory();
     if (! startDir.isDirectory())
         startDir = toFile (defaultSessionsFolder());
@@ -5213,22 +5227,15 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
             if (! err.empty() || std::abs (after - session.sessionSampleRate) > 0.5)
             {
                 warnedSampleRateMismatch = true;
-                const auto body =
-                    "This session's audio was made at "
-                    + juce::String ((int) session.sessionSampleRate) + " Hz, but the "
-                    "audio device is running at " + juce::String ((int) after) + " Hz "
-                    "and could not be switched"
-                    + (! err.empty() ? juce::String (":\n\n    " + err) : juce::String (".")) +
-                    "\n\nEvery recorded track will play at the wrong speed and pitch "
-                    "until the device runs at the session's rate. Pick a device or "
-                    "rate of " + juce::String ((int) session.sessionSampleRate)
-                    + " Hz in Settings, or expect to re-record.";
-                juce::Component::SafePointer<MainComponent> safeThis (this);
-                dusk::callAsync ([body, safeThis]
-                {
-                    if (auto* self = safeThis.getComponent())
-                        showDuskAlert (*self, "Sample-rate mismatch", body);
-                });
+                const auto rate = std::to_string ((int) session.sessionSampleRate);
+                postAlert ("Sample-rate mismatch",
+                           "This session's audio was made at " + rate + " Hz, but the "
+                           "audio device is running at " + std::to_string ((int) after) + " Hz "
+                           "and could not be switched"
+                           + (err.empty() ? std::string (".") : ":\n\n    " + err) +
+                           "\n\nEvery recorded track will play at the wrong speed and pitch "
+                           "until the device runs at the session's rate. Pick a device or "
+                           "rate of " + rate + " Hz in Settings, or expect to re-record.");
             }
             else
             {
@@ -5266,37 +5273,21 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
         auxView->dropAllNativeEditors (NativeEditorTeardown::AbandonInstance);
 
     engine.consumePluginStateAfterLoad();
-    // Surface any plugin restore failures as a single summary dialog so
-    // the user doesn't think a saved-with-Diva mix is intact when Diva
-    // failed to instantiate. Deferred via callAsync so the load path
-    // can finish drawing the freshly-loaded session before the modal
-    // pops on top.
-    {
-        const auto& failures = engine.getLastPluginLoadFailures();
-        if (! failures.empty())
-        {
-            auto body = pluginRestoreFailureBody (failures);
-            juce::Component::SafePointer<MainComponent> safeThis (this);
-            dusk::callAsync (
-                [body = std::move (body), safeThis]
-                {
-                    if (auto* self = safeThis.getComponent())
-                        showDuskAlert (*self, "Plug-in unavailable", body);
-                });
-        }
-    }
+    // Surface any plugin restore failures so the user doesn't think a
+    // saved-with-Diva mix is intact when Diva failed to instantiate.
+    postPluginRestoreAlerts (engine.getLastPluginLoadFailures());
 
     // Same surface for unresolved audio files - without it a moved or
     // hand-edited session loads "successfully" and plays silence with no
     // hint why.
     if (! session.missingAudioFilesAfterLoad.empty() || session.masteringSourceMissingAfterLoad)
     {
-        juce::String body;
+        std::string body;
         if (! session.missingAudioFilesAfterLoad.empty())
         {
             body = "These audio files referenced by the session could not be found:\n\n";
             for (const auto& p : session.missingAudioFilesAfterLoad)
-                body += "    " + p + "\n";
+                body += "    " + p.toStdString() + "\n";
             body += "\nTheir regions will play silent. If the session folder was "
                     "moved, copy the files back into its audio/ subfolder and "
                     "reload the session.";
@@ -5305,19 +5296,13 @@ bool MainComponent::finishLoadingSessionFrom (const juce::File& sourceJson,
         // folder itself, and what it costs is the Mastering stage.
         if (session.masteringSourceMissingAfterLoad)
         {
-            if (body.isNotEmpty()) body += "\n\n";
+            if (! body.empty()) body += "\n\n";
             body += "The mastering mix this session had loaded could not be found:\n\n    "
-                    + session.mastering().sourceFile.getFullPathName()
+                    + toPath (session.mastering().sourceFile).u8string()
                     + "\n\nThe MASTERING stage opens without a mix. Put the file back "
                       "and reload the session, or load another mix.";
         }
-        juce::Component::SafePointer<MainComponent> safeThis (this);
-        dusk::callAsync (
-            [body = std::move (body), safeThis]
-            {
-                if (auto* self = safeThis.getComponent())
-                    showDuskAlert (*self, "Missing audio files", body);
-            });
+        postAlert ("Missing audio files", std::move (body));
     }
     const auto tAfterPlugins = juce::Time::getMillisecondCounterHiRes();
     engine.consumeTransportStateAfterLoad();
@@ -6826,10 +6811,17 @@ UnreferencedAudio findCleanOutCandidates (const Session& session, AudioEngine& e
     const auto& clipboard = engine.getRegionClipboard();
     return findUnreferencedAudio (session, clipboard.hasContent ? &clipboard.region : nullptr);
 }
+
+std::string totalling (std::int64_t bytes)
+{
+    const auto tenths = (bytes * 10 + 512 * 1024) / (1024 * 1024);
+    return " totalling " + std::to_string (tenths / 10) + "." + std::to_string (tenths % 10) + " MB";
+}
 } // namespace
 
 bool MainComponent::refuseCleanOut()
 {
+    if (refusedWhileBusy ("Nothing cleaned out")) return true;
     if (engine.getRecordManager().isActive())
     {
         showDuskAlert (*this, "Clean out", kCleanOutWhileRecording);
@@ -6866,6 +6858,15 @@ void MainComponent::cleanOutUnreferencedFiles()
                           "and that its folder can be opened, then try again.");
         return;
     }
+    if (const auto& unreadable = unreferenced.unreadableSavedCopy; ! unreadable.empty())
+    {
+        const auto name = unreadable.lexically_relative (toPath (session.getSessionDirectory())).generic_u8string();
+        showDuskAlert (*this, "Clean out",
+                          "Could not read " + name + " in this session's folder, so there is no "
+                          "telling which audio it still plays. Check its permissions. If it is "
+                          "damaged, move it out of the folder, then try again.");
+        return;
+    }
     if (! session.getAudioDirectory().isDirectory())
     {
         showDuskAlert (*this, "Clean out",
@@ -6874,23 +6875,29 @@ void MainComponent::cleanOutUnreferencedFiles()
         return;
     }
 
+    const auto stay = totalling (unreferenced.savedCopiesBytes)
+                    + " stay: this session has let go of them, but its last save, its autosave "
+                      "or a backup in backups/ still plays them.";
     if (unreferenced.files.empty())
     {
+        const std::string none ("No unreferenced files found. ");
         showDuskAlert (*this, "Clean out",
-                          "No unreferenced files found. The audio "
-                          "directory is already clean.");
+                          unreferenced.savedCopiesFiles == 0
+                              ? none + "The audio directory is already clean."
+                              : none + std::to_string (unreferenced.savedCopiesFiles) + " file(s)" + stay
+                                  + " To free them, save the session, delete the backups you no "
+                                    "longer want, then clean out again.");
         return;
     }
 
-    const auto sizeMB = (double) unreferenced.totalBytes / (1024.0 * 1024.0);
-    const auto msg = "Found " + juce::String ((int) unreferenced.files.size())
-                   + " unreferenced .wav file(s) totalling "
-                   + juce::String (sizeMB, 1) + " MB.\n\n"
-                   + "These were created by past record passes that no "
-                     "longer have any region or take pointing at them. "
-                     "Deleting cannot be undone, and the session's undo "
-                     "history will be cleared (undone edits may still "
-                     "reference these files).";
+    auto msg = "Found " + std::to_string (unreferenced.files.size()) + " unreferenced .wav file(s)"
+             + totalling (unreferenced.totalBytes)
+             + ".\n\nNo region, take or frozen track points at them any more. "
+               "Deleting cannot be undone, and the session's undo "
+               "history will be cleared (undone edits may still "
+               "reference these files).";
+    if (unreferenced.savedCopiesFiles > 0)
+        msg += "\n\n" + std::to_string (unreferenced.savedCopiesFiles) + " more file(s)" + stay;
 
     juce::Component::SafePointer<MainComponent> safeThis (this);
     showDuskConfirm (*this, "Clean out unreferenced files", msg,
@@ -6906,9 +6913,10 @@ void MainComponent::cleanOutUnreferencedFiles()
                            if (self->refuseCleanOut()) return;
                            const auto current = findCleanOutCandidates (self->session, self->engine).files;
                            int deleted = 0;
+                           std::error_code kept;
                            for (const auto& path : listed)
                                if (std::find (current.begin(), current.end(), path) != current.end()
-                                   && juce::File (juce::String (path.u8string())).deleteFile())
+                                   && std::filesystem::remove (dusk::fs::nativeIOPath (path), kept))
                                    ++deleted;
                            // The undo stack holds full before-states of
                            // deleted regions; Ctrl+Z after this would
@@ -6916,10 +6924,8 @@ void MainComponent::cleanOutUnreferencedFiles()
                            // deleted = nothing dangling, keep the history.
                            if (deleted > 0)
                                self->engine.getUndoManager().clearUndoHistory();
-                           self->statusLabel.setText (
-                               "Deleted " + juce::String (deleted)
-                                   + " unreferenced file(s).",
-                               juce::dontSendNotification);
+                           self->setStatusText (("Deleted " + std::to_string (deleted)
+                                                     + " unreferenced file(s).").c_str());
                        },
                        /*secondary*/   "Cancel",
                        /*onSecondary*/ {},

@@ -34,7 +34,7 @@ Dusk Studio includes:
 - External hardware insert per channel and per aux, with automatic latency measurement.
 - A multi-sampler that plays `.sfz` files and `.sf2` SoundFonts on MIDI tracks, both through the built-in sfizz engine (SF2 files are converted to SFZ on load — no external synth required).
 - MIDI Clock and MIDI Time Code chase and emit.
-- Mackie Control surface support (tested against Tascam DP-24SD).
+- Mackie Control surfaces and MIDI bindings for controllers with multiple banks.
 - A piano roll for MIDI editing and an audio region editor with non-destructive trim, fade, and gain.
 - Every recording pass kept whole as a take on its track, with take lanes in the audio region editor for building a comp from the best parts.
 - Session save/load with automatic autosave every two minutes by default, atomic-write protection, a backup of every save, and every MIDI track and recorded pass kept as Standard MIDI Files.
@@ -86,7 +86,7 @@ Click **IN** only when you also want to hear that live input through Dusk Studio
 
 ![Channel strip 1 armed with an input selected, IN off, and the live input meter visible.](docs/images/qg-03-arm-track.png)
 
-If you want to track _through_ the channel's EQ and compressor, also engage **PRINT**. The recorded file will contain the post-effects signal. With PRINT off (the default) you can tweak EQ and compression after the take without re-recording. PRINT shows on an **empty audio track**; once the track holds a take — and on every MIDI track — the button becomes **FREEZE** instead (render the track to audio and bypass its DSP to save CPU — see [ARM, IN, PRINT/FREEZE](#arm-in-printfreeze-recording-stage)).
+If you want to track _through_ the channel's EQ and compressor, also engage **PRINT**. The recorded file will contain the post-effects signal. The take plays back past those effects, so nothing is applied twice. With PRINT off (the default) you can tweak EQ and compression after the take without re-recording. PRINT shows on an audio track that is **empty or armed**. On one that holds a take and is not armed, and on every MIDI track, the button is **FREEZE** instead (render the track to audio and bypass its DSP to save CPU — see [ARM, IN, PRINT/FREEZE](#arm-in-printfreeze-recording-stage)).
 
 ## Record
 
@@ -215,7 +215,7 @@ Assign a strip to one of eight fader groups (right-click the strip → **Fader g
 | #   | Name             | Description                                                                                                   |
 | --- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | 1   | I/O button       | The track's mode and inputs. Click it for the input settings: **Mode** (**Mono**, **Stereo** or **MIDI**), then the audio inputs, or the MIDI port, channel and output. **In N (follow)** matches input N to track N. |
-| 2   | ARM / IN / PRINT&nbsp;·&nbsp;FREEZE | ARM marks for record. IN enables input monitoring. PRINT (empty audio track) commits EQ + comp + insert to the recorded file; once a track has a take — and on MIDI tracks — the button is FREEZE: render to audio + bypass the DSP to save CPU. |
+| 2   | ARM / IN / PRINT&nbsp;·&nbsp;FREEZE | ARM marks for record. IN enables input monitoring. PRINT (audio track, empty or armed) commits EQ + comp + insert to the recorded file. On a track that holds a take and is not armed, and on MIDI tracks, the button is FREEZE: render to audio + bypass the DSP to save CPU. |
 | 3   | Activity lamp    | In a MIDI track's input settings: blinks green when MIDI arrives on the chosen channel.                       |
 
 ## The bus strip
@@ -470,9 +470,11 @@ Choose **Dark** or **Light** under **Theme**. Dark uses the graphite background 
 
 The **Recent Sessions** and **New Session** screens use your saved theme when Dusk Studio starts. **Keyboard Shortcuts**, the audio and MIDI editors, the virtual keyboard, **SFZ Manager**, alerts, freeze and master export dialogs also follow the theme.
 
-On the console, the theme applies to menus, the track input selector, insert picker, **BUS EQ**, **AUX** sends and hardware insert dialog. The hardware controls inside an aux lane stay dark.
+On the console, the theme applies to the channel EQ and its graph, menus, the track input selector, insert picker, **BUS EQ**, **AUX** sends and hardware insert dialog. The **MASTERING** and **AUX** stages stay dark.
 
-In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console and the transport bar update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
+The tape strip follows the theme in both of its forms: the names, ruler, rows and regions of the expanded **TIMELINE**, and the mini timeline it collapses into.
+
+In Light mode, use **Light background** to choose a colour or type a six-digit hex value. Settings, the console, the timeline, the transport bar and the menu bar row above it update as you adjust it. Dusk Studio lightens dark colours to keep labels readable. **Reset colour** restores the blue-grey background. Dusk Studio remembers the theme and colour on this machine.
 
 ### General
 
@@ -505,7 +507,7 @@ In Light mode, use **Light background** to choose a colour or type a six-digit h
 
 ### Control surface
 
-- **MCU input** and **MCU output**: pick the MIDI ports your Mackie Control surface is connected to. Selecting both enables motorised-fader feedback and LED state mirroring.
+- **MCU Control Surface Input** and **MCU Control Surface Output**: pick the MIDI ports your Mackie Control surface is connected to. Selecting both enables motorised-fader feedback and LED state mirroring.
 
 ### MIDI bindings
 
@@ -607,14 +609,14 @@ From left to right:
   that comes from MIDI clock or MTC chase leaves the playhead where the master
   stopped.
 - **Rewind** (◀◀). Brief press jumps to the previous marker; if there is no previous marker, jumps to bar 1. Hold for more than 400 milliseconds to scrub backwards at 10× speed.
-- **Play** (▶). Toggles play. If loop is enabled and the playhead is outside the loop region, the playhead snaps to the loop start before playback begins.
+- **Play** (▶). Toggles play. If loop is enabled and the playhead is outside the loop region, the playhead snaps to the loop start before playback begins. A region plays at its level from its first sample; playback that begins inside a region fades in over 20 milliseconds so it does not click.
 - **Forward** (▶▶). Brief press jumps to the next marker (no overshoot past the last one). Hold to scrub forward at 10× speed.
 - **Record** (●). Toggles record. Requires at least one track armed.
 - **Loop** (⟳). Toggles loop playback.
 - **Punch** (◉). Toggles punch recording. Right-click to enable/disable pre-roll and post-roll and set their seconds.
 - **Virtual keyboard** (⌨). Opens an on-screen MIDI keyboard — see below.
 - **Notepad**. Opens the session notepad — see below.
-- **Metronome** (♩). Toggles the click. Right-click for click settings.
+- **Metronome** (♩). Toggles the click. Right-click to choose when it sounds: **Click while recording**, **Only during count-in**, which keeps it out of the take, and **Click while playing**. **Polyphonic clicks** in the same menu lets a click ring out under the next one.
 - **C/I**. Toggles count-in (one bar of click before record starts).
 - **BPM**. The tempo at the playhead (it follows tempo-map changes). Double-click it to set the tempo directly (in a session with tempo changes, this edits the change governing the playhead); you can also set it from the timeline ruler. **TAP** sets the starting tempo.
 - **TAP**. Click on each beat; Dusk Studio averages the last four intervals and sets the tempo. A gap longer than two seconds starts a new tap sequence.
@@ -764,7 +766,7 @@ The copy carries everything the session saves for the track, so it sounds and be
 
 - The mode and colour, and the name with **(copy)** after it.
 - The fader, pan, mute, solo, phase, fader group, bus assigns, and aux sends with their pre/post taps and bypass. The copy joins the source's fader group.
-- The gate, HPF, LPF, EQ and compressor, including the compressor type, **Sidechain** and **SC Listen**. If the sidechain would point to the destination itself or form a loop through other tracks, the copy uses **None**.
+- The gate, HPF, LPF, EQ and compressor, including the compressor type, **Sidechain** and **SC Listen**, and both sets of them when the track has recording and mixing settings (see *Print mode*). If the sidechain would point to the destination itself or form a loop through other tracks, the copy uses **None**.
 - The insert: the plugin or built-in unit with its settings, the insert bypass, or a hardware insert with its settings. A hardware insert keeps the same interface outputs and inputs, so both tracks feed the same outboard gear and each hears what comes back. Give the copy its own pair in **Edit hardware insert...** if you have one to spare.
 - The inputs, ARM, IN and PRINT, and on a MIDI track the MIDI port, channel and MIDI out.
 - The regions, the track's takes (with new ids of their own), and the MIDI regions with their take history.
@@ -796,11 +798,11 @@ A note you are holding ends when the track stops listening to it: choosing anoth
   - ARM refuses to light on an audio track while the open audio device offers no input channels, because a recording that follows would write nothing. The transport bar says so: **No input device. Choose one in Settings > Audio.** Pick an input there and ARM works again. A device change that takes the inputs away disarms the audio tracks and raises the same message, so ARM is never lit over a device that cannot feed it. MIDI tracks record from a MIDI input and are not affected.
   - ARM also refuses on an audio track whose input the device does not have, or that is set to **None**. A new session routes each track to the input with its own number, so on a device with one input (a laptop microphone, say) every track after the first starts out pointing at an input that is not there. Clicking ARM on such a track says which input is missing and opens the track's input settings; choose an input, then arm it again. Inputs the current device does not offer are greyed out in that list. Switching to a device with fewer inputs disarms the tracks it cannot feed.
 - **IN**: input monitor, green when on. When on, you hear the live input through the channel strip. Useful for tracking with effects.
-- **PRINT** (empty audio track) lights green and commits the channel's insert, gate, EQ, and compressor to the recorded file. Leave it off to record dry and adjust these controls after the take.
-- **FREEZE** (MIDI tracks, and audio tracks once recorded): the same button reads **FREEZE**. Click it to render the track to an audio file and bypass the DSP that produced it, to reclaim CPU — the frozen track plays back from the rendered audio with the fader, pan, and aux sends still live so you can keep mixing. While it renders, a panel shows its progress. **Cancel** stops the render and writes nothing; once the render has stopped the button reads **Close**, and a successful freeze is already in place when it does. Tab puts the keyboard on the button, Return or Space presses it, and Esc presses it from anywhere in the panel. A click outside the panel does not close it. The button turns to a snowflake while frozen; click it again to unfreeze (the rendered file is discarded). Frozen state is saved with the session, and a frozen track is locked — unfreeze first to edit, re-record, or change its mode.
+- **PRINT** (audio tracks that are empty or armed) lights green and commits the channel's insert, gate, EQ, and compressor to the recorded file. Leave it off to record dry and adjust these controls after the take. A take recorded with it plays back past them (see *Print mode*).
+- **FREEZE** (MIDI tracks, and audio tracks that hold a take and are not armed): the same button reads **FREEZE**. Click it to render the track to an audio file and bypass the DSP that produced it, to reclaim CPU — the frozen track plays back from the rendered audio with the fader, pan, and aux sends still live so you can keep mixing. While it renders, a panel shows its progress. **Cancel** stops the render and writes nothing; once the render has stopped the button reads **Close**, and a successful freeze is already in place when it does. Tab puts the keyboard on the button, Return or Space presses it, and Esc presses it from anywhere in the panel. A click outside the panel does not close it. The button turns to a snowflake while frozen; click it again to unfreeze (the rendered file is discarded). Frozen state is saved with the session, and every freeze renders to a file of its own, so a backup saved while the track was frozen opens with the audio it was saved with, or with the track live when that file has been discarded since. A frozen track is locked — unfreeze first to edit, re-record, or change its mode.
   - On a **MIDI track** freeze bakes the instrument plugin plus the channel gate, EQ, and compressor. This frees CPU once you're happy with a part.
-  - On an **audio track** the PRINT button becomes FREEZE once the track holds a recorded take. Freeze bakes the recorded audio through its insert, gate, EQ, and compressor, and saves CPU by skipping these effects on playback.
-  - A frozen track still accepts a **hardware insert**: the baked audio is a source like any other, so you can route it through outboard gear (its measured loop latency is compensated as usual). The insert picker on a frozen MIDI track offers effects rather than instruments — the instrument is baked into the audio. A plugin insert added while frozen doesn't process until you unfreeze (the frozen audio plays through untouched).
+  - On an **audio track** the PRINT button becomes FREEZE once the track holds a recorded take, and is PRINT again while the track is armed. Freeze bakes the recorded audio through its insert, gate, EQ, and compressor, and saves CPU by skipping these effects on playback. A take recorded with PRINT is baked past the ones it was printed through.
+  - A frozen track still accepts a **hardware insert**: the baked audio is a source like any other, so you can route it through outboard gear (its measured loop latency is compensated as usual). That insert keeps working on the frozen track, so takes that were printed through it would go through it twice: such a track refuses to freeze until you bypass the insert. The insert picker on a frozen MIDI track offers effects rather than instruments — the instrument is baked into the audio. A plugin insert added while frozen doesn't process until you unfreeze (the frozen audio plays through untouched).
 
 ## Insert slot
 
@@ -809,7 +811,7 @@ Each channel has one insert slot, which can hold either a plugin or a hardware i
 - Click the empty slot (it reads **Insert**) and choose **Plugin (VST3 / CLAP / LV2 / AU)** to open the plugin picker.
 - Right-click an empty slot for **Add insert...**. A loaded plugin offers **Open editor** (or **Close editor**), **Replace insert...**, and **Remove plugin**. A hardware insert offers **Edit hardware insert...**, **Replace insert...**, and **Remove hardware insert**. Choose **Hardware Insert** in the Add or Replace chooser to configure outboard gear.
 - When a plugin is loaded, the slot shows its name. Its editor opens as soon as you pick it; after that, click the slot to open the editor again.
-- The LED on the slot's left edge bypasses the insert: green when engaged, dark when bypassed, click to toggle (same grammar as the EQ and COMP LEDs). It stays dark, and a click on it does nothing, while the slot is empty or holds a hardware insert patched to no output and no input. The insert keeps processing while bypassed, so re-engaging is click-free.
+- The LED on the slot's left edge bypasses the insert: green when engaged, dark when bypassed, click to toggle (same grammar as the EQ and COMP LEDs). It stays dark, and a click on it does nothing, while the slot is empty or holds a hardware insert patched to no output and no input. The insert keeps processing while bypassed, so re-engaging is click-free. A track with recording and mixing settings has a bypass in each (see *Print mode*).
 
 The insert feeds the gate and the rest of the channel's tone shaping.
 
@@ -857,7 +859,7 @@ The Brit graph starts collapsed. Click **SHOW GRAPH** to see the track's live sp
 
 Select one of the six bands below the Clean graph to open its detail controls. Each maps to the corresponding strip filter. Clean settings such as band routing, dynamics, and pass-filter slope remain saved when you switch to **BRIT**. The oversampling indicator follows the global **Effect Oversampling** setting. **Reset EQ** resets both the Clean settings and the shared strip controls.
 
-With the timeline closed, each track's response graph starts hidden. Where the strip has room, click the curve button in the EQ header to show or hide it. The white line is the combined response. Each adjusted band has a shaded curve in its own color and a dot at its frequency. The grid covers -18 to +18 dB in 6 dB steps, with a brighter line at 0 dB.
+With the timeline closed, each track's response graph starts hidden. Where the strip has room, click the curve button in the EQ header to show or hide it. One line shows the combined response, white in the Dark theme and black in Light. Each adjusted band puts a dot in its own color on the line, at the band's frequency. The grid covers -18 to +18 dB in 6 dB steps, with a stronger line at 0 dB.
 
 Below the filters, the four rows run from **HF** (cyan) at the top through **HM** (green) and **LM** (amber) to **LF** (red) at the bottom. Each row starts with **Gain** and **Freq**. The third control sets **Q** for the two mid bands. On **HF** and **LF**, click the curve button to switch between shelf and bell. The bell lights green. The knobs match the band color, with each value directly below its knob.
 
@@ -892,7 +894,7 @@ The channel compressor is Dusk Audio's Multi-Comp 2 plug-in, compiled into Dusk 
 
 The header reads **COMP** beside its status light, and the dropdown at its right end names the mode, **OPTO**, **FET**, **VCA** or **DIGITAL**, including when bypassed. Click it to choose from those four names in a list that fits the longest name and is at least as wide as the dropdown. The list highlights the current mode. Where a compact or narrow header has no room for the name, the dropdown keeps its arrow and opens the same list. Click **COMP** to open the editor and the left status light to bypass or engage the compressor. Right-click anywhere on the header for **Reset comp**, **Open editor...** and **Sidechain**. **Reset comp** returns every compressor setting of the strip, in all four modes, to the plug-in's defaults, and leaves the mode and the status light as they are. Engaging and bypassing crossfade over 20 ms.
 
-**Sidechain.** Click the **SC** badge on a channel or bus compressor or **SIDECHAIN** in its editor to open the source dropdown. Scroll to see more tracks. If the list opens against a blank background, move the pointer along its top or bottom edge to scroll. Press **Escape** or click outside the list to close it. You can also right-click the compressor's header and open **Sidechain**. **None** uses the compressor's own input. Choose a track to feed the detector from it. The list shows each track's number and name, such as **6: Drumloop**, or **Track 6** while the track keeps its default name. Choices that would create a loop are unavailable. While a track feeds the sidechain the badge turns red and shows its number, **SC2** for Track 2. The compact header shows the active badge at its right edge. The editor's button turns red too and names the track, such as **SC 6: Drumloop**. With the compressor engaged, **SC Listen** plays what its detector hears. The badge is outlined in white while Listen is on.
+**Sidechain.** Click the **SC** badge on a channel or bus compressor or **SIDECHAIN** in its editor to open the source dropdown. Scroll to see more tracks. If the list opens against a blank background, move the pointer along its top or bottom edge to scroll. Press **Escape** or click outside the list to close it. You can also right-click the compressor's header and open **Sidechain**. **None** uses the compressor's own input. Choose a track to feed the detector from it. The list shows each track's number and name, such as **6: Drumloop**, or **Track 6** while the track keeps its default name. Choices that would create a loop are unavailable; for a track with recording and mixing settings (see *Print mode*) both count. While a track feeds the sidechain the badge turns red and shows its number, **SC2** for Track 2. The compact header shows the active badge at its right edge. The editor's button turns red too and names the track, such as **SC 6: Drumloop**. With the compressor engaged, **SC Listen** plays what its detector hears. The badge is outlined in white while Listen is on.
 
 The sidechain signal is taken after the source track's insert, gate, EQ and compressor, before its fader, pan, mute and solo. You can ride the source fader or mute the source while it continues to drive the detector. A frozen source supplies its printed audio. Delay compensation aligns the sidechain and the destination signal. The session saves the sidechain source and Listen switch and follows a moved source.
 
@@ -1338,9 +1340,32 @@ Click **ARM**. The button lights red. Until at least one track is armed, Record 
 
 Click **IN** to monitor the live input through the channel strip. When the IN light is on, you hear yourself in real time, processed by the channel's EQ and compressor (and any plugin you have loaded on the insert).
 
+**IN** adds your input to what the track plays. On a track that already holds a take you hear the take and yourself together, in playback and before and after a punch. With **IN** off nothing of the input is heard, and the track still plays its take wherever the recording captures nothing.
+
+A MIDI track that holds regions of its own plays them the same way. While it records with **IN** off, its instrument plays those regions alone and does not hear your keys; the recording and the track's **MIDI out** port still get them. Turn **IN** on to hear yourself. With **MIDI Merge** on you hear your keys while you record, whatever **IN** is set to (see *MIDI Merge*).
+
 ## Print mode
 
-Click **PRINT** to record through the channel's insert, gate, EQ, and compressor. Leave it off to record dry and adjust these effects after the take. PRINT is off by default.
+Click **PRINT** to record through the channel's insert, gate, EQ, and compressor. Leave it off to record dry and adjust these effects after the take. PRINT is off by default. The button is there on an audio track that is empty or armed; on one that holds a take and is not armed it reads **FREEZE**, so arm the track to switch PRINT.
+
+A printed take already holds what the channel did to it, so it plays past the insert, gate, EQ and compressor it was recorded through, straight to the fader and pan. Nothing is applied twice, in playback, in a bounce or in a freeze.
+
+**Recording settings and mixing settings.** Once everything on a track was recorded with PRINT, its channel has two sets of settings for the phase switch, the insert's bypass, the gate, the EQ and the compressor with its sidechain:
+
+- The **recording settings** are the ones the takes were printed through. The channel shows them while **ARM** and **PRINT** are both lit in the RECORDING stage. They act on your input alone, and the track plays its takes past them, so a retake or a punch-in goes through the sound you tracked with. Change them before you press Record if you want another sound.
+- The **mixing settings** are on the channel the rest of the time: with ARM or PRINT off, and in the MIXING, AUX and MASTERING stages. They start out clean, with everything switched off and the insert bypassed, and act on the printed takes once. Bounces, stems and FREEZE always use them, whatever is armed.
+
+The channel changes over when you press ARM or PRINT or go to another stage, and does so without a click while the song plays. The tooltip of the PRINT button says which of the two the channel shows. Record pressed in another stage with ARM and PRINT lit prints through the recording settings too; the mixing settings come back when the take ends. The fader, pan, mute, solo, bus assigns, aux sends, fader group and automation are the same in both. The session saves both sets.
+
+The insert itself is shared: each set only remembers whether it is bypassed. A plugin you pick while mixing is bypassed in the recording settings, so it does not get into the next take, and the other way round. A plugin that is in both has one set of controls, so turning them in the mix changes what the next retake prints, and so does replacing it.
+
+A track that holds a dry take too has one set of settings. Its printed takes play past them and its dry takes through them. While ARM and PRINT are lit in RECORDING its dry takes play past them as well, so that they act on your input alone. To treat the printed takes in the mix, move the dry ones to another track. A printed take moved to another track plays through that track's channel like any other recording.
+
+The channel goes back to one set when the printed takes are deleted or their recording is undone, as long as you have not touched the mixing settings.
+
+**Takes from earlier versions.** Takes say how they were recorded since Dusk Studio 0.18. A take printed with an earlier version does not, so it plays through the channel as it did there, and what was printed is applied again. To put that right, right-click the take in the audio region editor and tick **Recorded with PRINT**; the item is under **Properties** too. The mark covers the take and every region cut from it, and says that they were printed through the settings the track records with now, so the channel gets its mixing settings as it does after a new printed take. Clear the tick on a dry take that was marked by mistake. The mark is one undo step.
+
+A channel's EQ adds a little of the console's colour even when it is switched out. Printed takes have it already, so a channel with mixing settings that plays printed takes only adds none until you switch its EQ in.
 
 The channel delays what passes through it: by the compressors' 73 samples at 44.1 and 48 kHz and 79 at 96 kHz while any channel compressor is engaged, by the EQ at 2× and 4× **Effect Oversampling**, by an insert plugin's latency and by the track's delay compensation (see *Latency compensation*). A printed take is placed with that delay taken out, so it lands on the timeline where a dry take of the same input lands, to the sample. At 4× the EQ's delay is 26.5 samples, and the take is placed to the nearest sample. A punch window holds what you played inside it, and each loop pass holds what you played in that pass, up to the wrap.
 
@@ -1354,7 +1379,7 @@ When you press Stop, what you played in the last moments is still inside the cha
 
 Toggle **C/I** on the transport bar. The next time you press Record, the metronome will click for one full bar before recording actually starts. The playhead rolls back by one bar so that the first recorded sample lines up with the intended start position.
 
-The count-in always uses the metronome click, even if you have the click disabled for normal playback.
+The count-in always uses the metronome click, even if you have the click disabled for normal playback. It clicks once on each beat of that bar, at the tempo the song has there, and with the metronome off it ends with the bar: the first beat of the take is silent. A track being recorded plays what it already holds during the count-in, up to the sample the recording starts on.
 
 ## Punch recording
 
@@ -1363,11 +1388,13 @@ To overdub a specific section without erasing material before or after:
 1. Set the **punch in** and **punch out** points. Drag across the timeline ruler and choose **Set punch in / out here**, or right-click the ruler at each point and choose **Set punch in here** and **Set punch out here**. You can also press **Shift+[** and **Shift+]** at the playhead. Every way turns punch on as soon as the in point sits before the out point.
 2. Check that the **Punch** button on the transport bar is lit. **P** or the button turns punch off and on again without moving the brackets.
 3. Right-click the **Punch** button to set the **pre-roll** seconds (how much existing material plays back before the punch-in) and the **post-roll** seconds (how long the transport keeps rolling past the punch-out before auto-stopping). Each has an enable toggle in the same menu, so you can switch a roll off without losing its seconds value. Post-roll defaults to 0 (off).
-4. Press Record. Playback begins at the pre-roll position, or where the playhead already is if that is further back. Recording begins exactly at the punch-in sample and ends exactly at the punch-out sample, on a track with **PRINT** on too. The audio before and after is untouched.
+4. Press Record. Playback begins at the pre-roll position, or where the playhead already is if that is further back. The track plays what it already holds up to the punch-in, and again from the punch-out, so you hear the part you are playing into. The stretch before the punch-in clicks while the metronome is on, whatever its right-click menu says about recording; with **C/I** on, the last bar before the punch-in clicks with the metronome off too. Recording begins exactly at the punch-in sample and ends exactly at the punch-out sample, on a track with **PRINT** on too. The audio before and after is untouched.
 
 You can also right-click the ruler to set the punch in and out points separately. Punch arms automatically once the in point is before the out point; equal points leave it off.
 
 When the new take begins, a 64-sample raised-cosine fade-in shapes its edge against the existing material. When the new take ends, a 64-sample fade-out shapes the other edge. The result is a click-free splice.
+
+While you record, the old take fades out over 64 samples from the punch-in and back in over 64 samples from the punch-out. Between them it is silent, and you hear your input alone with **IN** on, or nothing with it off. The old take never gets into the new one: with **PRINT** on it plays past the insert, gate, EQ and compressor, which work on your input alone. On a MIDI track the notes of the old regions end at the punch-in, and a note they still hold at the punch-out sounds again there; with **MIDI Merge** on they play on through the punch instead. An edit you make to the track while it records is heard wherever the old take plays.
 
 ## Loop recording
 
@@ -1377,9 +1404,9 @@ To repeat a section while you experiment:
 2. Check that the **Loop** button on the transport bar is lit. **L** or the button turns loop off and on again without moving the brackets.
 3. Press Play (for loop playback) or Record (for loop recording).
 
-In loop play, the transport wraps at the loop boundary indefinitely. At each wrap a MIDI track ends only what its regions were playing: their notes stop with note-offs, and a pedal, mod wheel, expression, pitch bend or pressure the regions moved goes back to its default unless the loop start sets it again. Notes the regions hold across the loop start sound again, and a pedal the loop start holds goes back down just after their notes have ended. With **IN** on, keys you hold through the track's input, your own sustain pedal, and the release and reverb tails still ringing carry on across the wrap. An instrument has one key of each pitch and one sustain pedal per channel, so a key a region is playing too, on the same channel, ends with the region's note, and your pedal comes up with the regions' own when they hold one on your channel. A seek or scrub while the transport rolls, and pressing Play with **IN** on, do the same. A wrap, seek or Play that would have to end more than 48 of the regions' notes and pedals at once sends all notes off and all sound off on every channel instead, and that ends what you hold too. Loop recording also wraps and creates a new take on each pass. On an audio track every pass is kept as a take on the track, up to **1,024 passes** in one loop take, and the newest pass is placed on the timeline; pick between the passes in the audio editor's take lanes. With **PRINT** on, a pass holds what you played in it up to the wrap, though the channel delivers the last moments of it after the transport has wrapped. With **MIDI Merge** off, a MIDI track keeps the current pass plus up to **8 previous passes** attached to one range-aligned region, so you can cycle performances after stopping. With **MIDI Merge** on, each pass adds its performance to the region instead. A loop must be at least 128 samples long to record.
+In loop play, the transport wraps at the loop boundary indefinitely. At each wrap a MIDI track ends only what its regions were playing: their notes stop with note-offs, and a pedal, mod wheel, expression, pitch bend or pressure the regions moved goes back to its default unless the loop start sets it again. Notes the regions hold across the loop start sound again, and a pedal the loop start holds goes back down just after their notes have ended. With **IN** on, keys you hold through the track's input, your own sustain pedal, and the release and reverb tails still ringing carry on across the wrap. An instrument has one key of each pitch and one sustain pedal per channel, so a key a region is playing too, on the same channel, ends with the region's note, and your pedal comes up with the regions' own when they hold one on your channel. A seek or scrub while the transport rolls, and pressing Play with **IN** on, do the same. A wrap, seek or Play that would have to end more than 48 of the regions' notes and pedals at once sends all notes off and all sound off on every channel instead, and that ends what you hold too. Loop recording also wraps and creates a new take on each pass. On an audio track every pass is kept as a take on the track, up to **1,024 passes** in one loop take, and the newest pass is placed on the timeline; pick between the passes in the audio editor's take lanes. With **PRINT** on, a pass holds what you played in it up to the wrap, though the channel delivers the last moments of it after the transport has wrapped. With **MIDI Merge** off, a MIDI track keeps the current pass plus up to **8 previous passes** attached to one range-aligned region, so you can cycle performances after stopping. A last pass you stop part way through is the one on the timeline, and the rest of the loop stays empty until you pick a longer pass from the region's takes. With **MIDI Merge** on, each pass adds its performance to the region instead. A loop must be at least 128 samples long to record.
 
-With Punch enabled, each pass records only the overlap between the loop and punch ranges. Pressing Record anywhere inside the loop aligns the gesture to that effective capture start before count-in or pre-roll begins, so every pass covers the same timeline range. Punch post-roll auto-stop is suspended during loop recording; press Stop when you are finished.
+With Punch enabled, each pass records only the overlap between the loop and punch ranges, and plays what the track held when you pressed Record over the rest of the loop. Pressing Record anywhere inside the loop aligns the gesture to that effective capture start before count-in or pre-roll begins, so every pass covers the same timeline range. Punch post-roll auto-stop is suspended during loop recording; press Stop when you are finished.
 
 Silent audio passes remain available as takes. Empty MIDI passes are omitted because they contain no note or controller performance to recall.
 
@@ -1426,9 +1453,11 @@ A region names its take only while it plays that take's audio. **Reverse region*
 
 A region that names no take (an imported file, a reversed or rendered region, or a region an older session loads without one) first becomes a take of its own when something is recorded or put from a take lane over it, so the audio cut away from it can be put back. It gets a lane in the audio editor like any other take.
 
-With **MIDI Merge** off, MIDI tracks keep their own take history. Each MIDI region holds up to **8 previous takes**; see *Take count and MIDI take cycling* under The tape strip. Merging preserves that history while adding to the current performance.
+With **MIDI Merge** off, a MIDI take replaces what it was recorded over. An older region that reaches past either end of the take keeps its notes and controls there, and is one region on each side of a punch. A note under way at the punch-in ends at it, and one still held at the punch-out sounds again from it, as you heard it while recording. A pedal, pitch bend, pressure, mod wheel or expression held across the punch returns to rest at the punch-in and is set again at the punch-out. What the take covered becomes a previous take of the new region, and **Undo** puts the older region back in one step.
 
-Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 16 to protect Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 15 or earlier.
+MIDI tracks keep their own take history. Each MIDI region holds up to **8 previous takes**; see *Take count and MIDI take cycling* under The tape strip. Merging preserves that history while adding to the current performance.
+
+Sessions saved by Dusk Studio 0.14 load with each region's old take history as takes on its track, numbered oldest first. The audio files are not touched. Sessions and autosaves use format 18 to protect the mark on takes recorded with PRINT, a track's recording and mixing settings, banked MIDI bindings and Digital compressor settings. The six EQ filters keep their Digital controls. Format 13 sessions retain their shared EQ settings and drop the two Digital-only bands. Keep a copy before saving if you still need a build that reads only format 17 or earlier.
 
 Opening a newer format leaves the current session in place and raises the **Session needs a newer Dusk Studio** alert. The status bar reports **Session format [file version] is newer than supported format [supported version]. Upgrade Dusk Studio to open: [session name]**.
 
@@ -1484,7 +1513,7 @@ Click the ruler to seek the playhead. Drag across the ruler, then choose **Set l
 
 ## Regions
 
-Audio regions show the waveform of the source audio inside the region's trim. MIDI regions draw notes at their positions and pitches, with each mark spanning the note's duration inside the region. The left edge of each region is its start and the right edge is its end.
+Audio regions show the waveform of the source audio inside the region's trim. Dusk Studio reads the waveforms in the background, also while the **TIMELINE** is collapsed, so they are there when you expand it. Right after you open a large session the last ones can take a few seconds to appear. MIDI regions draw notes at their positions and pitches, with each mark spanning the note's duration inside the region. The left edge of each region is its start and the right edge is its end.
 
 A MIDI region plays only what lies inside it. A note that runs past the right edge stops at the edge, and a note that starts after it does not play. A note still sounding at a loop end stops there, without cutting the notes you play live.
 
@@ -1520,7 +1549,7 @@ A right-click on any region shows a context menu:
 
 - **Loop region**: set the transport loop to span the region's boundaries.
 - **Split at playhead**.
-- **Join selected regions** (enabled when two or more regions are selected): glue them into one. Regions that together play one unbroken stretch of one recording at one gain become a single region of it, with no fade left at the joins. Otherwise the join renders a new file that plays as the regions did, fades and crossfades included. The file is stereo when any of the joined regions plays a stereo file, so it sounds the same on a mono track or a stereo one.
+- **Join selected regions** (enabled when two or more regions are selected): glue them into one. Regions that together play one unbroken stretch of one recording at one gain become a single region of it, with no fade left at the joins. Otherwise the join renders a new file that plays as the regions did, fades and crossfades included. The file is stereo when any of the joined regions plays a stereo file, so it sounds the same on a mono track or a stereo one. Regions recorded with PRINT join only with regions that were printed through the same settings.
 - **Label**: type a custom name.
 - **Mute** the region (silences it without deleting it).
 - **Lock** the region (prevents accidental edits).
@@ -1528,7 +1557,7 @@ A right-click on any region shows a context menu:
 - **Color**: a palette of 8 accent hues plus **Reset to track colour**.
 - **Delete region**.
 
-On a locked region, **Split at playhead** and **Delete region** are unavailable, and **Join selected regions** is unavailable while any of the selected regions is locked.
+On a locked region, **Split at playhead** and **Delete region** are unavailable, and **Join selected regions** is unavailable while any of the selected regions is locked, or when some were recorded with PRINT and others were not.
 
 Normalize is not on this menu — it lives in the audio region editor (double-click the region).
 
@@ -1562,7 +1591,7 @@ Press **M** to drop a marker at the current playhead. A marker pill appears in t
 - Right-click for **Rename** and **Delete**.
 - **Rewind** and **Forward** transport buttons jump to the previous and next marker.
 
-Once a song has markers, the mini timeline strip (shown below the transport when the **TIMELINE** is collapsed) draws a tick for **every** marker and name flags where space permits, with the **current section** — the most recent marker at or before the playhead — brightened. It tracks the arrangement as you play. Click a marker (tick or name) to jump to it; **double-click** a marker to rename it.
+Once a song has markers, the mini timeline strip (shown below the transport when the **TIMELINE** is collapsed) draws a tick for **every** marker and name flags where space permits, with the **current section** — the most recent marker at or before the playhead — brightened, or darkened in Light mode. It tracks the arrangement as you play. Click a marker (tick or name) to jump to it; **double-click** a marker to rename it.
 
 ## Loop and punch brackets
 
@@ -1634,7 +1663,7 @@ The top is a row of icon buttons. Hover over one for its name and shortcut:
 - **Split** at the edit cursor (also **Cmd/Ctrl+E**; unavailable on a locked region or a frozen track).
 - **Normalize** (sets the region's gain so its peak lands just below 0 dBFS, within the gain limits, whatever gain it had before; pressing it again changes nothing; unavailable on a locked region or a frozen track).
 - **Reverse** (the same non-destructive reverse as the tape strip's **Reverse region**; unavailable on a locked region or a frozen track).
-- **Properties** (label, mute, lock, colour and delete actions, with file name, sample rate, channel count and length shown below).
+- **Properties** (label, mute, lock, PRINT mark, colour and delete actions, with file name, sample rate, channel count and length shown below).
 - **Grab**, **Range**, **Cut**, **Draw**, then the editor's own **Snap** toggle, set apart from the timeline's, and the grid resolution, which the editor shares with the timeline: picking one here changes the timeline's too.
 - **Auto: Off**, which picks an automation lane to show over the waveform (see *Editing breakpoints in the region editor* under Mixing).
 - The track name and the region's title. Double-click the title to rename the region in place; Enter keeps the new name, Esc keeps the old one, and accepting the title as shown (the take's name, or the file name for a region with no named take) leaves the region unlabelled.
@@ -1642,7 +1671,7 @@ The top is a row of icon buttons. Hover over one for its name and shortcut:
 
 The region editor's edit-mode toolbar offers **Grab**, **Range**, **Cut**, **Draw**. Most editing uses Grab. Range lets you highlight a time band for split or fade-fit. The range belongs to the region you drew it on: clicking another region with Grab or Cut clears it, and so does a split or a trim that leaves the region holding none of it. Cut splits the region at every click. Draw is the automation pencil: with an automation lane selected (see below) it draws a freehand breakpoint curve; with no lane selected it does nothing (it never moves the region).
 
-**Tempo** is edited on the **timeline ruler** (the top band of the tape strip), in any edit mode — it's where the tempo map is edited (the transport BPM field shows the tempo at the playhead; double-click it to set that tempo directly — in a session with tempo changes it edits the change governing the playhead). **Double-click a tempo marker (its triangle or BPM number) to change its value**; double-click the dimmed bar-1 handle to set the starting tempo. **Drag a tempo marker left or right to move it** (it snaps to the grid when SNAP is on; the bar-1 starting tempo stays anchored). **Right-click** the ruler for the full menu: its *Tempo* section offers **Set tempo here…** on an empty spot (adds a tempo change at that bar — type the BPM); **Set tempo… / Delete tempo** on an existing marker (right-clicking anywhere in the ruler column under the number lands on it); and **Set starting tempo…** on the bar-1 handle before any changes exist. The bar grid re-flows to follow, and **MIDI playback and the metronome track the tempo changes** too. The first change you add seeds a point at bar 1 from the starting tempo, so the bars before it keep that tempo. (Audio regions are never time-stretched — only MIDI follows the tempo map.)
+**Tempo** is edited on the **timeline ruler** (the top band of the tape strip), in any edit mode — it's where the tempo map is edited (the transport BPM field shows the tempo at the playhead; double-click it to set that tempo directly — in a session with tempo changes it edits the change governing the playhead). **Double-click a tempo marker (its triangle or BPM number) to change its value**; double-click the dimmed bar-1 handle to set the starting tempo. **Drag a tempo marker left or right to move it** (it snaps to the grid when SNAP is on; the bar-1 starting tempo stays anchored). **Right-click** the ruler for the full menu: its *Tempo* section offers **Set tempo here…** on an empty spot (adds a tempo change at that bar — type the BPM); **Set tempo… / Delete tempo** on an existing marker (right-clicking anywhere in the ruler column under the number lands on it); and **Set starting tempo…** on the bar-1 handle before any changes exist. A bar with a tempo marker shows the tempo in place of its number. The bar grid re-flows to follow, and **MIDI playback and the metronome track the tempo changes** too. The first change you add seeds a point at bar 1 from the starting tempo, so the bars before it keep that tempo. (Audio regions are never time-stretched — only MIDI follows the tempo map.)
 
 The **Snap** toggle and its grid-resolution button sit in the header, to the left of the zoom (− / + / Fit) cluster — visible whenever the **TIMELINE** is open. Click **Snap** to turn grid snapping on/off; click the resolution button (e.g. *1/4 Note*) to pick the grid (Bar, 1/2, 1/4, 1/8, 1/16, 1/32, plus triplet and dotted variants). The setting is saved with the session.
 
@@ -1668,9 +1697,9 @@ Below the toolbar:
 
 ## Menus
 
-Right-click the waveform for **Loop region** (or **Loop selection** with a range drawn, looping the range; with several regions selected it loops from the first to the last), which sets the transport loop, turns looping on and moves the playhead to its start; then **Split at edit cursor**, **Cut range**, **Join selected regions**, **Reset gain (0 dB)**, **Reset fades**, **Mute** / **Unmute**, **Lock** / **Unlock** and **Reverse**. **Split at edit cursor**, **Cut range**, **Reset gain (0 dB)**, **Reset fades** and **Reverse** are unavailable on a locked region or a frozen track, and **Join selected regions** while any of the selected regions is locked or the track is frozen. Right-click a fade disc for its curve shape.
+Right-click the waveform for **Loop region** (or **Loop selection** with a range drawn, looping the range; with several regions selected it loops from the first to the last), which sets the transport loop, turns looping on and moves the playhead to its start; then **Split at edit cursor**, **Cut range**, **Join selected regions**, **Reset gain (0 dB)**, **Reset fades**, **Mute** / **Unmute**, **Lock** / **Unlock**, **Recorded with PRINT** and **Reverse**. **Recorded with PRINT** is ticked on a take that was, and a click marks the selected regions as recorded with it or without it (see *Print mode* under Recording); it works on a locked region and is unavailable on a frozen track. **Split at edit cursor**, **Cut range**, **Reset gain (0 dB)**, **Reset fades** and **Reverse** are unavailable on a locked region or a frozen track, and **Join selected regions** while any of the selected regions is locked, when some were recorded with PRINT and others were not, or while the track is frozen. Right-click a fade disc for its curve shape.
 
-The **Properties** button opens a menu headed with the track and region number: **Add label...** (or **Rename label...**), **Mute region**, **Lock region**, **Color** and **Delete region**, with the file name, sample rate, channel count and length below. **Delete region** is unavailable on a locked region or a frozen track.
+The **Properties** button opens a menu headed with the track and region number: **Add label...** (or **Rename label...**), **Mute region**, **Lock region**, **Recorded with PRINT**, **Color** and **Delete region**, with the file name, sample rate, channel count and length below. **Delete region** is unavailable on a locked region or a frozen track.
 
 ## Take lanes
 
@@ -1812,7 +1841,7 @@ The keyboard is a transport-bar tool rather than part of the piano roll. With th
 
 Use **MIDI Merge** beside **Snap** in the piano-roll toolbar to change the same session setting as the transport button. Both buttons stay in sync, including after reopening the editor, and are disabled during recording.
 
-The roll draws incoming notes while recording, and a held note grows until you release it. Velocity and the selected CC controller also appear as preview bars in their lanes. These bars cannot be dragged. This preview follows the recording playhead without editing the region or creating undo steps. With **MIDI Merge** on, completed loop passes update the merged region while recording continues, and the roll follows that region. With **MIDI Merge** off, a pass that covers the whole region the roll shows becomes a new take of that region, and on Stop the roll shows the new take, as the timeline does; undo and redo of the pass switch the roll between the takes. A pass that makes a region of its own takes the roll to that region, and undoing the pass brings the roll back to the region it showed before. If an undo leaves the track with no MIDI regions, the roll closes. **Alt+T** / **Alt+Shift+T** step through the takes of the region the roll shows.
+The roll draws incoming notes while recording, and a held note grows until you release it. Velocity and the selected CC controller also appear as preview bars in their lanes. These bars cannot be dragged. This preview follows the recording playhead without editing the region or creating undo steps. With **MIDI Merge** on, completed loop passes update the merged region while recording continues, and the roll follows that region. With **MIDI Merge** off, a pass that covers the whole region the roll shows becomes a new take of that region, and on Stop the roll shows the new take, as the timeline does; undo and redo of the pass switch the roll between the takes. A pass over part of that region, or beside it, takes the roll to the region it made, and undoing the pass brings the roll back to the region it showed before. If an undo leaves the track with no MIDI regions, the roll closes. **Alt+T** / **Alt+Shift+T** step through the takes of the region the roll shows.
 
 ## Navigation
 
@@ -2077,7 +2106,7 @@ On an aux lane there is nothing to open: the unit's controls are always on scree
 
 On a knob panel, drag a knob up or down to change it (hold **Shift** for finer steps), scroll over it, or double-click it to return it to its default. Click a toggle to switch it on or off. A dialog can hide the controls until it closes. File, View and Settings leave the editor at full brightness. A right-click menu dims it. Clicking the editor dismisses the menu.
 
-Unlike a third-party plug-in's editor, the editors DuskVerb 2, Tape Echo 2, Tape Machine 2 and Sunset open leave the keyboard with the main window, so every shortcut keeps working while one is open, not just the transport keys. Multi-Comp 2's editors on the strips, buses, master and mastering stage do the same. A click into one gives it the keyboard, so Dusk Studio takes the keyboard back at the end of every knob move, and **Space** and **R** reach the transport again. Utility's knob panel is a dialog: while it is open only the transport keys, Undo, Redo, Save, Save As and Quit work (see [Notes on shortcut design](#notes-on-shortcut-design)).
+Unlike a third-party plug-in's editor, the editors DuskVerb 2, Tape Echo 2, Tape Machine 2 and Sunset open leave the keyboard with the main window, so every shortcut keeps working while one is open, not just the transport keys. Multi-Comp 2's editors on the strips, buses, master and mastering stage do the same. While you type a value or a name in one of them, the keys go to that field. Every other key goes to the main window, wherever you last clicked, so **Space** and **R** still reach the transport. Utility's knob panel is a dialog: while it is open only the transport keys, Undo, Redo, Save, Save As and Quit work (see [Notes on shortcut design](#notes-on-shortcut-design)).
 
 **MIDI Learn** works on a built-in unit the way it does on a plugin, including every learnable control in a unit's own editor: move the control you want, in its editor or on its knob panel, then right-click the slot, choose **MIDI Learn last-touched parameter**, and choose **MIDI Learn (this track)...** in the next menu. On an aux lane the slot's right-click menu calls it **MIDI Learn (this track)...**.
 
@@ -2103,7 +2132,7 @@ In practice the differences are small:
 
 One caveat: a plugin's saved state does not generally transfer between hosting layers. If a session carried a plugin under the standard LV2 host and you load the same plugin as a native row (or vice versa), it starts from its defaults — set it up once and save. Sessions that carried a VST3 or an Audio Unit under the standard host are the exception: Dusk Studio moves the plugin to the native host on first load, with the component and controller state the standard host saved for a VST3 and the component identifier and property-list state for an Audio Unit, and the next save writes only the native form. A VST3 whose saved state cannot be read stays offline instead, its reference and state kept for the next save.
 
-**LV2-Native** file-backed state (a sampler's loaded bank, a convolution reverb's impulse response) is snapshotted into the session's `state/lv2/` folder on save and travels with the session — including through **Save As**. The folder keeps the previous save as a fallback generation; treat it as part of the session like `audio/`.
+**LV2-Native** plugins can use files as well as settings. A file the plugin writes itself, such as a looper's recording, is stored in the session's `state/lv2/` folder at each save and goes along through **Save As**. A file of yours, such as a sampler's bank or a convolution reverb's impulse response, stays where it is, and the folder holds only a link to it: to open the session on another computer, take that file along and put it at the same path. The folder holds the files of the last two saves, and those of an older save for as long as `session.json`, its autosave or a session backup needs them. Treat it as part of the session like `audio/`.
 
 ## Out-of-process sandboxing
 
@@ -2154,6 +2183,7 @@ When you load a session:
 - If the plugin is found on the system, it is loaded and the saved state is applied.
 - If the plugin is missing or moved, the slot shows `⚠ <name> (offline)`, with the saved plugin name. The saved description and state are preserved; the next session save round-trips them unmodified, so you do not lose the data by opening a session on a machine without that plugin installed. Reinstall the plugin and reload to restore.
 - If the saved state is unreadable or the plugin rejects it, Dusk Studio unloads the plugin and leaves the slot offline. A rejection writes a terminal line such as `[Dusk Studio/session] track VST3 1 rejected its saved state (4096 bytes); slot left offline to preserve the saved state`, and the **Plug-in unavailable** alert lists the track or aux slot, plugin name, format, and exact reason. The original plugin reference and state text remain in the session and survive later saves instead of being replaced by the plugin's defaults.
+- If files that an **LV2-Native** plugin's saved state uses are gone, the plugin loads with its saved settings, and the **Missing plug-in files** alert names the files.
 
 ## Multi-sample instruments
 
@@ -2321,11 +2351,11 @@ Dusk Studio emits quarter-frame messages while rolling, plus a full-frame sysex 
 
 ## Mackie Control surfaces
 
-To control Dusk Studio from an external surface (tested against the Tascam DP-24SD):
+Use these settings for a surface running in Mackie Control mode.
 
 1. Open **Settings → Settings...**, then select the **Control Surface** tab.
-2. Set **MCU input** to the surface's MIDI output.
-3. Set **MCU output** to the surface's MIDI input.
+2. Set **MCU Control Surface Input** to the surface's MIDI output.
+3. Set **MCU Control Surface Output** to the surface's MIDI input.
 
 Once connected:
 
@@ -2421,9 +2451,19 @@ Each row shows:
 
 At the bottom:
 
-- **Export…** writes the entire binding set to a JSON file. If that file is already there, it asks before replacing it.
-- **Import…** loads a binding set from JSON (replaces the current set).
+- **Export...** writes the entire binding set to a JSON file. If that file is already there, it asks before replacing it.
+- **Import...** loads a binding set from JSON (replaces the current set).
 - **Clear all** removes every binding (with confirmation).
+
+## Controllers with MIDI banks
+
+A controller can send Bank Select (CC 0) before a knob or fader value. A version 3 bindings preset can assign the same channel and CC to a different target in each bank. These banks belong to the sending MIDI port and are independent of the console page. A banked control waits for its first Bank Select after a preset change or reconnection. Mapped controller messages stay out of the recorded MIDI. Notes, timecode and unrelated controls still pass through. A button mapped in two banks is pressed in each of them on its own, and letting it go releases it in every bank.
+
+For a TASCAM DP-24, connect MIDI OUT to the interface's MIDI IN and enable control change transmission. Leave both MCU ports at **(none)** for the DP-24. Keep the interface as **MIDI Sync Source** if it also carries timecode.
+
+Download [TASCAM DP-24.json](https://raw.githubusercontent.com/dusk-audio/dusk-studio/main/presets/midi/TASCAM%20DP-24.json). Open **Settings → Settings... → MIDI Bindings → MIDI Bindings...**. Use **Export...** to back up existing mappings first. **Import...** loads the file and replaces the whole binding set. To reassign a mapped knob or fader, choose **MIDI Learn** on the new target and move the control. Studio keeps its input, bank and response curve. Save the session to keep the mappings.
+
+The preset maps fader and pan for tracks 1–24 plus the stereo master fader. A paired fader controls both track numbers when the recorder sends both values. Track faders reach +6 dB and the stereo master reaches 0 dB. The preset listens on all MIDI inputs. To restrict a mapping to one device, set its optional `controller.input` to the port identifier. In the preset, `bank_channel` is the channel sending CC 0 (1–16) and `bank` is the required value (0–127). An optional `curve` lists pairs of incoming CC values and target positions from 0 to 1. The first CC value must be 0, the last 127, and values must increase between them.
 
 \newpage
 
@@ -2449,7 +2489,7 @@ MySession/
     └── tracks/
 ```
 
-`session.json` holds every parameter, region, marker, plugin description, and plugin state in JSON form. `audio/` holds the recorded WAVs and any audio files you imported. `backups/` holds a copy of `session.json` from each save, and `midi/` holds the session's MIDI as Standard MIDI Files; *Backups and recovery* describes both. Other files appear when the session needs them: `session.json.autosave` once an autosave catches changes the last save does not have (see *Autosave*), `notepad.md` once the session has notes, and a `state/` folder for LV2 plug-ins that keep files of their own.
+`session.json` holds every parameter, region, marker, plugin description, and plugin state in JSON form. `audio/` holds the recorded WAVs and any audio files you imported. `backups/` holds a copy of `session.json` from each save, and `midi/` holds the session's MIDI as Standard MIDI Files; *Backups and recovery* describes both. Other files appear when the session needs them: `session.json.autosave` once an autosave catches changes the last save does not have (see *Autosave*), `notepad.md` once the session has notes, and a `state/` folder once a track or an aux lane has an LV2 plug-in.
 
 Because the session is a folder, you can copy or back up a session by copying the whole directory. Move it to another machine and the relative paths to the audio files remain valid.
 
@@ -2503,9 +2543,11 @@ When `session.json` will not open, the **Session won't open** alert offers the a
 
 ### Session backups
 
-Every save also keeps a copy of the `session.json` it wrote in the session's `backups/` folder, named by the time it was saved in UTC, such as `20261108-143005Z_session.json` (a second copy in the same second ends `_002`, and so on), so sorting by name puts them in the order they were saved, and the newest backup is your last save unless that save could not write its backup, for example on a full disk; such a failure does not stop the save. A `session.json` that changed without a save, such as one edited by hand, one saved by an older Dusk Studio, or a damaged one, is kept there too, named by the time of the save that replaces it. **New Session** keeps a copy of the session it creates, and **Save As** takes `backups/` and the session-local audio those backups reference along to the new folder. An autosave keeps no backup. If the clock moves backwards, new filenames continue after the newest existing backup, using the next copy number or second, so their names still sort in save order. Until the clock catches up, those filename times can be ahead of the clock. Dusk Studio never replaces a backup. It keeps the 20 newest and, of older ones, the newest of each of the last 30 days, and removes the rest; it never removes any other file in `backups/`.
+Every save also keeps a copy of the `session.json` it wrote in the session's `backups/` folder, named by the time it was saved in UTC, such as `20261108-143005Z_session.json` (a second copy in the same second ends `_002`, and so on), so sorting by name puts them in the order they were saved, and the newest backup is your last save unless that save could not write its backup, for example on a full disk; such a failure does not stop the save. A `session.json` that changed without a save, such as one edited by hand, one saved by an older Dusk Studio, or a damaged one, is kept there too, named by the time of the save that replaces it. **New Session** keeps a copy of the session it creates, and **Save As** takes `backups/` along to the new folder with what those backups use from the session: the session-local audio, and the files in `state/`. An autosave keeps no backup. If the clock moves backwards, new filenames continue after the newest existing backup, using the next copy number or second, so their names still sort in save order. Until the clock catches up, those filename times can be ahead of the clock. Dusk Studio never replaces a backup. It keeps the 20 newest and, of older ones, the newest of each of the last 30 days, and removes the rest; it never removes any other file in `backups/`. **File → Clean out unreferenced files...** keeps every audio file a backup plays. Delete a backup you no longer want to let it free the audio only that backup uses.
 
 To go back to a backup, open it with **File → Open…** and choose the file in `backups/`, or choose **Open Newest Backup** when a session will not open (see **Session won't open** under *Messages*). Either way the backup opens as the session in its folder, is saved as `session.json` at once, and the `session.json` it replaces is kept in `backups/`. A backup opened from the command line or your file manager is kept until it has opened, even when the unsaved-changes prompt saves the session it belongs to first and that save would otherwise remove it as one too many.
+
+A backup brings every plug-in back with the settings it had at that save. An LV2 plug-in that had stored files with the session then, such as a looper's recording, gets those back as well: they stay in `state/` for as long as a backup needs them. If you deleted them, the plug-in still loads with its settings, and the **Missing plug-in files** alert names what is gone (see *Messages*).
 
 ### MIDI recovery files
 
@@ -2548,15 +2590,19 @@ Dusk Studio detaches from the realtime audio device and renders the project offl
 
 **Render quality** in the **Audio** tab under **Settings → Settings...** controls offline processing. **High (4× oversampling)** keeps the existing quality; **Match playback (faster)** uses the current **Effect Oversampling** setting, including for track freeze. It reduces oversampling work at 1× or 2× rather than changing playback speed. At 4× the two choices are equivalent.
 
-A render that cannot open a file it has to write, such as a read-only `mixdown.wav`, stops there, leaves that file exactly as it was, and its dialog reads "Could not write [file]: [reason]". A render that fails deletes only the files it created or overwrote: a stem bounce that stops at a stem it cannot open removes the stems it had already opened and leaves that stem and the ones after it alone. Freeze follows the same rule.
+A render writes to a temporary file beside its target and replaces the target only once it is complete. Cancel it, quit during it or run out of disk space, and the file it was to replace is exactly as it was. The files of a stem bounce are replaced together, when every stem is complete. A freeze writes a new file, and deletes it if the freeze does not finish.
+
+A render that cannot write one of its files, such as a read-only `mixdown.wav`, stops there, and its dialog reads "Could not write [file]: [reason]". One that finishes but cannot take a file's place, because another program changed that file or took its name while the render ran, reads "Could not replace [file]: [reason]" and leaves every file as it was.
+
+If Dusk Studio crashes or is killed during a render, the temporary file stays beside the target, in a folder whose name starts with `.dusk-render-`. You can delete that folder.
 
 If a soundfont is still loading, a bounce, mixdown, stem bounce, master export or freeze cannot start: "Wait for soundfont loading to finish, then render again." Wait for the instrument to finish loading and retry; existing output files stay untouched. Soundfonts load only while an audio device is open, so with none open the refusal reads "Soundfonts cannot finish loading with no audio device open. Open Settings → Audio and select a device, then render again."
 
-While a bounce, mixdown, stem bounce, master export or freeze is rendering, **Save** and **Save As…** do nothing but put "Session not saved: finish or cancel the render first" in the status bar, since saving pauses the audio engine the render is using. While a DP-24/32 import runs they do the same with "Session not saved: finish or cancel the DP import first", since the import writes into the session's audio folder as it was when the import started.
+While a bounce, mixdown, stem bounce, master export or freeze is rendering, **Save** and **Save As…** do nothing but put "Session not saved: finish or cancel the render first" in the status bar, since saving pauses the audio engine the render is using. While a DP-24/32 import runs they do the same with "Session not saved: finish or cancel the DP import first", since the import writes into the session's audio folder as it was when the import started. **Clean out unreferenced files...** waits for both as well, with "Nothing cleaned out: finish or cancel the render first" or "Nothing cleaned out: finish or cancel the DP import first".
 
-When **Mixdown**, **Bounce…** or **Bounce stems…** writes over the file loaded as the mix on the **MASTERING** stage, the stage lets go of the mix while the render runs and loads the new file when you close the finished render. A render that is cancelled, or fails after it has started writing, deletes what it had written, so the stage then reads "Failed to load: [path]". A render that cannot start, such as a realtime bounce asked for while the transport is rolling, leaves the mix loaded where it was.
+When **Mixdown**, **Bounce…** or **Bounce stems…** writes over the file loaded as the mix on the **MASTERING** stage, the stage lets go of the mix while the render runs and loads it again when you close the render: the new file, or the one it left in place if it was cancelled or failed. A render that cannot start, such as a realtime bounce asked for while the transport is rolling, leaves the mix loaded where it was.
 
-Quitting while a bounce, mixdown, master export or freeze is rendering cancels the render, just as **Cancel** does, so no file is written. Dusk Studio waits for the render to stop and the audio device to come back, then quits, asking first if the session has unsaved changes. Cancelling that question leaves Dusk Studio open, but the render stays cancelled.
+Quitting while a bounce, mixdown, master export or freeze is rendering cancels the render, just as **Cancel** does, so no file is written or replaced. Dusk Studio waits for the render to stop and the audio device to come back, then quits, asking first if the session has unsaved changes. Cancelling that question leaves Dusk Studio open, but the render stays cancelled.
 
 The File menu has three bounce commands:
 
@@ -2973,7 +3019,7 @@ If a control has the wrong title, an unreadable value, or doesn't surface to you
 
 # Messages
 
-A dictionary of every alert, confirmation, and inline status banner Dusk Studio can show. Use this chapter as a reference when a dialog you don't recognise appears, or when you want to know exactly what each button does.
+A dictionary of every alert, confirmation, and inline status banner Dusk Studio can show. Use this chapter as a reference when a dialog you don't recognise appears, or when you want to know exactly what each button does. When there is more than one alert to read, each waits until you close the one before it. An alert that only says why a window or panel could not open is not listed.
 
 The format for each entry:
 
@@ -2985,12 +3031,19 @@ The format for each entry:
 
 ## Recording
 
+### Cannot record
+
+- **When**: You press **Record** when there is nothing to record or nowhere to record it: no track is armed, no audio device is open, or the loop is too short or lies outside the punch range. Also when the audio device changed as the take was about to start.
+- **Text**: "No track is armed. Click ARM on the strip you want to record into, then press Record again.", "No audio device is open. Open Settings → Audio and select a device before recording.", "Loop recording could not start. The loop must be at least 128 samples long.", "Loop recording could not start. The punch range must overlap the active loop." or "Recording could not start because the audio device changed. Check Audio Settings, then press Record again."
+- **Buttons**: OK.
+- **Action**: Do what the text asks, then press **Record** again. Nothing was recorded.
+
 ### Recording setup failed
 
 - **When**: One or more armed tracks couldn't start recording (disk full, write permission missing, corrupted audio folder).
-- **Text**: "These armed tracks could not start recording: Tracks [list]. Common causes: disk full, missing write permission on the session's audio folder, or a corrupted audio directory. The other armed tracks are recording normally; the listed tracks are NOT capturing audio. Stop the transport and check the session folder before continuing."
+- **Text**: "These armed tracks could not start recording: Tracks [list]. Common causes: disk full, missing write permission on the session's audio folder, or a corrupted audio directory. The other armed tracks are recording normally; the listed tracks are NOT capturing audio. Stop the transport and check the session folder before continuing." When none of the armed tracks could start, it ends "Nothing is being recorded. Check the session folder, then press Record again." instead.
 - **Buttons**: OK.
-- **Action**: Stop playback. Free disk space, fix permissions, or repair the audio folder, then re-arm.
+- **Action**: Stop the transport if it is recording. Free disk space, fix permissions, or repair the audio folder, then press Record again.
 
 ### Recording errors
 
@@ -3037,6 +3090,13 @@ The format for each entry:
 - **Buttons**: OK for a file-write failure. **Save anyway** / **Cancel** for a plugin capture failure.
 - **Action**: For a file-write failure, use **Save As…** to land the session somewhere writable. For a plugin capture failure, **Cancel** and resolve the named plugin's failure if you can, then save again. Choose **Save anyway** when you cannot and would rather keep everything else: the listed plugins go back to their last saved state on the next load. If another plugin fails while Save anyway runs, the alert comes back listing it too. Do not quit before saving; your in-memory state is intact.
 
+### Notepad save failed
+
+- **When**: The session's notes couldn't be written to `notepad.md`, when you save or when you open another session.
+- **Text**: "Dusk Studio could not write: [path]. The session was not saved. Your notes are still open in memory. Check disk space and folder permissions, then save again." When you open another session: "Dusk Studio could not write the current session's notepad, so it did not switch sessions - loading now would discard your notes. They are still open in memory. If this session has never been saved, save it first; otherwise check disk space and folder permissions, then try again."
+- **Buttons**: OK.
+- **Action**: Free disk space or fix the folder's permissions, then save again, or use **Save As…** to land the session somewhere writable.
+
 ### Folder holds another session
 
 - **When**: Save As, including the Save As that Save opens for a session that has never been saved, names a folder that already holds another session's files: a `session.json`, an autosave, notes, a `midi/` or a `backups/` folder, even with no `session.json` beside them. A folder whose contents cannot be checked counts as holding them. Saving there would mix this session's backups and MIDI recovery files with the other session's, and the backups kept there would be pruned.
@@ -3053,15 +3113,18 @@ The format for each entry:
 
 ### Clean out
 
-Seven variants:
+**File → Clean out unreferenced files...** offers to delete the .wav files in the session's `audio/` folder, and the freeze renders in `audio/freeze/`, that nothing plays any more. It keeps what the session plays as it stands: its regions, takes, frozen tracks and loaded mastering mix, and a region waiting on the clipboard. It also keeps what `session.json`, its autosave and every backup in `backups/` play, so each of those still opens complete afterwards. Chosen while a render or a DP-24/32 import runs it deletes nothing and says so in the status bar (see *Bouncing the mix*).
+
+Eight variants:
 
 - **Recording**: "Stop recording before cleaning out. The take being recorded has no region pointing at its file until you stop, so Clean out would count it as unreferenced and delete it." — Buttons: OK. The same alert takes the place of the deletion when a take starts, from a control surface or a MIDI binding, while the confirmation below is open; nothing is deleted.
 - **Folder holds another session**: "Save this session before cleaning out. Another session has since been saved in the folder this one records into, and Clean out would count that session's recordings as unreferenced and delete them." — Buttons: OK. Shown for a session you have never saved when a `session.json` has appeared in its `Untitled` folder since it started. Save it somewhere of its own with **Save As…**, then Clean out works on that folder.
 - **Cannot read the directory**: "Could not read this session's audio directory, so there is no telling what is unreferenced. Check the folder's permissions and that its drive is still connected, then try again." — Buttons: OK.
 - **Cannot check a file the session uses**: "Could not check one of the audio files this session uses, so there is no telling what is unreferenced. Check that the drive holding it is still connected and that its folder can be opened, then try again." — Buttons: OK. Shown when a region, a take, a freeze render, the loaded mastering mix or a region waiting on the clipboard names a file that cannot be looked up, such as one on a network mount that stopped answering or behind a symbolic link that loops back on itself.
+- **Cannot read a saved copy**: "Could not read [file] in this session's folder, so there is no telling which audio it still plays. Check its permissions. If it is damaged, move it out of the folder, then try again." — Buttons: OK. [file] is `session.json`, its autosave, one of the backups or the `backups` folder itself.
 - **No audio directory**: "This session has no audio directory yet, so there's nothing to clean." — Buttons: OK.
-- **No unreferenced files**: "No unreferenced files found. The audio directory is already clean." — Buttons: OK.
-- **Confirm delete**: "Found [N] unreferenced .wav file(s) totalling [size] MB. These were created by past record passes that no longer have any region or take pointing at them. Deleting cannot be undone, and the session's undo history will be cleared (undone edits may still reference these files)." — Buttons: **Delete** (destructive, red) / **Cancel**.
+- **No unreferenced files**: "No unreferenced files found. The audio directory is already clean." When only saved copies still play some, it reads "No unreferenced files found. [N] file(s) totalling [size] MB stay: this session has let go of them, but its last save, its autosave or a backup in backups/ still plays them. To free them, save the session, delete the backups you no longer want, then clean out again." — Buttons: OK.
+- **Confirm delete**: "Found [N] unreferenced .wav file(s) totalling [size] MB. No region, take or frozen track points at them any more. Deleting cannot be undone, and the session's undo history will be cleared (undone edits may still reference these files)." When saved copies still play others, it adds "[N] more file(s) totalling [size] MB stay: this session has let go of them, but its last save, its autosave or a backup in backups/ still plays them." — Buttons: **Delete** (destructive, red) / **Cancel**.
 - **Action**: Confirm only if you have backed up anything you might still want. Deleting also clears the undo stack, so finish any edits you might want to undo first.
 
 ### Optimize automation
@@ -3078,6 +3141,13 @@ Two variants:
 - **Text**: "These plug-ins could not be loaded, restored, or reactivated and are offline. Saved references and state were preserved where available: [per-plugin: location — plugin name [format]: exact failure reason]. Resolve the reported error. For a saved-state failure, correct the plug-in installation or compatibility issue and reload the session. For a device or render-rate failure, restore a supported audio setting or remove and reload the plug-in."
 - **Buttons**: OK.
 - **Action**: Follow the reason shown for that slot. Saved references and state for offline plug-ins round-trip through the next save; reactivation failures also recover automatically if a later device configuration succeeds. A plug-in taken offline for changing its inputs or outputs comes back on its own once it stops, or when the take ends if you are recording, as Hardware inserts, Latency compensation describes.
+
+### Missing plug-in files
+
+- **When**: Opening a session or a backup loaded an LV2 plug-in with its saved settings, but files it used are gone: a file of yours that was moved, deleted or is on a drive that is not connected, or one the plug-in had stored in the session's `state/` folder.
+- **Text**: "These plug-ins loaded with their saved settings, but without every file they use: [per-plugin: location — plugin name [LV2]: file names not found]. Put a file shown with its folder back there and open the session again. Load any other file again in the plug-in." It names up to four files for each plug-in, and how many more there are.
+- **Buttons**: OK.
+- **Action**: A file shown with its folder is one of yours. Once it is back at that path, opening the session finds it, even if you saved the session without it. One shown by its name alone was stored in the session: load it again in the plug-in, or copy `state/` back from a copy of the session folder.
 
 ### About Dusk Studio
 
@@ -3100,6 +3170,20 @@ Two variants:
 - **Import failed**: titled "Import audio failed", with the importer's message, for example "Audio file reports an empty or invalid stream" — Buttons: OK.
 - **MIDI unreadable**: "Could not read MIDI file." — Buttons: OK.
 - **MIDI batch failure**: "[error message from MIDI importer]" — Buttons: OK.
+
+### Overwrite stems?
+
+- **When**: **Bounce stems...** would write over stems that are already there.
+- **Text**: "These stem files already exist and will be overwritten: [list]. Continue?"
+- **Buttons**: **Overwrite** (destructive, red) / **Cancel**.
+- **Action**: Cancel writes nothing; bounce again under another name to keep the old stems.
+
+### Hardware inserts in session
+
+- **When**: You start a mixdown, a bounce or a stem bounce while a hardware insert is in use.
+- **Text**: "An offline bounce cannot run external gear, so hardware inserts print dry. A realtime bounce plays the session once through the interface and prints them."
+- **Buttons**: **Realtime** / **Offline**.
+- **Action**: Choose **Realtime** to hear the outboard gear in the file, **Offline** for a fast bounce without it.
 
 ### Replace file?
 
@@ -3143,6 +3227,34 @@ Two variants:
 - **Buttons**: OK.
 - **Action**: Reinstall the plugin or pick a different one. Check the session log for the underlying error.
 
+### Couldn't load [plug-in]
+
+- **When**: What you picked for a channel insert or an aux slot could not be loaded. The title says what it was: "Couldn't load CLAP plugin", "Couldn't load LV2 plugin", "Couldn't load VST3 plugin", "Couldn't load Audio Unit", "Couldn't load built-in unit" or "Couldn't load soundfont".
+- **Text**: "[name]: [reason]", or the reason alone for a soundfont.
+- **Buttons**: OK.
+- **Action**: Fix what the reason names, or pick something else. The insert is empty now, whatever it held before; only a soundfont that fails leaves the instrument you had playing.
+
+### Bank load failed
+
+- **When**: The soundfont you opened is a `.bank.xml` that lists no program Dusk Studio can load.
+- **Text**: "Bank manifest had no programs."
+- **Buttons**: OK.
+- **Action**: Open one of the pack's `.sfz` files instead.
+
+### Couldn't relink soundfont
+
+- **When**: **Relink this slot** in the **SFZ Manager** could not bring an offline slot back with the pack and program you selected.
+- **Text**: The reason, or "Select an installed version of the same pack for an offline slot. Its saved instrument state must be readable."
+- **Buttons**: OK.
+- **Action**: The slot stays offline and keeps its reference. Select an installed version of the same source and pack, as *Instrument library* describes, and press **Relink this slot** again.
+
+### Couldn't open [format] editor
+
+- **When**: A CLAP, LV2, VST3 or Audio Unit plug-in did not put its editor in Dusk Studio's window.
+- **Text**: "[plug-in] [[format]]: [reason]"
+- **Buttons**: OK.
+- **Action**: The plug-in keeps processing; only its editor is unavailable. Another format of the same plug-in may open one.
+
 ### Plug-in editor needs Xwayland
 
 - **When**: In experimental native Wayland mode (see System requirements), you open an X11 plug-in editor from a channel insert or an aux lane slot and no Xwayland display is reachable. No editor opens.
@@ -3180,6 +3292,26 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 
 ## Channel strip
 
+### No input for [track]
+
+- **When**: You press **ARM** on a track whose input the audio device does not have, or that has no input selected.
+- **Text**: "[track] records from In [n], and the audio device has [count] input(s). Choose an input for this track, then arm it again." or "[track] has no input selected. Choose one, then arm the track again."
+- **Buttons**: OK, which opens the track's input settings.
+- **Action**: Pick an input the device has, then arm the track.
+
+### Track is frozen
+
+- **When**: You arm a frozen track, pick another mode for it, or open one of its regions in the audio editor or the piano roll.
+- **Text**: "Unfreeze this track to record.", "Unfreeze this track before changing its mode.", "Unfreeze this track to edit its audio." or "Unfreeze this track to edit its MIDI."
+- **Buttons**: OK.
+- **Action**: Click the snowflake on the strip to unfreeze the track, then try again.
+
+### Recording in progress
+
+- **When**: You pick another mode for a track while recording.
+- **Text**: "Stop recording before changing this track's mode."
+- **Buttons**: OK.
+
 ### Can't clone track
 
 - **When**: You choose **Clone to track...** while the transport is playing or recording, or when the source or destination track is frozen.
@@ -3189,17 +3321,24 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 
 ### Transport is rolling
 
-- **When**: You press **PRINT** to freeze or unfreeze a track while the transport is playing or recording.
+- **When**: You press **FREEZE**, or the snowflake on a frozen track, while the transport is playing or recording.
 - **Text**: "Stop playback or recording before freezing or unfreezing a track."
 - **Buttons**: OK.
-- **Action**: Stop the transport, then press **PRINT** again.
+- **Action**: Stop the transport, then press the button again.
 
 ### Freeze
 
-- **When**: You press **PRINT** while a freeze that was cancelled, or whose panel closed, is still stopping.
+- **When**: You press **FREEZE** while a freeze that was cancelled, or whose panel closed, is still stopping.
 - **Text**: "The cancelled freeze is still stopping. Try again in a moment."
 - **Buttons**: OK.
 - **Action**: Wait a moment, then try again. A render that had already finished when it was cancelled is kept as the track's freeze.
+
+### Freeze failed
+
+- **When**: The freeze panel opens on a track that cannot be frozen, or its render fails. The panel says why. The text below is for a track that holds takes printed through the hardware insert its channel has in.
+- **Text**: "Takes recorded with PRINT already hold this track's hardware insert, and the insert keeps working on a frozen track, so they would go through it twice. Bypass the insert first."
+- **Buttons**: **Close**.
+- **Action**: Click the insert's LED to bypass it, then press **FREEZE** again. Nothing was rendered.
 
 ## Tape strip
 
@@ -3226,6 +3365,34 @@ The hardware-insert ping reports its result inline on the editor (not a modal), 
 - **Action**: Resize the window to try again. If the console still does not open, check the graphics driver.
 
 ## Audio device
+
+### Audio device unavailable
+
+- **When**: Dusk Studio starts and the audio device in your settings can't be opened. See *Audio device in use, or won't open at startup* under *Troubleshooting*.
+- **Text**: When another device opened instead: "Your saved audio setup for [device] could not be opened - it may be in use by another application (another DAW, browser audio, or anything holding an exclusive driver) or no longer available. Audio has switched to [device] so you can keep working. To use your original setup, free it in the other app, then reselect it in Audio Settings. Dusk Studio did not change your saved setup - it will be tried again next launch." When none did, it starts "No audio device could be opened." and ends "The playhead and meters will not move, recording is disabled, and plugins and soundfonts cannot be loaded until a device is open. Free the device in the other app, then open Audio Settings and select one."
+- **Buttons**: **Open Audio Settings** / **Continue**.
+- **Action**: Free the device in the other application, then select it in the **Audio** tab.
+
+### Audio device disconnected
+
+- **When**: The audio device goes away while Dusk Studio runs. See *Audio device disconnected mid-session* under *Troubleshooting*.
+- **Text**: "The active audio device has disconnected. Open Audio Settings to select a new device."
+- **Buttons**: OK.
+- **Action**: Reconnect it, or pick another device in the **Audio** tab. A take in progress is kept up to where it stopped.
+
+### Audio device error
+
+- **When**: A device, rate, buffer size or period count you pick in the **Audio** tab is refused by the driver.
+- **Text**: The driver's reason. For the period count: "Could not reopen the audio device with [n] periods: [reason]" and then what Dusk Studio went back to.
+- **Buttons**: OK.
+- **Action**: Pick another setting. The tab shows what is in use.
+
+### Sample-rate mismatch
+
+- **When**: The device runs at another rate than the session's audio was made at: you open a session and the device can't be switched to its rate, or you change the rate in the **Audio** tab.
+- **Text**: On opening: "This session's audio was made at [session rate] Hz, but the audio device is running at [device rate] Hz and could not be switched. Every recorded track will play at the wrong speed and pitch until the device runs at the session's rate. Pick a device or rate of [session rate] Hz in Settings, or expect to re-record." After a change: "The audio device now runs at [device rate] Hz but this session's audio was made at [session rate] Hz. Recorded tracks will play at the wrong speed and pitch, and new recordings will not match the old ones. Switch the device back to [session rate] Hz in Settings unless this is deliberate."
+- **Buttons**: OK.
+- **Action**: Set the device to the session's rate before you record or mix.
 
 ### Sample rate changed
 

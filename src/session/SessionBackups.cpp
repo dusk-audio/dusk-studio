@@ -339,6 +339,20 @@ std::vector<std::string> namesToRemove (std::vector<std::string> names, std::chr
     return removed;
 }
 
+std::vector<std::filesystem::path> all (const std::filesystem::path& sessionDir, std::error_code& error)
+{
+    error.clear();
+    std::vector<stdfs::path> backups;
+    const auto listing = guarded (sessionDir, [&] (Result& result)
+    {
+        const auto folder = sessionDir / kFolder;
+        for (const auto& name : backupsIn (folder, &result))
+            backups.push_back (folder / stdfs::u8path (name));
+    });
+    if (! listing.failures.empty()) error = listing.failures.front().error;
+    return backups;
+}
+
 std::optional<std::filesystem::path> newest (const std::filesystem::path& sessionDir,
                                              const std::filesystem::path& before)
 {

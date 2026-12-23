@@ -27,17 +27,15 @@ public:
     void parentSizeChanged() override;
 
     // Region covered by an embedded native child window, in this overlay's
-    // coordinates. JUCE selects XInput2 on the top-level while a raw X11
-    // child (DAF/pugl, plugin editors) takes core events, so a press over the
-    // child is delivered to both: the child acts on it AND the overlay sees an
-    // XI2 press it must not read as a click-outside dismissal.
+    // coordinates. A press there is the child's. X11 can hand the top-level a copy
+    // of a press on a child that does not keep its own (platform::keepPressesInChild),
+    // which the overlay must not read as a click-outside dismissal.
     void setNativeChildArea (juce::Rectangle<int> area);
 
     std::function<void()> onClick;
 
-    // Any overlay took a press as a click outside what it dims a moment ago. Under
-    // X11 a native child under the overlay gets its own copy of that press, which may
-    // arrive after the overlay has gone.
+    // Any overlay took a press as a click outside what it dims a moment ago. A native
+    // child that hears of the same press may do so after the overlay has gone.
     static bool pressJustTaken() noexcept;
 
     // The darkness it paints; zero for a transparent click catcher.

@@ -195,6 +195,13 @@ bool fullConsoleDrawn (GuiHost& host)
         && host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0;
 }
 
+bool topmostOrUnknown (GuiHost& host, const std::string& panel)
+{
+    if (host.nativeWaylandWindow()) return true;
+    const int answer = host.panelTopmostAtCentre (panel);
+    return answer == 1 || answer == -2;
+}
+
 void dismissAlert (GuiHost& host)
 {
     if (! host.modalStackEmpty()) host.closeTopModal();
@@ -346,6 +353,61 @@ StripHandle* readyStrip (GuiHost& host, ScenarioContext& ctx)
     strip->unloadNativePlugins();
     strip->refreshInsertButton();
     return strip;
+}
+
+bool panelReadable (GuiHost& host)
+{
+   #if defined (__linux__)
+    return ! host.nativeWaylandWindow();
+   #else
+    (void) host;
+    return false;
+   #endif
+}
+
+const unsigned char* Capture::pixel (int x, int y) const
+{
+    if (x < 0 || y < 0 || x >= width || y >= height) return nullptr;
+    return &rgb[(static_cast<std::size_t> (y) * static_cast<std::size_t> (width) + static_cast<std::size_t> (x)) * 3u];
+}
+
+double Capture::meanLuma (int x, int y, int w, int h) const
+{
+    double sum = 0.0;
+    int count = 0;
+    for (int row = y; row < y + h; ++row)
+        for (int column = x; column < x + w; ++column)
+            if (const auto* at = pixel (column, row))
+            {
+                sum += 0.299 * at[0] + 0.587 * at[1] + 0.114 * at[2];
+                ++count;
+            }
+    return count > 0 ? sum / count : -1.0;
+}
+
+std::optional<Capture> readCapture (const std::filesystem::path& ppm)
+{
+    std::ifstream in (ppm, std::ios::binary);
+    std::string magic;
+    Capture capture;
+    int maxValue = 0;
+    in >> magic >> capture.width >> capture.height >> maxValue;
+    if (! in || magic != "P6" || capture.width <= 0 || capture.height <= 0 || maxValue != 255) return std::nullopt;
+    in.get();
+    capture.rgb.resize (static_cast<std::size_t> (capture.width) * static_cast<std::size_t> (capture.height) * 3u);
+    if (! in.read (reinterpret_cast<char*> (capture.rgb.data()), static_cast<std::streamsize> (capture.rgb.size())))
+        return std::nullopt;
+    return capture;
+}
+
+void keepCapture (const std::filesystem::path& ppm)
+{
+    const auto* destination = std::getenv ("DUSKSTUDIO_SCENARIO_CAPTURE_DIR");
+    if (destination == nullptr || *destination == '\0') return;
+    const auto directory = std::filesystem::u8path (destination);
+    std::error_code error;
+    std::filesystem::create_directories (directory, error);
+    std::filesystem::copy_file (ppm, directory / ppm.filename(), std::filesystem::copy_options::overwrite_existing, error);
 }
 
 void expectNamesReadable (GuiHost& host, ScenarioContext& ctx, const std::string& panel,
@@ -631,20 +693,22 @@ void requestRealInput (const std::string& kind, const std::vector<int>& at, cons
 void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                                std::function<std::vector<int>()> aimAt, int boundMs)
 {
-    auto aim = std::make_shared<std::vector<int>>();
+    using Clock = std::chrono::steady_clock;
     struct Landing
     {
         std::vector<int> before, probe, after;
+        Clock::time_point since;
+        bool shifted = false;
     };
+    auto aim = std::make_shared<std::vector<int>>();
     auto landing = std::make_shared<Landing>();
-    auto since = std::make_shared<std::chrono::steady_clock::time_point>();
-    auto ready = std::make_shared<bool> (false);
+    auto attempt = std::make_shared<int> (0);
     // The window says it is full screen as soon as it asks the window manager, and
     // under load the new geometry can land after that, moving everything aimed at.
     struct Held
     {
         std::vector<int> bounds, aim;
-        std::chrono::steady_clock::time_point since;
+        Clock::time_point since;
     };
     auto held = std::make_shared<Held>();
     steps.push_back ({ 0, [] {}, [&host, aimAt, held]
@@ -652,7 +716,7 @@ void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<
         static constexpr auto kStill = std::chrono::milliseconds (1000);
         const auto bounds = host.mainWindowBounds();
         const auto at = aimAt();
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = Clock::now();
         if (bounds.size() < 4 || at.size() < 2) return false;
         if (bounds != held->bounds || at != held->aim)
         {
@@ -661,58 +725,96 @@ void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<
         }
         return now - held->since >= kStill;
     }, "the window never held still to aim at", {}, boundMs });
-    steps.push_back ({ 300, [&host, &ctx, aimAt, aim, landing, ready]
+    const auto probe = [&host, &ctx, aimAt, aim, landing, attempt]
     {
         const auto bounds = host.mainWindowBounds();
         *aim = aimAt();
-        *ready = bounds.size() >= 4 && aim->size() >= 2;
-        if (! ctx.expect (*ready, "the window or the place to aim at has no place"))
+        *landing = {};
+        if (! ctx.expect (bounds.size() >= 4 && aim->size() >= 2, "the window or the place to aim at has no place"))
             return;
         landing->before = host.pointerInMainWindow();
         landing->probe = *aim;
-        landing->after.clear();
-        // A previous case can leave the pointer exactly where this one aims.
-        if (landing->probe == landing->before)
-            landing->probe[0] += (*aim)[0] < bounds[2] / 2 ? 8 : -8;
+        // A previous case can leave the pointer exactly where this one aims, and an attempt
+        // where the next would land, so each one after the first aims beside the last.
+        if (*attempt > 0 || landing->probe == landing->before)
+            landing->probe[0] += ((*aim)[0] < bounds[2] / 2 ? 8 : -8) * (1 + *attempt % 2);
+        ++*attempt;
         std::fprintf (stderr, "[real-input] window %d %d %d %d\n[real-input] move %d %d\n", bounds[0], bounds[1],
                       bounds[2], bounds[3], landing->probe[0], landing->probe[1]);
         std::fflush (stderr);
-    } });
-    steps.push_back ({ 0, [aim, landing]
+    };
+    const auto landed = [&host, landing]
+    {
+        const auto seen = host.pointerInMainWindow();
+        const auto now = Clock::now();
+        if (landing->probe.empty() || seen.size() < 2 || (landing->after.empty() && seen == landing->before)) return false;
+        if (seen != landing->after)
+        {
+            landing->after = seen;
+            landing->since = now;
+            return false;
+        }
+        return now - landing->since >= std::chrono::milliseconds (300);
+    };
+    const auto shift = [aim, landing]
     {
         std::fprintf (stderr, "[real-input] shift %d %d\n[real-input] move %d %d\n", landing->after[0] - landing->probe[0],
                       landing->after[1] - landing->probe[1], (*aim)[0], (*aim)[1]);
         std::fflush (stderr);
-    }, [&host, landing, since, ready]
+        landing->shifted = true;
+        landing->since = Clock::now();
+    };
+    steps.push_back ({ 300, probe });
+    steps.push_back ({ 0, shift, landed, "the driver's first move never reached the window", {}, boundMs });
+    // The driver's pointer glides, and a compositor that stalls under load can hold it
+    // on the way for longer than a landing is watched. A shift measured there misses the
+    // aim for good, so the line-up starts over.
+    steps.push_back ({ 300, [] {}, [&host, aim, landing, probe, landed, shift]
     {
-        const auto seen = host.pointerInMainWindow();
-        const auto now = std::chrono::steady_clock::now();
-        if (! *ready || seen.size() < 2 || (landing->after.empty() && seen == landing->before)) return false;
-        if (seen != landing->after)
+        static constexpr auto kArrival = std::chrono::milliseconds (3000);
+        if (! landing->shifted)
         {
-            landing->after = seen;
-            *since = now;
+            if (landed()) shift();
             return false;
         }
-        return now - *since >= std::chrono::milliseconds (300);
-    }, "the driver's first move never reached the window", {}, boundMs });
-    steps.push_back ({ 300, [] {}, [&host, aim]
-    {
         const auto seen = host.pointerInMainWindow();
-        return seen.size() >= 2 && std::abs (seen[0] - (*aim)[0]) <= 1 && std::abs (seen[1] - (*aim)[1]) <= 1;
+        if (seen.size() >= 2 && std::abs (seen[0] - (*aim)[0]) <= 1 && std::abs (seen[1] - (*aim)[1]) <= 1)
+            return true;
+        if (Clock::now() - landing->since >= kArrival) probe();
+        return false;
     }, "the driver's pointer could not be lined up with the window", {}, boundMs });
+}
+
+static bool panelTakesText()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return imgui::DuskPanelWindow::takesTextForScenario();
+   #else
+    return true;
+   #endif
 }
 
 void pushRealInput (ScenarioContext& ctx, std::vector<Step>& steps, const std::string& kind,
                     std::function<std::vector<int>()> where, const std::string& what,
                     std::function<bool()> done, int boundMs)
 {
-    steps.push_back ({ 300, [&ctx, kind, where, what]
+    const auto ask = [&ctx, kind, where, what]
     {
         const auto at = where ? where() : std::vector<int> {};
         if (ctx.expect (! where || at.size() >= 2, "nothing to aim at to " + what))
             requestRealInput (kind, at, what);
-    } });
-    steps.push_back ({ 0, [] {}, std::move (done), "the real input to " + what + " did not take", {}, boundMs });
+    };
+    Step input { 300, ask };
+    if (kind == "type")
+    {
+        input.until = panelTakesText;
+        input.timeout = "no field took the keyboard to type " + what;
+        input.boundMs = boundMs;
+    }
+    steps.push_back (std::move (input));
+    // Dear ImGui times a double-click by its frames, so one slow frame between the two
+    // presses makes them two clicks.
+    steps.push_back ({ 0, [] {}, std::move (done), "the real input to " + what + " did not take",
+                       kind == "dclick" ? std::function<void()> (ask) : nullptr, boundMs });
 }
 } // namespace duskstudio::scenario::gui

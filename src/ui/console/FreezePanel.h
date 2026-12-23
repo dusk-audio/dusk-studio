@@ -43,8 +43,8 @@ public:
     FreezePanel (const FreezePanel&) = delete;
     FreezePanel& operator= (const FreezePanel&) = delete;
 
-    // PRINT's switch on a track that freezes (a MIDI track, or one with audio): unfreezes
-    // a frozen track at once. True when the panel should open to freeze it. Refused,
+    // The strip's PRINT button where it freezes (Track::printButtonFreezes): unfreezes a
+    // frozen track at once. True when the panel should open to freeze it. Refused,
     // with an alert, while the transport rolls or a cancelled freeze is still stopping.
     bool pressPrint (int track);
 

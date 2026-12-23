@@ -128,6 +128,8 @@ add_executable(dusk-studio-tests
     channel_strip_hardware_insert_lanes.cpp
     channel_strip_idle_gains.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/ChannelStrip.cpp
+    tape_return.cpp
+    ${CMAKE_SOURCE_DIR}/src/dsp/TapeReturn.cpp
     comp_stage_align.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/CompStageAlign.cpp
     insert_mode_defaults.cpp
@@ -223,6 +225,7 @@ add_executable(dusk-studio-tests
     dsp_readout_severity.cpp
     loop_timeline.cpp
     capture_schedule.cpp
+    own_take_window.cpp
     generated_midi_budget.cpp
     midi_bindings_preset.cpp
     midi_button_edges.cpp
@@ -284,21 +287,27 @@ add_executable(dusk-studio-tests
     midi_recovery_writer.cpp
     ${CMAKE_SOURCE_DIR}/src/session/MidiRecoveryWriter.cpp
     session_backups.cpp
+    saved_lv2_states.cpp
     ${CMAKE_SOURCE_DIR}/src/session/SessionBackups.cpp
+    ${CMAKE_SOURCE_DIR}/src/session/SavedLv2States.cpp
     session_open_alerts.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/DpImporter.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/DpAligner.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/RecordManager.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/MidiReplace.cpp
+    midi_replace.cpp
     record_loop_take_stacking.cpp
     record_midi_merge_capture.cpp
     record_midi_overdub_diff.cpp
     record_midi_take_files.cpp
     record_offset_placement.cpp
+    record_print_provenance.cpp
     record_stop_waits_for_audio.cpp
     playback_loop_read.cpp
     playback_read_capture.cpp
     playback_take_audition.cpp
     playback_live_swap.cpp
+    playback_tape_routes.cpp
     playback_rolling_seek_threads.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/PlaybackEngine.cpp
     mastering_player_resample.cpp
@@ -306,6 +315,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/engine/MasteringPlayer.cpp
     session_missing_sections.cpp
     session_key_source.cpp
+    strip_settings.cpp
     session_save_as_consolidation.cpp
     session_automation_load_publish.cpp
     session_notepad_sidecar.cpp
@@ -356,6 +366,7 @@ add_executable(dusk-studio-tests
     ${CMAKE_SOURCE_DIR}/src/session/CompMigration.cpp
     ${CMAKE_SOURCE_DIR}/src/session/CompParams.cpp
     ${CMAKE_SOURCE_DIR}/src/session/Session.cpp
+    ${CMAKE_SOURCE_DIR}/src/session/StripSettings.cpp
     ${CMAKE_SOURCE_DIR}/src/session/SessionSerializer.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/MidiSyncReceiver.cpp
     ${CMAKE_SOURCE_DIR}/src/session/MidiBindingsPreset.cpp
@@ -1301,6 +1312,8 @@ if(DUSK_PLUGINS_PATH)
         tape_core_regression.cpp
         bus_strip.cpp
         channel_strip_signal_order.cpp
+        channel_strip_tape_return.cpp
+        channel_strip_printed_takes.cpp
         mastering_chain.cpp
         mastering_digital_eq.cpp
         # The mastering stage's native panels draw the chain through the widget kit, so

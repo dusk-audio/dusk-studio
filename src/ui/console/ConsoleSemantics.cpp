@@ -1,5 +1,6 @@
 #include "ConsoleSemantics.h"
 #include "CompFacePalette.h"
+#include "ConsoleTooltips.h"
 
 #include "../AuxSendText.h"
 #include "../../engine/CompModeMap.h"
@@ -422,16 +423,15 @@ void channelStrip (Builder& b, const Session& session, const ConsoleModel& model
     arm.checked = source.recordArmed.load (kRelaxed);
     arm.valueText = *arm.checked ? "On" : "Off";
 
-    // PRINT becomes FREEZE on a MIDI track or one with recordings.
     const bool frozen = source.frozen.load (kRelaxed);
-    const bool freeze = frozen || source.mode.load (kRelaxed) == (int) Track::Mode::Midi || ! source.regions.empty();
-    if (freeze)
+    if (source.printButtonFreezes())
         b.button (p + ".print", p, tn + (frozen ? " unfreeze track" : " freeze track"),
                   frozen ? "Unfreeze this track to edit it again."
-                         : "Render this track to audio and bypass its DSP to free CPU.");
+                         : "Render this track to audio and bypass its DSP to free CPU." + stripSettingsText (source));
     else
         b.switchNode (p + ".print", p, tn + " print effects on record",
-                      "PRINT records the signal after the insert, gate, EQ and compressor.",
+                      "PRINT records the signal after the insert, gate, EQ and compressor, and the take plays back "
+                      "past them." + stripSettingsText (source),
                       switchBinding ({ Kind::printEffects, track }), source.printEffects.load (kRelaxed));
     b.button (p + ".insert", p, tn + " insert slot", "Open the insert's editor, or pick an insert", true);
 

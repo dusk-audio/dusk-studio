@@ -191,7 +191,7 @@ private:
                           const std::string& captureError, std::shared_ptr<PromptReply> reply);
     // True, with a status line, while a render from any modal or a DP import is
     // unfinished.
-    bool saveRefusedWhileBusy();
+    bool refusedWhileBusy (const char* refusal);
     void saveAsPrompt();
     // Whether this session has been opened from or saved to its folder. The
     // launch session's folder can hold a session someone saved under that

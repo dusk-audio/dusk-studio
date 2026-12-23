@@ -522,6 +522,7 @@ double nativeViewBackingScale (void*) { return 1.0; }
 KeyboardFocusKeeper::KeyboardFocusKeeper (std::uintptr_t) {}
 KeyboardFocusKeeper::~KeyboardFocusKeeper() = default;
 void releaseKeyboardFromChild (std::uintptr_t, std::uintptr_t) {}
+void raiseChildOverSiblings (std::uintptr_t) {}
 bool keyboardFocusInNativeChild (std::uintptr_t) { return false; }
 
 bool sendEscapeThroughDisplayServer (std::uintptr_t nativeWindow)
@@ -789,6 +790,24 @@ void runX11EditorTeardown (std::uint64_t editorWindowId,
 
     const ScopedEditorTeardownTrap trapScope (display, editorWindowId);
     teardown();
+}
+
+void keepPressesInChild (std::uintptr_t nativeChild)
+{
+    if (nativeChild == 0)
+        return;
+    auto* display = ::XOpenDisplay (nullptr);
+    if (display == nullptr)
+        return;
+
+    {
+        const std::lock_guard<std::mutex> lock (editorTeardownTrapMutex);
+        const ScopedCaptureErrorTrap errors (display);
+        ::XSetWindowAttributes attributes {};
+        attributes.do_not_propagate_mask = ButtonPressMask | ButtonReleaseMask;
+        ::XChangeWindowAttributes (display, (::Window) nativeChild, CWDontPropagate, &attributes);
+    }
+    ::XCloseDisplay (display);
 }
 
 bool x11WindowIsInside (std::uint64_t window, std::uint64_t ancestor)

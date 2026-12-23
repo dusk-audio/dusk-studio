@@ -17,7 +17,7 @@
 // the input by the strip's delay: the compressors' stage latency, the
 // oversampled EQ, an insert's latency and the delay compensation the track
 // carries. These record the same clicks on a dry and a printed track and find
-// them on the same samples.
+// them on the same samples, in the takes and again when both play.
 namespace duskstudio::scenario
 {
 namespace
@@ -76,20 +76,13 @@ std::string describe (const std::vector<Click>& clicks)
     return text.empty() ? "none" : text;
 }
 
-// A take channel's clicks on the timeline: each sample that stands out of the
-// silence and is the largest within 8 samples either side. Clicks are fed at
-// least 20 samples apart.
-std::vector<Click> clicksIn (const AudioTake& take, int channel)
+// The clicks in x, whose first sample is `origin`: each sample that stands out
+// of the silence and is the largest within 8 samples either side. Clicks are
+// fed at least 20 samples apart.
+std::vector<Click> clicksOf (const std::vector<float>& x, std::int64_t origin)
 {
     std::vector<Click> clicks;
-    auto reader = dusk::audio::FileReader::open (take.filePath());
-    if (reader == nullptr) return clicks;
-    const auto frames = take.lengthInSamples;
-    std::vector<float> left ((std::size_t) frames, 0.0f), right (left);
-    float* dest[] = { left.data(), right.data() };
-    if (reader->read (dest, std::min (2, reader->info().numChannels), take.sourceOffset, frames) != frames)
-        return clicks;
-    const auto& x = channel == 0 ? left : right;
+    const auto frames = (std::int64_t) x.size();
     for (std::int64_t i = 0; i < frames; ++i)
     {
         const float level = std::abs (x[(std::size_t) i]);
@@ -100,9 +93,22 @@ std::vector<Click> clicksIn (const AudioTake& take, int channel)
             const float other = std::abs (x[(std::size_t) j]);
             peak = j < i ? other < level : (j == i || other <= level);
         }
-        if (peak) clicks.push_back ({ take.timelineStart + i, x[(std::size_t) i] < 0.0f });
+        if (peak) clicks.push_back ({ origin + i, x[(std::size_t) i] < 0.0f });
     }
     return clicks;
+}
+
+// A take channel's clicks on the timeline.
+std::vector<Click> clicksIn (const AudioTake& take, int channel)
+{
+    auto reader = dusk::audio::FileReader::open (take.filePath());
+    if (reader == nullptr) return {};
+    const auto frames = take.lengthInSamples;
+    std::vector<float> left ((std::size_t) frames, 0.0f), right (left);
+    float* dest[] = { left.data(), right.data() };
+    if (reader->read (dest, std::min (2, reader->info().numChannels), take.sourceOffset, frames) != frames)
+        return {};
+    return clicksOf (channel == 0 ? left : right, take.timelineStart);
 }
 
 // The dry track records input 1 (and 2, stereo) as it arrives. The printed
@@ -195,25 +201,34 @@ const AudioTake* passTake (ScenarioContext& ctx, int track, int pass)
     return nullptr;
 }
 
+// The 4x oversampler's delay ends on half a sample, so a click through it can
+// peak on the sample before.
+std::int64_t earlyAt (int oversampling) { return oversampling == 4 ? 1 : 0; }
+
+// A click at `at`, or up to `early` samples before it.
+bool lands (const Click& click, std::int64_t at, bool inverted, std::int64_t early)
+{
+    return click.inverted == inverted && click.at <= at && click.at >= at - early;
+}
+
 // The dry take holds a click at each of `at` and the printed take the same
 // clicks, flipped.
 void expectSameClicks (ScenarioContext& ctx, const AudioTake& dry, const AudioTake& printed,
-                       const std::vector<std::int64_t>& at, int channel, const std::string& leg)
+                       const std::vector<std::int64_t>& at, int channel, const std::string& leg,
+                       std::int64_t early = 0)
 {
     const auto dryClicks = clicksIn (dry, channel);
     const auto printedClicks = clicksIn (printed, channel);
-    std::vector<Click> wantDry, wantPrinted;
-    for (const auto sample : at)
-    {
-        wantDry.push_back ({ sample, false });
-        wantPrinted.push_back ({ sample, true });
-    }
+    std::vector<Click> wantDry;
+    for (const auto sample : at) wantDry.push_back ({ sample, false });
+    const bool same = std::equal (printedClicks.begin(), printedClicks.end(), at.begin(), at.end(),
+                                  [early] (const Click& click, std::int64_t sample)
+                                  { return lands (click, sample, true, early); });
     ctx.note (leg + ": dry clicks " + describe (dryClicks) + ", printed " + describe (printedClicks));
     ctx.expect (dryClicks == wantDry, leg + ": the dry take holds clicks at " + describe (dryClicks)
                                           + ", not at " + describe (wantDry));
-    ctx.expect (printedClicks == wantPrinted, leg + ": the printed take holds clicks at "
-                                                  + describe (printedClicks) + ", the dry take at "
-                                                  + describe (dryClicks));
+    ctx.expect (same, leg + ": the printed take holds clicks at " + describe (printedClicks)
+                          + ", the dry take at " + describe (dryClicks));
 }
 
 void expectSameStart (ScenarioContext& ctx, const AudioTake& dry, const AudioTake& printed,
@@ -237,7 +252,7 @@ void expectEndsShortBy (ScenarioContext& ctx, const AudioTake& dry, const AudioT
 // Records from a stopped transport at `from`, the clicks `at` samples into the
 // take, and checks both takes.
 void recordFromStopped (ScenarioContext& ctx, std::int64_t from, const std::vector<std::int64_t>& at,
-                        const std::string& leg)
+                        const std::string& leg, std::int64_t early = 0)
 {
     auto& engine = ctx.engine();
     auto& transport = engine.getTransport();
@@ -256,7 +271,7 @@ void recordFromStopped (ScenarioContext& ctx, std::int64_t from, const std::vect
     expectSameStart (ctx, *dry, *printed, from, leg);
     std::vector<std::int64_t> expected;
     for (const auto sample : at) expected.push_back (from + sample);
-    expectSameClicks (ctx, *dry, *printed, expected, 0, leg);
+    expectSameClicks (ctx, *dry, *printed, expected, 0, leg, early);
     expectEndsShortBy (ctx, *dry, *printed, delay, leg);
 }
 
@@ -738,6 +753,78 @@ ScenarioResult printStereoLandsWithDry (ScenarioContext& ctx)
     return ctx.verdict();
 }
 
+// ---------------------------------------------------------------- playback
+
+// Where the mix has the clicks of one track that plays alone from `from`.
+std::vector<Click> playedClicks (ScenarioContext& ctx, int track, std::int64_t from, int blocks)
+{
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    for (const int t : { kDry, kPrinted })
+        session.track (t).strip.mute.store (t != track);
+    engine.prepareForSelfTest (kRate, kFrames);
+    engine.getTransport().setPlayhead (from);
+    engine.play();
+    std::vector<float> heard;
+    for (int block = 0; block < blocks; ++block)
+    {
+        if (block % 16 == 0) engine.servicePlaybackForScenario();
+        ctx.pump (1);
+        heard.insert (heard.end(), ctx.lastBlock (0).begin(), ctx.lastBlock (0).begin() + kFrames);
+    }
+    const auto latency = engine.getMixLatencySamples();
+    engine.stop();
+    return clicksOf (heard, from - latency);
+}
+
+// The printed take plays around the chain that printed it and the dry one
+// through a chain of its own, and the same clicks leave both on the sample they
+// were played at: whatever the oversampling, and with another track's insert to
+// wait for. Its polarity shows the chain turned the printed take over once.
+ScenarioResult printedTakePlaysInTime (ScenarioContext& ctx, int oversampling)
+{
+    auto& playback = ctx.engine().getPlaybackEngine();
+    playback.setSynchronousReadersForTest (true);
+    ctx.cleanup ([&playback] { playback.setSynchronousReadersForTest (false); });
+    if (! setUpTracks (ctx, oversampling, false)) return ctx.verdict();
+    for (const int t : { kDry, kPrinted })
+        ctx.keep (ctx.session().track (t).strip.mute);
+    static constexpr std::int64_t kFrom = 48000;
+    const auto early = earlyAt (oversampling);
+    recordFromStopped (ctx, kFrom, { 1000, 9000 }, "the takes", early);
+
+    const auto expectInTime = [&ctx, oversampling, early] (const std::string& leg)
+    {
+        const auto dry = playedClicks (ctx, kDry, kFrom, 48);
+        const auto printed = playedClicks (ctx, kPrinted, kFrom, 48);
+        const std::string where = leg + " at " + str (oversampling) + "x: ";
+        ctx.note (where + "the dry take plays clicks at " + describe (dry) + ", the printed one at " + describe (printed));
+        if (! ctx.expect (dry.size() == 2 && printed.size() == 2, where + "a take did not play its two clicks"))
+            return;
+        for (std::size_t i = 0; i < 2; ++i)
+        {
+            const std::int64_t at = kFrom + (i == 0 ? 1000 : 9000);
+            ctx.expect (lands (printed[i], at, true, early),
+                        where + "the printed take's click plays at " + str (printed[i].at)
+                            + (printed[i].inverted ? "" : ", turned over twice") + ", not at " + str (at));
+            ctx.expect (lands (dry[i], at, false, early),
+                        where + "the dry take's click plays at " + str (dry[i].at) + ", not at " + str (at));
+        }
+    };
+    expectInTime ("beside a dry take");
+    if (latentInsertOnOtherTrack (ctx)) expectInTime ("behind another track's insert");
+    return ctx.verdict();
+}
+
+const ScenarioRegistrar inTimeRegistrar { Scenario {
+    "record.printed_take_plays_in_time", { "record", "print", "playback", "pdc" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return printedTakePlaysInTime (ctx, 1); } } };
+const ScenarioRegistrar inTime2xRegistrar { Scenario {
+    "record.printed_take_plays_in_time_at_2x", { "record", "print", "playback", "oversampling" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return printedTakePlaysInTime (ctx, 2); } } };
+const ScenarioRegistrar inTime4xRegistrar { Scenario {
+    "record.printed_take_plays_in_time_at_4x", { "record", "print", "playback", "oversampling" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return printedTakePlaysInTime (ctx, 4); } } };
 const ScenarioRegistrar linearRegistrar { Scenario {
     "record.print_lands_with_dry", { "record", "print", "comp" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return printLandsWithDry (ctx, 1); } } };

@@ -29,6 +29,6 @@ const char* nameForTemplate (SessionTemplate t) noexcept;
 // Stamp the given template onto an existing Session. Resets per-track
 // names / colours / modes for the first N tracks the template covers;
 // remaining tracks fall back to numeric / hue-rotated defaults so the
-// 16-channel grid is always fully populated.
+// 24-channel grid is always fully populated.
 void applyTemplate (Session& session, SessionTemplate t);
 } // namespace duskstudio

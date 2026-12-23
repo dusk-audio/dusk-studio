@@ -100,6 +100,17 @@ TEST_CASE ("native restore policy keeps healthy slots saveable and reports load 
              == "http://example.test/plugins/reverb");
 }
 
+TEST_CASE ("a plug-in that runs without some of its files names the first few",
+           "[session][native][diagnostics][issue-1102]")
+{
+    using duskstudio::hosting::missingFilesReason;
+    CHECK (missingFilesReason ({}).empty());
+    CHECK (missingFilesReason ({ "kick.wav" }) == "kick.wav not found");
+    CHECK (missingFilesReason ({ "a.wav", "b.wav", "c.wav", "d.wav" }) == "a.wav, b.wav, c.wav, d.wav not found");
+    CHECK (missingFilesReason ({ "a.wav", "b.wav", "c.wav", "d.wav", "e.wav", "f.wav" })
+           == "a.wav, b.wav, c.wav, d.wav and 2 more not found");
+}
+
 TEST_CASE ("native editor attach failures always log and alert with format identity",
            "[ui][native][regression][issue-396]")
 {
@@ -146,7 +157,7 @@ TEST_CASE ("automatic aux editor attachment logs without a modal",
                                     "bool attachNativePluginEditor (Editor& editor,");
     REQUIRE (body.find ("enforceNativeEditorAttachPolicy") != std::string::npos);
     REQUIRE (body.find ("stderr") != std::string::npos);
-    REQUIRE (body.find ("showDuskAlert") == std::string::npos);
+    REQUIRE (body.find ("alerts::") == std::string::npos);
 }
 
 TEST_CASE ("native reactivation failure quarantines rather than unloads",

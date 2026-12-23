@@ -3,6 +3,7 @@
 #include "../foundation/ScopedNoDenormals.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace duskstudio
 {
@@ -28,7 +29,7 @@ void MasterBus::prepare (double sampleRate, int blockSize, int oversamplingFacto
         meterRmsAlpha  = std::exp (-((float) bs / (float) sampleRateForMeter) / 0.3f);
     }
     faderGain.reset (sampleRate, 0.020);
-    faderGain.setCurrentAndTargetValue (1.0f);
+    faderPrimed = false;
 
 #if DUSKSTUDIO_HAS_DUSK_DSP
     // Tape Machine 2 runs its own fixed oversampling, so the global factor does
@@ -201,7 +202,8 @@ void MasterBus::processInPlace (float* L, float* R, int numSamples) noexcept
         const float gain = (faderDb <= ChannelStripParams::kFaderInfThreshDb)
                            ? 0.0f
                            : dusk::audio::decibelsToGain (faderDb);
-        faderGain.setTargetValue (gain);
+        if (std::exchange (faderPrimed, true)) faderGain.setTargetValue (gain);
+        else                                   faderGain.setCurrentAndTargetValue (gain);
     }
 
 #if DUSKSTUDIO_HAS_DUSK_DSP

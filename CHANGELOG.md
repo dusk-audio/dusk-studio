@@ -5,15 +5,17 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - 2026-12-21
+## [0.18.0] - 2026-12-22
 
 ### Added
 
 - **Appearance.** Choose **Dark** or **Light** in Settings. In Light mode,
   use the colour picker or enter a hex value to preview the background
-  on the console, transport bar and Settings. **Reset colour** restores
-  the soft blue-grey. Console menus, the track input selector, the insert
-  picker, hardware insert dialog, bus EQ and aux sends follow the theme.
+  on the console, menu bar row, transport bar and Settings. **Reset colour**
+  restores the soft blue-grey. The channel EQ and its graph, console menus,
+  the track input selector, the insert picker, hardware insert dialog, bus EQ
+  and aux sends follow the theme, and so does the timeline, expanded or
+  collapsed into the mini timeline. The MASTERING and AUX stages stay dark.
   Recent Sessions and New Session use the saved theme at startup. It
   also applies to Keyboard Shortcuts, the audio and MIDI editors,
   the virtual keyboard, SFZ Manager, alerts, freeze and master export
@@ -81,6 +83,16 @@ canonical source.
   a file manager that holds a session's files but no `session.json` opens
   into this alert. Any other folder without a `session.json` is still
   ignored.
+- **Recording and mixing settings.** A track recorded with PRINT on now has
+  two sets of channel settings, for the phase switch, insert bypass, gate, EQ
+  and compressor. The ones it was recorded through are on the channel while
+  **ARM** and **PRINT** are lit in RECORDING, where they act on your input
+  alone, so a retake or a punch-in matches the first take. The ones it is
+  mixed with start out clean and act on the printed take once, in MIXING, in
+  bounces, stems and FREEZE. The session saves both. **PRINT** stays on an
+  armed track that holds takes, so you can switch it for a retake; the button
+  is **FREEZE** once the track is disarmed, and its tooltip says which
+  settings the channel shows.
 - **Stalled plug-in count.** The DSP readout ends in `STALL n` when a plug-in
   that stopped responding held a block up for seconds: one that kept a
   Multicore DSP thread busy for more than 2 seconds, or one the audio thread
@@ -175,9 +187,14 @@ canonical source.
   stay lined up, and drop it once the transport is stopped with all of them
   off. Switching a compressor in or out while playing never moves the
   timing. Bounces and freezes trim the delay out.
-- **Session format 16.** Saves and autosaves protect Digital compressor
-  settings from older readers. Sessions store Multi-Comp 2's settings for every
-  compressor, the mastering multiband's band settings included, which were
+- **MIDI bindings.** Controller presets can select a source bank with CC 0,
+  restrict a mapping to a MIDI input and adjust the response curve. The
+  TASCAM DP-24 preset maps fader and pan for 24 tracks and the stereo master fader.
+- **Session format 18.** Saves and autosaves protect the mark on takes
+  recorded with PRINT, a track's recording and mixing settings, banked MIDI
+  bindings and Digital compressor settings from older readers. Sessions store
+  Multi-Comp 2's settings for every compressor, the mastering multiband's
+  band settings included, which were
   lost when a session was reopened before, along with the channel EQ's
   Clean controls and shelf or bell switches and the master EQ's midrange.
   Sessions from earlier versions open with their compressor settings
@@ -280,6 +297,12 @@ canonical source.
   MASTERING page and its overview while another stage shows, and the
   transport bar's display on the stages that do not show it stop their
   refresh work until they are shown again.
+- **One dialog for the timeline's prompts.** Naming a marker, labelling a
+  region and setting a tempo from a right-click menu open the same dialog as
+  a double-click, in the theme you use.
+- **Waveforms are ready when the timeline opens.** Regions no longer fill in
+  one after another once **TIMELINE** is expanded. Dusk Studio reads their
+  waveforms while it is collapsed, after a session opens and after each edit.
 - **A still console stays still.** The VU meters, gain-reduction meters, level
   meters, peak readouts and section lights repaint only when what they show
   has changed, so a stopped console with no input no longer redraws them 30
@@ -318,7 +341,9 @@ canonical source.
   colour-coded knobs, from **HF** through **HM** and **LM** to **LF**.
   Compact strips show one band at a time. With the timeline closed, the
   graph starts hidden. Use the curve button to show it where space allows.
-  Opening the timeline shows a graph preview when it fits.
+  Opening the timeline shows a graph preview when it fits. The graph draws
+  the combined response as one line, with a dot at each adjusted band's
+  frequency.
 - **Console finish.** The buses and master sit closer together. Light
   mode gives them darker outlines. EQ, COMP and AUX names centre where
   they fit. Channel compressors have an Opto, FET, VCA and Digital dropdown beside
@@ -337,6 +362,85 @@ canonical source.
 
 ### Fixed
 
+- **A take recorded with PRINT on was processed twice.** Its file already held
+  the channel's insert, gate, EQ and compressor, and playback, bounces and
+  freezes ran it through all of them again. It now plays past the ones it was
+  recorded through, in time with dry takes on any track. Takes recorded with
+  0.17 development builds and earlier carry no mark and play as before. Tick
+  **Recorded with PRINT** in the audio region editor's right-click menu to
+  mark one. Printed and dry regions do not join into one, and a track with
+  takes printed through its hardware insert does not freeze with the insert
+  in.
+- **Punching in on a track played silence before and after the punch.** The
+  track being recorded was silent from the moment Record was pressed, count-in,
+  pre-roll and post-roll included, so the part you were playing into was never
+  heard. It now plays what it already holds up to the punch-in and again from
+  the punch-out, on every loop pass too, whether **IN** is on or off, and on
+  MIDI tracks as well. With PRINT on nothing of the old take gets into the new
+  one.
+- **A MIDI punch played together with the notes it was meant to replace.**
+  With **MIDI Merge** off, a take recorded over part of a longer region left
+  that region whole, so the old and the new notes sounded at once. The region
+  now keeps its notes before and after the take, a pedal or bend held across
+  it included, and the part between them becomes a previous take of the new
+  region. A loop pass picked from a region's takes also ends with pitch bend
+  and expression at rest, and no longer turns the volume to zero.
+- **The metronome clicked before a punch-in with the button off.** The
+  pre-roll, and the stretch from where Record was pressed to the punch-in,
+  always clicked. Both now click while the metronome is on. With **C/I** on,
+  the last bar before the punch-in clicks with the metronome off too.
+- **Stray, missing and misplaced count-in clicks.** With the metronome off, a
+  second count-in started with a click off the beat and the take's first beat
+  could click. With no delay in the mix the first click was missing. After a
+  tempo change the count-in was a bar of the song's first tempo. It is now the
+  bar before the take, at the tempo the song has there, with one click on each
+  beat.
+- **The metronome clicked twice at a loop's start.** Every wrap added a click
+  ahead of the one on the beat, and moving the playhead while playing added
+  one where it landed.
+- **A cancelled or failed render deleted the file it was to replace.**
+  Cancelling a mixdown, bounce, stem bounce or realtime bounce, quitting
+  during one or running out of disk space deleted the earlier file of that
+  name, and **MASTERING** lost the mix it had loaded. A render now writes
+  beside the file and replaces it only once it is complete, a stem set all
+  together, and **MASTERING** has its mix back when you close a render that
+  did not finish.
+- **Clean out deleted audio that a saved copy of the session still plays.** It
+  looked only at the session as it stood, so a backup, the autosave or the
+  last save could lose recordings it needs. It now keeps every file one of
+  them plays and says how many stay. It also finds freeze renders nothing
+  plays any more, and refuses while a render or a DP-24/32 import runs, whose
+  files it could have listed.
+- **A later freeze replaced the audio an earlier save plays.** Every freeze of
+  a track wrote the same file, so a session or backup saved while the track
+  was frozen opened with the audio of whichever freeze came last. Each freeze
+  now renders to a file of its own.
+- **An older session backup opened with its LV2 plug-ins offline.** A backup
+  from two or more saves back could not load an LV2 plug-in whose settings had
+  changed since, and two failed saves in a row did the same to `session.json`.
+  Every backup now opens with the settings it was saved with, and files an LV2
+  plug-in stored in the session stay in `state/` for as long as a backup needs
+  them, through Save As too. If they are gone the plug-in loads all the same,
+  and a new **Missing plug-in files** alert names them.
+- **Save As and LV2 plug-ins' files.** A sample or folder of yours that an LV2
+  plug-in links to stays a link in the new session, as after any other save.
+  Save As copied a linked folder whole and failed when a linked file was gone.
+- **A plug-in or soundfont that failed to load on a channel said nothing.** The
+  alert opened where the window does not show it, and the editing shortcuts
+  stopped working until **Esc** closed it. A plug-in's editor that could not
+  open on a channel, and one that failed on an aux lane you had left, did the
+  same.
+- **An alert hid the one before it.** A session with plug-ins offline and audio
+  missing showed only the alert about the audio, and the other was never read.
+  Alerts now wait for each other. A Record that no armed track could start
+  raised two; it now raises one, which names the tracks and says that nothing
+  is being recorded.
+- **The first sound after a silence lost its attack.** A track whose audio
+  starts later than Play had its first sound faded in over 20 ms, and so did
+  a region that starts right where Play is pressed and the first sound of a
+  mixdown, bounce or stem. Each now starts at its level, and the bus, aux
+  return and master faders stand at their settings from a render's first
+  sample. Playback that starts in the middle of a region still fades in.
 - **Console input.** Closing a menu or editor clears the dimming immediately.
   If you dismiss an editor by clicking the dimmed area, the console may
   ignore a second click within 300 ms of that press.
@@ -386,6 +490,12 @@ canonical source.
   Right-click menus dim the window. In both cases the console, mini
   timeline, MASTERING modules, aux lanes and their editors stay visible.
   Clicking outside the menu closes it without changing a control.
+- **Bar 1 on the timeline's ruler.** The starting tempo was printed over the
+  bar's number. A bar with a tempo marker now shows the tempo in its place.
+- **Tempo prompts on the timeline's ruler.** They showed the tempo rounded to
+  a whole number, so opening one on 96.5 BPM and pressing **OK** without
+  typing changed the song to 97. They now show up to two decimals, and an
+  unchanged tempo stays as it is.
 - **Editors left over another stage.** **Cmd/Ctrl+1** to **4** with the
   master's tape editor, a channel strip's DuskVerb 2, Tape Echo 2 or Sunset
   editor, or the piano roll open changed the stage and left the editor and

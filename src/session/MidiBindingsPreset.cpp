@@ -5,13 +5,63 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace duskstudio
 {
 namespace
 {
-constexpr int kPresetFormatVersion = 2;
+constexpr int kPresetFormatVersion = 3;
+}
+
+bool readControllerSource (const dusk::json::Json& entry, MidiBinding& binding)
+{
+    if (! entry.contains ("controller")) return true;
+    const auto& source = entry["controller"];
+    const auto integer = [] (const auto& parent, const char* key, int lo, int hi)
+    {
+        if (! parent.contains (key) || ! parent[key].is_number_integer()) return false;
+        const int n = dusk::json::getInt (parent, key, -1);
+        return n >= lo && n <= hi;
+    };
+    if (! source.is_object() || ! integer (entry, "trigger", 0, 0)
+        || ! integer (entry, "channel", 1, 16) || ! integer (entry, "data", 0, 127))
+        return false;
+
+    for (auto it = source.begin(); it != source.end(); ++it)
+        if (it.key() != "input" && it.key() != "bank_channel" && it.key() != "bank" && it.key() != "curve")
+            return false;
+    MidiControllerSource cc;
+    if (source.contains ("input"))
+    {
+        cc.input = dusk::json::getString (source, "input");
+        if (cc.input.empty()) return false;
+    }
+    if (source.contains ("bank_channel") || source.contains ("bank"))
+    {
+        if (! integer (source, "bank_channel", 1, 16) || ! integer (source, "bank", 0, 127))
+            return false;
+        cc.bankChannel = source["bank_channel"].get<int>();
+        cc.bank = source["bank"].get<int>();
+    }
+    if (source.contains ("curve"))
+    {
+        const auto& curve = source["curve"];
+        if (! curve.is_array() || curve.size() < 2 || curve.size() > 128) return false;
+        for (const auto& point : curve)
+        {
+            if (! point.is_array() || point.size() != 2 || ! point[0].is_number_integer()
+                || ! point[1].is_number()) return false;
+            const double x = point[0].get<double>(), y = point[1].get<double>();
+            if (x < 0 || x > 127 || ! std::isfinite (y) || y < 0 || y > 1
+                || (! cc.curve.empty() && x <= cc.curve.back().first)) return false;
+            cc.curve.emplace_back (static_cast<int> (x), static_cast<float> (y));
+        }
+        if (cc.curve.front().first != 0 || cc.curve.back().first != 127) return false;
+    }
+    binding.controller = std::move (cc);
+    return true;
 }
 
 std::string serializeBindingsPreset (const std::vector<MidiBinding>& binds)
@@ -133,6 +183,7 @@ std::optional<std::vector<MidiBinding>> deserializeBindingsPreset (const std::st
                                     0, kMaxBindingParamIndex);
         if (v.contains ("button_mode"))
             b.buttonMode = (MidiButtonMode) std::clamp (dusk::json::getInt (v, "button_mode", 0), 0, 1);
+        if (! readControllerSource (v, b)) return std::nullopt;
         if (version >= 2) readVst3BindingParameters (v, b);
         if (b.isValid()) out.push_back (b);
     }

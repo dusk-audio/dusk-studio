@@ -90,6 +90,11 @@ public:
     // loadState resolves the blob's abstract paths against cur/.
     void setStateDirectory (const std::filesystem::path& dir);
 
+    // After an accepted loadState: the files its state uses that are not there,
+    // by the name or path the user knows them under. The plug-in has its
+    // settings and runs without them.
+    const std::vector<std::string>& missingStateFiles() const noexcept;
+
     int getLatencySamples() const noexcept override;
 
     // Editor support (message thread; opaque so this header stays lilv-free)

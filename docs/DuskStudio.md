@@ -441,7 +441,7 @@ State machine:
 * Locate(marker): jump to a named marker's position. Keyboard shortcut or click.
 * Marker navigation: "previous marker" / "next marker" buttons cycle through markers in timeline order.
 * Loop: when enabled and playhead reaches loop out point, jump back to loop in point.
-* Punch in/out: when armed, recording starts/stops at punch points during playback. Sample-accurate crossfades (64-sample raised cosine) at punch boundaries to prevent clicks. Punch range follows the `PunchRange validation invariants` above.
+* Punch in/out: when armed, recording starts/stops at punch points during playback. Sample-accurate crossfades (64-sample raised cosine) at punch boundaries to prevent clicks. A track being recorded plays what it already holds wherever the recording captures nothing, on count-in, pre-roll and post-roll and on every loop pass; none of it reaches the new take. Punch range follows the `PunchRange validation invariants` above.
 * Bounce: render the master bus output to a stereo 24-bit WAV (or 320 kbps MP3) file for the selected range (or full session).
 
 **RECORD-arm requirement**: Pressing RECORD on the transport requires **at least one track to be record-armed** (each track has an arm button on its strip; arm state is persisted in `Track.recordArmed`). If the user presses RECORD with no armed tracks:

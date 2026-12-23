@@ -516,8 +516,10 @@ inline std::filesystem::path tempDir()
 // runs cases that way) never build the same one. A name that is taken - even
 // by a directory another process is removing as we look, which reports as an
 // error rather than as an existing directory - moves on to the next.
+// Returns an empty path when no directory could be made, with the reason in `why`.
 inline std::filesystem::path createUniqueTempDirectory (std::string_view prefix,
-                                                         const std::filesystem::path& base = tempDir())
+                                                         const std::filesystem::path& base = tempDir(),
+                                                         std::error_code* why = nullptr)
 {
     static std::atomic<std::uint64_t> sequence { 0 };
     const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -527,21 +529,23 @@ inline std::filesystem::path createUniqueTempDirectory (std::string_view prefix,
     const auto process = std::to_string ((long) ::getpid());
 #endif
 
+    std::error_code error;
     for (int attempt = 0; attempt < 128; ++attempt)
     {
         const auto ticket = sequence.fetch_add (1, std::memory_order_relaxed);
         const auto candidate = base / (std::string (prefix) + process + "-" + std::to_string (tick)
                                         + "-" + std::to_string (ticket));
 #if defined(_WIN32)
-        std::error_code error;
         if (std::filesystem::create_directory (nativeIOPath (candidate), error)) return candidate;
-        if (error && error != std::errc::file_exists) return {};
+        if (! error) error = std::make_error_code (std::errc::file_exists);
 #else
         // Owner-only from the start: the directory sits in a shared temp root.
         if (::mkdir (candidate.c_str(), 0700) == 0) return candidate;
-        if (errno != EEXIST) return {};
+        error = { errno, std::generic_category() };
 #endif
+        if (error != std::errc::file_exists) break;
     }
+    if (why != nullptr) *why = error;
     return {};
 }
 

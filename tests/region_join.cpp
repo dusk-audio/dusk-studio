@@ -197,6 +197,29 @@ TEST_CASE ("Regions of one file on one alignment join as one stretch", "[region]
     }
 }
 
+TEST_CASE ("Regions join only when all were recorded with PRINT through the same settings, or none was",
+           "[region][join]")
+{
+    const auto recorded = [] (bool printed, StripSettingsId settings)
+    {
+        AudioRegion r;
+        r.provenance.printed = printed;
+        r.provenance.stripSettings = settings;
+        return r;
+    };
+    const std::vector<AudioRegion> regions { recorded (false, 0), recorded (false, 7), recorded (true, 7),
+                                             recorded (true, 7), recorded (true, 8), recorded (true, 0) };
+    CHECK (regionsRecordedAlike (regions, { 0, 1 }));
+    CHECK (regionsRecordedAlike (regions, { 2, 3 }));
+    CHECK_FALSE (regionsRecordedAlike (regions, { 1, 2 }));
+    CHECK_FALSE (regionsRecordedAlike (regions, { 2, 1 }));
+    CHECK_FALSE (regionsRecordedAlike (regions, { 2, 3, 0 }));
+    CHECK_FALSE (regionsRecordedAlike (regions, { 3, 4 }));
+    CHECK_FALSE (regionsRecordedAlike (regions, { 5, 0 }));
+    CHECK_FALSE (regionsRecordedAlike (regions, { 0, 6 }));
+    CHECK_FALSE (regionsRecordedAlike (regions, { -1, 0 }));
+}
+
 TEST_CASE ("A join render holds the crossfade playback gives a comp seam", "[region][join][playback]")
 {
     Fixture f;

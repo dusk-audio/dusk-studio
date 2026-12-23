@@ -417,6 +417,29 @@ TEST_CASE ("A track rebuilt with nothing to play fades to silence", "[playback][
     CHECK_THAT (out.back(), WithinAbs (0.0f, 1e-6));
 }
 
+TEST_CASE ("A start cuts into a region only between its first sample and its end", "[playback]")
+{
+    Rig rig;
+    rig.engine.stopPlayback();
+    CHECK_FALSE (rig.engine.cutsIntoRegionRt (kTrack, 1500));
+
+    auto& regions = rig.session->track (kTrack).regions;
+    regions.clear();
+    for (const std::int64_t start : { 1000, 1500, 4000 })
+    {
+        regions.push_back (wholeRegion (rig.a, 1000));
+        regions.back().timelineStart = start;
+    }
+    regions.back().muted = true;
+    rig.engine.preparePlayback();
+
+    for (const std::int64_t position : { 0, 1000, 2500, 3999, 4500 })
+        CHECK_FALSE (rig.engine.cutsIntoRegionRt (kTrack, position));
+    for (const std::int64_t position : { 1001, 1500, 2000, 2499 })
+        CHECK (rig.engine.cutsIntoRegionRt (kTrack, position));
+    CHECK_FALSE (rig.engine.cutsIntoRegionRt (kTrack + 1, 1500));
+}
+
 TEST_CASE ("Every rebuild from the regions counts as a region edit", "[playback][live-swap]")
 {
     Rig rig;

@@ -52,7 +52,7 @@ std::optional<DspSeverity> severityOfPaint (std::uint32_t argb)
         for (std::size_t i = 0; i < 3; ++i)
         {
             const auto shift = (unsigned) (16 - 8 * (int) i);
-            rgb[i] = (double) ((colour >> shift) & 0xffu) - (double) ((kStatusBarBackground >> shift) & 0xffu);
+            rgb[i] = (double) ((colour >> shift) & 0xffu) - (double) ((statusBarBackground() >> shift) & 0xffu);
         }
         return rgb;
     };

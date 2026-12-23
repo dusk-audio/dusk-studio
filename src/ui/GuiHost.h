@@ -82,6 +82,9 @@ public:
     virtual void clickSolo() = 0;
     virtual bool clickArm() = 0;
     virtual bool armLit() const = 0;
+    // What the PRINT / FREEZE button reads, "PRINT (lit)" while PRINT is on.
+    virtual bool clickPrint() = 0;
+    virtual std::string printButton() const = 0;
     virtual bool midiActivityVisible() const = 0;
     virtual bool midiActivityLit() const = 0;
     virtual bool inputSettingsOpen() const = 0;
@@ -253,8 +256,13 @@ public:
     virtual std::vector<double> tapeView() const = 0;
     virtual void restoreTapeView (const std::vector<double>& view) = 0;
     virtual bool tapeWheel (float fraction, float delta, bool command, bool shift) = 0;
-    virtual bool tapeRulerPointer (float fraction, bool down, bool shift = false) = 0;
+    // Modifiers as tapeRegionPointer takes them: 1 Shift, 4 right button.
+    virtual bool tapeRulerPointer (float fraction, bool down, int modifiers = 0) = 0;
     virtual std::int64_t tapeRulerSample (float fraction) const = 0;
+    // The audio files whose waveform the tape strip has in memory, and the regions
+    // it has painted since launch while their waveform was still to come.
+    struct TapeWaveforms { int read = 0, paintedUnread = 0; };
+    virtual TapeWaveforms tapeWaveforms() const = 0;
     virtual bool clickContextMenuItem (const std::string& text) = 0;
     virtual bool clickFileMenu() = 0;
     // A menu bar title by name: "File", "View" or "Settings".
@@ -579,6 +587,8 @@ public:
     virtual bool openCompEditor (StripKind kind, int index) = 0;
     virtual bool compEditorOpen (StripKind kind, int index) const = 0;
     virtual bool compEditorDrawn (StripKind kind, int index) const = 0;
+    // Whether a value is being typed in the open editor.
+    virtual bool compEditorTyping (StripKind kind, int index) const = 0;
     // Works one control of the open editor, by its parameter symbol, through the
     // callbacks a drag in the editor calls.
     virtual bool compEditorEdit (StripKind kind, int index, const std::string& paramSymbol, float value) = 0;
@@ -900,7 +910,7 @@ public:
     // Whether the display server stacks that panel's native window topmost at its own
     // centre: 1 when it does, 0 when another window covers it there, -1 when that
     // panel has no window up, -2 when the platform cannot say. "piano-roll",
-    // "virtual-keyboard" or the log tag of any other open native panel.
+    // "virtual-keyboard" or the log tag of any other open native panel or DAF editor.
     virtual int panelTopmostAtCentre (const std::string& panel) const = 0;
     // The dim the last frame of the open native panel with this log tag drew over
     // itself for a surface its owner put over it: 0 for none, -1 when no such panel
@@ -922,6 +932,9 @@ public:
     virtual bool clickTapeTakeBadge (int track, int clicks = 1) = 0;
     // A marker pill in the tape ruler: clicked, or dragged to a ruler fraction.
     virtual bool clickTapeMarker (int index, bool right) = 0;
+    // Where clickTapeMarker clicks, x then y in the main window's pixels; empty
+    // without that marker or with the timeline folded.
+    virtual std::vector<int> tapeMarkerPoint (int index) const = 0;
     virtual bool dragTapeMarker (int index, float toFraction) = 0;
     // A track's name in the tape strip's label column, clicked once or
     // double-clicked, with modifiers as pianoNotePointer takes them (1 Shift,
@@ -1013,6 +1026,9 @@ public:
     // Answers the recovery prompt; false when none is up.
     enum class Recovery { Recover, LoadSaved, Cancel };
     virtual bool answerRecovery (Recovery) = 0;
+
+    // Takes the main window's present place and size as the ones it launched with.
+    virtual void rememberLaunchWindow() = 0;
 
     // Every way the window now differs from how it launched, one readable line
     // each. Empty means clean. The suite runner reads this between scenarios,

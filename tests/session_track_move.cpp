@@ -38,7 +38,53 @@ juce::Colour colourFor (int k, int salt)
 
 TakeProvenance provenanceFor (int k)
 {
-    return { 1000 + k, k + 1, odd (k) };
+    return { 1000 + k, k + 1, odd (k), ! odd (k), (StripSettingsId) (5000 + k) };
+}
+
+// One set of channel settings, phase to compressor.
+void fillSettings (ChannelStripParams& s, int k)
+{
+    s.phaseInvert = odd (k);
+    s.insertBypassed = ! odd (k);
+    s.gateEnabled = odd (k);
+    s.gateThresholdDb = step (k, -65.0f, 0.5f);
+    s.gateAttackMs = step (k, 2.0f, 0.25f);
+    s.gateReleaseMs = step (k, 60.0f, 2.0f);
+    s.hpfEnabled = odd (k);
+    s.hpfFreq = step (k, 30.0f, 1.0f);
+    s.lpfEnabled = ! odd (k);
+    s.lpfFreq = step (k, 5000.0f, 100.0f);
+    s.eqEnabled = odd (k);
+    s.eqBlackMode = ! odd (k);
+    s.lfGainDb = step (k, -10.0f, 0.5f);
+    s.lfFreq = step (k, 40.0f, 1.0f);
+    s.lmGainDb = step (k, -9.0f, 0.5f);
+    s.lmFreq = step (k, 300.0f, 10.0f);
+    s.lmQ = step (k, 0.5f, 0.1f);
+    s.hmGainDb = step (k, -8.0f, 0.5f);
+    s.hmFreq = step (k, 1000.0f, 20.0f);
+    s.hmQ = step (k, 0.6f, 0.1f);
+    s.hfGainDb = step (k, -7.0f, 0.5f);
+    s.hfFreq = step (k, 5000.0f, 50.0f);
+    s.digitalEq.values[82].store (step (k, -12.0f, 0.5f));
+    s.digitalEq.values[85].store (static_cast<float> (k % 5));
+    s.digitalEq.presets = { k, k + 1, k + 2 };
+    s.hpfDial.set (step (k, 1.0f, 0.1f), s.hpfFreq.load(), odd (k));
+    s.lpfDial.set (step (k, 1.01f, 0.1f), s.lpfFreq.load(), odd (k + 1));
+
+    s.compEnabled = odd (k);
+    s.compModePicked = ! odd (k);
+    s.compMode = k % 3;
+    for (const auto id : compStageParams (CompStage::Strip))
+    {
+        const auto& spec = compParamSpec (id);
+        const float span = spec.hostMax - spec.hostMin;
+        s.comp.set (id, spec.integer ? spec.hostMin + (float) (k % ((int) span + 1))
+                                     : spec.hostMin + span * (0.05f + 0.035f * (float) k));
+    }
+    // Keyed from the next track down, a source a move renumbers.
+    s.compKeySource = k + 1 < kN ? k + 1 : ChannelStripParams::kNoKeySource;
+    s.compKeyListen = odd (k);
 }
 
 // Moves every field a save writes off its default, to a value that differs
@@ -102,11 +148,21 @@ void fillTrack (Track& t, int k)
     s.pan = step (k, -0.9f, 0.07f);
     s.mute = odd (k);
     s.solo = ! odd (k);
-    s.phaseInvert = odd (k);
-    s.insertBypassed = ! odd (k);
     s.faderGroupId = k % 5;
+    fillSettings (s, k);
+    {
+        // 60 on keeps the cycles the settings go through, so these differ from
+        // the neighbours' too.
+        ChannelStripParams other;
+        fillSettings (other, k + 60);
+        t.settingsAside.emplace (other);
+        t.settingsAside->id = (StripSettingsId) (8000 + k);
+        t.settingsAside->compKeySource = k + 3 < kN ? k + 3 : ChannelStripParams::kNoKeySource;
+        t.recordingSettingsOnStrip = odd (k);
+    }
     t.inputMonitor = odd (k);
     t.printEffects = ! odd (k);
+    t.stripSettingsId = (StripSettingsId) (7000 + k);
     t.inputSource = odd (k) ? k : kInputFollowsTrack;
     t.inputSourceR = odd (k) ? kInputFollowsTrack : 30 + k;
     t.midiInputIndex = k;
@@ -134,46 +190,6 @@ void fillTrack (Track& t, int k)
         s.auxSendDb[(size_t) i] = step (k, -30.0f + 0.25f * (float) i, 1.0f);
         s.auxSendPreFader[(size_t) i] = odd (k + i);
     }
-
-    s.gateEnabled = odd (k);
-    s.gateThresholdDb = step (k, -65.0f, 0.5f);
-    s.gateAttackMs = step (k, 2.0f, 0.25f);
-    s.gateReleaseMs = step (k, 60.0f, 2.0f);
-    s.hpfEnabled = odd (k);
-    s.hpfFreq = step (k, 30.0f, 1.0f);
-    s.lpfEnabled = ! odd (k);
-    s.lpfFreq = step (k, 5000.0f, 100.0f);
-    s.eqEnabled = odd (k);
-    s.eqBlackMode = ! odd (k);
-    s.lfGainDb = step (k, -10.0f, 0.5f);
-    s.lfFreq = step (k, 40.0f, 1.0f);
-    s.lmGainDb = step (k, -9.0f, 0.5f);
-    s.lmFreq = step (k, 300.0f, 10.0f);
-    s.lmQ = step (k, 0.5f, 0.1f);
-    s.hmGainDb = step (k, -8.0f, 0.5f);
-    s.hmFreq = step (k, 1000.0f, 20.0f);
-    s.hmQ = step (k, 0.6f, 0.1f);
-    s.hfGainDb = step (k, -7.0f, 0.5f);
-    s.hfFreq = step (k, 5000.0f, 50.0f);
-    s.digitalEq.values[82].store (step (k, -12.0f, 0.5f));
-    s.digitalEq.values[85].store (static_cast<float> (k % 5));
-    s.digitalEq.presets = { k, k + 1, k + 2 };
-    s.hpfDial.set (step (k, 1.0f, 0.1f), s.hpfFreq.load(), odd (k));
-    s.lpfDial.set (step (k, 1.01f, 0.1f), s.lpfFreq.load(), odd (k + 1));
-
-    s.compEnabled = odd (k);
-    s.compModePicked = ! odd (k);
-    s.compMode = k % 3;
-    for (const auto id : compStageParams (CompStage::Strip))
-    {
-        const auto& spec = compParamSpec (id);
-        const float span = spec.hostMax - spec.hostMin;
-        s.comp.set (id, spec.integer ? spec.hostMin + (float) (k % ((int) span + 1))
-                                     : spec.hostMin + span * (0.05f + 0.035f * (float) k));
-    }
-    // Keyed from the next track down, a source a move renumbers.
-    s.compKeySource = k + 1 < kN ? k + 1 : ChannelStripParams::kNoKeySource;
-    s.compKeyListen = odd (k);
 
     auto& hw = t.hardwareInsert;
     hw.enabled = odd (k);
@@ -267,6 +283,7 @@ struct Unsaved
     std::array<bool, kNumAutomationParams> passOpen {};
     std::int64_t frozenStart = 0;
     float frozenGain = 0;
+    bool recordingOnStrip = false, aroundStrip = false, printedOnly = false;
 
     static Unsaved of (const Track& t)
     {
@@ -284,6 +301,9 @@ struct Unsaved
         for (size_t p = 0; p < u.passOpen.size(); ++p) u.passOpen[p] = t.automationLanes[p].passOpen.load();
         u.frozenStart = t.frozenRegion.timelineStart;
         u.frozenGain = t.frozenRegion.gainDb;
+        u.recordingOnStrip = t.recordingSettingsOnStrip;
+        u.aroundStrip = t.takesAroundStrip;
+        u.printedOnly = t.strip.printedTakesOnly.load();
         return u;
     }
 
@@ -293,7 +313,9 @@ struct Unsaved
         bool eq = armed == o.armed && same (liveFader, o.liveFader) && same (livePan, o.livePan)
                && liveMute == o.liveMute && liveSolo == o.liveSolo && pingPending == o.pingPending
                && pingResult == o.pingResult && passOpen == o.passOpen
-               && frozenStart == o.frozenStart && same (frozenGain, o.frozenGain);
+               && frozenStart == o.frozenStart && same (frozenGain, o.frozenGain)
+               && recordingOnStrip == o.recordingOnStrip && aroundStrip == o.aroundStrip
+               && printedOnly == o.printedOnly;
         for (size_t i = 0; i < liveAux.size(); ++i) eq = eq && same (liveAux[i], o.liveAux[i]);
         for (size_t i = 0; i < meters.size(); ++i) eq = eq && same (meters[i], o.meters[i]);
         return eq;
@@ -307,6 +329,8 @@ void fillUnsaved (Track& t, int k)
     t.strip.livePan = step (k, 0.9f, -0.05f);
     for (size_t i = 0; i < t.strip.liveAuxSendDb.size(); ++i)
         t.strip.liveAuxSendDb[i] = step (k, -50.0f + (float) i, 0.5f);
+    t.takesAroundStrip = odd (k);
+    t.strip.printedTakesOnly = ! odd (k);
     t.strip.liveMute = odd (k);
     t.strip.liveSolo = ! odd (k);
     t.strip.faderTouched = true;
@@ -374,8 +398,9 @@ nlohmann::json expectedAt (const nlohmann::json& before, int to, const TrackMove
     const int from = plan.newToOld[(size_t) to];
     auto expected = before["tracks"][(size_t) from];
     // A key names its source's slot, which the move may change.
-    if (const int key = expected["comp"]["key_source"].get<int>(); key >= 0)
-        expected["comp"]["key_source"] = plan.oldToNew[(size_t) key];
+    for (auto* settings : { &expected, &expected["recording_settings"] })
+        if (auto& key = (*settings)["comp"]["key_source"]; key.get<int>() >= 0)
+            key = plan.oldToNew[(size_t) key.get<int>()];
     if (from == to) return expected;
     if (expected["input_source"].get<int>() == kInputFollowsTrack)
         expected["input_source"] = from;

@@ -385,13 +385,17 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
     const auto colourWas = src.colour;
     const auto midiInWas = src.midiInputIdentifier;
     const auto midiOutWas = src.midiOutputIdentifier;
+    const auto settingsWas = src.stripSettingsId;
     const auto routingWas = src.hardwareInsert.routing.current();
     auto& srcStrip = engine.getChannelStrip (kSource);
     auto& dstStrip = engine.getChannelStrip (kDest);
     ctx.keep (srcStrip.insertMode);
-    ctx.cleanup ([&src, colourWas, midiInWas, midiOutWas, routingWas]
+    ctx.cleanup ([&src, colourWas, midiInWas, midiOutWas, settingsWas, routingWas]
     {
         src.colour = colourWas;
+        src.stripSettingsId = settingsWas;
+        src.settingsAside.reset();
+        src.recordingSettingsOnStrip = false;
         src.midiInputIdentifier = midiInWas;
         src.midiOutputIdentifier = midiOutWas;
         src.hardwareInsert.routing.publish (std::make_unique<HardwareInsertRouting> (routingWas));
@@ -415,6 +419,7 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
     set (st.faderGroupId, 3);
     set (src.inputMonitor, true);
     set (src.printEffects, true);
+    src.stripSettingsId = newStripSettingsId();
     set (src.inputSource, 5);
     set (src.inputSourceR, 6);
     set (src.midiInputIndex, 2);
@@ -476,6 +481,13 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
                                              : spec.hostDefault + 0.37f * (farEnd - spec.hostDefault));
     }
 
+    // The settings on the strip are the ones the track records with; it is
+    // mixed with others, which wait aside.
+    src.settingsAside.emplace (st);
+    src.settingsAside->id = newStripSettingsId();
+    src.settingsAside->lfGainDb = -4.0f;
+    src.recordingSettingsOnStrip = true;
+
     auto& hw = src.hardwareInsert;
     set (hw.enabled, true);
     {
@@ -501,7 +513,7 @@ ScenarioResult runCloneSavedFields (ScenarioContext& ctx)
         take.timelineStart = 4800;
         take.lengthInSamples = 9600;
         take.numChannels = 2;
-        take.provenance = { 1000, 2, false };
+        take.provenance = { 1000, 2, false, true, src.stripSettingsId };
         src.takes.push_back (take);
         src.regions.push_back ({});
         src.regions.back().file = take.file;

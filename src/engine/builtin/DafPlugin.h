@@ -59,7 +59,7 @@ struct DafMidiEvent
 struct DafEditorCallbacks
 {
     // A control's gesture opening and closing, which is how the host learns which
-    // parameter was touched last and when to hand keyboard focus back.
+    // parameter was touched last.
     std::function<void (std::uint32_t index, bool started)> gesture;
     std::function<void (std::uint32_t index, float value)> parameterEdited;
     std::function<void (const std::string& key, const std::string& value)> stateEdited;
@@ -97,6 +97,10 @@ public:
 
     virtual std::uint32_t width() const noexcept = 0;
     virtual std::uint32_t height() const noexcept = 0;
+
+    // True while a value or a name is being typed in the editor, the only time it has a
+    // use for the keys.
+    virtual bool wantsKeyboard() noexcept = 0;
 
     // The editor's own native window, for reading its pixels back; zero when it
     // has none.

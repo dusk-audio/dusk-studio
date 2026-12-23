@@ -2,11 +2,14 @@
 
 #include "engine/RecordManager.h"
 #include "session/Session.h"
+#include "session/SessionBackups.h"
+#include "session/SessionSerializer.h"
 #include "session/UnreferencedAudio.h"
 
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <vector>
 
@@ -57,7 +60,7 @@ bool symlinksUnavailable (const std::error_code& error)
 // Clean out offers to delete what past record passes left behind: WAVs in the
 // session's audio directory that nothing points at any more. Anything a region,
 // a track take or the loaded mastering source still names has to survive, and so
-// does everything outside that one directory level.
+// does everything outside that one directory level but the freeze renders.
 TEST_CASE ("Clean out finds only the audio nothing points at", "[session][cleanout]")
 {
     using duskstudio::AudioRegion;
@@ -78,11 +81,10 @@ TEST_CASE ("Clean out finds only the audio nothing points at", "[session][cleano
     const auto orphanA = writeWav (audio, "orphan_a.wav", 4096);
     const auto orphanB = writeWav (audio, "orphan_b.wav", 256);
     const auto imported = writeWav (audio, "imported.wav", 640);
-    // A freeze render and anything hand-dropped live a level down, which the
-    // walk never descends into.
+    // Anything hand-dropped a level down is left alone.
     const auto freezeDir = audio.getChildFile ("freeze");
     freezeDir.createDirectory();
-    const auto frozen = writeWav (freezeDir, "freeze_track01.wav", 8192);
+    const auto dropped = writeWav (freezeDir, "my loop.wav", 8192);
     // Only .wav files are candidates.
     const auto notes = audio.getChildFile ("notes.txt");
     notes.replaceWithText ("keep me");
@@ -118,7 +120,7 @@ TEST_CASE ("Clean out finds only the audio nothing points at", "[session][cleano
     CHECK_FALSE (holds (found, unplayed));
     CHECK_FALSE (holds (found, mastering));
     CHECK_FALSE (holds (found, imported));
-    CHECK_FALSE (holds (found, frozen));
+    CHECK_FALSE (holds (found, dropped));
     CHECK_FALSE (holds (found, notes));
     CHECK (found.totalBytes == orphanA.getSize() + orphanB.getSize());
 
@@ -171,6 +173,178 @@ TEST_CASE ("Clean out keeps legacy freeze renders in the audio directory",
     CHECK (found.files.size() == 1);
     CHECK (holds (found, orphan));
     CHECK (found.totalBytes == orphan.getSize());
+    dir.deleteRecursively();
+}
+
+TEST_CASE ("Clean out finds the freeze renders nothing plays", "[session][cleanout][freeze]")
+{
+    const auto dir = makeScratch();
+    duskstudio::Session session;
+    session.setSessionDirectory (dir);
+    const auto freezeDir = session.getAudioDirectory().getChildFile ("freeze");
+    REQUIRE (freezeDir.createDirectory().wasOk());
+    const auto playing = writeWav (freezeDir, "freeze_track03-0123456789abcdef.wav", 512);
+    const auto left = writeWav (freezeDir, "freeze_track03-fedcba9876543210.wav", 256);
+    const auto olderLeft = writeWav (freezeDir, "freeze_track24.wav", 128);
+    const auto notOurs = writeWav (freezeDir, "freeze_track03-mine.wav", 64);
+    auto& track = session.track (2);
+    track.frozen.store (true, std::memory_order_relaxed);
+    track.frozenAudioPath = playing.getFullPathName();
+    track.frozenRegion.file = playing;
+
+    const auto found = duskstudio::findUnreferencedAudio (session);
+    CHECK_FALSE (found.scanFailed);
+    CHECK (found.files.size() == 2);
+    CHECK (holds (found, left));
+    CHECK (holds (found, olderLeft));
+    CHECK_FALSE (holds (found, playing));
+    CHECK_FALSE (holds (found, notOurs));
+    CHECK (found.totalBytes == left.getSize() + olderLeft.getSize());
+    dir.deleteRecursively();
+}
+
+// The session as it was last saved, the autosave a crash would offer and every
+// backup can all be opened again, so what they play has to stay although the
+// session in memory has let go of it.
+TEST_CASE ("Clean out keeps the audio a saved copy of the session still plays", "[session][cleanout]")
+{
+    using duskstudio::Session;
+    using duskstudio::SessionSerializer;
+
+    const auto dir = makeScratch();
+    Session session;
+    session.setSessionDirectory (dir);
+    const auto audio = session.getAudioDirectory();
+    const auto freezeDir = audio.getChildFile ("freeze");
+    REQUIRE (freezeDir.createDirectory().wasOk());
+    const auto region = writeWav (audio, "region.wav", 512);
+    const auto take = writeWav (audio, "take.wav", 256);
+    const auto reversedSource = writeWav (audio, "reversed source.wav", 128);
+    const auto frozen = writeWav (freezeDir, "freeze_track02-0123456789abcdef.wav", 64);
+    const auto orphan = writeWav (audio, "orphan.wav", 32);
+
+    auto& track = session.track (0);
+    duskstudio::AudioRegion played;
+    played.file = region;
+    played.lengthInSamples = 480;
+    track.regions.push_back (played);
+    duskstudio::AudioRegion reversed;
+    reversed.file = region;
+    reversed.lengthInSamples = 480;
+    reversed.reversedFrom = duskstudio::AudioRegion::ReverseSource { region, reversedSource, 0, 480, 0 };
+    track.regions.push_back (reversed);
+    duskstudio::AudioTake shelved;
+    shelved.id = session.allocateTakeId();
+    shelved.file = take;
+    track.takes.push_back (shelved);
+    session.track (1).frozen.store (true, std::memory_order_relaxed);
+    session.track (1).frozenAudioPath = frozen.getFullPathName();
+    session.track (1).frozenRegion.file = frozen;
+    session.track (1).frozenRegion.lengthInSamples = 480;
+
+    auto copy = dir.getChildFile ("session.json");
+    SECTION ("the last save") {}
+    SECTION ("the autosave") { copy = dir.getChildFile ("session.json.autosave"); }
+    SECTION ("a backup")
+    {
+        copy = dir.getChildFile ("backups").getChildFile (juce::String (
+            duskstudio::sessionbackups::fileName (std::chrono::system_clock::now())));
+        REQUIRE (copy.getParentDirectory().createDirectory().wasOk());
+    }
+    REQUIRE (SessionSerializer::save (session, copy));
+    track.regions.clear();
+    track.takes.clear();
+    session.track (1).frozen.store (false, std::memory_order_relaxed);
+    session.track (1).frozenAudioPath.clear();
+    session.track (1).frozenRegion = {};
+
+    const auto found = duskstudio::findUnreferencedAudio (session);
+    CHECK_FALSE (found.scanFailed);
+    CHECK_FALSE (found.referenceUnreadable);
+    CHECK (found.unreadableSavedCopy.empty());
+    CHECK (found.files.size() == 1);
+    CHECK (holds (found, orphan));
+    CHECK (found.totalBytes == orphan.getSize());
+    CHECK (found.savedCopiesFiles == 4);
+    CHECK (found.savedCopiesBytes
+               == region.getSize() + take.getSize() + reversedSource.getSize() + frozen.getSize());
+
+    for (const auto& file : found.files)
+        REQUIRE (std::filesystem::remove (file));
+    Session reopened;
+    reopened.setSessionDirectory (dir);
+    REQUIRE (SessionSerializer::load (reopened, copy));
+    CHECK (reopened.missingAudioFilesAfterLoad.empty());
+    CHECK (reopened.track (0).regions.size() == 2);
+    CHECK (reopened.track (0).takes.size() == 1);
+    CHECK (reopened.track (1).frozen.load (std::memory_order_relaxed));
+    dir.deleteRecursively();
+}
+
+TEST_CASE ("Clean out knows a saved copy's audio by the names a moved session leaves", "[session][cleanout]")
+{
+    const auto dir = makeScratch();
+    duskstudio::Session session;
+    session.setSessionDirectory (dir);
+    const auto audio = session.getAudioDirectory();
+    REQUIRE (audio.createDirectory().wasOk());
+    const auto posix = writeWav (audio, "posix.wav", 64);
+    const auto windows = writeWav (audio, "windows.wav", 64);
+    const auto backslashes = writeWav (audio, "backslashes.WAV", 64);
+    const auto later = writeWav (audio, "later format.wav", 64);
+    const auto orphan = writeWav (audio, "orphan.wav", 64);
+    REQUIRE (dir.getChildFile ("session.json").replaceWithText (R"({
+        "version": 99,
+        "tracks": [ { "regions": [ { "file": "/somewhere/else/audio/posix.wav" },
+                                   { "file": "D:/Sessions/Old/audio/windows.wav" } ],
+                      "takes": [ { "file": "audio\\backslashes.WAV" } ] } ],
+        "a_key_of_a_later_format": { "nested": [ [ "audio/later format.wav" ] ] } })"));
+
+    const auto found = duskstudio::findUnreferencedAudio (session);
+    CHECK (found.unreadableSavedCopy.empty());
+    CHECK (found.files.size() == 1);
+    CHECK (holds (found, orphan));
+    CHECK (found.savedCopiesFiles == 4);
+    dir.deleteRecursively();
+}
+
+TEST_CASE ("Clean out offers no files when a saved copy cannot be read", "[session][cleanout]")
+{
+    const auto dir = makeScratch();
+    duskstudio::Session session;
+    session.setSessionDirectory (dir);
+    REQUIRE (session.getAudioDirectory().createDirectory().wasOk());
+    writeWav (session.getAudioDirectory(), "orphan.wav", 128);
+    const auto backups = dir.getChildFile ("backups");
+    REQUIRE (backups.createDirectory().wasOk());
+
+    auto damaged = dir.getChildFile ("session.json");
+    SECTION ("a session.json cut short")
+    {
+        REQUIRE (damaged.replaceWithText ("{ \"version\": 18, \"tracks\": [ {"));
+    }
+    SECTION ("an empty autosave")
+    {
+        damaged = dir.getChildFile ("session.json.autosave");
+        REQUIRE (damaged.create().wasOk());
+    }
+    SECTION ("a backup that holds no session")
+    {
+        damaged = backups.getChildFile ("20260101-000000Z_session.json");
+        REQUIRE (damaged.replaceWithText ("[]"));
+        REQUIRE (backups.getChildFile ("20260102-000000Z_session.json").replaceWithText ("{}"));
+    }
+
+    const auto found = duskstudio::findUnreferencedAudio (session);
+    CHECK (found.unreadableSavedCopy == std::filesystem::u8path (damaged.getFullPathName().toStdString()));
+    CHECK (found.files.empty());
+    CHECK (found.totalBytes == 0);
+
+    // Any other file in backups/ is nobody's copy of the session.
+    REQUIRE (damaged.moveFileTo (backups.getChildFile ("damaged.json")));
+    const auto moved = duskstudio::findUnreferencedAudio (session);
+    CHECK (moved.unreadableSavedCopy.empty());
+    CHECK (moved.files.size() == 1);
     dir.deleteRecursively();
 }
 
@@ -414,6 +588,46 @@ TEST_CASE ("Clean out reports a directory it cannot read", "[session][cleanout]"
     CHECK (found.files.empty());
 
     ::chmod (audio.getFullPathName().toRawUTF8(), 0700);
+    dir.deleteRecursively();
+}
+
+TEST_CASE ("Clean out reports a freeze folder it cannot look at", "[session][cleanout][freeze]")
+{
+    if (::geteuid() == 0)
+        SKIP ("root reads a directory whatever its permissions say");
+
+    const auto dir = makeScratch();
+    duskstudio::Session session;
+    session.setSessionDirectory (dir);
+    const auto audio = session.getAudioDirectory();
+    REQUIRE (audio.getChildFile ("freeze").createDirectory().wasOk());
+    REQUIRE (::chmod (audio.getFullPathName().toRawUTF8(), 0400) == 0);
+
+    CHECK (duskstudio::findUnreferencedAudio (session).scanFailed);
+
+    ::chmod (audio.getFullPathName().toRawUTF8(), 0700);
+    dir.deleteRecursively();
+}
+
+TEST_CASE ("Clean out offers no files when it cannot list the backups", "[session][cleanout]")
+{
+    if (::geteuid() == 0)
+        SKIP ("root reads a directory whatever its permissions say");
+
+    const auto dir = makeScratch();
+    duskstudio::Session session;
+    session.setSessionDirectory (dir);
+    REQUIRE (session.getAudioDirectory().createDirectory().wasOk());
+    writeWav (session.getAudioDirectory(), "orphan.wav", 128);
+    const auto backups = dir.getChildFile ("backups");
+    REQUIRE (backups.createDirectory().wasOk());
+    REQUIRE (::chmod (backups.getFullPathName().toRawUTF8(), 0) == 0);
+
+    const auto found = duskstudio::findUnreferencedAudio (session);
+    CHECK (found.unreadableSavedCopy == std::filesystem::u8path (backups.getFullPathName().toStdString()));
+    CHECK (found.files.empty());
+
+    ::chmod (backups.getFullPathName().toRawUTF8(), 0700);
     dir.deleteRecursively();
 }
 #endif

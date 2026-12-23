@@ -163,13 +163,15 @@ std::optional<Vst3BindingParameter> migrateLegacyVst3Slot (nlohmann::json& slot)
 // Loader rejects sessions with version > kFormatVersion (newer Dusk Studio
 // can read older files via migrateSession; older Dusk Studio refusing
 // newer files is safer than silently dropping fields).
-constexpr int kFormatVersion = 16;
+constexpr int kFormatVersion = 18;
 
 inline bool hasTakeProvenance (const TakeProvenance& provenance) noexcept
 {
     return provenance.capturedAtMs > 0
         || provenance.loopPassOrdinal > 0
-        || provenance.partialPass;
+        || provenance.partialPass
+        || provenance.printed
+        || provenance.stripSettings != 0;
 }
 
 inline void addTakeProvenance (JObj& parent, const TakeProvenance& provenance)
@@ -183,7 +185,16 @@ inline void addTakeProvenance (JObj& parent, const TakeProvenance& provenance)
         value["loop_pass"] = provenance.loopPassOrdinal;
     if (provenance.partialPass)
         value["partial"] = true;
+    if (provenance.printed)
+        value["printed"] = true;
+    if (provenance.stripSettings != 0)
+        value["strip_settings"] = provenance.stripSettings;
     parent["take_provenance"] = std::move (value);
+}
+
+inline std::uint64_t parseId (const nlohmann::json& parent, const char* key) noexcept
+{
+    return (std::uint64_t) std::max ((std::int64_t) 0, json::getInt64 (parent, key, 0));
 }
 
 inline TakeProvenance parseTakeProvenance (const nlohmann::json& parent) noexcept
@@ -195,12 +206,9 @@ inline TakeProvenance parseTakeProvenance (const nlohmann::json& parent) noexcep
     provenance.loopPassOrdinal = std::max (
         0, json::getInt (value, "loop_pass", 0));
     provenance.partialPass = json::getBool (value, "partial", false);
+    provenance.printed = json::getBool (value, "printed", false);
+    provenance.stripSettings = parseId (value, "strip_settings");
     return provenance;
-}
-
-inline TakeId parseTakeId (const nlohmann::json& parent, const char* key) noexcept
-{
-    return (TakeId) std::max ((std::int64_t) 0, json::getInt64 (parent, key, 0));
 }
 
 // Tape settings used to live in the master's plugin-state blob: base64 of
@@ -932,6 +940,20 @@ bool migrateSession (nlohmann::json& root, int from)
                 ++v;
                 break;
 
+            case 16:
+                // Earlier readers would apply a banked CC to every bank.
+                // Old bindings have no controller filters or response curves.
+                if (root.is_object()) root["version"] = 17;
+                ++v;
+                break;
+
+            case 17:
+                // Earlier readers drop the mark on a take recorded with PRINT.
+                // Older files carry none, so their takes load unmarked.
+                if (root.is_object()) root["version"] = 18;
+                ++v;
+                break;
+
             default:
                 std::fprintf (stderr,
                               "[Dusk Studio/SessionSerializer] no migrator from v%d to v%d\n",
@@ -1119,6 +1141,90 @@ juce::File resolvePortablePath (const juce::String& stored,
     return f;
 }
 
+// One set of a channel's settings, under the name takes know it by.
+void putStripSettings (JObj& obj, const ChannelStripParams& strip, StripSettingsId id)
+{
+    if (id != 0)
+        obj["strip_settings_id"] = id;
+    obj["phase_invert"] = strip.phaseInvert.load();
+    if (strip.insertBypassed.load())
+        obj["insert_bypassed"] = true;
+
+    JObj gate;
+    gate["enabled"]      = strip.gateEnabled.load (std::memory_order_acquire);
+    gate["threshold_db"] = strip.gateThresholdDb.load (std::memory_order_relaxed);
+    gate["attack_ms"]    = strip.gateAttackMs.load (std::memory_order_relaxed);
+    gate["release_ms"]   = strip.gateReleaseMs.load (std::memory_order_relaxed);
+    obj["gate"] = std::move (gate);
+
+    const bool eqDigital = strip.eqDigitalMode.load (std::memory_order_acquire);
+    const bool eqBlack = strip.eqBlackMode.load (std::memory_order_relaxed);
+    // A filter's format-7 dial goes out while its frequency has not moved,
+    // with the voicing it plays in: one a voicing switch suspended plays again
+    // when the reopened session switches back (LegacyEqDial).
+    auto writeFilterFreq = [] (JObj& o, const LegacyEqDial& dial, const std::atomic<float>& freq)
+    {
+        float hz = 0.0f;
+        bool dialBlack = false;
+        const float kept = dial.kept (freq, hz, dialBlack);
+        o["freq"] = hz;
+        if (kept > 0.0f)
+        {
+            o[kFreqDialKey] = kept;
+            o[kFreqDialTypeKey] = dialBlack ? "black" : "brown";
+        }
+    };
+
+    JObj hpf;
+    hpf["enabled"] = strip.hpfEnabled.load();
+    writeFilterFreq (hpf, strip.hpfDial, strip.hpfFreq);
+    obj["hpf"] = std::move (hpf);
+
+    JObj lpf;
+    lpf["enabled"] = strip.lpfEnabled.load();
+    writeFilterFreq (lpf, strip.lpfDial, strip.lpfFreq);
+    obj["lpf"] = std::move (lpf);
+
+    JObj eq;
+    eq["enabled"] = strip.eqEnabled.load();
+    eq["type"]    = eqBlack ? "black" : "brown";
+    if (eqDigital) eq["digital"] = true;
+    auto bandObj = [] (float gain, float freq, float q = -1.0f)
+    {
+        JObj b;
+        b["gain"] = gain;
+        b["freq"] = freq;
+        if (q >= 0.0f) b["q"] = q;
+        return b;
+    };
+    eq["lf"] = bandObj (strip.lfGainDb.load(), strip.lfFreq.load());
+    if (strip.eqLfBell.load()) eq["lf"]["bell"] = true;
+    eq["lm"] = bandObj (strip.lmGainDb.load(), strip.lmFreq.load(), strip.lmQ.load());
+    eq["hm"] = bandObj (strip.hmGainDb.load(), strip.hmFreq.load(), strip.hmQ.load());
+    eq["hf"] = bandObj (strip.hfGainDb.load(), strip.hfFreq.load());
+    if (strip.eqHfBell.load()) eq["hf"]["bell"] = true;
+    auto controls = JObj::object();
+    const auto digitalValues = strip.digitalEq.snapshot();
+    for (std::size_t i = 0; i < digitalValues.size(); ++i)
+        if (std::isfinite (digitalValues[i]))
+            controls[std::to_string (i)] = digitalValues[i];
+    if (! controls.empty())
+        eq["digital_controls"] = std::move (controls);
+    const auto& presets = strip.digitalEq.presets;
+    if (std::any_of (presets.begin(), presets.end(), [] (int i) { return i >= 0; }))
+        eq["digital_presets"] = presets;
+    obj["eq"] = std::move (eq);
+
+    JObj comp;
+    comp["enabled"]     = strip.compEnabled.load();
+    comp["mode_picked"] = strip.compModePicked.load();
+    comp["mode"]        = strip.compMode.load();
+    comp["key_source"]  = strip.compKeySource.load();
+    comp["key_listen"]  = strip.compKeyListen.load();
+    putCompParams (comp, strip.comp, CompStage::Strip);
+    obj["comp"] = std::move (comp);
+}
+
 JObj trackToObject (const Track& t, const juce::File& sessionDir)
 {
     JObj obj;
@@ -1172,9 +1278,6 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     obj["pan"]          = t.strip.pan.load();
     obj["mute"]         = t.strip.mute.load();
     obj["solo"]         = t.strip.solo.load();
-    obj["phase_invert"] = t.strip.phaseInvert.load();
-    if (t.strip.insertBypassed.load())
-        obj["insert_bypassed"] = true;
     obj["fader_group"]    = t.strip.faderGroupId.load();
     obj["input_monitor"]  = t.inputMonitor.load();
     obj["print_effects"]  = t.printEffects.load();
@@ -1227,79 +1330,22 @@ JObj trackToObject (const Track& t, const juce::File& sessionDir)
     obj["aux_send_db"]        = std::move (auxLevels);
     obj["aux_send_pre_fader"] = std::move (auxPrePost);
 
-    JObj gate;
-    gate["enabled"]      = t.strip.gateEnabled.load (std::memory_order_acquire);
-    gate["threshold_db"] = t.strip.gateThresholdDb.load (std::memory_order_relaxed);
-    gate["attack_ms"]    = t.strip.gateAttackMs.load (std::memory_order_relaxed);
-    gate["release_ms"]   = t.strip.gateReleaseMs.load (std::memory_order_relaxed);
-    obj["gate"] = std::move (gate);
-
-    const bool eqDigital = t.strip.eqDigitalMode.load (std::memory_order_acquire);
-    const bool eqBlack = t.strip.eqBlackMode.load (std::memory_order_relaxed);
-    // A filter's format-7 dial goes out while its frequency has not moved,
-    // with the voicing it plays in: one a voicing switch suspended plays again
-    // when the reopened session switches back (LegacyEqDial).
-    auto writeFilterFreq = [] (JObj& o, const LegacyEqDial& dial, const std::atomic<float>& freq)
+    // The track's own keys hold the settings it is mixed with, and the ones it
+    // records with, if it has both, go beside them, whichever are on the strip:
+    // arming a track is not an edit of the session.
+    std::optional<ChannelStripParams> aside;
+    if (t.settingsAside)
+        t.settingsAside->putOn (aside.emplace());
+    const bool mixingAside = aside && t.recordingSettingsOnStrip;
+    putStripSettings (obj, mixingAside ? *aside : t.strip,
+                      mixingAside ? t.settingsAside->id : t.stripSettingsId);
+    if (aside)
     {
-        float hz = 0.0f;
-        bool dialBlack = false;
-        const float kept = dial.kept (freq, hz, dialBlack);
-        o["freq"] = hz;
-        if (kept > 0.0f)
-        {
-            o[kFreqDialKey] = kept;
-            o[kFreqDialTypeKey] = dialBlack ? "black" : "brown";
-        }
-    };
-
-    JObj hpf;
-    hpf["enabled"] = t.strip.hpfEnabled.load();
-    writeFilterFreq (hpf, t.strip.hpfDial, t.strip.hpfFreq);
-    obj["hpf"] = std::move (hpf);
-
-    JObj lpf;
-    lpf["enabled"] = t.strip.lpfEnabled.load();
-    writeFilterFreq (lpf, t.strip.lpfDial, t.strip.lpfFreq);
-    obj["lpf"] = std::move (lpf);
-
-    JObj eq;
-    eq["enabled"] = t.strip.eqEnabled.load();
-    eq["type"]    = eqBlack ? "black" : "brown";
-    if (eqDigital) eq["digital"] = true;
-    auto bandObj = [] (float gain, float freq, float q = -1.0f)
-    {
-        JObj b;
-        b["gain"] = gain;
-        b["freq"] = freq;
-        if (q >= 0.0f) b["q"] = q;
-        return b;
-    };
-    eq["lf"] = bandObj (t.strip.lfGainDb.load(), t.strip.lfFreq.load());
-    if (t.strip.eqLfBell.load()) eq["lf"]["bell"] = true;
-    eq["lm"] = bandObj (t.strip.lmGainDb.load(), t.strip.lmFreq.load(), t.strip.lmQ.load());
-    eq["hm"] = bandObj (t.strip.hmGainDb.load(), t.strip.hmFreq.load(), t.strip.hmQ.load());
-    eq["hf"] = bandObj (t.strip.hfGainDb.load(), t.strip.hfFreq.load());
-    if (t.strip.eqHfBell.load()) eq["hf"]["bell"] = true;
-    auto controls = JObj::object();
-    const auto digitalValues = t.strip.digitalEq.snapshot();
-    for (std::size_t i = 0; i < digitalValues.size(); ++i)
-        if (std::isfinite (digitalValues[i]))
-            controls[std::to_string (i)] = digitalValues[i];
-    if (! controls.empty())
-        eq["digital_controls"] = std::move (controls);
-    const auto& presets = t.strip.digitalEq.presets;
-    if (std::any_of (presets.begin(), presets.end(), [] (int i) { return i >= 0; }))
-        eq["digital_presets"] = presets;
-    obj["eq"] = std::move (eq);
-
-    JObj comp;
-    comp["enabled"]     = t.strip.compEnabled.load();
-    comp["mode_picked"] = t.strip.compModePicked.load();
-    comp["mode"]        = t.strip.compMode.load();
-    comp["key_source"]  = t.strip.compKeySource.load();
-    comp["key_listen"]  = t.strip.compKeyListen.load();
-    putCompParams (comp, t.strip.comp, CompStage::Strip);
-    obj["comp"] = std::move (comp);
+        JObj recording;
+        putStripSettings (recording, mixingAside ? t.strip : *aside,
+                          mixingAside ? t.stripSettingsId : t.settingsAside->id);
+        obj["recording_settings"] = std::move (recording);
+    }
 
     // External hardware-insert state. The routing snapshot is read via
     // AtomicSnapshot::current() (message-thread side), the scalar knobs
@@ -1701,6 +1747,151 @@ nlohmann::json slotWithDefaults (const nlohmann::json& defaults,
     return merged;
 }
 
+// Reads what putStripSettings wrote and returns the set's id. A key the object
+// leaves out keeps the strip's value, so give it a merged slot (slotWithDefaults)
+// or a new strip.
+StripSettingsId restoreStripSettings (ChannelStripParams& strip, const nlohmann::json& v)
+{
+    strip.phaseInvert.store (json::getBool (v, "phase_invert", false), std::memory_order_relaxed);
+    strip.insertBypassed.store (json::getBool (v, "insert_bypassed", false), std::memory_order_relaxed);
+
+    {
+        const auto& gate = json::child (v, "gate");
+        storeFiniteClampedFloat (strip.gateThresholdDb, gate, "threshold_db",
+                                 StripGate::kDefaultThresholdDb, StripGate::kMinThresholdDb, StripGate::kMaxThresholdDb);
+        storeFiniteClampedFloat (strip.gateAttackMs, gate, "attack_ms",
+                                 StripGate::kDefaultAttackMs, StripGate::kMinAttackMs, StripGate::kMaxAttackMs);
+        storeFiniteClampedFloat (strip.gateReleaseMs, gate, "release_ms",
+                                 StripGate::kDefaultReleaseMs, StripGate::kMinReleaseMs, StripGate::kMaxReleaseMs);
+        strip.gateEnabled.store (json::getBool (gate, "enabled", false), std::memory_order_release);
+    }
+
+    {
+        const auto& hpf = json::child (v, "hpf");
+        if (json::has (hpf, "enabled")) strip.hpfEnabled.store (json::getBool (hpf, "enabled", false));
+        if (json::has (hpf, "freq"))
+            storeFiniteClampedFloat (strip.hpfFreq, hpf["freq"],
+                                     ChannelStripParams::kHpfOffHz,
+                                     ChannelStripParams::kHpfMinHz,
+                                     ChannelStripParams::kHpfHeldMaxHz);
+    }
+
+    {
+        const auto& lpf = json::child (v, "lpf");
+        if (json::has (lpf, "enabled")) strip.lpfEnabled.store (json::getBool (lpf, "enabled", false));
+        if (json::has (lpf, "freq"))
+            storeFiniteClampedFloat (strip.lpfFreq, lpf["freq"],
+                                     ChannelStripParams::kLpfOffHz,
+                                     ChannelStripParams::kLpfMinHz,
+                                     ChannelStripParams::kLpfMaxHz);
+    }
+
+    const auto& eq = json::child (v, "eq");
+    {
+        if (auto type = json::getString (eq, "type"); ! type.empty())
+            strip.eqBlackMode.store (type == "black", std::memory_order_relaxed);
+
+        auto restoreBand = [&eq] (const char* key, std::atomic<float>* gain,
+                                   std::atomic<float>* freq, std::atomic<float>* q,
+                                   float freqDefault, float freqMin, float freqMax)
+        {
+            const auto& b = json::child (eq, key);
+            if (gain && json::has (b, "gain"))
+                storeFiniteClampedFloat (*gain, b["gain"], 0.0f,
+                                         ChannelStripParams::kBandGainMin,
+                                         ChannelStripParams::kBandGainMax);
+            if (freq && json::has (b, "freq"))
+                storeFiniteClampedFloat (*freq, b["freq"], freqDefault, freqMin, freqMax);
+            if (q && json::has (b, "q"))
+                storeFiniteClampedFloat (*q, b["q"], 0.7f,
+                                         ChannelStripParams::kBandQMin,
+                                         ChannelStripParams::kBandQMax);
+        };
+        restoreBand ("lf", &strip.lfGainDb, &strip.lfFreq, nullptr, ChannelStripParams::kLfFreqDefault,
+                     ChannelStripParams::kLfFreqMin, ChannelStripParams::kLfFreqMax);
+        restoreBand ("lm", &strip.lmGainDb, &strip.lmFreq, &strip.lmQ, ChannelStripParams::kLmFreqDefault,
+                     ChannelStripParams::kLmFreqMin, ChannelStripParams::kLmFreqMax);
+        restoreBand ("hm", &strip.hmGainDb, &strip.hmFreq, &strip.hmQ, ChannelStripParams::kHmFreqDefault,
+                     ChannelStripParams::kHmFreqMin, ChannelStripParams::kHmFreqMax);
+        restoreBand ("hf", &strip.hfGainDb, &strip.hfFreq, nullptr, ChannelStripParams::kHfFreqDefault,
+                     ChannelStripParams::kHfFreqMin, ChannelStripParams::kHfFreqMax);
+        strip.eqLfBell.store (json::getBool (json::child (eq, "lf"), "bell", false), std::memory_order_relaxed);
+        strip.eqHfBell.store (json::getBool (json::child (eq, "hf"), "bell", false), std::memory_order_relaxed);
+    }
+
+    {
+        auto& digital = strip.digitalEq;
+        digital.reset();
+        const auto& controls = json::child (eq, "digital_controls");
+        for (auto it = controls.begin(); it != controls.end(); ++it)
+        {
+            const auto& key = it.key();
+            const auto* end = key.data() + key.size();
+            std::size_t slot = 0;
+            const auto parsed = std::from_chars (key.data(), end, slot);
+            if (parsed.ec != std::errc {} || parsed.ptr != end || slot >= digital.values.size())
+                continue;
+            const float value = json::finiteFloat (it.value(), ChannelDigitalEqState::kDefault);
+            if (std::isfinite (value))
+                digital.values[slot].store (value, std::memory_order_relaxed);
+        }
+        const auto& presets = json::array (eq, "digital_presets");
+        for (std::size_t i = 0; i < std::min (presets.size(), digital.presets.size()); ++i)
+            digital.presets[i] = static_cast<int> (std::clamp (json::finiteFloat (presets[i], -1.0f), -1.0f, 16383.0f));
+    }
+
+    {
+        // After the frequencies and the voicing, which a dial pairs with. A
+        // dial plays in the voicing its "freq_dial_type" names, the track's
+        // own when it names none. Only a dial the migrator kept for the
+        // frequency just loaded plays; any other, and an absent one, leaves
+        // the filter on its Hz, as does every filter the previous session held
+        // a dial for.
+        using EqFreq = ChannelStripParams::EqFreq;
+        struct Filter { EqFreq freq; LegacyEqDial& dial; const nlohmann::json& saved; };
+        const Filter filters[] {
+            { EqFreq::Hpf, strip.hpfDial, json::child (v, "hpf") },
+            { EqFreq::Lpf, strip.lpfDial, json::child (v, "lpf") },
+        };
+        const std::string trackType = strip.eqBlackMode.load() ? "black" : "brown";
+        for (const auto& f : filters)
+        {
+            const float dial = json::getFiniteFloat (f.saved, kFreqDialKey,
+                                                     std::numeric_limits<float>::quiet_NaN());
+            const auto type = json::getString (f.saved, kFreqDialTypeKey, trackType);
+            const bool black = type == "black";
+            const float hz = strip.eqFreq (f.freq).load();
+            if ((black || type == "brown") && keptV7DialMatches (f.freq, dial, black, hz))
+                f.dial.set (dial, hz, black);
+            else
+                f.dial.clear();
+        }
+    }
+
+    strip.eqDigitalMode.store (json::getBool (eq, "digital", false), std::memory_order_release);
+    if (json::has (eq, "enabled"))
+        strip.eqEnabled.store (json::getBool (eq, "enabled", false), std::memory_order_release);
+
+    {
+        const auto& comp = json::child (v, "comp");
+        auto loadB = [&] (const char* key, std::atomic<bool>& dst)
+        {
+            if (json::has (comp, key)) dst.store (json::getBool (comp, key, false));
+        };
+        loadB ("enabled",     strip.compEnabled);
+        loadB ("mode_picked", strip.compModePicked);
+        strip.compMode.store (comp::stripModeOrClamped (json::getInt (comp, "mode", 0)));
+        loadCompParams (strip.comp, CompStage::Strip, comp);
+        // Sessions before the external key have neither: the compressor keys
+        // itself. Session::repairKeySources settles the sources once every
+        // track is in.
+        strip.compKeySource.store (loadKeySource (comp));
+        strip.compKeyListen.store (json::getBool (comp, "key_listen", false));
+    }
+
+    return parseId (v, "strip_settings_id");
+}
+
 void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
                    double defaultRecordBpm,
                    const juce::File& sessionDir,
@@ -1761,8 +1952,6 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     setFloat (t.strip.pan, "pan", 0.0f, -1.0f, 1.0f);
     setBool  (t.strip.mute,         "mute");
     setBool  (t.strip.solo,         "solo");
-    setBool  (t.strip.phaseInvert,  "phase_invert");
-    t.strip.insertBypassed.store (json::getBool (v, "insert_bypassed", false));
     setInt   (t.strip.faderGroupId, "fader_group");
     setBool  (t.inputMonitor,       "input_monitor");
     setBool  (t.printEffects,       "print_effects");
@@ -1889,138 +2078,16 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
                                                        std::memory_order_relaxed);
     }
 
+    t.stripSettingsId = restoreStripSettings (t.strip, v);
+    t.settingsAside.reset();
+    t.recordingSettingsOnStrip = false;
+    t.takesAroundStrip = false;
+    if (const auto& recording = json::child (v, "recording_settings"); ! recording.empty())
     {
-        const auto& gate = json::child (v, "gate");
-        storeFiniteClampedFloat (t.strip.gateThresholdDb, gate, "threshold_db",
-                                 StripGate::kDefaultThresholdDb, StripGate::kMinThresholdDb, StripGate::kMaxThresholdDb);
-        storeFiniteClampedFloat (t.strip.gateAttackMs, gate, "attack_ms",
-                                 StripGate::kDefaultAttackMs, StripGate::kMinAttackMs, StripGate::kMaxAttackMs);
-        storeFiniteClampedFloat (t.strip.gateReleaseMs, gate, "release_ms",
-                                 StripGate::kDefaultReleaseMs, StripGate::kMinReleaseMs, StripGate::kMaxReleaseMs);
-        t.strip.gateEnabled.store (json::getBool (gate, "enabled", false), std::memory_order_release);
-    }
-
-    {
-        const auto& hpf = json::child (v, "hpf");
-        if (json::has (hpf, "enabled")) t.strip.hpfEnabled.store (json::getBool (hpf, "enabled", false));
-        if (json::has (hpf, "freq"))
-            storeFiniteClampedFloat (t.strip.hpfFreq, hpf["freq"],
-                                     ChannelStripParams::kHpfOffHz,
-                                     ChannelStripParams::kHpfMinHz,
-                                     ChannelStripParams::kHpfHeldMaxHz);
-    }
-
-    {
-        const auto& lpf = json::child (v, "lpf");
-        if (json::has (lpf, "enabled")) t.strip.lpfEnabled.store (json::getBool (lpf, "enabled", false));
-        if (json::has (lpf, "freq"))
-            storeFiniteClampedFloat (t.strip.lpfFreq, lpf["freq"],
-                                     ChannelStripParams::kLpfOffHz,
-                                     ChannelStripParams::kLpfMinHz,
-                                     ChannelStripParams::kLpfMaxHz);
-    }
-
-    const auto& eq = json::child (v, "eq");
-    {
-        if (auto type = json::getString (eq, "type"); ! type.empty())
-            t.strip.eqBlackMode.store (type == "black", std::memory_order_relaxed);
-
-        auto restoreBand = [&eq] (const char* key, std::atomic<float>* gain,
-                                   std::atomic<float>* freq, std::atomic<float>* q,
-                                   float freqDefault, float freqMin, float freqMax)
-        {
-            const auto& b = json::child (eq, key);
-            if (gain && json::has (b, "gain"))
-                storeFiniteClampedFloat (*gain, b["gain"], 0.0f,
-                                         ChannelStripParams::kBandGainMin,
-                                         ChannelStripParams::kBandGainMax);
-            if (freq && json::has (b, "freq"))
-                storeFiniteClampedFloat (*freq, b["freq"], freqDefault, freqMin, freqMax);
-            if (q && json::has (b, "q"))
-                storeFiniteClampedFloat (*q, b["q"], 0.7f,
-                                         ChannelStripParams::kBandQMin,
-                                         ChannelStripParams::kBandQMax);
-        };
-        restoreBand ("lf", &t.strip.lfGainDb, &t.strip.lfFreq, nullptr, ChannelStripParams::kLfFreqDefault,
-                     ChannelStripParams::kLfFreqMin, ChannelStripParams::kLfFreqMax);
-        restoreBand ("lm", &t.strip.lmGainDb, &t.strip.lmFreq, &t.strip.lmQ, ChannelStripParams::kLmFreqDefault,
-                     ChannelStripParams::kLmFreqMin, ChannelStripParams::kLmFreqMax);
-        restoreBand ("hm", &t.strip.hmGainDb, &t.strip.hmFreq, &t.strip.hmQ, ChannelStripParams::kHmFreqDefault,
-                     ChannelStripParams::kHmFreqMin, ChannelStripParams::kHmFreqMax);
-        restoreBand ("hf", &t.strip.hfGainDb, &t.strip.hfFreq, nullptr, ChannelStripParams::kHfFreqDefault,
-                     ChannelStripParams::kHfFreqMin, ChannelStripParams::kHfFreqMax);
-        t.strip.eqLfBell.store (json::getBool (json::child (eq, "lf"), "bell", false), std::memory_order_relaxed);
-        t.strip.eqHfBell.store (json::getBool (json::child (eq, "hf"), "bell", false), std::memory_order_relaxed);
-    }
-
-    {
-        auto& digital = t.strip.digitalEq;
-        digital.reset();
-        const auto& controls = json::child (eq, "digital_controls");
-        for (auto it = controls.begin(); it != controls.end(); ++it)
-        {
-            const auto& key = it.key();
-            const auto* end = key.data() + key.size();
-            std::size_t slot = 0;
-            const auto parsed = std::from_chars (key.data(), end, slot);
-            if (parsed.ec != std::errc {} || parsed.ptr != end || slot >= digital.values.size())
-                continue;
-            const float value = json::finiteFloat (it.value(), ChannelDigitalEqState::kDefault);
-            if (std::isfinite (value))
-                digital.values[slot].store (value, std::memory_order_relaxed);
-        }
-        const auto& presets = json::array (eq, "digital_presets");
-        for (std::size_t i = 0; i < std::min (presets.size(), digital.presets.size()); ++i)
-            digital.presets[i] = static_cast<int> (std::clamp (json::finiteFloat (presets[i], -1.0f), -1.0f, 16383.0f));
-    }
-
-    {
-        // After the frequencies and the voicing, which a dial pairs with. A
-        // dial plays in the voicing its "freq_dial_type" names, the track's
-        // own when it names none. Only a dial the migrator kept for the
-        // frequency just loaded plays; any other, and an absent one, leaves
-        // the filter on its Hz, as does every filter the previous session held
-        // a dial for.
-        using EqFreq = ChannelStripParams::EqFreq;
-        struct Filter { EqFreq freq; LegacyEqDial& dial; const nlohmann::json& saved; };
-        const Filter filters[] {
-            { EqFreq::Hpf, t.strip.hpfDial, json::child (v, "hpf") },
-            { EqFreq::Lpf, t.strip.lpfDial, json::child (v, "lpf") },
-        };
-        const std::string trackType = t.strip.eqBlackMode.load() ? "black" : "brown";
-        for (const auto& f : filters)
-        {
-            const float dial = json::getFiniteFloat (f.saved, kFreqDialKey,
-                                                     std::numeric_limits<float>::quiet_NaN());
-            const auto type = json::getString (f.saved, kFreqDialTypeKey, trackType);
-            const bool black = type == "black";
-            const float hz = t.strip.eqFreq (f.freq).load();
-            if ((black || type == "brown") && keptV7DialMatches (f.freq, dial, black, hz))
-                f.dial.set (dial, hz, black);
-            else
-                f.dial.clear();
-        }
-    }
-
-    t.strip.eqDigitalMode.store (json::getBool (eq, "digital", false), std::memory_order_release);
-    if (json::has (eq, "enabled"))
-        t.strip.eqEnabled.store (json::getBool (eq, "enabled", false), std::memory_order_release);
-
-    {
-        const auto& comp = json::child (v, "comp");
-        auto loadB = [&] (const char* key, std::atomic<bool>& dst)
-        {
-            if (json::has (comp, key)) dst.store (json::getBool (comp, key, false));
-        };
-        loadB ("enabled",     t.strip.compEnabled);
-        loadB ("mode_picked", t.strip.compModePicked);
-        t.strip.compMode.store (comp::stripModeOrClamped (json::getInt (comp, "mode", 0)));
-        loadCompParams (t.strip.comp, CompStage::Strip, comp);
-        // Sessions before the external key have neither: the compressor keys
-        // itself. Session::repairKeySources settles the sources once every
-        // track is in.
-        t.strip.compKeySource.store (loadKeySource (comp));
-        t.strip.compKeyListen.store (json::getBool (comp, "key_listen", false));
+        ChannelStripParams held;
+        const auto id = restoreStripSettings (held, recording);
+        t.settingsAside.emplace (held);
+        t.settingsAside->id = id;
     }
 
     // Enabled is stored unconditionally: load() reuses the live Session,
@@ -2128,7 +2195,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
             r.muted           = json::getBool (rv, "muted", false);
             r.locked          = json::getBool (rv, "locked", false);
             r.provenance      = parseTakeProvenance (rv);
-            r.takeId          = parseTakeId (rv, "take_id");
+            r.takeId          = parseId (rv, "take_id");
             if (const auto& reversed = json::child (rv, "reversed_from"); ! reversed.empty())
             {
                 // A reverse's source is not audio the region plays, so it is not
@@ -2139,7 +2206,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
                 from.file            = resolvePortablePath (json::getString (reversed, "file"), sessionDir, notPlayed);
                 from.sourceOffset    = std::max ((std::int64_t) 0, (std::int64_t) json::getInt64 (reversed, "source_offset", 0));
                 from.lengthInSamples = std::max ((std::int64_t) 0, (std::int64_t) json::getInt64 (reversed, "length", 0));
-                from.takeId          = parseTakeId (reversed, "take_id");
+                from.takeId          = parseId (reversed, "take_id");
                 r.reversedFrom = std::move (from);
             }
 
@@ -2154,7 +2221,7 @@ void restoreTrack (Track& t, int trackIndex, const nlohmann::json& v,
     {
         if (! tv.is_object()) continue;
         AudioTake take;
-        take.id              = parseTakeId (tv, "id");
+        take.id              = parseId (tv, "id");
         take.name            = json::getString (tv, "name");
         take.file            = resolvePortablePath (json::getString (tv, "file"),
                                                     sessionDir, missingFiles);
@@ -3573,6 +3640,7 @@ bool SessionSerializer::load (Session& s, const File& source, SessionLoadError* 
                                            json::getInt (v, "param_idx", 0));
                 if (json::has (v, "button_mode"))
                     b.buttonMode = (MidiButtonMode) jlimit (0, 1, json::getInt (v, "button_mode", 0));
+                if (! readControllerSource (v, b)) continue;
                 readVst3BindingParameters (v, b);
                 if (! b.isValid())
                     continue;
@@ -3657,7 +3725,12 @@ struct FolderTree
     std::vector<std::filesystem::path> folders, files;   // relative to the tree
 };
 
-enum class FolderLinks { Ignore, Dereference, Preserve };
+// What the walk does with a link. State follows one that stands for a folder
+// of the state tree, down to state/lv2/<slot>/<generation>, and lists those in
+// a generation as they are: they lead to the slot's own shared files or to a
+// sample library of the user's, which may be gone.
+enum class FolderLinks { Ignore, State, Preserve };
+constexpr int kGenerationDepth = 3;
 
 bool copyFailed (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& file,
                  const std::filesystem::path& folder)
@@ -3675,16 +3748,17 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
     const auto root = dusk::fs::nativeIOPath (oldTree);
     const auto newRoot = dusk::fs::nativeIOPath (newDir);
     std::error_code ec;
-    const bool dereferenceLinks = links == FolderLinks::Dereference;
-    const auto options = dereferenceLinks ? stdfs::directory_options::follow_directory_symlink
-                                          : stdfs::directory_options::none;
-    const auto rootStatus = dereferenceLinks ? stdfs::status (root, ec) : stdfs::symlink_status (root, ec);
+    const bool state = links == FolderLinks::State;
+    const auto options = state ? stdfs::directory_options::follow_directory_symlink
+                               : stdfs::directory_options::none;
+    const auto rootStatus = state ? stdfs::status (root, ec) : stdfs::symlink_status (root, ec);
     if (! stdfs::is_directory (rootStatus)) return true;
     for (stdfs::recursive_directory_iterator it (root, options, ec), end;
          ! ec && it != end; it.increment (ec))
     {
         std::error_code entryError;
-        const auto type = (dereferenceLinks ? it->status (entryError) : it->symlink_status (entryError)).type();
+        const bool follow = state && it.depth() < kGenerationDepth;
+        const auto type = (follow ? it->status (entryError) : it->symlink_status (entryError)).type();
         if (entryError) return copyFailed (res, it->path(), newDir / tree.name);
         if (type == stdfs::file_type::directory)
         {
@@ -3694,7 +3768,7 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
                 it.disable_recursion_pending();
                 continue;
             }
-            if (dereferenceLinks && it->is_symlink (entryError))
+            if (follow && it->is_symlink (entryError))
                 for (auto parent = it->path().parent_path(); ; parent = parent.parent_path())
                 {
                     if (stdfs::equivalent (it->path(), parent, sameError))
@@ -3704,8 +3778,11 @@ bool listFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
             tree.folders.push_back (it->path().lexically_relative (root));
         }
         else if (type == stdfs::file_type::regular
-                 || (links == FolderLinks::Preserve && type == stdfs::file_type::symlink))
+                 || (links != FolderLinks::Ignore && type == stdfs::file_type::symlink))
+        {
             tree.files.push_back (it->path().lexically_relative (root));
+            if (type == stdfs::file_type::symlink) it.disable_recursion_pending();
+        }
         else if (links == FolderLinks::Preserve)
             return copyFailed (res, it->path(), newDir / tree.name);
     }
@@ -3861,26 +3938,6 @@ bool copyFolderTree (SessionSerializer::ConsolidationResult& res, const std::fil
     return true;
 }
 
-bool stageStateTree (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
-                     const std::filesystem::path& stage, const FolderTree& tree)
-{
-    namespace stdfs = std::filesystem;
-    const auto oldTree = oldDir / tree.name;
-    const auto newTree = stage.parent_path() / tree.name;
-    const auto stageTree = stage / tree.name;
-    std::error_code ec;
-    if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree), ec))
-        return copyFailed (res, oldTree, newTree.parent_path());
-    for (const auto& folder : tree.folders)
-        if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree / folder), ec))
-            return copyFailed (res, oldTree / folder, (newTree / folder).parent_path());
-    for (const auto& file : tree.files)
-        if (! stdfs::copy_file (dusk::fs::nativeIOPath (oldTree / file),
-                               dusk::fs::nativeIOPath (stageTree / file), ec))
-            return copyFailed (res, oldTree / file, (newTree / file).parent_path());
-    return true;
-}
-
 std::filesystem::path relativeWithin (const std::filesystem::path& path, const std::filesystem::path& root)
 {
     if (root.empty()) return {};
@@ -4011,15 +4068,60 @@ std::optional<StateLink> relocatedStateLink (const std::filesystem::path& file, 
     return StateLink { ! materialize && link.is_absolute() ? link : resolved, materialize, directory };
 }
 
-bool prepareStateLink (const std::filesystem::path& staged, const StateLink& link, std::error_code& ec)
+bool makeStateLink (const std::filesystem::path& path, const StateLink& link, std::error_code& ec)
 {
     namespace stdfs = std::filesystem;
-    const auto temporary = dusk::fs::nativeIOPath (staged);
-    if (! stdfs::remove (temporary, ec)) return false;
-    if (link.materialize) return stdfs::copy_file (dusk::fs::nativeIOPath (link.value), temporary, ec);
-    if (link.directory) stdfs::create_directory_symlink (link.value, temporary, ec);
-    else stdfs::create_symlink (link.value, temporary, ec);
+    if (link.materialize) return stdfs::copy_file (dusk::fs::nativeIOPath (link.value), path, ec);
+    if (link.directory) stdfs::create_directory_symlink (link.value, path, ec);
+    else stdfs::create_symlink (link.value, path, ec);
     return ! ec;
+}
+
+bool prepareStateLink (const std::filesystem::path& staged, const StateLink& link, std::error_code& ec)
+{
+    const auto temporary = dusk::fs::nativeIOPath (staged);
+    return std::filesystem::remove (temporary, ec) && makeStateLink (temporary, link, ec);
+}
+
+bool isGone (const std::filesystem::path& path)
+{
+    std::error_code ec;
+    return std::filesystem::status (dusk::fs::nativeIOPath (path), ec).type()
+        == std::filesystem::file_type::not_found;
+}
+
+bool stageStateTree (SessionSerializer::ConsolidationResult& res, const std::filesystem::path& oldDir,
+                     const std::filesystem::path& stage, const FolderTree& tree)
+{
+    namespace stdfs = std::filesystem;
+    const auto oldTree = oldDir / tree.name;
+    const auto newTree = stage.parent_path() / tree.name;
+    const auto stageTree = stage / tree.name;
+    std::error_code ec;
+    if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree), ec))
+        return copyFailed (res, oldTree, newTree.parent_path());
+    for (const auto& folder : tree.folders)
+        if (! stdfs::create_directory (dusk::fs::nativeIOPath (stageTree / folder), ec))
+            return copyFailed (res, oldTree / folder, (newTree / folder).parent_path());
+    const auto realTree = stdfs::weakly_canonical (oldTree, ec);
+    if (ec) return copyFailed (res, oldTree, newTree.parent_path());
+    for (const auto& file : tree.files)
+    {
+        const auto input = dusk::fs::nativeIOPath (oldTree / file);
+        const auto output = dusk::fs::nativeIOPath (stageTree / file);
+        if (std::distance (file.begin(), file.end()) > kGenerationDepth
+            && stdfs::is_symlink (stdfs::symlink_status (input, ec)))
+        {
+            // A slot folder that is a link itself has its files elsewhere.
+            const auto slot = stdfs::weakly_canonical (oldTree / *file.begin() / *std::next (file.begin()), ec);
+            const auto link = relocatedStateLink (oldTree / file, stageTree / file, realTree, stageTree, slot);
+            // Where no link can be made, what it leads to goes in, unless that is gone.
+            if ((link && makeStateLink (output, *link, ec)) || isGone (input)) continue;
+        }
+        stdfs::copy (input, output, stdfs::copy_options::recursive, ec);
+        if (ec) return copyFailed (res, oldTree / file, (newTree / file).parent_path());
+    }
+    return true;
 }
 } // namespace
 
@@ -4080,8 +4182,13 @@ bool SessionSerializer::publishStateTree (ConsolidationResult& res)
         auto relative = newTree.filename() / file;
         const auto input = stageTree / file;
         const auto target = newDir / relative;
-        if (const auto link = links.find (file); link != links.end() && ! prepareStateLink (input, link->second, ec))
-            return copyFailed (res, input, target.parent_path());
+        if (const auto link = links.find (file); link != links.end())
+        {
+            // A file of the old session's that was gone already is still missing.
+            if (link->second.materialize && isGone (link->second.value)) continue;
+            if (! prepareStateLink (input, link->second, ec))
+                return copyFailed (res, input, target.parent_path());
+        }
         if (! areStateDirectories (newDir, relative.parent_path()))
             return copyFailed (res, input, target.parent_path());
         const auto identity = publishStateLeaf (input, target, ec);
@@ -4253,7 +4360,7 @@ SessionSerializer::consolidateInto (Session& s, const juce::File& newSessionDir,
         return res;
     }
     FolderTree stateTree { "state", {}, {} };
-    if (carriesState && ! listFolderTree (res, oldPath, newPath, stateTree, FolderLinks::Dereference))
+    if (carriesState && ! listFolderTree (res, oldPath, newPath, stateTree, FolderLinks::State))
     {
         res.ok = false;
         return res;

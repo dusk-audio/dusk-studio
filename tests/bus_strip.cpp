@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 using Catch::Matchers::WithinAbs;
@@ -120,6 +121,33 @@ TEST_CASE ("BusStrip: -6 dB fader halves the signal", "[BusStrip]")
 
     REQUIRE_THAT (peak (outL), WithinRel (amp * 0.5f, 0.02f));
     REQUIRE_THAT (peak (outR), WithinRel (amp * 0.5f, 0.02f));
+}
+
+TEST_CASE ("BusStrip: the first block after prepare plays at the bus's settings", "[BusStrip]")
+{
+    duskstudio::BusParams params;
+    params.liveFaderDb.store (-12.0f, std::memory_order_relaxed);
+    params.livePan.store (-0.5f, std::memory_order_relaxed);
+    duskstudio::BusStrip strip;
+    strip.bind (params);
+    // A second prepare, as a render makes, starts over.
+    for (int prepared = 0; prepared < 2; ++prepared)
+    {
+        CAPTURE (prepared);
+        strip.prepare (kSr, kBlock);
+        std::vector<float> L (kBlock, 0.25f), R (kBlock, 0.25f);
+        strip.processInPlace (L.data(), R.data(), kBlock);
+        const auto first = std::make_pair (L.front(), R.front());
+        for (int b = 0; b < 8; ++b)
+        {
+            std::fill (L.begin(), L.end(), 0.25f);
+            std::fill (R.begin(), R.end(), 0.25f);
+            strip.processInPlace (L.data(), R.data(), kBlock);
+        }
+        CHECK_THAT (first.first, WithinRel (L.back(), 1.0e-3f));
+        CHECK_THAT (first.second, WithinRel (R.back(), 1.0e-3f));
+        CHECK (L.back() < 0.1f);
+    }
 }
 
 TEST_CASE ("BusStrip: center pan is unity on both channels (equal-power law)",

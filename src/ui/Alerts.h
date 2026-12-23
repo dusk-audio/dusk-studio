@@ -10,9 +10,10 @@ namespace duskstudio
 class EmbeddedModal;
 
 // Where an info alert or a decision puts its panel. By default each uses its own
-// shared modal, which the next alert of its kind replaces, and app shortcuts reach the
-// window under it. A prompt deciding what happens to the session passes a modal of its
-// own and withholds the shortcuts.
+// shared modal, and app shortcuts reach the window under it. An info alert raised while
+// that modal is up waits until it is answered; a decision replaces the one before it. A
+// prompt deciding what happens to the session passes a modal of its own and withholds the
+// shortcuts.
 struct DuskModalPlacement
 {
     EmbeddedModal* modal = nullptr;
@@ -48,6 +49,9 @@ bool decision (std::string title, std::string message, std::vector<Action> actio
 bool textInput (std::string title, std::string prompt, std::string initial,
                 std::function<void (const std::string&)> onAccept);
 } // namespace alerts
+
+// Shows the alert that waited for one the harness took down without answering it.
+void showWaitingAlertForScenario();
 
 // The open confirm's title and message; empty while none is up.
 std::vector<std::string> confirmationTextForScenario();

@@ -26,6 +26,8 @@ std::function<void (int exitCode)>& guiSuiteExit();
 // The between-scenario window contract. Each is one line over GuiHost, but
 // that interface lives in src/ui, which engine code does not include - so the
 // calls the runner needs are declared here and defined beside the window.
+std::vector<int> guiMainWindowBounds (GuiHost&);
+void guiRememberLaunchWindow (GuiHost&);
 std::vector<std::string> guiLaunchStateDiff (GuiHost&);
 void guiResetForScenario (GuiHost&);
 std::vector<std::string> guiNativePanelsClosing (GuiHost&);
@@ -74,6 +76,11 @@ private:
     void finishCurrent (ScenarioResult result);
     void skipCurrent (std::string reason);
     void report (const Scenario&, const ScenarioResult&, long long elapsedMs);
+    // GUI mode. Starts the suite once the window has kept its place and size for
+    // kWindowStillPolls trips through the message loop, and records those as launch
+    // state. A window manager can trim the window as it adds the title bar, and after
+    // a busy launch that answer is still waiting to be read.
+    void awaitWindowStill (std::vector<int> bounds, int stillPolls, int pollsLeft);
     // GUI mode. Names whatever the window still carries, attributes it to
     // `attribution`, puts the window back and hops a message turn, then waits for
     // the native panels to finish closing and the shown ones to draw what the
@@ -114,6 +121,9 @@ private:
     std::unique_ptr<ScenarioContext> context;
     long long scenarioStartMs = 0;
 
+    static constexpr int kWindowPollMs = 100;
+    static constexpr int kWindowStillPolls = 10;
+    static constexpr int kWindowPolls = 100;
     static constexpr int kPanelCloseMs = 3000;
     static constexpr int kPanelClosePollMs = 10;
     static constexpr int kPanelDrawMs = 3000;

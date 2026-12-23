@@ -70,6 +70,9 @@ void appendPanelTextCommit (GuiHost& host, ScenarioContext& ctx, std::vector<Ste
 void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx);
 std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext& ctx);
 bool fullConsoleDrawn (GuiHost& host);
+// Whether nothing covers that panel's or DAF editor's window, as far as the display
+// server can say: native Wayland and macOS give no answer.
+bool topmostOrUnknown (GuiHost& host, const std::string& panel);
 
 // A failed open is a legitimate outcome for a fixture that ships no editor, and
 // it leaves the alert that says so on screen. Take it down so the next step sees
@@ -144,6 +147,25 @@ StripHandle* readyStrip (GuiHost& host, ScenarioContext& ctx);
 // written there as `capture`, for a reviewer to look at.
 void expectNamesReadable (GuiHost& host, ScenarioContext& ctx, const std::string& panel,
                           int characters, const std::string& capture);
+
+// Only an X11 window can be read back.
+constexpr const char* kNoReadBack = "reads the window back through the X server";
+bool panelReadable (GuiHost& host);
+
+// A window GuiHost::capturePanel wrote out, as the display showed it.
+struct Capture
+{
+    int width = 0, height = 0;
+    std::vector<unsigned char> rgb;
+
+    const unsigned char* pixel (int x, int y) const;
+    // The mean brightness inside a rectangle, 0 to 255; -1 when none of it is in the window.
+    double meanLuma (int x, int y, int w, int h) const;
+};
+std::optional<Capture> readCapture (const std::filesystem::path& ppm);
+
+// With DUSKSTUDIO_SCENARIO_CAPTURE_DIR set a capture is also kept there, for a reviewer.
+void keepCapture (const std::filesystem::path& ppm);
 
 enum class Format { Clap, Lv2, Vst3 };
 
@@ -221,6 +243,8 @@ void pushRealPointerAlignment (GuiHost& host, ScenarioContext& ctx, std::vector<
                                std::function<std::vector<int>()> aim, int boundMs);
 
 // One real input, then a wait of up to boundMs for `done`. `where` is empty for a key.
+// "type" waits for a panel's text field to take characters first, and a "dclick" that
+// did not take is sent once more.
 void pushRealInput (ScenarioContext& ctx, std::vector<Step>& steps, const std::string& kind,
                     std::function<std::vector<int>()> where, const std::string& what,
                     std::function<bool()> done, int boundMs);

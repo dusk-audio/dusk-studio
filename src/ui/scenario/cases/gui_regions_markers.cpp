@@ -290,14 +290,15 @@ std::optional<ScenarioResult> runMiniTimelineMarkers (GuiHost& host, ScenarioCon
         session.getMarkers()[0].colour = decltype (session.getMarkers()[0].colour) (0xff308090);
         host.captureMiniMarkers (true);
     } });
-    steps->push_back ({ 200, [&host, &ctx]
+    steps->push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.clickMiniMarker (0), "moved marker label did not accept native input"); },
+    [&host]
     {
         const auto rows = host.miniMarkerPaint();
-        ctx.expect (rows.size() == 3 && rows[0].name == "Moved##日本語", "direct marker edit did not refresh the native view");
-        ctx.expect (host.clickMiniMarker (0), "moved marker label did not accept native input");
-    } });
-    steps->push_back ({ 200, [&ctx, &session, &transport]
-    { ctx.expect (transport.getPlayhead() == session.getMarkers()[0].timelineSamples, "moved marker hit geometry was stale"); } });
+        return rows.size() == 3 && rows[0].name == "Moved##日本語" && rows[0].labelWidth > 0;
+    }, "direct marker edit did not refresh the native view" });
+    steps->push_back ({ 0, [] {}, [&session, &transport]
+    { return transport.getPlayhead() == session.getMarkers()[0].timelineSamples; }, "moved marker hit geometry was stale" });
     steps->push_back ({ 200, [&host]
     { host.raiseAlert ("Marker navigation", "Return to the mini timeline after closing this message."); } });
     steps->push_back ({ 200, [&host, &ctx]
@@ -548,6 +549,107 @@ const ScenarioRegistrar tapeRuler { Scenario {
     "gui.tape_ruler", { "gui", "tape" }, Needs::Engine | Needs::Gui,
     {}, {}, 15000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runTapeRuler (host, ctx); }
+} };
+
+// The ruler's tempo items ask for a BPM: a starting tempo on bar 1, a change on an empty
+// spot, a new tempo on a change that is there. Text that is not a number and an untouched
+// OK change nothing, a number outside the range is held to it, and each edit is one undo
+// step.
+std::optional<ScenarioResult> runTapeTempoPrompts (GuiHost& host, ScenarioContext& ctx)
+{
+    AudioRegion region;
+    if (auto early = seedTapeRegion (host, ctx, region)) return early;
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    ctx.keep (session.tempoBpm);
+    ctx.cleanup ([&engine, points = session.tempoMap.points()] { engine.setTempoPoints (points); });
+    session.tempoBpm.store (120.0f);
+    engine.setTempoPoints ({});
+    engine.getUndoManager().clearUndoHistory();
+
+    static constexpr float kBarOne = 0.01f, kChange = 0.5f;
+    const auto change = host.tapeRulerSample (kChange);
+    if (change <= 0) return ScenarioResult::fail ("tape ruler geometry unavailable");
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto pick = [&host, &ctx, steps] (float at, const std::string& item)
+    {
+        steps->push_back ({ 200, [&host, &ctx, at]
+        {
+            ctx.expect (host.tapeRulerPointer (at, true, 4) && host.tapeRulerPointer (at, false, 4),
+                        "the ruler did not take a right-click");
+        } });
+        steps->push_back ({ 200, [&host, &ctx, item]
+        { ctx.expect (host.clickContextMenuItem (item), "the ruler's menu has no " + item); } });
+    };
+    const auto answer = [&host, &ctx, steps] (const std::string& text)
+    {
+        steps->push_back ({ 300, [&host, &ctx, text]
+        {
+            if (! ctx.expect (host.focusModalTextInput(), "no tempo prompt opened for '" + text + "'")) return;
+            if (! text.empty())
+                ctx.expect (host.pressPeerKey ("command + A"), "the tempo prompt did not accept Select All");
+            for (const char character : text)
+                ctx.expect (host.pressPeerKey (std::string (1, character), character), "the tempo prompt rejected a character");
+            ctx.expect (host.pressPeerKey ("return"), "the tempo prompt did not accept Return");
+        } });
+    };
+    const auto check = [&host, &ctx, &session] (const std::vector<TempoPoint>& expected, const std::string& after)
+    {
+        ctx.expect (host.modalStackEmpty(), after + " left the prompt open");
+        std::string held;
+        const auto& points = session.tempoMap.points();
+        for (const auto& point : points)
+            held += " " + std::to_string (point.timelineSamples) + "@" + std::to_string (point.bpm);
+        ctx.expect (std::equal (points.begin(), points.end(), expected.begin(), expected.end(),
+                                [] (const TempoPoint& a, const TempoPoint& b)
+                                { return a.timelineSamples == b.timelineSamples && std::abs (a.bpm - b.bpm) < 1.0e-3f; }),
+                    after + " left the tempo map at" + (held.empty() ? std::string (" nothing") : held));
+    };
+    const auto expectTempo = [steps, check] (std::vector<TempoPoint> expected, const std::string& after)
+    { steps->push_back ({ 300, [check, expected, after] { check (expected, after); } }); };
+
+    pick (kBarOne, "Set starting tempo...");
+    answer ("96.5");
+    expectTempo ({ { 0, 96.5f } }, "a starting tempo");
+    pick (kBarOne, "Set tempo...");
+    answer ("");
+    expectTempo ({ { 0, 96.5f } }, "an untouched OK");
+    pick (kChange, "Set tempo here...");
+    answer ("fast");
+    expectTempo ({ { 0, 96.5f } }, "a word for a tempo");
+    pick (kChange, "Set tempo here...");
+    answer ("142");
+    expectTempo ({ { 0, 96.5f }, { change, 142.0f } }, "a tempo change");
+    pick (kChange, "Set tempo...");
+    answer ("999");
+    expectTempo ({ { 0, 96.5f }, { change, 300.0f } }, "a tempo past the range");
+    steps->push_back ({ 600, [&host, &ctx]
+    {
+        for (int click = 0; click < 2; ++click)
+            ctx.expect (host.tapeRulerPointer (kChange, true) && host.tapeRulerPointer (kChange, false),
+                        "the tempo change did not take a click");
+    } });
+    answer ("88");
+    expectTempo ({ { 0, 96.5f }, { change, 88.0f } }, "a double-clicked change");
+    steps->push_back ({ 200, [&engine, check, change]
+    {
+        auto& undo = engine.getUndoManager();
+        undo.undo();
+        check ({ { 0, 96.5f }, { change, 300.0f } }, "one undo");
+        undo.undo();
+        undo.undo();
+        check ({ { 0, 96.5f } }, "three undos");
+        undo.undo();
+        check ({}, "four undos");
+    } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar tapeTempoPrompts { Scenario {
+    "gui.tape_tempo_prompts", { "gui", "tape" }, Needs::Engine | Needs::Gui,
+    {}, {}, 20000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runTapeTempoPrompts (host, ctx); }
 } };
 
 std::optional<ScenarioResult> runTimelineDrawer (GuiHost& host, ScenarioContext& ctx)
@@ -916,9 +1018,9 @@ const ScenarioRegistrar regionMenuLockedRefuses { Scenario {
 } };
 
 // Alt+T and Alt+Shift+T step the selected MIDI region round its take ring, key
-// after key, undo and redo drop the selection they step, and the Takes submenu
-// brings a chosen take live. An audio region has neither: the keys leave it
-// alone and its menu has no Takes.
+// after key, undo and redo drop the selection they step, and the region's menu
+// brings a chosen take live and labels the region. An audio region has no takes to
+// step: the keys leave it alone and its menu has no Takes.
 std::optional<ScenarioResult> runRegionTakeControls (GuiHost& host, ScenarioContext& ctx)
 {
     AudioRegion live;
@@ -997,6 +1099,24 @@ std::optional<ScenarioResult> runRegionTakeControls (GuiHost& host, ScenarioCont
     { ctx.expect (host.clickContextMenuItem ("Take 2"), "the Takes submenu has no Take 2"); } });
     steps->push_back ({ 200, [&ctx, livePitch, secondTake]
     { ctx.expect (*secondTake >= 0 && livePitch() == *secondTake, "Take 2 in the Takes submenu did not bring that take live"); } });
+
+    steps->push_back ({ 700, [&host, &ctx]
+    { ctx.expect (host.clickMidiRegion (1, 0, true), "the MIDI region did not take a right-click"); } });
+    steps->push_back ({ 200, [&host, &ctx]
+    { ctx.expect (host.clickContextMenuItem ("Add label..."), "the MIDI region menu has no Add label item"); } });
+    steps->push_back ({ 300, [&host, &ctx]
+    {
+        if (! ctx.expect (host.focusModalTextInput(), "Add label did not open a text input")) return;
+        for (const char character : std::string ("riff"))
+            ctx.expect (host.pressPeerKey (std::string (1, character), character), "the label input rejected a character");
+        ctx.expect (host.pressPeerKey ("return"), "the label input did not accept Return");
+    } });
+    steps->push_back ({ 300, [&ctx, &midiTrack]
+    {
+        const auto& regions = midiTrack.midiRegions.current();
+        ctx.expect (regions.size() == 1 && regions.front().label.toStdString() == "riff",
+                    "the label prompt did not name the MIDI region");
+    } });
 
     steps->push_back ({ 700, [&host, &ctx]
     { ctx.expect (host.clickAudioRegion (0, 0), "could not select the audio region with a timeline click"); } });
@@ -1119,6 +1239,63 @@ const ScenarioRegistrar markerGestures { Scenario {
     "gui.marker_key_prompt_and_pill", { "gui", "keyboard", "marker" }, Needs::Engine | Needs::Gui,
     {}, {}, 15000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runMarkerGestures (host, ctx); }
+} };
+
+// A marker renamed from its right-click menu with real pointer and keyboard input. The
+// prompt has to take the keyboard over from the menu that opened it, which the suite's
+// own input, sent straight into the widget, never asks of it. Runs only with a driver
+// sending the input, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or "wayland".
+std::optional<ScenarioResult> runMarkerRealRename (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr)
+        return ScenarioResult::skip ("requires a driver sending real pointer input");
+    if (std::abs (host.uiScale() - 1.0) > 1.0e-6) return ScenarioResult::skip ("the driver clicks at a UI scale of 1");
+    AudioRegion unused;
+    if (auto early = seedTapeRegion (host, ctx, unused)) return early;
+    const auto size = host.mainWindowSize();
+    if (size.size() < 4) return ScenarioResult::fail ("the window size is unavailable");
+    ctx.cleanup ([&host, size]
+    {
+        drainModals (host);
+        if (host.fullScreen()) host.pressKey ("F11");
+        host.resizeMainWindow (size[0], size[1]);
+    });
+    ctx.session().addMarker (host.tapeRulerSample (0.4f), "Verse");
+    if (! host.fullScreen()) host.pressKey ("F11");
+
+    static constexpr int kBoundMs = 30000;
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto input = [&ctx, steps] (std::string kind, std::function<std::vector<int>()> where,
+                                      std::string what, std::function<bool()> done)
+    { pushRealInput (ctx, *steps, kind, std::move (where), what, std::move (done), kBoundMs); };
+    const auto marker = [&host] { return host.tapeMarkerPoint (0); };
+    const auto rename = [&host] { return host.contextMenuItemPoint ("Rename \"Verse\"..."); };
+
+    steps->push_back ({ 0, [] {}, [&host, marker] { return host.fullScreen() && ! marker().empty(); },
+                        "the window did not go full screen with the marker on screen", {}, kBoundMs });
+    pushRealPointerAlignment (host, ctx, *steps, marker, kBoundMs);
+    input ("rclick", marker, "open the marker's menu",
+           [&host, rename] { return host.contextMenuNative() && ! rename().empty(); });
+    input ("click", rename, "pick Rename", [&host] { return host.alertNative(); });
+    input ("type", {}, "Chorus", [] { return true; });
+    input ("key", {}, "Return", [&host, &markers = ctx.session().getMarkers()]
+    { return host.modalStackEmpty() && markers.size() == 1 && markers.front().name == "Chorus"; });
+    steps->push_back ({ 300, [&ctx]
+    { ctx.expect (ctx.engine().getTransport().isStopped(), "the R typed in the prompt reached the transport"); } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar markerRealRename { Scenario {
+    "gui.marker_real_rename", { "gui", "keyboard", "marker" }, Needs::Engine | Needs::Gui,
+    {}, {}, 120000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runMarkerRealRename (host, ctx); }
 } };
 
 // With no audio device running the timeline still lays the session out at the

@@ -148,6 +148,8 @@ void pushOpened (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, 
     {
         return drawn() && framesOf (host, tag) > 0;
     }, what + " never drew a frame", {}, kEditorBoundMs });
+    steps.push_back ({ 0, [&host, &ctx, tag, what]
+    { ctx.expect (topmostOrUnknown (host, tag), what + " opened under another window"); } });
 }
 
 // Multi-Comp 2's own editor on a channel strip rests while nothing it shows moves,

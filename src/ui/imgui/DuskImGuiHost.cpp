@@ -74,19 +74,6 @@ void moveResizeX11Child (::Display* display, ::Window parent, ::Window child,
     ::XFlush (display);
 }
 #endif
-
-// X11 and Cocoa stack a new child above its siblings. Win32 links a new WS_CHILD
-// below them and the framework only ever positions it with SWP_NOZORDER, so a panel
-// opened over another one would sit under it, invisible and missing its clicks.
-void raiseAboveSiblings (std::uintptr_t nativeWindow)
-{
-   #if defined (_WIN32)
-    ::SetWindowPos (reinterpret_cast<HWND> (nativeWindow), HWND_TOP, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-   #else
-    (void) nativeWindow;
-   #endif
-}
 } // namespace
 
 struct DuskImGuiHost::Impl final : private dusk::Timer
@@ -106,6 +93,19 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
         {
             setClassName (className.c_str());
         }
+    };
+
+    class ChildWindow final : public DGL::Window
+    {
+    public:
+        using DGL::Window::Window;
+        bool hasKeyboard() const noexcept { return focused; }
+
+    protected:
+        void onFocus (bool focus, DGL::CrossingMode) override { focused = focus; }
+
+    private:
+        bool focused = false;
     };
 
     Impl (DuskImGuiHost& ownerRef, Identity id, std::filesystem::path marker)
@@ -187,7 +187,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
                 windowApplication = app.get();
             }
             embeddedParent = parent;
-            window = std::make_unique<DGL::Window> (
+            window = std::make_unique<ChildWindow> (
                 *windowApplication, parent.handle, geometry.width, geometry.height, geometry.scaleFactor, false);
             // A display without a usable GL configuration leaves Pugl with an
             // unrealised view: no native handle, and a size hint that never took.
@@ -259,6 +259,8 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
             window->setSize (geometry.width, geometry.height);
            #endif
 
+            if (parent.backend == platform::NativeEmbeddedParent::Backend::platform)
+                platform::keepPressesInChild (window->getNativeWindowHandle());
             placeInStack();
             if (! shown)
                 showChild (false);
@@ -282,7 +284,9 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
                     [this] (const char* message) {
                         owner.log ("graphics driver failed during the shared event pump: %s", message);
                         failPump();
-                    }
+                    },
+                    // A panel sends the shell the shortcuts it wants there itself.
+                    [this] { return window != nullptr && window->hasKeyboard(); }
                 });
            #endif
         }
@@ -319,7 +323,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
         }
         if (! keepAtBottom)
         {
-            raiseAboveSiblings (window->getNativeWindowHandle());
+            platform::raiseChildOverSiblings (window->getNativeWindowHandle());
             for (auto* other : keptOnTop())
                 if (other != this && other->window != nullptr && ! other->closeRequested && other->shown
                     && other->embeddedParent.handle == embeddedParent.handle)
@@ -386,9 +390,11 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
             startTimer (intervalMs);
     }
 
+    // An owner can ask again on every tick until isOpen() turns false. Only the first
+    // call acts: each restart would put the pump off, and with it the teardown.
     void close()
     {
-        if (window == nullptr)
+        if (window == nullptr || closeRequested)
             return;
         closeRequested = true;
         closeWasPumped = false;
@@ -636,7 +642,7 @@ struct DuskImGuiHost::Impl final : private dusk::Timer
     PanelFirstFrame probe;
     Callbacks callbacks;
     std::string lastFailure;
-    std::unique_ptr<DGL::Window> window;
+    std::unique_ptr<ChildWindow> window;
     std::unique_ptr<DGL::TopLevelWidget> widget;
     platform::NativeEmbeddedParent embeddedParent;
     double appliedScaleFactor = 1.0;

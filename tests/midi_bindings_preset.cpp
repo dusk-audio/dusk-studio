@@ -1,7 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "session/MidiBindings.h"
 
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -171,7 +174,7 @@ TEST_CASE ("MIDI bindings import separates a broken preset from an empty one",
         // Same keys can mean something else in a later format, so a file that
         // does not name this one is refused rather than half-read.
         CHECK_FALSE (deserializeBindingsPreset (
-            R"({"format_version": 3, "bindings": []})").has_value());
+            R"({"format_version": 4, "bindings": []})").has_value());
         CHECK_FALSE (deserializeBindingsPreset (
             R"({"format_version": "1", "bindings": []})").has_value());
         CHECK_FALSE (deserializeBindingsPreset (R"({"bindings": []})").has_value());
@@ -292,4 +295,74 @@ TEST_CASE ("MIDI bindings import clamps the plugin parameter index", "[midi][bin
     REQUIRE (restored.has_value());
     REQUIRE (restored->size() == 1);
     CHECK (restored->front().paramIndex == kMaxBindingParamIndex);
+}
+
+TEST_CASE ("MIDI controller presets retain source banks and response curves", "[midi][bindings]")
+{
+    const auto parsed = deserializeBindingsPreset (R"({"format_version":3,"bindings":[{
+        "trigger":0,"channel":1,"data":7,"target":100,"target_idx":8,
+        "controller":{"input":"port-A","bank_channel":15,"bank":1,"curve":[[0,0],[64,0.75],[127,1]]}
+    }]})");
+    REQUIRE (parsed);
+    const auto restored = deserializeBindingsPreset (serializeBindingsPreset (*parsed));
+    REQUIRE (restored);
+    REQUIRE (restored->size() == 1);
+    const auto& b = restored->front();
+    REQUIRE (b.controller);
+    CHECK (b.controller->input == "port-A");
+    CHECK (b.controller->bankChannel == 15);
+    CHECK (b.controller->bank == 1);
+    CHECK_THAT (b.controller->map (32), Catch::Matchers::WithinAbs (0.375, 1e-6));
+    CHECK (bindingSourceText (b).find ("Bank 1") != std::string::npos);
+}
+
+TEST_CASE ("Malformed controller filters cannot turn into unrestricted MIDI bindings", "[midi][bindings]")
+{
+    for (const auto* fields : { R"("bank":1)", R"("bank_channel":0,"bank":1)",
+                                R"("bank_channel":15,"bank":128)", R"("input":4)", R"("inpt":"port")",
+                                R"("curve":[[0,0],[0,1]])", R"("curve":[[0,0],[127,1.01]])" })
+    {
+        const std::string preset = R"({"format_version":3,"bindings":[{
+            "trigger":0,"channel":1,"data":7,"target":100,"controller":{)";
+        CHECK_FALSE (deserializeBindingsPreset (preset + fields + "}}]}"));
+    }
+}
+
+TEST_CASE ("DP-24 preset addresses 24 independent strips and the stereo master", "[midi][bindings]")
+{
+    std::ifstream file (DUSKSTUDIO_SOURCE_DIR "/presets/midi/TASCAM DP-24.json");
+    REQUIRE (file);
+    const std::string json { std::istreambuf_iterator<char> (file), {} };
+    const auto bindings = deserializeBindingsPreset (json);
+    REQUIRE (bindings);
+    REQUIRE (bindings->size() == 49);
+    for (int t = 0; t < 24; ++t)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto& b = bindings->at (static_cast<std::size_t> (t * 2 + i));
+            REQUIRE (b.controller);
+            CHECK (b.controller->bankChannel == 15);
+            CHECK (b.controller->bank == t / 8);
+            CHECK (b.channel == t % 8 + 1);
+            CHECK (b.dataNumber == (i == 0 ? 7 : 10));
+            CHECK (b.target == (i == 0 ? MidiBindingTarget::TrackFader : MidiBindingTarget::TrackPan));
+            CHECK (b.targetIndex == t);
+            const auto& cc = *b.controller;
+            if (i == 0)
+            {
+                CHECK_THAT (cc.map (105) * 102 - 90, Catch::Matchers::WithinAbs (0, 1e-4));
+                CHECK_THAT (cc.map (127) * 102 - 90, Catch::Matchers::WithinAbs (6, 1e-4));
+            }
+            else
+                CHECK_THAT (cc.map (64), Catch::Matchers::WithinAbs (0.5, 1e-6));
+        }
+    }
+    const auto& master = bindings->back();
+    REQUIRE (master.controller);
+    CHECK (master.controller->bankChannel == 0);
+    CHECK (master.channel == 16);
+    CHECK (master.dataNumber == 7);
+    CHECK (master.target == MidiBindingTarget::MasterFader);
+    CHECK_THAT (master.controller->map (127) * 102 - 90, Catch::Matchers::WithinAbs (0, 1e-4));
 }

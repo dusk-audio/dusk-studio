@@ -730,6 +730,12 @@ std::optional<ScenarioResult> runSettingsAppearance (GuiHost& host, ScenarioCont
     steps->push_back ({ 200, [&host] { host.closeAudioSettings(); } });
     const auto checkTransport = [&host, &ctx] (bool light)
     {
+        // The row above the bar: its status readout is dark ink on Light.
+        host.pinDspReadings (DspReadings {});
+        const auto readout = host.dspReadoutPaint();
+        host.pinDspReadings (std::nullopt);
+        ctx.expect ((((readout >> 8) & 255) < 128) == light,
+                    "The row above the transport did not follow Appearance");
         if (host.midiMergeControls()[0] != 0) return;
         const auto painted = host.midiMergePaint();
         ctx.expect (painted != 0 && (((painted >> 8) & 255) > 128) == light,
@@ -835,56 +841,23 @@ std::optional<ScenarioResult> runLightModeModals (GuiHost& host, ScenarioContext
 
     const auto verifyTheme = [&host, &ctx, captureDir] (const char* panel, const char* file, bool light = true)
     {
-       #if defined (__linux__)
-        if (host.nativeWaylandWindow()) return;
+        if (! panelReadable (host)) return;
         const auto path = captureDir / file;
         if (! ctx.expect (host.capturePanel (panel, path), std::string ("could not capture ") + panel))
             return;
-        std::ifstream in (path, std::ios::binary);
-        std::string magic;
-        int width = 0, height = 0, maxValue = 0;
-        in >> magic >> width >> height >> maxValue;
-        in.get();
-        if (! ctx.expect (in && magic == "P6" && width > 0 && height > 0 && maxValue == 255,
-                          std::string ("invalid PPM captured for ") + panel))
+        const auto capture = readCapture (path);
+        if (! ctx.expect (capture.has_value(), std::string ("the capture of ") + panel + " does not read"))
             return;
-        std::vector<unsigned char> rgb (static_cast<std::size_t> (width) * static_cast<std::size_t> (height) * 3u);
-        in.read (reinterpret_cast<char*> (rgb.data()), static_cast<std::streamsize> (rgb.size()));
-        if (! ctx.expect (in.gcount() == static_cast<std::streamsize> (rgb.size()),
-                          std::string ("truncated PPM captured for ") + panel))
-            return;
-        double sum = 0.0;
-        const std::size_t pixels = static_cast<std::size_t> (width) * static_cast<std::size_t> (height);
-        for (std::size_t i = 0; i < pixels; ++i)
-            sum += (0.299 * rgb[i * 3u] + 0.587 * rgb[i * 3u + 1u] + 0.114 * rgb[i * 3u + 2u]);
-        const double meanLuma = sum / static_cast<double> (pixels);
+        const double meanLuma = capture->meanLuma (0, 0, capture->width, capture->height);
         ctx.note (std::string (file) + " mean luma = " + std::to_string (static_cast<int> (std::lround (meanLuma))));
         ctx.expect (light ? meanLuma > 140.0 : meanLuma < 100.0,
                     std::string (file) + " rendered the wrong theme (mean luma " + std::to_string (meanLuma) + ")");
-       #else
-        (void) light;
-        (void) host;
-        (void) ctx;
-        (void) captureDir;
-        (void) panel;
-        (void) file;
-       #endif
     };
 
     const auto captureOptional = [&host, &ctx, keepCaptures, captureDir] (const char* panel, const char* file)
     {
-       #if defined (__linux__)
-        if (host.nativeWaylandWindow()) return;
-        if (keepCaptures)
+        if (keepCaptures && panelReadable (host))
             ctx.expect (host.capturePanel (panel, captureDir / file), std::string ("could not capture ") + panel);
-       #else
-        (void) host;
-        (void) ctx;
-        (void) keepCaptures;
-        (void) captureDir;
-        (void) panel;
-        (void) file;
-       #endif
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
@@ -3175,6 +3148,7 @@ std::optional<ScenarioResult> runMidiBindingsPanel (GuiHost& host, ScenarioConte
     fader.channel = 1; fader.dataNumber = 7; fader.target = MidiBindingTarget::TrackFader; fader.targetIndex = 0;
     MidiBinding pan;
     pan.channel = 2; pan.dataNumber = 10; pan.target = MidiBindingTarget::TrackPan; pan.targetIndex = 1;
+    pan.controller = MidiControllerSource { "port-A", 15, 1, {} };
     publish ({ fader, pan });
     const auto row = [&engine] (const MidiBinding& b)
     {
@@ -3252,9 +3226,12 @@ std::optional<ScenarioResult> runMidiBindingsPanel (GuiHost& host, ScenarioConte
     steps->push_back ({ 300, [browse, exported] { browse (exported, "Open"); } });
     steps->push_back ({ 300, [&host, &ctx, row, pan, bound, button]
     {
-        ctx.expect (bound().size() == 1 && bound()[0].target == MidiBindingTarget::TrackPan
+        const auto imported = bound();
+        ctx.expect (imported.size() == 1 && imported[0].target == MidiBindingTarget::TrackPan
+                    && imported[0].controller && imported[0].controller->bankChannel == 15
+                    && imported[0].controller->bank == 1 && imported[0].controller->input == "port-A"
                     && host.midiBindingRows() == std::vector<std::string> { row (pan) },
-                    "Import did not load the exported set");
+                    "Import did not restore the target, port and source bank");
         button ("Import...");
     } });
     steps->push_back ({ 300, [browse, broken] { browse (broken, "Open"); } });

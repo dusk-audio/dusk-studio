@@ -29,6 +29,7 @@ constexpr int kBus = 1;
 constexpr int kStays = 5;
 // The shell's dim floor, which every editor's dim keeps to.
 constexpr float kEditorDim = 0.82f;
+constexpr int kEditorBoundMs = 10000;
 
 // Puts Utility in track 1's insert; the cleanup closes whatever editor the case
 // left up and takes the unit out again.
@@ -75,6 +76,16 @@ std::string named (EditorRef editor)
     return names[(size_t) editor.kind];
 }
 
+// The log tag of the plug-in editor that kind opens; empty for a panel of our own.
+std::string pluginEditorTag (EditorKind kind)
+{
+    if (kind == EditorKind::channelEq)  return "channel-eq-editor";
+    if (kind == EditorKind::masterEq)   return "master-tube-editor";
+    if (kind == EditorKind::masterTape) return "tape-editor";
+    const bool comp = kind == EditorKind::channelComp || kind == EditorKind::busComp || kind == EditorKind::masterComp;
+    return comp ? "comp-editor" : "";
+}
+
 // Swaps tracks 1 and 2, which the second call puts back.
 bool swapFirstTracks (AudioEngine& engine)
 {
@@ -85,8 +96,8 @@ bool swapFirstTracks (AudioEngine& engine)
     return plan && engine.moveTracks (*plan);
 }
 
-// Every editor the native console opens comes up over it while it stays up and
-// dims itself, and goes on Escape, on a press on the console, on a modal, on a
+// Every editor the native console opens comes up over it, its window on top, while it
+// stays up and dims itself, and goes on Escape, on a press on the console, on a modal, on a
 // track move that takes its strip and on a new session; one on a strip that stays
 // put survives the move.
 std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioContext& ctx)
@@ -125,11 +136,15 @@ std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioCo
     {
         steps->push_back ({ 100, [&host, editor] { host.toggleConsoleEditor (editor); }, [&host] { return consoleUp (host); },
                             "the console did not come back" });
-        steps->push_back ({ 100, [&host, &ctx, editor, expectCovered]
+        const auto tag = pluginEditorTag (editor.kind);
+        steps->push_back ({ 100, [&host, &ctx, editor, expectCovered, tag]
         {
             expectCovered (editor);
+            ctx.expect (tag.empty() || topmostOrUnknown (host, tag), "another window covers " + named (editor));
             ctx.expect (host.pressPeerKey ("escape"), "the window did not handle Escape");
-        }, open (editor), named (editor) + " did not open from the console" });
+        }, [&host, isOpen = open (editor), tag]
+        { return isOpen() && (tag.empty() || host.dafEditorFrames (tag).value_or (0) > 0); },
+           named (editor) + " did not open from the console", {}, kEditorBoundMs });
         steps->push_back ({ 0, [] {}, closed (editor), "Escape did not close " + named (editor) });
     }
 

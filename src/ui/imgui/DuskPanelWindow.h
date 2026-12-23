@@ -450,6 +450,9 @@ public:
     std::optional<float> takeClockAfterRestForScenario();
     // The open panel with this log tag; null when none is open.
     static DuskPanelWindow* openForScenario (const std::string& logTag) noexcept;
+    // Whether an open panel has a text field that takes the next character. One a press
+    // has just opened drops what is typed until it has drawn a few frames.
+    static bool takesTextForScenario();
     // The log tags of the panels still being torn down after a close.
     static std::vector<std::string> closingForScenario();
     // The log tags of the shown panels whose last frame does not show what their view

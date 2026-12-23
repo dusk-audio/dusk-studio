@@ -3,8 +3,10 @@
 #include "../session/Session.h"
 #include "../engine/AudioEngine.h"
 #include "EmbeddedModal.h"
+#include "ModalColours.h"
 #include "NativeEditorEmbedScale.h"
 #include "PlatformWindowing.h"
+#include "TimelineColours.h"
 #if DUSKSTUDIO_HAS_NATIVE_UI
  #include "DuskContextMenu.h"
  #include "a11y/AccessibilityBridge.h"
@@ -473,10 +475,10 @@ void MiniTimelineStrip::parentHierarchyChanged() { showStateChanged(); }
 
 void MiniTimelineStrip::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff15151a));
+    g.fillAll (juce::Colour (TimelineColours::current().ribbon));
     if (latch.isLatched())
     {
-        g.setColour (juce::Colour (0xffe0e0e6));
+        g.setColour (juce::Colour (modalcolours::argb (modalcolours::text, 0xffe0e0e6)));
         g.drawText ("Mini timeline unavailable", getLocalBounds(), juce::Justification::centred, false);
     }
 }

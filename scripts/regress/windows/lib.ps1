@@ -300,7 +300,7 @@ function Get-RegressGuiCatalog([string]$text, $exitCode) {
 # The ordinary GUI scenarios every build registers. Only a package run reaches
 # the phase that checks it, so the Linux windows-gui-catalog leg compares it
 # with the registry on every source run with GUI scenarios.
-function Get-RegressWindowsGuiCatalogCount { return 436 }
+function Get-RegressWindowsGuiCatalogCount { return 445 }
 
 function Get-RegressWindowsGuiSkips {
     return [ordered]@{
@@ -311,11 +311,12 @@ function Get-RegressWindowsGuiSkips {
         'gui.aux_builtin_editor_real_menu_press' = 'requires a driver sending real pointer input'
         'gui.aux_return_real_input' = 'requires a driver sending real pointer input'
         'gui.clap_no_window_message' = 'only the Linux host looks for a plug-in window in the container'
-        'gui.comp_editor_bus_face' = 'reads the editor window back through the X server'
-        'gui.comp_editor_sidechain_button' = 'reads the editor window back through the X server'
+        'gui.comp_editor_bus_face' = 'reads the window back through the X server'
+        'gui.comp_editor_keys_real_input' = 'requires a driver sending real pointer input'
+        'gui.comp_editor_sidechain_button' = 'reads the window back through the X server'
         'gui.comp_editor_sidechain_real_input' = 'requires a driver sending real pointer input'
-        'gui.comp_editor_sidechain_session_switch' = 'reads the editor window back through the X server'
-        'gui.comp_editor_strip_face' = 'reads the editor window back through the X server'
+        'gui.comp_editor_sidechain_session_switch' = 'reads the window back through the X server'
+        'gui.comp_editor_strip_face' = 'reads the window back through the X server'
         'gui.console_real_input_menus' = 'requires a driver sending real pointer input'
         'gui.console_real_input_record' = 'requires a driver sending real pointer input'
         'gui.console_real_input_strip' = 'requires a driver sending real pointer input'
@@ -326,10 +327,12 @@ function Get-RegressWindowsGuiSkips {
         'gui.fresh_sandbox_crash_saves_clean' = 'needs sandboxed plug-ins and a child that can be killed by pid'
         'gui.freeze_real_picks' = 'requires a driver sending real pointer input'
         'gui.hardware_insert_real_picks' = 'requires a driver sending real pointer input'
+        'gui.lv2_backups_open_with_their_files' = 'missing fixture: file_state.lv2'
         'gui.lv2_editor_reflects_state' = 'missing fixture: file_state.lv2'
         'gui.lv2_midi_learn' = 'missing fixture: file_state.lv2'
-        'gui.mastering_comp_panel_painted' = 'reads the editor window back through the X server'
-        'gui.mastering_panels_filled' = 'reads the editor window back through the X server'
+        'gui.marker_real_rename' = 'requires a driver sending real pointer input'
+        'gui.mastering_comp_panel_painted' = 'reads the window back through the X server'
+        'gui.mastering_panels_filled' = 'reads the window back through the X server'
         'gui.mastering_real_list_picks' = 'requires a driver sending real pointer input'
         'gui.midi_io_selectors' = 'virtual MIDI destination fixture requires ALSA sequencer'
         'gui.piano_keyboard_midi_output' = 'virtual MIDI destination fixture requires ALSA sequencer'
@@ -353,6 +356,7 @@ function Get-RegressWindowsGuiSkips {
         'gui.plugin_picker_real_picks' = 'requires a driver sending real pointer input'
         'gui.settings_rescan_devices' = 'requires native settings and ALSA sequencer'
         'gui.slot_health_labels' = 'the sandbox stub children are driven on POSIX only'
+        'gui.timeline_light_theme' = 'reads the window back through the X server'
         'gui.unreadable_session_alert' = 'file permissions do not stop a read on Windows'
     }
 }

@@ -5,9 +5,8 @@
 #include "../NativeRasterShell.h"
 #include "../../engine/audiofile/WaveformPeaks.h"
 #include "../../foundation/Decibels.h"
+#include "../../foundation/MessageThread.h"
 #include "../../session/Session.h"
-
-#include <DearImGui/imgui.h>
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +24,7 @@
 
 namespace duskstudio::imgui
 {
-class TapeRegionPreviews
+class TapeRegionPreviews final : private dusk::Timer
 {
     using Peaks = dusk::audio::WaveformPeaks;
     using Source = dusk::audio::WaveformSource;
@@ -36,9 +35,14 @@ public:
         int x, y, width, height, firstColumn, fullWidth;
     };
 
-    void beginFrame (const Session& session, double rate)
+    void beginFrame (const Session& session, double rate, std::uint32_t inkArgb)
     {
         ++frame;
+        if (std::exchange (ink, inkArgb) != inkArgb)
+        {
+            rasters.clear();
+            totalRasterBytes = 0;
+        }
         const auto bpm = session.tempoBpm.load (std::memory_order_relaxed);
         const auto& points = session.tempoMap.points();
         const auto equalPoint = [] (const TempoPoint& a, const TempoPoint& b)
@@ -55,46 +59,36 @@ public:
         }
     }
 
+    // Reads the waveforms of every region now, so that a timeline that opens has
+    // them. They wait behind what is on screen and stop at the budget.
+    void readAhead (const Session& session)
+    {
+        for (int t = 0; t < Session::kNumTracks; ++t)
+            for (const auto& region : session.track (t).regions)
+            {
+                auto path = region.filePath();
+                if (path.empty() || aheadFull || files.size() >= kMaxFiles) continue;
+                const auto [at, isNew] = files.try_emplace (path);
+                if (! isNew) continue;
+                at->second.ahead = true;
+                pending.push_back (std::move (path));
+            }
+        startNextFile();
+    }
+
+    // True once for the waveforms that came in since the last call.
     bool poll()
     {
         if (! activePath)
-        {
             retryVisibleFile();
-            return false;
-        }
-        const auto snapshot = source->snapshot();
-        if (snapshot.state == Source::State::Loading)
-            return false;
-
-        auto& file = files.at (*activePath);
-        if (snapshot.peaks)
-        {
-            const auto bytes = peakBytes (*snapshot.peaks);
-            while (bytes > kPeakBudget - totalPeakBytes && evictFile (frame)) {}
-            if (bytes <= kPeakBudget - totalPeakBytes)
-            {
-                totalPeakBytes += bytes;
-                file.bytes = bytes;
-                file.peaks = snapshot.peaks;
-                file.id = ++fileRevision;
-            }
-            else
-            {
-                file.deferredBytes = bytes;
-                ++deferredFiles;
-            }
-        }
-        file.pending = false;
-        const bool ready = file.peaks != nullptr;
-        activePath.reset();
-        startNextFile();
-        return ready;
+        return std::exchange (arrived, false);
     }
 
     void clear()
     {
         if (source)
             source->setFile ({});
+        stopTimer();
         activePath.reset();
         pending.clear();
         files.clear();
@@ -102,6 +96,7 @@ public:
         totalPeakBytes = 0;
         totalRasterBytes = 0;
         deferredFiles = 0;
+        aheadFull = false;
     }
 
     void audio (juce::Graphics& g, int track, int index, const AudioRegion& region, const Box& box)
@@ -110,7 +105,10 @@ public:
             return;
         const auto* file = findFile (region.filePath());
         if (file == nullptr || ! file->peaks)
+        {
+            if (file == nullptr || file->pending) ++unread;
             return;
+        }
         const auto& peaks = *file->peaks;
         const auto gain = dusk::audio::decibelsToGain (region.gainDb);
         const auto key = std::make_tuple (box.width, box.height, box.firstColumn, box.fullWidth,
@@ -212,19 +210,28 @@ public:
         });
     }
 
+    // Files whose waveform is in memory, and regions painted so far while theirs
+    // was still to come.
+    int filesReadForScenario() const
+    {
+        return static_cast<int> (std::count_if (files.begin(), files.end(),
+                                                [] (const auto& file) { return file.second.peaks != nullptr; }));
+    }
+    int paintedUnreadForScenario() const noexcept { return unread; }
+
 private:
     struct File
     {
         std::shared_ptr<const Peaks> peaks;
         std::uint64_t used = 0, id = 0;
         std::size_t bytes = 0, deferredBytes = 0;
-        bool pending = true;
+        bool pending = true, ahead = false;
     };
 
     struct Tile
     {
-        Tile (int w, int h, bool muted)
-            : width (w), height (h), opacity (muted ? 110.0f : 220.0f),
+        Tile (int w, int h, bool muted, std::uint32_t argb)
+            : width (w), height (h), ink (argb), opacity (muted ? 110.0f : 220.0f),
               pixels (static_cast<std::size_t> (w) * static_cast<std::size_t> (h) * 4u)
         {}
 
@@ -232,14 +239,14 @@ private:
         {
             auto* dst = pixels.data() + (static_cast<std::size_t> (y) * static_cast<std::size_t> (width)
                                         + static_cast<std::size_t> (x)) * 4u;
-            static constexpr ImU32 ink = IM_COL32 (231, 239, 247, 255);
-            dst[0] = static_cast<unsigned char> (ink >> IM_COL32_R_SHIFT);
-            dst[1] = static_cast<unsigned char> (ink >> IM_COL32_G_SHIFT);
-            dst[2] = static_cast<unsigned char> (ink >> IM_COL32_B_SHIFT);
+            dst[0] = static_cast<unsigned char> (ink >> 16);
+            dst[1] = static_cast<unsigned char> (ink >> 8);
+            dst[2] = static_cast<unsigned char> (ink);
             dst[3] = static_cast<unsigned char> (opacity * coverage);
         }
 
         int width, height;
+        std::uint32_t ink;
         float opacity;
         std::vector<unsigned char> pixels;
     };
@@ -267,6 +274,40 @@ private:
             bins = bins == 1 ? 0 : (bins + 1) / 2;
         }
         return count * static_cast<std::size_t> (peaks.info().numChannels) * sizeof (Peaks::Peak);
+    }
+
+    bool onScreen (const File& file) const noexcept { return file.used + 1 >= frame; }
+
+    void timerCallback() override
+    {
+        const auto snapshot = source->snapshot();
+        if (snapshot.state == Source::State::Loading)
+            return;
+
+        auto& file = files.at (*activePath);
+        if (snapshot.peaks)
+        {
+            const auto bytes = peakBytes (*snapshot.peaks);
+            const bool shown = onScreen (file);
+            while (shown && bytes > kPeakBudget - totalPeakBytes && evictFile (frame)) {}
+            if (bytes <= kPeakBudget - totalPeakBytes)
+            {
+                totalPeakBytes += bytes;
+                file.bytes = bytes;
+                file.peaks = snapshot.peaks;
+                file.id = ++fileRevision;
+                arrived = arrived || shown;
+            }
+            else
+            {
+                file.deferredBytes = bytes;
+                ++deferredFiles;
+                aheadFull = aheadFull || ! shown;
+            }
+        }
+        file.pending = false;
+        activePath.reset();
+        startNextFile();
     }
 
     bool evictFile (std::uint64_t visibleFrame)
@@ -313,21 +354,32 @@ private:
     {
         if (activePath)
             return;
-        while (! pending.empty() && files.at (pending.front()).used + 1 < frame)
+        // Scrolled away before its turn: its next showing asks again.
+        pending.erase (std::remove_if (pending.begin(), pending.end(), [this] (const auto& path)
         {
-            files.erase (pending.front());
-            pending.pop_front();
-        }
-        if (! pending.empty())
+            const auto at = files.find (path);
+            if ((at->second.ahead && ! aheadFull) || onScreen (at->second))
+                return false;
+            files.erase (at);
+            return true;
+        }), pending.end());
+        if (pending.empty())
         {
-            if (! source)
-                source = std::make_unique<Source> (Source::Use::OverviewOnly);
-            activePath = std::move (pending.front());
-            pending.pop_front();
-            source->setFile (*activePath);
+            stopTimer();
+            if (source)
+                source->setFile ({});
+            return;
         }
-        else
-            source->setFile ({});
+        auto next = std::find_if (pending.begin(), pending.end(),
+                                  [this] (const auto& path) { return onScreen (files.at (path)); });
+        if (next == pending.end())
+            next = pending.begin();
+        if (! source)
+            source = std::make_unique<Source> (Source::Use::OverviewOnly);
+        activePath = std::move (*next);
+        pending.erase (next);
+        source->setFile (*activePath);
+        startTimer (kReadPollMs);
     }
 
     const File* findFile (const std::filesystem::path& path)
@@ -337,7 +389,7 @@ private:
         auto it = files.find (path);
         if (it == files.end())
         {
-            if (files.size() >= 512u && ! evictFile (frame - 1))
+            if (files.size() >= kMaxFiles && ! evictFile (frame - 1))
                 return nullptr;
             it = files.try_emplace (path).first;
             it->second.used = frame;
@@ -374,7 +426,7 @@ private:
                 totalRasterBytes -= oldest->second.bytes;
                 rasters.erase (oldest);
             }
-            Tile tile (box.width, box.height, std::get<9> (key));
+            Tile tile (box.width, box.height, std::get<9> (key), ink);
             paint (tile);
             auto image = shell::makeRgbaRaster (tile.pixels.data(), tile.width, tile.height);
             at = rasters.emplace (slot, Raster { key, std::move (image), bytes, frame }).first;
@@ -385,17 +437,26 @@ private:
                             static_cast<float> (box.width), static_cast<float> (box.height));
     }
 
-    static constexpr std::size_t kPeakBudget = 128u * 1024u * 1024u;
-    static constexpr std::size_t kRasterBudget = 24u * 1024u * 1024u;
+    static constexpr std::size_t kMaxFiles = 512;
+    static constexpr int kReadPollMs = 5;
+    // A file takes up to 1 MiB a channel, however short it is.
+    static constexpr std::size_t kPeakBudget = 512u * 1024u * 1024u;
+    // The pixels of a 5K window.
+    static constexpr std::size_t kRasterBudget = 64u * 1024u * 1024u;
     std::map<std::filesystem::path, File> files;
     std::deque<std::filesystem::path> pending;
     std::optional<std::filesystem::path> activePath;
     std::unique_ptr<Source> source;
     std::map<Slot, Raster> rasters;
     std::vector<TempoPoint> lastTempo;
-    std::uint64_t frame = 0, fileRevision = 0, clockRevision = 0, lastRetryFrame = 0;
+    // Starts where a file no frame has used yet counts as off screen.
+    std::uint64_t frame = 2;
+    std::uint64_t fileRevision = 0, clockRevision = 0, lastRetryFrame = 0;
     std::size_t totalPeakBytes = 0, totalRasterBytes = 0, deferredFiles = 0;
     double lastRate = 0.0;
     float lastBpm = 0.0f;
+    std::uint32_t ink = 0;
+    bool arrived = false, aheadFull = false;
+    int unread = 0;
 };
 } // namespace duskstudio::imgui

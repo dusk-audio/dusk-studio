@@ -3,6 +3,7 @@
 #include "../foundation/Text.h"
 
 #include <cmath>
+#include <iomanip>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -41,5 +42,18 @@ inline bool parseFullDouble (std::string_view s, double& out)
     if (ss.fail() || ! ss.eof() || ! std::isfinite (v)) return false;
     out = v;
     return true;
+}
+
+// A tempo as its readout and prompts show it: to a hundredth, without trailing zeros,
+// and with the '.' the parsers above read.
+inline std::string bpmText (double bpm)
+{
+    std::ostringstream ss;
+    ss.imbue (std::locale::classic());
+    ss << std::fixed << std::setprecision (2) << bpm;
+    auto text = ss.str();
+    text.erase (text.find_last_not_of ('0') + 1);
+    if (text.back() == '.') text.pop_back();
+    return text;
 }
 } // namespace duskstudio

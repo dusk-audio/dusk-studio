@@ -42,6 +42,27 @@ int deletedHandlesInProcess (const std::filesystem::path& file)
     return handles;
 }
 
+// The temporary folders of renders that did not finish, or have not yet.
+int unfinishedRendersIn (const std::filesystem::path& folder)
+{
+    int renders = 0;
+    std::error_code ignored;
+    for (const auto& entry : std::filesystem::directory_iterator (folder, ignored))
+        if (entry.path().filename().u8string().rfind (".dusk-render-", 0) == 0) ++renders;
+    return renders;
+}
+
+bool writeSilence (const std::filesystem::path& file, int frames)
+{
+    dusk::audio::WriteSpec spec;
+    spec.sampleRate = 48000;
+    spec.numChannels = 2;
+    auto writer = dusk::audio::FileWriter::create (file, spec);
+    const std::vector<float> silence ((std::size_t) frames);
+    const float* channels[] = { silence.data(), silence.data() };
+    return writer && writer->write (channels, 2, frames) && writer->flush();
+}
+
 std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
@@ -388,6 +409,10 @@ std::optional<ScenarioResult> runQuitCancelsMixdown (GuiHost& host, ScenarioCont
     const auto mix = ctx.tempDir() / "Mix" / "session.json";
     if (! openLongSession (host, ctx, mix))
         return ScenarioResult::fail ("could not open the session to mix down");
+    const auto mixdown = mix.parent_path() / "mixdown.wav";
+    const std::string earlierMix = "an earlier mix, kept byte for byte";
+    if (! dusk::fs::writeStringToFile (mixdown, earlierMix))
+        return ScenarioResult::fail ("could not lay out the earlier mix");
     auto& fader = session.track (0).strip.faderDb;
     fader.store (fader.load() - 3.0f);
     const auto isQuitPrompt = [&host] { return host.modalText().rfind ("Save changes before quitting?", 0) == 0; };
@@ -414,13 +439,13 @@ std::optional<ScenarioResult> runQuitCancelsMixdown (GuiHost& host, ScenarioCont
     },
     [&host, &transport] { return ! host.mixdownRunning() || transport.isPlaying(); },
     "the mixdown never rolled the transport" });
-    steps->push_back ({ 0, [&host, &ctx, &engine, mix]
+    steps->push_back ({ 0, [&host, &ctx, &engine, mixdown, earlierMix]
     {
         ctx.expect (! host.mixdownRunning(), "the quit asked before the mixdown had stopped");
         ctx.expect (engine.isAudioCallbackRegistered() && ! host.engineDetached(),
                     "the cancelled mixdown did not hand the audio callback back");
-        ctx.expect (! std::filesystem::exists (mix.parent_path() / "mixdown.wav"),
-                    "the cancelled mixdown left a file behind");
+        ctx.expect (fileBytes (mixdown) == earlierMix, "the cancelled mixdown changed the earlier mixdown.wav");
+        ctx.expect (unfinishedRendersIn (mixdown.parent_path()) == 0, "the cancelled mixdown left its render behind");
         ctx.expect (host.clickModalButton ("Cancel"), "the quit prompt did not offer Cancel");
     },
     isQuitPrompt, "the quit never asked after cancelling the mixdown" });
@@ -479,13 +504,11 @@ const ScenarioRegistrar quitDuringMixdown { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runQuitDuringMixdown (host, ctx); }
 } };
 
-// Mixdown writes mixdown.wav in place and deletes it when cancelled. The
-// Mastering player holding the session's mix lets go of it before the render
-// opens the file, so the cancel leaves nothing playing the truncated render or
-// holding the deleted file open, and the page reports the mix as failing to
-// load with the waveform and the player empty alongside it. A Bounce... that
-// replaces the mix lets go of it the same way and loads the new render once
-// it is closed.
+// Mixdown replaces mixdown.wav only when it finishes. The Mastering player
+// holding the session's mix lets go of it while the render runs. A cancelled
+// one leaves the file byte for byte, and the player, the waveform and the page
+// have it back once it is closed. A Bounce... that replaces the mix lets go of
+// it the same way and loads the new render, with nothing holding the old one.
 std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, ScenarioContext& ctx)
 {
     namespace fs = std::filesystem;
@@ -514,17 +537,8 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
     const auto mix = folder / "mixdown.wav";
     fs::create_directories (folder);
     static constexpr int kMixFrames = 48000;
-    const auto writeMix = [mix]
-    {
-        dusk::audio::WriteSpec spec;
-        spec.sampleRate = 48000;
-        spec.numChannels = 2;
-        auto writer = dusk::audio::FileWriter::create (mix, spec);
-        std::vector<float> silence (kMixFrames);
-        const float* channels[] = { silence.data(), silence.data() };
-        return writer && writer->write (channels, 2, kMixFrames) && writer->flush();
-    };
-    if (! writeMix()) return ScenarioResult::fail ("could not write the mix");
+    if (! writeSilence (mix, kMixFrames)) return ScenarioResult::fail ("could not write the mix");
+    const auto mixBytes = fileBytes (mix);
     session.mastering().sourceFile = juce::File (mix.u8string().c_str());
     session.uiStage.store ((int) AudioEngine::Stage::Mastering);
     if (! openLongSession (host, ctx, folder / "session.json"))
@@ -539,19 +553,13 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
     if (! same (held(), mix)) return ScenarioResult::fail ("the session did not open with its mix loaded");
 
     // One second of session, so the bounce finishes on its own.
-    const auto bounceOverMix = [&host, &ctx, &engine, &session, &player, same, held, writeMix, mix]
+    const auto bounceOverMix = [&host, &ctx, &engine, &session, &player, same, held, mix]
     {
         MidiRegion region;
         region.lengthInSamples = static_cast<std::int64_t> (engine.getCurrentSampleRate());
         region.lengthInTicks = 960;
         session.track (0).midiRegions.publish (
             std::make_unique<std::vector<MidiRegion>> (std::vector<MidiRegion> { region }));
-        if (! ctx.expect (writeMix() && player.loadFile (std::filesystem::u8path (session.mastering().sourceFile.getFullPathName().toStdString())),
-                          "could not put the mix back for the bounce"))
-        {
-            ctx.complete (ctx.verdict());
-            return;
-        }
         auto bounce = std::make_shared<std::vector<Step>>();
         bounce->push_back ({ 200, [&host, &ctx]
         { ctx.expect (host.pressPeerKey (commandChord ('b'), 'b'), "the window did not handle Cmd+B"); } });
@@ -576,6 +584,7 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
                                 "the finished bounce left the mastering player holding '" + held().string() + "'");
                     ctx.expect (player.getLengthSamples() > kMixFrames,
                                 "the mastering player holds the old mix, not the bounce");
+                    ctx.expect (deletedHandlesInProcess (mix) == 0, "the mix the bounce replaced is still open");
                     const auto line = mix.filename().string() + "  (" + mix.parent_path().filename().string() + "/)";
                     ctx.expect (host.masteringSourceText() == line,
                                 "after the bounce the page reads '" + host.masteringSourceText() + "', not '" + line + "'");
@@ -600,30 +609,28 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
         ctx.expect (host.mixdownRunning(), "the mixdown stopped before it was cancelled");
         ctx.expect (host.clickModalButton ("Cancel"), "the mixdown did not offer Cancel");
     } });
-    runSteps (ctx, steps, [&host, &ctx, &session, &player, same, held, mix, bounceOverMix]
+    runSteps (ctx, steps, [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverMix]
     {
         ctx.waitUntil ([&host] { return ! host.mixdownRunning(); }, 5000,
-                       [&host, &ctx, &session, &player, same, held, mix, bounceOverMix]
+                       [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverMix]
         {
-            ctx.later (200, [&host, &ctx, &session, &player, same, held, mix, bounceOverMix]
+            ctx.later (200, [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverMix]
             {
                 ctx.expect (host.clickModalButton ("Close"), "the cancelled mixdown did not offer Close");
-                ctx.later (300, [&host, &ctx, &session, &player, same, held, mix, bounceOverMix]
+                ctx.later (300, [&host, &ctx, &session, &player, same, held, mix, mixBytes, bounceOverMix]
                 {
                     ctx.expect (host.modalStackEmpty(), "the cancelled mixdown left '" + host.modalText() + "' up");
-                    std::error_code ignored;
-                    ctx.expect (! fs::exists (mix, ignored), "the cancelled mixdown left mixdown.wav behind");
-                    ctx.expect (! player.isLoaded(), "the mastering player holds '" + held().string()
-                                                        + "' after the cancelled mixdown");
-                    ctx.expect (openHandlesInProcess (mix) + deletedHandlesInProcess (mix) == 0,
-                                "the cancelled mixdown's file is still open");
+                    ctx.expect (fileBytes (mix) == mixBytes, "the cancelled mixdown changed mixdown.wav");
+                    ctx.expect (unfinishedRendersIn (mix.parent_path()) == 0, "the cancelled mixdown left its render behind");
+                    ctx.expect (player.isLoaded() && same (held(), mix) && player.getLengthSamples() == kMixFrames,
+                                "after the cancelled mixdown the mastering player holds '" + held().string() + "'");
                     const auto named = fs::u8path (session.mastering().sourceFile.getFullPathName().toStdString());
                     ctx.expect (same (named, mix), "the session no longer names its mix: '" + named.string() + "'");
-                    const auto line = "Failed to load: " + named.u8string();
+                    const auto line = mix.filename().string() + "  (" + mix.parent_path().filename().string() + "/)";
                     ctx.expect (host.masteringSourceText() == line,
                                 "the page reads '" + host.masteringSourceText() + "', not '" + line + "'");
-                    ctx.expect (host.masteringWaveformFile().empty(),
-                                "the waveform still shows '" + host.masteringWaveformFile().string() + "'");
+                    ctx.expect (same (host.masteringWaveformFile(), mix),
+                                "the waveform shows '" + host.masteringWaveformFile().string() + "'");
                     bounceOverMix();
                 });
             });
@@ -639,8 +646,8 @@ const ScenarioRegistrar mixdownCancelReleasesMix { Scenario {
 } };
 
 // A stem loaded as the mix is one of the files Bounce stems... writes over. The
-// player lets go of it before the render opens it, so a cancel deletes it with
-// nothing holding it, and a finished bounce is loaded back when it is closed.
+// player lets go of it while the render runs and has it back when the bounce is
+// closed: the same bytes after a cancel, the new stem after a finished one.
 std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, ScenarioContext& ctx)
 {
     namespace fs = std::filesystem;
@@ -670,17 +677,8 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
     const auto stem = folder / "stems" / "stems_01_Kick.wav";
     fs::create_directories (stem.parent_path());
     static constexpr int kStemFrames = 48000;
-    const auto writeStem = [stem]
-    {
-        dusk::audio::WriteSpec spec;
-        spec.sampleRate = 48000;
-        spec.numChannels = 2;
-        auto writer = dusk::audio::FileWriter::create (stem, spec);
-        std::vector<float> silence (kStemFrames);
-        const float* channels[] = { silence.data(), silence.data() };
-        return writer && writer->write (channels, 2, kStemFrames) && writer->flush();
-    };
-    if (! writeStem()) return ScenarioResult::fail ("could not write the stem");
+    if (! writeSilence (stem, kStemFrames)) return ScenarioResult::fail ("could not write the stem");
+    const auto stemBytes = fileBytes (stem);
     session.track (0).name = "Kick";
     session.mastering().sourceFile = juce::File (stem.u8string().c_str());
     session.uiStage.store ((int) AudioEngine::Stage::Mastering);
@@ -725,19 +723,13 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
         } });
     };
 
-    const auto bounceOverStem = [&host, &ctx, &engine, &session, &player, same, held, writeStem, stem, bounceStems]
+    const auto bounceOverStem = [&host, &ctx, &engine, &session, &player, same, held, stem, bounceStems]
     {
         MidiRegion region;
         region.lengthInSamples = static_cast<std::int64_t> (engine.getCurrentSampleRate());
         region.lengthInTicks = 960;
         session.track (0).midiRegions.publish (
             std::make_unique<std::vector<MidiRegion>> (std::vector<MidiRegion> { region }));
-        if (! ctx.expect (writeStem() && player.loadFile (std::filesystem::u8path (session.mastering().sourceFile.getFullPathName().toStdString())),
-                          "could not put the stem back for the bounce"))
-        {
-            ctx.complete (ctx.verdict());
-            return;
-        }
         auto bounce = std::make_shared<std::vector<Step>>();
         bounceStems (*bounce, false);
         runSteps (ctx, bounce, [&host, &ctx, &player, same, held, stem]
@@ -750,6 +742,7 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
                                 "the finished stems bounce left the mastering player holding '" + held().string() + "'");
                     ctx.expect (player.getLengthSamples() > kStemFrames,
                                 "the mastering player holds the old stem, not the bounce");
+                    ctx.expect (deletedHandlesInProcess (stem) == 0, "the stem the bounce replaced is still open");
                     const auto line = stem.filename().string() + "  (" + stem.parent_path().filename().string() + "/)";
                     ctx.expect (host.masteringSourceText() == line,
                                 "after the stems bounce the page reads '" + host.masteringSourceText() + "', not '" + line + "'");
@@ -766,26 +759,25 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
         ctx.expect (host.renderRunning(), "the stems bounce stopped before it was cancelled");
         ctx.expect (host.clickModalButton ("Cancel"), "the stems bounce did not offer Cancel");
     } });
-    runSteps (ctx, steps, [&host, &ctx, &session, &player, same, held, stem, bounceOverStem]
+    runSteps (ctx, steps, [&host, &ctx, &session, &player, same, held, stem, stemBytes, bounceOverStem]
     {
         ctx.waitUntil ([&host] { return ! host.renderRunning(); }, 5000,
-                       [&host, &ctx, &session, &player, same, held, stem, bounceOverStem]
+                       [&host, &ctx, &session, &player, same, held, stem, stemBytes, bounceOverStem]
         {
-            ctx.later (200, [&host, &ctx, &session, &player, same, held, stem, bounceOverStem]
+            ctx.later (200, [&host, &ctx, &session, &player, same, held, stem, stemBytes, bounceOverStem]
             {
                 ctx.expect (host.clickModalButton ("Close"), "the cancelled stems bounce did not offer Close");
-                ctx.later (300, [&host, &ctx, &session, &player, same, held, stem, bounceOverStem]
+                ctx.later (300, [&host, &ctx, &session, &player, same, held, stem, stemBytes, bounceOverStem]
                 {
                     ctx.expect (host.modalStackEmpty(), "the cancelled stems bounce left '" + host.modalText() + "' up");
-                    std::error_code ignored;
-                    ctx.expect (! fs::exists (stem, ignored), "the cancelled stems bounce left the stem behind");
-                    ctx.expect (! player.isLoaded(), "the mastering player holds '" + held().string()
-                                                        + "' after the cancelled stems bounce");
-                    ctx.expect (openHandlesInProcess (stem) + deletedHandlesInProcess (stem) == 0,
-                                "the cancelled stems bounce's file is still open");
+                    ctx.expect (fileBytes (stem) == stemBytes, "the cancelled stems bounce changed the stem");
+                    ctx.expect (unfinishedRendersIn (stem.parent_path()) == 0,
+                                "the cancelled stems bounce left its render behind");
+                    ctx.expect (player.isLoaded() && same (held(), stem) && player.getLengthSamples() == kStemFrames,
+                                "after the cancelled stems bounce the mastering player holds '" + held().string() + "'");
                     const auto named = fs::u8path (session.mastering().sourceFile.getFullPathName().toStdString());
                     ctx.expect (same (named, stem), "the session no longer names its mix: '" + named.string() + "'");
-                    const auto line = "Failed to load: " + named.u8string();
+                    const auto line = stem.filename().string() + "  (" + stem.parent_path().filename().string() + "/)";
                     ctx.expect (host.masteringSourceText() == line,
                                 "the page reads '" + host.masteringSourceText() + "', not '" + line + "'");
                     bounceOverStem();
@@ -1019,6 +1011,13 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
     steps->push_back ({ 100, [&host, &ctx, refused]
     {
         refused ("Session not saved: finish or cancel the render first", "File > Save as...");
+        ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export");
+    } });
+    steps->push_back ({ 150, [&host, &ctx]
+    { ctx.expect (host.clickContextMenuItem ("Clean out unreferenced files..."), "the File menu has no Clean out"); } });
+    steps->push_back ({ 100, [&host, &ctx, refused]
+    {
+        refused ("Nothing cleaned out: finish or cancel the render first", "File > Clean out unreferenced files...");
         ctx.expect (host.clickModalButton ("Cancel"), "the export did not offer Cancel");
     } });
     runSteps (ctx, steps, [&host, &ctx, &engine]

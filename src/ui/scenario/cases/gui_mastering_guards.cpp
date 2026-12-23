@@ -14,7 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -29,7 +28,6 @@ namespace duskstudio::scenario::gui
 {
 namespace
 {
-constexpr const char* kNoReadBack = "reads the editor window back through the X server";
 // The most of a module's panel one flat rectangle of a single colour may cover.
 constexpr double kFlatCeiling = 0.40;
 
@@ -304,37 +302,6 @@ const ScenarioRegistrar limiterClipReset { Scenario {
     {}, {}, 60000, runLimiterClipReset
 } };
 
-struct Pixels
-{
-    int width = 0, height = 0;
-    std::vector<unsigned char> rgb;
-};
-
-std::optional<Pixels> readPpm (const std::filesystem::path& ppm)
-{
-    std::ifstream in (ppm, std::ios::binary);
-    std::string magic;
-    Pixels pixels;
-    int maxValue = 0;
-    in >> magic >> pixels.width >> pixels.height >> maxValue;
-    if (! in || magic != "P6" || pixels.width <= 0 || pixels.height <= 0 || maxValue != 255) return std::nullopt;
-    in.get();
-    pixels.rgb.resize ((std::size_t) pixels.width * (std::size_t) pixels.height * 3u);
-    if (! in.read (reinterpret_cast<char*> (pixels.rgb.data()), (std::streamsize) pixels.rgb.size()))
-        return std::nullopt;
-    return pixels;
-}
-
-bool panelReadable (GuiHost& host)
-{
-   #if defined (__linux__)
-    return ! host.nativeWaylandWindow();
-   #else
-    (void) host;
-    return false;
-   #endif
-}
-
 // Each of the four module panels read back as the display shows it, in a 1424 x
 // 1120 window and in the smallest one: no flat rectangle of one colour covers more
 // than kFlatCeiling of a panel. A module whose controls went missing, or sit behind
@@ -365,7 +332,7 @@ std::optional<ScenarioResult> runMasteringPanelsFilled (GuiHost& host, ScenarioC
         if (! ctx.expect (host.capturePanel (panel, ppm), "could not read the " + panel + " panel back in "
                                                               + layout.name))
             return;
-        const auto image = readPpm (ppm);
+        const auto image = readCapture (ppm);
         if (! ctx.expect (image.has_value(), "the " + panel + " capture in " + layout.name + " does not read"))
             return;
         const auto flat = pixels::largestUniformRect (image->rgb.data(), image->width, image->height);
@@ -529,7 +496,7 @@ void pushDropdownSteps (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& 
             if (ctx.expect (host.capturePanel (dropdown.owner, ppm), dropdown.owner + " could not be read back with "
                                                                      + dropdown.name + " open in " + where))
             {
-                const auto image = readPpm (ppm);
+                const auto image = readCapture (ppm);
                 if (ctx.expect (image.has_value(), "the " + dropdown.owner + " capture does not read"))
                 {
                     const double share = pixels::largestUniformShare (image->rgb.data(), image->width, image->height);
@@ -875,7 +842,7 @@ std::optional<ScenarioResult> runMasteringListsCloseOutside (GuiHost& host, Scen
                                "Space did not play the mix after " + dropdown.name + " closed when " + how });
         }
     // The page's own lists, which a press in a panel's child reaches only through
-    // the panel: no display server but X11 hands the window a copy of it.
+    // the panel.
     const int target = mastering.targetPresetIndex.load();
     const int picked = host.masteringModuleIndex();
     ctx.cleanup ([&host, target, picked]
@@ -976,14 +943,14 @@ std::string moduleUnder (GuiHost& host, const std::vector<int>& point)
 // straight into its widget: the multiband presets, the limiter's Mode and the Phase
 // display in their panels, the loudness Target menu and the Export master menu, and
 // under X11 the compact module picker's menu, which a pick reaches where it lies over
-// a module. Each pick takes. A list in a panel closes, picking nothing, at a press on
-// the page or on another panel, and, under X11, when another window takes the
-// keyboard. The Target menu closes, and stays closed, at a press on its picker, and
-// closes at a press on a dimmed panel, picking nothing there or in it. Under X11 a
-// window widened under the compact picker's menu reopens the other modules under it,
-// and a pick at a spot over one of them still reaches the menu. Runs only with a
-// driver sending the clicks, which DUSKSTUDIO_REAL_INPUT_DRIVER names: "x11" or
-// "wayland".
+// a module. Each pick takes, and Space after one plays the mix. A list in a panel
+// closes, picking nothing, at a press on the page or on another panel, and, under X11,
+// when another window takes the keyboard. The Target menu closes, and stays closed, at
+// a press on its picker, and closes at a press on a dimmed panel, picking nothing there
+// or in it. Under X11 a window widened under the compact picker's menu reopens the
+// other modules under it, and a pick at a spot over one of them still reaches the menu.
+// Runs only with a driver sending the clicks, which DUSKSTUDIO_REAL_INPUT_DRIVER names:
+// "x11" or "wayland".
 std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, ScenarioContext& ctx)
 {
     const char* driver = std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER");
@@ -1098,6 +1065,8 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
                    [&mastering, state, capturing]
                    { return ! capturing ("mastering-limiter") && mastering.limiterMode.load() == state->wanted; },
                    kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "space", [&player] { return player.isPlaying(); }, kBoundMs);
+    steps->push_back ({ 0, [&player] { player.stop(); } });
 
     // The Phase display.
     steps->push_back ({ 0, [&host, state]

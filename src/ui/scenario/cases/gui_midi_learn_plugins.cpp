@@ -458,6 +458,47 @@ const ScenarioRegistrar vst3MidiLearn { Scenario {
     }
 } };
 
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+// From the first strip's insert button to the soundfont browser, with `file` typed in as
+// the name to open.
+void pushSoundfontPath (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::filesystem::path& file)
+{
+    steps.push_back ({ 150, [&host, &ctx]
+    { ctx.expect (host.clickInsert (0), "insert button did not receive a click"); } });
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    steps.push_back ({ 150, [&host, &ctx]
+    {
+        ctx.expect (! host.clickModalButton ("Soundfont (.sfz / .sf2 / .bank.xml)"),
+                    "insert chooser retained the redundant Soundfont option");
+        ctx.expect (host.clickModalButton ("SFZ Manager..."), "SFZ Manager did not open");
+    } });
+    steps.push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.sfzLibraryPointer (0, "local-folders", 0.5f, true), "local folder button press failed"); },
+    [&host] { return host.sfzLibraryPointer (0, "local-folders", 0.5f, false); },
+    "SFZ Manager did not offer local folders" });
+    steps.push_back ({ 0, [&host, &ctx]
+    { ctx.expect (host.sfzLibraryPointer (0, "local-folders", 0.5f, false), "local folder button release failed"); } });
+    steps.push_back ({ 0, [] {}, [&host] { return host.clickModalButton ("Open local file..."); },
+                       "local library did not offer a file browser" });
+   #else
+    steps.push_back ({ 150, [&host, &ctx]
+    { ctx.expect (host.clickModalButton ("Soundfont (.sfz / .sf2 / .bank.xml)"), "soundfont chooser did not open"); } });
+   #endif
+    steps.push_back ({ 150, [&host, &ctx, file]
+    {
+        expectBrowserInHome (host, ctx, "the soundfont browser");
+        ctx.expect (host.focusFileName(), "soundfont filename entry was not available");
+       #if defined (__APPLE__)
+        host.pressPeerKey ("command + A", 'a');
+       #else
+        host.pressPeerKey ("ctrl + A", 'a');
+       #endif
+        for (const char ch : file.string())
+            host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
+    } });
+}
+#endif
+
 std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioContext& ctx,
                                                     bool replaceWithHardware = false)
 {
@@ -528,39 +569,7 @@ std::optional<ScenarioResult> runSoundfontConversion (GuiHost& host, ScenarioCon
     });
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickInsert (0), "insert button did not receive a click"); } });
-   #if DUSKSTUDIO_HAS_NATIVE_UI
-    steps->push_back ({ 150, [&host, &ctx]
-    {
-        ctx.expect (! host.clickModalButton ("Soundfont (.sfz / .sf2 / .bank.xml)"),
-                    "insert chooser retained the redundant Soundfont option");
-        ctx.expect (host.clickModalButton ("SFZ Manager..."), "SFZ Manager did not open");
-    } });
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.sfzLibraryPointer (0, "local-folders", 0.5f, true), "local folder button press failed"); },
-    [&host] { return host.sfzLibraryPointer (0, "local-folders", 0.5f, false); },
-    "SFZ Manager did not offer local folders" });
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.sfzLibraryPointer (0, "local-folders", 0.5f, false), "local folder button release failed"); } });
-    steps->push_back ({ 0, [] {}, [&host] { return host.clickModalButton ("Open local file..."); },
-                        "local library did not offer a file browser" });
-   #else
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Soundfont (.sfz / .sf2 / .bank.xml)"), "soundfont chooser did not open"); } });
-   #endif
-    steps->push_back ({ 150, [&host, &ctx, bank]
-    {
-        expectBrowserInHome (host, ctx, "the soundfont browser");
-        ctx.expect (host.focusFileName(), "soundfont filename entry was not available");
-       #if defined (__APPLE__)
-        host.pressPeerKey ("command + A", 'a');
-       #else
-        host.pressPeerKey ("ctrl + A", 'a');
-       #endif
-        for (const char ch : bank.string())
-            host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
-    } });
+    pushSoundfontPath (host, ctx, *steps, bank);
     steps->push_back ({ 200, [&host, &ctx, &engine, rendering, replaceWithHardware]
     {
         if (replaceWithHardware) { engine.setAssetRenderActive (true); *rendering = true; }
@@ -712,6 +721,79 @@ const ScenarioRegistrar soundfontInsertSuperseded { Scenario {
     "gui.soundfont_insert_superseded", { "gui", "plugins", "midi", "multisample" }, Needs::Engine | Needs::Gui,
     {}, {}, 20000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runSoundfontConversion (host, ctx, true); }
+} };
+
+// What fails to load says so over the whole window, whichever strip or lane asked for it and
+// whichever stage is showing: a unit on a channel strip, a soundfont and a bank opened from
+// the browser, and a unit on an aux lane while the AUX stage is not up.
+std::optional<ScenarioResult> runLoadFailureAlerts (GuiHost& host, ScenarioContext& ctx)
+{
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    if (! engine.getTransport().isStopped() || ! host.modalStackEmpty())
+        return ScenarioResult::skip ("requires stopped transport and no modal");
+    if (engine.getChannelStrip (0).getPluginSlot().isLoaded())
+        return ScenarioResult::skip ("requires an empty standard plugin slot");
+    const auto originalDir = currentSessionDirectory (session);
+    const auto originalStage = engine.getStage();
+    const auto restore = ctx.tempDir() / "restore.json";
+    if (! SessionSerializer::save (session, restore)) return ScenarioResult::fail ("could not save the session");
+    ctx.cleanup ([&host, &session, originalDir, originalStage, restore]
+    {
+        host.closeSfzLibrary (0);
+        drainModals (host);
+        host.openSession (restore);
+        applySessionDirectory (session, originalDir);
+        host.switchToStage (guiStage (originalStage));
+    });
+    auto* strip = readyStrip (host, ctx);
+    if (strip == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
+
+    auto steps = std::make_shared<std::vector<Step>>();
+    const auto expectAlert = [&host, &ctx, steps] (std::string what, std::string text)
+    {
+        steps->push_back ({ 0, [&host, &ctx, what, text]
+        {
+            ctx.expect (host.modalText() == text, what + " raised '" + host.modalText() + "'");
+            ctx.expect (host.modalBodyOnTop(), what + " raised an alert the window does not show");
+            ctx.expect (host.clickModalButton ("OK"), what + " raised an alert whose OK took no click");
+        }, [&host] { return host.fileBrowserPanels() == 0 && ! host.modalStackEmpty(); }, what + " raised no alert" });
+        steps->push_back ({ 0, [] {}, [&host] { return host.modalStackEmpty(); }, "OK left an alert up after " + what });
+    };
+    const std::string unknownUnit = "Couldn't load built-in unit\nno.such.unit:\nbuilt-in unit: no built-in unit with id 'no.such.unit'";
+
+    steps->push_back ({ 0, [strip] { strip->loadBuiltin ("no.such.unit"); } });
+    expectAlert ("a unit missing on a strip", unknownUnit);
+   #if DUSKSTUDIO_HAS_MULTISAMPLE
+    for (const auto& [name, text] : { std::pair { "Broken.sf2", "Couldn't load soundfont\ncreate: Not a RIFF file" },
+                                      std::pair { "Empty.bank.xml", "Bank load failed\nBank manifest had no programs." } })
+    {
+        const auto file = ctx.tempDir() / name;
+        if (! dusk::fs::writeStringToFile (file, "neither a soundfont nor a bank\n"))
+            return ScenarioResult::fail ("could not write the files that do not load");
+        pushSoundfontPath (host, ctx, *steps, file);
+        steps->push_back ({ 200, [&host, &ctx]
+        { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the soundfont path"); } });
+        expectAlert (name, text);
+        steps->push_back ({ 0, [&host] { host.closeSfzLibrary (0); } });
+    }
+   #endif
+    steps->push_back ({ 0, [&host] { host.switchToStage (GuiHost::Stage::Aux); } });
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        host.switchToStage (GuiHost::Stage::Mixing);
+        ctx.expect (! host.auxLane (0)->loadBuiltin (0, "no.such.unit"), "the aux lane loaded a unit that does not exist");
+    }, [&host] { return host.auxLane (0) != nullptr; }, "the AUX stage did not come up" });
+    expectAlert ("a unit missing on an aux lane", unknownUnit);
+
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+}
+
+const ScenarioRegistrar loadFailureAlerts { Scenario {
+    "gui.load_failures_show_an_alert", { "gui", "plugins", "messages" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runLoadFailureAlerts (host, ctx); }
 } };
 
 std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContext& ctx)

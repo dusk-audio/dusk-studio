@@ -88,7 +88,7 @@ public:
     // Open the marker-name text input (current name pre-selected, Enter
     // commits, Escape keeps it). Used by the context-menu Rename item and
     // by the create paths so a fresh marker can be named in one shot.
-    void promptRenameMarker (int markerIdx, const juce::String& title = "Rename marker");
+    void promptRenameMarker (int markerIdx, const std::string& title = "Rename marker");
     // Clone immediately after the original via PasteRegionAction.
     bool duplicateSelectedRegion();
     // Negative deltaSamples moves earlier. Clamped at zero.
@@ -179,6 +179,8 @@ public:
     // zoom/scroll to the loaded content (a session saved while zoomed-in must not
     // open with its regions scrolled off-screen), and repaints unconditionally.
     void refreshAfterSessionLoad();
+    // The theme changed: the painted colours are read afresh, these are set again.
+    void refreshColours();
     // Drops an open rename unapplied, and any name click still waiting to page
     // the console.
     void cancelTrackNameEdit();
@@ -216,6 +218,8 @@ public:
     std::int64_t dropPointSampleForScenario (int track) const { return sampleAtX (dropPointForScenario (track).x); }
     int dropLineXForScenario() const { return dropAccepted ? dropHoverX : -1; }
     int paintsForScenario() const noexcept { return paints; }
+    int waveformsReadForScenario() const;
+    int regionsPaintedUnreadForScenario() const;
     bool playheadOnVBlankForScenario() const noexcept { return playheadOnVBlank; }
     int xForSampleForScenario (std::int64_t sample) const { return xForSample (sample); }
     // Stands in for the Alt key a drop reads; nullopt goes back to the key.

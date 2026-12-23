@@ -1271,10 +1271,10 @@ std::optional<ScenarioResult> runRecordingSetupAlert (GuiHost& host, ScenarioCon
         track.inputSource.store (0);
         session.setTrackArmed (index, true);
     }
-    if (! ctx.expect (keyboard ? host.pressKey ("R", 'r') : host.clickRecord(),
-                     "the recording input was not handled")) return ctx.verdict();
+    const auto record = [&host, keyboard] { return keyboard ? host.pressKey ("R", 'r') : host.clickRecord(); };
+    if (! ctx.expect (record(), "the recording input was not handled")) return ctx.verdict();
     ctx.waitUntil ([&host] { return ! host.modalStackEmpty(); }, 3000,
-        [&host, &ctx, &engine]
+        [&host, &ctx, &engine, &session, record]
         {
             const auto text = host.modalText();
             ctx.expect (text.find ("Recording setup failed\n") == 0
@@ -1282,12 +1282,23 @@ std::optional<ScenarioResult> runRecordingSetupAlert (GuiHost& host, ScenarioCon
                         "the setup failure did not name the two failed tracks");
             ctx.expect (engine.getRecordManager().getLastSetupFailures() == std::vector<int> { 0, 2 },
                         "the dialog did not correspond to the failed writers");
-            ctx.expect (text.find ("NOT capturing audio") != std::string::npos,
-                        "the setup failure did not explain the capture loss");
-            engine.stop();
+            ctx.expect (text.find ("Nothing is being recorded.") != std::string::npos,
+                        "the setup failure did not say that nothing records");
             ctx.expect (host.clickModalButton ("OK"), "the setup failure has no usable OK button");
-            ctx.waitUntil ([&host] { return host.modalStackEmpty(); }, 3000,
-                           [&ctx] { ctx.complete (ctx.verdict()); }, "OK did not dismiss the setup failure");
+            ctx.waitUntil ([&host] { return host.modalStackEmpty(); }, 3000, [&host, &ctx, &session, record]
+            {
+                for (const int index : { 0, 2 }) session.setTrackArmed (index, false);
+                ctx.expect (record(), "the recording input was not handled with no track armed");
+                ctx.waitUntil ([&host] { return ! host.modalStackEmpty(); }, 3000, [&host, &ctx]
+                {
+                    ctx.expect (host.modalText().find ("Cannot record\nNo track is armed.") == 0,
+                                "Record with no track armed said '" + host.modalText() + "'");
+                    ctx.expect (host.clickModalButton ("OK"), "the refusal has no usable OK button");
+                    ctx.waitUntil ([&host] { return host.modalStackEmpty(); }, 3000,
+                                   [&ctx] { ctx.complete (ctx.verdict()); },
+                                   "the refusal brought the earlier setup failure back");
+                }, "Record with no track armed showed no refusal");
+            }, "OK did not dismiss the setup failure, or a second alert followed it");
         }, "failed writers did not produce a recording setup alert");
     return std::nullopt;
 }

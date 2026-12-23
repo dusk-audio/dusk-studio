@@ -245,6 +245,60 @@ const ScenarioRegistrar alertKeys { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runAlertKeys (host, ctx); }
 } };
 
+// Info alerts raised together are each read: the next opens when the one before it is
+// answered, whichever way that is, what an answer raises goes before the ones that waited,
+// and one that repeats what is already up or waiting is dropped.
+std::optional<ScenarioResult> runAlertsWaitTheirTurn (GuiHost& host, ScenarioContext& ctx)
+{
+   #if ! DUSKSTUDIO_HAS_NATIVE_UI
+    (void) host;
+    (void) ctx;
+    return ScenarioResult::skip ("requires the native UI");
+   #else
+    if (! host.modalStackEmpty()) return ScenarioResult::skip ("requires no modal");
+    ctx.cleanup ([&host] { drainModals (host); });
+
+    auto answers = std::make_shared<Answers>();
+    auto steps = std::make_shared<std::vector<Step>>();
+    steps->push_back ({ 200, [answers]
+    {
+        alerts::info ("Alert check", "First.", [answers]
+        {
+            answers->last += "first ";
+            alerts::info ("Alert check", "Follow-up.", [answers] { answers->last += "follow-up "; });
+        });
+        alerts::info ("Alert check", "Second.", [answers] { answers->last += "second "; });
+        for (int i = 0; i < 3; ++i) alerts::info ("Alert check", "Third.");
+    } });
+    const auto answer = [&host, &ctx, steps] (std::string message, std::string how, std::function<bool()> act)
+    {
+        steps->push_back ({ 300, [&host, &ctx, message, how, act]
+        {
+            ctx.expect (host.modalCount() == 1, "\"" + message + "\" is not the only alert up");
+            ctx.expect (act(), how + " on \"" + message + "\" was not possible");
+        }, [&host, message] { return host.modalText() == "Alert check\n" + message && host.alertNative(); },
+           "\"" + message + "\" did not come up in its turn" });
+    };
+    answer ("First.", "OK", [&host] { return host.clickModalButton ("OK"); });
+    answer ("Follow-up.", "Return", [&host] { return host.pressPeerKey ("return"); });
+    answer ("Second.", "Escape", [&host] { return host.pressPeerKey ("escape"); });
+    answer ("Third.", "a click beside it", [&host] { return host.clickModalBackdrop(); });
+    steps->push_back ({ 300, [&host, &ctx, answers]
+    {
+        ctx.expect (host.modalStackEmpty(), "a repeated alert came up: '" + host.modalText() + "'");
+        ctx.expect (answers->last == "first follow-up second ", "the alerts answered '" + answers->last + "'");
+    } });
+    runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
+    return std::nullopt;
+   #endif
+}
+
+const ScenarioRegistrar alertsWaitTheirTurn { Scenario {
+    "gui.alerts_wait_their_turn", { "gui", "alerts", "messages" }, Needs::Engine | Needs::Gui,
+    {}, {}, 30000,
+    [] (GuiHost& host, ScenarioContext& ctx) { return runAlertsWaitTheirTurn (host, ctx); }
+} };
+
 // A confirm, a decision and a text input answered with real pointer and keyboard
 // input, which reaches the native alert the way the user's does rather than straight
 // into its widget: a click on a button, Escape, a click beside a decision that must
@@ -319,7 +373,7 @@ std::optional<ScenarioResult> runAlertRealPicks (GuiHost& host, ScenarioContext&
     input ("click", button ("Save"), "press Save", closedWith ("Save"));
 
     raise ([answers] { raiseTextInput (answers, "Take 1"); }, "the text input");
-    send ("type", "verse");
+    input ("type", {}, "verse", [] { return true; });
     send ("key", "space");
     send ("clip", "chorus");
     send ("key", "ctrl+v");

@@ -633,7 +633,7 @@ TEST_CASE ("RecordManager Merge OFF retains all tagged channel-control messages"
     }
 }
 
-TEST_CASE ("RecordManager Merge OFF loop takes chase every tagged control but reset only CCs",
+TEST_CASE ("RecordManager Merge OFF loop takes chase every tagged control and end at rest",
            "[recording][recordmanager][midi][merge]")
 {
     CaptureFixture fixture (false);
@@ -652,12 +652,12 @@ TEST_CASE ("RecordManager Merge OFF loop takes chase every tagged control but re
     }
     REQUIRE (regions[0].previousTakes.size() == 1);
     const auto& previous = regions[0].previousTakes[0].ccs;
-    REQUIRE (previous.size() == 6);
-    REQUIRE (std::count_if (previous.begin(), previous.end(), [] (const MidiCc& control)
-        { return control.value == 0; }) == 1);
-    REQUIRE (previous.back().kind == MidiCc::Kind::ControlChange);
-    REQUIRE (previous.back().controller == 64);
-    REQUIRE (previous.back().atTick == 99);
+    REQUIRE (previous.size() == 9);
+    for (const auto& rest : { MidiCc { 2, 64, 0, 99, MidiCc::Kind::ControlChange },
+                              MidiCc { 3, 0, 8192, 99, MidiCc::Kind::PitchBend },
+                              MidiCc { 4, 0, 0, 99, MidiCc::Kind::ChannelPressure },
+                              MidiCc { 5, 60, 0, 99, MidiCc::Kind::PolyPressure } })
+        REQUIRE (std::count (previous.begin(), previous.end(), rest) == 1);
 }
 
 TEST_CASE ("RecordManager MIDI merge reports stream overflow without legacy recording commits",

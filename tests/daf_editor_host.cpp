@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "ui/NativeEmbeddedParent.h"
 #include "ui/imgui/DafEditorHost.h"
 #include "ui/imgui/PanelCover.h"
 
@@ -18,10 +19,10 @@
 
 // The traffic between a built-in unit's own plug-in editor and the unit, driven
 // through a stand-in editor so none of it needs a window: values pushed in as they
-// change, edits coming back out, the gesture that marks a parameter touched and
-// hands focus back, the two-tick close, the synchronous teardown that has to
-// leave nothing holding the unit's DSP, an editor that fails in its own pump,
-// and the first-frame marker a run that never came back leaves behind.
+// change, edits coming back out, the gesture that marks a parameter touched, the
+// two-tick close, the synchronous teardown that has to leave nothing holding the
+// unit's DSP, an editor that fails in its own pump, and the first-frame marker a
+// run that never came back leaves behind.
 
 using duskstudio::imgui::DafEditorHost;
 using Catch::Matchers::WithinAbs;
@@ -81,6 +82,7 @@ public:
 
     std::uint32_t width() const noexcept override  { return sizeW; }
     std::uint32_t height() const noexcept override { return sizeH; }
+    bool wantsKeyboard() noexcept override { return false; }
     std::uintptr_t nativeWindow() const noexcept override { return 0x5a5a; }
 
     void setHostCover (float dim, bool blocksInput) noexcept override
@@ -196,7 +198,6 @@ struct Rig
 
         DafEditorHost::Callbacks callbacks;
         callbacks.closed = [this] { ++closes; };
-        callbacks.gestureEnded = [this] { ++focusHandbacks; };
         callbacks.geometry = [this] { return wanted; };
         host.setCallbacks (std::move (callbacks));
     }
@@ -205,9 +206,66 @@ struct Rig
     DafEditorHost host;
     DafEditorHost::Geometry wanted = geometryAt (10, 20, 900, 340);
     int closes = 0;
-    int focusHandbacks = 0;
 };
+
+#if defined (__linux__)
+std::uintptr_t keptPressesIn = 0;
+#endif
+std::uintptr_t raisedChild = 0;
+std::vector<std::pair<std::uintptr_t, std::uintptr_t>> keyboardReleases;
 } // namespace
+
+// Stands in for the one that asks Win32.
+void duskstudio::platform::raiseChildOverSiblings (std::uintptr_t nativeChild) { raisedChild = nativeChild; }
+
+TEST_CASE ("a plug-in editor opens over the panels around it", "[builtin][daf][editor]")
+{
+    Rig rig;
+    raisedChild = 0;
+    REQUIRE (rig.host.open (kParent, rig.wanted));
+    REQUIRE (raisedChild == rig.unit.live->nativeWindow());
+
+    // A new display scale builds the window again, which puts it back at the bottom.
+    raisedChild = 0;
+    rig.host.setGeometry (geometryAt (10, 20, 900, 340, 2.0));
+    REQUIRE (rig.unit.editorsBuilt == 2);
+    REQUIRE (raisedChild == rig.unit.live->nativeWindow());
+}
+
+// Stands in for the one that asks the window system.
+void duskstudio::platform::releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t nativeParent)
+{
+    keyboardReleases.push_back ({ nativeChild, nativeParent });
+}
+
+TEST_CASE ("a plug-in editor hands the keyboard back as it goes", "[builtin][daf][editor]")
+{
+    Rig rig;
+    keyboardReleases.clear();
+    REQUIRE (rig.host.open (kParent, rig.wanted));
+    REQUIRE (keyboardReleases.empty());
+    const auto child = rig.unit.live->nativeWindow();
+
+    SECTION ("closed") { rig.host.close(); rig.host.tick(); }
+    SECTION ("shut down") { rig.host.shutdown(); }
+
+    REQUIRE (keyboardReleases.size() == 1);
+    REQUIRE (keyboardReleases.front().first == child);
+    REQUIRE (keyboardReleases.front().second == kParent);
+}
+
+#if defined (__linux__)
+// Stands in for the one that asks the X server.
+void duskstudio::platform::keepPressesInChild (std::uintptr_t nativeChild) { keptPressesIn = nativeChild; }
+
+TEST_CASE ("a plug-in editor keeps its presses from the window around it", "[builtin][daf][editor]")
+{
+    Rig rig;
+    keptPressesIn = 0;
+    REQUIRE (rig.host.open (kParent, rig.wanted));
+    REQUIRE (keptPressesIn == rig.unit.live->nativeWindow());
+}
+#endif
 
 TEST_CASE ("a plug-in editor host pushes every value in when it opens", "[builtin][daf][editor]")
 {
@@ -334,23 +392,19 @@ TEST_CASE ("an edit in a plug-in editor reaches the unit and does not come back"
     REQUIRE (rig.unit.live->pushed.empty());
 }
 
-TEST_CASE ("a gesture marks the parameter touched and hands focus back at its end",
-           "[builtin][daf][editor]")
+TEST_CASE ("a gesture marks the parameter touched once, as it opens", "[builtin][daf][editor]")
 {
     Rig rig;
     REQUIRE (rig.host.open (kParent, rig.wanted));
 
     rig.unit.live->gesture (2, true);
     REQUIRE (rig.unit.touched == std::vector<int> { 2 });
-    REQUIRE (rig.focusHandbacks == 0);
 
     rig.unit.live->gesture (2, false);
-    REQUIRE (rig.focusHandbacks == 1);
     REQUIRE (rig.unit.touched == std::vector<int> { 2 });
 }
 
-TEST_CASE ("a program loaded inside the editor's own loop neither marks a touch nor takes the keyboard",
-           "[builtin][daf][editor]")
+TEST_CASE ("a program loaded inside the editor's own loop marks no touch", "[builtin][daf][editor]")
 {
     Rig rig;
     REQUIRE (rig.host.open (kParent, rig.wanted));
@@ -359,8 +413,7 @@ TEST_CASE ("a program loaded inside the editor's own loop neither marks a touch 
 
     // A preset picked in the editor, or a MIDI program change synced into it,
     // works every control in one turn of the editor's loop, a gesture apiece.
-    // The values land, but nothing was touched by hand, and a preset name being
-    // typed in the editor keeps the keyboard.
+    // The values land, but nothing was touched by hand.
     editor.duringIdle = [&editor]
     {
         for (std::uint32_t i = 0; i < 3; ++i)
@@ -373,7 +426,6 @@ TEST_CASE ("a program loaded inside the editor's own loop neither marks a touch 
     rig.host.tick();
     REQUIRE_THAT (rig.unit.values[2], WithinAbs (0.5, 1e-9));
     REQUIRE (rig.unit.touched.empty());
-    REQUIRE (rig.focusHandbacks == 0);
 
     // A hand works one control at a time, inside one turn or across several.
     editor.duringIdle = [&editor]
@@ -384,7 +436,6 @@ TEST_CASE ("a program loaded inside the editor's own loop neither marks a touch 
     };
     rig.host.tick();
     REQUIRE (rig.unit.touched == std::vector<int> { 2 });
-    REQUIRE (rig.focusHandbacks == 1);
 
     editor.duringIdle = [&editor]
     {
@@ -393,10 +444,9 @@ TEST_CASE ("a program loaded inside the editor's own loop neither marks a touch 
     };
     rig.host.tick();
     REQUIRE (rig.unit.touched == std::vector<int> { 2, 0 });
-    REQUIRE (rig.focusHandbacks == 1);
     editor.duringIdle = [&editor] { editor.gesture (0, false); };
     rig.host.tick();
-    REQUIRE (rig.focusHandbacks == 2);
+    REQUIRE (rig.unit.touched == std::vector<int> { 2, 0 });
     editor.duringIdle = nullptr;
 }
 
@@ -507,7 +557,6 @@ TEST_CASE ("a plug-in editor host hands its editor back before the unit's DSP go
         REQUIRE (rig.host.open (kParent, rig.wanted));
         rig.unit.live->duringDestroy = [&] { rig.unit.live->gesture (0, false); };
         rig.host.shutdown();
-        REQUIRE (rig.focusHandbacks == 0);
         REQUIRE (rig.unit.touched.empty());
     }
 }

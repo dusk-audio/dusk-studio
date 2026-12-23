@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ModalColours.h"
+
 #include <cstdint>
 
 namespace duskstudio
@@ -28,16 +30,16 @@ constexpr DspSeverity dspSeverity (const DspReadings& r) noexcept
     return DspSeverity::normal;
 }
 
-inline constexpr std::uint32_t kStatusBarBackground = 0xff141418;
+inline std::uint32_t statusBarBackground() { return modalcolours::argb (modalcolours::field, 0xff141418); }
 
-constexpr std::uint32_t dspSeverityColour (DspSeverity s) noexcept
+inline std::uint32_t dspSeverityColour (DspSeverity s)
 {
     switch (s)
     {
-        case DspSeverity::disruption: return 0xffe05050;
-        case DspSeverity::risk:       return 0xffe0a050;
+        case DspSeverity::disruption: return modalcolours::argb (modalcolours::danger, 0xffe05050);
+        case DspSeverity::risk:       return modalcolours::argb (modalcolours::caution, 0xffe0a050);
         case DspSeverity::normal:     break;
     }
-    return 0xffb0b0b8;
+    return modalcolours::argb (modalcolours::muted, 0xffb0b0b8);
 }
 } // namespace duskstudio

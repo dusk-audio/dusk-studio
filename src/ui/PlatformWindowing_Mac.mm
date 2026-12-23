@@ -172,6 +172,7 @@ void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t native
         [window makeFirstResponder:parent];
 }
 
+void raiseChildOverSiblings (std::uintptr_t) {}
 bool keyboardFocusInNativeChild (std::uintptr_t) { return false; }
 
 bool bringWindowToFront (juce::ComponentPeer& peer, const std::string&)

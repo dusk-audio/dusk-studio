@@ -230,6 +230,18 @@ TEST_CASE ("dusk::fs special locations match juce::File", "[foundation][fs]")
         REQUIRE_FALSE (ec);
     }
 
+    SECTION ("createUniqueTempDirectory says why it made none")
+    {
+        const auto base = fs::createUniqueTempDirectory ("dusk-fs-why-");
+        REQUIRE_FALSE (base.empty());
+        std::error_code why;
+        CHECK (fs::createUniqueTempDirectory ("dusk-", base / "missing", &why).empty());
+        CHECK (why == std::errc::no_such_file_or_directory);
+        std::error_code ec;
+        stdfs::remove_all (base, ec);
+        REQUIRE_FALSE (ec);
+    }
+
     SECTION ("createUniqueTempDirectory names carry the process id")
     {
 #if defined(_WIN32)

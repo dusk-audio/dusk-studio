@@ -101,6 +101,19 @@ TEST_CASE ("full float parsing accepts only finite complete numbers", "[foundati
     }
 }
 
+TEST_CASE ("a tempo's text has at most two decimals, no trailing zeros, and parses back", "[foundation][text][parsing]")
+{
+    for (const auto& [bpm, expected] : std::vector<std::pair<double, const char*>> {
+             { 120.0, "120" }, { 100.0, "100" }, { 127.6, "127.6" }, { 96.55, "96.55" }, { 99.996, "100" } })
+    {
+        const auto text = duskstudio::bpmText (bpm);
+        CHECK (text == expected);
+        float value {};
+        REQUIRE (duskstudio::parseFullFloat (text, value));
+        CHECK_THAT (value, Catch::Matchers::WithinAbs (bpm, 0.005));
+    }
+}
+
 TEST_CASE ("full double parsing keeps sample rounding precision and finite double range", "[foundation][text][parsing]")
 {
     double value {};

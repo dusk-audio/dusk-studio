@@ -8,7 +8,7 @@
 
 namespace duskstudio::modalcolours
 {
-enum Role { panel, border, text, muted, button, field, accent };
+enum Role { panel, border, text, muted, button, field, accent, caution, danger };
 
 inline std::uint32_t argb (Role role, std::uint32_t dark)
 {
@@ -25,6 +25,8 @@ inline std::uint32_t argb (Role role, std::uint32_t dark)
         case button:   return imgui::opaqueArgb (theme.buttonOff);
         case field:    return imgui::opaqueArgb (theme.fieldFill);
         case accent:   return 0xff305a82;
+        case caution:  return 0xff7a4300;
+        case danger:   return 0xffa01018;
     }
    #else
     (void) role;

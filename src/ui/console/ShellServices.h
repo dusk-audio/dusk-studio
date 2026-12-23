@@ -33,9 +33,8 @@ struct ShellServices
     // when nothing covers it. A framework child is opaque, so the shell's own dim
     // cannot reach over it.
     std::function<float()> coverDim;
-    // A press on the shell's dim has just closed what covered the console. Under X11
-    // the console gets its own copy of that press, which may arrive after the cover
-    // has gone.
+    // A press on the shell's dim has just closed what covered the console. The console
+    // takes a press it reads right after that for the same one.
     std::function<bool()> coverJustPressed;
     // A key the console does not keep, described as JUCE's KeyPress describes one.
     // Posted to the shell, so it runs after the console's frame.

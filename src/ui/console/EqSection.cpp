@@ -39,6 +39,10 @@ constexpr ImU32 kLightBandInk[] {
     IM_COL32 (22, 64, 80, 255), IM_COL32 (22, 65, 36, 255),
     IM_COL32 (89, 56, 9, 255), IM_COL32 (112, 40, 38, 255)
 };
+constexpr ImU32 kLightBandDots[] {
+    IM_COL32 (0, 92, 124, 255), IM_COL32 (16, 100, 44, 255),
+    IM_COL32 (136, 74, 0, 255), IM_COL32 (176, 40, 36, 255)
+};
 constexpr P::EqFreq kBandFreqs[] { P::EqFreq::Hf, P::EqFreq::Hm, P::EqFreq::Lm, P::EqFreq::Lf };
 
 constexpr float kValueTextSize = 13.0f;
@@ -228,6 +232,41 @@ constexpr ImU32 kQuietInk = IM_COL32 (0xa8, 0xb0, 0xac, 0xff);
 constexpr ImU32 kDarkInk = IM_COL32 (0x12, 0x16, 0x18, 0xff);
 constexpr ImU32 kLegendInk = IM_COL32 (0xe4, 0xe8, 0xe5, 0xff);
 
+// What a switch wears while it is off.
+struct SwitchColours
+{
+    ImU32 fill, edge, ink;
+};
+
+SwitchColours quietSwitch (const dw::Theme& theme)
+{
+    if (imgui::lightAppearance()) return { theme.buttonOff, kButtonEdge, theme.textDim };
+    return { kQuietFill, kQuietEdge, kQuietInk };
+}
+
+// Laid over the hovered item, stronger while it is held.
+ImU32 hoverShade()
+{
+    const int tone = imgui::lightAppearance() ? 0 : 255;
+    return IM_COL32 (tone, tone, tone, ImGui::IsItemActive() ? 30 : 16);
+}
+
+struct GraphColours
+{
+    ImU32 back, outline, grid, zeroLine, label, curve;
+    const ImU32* dots;
+};
+
+GraphColours graphColours (const dw::Theme& theme)
+{
+    if (! imgui::lightAppearance())
+        return { rgba (0xff0b0d0c), rgba (0xff2c332e), rgba (0xff1f2421), rgba (0xff5c665e),
+                 rgba (0xffa9b3b0), rgba (0xfff4f5f0), kBandColours };
+    // Made from the theme, so the lines keep their contrast on any chosen background.
+    const auto shade = [&theme] (float towardsInk) { return dw::lerpColour (theme.fieldFill, theme.textValue, towardsInk); };
+    return { theme.fieldFill, shade (0.3f), shade (0.12f), shade (0.5f), theme.textDim, theme.textValue, kLightBandDots };
+}
+
 // A rounded pill with its label centred; a zero fill or edge is left out.
 void pill (const dw::Context& ctx, ImVec2 tl, ImVec2 br, ImU32 fill, ImU32 edge, ImU32 ink, const char* label,
            float size, float rounding)
@@ -350,11 +389,11 @@ void EqSection::drawHeader (StripContext& strip)
         const bool hovered = dw::hitArea (ctx, "##eqGraph", tl, br);
         if (live && ImGui::IsItemClicked (ImGuiMouseButton_Left)) toggleGraph (timelineShown);
         const float rounding = strip.frame.model.compact() ? kCompactButtonRounding : kButtonRounding;
-        ctx.dl->AddRectFilled (tl, br, kSwitchOffFill, ctx.s (rounding));
-        if (hovered)
-            ctx.dl->AddRectFilled (tl, br, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16), ctx.s (rounding));
+        const bool light = imgui::lightAppearance();
+        ctx.dl->AddRectFilled (tl, br, light ? ctx.theme->buttonOff : kSwitchOffFill, ctx.s (rounding));
+        if (hovered) ctx.dl->AddRectFilled (tl, br, hoverShade(), ctx.s (rounding));
         buttonOutline (ctx, tl, br, rounding);
-        const ImU32 ink = kSwitchLegend;
+        const ImU32 ink = light ? ctx.theme->textValue : kSwitchLegend;
         const ImVec2 centre { (tl.x + br.x) * 0.5f, (tl.y + br.y) * 0.5f };
         const float half = std::min (br.x - tl.x, br.y - tl.y) * 0.28f;
         if (timelineShown)
@@ -429,8 +468,9 @@ void EqSection::drawGraph (StripContext& strip)
     response.update (source, rate);
 
     const auto tl = strip.topLeft (layout.eqGraph), br = strip.bottomRight (layout.eqGraph);
-    ctx.dl->AddRectFilled (tl, br, rgba (0xff0b0d0c), ctx.s (3.0f));
-    insetOutline (ctx, tl, br, 0.5f, rgba (0xff2c332e), 3.0f, 1.0f);
+    const auto colours = graphColours (*ctx.theme);
+    ctx.dl->AddRectFilled (tl, br, colours.back, ctx.s (3.0f));
+    insetOutline (ctx, tl, br, 0.5f, colours.outline, 3.0f, 1.0f);
     if (strip.frame.model.userCompact && layout.eqBandArea.isEmpty() && strip.frame.interactive)
     {
         dw::hitArea (ctx, "##eqPreview", tl, br);
@@ -448,18 +488,17 @@ void EqSection::drawGraph (StripContext& strip)
     const float centreY = (plotTl.y + plotBr.y) * 0.5f;
     const auto yAt = [&] (float db) { return centreY - std::clamp (db, -18.0f, 18.0f) * plotH / 36.0f; };
     const float labelSize = ctx.s (9.5f);
-    const ImU32 labelInk = rgba (0xffa9b3b0);
 
     for (const int db : { -18, -12, -6, 0, 6, 12, 18 })
     {
         const float y = yAt (static_cast<float> (db));
-        ctx.dl->AddLine ({ plotTl.x, y }, { plotBr.x, y }, rgba (db == 0 ? 0xff5c665e : 0xff1f2421),
+        ctx.dl->AddLine ({ plotTl.x, y }, { plotBr.x, y }, db == 0 ? colours.zeroLine : colours.grid,
                          ctx.s (db == 0 ? 1.0f : 0.7f));
         if (gainScale && db % 12 == 0)
         {
             const auto text = std::to_string (db);
             dw::text (ctx, ctx.fonts->caption, labelSize, { tl.x, y - labelSize * 0.5f }, plotTl.x - ctx.s (2.0f) - tl.x,
-                      labelInk, text.c_str(), dw::Align::right);
+                      colours.label, text.c_str(), dw::Align::right);
         }
     }
 
@@ -469,64 +508,54 @@ void EqSection::drawGraph (StripContext& strip)
     {
         const float fraction = std::log10 (kMarks[i] / ChannelEqResponse::kMinFrequency) / 3.0f;
         const float x = plotTl.x + plotW * fraction;
-        ctx.dl->AddLine ({ x, plotTl.y }, { x, plotBr.y }, rgba (0xff1f2421), ctx.s (0.7f));
+        ctx.dl->AddLine ({ x, plotTl.y }, { x, plotBr.y }, colours.grid, ctx.s (0.7f));
         const float labelX = std::max (tl.x + ctx.s (2.0f), x - ctx.s (9.0f));
-        dw::text (ctx, ctx.fonts->caption, labelSize, { labelX, plotBr.y + ctx.s (1.0f) }, ctx.s (18.0f), labelInk,
+        dw::text (ctx, ctx.fonts->caption, labelSize, { labelX, plotBr.y + ctx.s (1.0f) }, ctx.s (18.0f), colours.label,
                   kCaptions[i]);
     }
 
     const float opacity = response.isBypassed() ? 0.48f : 1.0f;
-    std::array<ImVec2, ChannelEqResponse::kPointCount> line {};
-    const auto trace = [&] (const ChannelEqResponse::Curve& points, ImU32 colour, float fillAlpha, float lineAlpha,
-                            float width)
+    const auto& curve = response.total();
+    const ImU32 stroke = dw::withAlpha (colours.curve, opacity);
+    const float width = ctx.s (1.6f), zero = yAt (0.0f);
+    // A flat curve, as on most strips, is one line with nothing under it.
+    if (std::all_of (curve.begin(), curve.end(), [] (float db) { return std::abs (db) < 0.01f; }))
+        ctx.dl->AddLine ({ plotTl.x, zero }, { plotTl.x + plotW, zero }, stroke, width);
+    else
     {
-        const ImU32 stroke = dw::withAlpha (colour, lineAlpha * opacity);
-        // A flat curve, as on most strips, is one line with nothing under it.
-        if (std::all_of (points.begin(), points.end(), [] (float db) { return std::abs (db) < 0.01f; }))
+        std::array<ImVec2, ChannelEqResponse::kPointCount> line {};
+        for (std::size_t i = 0; i < line.size(); ++i)
         {
-            const float y = yAt (0.0f);
-            ctx.dl->AddLine ({ plotTl.x, y }, { plotTl.x + plotW, y }, stroke, ctx.s (width));
-            return;
+            const float fraction = static_cast<float> (i) / static_cast<float> (line.size() - 1);
+            line[i] = { plotTl.x + plotW * fraction, yAt (curve[i]) };
         }
-        for (std::size_t i = 0; i < points.size(); ++i)
+        // Triangles down to 0 dB, split where the curve crosses it: the area is
+        // concave, and anti-aliased edges would seam between the pieces.
+        const ImU32 fill = dw::withAlpha (colours.curve, 0.1f * opacity);
+        const auto savedFlags = ctx.dl->Flags;
+        ctx.dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+        for (std::size_t i = 1; i < line.size(); ++i)
         {
-            const float fraction = static_cast<float> (i) / static_cast<float> (points.size() - 1);
-            line[i] = { plotTl.x + plotW * fraction, yAt (points[i]) };
-        }
-        {
-            // Triangles down to 0 dB, split where the curve crosses it: the area is
-            // concave, and anti-aliased edges would seam between the pieces.
-            const float zero = yAt (0.0f);
-            const ImU32 fill = dw::withAlpha (colour, fillAlpha * opacity);
-            const auto savedFlags = ctx.dl->Flags;
-            ctx.dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
-            for (std::size_t i = 1; i < line.size(); ++i)
+            const ImVec2 a = line[i - 1], b = line[i];
+            const float da = a.y - zero, db = b.y - zero;
+            if (std::abs (da) < 0.25f && std::abs (db) < 0.25f) continue;
+            if (da * db < 0.0f)
             {
-                const ImVec2 a = line[i - 1], b = line[i];
-                const float da = a.y - zero, db = b.y - zero;
-                if (std::abs (da) < 0.25f && std::abs (db) < 0.25f) continue;
-                if (da * db < 0.0f)
-                {
-                    const ImVec2 cross { a.x + (b.x - a.x) * da / (da - db), zero };
-                    ctx.dl->AddTriangleFilled (a, cross, { a.x, zero }, fill);
-                    ctx.dl->AddTriangleFilled (cross, b, { b.x, zero }, fill);
-                }
-                else
-                {
-                    ctx.dl->AddTriangleFilled (a, b, { b.x, zero }, fill);
-                    ctx.dl->AddTriangleFilled (a, { b.x, zero }, { a.x, zero }, fill);
-                }
+                const ImVec2 cross { a.x + (b.x - a.x) * da / (da - db), zero };
+                ctx.dl->AddTriangleFilled (a, cross, { a.x, zero }, fill);
+                ctx.dl->AddTriangleFilled (cross, b, { b.x, zero }, fill);
             }
-            ctx.dl->Flags = savedFlags;
+            else
+            {
+                ctx.dl->AddTriangleFilled (a, b, { b.x, zero }, fill);
+                ctx.dl->AddTriangleFilled (a, { b.x, zero }, { a.x, zero }, fill);
+            }
         }
-        ctx.dl->AddPolyline (line.data(), static_cast<int> (line.size()), stroke, 0, ctx.s (width));
-    };
-    for (std::size_t i = 0; i < ChannelEqResponse::kBandCount; ++i)
-        if (response.bandActive (i))
-            trace (response.band (i), kBandColours[3 - i], 0.3f, 0.7f, 0.9f);
-    trace (response.total(), rgba (0xfff4f5f0), 0.1f, 1.0f, 1.6f);
+        ctx.dl->Flags = savedFlags;
+        ctx.dl->AddPolyline (line.data(), static_cast<int> (line.size()), stroke, 0, width);
+    }
 
-    // A node on each adjusted band's own curve, at its frequency.
+    // A dot on the line for each adjusted band, at its frequency.
     auto& session = strip.frame.session;
     const float decades = std::log10 (ChannelEqResponse::kMaxFrequency / ChannelEqResponse::kMinFrequency);
     for (std::size_t i = 0; i < ChannelEqResponse::kBandCount; ++i)
@@ -535,11 +564,13 @@ void EqSection::drawGraph (StripContext& strip)
         const int b = 3 - static_cast<int> (i);
         const float hz = readParameter (session, { Kind::eqBandFreq, strip.track, b });
         const float fraction = std::clamp (std::log10 (hz / ChannelEqResponse::kMinFrequency) / decades, 0.0f, 1.0f);
-        const auto& curve = response.band (i);
-        const auto at = static_cast<std::size_t> (std::lround (fraction * static_cast<float> (curve.size() - 1)));
-        const ImVec2 node { plotTl.x + plotW * fraction, yAt (curve[at]) };
-        ctx.dl->AddCircleFilled (node, ctx.s (2.5f), dw::withAlpha (kBandColours[b], opacity), 12);
-        ctx.dl->AddCircle (node, ctx.s (2.5f), rgba (0xff0b0d0c), 12, ctx.s (1.0f));
+        const float position = fraction * static_cast<float> (curve.size() - 1);
+        const auto left = std::min (static_cast<std::size_t> (position), curve.size() - 2);
+        const float y = yAt (curve[left]);
+        const ImVec2 dot { plotTl.x + plotW * fraction,
+                           y + (yAt (curve[left + 1]) - y) * (position - static_cast<float> (left)) };
+        ctx.dl->AddCircleFilled (dot, ctx.s (2.5f), dw::withAlpha (colours.dots[b], opacity), 12);
+        ctx.dl->AddCircle (dot, ctx.s (2.5f), colours.back, 12, ctx.s (1.0f));
     }
 }
 
@@ -683,14 +714,14 @@ void EqSection::drawBands (StripContext& strip)
         const bool hovered = dw::hitArea (ctx, id.c_str(), strip.topLeft (cell), strip.bottomRight (cell));
         const bool clicked = ImGui::IsItemClicked (ImGuiMouseButton_Left);
         const float rounding = strip.frame.model.compact() ? kCompactButtonRounding : 4.0f;
-        // BELL lights the "in" green with a dark curve; SHELF stays a dark face with a grey one.
-        ctx.dl->AddRectFilled (faceTl, faceBr, on ? ctx.theme->lampOn : kQuietFill, ctx.s (rounding));
-        if (hovered)
-            ctx.dl->AddRectFilled (faceTl, faceBr, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16), ctx.s (rounding));
-        if (! on) insetOutline (ctx, faceTl, faceBr, 0.5f, kQuietEdge, rounding, 1.0f);
+        // BELL lights the "in" green with a dark curve; SHELF stays an unlit face with a grey one.
+        const auto quiet = quietSwitch (*ctx.theme);
+        ctx.dl->AddRectFilled (faceTl, faceBr, on ? ctx.theme->lampOn : quiet.fill, ctx.s (rounding));
+        if (hovered) ctx.dl->AddRectFilled (faceTl, faceBr, hoverShade(), ctx.s (rounding));
+        if (! on) insetOutline (ctx, faceTl, faceBr, 0.5f, quiet.edge, rounding, 1.0f);
         const float padX = ctx.s (4.0f), padY = ctx.s (3.0f);
         shapeGlyph (ctx, { faceTl.x + padX, faceTl.y + padY }, { faceBr.x - padX, faceBr.y - padY }, shape, high,
-                    on ? kDarkInk : kQuietInk);
+                    on ? kDarkInk : quiet.ink);
         if (live && clicked) send (strip, Kind::eqBandBell, b, shape == 0 ? 1.0f : 0.0f);
         strip.note (names.shape, face);
     }
@@ -706,7 +737,8 @@ void EqSection::drawFilters (StripContext& strip)
     const bool live = strip.frame.interactive;
     const auto areaTl = strip.topLeft (layout.eqFilterArea), areaBr = strip.bottomRight (layout.eqFilterArea);
     ctx.dl->AddLine ({ areaTl.x + ctx.s (2.0f), areaTl.y + 0.5f }, { areaBr.x - ctx.s (2.0f), areaTl.y + 0.5f },
-                     rgba (0xff2c332e), 1.0f);
+                     imgui::lightAppearance() ? imgui::consolePalette().moduleRule : rgba (0xff2c332e), 1.0f);
+    const auto quiet = quietSwitch (*ctx.theme);
 
     const auto filter = [&] (bool high)
     {
@@ -742,7 +774,7 @@ void EqSection::drawFilters (StripContext& strip)
             dw::ValueEntryStyle entryStyle;
             entryStyle.fontSize = kValueTextSize;
             entryStyle.minFit = kValueTextMinFit;
-            if (! enabled) entryStyle.colour = imgui::lightAppearance() ? ctx.theme->textDim : kQuietInk;
+            if (! enabled) entryStyle.colour = quiet.ink;
             const std::string entryId = id + ".value";
             const auto typed = dw::valueEntry (entryCtx, entryId.c_str(), entryTl, br, knob,
                                                text.c_str(), codec (parseFrequency, limits), entryStyle);
@@ -762,11 +794,9 @@ void EqSection::drawFilters (StripContext& strip)
             const float middle = (tl.y + br.y) * 0.5f;
             const ImVec2 pillTl { tl.x + ctx.s (2.0f), middle - half }, pillBr { br.x - ctx.s (2.0f), middle + half };
             const float rounding = strip.frame.model.compact() ? kCompactButtonRounding : half / ctx.scale;
-            pill (ctx, pillTl, pillBr, enabled ? ctx.theme->lampOn : kQuietFill, enabled ? 0 : kQuietEdge,
-                  enabled ? kDarkInk : kQuietInk, high ? "LP" : "HP", ctx.s (9.5f), rounding);
-            if (hovered)
-                ctx.dl->AddRectFilled (pillTl, pillBr, IM_COL32 (255, 255, 255, ImGui::IsItemActive() ? 30 : 16),
-                                       ctx.s (rounding));
+            pill (ctx, pillTl, pillBr, enabled ? ctx.theme->lampOn : quiet.fill, enabled ? 0 : quiet.edge,
+                  enabled ? kDarkInk : quiet.ink, high ? "LP" : "HP", ctx.s (9.5f), rounding);
+            if (hovered) ctx.dl->AddRectFilled (pillTl, pillBr, hoverShade(), ctx.s (rounding));
             if (live && clicked) send (strip, high ? Kind::lpfEnabled : Kind::hpfEnabled, 0, enabled ? 0.0f : 1.0f);
             strip.note (control + ".enabled", toggle);
         }

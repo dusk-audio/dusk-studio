@@ -50,6 +50,7 @@
 #include "AudioWorkerPool.h"
 #include "CaptureSchedule.h"
 #include "MasteringPlayer.h"
+#include "OwnTakeWindow.h"
 #include "PlaybackEngine.h"
 #include "PluginManager.h"
 #include "PluginStateManifest.h"
@@ -250,8 +251,9 @@ public:
     // Track FREEZE (message thread). The render is ASYNC (BounceEngine::
     // startFreeze on a worker thread) so a long render never wedges the UI, so
     // the engine exposes the two message-thread halves the dialog drives:
-    //   freezePrepare - validate the track (MIDI, not already frozen, has
-    //     content) and compute the output WAV path + render length. Returns
+    //   freezePrepare - validate the track (not already frozen, has content, no
+    //     hardware insert its takes were printed through) and compute the output
+    //     WAV path, a new one for every render, and the render length. Returns
     //     false + getLastFreezeError() on reject; renders nothing.
     //   commitFreeze  - after the worker render lands, point frozenRegion at the
     //     WAV, bypass the instrument, flag the track frozen (release), and
@@ -551,8 +553,8 @@ public:
     // Brings playback up to date after the regions or takes of `tracks`
     // changed. Stopped, every track's streams are rebuilt. Rolling, the tracks
     // named are rebuilt live and crossfaded in once the message thread is done
-    // with the edit, so an edit of several actions is heard whole, except a
-    // track the recorder is capturing; the rest pick up gain and mute changes.
+    // with the edit, so an edit of several actions is heard whole; the rest
+    // pick up gain and mute changes.
     // Does nothing while an offline render runs. Message thread only.
     void refreshPlayback (const TrackSlotMask& tracks);
     // Halts the transport and commits any take without moving the playhead.
@@ -575,6 +577,16 @@ public:
     };
     TransportService serviceTransportRequests();
     void record();
+
+    // Puts on every channel strip the settings it is to have now. An audio
+    // track armed with PRINT in the Recording stage has the ones it records
+    // with, and so has one a take is being printed on; everything else the
+    // ones it is mixed with, and every track while a render runs. Run by
+    // serviceTransportRequests, by Play, Record and Stop, and by a render
+    // before it starts. While the transport rolls, a take leaves the strip
+    // before the settings it records with come onto it and returns after they
+    // have gone. Message thread; does nothing on another one.
+    void settleStripSettings() { settleStripSettings (false); }
 
     // Message thread. Detach + reattach the audio callback so DSP re-prepares
     // (oversampling factor, worker-pool size). Deferred until the transport is
@@ -912,6 +924,8 @@ public:
         std::string pluginName;
         std::string format;
         std::string reason;
+        // The plug-in runs with its saved settings; reason says what it lacks.
+        bool loaded = false;
     };
     const std::vector<PluginLoadFailure>& getLastPluginLoadFailures() const noexcept
     {
@@ -1122,6 +1136,10 @@ private:
     std::atomic<unsigned> assetRenderHolds { 0 };
     std::mutex assetPauseMutex;
     void updateAssetWorkPause() noexcept;
+    // takeStarting: Record is about to open its files, with the audio thread
+    // out, so every armed track with PRINT on takes its recording settings at
+    // once, in any stage, and its strip starts on them.
+    void settleStripSettings (bool takeStarting);
     const std::thread::id ownerThread = std::this_thread::get_id();
     // Restarting DSP must not re-enter the device manager's callback iteration.
     std::atomic<unsigned> deviceLifecycleDepth { 0 };
@@ -1246,8 +1264,12 @@ private:
     std::atomic<bool> midiSoftTakeover { false };
     static constexpr int kMaxPickupBindings = 512;
     const void* pickupSnapshotKey = nullptr;
+    std::uint64_t pickupGeneration = 0;
     std::array<std::uint8_t, kMaxPickupBindings> pickupLatched {};
     std::array<float,       kMaxPickupBindings> pickupPrevIn {};
+    // Which bindings with a source bank have their button down, keyed the same
+    // way. A press counts in each bank on its own, a release in all of them.
+    std::array<std::uint8_t, kMaxPickupBindings> bankedButtonDown {};
 
     // Master-stage PDC for aux-lane plugin latency. A latent send effect
     // (linear-phase EQ, lookahead comp on a return) delays only the WET
@@ -1354,6 +1376,15 @@ private:
     // DSP pass across cores.)
     std::array<std::vector<float>, Session::kNumTracks> playbackScratch;
     std::array<std::vector<float>, Session::kNumTracks> playbackScratchR;
+    // The takes the strip printed, which play on its tape return.
+    std::array<std::vector<float>, Session::kNumTracks> tapeScratch;
+    std::array<std::vector<float>, Session::kNumTracks> tapeScratchR;
+    // One track's whole read, both routes together, for playbackReadObserver.
+    std::vector<float> observedReadL, observedReadR;
+    OwnTakeWindow ownTakeWindow;
+    // How much of its live input a rolling track adds to the take its strip
+    // plays. The strip passes either way, so IN needs its own ramp here.
+    std::array<dusk::audio::SmoothedValue<float>, Session::kNumTracks> liveInputGain;
     // Fed to strips with a generator-style insert when the track has no
     // audio source - lets the insert emit even without input or playback.
     std::vector<float> silentInputScratch;
@@ -1367,6 +1398,7 @@ private:
         const float* monoIn      = nullptr;
         const float* monoInR     = nullptr;
         const float* deviceInput = nullptr;   // raw input for the recorder
+        const float* deviceInputR = nullptr;
         bool         isMidi      = false;
         bool         passes      = false;
         bool         armed       = false;
@@ -1444,6 +1476,11 @@ private:
     // there. NEVER call while the audio callback is attached.
     void reconcileWorkerPool (int target);
 
+    // Adds a track's live input to outL / outR (null on a mono track) at its IN
+    // gain. With takeGain, how loud its take plays there, the input also comes
+    // up to full where the take goes silent. Audio thread.
+    void addLiveInput (int track, const float* inL, const float* inR, float* outL, float* outR,
+                       const float* takeGain, int numSamples) noexcept;
     void accumulateStrip (int t, float* mL, float* mR,
                           const std::array<float*, ChannelStrip::kNumBuses>& bL,
                           const std::array<float*, ChannelStrip::kNumBuses>& bR,
@@ -1467,6 +1504,9 @@ private:
     // test-inject merge never allocate on the audio thread.
     std::vector<dusk::MidiBuffer> perInputMidi;
     std::vector<MidiButtonEdges> midiButtonEdges;
+    std::vector<std::array<int, 16>> controllerBanks;
+    dusk::MidiBuffer controllerPassthrough;
+    bool hasControllerBindings = false;
     // Per-track routing buffer feeding native MIDI consumers and the recorder.
     std::array<dusk::MidiBuffer, Session::kNumTracks> perTrackMidi;
     // The timeline scheduler's controller chase, audio thread only.
@@ -1480,6 +1520,9 @@ private:
     dusk::MidiBuffer liveRecordMidiScratch;
     // Dusk MIDI is copied into this before midiOut.queueRt. Pre-reserved.
     dusk::MidiBuffer midiOutTrackScratch;
+    // A track's block with live notes its instrument does not get, for its
+    // output port. Pre-reserved.
+    dusk::MidiBuffer midiOutMergeScratch;
     midi::MidiSortScratch midiOutSortScratch;
 
     // SPSC handoff. Producer must not touch testInjectMidi while
@@ -1507,11 +1550,27 @@ private:
     std::atomic<std::uint64_t> auditionDrains { 0 };
     std::uint64_t auditionOnAtDrain = std::numeric_limits<std::uint64_t>::max();
 
-    // The live MIDI each track took last block. A block whose route narrows
-    // (midi::liveRouteNarrows) resets the track's instrument, since the
-    // note-off for a key held through the change never reaches it. Audio
-    // thread, except that a track move remaps it with the callback suspended.
-    std::array<midi::LiveMidiRoute, Session::kNumTracks> lastLiveMidiRoute {};
+    // The live MIDI each track took last block, on its instrument and on its
+    // output port, which hears all the instrument does. A block whose port
+    // route narrows (midi::liveRouteNarrows) resets both, since the note-off
+    // for a key held through the change never reaches them. Audio thread,
+    // except that a track move remaps it with the callback suspended.
+    struct LiveMidiRoutes
+    {
+        midi::LiveMidiRoute instrument;
+        midi::LiveMidiRoute port;
+    };
+    std::array<LiveMidiRoutes, Session::kNumTracks> lastLiveMidiRoute {};
+
+    // What live input holds on each track's instrument, to end there and
+    // nowhere else when only the instrument stops taking it. Same threading as
+    // lastLiveMidiRoute.
+    struct LiveMidiHeld
+    {
+        midischedule::NoteCount    notes;
+        midischedule::HeldControls controls;
+    };
+    std::array<LiveMidiHeld, Session::kNumTracks> liveMidiHeld {};
 
     // Set when a track's MIDI block lost events and went out as a bare reset
     // instead: the next block resets again and chases the timeline's held
@@ -1531,6 +1590,11 @@ private:
     // and resets and chases at its head. Read only while midiScheduledAhead is
     // not -1; same threading.
     std::array<std::int64_t, Session::kNumTracks> midiScheduledUpTo {};
+
+    // Whether that window ended where the recording replaces the track's own
+    // notes, which ended there: the next stretch the timeline plays chases what
+    // it holds back in. Same threading as midiScheduledAhead.
+    std::array<bool, Session::kNumTracks> midiTimelineSilenced {};
 
     // The notes each track's timeline started on its instrument and has not
     // ended, and the timeline they were scheduled from: the regions' edit
@@ -1819,6 +1883,10 @@ private:
     // INT64_MIN = no record active.
     std::atomic<std::int64_t> activeRecordStart { std::numeric_limits<std::int64_t>::min() };
 
+    // First sample of the count-in bar. Equal to activeRecordStart without one,
+    // so a punch pre-roll or the wait for a punch-in is not taken for it.
+    std::atomic<std::int64_t> activeCountInStart { std::numeric_limits<std::int64_t>::min() };
+
     // 1-based pass containing the next callback's first sample. Reset from the
     // message thread before entering Recording; advanced only by the audio
     // thread when the snapshotted loop gesture crosses its end boundary.
@@ -1853,11 +1921,17 @@ private:
     //   - playhead discontinuity (loop wrap, scrub): notes whose Note
     //     Off is past the jump never fire - synth stuck.
     bool         wasRolling          = false;
+    // Set by a prepare, for the block behind it.
+    bool         justPrepared        = false;
+    bool         wasRecording        = false;
     std::int64_t  lastBlockEndSample  = 0;
+    // Where the last rolling block left the click, which trails the playhead by
+    // the mix delay. min() = not rolling. Audio thread only.
+    std::int64_t  lastClickEndSample = std::numeric_limits<std::int64_t>::min();
     bool         lastBlockWasLoopRecording = false;
 
     // How each armed track records the take in progress: its input, or its
-    // strip's output (PRINT), fixed at the first block it captures, and that
+    // strip's output (PRINT), as the recorder has it at Record, and that
     // output's delay. A printed track writes each input sample once the strip
     // has delayed it, on what captureSchedule says the take kept of the input,
     // so it lands where its input would. Audio thread; record() resets them

@@ -374,8 +374,8 @@ ScenarioResult runLoopPassUndo (ScenarioContext& ctx)
             {
                 const auto& take = region.previousTakes[prior];
                 const std::vector<MidiCc> controls = prior == 0
-                    ? std::vector<MidiCc> { { 1, 11, 90, 0 }, { 1, 11, 91, 1 }, { 1, 11, 0, 40 } }
-                    : std::vector<MidiCc> { { 1, 11, 90, 1 }, { 1, 11, 0, 40 } };
+                    ? std::vector<MidiCc> { { 1, 11, 90, 0 }, { 1, 11, 91, 1 }, { 1, 11, 127, 40 } }
+                    : std::vector<MidiCc> { { 1, 11, 90, 1 }, { 1, 11, 127, 40 } };
                 ctx.expect (take.notes.size() == 1 && take.notes.front().noteNumber == 65 - (int) prior
                             && take.ccs == controls,
                             "Merge off changed a previous take's performance, control chase or boundary reset");

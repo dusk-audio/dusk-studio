@@ -45,6 +45,27 @@ void backdate (const stdfs::path& path)
     stdfs::last_write_time (
         path, stdfs::file_time_type::clock::now() - std::chrono::hours (24));
 }
+
+// One committed save: its state text, and the loop it wrote when there is one.
+void saveGeneration (const stdfs::path& stateDir, const std::string& state, const char* loop = nullptr)
+{
+    std::error_code ec;
+    const auto transaction = prepareNextGeneration (stateDir, ec);
+    REQUIRE_FALSE (ec);
+    writeText (transaction.next / kStateFileName, state.c_str());
+    if (loop != nullptr) writeText (transaction.next / "loop.wav", loop);
+    REQUIRE (commitNextGeneration (transaction, ec));
+}
+
+std::vector<std::string> statesIn (const stdfs::path& stateDir)
+{
+    std::error_code ec;
+    std::vector<std::string> states;
+    for (const auto& generation : generationsIn (stateDir, ec))
+        states.push_back (readText (generation / kStateFileName));
+    std::sort (states.begin(), states.end());
+    return states;
+}
 } // namespace
 
 TEST_CASE ("LV2 state paths: empty stateDir passes through", "[lv2][state]")
@@ -516,6 +537,275 @@ TEST_CASE ("LV2 restore refuses generations that do not match the persisted blob
     REQUIRE_FALSE (ec);
     REQUIRE_FALSE (stdfs::exists (stagedLegacy.path() / "next"));
 }
+
+TEST_CASE ("LV2 restore finds the files of any earlier save",
+           "[lv2][state][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto& dir = temp.path();
+    for (const auto* save : { "save 1", "save 2", "save 3", "save 4", "save 5" })
+        saveGeneration (dir, save, save);
+
+    // Backups open in any order, and the save after each one still names the
+    // state that was current before it.
+    std::error_code ec;
+    for (const auto* state : { "save 1", "save 5", "save 3", "save 2", "save 4", "save 1" })
+    {
+        INFO (state);
+        REQUIRE (recoverGeneration (dir, state, ec));
+        CHECK_FALSE (ec);
+        CHECK (readText (dir / "cur" / kStateFileName) == state);
+        CHECK (readText (dir / "cur" / "loop.wav") == state);
+        CHECK (generationsIn (dir, ec).size() == 5);
+    }
+}
+
+TEST_CASE ("LV2 rotation keeps no more generations than there are files for",
+           "[lv2][state][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto withoutFiles = temp.path() / "without-files";
+    for (const auto* save : { "save 1", "save 2", "save 3", "save 4" })
+        saveGeneration (withoutFiles, save);
+    CHECK (statesIn (withoutFiles) == std::vector<std::string> { "save 3", "save 4" });
+
+    const auto unchanged = temp.path() / "unchanged";
+    saveGeneration (unchanged, "first", "first loop");
+    for (int save = 0; save < 4; ++save) saveGeneration (unchanged, "same", "same loop");
+    CHECK (statesIn (unchanged) == std::vector<std::string> { "first", "same", "same" });
+}
+
+TEST_CASE ("LV2 restore finds a generation that an interrupted rotation set aside",
+           "[lv2][state][regression][issue-1102]")
+{
+    for (const auto* name : { "prev.old", "rejected" })
+    {
+        DYNAMIC_SECTION (name)
+        {
+            TempDirectory temp ("dusk-lv2-state-generation-");
+            const auto& dir = temp.path();
+            for (const auto* generation : { "cur", "prev", name })
+            {
+                writeText (dir / generation / kStateFileName, generation);
+                writeText (dir / generation / "loop.wav", generation);
+            }
+
+            std::error_code ec;
+            for (const auto* state : { name, "prev", "cur" })
+            {
+                INFO (state);
+                REQUIRE (recoverGeneration (dir, state, ec));
+                CHECK (readText (dir / "cur" / kStateFileName) == state);
+                CHECK (readText (dir / "cur" / "loop.wav") == state);
+            }
+        }
+    }
+}
+
+TEST_CASE ("LV2 restore tells a state that is gone from one it could not read",
+           "[lv2][state][regression][issue-1102]")
+{
+    for (const auto* name : { "cur", "prev", "prev.old", "kept-1" })
+    {
+        DYNAMIC_SECTION (name)
+        {
+            TempDirectory temp ("dusk-lv2-state-generation-");
+            writeText (temp.path() / "cur" / "loop.wav", "loop");
+            stdfs::create_directories (temp.path() / name / kStateFileName);
+
+            std::error_code ec;
+            CHECK_FALSE (recoverGeneration (temp.path(), "session backup state", ec));
+            CHECK (ec);
+            CHECK (ec != std::errc::state_not_recoverable);
+            CHECK (readText (temp.path() / "cur" / "loop.wav") == "loop");
+        }
+    }
+}
+
+TEST_CASE ("LV2 state whose files are gone gets a cur of its own and loses no other",
+           "[lv2][state][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto& dir = temp.path();
+    for (const auto* save : { "save 1", "save 2", "save 3" }) saveGeneration (dir, save, save);
+
+    std::error_code ec;
+    REQUIRE_FALSE (recoverGeneration (dir, "lost", ec));
+    REQUIRE (ec == std::errc::state_not_recoverable);
+    REQUIRE (makeRoomForGeneration (dir, ec));
+    CHECK_FALSE (stdfs::exists (dir / "cur"));
+    CHECK (statesIn (dir) == std::vector<std::string> { "save 1", "save 2", "save 3" });
+
+    // With cur/ free already there is nothing to move.
+    REQUIRE (makeRoomForGeneration (dir, ec));
+    CHECK_FALSE (ec);
+    CHECK (statesIn (dir).size() == 3);
+}
+
+TEST_CASE ("LV2 kept generations go once nothing names them",
+           "[lv2][state][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto& dir = temp.path();
+    for (const auto* save : { "save 1", "save 2", "save 3", "save 4", "save 5" })
+        saveGeneration (dir, save, save);
+    REQUIRE (statesIn (dir).size() == 5);
+
+    std::vector<std::string> named { "save 2" };
+    const auto isNamed = [&named] (const std::vector<std::uint8_t>& state)
+    {
+        return std::find (named.begin(), named.end(), std::string (state.begin(), state.end())) != named.end();
+    };
+    dropKeptGenerations (dir, isNamed);
+    CHECK (statesIn (dir) == std::vector<std::string> { "save 2", "save 4", "save 5" });
+
+    // One that cannot be read might be named.
+    stdfs::create_directories (dir / "kept-9" / kStateFileName);
+    named.clear();
+    dropKeptGenerations (dir, isNamed);
+    CHECK (stdfs::exists (dir / "kept-9"));
+    std::error_code ec;
+    CHECK (generationsIn (dir, ec).size() == 3);
+}
+
+#if defined(__linux__) || defined(__APPLE__)
+TEST_CASE ("LV2 shared files stay for as long as any generation links to them",
+           "[lv2][state][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto& dir = temp.path();
+    std::error_code ec;
+    for (const auto* save : { "1", "2", "3", "4" })
+    {
+        const auto shared = stdfs::path ("copy") / (std::string ("loop.") + save + ".wav");
+        const auto transaction = prepareNextGeneration (dir, ec);
+        writeText (dir / shared, save);
+        stdfs::create_symlink (".." / shared, transaction.next / "loop.wav");
+        writeText (transaction.next / kStateFileName, save);
+        REQUIRE (commitNextGeneration (transaction, ec));
+    }
+    for (const auto* save : { "1", "2", "3", "4" })
+    {
+        INFO (save);
+        REQUIRE (recoverGeneration (dir, save, ec));
+        CHECK (readText (dir / "cur" / "loop.wav") == save);
+    }
+
+    // cur/ holds 4 and prev/ 3 again, so only what 1 and 2 linked to goes.
+    dropKeptGenerations (dir, [] (const auto&) { return false; });
+    CHECK_FALSE (stdfs::exists (dir / "copy" / "loop.1.wav"));
+    CHECK_FALSE (stdfs::exists (dir / "copy" / "loop.2.wav"));
+    CHECK (stdfs::exists (dir / "copy" / "loop.3.wav"));
+    CHECK (stdfs::exists (dir / "copy" / "loop.4.wav"));
+}
+#endif
+
+TEST_CASE ("LV2 state text tells saves apart that name the same files",
+           "[lv2][state][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    std::error_code ec;
+    const auto textWith = [&] (const char* folder, const char* loop)
+    {
+        const auto generation = temp.path() / folder;
+        writeText (generation / kStateFileName, "<loop.wav>");
+        if (loop != nullptr) writeText (generation / "takes" / "loop.wav", loop);
+        REQUIRE (stampFiles (generation, ec));
+        CHECK_FALSE (ec);
+        return readText (generation / kStateFileName);
+    };
+
+    const auto first = textWith ("a", "first loop");
+    CHECK (first.rfind ("<loop.wav>\n# ", 0) == 0);
+    CHECK (stampedWithFiles (first));
+    CHECK (textWith ("b", "second loop") != first);
+    CHECK (textWith ("c", "first loop") == first);
+
+    CHECK (textWith ("d", nullptr) == "<loop.wav>");
+    CHECK_FALSE (stampedWithFiles ("<loop.wav>"));
+    CHECK_FALSE (stampedWithFiles (first + "more"));
+
+   #if defined(__linux__) || defined(__APPLE__)
+    // A shared file is told by its name in the store, whose files never change.
+    const auto linked = [&] (const char* folder, const char* target)
+    {
+        stdfs::create_directories (temp.path() / folder);
+        stdfs::create_symlink (target, temp.path() / folder / "loop.wav");
+        return textWith (folder, nullptr);
+    };
+    const auto one = linked ("e", "../copy/loop.wav");
+    CHECK (stampedWithFiles (one));
+    CHECK (linked ("f", "../copy/loop.2.wav") != one);
+    CHECK (linked ("g", "../copy/loop.wav") == one);
+   #endif
+}
+
+TEST_CASE ("LV2 state text without files never needs the state folder",
+           "[lv2][state][regression][issue-1102]")
+{
+    CHECK_FALSE (mayNameFiles (
+        "@prefix atom: <http://lv2plug.in/ns/ext/atom#> .\n"
+        "<urn:duskstudio:lv2state> lv2:appliesTo <urn:test:plugin> ;\n"
+        "  lv2:port [ lv2:symbol \"gain\" ; pset:value 0.5 ] ;\n"
+        "  state:state [ <urn:test:plugin#chunk> \"QUJD\"^^xsd:base64Binary ] .\n"));
+
+    CHECK (mayNameFiles ("<urn:test:plugin#path> \"loop.wav\"^^atom:Path"));
+    CHECK (mayNameFiles ("<urn:test:plugin#path> \"loop.wav\"^^<http://lv2plug.in/ns/ext/atom#Path>"));
+    CHECK (mayNameFiles ("<urn:test:plugin#path> <my%20loop.wav>"));
+    CHECK (mayNameFiles ("<urn:test:plugin#path> <file:///samples/loop.wav>"));
+    CHECK (mayNameFiles ("<urn:test:plugin#kick:01> 1 .\n# files 0123456789abcdef\n"));
+}
+
+TEST_CASE ("LV2 missing files are named the way the user knows them",
+           "[lv2][state][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto dir = temp.path() / "track01";
+    writeText (dir / "cur" / "present.wav", "present");
+    CHECK (missingFileName (dir, dir / "cur" / "present.wav").empty());
+    CHECK (missingFileName (dir, dir / "cur" / "takes" / "loop.wav") == "loop.wav");
+
+    const auto external = temp.path() / "samples" / "hall.wav";
+    CHECK (stdfs::path (missingFileName (dir, external)) == external);
+
+   #if defined(__linux__) || defined(__APPLE__)
+    stdfs::create_directories (dir / "link");
+    stdfs::create_symlink (external, dir / "link" / "hall.wav");
+    stdfs::create_symlink ("../link/hall.wav", dir / "cur" / "hall.wav");
+    stdfs::create_symlink ("../copy/kick.wav", dir / "cur" / "kick.wav");
+    CHECK (missingFileName (dir, dir / "cur" / "hall.wav") == external.u8string());
+    CHECK (missingFileName (dir, dir / "cur" / "kick.wav") == "kick.wav");
+    writeText (external, "back");
+    CHECK (missingFileName (dir, dir / "cur" / "hall.wav").empty());
+   #endif
+}
+
+#if defined(__linux__) || defined(__APPLE__)
+// next/ holds the links lilv makes: for a file out of cur/ that is missing, to a
+// copy it could not make, and for another file of the user's under a name that
+// cur/ has too, to a new link of its own.
+TEST_CASE ("LV2 save keeps the link to a missing file and leaves another file's link alone",
+           "[lv2][state][regression][issue-1102]")
+{
+    TempDirectory temp ("dusk-lv2-state-generation-");
+    const auto dir = temp.path() / "track01";
+    const auto samples = temp.path() / "samples";
+    for (const char* folder : { "cur", "next", "link" }) stdfs::create_directories (dir / folder);
+    for (const char* name : { "hall.wav", "bank.wav" })
+    {
+        stdfs::create_symlink (samples / name, dir / "link" / name);
+        stdfs::create_symlink (stdfs::path ("../link") / name, dir / "cur" / name);
+    }
+    writeText (samples / "bank.wav", "the bank before");
+    stdfs::create_symlink ("../copy/hall.wav", dir / "next" / "hall.wav");
+    stdfs::create_symlink (samples / "unplugged" / "bank.wav", dir / "link" / "bank.wav.2");
+    stdfs::create_symlink ("../link/bank.wav.2", dir / "next" / "bank.wav");
+
+    keepLinksToMissingFiles (dir / "cur", dir / "next");
+    CHECK (stdfs::read_symlink (dir / "next" / "hall.wav") == "../link/hall.wav");
+    CHECK (stdfs::read_symlink (dir / "next" / "bank.wav") == "../link/bank.wav.2");
+}
+#endif
 
 TEST_CASE ("LV2 restore accepts the empty cur directory shipped by legacy sessions",
            "[lv2][state][regression][issue-385]")

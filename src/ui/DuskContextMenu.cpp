@@ -257,7 +257,7 @@ public:
         }
     }
 
-    // Over a native child the press is the child's: X11 hands JUCE a copy of it.
+    // Drawn natively, the pointer is the native child's: X11 hands JUCE a copy of its motion.
     void mouseMove (const juce::MouseEvent& e) override
     {
         const int y = e.y;

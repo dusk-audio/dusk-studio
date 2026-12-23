@@ -1775,10 +1775,11 @@ bool permissionsBite (const std::filesystem::path& probe)
 }
 
 // File > Clean out unreferenced files... in each state the manual lists: no
-// audio folder, one it cannot read, nothing to clean, a file in use it cannot
-// check, and stray takes. Cancel keeps the strays; Delete removes only the
-// unreferenced .wav files in the audio folder, sparing the file a Cut region on
-// the clipboard plays, and clears the undo history.
+// audio folder, one it cannot read, nothing to clean, a damaged backup, audio
+// only a backup plays, a file in use it cannot check, and stray takes. Cancel
+// keeps the strays; Delete removes only the unreferenced .wav files in the audio
+// folder, sparing the backup's and the one a Cut region on the clipboard plays,
+// and clears the undo history.
 std::optional<ScenarioResult> runCleanOutAlerts (GuiHost& host, ScenarioContext& ctx)
 {
     namespace fs = std::filesystem;
@@ -1815,7 +1816,9 @@ std::optional<ScenarioResult> runCleanOutAlerts (GuiHost& host, ScenarioContext&
     const auto take = audio / "Take.wav";
     const auto cut = audio / "Imported.wav";
     const std::vector<fs::path> strays { audio / "Stray 1.wav", audio / "Stray 2.wav" };
-    const std::vector<fs::path> kept { take, cut, audio / "Notes.txt", audio / "Freeze" / "Frozen.wav" };
+    const auto older = audio / "Older take.wav";
+    const auto backup = folder / "backups" / "20200101-000000Z_session.json";
+    const std::vector<fs::path> kept { take, cut, older, audio / "Notes.txt", audio / "Freeze" / "Frozen.wav" };
 
     auto steps = std::make_shared<std::vector<Step>>();
     const auto choose = [&host, &ctx, steps] (const std::string& how, std::function<void()> before)
@@ -1876,6 +1879,28 @@ std::optional<ScenarioResult> runCleanOutAlerts (GuiHost& host, ScenarioContext&
         session.track (0).regions = { region };
     });
     alerted ("with nothing to clean", "No unreferenced files found. The audio directory is already clean.");
+    choose ("with a damaged backup", [&ctx, backup]
+    {
+        std::error_code ignored;
+        std::filesystem::create_directories (backup.parent_path(), ignored);
+        ctx.expect (writeBytes (backup, 1, '{'), "could not write the damaged backup");
+    });
+    alerted ("with a damaged backup",
+             "Could not read backups/20200101-000000Z_session.json in this session's folder, so there is no telling "
+             "which audio it still plays. Check its permissions. If it is damaged, move it out of the folder, then "
+             "try again.");
+    choose ("with audio only a backup plays", [&ctx, backup, older]
+    {
+        ctx.expect (dusk::fs::writeStringToFile (
+                        backup, R"({ "tracks": [ { "regions": [ { "file": "audio/Older take.wav" } ] } ] })")
+                        && writeBytes (older, 1572864, 'o'),
+                    "could not write a backup and its take");
+    });
+    const std::string stays = " file(s) totalling 1.5 MB stay: this session has let go of them, but its last save, its "
+                              "autosave or a backup in backups/ still plays them.";
+    alerted ("with audio only a backup plays",
+             "No unreferenced files found. 1" + stays + " To free them, save the session, delete the backups you no "
+             "longer want, then clean out again.");
     const auto loop = ctx.tempDir() / "Looping mix.wav";
     std::error_code linkError;
     fs::create_symlink (loop, loop, linkError);
@@ -1894,9 +1919,9 @@ std::optional<ScenarioResult> runCleanOutAlerts (GuiHost& host, ScenarioContext&
     }
 
     const std::string confirm =
-        "Found 2 unreferenced .wav file(s) totalling 1.5 MB.\n\nThese were created by past record passes that no "
-        "longer have any region or take pointing at them. Deleting cannot be undone, and the session's undo "
-        "history will be cleared (undone edits may still reference these files).";
+        "Found 2 unreferenced .wav file(s) totalling 1.5 MB.\n\nNo region, take or frozen track points at them any "
+        "more. Deleting cannot be undone, and the session's undo history will be cleared (undone edits may still "
+        "reference these files).\n\n1 more" + stays;
     const auto confirmed = [&host, &ctx, steps, confirm] (const std::string& how, const std::string& button)
     {
         steps->push_back ({ 400, [&host, &ctx, confirm, how, button]
@@ -1945,8 +1970,8 @@ std::optional<ScenarioResult> runCleanOutAlerts (GuiHost& host, ScenarioContext&
         ctx.expect (host.modalStackEmpty(), "Delete left '" + host.modalText() + "' up");
         for (const auto& stray : strays)
             ctx.expect (! fs::exists (stray), "Delete kept the unreferenced " + stray.filename().string());
-        ctx.expect (allExist (kept), "Delete removed the referenced take, the clipboard region's file, a non-WAV "
-                                     "file or a file in a subfolder");
+        ctx.expect (allExist (kept), "Delete removed the referenced take, the clipboard region's file, the backup's "
+                                     "take, a non-WAV file or a file in a subfolder");
         ctx.expect (session.track (0).regions.size() == 1
                         && fs::u8path (session.track (0).regions.front().file.getFullPathName().toStdString()) == take,
                     "Delete changed the region that points at the take");

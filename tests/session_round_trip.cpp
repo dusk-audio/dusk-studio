@@ -566,6 +566,7 @@ TEST_CASE ("SessionSerializer round-trips markers, bindings and fader groups",
     fader.trigger = MidiBindingTrigger::CC;
     fader.target = MidiBindingTarget::TrackFader;
     fader.targetIndex = 5;
+    fader.controller = duskstudio::MidiControllerSource { "port", 14, 2, { { 0, 0.0f }, { 127, 0.8f } } };
     MidiBinding mute;
     mute.channel = 0;
     mute.dataNumber = 41;
@@ -601,6 +602,12 @@ TEST_CASE ("SessionSerializer round-trips markers, bindings and fader groups",
     CHECK (bindings[0].trigger == MidiBindingTrigger::CC);
     CHECK (bindings[0].target == MidiBindingTarget::TrackFader);
     CHECK (bindings[0].targetIndex == 5);
+    REQUIRE (bindings[0].controller);
+    CHECK (bindings[0].controller->input == "port");
+    CHECK (bindings[0].controller->bankChannel == 14);
+    CHECK (bindings[0].controller->bank == 2);
+    CHECK_THAT (bindings[0].controller->map (127), WithinAbs (0.8, 1e-6));
+    CHECK_FALSE (bindings[1].controller);
     CHECK (bindings[1].dataNumber == 41);
     CHECK (bindings[1].trigger == MidiBindingTrigger::Note);
     CHECK (bindings[1].target == MidiBindingTarget::TrackMute);

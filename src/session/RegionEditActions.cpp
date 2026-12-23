@@ -337,6 +337,7 @@ struct TransactionPreflight
         if (const auto* edit = dynamic_cast<const RenameTakeAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const JoinRegionsAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const ReverseRegionAction*> (&action)) return unlocked (edit->trackIdx);
+        if (const auto* edit = dynamic_cast<const MarkPrintedAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const DeleteMidiRegionAction*> (&action)) return unlocked (edit->trackIdx);
         if (const auto* edit = dynamic_cast<const CloneTrackAction*> (&action))
             return ! engine.getTransport().isRecording()
@@ -865,42 +866,17 @@ struct CloneTrackAction::Impl
 
     // ChannelStripParams.
     float faderDb = 0.0f, pan = 0.0f;
-    bool  mute = false, solo = false, phaseInvert = false;
-    bool  insertBypassed = false;
+    bool  mute = false, solo = false;
     int   faderGroupId = 0;
     std::array<bool, ChannelStripParams::kNumBuses> busAssign {};
     bool auxSendsBypassed = false;
     std::array<float, ChannelStripParams::kNumAuxSends> auxSendDb {};
     std::array<bool,  ChannelStripParams::kNumAuxSends> auxSendPreFader {};
 
-    bool gateEnabled = false;
-    float gateThresholdDb = StripGate::kDefaultThresholdDb;
-    float gateAttackMs = StripGate::kDefaultAttackMs;
-    float gateReleaseMs = StripGate::kDefaultReleaseMs;
-
-    bool  hpfEnabled = false; float hpfFreq = 20.0f;
-    bool  lpfEnabled = false; float lpfFreq = 20000.0f;
-    float lfGainDb = 0.0f, lfFreq = ChannelStripParams::kLfFreqDefault;
-    bool  eqLfBell = false;
-    float lmGainDb = 0.0f, lmFreq = ChannelStripParams::kLmFreqDefault, lmQ = 0.7f;
-    float hmGainDb = 0.0f, hmFreq = ChannelStripParams::kHmFreqDefault, hmQ = 0.7f;
-    float hfGainDb = 0.0f, hfFreq = ChannelStripParams::kHfFreqDefault;
-    bool  eqHfBell = false;
-    ChannelDigitalEqState::Snapshot digitalEq {};
-    std::array<int, 3> eqPresets {};
-    bool  eqBlackMode = false;
-    bool  eqDigitalMode = false;
-    bool  eqEnabled = false;
-    // Each filter's format-7 dial with the frequency and voicing it pairs
-    // with (LegacyEqDial::raw), so a clone and its undo keep the exact sound.
-    std::uint64_t hpfDial = 0, lpfDial = 0;
-
-    bool  compEnabled = false;
-    int   compMode = 2;
-    bool  compModePicked = false;
-    int   compKeySource = ChannelStripParams::kNoKeySource;
-    bool  compKeyListen = false;
-    CompParams::Values comp {};
+    StripSettings settings;
+    std::optional<StripSettings> settingsAside;
+    bool recordingSettingsOnStrip = false;
+    bool takesAroundStrip = false;
 
     // Recording surface.
     bool  recordArmed = false;
@@ -1054,9 +1030,7 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
     s.pan         = t.strip.pan.load     (std::memory_order_relaxed);
     s.mute        = t.strip.mute.load    (std::memory_order_relaxed);
     s.solo        = t.strip.solo.load    (std::memory_order_relaxed);
-    s.phaseInvert = t.strip.phaseInvert.load (std::memory_order_relaxed);
-    s.insertBypassed = t.strip.insertBypassed.load (std::memory_order_relaxed);
-    s.faderGroupId   = t.strip.faderGroupId.load   (std::memory_order_relaxed);
+    s.faderGroupId = t.strip.faderGroupId.load (std::memory_order_relaxed);
     for (int i = 0; i < ChannelStripParams::kNumBuses; ++i)
         s.busAssign[(size_t) i] = t.strip.busAssign[(size_t) i].load (std::memory_order_relaxed);
     s.auxSendsBypassed = t.strip.auxSendsBypassed.load (std::memory_order_relaxed);
@@ -1066,40 +1040,11 @@ CloneTrackAction::Impl captureTrack (Track& t, AudioEngine& engine, int idx)
         s.auxSendPreFader[(size_t) i] = t.strip.auxSendPreFader[(size_t) i].load (std::memory_order_relaxed);
     }
 
-    s.gateEnabled     = t.strip.gateEnabled.load (std::memory_order_acquire);
-    s.gateThresholdDb = t.strip.gateThresholdDb.load (std::memory_order_relaxed);
-    s.gateAttackMs    = t.strip.gateAttackMs.load (std::memory_order_relaxed);
-    s.gateReleaseMs   = t.strip.gateReleaseMs.load (std::memory_order_relaxed);
-    s.hpfEnabled = t.strip.hpfEnabled.load (std::memory_order_relaxed);
-    s.hpfFreq    = t.strip.hpfFreq.load    (std::memory_order_relaxed);
-    s.lpfEnabled = t.strip.lpfEnabled.load (std::memory_order_relaxed);
-    s.lpfFreq    = t.strip.lpfFreq.load    (std::memory_order_relaxed);
-    s.lfGainDb   = t.strip.lfGainDb.load   (std::memory_order_relaxed);
-    s.lfFreq     = t.strip.lfFreq.load     (std::memory_order_relaxed);
-    s.eqLfBell   = t.strip.eqLfBell.load   (std::memory_order_relaxed);
-    s.lmGainDb   = t.strip.lmGainDb.load   (std::memory_order_relaxed);
-    s.lmFreq     = t.strip.lmFreq.load     (std::memory_order_relaxed);
-    s.lmQ        = t.strip.lmQ.load        (std::memory_order_relaxed);
-    s.hmGainDb   = t.strip.hmGainDb.load   (std::memory_order_relaxed);
-    s.hmFreq     = t.strip.hmFreq.load     (std::memory_order_relaxed);
-    s.hmQ        = t.strip.hmQ.load        (std::memory_order_relaxed);
-    s.hfGainDb   = t.strip.hfGainDb.load   (std::memory_order_relaxed);
-    s.hfFreq     = t.strip.hfFreq.load     (std::memory_order_relaxed);
-    s.eqHfBell   = t.strip.eqHfBell.load   (std::memory_order_relaxed);
-    s.digitalEq = t.strip.digitalEq.snapshot();
-    s.eqPresets = t.strip.digitalEq.presets;
-    s.eqDigitalMode = t.strip.eqDigitalMode.load (std::memory_order_acquire);
-    s.eqBlackMode = t.strip.eqBlackMode.load (std::memory_order_relaxed);
-    s.eqEnabled   = t.strip.eqEnabled.load   (std::memory_order_relaxed);
-    s.hpfDial = t.strip.hpfDial.raw();
-    s.lpfDial = t.strip.lpfDial.raw();
-
-    s.compEnabled    = t.strip.compEnabled.load    (std::memory_order_relaxed);
-    s.compMode       = t.strip.compMode.load       (std::memory_order_relaxed);
-    s.compModePicked = t.strip.compModePicked.load (std::memory_order_relaxed);
-    s.compKeySource  = t.strip.compKeySource.load  (std::memory_order_relaxed);
-    s.compKeyListen  = t.strip.compKeyListen.load  (std::memory_order_relaxed);
-    s.comp = t.strip.comp.values();
+    s.settings    = StripSettings (t.strip);
+    s.settings.id = t.stripSettingsId;
+    s.settingsAside = t.settingsAside;
+    s.recordingSettingsOnStrip = t.recordingSettingsOnStrip;
+    s.takesAroundStrip = t.takesAroundStrip;
 
     s.recordArmed    = t.recordArmed.load    (std::memory_order_relaxed);
     s.inputMonitor   = t.inputMonitor.load   (std::memory_order_relaxed);
@@ -1300,9 +1245,7 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
     t.strip.pan.store         (s.pan,         std::memory_order_relaxed);
     t.strip.mute.store        (s.mute,        std::memory_order_relaxed);
     t.strip.solo.store        (s.solo,        std::memory_order_relaxed);
-    t.strip.phaseInvert.store (s.phaseInvert, std::memory_order_relaxed);
-    t.strip.insertBypassed.store (s.insertBypassed, std::memory_order_relaxed);
-    t.strip.faderGroupId.store   (s.faderGroupId,   std::memory_order_relaxed);
+    t.strip.faderGroupId.store (s.faderGroupId, std::memory_order_relaxed);
     for (int i = 0; i < ChannelStripParams::kNumBuses; ++i)
         t.strip.busAssign[(size_t) i].store (s.busAssign[(size_t) i], std::memory_order_relaxed);
     t.strip.auxSendsBypassed.store (s.auxSendsBypassed, std::memory_order_relaxed);
@@ -1312,43 +1255,23 @@ void applyTrack (Track& t, AudioEngine& engine, int idx,
         t.strip.auxSendPreFader[(size_t) i].store (s.auxSendPreFader[(size_t) i], std::memory_order_relaxed);
     }
 
-    t.strip.gateThresholdDb.store (s.gateThresholdDb, std::memory_order_relaxed);
-    t.strip.gateAttackMs.store (s.gateAttackMs, std::memory_order_relaxed);
-    t.strip.gateReleaseMs.store (s.gateReleaseMs, std::memory_order_relaxed);
-    t.strip.gateEnabled.store (s.gateEnabled, std::memory_order_release);
-    t.strip.hpfEnabled.store (s.hpfEnabled, std::memory_order_relaxed);
-    t.strip.hpfFreq.store    (s.hpfFreq,    std::memory_order_relaxed);
-    t.strip.lpfEnabled.store (s.lpfEnabled, std::memory_order_relaxed);
-    t.strip.lpfFreq.store    (s.lpfFreq,    std::memory_order_relaxed);
-    t.strip.lfGainDb.store   (s.lfGainDb,   std::memory_order_relaxed);
-    t.strip.lfFreq.store     (s.lfFreq,     std::memory_order_relaxed);
-    t.strip.eqLfBell.store   (s.eqLfBell,   std::memory_order_relaxed);
-    t.strip.lmGainDb.store   (s.lmGainDb,   std::memory_order_relaxed);
-    t.strip.lmFreq.store     (s.lmFreq,     std::memory_order_relaxed);
-    t.strip.lmQ.store        (s.lmQ,        std::memory_order_relaxed);
-    t.strip.hmGainDb.store   (s.hmGainDb,   std::memory_order_relaxed);
-    t.strip.hmFreq.store     (s.hmFreq,     std::memory_order_relaxed);
-    t.strip.hmQ.store        (s.hmQ,        std::memory_order_relaxed);
-    t.strip.hfGainDb.store   (s.hfGainDb,   std::memory_order_relaxed);
-    t.strip.hfFreq.store     (s.hfFreq,     std::memory_order_relaxed);
-    t.strip.eqHfBell.store   (s.eqHfBell,   std::memory_order_relaxed);
-    t.strip.digitalEq.restore (s.digitalEq);
-    t.strip.digitalEq.presets = s.eqPresets;
-    t.strip.eqBlackMode.store (s.eqBlackMode, std::memory_order_relaxed);
-    // After the frequencies and voicing they pair with.
-    t.strip.hpfDial.setRaw (s.hpfDial);
-    t.strip.lpfDial.setRaw (s.lpfDial);
-    t.strip.eqDigitalMode.store (s.eqDigitalMode, std::memory_order_release);
-    t.strip.eqEnabled.store (s.eqEnabled, std::memory_order_release);
-
-    t.strip.compEnabled.store    (s.compEnabled,    std::memory_order_relaxed);
-    t.strip.compMode.store       (s.compMode,       std::memory_order_relaxed);
-    t.strip.compModePicked.store (s.compModePicked, std::memory_order_relaxed);
-    t.strip.comp.setValues (s.comp);
+    // The key sources go in through the session, which refuses a loop: a strip
+    // whose source is refused keys from its own input.
     auto& session = engine.getSession();
-    if (! session.setTrackKeySource (idx, s.compKeySource))
-        session.setTrackKeySource (idx, ChannelStripParams::kNoKeySource);
-    t.strip.compKeyListen.store (s.compKeyListen, std::memory_order_relaxed);
+    t.settingsAside.reset();
+    auto settings = s.settings;
+    const int keySource = std::exchange (settings.compKeySource, ChannelStripParams::kNoKeySource);
+    settings.putOn (t.strip);
+    session.setTrackKeySource (idx, keySource);
+    t.stripSettingsId = settings.id;
+    if (auto aside = s.settingsAside)
+    {
+        if (! session.canKeyTrackFrom (idx, aside->compKeySource))
+            aside->compKeySource = ChannelStripParams::kNoKeySource;
+        t.settingsAside = aside;
+    }
+    t.recordingSettingsOnStrip = s.recordingSettingsOnStrip;
+    t.takesAroundStrip = s.takesAroundStrip;
 
     t.recordArmed.store    (s.recordArmed,    std::memory_order_relaxed);
     t.inputMonitor.store   (s.inputMonitor,   std::memory_order_relaxed);
@@ -1692,6 +1615,65 @@ bool CloneTrackAction::undo()
     return true;
 }
 
+// MarkPrintedAction
+
+MarkPrintedAction::MarkPrintedAction (Session& s, AudioEngine& e, int t,
+                                      const std::vector<int>& regionIndices, bool printed)
+    : session (s), engine (e), trackIdx (t)
+{
+    if (trackIdx < 0 || trackIdx >= Session::kNumTracks) return;
+    auto& track = session.track (trackIdx);
+    const auto& regions = track.regions;
+    const auto holds = [] (const auto& list, auto value)
+    {
+        return std::find (list.begin(), list.end(), value) != list.end();
+    };
+    std::vector<TakeId> cutFrom;
+    for (const int index : regionIndices)
+        if (indexValid (session, trackIdx, index) && regions[(std::size_t) index].takeId != 0)
+            cutFrom.push_back (regions[(std::size_t) index].takeId);
+
+    // A track goes back to one set of strip settings when it holds a dry take
+    // made with them, so undo leaves such takes behind on a track that has one.
+    const bool oneSet = ! track.settingsAside;
+    const auto settings = track.recordingSettingsId();
+    const auto mark = [&] (int regionIdx, TakeId takeId, const TakeProvenance& now)
+    {
+        if (now.printed == printed) return;
+        Mark m { regionIdx, takeId, now, now };
+        m.after.printed = printed;
+        if (printed) m.after.stripSettings = settings;
+        if (printed && oneSet) m.before.stripSettings = settings;
+        marks.push_back (m);
+    };
+    for (int i = 0; i < (int) regions.size(); ++i)
+        if (holds (regionIndices, i) || holds (cutFrom, regions[(std::size_t) i].takeId))
+            mark (i, 0, regions[(std::size_t) i].provenance);
+    for (const auto& take : track.takes)
+        if (holds (cutFrom, take.id))
+            mark (-1, take.id, take.provenance);
+}
+
+bool MarkPrintedAction::apply (bool forward)
+{
+    if (marks.empty() || frozenLocked (session, trackIdx)) return false;
+    if (std::any_of (marks.begin(), marks.end(), [this] (const Mark& m)
+        { return m.regionIdx >= 0 && ! indexValid (session, trackIdx, m.regionIdx); }))
+        return false;
+    auto& track = session.track (trackIdx);
+    for (const auto& m : marks)
+    {
+        const auto& provenance = forward ? m.after : m.before;
+        if (m.regionIdx >= 0)
+            track.regions[(std::size_t) m.regionIdx].provenance = provenance;
+        else
+            for (auto& take : track.takes)
+                if (take.id == m.takeId) take.provenance = provenance;
+    }
+    refreshPlayback (engine, trackIdx);
+    return true;
+}
+
 // JoinRegionsAction
 
 JoinRegionsAction::JoinRegionsAction (Session& s, AudioEngine& e,
@@ -1722,7 +1704,7 @@ bool JoinRegionsAction::perform()
     if (trackIdx < 0 || trackIdx >= Session::kNumTracks) return false;
     if (frozenLocked (session, trackIdx)) return false;
     auto& regs = session.track (trackIdx).regions;
-    if (indices.size() < 2) return false;
+    if (indices.size() < 2 || ! regionsRecordedAlike (regs, indices)) return false;
 
     if (! firstPerformDone)
     {

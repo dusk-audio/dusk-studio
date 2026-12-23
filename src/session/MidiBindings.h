@@ -299,6 +299,34 @@ struct Vst3BindingParameter
     std::optional<std::uint32_t> id;
 };
 
+struct MidiControllerSource
+{
+    std::string input;
+    int bankChannel = 0;  // CC 0 on this channel selects a source bank. Zero disables selection.
+    int bank = 0;
+    std::vector<std::pair<int, float>> curve;
+
+    bool selected (const std::array<int, 16>& banks) const noexcept
+    {
+        return bankChannel == 0 || (bankChannel >= 1 && bankChannel <= 16
+            && banks[static_cast<std::size_t> (bankChannel - 1)] == bank);
+    }
+
+    float map (int value) const noexcept
+    {
+        if (curve.empty()) return static_cast<float> (value) / 127.0f;
+        for (std::size_t i = 1; i < curve.size(); ++i)
+        {
+            const auto [x, y] = curve[i];
+            if (value > x) continue;
+            const auto [x0, y0] = curve[i - 1];
+            const float t = static_cast<float> (value - x0) / static_cast<float> (x - x0);
+            return y0 + t * (y - y0);
+        }
+        return curve.back().second;
+    }
+};
+
 struct MidiBinding
 {
     int channel = 0;                 // 0 = any; 1..16 = filter
@@ -315,6 +343,7 @@ struct MidiBinding
     // for recovery and never applied to a loaded plug-in.
     std::optional<Vst3BindingParameter> vst3Parameter {};
     std::array<std::optional<Vst3BindingParameter>, SessionLayout::kNumBanks> vst3BankParameters {};
+    std::optional<MidiControllerSource> controller {};
 
     bool isValid() const noexcept
     {
@@ -392,15 +421,27 @@ constexpr int unpackLearnTargetIndex (int packed) noexcept
     return packed < 0 ? 0 : (packed & 0xff);
 }
 
-// Audio->message handoff. Packed int64: 8b trigger + 8b channel + 8b
-// dataNumber + 1b valid. Audio CAS-stores when learnPending; message
-// loads + clears.
-constexpr std::int64_t packLearnCapture (MidiBindingTrigger tg, int ch, int dn) noexcept
+// The high bits identify a controller row so relearning a banked knob
+// keeps its input, bank and curve without copying them on the audio thread.
+// Reject stale row numbers if the bindings change before the next UI tick.
+constexpr std::int64_t packLearnCapture (MidiBindingTrigger tg, int ch, int dn,
+                                        std::size_t controllerRow = 0, std::uint64_t generation = 0) noexcept
 {
-    return ((std::int64_t) 1 << 32)
+    if (controllerRow > 0xffff) return 0;
+    return (static_cast<std::int64_t> (generation & 0x3fff) << 49)
+         | (static_cast<std::int64_t> (controllerRow) << 33)
+         | ((std::int64_t) 1 << 32)
          | ((std::int64_t) (int) tg << 16)
          | ((std::int64_t) (ch & 0xff) << 8)
          | ((std::int64_t) (dn & 0xff));
+}
+constexpr std::size_t unpackLearnControllerRow (std::int64_t packed) noexcept
+{
+    return static_cast<std::size_t> ((packed >> 33) & 0xffff);
+}
+constexpr bool learnCaptureMatchesGeneration (std::int64_t packed, std::uint64_t generation) noexcept
+{
+    return static_cast<std::uint64_t> (packed >> 49) == (generation & 0x3fff);
 }
 constexpr bool learnCaptureIsValid (std::int64_t packed) noexcept
 {
@@ -434,8 +475,8 @@ juce::String describeBindingSource (const MidiBinding& b);
 // The same text, "Ch 3 CC 7", "Ch - Note 60" or "MMC Play", without JUCE.
 std::string bindingSourceText (const MidiBinding& b);
 
-// Preset .json: top-level object with `format_version` + `midi_bindings`
-// array (matches the embedded session form). std::nullopt = malformed /
+// Preset .json: top-level object with `format_version` + `bindings`
+// array (same rows as the session's midi_bindings). std::nullopt = malformed /
 // wrong schema; empty vector = well-formed "clear all".
 std::string serializeBindingsPreset (const std::vector<MidiBinding>& binds);
 std::optional<std::vector<MidiBinding>> deserializeBindingsPreset (const std::string& json);

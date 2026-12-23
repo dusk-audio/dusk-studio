@@ -807,7 +807,9 @@ if(DUSKSTUDIO_ENABLE_NATIVE_UI)
         src/ui/NativeNotepadWindow.cpp)
     target_include_directories(dusk_native_ui PRIVATE
         "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/imgui"
-        "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/dusk")
+        "${DUSKSTUDIO_DAF_WIDGETS_SOURCE_DIR}/dusk"
+        # SharedWaylandApplication.cpp's protocol types; found by the check above.
+        $<$<BOOL:${DUSKSTUDIO_HAS_SHARED_WAYLAND}>:${DUSK_NATIVE_WAYLAND_INCLUDE_DIRS}>)
 
     target_link_libraries(dusk_native_ui PRIVATE
         dusk_bidi_text
@@ -995,6 +997,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/midi/MidiFileWriter.cpp
     src/session/MidiRecovery.cpp
     src/session/MidiRecoveryWriter.cpp
+    src/session/SavedLv2States.cpp
     src/session/SessionBackups.cpp
     src/engine/NativePluginCache.cpp
     src/engine/PlaybackEngine.cpp
@@ -1006,6 +1009,7 @@ target_sources(DuskStudio PRIVATE
     src/engine/sfz/SfzLibrary.cpp
     src/ui/multisample/SfzLibraryPanel.cpp
     src/engine/MidiCaptureStream.cpp
+    src/engine/MidiReplace.cpp
     src/engine/RecordManager.cpp
     src/engine/ShutdownPhases.cpp
     src/engine/scenario/ScenarioContext.cpp
@@ -1028,12 +1032,14 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/engine_muted_midi_track_skips_chain.cpp
     src/engine/scenario/cases/engine_rt_callback_full_load.cpp
     src/engine/scenario/cases/import_smf_irregular.cpp
+    src/engine/scenario/cases/lv2_earlier_saves.cpp
     src/engine/scenario/cases/lv2_file_state_inside_session.cpp
     src/engine/scenario/cases/lv2_large_store_timing_bound.cpp
     src/engine/scenario/cases/lv2_params_numbering_stable.cpp
     src/engine/scenario/cases/lv2_worker_bounce.cpp
     src/engine/scenario/cases/managed_sfz_relink.cpp
     src/engine/scenario/cases/markers.cpp
+    src/engine/scenario/cases/metronome_click.cpp
     src/engine/scenario/cases/midi_bindings.cpp
     src/engine/scenario/cases/midi_target_matrix.cpp
     src/engine/scenario/cases/midi_dropped_block_releases.cpp
@@ -1059,6 +1065,8 @@ target_sources(DuskStudio PRIVATE
     src/engine/scenario/cases/pipeline_selftest.cpp
     src/engine/scenario/cases/print_alignment.cpp
     src/engine/scenario/cases/print_freeze.cpp
+    src/engine/scenario/cases/print_playback.cpp
+    src/engine/scenario/cases/punch_playback.cpp
     src/engine/scenario/cases/realtime_restore.cpp
     src/engine/scenario/cases/region_editing.cpp
     src/engine/scenario/cases/scan_cancel_au.cpp
@@ -1075,6 +1083,7 @@ target_sources(DuskStudio PRIVATE
     src/dsp/BusStrip.cpp
     src/dsp/BusToneEq.cpp
     src/dsp/StripGate.cpp
+    src/dsp/TapeReturn.cpp
     src/dsp/BrickwallLimiter.cpp
     src/dsp/ChannelStrip.cpp
     src/dsp/CompStageAlign.cpp
@@ -1099,6 +1108,7 @@ target_sources(DuskStudio PRIVATE
     src/session/CompMigration.cpp
     src/session/CompParams.cpp
     src/session/Session.cpp
+    src/session/StripSettings.cpp
     src/session/SessionSerializer.cpp
     src/session/UnreferencedAudio.cpp
     src/session/SessionTemplates.cpp
@@ -1172,6 +1182,7 @@ target_sources(DuskStudio PRIVATE
     src/ui/scenario/cases/gui_sfz_repository.cpp
     src/ui/scenario/cases/gui_startup_quit.cpp
     src/ui/scenario/cases/gui_status_bar.cpp
+    src/ui/scenario/cases/gui_timeline_drawing.cpp
     src/ui/scenario/cases/gui_tracks.cpp
     src/ui/MainComponent.cpp
     src/ui/ScreenshotCapture.cpp

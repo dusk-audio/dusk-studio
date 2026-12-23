@@ -29,7 +29,7 @@
 #include "DpImportDialog.h"
 #include "ImportTargetPicker.h"
 #include "MultiImportTargetPicker.h"
-#include "DuskAlerts.h"
+#include "Alerts.h"
 #include "MiniTimelineStrip.h"
 #include "GuiHost.h"
 #include "MasteringView.h"
@@ -402,6 +402,20 @@ struct MainComponent::ScenarioStripHandle final : scenario::StripHandle
         return false;
     }
 
+    bool clickPrint() override
+    {
+        return usesNativeConsole() && clickDrawnControl (".print");
+    }
+
+    std::string printButton() const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        if (usesNativeConsole())
+            if (const auto* drawn = drawnState()) return drawn->printText;
+       #endif
+        return {};
+    }
+
     bool inputSettingsOpen() const override
     {
         return owner.consoleView != nullptr && owner.consoleView->editorOpen ({ console::EditorKind::channelInput, index });
@@ -698,11 +712,6 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         {
             launch.consoleBank = owner.consoleView->getBank();
             launch.consoleFocus = owner.consoleView->getFocusedStrip();
-        }
-        if (juce::ComponentPeer* peer = owner.getPeer())
-        {
-            const auto bounds = peer->getBounds();
-            launch.window = { bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight() };
         }
     }
 
@@ -1167,16 +1176,21 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         notePointerButton (false);
         return true;
     }
-    bool tapeRulerPointer (float fraction, bool down, bool shift) override
+    bool tapeRulerPointer (float fraction, bool down, int modifiers) override
     {
         auto* tape = owner.tapeStrip.get();
         if (tape == nullptr || ! tape->isShowing()) return false;
         const auto point = owner.getTopLevelComponent()->getLocalPoint (tape, tape->rulerPointForScenario (fraction)).toFloat();
-        return pointerAt (point.x, point.y, down, shift ? 1 : 0);
+        return pointerAt (point.x, point.y, down, modifiers);
     }
     std::int64_t tapeRulerSample (float fraction) const override
     {
         return owner.tapeStrip != nullptr ? owner.tapeStrip->rulerSampleForScenario (fraction) : -1;
+    }
+    TapeWaveforms tapeWaveforms() const override
+    {
+        if (owner.tapeStrip == nullptr) return {};
+        return { owner.tapeStrip->waveformsReadForScenario(), owner.tapeStrip->regionsPaintedUnreadForScenario() };
     }
     bool dropFilesOnTrack (int track, const std::vector<std::filesystem::path>& files) override
     {
@@ -2890,6 +2904,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return false;
        #endif
     }
+    bool compEditorTyping (StripKind kind, int index) const override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* editor = compEditorHost (kind, index);
+        return editor != nullptr && editor->typingForScenario();
+       #else
+        (void) kind; (void) index;
+        return false;
+       #endif
+    }
     bool compEditorEdit (StripKind kind, int index, const std::string& paramSymbol, float value) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -3677,15 +3701,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     void closeTopModal() override
     {
         auto& stack = EmbeddedModal::activeModalStack();
-        if (! stack.empty()) stack.back()->close();
+        if (! stack.empty())
+        {
+            stack.back()->close();
+            showWaitingAlertForScenario();
+        }
         else if (const auto dialog = owner.consoleView != nullptr ? owner.consoleView->dialogForScenario() : std::nullopt)
             owner.consoleView->closeEditor (*dialog);
     }
 
-    void raiseAlert (const std::string& title, const std::string& message) override
-    {
-        showDuskAlert (owner, juce::String::fromUTF8 (title.c_str()), juce::String::fromUTF8 (message.c_str()));
-    }
+    void raiseAlert (const std::string& title, const std::string& message) override { alerts::info (title, message); }
 
     void autosaveTick() override { owner.writeAutosave(); }
     bool autosaveRunning() const override { return owner.isTimerRunning(); }
@@ -4222,11 +4247,16 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
     bool clickTapeMarker (int index, bool right) override
     {
+        const auto at = tapeMarkerPoint (index);
+        return at.size() == 2 && clickAt ((float) at[0], (float) at[1], 1, right);
+    }
+    std::vector<int> tapeMarkerPoint (int index) const override
+    {
         auto* tape = owner.tapeStrip.get();
         if (tape == nullptr || ! tape->isShowing()
-            || index < 0 || index >= (int) owner.session.getMarkers().size()) return false;
-        const auto point = owner.getTopLevelComponent()->getLocalPoint (tape, tape->markerPointForScenario (index)).toFloat();
-        return clickAt (point.x, point.y, 1, right);
+            || index < 0 || index >= (int) owner.session.getMarkers().size()) return {};
+        const auto point = owner.getTopLevelComponent()->getLocalPoint (tape, tape->markerPointForScenario (index));
+        return { point.x, point.y };
     }
 
     bool clickTapeTrackName (int track, int clicks, int modifiers) override
@@ -4712,10 +4742,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto* window = panel == "piano-roll"       ? owner.pianoRollWindow.get()
                            : panel == "virtual-keyboard" ? owner.virtualKeyboardWindow.get()
                                                          : imgui::DuskPanelWindow::openForScenario (panel);
-        const auto handle = window != nullptr ? window->nativeWindowHandleForScenario() : 0;
+        const auto* editor = window == nullptr ? imgui::DafEditorHost::openForScenario (panel) : nullptr;
+        const auto handle = window != nullptr ? window->nativeWindowHandleForScenario()
+                          : editor != nullptr ? editor->nativeWindow() : 0;
         if (handle == 0) return -1;
         // A Wayland surface has no X11 stacking order, even when Xwayland is available.
-        if (window->usesWaylandForScenario()) return -2;
+        if (window != nullptr ? window->usesWaylandForScenario() : nativeWaylandWindow()) return -2;
         const auto topmost = platform::topmostSiblingAtCentre (handle);
         if (! topmost) return -2;
         return *topmost == handle ? 1 : 0;
@@ -4791,6 +4823,13 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
     bool answerRecovery (Recovery choice) override
     {
         return owner.answerRecoveryPrompt ((int) choice);
+    }
+
+    void rememberLaunchWindow() override
+    {
+        const auto bounds = mainWindowBounds();
+        if (bounds.size() >= launch.window.size())
+            std::copy_n (bounds.begin(), launch.window.size(), launch.window.begin());
     }
 
     std::vector<std::string> launchStateDiff() const override
@@ -4968,9 +5007,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (juce::ComponentPeer* peer = owner.getPeer())
             platform::bringWindowToFront (*peer);
 
-        auto& stack = EmbeddedModal::activeModalStack();
-        for (int guard = 0; guard < 32 && ! stack.empty(); ++guard)
-            stack.back()->close();
+        for (int guard = 0; guard < 32 && ! EmbeddedModal::activeModalStack().empty(); ++guard)
+            closeTopModal();
         abandonPendingFlows();
         panelFramesOnDemand (false, true);
 
@@ -5134,6 +5172,8 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
 namespace scenario
 {
+std::vector<int> guiMainWindowBounds (GuiHost& host) { return host.mainWindowBounds(); }
+void guiRememberLaunchWindow (GuiHost& host) { host.rememberLaunchWindow(); }
 std::vector<std::string> guiLaunchStateDiff (GuiHost& host) { return host.launchStateDiff(); }
 void guiResetForScenario (GuiHost& host) { host.resetForScenario(); }
 std::vector<std::string> guiNativePanelsClosing (GuiHost& host) { return host.nativePanelsClosing(); }

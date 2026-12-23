@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace duskstudio::hosting
 {
@@ -14,6 +15,8 @@ struct NativeRestoreFailure
     std::string pluginName;
     std::string reason;
     int slotIndex = -1;
+    // The plug-in runs with its saved settings; reason says what it lacks.
+    bool loaded = false;
 };
 
 enum class NativeEditorFormat
@@ -134,6 +137,20 @@ std::string enforceRestorePolicy (bool loadSucceeded,
     }
     reason += "; slot left offline to preserve the saved state";
     return reason;
+}
+
+// The reason for a plug-in that runs without files its saved state uses. Empty
+// when it has them all. A sample set can be hundreds of files, so only the
+// first few are named.
+inline std::string missingFilesReason (const std::vector<std::string>& files)
+{
+    static constexpr std::size_t kNamed = 4;
+    std::string reason;
+    for (std::size_t i = 0; i < files.size() && i < kNamed; ++i)
+        reason += (i == 0 ? "" : ", ") + files[i];
+    if (files.size() > kNamed)
+        reason += " and " + std::to_string (files.size() - kNamed) + " more";
+    return reason.empty() ? reason : reason + " not found";
 }
 
 // A reactivation failure is different from a failed session restore: an editor
