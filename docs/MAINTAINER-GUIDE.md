@@ -654,6 +654,11 @@ finds it, until GitHub drops it.
 | Desktop legs (Linux only) | the native-\* legs, `a11y-probe`, the black-box and file-drop legs and `capture-screenshots` of the table under "Linux" below, each in its private session on Ubuntu 26.04. `scripts/regress/native-legs.sh` runs them there, and a leg that would skip fails. |
 | the last job | the name the branch rules ask for. It fails unless every job before it succeeded and `scripts/regress/gui_parts.py check` finds that each case the app lists ran exactly once, and that the skipped ones are those in `tools/gui-case-skips.tsv`, with the reasons given there. |
 
+GitHub cancels a job that no machine picks up within 15 minutes, which at busy
+hours happens to the macOS ones. `macos-retry.yml` then starts such a run again, up
+to three times, and leaves alone one that failed on a machine. GitHub takes that
+workflow from `main`, whatever branch the run is for.
+
 A case GitHub's machines cannot run is a row in `tools/gui-case-skips.tsv`: the
 system, the case and the reason the app prints. A new skip fails the check until
 it has its row, and so does a row whose case ran. When the parts drift apart, take
