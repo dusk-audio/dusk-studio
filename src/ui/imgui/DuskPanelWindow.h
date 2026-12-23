@@ -378,6 +378,9 @@ public:
     // mouse's hover off every item for that frame, so a click it takes is lost.
     bool takesPointerForScenario() const noexcept;
     bool clickControlForScenario (const std::string& control);
+    // The same for a panel that may not have drawn yet. The caller knows it holds
+    // the control: a click still waiting is reported as made.
+    bool clickControlOnceDrawnForScenario (const std::string& control);
     // Where the view's last frame put the control, in the window's pixels; empty
     // where the view reports none.
     std::optional<ImVec2> controlAtForScenario (const std::string& control, float position = 0.5f) const;

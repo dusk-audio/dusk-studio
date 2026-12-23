@@ -587,7 +587,7 @@ bool clickContextMenuItemForScenario (const std::string& text)
         return false;
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (auto* window = panel->nativeWindow())
-        return window->clickControlForScenario (text);
+        return window->clickControlOnceDrawnForScenario (text);
    #endif
     panel->choose (row, false);
     return true;
