@@ -116,10 +116,10 @@ std::optional<ScenarioResult> runBuiltinMidiLearn (GuiHost& host, ScenarioContex
     { ctx.expect (host.clickInsert (0, true), "insert context menu unavailable"); },
         [&host] { return host.hoverConsoleControl ("track.0.insert"); },
         "the insert did not accept pointer input after the built-in editor closed" });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("MIDI Learn last-touched parameter"), "last-touched Learn action unavailable"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("MIDI Learn (this track)..."), "track Learn action unavailable"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn last-touched parameter"); },
+                       "last-touched Learn action unavailable", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn (this track)..."); },
+                       "track Learn action unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&engine, &session, &ctx]
     {
         const auto pending = session.midiLearnPending.load();
