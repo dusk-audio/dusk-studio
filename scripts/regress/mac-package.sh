@@ -872,7 +872,7 @@ if ((installed)); then
 else
     for leg in "${SUITE_ROWS[@]}"; do regress_skip "$leg" "nothing installed"; done
 fi
-regress_skip "ipc-selftest" "Linux-only code path"
+regress_skip "ipc-selftest" "GitHub runs it with every push, in part 1 of the macOS window suite"
 if ((installed)); then
     regress_skip "package-uninstall" "left in /Applications; the next run replaces it"
 fi

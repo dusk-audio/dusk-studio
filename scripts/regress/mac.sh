@@ -778,7 +778,7 @@ else
 
     regress_skip "gui-launch" "foreground desktop session required for native GUI input"
     regress_skip "scenarios-gui" "foreground desktop session required for native GUI input"
-    regress_skip "ipc-selftest" "Linux-only code path"
+    regress_skip "ipc-selftest" "GitHub runs it with every push, in part 1 of the macOS window suite"
 fi
 
 regress_leg "mac-restore" restore_branch

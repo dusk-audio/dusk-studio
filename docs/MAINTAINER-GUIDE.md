@@ -1558,7 +1558,8 @@ DUSKSTUDIO_RUN_SCENARIOS=gui \
   "$APP"                                                  # scenarios-gui
 ```
 
-The IPC self-test is Linux-only code and is skipped for that reason, not this one.
+The IPC self-test needs no window. It is left out here because GitHub runs it with
+every push, in part 1 of the macOS window suite.
 
 #### Package mode
 
