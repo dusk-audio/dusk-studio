@@ -240,6 +240,10 @@ jobs:
     steps:
       - *checkout
 
+      - name: File permissions (trial)
+        shell: powershell
+        run: .\dusk-acl-probe.ps1
+
       - name: Check regression profile snapshots
         shell: powershell
         run: |
