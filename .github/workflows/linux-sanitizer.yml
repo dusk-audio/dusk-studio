@@ -29,8 +29,8 @@ permissions:
   actions: write
 
 jobs:
-  # A sanitizer makes the suite several times slower, so each of the two runs it
-  # on two machines, every other test on each.
+  # A sanitizer makes the suite several times slower, so each of the two deals
+  # its tests out over a few machines.
   tsan-tests:
     name: TSan tests (part ${{ matrix.part }})
     runs-on: ubuntu-22.04
@@ -195,7 +195,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
 
     env:
       # Leak detection stays on except for the two intentional shutdown-safety
@@ -338,7 +338,7 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: Both parts passed
+      - name: Every part passed
         run: test "${{ needs.tsan-tests.result }}" = success
 
   asan-ubsan-verdict:
@@ -347,7 +347,7 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: Both parts passed
+      - name: Every part passed
         run: test "${{ needs.asan-ubsan-tests.result }}" = success
 
   rtsan-app:

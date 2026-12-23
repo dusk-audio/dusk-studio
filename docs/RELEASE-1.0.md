@@ -249,7 +249,7 @@ How it runs in CI:
   `dusk-studio-tests`, and runs `ctest`. Beside that it runs the self-tests, the
   headless scenarios, the window suite in parts and the desktop legs.
 - `linux-sanitizer.yml` runs the same suite twice, once under TSan and once
-  under ASan and UBSan, each split over two machines.
+  under ASan and UBSan, split over two and three machines.
 - `raspberry-pi-build.yml` runs it on `ubuntu-22.04-arm`.
 - `macos-build.yml` runs it, the self-tests, the headless scenarios and the
   window suite in parts on `macos-26`.
