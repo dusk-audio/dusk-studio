@@ -705,6 +705,13 @@ canonical source.
   was enough. Windows moves the keyboard while the panel that asked for it
   is still drawing, and the panel giving it up took the drawing over. Each
   panel now finishes drawing on its own.
+- **High-resolution mouse wheels.** On Windows and native Wayland, a wheel
+  that reports a notch in several small turns moved a stepped knob in the
+  native panels by one step for each of them. The small turns now add up, so
+  the knob moves once for each whole notch.
+- **Frames drawn twice on macOS.** Some frames of a panel or a built-in
+  editor were drawn a second time with the same picture, which cost GPU time.
+  Each frame is now drawn once.
 
 ## [0.16.0] - 2026-11-01
 
