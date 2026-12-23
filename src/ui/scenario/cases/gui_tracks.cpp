@@ -1648,7 +1648,7 @@ std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioCo
         host.resizeMainWindow (size[0], size[1]);
     });
     host.switchToStage (GuiHost::Stage::Recording);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     auto& regions = ctx.session().track (0).regions;
     const auto regionColour = [&regions] { return regions.empty() ? 0u : regions.front().customColour.getARGB(); };
@@ -1670,7 +1670,7 @@ std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioCo
     const auto name = [&host] { return host.tapeTrackNamePoint (0); };
     const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
 
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && ! host.tapeTrackNamePoint (0).empty(); },
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host) && ! host.tapeTrackNamePoint (0).empty(); },
                         "the window did not go full screen with the track name on screen", {}, kBoundMs });
     pushRealPointerAlignment (host, ctx, *steps, name, kBoundMs);
 

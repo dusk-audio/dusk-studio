@@ -163,6 +163,19 @@ void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx)
     });
 }
 
+bool goFullScreen (GuiHost& host)
+{
+    static std::chrono::steady_clock::time_point asked {};
+    if (host.fullScreen()) return true;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - asked >= std::chrono::seconds (2))
+    {
+        asked = now;
+        host.pressKey ("F11");
+    }
+    return false;
+}
+
 std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext& ctx)
 {
     const auto size = host.mainWindowSize();
@@ -181,7 +194,7 @@ std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") != nullptr)
     {
         keepFullscreenMode (host, ctx);
-        if (! host.fullScreen()) host.pressKey ("F11");
+        goFullScreen (host);
     }
     else if (! host.fullScreen() && ! host.resizeMainWindow (1600, 1120))
         return ScenarioResult::fail ("could not size the window for full strips");
@@ -190,7 +203,7 @@ std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext
 
 bool fullConsoleDrawn (GuiHost& host)
 {
-    return (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr || host.fullScreen())
+    return (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr || goFullScreen (host))
         && host.timelineViewMatches (false) && ! host.stripCompact (0)
         && host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0;
 }

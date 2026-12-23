@@ -235,13 +235,13 @@ std::optional<ScenarioResult> runNativeConsoleEditorRealInput (GuiHost& host, Sc
     });
     keepStage (host, ctx);
     host.switchToStage (GuiHost::Stage::Recording);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
     const EditorRef unit { EditorKind::channelUnit, kStripIndex };
     const auto at = [&host] (std::string control) { return [&host, control] { return host.consoleControlPoint (control); }; };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && consoleUp (host); },
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host) && consoleUp (host); },
                         "the window did not go full screen with the console up", {}, kBoundMs });
     // Under native Wayland the shell window never sees the pointer over the console's
     // child, so the driver lines up on the transport row, which is JUCE's however far

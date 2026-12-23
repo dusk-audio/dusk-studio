@@ -68,6 +68,10 @@ std::optional<std::string> activePanelInputText (const std::string& panel);
 void appendPanelTextCommit (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                             const std::string& panel, const std::string& text);
 void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx);
+// Whether the window is full screen, asking for it when it is not. macOS drops a
+// request made while the last full screen change still animates, so a wait calls this
+// until it holds and the request is made again.
+bool goFullScreen (GuiHost& host);
 std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext& ctx);
 bool fullConsoleDrawn (GuiHost& host);
 // Whether nothing covers that panel's or DAF editor's window, as far as the display

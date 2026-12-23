@@ -137,7 +137,7 @@ std::optional<ScenarioResult> beginMixingCase (GuiHost& host, ScenarioContext& c
     keepStage (host, ctx);
     keepTrackOne (host, ctx);
     host.switchToStage (GuiHost::Stage::Mixing);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
     return std::nullopt;
 }
 
@@ -200,7 +200,7 @@ std::optional<ScenarioResult> runConsoleRealInputStrip (GuiHost& host, ScenarioC
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [] {}, [&host]
     {
-        return host.fullScreen() && consoleUp (host) && ! host.consoleControlPoint ("track.0.eq.hf.gain").empty()
+        return goFullScreen (host) && consoleUp (host) && ! host.consoleControlPoint ("track.0.eq.hf.gain").empty()
             && ! host.consoleControlPoint ("track.0.eq.hpf.enabled").empty();
     }, "the console never showed track 1's whole EQ at full screen", {}, kBoundMs });
     alignOnTransport (host, ctx, *steps);
@@ -475,7 +475,7 @@ std::optional<ScenarioResult> runConsoleRealInputMenus (GuiHost& host, ScenarioC
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [] {}, [&host]
     {
-        return host.fullScreen() && consoleUp (host) && ! host.consoleControlPoint ("track.0.name").empty();
+        return goFullScreen (host) && consoleUp (host) && ! host.consoleControlPoint ("track.0.name").empty();
     }, "the console never showed track 1 at full screen", {}, kBoundMs });
     alignOnTransport (host, ctx, *steps);
 

@@ -1266,7 +1266,7 @@ std::optional<ScenarioResult> runMarkerRealRename (GuiHost& host, ScenarioContex
         host.resizeMainWindow (size[0], size[1]);
     });
     ctx.session().addMarker (host.tapeRulerSample (0.4f), "Verse");
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
     auto steps = std::make_shared<std::vector<Step>>();
@@ -1276,7 +1276,7 @@ std::optional<ScenarioResult> runMarkerRealRename (GuiHost& host, ScenarioContex
     const auto marker = [&host] { return host.tapeMarkerPoint (0); };
     const auto rename = [&host] { return host.contextMenuItemPoint ("Rename \"Verse\"..."); };
 
-    steps->push_back ({ 0, [] {}, [&host, marker] { return host.fullScreen() && ! marker().empty(); },
+    steps->push_back ({ 0, [] {}, [&host, marker] { return goFullScreen (host) && ! marker().empty(); },
                         "the window did not go full screen with the marker on screen", {}, kBoundMs });
     pushRealPointerAlignment (host, ctx, *steps, marker, kBoundMs);
     input ("rclick", marker, "open the marker's menu",
