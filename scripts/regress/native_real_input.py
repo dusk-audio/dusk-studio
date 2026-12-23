@@ -248,7 +248,9 @@ def hold(device, modifiers, pressed):
         time.sleep(0.05)
 
 
-def run_backend(device, binary, work, backend, cases, extra_env):
+def run_app(device, binary, work, backend, cases, extra_env):
+    """Runs the app once with the cases and makes the inputs they ask for. Returns
+    the app's exit status, how many inputs were made and the two logs' texts."""
     root = Path(__file__).resolve().parents[2]
     base = work / backend
     config, music = base / "config", base / "music"
@@ -370,15 +372,23 @@ def run_backend(device, binary, work, backend, cases, extra_env):
                 device.button("left", False)
                 hold(device, held_modifiers, False)
             if app.poll() is None:
-                app.kill()
-                app.wait()
-    output = out_path.read_text(errors="replace")
-    errors_text = err_path.read_text(errors="replace")
+                # Another machine's launcher has an app to stop there first.
+                app.terminate()
+                try:
+                    app.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    app.kill()
+                    app.wait()
+    return app.returncode, inputs, out_path.read_text(errors="replace"), err_path.read_text(errors="replace")
+
+
+def run_backend(device, binary, work, backend, cases, extra_env):
+    status, inputs, output, errors_text = run_app(device, binary, work, backend, cases, extra_env)
     for line in output.splitlines():
         if any(case in line for case in cases) or line.startswith("       "):
             print(f"{backend}: {line}", flush=True)
-    if app.returncode != 0:
-        raise Failure(f"{backend}: the app exited with status {app.returncode}")
+    if status != 0:
+        raise Failure(f"{backend}: the app exited with status {status}")
     if backend == "wayland" and "using the native Wayland display" not in errors_text:
         raise Failure("the app did not use native Wayland")
     failed = [case for case in cases if "[PASS] " + case not in output]

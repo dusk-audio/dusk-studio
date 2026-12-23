@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
-# Cross-platform regression runner. Re-verifies Dusk Studio on Linux (this box),
-# macOS (the M3 Air build node over ssh) and Windows (the libvirt win11 guest).
+# Cross-platform regression runner. GitHub compiles every push and runs what it
+# can on Linux, macOS and Windows; this script runs what needs this box, the M3
+# Air or the libvirt win11 guest, and whole platforms by hand when that is wanted.
+#
+#   scripts/regress.sh prepush               before a push: seconds to minutes, this box only
+#   scripts/regress.sh hands-on mac          what GitHub cannot do, one system at a time
+#   scripts/regress.sh hands-on windows
+#   scripts/regress.sh hands-on linux
+#   scripts/regress.sh release               GitHub green, then the three hands-on runs
 #
 #   scripts/regress.sh                       linux legs only (default)
 #   scripts/regress.sh linux --perf
@@ -15,8 +22,6 @@
 #   scripts/regress.sh all --msi <path>
 #   scripts/regress.sh all --release-run <id>
 #   scripts/regress.sh windows-source        build + ctest HEAD in the win11 guest
-#   scripts/regress.sh prepush               linux, mac and windows source legs
-#   scripts/regress.sh prepush --clean       the same, then what it leaves on the hosts goes
 #   scripts/regress.sh clean all             remove what runs left on the mac and windows hosts
 #
 # Per-platform prerequisites and what each leg proves: docs/MAINTAINER-GUIDE.md,
@@ -29,11 +34,31 @@ REGRESS_DIR="${REPO_ROOT}/scripts/regress"
 
 usage() {
     cat <<'EOF'
-usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [options]
-       scripts/regress.sh quick [--ctest regex] [--engine terms] [--gui terms]
-       scripts/regress.sh standard [--engine terms] [--gui terms]
+usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
+       scripts/regress.sh hands-on linux|mac|windows [options]
        scripts/regress.sh release
+       scripts/regress.sh [linux|mac|windows|windows-source|all] [options]
+       scripts/regress.sh quick|standard [--engine terms] [--gui terms]
        scripts/regress.sh clean [mac|windows|all] [--host <user@host>]
+
+  prepush  before a push: the lines this branch adds checked for what MSVC
+           rejects, then quick. GitHub does the rest, on all three systems.
+  hands-on what GitHub's machines cannot do, one system at a time:
+             linux    the speed checks (perf suite, console budget, idle
+                      wake-ups) and the cases that need the ALSA sequencer,
+                      on this box; refused while the win11 guest is on
+                        --release-checks  also release metadata, the main
+                                          ruleset and Patreon freshness
+             mac      builds HEAD's app on the Air and runs the real-input
+                      cases there, with its own mouse and keyboard
+                        --host <user@host>  default marc@macbook-air.local
+             windows  the same cases in the win11 guest, on the app GitHub
+                      built from HEAD; the guest compiles nothing
+                        --run <id>  the windows-tests.yml run to take it from
+  release  before a tag: every GitHub check of HEAD has to be green, then
+           hands-on mac, windows and linux in that order, and one table. The
+           linux part waits until the win11 guest is off. Does not tag,
+           package or publish.
 
   quick    Linux development checks. With no selectors, use changed paths
            to select CTest cases plus smoke tests. Explicit selectors run
@@ -41,9 +66,6 @@ usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [option
            or tag:area for --engine and --gui.
   standard Linux development build, all CTest cases and the headless suite.
            --engine narrows the headless selection and --gui adds window cases.
-           Neither development mode counts as prepush.
-  release  Clean source builds and prepush with performance, realtime and
-           release readiness checks. Does not tag, package or publish.
 
   linux    (default) build, tests, ctest, JUCE gate, self-test, IPC,
            scenario and manual figure legs
@@ -124,18 +146,6 @@ usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [option
            that one instead. DUSK_REGRESS_DRY_RUN=1 prints the routing and
            stops.
 
-  prepush  before asking for a push: the linux, mac and windows-source legs
-           and one result table. The Windows VM waits for Linux to pass.
-           mac runs concurrently on the separate build node.
-           GUI scenarios are enabled by default on Linux.
-           The linux options above go to linux and --host to mac; package
-           options, the windows package options among them, are refused,
-           since a push is about this checkout. Each platform's full output
-           goes to a log in $TMPDIR/dusk-prepush.*, removed when the run ends
-           OK and named under the table when it does not. A run removes the
-           folders of earlier runs, and the scratch folders failed capture
-           and GNOME session legs kept, once they are over a week old.
-
   clean    remove what runs leave on the hosts, and nothing else (default all):
              mac      run folders under ~/.cache/dusk-regress whose process
                       group is gone, the regress-* branches the runner pushed
@@ -146,9 +156,9 @@ usage: scripts/regress.sh [linux|mac|windows|windows-source|all|prepush] [option
                       .dusk-regress-run marker
            Refused for a host a run on this box is still using.
 
-  --clean  on mac, windows, windows-source, all and prepush: once the run has
-           ended, pass or fail (not after Ctrl-C), run clean for every host it
-           used. For the last run of a branch.
+  --clean  on mac, windows, windows-source and all: once the run has ended,
+           pass or fail (not after Ctrl-C), run clean for every host it used.
+           For the last run of a branch.
 
   -h, --help   this text
 EOF
@@ -167,13 +177,31 @@ fi
 
 case "$TARGET" in
     quick | standard) exec bash "${REGRESS_DIR}/linux.sh" "$TARGET" "$@" ;;
-    release)
-        [[ $# == 0 ]] || { echo "error: release takes no options" >&2; exit 2; }
-        export DUSK_REGRESS_REBUILD=1 DUSK_REGRESS_SERIAL_LOCAL=1
-        TARGET=prepush
-        set -- --perf --rtsan --release-checks --clean
+    prepush)
+        # Two things MSVC rejects and GCC and Clang accept: caught here in
+        # seconds, where GitHub's Windows build takes minutes to say the same.
+        # The orchestration contract runs a copy of this script with stub
+        # runners and no checker beside it.
+        if [[ -f "${REPO_ROOT}/tools/msvc-hazards.py" ]]; then
+            (cd "$REPO_ROOT" && python3 tools/msvc-hazards.py) || {
+                echo "regress prepush: FAILED (fix the msvc-hazards lines above first)"
+                exit 1
+            }
+        fi
+        exec bash "${REGRESS_DIR}/linux.sh" quick "$@"
         ;;
-    linux | mac | windows | windows-source | all | prepush) ;;
+    hands-on)
+        system="${1:-}"
+        [[ $# -eq 0 ]] || shift
+        case "$system" in
+            linux) exec bash "${REGRESS_DIR}/linux.sh" hands-on "$@" ;;
+            mac) exec bash "${REGRESS_DIR}/mac.sh" --hands-on "$@" ;;
+            windows) exec bash "${REGRESS_DIR}/windows-hands-on.sh" "$@" ;;
+            *) echo "error: hands-on takes one system: linux, mac or windows" >&2; exit 2 ;;
+        esac
+        ;;
+    release) [[ $# == 0 ]] || { echo "error: release takes no options" >&2; exit 2; } ;;
+    linux | mac | windows | windows-source | all) ;;
     clean) exec bash "${REGRESS_DIR}/clean.sh" "$@" ;;
     *)
         usage >&2
@@ -200,17 +228,17 @@ for arg in "$@"; do
 done
 set -- ${kept_args[@]+"${kept_args[@]}"}
 case "$TARGET" in
-    linux) CLEAN_HOST="" ;;
+    linux | release) CLEAN_HOST="" ;;
     mac) CLEAN_HOST=mac ;;
     windows | windows-source) CLEAN_HOST=windows ;;
-    all | prepush) CLEAN_HOST=all ;;
+    all) CLEAN_HOST=all ;;
 esac
 if ((CLEAN)) && [[ -z "$CLEAN_HOST" ]]; then
     echo "error: --clean removes what runs leave on the mac and windows hosts; a linux run uses neither" >&2
     exit 2
 fi
 
-if [[ "$TARGET" != all && "$TARGET" != prepush ]]; then
+if [[ "$TARGET" != all && "$TARGET" != release ]]; then
     ((CLEAN)) || exec bash "${REGRESS_DIR}/${TARGET}.sh" "$@"
     # The runner gets a process group of its own, so Ctrl-C or a TERM reaches it
     # once, from here, and it stops its host's work the way it does when run
@@ -316,17 +344,6 @@ while [[ $# -gt 0 ]]; do
             exit 2
         fi
     fi
-    if [[ "$TARGET" == prepush && -n "$owner" ]]; then
-        kept=""
-        for platform in $owner; do
-            [[ "$platform" == windows ]] || kept="${kept:+${kept} }${platform}"
-        done
-        owner="$kept"
-        if [[ -z "$owner" ]]; then
-            echo "error: $1 is for the Windows package run; prepush runs the Windows source leg" >&2
-            exit 2
-        fi
-    fi
     if [[ -z "$owner" ]]; then
         usage >&2
         echo >&2
@@ -343,29 +360,14 @@ while [[ $# -gt 0 ]]; do
     fi
 done
 
-if [[ "$TARGET" == prepush ]]; then
-    prepush_has_gui=0
-    for arg in ${LINUX_ARGS[@]+"${LINUX_ARGS[@]}"} ${MAC_ARGS[@]+"${MAC_ARGS[@]}"}; do
-        case "$arg" in
-            --gui-scenarios) prepush_has_gui=1 ;;
-            --tarball | --dmg | --release-run | --scenarios-only)
-                echo "error: prepush builds and tests this checkout; $arg does not belong in it" >&2
-                exit 2
-                ;;
-        esac
-    done
-    ((prepush_has_gui)) || LINUX_ARGS+=(--gui-scenarios)
-fi
-
 if [[ "${DUSK_REGRESS_DRY_RUN:-0}" == 1 ]]; then
-    [[ -z ${DUSK_REGRESS_REBUILD:-} ]] || echo "build:   --clean-first on all hosts"
+    if [[ "$TARGET" == release ]]; then
+        echo "release: GitHub's checks, then hands-on mac, windows, linux"
+        exit 0
+    fi
     printf 'linux:   %s\n' "${LINUX_ARGS[*]-}"
     printf 'mac:     %s\n' "${MAC_ARGS[*]-}"
-    if [[ "$TARGET" == prepush ]]; then
-        printf 'windows: source leg (windows-source.sh)\n'
-    else
-        printf 'windows: %s\n' "${WINDOWS_ARGS[*]-}"
-    fi
+    printf 'windows: %s\n' "${WINDOWS_ARGS[*]-}"
     ((!CLEAN)) || printf 'clean:   all %s\n' "${CLEAN_ARGS[*]-}" | sed 's/ *$//'
     exit 0
 fi
@@ -383,19 +385,8 @@ RUN_STATUS=0
 run_platform() {
     local platform="$1" runner="$2" status=0
     shift 2
-    # Keep the wrapper alive until its runner finishes signal cleanup.
-    if [[ "$TARGET" == prepush ]]; then
-        trap ':' INT TERM
-        printf '%s %s started\n' "$(date '+%F %T')" "$runner"
-    fi
     bash "${REGRESS_DIR}/${runner}.sh" "$@" || status=$?
     RUN_STATUS=$status
-    if [[ "$TARGET" == prepush ]]; then
-        printf '%s %s finished, exit %s\n' "$(date '+%F %T')" "$runner" "$status"
-        # This runs in the background, so the parent learns of a runner that
-        # was stopped from the log folder.
-        if ((status == 130 || status == 143)); then : >"${LOG_DIR}/${platform}.stopped"; fi
-    fi
     if ((status != 0)); then
         rc=1
         if ! grep -q "^${platform}"$'\tFAIL\t' "$RECORD_FILE"; then
@@ -404,86 +395,20 @@ run_platform() {
     fi
     return 0
 }
-if [[ "$TARGET" == prepush ]]; then
-    # Two things MSVC rejects and GCC and Clang accept, in the lines this
-    # branch adds: caught here in seconds, where the Windows leg's build takes
-    # ten minutes to say the same. The orchestration contract runs a copy of
-    # this script with stub runners and no checker beside it.
-    if [[ -f "${REPO_ROOT}/tools/msvc-hazards.py" ]] \
-        && ! (cd "${REPO_ROOT}" && python3 tools/msvc-hazards.py); then
-        echo "regress prepush: FAILED (fix the msvc-hazards lines above first)"
-        exit 1
-    fi
-    # A run holds the lock in its log folder until its last runner exits, so a
-    # folder whose lock is free belongs to no live run. The capture leg and the
-    # legs on a private GNOME session keep their scratch folders when they fail.
-    find "${TMPDIR:-/tmp}" -mindepth 1 -maxdepth 1 -type d \
-        \( -name 'dusk-prepush.*' -o -name 'dusk-capture.*' -o -name 'duskstudio-gnome-activation.*' \
-        -o -name 'duskstudio-gnome-drop.*' -o -name 'duskstudio-native-activation.*' \
-        -o -name 'duskstudio-native-gui.*' -o -name 'duskstudio-gnome-native-embed.*' \
-        -o -name 'duskstudio-native-mastering-lists.*' -o -name 'duskstudio-native-context-menu.*' -o -name 'duskstudio-native-alerts.*' \
-        -o -name 'duskstudio-native-console-editors.*' -o -name 'duskstudio-native-console-input.*' \
-        -o -name 'duskstudio-native-dialogs.*' \
-        -o -name 'duskstudio-a11y-probe.*' \) \
-        -user "$(id -u)" -mmin +$((7 * 24 * 60)) -print0 \
-        | while IFS= read -r -d '' stale; do
-            flock -n "${stale}/.lock" rm -rf -- "$stale" || true
-        done || true
-    # The outputs would interleave, so each goes to a log that
-    # outlives the run unless it ends OK; run_platform's rc is lost in the
-    # background, but a failing runner always leaves a FAIL row, which the check
-    # below reads.
-    LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dusk-prepush.XXXXXX")"
-    exec {LOG_LOCK_FD}>"${LOG_DIR}/.lock"
-    flock "$LOG_LOCK_FD"
-    stop_runners() {
-        trap '' INT TERM
-        local -a runner_pids=($(jobs -pr)) targets=()
-        local caller_group
-        caller_group=$(ps -o pgid= -p "$$")
-        # timeout creates separate groups. Snapshot the whole tree before
-        # signalling, while the parent links still identify its descendants.
-        targets=($(ps -eo pid=,ppid=,pgid= | awk -v roots="${runner_pids[*]}" -v caller="$caller_group" '
-            BEGIN { n = split(roots, ids, " "); for (i = 1; i <= n; ++i) root[ids[i]] = 1 }
-            { parent[$1] = $2; group[$1] = $3 }
-            END {
-                for (pid in parent) {
-                    ancestor = pid
-                    while (ancestor in parent && !root[ancestor]) ancestor = parent[ancestor]
-                    if (root[ancestor]) {
-                        target[pid] = 1
-                        if (group[pid] != caller + 0) groups[group[pid]] = 1
-                    }
-                }
-                for (pgid in groups) print "-" pgid
-                for (pid in target) print pid
-            }'))
-        kill -TERM -- "${targets[@]}" 2>/dev/null || true
-        wait
-        exit 130
-    }
-    trap stop_runners INT TERM
-    set -m
-    run_platform linux linux ${LINUX_ARGS[@]+"${LINUX_ARGS[@]}"} >"${LOG_DIR}/linux.log" 2>&1 &
-    linux_pid=$!
-    run_platform mac mac ${MAC_ARGS[@]+"${MAC_ARGS[@]}"} >"${LOG_DIR}/mac.log" 2>&1 &
-    if [[ "${DUSK_REGRESS_SERIAL_LOCAL:-1}" != 0 ]]; then
-        echo "prepush: linux then windows, mac in parallel; logs in ${LOG_DIR}"
-        if ! wait "$linux_pid" || grep -q $'^linux\tFAIL\t' "$RECORD_FILE"; then
-            rc=1
-            CLEAN_HOST=mac
-            printf 'windows\tSKIP\tsource\t0\tLinux failed\n' >>"$RECORD_FILE"
-            echo "prepush: Linux failed, skipping Windows"
+if [[ "$TARGET" == release ]]; then
+    run_platform github github-checks
+    for platform in mac windows linux; do
+        if ((rc != 0)); then
+            printf '%s\tSKIP\thands-on\t0\tsomething before it failed\n' "$platform" >>"$RECORD_FILE"
+            continue
         fi
-    else
-        echo "prepush: linux, mac and windows running; logs in ${LOG_DIR}"
-    fi
-    if ((rc == 0)); then
-        run_platform windows windows-source >"${LOG_DIR}/windows.log" 2>&1 &
-    fi
-    wait
-    set +m
-    trap - INT TERM
+        case "$platform" in
+            mac) run_platform mac mac --hands-on ;;
+            windows) run_platform windows windows-hands-on ;;
+            linux) run_platform linux linux hands-on --release-checks --wait-for-guest ;;
+        esac
+        if ((RUN_STATUS == 130 || RUN_STATUS == 143)); then exit "$RUN_STATUS"; fi
+    done
 else
     # A runner that stopped on Ctrl-C or a TERM ends `all` there: the rest of
     # the platforms do not start, and nothing is cleaned.
@@ -500,15 +425,7 @@ else
     done
 fi
 
-STOPPED=""
-if [[ "$TARGET" == prepush ]]; then
-    for platform in linux mac windows; do
-        [[ ! -e "${LOG_DIR}/${platform}.stopped" ]] || STOPPED="${STOPPED}${STOPPED:+, }${platform}"
-    done
-fi
-if ((CLEAN)) && [[ -n "$STOPPED" ]]; then
-    printf '\nregress %s: no clean, a runner was stopped (%s)\n' "$TARGET" "$STOPPED"
-elif ((CLEAN)); then
+if ((CLEAN)); then
     clean_status=0
     bash "${REGRESS_DIR}/clean.sh" "$CLEAN_HOST" ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"} || clean_status=$?
     if ((clean_status != 0)); then
@@ -525,9 +442,7 @@ while IFS=$'\t' read -r platform status name secs note; do
 done <"$RECORD_FILE"
 if ((rc != 0)) || grep -q $'^[a-z]*\tFAIL\t' "$RECORD_FILE"; then
     printf '\nregress %s: FAILED\n' "$TARGET"
-    [[ -z "${LOG_DIR:-}" ]] || printf 'logs kept: %s/{linux,mac,windows}.log\n' "$LOG_DIR"
     exit 1
 fi
 printf '\nregress %s: OK\n' "$TARGET"
-[[ -z "${LOG_DIR:-}" ]] || rm -rf -- "$LOG_DIR"
 exit 0

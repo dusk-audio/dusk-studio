@@ -3,6 +3,9 @@
 # With --dmg or --release-run it hands over to mac-package.sh, which tests a
 # release disk image instead of a source build; --window-activation-only goes
 # there too, for those cases alone against the app already installed.
+# --hands-on is what GitHub's Macs cannot do: it builds the app only and runs the
+# real-input cases in the node's desktop session, with the node's own mouse and
+# keyboard through Screen Sharing.
 #
 # The node is key-auth only and never uses sudo. Its toolchain lives in ~/bin
 # and ~/tools. The configure helper supplies its build flags. There is no
@@ -39,9 +42,14 @@ JOBS="${DUSK_JOBS:-5}"
 FREE_COLD_GB="${DUSK_REGRESS_MAC_FREE_COLD_GB:-$(regress_floor_cold "$REGRESS_MAC_TREE_GB")}"
 FREE_WARM_GB="${DUSK_REGRESS_MAC_FREE_WARM_GB:-$(regress_floor_warm "$REGRESS_MAC_RUN_GB")}"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
+HANDS_ON=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --hands-on)
+            HANDS_ON=1
+            shift
+            ;;
         --host)
             [[ $# -ge 2 ]] || regress_die "--host needs user@host"
             MAC_HOST="$2"
@@ -711,6 +719,16 @@ mac_scenarios_leg() {
     return 0
 }
 
+# shellcheck source=scripts/regress/real-input-host.sh
+source "${REPO_ROOT}/scripts/regress/real-input-host.sh"
+leg_real_input() {
+    local python="${DUSK_REGRESS_VNC_PYTHON:-${XDG_DATA_HOME:-$HOME/.local/share}/dusk-regress/vnc/bin/python}"
+    [[ -x "$python" ]] || python=python3
+    real_input_host "$python" mac "$MAC_HOST" \
+        "${MAC_REMOTE_REPO}/${MAC_BUILD_DIR}/DuskStudio_artefacts/Release/DuskStudio.app" \
+        "${MAC_REMOTE_REPO}/${MAC_TEST_BUILD_DIR}:${MAC_REMOTE_REPO}/tests/fixtures"
+}
+
 echo "Dusk Studio regression - mac"
 echo "node    $MAC_HOST"
 echo "commit  ${HEAD_SHORT} -> ${REMOTE_BRANCH}"
@@ -745,17 +763,25 @@ regress_leg "mac-checkout" leg_checkout
 regress_leg "daf-revision" leg_daf
 
 regress_leg "configure-app" leg_configure_app
-regress_leg "configure-tests" leg_configure_tests
+((HANDS_ON)) || regress_leg "configure-tests" leg_configure_tests
 regress_leg "donor-check" leg_donor_check
 regress_leg "build-app" leg_build_app
-regress_leg "build-tests" leg_build_tests
-regress_leg "ctest" leg_ctest
-regress_leg "selftest" leg_selftest
-mac_scenarios_leg
+if ((HANDS_ON)); then
+    if regress_failed; then
+        regress_skip "real-input" "the app was not built"
+    else
+        real_input_leg leg_real_input
+    fi
+else
+    regress_leg "build-tests" leg_build_tests
+    regress_leg "ctest" leg_ctest
+    regress_leg "selftest" leg_selftest
+    mac_scenarios_leg
 
-regress_skip "gui-launch" "foreground desktop session required for native GUI input"
-regress_skip "scenarios-gui" "foreground desktop session required for native GUI input"
-regress_skip "ipc-selftest" "Linux-only code path"
+    regress_skip "gui-launch" "foreground desktop session required for native GUI input"
+    regress_skip "scenarios-gui" "foreground desktop session required for native GUI input"
+    regress_skip "ipc-selftest" "Linux-only code path"
+fi
 
 regress_leg "mac-restore" restore_branch
 

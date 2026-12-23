@@ -267,6 +267,37 @@ regress_host_unlock() {
     REGRESS_HOST_LOCK_FD=""
 }
 
+# regress_guest_off [seconds]: the win11 guest runs on this box, and only one
+# system is compiled or tested here at a time. Waits that long for it to go off.
+regress_guest_off() {
+    local wait="${1:-0}" vm="${DUSK_REGRESS_WIN_VM:-win11}" start=$SECONDS said=0
+    command -v virsh >/dev/null 2>&1 || return 0
+    while [[ "$(virsh -c qemu:///system domstate "$vm" 2>/dev/null | head -1)" == running ]]; do
+        if ((SECONDS - start >= wait)); then
+            echo "error: the ${vm} guest is running on this computer; one system at a time. Shut it down first: virsh -c qemu:///system shutdown ${vm}" >&2
+            return 1
+        fi
+        ((said)) || echo "waiting for the ${vm} guest to be shut down: virsh -c qemu:///system shutdown ${vm}"
+        said=1
+        sleep 5
+    done
+}
+
+# regress_workstation_lock: one hands-on run at a time on this box. The Windows
+# guest runs on it, so a Linux and a Windows run would share its cores and its
+# memory, and the speed checks of the one would measure the other. The lock ends
+# with the process.
+regress_workstation_lock() {
+    local dir fd
+    dir="$(regress_lock_dir)"
+    mkdir -p "$(dirname "$dir")" 2>/dev/null
+    mkdir -m 700 "$dir" 2>/dev/null
+    exec {fd}>>"${dir}/workstation.lock" || return 1
+    flock -x -n "$fd" && return 0
+    echo "error: another hands-on run is using this computer; run one system after the other" >&2
+    return 1
+}
+
 # regress_win_root_ok <path>: an absolute Windows path of plain names, none of
 # them only dots. It is spliced into PowerShell and cmd command lines unquoted.
 regress_win_root_ok() {
