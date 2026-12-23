@@ -95,9 +95,9 @@ $list = Join-Path $Out 'list'
 & $launcher[0] $launcher[1..6] "$list.spec" $list 60
 if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath $list; throw "the app listed no scenarios (exit $LASTEXITCODE)" }
 $budget = if ($env:DUSK_REGRESS_GUI_BUDGET) { $env:DUSK_REGRESS_GUI_BUDGET } else { 900 }
-$selection = '--part', $Part
+$selection = '--part', $Part, '--skips', 'windows'
 if ($Part -ceq 'engine') {
-    $selection = '--suite', 'engine'
+    $selection = '--suite', 'engine', '--skips', 'windows-engine'
     foreach ($test in 'DUSKSTUDIO_RUN_SELFTEST', 'DUSKSTUDIO_RUN_IPC_SELFTEST') {
         $log = Join-Path $Out "$test.log"
         [IO.File]::WriteAllText("$log.spec", $test)

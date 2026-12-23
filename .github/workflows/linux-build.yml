@@ -289,11 +289,23 @@ jobs:
             build-linux/DuskStudio_artefacts/Release/DuskStudio
 
       - name: Scenario suite (xvfb)
+        env:
+          DUSK_REGRESS_FIXTURE_ROOTS: ${{ github.workspace }}/build-linux:${{ github.workspace }}/tests/fixtures
+          DUSK_REGRESS_GUI_BUDGET: 300
         run: |
-          timeout 300 xvfb-run --auto-servernum \
-            env DUSKSTUDIO_RUN_SCENARIOS=all \
-                DUSKSTUDIO_FIXTURE_DIR="$PWD/build-linux:$PWD/tests/fixtures" \
-            build-linux/DuskStudio_artefacts/Release/DuskStudio
+          bash scripts/regress/scenarios.sh --app build-linux/DuskStudio_artefacts/Release/DuskStudio \
+            --gui-part engine --out engine-suite || true
+          # Fails for whatever failed above, and names it in the summary.
+          python3 scripts/regress/gui_parts.py check --suite engine --system linux engine-suite
+
+      - name: Keep the scenario suite's logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: engine-suite-linux
+          path: engine-suite/
+          retention-days: 3
+          overwrite: true
 
       - name: Self-test with the CLAP fixture (xvfb)
         # The full self-test again, this time with the fixture the previous
@@ -440,9 +452,21 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$JOBS"
           jq -e 'all(.[]; .result == "success")' <<<"$JOBS" >/dev/null
 
-      - name: Drop the built program from the cache
-        # Kept after a failure, so that "Re-run failed jobs" finds it.
-        if: success()
+      - name: Drop built programs from the cache
+        # Its own only after a success, so that "Re-run failed jobs" finds it, and
+        # those of the runs of this pull request that it replaced.
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "window-program-linux-${{ github.run_id }}" --repo "$GITHUB_REPOSITORY" || true
+          STATUS: ${{ job.status }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key window-program-linux- --json key --jq '.[].key' \
+            | while IFS= read -r key; do
+                run="${key##*-}"
+                if [[ "$run" == "$GITHUB_RUN_ID" ]]; then
+                  [[ "$STATUS" == success ]] || continue
+                elif [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ((run > GITHUB_RUN_ID)); then
+                  continue
+                fi
+                gh cache delete "$key" --repo "$GITHUB_REPOSITORY" || true
+              done || true

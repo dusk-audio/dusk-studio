@@ -45,8 +45,8 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
            rejects, then quick. GitHub does the rest, on all three systems.
   hands-on what GitHub's machines cannot do, one system at a time:
              linux    the speed checks (perf suite, console budget, idle
-                      wake-ups) and the cases that need the ALSA sequencer,
-                      on this box; refused while the win11 guest is on
+                      wake-ups) and the cases that need the ALSA sequencer
+                      or realtime priority, on this box
                         --release-checks  also release metadata, the main
                                           ruleset and Patreon freshness
              mac      builds HEAD's app on the Air and runs the real-input
@@ -68,7 +68,8 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
            --engine narrows the headless selection and --gui adds window cases.
 
   linux    (default) build, tests, ctest, JUCE gate, self-test, IPC,
-           scenario and manual figure legs
+           scenario and manual figure legs. Like prepush, quick, standard
+           and hands-on linux it is refused while the win11 guest is on.
              --perf              also run the engine perf suite against
                                  tools/perf-ratchet.tsv (this box only)
              --rtsan             also build the app with Clang's

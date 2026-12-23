@@ -70,10 +70,10 @@ if [[ ${1:-} == quick || ${1:-} == standard ]]; then
         printf '%s: ctest=%s engine=%s gui=%s budget=%s\n' "$DEV_MODE" "$test_pattern" "$engine_cases" "$gui_cases" "$gui_budget"
         exit 0
     fi
-    regress_guest_off || exit 1
 elif [[ ${1:-} == hands-on ]]; then
     # What GitHub's Linux machines cannot do: the speed checks, whose figures are
-    # recorded on this box, and the cases that need the ALSA sequencer.
+    # recorded on this box, and the cases that need the ALSA sequencer or realtime
+    # priority.
     DEV_MODE=hands-on
     shift
     wait_for_guest=0
@@ -85,8 +85,6 @@ elif [[ ${1:-} == hands-on ]]; then
         esac
         shift
     done
-    regress_guest_off "$wait_for_guest" || exit 1
-    regress_workstation_lock || exit 1
 fi
 
 while [[ $# -gt 0 ]]; do
@@ -141,6 +139,8 @@ while [[ $# -gt 0 ]]; do
         *) regress_die "unknown option '$1' for the linux target" ;;
     esac
 done
+regress_guest_off "${wait_for_guest:-0}" || exit 1
+if [[ "$DEV_MODE" == hands-on ]]; then regress_workstation_lock || exit 1; fi
 
 if ((SCENARIOS_ONLY)); then RUN_SCENARIOS=1; fi
 
@@ -659,11 +659,19 @@ else
         regress_leg "perf-suite" leg_perf
         regress_leg "console-budget" leg_console_budget
         regress_leg "bb-idle-wakeups" leg_bb_idle_wakeups
-        sequencer_cases="$(awk -F'\t' '$1 == "linux" && $3 == "ALSA sequencer is unavailable" { print $2 }' \
-            tools/gui-case-skips.tsv | paste -sd,)"
         regress_at_exit null_audio_stop
         null_audio_start || true
-        scenarios_headless_leg sequencer-cases "gui:${sequencer_cases:?no case named in tools/gui-case-skips.tsv}" 300
+        for system in linux linux-engine; do
+            cases="$(awk -F'\t' -v list="$system" \
+                '$1 == list && $3 ~ /^(ALSA sequencer is unavailable|the DSP worker got no realtime priority)/ { print $2 }' \
+                tools/gui-case-skips.tsv | paste -sd,)"
+            [[ -n "$cases" ]] || regress_die "tools/gui-case-skips.tsv names no $system case for this box"
+            if [[ "$system" == linux ]]; then
+                REGRESS_SKIPS_FAIL=1 scenarios_headless_leg window-cases "gui:$cases" 300
+            else
+                REGRESS_SKIPS_FAIL=1 scenarios_headless_leg engine-cases "$cases" 300
+            fi
+        done
         if ((RELEASE_CHECKS)); then regress_release_checks; fi
         regress_summary "regress hands-on linux"
         exit

@@ -53,8 +53,8 @@ export DUSK_REGRESS_APP="$1" DUSK_REGRESS_FIXTURE_ROOTS="$2"
 out="$4"
 mkdir -p "$out"
 app_run list "$out/list" 60 || { echo "error: the app listed no scenarios:" >&2; cat "$out/list" >&2; exit 1; }
-selection=(--part "$3")
-[[ "$3" == engine ]] && selection=(--suite engine)
+selection=(--part "$3" --skips mac)
+[[ "$3" == engine ]] && selection=(--suite engine --skips mac-engine)
 rc=0
 python3 "$HERE/gui_parts.py" run --list "$out/list" --times "$HERE/../../tools/gui-case-times.tsv" \
     "${selection[@]}" --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" \

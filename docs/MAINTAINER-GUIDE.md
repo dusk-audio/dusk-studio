@@ -577,9 +577,10 @@ Linux, macOS and Windows, and each system's unit tests and window suite run
 there, split over machines that work side by side, as do the self-tests, the
 headless scenarios and the desktop legs of Linux. What is left
 for the computers here is what GitHub's machines cannot do: the speed checks,
-which need this box's processor, and the cases that need a real mouse and
-keyboard on macOS and Windows. `scripts/regress.sh` runs those, and can still run
-a whole platform by hand. Each platform runs a list of *legs*; every leg prints
+which need this box's processor, the cases that need the ALSA sequencer or
+realtime priority, and those that need a real mouse and keyboard on macOS and
+Windows. `scripts/regress.sh` runs them, and can still run a whole platform by
+hand. Each platform runs a list of *legs*; every leg prints
 one `PASS` / `FAIL` / `WARN` / `SKIP` line, the run ends with a summary table,
 and the script exits non-zero if any leg failed. Re-running is safe: no leg
 prompts, and each one either recreates its inputs or checks them.
@@ -649,7 +650,7 @@ finds it, until GitHub drops it.
 
 | Job | What it proves |
 |---|---|
-| Window suite, part *n* of *m* | an even share of the `gui` cases, dealt by the times in `tools/gui-case-times.tsv`. A case that fails runs once more alone; if it passes then, the summary lists it as unsteady, and if not, the part fails. |
+| Window suite, part *n* of *m* | an even share of the `gui` cases, dealt by the times in `tools/gui-case-times.tsv`. A case that fails, or skips for a reason that is not on the list, runs once more alone; if it passes then, the summary lists it as unsteady, and if not, the check fails. An app that closes badly after its last case fails the part, whatever the second try says. |
 | Self-test + scenarios | the audio and the sandbox self-test and every headless scenario. On macOS these are steps of the window suite's part 1, because the account gets five Macs at once. |
 | Desktop legs (Linux only) | the native-\* legs, `a11y-probe`, the black-box and file-drop legs and `capture-screenshots` of the table under "Linux" below, each in its private session on Ubuntu 26.04. `scripts/regress/native-legs.sh` runs them there, and a leg that would skip fails. |
 | the last job | the name the branch rules ask for. It fails unless every job before it succeeded and `scripts/regress/gui_parts.py check` finds that each case the app lists ran exactly once, and that the skipped ones are those in `tools/gui-case-skips.tsv`, with the reasons given there. |
@@ -663,15 +664,21 @@ A case GitHub's machines cannot run is a row in `tools/gui-case-skips.tsv`: the
 system, the case and the reason the app prints. A new skip fails the check until
 it has its row, and so does a row whose case ran. When the parts drift apart, take
 new times from a run's results with `python3 scripts/regress/gui_parts.py times`.
-The headless scenarios of macOS and Windows go through the same script
-(`--suite engine`) and the same table, as the systems `mac-engine` and
-`windows-engine`.
+The headless scenarios go through the same script (`--suite engine`) and the same
+table, as the systems `linux-engine`, `mac-engine` and `windows-engine`.
+`hands-on linux` runs what the two Linux lists skip for the ALSA sequencer or for
+realtime priority, and fails when one of those skips here too.
+
+An unsteady case leaves the check green. Two cases that disturb each other look
+the same, because the second try runs without the first case, so look into one
+that comes back. `scripts/regress.sh release` repeats the unsteady cases of HEAD
+as a `WARN`.
 
 ### Hands-on runs
 
 | Run | What it proves |
 |---|---|
-| `hands-on linux` | `perf-suite`, `console-budget` and `bb-idle-wakeups` (see "Linux" below), and the cases that need the ALSA sequencer, which GitHub's kernels do not have. `--release-checks` adds the pre-tag legs. |
+| `hands-on linux` | `perf-suite`, `console-budget` and `bb-idle-wakeups` (see "Linux" below), and the cases that need the ALSA sequencer or realtime priority, which GitHub's machines do not have. `--release-checks` adds the pre-tag legs. |
 | `hands-on mac` | HEAD's app built on the Air, then every real-input case there, with the pointer and keyboard Screen Sharing gives. |
 | `hands-on windows` | the same cases in the `win11` guest, with the mouse and keyboard QEMU gives it, on the app GitHub built from HEAD. The guest compiles nothing. `--run <id>` names another `windows-tests.yml` run. |
 
@@ -927,7 +934,7 @@ PipeWire.
 | `capture-screenshots` | `docs/capture-screenshots.sh` against the binary in `build/` (`DUSK_CAPTURE_BIN`), writing into a scratch `dusk-capture.*` folder under `$TMPDIR` (`DUSK_CAPTURE_OUT`), never `docs/images/`. Passes when the script exits 0 after confirming every figure `docs/screenshot-list.md` marks ✅ was written; `FAIL` names the missing figures and keeps the folder, with the script's output in `capture.log`, and a pass removes it. About 60 to 90 seconds. `SKIP` without ImageMagick or PipeWire, or with `DUSK_REGRESS_REAL_AUDIO=1`, since the captures need the private null graph. On by default; `--no-capture` leaves it out. |
 | `gui-plugin-picker`, `gui-settings-defaults` | `tests/gui_plugin_picker.sh` and `tests/gui_settings_defaults.sh` against the same binary: the GUI cases that need a seeded config (the picker filter, the native-row pick and the settings defaults), which the suite runs without (the picker cases skip there). Enabled with `--gui-scenarios`; GitHub runs them in its desktop jobs. |
 | `release-metadata` | `scripts/release-metadata-check.sh`: `VERSION`, the top changelog heading, the AppStream entry and the release-notes summary agree, in the development or the release-ready state. Off unless `--release-checks`. |
-| `github-ruleset` | the `main` ruleset requires the six CI checks a merge has to pass (Linux amd64 and arm64, macOS, Windows, TSan, ASan+UBSan); `WARN` names the missing ones. Needs an authenticated `gh`. Off unless `--release-checks`. |
+| `github-ruleset` | the `main` ruleset requires the seven CI checks a merge has to pass (De-JUCE ratchet, Linux amd64 and arm64, macOS, Windows, TSan, ASan+UBSan); `WARN` names the missing ones. Needs an authenticated `gh`. Off unless `--release-checks`. |
 | `patreon-freshness` | Part 10 step 2: no local name overrides, the supporter header at the donor pin, the Patreon dry run. `FAIL` when Patreon rejects the access token, which `scripts/update-patrons.py --refresh-tokens` fixes for every copy of the pair. Off unless `--release-checks`. |
 
 `--no-scenarios` leaves the scenario legs out of the run entirely.
@@ -2150,7 +2157,7 @@ not run the gate again, so a platform job that failed can be retried;
    re-record `RELEASE_COMMIT`, and repeat the metadata and containment checks.
 
    Then check out `RELEASE_COMMIT`, wait for GitHub's checks of it, and run the
-   whole-release pass ("What to run" in Part 9b), half an hour or less with all
+   whole-release pass (the first table of Part 9b), half an hour or less with all
    three systems. It stops at the first thing that fails:
 
    ```bash

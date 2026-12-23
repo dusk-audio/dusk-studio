@@ -29,7 +29,19 @@ leg_checks() {
     return "$missing"
 }
 
+# What passed only on a second try is green there, and shows as a warning here.
+leg_steady() {
+    local ids id
+    ids="$(gh api --paginate "repos/${REPO_SLUG}/commits/$(git rev-parse HEAD)/check-runs?per_page=100" \
+        --jq '.check_runs[] | select(.output.annotations_count > 0) | .id')" || return 1
+    for id in $ids; do
+        gh api --paginate "repos/${REPO_SLUG}/check-runs/${id}/annotations" \
+            --jq '.[].message | select(test("^(unsteady|started twice) on ")) | "warn: " + .' || return 1
+    done
+}
+
 echo "Dusk Studio regression - GitHub's checks of $(git rev-parse --short HEAD)"
 regress_leg clean-tree leg_clean_tree
 regress_leg checks leg_checks
+regress_leg steady leg_steady
 regress_summary "regress github"

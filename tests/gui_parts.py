@@ -38,7 +38,8 @@ CASES = ["gui.first", "gui.budget", "gui.long", "gui.second", "gui.third", "gui.
 # Behaviour per case comes from <state>/<case>: "fail" always fails, "once" fails
 # the first time, "die" ends the app, "dirty" passes and then fails on its dirt,
 # "cut" fails and on its own passes in an app that ends before its summary,
-# "hang" never ends.
+# "skip" skips, "skip-once" and "skip-fail" pass and fail on the second try,
+# "crash" fails once in an app that then dies on its way out, "hang" never ends.
 FAKE_APP = r'''
 import os, pathlib, sys, time
 spec, log, seconds = sys.argv[1:]
@@ -56,17 +57,19 @@ for name in names:
     if mode == "die":
         out.close()
         sys.exit(139)
-    if mode == "once":
+    if mode in ("once", "skip-once", "crash"):
         (state / name).write_text("pass")
+    if mode == "skip-fail":
+        (state / name).write_text("fail")
     if mode == "hang":
         (state / "hanging").touch()
         time.sleep(60)
     if mode == "cut" and len(names) == 1:
         print(f"[PASS] {name} (7 ms)", file=out)
         sys.exit(0)
-    if mode in ("fail", "once", "cut"):
+    if mode in ("fail", "once", "cut", "crash"):
         print(f"[FAIL] {name}: it broke (12 ms)", file=out); counts[1] += 1
-    elif mode == "skip":
+    elif mode.startswith("skip"):
         print(f"[SKIP] {name}: not here", file=out); counts[2] += 1
     elif mode == "dirty":
         print(f"[PASS] {name} (7 ms)\n[DIRTY] {name}: a panel stayed\n"
@@ -75,11 +78,11 @@ for name in names:
         print(f"[PASS] {name} (7 ms)", file=out); counts[0] += 1
 print("=== scenarios: %d pass, %d fail, %d skip ===" % tuple(counts), file=out)
 out.close()
-sys.exit(1 if counts[1] else 0)
+sys.exit(139 if mode == "crash" else 1 if counts[1] else 0)
 '''
 
 
-def prepare(root, part="1/1", instances=1, rerun=True, suite="window", **modes):
+def prepare(root, part="1/1", instances=1, rerun=True, suite="window", skips=None, **modes):
     state = pathlib.Path(tempfile.mkdtemp(dir=root))
     for name, mode in modes.items():
         (state / name.replace("gui_", "gui.", 1)).write_text(mode)
@@ -91,6 +94,7 @@ def prepare(root, part="1/1", instances=1, rerun=True, suite="window", **modes):
                "--instances", str(instances), "--budget", "20", "--out", str(state / "out"),
                "--record", str(state / "kept" / "times")]
     command += ["--rerun-failed"] if rerun else []
+    command += ["--skips", skips] if skips else []
     return state, [*command, "--", sys.executable, str(state / "app.py")], dict(os.environ, FAKE_STATE=str(state))
 
 
@@ -163,6 +167,20 @@ def main():
         code, dirty, _, _, _ = run(root, gui_long="dirty")
         assert code != 0 and any("left the window dirty" in f for f in faults(dirty)), faults(dirty)
 
+        # The case passes on its own, the crash behind it stays.
+        code, crashed, _, runs, _ = run(root, gui_fifth="crash")
+        assert code != 0 and len(runs) == 2 and crashed["unsteady"], runs
+        assert faults(crashed) == ["part 1: every case reported, then the app ended with status 139"], faults(crashed)
+
+        # A skip that is not on the list gets a second try, a listed one does not.
+        code, stalled, _, runs, _ = run(root, skips="linux", gui_third="skip-once")
+        assert code == 0 and runs[1:] == ["gui.third"] and not faults(stalled), faults(stalled)
+        assert stalled["unsteady"] == [{"case": "gui.third", "first": "not here"}], stalled["unsteady"]
+        code, stalled, _, runs, _ = run(root, skips="linux", gui_third="skip")
+        assert len(runs) == 2 and faults(stalled) == ["gui.third skipped, which linux must not: not here"], runs
+        code, stalled, _, runs, _ = run(root, skips="linux", gui_third="skip-fail")
+        assert code != 0 and faults(stalled) == ["gui.third failed: it broke"], faults(stalled)
+
         # More failures than chance explains get no second try.
         code, _, _, runs, _ = run(root, **{name.replace(".", "_"): "once" for name in CASES[:6]})
         assert code != 0 and len(runs) == 1, runs
@@ -176,6 +194,7 @@ def main():
         # One that dies before its first case ran nothing and is started again.
         code, again, _, runs, _ = run(root, **{"dead-start": "x"})
         assert code == 0 and len(runs) == 2 and again["restarted"] == ["instance1 (status 141)"], again
+        assert "- part 1, instance1 (status 141)" in gui_parts.summary_text([again], "linux", [])
 
         # The suite without a window: its own cases, by name, and no count to meet.
         code, engine, log, runs, _ = run(root, suite="engine")
@@ -209,8 +228,8 @@ def main():
     windows = gui_parts.read_skips("windows")
     assert len(windows) > 40 and windows["gui.lv2_midi_learn"] == "missing fixture: file_state.lv2"
     assert gui_parts.catalog_count() > 400
-    for system in ("linux", "mac", "mac-engine", "windows-engine"):
-        gui_parts.read_skips(system)
+    for system in ("linux", "mac", "linux-engine", "mac-engine", "windows-engine"):
+        assert gui_parts.read_skips(system), system
     known = gui_parts.read_times([REPO / "tools/gui-case-times.tsv"])
     assert len(known) > 400, "tools/gui-case-times.tsv lost its times"
     if os.name == "posix":

@@ -225,7 +225,7 @@ framework and platform strings and exits 0, which makes it a useful
 paste-target for support DMs.
 
 CI builds and tests every push to `main` and every PR on Linux (Ubuntu 22.04 GCC, amd64 and
-arm64), macOS (15 on Apple Silicon, Ninja plus ccache) and Windows (Server 2022,
+arm64), macOS (26 on Apple Silicon, Ninja plus ccache) and Windows (Server 2022,
 MSVC): the Catch2 suite on all of them, and the window suite, split over several
 machines, on amd64 Linux, macOS and Windows.
 `linux-sanitizer.yml` runs the Catch2 suite under ThreadSanitizer and under ASan plus UBSan on

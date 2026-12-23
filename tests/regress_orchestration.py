@@ -1068,6 +1068,16 @@ claim_unlock() {
         tool = required_tools / name
         tool.write_text("#!/bin/sh\necho 'unexpected tool invocation' >&2\nexit 1\n")
         tool.chmod(0o755)
+    guest_state = required_tools / "virsh"
+    guest_state.write_text('#!/bin/sh\necho "${REGRESS_TEST_GUEST:-shut off}"\n')
+    guest_state.chmod(0o755)
+    for arguments in (["--scenarios-only"], ["--perf"], ["standard"], ["hands-on"]):
+        result = subprocess.run(
+            ["/bin/bash", str(linux_runners / "linux.sh"), *arguments],
+            env=dict(child_environment, PATH=f"{required_tools}:{os.environ['PATH']}", REGRESS_TEST_GUEST="running"),
+            capture_output=True, text=True, timeout=5,
+        )
+        assert result.returncode != 0 and "one system at a time" in result.stderr, (arguments, result)
     for arguments in (["--scenarios-only"], ["--scenarios-only", "--gui-scenarios"]):
         result = subprocess.run(
             ["/bin/bash", str(linux_runners / "linux.sh"), *arguments],

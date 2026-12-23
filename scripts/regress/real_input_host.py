@@ -311,8 +311,10 @@ class Runner:
             status, output = -1, (folder / self.args.system / "app.out").read_text(errors="replace")
             trouble = str(error)
         done = gui_parts.Launch(cases, output, status, 0)
-        if not trouble and status != 0 and not done.failed():
+        if not trouble and not done.ended_well():
             trouble = f"the app ended with status {status}"
+        elif not trouble and done.footer is None:
+            trouble = "the app ended without its summary line"
         if trouble or done.failed() or done.missing():
             self.device.picture("end")
         for case, row in done.results.items():
@@ -328,7 +330,9 @@ class Runner:
             names = cases[start:start + self.args.group]
             done, trouble = self.run(f"group{start // self.args.group + 1}", names)
             rows.update(done.results)
-            if trouble and not done.missing() and not done.failed():
+            # A case that fails in the middle leaves the driver without its next
+            # line, which says nothing the case's own second try does not.
+            if trouble and not done.missing() and (done.status != -1 or not done.failed()):
                 faults.append(trouble)
         again = [case for case in cases if rows.get(case, {}).get("verdict", "FAIL") == "FAIL"]
         for case in again if len(again) <= RERUN_LIMIT else []:

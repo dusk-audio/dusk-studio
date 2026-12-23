@@ -147,6 +147,10 @@ class Launch:
     def missing(self):
         return [n for n in self.names if n not in self.results]
 
+    def ended_well(self):
+        """The app closed by itself. It ends with status 1 when a case failed."""
+        return self.status == 0 or (self.status == 1 and bool(self.failed()))
+
     def whole(self):
         """The app got to its end and reported what it was asked for, nothing else."""
         return self.footer is not None and not self.strays and not self.missing()
@@ -250,7 +254,7 @@ class Part:
             if missing:
                 how = "timed out or was killed" if done.status in (124, 137) else f"ended with status {done.status}"
                 self.problems.append(f"the app {how} in or before {missing[0]}, {len(missing)} case(s) unreported")
-            elif done.status != 0 and not done.failed():
+            elif not done.ended_well():
                 self.problems.append(f"every case reported, then the app ended with status {done.status}")
             elif done.footer is None:
                 self.problems.append("an instance printed no '=== scenarios: ' line")
@@ -260,7 +264,12 @@ class Part:
         return results
 
     def rerun_failed(self, results):
-        failed = [n for n, row in results.items() if row["verdict"] == "FAIL"]
+        """A second try for a failed case, and for one that skipped for a reason
+        that is not on the list: some skip when the machine stalled too long to
+        judge what they measure."""
+        listed = read_skips(self.args.skips) if self.args.skips else None
+        failed = [n for n, row in results.items() if row["verdict"] == "FAIL"
+                  or (row["verdict"] == "SKIP" and listed is not None and row["detail"] != listed.get(n))]
         if not failed or len(failed) > RERUN_LIMIT:
             return
         for name in failed:
@@ -271,6 +280,9 @@ class Part:
             if done.status == 0 and done.whole() and second["verdict"] == "PASS":
                 results[name] = dict(second, first=first["detail"])
                 self.unsteady.append({"case": name, "first": first["detail"]})
+            elif first["verdict"] == "SKIP":
+                if second and second["verdict"] == "FAIL":
+                    results[name] = dict(second, first=first["detail"])
             else:
                 first["second"] = again or f"no clean pass, status {done.status}"
 
@@ -283,8 +295,9 @@ class Part:
             lines += [("    instance summary: " + line[len("=== scenarios: "):])
                       if line.startswith("=== scenarios: ") else line for line in done.log.splitlines()]
         lines += [f"[FAIL] {self.args.suite} suite: {problem}" for problem in self.problems]
-        lines += [f"[UNSTEADY] {row['case']}: failed, then passed on its own: {row['first']}"
+        lines += [f"[UNSTEADY] {row['case']}: did not pass, then passed on its own: {row['first']}"
                   for row in self.unsteady]
+        lines += [f"[RESTARTED] {start} ran no case and was started again" for start in self.restarted]
         if all(done.footer for done in self.launches) and len(results) == len(dealt):
             counts = {v: sum(row["verdict"] == v for row in results.values()) for v in ("PASS", "FAIL", "SKIP")}
             lines.append(f"=== scenarios: {counts['PASS']} pass, {counts['FAIL']} fail, {counts['SKIP']} skip ===")
@@ -395,8 +408,11 @@ def summary_text(reports, system, faults, suite="window"):
         lines.append(f"| {report['part']} | {len(report['dealt'])} | {report['seconds']} |")
     unsteady = [row for report in reports for row in report["unsteady"]]
     if unsteady:
-        lines += ["", "**Unsteady: failed once, then passed on its own**", ""]
+        lines += ["", "**Unsteady: did not pass, then passed on its own**", ""]
         lines += [f"- `{row['case']}`: {row['first']}" for row in unsteady]
+    restarted = [f"- part {report['part']}, {start}" for report in reports for start in report["restarted"]]
+    if restarted:
+        lines += ["", "**The app ended before its first case and was started again**", "", *restarted]
     if faults:
         lines += ["", "**What is wrong**", ""] + [f"- {fault}" for fault in faults]
     return "\n".join(lines) + "\n"
@@ -434,6 +450,8 @@ def check_command(args):
         for report in reports:
             for row in report["unsteady"]:
                 print(f"::warning::unsteady on {args.system}: {row['case']}: {row['first']}")
+            for start in report["restarted"]:
+                print(f"::warning::started twice on {args.system}: part {report['part']}, {start}")
         for fault in faults:
             print(f"::error::{fault}")
     return 1 if faults else 0
@@ -467,7 +485,9 @@ def main(argv):
     run.add_argument("--instances", type=int, default=1, help="app instances at once on this machine")
     run.add_argument("--budget", type=int, required=True, help="seconds one instance may take")
     run.add_argument("--rerun-failed", action="store_true",
-                     help="run a failed case once more on its own, and go on after a crash")
+                     help="run a case that did not pass once more on its own, and go on after a crash")
+    run.add_argument("--skips", metavar="SYSTEM", help="the skip list that says which skips count as passed "
+                     "for --rerun-failed, such as linux or mac-engine")
     run.add_argument("--record", help="case times of this run are kept here")
     run.add_argument("--out", required=True)
     run.add_argument("launcher", nargs="+")

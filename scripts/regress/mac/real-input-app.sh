@@ -7,7 +7,9 @@ set -uo pipefail
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "$DUSK_REAL_INPUT_HOST")
 RUN=".cache/dusk-real-input-$$"
 pid=""
+summary=""
 finish() {
+    [[ -z "$summary" ]] || rm -f "$summary"
     "${SSH[@]}" "bash -s" <<REMOTE >/dev/null 2>&1
 [[ -n "$pid" ]] && [[ "\$(ps -p "$pid" -o command= 2>/dev/null)" == *DuskStudio* ]] && kill -9 "$pid"
 rm -rf "\$HOME/$RUN"
@@ -58,6 +60,3 @@ two=$!
 wait "$one" "$two"
 # "open" keeps the app's exit status to itself.
 grep -q '=== scenarios: [0-9]* pass, 0 fail' "$summary"
-rc=$?
-rm -f "$summary"
-exit "$rc"

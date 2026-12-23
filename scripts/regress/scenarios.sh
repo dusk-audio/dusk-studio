@@ -1299,14 +1299,17 @@ scenarios_gui_instance() {
 }
 
 # scenarios_gui_run <part> <instances> <budget per instance> <out dir> [option...]
-# Runs one part of the suite. Returns 3 when the binary has no window case.
+# Runs one part of the suite, or with "engine" for the part the scenarios that
+# need no window. Returns 3 when the binary has no window case.
 scenarios_gui_run() {
     local part="$1" instances="$2" budget="$3" out="$4"
     shift 4
+    local selection=(--part "$part" --skips linux)
+    [[ "$part" != engine ]] || selection=(--suite engine --skips linux-engine)
     scenarios_list >"$out/list"
     grep -q '^gui\.' "$out/list" || return 3
     DUSK_REGRESS_FIXTURE_ROOTS="$SCENARIO_FIXTURE_ROOTS" DUSK_REGRESS_APP="$APP_BIN" \
-        python3 "${SCENARIOS_DIR}/gui_parts.py" run --list "$out/list" --part "$part" \
+        python3 "${SCENARIOS_DIR}/gui_parts.py" run --list "$out/list" "${selection[@]}" \
         --times "$GUI_TIMES_FILE" --times "${REPO_ROOT}/tools/gui-case-times.tsv" \
         --instances "$instances" --budget "$budget" --out "$out" "$@" -- "${GUI_LAUNCH[@]}"
 }
@@ -1561,7 +1564,9 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
         mkdir -p "$scenarios_gui_out"
         APP_BIN="$(readlink -f "$scenarios_app_bin")"
         scenarios_rc=0
-        scenarios_gui_run "$scenarios_gui_part" "$(scenarios_gui_shard_count)" "${DUSK_REGRESS_GUI_BUDGET:-900}" \
+        scenarios_instances=1
+        [[ "$scenarios_gui_part" == engine ]] || scenarios_instances="$(scenarios_gui_shard_count)"
+        scenarios_gui_run "$scenarios_gui_part" "$scenarios_instances" "${DUSK_REGRESS_GUI_BUDGET:-900}" \
             "$scenarios_gui_out" --rerun-failed || scenarios_rc=$?
         [[ -f "$scenarios_gui_out/all.log" ]] && cat "$scenarios_gui_out/all.log"
         exit "$scenarios_rc"

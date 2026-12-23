@@ -31,7 +31,9 @@ jobs:
         run: |
           jobs="$(gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[]')"
           waited="$(jq -r 'select(.conclusion == "cancelled" and .runner_id == 0) | .name' <<<"$jobs")"
-          broken="$(jq -r 'select(.conclusion == "failure" and (.steps | any(.conclusion == "failure"))
+          # A job that ran into its time limit is cancelled too, on a machine.
+          broken="$(jq -r 'select(((.conclusion == "failure" and (.steps | any(.conclusion == "failure")))
+              or .conclusion == "timed_out" or (.conclusion == "cancelled" and .runner_id != 0))
               and (.name | startswith("Build + tests") | not)) | .name' <<<"$jobs")"
           if [[ -z "$waited" || -n "$broken" ]]; then
             echo "nothing to start again: waited in vain: ${waited:-none}; failed on a machine: ${broken:-none}"

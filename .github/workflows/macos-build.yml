@@ -1,10 +1,11 @@
 name: macOS build
 
-# Public test CI for macOS: compiles Release + runs the Catch2 suite. No
-# signing, no secrets, NO artifact upload — same no-free-binaries policy
-# as the Linux job. Its job is to catch macOS build/test breakage on
-# every push so a release tag isn't the first time the code compiles on
-# Mac. Unsigned release builds are produced by release.yml.
+# Public test CI for macOS: compiles Release, then runs the Catch2 suite, the
+# scenarios and the window suite. No signing, no secrets, and logs are the only
+# artifacts: the same no-free-binaries policy as the Linux job. Its job is to
+# catch macOS build/test breakage on every push so a release tag isn't the first
+# time the code compiles on Mac. Unsigned release builds are produced by
+# release.yml.
 
 on:
   push:
@@ -476,9 +477,21 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$JOBS"
           jq -e 'all(.[]; .result == "success")' <<<"$JOBS" >/dev/null
 
-      - name: Drop the built program from the cache
-        # Kept after a failure, so that "Re-run failed jobs" finds it.
-        if: success()
+      - name: Drop built programs from the cache
+        # Its own only after a success, so that "Re-run failed jobs" finds it, and
+        # those of the runs of this pull request that it replaced.
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh cache delete "window-program-mac-${{ github.run_id }}" --repo "$GITHUB_REPOSITORY" || true
+          STATUS: ${{ job.status }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key window-program-mac- --json key --jq '.[].key' \
+            | while IFS= read -r key; do
+                run="${key##*-}"
+                if [[ "$run" == "$GITHUB_RUN_ID" ]]; then
+                  [[ "$STATUS" == success ]] || continue
+                elif [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ((run > GITHUB_RUN_ID)); then
+                  continue
+                fi
+                gh cache delete "$key" --repo "$GITHUB_REPOSITORY" || true
+              done || true
