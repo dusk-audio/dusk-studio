@@ -1037,18 +1037,59 @@ for workflow_path in sorted((source_root / ".github" / "workflows").glob("*.yml"
 windows_pr_workflow = (
     source_root / ".github" / "workflows" / "windows-tests.yml"
 ).read_text(encoding="utf-8")
-windows_pr_build = re.search(
-    r"(?ms)^      - name: Build app and test binary\n(?P<body>.*?)(?=^      - name: |\Z)",
-    windows_pr_workflow,
-)
-assert windows_pr_build, "windows-tests.yml lost its app + test build step"
+def windows_pr_step(name):
+    step = re.search(
+        rf"(?ms)^      - name: {re.escape(name)}\n(?P<body>.*?)(?=^      - |^  [a-z]|\Z)",
+        windows_pr_workflow,
+    )
+    assert step, f"windows-tests.yml lost its step {name!r}"
+    return step.group("body")
+
+
+windows_pr_app = windows_pr_step("Build the app and the fixture plug-ins")
 assert re.search(
-    r"cmake --build build-tests (?:--config Release )?--target "
-    r"DuskStudio dusk-studio-tests(?: [A-Za-z0-9_-]+)* -j4",
-    windows_pr_build.group("body"),
-), "Windows PR CI must compile both the app and test targets"
-assert "dusk-windows-software-opengl-probe" in windows_pr_build.group("body"), \
+    r'cmake --build build-tests --target DuskStudio "\$\{fixtures\[@\]\}"'
+    r"(?: [A-Za-z0-9_-]+)* -j4",
+    windows_pr_app,
+), "Windows PR CI must compile the app and the fixture plug-ins"
+assert "dusk-windows-software-opengl-probe" in windows_pr_app, \
     "Windows PR CI must compile the configured WGL probe"
+assert "cmake --build build-tests --target dusk-studio-tests -j4" in windows_pr_step(
+    "Build the test binary"
+), "Windows PR CI must compile the test binary"
+
+# The branch rules ask for one check per system by name. A required check that
+# is skipped counts as passed, so the job of that name always runs and fails
+# unless every job of its workflow succeeded and the window suite's parts add up.
+for workflow_name, system, check_name in (
+    ("linux-build.yml", "linux", "Build + tests (GCC Release, Ubuntu 22.04, amd64)"),
+    ("macos-build.yml", "mac", "Build + tests (clang Release, macOS arm64)"),
+    ("windows-tests.yml", "windows", "Catch2 tests (MSVC x64 Release, Windows)"),
+):
+    workflow_text = (
+        source_root / ".github" / "workflows" / workflow_name
+    ).read_text(encoding="utf-8")
+    jobs = re.findall(r"^  ([a-z][a-z0-9-]*):$", workflow_text.split("\njobs:\n", 1)[1], re.MULTILINE)
+    assert workflow_text.count(f"name: {check_name}\n") == 1, (
+        f"{workflow_name} must have exactly one job named {check_name!r}"
+    )
+    verdict = workflow_text.split("\n  verdict:\n", 1)[1]
+    assert f"    name: {check_name}\n" in verdict and "\n    if: always()\n" in verdict, (
+        f"{workflow_name}: the job {check_name!r} must be the one that always runs"
+    )
+    needs = re.search(r"^    needs: \[([^\]]*)\]$", verdict, re.MULTILINE).group(1).split(", ")
+    assert sorted(needs) == sorted(set(jobs) - {"verdict", "juce-gate"}), (
+        f"{workflow_name}: {check_name!r} must wait for every job, not {needs}"
+    )
+    assert "'all(.[]; .result == \"success\")'" in verdict, (
+        f"{workflow_name}: {check_name!r} must fail unless every job succeeded"
+    )
+    assert f"gui_parts.py check --system {system} window-suite" in verdict, (
+        f"{workflow_name}: {check_name!r} must count the window suite's parts"
+    )
+    assert "fail-fast: false" in workflow_text and "/${{ strategy.job-total }}" in workflow_text, (
+        f"{workflow_name}: every part of the window suite must run, out of as many as there are"
+    )
 
 assert re.search(
     r"(?m)^\s*run: cmake --build build --config Release -j4 -- -p:CL_MPCount=1\s*$",

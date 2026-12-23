@@ -28,10 +28,13 @@ permissions:
   actions: write
 
 jobs:
-  build:
-    name: Build + tests (clang Release, macOS arm64)
+  # The app and the unit tests compile side by side, and the window suite starts
+  # as soon as the app is there. The program goes from job to job through the
+  # Actions cache, never as an artifact.
+  app:
+    name: App (macOS)
     runs-on: macos-15
-    env:
+    env: &build-env
       # CMakeLists.txt auto-detects ccache (find_program -> sets
       # CMAKE_CXX_COMPILER_LAUNCHER), so just installing it + caching its
       # dir across runs is enough — no CMake change. Stable dir for the
@@ -44,48 +47,60 @@ jobs:
       PKG_CONFIG_PATH: ""
 
     steps:
-      - name: Checkout Dusk Studio (with dusk-fizz submodule)
+      - &checkout
+        name: Checkout Dusk Studio (with dusk-fizz submodule)
         uses: actions/checkout@v7
         with:
           submodules: recursive
           # Test CI never pushes — don't leave the token in git config.
           persist-credentials: false
 
-      - name: Install build dependencies
+      - &tools
+        name: Install build dependencies
         # Ninja: parallel, low-overhead generator (much faster than the
         # default Makefiles on this many TUs). ccache: object cache that
         # survives across runs via the actions/cache step below, so an
         # unchanged TU isn't recompiled on the next push.
         run: brew install ninja ccache meson pkgconf
 
-      - name: Compiler identity
+      - &compiler
+        name: Compiler identity
         id: compiler
         run: |
           hash="$( { clang++ --version; xcrun --show-sdk-path; xcrun --show-sdk-version; echo "$RUNNER_TEMP"; } | shasum -a 256 | cut -c1-16)"
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
 
-      - name: Build shared runtime dependencies (pinned, macOS 11)
-        run: |
-          bash scripts/build-macos-runtime-deps.sh "${RUNNER_TEMP}/dusk-runtime"
-          echo "PKG_CONFIG_LIBDIR=${RUNNER_TEMP}/dusk-runtime/lib/pkgconfig:${RUNNER_TEMP}/dusk-runtime/share/pkgconfig" >> "$GITHUB_ENV"
-
-      - name: Restore static libsodium
-        # Test CI only; release.yml builds it from source every time because it
-        # ships in the DMG.
-        id: sodium-cache
+      - &restore-libraries
+        name: Restore the pinned libraries
+        # Test CI only; release.yml builds them from source every time because
+        # they ship in the DMG. The hashes cover the build recipes (configure
+        # flags, deployment target), so a recipe edit rebuilds instead of
+        # linking a stale library.
+        id: deps-cache
         uses: actions/cache/restore@v6
         with:
-          path: ${{ runner.temp }}/libsodium
-          # The workflow hash covers the build recipe (configure flags,
-          # deployment target), so a recipe edit rebuilds instead of linking
-          # the stale cached library.
-          key: libsodium-macos-15-${{ env.SODIUM_VERSION }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('.github/workflows/macos-build.yml') }}
+          path: |
+            ${{ runner.temp }}/dusk-runtime
+            ${{ runner.temp }}/libsodium
+            ${{ runner.temp }}/libarchive
+          key: macos-15-libraries-${{ steps.compiler.outputs.hash }}-${{ hashFiles('.github/workflows/macos-build.yml', 'scripts/build-macos-runtime-deps.sh') }}
 
-      - name: Build static libsodium (pinned)
+      - &runtime
+        name: Build shared runtime dependencies (pinned, macOS 11)
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-macos-runtime-deps.sh "${RUNNER_TEMP}/dusk-runtime"
+
+      - &pkg-config
+        name: Point pkg-config at the pinned libraries
+        run: |
+          echo "PKG_CONFIG_LIBDIR=${RUNNER_TEMP}/dusk-runtime/lib/pkgconfig:${RUNNER_TEMP}/dusk-runtime/share/pkgconfig" >> "$GITHUB_ENV"
+
+      - &sodium
+        name: Build static libsodium (pinned)
         # Homebrew's bottle is built for the runner OS, newer than the app's
         # macOS 11 deployment target. Build the audited source at that target
         # instead, and keep the app free of a Homebrew dylib dependency.
-        if: steps.sodium-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           archive="${RUNNER_TEMP}/libsodium-${SODIUM_VERSION}.tar.gz"
@@ -105,7 +120,9 @@ jobs:
           make -j3 check
           make install
 
-      - name: Build static libarchive (pinned, macOS 11)
+      - &libarchive
+        name: Build static libarchive (pinned, macOS 11)
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           archive="${RUNNER_TEMP}/libarchive-${LIBARCHIVE_VERSION}.tar.xz"
@@ -134,40 +151,58 @@ jobs:
           cmake --build "${build_dir}" -j5
           cmake --install "${build_dir}"
 
-      - name: Check libarchive deployment target
+      - &libarchive-target
+        name: Check libarchive deployment target
         run: |
           prefix="${RUNNER_TEMP}/libarchive"
           minimum_versions="$(otool -l "${prefix}/lib/libarchive.a" | awk '$1 == "minos" {print $2}' | sort -u)"
           [[ "${minimum_versions}" == 11.0 ]] || {
             echo "::error::libarchive objects do not all target macOS 11.0" >&2; exit 1; }
 
-      - name: Restore ccache objects
+      - name: Save the pinned libraries
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ runner.temp }}/dusk-runtime
+            ${{ runner.temp }}/libsodium
+            ${{ runner.temp }}/libarchive
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+
+      - &restore-ccache
+        name: Restore ccache objects
         # Restore on every run, save only from main (below): a snapshot per PR
         # push filled the repository's 10 GB cache quota within hours and
         # evicted the snapshots the next run needed.
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-macos-15-${{ github.sha }}
+          key: ccache-macos-15-${{ github.job }}-${{ github.sha }}
           restore-keys: |
+            ccache-macos-15-${{ github.job }}-
             ccache-macos-15-
 
-      - name: Clone JUCE 8.0.4 (upstream)
+      - &juce
+        name: Clone JUCE 8.0.4 (upstream)
         run: |
           git clone --depth 1 --branch 8.0.4 \
             https://github.com/juce-framework/JUCE.git \
             "${RUNNER_TEMP}/JUCE"
 
-      - name: Install the pinned Rust toolchain
+      - &rust
+        name: Install the pinned Rust toolchain
         uses: ./.github/actions/rust-toolchain
 
-      - name: Clone Dusk plugins
+      - &donor
+        name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
 
-      - name: Clone DAF
+      - &daf
+        name: Clone DAF
         uses: ./.github/actions/clone-daf-stack
 
-      - name: Configure (Release)
+      - &configure
+        name: Configure (Release)
         run: |
           set -euo pipefail
           ccache -z
@@ -199,10 +234,16 @@ jobs:
           grep -Eq '^LibArchive_LIBRARY:FILEPATH=.*/libarchive/lib/libarchive\.a$' build/CMakeCache.txt || {
             echo "::error::macOS app and test configure did not select pinned static libarchive" >&2; exit 1; }
 
-      - name: Build (Release)
+      - name: Build the app and the fixture plug-ins (Release)
         # Preserve Ninja's five-worker default on this three-core runner,
         # but keep the limit explicit so generator changes cannot unbound it.
-        run: cmake --build build --target DuskStudio -j5
+        # The bash here is 3.2, which has no mapfile.
+        run: |
+          set -euo pipefail
+          fixtures="$(cmake --build build --target help \
+            | grep -oE 'dusk-studio-[A-Za-z0-9_-]+-fixture' | sort -u)"
+          # shellcheck disable=SC2086
+          cmake --build build --target DuskStudio $fixtures -j5
 
       - name: Verify macOS 11 sandbox helper
         run: |
@@ -218,7 +259,118 @@ jobs:
       - name: Smoke launch (--version)
         run: build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio --version
 
+      - name: Hand the program to the suites
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/DuskStudio_artefacts/Release
+            build/*-fixture.clap
+            build/VST3
+            build/tests/*-fixture.lv2
+            ${{ runner.temp }}/dusk-runtime/lib
+          key: window-program-mac-${{ github.run_id }}
+
+      - &ccache-stats
+        name: ccache stats
+        if: always()
+        run: |
+          ccache -s
+          if [[ -f build/.ninja_log ]]; then
+            awk -F'\t' '$4 ~ /[.]o$/ { printf "%7.1f s  %s\n", ($2 - $1) / 1000, $4 }' build/.ninja_log \
+              | sort -rn | sed -n '1,10p'
+          fi
+
+      - &evict-ccache
+        name: Keep only what this run used (main only)
+        # The app and the tests have a snapshot each; without this they would
+        # carry every object of every past run up to the size limit.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: ccache --evict-older-than 7200s
+
+      - &save-ccache
+        name: Save ccache objects (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-macos-15-${{ github.job }}-${{ github.sha }}
+
+      - &prune-ccache
+        name: Prune older ccache snapshots (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --key "ccache-macos-15-${GITHUB_JOB}-" \
+              --sort created_at --order desc --limit 100 --json id \
+            | jq -r '.[1:][].id' \
+            | while IFS= read -r id; do
+                gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
+              done
+
+  tests:
+    name: Unit tests (macOS)
+    runs-on: macos-15
+    env: *build-env
+    steps:
+      - *checkout
+      - *tools
+      - *compiler
+      - *restore-libraries
+      - *runtime
+      - *pkg-config
+      - *sodium
+      - *libarchive
+      - *libarchive-target
+      - *restore-ccache
+      - *juce
+      - *rust
+      - *donor
+      - *daf
+      - *configure
+
+      - name: Build tests
+        run: cmake --build build --target dusk-studio-tests -j5
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure --parallel 3
+
+      - *ccache-stats
+      - *evict-ccache
+      - *save-ccache
+      - *prune-ccache
+
+  # Four, because the account runs at most five macOS jobs at once and the unit
+  # tests are still going when these start.
+  window:
+    name: Window suite (macOS, part ${{ matrix.part }})
+    needs: app
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - name: Checkout Dusk Studio
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the built program
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/DuskStudio_artefacts/Release
+            build/*-fixture.clap
+            build/VST3
+            build/tests/*-fixture.lv2
+            ${{ runner.temp }}/dusk-runtime/lib
+          key: window-program-mac-${{ github.run_id }}
+          fail-on-cache-miss: true
+
       - name: Headless self-test (DUSKSTUDIO_RUN_SELFTEST=1)
+        if: matrix.part == 1
         # Same coverage as the Linux job: full AudioEngine construction, plugin
         # scan attempt, synthetic DSP. The runner has no GNU timeout, so the
         # bound is perl's alarm, which survives the exec. 90 s because there is
@@ -228,43 +380,58 @@ jobs:
             env DUSKSTUDIO_RUN_SELFTEST=1 \
             build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio
 
-      - name: Build tests
-        run: cmake --build build --target dusk-studio-tests -j5
-
-      - name: Run tests
-        run: ctest --test-dir build --output-on-failure --parallel 3
-
-      - name: ccache stats
-        if: always()
+      - name: Window suite
         run: |
-          ccache -s
-          if [[ -f build/.ninja_log ]]; then
-            awk -F'\t' '$4 ~ /[.]o$/ { printf "%7.1f s  %s\n", ($2 - $1) / 1000, $4 }' build/.ninja_log \
-              | sort -rn | sed -n '1,10p'
-          fi
+          bash scripts/regress/mac-gui-part.sh \
+            "$PWD/build/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \
+            "$PWD/build:$PWD/tests/fixtures" \
+            "${{ matrix.part }}/${{ strategy.job-total }}" "$PWD/window-suite"
 
-      - name: Save ccache objects (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+      - name: Keep the part's logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-macos-15-${{ github.sha }}
+          name: window-suite-mac-${{ matrix.part }}
+          path: window-suite/
+          retention-days: 3
+          overwrite: true
 
-      - name: Save static libsodium (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sodium-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+  # The branch rules ask for this name. It stands for every job above it: a job
+  # that is skipped counts as passed there, so this one always runs, and fails
+  # unless each of them succeeded.
+  verdict:
+    name: Build + tests (clang Release, macOS arm64)
+    needs: [app, tests, window]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Dusk Studio
+        uses: actions/checkout@v7
         with:
-          path: ${{ runner.temp }}/libsodium
-          key: ${{ steps.sodium-cache.outputs.cache-primary-key }}
+          persist-credentials: false
 
-      - name: Prune older ccache snapshots (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Fetch the parts' results
+        if: ${{ needs.window.result != 'skipped' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: window-suite-mac-*
+          path: window-suite
+
+      - name: Every window case ran exactly once
+        if: ${{ !cancelled() && needs.window.result != 'skipped' }}
+        run: python3 scripts/regress/gui_parts.py check --system mac window-suite
+
+      - name: Every job passed
+        if: always()
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$JOBS"
+          jq -e 'all(.[]; .result == "success")' <<<"$JOBS" >/dev/null
+
+      - name: Drop the built program from the cache
+        # Kept after a failure, so that "Re-run failed jobs" finds it.
+        if: success()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh cache list --repo "$GITHUB_REPOSITORY" --key ccache-macos-15- \
-              --sort created_at --order desc --limit 100 --json id \
-            | jq -r '.[1:][].id' \
-            | while IFS= read -r id; do
-                gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
-              done
+        run: gh cache delete "window-program-mac-${{ github.run_id }}" --repo "$GITHUB_REPOSITORY" || true

@@ -31,7 +31,7 @@ SCENARIOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCENARIOS_DIR}/null-audio.sh"
 REPO_ROOT="${REPO_ROOT:-$(cd "${SCENARIOS_DIR}/../.." && pwd)}"
 MINIMAL_SESSION="${SCENARIOS_DIR}/sessions/minimal/session.json"
-SCENARIO_FIXTURE_ROOTS="${REPO_ROOT}/build-tests:${REPO_ROOT}/tests/fixtures"
+SCENARIO_FIXTURE_ROOTS="${DUSK_REGRESS_FIXTURE_ROOTS:-${REPO_ROOT}/build-tests:${REPO_ROOT}/tests/fixtures}"
 
 # The leg rows this file registers, in order. linux.sh reuses the list for its
 # missing-binary skips so the two cannot drift apart.
@@ -1269,11 +1269,11 @@ scenarios_headless_leg() {
 
 # The GUI suite runs in several app instances at once, each in its own sandbox
 # on its own display. A case resets the window to launch state before it ends
-# and owns no state outside its sandbox, so the suite splits cleanly. Cases are
-# dealt longest first to the least-loaded instance, by the times the last run
-# took; a case with no time yet counts as 3 s. llvmpipe would otherwise give
-# every instance a thread per core, so each gets two.
+# and owns no state outside its sandbox, so the suite splits cleanly.
+# gui_parts.py deals the cases out, by the times this machine's last run took
+# and then by the ones in the tree, and starts every instance through GUI_LAUNCH.
 GUI_TIMES_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/dusk-regress/gui-case-ms.tsv"
+GUI_LAUNCH=(bash "${SCENARIOS_DIR}/scenarios.sh" --gui-instance)
 
 scenarios_gui_shard_count() {
     if [[ -n "${DUSK_REGRESS_GUI_SHARDS:-}" ]]; then
@@ -1288,139 +1288,48 @@ scenarios_gui_shard_count() {
     printf '%s' "$shards"
 }
 
+# scenarios_gui_instance <spec file> <log file> <seconds>: one app run of the
+# suite, in a graph, a sandbox and a display of its own.
+scenarios_gui_instance() {
+    local rc=0
+    trap null_audio_stop EXIT
+    null_audio_start >"$2" 2>&1 || true
+    sandboxed_app_run "$3" "$(cat "$1")" >>"$2" 2>&1 || rc=$?
+    return "$rc"
+}
+
+# scenarios_gui_run <part> <instances> <budget per instance> <out dir> [option...]
+# Runs one part of the suite. Returns 3 when the binary has no window case.
+scenarios_gui_run() {
+    local part="$1" instances="$2" budget="$3" out="$4"
+    shift 4
+    scenarios_list >"$out/list"
+    grep -q '^gui\.' "$out/list" || return 3
+    DUSK_REGRESS_FIXTURE_ROOTS="$SCENARIO_FIXTURE_ROOTS" DUSK_REGRESS_APP="$APP_BIN" \
+        python3 "${SCENARIOS_DIR}/gui_parts.py" run --list "$out/list" --part "$part" \
+        --times "$GUI_TIMES_FILE" --times "${REPO_ROOT}/tools/gui-case-times.tsv" \
+        --instances "$instances" --budget "$budget" --out "$out" "$@" -- "${GUI_LAUNCH[@]}"
+}
+
 # scenarios_gui_sharded_leg <name> <budget per instance>
 scenarios_gui_sharded_leg() {
-    local name="$1" budget="$2"
+    local name="$1" budget="$2" start=$SECONDS dir rc=0 restarted
     printf '\n--- %s ---\n' "$name"
-    local start=$SECONDS shards dir
-    shards="$(scenarios_gui_shard_count)"
     dir="$(mktemp -d "${TMPDIR:-/tmp}/duskstudio-${name}.XXXXXX")" || return 1
-
-    # Editor frame rates on software GL depend on how many instances render at once.
-    : >"$dir/timed-cases"
-    scenarios_list | awk -v shards="$shards" -v timed="$dir/timed-cases" '
-        $1 ~ /^gui\./ && $0 !~ /[[,]helper[],]/ {
-            if (shards > 1 && $0 ~ /[[,]renderer-budget[],]/) print $1 > timed
-            else print $1
-        }
-    ' >"$dir/cases"
-    local total
-    total="$(cat "$dir/cases" "$dir/timed-cases" | wc -l)"
-    if ((total == 0)); then
+    scenarios_gui_run 1/1 "$(scenarios_gui_shard_count)" "$budget" "$dir" --record "$GUI_TIMES_FILE" || rc=$?
+    if [[ ! -s "$dir/all.log" ]]; then
+        if ((rc == 3)); then
+            regress_skip "$name" "gui scenarios not in this binary"
+        else
+            regress_record "$name" FAIL "$((SECONDS - start))" "gui_parts.py ended with status ${rc} and left no log"
+        fi
         rm -rf "$dir"
-        regress_skip "$name" "gui scenarios not in this binary"
         return 0
     fi
-    if [[ -s "$GUI_TIMES_FILE" ]]; then
-        awk -F'\t' 'FNR == NR { ms[$1] = $2; next } { print (($1 in ms) ? ms[$1] : 3000) "\t" $1 }' \
-            "$GUI_TIMES_FILE" "$dir/cases"
-    else
-        awk '{ print 3000 "\t" $1 }' "$dir/cases"
-    fi | sort -t$'\t' -k1,1nr | awk -v shards="$shards" -v dir="$dir" -F'\t' '
-        BEGIN { for (i = 0; i < shards; i++) load[i] = 0 }
-        {
-            best = 0
-            for (i = 1; i < shards; i++) if (load[i] < load[best]) best = i
-            load[best] += $1
-            print $2 "\t" best
-        }
-    ' >"$dir/dealt"
-    # Each instance runs its cases in suite order: the suite is written and
-    # proven in that order, so a case meets no predecessor it never had.
-    awk -F'\t' -v dir="$dir" '
-        FNR == NR { to[$1] = $2; next }
-        ($1 in to) { i = to[$1]; s[i] = s[i] (s[i] == "" ? "" : ",") $1 }
-        END { for (i in s) print s[i] > (dir "/shard" i ".spec") }
-    ' "$dir/dealt" "$dir/cases"
-
-    local spec idx
-    local -a pids=()
-    for spec in "$dir"/shard*.spec; do
-        [[ -f "$spec" ]] || continue
-        idx="${spec##*/shard}"
-        idx="${idx%.spec}"
-        (
-            export LP_NUM_THREADS=2
-            # Each instance plays into a graph of its own, as a lone run does.
-            # The state copied into this subshell names the parent's daemon,
-            # which has to stay up, so it is cleared before starting another.
-            if [[ -n "$NULL_AUDIO_DIR" ]]; then
-                NULL_AUDIO_DIR="" NULL_AUDIO_PID="" NULL_AUDIO_LOG=""
-                null_audio_start >"$dir/shard${idx}.audio" 2>&1 || true
-            fi
-            rc=0
-            sandboxed_app_run "$budget" "gui:$(cat "$spec")" >"$dir/shard${idx}.log" 2>&1 || rc=$?
-            echo "$rc" >"$dir/shard${idx}.rc"
-            null_audio_stop
-        ) &
-        pids+=($!)
-    done
-    wait "${pids[@]}"
-
-    # An instance that dies before its first case (seen once as SIGPIPE with
-    # four starting together) ran nothing, so it is run again on its own; a
-    # case that fails in a started instance is never retried.
-    local retried=""
-    for spec in "$dir"/shard*.spec; do
-        [[ -f "$spec" ]] || continue
-        idx="${spec##*/shard}"
-        idx="${idx%.spec}"
-        if [[ "$(cat "$dir/shard${idx}.rc" 2>/dev/null)" != 0 ]] \
-            && ! grep -q '^\[RUN\]' "$dir/shard${idx}.log"; then
-            retried="${retried}${retried:+, }$((idx + 1)) (rc $(cat "$dir/shard${idx}.rc"))"
-            local retry_rc=0
-            LP_NUM_THREADS=2 sandboxed_app_run "$budget" "gui:$(cat "$spec")" >"$dir/shard${idx}.log" 2>&1 \
-                || retry_rc=$?
-            echo "$retry_rc" >"$dir/shard${idx}.rc"
-        fi
-    done
-
-    if [[ -s "$dir/timed-cases" ]]; then
-        spec="$dir/shard${shards}.spec"
-        paste -sd, "$dir/timed-cases" >"$spec"
-        local timed_rc=0
-        LP_NUM_THREADS=2 sandboxed_app_run "$budget" "gui:$(cat "$spec")" >"$dir/shard${shards}.log" 2>&1 \
-            || timed_rc=$?
-        echo "$timed_rc" >"$dir/shard${shards}.rc"
-    fi
-
-    # One log for the verdict. Each instance's own summary line is kept but
-    # renamed, so the leg passes only if every instance reached its summary.
-    local log="$dir/all.log" rc=0 shard_rc complete=1 pass=0 fail=0 skip=0 counts p f k
-    local -a specs=("$dir"/shard*.spec)
-    local instance=0
-    : >"$log"
-    for spec in "${specs[@]}"; do
-        idx="${spec##*/shard}"
-        idx="${idx%.spec}"
-        shard_rc="$(cat "$dir/shard${idx}.rc" 2>/dev/null || echo 1)"
-        printf '### gui instance %s of %s (rc %s)\n' "$((++instance))" "${#specs[@]}" "$shard_rc" >>"$log"
-        sed 's/^=== scenarios: /    instance summary: /' "$dir/shard${idx}.log" >>"$log"
-        ((shard_rc != 0 && rc == 0)) && rc="$shard_rc"
-        counts="$(sed -n 's/^=== scenarios: \([0-9]*\) pass, \([0-9]*\) fail, \([0-9]*\) skip ===$/\1 \2 \3/p' "$dir/shard${idx}.log" | tail -1)"
-        if [[ -z "$counts" ]]; then
-            complete=0
-        else
-            read -r p f k <<<"$counts"
-            pass=$((pass + p)); fail=$((fail + f)); skip=$((skip + k))
-        fi
-    done
-    if ((complete)); then
-        if ((pass + fail + skip != total)); then
-            printf '[FAIL] %s: %s cases dealt out, %s reported\n' "$name" "$total" "$((pass + fail + skip))" >>"$log"
-        fi
-        printf '=== scenarios: %s pass, %s fail, %s skip ===\n' "$pass" "$fail" "$skip" >>"$log"
-    fi
-    cat "$log"
-    regress_scenario_leg "$name" "$((SECONDS - start))" "$log" "$rc"
-    regress_note "${name}: ${total} cases in ${#specs[@]} instances"
-    [[ -z "$retried" ]] || regress_record "${name}:restart" WARN 0 "instance ${retried} ran no case; run again alone"
-
-    mkdir -p "${GUI_TIMES_FILE%/*}" 2>/dev/null || true
-    {
-        sed -n 's/^\[\(PASS\|FAIL\|SKIP\)\] \(gui\.[A-Za-z0-9_.]*\).*(\([0-9]*\) ms)$/\2\t\3/p' "$dir"/shard*.log
-        if [[ -f "$GUI_TIMES_FILE" ]]; then cat "$GUI_TIMES_FILE"; fi
-    } 2>/dev/null | awk -F'\t' '!seen[$1]++' >"$dir/times" && mv "$dir/times" "$GUI_TIMES_FILE" 2>/dev/null || true
+    cat "$dir/all.log"
+    regress_scenario_leg "$name" "$((SECONDS - start))" "$dir/all.log" "$rc"
+    restarted="$(python3 -c 'import json, sys; print(", ".join(json.load(open(sys.argv[1]))["restarted"]))' "$dir/result.json")"
+    [[ -z "$restarted" ]] || regress_record "${name}:restart" WARN 0 "${restarted} ran no case and was started again"
     rm -rf "$dir"
     return 0
 }
@@ -1606,14 +1515,28 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 
     regress_require timeout pgrep
 
+    # gui_parts.py starts every app instance of the window suite this way.
+    if [[ "${1:-}" == --gui-instance ]]; then
+        APP_BIN="${DUSK_REGRESS_APP:?--gui-instance needs DUSK_REGRESS_APP}"
+        shift
+        scenarios_gui_instance "$@"
+        exit
+    fi
+
     scenarios_app_bin=""
     scenarios_gui=()
+    scenarios_gui_part=""
+    scenarios_gui_out=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --gui | --gui-scenarios) scenarios_gui=(--gui); shift ;;
-            --app)
-                [[ $# -ge 2 ]] || regress_die "--app needs a path"
-                scenarios_app_bin="$2"
+            --app | --gui-part | --out)
+                [[ $# -ge 2 ]] || regress_die "$1 needs a value"
+                case "$1" in
+                    --app) scenarios_app_bin="$2" ;;
+                    --gui-part) scenarios_gui_part="$2" ;;
+                    --out) scenarios_gui_out="$2" ;;
+                esac
                 shift 2
                 ;;
             *) regress_die "unknown option '$1'" ;;
@@ -1632,6 +1555,17 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     echo "Dusk Studio regression - scenarios"
     echo "repo   $REPO_ROOT"
     echo "app    $scenarios_app_bin"
+
+    if [[ -n "$scenarios_gui_part" ]]; then
+        [[ -n "$scenarios_gui_out" ]] || regress_die "--gui-part needs --out <folder>"
+        mkdir -p "$scenarios_gui_out"
+        APP_BIN="$(readlink -f "$scenarios_app_bin")"
+        scenarios_rc=0
+        scenarios_gui_run "$scenarios_gui_part" "$(scenarios_gui_shard_count)" "${DUSK_REGRESS_GUI_BUDGET:-900}" \
+            "$scenarios_gui_out" --rerun-failed || scenarios_rc=$?
+        [[ -f "$scenarios_gui_out/all.log" ]] && cat "$scenarios_gui_out/all.log"
+        exit "$scenarios_rc"
+    fi
 
     regress_scenarios_run "$scenarios_app_bin" ${scenarios_gui[@]+"${scenarios_gui[@]}"}
     regress_summary "regress scenarios"

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# One part of the window suite against a built app on this Mac, in the desktop
+# session it is called from:
+#   mac-gui-part.sh <app executable> <fixture roots> <part, such as 2/4> <out folder>
+# gui_parts.py deals the suite and starts each app instance through this script:
+#   mac-gui-part.sh --launch <spec file> <log file> <seconds>
+# macOS ships bash 3.2, so nothing newer is used here.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# app_run <spec> <log> <seconds>: one run of the app in a private profile.
+# macOS has no timeout(1). The folder sits right under /tmp because a socket
+# path in it has to fit in a sockaddr_un.
+app_run() {
+    local spec="$1" log="$2" seconds="$3" d pid rc=0 config
+    d="$(mktemp -d /tmp/dusk-gui.XXXXXX)" || return 1
+    config="$d/home/.config/Dusk Studio"
+    mkdir -p "$d/config" "$d/runtime" "$d/music" "$d/tmp" "$config" && chmod 700 "$d/runtime" || return 1
+    # The 1120-point layouts have to fit on the screen.
+    echo 'ui_scale=0.8' >"$config/app-config.properties"
+    echo '400 80 1600 1120' >"$config/window-state.txt"
+    env HOME="$d/home" TMPDIR="$d/tmp" XDG_CONFIG_HOME="$d/config" \
+        XDG_DATA_HOME="$d/home/.local/share" XDG_CACHE_HOME="$d/home/.cache" \
+        XDG_STATE_HOME="$d/home/.local/state" XDG_RUNTIME_DIR="$d/runtime" \
+        DUSKSTUDIO_CONFIG_DIR="$config" DUSKSTUDIO_MUSIC_DIR="$d/music" \
+        DUSKSTUDIO_EXPECT_MP3=1 DUSKSTUDIO_FIXTURE_DIR="$DUSK_REGRESS_FIXTURE_ROOTS" \
+        DUSKSTUDIO_RUN_SCENARIOS="$spec" "$DUSK_REGRESS_APP" >"$log" 2>&1 &
+    pid=$!
+    trap 'kill -9 "$pid" 2>/dev/null; rm -rf "$d"; exit 143' TERM INT
+    SECONDS=0
+    while kill -0 "$pid" 2>/dev/null && ((SECONDS < seconds)); do sleep 0.5; done
+    if kill -0 "$pid" 2>/dev/null; then
+        kill -9 "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        rc=124
+    else
+        wait "$pid" || rc=$?
+    fi
+    rm -rf "$d"
+    return "$rc"
+}
+
+if [[ "${1:-}" == --launch ]]; then
+    app_run "$(cat "$2")" "$3" "$4"
+    exit
+fi
+
+[[ $# -eq 4 ]] || { echo "usage: $0 <app executable> <fixture roots> <part> <out folder>" >&2; exit 2; }
+[[ -x "$1" ]] || { echo "error: no app at $1" >&2; exit 2; }
+export DUSK_REGRESS_APP="$1" DUSK_REGRESS_FIXTURE_ROOTS="$2"
+out="$4"
+mkdir -p "$out"
+app_run list "$out/list" 60 || { echo "error: the app listed no scenarios:" >&2; cat "$out/list" >&2; exit 1; }
+rc=0
+python3 "$HERE/gui_parts.py" run --list "$out/list" --times "$HERE/../../tools/gui-case-times.tsv" \
+    --part "$3" --budget "${DUSK_REGRESS_GUI_BUDGET:-900}" --rerun-failed --out "$out" \
+    -- bash "$HERE/mac-gui-part.sh" --launch || rc=$?
+[[ -f "$out/all.log" ]] && cat "$out/all.log"
+exit "$rc"

@@ -657,37 +657,46 @@ sleep 5
                     pass
         process.wait()
 
+    # The leg's own part: gui_parts.py is covered by tests/gui_parts.py.
     cache = root / "cache" / "gui-case-ms.tsv"
+    launcher = root / "gui-launch.sh"
+    launcher.write_text(r'''#!/usr/bin/env bash
+set -eu
+names="$(sed 's/^gui://' "$1")"
+marker="${DUSK_REGRESS_TEST_CACHE%/*}"
+mkdir -p "$marker"
+[[ "$DUSK_REGRESS_APP" == /the/app && "$DUSK_REGRESS_FIXTURE_ROOTS" == /the/fixtures && "$3" == 5 ]] || exit 9
+printf '[RUN] %s\n' "$names" >"$2"
+case "$names" in
+    gui.first|gui.second) sleep 0.1; touch "$marker/$names" ;;
+    gui.timed) [[ -f "$marker/gui.first" && -f "$marker/gui.second" ]] || exit 1 ;;
+    *) exit 1 ;;
+esac
+printf '[PASS] %s (7 ms)\n=== scenarios: 1 pass, 0 fail, 0 skip ===\n' "$names" >>"$2"
+''')
     environment = dict(child_environment, DUSK_REGRESS_TEST_ROOT=str(repo),
-                       DUSK_REGRESS_TEST_CACHE=str(cache))
+                       DUSK_REGRESS_TEST_CACHE=str(cache), DUSK_REGRESS_TEST_LAUNCHER=str(launcher))
     harness = r'''
 set -euo pipefail
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/common.sh"
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/scenarios.sh"
 GUI_TIMES_FILE="$DUSK_REGRESS_TEST_CACHE"
+GUI_LAUNCH=(bash "$DUSK_REGRESS_TEST_LAUNCHER")
 DUSK_REGRESS_GUI_SHARDS=2
+APP_BIN=/the/app
+SCENARIO_FIXTURE_ROOTS=/the/fixtures
 scenarios_list() { printf 'gui.first\ngui.timed [gui,renderer-budget]\ngui.second\n'; }
-sandboxed_app_run() {
-    local scenario="${2#gui:}" marker="${DUSK_REGRESS_TEST_CACHE%/*}"
-    printf '[RUN] %s\n' "$scenario"
-    mkdir -p "$marker"
-    case "$scenario" in
-        gui.first|gui.second)
-            sleep 0.1
-            touch "$marker/$scenario"
-            ;;
-        gui.timed) [[ -f "$marker/gui.first" && -f "$marker/gui.second" ]] || return 1 ;;
-        *) return 1 ;;
-    esac
-    printf '[PASS] %s (7 ms)\n=== scenarios: 1 pass, 0 fail, 0 skip ===\n' "$scenario"
-}
 scenarios_gui_sharded_leg scenarios-gui 5
+scenarios_list() { printf 'device.list_all\n'; }
+scenarios_gui_sharded_leg scenarios-none 5
 regress_summary 'GUI schedule'
 '''
     result = subprocess.run(["bash", "-c", harness], env=environment,
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert "=== scenarios: 3 pass, 0 fail, 0 skip ===" in result.stdout, result.stdout
+    assert re.search(r"^PASS +scenarios-gui ", result.stdout, re.M), result.stdout
+    assert re.search(r"^SKIP +scenarios-none .*gui scenarios not in this binary", result.stdout, re.M), result.stdout
     assert sorted(cache.read_text().splitlines()) == ["gui.first\t7", "gui.second\t7", "gui.timed\t7"], \
         "fresh timing cache is missing a case"
 
