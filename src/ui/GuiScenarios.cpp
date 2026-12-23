@@ -4742,10 +4742,12 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         const auto* window = panel == "piano-roll"       ? owner.pianoRollWindow.get()
                            : panel == "virtual-keyboard" ? owner.virtualKeyboardWindow.get()
                                                          : imgui::DuskPanelWindow::openForScenario (panel);
-        const auto handle = window != nullptr ? window->nativeWindowHandleForScenario() : 0;
+        const auto* editor = window == nullptr ? imgui::DafEditorHost::openForScenario (panel) : nullptr;
+        const auto handle = window != nullptr ? window->nativeWindowHandleForScenario()
+                          : editor != nullptr ? editor->nativeWindow() : 0;
         if (handle == 0) return -1;
         // A Wayland surface has no X11 stacking order, even when Xwayland is available.
-        if (window->usesWaylandForScenario()) return -2;
+        if (window != nullptr ? window->usesWaylandForScenario() : nativeWaylandWindow()) return -2;
         const auto topmost = platform::topmostSiblingAtCentre (handle);
         if (! topmost) return -2;
         return *topmost == handle ? 1 : 0;

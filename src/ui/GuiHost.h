@@ -910,7 +910,7 @@ public:
     // Whether the display server stacks that panel's native window topmost at its own
     // centre: 1 when it does, 0 when another window covers it there, -1 when that
     // panel has no window up, -2 when the platform cannot say. "piano-roll",
-    // "virtual-keyboard" or the log tag of any other open native panel.
+    // "virtual-keyboard" or the log tag of any other open native panel or DAF editor.
     virtual int panelTopmostAtCentre (const std::string& panel) const = 0;
     // The dim the last frame of the open native panel with this log tag drew over
     // itself for a surface its owner put over it: 0 for none, -1 when no such panel

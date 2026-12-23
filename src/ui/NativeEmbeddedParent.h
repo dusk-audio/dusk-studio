@@ -73,6 +73,13 @@ private:
 // is left as it was, so this does nothing there. Message thread only.
 void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t nativeParent);
 
+// Puts a new child over its siblings. X11, Wayland and Cocoa stack it there by
+// themselves, so this does nothing on them. Win32 links a new WS_CHILD below its
+// siblings and the framework only ever positions it with SWP_NOZORDER, so a child
+// opened over a panel would sit under it, invisible and missing its clicks. Message
+// thread only.
+void raiseChildOverSiblings (std::uintptr_t nativeChild);
+
 // Whether the keyboard is in a native window inside the given one. A panel takes
 // the keyboard for an open list, and the Windows peer counts only its own HWND as
 // focused, so a page that closes its lists when its window loses the keyboard asks

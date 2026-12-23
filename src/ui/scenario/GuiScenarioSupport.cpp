@@ -195,6 +195,13 @@ bool fullConsoleDrawn (GuiHost& host)
         && host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0;
 }
 
+bool topmostOrUnknown (GuiHost& host, const std::string& panel)
+{
+    if (host.nativeWaylandWindow()) return true;
+    const int answer = host.panelTopmostAtCentre (panel);
+    return answer == 1 || answer == -2;
+}
+
 void dismissAlert (GuiHost& host)
 {
     if (! host.modalStackEmpty()) host.closeTopModal();

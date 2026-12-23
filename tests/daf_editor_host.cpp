@@ -211,7 +211,25 @@ struct Rig
 #if defined (__linux__)
 std::uintptr_t keptPressesIn = 0;
 #endif
+std::uintptr_t raisedChild = 0;
 } // namespace
+
+// Stands in for the one that asks Win32.
+void duskstudio::platform::raiseChildOverSiblings (std::uintptr_t nativeChild) { raisedChild = nativeChild; }
+
+TEST_CASE ("a plug-in editor opens over the panels around it", "[builtin][daf][editor]")
+{
+    Rig rig;
+    raisedChild = 0;
+    REQUIRE (rig.host.open (kParent, rig.wanted));
+    REQUIRE (raisedChild == rig.unit.live->nativeWindow());
+
+    // A new display scale builds the window again, which puts it back at the bottom.
+    raisedChild = 0;
+    rig.host.setGeometry (geometryAt (10, 20, 900, 340, 2.0));
+    REQUIRE (rig.unit.editorsBuilt == 2);
+    REQUIRE (raisedChild == rig.unit.live->nativeWindow());
+}
 
 #if defined (__linux__)
 // Stands in for the one that asks the X server.

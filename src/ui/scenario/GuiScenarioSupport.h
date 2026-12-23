@@ -70,6 +70,9 @@ void appendPanelTextCommit (GuiHost& host, ScenarioContext& ctx, std::vector<Ste
 void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx);
 std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext& ctx);
 bool fullConsoleDrawn (GuiHost& host);
+// Whether nothing covers that panel's or DAF editor's window, as far as the display
+// server can say: native Wayland and macOS give no answer.
+bool topmostOrUnknown (GuiHost& host, const std::string& panel);
 
 // A failed open is a legitimate outcome for a fixture that ships no editor, and
 // it leaves the alert that says so on screen. Take it down so the next step sees

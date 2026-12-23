@@ -17,15 +17,6 @@ namespace duskstudio::scenario::gui
 {
 namespace
 {
-// The stacking probe asks an X server, so native Wayland has no answer; elsewhere
-// -2 means the display server could not say which window is on top.
-bool topmostOrUnknown (GuiHost& host, const std::string& panel)
-{
-    if (host.nativeWaylandWindow()) return true;
-    const int answer = host.panelTopmostAtCentre (panel);
-    return answer == 1 || answer == -2;
-}
-
 std::optional<ScenarioResult> runNativeConsoleSkeleton (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI

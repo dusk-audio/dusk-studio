@@ -220,7 +220,10 @@ struct DafEditorHost::Impl final : private dusk::Timer
        #if DUSKSTUDIO_HAS_SHARED_WAYLAND
         if (sharedApplication == nullptr)
        #endif
+        {
             platform::keepPressesInChild (editor->nativeWindow());
+            platform::raiseChildOverSiblings (editor->nativeWindow());
+        }
 
         embeddedParent = nativeParent;
         appliedScaleFactor = geometry.scaleFactor;
