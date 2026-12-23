@@ -369,7 +369,8 @@ public:
     {
         scenarioShift = 1,
         scenarioCommand = 2,
-        scenarioRightButton = 4
+        scenarioRightButton = 4,
+        scenarioAlt = 8
     };
 
     // Whether pointer input sent now reaches the item under it: Dear ImGui's

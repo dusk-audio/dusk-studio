@@ -54,12 +54,13 @@ public static class DuskWindows {
       RECT r; GetWindowRect(c, out r); var s = new StringBuilder(200); GetClassNameW(c, s, 200);
       o.AppendFormat("\n{0}{1:x} {2} {3},{4} {5}x{6}{7}", new string(' ', 4 + depth * 2), c.ToInt64(), s, r.L, r.T, r.R - r.L, r.B - r.T, IsWindowVisible(c) ? "" : " hidden");
       Tree(c, depth + 1, o); } }
+  static string State(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0 ? "down" : "up"; }
   public static string Focus(uint pid) {
     var o = new StringBuilder("foreground " + Name(GetForegroundWindow()));
     var tops = Tops(pid);
     if (tops.Count > 0) { uint p; var t = GetWindowThreadProcessId(tops[0], out p); var g = new GUI(); g.size = Marshal.SizeOf(typeof(GUI));
       if (GetGUIThreadInfo(t, ref g)) o.Append(" | active " + Name(g.active) + " | focus " + Name(g.focus) + " | capture " + Name(g.capture)); }
-    o.Append(" | space " + ((GetAsyncKeyState(0x20) & 0x8000) != 0 ? "down" : "up") + " left " + ((GetAsyncKeyState(1) & 0x8000) != 0 ? "down" : "up"));
+    o.Append(" | space " + State(0x20) + " alt " + State(0x12) + " ctrl " + State(0x11) + " shift " + State(0x10) + " left " + State(1));
     return o.ToString(); }
   public static string Stack(uint pid) {
     var o = new StringBuilder("children, topmost first");

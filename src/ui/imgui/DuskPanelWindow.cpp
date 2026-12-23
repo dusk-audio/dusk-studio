@@ -604,7 +604,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             const bool command = (modifiers & scenarioCommand) != 0;
             const auto mods = frameworkModifiers ((modifiers & scenarioShift) != 0,
                                                   command && ! commandIsSuper(),
-                                                  command && commandIsSuper(), false);
+                                                  command && commandIsSuper(),
+                                                  (modifiers & scenarioAlt) != 0);
             movePointerForScenario (point, mods);
             MouseEvent button;
             if (pressed)
@@ -879,7 +880,15 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             keyboardFocused = event.focus;
             if (owner.accessibility != nullptr)
                 owner.accessibility->setWindowFocused (event.focus);
+            // The framework forgets every key when the focus goes, the ones held at a
+            // click it has not drawn yet included. The console hands the focus back
+            // after each press, which can be while the next one waits.
+            std::vector<ImGuiKeyChord> clickModifiers;
+            if (! event.focus && event.mode == DGL::kCrossingNormal && imguiContext != nullptr)
+                clickModifiers = waitingClickModifiers();
             DGL::ImGuiTopLevelWidget::onFocusChanged (event);
+            if (! clickModifiers.empty())
+                restoreClickModifiers (clickModifiers);
             // A grab crossing lends the focus to a grab and gets it back; it does
             // not mean the user has left the window.
             if (! event.focus && event.mode == DGL::kCrossingNormal && owner.view != nullptr)
@@ -898,6 +907,57 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             if (key.key == DGL::kKeyPadEnter) key.key = DGL::kKeyEnter;
             DGL::ImGuiTopLevelWidget::onKeyboard (key);
             return true;
+        }
+
+        static bool clicksOrScrolls (const ImGuiInputEvent& event) noexcept
+        {
+            return event.Type == ImGuiInputEventType_MouseButton || event.Type == ImGuiInputEventType_MouseWheel;
+        }
+
+        // The modifiers held at each click or scroll still waiting for a frame, in order.
+        std::vector<ImGuiKeyChord> waitingClickModifiers() const
+        {
+            std::vector<ImGuiKeyChord> held;
+            ImGuiKeyChord modifiers = imguiContext->IO.KeyMods;
+            for (const auto& event : imguiContext->InputEventsQueue)
+            {
+                if (clicksOrScrolls (event))
+                    held.push_back (modifiers);
+                else if (event.Type == ImGuiInputEventType_Key && (event.Key.Key & ImGuiMod_Mask_) != 0)
+                    modifiers = event.Key.Down ? modifiers | event.Key.Key : modifiers & ~event.Key.Key;
+            }
+            return held;
+        }
+
+        void restoreClickModifiers (const std::vector<ImGuiKeyChord>& held)
+        {
+            ImVector<ImGuiInputEvent> waiting;
+            waiting.swap (imguiContext->InputEventsQueue);
+            ImGuiKeyChord current = ImGuiMod_None;
+            const auto change = [this, &current] (ImGuiKeyChord wanted)
+            {
+                for (const auto modifier : { ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt, ImGuiMod_Super })
+                {
+                    if (((current ^ wanted) & modifier) == 0) continue;
+                    ImGuiInputEvent key;
+                    key.Type = ImGuiInputEventType_Key;
+                    key.Source = ImGuiInputSource_Keyboard;
+                    key.EventId = imguiContext->InputEventsNextEventId++;
+                    key.Key.Key = modifier;
+                    key.Key.Down = (wanted & modifier) != 0;
+                    key.Key.AnalogValue = key.Key.Down ? 1.0f : 0.0f;
+                    imguiContext->InputEventsQueue.push_back (key);
+                }
+                current = wanted;
+            };
+            auto next = held.begin();
+            for (const auto& event : waiting)
+            {
+                if (clicksOrScrolls (event) && next != held.end())
+                    change (*next++);
+                imguiContext->InputEventsQueue.push_back (event);
+            }
+            change (ImGuiMod_None);
         }
 
         // Dear ImGui times a double-click on the wall clock, and the scenario runner

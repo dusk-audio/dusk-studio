@@ -1421,6 +1421,19 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) logTag; (void) control; return false;
        #endif
     }
+    bool panelAltClickAsFocusLeaves (const std::string& logTag, const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        using Window = imgui::DuskPanelWindow;
+        auto* window = Window::openForScenario (logTag);
+        return window != nullptr && window->focusForScenario()
+            && window->pointerControlForScenario (control, 0.5f, true, Window::scenarioAlt)
+            && window->keyboardFocusForScenario (false)
+            && window->pointerControlForScenario (control, 0.5f, false);
+       #else
+        (void) logTag; (void) control; return false;
+       #endif
+    }
     bool panelPointer (const std::string& logTag, const std::string& control, float position, bool pressed) override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI

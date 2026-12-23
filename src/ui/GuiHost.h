@@ -375,6 +375,9 @@ public:
     virtual bool panelClick (const std::string& logTag, const std::string& control) = 0;
     // The same with the right button, pressed and released there.
     virtual bool panelRightClick (const std::string& logTag, const std::string& control) = 0;
+    // A left click there with Alt held at the press, the keyboard leaving the panel before
+    // the press is drawn.
+    virtual bool panelAltClickAsFocusLeaves (const std::string& logTag, const std::string& control) = 0;
     // Two left clicks there, close enough together to count as a double-click.
     virtual bool panelDoubleClick (const std::string& logTag, const std::string& control) = 0;
     // A left press at the centre of that control, moved `pixelsUp` higher and let

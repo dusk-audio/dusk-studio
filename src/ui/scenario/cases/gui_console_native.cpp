@@ -440,11 +440,19 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
         return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled ("Reset EQ");
     }, "a right-click on the EQ header did not offer Reset EQ" });
 
-    steps->push_back ({ 0, [] {}, [&host, &strip]
+    steps->push_back ({ 0, [&host, &ctx, &strip]
+    {
+        strip.hmGainDb.store (5.0f);
+        ctx.expect (host.panelAltClickAsFocusLeaves ("console", "track.0.eq.hm.gain"),
+                    "the console has no HM gain knob on track 1");
+    }, [&host, &strip]
     {
         return ! strip.eqLfBell.load (std::memory_order_relaxed) && strip.eqEnabled.load (std::memory_order_relaxed)
             && strip.eqMode() == EqMode::GType && host.contextMenuItems().empty();
     }, "Reset EQ did not put the LF band back to a shelf, keeping the voicing and the engage switch" });
+
+    steps->push_back ({ 0, [] {}, [&strip] { return std::abs (strip.hmGainDb.load()) < 1.0e-3f; },
+                        "an Alt-click drawn after the keyboard left the console did not reset the HM gain" });
 
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
