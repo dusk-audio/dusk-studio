@@ -338,6 +338,23 @@ jobs:
           name: duskstudio-windows-fixtures
           path: program/fixtures
 
+      - name: Pictures of the desktop (trial)
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force window-suite | Out-Null
+          @'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Seconds 20
+              $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($m).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $m.Save((Join-Path $PSScriptRoot ('window-suite\desktop-{0:d2}.png' -f $i)))
+              $m.Dispose()
+          }
+          '@ | Set-Content shots.ps1
+          Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PWD\shots.ps1"
+
       - name: Window suite
         shell: powershell
         run: |
