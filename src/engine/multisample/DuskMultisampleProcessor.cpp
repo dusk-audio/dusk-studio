@@ -4,6 +4,7 @@
 #include "Sf2PresetSort.h"
 #include "../../foundation/Fs.h"
 #include "../../foundation/MessageThread.h"
+#include "../../foundation/RtAttributes.h"
 #include "../../foundation/ScopedNoDenormals.h"
 
 #include <juce_data_structures/juce_data_structures.h>
@@ -49,6 +50,17 @@ DuskMultisampleProcessor::DuskMultisampleProcessor()
     // cheap.
     // Match sfizz's initial gain so the first render applies our requested volume.
     if (impl->synth != nullptr) lastAppliedVolDb = sfizz_get_volume (impl->synth);
+
+    // Offline blocks run in sfizz's freewheeling mode, which has interpolation
+    // settings of its own. Give it the live ones: a render should differ from
+    // playback in waiting for the disk, not in how the instrument sounds.
+    if (impl->synth != nullptr)
+    {
+        sfizz_set_sample_quality (impl->synth, SFIZZ_PROCESS_FREEWHEELING,
+                                  sfizz_get_sample_quality (impl->synth, SFIZZ_PROCESS_LIVE));
+        sfizz_set_oscillator_quality (impl->synth, SFIZZ_PROCESS_FREEWHEELING,
+                                      sfizz_get_oscillator_quality (impl->synth, SFIZZ_PROCESS_LIVE));
+    }
 
     // -1 = "CC never set by the UI" so widgets fall back to their own
     // default instead of snapping to 0.
@@ -211,6 +223,10 @@ bool DuskMultisampleProcessor::activate (double sampleRate, int maxBlockFrames,
         const juce::SpinLock::ScopedLockType lock (sfizzLock);
         sfizz_set_sample_rate (impl->synth, (float) sampleRate);
         sfizz_set_samples_per_block (impl->synth, maxBlockFrames);
+        // sfizz logs a change of this mode. The engine prepares its inserts
+        // again after every offline render, so ending the mode here keeps that
+        // write off the audio thread.
+        sfizz_disable_freewheeling (impl->synth);
         currentBlockSize.store (maxBlockFrames, std::memory_order_release);
     }
     active.store (true, std::memory_order_release);
@@ -723,6 +739,21 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
     // Render. sfizz wants float** with 2 channels for the default stereo
     // output layout; the adapter hands us exactly that.
     float* chans[2] = { io.mainOut[0], io.mainOut[1] };
+
+    // sfizz keeps only the start of each sample in memory. An offline render
+    // outruns the disk, and a voice that gets past the start before the rest is
+    // read ends there, so in freewheeling mode sfizz first waits for the files.
+    // Every block goes by its own flag, so a device block never waits, and a
+    // cancelled render starts no further wait.
+    if (io.offlineRender
+        && (io.renderCancelled == nullptr || ! io.renderCancelled->load (std::memory_order_relaxed)))
+    {
+        const dusk::rt::ScopedBlockingAllowed offline { "offline render: waits for samples still being read from disk" };
+        sfizz_enable_freewheeling (impl->synth);
+        sfizz_render_block (impl->synth, chans, 2, numSamples);
+        return;
+    }
+    sfizz_disable_freewheeling (impl->synth);
     sfizz_render_block (impl->synth, chans, 2, numSamples);
 }
 

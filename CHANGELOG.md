@@ -362,6 +362,10 @@ canonical source.
 
 ### Fixed
 
+- **SFZ and SF2 samples could end early in a bounce.** An offline bounce, stem
+  bounce or freeze can run faster than the disk delivers samples, and a note
+  that got ahead of it lost its tail the first time its sample played. Offline
+  renders now wait for the samples.
 - **A take recorded with PRINT on was processed twice.** Its file already held
   the channel's insert, gate, EQ and compressor, and playback, bounces and
   freezes ran it through all of them again. It now plays past the ones it was
