@@ -782,6 +782,18 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             quietFrames = 0;
         }
 
+        // A hidden panel draws no frame, and a key it had not seen would act when it is
+        // next shown.
+        void dropWaitingKeys()
+        {
+            if (imguiContext == nullptr) return;
+            auto& queue = imguiContext->InputEventsQueue;
+            for (int i = queue.Size - 1; i >= 0; --i)
+                if (queue[i].Type == ImGuiInputEventType_Key || queue[i].Type == ImGuiInputEventType_Text)
+                    queue.erase (queue.Data + i);
+            imguiContext->IO.ClearInputKeys();
+        }
+
         // A hidden panel draws no frame, so the input it had is not waited for.
         void forgetScenarioInput()
         {
@@ -963,18 +975,6 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             for (const auto key : left) addKey (key, false);
         }
 
-        // A hidden panel draws no frame, and a key it had not seen would act when it is
-        // next shown.
-        void dropWaitingKeys()
-        {
-            if (imguiContext == nullptr) return;
-            auto& queue = imguiContext->InputEventsQueue;
-            for (int i = queue.Size - 1; i >= 0; --i)
-                if (queue[i].Type == ImGuiInputEventType_Key || queue[i].Type == ImGuiInputEventType_Text)
-                    queue.erase (queue.Data + i);
-            imguiContext->IO.ClearInputKeys();
-        }
-
         // Dear ImGui times a double-click on the wall clock, and the scenario runner
         // waits for each input to be drawn before it sends the next, so a slow
         // renderer would age two clicks apart. While scenario input is waiting to be
@@ -1052,6 +1052,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 ImVec2 point;
                 if (owner.view != nullptr && owner.view->controlPointForScenario (*clickOnceDrawn, point))
                     clickForScenario (point);
+                else
+                    std::fprintf (stderr, "[Dusk Studio/%s] drew no '%s' to click\n",
+                                  owner.logTag.c_str(), clickOnceDrawn->c_str());
                 clickOnceDrawn.reset();
             }
             advanceScenarioDrag();
