@@ -212,6 +212,7 @@ struct Rig
 std::uintptr_t keptPressesIn = 0;
 #endif
 std::uintptr_t raisedChild = 0;
+std::vector<std::pair<std::uintptr_t, std::uintptr_t>> keyboardReleases;
 } // namespace
 
 // Stands in for the one that asks Win32.
@@ -229,6 +230,28 @@ TEST_CASE ("a plug-in editor opens over the panels around it", "[builtin][daf][e
     rig.host.setGeometry (geometryAt (10, 20, 900, 340, 2.0));
     REQUIRE (rig.unit.editorsBuilt == 2);
     REQUIRE (raisedChild == rig.unit.live->nativeWindow());
+}
+
+// Stands in for the one that asks the window system.
+void duskstudio::platform::releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t nativeParent)
+{
+    keyboardReleases.push_back ({ nativeChild, nativeParent });
+}
+
+TEST_CASE ("a plug-in editor hands the keyboard back as it goes", "[builtin][daf][editor]")
+{
+    Rig rig;
+    keyboardReleases.clear();
+    REQUIRE (rig.host.open (kParent, rig.wanted));
+    REQUIRE (keyboardReleases.empty());
+    const auto child = rig.unit.live->nativeWindow();
+
+    SECTION ("closed") { rig.host.close(); rig.host.tick(); }
+    SECTION ("shut down") { rig.host.shutdown(); }
+
+    REQUIRE (keyboardReleases.size() == 1);
+    REQUIRE (keyboardReleases.front().first == child);
+    REQUIRE (keyboardReleases.front().second == kParent);
 }
 
 #if defined (__linux__)

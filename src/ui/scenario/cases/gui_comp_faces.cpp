@@ -871,9 +871,9 @@ const ScenarioRegistrar compEditorSidechainRealInput { Scenario {
 
 // A compressor editor and the window system's own keyboard. A double-click on a DIGITAL
 // knob ends the press's gesture and opens the knob's value field at once, and the keys
-// then go to the field. With nothing being typed, Space reaches the transport, after an
-// edit and after a press that turns no control. Runs only with a driver, which
-// DUSKSTUDIO_REAL_INPUT_DRIVER names.
+// then go to the field. With nothing being typed, Space reaches the transport: after an
+// edit, after a press that turns no control, and once Escape has closed the editor. Runs
+// only with a driver, which DUSKSTUDIO_REAL_INPUT_DRIVER names.
 std::optional<ScenarioResult> runCompEditorKeysRealInput (GuiHost& host, ScenarioContext& ctx)
 {
    #if ! DUSKSTUDIO_HAS_NATIVE_UI
@@ -931,6 +931,10 @@ std::optional<ScenarioResult> runCompEditorKeysRealInput (GuiHost& host, Scenari
     pushRealInput (ctx, *steps, "click", onFace (mc2::kTabLeft + 20.0f, mc2::kDesignHeight - 12.0f),
                    "press the face beside its controls", [] { return true; }, kBoundMs);
     pushRealInput (ctx, *steps, "key", {}, "space", [playing] { return ! playing(); }, kBoundMs);
+    // The editor held the keyboard for the press above and hands it back as it goes.
+    pushRealInput (ctx, *steps, "key", {}, "Escape",
+                   [&host] { return ! host.compEditorOpen (Kind::Channel, kStripIndex); }, kBoundMs);
+    pushRealInput (ctx, *steps, "key", {}, "space", playing, kBoundMs);
     runSteps (ctx, steps, [&host, &ctx]
     {
         host.closeCompEditor (Kind::Channel, kStripIndex);

@@ -67,6 +67,8 @@ struct DafEditorHost::Impl final : private dusk::Timer
         if (editor != nullptr && sharedApplication != nullptr)
             sharedApplication->forgetSurface (editor->nativeWindow());
        #endif
+        if (editor != nullptr)
+            platform::releaseKeyboardFromChild (editor->nativeWindow(), embeddedParent);
         editor.reset();
        #if DUSKSTUDIO_HAS_SHARED_WAYLAND
         if (sharedApplication != nullptr)
@@ -116,6 +118,7 @@ struct DafEditorHost::Impl final : private dusk::Timer
         lastFailure.clear();
         shutdown();
         armedMarker = false;
+        embeddedParent = nativeParent;
 
         if (unit.createEditor == nullptr || nativeParent == 0
             || geometry.width < 2 || geometry.height < 2)
@@ -225,7 +228,6 @@ struct DafEditorHost::Impl final : private dusk::Timer
             platform::raiseChildOverSiblings (editor->nativeWindow());
         }
 
-        embeddedParent = nativeParent;
         appliedScaleFactor = geometry.scaleFactor;
         lastGeometry = geometry;
         probe.arm ("this display");
