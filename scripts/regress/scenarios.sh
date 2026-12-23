@@ -58,6 +58,8 @@ SCENARIO_BB_LEG_NAMES=(
     bb-oop-child-kill
     bb-oop-quit-during-load
     bb-pipewire-clock
+    bb-pipewire-loss
+    bb-file-sync-faults
 )
 # One row per case of gnome-window-activation.sh, named as the macOS leg names
 # its rows.
@@ -1192,21 +1194,83 @@ bb_pipewire_clock_release() {
 # engine. Only ever on the private graph null_audio_start brought up, which the
 # case checks by its marker before it forces anything.
 bb_pipewire_clock_body() {
-    bb_spawn A "PIPEWIRE_REMOTE=" "DUSKSTUDIO_RUN_SCENARIOS=tag:pipewire-clock" \
-        "DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE=$NULL_AUDIO_DIR" \
-        "DUSKSTUDIO_FIXTURE_DIR=${SCENARIO_FIXTURE_ROOTS}" -- || return 1
-    local rc=0 case
-    bb_wait_exit A 90 || rc=$?
-    grep -E -- '^\[(PASS|FAIL|SKIP)\] device\.pipewire_' "$BB_SDIR/A.out" | sed 's/^/    /'
-    for case in device.pipewire_longer_cycle_keeps_playing device.pipewire_longer_cycle_keeps_recording \
+    bb_run_cases tag:pipewire-clock \
+        device.pipewire_longer_cycle_keeps_playing device.pipewire_longer_cycle_keeps_recording \
         device.pipewire_rate_change_follows \
         device.pipewire_open_adopts_graph_rate device.pipewire_longer_cycle_keeps_mastering \
-        device.pipewire_deferred_rate_change_follows device.pipewire_restart_reports_adopted_rate; do
+        device.pipewire_deferred_rate_change_follows device.pipewire_restart_reports_adopted_rate \
+        -- "DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE=$NULL_AUDIO_DIR"
+}
+
+# bb_run_cases <selection> <case...> [-- VAR=value...]: one app run that has to
+# pass every named case and then end well.
+bb_run_cases() {
+    local selection="$1" case rc=0
+    local -a cases=()
+    shift
+    while [[ $# -gt 0 && "$1" != "--" ]]; do cases+=("$1"); shift; done
+    [[ $# -eq 0 ]] || shift
+    bb_spawn A "PIPEWIRE_REMOTE=" "DUSKSTUDIO_RUN_SCENARIOS=$selection" \
+        "DUSKSTUDIO_FIXTURE_DIR=${SCENARIO_FIXTURE_ROOTS}" "$@" -- || return 1
+    bb_wait_exit A 90 || rc=$?
+    grep -E -- '^\[(PASS|FAIL|SKIP)\] ' "$BB_SDIR/A.out" | sed 's/^/    /'
+    for case in "${cases[@]}"; do
         grep -qF -- "[PASS] ${case} " "$BB_SDIR/A.out" \
             || { bb_fail "${case} did not pass (app status $rc)"; return 1; }
     done
     ((rc == 0)) || { bb_fail "the cases passed, then the app ended with status $rc"; return 1; }
-    return 0
+}
+
+# The case ends its PipeWire server, so it gets one of its own: the other legs
+# still play through the shared one. The subshell keeps both apart.
+leg_bb_pipewire_loss() (
+    NULL_AUDIO_DIR=""
+    NULL_AUDIO_PID=""
+    trap 'bb_end 0 >/dev/null 2>&1; null_audio_stop' EXIT
+    null_audio_start || exit 1
+    bb_begin bb-pipewire-loss 120 || exit 1
+    rc=0
+    bb_pipewire_loss_body || rc=$?
+    bb_end "$rc"
+)
+
+bb_pipewire_loss_body() {
+    local handshake="$NULL_AUDIO_DIR/loss" server="$NULL_AUDIO_PID" watcher rc=0
+    mkdir "$handshake" && : >"$handshake/owned-null-graph" || return 1
+    (
+        for ((attempt = 0; attempt < 900; ++attempt)); do
+            [[ ! -s "$handshake/recording" ]] || { kill "$server"; exit; }
+            sleep 0.1
+        done
+    ) &
+    watcher=$!
+    bb_run_cases device.pipewire_server_loss_commits device.pipewire_server_loss_commits \
+        -- "DUSKSTUDIO_PIPEWIRE_LOSS_HANDSHAKE=$handshake" || rc=$?
+    kill "$watcher" 2>/dev/null || true
+    wait "$watcher" 2>/dev/null || true
+    return "$rc"
+}
+
+# A file the disk refuses at the last moment: fsync fails for the files a case
+# names, through a library preloaded into the app.
+leg_bb_file_sync_faults() {
+    bb_begin bb-file-sync-faults 180 || return 1
+    local rc=0 temp
+    temp="$(mktemp -d /tmp/dusk-fault.XXXXXX)" || rc=1
+    ((rc)) || bb_file_sync_faults_body "$temp" || rc=$?
+    bb_end "$rc" || rc=$?
+    [[ -z "$temp" ]] || rm -rf "$temp"
+    return "$rc"
+}
+
+bb_file_sync_faults_body() {
+    local library="$BB_SDIR/file_sync_fault.so"
+    gcc -O1 -Wall -Werror -shared -fPIC -o "$library" "${SCENARIOS_DIR}/file_sync_fault.c" -ldl \
+        || { bb_fail "the fault library did not build"; return 1; }
+    bb_run_cases region.renders_refuse_a_file_that_fails_to_sync region.renders_refuse_a_file_that_fails_to_sync \
+        -- "LD_PRELOAD=$library" "TMPDIR=$1" || return 1
+    bb_run_cases gui:gui.dp_stereo_finalization_failure gui.dp_stereo_finalization_failure \
+        -- "LD_PRELOAD=$library" "TMPDIR=$1"
 }
 
 # ---------------------------------------------------------------- fixtures
@@ -1490,6 +1554,19 @@ regress_scenarios_run() {
         regress_leg "bb-pipewire-clock" leg_bb_pipewire_clock
     else
         regress_skip "bb-pipewire-clock" "needs the private PipeWire graph, pw-metadata and the device.pipewire_* clock scenarios"
+    fi
+
+    if [[ -n "$NULL_AUDIO_DIR" ]] && scenarios_has_case "device.pipewire_server_loss_commits"; then
+        regress_leg "bb-pipewire-loss" leg_bb_pipewire_loss
+    else
+        regress_skip "bb-pipewire-loss" "needs the private PipeWire graph and the device.pipewire_server_loss_commits scenario"
+    fi
+
+    if [[ "$(uname -s)" == Linux ]] && command -v gcc >/dev/null 2>&1 \
+        && scenarios_has_case "gui.dp_stereo_finalization_failure"; then
+        regress_leg "bb-file-sync-faults" leg_bb_file_sync_faults
+    else
+        regress_skip "bb-file-sync-faults" "needs Linux, gcc and the gui.dp_stereo_finalization_failure scenario"
     fi
 
     xvfb_session_stop
