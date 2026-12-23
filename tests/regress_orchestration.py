@@ -35,6 +35,10 @@ def running(pid):
         return False
 
 
+# A shell starts a background job with SIGINT ignored, and bash cannot trap a signal
+# that it inherits ignored, so the runners started here would never see a Ctrl-C.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+
 with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
     root = Path(scratch)
     runner_tmp = root / "tmp"
