@@ -173,9 +173,11 @@ jobs:
 
       - &restore-ccache
         name: Restore ccache objects
+        id: ccache
         # Restore on every run, save only from main (below): a snapshot per PR
         # push filled the repository's 10 GB cache quota within hours and
-        # evicted the snapshots the next run needed.
+        # evicted the snapshots the next run needed. A run that finds none at
+        # all, as after a change of the machines, saves the first one.
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -202,6 +204,11 @@ jobs:
       - &daf
         name: Clone DAF
         uses: ./.github/actions/clone-daf-stack
+
+      - name: Take a software renderer too (trial)
+        run: |
+          sed -i '' '/^    NSOpenGLPFAAccelerated,$/d' "$RUNNER_TEMP/DAF/dgl/src/pugl-upstream/src/mac_gl.m"
+          git -C "$RUNNER_TEMP/DAF" diff --stat
 
       - &configure
         name: Configure (Release)
@@ -290,8 +297,8 @@ jobs:
         run: ccache --evict-older-than 7200s
 
       - &save-ccache
-        name: Save ccache objects (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        name: Save ccache objects (main, or the first there are)
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || steps.ccache.outputs.cache-matched-key == ''
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -309,6 +316,28 @@ jobs:
             | while IFS= read -r id; do
                 gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
               done
+
+  probe:
+    name: Desktop probe (trial)
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Graphics
+        run: |
+          clang -fobjc-arc -Wno-deprecated-declarations -framework AppKit -framework OpenGL scripts/regress/mac/gl-probe.m -o "$RUNNER_TEMP/gl-probe"
+          "$RUNNER_TEMP/gl-probe"
+      - name: Desktop
+        run: |
+          clang -fobjc-arc -framework AppKit scripts/regress/mac/display.m -o "$RUNNER_TEMP/display"
+          "$RUNNER_TEMP/display" 1920 1200 >display.txt 2>&1 &
+          for _ in $(seq 1 60); do grep -q '^ready' display.txt && break; sleep 0.5; done
+          cat display.txt
+          screencapture -x desktop.png; sips -g pixelWidth -g pixelHeight desktop.png
+          "$RUNNER_TEMP/gl-probe"
+          kill %1 || true
 
   tests:
     name: Unit tests (macOS)
@@ -406,10 +435,20 @@ jobs:
           retention-days: 3
           overwrite: true
 
+      # The machine's own is 1024x768, too small for the main window.
+      - name: Make the desktop larger
+        if: ${{ !cancelled() }}
+        run: |
+          clang -fobjc-arc -framework AppKit scripts/regress/mac/display.m -o "$RUNNER_TEMP/display"
+          nohup "$RUNNER_TEMP/display" 1920 1200 >"$RUNNER_TEMP/display.log" 2>&1 &
+          for _ in $(seq 1 60); do grep -q '^ready' "$RUNNER_TEMP/display.log" && exit 0; sleep 0.5; done
+          cat "$RUNNER_TEMP/display.log"
+          exit 1
+
       - name: Pictures of the desktop (trial)
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p window-suite
-          system_profiler SPDisplaysDataType | tee window-suite/displays.txt
           nohup bash -c 'for i in $(seq -w 1 40); do sleep 20; screencapture -x "window-suite/desktop-$i.png"; done' >/dev/null 2>&1 &
 
       - name: Window suite
@@ -434,7 +473,7 @@ jobs:
   # unless each of them succeeded.
   verdict:
     name: Build + tests (clang Release, macOS arm64)
-    needs: [app, tests, window]
+    needs: [app, tests, probe, window]
     if: always()
     runs-on: ubuntu-24.04
     steps:
