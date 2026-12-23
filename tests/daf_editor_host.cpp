@@ -82,7 +82,11 @@ public:
 
     std::uint32_t width() const noexcept override  { return sizeW; }
     std::uint32_t height() const noexcept override { return sizeH; }
-    bool wantsKeyboard() noexcept override { return false; }
+    bool wantsKeyboard() noexcept override
+    {
+        ++keyboardQuestions;
+        return typing;
+    }
     std::uintptr_t nativeWindow() const noexcept override { return 0x5a5a; }
 
     void setHostCover (float dim, bool blocksInput) noexcept override
@@ -115,6 +119,9 @@ public:
     bool coverBlocks = false;
     // Presses the editor's window held back under the host's cover.
     std::uint32_t heldPresses = 0;
+    // A field in the editor is open for typing.
+    bool typing = false;
+    int keyboardQuestions = 0;
 };
 
 // A stand-in unit: four controls, the last one an output the unit writes itself,
@@ -213,6 +220,7 @@ std::uintptr_t keptPressesIn = 0;
 #endif
 std::uintptr_t raisedChild = 0;
 std::vector<std::pair<std::uintptr_t, std::uintptr_t>> keyboardReleases;
+bool keyboardRests = false;
 } // namespace
 
 // Stands in for the one that asks Win32.
@@ -236,7 +244,9 @@ TEST_CASE ("a plug-in editor opens over the panels around it", "[builtin][daf][e
 void duskstudio::platform::releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t nativeParent)
 {
     keyboardReleases.push_back ({ nativeChild, nativeParent });
+    keyboardRests = false;
 }
+bool duskstudio::platform::keyboardRestsInChild (std::uintptr_t) { return keyboardRests; }
 
 TEST_CASE ("a plug-in editor hands the keyboard back as it goes", "[builtin][daf][editor]")
 {
@@ -252,6 +262,49 @@ TEST_CASE ("a plug-in editor hands the keyboard back as it goes", "[builtin][daf
     REQUIRE (keyboardReleases.size() == 1);
     REQUIRE (keyboardReleases.front().first == child);
     REQUIRE (keyboardReleases.front().second == kParent);
+}
+
+TEST_CASE ("a plug-in editor hands back the keyboard a press left in it", "[builtin][daf][editor]")
+{
+    Rig rig;
+    keyboardReleases.clear();
+    keyboardRests = false;
+    REQUIRE (rig.host.open (kParent, rig.wanted));
+    auto& editor = *rig.unit.live;
+    rig.host.tick();
+    REQUIRE (keyboardReleases.empty());
+    REQUIRE (editor.keyboardQuestions == 0);
+
+    SECTION ("with no field open")
+    {
+        keyboardRests = true;
+        rig.host.tick();
+        REQUIRE (keyboardReleases.size() == 1);
+        REQUIRE (keyboardReleases.front().first == editor.nativeWindow());
+        REQUIRE (keyboardReleases.front().second == kParent);
+
+        // A second press before the next turn takes it again.
+        keyboardRests = true;
+        rig.host.tick();
+        REQUIRE (keyboardReleases.size() == 2);
+    }
+    SECTION ("but not while a field is open")
+    {
+        editor.typing = true;
+        keyboardRests = true;
+        for (int turn = 0; turn < 3; ++turn)
+            rig.host.tick();
+        REQUIRE (keyboardReleases.empty());
+        REQUIRE (editor.keyboardQuestions == 1);
+
+        // The next press closes the field.
+        keyboardRests = false;
+        rig.host.tick();
+        editor.typing = false;
+        keyboardRests = true;
+        rig.host.tick();
+        REQUIRE (keyboardReleases.size() == 1);
+    }
 }
 
 #if defined (__linux__)

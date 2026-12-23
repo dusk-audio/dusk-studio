@@ -67,7 +67,7 @@ void pushRests (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, c
     auto count = std::make_shared<Count>();
     steps.push_back ({ 0, [&host, tag, count] { *count = { framesOf (host, tag), Clock::now() }; },
                        settled (host, tag, quietWindowMs), what + " never came to rest", {},
-                       kEditorBoundMs + quietWindowMs - kBusyWindowMs });
+                       kEditorBoundMs + 2 * (quietWindowMs - kBusyWindowMs) });
     steps.push_back ({ 0, [&host, &ctx, tag, what, count]
     {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - count->at).count();
@@ -425,7 +425,8 @@ const ScenarioRegistrar reverbEditor { Scenario {
     "gui.idle_duskverb_editor_draws_on_demand", { "gui", "strip", "builtin", "panel" }, Needs::Engine | Needs::Gui,
     {}, {}, 90000, [] (GuiHost& host, ScenarioContext& ctx)
     {
-        // The peak can hold through 15 safety draws before its fall changes the picture.
+        // The peak can hold through 15 safety draws before its fall changes the picture. The
+        // signal's end can spoil the first quiet window and the fall the second.
         return runBuiltinEditorOnDemand (host, ctx, { "dusk.builtin.reverb", "DuskVerb 2", "decay", true, 6000 });
     }
 } };

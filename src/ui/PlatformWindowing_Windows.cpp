@@ -284,6 +284,16 @@ void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t native
         ::SetFocus (parent);
 }
 
+bool keyboardRestsInChild (std::uintptr_t nativeChild)
+{
+    auto* const child = reinterpret_cast<HWND> (nativeChild);
+    auto* const focus = ::GetFocus();
+    if (child == nullptr || focus == nullptr || (focus != child && ! ::IsChild (child, focus)))
+        return false;
+    const auto held = [] (int button) { return ::GetAsyncKeyState (button) < 0; };
+    return ! held (VK_LBUTTON) && ! held (VK_RBUTTON) && ! held (VK_MBUTTON);
+}
+
 void raiseChildOverSiblings (std::uintptr_t nativeChild)
 {
     ::SetWindowPos (reinterpret_cast<HWND> (nativeChild), HWND_TOP, 0, 0, 0, 0,

@@ -29,9 +29,11 @@ std::filesystem::path firstFrameMarkerPath (const std::string& logTag);
 // rather than a hand on a control - and every value the unit holds, its meters
 // included, is pushed into the editor as it opens and as it changes.
 //
-// The editor keeps the keyboard a press in it brought, and with it the keys typed
-// into its fields. Any other key goes on to the shell: DAF passes it on, except on
-// Wayland, where SharedWaylandApplication takes the keyboard back for it.
+// The editor has the keyboard for the keys typed into its fields. Any other key goes
+// to the shell. On X11 and macOS DAF passes it on. On Wayland SharedWaylandApplication
+// takes the keyboard back for it. On Windows the host hands the keyboard back after a
+// press that opened no field: the shell's window drops a letter or a Space DAF passes
+// on, because the character that belongs to it is still queued for the editor.
 //
 // The host owns the editor's size. A user-resizable editor asking for one of its
 // own is left where the host put it, because the host is what knows the room.

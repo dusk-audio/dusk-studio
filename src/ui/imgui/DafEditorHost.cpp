@@ -79,6 +79,7 @@ struct DafEditorHost::Impl final : private dusk::Timer
         turnFailed = false;
         tearingDown = false;
         covered = false;
+        fieldHasKeyboard = false;
         shownCover = 0.0f;
         latePressUntil = {};
         pressesHeld = 0;
@@ -377,12 +378,31 @@ struct DafEditorHost::Impl final : private dusk::Timer
         if (std::exchange (pushAgainAfterPump, false))
             pushAllValues = true;
         pushChangedValues();
+        handBackUnusedKeyboard();
         followGeometry();
         if (editor != nullptr && ! closeRequested)
             paceToFrames (finished);
         // Last, as the menu this ends may take this host down with it.
         if (pressedUnderCover)
             PanelCover::dismissOver (openedStamp);
+    }
+
+    // An open field is asked about once, not on every turn: on Windows the question
+    // counts as a key release at the time of the last message, and DAF would drop a
+    // real one that shares it. The editor hands the keyboard back itself once the
+    // field closes.
+    void handBackUnusedKeyboard()
+    {
+        if (! platform::keyboardRestsInChild (editor->nativeWindow()))
+        {
+            fieldHasKeyboard = false;
+        }
+        else if (! fieldHasKeyboard)
+        {
+            fieldHasKeyboard = typing();
+            if (! fieldHasKeyboard)
+                platform::releaseKeyboardFromChild (editor->nativeWindow(), embeddedParent);
+        }
     }
 
     // Under a shell menu the editor dims with the panels around it, and a press on
@@ -568,6 +588,7 @@ struct DafEditorHost::Impl final : private dusk::Timer
     bool closeRequested = false;
     bool closeWasPumped = false;
     bool covered = false;
+    bool fieldHasKeyboard = false;
     float shownCover = 0.0f;
     std::chrono::steady_clock::time_point latePressUntil {};
     std::uint64_t pressesHeld = 0;

@@ -172,6 +172,7 @@ void releaseKeyboardFromChild (std::uintptr_t nativeChild, std::uintptr_t native
         [window makeFirstResponder:parent];
 }
 
+bool keyboardRestsInChild (std::uintptr_t) { return false; }
 void raiseChildOverSiblings (std::uintptr_t) {}
 bool keyboardFocusInNativeChild (std::uintptr_t) { return false; }
 
