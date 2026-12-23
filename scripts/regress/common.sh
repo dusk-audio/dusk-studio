@@ -241,7 +241,7 @@ REGRESS_HOST_LOCK_FD=""
 regress_host_lock() {
     local host="$1" mode="$2" dir fd
     dir="$(regress_lock_dir)"
-    # The runners of one prepush start together, so a runner whose mkdir loses
+    # Runners can start together, so a runner whose mkdir loses
     # the race to make the folder takes the one the winner made.
     mkdir -p "$(dirname "$dir")" 2>/dev/null
     mkdir -m 700 "$dir" 2>/dev/null
@@ -281,6 +281,18 @@ regress_guest_off() {
         said=1
         sleep 5
     done
+}
+
+# regress_remove_old_scratch: the capture leg and the legs on a private session
+# keep their scratch folders when they fail. A week later nobody reads them.
+regress_remove_old_scratch() {
+    find "${TMPDIR:-/tmp}" -mindepth 1 -maxdepth 1 -type d \
+        \( -name 'dusk-prepush.*' -o -name 'dusk-capture.*' -o -name 'duskstudio-gnome-*.*' \
+        -o -name 'duskstudio-native-*.*' -o -name 'duskstudio-a11y-probe.*' \) \
+        -user "$(id -u)" -mmin +$((7 * 24 * 60)) -print0 \
+        | while IFS= read -r -d '' stale; do
+            rm -rf -- "$stale"
+        done || true
 }
 
 # regress_workstation_lock: one hands-on run at a time on this box. The Windows

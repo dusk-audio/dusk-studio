@@ -30,8 +30,8 @@ reasoning; where it says the JUCE strips still do something, this section wins.
   `DUSKSTUDIO_ENABLE_NATIVE_UI=ON`; configure stops with an error that names
   the fix (D8). A tree configured with `DUSKSTUDIO_BUILD_TESTS=ON` may turn the
   native UI off, and leaves the `DuskStudio` target out of its default build.
-  `ConsoleView.cpp` refuses to compile without the native UI. The three-platform
-  prepush and Marc's manual pass are the release gate and are not recorded here.
+  `ConsoleView.cpp` refuses to compile without the native UI. The release
+  run on three platforms and Marc's manual pass are the release gate and are not recorded here.
 - **R1.** `console/InsertHosting.h` is the JUCE-free interface through which the
   console, the GUI harness and the screenshot run reach one track's insert.
   `console/ModuleEditors` opens the channel EQ, COMP and built-in unit editors,
@@ -881,7 +881,7 @@ parallel, each chunk in its own files.
 
 | Chunk | Scope |
 |---|---|
-| C1 | Flip the default; full GUI suite and the real-input legs; prepush on all three platforms; Marc's manual pass |
+| C1 | Flip the default; full GUI suite and the real-input legs; the release run on all three platforms; Marc's manual pass |
 | C2 | Delete the JUCE console and its allowlist entries (section 9); docs |
 
 ### 8.6 Order and ownership
@@ -980,8 +980,8 @@ For every chunk:
   that changes interaction.
 - MANUAL.md, `tests/manual_coverage.tsv` and the README test counts updated in
   the same change.
-- `scripts/regress.sh prepush` on the three hosts before any push, and a push
-  only with Marc's authorisation.
+- `scripts/regress.sh prepush` before any push, GitHub's checks green after it,
+  and a push only with Marc's authorisation.
 - Agents never launch the app binary on a live desktop session.
 
 Before the flip (C1), on top of that: the budgets of D9 measured with T5; UI

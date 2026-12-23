@@ -340,8 +340,9 @@ jobs:
 
       - name: Install a sound card
         # These machines have none, and most of the suite plays or records.
-        shell: powershell
-        run: .\scripts\regress\windows\virtual-sound-card.ps1 -Work $env:RUNNER_TEMP
+        # VB-CABLE, whose output is also its input.
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+        timeout-minutes: 4
 
       - name: Window suite
         shell: powershell

@@ -665,6 +665,7 @@ else
         exit 1
     fi
     if [[ "$DEV_MODE" == hands-on ]]; then
+        regress_remove_old_scratch
         regress_leg "perf-suite" leg_perf
         regress_leg "console-budget" leg_console_budget
         regress_leg "bb-idle-wakeups" leg_bb_idle_wakeups

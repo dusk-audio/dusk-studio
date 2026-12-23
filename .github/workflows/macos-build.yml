@@ -341,11 +341,12 @@ jobs:
       - *prune-ccache
 
   # Four, because the account runs at most five macOS jobs at once and the unit
-  # tests are still going when these start.
+  # tests are still going when these start. On the newest macOS: GitHub hands its
+  # machines out by system version, so these do not wait behind the two builds.
   window:
     name: Window suite (macOS, part ${{ matrix.part }})
     needs: app
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     strategy:
       fail-fast: false

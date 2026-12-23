@@ -59,7 +59,6 @@ with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
                            (["standard", "--gui", "gui:all"], "gui=all budget=3600"),
                            (["quick", "--gui", "gui.aux_sources, all"], "budget=3600"),
                            (["quick", "--gui", "tag:gui"], "budget=3600"),
-                           (["prepush", "--gui", "all"], "gui=all budget=3600"),
                            (["release"], "GitHub's checks, then hands-on mac, windows, linux"),
                            (["release", "--no-scenarios"], None),
                            (["standard"], "engine=all"), (["standard", "--ctest", "one"], None),

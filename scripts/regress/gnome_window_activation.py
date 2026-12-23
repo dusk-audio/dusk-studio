@@ -33,7 +33,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gnome_file_drop import Desktop, Failure, read_lines, wait_for  # noqa: E402
+from gnome_file_drop import Desktop, Failure, read_lines, wait_for, x11_rect  # noqa: E402
 
 KEY_M, KEY_SHIFT = 0x006D, 0xFFE1
 # The save prompt is a flat panel of this colour, about 440 by 200, centred on
@@ -174,9 +174,10 @@ class App:
         return found
 
     def geometry(self, window):
-        shell = dict(line.split("=", 1) for line in
-                     run("xdotool", "getwindowgeometry", "--shell", str(window)).split() if "=" in line)
-        return tuple(int(shell[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
+        rect = x11_rect(window)
+        if rect is None:
+            raise Failure("the app's window is gone")
+        return rect
 
     def grab(self, window, name):
         from PIL import Image

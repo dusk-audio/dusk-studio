@@ -484,7 +484,7 @@ RTSan (Clang's RealtimeSanitizer) checks the audio thread rules at run time. A f
 
 ### CI
 
-`.github/workflows/` builds Release on Linux (amd64 + arm64), macOS, and Windows, runs the Catch2 suite via ctest, and runs ASan/TSan variants on Linux, and an RTSan build of the app through the self-test and the headless scenarios. If CI is red and local is green, it's almost always a dependency-discovery flag difference (`DUSKSTUDIO_SKIP_FORK_CHECK`, explicit `JUCE_PATH`/`DUSK_PLUGINS_PATH`).
+`.github/workflows/` builds Release on Linux (amd64 + arm64), macOS, and Windows, and runs the Catch2 suite via ctest. On Linux amd64, macOS and Windows it also runs the window suite in parts, and on Linux the self-test, the headless scenarios and the desktop legs (Part 9b, "What GitHub runs"). It runs ASan/TSan variants on Linux, and an RTSan build of the app through the self-test and the headless scenarios. If CI is red and local is green, it's almost always a dependency-discovery flag difference (`DUSKSTUDIO_SKIP_FORK_CHECK`, explicit `JUCE_PATH`/`DUSK_PLUGINS_PATH`).
 
 ---
 
@@ -572,19 +572,36 @@ General approach: reproduce in a test if at all possible (the suite runs in mill
 
 ## Part 9b - Regression run across platforms
 
-After a fix wave, `scripts/regress.sh` re-verifies the tree on all three target
-platforms from the Linux box. Each platform runs a list of *legs*; every leg
-prints one `PASS` / `FAIL` / `WARN` / `SKIP` line, the run ends with a summary
-table, and the script exits non-zero if any leg failed. Re-running is safe: no
-leg prompts, and each one either recreates its inputs or checks them.
+GitHub does the bulk of the testing. Every push to a pull request is compiled on
+Linux, macOS and Windows, and each system's unit tests and window suite run
+there, split over machines that work side by side, as do the self-test, the
+headless scenarios and the desktop legs of Linux. What is left
+for the computers here is what GitHub's machines cannot do: the speed checks,
+which need this box's processor, and the cases that need a real mouse and
+keyboard on macOS and Windows. `scripts/regress.sh` runs those, and can still run
+a whole platform by hand. Each platform runs a list of *legs*; every leg prints
+one `PASS` / `FAIL` / `WARN` / `SKIP` line, the run ends with a summary table,
+and the script exits non-zero if any leg failed. Re-running is safe: no leg
+prompts, and each one either recreates its inputs or checks them.
+
+| When | Command | What runs |
+|---|---|---|
+| before a push | `scripts/regress.sh prepush` | the MSVC hazard check and the tests the changes touch, on this box |
+| after a push | none | GitHub: everything in "What GitHub runs" below |
+| before a tag | `scripts/regress.sh release` | GitHub's checks of HEAD have to be green; then the hands-on runs on the Mac, in the Windows guest and on this box, one after another |
 
 ```bash
+scripts/regress.sh prepush               # before a push
+scripts/regress.sh hands-on mac          # what GitHub cannot do, one system at a time
+scripts/regress.sh hands-on windows
+scripts/regress.sh hands-on linux
+scripts/regress.sh release               # GitHub green, then the three hands-on runs
+
 scripts/regress.sh                       # linux (the default target)
 scripts/regress.sh quick
 scripts/regress.sh quick --ctest 'BrickwallLimiter' --gui gui.aux_sources
 scripts/regress.sh standard
 scripts/regress.sh standard --engine tag:midi --gui gui.split_module_buttons
-scripts/regress.sh release               # clean source validation only
 scripts/regress.sh linux --perf          # plus the engine perf suite and its ratchet
 scripts/regress.sh linux --vst3 ~/.vst3/Multi-Q.vst3
 scripts/regress.sh linux --scenarios-only
@@ -601,12 +618,14 @@ scripts/regress.sh windows --installed X.Y.Z
 scripts/regress.sh all --perf --msi /path/to/installer.msi
 scripts/regress.sh all --release-run 1234567890 --fixtures-run 2345678901
 scripts/regress.sh windows-source        # build + ctest HEAD in the win11 guest
-scripts/regress.sh prepush               # linux, mac and windows source legs, before a push
-scripts/regress.sh prepush --clean       # the same, then clean both hosts: the last run of a branch
 scripts/regress.sh clean all             # remove what runs left on the Air and in the guest
 ```
 
-For development, `quick` and `standard` incrementally build both Linux trees.
+The Windows guest and the Linux legs share this box, so they never run together:
+a Linux target stops at once while the `win11` guest is on, and the `release` run
+waits for it to be shut down before its Linux part.
+
+`quick` and `standard` incrementally build both Linux trees.
 With no arguments, `quick` matches changed filenames since the merge base with
 `origin/main` (or local edits against HEAD if unavailable), including untracked
 files, to Catch2 sources and CTest titles. It adds smoke checks and relevant
@@ -616,41 +635,45 @@ run just the named checks, especially for UI work and indirect dependencies.
 comma-separated scenario names or tags and run on private displays.
 `standard` runs all CTest cases and all headless scenarios by default.
 `--engine` narrows that scenario list and `--gui` adds window cases.
+`prepush` is `tools/msvc-hazards.py` and then `quick`, and takes the same
+selectors.
 
-`release` runs prepush with clean-first builds on all three hosts, including
-the Linux RTSan build, plus performance and release readiness checks and
-end-of-run cleanup. Compiler caches remain available. This command does
-not tag, publish, or perform the separate packaged-artifact and manual passes.
+### What GitHub runs
 
-`prepush` is the check before a branch goes to GitHub. The Linux and macOS
-source legs (build, tests, `ctest-runner-limits`, JUCE gate, self-test,
-headless scenarios, and on Linux the GUI scenarios, seeded GUI checks and manual
-figure capture) and the Windows source leg (MSVC build of CI's targets, the Mesa
-check, ctest, and the Windows source details below) report in one table.
-By default the Windows VM waits for Linux to pass. The Air runs concurrently.
-Linux checks the Windows GUI catalog immediately after the app build.
-Keep the Windows tree warm throughout review rounds with plain `prepush`.
-GUI scenarios are enabled by default
-for `prepush`; a standalone Linux run needs `--gui-scenarios`.
-Each platform's output goes to `linux.log`, `mac.log` and `windows.log` in a
-`dusk-prepush.*` directory under `$TMPDIR`, each log opening and closing with a
-timestamped `started` / `finished` line. The directory is removed when the run
-ends `regress prepush: OK`. When a leg fails, it is kept and named under the
-table; an interrupted run keeps it too. Each run first removes the
-`dusk-prepush.*` directories under `$TMPDIR` that are over a week old, skipping
-any that belong to a prepush still running, and the week-old `dusk-capture.*`,
-`duskstudio-gnome-activation.*`, `duskstudio-gnome-drop.*`,
-`duskstudio-gnome-native-embed.*`, `duskstudio-native-activation.*`,
-`duskstudio-native-gui.*`, `duskstudio-native-mastering-lists.*`, `duskstudio-native-context-menu.*`, `duskstudio-native-alerts.*`, `duskstudio-native-console-editors.*`, `duskstudio-native-console-input.*`, `duskstudio-native-dialogs.*` and `duskstudio-a11y-probe.*` scratch directories that failed capture, GNOME
-session and X11-only console legs keep. Linux options and
-`--host` pass through; package, release-run and Windows package options are
-refused, and `--no-scenarios` goes to Linux only. Ctrl-C stops all three, the
-guest's build or test processes included. A fresh checkout needs its submodules and both
-`build/` and `build-tests/` configured before the Linux leg can run (its
-`configure-check` fails without the two caches). Green here means CI should
-find nothing new, so a branch needs one CI round rather than several, and
-pushes are batched, because each one cancels the macOS job in progress (about
-45 minutes on a cold cache) and starts it again.
+`linux-build.yml`, `macos-build.yml` and `windows-tests.yml` have the same shape.
+One job builds the app and another builds and runs the Catch2 suite, side by side.
+The app goes to the jobs after it through the Actions cache and is deleted from
+there when the run has passed; it is never offered as a download, because the Linux
+and macOS builds are not free. A failed run keeps it, so that **Re-run failed jobs**
+finds it, until GitHub drops it.
+
+| Job | What it proves |
+|---|---|
+| Window suite, part *n* of *m* | an even share of the `gui` cases, dealt by the times in `tools/gui-case-times.tsv`. A case that fails runs once more alone; if it passes then, the summary lists it as unsteady, and if not, the part fails. |
+| Desktop legs (Linux only) | the native-\* legs, `a11y-probe`, the black-box and file-drop legs and `capture-screenshots` of the table under "Linux" below, each in its private session on Ubuntu 26.04. `scripts/regress/native-legs.sh` runs them there, and a leg that would skip fails. |
+| the last job | the name the branch rules ask for. It fails unless every job before it succeeded and `scripts/regress/gui_parts.py check` finds that each case the app lists ran exactly once, and that the skipped ones are those in `tools/gui-case-skips.tsv`, with the reasons given there. |
+
+A case GitHub's machines cannot run is a row in `tools/gui-case-skips.tsv`: the
+system, the case and the reason the app prints. A new skip fails the check until
+it has its row, and so does a row whose case ran. When the parts drift apart, take
+new times from a run's results with `python3 scripts/regress/gui_parts.py times`.
+
+### Hands-on runs
+
+| Run | What it proves |
+|---|---|
+| `hands-on linux` | `perf-suite`, `console-budget` and `bb-idle-wakeups` (see "Linux" below), and the cases that need the ALSA sequencer, which GitHub's kernels do not have. `--release-checks` adds the pre-tag legs. |
+| `hands-on mac` | HEAD's app built on the Air, then every real-input case there, with the pointer and keyboard Screen Sharing gives. |
+| `hands-on windows` | the same cases in the `win11` guest, with the mouse and keyboard QEMU gives it, on the app GitHub built from HEAD. The guest compiles nothing. `--run <id>` names another `windows-tests.yml` run. |
+
+A real-input case waits for a press, a wheel turn or a key from outside the app
+and checks what it did; the app prints `[real-input]` lines saying what it wants and
+`scripts/regress/real_input_host.py` answers them. The cases run eight to an app
+start. One that fails runs once more in an app of its own, and is reported as
+unsteady when it then passes. Both runs need the system logged in to its desktop,
+and nobody using it meanwhile. The Mac run answers the microphone prompt with
+**Allow**, types the login password at the lock screen when the screen is locked,
+and presses nothing else that macOS puts up.
 
 The Mac source leg can use a dedicated validation tree in place of the node's
 `src/dusk-studio` and `src/DAF`: a checkout marked with
@@ -663,17 +686,17 @@ mkdir -p "$HOME/dusk-scratch/tmp"
 DUSK_REGRESS_MAC_REPO=dusk-validation \
 DUSK_REGRESS_MAC_DAF=dusk-validation-deps/DAF \
 DUSK_REGRESS_MAC_CONFIGURE=dusk-validation-configure.sh \
-DUSK_REGRESS_MAC_BUILD_DIR=build-prepush \
-DUSK_REGRESS_MAC_TEST_BUILD_DIR=build-prepush-tests \
-DUSK_REGRESS_SERIAL_LOCAL=1 TMPDIR="$HOME/dusk-scratch/tmp" scripts/regress.sh prepush
+DUSK_REGRESS_MAC_BUILD_DIR=build-validation \
+DUSK_REGRESS_MAC_TEST_BUILD_DIR=build-validation-tests \
+TMPDIR="$HOME/dusk-scratch/tmp" scripts/regress.sh mac
 ```
 
 On the Linux dev box, every regress run uses the one folder
 `TMPDIR="$HOME/dusk-scratch/tmp"`: nothing new
 goes in `/var/tmp`, which fills up, and `/tmp` is a 4 GB tmpfs. Each run makes
-its own folders inside it, and `prepush` removes the week-old ones it names
-above, which it looks for in `$TMPDIR` alone; a fresh `TMPDIR` per run would
-leave a failed run's folders there for good. The length of `TMPDIR` does not
+its own folders inside it. A desktop or capture leg that fails keeps its folder,
+and `hands-on linux` removes those once they are over a week old, looking in
+`$TMPDIR` alone; a fresh `TMPDIR` per run would leave them there for good. The length of `TMPDIR` does not
 matter: the runtime dirs the legs hand the app, the only paths a socket limit
 applies to, are made apart from it (see "Scenario legs" below). It has to be a
 real path, though: with a symlink anywhere in it the SFZ scenarios refuse their
@@ -760,10 +783,9 @@ below it, and macOS takes 103. A longer one (an unusual `HOME`) leaves the node'
 own `TMPDIR` in place, and the preflight says which one the tests write to.
 
 The last run of a wave ends with `scripts/regress.sh clean all`, or is run with
-`--clean` (on `prepush`, `all`, `mac`, `windows` and `windows-source`), which
+`--clean` (on `all`, `mac`, `windows` and `windows-source`), which
 runs the same clean for every host the run used once it has ended, pass or fail.
-Ctrl-C or a TERM stops the run without a clean, and so does a `prepush` runner
-stopped on its own; `all` does not go on to the platforms after the one it
+Ctrl-C or a TERM stops the run without a clean; `all` does not go on to the platforms after the one it
 stopped in. The next Windows source run recreates the tree and reuses matching
 compiler outputs from the 2 GB sccache under `%LOCALAPPDATA%\DuskStudio\regress`.
 The Air keeps its build trees. A clean removes what the runner owns and nothing else, and never signals a
@@ -841,12 +863,16 @@ sizes the `footprint` leg reports removing (the bundle and `tmp\` in the guest,
 the run folder on the Air), then change the numbers in that table.
 
 Layout: `scripts/regress.sh` only dispatches and routes options. The work is in
-`scripts/regress/{linux,mac,windows,windows-source}.sh` (and `mac-package.sh`,
+`scripts/regress/{linux,mac,windows,windows-source,windows-hands-on}.sh` (and `mac-package.sh`,
 which `mac.sh` hands a package run to, with the window-activation cases in
 `mac-window-activation.sh`) over the shared leg bookkeeping in
 `scripts/regress/common.sh`, the private-display plumbing in
 `scripts/regress/xvfb.sh`, the scenario legs in
-`scripts/regress/scenarios.sh`, the idle wake-up leg in
+`scripts/regress/scenarios.sh`, the legs with a desktop session of their own in
+`scripts/regress/native-legs.sh`, the window suite's parts in
+`scripts/regress/gui_parts.py`, the real mouse and keyboard on macOS and Windows
+in `scripts/regress/real_input_host.py`, the check of GitHub's results in
+`scripts/regress/github-checks.sh`, the idle wake-up leg in
 `scripts/regress/idle-wakeups.sh`, the perf leg in
 `scripts/regress/perf-ratchet.sh` and the RTSan legs in
 `scripts/regress/rtsan.sh`, plus the guest-side helpers in
@@ -880,7 +906,7 @@ PipeWire.
 | `window-activation:launch`, `:covered`, `:minimized`, `:handoff` | the Linux cases of [tests/window_activation_smoke_test.md](../tests/window_activation_smoke_test.md), in a private headless GNOME session as `bb-gnome-file-drop` runs: the app started, then three second launches handing it a session, with a GTK window maximized in front of it, with its window minimized, and over an unsaved edit, where the save prompt must hold the session back until Don't Save. Each passes when Mutter's active window and the X input focus are the app's one window, shown, and the GTK window lost the keyboard and no longer gets the pointer at the app window's centre. Linux only; `SKIP` without Mutter, XWayland, `dbus-run-session`, xdotool, xprop, ImageMagick's `import`, `fusermount3`, or python3 with GTK 4, NumPy and Pillow. A case with no result line fails with the reason the run gave, and a run whose cases all pass but whose session does not end cleanly adds a failed `window-activation:session` row. See "Scenario legs" below. |
 | `bb-x11-drop-input` | XDND drags and a late pointer device against the app on a private bare Xvfb: a drop whose source sends XdndLeave before it answers for the data, a source that never answers, a uri-list holding a comment, a web link and two local WAVs, a link-only drag, and a click from a pointer added after launch, judged from the autosave. Linux only; `SKIP` without Xvfb, xdotool, ImageMagick's `import`, gcc with the libX11, libXi and libXtst headers, or python3 with NumPy and Pillow. See "Scenario legs" below. |
 | `bb-idle-wakeups` | how many times a second each thread of an idle app wakes up, against the ceilings in `tools/idle-wakeup-budget.tsv`: the minimal session on a private Xvfb and the private null PipeWire graph, transport stopped, each thread's voluntary context switches read from `/proc` twice, 10 seconds apart. Fails on a thread name the budget does not list or one over its ceiling. Source mode only, after the scenario legs; `SKIP` without the private null graph. See "Scenario legs" below. |
-| `scenarios-gui` | `DUSKSTUDIO_RUN_SCENARIOS=gui:<cases>` runs the scenarios that need a window across several app instances, each in its own sandbox on its own Xvfb display (half the cores, at most two). `DUSK_REGRESS_GUI_SHARDS=N` overrides the count and `1` runs everything in one instance. When sharding, cases tagged `renderer-budget` run together after the other app instances exit so software rendering can sustain the frame rate under test. The other cases are dealt longest first by the times from `~/.cache/dusk-regress/gui-case-ms.tsv`. The leg passes only if every instance reaches its summary and every case dealt out reports. Enabled by default for `prepush` and package runs. Standalone Linux runs need `--gui-scenarios`. |
+| `scenarios-gui` | `DUSKSTUDIO_RUN_SCENARIOS=gui:<cases>` runs the scenarios that need a window across several app instances, each in its own sandbox on its own Xvfb display (half the cores, at most two). `DUSK_REGRESS_GUI_SHARDS=N` overrides the count and `1` runs everything in one instance. When sharding, cases tagged `renderer-budget` run together after the other app instances exit so software rendering can sustain the frame rate under test. The other cases are dealt longest first by the times from `~/.cache/dusk-regress/gui-case-ms.tsv`. The leg passes only if every instance reaches its summary and every case dealt out reports. Enabled by default for package runs; a source run needs `--gui-scenarios`. |
 | `native-mastering-lists` | `scripts/regress/native-mastering-lists.sh`: every MASTERING list picked from with the compositor's own pointer, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.mastering_real_list_picks` names each click and checks it took: a multiband preset, a limiter Mode, after which Space plays the mix, a Phase display, a loudness Target and an Export master preset, a panel list closed by a press on the page, by a press on another panel and, under X11, by a GTK window taking the keyboard (the headless Mutter gives that window no keyboard over a native Wayland client), the Target menu closed by a second press on its picker and by a press on a module dimmed under it, and under X11, where a window out of full screen still says where it is, a compact module picked at a spot over a module, before and after the window is widened under the menu. The scenario suite's own clicks go straight into a panel's widget and never meet the window system, which is what this leg is for. Linux source runs with GUI scenarios; `SKIP` without the shared Wayland embedding APIs, Mutter, XWayland, `dbus-run-session`, or python3 with GTK 4; a failed run keeps its `duskstudio-native-mastering-lists.*` folder. |
 | `native-context-menu` | `scripts/regress/native-context-menu.sh`: the track name menu opened with the compositor's own right button, its Color submenu opened and picked from, the menu closed with Escape, walked with Up, Return and Down to a second colour, and closed with a press outside it, then Tape Echo 2's editor in the first aux lane at full brightness under the **Settings** menu, the menu closed with a press on the editor that the editor holds back, and a later press that reaches it, after which Space starts the transport, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.context_menu_real_picks` and `gui.aux_builtin_editor_real_menu_press` name each press and key and check it took. Under X11 the keys reach whichever of the menu and the window behind it holds the keyboard; the scenario suite's own input goes straight into the menu's widget and does not meet that. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`; a failed run keeps its `duskstudio-native-context-menu.*` folder. |
 | `native-alerts` | `scripts/regress/native-alerts.sh`: a confirm answered with a press on **Apply** and another with Escape, a decision that a press beside it and Return leave up and a press on **Save** answers, and a text prompt typed into over its selected text, with Space, then pasted into with Ctrl+V from what `wl-copy` put on the session's clipboard and accepted with Return, and one more cancelled with Escape after a press in its field, then a marker on the timeline renamed in the prompt its right-click menu opens, all with the compositor's own pointer and keyboard, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. `gui.alert_real_picks` and `gui.marker_real_rename` name each press and key and check it took; `scripts/regress/native_real_input.py` is the driver both this leg and `native-context-menu` use. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`, and when `wl-copy` is missing; a failed run keeps its `duskstudio-native-alerts.*` folder. |
@@ -888,17 +914,17 @@ PipeWire.
 | `native-console-input` | `scripts/regress/native-console-input.sh`: the eleven cases of the `native-console-editors` row and `gui.comp_editor_sidechain_real_input` on a private Xvfb with no Wayland compositor and no `WAYLAND_DISPLAY`, from an empty environment with a private HOME, XDG directories and runtime dir and the private null PipeWire graph, the machine that has only X11. Every press, drag, wheel turn and key goes through the X server's XTest extension: `scripts/regress/x11_real_input.c`, built at the start of the run, makes them as `scripts/regress/native_real_input.py xtest` asks. `gui.console_real_input_strip` clicks track 1's G-Type button (the bypassed EQ stays bypassed), its HP switch (the EQ engages and the cutoff stays), its LP switch and its LF shelf/bell switch, drags its HF gain knob up, double-clicks it back to 0, drags it again with Shift held for a finer step, Alt-clicks it back to 0 and turns it with the wheel, drags the fader past the top of its travel, types -6 and then -INF into the fader readout with Return, and clicks M, S and the bus 1 and 3 assigns and bus 1 again; `gui.console_real_input_record`, on RECORDING in a 1280 x 860 window with the timeline shown, clicks IN, ARM and PRINT, opens the I/O button's input settings and closes them with Escape, clicks the compact EQ pill's lamp (the EQ engages, no editor) and its label (the channel EQ opens) and closes the EQ with a press on the console beside it, presses track 1's name and pages the console with 2 and 1 and moves the focus ring with Right and Left, and closes an alert raised over the console, which steps aside under it, with a press on its OK; `gui.console_real_input_menus` picks Cyan, Clone to track... > 2 (undone straight after) and Fader group... > Group 2 from track 1's strip menu and MIDI Learn (this track)... from M's menu. `gui.comp_editor_sidechain_real_input` opens track 1's compressor editor, clicks its SIDECHAIN button, presses it again with the menu open and lets go most of a second later, which closes the menu for good, clicks it once more and picks Track 2 from the menu that opens over the editor, clicks the button again and picks None, and checks that the button's caption and the strip's SC badge follow each pick. The alert is the one input those cases raise themselves. Case names after the binary run just those. Linux source runs with GUI scenarios; `SKIP` without Xvfb, gcc or the libXtst headers, or with no PipeWire socket, and in package mode; a failed run keeps its `duskstudio-native-console-input.*` folder. |
 | `native-dialogs` | `scripts/regress/native-dialogs.sh`: a track's input settings opened with a press on its **I/O** button; **Stereo** picked from the **Mode** list and **None** from the **Input R** list with presses; Tab, Return, Down and Return picking **MIDI** from the keyboard, with the activity lamp then shown; a press on the dialog's title closing the open **Channel** list and leaving the dialog up; and Escape closing it; then a strip's hardware insert panel, with its sliders dragged, an output pair and an input picked from their lists, **Mono**, **Ping**, **Done**, **Stereo** and **Cancel** pressed and Escape closing it, and the inline panel in aux lane 1 picking an output pair; then a track's freeze panel, with **Cancel** and **Close** pressed, a press outside leaving it up, Tab and Space pressing **Close** after a freeze, and Tab and Return cancelling one before Escape closes it; then aux lane 1's return strip, with M pressed on and off, five Tabs ringing the return fader and Up raising it, **Read** and **Off** picked from its automation list, the return fader dragged up and double-clicked back to 0 dB, the name double-clicked, typed over and kept with Return, and the **Output** list opened and closed with Escape; then the plug-in picker, a stand-in list scrolled down by three wheel notches and closed with Escape, the picker opened from an empty insert through the insert chooser's **Plugin** button, **Group: Maker** pressed, `utility` typed into the filter, leaving the transport and the loop as they were, and the **Utility** row pressed, which loads the unit with its editor up, and the picker opened again and closed with Escape, then with a press outside it and then with **Close**, all with the compositor's own pointer and keyboard, in a private headless GNOME session driven through Mutter's RemoteDesktop, once with the app on native Wayland and once on X11 through Xwayland. The input settings are then picked from once more on X11 with every panel held to one frame per 150 ms: a press on a panel that also reached the window around it would land there after the list had gone, and close the dialog. `gui.dialog_real_picks`, `gui.hardware_insert_real_picks`, `gui.freeze_real_picks`, `gui.aux_return_real_input` and `gui.plugin_picker_real_picks` name each press, key and wheel turn and check it took; the driver is `scripts/regress/native_real_input.py`. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`; a failed run keeps its `duskstudio-native-dialogs.*` folder. |
 | `a11y-probe` | `scripts/regress/a11y-probe.sh`: the accessibility fixture and the native console read and driven through AT-SPI with Python GObject introspection, as a screen reader reaches the app, in a private headless GNOME session with its own accessibility bus, once with the app on native Wayland and once on X11 through Xwayland. `gui.a11y_fixture` opens a native panel whose tree goes out through AccessKit and holds it open; the driver checks roles, names, help, numeric values and value text, Showing for a control without bounds and for rows scrolled out of a list, and the screen position on X11, then toggles, presses, sets a value and moves the focus through AT-SPI and reads each result back, including the accessible-value event for a change of text alone. The case checks that every request reached the fixture. A second pass per backend runs `gui.a11y_console`: the case pages the console, and the driver finds all 24 tracks, checks Showing on and off the page and the titles and value text of a strip, clicks a mute and sets faders and a pan, one fader on a strip off the page, then moves the focus, then solos bus 2 and clicks its automation mode; the case checks each change in the session and that the click opened the automation menu. A third pass runs `gui.a11y_mastering`. In compact mode the driver checks the page buttons and reads both the selected module and the loudness target, then presses Target. The case verifies that the menu contains every loudness preset. Linux source runs with GUI scenarios; `SKIP` as for `native-mastering-lists`, without Python's AT-SPI bindings or `gdbus`, or when the build has no AccessKit; a failed run keeps its `duskstudio-a11y-probe.*` folder. |
-| `windows-gui-catalog` | the GUI scenarios this build lists, helpers left out, against `Get-RegressWindowsGuiCatalogCount` in `scripts/regress/windows/lib.ps1`, the count the Windows runner's GUI phase requires. Fails when they differ, so a change that adds or removes a GUI scenario changes that number with it. Source runs with GUI scenarios only, including by default for `prepush`. |
+| `windows-gui-catalog` | the GUI scenarios this build lists, helpers left out, against `Get-RegressWindowsGuiCatalogCount` in `scripts/regress/windows/lib.ps1`, the count the Windows runner's GUI phase requires. Fails when they differ, so a change that adds or removes a GUI scenario changes that number with it. Source runs with `--gui-scenarios` only. |
 | `capture-screenshots` | `docs/capture-screenshots.sh` against the binary in `build/` (`DUSK_CAPTURE_BIN`), writing into a scratch `dusk-capture.*` folder under `$TMPDIR` (`DUSK_CAPTURE_OUT`), never `docs/images/`. Passes when the script exits 0 after confirming every figure `docs/screenshot-list.md` marks ✅ was written; `FAIL` names the missing figures and keeps the folder, with the script's output in `capture.log`, and a pass removes it. About 60 to 90 seconds. `SKIP` without ImageMagick or PipeWire, or with `DUSK_REGRESS_REAL_AUDIO=1`, since the captures need the private null graph. On by default; `--no-capture` leaves it out. |
-| `gui-plugin-picker`, `gui-settings-defaults` | `tests/gui_plugin_picker.sh` and `tests/gui_settings_defaults.sh` against the same binary: the GUI cases that need a seeded config (the picker filter, the native-row pick and the settings defaults), which the suite runs without (the picker cases skip there). Enabled with GUI scenarios, including by default for `prepush`. |
+| `gui-plugin-picker`, `gui-settings-defaults` | `tests/gui_plugin_picker.sh` and `tests/gui_settings_defaults.sh` against the same binary: the GUI cases that need a seeded config (the picker filter, the native-row pick and the settings defaults), which the suite runs without (the picker cases skip there). Enabled with `--gui-scenarios`; GitHub runs them in its desktop jobs. |
 | `release-metadata` | `scripts/release-metadata-check.sh`: `VERSION`, the top changelog heading, the AppStream entry and the release-notes summary agree, in the development or the release-ready state. Off unless `--release-checks`. |
 | `github-ruleset` | the `main` ruleset requires the six CI checks a merge has to pass (Linux amd64 and arm64, macOS, Windows, TSan, ASan+UBSan); `WARN` names the missing ones. Needs an authenticated `gh`. Off unless `--release-checks`. |
 | `patreon-freshness` | Part 10 step 2: no local name overrides, the supporter header at the donor pin, the Patreon dry run. `FAIL` when Patreon rejects the access token, which `scripts/update-patrons.py --refresh-tokens` fixes for every copy of the pair. Off unless `--release-checks`. |
 
 `--no-scenarios` leaves the scenario legs out of the run entirely.
-`capture-screenshots` runs by default, so `prepush` runs it too: a change that
-stops a figure being written is caught before the push, not at the next figure
-refresh. `--no-capture` leaves it out; it is `SKIP` with `--scenarios-only` and in
+`capture-screenshots` runs by default, on GitHub too: a change that
+stops a figure being written is caught in the pull request, not at the next
+figure refresh. `--no-capture` leaves it out; it is `SKIP` with `--scenarios-only` and in
 package mode, where the checkout's figure list says nothing about the package.
 `--release-checks` adds the three pre-tag legs; they touch the network and, in
 the Patreon case, the local token pair, so they are not part of a default run.
@@ -1309,10 +1335,10 @@ assertion that never ran.
 `bash scripts/regress/scenarios.sh` runs just these legs and prints the same
 table; `--app <binary>` points it at a build other than `build/`.
 
-CI runs only the headless half: the `Scenario suite (xvfb)` step in
-`.github/workflows/linux-build.yml` runs every scenario under Xvfb, and a
-scenario failure there fails the job. The `bb-*` legs stay local - they need
-`pgrep -P`, `kill -9` and several app processes running at once.
+`.github/workflows/linux-build.yml` runs all of this on GitHub: the headless
+scenarios under Xvfb in a job of their own, the window suite in parts, and the
+`bb-*` legs in its desktop job named `runs`. `bb-idle-wakeups` stays here, because
+its ceilings are this box's.
 
 #### Writing a scenario
 
@@ -1342,7 +1368,7 @@ xvfb_run 900 env DUSKSTUDIO_RUN_SCENARIOS=gui DUSKSTUDIO_FIXTURE_DIR="$FIX" "$AP
 `all` runs every headless scenario except the ones tagged `helper` (set-up
 steps for the black-box legs, run by name or `tag:helper`);
 `gui` runs the window-driven cases and `gui:<terms>` a subset of them (the
-runner enables them for `prepush` and package runs; standalone Linux runs need
+runner enables them for package runs; a Linux source run needs
 `--gui-scenarios`). A name
 that does not exist exits 2 before anything runs. The report is one line per
 scenario, `[PASS] name (ms)` / `[FAIL] name: reason (ms)` / `[SKIP] name:
@@ -1835,7 +1861,7 @@ it finds and does not start it again. Its legs, after `host-servers`, `guest-wak
 
 ### Windows source
 
-`scripts/regress.sh windows-source`, and the Windows third of `prepush`,
+`scripts/regress.sh windows-source`
 builds this checkout's HEAD (detached is fine; uncommitted changes are not
 included) in the same `win11` guest over ssh, in a tree configured the way
 `windows-tests.yml` configures CI's: Ninja, MSVC x64 Release, the vcpkg
@@ -1857,8 +1883,7 @@ ending in `exit $LASTEXITCODE`, and the scripts that must work before or
 without that copy, the preflight, the cancel, the tidy at the end and `clean`,
 travel inline as `-EncodedCommand` with `inline-lib.ps1` in front of them.
 Closing an ssh session does not end the processes under it,
-so a leg that times out, loses its connection or is interrupted (Ctrl-C, or
-`prepush` stopping its runners) sends the cancel, which ends everything whose
+so a leg that times out, loses its connection or is interrupted (Ctrl-C) sends the cancel, which ends everything whose
 command line names the tree, the inline scripts included: those carry the tree
 only inside their `-EncodedCommand`, which the cancel and the preflight's busy
 check decode. If that cannot be confirmed the leg says so;
