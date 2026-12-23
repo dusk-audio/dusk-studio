@@ -192,10 +192,12 @@ std::error_code copyAccessPermissions (const std::filesystem::path& source,
     if (! sameFileAcl (original.label, staged.label)) changes |= LABEL_SECURITY_INFORMATION;
     if (changes == 0) return {};
     // SetNamedSecurityInfo would work out the inherited entries again from the
-    // folder, which doubles, adds or drops some. This stores them as they are.
-    const auto marker = (original.control & SE_DACL_AUTO_INHERITED) != 0 ? SE_DACL_AUTO_INHERIT_REQ : 0;
-    if (! SetSecurityDescriptorControl (original.descriptor.get(), SE_DACL_AUTO_INHERIT_REQ,
-                                        static_cast<SECURITY_DESCRIPTOR_CONTROL> (marker))
+    // folder, which doubles, adds or drops some. This stores them as they are, and
+    // the inheritance markers of the two lists when asked to.
+    const auto markers = ((original.control & SE_DACL_AUTO_INHERITED) != 0 ? SE_DACL_AUTO_INHERIT_REQ : 0)
+                       | ((original.control & SE_SACL_AUTO_INHERITED) != 0 ? SE_SACL_AUTO_INHERIT_REQ : 0);
+    if (! SetSecurityDescriptorControl (original.descriptor.get(), SE_DACL_AUTO_INHERIT_REQ | SE_SACL_AUTO_INHERIT_REQ,
+                                        static_cast<SECURITY_DESCRIPTOR_CONTROL> (markers))
         || ! SetFileSecurityW (temporary.c_str(), changes, original.descriptor.get()))
         return { static_cast<int> (GetLastError()), std::system_category() };
 
