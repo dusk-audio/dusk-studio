@@ -880,15 +880,15 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             keyboardFocused = event.focus;
             if (owner.accessibility != nullptr)
                 owner.accessibility->setWindowFocused (event.focus);
-            // The framework forgets every key when the focus goes, the ones held at a
-            // click it has not drawn yet included. The console hands the focus back
-            // after each press, which can be while the next one waits.
-            std::vector<ImGuiKeyChord> clickModifiers;
-            if (! event.focus && event.mode == DGL::kCrossingNormal && imguiContext != nullptr)
-                clickModifiers = waitingClickModifiers();
+            ImVector<ImGuiInputEvent> waiting;
+            ImGuiKeyChord modifiers = ImGuiMod_None;
+            if (! event.focus && event.mode == DGL::kCrossingNormal && imguiContext != nullptr && owner.shown)
+            {
+                waiting = imguiContext->InputEventsQueue;
+                modifiers = imguiContext->IO.KeyMods;
+            }
             DGL::ImGuiTopLevelWidget::onFocusChanged (event);
-            if (! clickModifiers.empty())
-                restoreClickModifiers (clickModifiers);
+            keepWaitingInput (waiting, modifiers);
             // A grab crossing lends the focus to a grab and gets it back; it does
             // not mean the user has left the window.
             if (! event.focus && event.mode == DGL::kCrossingNormal && owner.view != nullptr)
@@ -909,55 +909,61 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             return true;
         }
 
-        static bool clicksOrScrolls (const ImGuiInputEvent& event) noexcept
+        // The framework forgets every key when the focus goes, the ones that wait for the
+        // next frame included. The console hands the focus back after each press, so a
+        // shell shortcut can be among them, or the Alt of a click. They are kept, and let
+        // go behind the last event, because their releases go to another window. Of what
+        // is typed into a field only the modifiers stay: the field closes with the focus.
+        void keepWaitingInput (const ImVector<ImGuiInputEvent>& waiting, ImGuiKeyChord modifiers)
         {
-            return event.Type == ImGuiInputEventType_MouseButton || event.Type == ImGuiInputEventType_MouseWheel;
-        }
+            const auto usesKeys = [] (const ImGuiInputEvent& event)
+            { return event.Type != ImGuiInputEventType_MousePos && event.Type != ImGuiInputEventType_Focus; };
+            if (std::none_of (waiting.begin(), waiting.end(), usesKeys)) return;
 
-        // The modifiers held at each click or scroll still waiting for a frame, in order.
-        std::vector<ImGuiKeyChord> waitingClickModifiers() const
-        {
-            std::vector<ImGuiKeyChord> held;
-            ImGuiKeyChord modifiers = imguiContext->IO.KeyMods;
-            for (const auto& event : imguiContext->InputEventsQueue)
+            auto& queue = imguiContext->InputEventsQueue;
+            queue.resize (0);
+            std::vector<ImGuiKey> held;
+            const auto add = [&queue, &held] (const ImGuiInputEvent& event)
             {
-                if (clicksOrScrolls (event))
-                    held.push_back (modifiers);
-                else if (event.Type == ImGuiInputEventType_Key && (event.Key.Key & ImGuiMod_Mask_) != 0)
-                    modifiers = event.Key.Down ? modifiers | event.Key.Key : modifiers & ~event.Key.Key;
-            }
-            return held;
-        }
-
-        void restoreClickModifiers (const std::vector<ImGuiKeyChord>& held)
-        {
-            ImVector<ImGuiInputEvent> waiting;
-            waiting.swap (imguiContext->InputEventsQueue);
-            ImGuiKeyChord current = ImGuiMod_None;
-            const auto change = [this, &current] (ImGuiKeyChord wanted)
-            {
-                for (const auto modifier : { ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt, ImGuiMod_Super })
-                {
-                    if (((current ^ wanted) & modifier) == 0) continue;
-                    ImGuiInputEvent key;
-                    key.Type = ImGuiInputEventType_Key;
-                    key.Source = ImGuiInputSource_Keyboard;
-                    key.EventId = imguiContext->InputEventsNextEventId++;
-                    key.Key.Key = modifier;
-                    key.Key.Down = (wanted & modifier) != 0;
-                    key.Key.AnalogValue = key.Key.Down ? 1.0f : 0.0f;
-                    imguiContext->InputEventsQueue.push_back (key);
-                }
-                current = wanted;
+                queue.push_back (event);
+                if (event.Type != ImGuiInputEventType_Key) return;
+                held.erase (std::remove (held.begin(), held.end(), event.Key.Key), held.end());
+                if (event.Key.Down) held.push_back (event.Key.Key);
             };
-            auto next = held.begin();
+            const auto addKey = [this, &add] (ImGuiKey key, bool down)
+            {
+                ImGuiInputEvent event;
+                event.Type = ImGuiInputEventType_Key;
+                event.Source = ImGuiInputSource_Keyboard;
+                event.EventId = imguiContext->InputEventsNextEventId++;
+                event.Key.Key = key;
+                event.Key.Down = down;
+                event.Key.AnalogValue = down ? 1.0f : 0.0f;
+                add (event);
+            };
+            for (const auto modifier : { ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt, ImGuiMod_Super })
+                if ((modifiers & modifier) != 0) addKey (modifier, true);
+            const bool typing = imguiContext->IO.WantTextInput;
             for (const auto& event : waiting)
             {
-                if (clicksOrScrolls (event) && next != held.end())
-                    change (*next++);
-                imguiContext->InputEventsQueue.push_back (event);
+                const bool typed = event.Type == ImGuiInputEventType_Text
+                    || (event.Type == ImGuiInputEventType_Key && (event.Key.Key & ImGuiMod_Mask_) == 0);
+                if (! (typing && typed)) add (event);
             }
-            change (ImGuiMod_None);
+            const auto left = held;
+            for (const auto key : left) addKey (key, false);
+        }
+
+        // A hidden panel draws no frame, and a key it had not seen would act when it is
+        // next shown.
+        void dropWaitingKeys()
+        {
+            if (imguiContext == nullptr) return;
+            auto& queue = imguiContext->InputEventsQueue;
+            for (int i = queue.Size - 1; i >= 0; --i)
+                if (queue[i].Type == ImGuiInputEventType_Key || queue[i].Type == ImGuiInputEventType_Text)
+                    queue.erase (queue.Data + i);
+            imguiContext->IO.ClearInputKeys();
         }
 
         // Dear ImGui times a double-click on the wall clock, and the scenario runner
@@ -1887,7 +1893,11 @@ bool DuskPanelWindow::setShown (bool shown)
         impl->accessibility->setHidden (! shown);
     impl->pace (shown);
     if (shown) wake();
-    else if (impl->panelWidget != nullptr) impl->panelWidget->forgetScenarioInput();
+    else if (impl->panelWidget != nullptr)
+    {
+        impl->panelWidget->dropWaitingKeys();
+        impl->panelWidget->forgetScenarioInput();
+    }
     return true;
 }
 

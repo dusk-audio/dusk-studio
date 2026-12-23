@@ -378,6 +378,8 @@ public:
     // A left click there with Alt held at the press, the keyboard leaving the panel before
     // the press is drawn.
     virtual bool panelAltClickAsFocusLeaves (const std::string& logTag, const std::string& control) = 0;
+    // The same for a key, as DuskPanelWindow::inputForScenario reads it.
+    virtual bool panelKeyAsFocusLeaves (const std::string& logTag, const std::string& key) = 0;
     // Two left clicks there, close enough together to count as a double-click.
     virtual bool panelDoubleClick (const std::string& logTag, const std::string& control) = 0;
     // A left press at the centre of that control, moved `pixelsUp` higher and let
