@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 REPO = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 SCRIPT = REPO / "scripts/regress/gui_parts.py"
@@ -32,15 +33,17 @@ gui.fifth
 CASES = ["gui.first", "gui.budget", "gui.long", "gui.second", "gui.third", "gui.fourth", "gui.fifth"]
 
 # Behaviour per case comes from <state>/<case>: "fail" always fails, "once" fails
-# the first time, "die" ends the app, "dirty" passes and then fails on its dirt.
+# the first time, "die" ends the app, "dirty" passes and then fails on its dirt,
+# "cut" fails and on its own passes in an app that ends before its summary,
+# "hang" never ends.
 FAKE_APP = r'''
-import os, pathlib, sys
+import os, pathlib, sys, time
 spec, log, seconds = sys.argv[1:]
 state = pathlib.Path(os.environ["FAKE_STATE"])
 names = pathlib.Path(spec).read_text().removeprefix("gui:").split(",")
 with open(state / "runs", "a") as runs:
     runs.write(",".join(names) + "\n")
-out, counts = open(log, "w"), [0, 0, 0]
+out, counts = open(log, "w", encoding="utf-8-sig"), [0, 0, 0]
 if (state / "dead-start").exists():
     (state / "dead-start").unlink()
     sys.exit(141)
@@ -52,7 +55,13 @@ for name in names:
         sys.exit(139)
     if mode == "once":
         (state / name).write_text("pass")
-    if mode in ("fail", "once"):
+    if mode == "hang":
+        (state / "hanging").touch()
+        time.sleep(60)
+    if mode == "cut" and len(names) == 1:
+        print(f"[PASS] {name} (7 ms)", file=out)
+        sys.exit(0)
+    if mode in ("fail", "once", "cut"):
         print(f"[FAIL] {name}: it broke (12 ms)", file=out); counts[1] += 1
     elif mode == "skip":
         print(f"[SKIP] {name}: not here", file=out); counts[2] += 1
@@ -67,7 +76,7 @@ sys.exit(1 if counts[1] else 0)
 '''
 
 
-def run(root, part="1/1", instances=1, rerun=True, **modes):
+def prepare(root, part="1/1", instances=1, rerun=True, **modes):
     state = pathlib.Path(tempfile.mkdtemp(dir=root))
     for name, mode in modes.items():
         (state / name.replace("gui_", "gui.", 1)).write_text(mode)
@@ -79,8 +88,12 @@ def run(root, part="1/1", instances=1, rerun=True, **modes):
                "--instances", str(instances), "--budget", "20", "--out", str(state / "out"),
                "--record", str(state / "kept" / "times")]
     command += ["--rerun-failed"] if rerun else []
-    done = subprocess.run([*command, "--", sys.executable, str(state / "app.py")],
-                          env=dict(os.environ, FAKE_STATE=str(state)), timeout=60)
+    return state, [*command, "--", sys.executable, str(state / "app.py")], dict(os.environ, FAKE_STATE=str(state))
+
+
+def run(root, **options):
+    state, command, environment = prepare(root, **options)
+    done = subprocess.run(command, env=environment, timeout=60)
     runs = (state / "runs").read_text().splitlines()
     return (done.returncode, json.loads((state / "out/result.json").read_text()),
             (state / "out/all.log").read_text(), runs, state)
@@ -141,6 +154,8 @@ def main():
         assert "[UNSTEADY] gui.long" in log and "gui.long" in gui_parts.summary_text([shaky], "linux", [])
         code, once, _, runs, _ = run(root, gui_long="once", rerun=False)
         assert code != 0 and len(runs) == 1 and faults(once), "a run without --rerun-failed tried again"
+        code, cut, _, runs, _ = run(root, gui_long="cut")
+        assert code != 0 and len(runs) == 2 and faults(cut) and not cut["unsteady"], "a cut-off second try counted"
         code, dirty, _, _, _ = run(root, gui_long="dirty")
         assert code != 0 and any("left the window dirty" in f for f in faults(dirty)), faults(dirty)
 
@@ -157,6 +172,22 @@ def main():
         # One that dies before its first case ran nothing and is started again.
         code, again, _, runs, _ = run(root, **{"dead-start": "x"})
         assert code == 0 and len(runs) == 2 and again["restarted"] == ["instance1 (status 141)"], again
+
+        # A stop ends the apps too, also while one runs from the main thread, as the
+        # frame-rate case does after both instances.
+        for instances, hanging in ((1, "gui_long"), (2, "gui_budget")):
+            state, command, environment = prepare(root, instances=instances, **{hanging: "hang"})
+            stopped = subprocess.Popen(command, env=environment)
+            deadline = time.monotonic() + 20
+            while not (state / "hanging").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            stopped.terminate()
+            assert stopped.wait(timeout=20) == 143, stopped.returncode
+            deadline = time.monotonic() + 10
+            while (alive := subprocess.run(["pgrep", "-f", str(state / "app.py")], capture_output=True).stdout) \
+                    and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert not alive, "a stopped part left its app running"
 
         # A skip needs its place on the list, its exact reason, and to happen.
         code, skipped, _, _, _ = run(root, gui_third="skip")

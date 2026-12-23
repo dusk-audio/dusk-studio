@@ -238,26 +238,35 @@ if ((CLEAN)) && [[ -z "$CLEAN_HOST" ]]; then
     exit 2
 fi
 
-if [[ "$TARGET" != all && "$TARGET" != release ]]; then
-    ((CLEAN)) || exec bash "${REGRESS_DIR}/${TARGET}.sh" "$@"
-    # The runner gets a process group of its own, so Ctrl-C or a TERM reaches it
-    # once, from here, and it stops its host's work the way it does when run
-    # alone. An interrupted or terminated run gets no clean.
+# The runner gets a process group of its own, so Ctrl-C or a TERM reaches it
+# once, from here, and it stops its host's work the way it does when run alone.
+RUNNER=""
+STOPPED=0
+forward_signal() {
+    trap '' INT TERM
+    STOPPED=$2
+    kill -s "$1" -- "-${RUNNER}" 2>/dev/null || true
+    wait "$RUNNER" 2>/dev/null || true
+}
+run_forwarding() {
+    local status=0
     set -m
-    bash "${REGRESS_DIR}/${TARGET}.sh" "$@" </dev/null &
-    runner=$!
+    bash "$@" </dev/null &
+    RUNNER=$!
     set +m
-    forward_signal() {
-        trap '' INT TERM
-        kill -s "$1" -- "-${runner}" 2>/dev/null || true
-        wait "$runner" 2>/dev/null || true
-        exit "$2"
-    }
     trap 'forward_signal INT 130' INT
     trap 'forward_signal TERM 143' TERM
-    status=0
-    wait "$runner" || status=$?
+    wait "$RUNNER" || status=$?
     trap - INT TERM
+    ((STOPPED == 0)) || status=$STOPPED
+    return "$status"
+}
+
+if [[ "$TARGET" != all && "$TARGET" != release ]]; then
+    ((CLEAN)) || exec bash "${REGRESS_DIR}/${TARGET}.sh" "$@"
+    status=0
+    run_forwarding "${REGRESS_DIR}/${TARGET}.sh" "$@" || status=$?
+    # An interrupted or terminated run gets no clean.
     if ((status == 130 || status == 143)); then exit "$status"; fi
     clean_status=0
     bash "${REGRESS_DIR}/clean.sh" "$CLEAN_HOST" ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"} || clean_status=$?
@@ -385,7 +394,7 @@ RUN_STATUS=0
 run_platform() {
     local platform="$1" runner="$2" status=0
     shift 2
-    bash "${REGRESS_DIR}/${runner}.sh" "$@" || status=$?
+    run_forwarding "${REGRESS_DIR}/${runner}.sh" "$@" || status=$?
     RUN_STATUS=$status
     if ((status != 0)); then
         rc=1

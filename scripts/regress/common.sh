@@ -14,6 +14,18 @@ REGRESS_LEG_STATUS=()
 REGRESS_LEG_SECONDS=()
 REGRESS_LEG_NOTE=()
 
+# The CI checks a merge to main has to pass.
+# shellcheck disable=SC2034
+REGRESS_REQUIRED_CHECKS=(
+    "De-JUCE ratchet"
+    "Build + tests (GCC Release, Ubuntu 22.04, amd64)"
+    "Build + tests (GCC Release, Ubuntu 22.04, arm64)"
+    "Build + tests (clang Release, macOS arm64)"
+    "Catch2 tests (MSVC x64 Release, Windows)"
+    "Catch2 tests (TSan, Ubuntu 22.04)"
+    "Catch2 tests (ASan + UBSan, Ubuntu 26.04)"
+)
+
 # `regress.sh all` sets DUSK_REGRESS_RECORD_FILE and prints one table from
 # what every platform appends there, labelled with each runner's platform.
 REGRESS_PLATFORM=""

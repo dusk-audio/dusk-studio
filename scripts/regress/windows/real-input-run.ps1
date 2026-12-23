@@ -20,6 +20,27 @@ public static class DuskWindows {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
+  [DllImport("user32.dll")] static extern bool CloseClipboard();
+  [DllImport("user32.dll")] static extern bool EmptyClipboard();
+  [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint format, IntPtr data);
+  [DllImport("user32.dll")] static extern IntPtr GetOpenClipboardWindow();
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowExW(int ex, string type, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr data);
+  [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
+  // Both return what stands in the way, or an empty text.
+  public static string ClipboardHolder() {
+    if (!OpenClipboard(IntPtr.Zero)) return "held by " + Name(GetOpenClipboardWindow());
+    CloseClipboard(); return ""; }
+  public static string PutClipboard(string text) {
+    var owner = CreateWindowExW(0, "STATIC", "", 0, 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+    try {
+      if (!OpenClipboard(owner)) return "held by " + Name(GetOpenClipboardWindow());
+      try {
+        if (!EmptyClipboard()) return "not emptied";
+        if (text.Length > 0 && SetClipboardData(13, Marshal.StringToHGlobalUni(text)) == IntPtr.Zero) return "refused the text";
+        return ""; }
+      finally { CloseClipboard(); } }
+    finally { DestroyWindow(owner); } }
   static string Name(IntPtr h) {
     if (h == IntPtr.Zero) return "none";
     var s = new StringBuilder(200); GetClassNameW(h, s, 200); uint pid; GetWindowThreadProcessId(h, out pid);
@@ -46,34 +67,55 @@ public static class DuskWindows {
     return o.ToString(); }
 }
 "@
-$clipboard = $null
 $clips = 0
+$ended = 'failed'
+function Note($text) { $w.WriteLine("$((Get-Date).ToString('HH:mm:ss.fff')) $text") }
+# Reading the clipboard can wait on the program that owns it, so its old content is
+# not kept: this is the test guest.
+function Put($text) {
+    for ($i = 0; $i -lt 100; $i++) {
+        $why = [DuskWindows]::PutClipboard($text)
+        if (-not $why) { return $true }
+        Note "clipboard $why"
+        Start-Sleep -Milliseconds 50
+    }
+    return $false
+}
 try {
+    $w = New-Object IO.StreamWriter("$d\windows.log", $false)
+    $w.AutoFlush = $true
     $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput "$d\stdout.log" -RedirectStandardError "$d\stderr.log" -PassThru
     # Without the handle in hand the exit code is gone with the process.
     $null = $p.Handle
     Set-Content "$d\pid.txt" $p.Id
-    $w = New-Object IO.StreamWriter("$d\windows.log", $false)
-    $w.AutoFlush = $true
     $until = (Get-Date).AddSeconds(1200); $focus = ''; $stack = ''; $turn = 0
     while (-not $p.HasExited -and (Get-Date) -lt $until) {
         $ask = "$d\clip-$($clips + 1).txt"
         if (Test-Path $ask) {
-            if ($clips -eq 0) { $clipboard = Get-Clipboard -Raw }
-            Set-Clipboard -Value ([IO.File]::ReadAllText($ask))
             $clips++
-            Rename-Item $ask "clip-$clips.done"
+            if (Put ([IO.File]::ReadAllText($ask))) {
+                # Other programs read the clipboard as soon as it changes, and the app
+                # cannot paste while one of them has it open.
+                $free = 0
+                for ($i = 0; $i -lt 150 -and $free -lt 15; $i++) {
+                    $why = [DuskWindows]::ClipboardHolder()
+                    if ($why) { $free = 0; Note "clipboard $why" } else { $free++ }
+                    Start-Sleep -Milliseconds 20
+                }
+                Rename-Item $ask "clip-$clips.done"
+            }
         }
-        $now = (Get-Date).ToString('HH:mm:ss.fff')
         $f = [DuskWindows]::Focus($p.Id)
-        if ($f -ne $focus) { $focus = $f; $w.WriteLine("$now $f") }
-        if ($turn++ % 5 -eq 0) { $s = [DuskWindows]::Stack($p.Id); if ($s -ne $stack) { $stack = $s; $w.WriteLine("$now $s") } }
+        if ($f -ne $focus) { $focus = $f; Note $f }
+        if ($turn++ % 5 -eq 0) { $s = [DuskWindows]::Stack($p.Id); if ($s -ne $stack) { $stack = $s; Note $s } }
         Start-Sleep -Milliseconds 20
     }
-    $w.Close()
-    if (-not $p.HasExited) { $p.Kill() }
-    $p.WaitForExit()
-    if ($clips -gt 0) { if ($clipboard) { Set-Clipboard -Value $clipboard } else { Set-Clipboard -Value $null } }
-    Set-Content "$d\exit.txt" $p.ExitCode
-} catch { Set-Content "$d\exit.txt" "failed: $_" }
-Set-Content "$d\done.txt" 'done'
+    if ($p.HasExited) { $ended = $p.ExitCode } else { $ended = 'failed: still running after 20 minutes' }
+} catch { $ended = "failed: $_" }
+finally {
+    if ($p -and -not $p.HasExited) { $p.Kill(); $p.WaitForExit() }
+    if ($clips -gt 0) { $null = Put '' }
+    if ($w) { $w.Close() }
+    Set-Content "$d\exit.txt" $ended
+    Set-Content "$d\done.txt" 'done'
+}

@@ -144,6 +144,10 @@ class Launch:
     def missing(self):
         return [n for n in self.names if n not in self.results]
 
+    def whole(self):
+        """The app got to its end and reported what it was asked for, nothing else."""
+        return self.footer is not None and not self.strays and not self.missing()
+
 
 class Part:
     def __init__(self, args):
@@ -152,7 +156,7 @@ class Part:
         self.out.mkdir(parents=True, exist_ok=True)
         self.launches, self.problems, self.restarted = [], [], []
         self.unsteady, self.serial = [], 0
-        self.running, self.lock = set(), threading.Lock()
+        self.running, self.lock, self.stopping = set(), threading.Lock(), False
 
     def launch(self, names, budget, tries=2):
         with self.lock:
@@ -164,7 +168,7 @@ class Part:
         if self.args.instances > 1:
             # llvmpipe would give every instance a thread per core.
             environment["LP_NUM_THREADS"] = "2"
-        while True:
+        while not self.stopping:
             log.write_bytes(b"")
             begun = time.monotonic()
             process = subprocess.Popen(
@@ -175,7 +179,8 @@ class Part:
             status = process.wait()
             with self.lock:
                 self.running.discard(process)
-            done = Launch(names, log.read_text(encoding="utf-8", errors="replace"), status,
+            # Windows PowerShell starts the log with a byte order mark.
+            done = Launch(names, log.read_text(encoding="utf-8-sig", errors="replace"), status,
                           time.monotonic() - begun)
             tries -= 1
             # An instance that dies before its first case ran nothing (seen once
@@ -184,6 +189,7 @@ class Part:
                 return done
             with self.lock:
                 self.restarted.append(f"{tag} (status {status})")
+        raise SystemExit("gui_parts: stopped")
 
     def run_group(self, names):
         """Runs one instance's cases, and in a new instance what a dead one
@@ -258,11 +264,11 @@ class Part:
             done = self.launch([name], min(self.args.budget, 180), tries=1)
             second = done.results.get(name)
             again = second["detail"] if second and second["verdict"] == "FAIL" else ""
-            if done.status == 0 and second and second["verdict"] == "PASS":
+            if done.status == 0 and done.whole() and second["verdict"] == "PASS":
                 results[name] = dict(second, first=first["detail"])
                 self.unsteady.append({"case": name, "first": first["detail"]})
             else:
-                first["second"] = again or f"no verdict, status {done.status}"
+                first["second"] = again or f"no clean pass, status {done.status}"
 
     def write_log(self, dealt, results):
         """One log in the app's own format. Each instance's summary line is
@@ -286,9 +292,11 @@ class Part:
         return next((done.status for done in self.launches if done.status), 1)
 
     def stop(self):
-        with self.lock:
-            for process in self.running:
-                process.terminate()
+        """Called from a signal handler, which may have interrupted the holder of
+        the lock, so it takes none."""
+        self.stopping = True
+        for process in list(self.running):
+            process.terminate()
 
 
 def record_times(path, rows):

@@ -566,7 +566,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             MotionEvent motion;
             motion.pos = { point.x, point.y };
             motion.absolutePos = motion.pos;
-            onMotion (motion);
+            scenarioMotion (motion);
             MouseEvent click;
             click.button = DGL::kMouseButtonLeft;
             click.pos = motion.pos;
@@ -585,7 +585,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             MotionEvent motion;
             motion.pos = { point.x, point.y };
             motion.absolutePos = motion.pos;
-            onMotion (motion);
+            scenarioMotion (motion);
             MouseEvent click;
             click.button = DGL::kMouseButtonLeft;
             click.pos = motion.pos;
@@ -627,6 +627,13 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             fromScenario = false;
         }
 
+        void scenarioMotion (const MotionEvent& event)
+        {
+            fromScenario = true;
+            onMotion (event);
+            fromScenario = false;
+        }
+
         void hoverForScenario (ImVec2 point)
         {
             noteScenarioInput();
@@ -652,7 +659,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             MotionEvent motion;
             motion.pos = { getWidth() * 0.5, getHeight() * 0.5 };
             motion.absolutePos = motion.pos;
-            onMotion (motion);
+            scenarioMotion (motion);
             ScrollEvent scroll;
             scroll.pos = motion.pos;
             scroll.absolutePos = motion.pos;
@@ -702,7 +709,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 if (input != "hover") motion.mod = DGL::kModifierShift;
                 motion.pos = { getWidth() * 0.5, getHeight() * 0.5 };
                 motion.absolutePos = motion.pos;
-                onMotion (motion);
+                scenarioMotion (motion);
                 return true;
             }
             const auto chord = parseKeyDescription (input);
@@ -837,8 +844,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         bool onMotion (const MotionEvent& event) override
         {
-            // Native pointer exits have no knowledge of buttons held by the scenario.
-            if (event.leftWindow() && (scenarioPointerHeld || quietFrames < kSettledFrames))
+            // The system's own pointer has no knowledge of a scenario's. Windows sends a
+            // move for it, resting, whenever a window opens or closes under it.
+            if (! fromScenario && (scenarioPointerHeld || quietFrames < kSettledFrames))
                 return false;
             noteActivity ("pointer motion");
             return DGL::ImGuiTopLevelWidget::onMotion (event);
@@ -1125,7 +1133,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             motion.mod = modifiers;
             motion.pos = { point.x, point.y };
             motion.absolutePos = motion.pos;
-            onMotion (motion);
+            scenarioMotion (motion);
         }
 
         // Let the widget consume the press and motion on separate frames before

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The first part of `scripts/regress.sh release`: every check GitHub ran on HEAD
-# has finished and none failed, the three required ones among them.
+# has finished and none failed, and every check a merge needs is there.
 
 set -euo pipefail
 
@@ -9,9 +9,6 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${REPO_ROOT}/scripts/regress/common.sh"
 REGRESS_PLATFORM=github
 REPO_SLUG="${DUSK_REGRESS_REPO:-dusk-audio/dusk-studio}"
-REQUIRED=("Build + tests (GCC Release, Ubuntu 22.04, amd64)"
-    "Build + tests (clang Release, macOS arm64)"
-    "Catch2 tests (MSVC x64 Release, Windows)")
 regress_require gh git
 cd "$REPO_ROOT"
 
@@ -23,7 +20,7 @@ leg_checks() {
     local rows name missing=0
     rows="$(gh api --paginate "repos/${REPO_SLUG}/commits/$(git rev-parse HEAD)/check-runs?per_page=100" \
         --jq '.check_runs[] | [.name, .status, .conclusion // "none"] | @tsv')" || return 1
-    for name in "${REQUIRED[@]}"; do
+    for name in "${REGRESS_REQUIRED_CHECKS[@]}"; do
         awk -F'\t' -v name="$name" '$1 == name && $3 == "success" { found = 1 } END { exit !found }' <<<"$rows" \
             || { echo "error: not green on GitHub: $name" >&2; missing=1; }
     done

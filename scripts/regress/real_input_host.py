@@ -195,7 +195,7 @@ class WindowsGuest:
 
     CODES = {0x20: "spc", 0xff0d: "ret", 0xff1b: "esc", 0xff09: "tab", 0xff52: "up", 0xff54: "down", 0xff51: "left",
              0xff53: "right", 0x2d: "minus", 0x2e: "dot", 0xffe1: "shift", 0xffe3: "ctrl", 0xffe9: "alt"}
-    DOMAIN = "win11"
+    DOMAIN = os.environ.get("DUSK_REGRESS_WIN_VM", "win11")
     URI = "qemu:///system"
     KEY = os.environ.get("DUSK_REGRESS_WIN_KEY", str(Path.home() / ".ssh/dusk_winvm"))
     FOLDER = "C:\\Users\\marc\\dusk-real-input"
@@ -265,7 +265,8 @@ class WindowsGuest:
 
     def clip(self, text):
         """The guest's clipboard belongs to its desktop session, which ssh is not
-        in, so real-input-run.ps1 puts the text there and says when it has."""
+        in, so real-input-run.ps1 puts the text there and says when it has. It
+        notes in windows.log what held the clipboard."""
         self.clips += 1
         ask, answer = f"clip-{self.clips}.txt", f"clip-{self.clips}.done"
         data = base64.b64encode(text.encode()).decode()
@@ -338,7 +339,7 @@ class Runner:
                 rows[case] = second
                 unsteady.append(f"{case} (first: {first})")
             elif second:
-                rows[case] = second
+                rows[case] = dict(second, verdict="FAIL", detail=trouble) if second["verdict"] == "PASS" else second
         for case in cases:
             row = rows.get(case, {"verdict": "FAIL", "detail": "no verdict", "ms": 0})
             rows[case] = row

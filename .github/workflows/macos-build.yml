@@ -31,9 +31,11 @@ jobs:
   # The app and the unit tests compile side by side, and the window suite starts
   # as soon as the app is there. The program goes from job to job through the
   # Actions cache, never as an artifact.
+  # On macOS 26, because GitHub drops a job no machine picked up in 15 minutes, and
+  # its macOS 15 machines are often all taken that long.
   app:
     name: App (macOS)
-    runs-on: macos-15
+    runs-on: macos-26
     env: &build-env
       # CMakeLists.txt auto-detects ccache (find_program -> sets
       # CMAKE_CXX_COMPILER_LAUNCHER), so just installing it + caching its
@@ -83,7 +85,7 @@ jobs:
             ${{ runner.temp }}/dusk-runtime
             ${{ runner.temp }}/libsodium
             ${{ runner.temp }}/libarchive
-          key: macos-15-libraries-${{ steps.compiler.outputs.hash }}-${{ hashFiles('.github/workflows/macos-build.yml', 'scripts/build-macos-runtime-deps.sh') }}
+          key: macos-26-libraries-${{ steps.compiler.outputs.hash }}-${{ hashFiles('.github/workflows/macos-build.yml', 'scripts/build-macos-runtime-deps.sh') }}
 
       - &runtime
         name: Build shared runtime dependencies (pinned, macOS 11)
@@ -177,10 +179,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-macos-15-${{ github.job }}-${{ github.sha }}
+          key: ccache-macos-26-${{ github.job }}-${{ github.sha }}
           restore-keys: |
-            ccache-macos-15-${{ github.job }}-
-            ccache-macos-15-
+            ccache-macos-26-${{ github.job }}-
+            ccache-macos-26-
 
       - &juce
         name: Clone JUCE 8.0.4 (upstream)
@@ -293,7 +295,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-macos-15-${{ github.job }}-${{ github.sha }}
+          key: ccache-macos-26-${{ github.job }}-${{ github.sha }}
 
       - &prune-ccache
         name: Prune older ccache snapshots (main only)
@@ -301,7 +303,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh cache list --repo "$GITHUB_REPOSITORY" --key "ccache-macos-15-${GITHUB_JOB}-" \
+          gh cache list --repo "$GITHUB_REPOSITORY" --key "ccache-macos-26-${GITHUB_JOB}-" \
               --sort created_at --order desc --limit 100 --json id \
             | jq -r '.[1:][].id' \
             | while IFS= read -r id; do
@@ -310,7 +312,7 @@ jobs:
 
   tests:
     name: Unit tests (macOS)
-    runs-on: macos-15
+    runs-on: macos-26
     env: *build-env
     steps:
       - *checkout
@@ -341,8 +343,7 @@ jobs:
       - *prune-ccache
 
   # Four, because the account runs at most five macOS jobs at once and the unit
-  # tests are still going when these start. On the newest macOS: GitHub hands its
-  # machines out by system version, so these do not wait behind the two builds.
+  # tests are still going when these start.
   window:
     name: Window suite (macOS, part ${{ matrix.part }})
     needs: app

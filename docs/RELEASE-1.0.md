@@ -251,8 +251,7 @@ How it runs in CI:
 - `linux-sanitizer.yml` runs the same suite twice, once under TSan and once
   under ASan and UBSan, each split over two machines.
 - `raspberry-pi-build.yml` runs it on `ubuntu-22.04-arm`.
-- `macos-build.yml` runs it on `macos-15`, and the window suite in parts on
-  `macos-26`.
+- `macos-build.yml` runs it and the window suite in parts on `macos-26`.
 - `windows-tests.yml` runs it and the window suite in parts on `windows-2022`, and before running it greps
   the `ctest -N` inventory for four named `ipc-stub` cases and eight named
   `FileImporter` cases, so a build that silently drops those Windows

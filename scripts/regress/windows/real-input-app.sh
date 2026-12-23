@@ -11,9 +11,15 @@ TASK=dusk-real-input
 work="$(mktemp -d)"
 guest() { ssh "${SSH[@]}" "$HOST" "$1" </dev/null; }
 finish() {
-    [[ ! -d "${logs:-}" ]] || scp -q "${SSH[@]}" "$HOST:${D//\\//}/windows.log" "$logs/windows.log" 2>/dev/null
-    guest "schtasks /end /tn $TASK 2>\$null | Out-Null; schtasks /delete /tn $TASK /f 2>\$null | Out-Null; if (Test-Path '$D\\pid.txt') { Get-Process -Id (Get-Content '$D\\pid.txt') -ErrorAction SilentlyContinue | Where-Object { \$_.ProcessName -eq 'DuskStudio' } | Stop-Process -Force; Start-Sleep -Milliseconds 300 }; Remove-Item -Recurse -Force '$D' -ErrorAction SilentlyContinue; if (Test-Path '$D') { 'left in the guest: $D' }" >&2
+    local rc=$?
+    guest "if (Test-Path '$D\\pid.txt') { Get-Process -Id (Get-Content '$D\\pid.txt') -ErrorAction SilentlyContinue | Where-Object { \$_.ProcessName -eq 'DuskStudio' } | Stop-Process -Force; Start-Sleep -Milliseconds 300 }; schtasks /end /tn $TASK 2>\$null | Out-Null; schtasks /delete /tn $TASK /f 2>\$null | Out-Null; exit 0" >&2
+    [[ ! -d "${logs:-}" ]] || timeout 10 scp -q "${SSH[@]}" "$HOST:${D//\\//}/windows.log" "$logs/windows.log" 2>/dev/null
+    if ! guest "for (\$i = 0; \$i -lt 10 -and (Test-Path '$D'); \$i++) { Remove-Item -Recurse -Force '$D' -ErrorAction SilentlyContinue; if (Test-Path '$D') { Start-Sleep -Milliseconds 300 } }; if (Test-Path '$D') { exit 1 }; exit 0" >&2; then
+        echo "left in the guest: $D" >&2
+        ((rc != 0)) || rc=95
+    fi
     rm -rf "$work"
+    exit "$rc"
 }
 trap finish EXIT
 trap 'exit 143' TERM INT

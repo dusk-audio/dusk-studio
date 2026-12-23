@@ -268,25 +268,15 @@ leg_release_metadata() {
     scripts/release-metadata-check.sh
 }
 
-# The CI checks a merge to main has to pass. A ruleset that requires fewer
-# lets a red job merge, which is what the WARN names.
-RULESET_REQUIRED=(
-    "De-JUCE ratchet"
-    "Build + tests (GCC Release, Ubuntu 22.04, amd64)"
-    "Build + tests (GCC Release, Ubuntu 22.04, arm64)"
-    "Build + tests (clang Release, macOS arm64)"
-    "Catch2 tests (MSVC x64 Release, Windows)"
-    "Catch2 tests (TSan, Ubuntu 22.04)"
-    "Catch2 tests (ASan + UBSan, Ubuntu 26.04)"
-)
-
+# A ruleset that requires fewer checks than the list lets a red job merge, which
+# is what the WARN names.
 leg_github_ruleset() {
     local present check missing=""
     present="$(gh api "repos/${REPO_SLUG}/rulesets/${RULESET_ID}" \
         --jq '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context')"
     echo "ruleset ${RULESET_ID} requires:"
     while IFS= read -r check; do echo "  $check"; done <<<"$present"
-    for check in "${RULESET_REQUIRED[@]}"; do
+    for check in "${REGRESS_REQUIRED_CHECKS[@]}"; do
         grep -qxF -- "$check" <<<"$present" || missing="${missing}${missing:+; }${check}"
     done
     [[ -z "$missing" ]] || echo "warn: ruleset ${RULESET_ID} does not require: ${missing}"

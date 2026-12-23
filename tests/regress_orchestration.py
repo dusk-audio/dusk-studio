@@ -410,31 +410,34 @@ sleep 5
     result, cleaned = regress("all", "--clean")
     assert result.returncode == 0 and cleaned == ["all"], (result.stdout, cleaned)
 
-    # A TERM to the --clean wrapper reaches the runner, and nothing is cleaned.
-    clean_trace.unlink(missing_ok=True)
+    # A TERM to regress.sh alone reaches the runner it waits for, nothing is
+    # cleaned and no other system starts.
     term_environment = dict(child_environment, TMPDIR=str(logs_tmp), REGRESS_TEST_MAC="SLEEP")
     term_environment.pop("DUSK_REGRESS_RECORD_FILE")
-    wrapper = subprocess.Popen(["/bin/bash", str(logs_root / "scripts/regress.sh"), "mac", "--clean"],
-                               env=term_environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               text=True, start_new_session=True)
-    try:
-        sleeping = logs_root / "mac.sleeping"
-        wait_for(lambda: sleeping.exists() and sleeping.read_text().strip())
-        wrapper.send_signal(signal.SIGTERM)
-        stdout, stderr = wrapper.communicate(timeout=10)
-        assert wrapper.returncode == 143, (wrapper.returncode, stdout, stderr)
-        assert (logs_root / "mac.term").exists(), "the TERM did not reach the runner"
-        assert not clean_trace.exists(), "a terminated run was cleaned"
-    finally:
-        stub = logs_root / "mac.sleeping"
-        for pid, kill in ((wrapper.pid, os.killpg),
-                          (int(stub.read_text()) if stub.exists() else None, os.kill)):
-            if pid is not None and running(pid):
-                try:
-                    kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-        wrapper.wait()
+    sleeping, ended = logs_root / "mac.sleeping", logs_root / "mac.term"
+    for arguments, started in ((["mac", "--clean"], ["mac"]), (["release"], ["github-checks", "mac"])):
+        for trace in (clean_trace, sleeping, ended, logs_root / "order"):
+            trace.unlink(missing_ok=True)
+        wrapper = subprocess.Popen(["/bin/bash", str(logs_root / "scripts/regress.sh"), *arguments],
+                                   env=term_environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, start_new_session=True)
+        try:
+            wait_for(lambda: sleeping.exists() and sleeping.read_text().strip())
+            wrapper.send_signal(signal.SIGTERM)
+            stdout, stderr = wrapper.communicate(timeout=10)
+            assert wrapper.returncode == 143, (arguments, wrapper.returncode, stdout, stderr)
+            assert ended.exists(), ("the TERM did not reach the runner", arguments)
+            assert not clean_trace.exists(), ("a terminated run was cleaned", arguments)
+            assert (logs_root / "order").read_text().split() == started, arguments
+        finally:
+            for pid, kill in ((wrapper.pid, os.killpg),
+                              (int(sleeping.read_text()) if sleeping.exists() else None, os.kill)):
+                if pid is not None and running(pid):
+                    try:
+                        kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            wrapper.wait()
 
     # Runners may take their locks at the same moment, and after a reboot the lock folder is not there yet: every one of them has to
     # get its lock, whichever makes the folder.

@@ -623,9 +623,9 @@ rm -f "$RC_FILE"
     echo "$APP_RC" >"$RC_FILE"
 ) &
 CHILD=$!
-WAITED=0
+WAITED_FROM=$SECONDS
 while [[ ! -f "$RC_FILE" ]]; do
-    if (( WAITED >= 420 )); then
+    if (( SECONDS - WAITED_FROM >= 420 )); then
         APP_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
         [[ -n "$APP_PID" ]] && kill -9 "$APP_PID" 2>/dev/null || true
         wait "$CHILD" 2>/dev/null || true
@@ -633,8 +633,7 @@ while [[ ! -f "$RC_FILE" ]]; do
         sed 's/^/  /' "$LOG_FILE" >&2
         exit 124
     fi
-    sleep 2
-    WAITED=$(( WAITED + 2 ))
+    sleep 0.2
 done
 wait "$CHILD" 2>/dev/null || true
 RC="$(cat "$RC_FILE")"
@@ -686,9 +685,9 @@ rm -f "$RC_FILE"
     echo "$APP_RC" >"$RC_FILE"
 ) &
 CHILD=$!
-WAITED=0
+WAITED_FROM=$SECONDS
 while [[ ! -f "$RC_FILE" ]]; do
-    if (( WAITED >= 600 )); then
+    if (( SECONDS - WAITED_FROM >= 600 )); then
         APP_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
         [[ -n "$APP_PID" ]] && kill -9 "$APP_PID" 2>/dev/null || true
         wait "$CHILD" 2>/dev/null || true
@@ -696,8 +695,7 @@ while [[ ! -f "$RC_FILE" ]]; do
         sed 's/^/  /' "$LOG_FILE" >&2
         exit 124
     fi
-    sleep 2
-    WAITED=$(( WAITED + 2 ))
+    sleep 0.2
 done
 wait "$CHILD" 2>/dev/null || true
 RC="$(cat "$RC_FILE")"
@@ -726,7 +724,7 @@ leg_real_input() {
     [[ -x "$python" ]] || python=python3
     real_input_host "$python" mac "$MAC_HOST" \
         "${MAC_REMOTE_REPO}/${MAC_BUILD_DIR}/DuskStudio_artefacts/Release/DuskStudio.app" \
-        "${MAC_REMOTE_REPO}/${MAC_TEST_BUILD_DIR}:${MAC_REMOTE_REPO}/tests/fixtures"
+        "${MAC_REMOTE_REPO}/tests/fixtures"
 }
 
 echo "Dusk Studio regression - mac"
