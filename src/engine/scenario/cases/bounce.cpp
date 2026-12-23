@@ -3487,6 +3487,71 @@ std::optional<ScenarioResult> instrumentLoopOffPastTheSeam (ScenarioContext& ctx
 
 // ---------------------------------------------------------- Export master
 
+#if defined (_WIN32)
+std::optional<std::wstring> readFileAccess (const std::filesystem::path& path)
+{
+    static constexpr SECURITY_INFORMATION fields = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION
+                                                 | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    const auto result = GetNamedSecurityInfoW (path.c_str(), SE_FILE_OBJECT, fields,
+                                              nullptr, nullptr, nullptr, nullptr, &descriptor);
+    const std::unique_ptr<void, decltype (&LocalFree)> security (descriptor, &LocalFree);
+    if (result != ERROR_SUCCESS) return std::nullopt;
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    if (! GetSecurityDescriptorControl (descriptor, &control, &revision)) return std::nullopt;
+    // A protected DACL can retain the auto-inheritance marker from before
+    // protection. The marker cannot propagate ACEs from a regular file.
+    if ((control & SE_DACL_PROTECTED) != 0
+        && ! SetSecurityDescriptorControl (descriptor, SE_DACL_AUTO_INHERITED, 0))
+        return std::nullopt;
+    LPWSTR sddl = nullptr;
+    if (! ConvertSecurityDescriptorToStringSecurityDescriptorW (descriptor, SDDL_REVISION_1,
+                                                                fields | SACL_SECURITY_INFORMATION, &sddl, nullptr))
+        return std::nullopt;
+    const std::unique_ptr<wchar_t, decltype (&LocalFree)> text (sddl, &LocalFree);
+    return std::wstring (text.get());
+}
+
+// A folder whose own permissions carry no inheritance marker hands a new file
+// plain entries, which must neither double nor stop the file being replaced.
+std::optional<ScenarioResult> exportOverPlainAccess (ScenarioContext& ctx)
+{
+    static constexpr int frames = 8192;
+    const auto source = ctx.tempDir() / "master-source.wav";
+    const auto out = ctx.tempDir() / "plain-access.wav";
+    if (! writeMono (source, sine (440.0f, 0.2f, frames))
+        || ! writeMono (out, sine (121.0f, 0.1f, 1024)))
+        return ScenarioResult::fail ("could not write the export fixture");
+
+    PSECURITY_DESCRIPTOR fixture = nullptr;
+    if (! ConvertStringSecurityDescriptorToSecurityDescriptorW (L"D:(A;;FA;;;OW)(A;;FA;;;SY)(A;;FR;;;BU)",
+                                                                SDDL_REVISION_1, &fixture, nullptr))
+        return ScenarioResult::fail ("could not construct the plain access entries");
+    const std::unique_ptr<void, decltype (&LocalFree)> owner (fixture, &LocalFree);
+    if (! SetFileSecurityW (out.c_str(), DACL_SECURITY_INFORMATION, fixture))
+        return ScenarioResult::fail ("could not set the plain access entries");
+    const auto before = readFileAccess (out);
+    if (! before) return ScenarioResult::fail ("could not read the previous master's access");
+
+    auto& player = ctx.engine().getMasteringPlayer();
+    if (! player.loadFile (source)) return ScenarioResult::fail ("could not load the source mix");
+    ctx.cleanup ([&player] { player.unloadFile(); });
+    Render render;
+    render.mode = BounceEngine::Mode::MasteringChain;
+    render.tailSeconds = 0.0;
+    renderThen (ctx, out, render, [&ctx, out, before] (bool ok, const std::string& error)
+    {
+        ctx.expect (ok, "the replacement export failed: " + error);
+        const auto master = readBack (out);
+        ctx.expect (master && master->info.numFrames == frames, "the export kept the previous master");
+        ctx.expect (readFileAccess (out) == before, "the replacement export changed the previous master's access");
+        ctx.complete (ctx.verdict());
+    });
+    return std::nullopt;
+}
+#endif
+
 std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext& ctx, bool failFinalization)
 {
    #if defined (_WIN32)
@@ -3530,35 +3595,11 @@ std::optional<ScenarioResult> exportMasterReplacesOnlyOnSuccess (ScenarioContext
             && setLabel != ERROR_NOT_SUPPORTED && setLabel != ERROR_INVALID_FUNCTION)
             return ScenarioResult::fail ("could not set the previous master's integrity label");
     }
-    const auto readAccess = [] (const std::filesystem::path& path) -> std::optional<std::wstring>
-    {
-        static constexpr SECURITY_INFORMATION fields = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION
-                                                     | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
-        PSECURITY_DESCRIPTOR descriptor = nullptr;
-        const auto result = GetNamedSecurityInfoW (path.c_str(), SE_FILE_OBJECT, fields,
-                                                  nullptr, nullptr, nullptr, nullptr, &descriptor);
-        const std::unique_ptr<void, decltype (&LocalFree)> security (descriptor, &LocalFree);
-        if (result != ERROR_SUCCESS) return std::nullopt;
-        SECURITY_DESCRIPTOR_CONTROL control = 0;
-        DWORD revision = 0;
-        if (! GetSecurityDescriptorControl (descriptor, &control, &revision)) return std::nullopt;
-        // A protected DACL can retain the auto-inheritance marker from before
-        // protection. The marker cannot propagate ACEs from a regular file.
-        if ((control & SE_DACL_PROTECTED) != 0
-            && ! SetSecurityDescriptorControl (descriptor, SE_DACL_AUTO_INHERITED, 0))
-            return std::nullopt;
-        LPWSTR sddl = nullptr;
-        if (! ConvertSecurityDescriptorToStringSecurityDescriptorW (descriptor, SDDL_REVISION_1,
-                                                                    fields | SACL_SECURITY_INFORMATION, &sddl, nullptr))
-            return std::nullopt;
-        const std::unique_ptr<wchar_t, decltype (&LocalFree)> text (sddl, &LocalFree);
-        return std::wstring (text.get());
-    };
-    const auto originalAccess = readAccess (out);
+    const auto originalAccess = readFileAccess (out);
     if (setAcl == ERROR_SUCCESS && ! originalAccess)
         return ScenarioResult::fail ("could not read the previous master's owner and protected ACL");
-    const auto accessPreserved = [out, readAccess, originalAccess]
-    { return ! originalAccess || readAccess (out) == originalAccess; };
+    const auto accessPreserved = [out, originalAccess]
+    { return ! originalAccess || readFileAccess (out) == originalAccess; };
    #elif defined (__linux__)
     static constexpr const char* aclName = "system.posix_acl_access";
     // Use a mapped UID so the named ACL also works inside developer sandboxes.
@@ -4264,6 +4305,11 @@ const ScenarioRegistrar exportRegistrar { Scenario {
 const ScenarioRegistrar exportReplacementRegistrar { Scenario {
     "bounce.export_master_replaces_only_on_success", { "bounce", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return exportMasterReplacesOnlyOnSuccess (ctx, false); }, 120000 } };
+#if defined (_WIN32)
+const ScenarioRegistrar exportPlainAccessRegistrar { Scenario {
+    "bounce.export_master_over_plain_access", { "bounce", "mastering" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return exportOverPlainAccess (ctx); }, 120000 } };
+#endif
 const ScenarioRegistrar exportFinalizationRegistrar { Scenario {
     "bounce.export_master_finalization_failure_keeps_previous", { "bounce", "mastering" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return exportMasterReplacesOnlyOnSuccess (ctx, true); }, 120000 } };
