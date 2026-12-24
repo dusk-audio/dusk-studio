@@ -24,6 +24,7 @@
 #include "../session/MidiMerge.h"
 #include "../session/MidiRecovery.h"
 #include "../session/MidiBindingState.h"
+#include "../session/SavedLv2States.h"
 #include "../session/TakeComp.h"
 #include "../session/TrackMove.h"
 #include "DeviceFallbackMessage.h"
@@ -3430,7 +3431,8 @@ void AudioEngine::jumpToLastRecordPoint()
 
 bool AudioEngine::preparePluginStateForSave (PreparedPluginState& prepared,
                                              std::string& error,
-                                             const PreparedPluginState* keepFrom)
+                                             const PreparedPluginState* keepFrom,
+                                             [[maybe_unused]] const std::filesystem::path& lv2StateRoot)
 {
     error.clear();
     PreparedPluginState pending;
@@ -3508,6 +3510,36 @@ bool AudioEngine::preparePluginStateForSave (PreparedPluginState& prepared,
     for (const auto& saved : pending.tracks) listFailure (saved);
     for (const auto& lane : pending.aux)
         for (const auto& saved : lane) listFailure (saved);
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+    const auto checkStateFolder = [&] (const lv2::NativeLv2Slot& slot, const std::string& tag,
+                                       const std::string& location, int owner)
+    {
+        const auto other = savedlv2states::otherSessionHolding (lv2StateRoot, tag);
+        if (other.empty()) return;
+        pending.lv2Kept.push_back (owner);
+        if (keepFrom != nullptr
+            && std::find (keepFrom->lv2Kept.begin(), keepFrom->lv2Kept.end(), owner) != keepFrom->lv2Kept.end())
+            return;
+        failed = true;
+        if (! error.empty()) error += '\n';
+        error += location + " - " + hosting::nativePluginName (slot.getPath(), slot.getPluginId())
+                 + ": a link puts its files in the folder of another session, " + other.u8string()
+                 + ". Save As gives this session a folder of its own";
+    };
+    if (! lv2StateRoot.empty())
+    {
+        for (int track = 0; track < Session::kNumTracks; ++track)
+            if (strips[(size_t) track]->isNativeLv2Loaded())
+                checkStateFolder (strips[(size_t) track]->getNativeLv2Slot(), session.lv2StateTagFor (track),
+                                  "Track " + std::to_string (track + 1), pluginNormalizationTrackOwner (track));
+        for (int lane = 0; lane < Session::kNumAuxLanes; ++lane)
+            for (int slot = 0; slot < AuxLaneParams::kMaxLanePlugins; ++slot)
+                if (auxLaneStrips[(size_t) lane].isNativeLv2Loaded (slot))
+                    checkStateFolder (auxLaneStrips[(size_t) lane].getNativeLv2Slot (slot), lv2AuxStateTag (lane, slot),
+                                      "Aux " + std::to_string (lane + 1) + " slot " + std::to_string (slot + 1),
+                                      pluginNormalizationAuxOwner (lane, slot));
+    }
+#endif
     prepared = std::move (pending);
     return ! failed;
 }
@@ -3547,12 +3579,16 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                                              [[maybe_unused]] const std::filesystem::path& lv2StagingRoot)
 {
     if (error != nullptr) error->clear();
+    std::filesystem::path inPlaceRoot;
+#if DUSKSTUDIO_HAS_NATIVE_LV2
+    if (lv2StagingRoot.empty()) inPlaceRoot = lv2SessionRoot (session);
+#endif
     std::optional<PreparedPluginState> captured;
     if (capturePluginState && prepared == nullptr)
     {
         captured.emplace();
         std::string captureError;
-        if (! preparePluginStateForSave (*captured, captureError))
+        if (! preparePluginStateForSave (*captured, captureError, nullptr, inPlaceRoot))
         {
             if (error != nullptr) *error = std::move (captureError);
             return false;
@@ -3560,8 +3596,12 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
         prepared = &*captured;
     }
 #if DUSKSTUDIO_HAS_NATIVE_LV2
-    const auto lv2CaptureRoot = capturePluginState && lv2StagingRoot.empty()
-                              ? lv2SessionRoot (session) : lv2StagingRoot;
+    const auto lv2CaptureRoot = capturePluginState && lv2StagingRoot.empty() ? inPlaceRoot : lv2StagingRoot;
+    const auto lv2Kept = [&prepared] (int owner)
+    {
+        return prepared != nullptr && std::find (prepared->lv2Kept.begin(), prepared->lv2Kept.end(), owner)
+                                          != prepared->lv2Kept.end();
+    };
 #endif
     // Built-ins and multisample snapshot controls without pausing DSP.
     for (int t = 0; t < Session::kNumTracks; ++t)
@@ -3756,7 +3796,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                 nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, session.lv2StateTagFor (t)));
             // Preserve the carried blob when a plugin can't serialize (no state
             // extension / save failure) - don't wipe it on a save round-trip.
-            if (capturePluginState && ! strip.nativeLv2ReloadFailed())
+            if (capturePluginState && lv2Kept (owner))
+                uncaptured[pluginStateIndex (owner, PluginStateKind::Lv2)] = true;
+            else if (capturePluginState && ! strip.nativeLv2ReloadFailed())
             {
                 nativeSlot.flushPendingWrites();
                 stateTokens[pluginStateIndex (owner, PluginStateKind::Lv2)] = pluginStateTokenOf (nativeSlot);
@@ -3884,7 +3926,9 @@ bool AudioEngine::publishPluginStateForSave (bool capturePluginState,
                     nativeSlot.setStateDirectory (lv2StateDirFor (lv2CaptureRoot, lv2AuxStateTag (a, s)));
                 // See the track block above: preserve the carried blob when the
                 // plugin can't serialize.
-                if (capturePluginState && ! strip.nativeLv2ReloadFailed (s))
+                if (capturePluginState && lv2Kept (owner))
+                    uncaptured[pluginStateIndex (owner, PluginStateKind::Lv2)] = true;
+                else if (capturePluginState && ! strip.nativeLv2ReloadFailed (s))
                 {
                     nativeSlot.flushPendingWrites();
                     stateTokens[pluginStateIndex (owner, PluginStateKind::Lv2)] = pluginStateTokenOf (nativeSlot);

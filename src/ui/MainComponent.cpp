@@ -3949,7 +3949,8 @@ bool MainComponent::writeSessionTo (const juce::File& requestedDir,
         if (transportBar != nullptr) transportBar->notifyRecordStopped();
     }
 
-    if (! engine.preparePluginStateForSave (preparedPluginState, captureError, keepFrom))
+    if (! engine.preparePluginStateForSave (preparedPluginState, captureError, keepFrom,
+                                            dir == oldDir ? oldPath : std::filesystem::path {}))
     {
         saveIncomplete = true;
         setStatusForPath ("Save failed", dir);

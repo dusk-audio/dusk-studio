@@ -881,6 +881,9 @@ public:
         };
         std::array<Slot, Session::kNumTracks> tracks;
         std::array<std::array<Slot, AuxLaneParams::kMaxLanePlugins>, Session::kNumAuxLanes> aux;
+        // Owners whose LV2 plug-in keeps its last saved state, because a link
+        // makes its state folder another session's.
+        std::vector<int> lv2Kept;
     };
     // Message thread only; consume the prepared snapshot before yielding to other edits.
     // Preparation changes no Session fields or native sidecar files. A slot whose
@@ -889,9 +892,11 @@ public:
     // could not capture keep what it fell back on, unread, and do not fail this
     // one. False when a slot failed here; the preparation still comes back, so it
     // can be offered to a later keepFrom. Kept slots stay unsaved in
-    // pluginStateBaseline().
+    // pluginStateBaseline(). lv2StateRoot is the session folder the save will
+    // put LV2 state files in, empty when it stages them for a new one.
     bool preparePluginStateForSave (PreparedPluginState&, std::string& error,
-                                    const PreparedPluginState* keepFrom = nullptr);
+                                    const PreparedPluginState* keepFrom = nullptr,
+                                    const std::filesystem::path& lv2StateRoot = {});
     bool publishPluginStateForSave (bool capturePluginState = false,
                                      const PreparedPluginState* prepared = nullptr,
                                      std::string* error = nullptr,

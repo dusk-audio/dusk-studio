@@ -3090,11 +3090,11 @@ The format for each entry:
 
 ### Save failed
 
-- **When**: `session.json` couldn't be written (disk full, permission denied, folder moved out from under the app), or a sandboxed plugin could not return its current state.
+- **When**: `session.json` couldn't be written (disk full, permission denied, folder moved out from under the app), a sandboxed plugin could not return its current state, or the session's `state/` folder is a link to another session's, where an LV2 plugin would store its files.
 - **Text**: "Dusk Studio could not write the session file: [path]. Common causes: disk full, missing write permission, or the parent folder was moved since the session was opened. The session is unchanged in memory; try Save As to a different location."
 - **Plugin capture text**: "Dusk Studio could not capture plug-in state:" followed by one "[Track n or Aux n slot m] - [plugin]: [reason]" line per failing plugin, then "Save anyway saves the session with the last saved state of each plug-in listed, so any changes made in it since are lost. Cancel saves nothing, and the session's files and saved plug-in state stay as they are."
 - **Buttons**: OK for a file-write failure. **Save anyway** / **Cancel** for a plugin capture failure.
-- **Action**: For a file-write failure, use **Save As…** to land the session somewhere writable. For a plugin capture failure, **Cancel** and resolve the named plugin's failure if you can, then save again. Choose **Save anyway** when you cannot and would rather keep everything else: the listed plugins go back to their last saved state on the next load. If another plugin fails while Save anyway runs, the alert comes back listing it too. Do not quit before saving; your in-memory state is intact.
+- **Action**: For a file-write failure, use **Save As…** to land the session somewhere writable. For a plugin capture failure, **Cancel** and resolve the named plugin's failure if you can, then save again. A session whose `state/` folder links to another session's gets one of its own from **Save As…**. Choose **Save anyway** when you cannot and would rather keep everything else: the listed plugins go back to their last saved state on the next load. If another plugin fails while Save anyway runs, the alert comes back listing it too. Do not quit before saving; your in-memory state is intact.
 
 ### Notepad save failed
 

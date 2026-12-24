@@ -383,7 +383,8 @@ canonical source.
   `audio/freeze/`, `backups/` or `state/` linked to another session's folder,
   Clean out, unfreezing, backup retention and the save-time cleanup of LV2
   files counted that session's files as their own. They leave linked folders
-  alone now, and Clean out says why.
+  alone now, and Clean out says why. A save no longer puts an LV2 plug-in's
+  files into another session's folder either: it names the plug-in and asks.
 - **A bounce finished with notes missing when a soundfont lost a sample.** A
   sample that could no longer be read, on an unplugged drive for one, cut its
   notes short without a word. The render now stops and names the track.

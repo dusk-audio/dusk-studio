@@ -141,3 +141,38 @@ TEST_CASE ("A save leaves the LV2 states behind a linked folder to the session t
     duskstudio::savedlv2states::dropUnnamed (original);
     CHECK_FALSE (stdfs::exists (slot / "kept-1"));
 }
+
+TEST_CASE ("A linked LV2 state folder is another session's only when that session is there", "[session][lv2]")
+{
+    using duskstudio::savedlv2states::otherSessionHolding;
+    const duskstudio::test::TempDirectory temp ("dusk-saved-lv2-states-");
+    const auto original = temp.path() / "original";
+    const auto second = temp.path() / "second";
+    const auto slot = original / "state" / "lv2" / "track01";
+    writeGeneration (slot / "cur", "the latest");
+    writeSession (second / "session.json", "the second session's own");
+    CHECK (otherSessionHolding (second, "track01").empty());
+
+    SECTION ("the state folder is a link")
+    {
+        duskstudio::test::linkFolder (original / "state", second / "state");
+    }
+    SECTION ("the slot is a link to another slot")
+    {
+        stdfs::create_directories (second / "state" / "lv2");
+        duskstudio::test::linkFolder (slot, second / "state" / "lv2" / "track02");
+        CHECK (otherSessionHolding (second, "track02").empty());
+        writeSession (original / "session.json", "the latest");
+        CHECK (stdfs::equivalent (otherSessionHolding (second, "track02"), original));
+        CHECK (otherSessionHolding (second, "track01").empty());
+        return;
+    }
+
+    CHECK (otherSessionHolding (second, "track01").empty());
+    writeSession (original / "session.json.autosave", "the latest");
+    CHECK (stdfs::equivalent (otherSessionHolding (second, "track01"), original));
+
+    CHECK (otherSessionHolding (original, "track01").empty());
+    duskstudio::test::linkFolder (original, temp.path() / "the original by another name");
+    CHECK (otherSessionHolding (temp.path() / "the original by another name", "track01").empty());
+}

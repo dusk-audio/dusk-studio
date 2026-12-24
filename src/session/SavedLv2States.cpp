@@ -85,4 +85,19 @@ void dropUnnamed (const std::filesystem::path& sessionDir)
             return named.count (std::hash<std::string_view> {} (textOf (state))) != 0;
         });
 }
+
+std::filesystem::path otherSessionHolding (const std::filesystem::path& sessionDir, const std::string& slotTag)
+{
+    std::error_code ec;
+    const auto slot = sessionDir / "state" / "lv2" / slotTag;
+    if (dusk::fs::linkedFolderBelow (sessionDir, slot, ec).empty()) return {};
+    const auto slots = std::filesystem::weakly_canonical (slot, ec).parent_path();
+    if (ec || slots.filename() != "lv2" || slots.parent_path().filename() != "state") return {};
+
+    auto owner = slots.parent_path().parent_path();
+    if (std::filesystem::equivalent (owner, sessionDir, ec)) return {};
+    for (const auto* name : { "session.json", "session.json.autosave" })
+        if (std::filesystem::exists (owner / name, ec)) return owner;
+    return {};
+}
 } // namespace duskstudio::savedlv2states
