@@ -699,6 +699,14 @@ step, how far it is, what failed and whether the Mac is free to use. The board
 and takes no mouse or keyboard input, so watch it on the Air or through Screen
 Sharing without clicking. It keeps the result up for an hour.
 
+The board calls the Mac free once no run holds a checkout there and no disk image
+test is going, which is a few seconds after the result. **Lost contact** means that it
+no longer hears from the run, which may still be going. Only `hands-on mac` and
+`--gui-scenarios` unlock the screen and keep it on. A plain `mac` run leaves a locked
+screen locked and says that the board is hidden. After a change to the board, run
+`node tests/mac_status_board.js` (the runner's contract test runs it too where `node`
+is installed) and look at the board on the Air.
+
 The Mac source leg can use a dedicated validation tree in place of the node's
 `src/dusk-studio` and `src/DAF`: a checkout marked with
 `git config dusk.validationWorktree true`, a clean DAF checkout at `DAF_REV`

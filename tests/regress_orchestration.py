@@ -616,6 +616,9 @@ with open(os.environ['REGRESS_TEST_TRACE'],'a') as out:
 if 'REGRESS_TEST_STEAL_CLAIM' in os.environ and pathlib.Path(sys.argv[0]).name == 'cmake':
     for claim in pathlib.Path(os.environ['HOME'], '.cache/dusk-regress').glob('source-claim-*'):
         claim.write_text(os.environ['REGRESS_TEST_STEAL_CLAIM'])
+if pathlib.Path(sys.argv[0]).name == 'cmake' and sys.argv[1:2] == ['--build']:
+    lines = int(os.environ.get('REGRESS_TEST_BUILD_LINES', 0))
+    for line in range(lines): print(f'[{line + 1}/{lines}] Building CXX object')
 if os.environ.get('REGRESS_TEST_HOLD') and pathlib.Path(sys.argv[0]).name == 'cmake':
     import time
     deadline = time.monotonic() + 120
@@ -687,9 +690,9 @@ else:
                        DUSK_REGRESS_MAC_TEST_BUILD_DIR="test build",
                        DUSK_REGRESS_MAC_FREE_COLD_GB="0", DUSK_REGRESS_MAC_FREE_WARM_GB="0")
 
-    def configured_run(overrides):
+    def configured_run(overrides, *arguments):
         trace.write_text("")
-        result = subprocess.run(["/bin/bash", str(runners / "mac.sh")],
+        result = subprocess.run(["/bin/bash", str(runners / "mac.sh"), *arguments],
                                 env=dict(environment, **overrides), capture_output=True,
                                 text=True, timeout=30)
         calls = [json.loads(line) for line in trace.read_text().splitlines()]
@@ -1010,48 +1013,6 @@ claim_unlock() {
     # tests keep the node's TMPDIR.
     assert all(call["tmpdir"] == environment["TMPDIR"] for call in calls), calls
 
-    # The node's status board reads a copy of the run's output. A Ctrl-C reaches
-    # the copy as well, and its connection can drop: neither may take the run's
-    # own output away, or the run ends before its clean-up.
-    board = runners / "mac/status-board.js"
-    board.parent.mkdir()
-    board.write_text("// board\n")
-    for name, contents in {
-        "ioreg": "#!/bin/bash\n",
-        "caffeinate": "#!/bin/bash\n",
-        "osascript": "#!/bin/bash\n",
-        "pkill": "#!/bin/bash\n[[ -z ${REGRESS_TEST_LOSE_FEED:-} ]] || kill -KILL $PPID\n",
-    }.items():
-        (mocks / name).write_text(contents)
-        (mocks / name).chmod(0o755)
-    feed = remote_home / ".cache/dusk-regress/board/feed"
-    result, calls = configured_run({})
-    assert result.returncode == 0 and "regress mac: OK" in result.stdout, (result.stdout, result.stderr)
-    fed = [line.split(" ", 1)[1] for line in feed.read_text().splitlines()]
-    assert fed[0].startswith("commit ") and fed[1].startswith("plan push-head ") and "--- build-app ---" in fed \
-        and fed[-1] == "regress mac: OK", fed
-    result, calls = configured_run({"REGRESS_TEST_LOSE_FEED": "1"})
-    assert result.returncode == 0 and "regress mac: OK" in result.stdout, \
-        ("a run ended with its board", result.returncode, result.stdout, result.stderr)
-    held_build = root / "board-hold"
-    trace.write_text("")
-    process = subprocess.Popen(["/bin/bash", str(runners / "mac.sh")],
-                               env=dict(environment, REGRESS_TEST_HOLD=str(held_build)),
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    try:
-        wait_for(lambda: '"command": "cmake"' in trace.read_text() and "--- build-app ---" in feed.read_text(),
-                 "the board never heard of the build")
-        os.killpg(process.pid, signal.SIGINT)
-        stdout, stderr = process.communicate(timeout=20)
-    finally:
-        held_build.touch()
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-    assert process.returncode == 130 and "--- restoring " in stdout, (process.returncode, stdout, stderr)
-    assert feed.read_text().splitlines()[-1].endswith(" regress mac: stopped"), feed.read_text()
-    assert not run_folders(remote_home), ("an interrupted run left its folder", run_folders(remote_home))
-    shutil.rmtree(board.parent)
     assert any(call["command"] == configured_helper.name and
                call["args"][0] == str(app_build) for call in calls), calls
     assert any(call["command"] == configured_helper.name and
@@ -1068,6 +1029,173 @@ claim_unlock() {
         assert "/src/dusk-studio" not in str(call), call
         assert "/src/DAF" not in str(call), call
         assert call["args"][:1] != ["pull"], call
+
+    # The node's status board reads the run's own feed, board/<run>.feed there. The
+    # copy of the output that the feed is made from gets a Ctrl-C too, and the feed can
+    # break off or stop taking anything: none of that may end the run or hold it up.
+    board_folder = remote_home / ".cache/dusk-regress/board"
+    screen = root / "board-screen"
+    (runners / "mac").mkdir()
+    (runners / "mac/status-board.js").write_text("// board\n")
+    for name, contents in {
+        "ioreg": "#!/bin/bash\n[[ -z ${REGRESS_TEST_LOCKED:-} ]] || echo '\"CGSSessionScreenIsLocked\"=Yes'\n",
+        "osascript": f"#!/bin/bash\necho \"board ${{@: -1}}\" >>'{screen}'\n",
+        "caffeinate": f"#!/bin/bash\necho awake >>'{screen}'\n",
+        "vnc-python": f"#!/bin/bash\n[[ ${{@: -1}} != unlock ]] || echo unlock >>'{screen}'\n",
+        "pkill": "#!/bin/bash\n[[ -z ${REGRESS_TEST_STALL_FEED:-} ]] || "
+                 "{ echo $$ >\"$REGRESS_TEST_STALL_FEED\"; exec sleep 600; }\n",
+    }.items():
+        (mocks / name).write_text(contents)
+        (mocks / name).chmod(0o755)
+    environment["DUSK_REGRESS_VNC_PYTHON"] = str(mocks / "vnc-python")
+
+    def feeds():
+        return sorted(feed.stem for feed in board_folder.glob("*.feed"))
+
+    def fed(run):
+        feed = board_folder / f"{run}.feed"
+        return [line.partition(" ")[2] for line in feed.read_text().splitlines()] if feed.exists() else []
+
+    held_trace = root / "held-trace.jsonl"
+
+    def held_run(hold):
+        held_trace.write_text("")
+        process = subprocess.Popen(["/bin/bash", str(runners / "mac.sh")],
+                                   env=dict(environment, REGRESS_TEST_HOLD=str(hold),
+                                            REGRESS_TEST_TRACE=str(held_trace)),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        return process, f"regress-{'1' * 8}-{process.pid}"
+
+    def building(run):
+        return '"command": "cmake"' in held_trace.read_text() and "--- build-app ---" in fed(run)
+
+    def end_held_run(process, hold):
+        hold.touch()
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        hold.unlink()
+
+    def left_running():
+        commands = []
+        for entry in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                command = entry.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            except OSError:
+                continue
+            if str(root) in command:
+                commands.append(command)
+        return commands
+
+    # Only a run that needs the desktop unlocks it and keeps it awake.
+    result, calls = configured_run({"REGRESS_TEST_LOCKED": "1"})
+    assert result.returncode == 0 and "regress mac: OK" in result.stdout, (result.stdout, result.stderr)
+    run, = feeds()
+    assert fed(run)[0].startswith("commit ") and fed(run)[1].startswith("plan push-head ") \
+        and "--- build-app ---" in fed(run) and fed(run)[-1] == "regress mac: OK", fed(run)
+    assert "its status board stays hidden" in result.stdout, result.stdout
+    assert screen.read_text() == f"board {run}\n", ("a run without windows woke the Mac", screen.read_text())
+    screen.unlink()
+    result, calls = configured_run({"REGRESS_TEST_LOCKED": "1"}, "--hands-on")
+    assert result.returncode == 0 and "regress mac: OK" in result.stdout, (result.stdout, result.stderr)
+    run, = feeds()
+    assert sorted(screen.read_text().splitlines()) == ["awake", f"board {run}", "unlock"], screen.read_text()
+
+    # A node that stops reading while the build prints more than the pipes hold.
+    mac_source = (runners / "mac.sh").read_text()
+    patience = 'attempt < 100; ++attempt)); do\n        kill -0 "$MAC_COPY_PID"'
+    assert mac_source.count(patience) == 1
+    (runners / "mac.sh").write_text(mac_source.replace(patience, patience.replace("100", "10")))
+    stalled = root / "board-stalled"
+    try:
+        result, calls = configured_run({"REGRESS_TEST_STALL_FEED": str(stalled), "REGRESS_TEST_BUILD_LINES": "20000"})
+        assert result.returncode == 0 and "regress mac: OK" in result.stdout, (result.stdout[-2000:], result.stderr)
+        assert "[20000/20000] Building" in result.stdout, "the run's own output was cut short"
+        wait_for(lambda: not left_running(), "a stalled feed outlived its run")
+        assert not lock_is_held("mac"), "a stalled feed kept the mac host lock"
+    finally:
+        os.killpg(os.getpgid(int(stalled.read_text())), signal.SIGKILL)
+        (runners / "mac.sh").write_text(mac_source)
+
+    # Runs beside one that is still building, in its checkout and in another one.
+    other_source = remote_home / "other checkout"
+    shutil.copytree(configured_source, other_source)
+    elsewhere = {"DUSK_REGRESS_MAC_REPO": str(other_source)}
+    hold = root / "board-hold"
+    process, held = held_run(hold)
+    try:
+        wait_for(lambda: building(held), "the board never heard of the build")
+        output = f"pipe:[{os.fstat(process.stdout.fileno()).st_ino}]"
+        feed_groups = set()
+        for entry in Path("/proc").glob("[0-9]*"):
+            try:
+                if os.getsid(int(entry.name)) != process.pid:
+                    continue
+                group, name = os.getpgid(int(entry.name)), (entry / "comm").read_text().strip()
+                open_files = {os.readlink(link) for link in (entry / "fd").iterdir()}
+            except OSError:
+                continue
+            if group != process.pid:
+                feed_groups.add(group)
+                assert output not in open_files, ("the feed holds the run's output", name)
+            if group != process.pid or name == "tee":
+                assert str(locks / "mac.lock") not in open_files, ("the board's side holds the host lock", name)
+        assert len(feed_groups) == 1, ("the feed is not one group of its own", feed_groups)
+
+        screen.write_text("")
+        result, calls = configured_run({})
+        assert result.returncode != 0 and "another source run holds" in result.stderr, (result.stdout, result.stderr)
+        assert screen.read_text() == "" and feeds() == [held], ("a refused run got a board", screen.read_text(), feeds())
+        result, calls = configured_run(elsewhere)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        run, = set(feeds()) - {held}
+        assert screen.read_text() == f"board {run}\n" and fed(run)[-1] == "regress mac: OK", (screen.read_text(), fed(run))
+        assert fed(held)[-1] == "--- build-app ---", ("another run wrote to this one's feed", fed(held))
+
+        os.killpg(feed_groups.pop(), signal.SIGKILL)
+        wait_for(lambda: fed(held)[-1] == "regress mac: lost", "a feed that broke off does not say so")
+        screen.write_text("")
+        result, calls = configured_run(dict(elsewhere, DUSK_REGRESS_MAC_FREE_WARM_GB="999999"))
+        assert result.returncode != 0 and "a warm run needs 999999 GB" in result.stderr, (result.stdout, result.stderr)
+        assert screen.read_text() == "" and set(feeds()) == {held, run}, \
+            ("an attempt that never ran took the screen beside a run that does", screen.read_text(), feeds())
+        hold.touch()
+        stdout, stderr = process.communicate(timeout=20)
+        assert process.returncode == 0 and "regress mac: OK" in stdout, (process.returncode, stdout, stderr)
+    finally:
+        end_held_run(process, hold)
+    shutil.rmtree(other_source)
+
+    # Otherwise the board shows it, also beside what a dead run left.
+    dead = remote_home / ".cache/dusk-regress/regress-dead-1"
+    dead.mkdir()
+    (board_folder / f"{dead.name}.feed").write_text("1 regress mac: lost\n")
+    result, calls = configured_run({"DUSK_REGRESS_MAC_FREE_WARM_GB": "999999"})
+    assert result.returncode != 0 and "a warm run needs 999999 GB" in result.stderr, (result.stdout, result.stderr)
+    run, = set(feeds()) - {dead.name}
+    assert re.match(r"\[FAIL\] mac-preflight +\d+s", fed(run)[2]) and fed(run)[3:] == ["regress mac: FAILED"], fed(run)
+    dead.rmdir()
+
+    process, held = held_run(hold)
+    try:
+        wait_for(lambda: building(held), "the board never heard of the build")
+        os.killpg(process.pid, signal.SIGINT)
+        stdout, stderr = process.communicate(timeout=20)
+    finally:
+        end_held_run(process, hold)
+    assert process.returncode == 130 and "--- restoring " in stdout and "\nregress mac: stopped\n" in stdout, \
+        (process.returncode, stdout, stderr)
+    assert fed(held)[-1] == "regress mac: stopped", fed(held)
+    assert not run_folders(remote_home), ("an interrupted run left its folder", run_folders(remote_home))
+    wait_for(lambda: not left_running(), "an interrupted run left part of its board's side running")
+    assert not list(runner_tmp.glob("dusk-mac-run.*")), list(runner_tmp.glob("dusk-mac-run.*"))
+    shutil.rmtree(runners / "mac")
+
+    # What the board makes of those files. Its script is the Mac's own JavaScript.
+    if shutil.which("node"):
+        result = subprocess.run(["node", str(repo / "tests/mac_status_board.js")], env=child_environment,
+                                capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, (result.stdout, result.stderr)
 
     result, calls = configured_run({
         "DUSK_REGRESS_MAC_REPO": configured_source.name,
@@ -2086,4 +2214,5 @@ print("regression runner: interrupt cleanup, runtime dirs under a long TMPDIR, t
       "capture leg, timing cache, Mac paths, "
       "missing app, Windows source leg, added submodule checkouts, the host locks, the host clean pass "
       "idle wake-up budgets, the perf ratchet, the console budget, and an Xvfb that ends with its shell"
-      + ("" if shutil.which("pwsh") else "; no pwsh here, so the guest scripts were not parsed"))
+      + ("" if shutil.which("pwsh") else "; no pwsh here, so the guest scripts were not parsed")
+      + ("" if shutil.which("node") else "; no node here, so the text of the Mac's status board was not checked"))

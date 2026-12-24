@@ -330,7 +330,8 @@ REMOTE
 # unacknowledged: whatever it started may still be writing to it.
 MAC_TORN_DOWN=0
 # mac_teardown [release]: with release, the run's claim on the checkout goes
-# too, which only the exit does: a restore retried there still needs it.
+# too, which only the exit does: a restore retried there still needs it. The
+# status board calls the Air free once no claim is left.
 mac_teardown() {
     local release="${1:-0}" command
     ((!MAC_TORN_DOWN || release)) || return 0
@@ -367,19 +368,26 @@ claim_unlock
 restore_pending() {
     [[ -n "$MAC_PREV_BRANCH" ]] && ((!MAC_RESTORED)) && [[ ! -f "$MAC_CLAIM_LOST" ]]
 }
-# The copy ends with the last process that writes to it, which a helper that hangs
-# would put off for good.
+# The copy of the output and the feed that follows it end by themselves once the
+# output is over. A helper that hangs with the output open, or a node that stopped
+# reading, would put that off for good.
 mac_board_end() {
     [[ -n "$MAC_BOARD_PID" ]] || return 0
-    exec >&3
+    exec >&3 3>&-
     local attempt
     for ((attempt = 0; attempt < 100; ++attempt)); do
-        kill -0 "$MAC_BOARD_PID" 2>/dev/null || return 0
+        kill -0 "$MAC_COPY_PID" 2>/dev/null || kill -0 -- "-$MAC_BOARD_PID" 2>/dev/null || return 0
         sleep 0.1
     done
-    kill -KILL "$MAC_BOARD_PID" 2>/dev/null || true
+    kill -KILL -- "$MAC_COPY_PID" "-$MAC_BOARD_PID" 2>/dev/null || true
+}
+MAC_SUMMARISED=0
+mac_summary() {
+    MAC_SUMMARISED=1
+    regress_summary "regress mac"
 }
 mac_cleanup() {
+    ((MAC_SUMMARISED)) || printf '\nregress mac: stopped\n'
     if restore_pending; then
         restore_branch || true
         MAC_TORN_DOWN=0
@@ -389,10 +397,12 @@ mac_cleanup() {
     else
         mac_teardown 1 || true
     fi
-    rm -f "$MAC_RUN_STATE" "$MAC_RUN_BLOCKED" "$MAC_CLAIM_LOST"
     mac_board_end
+    rm -f "$MAC_RUN_STATE" "$MAC_RUN_BLOCKED" "$MAC_CLAIM_LOST" "$MAC_BOARD_LOG"
 }
+MAC_COPY_PID=""
 MAC_BOARD_PID=""
+MAC_BOARD_LOG="${MAC_RUN_STATE}.log"
 trap mac_cleanup EXIT
 
 # Two source runs in one checkout move it under each other, so a run claims the
@@ -674,7 +684,8 @@ BIN="$REGRESS_BUILD/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/D
 [[ -x "$BIN" ]] || { echo "error: scenario binary missing: $BIN" >&2; exit 1; }
 SANDBOX_DIR="$(mktemp -d -t duskstudio-scenarios-env)"
 RC_FILE="$(mktemp -t duskstudio-scenarios-rc)"
-LOG_FILE="$(mktemp -t duskstudio-scenarios-log)"
+# In the run's folder, where the status board looks for it.
+LOG_FILE="$REGRESS_RUN/scenarios.log"
 PID_FILE="$(mktemp -t duskstudio-scenarios-pid)"
 CHILD=""
 cleanup() {
@@ -757,30 +768,49 @@ mac_unlock_screen() {
     ! mac_screen_locked
 }
 
-# The node's own screen shows the run, through mac/status-board.js: this script's
-# output goes to its feed as well, cut down to the lines the board reads. The
-# copy outlives a Ctrl-C (tee -i: bash does not pass on an ignored INT here) and
-# a lost feed (tee -p), or the clean-up would end at its first line. The feed says
-# so when a run ends without a result.
+# The node's own screen shows the run, through mac/status-board.js. The board reads
+# the run's own feed there, board/<token>.feed: the lines of this script's output
+# that say how far it is, each behind the second it came at. A feed that breaks off
+# before the runner has said how the run ended says so in its last line. An attempt
+# that ended in its preflight leaves the screen to a run that still holds its
+# checkout, and only a run that needs the desktop keeps the screen from locking.
 mac_board_feed() {
+    local command
+    ssh "${SSH_OPTS[@]}" "$MAC_HOST" 'mkdir -p ~/.cache/dusk-regress/board && cat >~/.cache/dusk-regress/board/status-board.js' \
+        <"${REPO_ROOT}/scripts/regress/mac/status-board.js" || return 0
+    printf -v command 'exec bash -c %q dusk-board %q %q %q' '
+cd ~/.cache/dusk-regress/board || exit
+[[ "$2" == 0 ]] || ! grep -qvx "$1" ../source-claim-* || exit 0
+for old in *.feed; do [[ -d "../${old%.feed}" ]] || rm -f "$old"; done
+pkill -f "^osascript .*status-board.js "
+: >"$1.feed"
+nohup osascript -l JavaScript status-board.js "${PWD%/board}" "$1" >board.log 2>&1 &
+if [[ "$3" == 1 ]]; then caffeinate -d -i -u -s -w $$ & fi
+cat >>"$1.feed"
+grep -q " regress mac: " "$1.feed" || echo "$(date +%s) regress mac: lost" >>"$1.feed"
+' "$MAC_RUN_TOKEN" "$preflight_rc" "$((HANDS_ON || GUI))"
     {
         printf '%s commit %s\n%s plan %s\n' "$EPOCHSECONDS" "$HEAD_SHORT" "$EPOCHSECONDS" "$1"
-        grep --line-buffered -E '^--- [a-z-]+ ---$|^\[(PASS|FAIL|SKIP|WARN)\] [a-z-]+ +[0-9]+s|^\[[0-9]+/[0-9]+\]|^ *[0-9]+/[0-9]+ Test |^regress mac: ' \
+        tail -n +1 -s 0.2 -f --pid="$MAC_COPY_PID" "$MAC_BOARD_LOG" \
+            | grep --line-buffered -E '^--- [a-z-]+ ---$|^\[(PASS|FAIL|SKIP|WARN)\] [a-z-]+ +[0-9]+s|^\[[0-9]+/[0-9]+\]|^ *[0-9]+/[0-9]+ Test |^regress mac: ' \
             | while IFS= read -r line; do printf '%s %s\n' "$EPOCHSECONDS" "${line:0:80}"; done
-    } | ssh "${SSH_OPTS[@]}" "$MAC_HOST" 'cd ~/.cache/dusk-regress/board && : >feed || exit
-        pkill -f "status-board.js .*/board/feed"
-        nohup osascript -l JavaScript status-board.js "$PWD/feed" >board.log 2>&1 &
-        caffeinate -d -i -u -s -w $$ &
-        cat >>feed
-        grep -q " regress mac: " feed || echo "$(date +%s) regress mac: stopped" >>feed' >/dev/null 2>&1
+    } | ssh "${SSH_OPTS[@]}" "$MAC_HOST" "$command"
 }
+# The run never waits for the board: the copy of its output only writes a file here,
+# and the feed follows that file at the node's pace, in a process group of its own so
+# that all of it can be stopped. Neither holds the host lock, and the feed does not
+# hold the run's own output. The copy outlives a Ctrl-C (tee -i: bash does not pass on
+# an ignored INT here), or the clean-up would end at its first line.
 mac_board_start() {
-    ssh "${SSH_OPTS[@]}" "$MAC_HOST" 'mkdir -p ~/.cache/dusk-regress/board && cat >~/.cache/dusk-regress/board/status-board.js' \
-        <"${REPO_ROOT}/scripts/regress/mac/status-board.js" 2>/dev/null || return 0
-    mac_unlock_screen || regress_note "the Mac's screen is locked, so its status board stays hidden"
+    : >"$MAC_BOARD_LOG"
     exec 3>&1
-    exec > >(trap '' INT TERM HUP; exec tee -ip >(mac_board_feed "$1") >&3)
+    exec > >(trap '' INT TERM HUP; regress_host_unlock; exec tee -ip "$MAC_BOARD_LOG" >&3 3>&-)
+    MAC_COPY_PID=$!
+    set -m
+    (regress_host_unlock; mac_board_feed "$1") </dev/null >/dev/null 2>&1 3>&- &
     MAC_BOARD_PID=$!
+    set +m
+    disown "$MAC_BOARD_PID" 2>/dev/null || true
 }
 
 # One app instance after another: a case needs the keyboard, and the desktop has one.
@@ -834,6 +864,16 @@ preflight_start=$SECONDS
 preflight_out=""
 preflight_rc=0
 preflight_out="$(leg_preflight)" || preflight_rc=$?
+# Not for a run that was refused the checkout: the board belongs to the run that has it.
+if grep -q '^claimed ' <<<"$preflight_out"; then
+    if ((HANDS_ON)); then
+        mac_board_start "push-head build-app real-input mac-restore"
+    elif ((GUI)); then
+        mac_board_start "push-head build-app build-tests ctest selftest scenarios ipc-selftest scenarios-gui mac-restore"
+    else
+        mac_board_start "push-head build-app build-tests ctest selftest scenarios mac-restore"
+    fi
+fi
 printf '%s\n' "$preflight_out"
 if ((preflight_rc == 0)); then
     MAC_CLAIMED=1
@@ -848,17 +888,13 @@ if ((preflight_rc == 0)); then
 else
     regress_record "mac-preflight" "FAIL" "$((SECONDS - preflight_start))" \
         "exit ${preflight_rc}"
-    regress_summary "regress mac" || true
+    mac_summary || true
     exit 1
 fi
 
-if ((HANDS_ON)); then
-    mac_board_start "push-head build-app real-input mac-restore"
-elif ((GUI)); then
-    mac_board_start "push-head build-app build-tests ctest selftest scenarios ipc-selftest scenarios-gui mac-restore"
-else
-    mac_board_start "push-head build-app build-tests ctest selftest scenarios mac-restore"
-fi
+# A board is no reason to unlock the screen; a run that needs the desktop is.
+if ((HANDS_ON || GUI)); then mac_unlock_screen; else ! mac_screen_locked; fi \
+    || regress_note "the Mac's screen is locked, so its status board stays hidden"
 
 regress_leg "push-head" leg_push
 regress_leg "mac-checkout" leg_checkout
@@ -927,4 +963,4 @@ mac_footprint_leg() {
 }
 mac_footprint_leg
 
-regress_summary "regress mac"
+mac_summary
