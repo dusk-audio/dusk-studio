@@ -1156,6 +1156,15 @@ bool MasteringView::clickExportForScenario (const std::string& label)
    #endif
 }
 
+void MasteringView::dropExportForScenario()
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    if (! exportPanel) return;
+    exportPanel.reset();
+    wakePage();
+   #endif
+}
+
 void MasteringView::beginExport (const std::filesystem::path& target, int preset)
 {
    #if DUSKSTUDIO_HAS_NATIVE_UI

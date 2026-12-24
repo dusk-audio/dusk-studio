@@ -3752,6 +3752,18 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         }
         else if (const auto dialog = owner.consoleView != nullptr ? owner.consoleView->dialogForScenario() : std::nullopt)
             owner.consoleView->closeEditor (*dialog);
+        else
+            dropMasterExport();
+    }
+
+    void dropMasterExport()
+    {
+        if (owner.masteringView == nullptr || ! owner.masteringView->exporting()) return;
+        const bool cutShort = renderRunning();
+        owner.masteringView->dropExportForScenario();
+        if (! cutShort) return;
+        owner.engine.setRenderOversamplingOverride (0);
+        owner.engine.reattachAudioCallback();
     }
 
     void raiseAlert (const std::string& title, const std::string& message) override { alerts::info (title, message); }
@@ -5001,6 +5013,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (startupDialogOpen())  lines.push_back ("startup dialog open");
         if (virtualKeyboardOpen()) lines.push_back ("virtual keyboard open");
         if (tunerOpen())          lines.push_back ("tuner open");
+        if (owner.masteringView != nullptr && owner.masteringView->exporting()) lines.push_back ("master export dialog open");
         if (masterTapeEditorOpen()) lines.push_back ("master tape editor open");
         for (int t = 0; t < Session::kNumTracks; ++t)
             if (compEditorOpen (StripKind::Channel, t)) lines.push_back ("track " + std::to_string (t + 1) + " compressor editor open");
@@ -5053,6 +5066,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
 
         for (int guard = 0; guard < 32 && ! EmbeddedModal::activeModalStack().empty(); ++guard)
             closeTopModal();
+        dropMasterExport();
         abandonPendingFlows();
         panelFramesOnDemand (false, true);
 
