@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/audiofile/FileWriter.h"
 #include "engine/multisample/NativeMultisampleSlot.h"
 
 #include <algorithm>
@@ -86,4 +87,76 @@ TEST_CASE ("A soundfont committed into a fresh multisample slot plays its first 
     REQUIRE (slot.commit (primed, blockSize));
     REQUIRE (slot.isLoaded());
     CHECK (peakAfterNoteOn (slot, blockSize) > 1.0e-3f);
+}
+
+// An offline render asks for blocks faster than the disk delivers samples.
+// sfizz keeps the start of each sample in memory and reads the rest while it
+// plays, and a voice that gets past the start too early ends there. Every note
+// below plays a sample for the first time, four octaves up, which takes it past
+// the loaded start within its first block.
+TEST_CASE ("An offline render plays a soundfont's samples to their end", "[multisample][slot]")
+{
+    const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
+    REQUIRE_FALSE (cleanup.path.empty());
+
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 1024;
+    constexpr int firstKey = 48;
+    constexpr int numNotes = 8;
+    constexpr int blocksPerNote = 24;
+    constexpr int speed = 16;
+
+    // A constant level, so the end of a note is as loud as its start.
+    const std::vector<float> samples ((std::size_t) (blockSize * blocksPerNote * speed), 0.1f);
+    std::string instrument = "<global> loop_mode=one_shot transpose=48\n";
+    for (int note = 0; note < numNotes; ++note)
+    {
+        const auto name = std::to_string (note) + ".wav";
+        dusk::audio::WriteSpec spec;
+        spec.sampleRate = sampleRate;
+        spec.numChannels = 1;
+        spec.bitsPerSample = 16;
+        auto writer = dusk::audio::FileWriter::create (cleanup.path / name, spec);
+        REQUIRE (writer);
+        REQUIRE (writer->writeInterleaved (samples.data(), (std::int64_t) samples.size()));
+        instrument += "<region> key=" + std::to_string (firstKey + note) + " sample=" + name + "\n";
+    }
+    const auto soundfont = cleanup.path / "tails.sfz";
+    {
+        std::ofstream file (soundfont);
+        file << instrument;
+        REQUIRE (file.good());
+    }
+
+    std::string error;
+    auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+    INFO (error);
+    REQUIRE (primed);
+    REQUIRE (primed.instance->getNumRegions() == numNotes);
+    duskstudio::NativeMultisampleSlot slot;
+    REQUIRE (slot.commit (primed, blockSize));
+    slot.setOfflineRender (true, nullptr);
+
+    std::vector<float> left ((std::size_t) blockSize), right ((std::size_t) blockSize);
+    int cutShort = 0;
+    for (int note = 0; note < numNotes; ++note)
+    {
+        dusk::MidiBuffer noteOn;
+        noteOn.reserveBytes (64);
+        const std::uint8_t down[] { 0x90, (std::uint8_t) (firstKey + note), 127 };
+        REQUIRE (noteOn.addEvent (down, 3, 0));
+        float early = 0.0f, late = 0.0f;
+        for (int block = 0; block < blocksPerNote + 4; ++block)
+        {
+            std::fill (left.begin(), left.end(), 0.0f);
+            std::fill (right.begin(), right.end(), 0.0f);
+            slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize,
+                                block == 0 ? &noteOn : nullptr);
+            if (block == 0) early = left[(std::size_t) blockSize / 4];
+            if (block == blocksPerNote - 2) late = left.back();
+        }
+        REQUIRE (early > 0.01f);
+        if (std::abs (late - early) > 0.01f * early) ++cutShort;
+    }
+    CHECK (cutShort == 0);
 }

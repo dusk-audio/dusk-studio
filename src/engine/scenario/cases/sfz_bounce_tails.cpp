@@ -1,0 +1,186 @@
+#include "../Scenario.h"
+#include "../ScenarioContext.h"
+#include "../../AudioEngine.h"
+#include "../../BounceEngine.h"
+#include "../../audiofile/FileReader.h"
+#include "../../audiofile/FileWriter.h"
+#include "../../../dsp/ChannelStrip.h"
+#include "../../../foundation/Fs.h"
+#include "../../../session/Session.h"
+
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace duskstudio::scenario
+{
+namespace
+{
+constexpr double kRate = ScenarioContext::kSampleRate;
+constexpr int kTrack = 20;
+constexpr int kNotes = 8;
+constexpr int kFirstKey = 48;
+// The instrument plays its samples four octaves up, which takes a voice past
+// the part sfizz keeps in memory within its first block.
+constexpr int kSpeed = 16;
+constexpr std::int64_t kNoteFrames = 24000;
+constexpr std::int64_t kSpacing = 2 * kNoteFrames;
+
+bool writeSample (const std::filesystem::path& path)
+{
+    std::vector<float> samples ((std::size_t) (kNoteFrames * kSpeed));
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        samples[i] = 0.25f * (float) std::sin (2.0 * 3.141592653589793 * (440.0 / kSpeed) * (double) i / kRate);
+    dusk::audio::WriteSpec spec;
+    spec.sampleRate = kRate;
+    spec.numChannels = 1;
+    spec.bitsPerSample = 16;
+    auto writer = dusk::audio::FileWriter::create (path, spec);
+    return writer != nullptr && writer->writeInterleaved (samples.data(), (std::int64_t) samples.size());
+}
+
+double rms (const std::vector<float>& samples, std::int64_t from, std::int64_t to)
+{
+    to = std::min (to, (std::int64_t) samples.size());
+    if (to <= from) return 0.0;
+    double sum = 0.0;
+    for (auto i = from; i < to; ++i) sum += (double) samples[(std::size_t) i] * samples[(std::size_t) i];
+    return std::sqrt (sum / (double) (to - from));
+}
+
+struct Run
+{
+    bool loaded = false, loadSucceeded = false;
+    std::unique_ptr<BounceEngine> bounce;
+    std::atomic<bool> finished { false };
+    bool ok = false;
+    std::string error;
+};
+
+void checkBounce (ScenarioContext& ctx, const std::filesystem::path& path)
+{
+    auto reader = dusk::audio::FileReader::open (path);
+    if (! ctx.expect (reader != nullptr, "the bounce wrote no readable file")) return;
+    const auto frames = reader->info().numFrames;
+    std::vector<float> left ((std::size_t) frames, 0.0f), right ((std::size_t) frames, 0.0f);
+    float* dest[] = { left.data(), right.data() };
+    reader->read (dest, std::min (2, reader->info().numChannels), 0, frames);
+
+    // Two windows of 100 ms, clear of the note's start and end.
+    constexpr std::int64_t kWindow = 4800, kMargin = 2400;
+    int cutShort = 0;
+    for (int note = 0; note < kNotes; ++note)
+    {
+        const auto start = note * kSpacing;
+        const auto early = rms (left, start + kMargin, start + kMargin + kWindow);
+        const auto late = rms (left, start + kNoteFrames - kMargin - kWindow, start + kNoteFrames - kMargin);
+        ctx.note ("note " + std::to_string (note + 1) + ": level " + std::to_string (early)
+                  + " near its start, " + std::to_string (late) + " near its end");
+        if (early < 1.0e-3 || std::abs (late - early) > 0.05 * early) ++cutShort;
+    }
+    ctx.expect (cutShort == 0, std::to_string (cutShort) + " of " + std::to_string (kNotes)
+                               + " samples did not sound to their end in the bounce");
+}
+
+// An offline bounce outruns the disk. The sampler has to be told, or every
+// sample that was not played before loses its tail in the file.
+std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
+{
+    auto& engine = ctx.engine();
+    auto& session = ctx.session();
+    auto& track = session.track (kTrack);
+    if (engine.getChannelStrip (kTrack).getNativeMultisampleSlot().getInstance() != nullptr)
+        return ScenarioResult::skip ("requires an empty soundfont slot");
+
+    std::string instrument = "<global> loop_mode=one_shot transpose=48\n";
+    for (int note = 0; note < kNotes; ++note)
+    {
+        const auto name = std::to_string (note) + ".wav";
+        if (! ctx.expect (writeSample (ctx.tempDir() / name), "could not write a sample"))
+            return ctx.verdict();
+        instrument += "<region> key=" + std::to_string (kFirstKey + note) + " sample=" + name + "\n";
+    }
+    const auto soundfont = ctx.tempDir() / "tails.sfz";
+    if (! ctx.expect (dusk::fs::writeStringToFile (soundfont, instrument), "could not create the instrument"))
+        return ctx.verdict();
+
+    ctx.keep (track.mode);
+    ctx.cleanup ([&engine, &track]
+    {
+        track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>>());
+        engine.cancelNativeMultisampleLoad (kTrack);
+        engine.suspendProcessing();
+        engine.getChannelStrip (kTrack).unloadNativeMultisample();
+        engine.resumeProcessing();
+    });
+
+    track.mode.store ((int) Track::Mode::Midi);
+    const float bpm = session.tempoBpm.load (std::memory_order_relaxed);
+    MidiRegion region;
+    region.lengthInSamples = kNotes * kSpacing;
+    region.lengthInTicks = samplesToTicks (region.lengthInSamples, kRate, bpm);
+    for (int note = 0; note < kNotes; ++note)
+        region.notes.push_back ({ 1, kFirstKey + note, 127,
+                                  samplesToTicks (note * kSpacing, kRate, bpm),
+                                  samplesToTicks (kNoteFrames, kRate, bpm) });
+    track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (1, region));
+
+    const auto run = std::make_shared<Run>();
+    if (! ctx.expect (engine.requestNativeMultisampleLoad (kTrack, soundfont, {},
+                          [run] (bool success, std::string error)
+                          { run->loaded = true; run->loadSucceeded = success; run->error = std::move (error); },
+                          -1, false),
+                      "the soundfont load was refused"))
+        return ctx.verdict();
+
+    ctx.waitUntil ([&engine, run]
+    {
+        engine.serviceMultisampleLoads();
+        return run->loaded && ! engine.hasPendingMultisampleLoads();
+    }, 10000, [&ctx, run]
+    {
+        if (! ctx.expect (run->loadSucceeded, "the soundfont did not load: " + run->error))
+        { ctx.complete (ctx.verdict()); return; }
+
+        const auto out = ctx.sessionDir() / "tails.wav";
+        run->bounce = std::make_unique<BounceEngine> (ctx.engine(), ctx.session());
+        ctx.cleanup ([run] { run->bounce.reset(); });
+        run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
+        {
+            raw->ok = ok;
+            raw->error = std::move (error);
+            raw->finished.store (true, std::memory_order_release);
+        };
+        if (! ctx.expect (run->bounce->start (out, kRate, 1024, 0.2,
+                                              BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav),
+                          "the bounce refused to start: " + run->bounce->getLastError()))
+        { ctx.complete (ctx.verdict()); return; }
+
+        ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire)
+                                      && ! run->bounce->isRendering(); },
+                       90000,
+                       [&ctx, run, out]
+                       {
+                           if (ctx.expect (run->ok, "the bounce failed: " + run->error))
+                               checkBounce (ctx, out);
+                           ctx.complete (ctx.verdict());
+                       },
+                       "the bounce never finished");
+    }, "the soundfont load did not finish");
+    return std::nullopt;
+}
+
+const ScenarioRegistrar registrar { Scenario {
+    "sfz.bounce_plays_whole_samples", { "sfz", "bounce", "midi" }, Needs::Engine, {},
+    bouncePlaysWholeSamples, 120000 } };
+} // namespace
+} // namespace duskstudio::scenario
+#endif
