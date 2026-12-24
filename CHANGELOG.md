@@ -386,8 +386,9 @@ canonical source.
   alone now, and Clean out says why. A save no longer puts an LV2 plug-in's
   files into another session's folder either: it names the plug-in and asks.
 - **A bounce finished with notes missing when a soundfont lost a sample.** A
-  sample that could no longer be read, on an unplugged drive for one, cut its
-  notes short without a word. The render now stops and names the track.
+  sample that could no longer be read, on an unplugged drive for one, or whose
+  file had become shorter, cut its notes short without a word. The render now
+  stops and names the track.
 - **Clearing a soundfont could freeze the window.** With a sample still being
   read from a drive that had stopped answering, Clear and unload waited for
   it. They no longer do.
