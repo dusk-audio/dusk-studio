@@ -589,6 +589,19 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             clickOnceDrawn = control;
         }
 
+        // Pointer input a new panel would lose (see takesPointerForScenario) waits for
+        // its second frame, in the order it was sent.
+        void sendOnceTakenForScenario (std::function<void()> send)
+        {
+            if (framesShown >= 2)
+            {
+                send();
+                return;
+            }
+            noteScenarioInput();
+            waitingPointer.push_back (std::move (send));
+        }
+
         // Both clicks are queued at once: the view takes one button event a frame and
         // the clock is held while any wait, so the two presses land two short frames
         // apart however long a frame takes to draw and whenever the runner's timers fire.
@@ -818,6 +831,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 --panelsWithUnseenScenarioInput;
             quietFrames = kSettledFrames;
             clickOnceDrawn.reset();
+            waitingPointer.clear();
         }
 
         void focusForScenario (bool focused)
@@ -1065,6 +1079,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                                   owner.logTag.c_str(), clickOnceDrawn->c_str());
                 clickOnceDrawn.reset();
             }
+            if (framesShown > 0)
+                for (const auto& send : std::exchange (waitingPointer, {}))
+                    send();
             advanceScenarioDrag();
             if (quietFrames < kSettledFrames)
             {
@@ -1278,6 +1295,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         bool scenarioPointerHeld = false;
         std::optional<ImVec2> releasePending;
         std::optional<std::string> clickOnceDrawn;
+        std::vector<std::function<void()>> waitingPointer;
         std::optional<ScenarioDrag> scenarioDrag;
         int quietFrames = kSettledFrames;
         bool holdNextFrame = false;
@@ -1991,7 +2009,8 @@ bool DuskPanelWindow::clickControlForScenario (const std::string& control)
     if (! isOpen() || impl->view == nullptr || impl->panelWidget == nullptr
         || ! impl->view->controlPointForScenario (control, point)) return false;
     if (auto* window = impl->host.window()) window->focus();
-    impl->panelWidget->clickForScenario (point);
+    impl->panelWidget->sendOnceTakenForScenario ([widget = impl->panelWidget, point]
+    { widget->clickForScenario (point); });
     return true;
 }
 bool DuskPanelWindow::clickControlOnceDrawnForScenario (const std::string& control)
@@ -2023,7 +2042,8 @@ bool DuskPanelWindow::doubleClickControlForScenario (const std::string& control)
     if (! isOpen() || impl->view == nullptr || impl->panelWidget == nullptr
         || ! impl->view->controlPointForScenario (control, point)) return false;
     if (auto* window = impl->host.window()) window->focus();
-    impl->panelWidget->doubleClickForScenario (point);
+    impl->panelWidget->sendOnceTakenForScenario ([widget = impl->panelWidget, point]
+    { widget->doubleClickForScenario (point); });
     return true;
 }
 bool DuskPanelWindow::dragControlForScenario (const std::string& control, int pixelsUp)
@@ -2073,7 +2093,8 @@ bool DuskPanelWindow::pointerControlForScenario (const std::string& control, flo
     ImVec2 point;
     if (! isOpen() || impl->view == nullptr || impl->panelWidget == nullptr
         || ! impl->view->controlPointForScenario (control, point, position)) return false;
-    impl->panelWidget->pointerForScenario (point, pressed, modifiers);
+    impl->panelWidget->sendOnceTakenForScenario ([widget = impl->panelWidget, point, pressed, modifiers]
+    { widget->pointerForScenario (point, pressed, modifiers); });
     return true;
 }
 bool DuskPanelWindow::keyboardFocusForScenario (bool focused)

@@ -153,7 +153,7 @@ void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
         (*poll)();
     };
 
-    ctx.later (steps->empty() ? 0 : steps->front().delayMs, [runFrom] { (*runFrom) (0); });
+    afterWait (ctx, steps->empty() ? 0 : steps->front().delayMs, [runFrom] { (*runFrom) (0); });
 }
 
 std::optional<std::string> activePanelInputText (const std::string& panel)

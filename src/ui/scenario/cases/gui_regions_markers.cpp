@@ -303,11 +303,11 @@ std::optional<ScenarioResult> runMiniTimelineMarkers (GuiHost& host, ScenarioCon
     { host.raiseAlert ("Marker navigation", "Return to the mini timeline after closing this message."); } });
     steps->push_back ({ 200, [&host, &ctx]
     {
-        ctx.expect (host.modalHasKeyboardFocus(), "closing the mini timeline took focus from the modal");
         ctx.expect (host.modalBodyOnTop(), "closing the mini timeline covered the modal");
         ctx.expect (! host.clickMiniMarker (0), "mini timeline accepts native input behind the alert");
         ctx.expect (host.pressPeerKey ("escape"), "the covering alert did not accept Escape");
-    } });
+    }, [&host] { return host.modalHasKeyboardFocus(); },
+       "closing the mini timeline took focus from the modal", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickMiniMarker (1), "reopened marker did not accept a click after the alert"); },
     markerReady, "mini timeline did not repaint its markers after the alert" });

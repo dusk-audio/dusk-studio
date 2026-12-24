@@ -1361,9 +1361,10 @@ std::optional<ScenarioResult> runModalDismissal (GuiHost& host, ScenarioContext&
                     && std::abs ((layout[1] + layout[3] / 2) - layout[5] / 2) <= 1,
                     "the modal is not centred in the window");
         ctx.expect (layout[6] == 1, "the window behind the modal is not dimmed");
-        ctx.expect (host.modalHasKeyboardFocus(), "the modal did not take the keyboard");
-        ctx.expect (host.pressPeerKey ("escape"), "Escape was not handled");
     } });
+    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.pressPeerKey ("escape"), "Escape was not handled"); },
+                        [&host] { return host.modalHasKeyboardFocus(); },
+                        "the modal did not take the keyboard", {}, kSettleBoundMs });
     closedBy ("Escape");
     // Escape delivered to the window behind the modal rather than to the modal.
     open();

@@ -3444,9 +3444,9 @@ std::optional<ScenarioResult> runAuxSendKnobs (GuiHost& host, ScenarioContext& c
                         label + " stored " + std::to_string (strip.auxSendDb[0].load()));
             ctx.expect (host.accessibleControl (title (0), spoken, help) && spoken == turn.spoken,
                         label + ": the knob reads '" + spoken + "', not '" + turn.spoken + "'");
-            ctx.expect (host.stripSendLabel (kStripIndex, 0) == turn.shown,
-                        label + ": the strip shows '" + host.stripSendLabel (kStripIndex, 0) + "', not '" + turn.shown + "'");
-        } });
+        }, [&host, turn] { return host.stripSendLabel (kStripIndex, 0) == turn.shown; },
+                            std::string ("aux 1 set to ") + turn.input + ": the strip never showed '" + turn.shown + "'",
+                            {}, kSettleBoundMs });
     }
     for (const bool pre : { true, false })
     {
@@ -3461,6 +3461,7 @@ std::optional<ScenarioResult> runAuxSendKnobs (GuiHost& host, ScenarioContext& c
             ctx.expect (host.clickContextMenuItem (item), "the right-click menu did not take " + item);
         }, [&host, item] { return contextMenuItemReady (host, item); }, "the right-click menu has no " + item,
             {}, kSettleBoundMs });
+        const std::string shown = pre ? "-12 PRE" : "-12";
         steps->push_back ({ 300, [&host, &ctx, &strip, pre, item]
         {
             ctx.expect (host.modalStackEmpty(), item + " left '" + host.modalText() + "' up");
@@ -3468,10 +3469,8 @@ std::optional<ScenarioResult> runAuxSendKnobs (GuiHost& host, ScenarioContext& c
             for (int send = 1; send < kSends; ++send)
                 ctx.expect (! strip.auxSendPreFader[(std::size_t) send].load(), item + " flipped another send");
             ctx.expect (std::abs (strip.auxSendDb[0].load() + 12.0f) < 0.01f, item + " changed the level");
-            const std::string shown = pre ? "-12 PRE" : "-12";
-            ctx.expect (host.stripSendLabel (kStripIndex, 0) == shown,
-                        item + ": the strip shows '" + host.stripSendLabel (kStripIndex, 0) + "', not '" + shown + "'");
-        } });
+        }, [&host, shown] { return host.stripSendLabel (kStripIndex, 0) == shown; },
+                            item + ": the strip never showed '" + shown + "'", {}, kSettleBoundMs });
     }
 
     const std::array<const char*, kSends> levels { "-3", "-6", "-9", "-12" };
@@ -3503,10 +3502,10 @@ std::optional<ScenarioResult> runAuxSendKnobs (GuiHost& host, ScenarioContext& c
             levelsKept (how);
         } });
     }
+    static constexpr std::array<const char*, kSends> kShown { "-3.0", "-6.0", "-9.0", "-12" };
     steps->push_back ({ 100, [&host] { host.setStripCompact (kStripIndex, false); } });
     steps->push_back ({ 300, [&host, &ctx, title]
     {
-        const std::array<const char*, kSends> shown { "-3.0", "-6.0", "-9.0", "-12" };
         for (int send = 0; send < kSends; ++send)
         {
             std::string spoken, help;
@@ -3514,10 +3513,13 @@ std::optional<ScenarioResult> runAuxSendKnobs (GuiHost& host, ScenarioContext& c
             ctx.expect (host.accessibleControl (title (send), spoken, help)
                             && std::abs (std::strtof (spoken.c_str(), nullptr) + 3.0f * (float) (send + 1)) < 0.01f,
                         name + ": the knob reads '" + spoken + "' after the bypass");
-            ctx.expect (host.stripSendLabel (kStripIndex, send) == shown[(std::size_t) send],
-                        name + ": the strip shows '" + host.stripSendLabel (kStripIndex, send) + "' after the bypass");
         }
-    } });
+    }, [&host]
+    {
+        for (int send = 0; send < kSends; ++send)
+            if (host.stripSendLabel (kStripIndex, send) != kShown[(std::size_t) send]) return false;
+        return true;
+    }, "the strip did not show the sends' levels again after the bypass", {}, kSettleBoundMs });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

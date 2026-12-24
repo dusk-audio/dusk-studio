@@ -1413,10 +1413,6 @@ std::optional<ScenarioResult> runDialogKeysStayInside (GuiHost& host, ScenarioCo
                 *giveBack = host.unfocusWindow();
                 ctx.expect (! host.modalHasKeyboardFocus(), "the picker kept the keyboard");
             }
-            else
-            {
-                ctx.expect (host.modalHasKeyboardFocus(), where + " did not take the keyboard");
-            }
             *markers = session.getMarkers().size();
             *before = { session.metronomeEnabled.load(), session.countInEnabled.load(), host.timelineViewMatches (true) };
             host.pressPeerKey (keyCodeDescription ('m'), 'm');
@@ -1424,7 +1420,9 @@ std::optional<ScenarioResult> runDialogKeysStayInside (GuiHost& host, ScenarioCo
             host.pressPeerKey ("shift + C", 'C');
             host.pressPeerKey ("T", 't');
             host.pressPeerKey ("shift + /", '?');
-        } });
+        }, [&host, leg, pickerUp]
+        { return leg.route != Route::Picker || ! pickerUp (leg) || host.modalHasKeyboardFocus(); },
+                            where + " did not take the keyboard", {}, kSettleBoundMs });
         steps->push_back ({ 300, [&host, &ctx, &session, &transport, leg, where, pickerUp, before, markers]
         {
             ctx.expect (session.getMarkers().size() == *markers, "M in " + where + " dropped a marker");

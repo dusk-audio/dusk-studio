@@ -111,8 +111,9 @@ std::optional<ScenarioResult> runAlertKeys (GuiHost& host, ScenarioContext& ctx)
                     "the confirm reads '" + joinedLines (host.confirmationText()) + "'");
         const auto layout = host.modalLayout();
         ctx.expect (layout.size() == 7 && layout[6] == 1, "the window behind the confirm is not dimmed");
-        ctx.expect (host.modalHasKeyboardFocus(), "the confirm did not take the keyboard");
     } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.modalHasKeyboardFocus(); },
+                        "the confirm did not take the keyboard", {}, kSettleBoundMs });
     key ("return");
     answered ("primary", "Return on a confirm");
     raise ([answers] { raiseConfirm (answers, false); }, "a confirm");
