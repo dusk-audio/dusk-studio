@@ -115,8 +115,10 @@ void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
             if (waiting.retry && ! *retried && now >= retryAt)
             {
                 *retried = true;
-                ctx.note ("step " + std::to_string (index) + " was still waiting after "
-                          + std::to_string (kRetryAfterMs) + " ms and ran its retry");
+                const auto late = "step " + std::to_string (index) + " was still waiting after "
+                                + std::to_string (kRetryAfterMs) + " ms and ran its retry";
+                ctx.note (late);
+                std::fprintf (stderr, "[Dusk Studio/scenario] %s\n", late.c_str());
                 waiting.retry();
             }
             if (auto next = weakPoll.lock())

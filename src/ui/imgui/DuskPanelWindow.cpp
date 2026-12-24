@@ -63,6 +63,9 @@ constexpr unsigned int kPlateBorder = 0x3a3a42ffu;
 // it for whatever that event set in motion.
 constexpr int kSettledFrames = 2;
 constexpr float kFrameSeconds = 1.0f / 60.0f;
+// The most a scenario run rests after a slow frame, long enough for the runner to
+// see that its input was drawn and to send the next.
+constexpr auto kScenarioFrameRest = std::chrono::milliseconds (50);
 int panelsWithUnseenScenarioInput = 0;
 int scenarioInputHeldBack = 0;
 int panelFramesDrawing = 0;
@@ -828,7 +831,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         {
             owner.pumpAccessibility (getWindow());
             const auto now = std::chrono::steady_clock::now();
-            if (frameWanted (now))
+            const bool yields = yieldsToScenario (now);
+            if (! yields && frameWanted (now))
             {
                 lastWantedAt = now;
                 noteFrameRequest (wantedFor);
@@ -836,7 +840,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             }
             else
             {
-                afterGap = true;
+                afterGap = afterGap || ! yields;
                 if (owner.shown && (! scenarioFramesOnDemand || scenarioFrameFloor) && now - drawnAt >= owner.frameFloor())
                 {
                     noteFrameRequest ("the periodic frame");
@@ -1098,10 +1102,12 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                     ~Drawing() { --panelFramesDrawing; }
                 } drawing;
                 const auto cpuBefore = threadCpuTime();
+                const auto begun = std::chrono::steady_clock::now();
                 DGL::ImGuiTopLevelWidget::onDisplay();
                 owner.frameCpu += threadCpuTime() - cpuBefore;
+                drawnAt = std::chrono::steady_clock::now();
+                drawTook = drawnAt - begun;
             }
-            drawnAt = std::chrono::steady_clock::now();
             framesOwed = std::max (0, framesOwed - 1);
             // A frame nothing here asked for is the system's: an expose, a resize.
             if (asked == nullptr) ++systemRepaints;
@@ -1119,6 +1125,16 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         {
             if (askedFor == nullptr)
                 askedFor = reason;
+        }
+
+        // Panels share the message thread, and a software renderer holds it for a whole
+        // frame. Drawing continuously, a panel leaves it to the one whose input is not
+        // drawn yet, and after a slow frame to the runner.
+        bool yieldsToScenario (std::chrono::steady_clock::time_point now) const
+        {
+            if (! harnessDrawsContinuously() || quietFrames < kSettledFrames) return false;
+            return panelsWithUnseenScenarioInput > 0
+                || now - drawnAt < std::min<std::chrono::steady_clock::duration> (drawTook, kScenarioFrameRest);
         }
 
         // Asked between frames, so Dear ImGui's state is what the last frame left.
@@ -1274,6 +1290,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         std::chrono::steady_clock::time_point lastFrameAt;
         ImGuiContext* imguiContext = nullptr;
         std::chrono::steady_clock::time_point lastInputAt, lastWantedAt, drawnAt;
+        std::chrono::steady_clock::duration drawTook {};
         std::optional<std::uint64_t> drawnStamp;
         unsigned int drawnWidth = 0, drawnHeight = 0;
         double drawnScale = 0.0;
