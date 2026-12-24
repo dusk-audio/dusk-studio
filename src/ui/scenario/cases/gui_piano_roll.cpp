@@ -236,24 +236,24 @@ std::optional<ScenarioResult> runPianoOptions (GuiHost& host, ScenarioContext& c
     { ctx.expect (host.openRegionEditor (0, 0, true), "piano roll did not open"); } });
     steps->push_back ({ 150, [&host, &ctx]
     { ctx.expect (host.focusPiano() && host.pressPeerKey (keyCodeDescription ('q'), 'q'), "Q was not handled"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("1/16 @ 75%"), "75-percent quantize row was not clicked"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("1/16 @ 75%"); },
+                        "75-percent quantize row was not clicked", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, checkTicks]
     {
         checkTicks (12, 229);
         ctx.expect (host.focusPiano() && host.pressPeerKey (keyCodeDescription ('q'), 'q'), "second Q was not handled");
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("1/16 @ 100%"), "full-strength quantize row was not clicked"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("1/16 @ 100%"); },
+                        "full-strength quantize row was not clicked", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, checkTicks]
     {
         checkTicks (0, 240);
         ctx.expect (host.focusPiano() && host.pressPeerKey (keyCodeDescription ('s'), 's'), "S was not handled");
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Major"), "Major scale submenu was not clicked"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("D"), "D scale root was not clicked"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Major"); },
+                        "Major scale submenu was not clicked", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("D"); },
+                        "D scale root was not clicked", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx]
     {
         const auto options = host.pianoOptions();
@@ -274,8 +274,8 @@ std::optional<ScenarioResult> runPianoOptions (GuiHost& host, ScenarioContext& c
         { ctx.expect (host.pianoOptions()[3] == colour, "C cycled to the wrong note-colour mode"); } });
     }
    #if DUSKSTUDIO_HAS_NATIVE_UI
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickPianoControl ("key-snap"), "Key snap checkbox was not clicked"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickPianoControl ("key-snap"); },
+                        "Key snap checkbox was not clicked", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, &session, originalKeySnap]
     {
         ctx.expect (session.pianoRollKeySnap != originalKeySnap, "Key snap checkbox did not toggle once");
@@ -321,8 +321,8 @@ std::optional<ScenarioResult> runPianoOptions (GuiHost& host, ScenarioContext& c
     } });
     steps->push_back ({ 150, [&ctx, &session]
     { ctx.expect (! session.track (0).midiRegions.current()[0].locked, "second Lock click did not unlock the region"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickPianoControl ("snap-resolution"), "toolbar snap-resolution dropdown was not clicked"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickPianoControl ("snap-resolution"); },
+                        "toolbar snap-resolution dropdown was not clicked", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     {
         ctx.expect (host.pianoNativeWindowOpen(), "opening the snap dropdown closed the piano roll");
@@ -331,8 +331,8 @@ std::optional<ScenarioResult> runPianoOptions (GuiHost& host, ScenarioContext& c
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.pianoNativeWindowOpen(), "Escape closed the piano roll behind the snap dropdown"); },
     [&host] { return host.modalStackEmpty(); }, "Escape did not close the toolbar snap dropdown" });
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickPianoControl ("properties"), "region-properties toolbar button was not clicked"); } });
+    steps->push_back ({ 700, [] {}, [&host] { return host.clickPianoControl ("properties"); },
+                        "region-properties toolbar button was not clicked", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx]
     {
        #if defined(__linux__)
@@ -357,8 +357,8 @@ std::optional<ScenarioResult> runPianoOptions (GuiHost& host, ScenarioContext& c
     {
         const std::string control = edit.first;
         const bool enabled = edit.second;
-        steps->push_back ({ 700, [&host, &ctx]
-        { ctx.expect (host.clickPianoControl ("properties"), "region-properties toolbar button was not clicked"); } });
+        steps->push_back ({ 700, [] {}, [&host] { return host.clickPianoControl ("properties"); },
+                            "region-properties toolbar button was not clicked", {}, kSettleBoundMs });
         steps->push_back ({ 150, [&host, &ctx, control]
         { ctx.expect (host.clickPianoControl ("region:" + control), "region-properties row was not clicked: " + control); },
         [&host] { return ! host.modalStackEmpty(); }, "region-properties dropdown did not reopen" });
@@ -447,8 +447,8 @@ std::optional<ScenarioResult> runPianoRegionGrowth (GuiHost& host, ScenarioConte
         ctx.expect (host.pressPianoRollKey (duplicate ? "command + D" : "Q"), "the piano roll did not handle the edit");
     } });
     if (! duplicate)
-        steps->push_back ({ 200, [&host, &ctx]
-        { ctx.expect (host.clickContextMenuItem ("1/16 @ 100%"), "the quantize menu did not offer the requested grid"); } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("1/16 @ 100%"); },
+                            "the quantize menu did not offer the requested grid", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx, check]
     {
         check (true);
@@ -1552,8 +1552,8 @@ std::optional<ScenarioResult> runPianoRollShowsEachTake (GuiHost& host, Scenario
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 500, [&host, &ctx]
-    { ctx.expect (host.doubleClickMidiRegion (0, 0), "double-clicking the region did not reach it"); } });
+    steps->push_back ({ 500, [] {}, [&host] { return host.doubleClickMidiRegion (0, 0); },
+                        "double-clicking the region did not reach it", {}, kSettleBoundMs });
     steps->push_back ({ 400, [&host, &ctx, scratch]
     {
         ctx.expect (host.pianoRollOpen() && host.pianoRollRegion() == 0, "the piano roll did not open on the region");
@@ -2557,8 +2557,8 @@ std::optional<ScenarioResult> runPianoRollNavigation (GuiHost& host, ScenarioCon
     track.midiRegions.publish (std::make_unique<std::vector<MidiRegion>> (std::vector<MidiRegion> { first, second }));
     if (! expanded) host.pressKey ("T", 't');
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.doubleClickMidiRegion (0, 0), "the first MIDI region was not visible for double-click"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.doubleClickMidiRegion (0, 0); },
+                        "the first MIDI region was not visible for double-click", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx]
     {
         ctx.expect (host.pianoRollOpen() && host.pianoRollRegion() == 0, "double-click did not open the first MIDI region");
@@ -3068,8 +3068,8 @@ std::optional<ScenarioResult> runPianoEditKeys (GuiHost& host, ScenarioContext& 
         ctx.expect (host.focusPiano() && host.pressPeerKey (keyCodeDescription ('v'), 'v'),
                     "the velocity key was not handled");
     } });
-    steps->push_back ({ 200, [&ctx, &host]
-    { ctx.expect (host.clickContextMenuItem ("Set to 64 (mid)"), "the velocity popup did not offer a value"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Set to 64 (mid)"); },
+                        "the velocity popup did not offer a value", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&ctx, &host, notes, command]
     {
         ctx.expect (host.modalStackEmpty(), "the velocity popup stayed open");
@@ -3343,8 +3343,8 @@ std::optional<ScenarioResult> runVirtualKeyboardHoldsKeys (GuiHost& host, Scenar
     const auto closed = [&host] { return ! host.virtualKeyboardOpen(); };
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickAudioRegion (0, 0), "could not select the region with a timeline click"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickAudioRegion (0, 0); },
+                        "could not select the region with a timeline click", {}, kSettleBoundMs });
     steps->push_back ({ 200, [plain] { plain ('k'); } });
     steps->push_back ({ 0, [&host, &ctx, &session, &transport, plain]
     {

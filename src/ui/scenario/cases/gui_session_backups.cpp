@@ -414,7 +414,8 @@ std::optional<ScenarioResult> runUnreadableSessionAlert (GuiHost& host, Scenario
     const auto plain = ctx.tempDir() / "Plain folder";
     fs::create_directories (plain / "audio", error);
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.clickModalButton ("Cancel"), "the alert did not offer Cancel"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.clickModalButton ("Cancel"); },
+                        "the alert did not offer Cancel", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &session, before, folder, backupsBefore, plain]
     {
         ctx.expect (host.modalStackEmpty(), "Cancel left '" + host.modalText() + "' up");
@@ -747,7 +748,8 @@ std::optional<ScenarioResult> runNewerSessionAlert (GuiHost& host, ScenarioConte
     ctx.expect (! host.clickModalButton (openalert::kOpenNewestBackup), "the newer session's alert offered a backup");
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.clickModalButton ("OK"), "the alert did not offer OK"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.clickModalButton ("OK"); },
+                        "the alert did not offer OK", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &session, before, folder, sessionJson, future, backupsBefore]
     {
         ctx.expect (host.modalStackEmpty(), "OK left a modal open");
@@ -791,8 +793,8 @@ std::optional<ScenarioResult> runStartupRecentOpensBackup (GuiHost& host, Scenar
     if (! ctx.expect (host.openStartupDialog ({ folder }, true), "the startup dialog did not open")) return ctx.verdict();
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 400, [&host, &ctx]
-    { ctx.expect (host.doubleClickStartupControl ("row:0"), "the startup dialog did not show the lost session"); } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.doubleClickStartupControl ("row:0"); },
+                        "the startup dialog did not show the lost session", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, report]
     {
         ctx.expect (! host.startupDialogOpen(), "the startup dialog stayed up with the alert");

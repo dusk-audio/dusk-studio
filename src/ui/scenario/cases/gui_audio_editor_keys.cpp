@@ -86,8 +86,8 @@ std::optional<ScenarioResult> runAudioEditorFieldKeysFromShell (GuiHost& host, S
         steps->push_back ({ 100, click, nameShown, "the take's header never came into view" });
         steps->push_back ({ 100, [] {}, renaming, timeout });
     };
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.doubleClickAudioRegion (0, 0), "the region is not visible for a double-click"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.doubleClickAudioRegion (0, 0); },
+                        "the region is not visible for a double-click", {}, kSettleBoundMs });
     steps->push_back ({ 100, [] {}, [&host] { return host.audioEditorTakeLanes().size() == 2; },
                         "the double-click did not open the editor on the take lanes" });
     openName ("a double-click on the take's name did not open it for typing");
@@ -1113,8 +1113,8 @@ std::optional<ScenarioResult> runAudioEditorKeys (GuiHost& host, ScenarioContext
     ctx.engine().getUndoManager().clearUndoHistory();
     if (! expanded) host.pressKey ("T", 't');
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.doubleClickAudioRegion (0, 0), "could not open the first region"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.doubleClickAudioRegion (0, 0); },
+                        "could not open the first region", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &session]
     {
         session.editMode = EditMode::Range;

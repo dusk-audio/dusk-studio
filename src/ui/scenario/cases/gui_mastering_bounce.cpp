@@ -694,8 +694,8 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
                     "mastering source rate differs from fixture");
     };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickMasteringButton ("Load mix..."), "Load mix button is unavailable"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickMasteringButton ("Load mix..."); },
+                        "Load mix button is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx, chosen]
     {
         ctx.expect (host.focusFileName(), "mastering file browser did not open");
@@ -707,8 +707,8 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
         for (const char ch : chosen.string())
             host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the mix path"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                        "Open did not accept the mix path", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&host, &ctx, check, chosen]
     {
         check (chosen, 4800);
@@ -739,8 +739,8 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
         ctx.expect (host.focusFileName(), "mastering file browser did not open");
         typeReplacing (host, broken.string());
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the broken mix path"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                        "Open did not accept the broken mix path", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&host, &ctx, &session, &player, check, broken, mixdown, sessionJson]
     {
         check (mixdown, 14400);
@@ -1437,7 +1437,8 @@ std::optional<ScenarioResult> runMasteringTransport (GuiHost& host, ScenarioCont
             ctx.expect (! player.isPlaying(), "clicking the stopped waveform started playback");
         } });
     }
-    steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.clickMasteringButton ("Play"), "Play is unavailable"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.clickMasteringButton ("Play"); },
+                        "Play is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, &player, &transport]
     {
         ctx.expect (player.isPlaying() && player.getPlayhead() > 0, "Play did not advance the mastering player");

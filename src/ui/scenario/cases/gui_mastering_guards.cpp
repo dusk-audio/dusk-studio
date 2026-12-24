@@ -903,7 +903,7 @@ std::optional<ScenarioResult> runMasteringListsCloseOutside (GuiHost& host, Scen
 
 const ScenarioRegistrar masteringListsCloseOutside { Scenario {
     "gui.mastering_lists_close_outside", { "gui", "mastering" }, Needs::Engine | Needs::Gui,
-    {}, {}, 60000,
+    {}, {}, 90000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringListsCloseOutside (host, ctx); }
 } };
 

@@ -564,10 +564,10 @@ std::optional<ScenarioResult> runSettingsDefaults (GuiHost& host, ScenarioContex
         steps->push_back ({ 200, [&host, &ctx]
         { ctx.expect (host.openAudioSettings(), "settings did not open"); } });
         pushSettingsTab (*steps, host, "general");
-        steps->push_back ({ 200, [&host, &ctx]
-        { ctx.expect (host.clickAudioSettingsControl ("tape-default"), "tape default checkbox was not visible"); } });
-        steps->push_back ({ 200, [&host, &ctx]
-        { ctx.expect (host.clickAudioSettingsControl ("follow-default"), "follow default checkbox was not visible"); } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickAudioSettingsControl ("tape-default"); },
+                            "tape default checkbox was not visible", {}, kSettleBoundMs });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickAudioSettingsControl ("follow-default"); },
+                            "follow default checkbox was not visible", {}, kSettleBoundMs });
         steps->push_back ({ 200, [&host, &ctx, tape, follow, inverted]
         {
             ctx.expect (appconfig::getTapeStripExpandedDefault() == (inverted ? ! tape : tape),
@@ -1036,8 +1036,8 @@ std::optional<ScenarioResult> runSettingsRecordingOffset (GuiHost& host, Scenari
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.openAudioSettings(), "settings did not open"); } });
     pushSettingsTab (*steps, host, "audio");
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickAudioSettingsControl ("render-quality"), "render quality dropdown was not visible"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickAudioSettingsControl ("render-quality"); },
+                        "render quality dropdown was not visible", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host] { host.inputAudioSettings ("focus-out"); } });
     steps->push_back ({ 200, [&host] { host.inputAudioSettings ("end"); } });
     steps->push_back ({ 200, [&host] { host.inputAudioSettings ("enter"); } });
@@ -1091,8 +1091,8 @@ std::optional<ScenarioResult> runSettingsRecordingOffset (GuiHost& host, Scenari
     } });
     steps->push_back ({ 0, [] {}, [&host] { return host.pointerAudioSettings ("record-offset-plus", 0.5f, false); },
                        "reopened offset plus button was not visible", {}, kSettleBoundMs });
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickAudioSettingsControl ("record-offset-plus"), "reopened offset plus button could not be clicked"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickAudioSettingsControl ("record-offset-plus"); },
+                        "reopened offset plus button could not be clicked", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&ctx, &engine]
     { ctx.expect (engine.getRecordingLatencyOffsetSamples() == -191999,
         "reopening Settings did not retain the saved offset: " + std::to_string (engine.getRecordingLatencyOffsetSamples())); } });
@@ -1151,8 +1151,8 @@ std::optional<ScenarioResult> runSettingsAutosave (GuiHost& host, ScenarioContex
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.openAudioSettings(), "settings did not reopen"); } });
     pushSettingsTab (*steps, host, "general");
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickAudioSettingsControl ("autosave"), "autosave dropdown is not visible"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickAudioSettingsControl ("autosave"); },
+                        "autosave dropdown is not visible", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx]
     { ctx.expect (host.inputAudioSettings ("focus-out"), "autosave dropdown did not accept the focus change"); } });
     steps->push_back ({ 200, [&host] { host.inputAudioSettings ("home"); } });
@@ -1176,8 +1176,8 @@ std::optional<ScenarioResult> runSettingsAutosave (GuiHost& host, ScenarioContex
         ctx.expect (host.openAudioSettings(), "settings did not reopen for the maximum cadence");
     } });
     pushSettingsTab (*steps, host, "general");
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickAudioSettingsControl ("autosave"), "autosave dropdown is not visible"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickAudioSettingsControl ("autosave"); },
+                        "autosave dropdown is not visible", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host] { host.inputAudioSettings ("end"); } });
     steps->push_back ({ 200, [&host] { host.inputAudioSettings ("enter"); } });
     steps->push_back ({ 200, [&host, &ctx]
@@ -1315,8 +1315,8 @@ std::optional<ScenarioResult> runSettingsMidiBindings (GuiHost& host, ScenarioCo
     steps->push_back ({ 100, [&host, &ctx]
     { ctx.expect (host.openAudioSettings(), "native audio settings did not open"); } });
     pushSettingsTab (*steps, host, "midi-bindings");
-    steps->push_back ({ 400, [&host, &ctx]
-    { ctx.expect (host.clickAudioSettingsControl ("midi-bindings"), "MIDI Bindings button was not drawn"); } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.clickAudioSettingsControl ("midi-bindings"); },
+                        "MIDI Bindings button was not drawn", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx]
     {
         ctx.expect (host.midiBindingsOpen(), "MIDI Bindings button did not open its panel");
@@ -1588,7 +1588,8 @@ std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx
         host.pressPeerKey ("Return", '\r');
     };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 250, [&host, &ctx] { ctx.expect (host.clickFader (0, true), "fader readout was not visible"); } });
+    steps->push_back ({ 250, [] {}, [&host] { return host.clickFader (0, true); },
+                        "fader readout was not visible", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, type]
     {
         if (host.panelShown ("console") == 1)
@@ -1618,8 +1619,8 @@ std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx
         ctx.expect (! session.track (0).strip.faderTouched.load(), "text entry left the fader touched");
         session.track (0).automationMode.store ((int) AutomationMode::Read);
     } });
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.clickFader (0, true), "READ hid the fader readout"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.clickFader (0, true); },
+                        "READ hid the fader readout", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, &session]
     {
         ctx.expect (! host.faderEditing (0), "READ allowed fader text editing");
@@ -1628,7 +1629,8 @@ std::optional<ScenarioResult> runFaderEntry (GuiHost& host, ScenarioContext& ctx
         session.track (1).strip.faderGroupId.store (0);
     } });
     static constexpr const char* kLearnItem = "MIDI Learn (this track)...";
-    steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.clickFader (0, false, true), "could not right-click the fader"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.clickFader (0, false, true); },
+                        "could not right-click the fader", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickContextMenuItem (kLearnItem), "the menu did not take the MIDI Learn click"); },
         [&host] { return contextMenuItemReady (host, kLearnItem); }, "the fader menu did not offer MIDI Learn",
@@ -1907,11 +1909,8 @@ std::optional<ScenarioResult> runOptimizeAutomation (GuiHost& host, ScenarioCont
             ctx.expect (host.modalStackEmpty(), how + ": a modal was still open");
             ctx.expect (host.clickFileMenu(), how + ": the File menu is unavailable");
         } });
-        steps->push_back ({ 200, [&host, &ctx, how]
-        {
-            ctx.expect (host.clickContextMenuItem ("Optimize automation..."),
-                        how + ": the File menu has no Optimize automation...");
-        } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Optimize automation..."); },
+                            how + ": the File menu has no Optimize automation...", {}, kSettleBoundMs });
         steps->push_back ({ 400, [&host, &ctx, &ramp, expected, points, how, after]
         {
             ctx.expect (host.modalText() == expected, how + ": the alert read '" + host.modalText() + "'");
@@ -2088,7 +2087,11 @@ std::optional<ScenarioResult> runAccessibleControls (GuiHost& host, ScenarioCont
                 const auto title = "Aux " + std::to_string (aux) + " " + suffix;
                 ctx.expect (host.accessibleControl (title, shown, hint), "missing accessible name: " + title);
             }
-        } });
+        }, [&host, aux]
+        {
+            std::string shown, hint;
+            return host.accessibleControl ("Aux " + std::to_string (aux) + " return fader", shown, hint);
+        }, "missing accessible name: Aux " + std::to_string (aux) + " return fader", {}, kSettleBoundMs });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
@@ -2231,8 +2234,8 @@ std::optional<ScenarioResult> runEqHeldPastKnob (GuiHost& host, ScenarioContext&
     } });
     if (canOpenChannelEqEditor (host))
     {
-        steps->push_back ({ 100, [&host, &ctx]
-        { ctx.expect (host.clickStripModule (0, 0, true, false), "EQ module label is unavailable"); } });
+        steps->push_back ({ 100, [] {}, [&host] { return host.clickStripModule (0, 0, true, false); },
+                            "EQ module label is unavailable", {}, kSettleBoundMs });
         steps->push_back ({ 0, [&host, &ctx, &strip, at]
         {
             expectEqEditorValue (host, ctx, "british_hf_freq", ChannelStripParams::kHfFreqMin);
@@ -2420,8 +2423,8 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
         ctx.expect (host.setAccessibleValue ("Track 1 high-pass filter frequency", "120"), "the HPF knob takes no value");
         ctx.expect (host.clickTitledControl ("Track 1 high-pass filter enable", false), "the HP switch is unavailable");
     } });
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickTitledControl ("Track 1 low-pass filter enable", false), "the LP switch is unavailable"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickTitledControl ("Track 1 low-pass filter enable", false); },
+                        "the LP switch is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, &on, boxReads]
     {
         ctx.expect (! on.hpfEnabled.load() && ! on.lpfEnabled.load(), "the filter switches did not turn off");
@@ -2533,8 +2536,8 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
     {
         ctx.expect (host.clickTitledControl ("Track 1 high-pass filter enable", false), "the HP switch is unavailable");
     }, filterReady, "the HP switch did not accept pointer input after the EQ editor closed" });
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickTitledControl ("Track 1 low-pass filter enable", false), "the LP switch is unavailable"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickTitledControl ("Track 1 low-pass filter enable", false); },
+                        "the LP switch is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&ctx, &on, boxReads]
     {
         ctx.expect (on.hpfEnabled.load() && on.lpfEnabled.load() && on.eqEnabled.load(),
@@ -2615,11 +2618,10 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
         regularEqReady, "the first console page did not draw the regular EQ bands", {}, kSettleBoundMs });
     const bool lf = strip.eqLfBell.load(), hf = strip.eqHfBell.load();
     for (const auto* id : { "eq-shape-LF", "eq-shape-HF" })
-        steps->push_back ({ 0, [&host, &ctx, id]
-        {
-            ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, id, 1, false),
-                        "regular shelf switch was unreachable");
-        } });
+        steps->push_back ({ 0, [] {},
+                            [&host, id]
+                            { return host.clickStripControl (GuiHost::StripKind::Channel, 0, id, 1, false); },
+                            "regular shelf switch was unreachable", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, &strip, lf, hf, clickPreview]
     {
         ctx.expect (strip.eqLfBell.load() != lf && strip.eqHfBell.load() != hf, "Brit shelf switches missed their bands");
@@ -2694,8 +2696,8 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
     } });
     if (hasEditor)
     {
-        steps->push_back ({ 100, [&host, &ctx]
-        { ctx.expect (host.clickStripModule (0, 0, true, false), "the collapsed EQ header did not take a click"); } });
+        steps->push_back ({ 100, [] {}, [&host] { return host.clickStripModule (0, 0, true, false); },
+                            "the collapsed EQ header did not take a click", {}, kSettleBoundMs });
         steps->push_back ({ 0, [&host, &ctx]
         {
             expectEqEditorValue (host, ctx, "eq_type", 2.0f);
@@ -2838,8 +2840,8 @@ std::optional<ScenarioResult> runEqKnobTravel (GuiHost& host, ScenarioContext& c
     const bool hasEditor = canOpenChannelEqEditor (host);
     if (hasEditor)
     {
-        steps->push_back ({ 0, [&host, &ctx]
-        { ctx.expect (host.clickStripModule (0, 0, true, false), "EQ module label is unavailable"); } });
+        steps->push_back ({ 0, [] {}, [&host] { return host.clickStripModule (0, 0, true, false); },
+                            "EQ module label is unavailable", {}, kSettleBoundMs });
         steps->push_back ({ 0, [&host, &ctx, &strip, freq, q]
         {
             expectEqEditorValue (host, ctx, "british_lm_freq", strip.lmFreq.load());
@@ -2868,8 +2870,8 @@ std::optional<ScenarioResult> runEqKnobTravel (GuiHost& host, ScenarioContext& c
     } });
     if (hasEditor)
     {
-        steps->push_back ({ 0, [&host, &ctx]
-        { ctx.expect (host.clickStripModule (0, 0, true, false), "EQ module label is unavailable"); } });
+        steps->push_back ({ 0, [] {}, [&host] { return host.clickStripModule (0, 0, true, false); },
+                            "EQ module label is unavailable", {}, kSettleBoundMs });
         steps->push_back ({ 0, [&host, &ctx, &strip, keepWindow]
         {
             expectEqEditorValue (host, ctx, "british_lm_freq", strip.lmFreq.load());
@@ -2885,11 +2887,10 @@ std::optional<ScenarioResult> runEqKnobTravel (GuiHost& host, ScenarioContext& c
             host.resizeMainWindow (size[0], 900);
         host.setStripCompact (0, true);
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    {
-        ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "eq-tab-LM", 1, false),
-                    "the compact LM tab was unavailable");
-    } });
+    steps->push_back ({ 200, [] {},
+                        [&host]
+                        { return host.clickStripControl (GuiHost::StripKind::Channel, 0, "eq-tab-LM", 1, false); },
+                        "the compact LM tab was unavailable", {}, kSettleBoundMs });
     for (const auto* title : { "Track 1 LM frequency", "Track 1 LM Q", "Track 1 LM gain" })
         steps->push_back ({ 0, [&host, &ctx, title]
         { ctx.expect (host.clickTitledControl (title, false), std::string (title) + " cannot be reached in Compact"); } });
@@ -3209,8 +3210,8 @@ std::optional<ScenarioResult> runMidiBindingsPanel (GuiHost& host, ScenarioConte
     steps->push_back ({ 100, [&host, &ctx]
     { ctx.expect (host.openAudioSettings(), "native audio settings did not open"); } });
     pushSettingsTab (*steps, host, "midi-bindings");
-    steps->push_back ({ 400, [&host, &ctx]
-    { ctx.expect (host.clickAudioSettingsControl ("midi-bindings"), "MIDI Bindings button was not drawn"); } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.clickAudioSettingsControl ("midi-bindings"); },
+                        "MIDI Bindings button was not drawn", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, row, fader, pan]
     {
         ctx.expect (host.midiBindingRows() == std::vector<std::string> { row (fader), row (pan) },
@@ -3450,8 +3451,8 @@ std::optional<ScenarioResult> runAuxSendKnobs (GuiHost& host, ScenarioContext& c
     for (const bool pre : { true, false })
     {
         const std::string item = pre ? "Switch to PRE-fader" : "Switch to POST-fader";
-        steps->push_back ({ 200, [&host, &ctx, title, item]
-        { ctx.expect (host.clickTitledControl (title (0), true), item + ": the aux 1 send knob is not on screen"); } });
+        steps->push_back ({ 200, [] {}, [&host, title] { return host.clickTitledControl (title (0), true); },
+                            item + ": the aux 1 send knob is not on screen", {}, kSettleBoundMs });
         steps->push_back ({ 0, [&host, &ctx, item]
         {
             const auto items = host.contextMenuItems();
@@ -3545,8 +3546,8 @@ std::optional<ScenarioResult> runQuickstartEntry (GuiHost& host, ScenarioContext
     const auto document = host.quickstartDocument();
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickMenuBar ("Settings"), "the Settings menu is unavailable"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickMenuBar ("Settings"); },
+                        "the Settings menu is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, roots, document]
     {
         const auto items = host.contextMenuItems();

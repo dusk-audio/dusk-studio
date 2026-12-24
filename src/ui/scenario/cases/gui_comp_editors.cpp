@@ -108,8 +108,8 @@ std::optional<ScenarioResult> runCompEditorStrip (GuiHost& host, ScenarioContext
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickStripModule (kStripIndex, 1, true, false), "the strip's COMP label is not on screen"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickStripModule (kStripIndex, 1, true, false); },
+                        "the strip's COMP label is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, &track, expected]
     {
         expectNamesReadable (host, ctx, "comp-editor-title", 11, "comp-editor-title.ppm");
@@ -382,8 +382,8 @@ std::optional<ScenarioResult> runCompEditorBusMaster (GuiHost& host, ScenarioCon
     if (masterAttackIndex < 0) return ScenarioResult::fail ("the master's plug-in lacks bus_attack");
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickStripControl (Kind::Bus, kBus, "comp", 1, false), "the bus COMP label is not on screen"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickStripControl (Kind::Bus, kBus, "comp", 1, false); },
+                        "the bus COMP label is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, &bus, busStage]
     {
         ctx.expect (host.compEditorStage (Kind::Bus, kBus) == busStage, "the bus editor does not draw the bus compressor");
@@ -550,8 +550,8 @@ std::optional<ScenarioResult> runCompResetStrip (GuiHost& host, ScenarioContext&
         strip.compMode.store (2);
         strip.compModePicked.store (false);
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickStripModule (kStripIndex, 1, true, true), "the strip's COMP header took no second right-click"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickStripModule (kStripIndex, 1, true, true); },
+                        "the strip's COMP header took no second right-click", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickContextMenuItem ("Reset comp"), "the COMP menu has no Reset comp"); },
         resetReady, "the COMP menu did not open again" });
     steps->push_back ({ 300, [&ctx, &strip]
@@ -923,8 +923,8 @@ std::optional<ScenarioResult> runEditorsCloseOnStageChange (GuiHost& host, Scena
     { ctx.expect (host.panelPointer ("console", "track.0.insert", 0.5f, false), "the insert did not take a hover"); },
         [&host, pageClear] { return pageClear (Stage::Mixing) && ! host.insertPoint (kStripIndex).empty(); },
         "Cmd/Ctrl+2 did not bring the strip's insert back into view" });
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickInsert (kStripIndex, false), "the strip's insert is not on screen"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickInsert (kStripIndex, false); },
+                        "the strip's insert is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 500, [stageKey] { stageKey ('4'); }, unitEditorUp, "DuskVerb 2's editor did not open" });
     steps->push_back ({ 0, [stageKey] { stageKey ('2'); },
         [unitEditorUp, pageClear] { return ! unitEditorUp() && pageClear (Stage::Aux); },
@@ -939,8 +939,8 @@ std::optional<ScenarioResult> runEditorsCloseOnStageChange (GuiHost& host, Scena
         if (! host.resizeMainWindow (size[2], size[1]))
             ctx.note ("the window would not take its smallest width");
     }, [pageClear] { return pageClear (Stage::Mixing); }, "Cmd/Ctrl+2 did not bring the console back clear" });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickStripModule (kStripIndex, 1, true, false), "the strip's COMP label is not on screen"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickStripModule (kStripIndex, 1, true, false); },
+                        "the strip's COMP label is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     {
         const auto* shown = host.compEditorStage (Kind::Channel, kStripIndex);

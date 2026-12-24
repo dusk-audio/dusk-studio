@@ -96,10 +96,10 @@ std::optional<ScenarioResult> runAudioAutomationGestures (GuiHost& host, Scenari
     };
     auto drawn = std::make_shared<std::vector<AutomationPoint>>();
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 400, [&host, &ctx]
-    { ctx.expect (host.clickAudioEditorButton ("Auto: Off"), "automation picker unavailable"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Fader (dB)"), "fader lane unavailable"); } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.clickAudioEditorButton ("Auto: Off"); },
+                        "automation picker unavailable", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Fader (dB)"); },
+                        "fader lane unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 150, [pointer] { pointer (12000, 0.25f, true); pointer (12000, 0.25f, false); } });
     steps->push_back ({ 150, [onePoint, &track, &ctx, pointer]
     {
@@ -578,8 +578,8 @@ std::optional<ScenarioResult> runTapeTempoPrompts (GuiHost& host, ScenarioContex
             ctx.expect (host.tapeRulerPointer (at, true, 4) && host.tapeRulerPointer (at, false, 4),
                         "the ruler did not take a right-click");
         } });
-        steps->push_back ({ 200, [&host, &ctx, item]
-        { ctx.expect (host.clickContextMenuItem (item), "the ruler's menu has no " + item); } });
+        steps->push_back ({ 200, [] {}, [&host, item] { return host.clickContextMenuItem (item); },
+                            "the ruler's menu has no " + item, {}, kSettleBoundMs });
     };
     const auto answer = [&host, &ctx, steps] (const std::string& text)
     {
@@ -773,8 +773,8 @@ std::optional<ScenarioResult> runTapeNudgeKeys (GuiHost& host, ScenarioContext& 
     for (const auto nudge : { Nudge { "command + cursor right", 1 }, Nudge { "command + cursor left", 0 },
                               Nudge { "command + shift + cursor right", 3 }, Nudge { "command + shift + cursor left", 0 } })
     {
-        steps->push_back ({ 500, [&host, &ctx]
-        { ctx.expect (host.clickAudioRegion (0, 0), "could not select the region with a timeline click"); } });
+        steps->push_back ({ 500, [] {}, [&host] { return host.clickAudioRegion (0, 0); },
+                            "could not select the region with a timeline click", {}, kSettleBoundMs });
         steps->push_back ({ 100, [&host, &ctx, nudge]
         { ctx.expect (host.pressKey (nudge.key), "the region nudge shortcut was not handled"); } });
         steps->push_back ({ 100, [&ctx, &track, first, second, beat, nudge]
@@ -816,8 +816,8 @@ std::optional<ScenarioResult> runRegionEditKeys (GuiHost& host, ScenarioContext&
     const auto end = original.timelineStart + original.lengthInSamples;
     const auto cut = original.timelineStart + original.lengthInSamples / 4;
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 500, [&host, &ctx]
-    { ctx.expect (host.clickAudioRegion (0, 0), "could not select the region with a timeline click"); } });
+    steps->push_back ({ 500, [] {}, [&host] { return host.clickAudioRegion (0, 0); },
+                        "could not select the region with a timeline click", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&host, &ctx]
     { ctx.expect (host.pressPeerKey ("command + D", 'd'), "Cmd+D was not handled"); } });
     steps->push_back ({ 100, [&ctx, &track, original, end]
@@ -882,11 +882,11 @@ std::optional<ScenarioResult> runRegionMenuItems (GuiHost& host, ScenarioContext
     auto steps = std::make_shared<std::vector<Step>>();
     const auto pick = [&host, &ctx, steps] (std::vector<std::string> path)
     {
-        steps->push_back ({ 300, [&host, &ctx]
-        { ctx.expect (host.clickAudioRegion (0, 0, true), "the region did not take a right-click"); } });
+        steps->push_back ({ 300, [] {}, [&host] { return host.clickAudioRegion (0, 0, true); },
+                            "the region did not take a right-click", {}, kSettleBoundMs });
         for (const auto& item : path)
-            steps->push_back ({ 200, [&host, &ctx, item]
-            { ctx.expect (host.clickContextMenuItem (item), "region menu item is unavailable: " + item); } });
+            steps->push_back ({ 200, [] {}, [&host, item] { return host.clickContextMenuItem (item); },
+                                "region menu item is unavailable: " + item, {}, kSettleBoundMs });
     };
     const auto check = [&ctx, &track, steps] (std::function<bool (const AudioRegion&)> holds, std::string failure)
     {
@@ -995,10 +995,10 @@ std::optional<ScenarioResult> runRegionMenuLockedRefuses (GuiHost& host, Scenari
         untouched ("the locked region's menu");
         ctx.expect (host.clickAudioRegion (0, 0), "could not select the locked region");
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickAudioRegion (0, 1, false, 2), "the neighbour did not take a Cmd-click"); } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickAudioRegion (0, 1, true), "the neighbour did not take a right-click"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickAudioRegion (0, 1, false, 2); },
+                        "the neighbour did not take a Cmd-click", {}, kSettleBoundMs });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickAudioRegion (0, 1, true); },
+                        "the neighbour did not take a right-click", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx, refused, closeMenu]
     {
         ctx.expect (host.contextMenuItemEnabled ("Split at playhead") || host.contextMenuItemEnabled ("Delete region"),
@@ -1064,8 +1064,8 @@ std::optional<ScenarioResult> runRegionTakeControls (GuiHost& host, ScenarioCont
         steps->push_back ({ 100, [&host, &ctx, key, text]
         { ctx.expect (host.pressPeerKey (key, text), key + " was not handled"); } });
     };
-    steps->push_back ({ 500, [&host, &ctx]
-    { ctx.expect (host.clickMidiRegion (1, 0), "could not select the MIDI region with a timeline click"); } });
+    steps->push_back ({ 500, [] {}, [&host] { return host.clickMidiRegion (1, 0); },
+                        "could not select the MIDI region with a timeline click", {}, kSettleBoundMs });
     press ("alt + T", 't');
     expectPitch (62, "Alt+T did not bring the next MIDI take live");
     press ("alt + shift + T", 'T');
@@ -1078,8 +1078,8 @@ std::optional<ScenarioResult> runRegionTakeControls (GuiHost& host, ScenarioCont
     // nothing to step until the region is clicked again.
     steps->push_back ({ 100, [&host] { host.pressPeerKey ("alt + T", 't'); } });
     expectPitch (60, "Alt+T stepped a region the undo left unselected");
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickMidiRegion (1, 0), "could not select the MIDI region with a timeline click"); } });
+    steps->push_back ({ 700, [] {}, [&host] { return host.clickMidiRegion (1, 0); },
+                        "could not select the MIDI region with a timeline click", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&ctx] { ctx.engine().getUndoManager().redo(); } });
     expectPitch (64, "redo did not bring the step back");
     steps->push_back ({ 100, [&host] { host.pressPeerKey ("alt + T", 't'); } });
@@ -1093,17 +1093,17 @@ std::optional<ScenarioResult> runRegionTakeControls (GuiHost& host, ScenarioCont
             *secondTake = regions.front().previousTakes.front().notes.front().noteNumber;
         ctx.expect (host.clickMidiRegion (1, 0, true), "the MIDI region did not take a right-click");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Takes"), "the MIDI region menu has no Takes submenu"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Take 2"), "the Takes submenu has no Take 2"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Takes"); },
+                        "the MIDI region menu has no Takes submenu", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Take 2"); },
+                        "the Takes submenu has no Take 2", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&ctx, livePitch, secondTake]
     { ctx.expect (*secondTake >= 0 && livePitch() == *secondTake, "Take 2 in the Takes submenu did not bring that take live"); } });
 
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickMidiRegion (1, 0, true), "the MIDI region did not take a right-click"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Add label..."), "the MIDI region menu has no Add label item"); } });
+    steps->push_back ({ 700, [] {}, [&host] { return host.clickMidiRegion (1, 0, true); },
+                        "the MIDI region did not take a right-click", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Add label..."); },
+                        "the MIDI region menu has no Add label item", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx]
     {
         if (! ctx.expect (host.focusModalTextInput(), "Add label did not open a text input")) return;
@@ -1118,8 +1118,8 @@ std::optional<ScenarioResult> runRegionTakeControls (GuiHost& host, ScenarioCont
                     "the label prompt did not name the MIDI region");
     } });
 
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickAudioRegion (0, 0), "could not select the audio region with a timeline click"); } });
+    steps->push_back ({ 700, [] {}, [&host] { return host.clickAudioRegion (0, 0); },
+                        "could not select the audio region with a timeline click", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&host, &ctx, &audioTrack, liveFile]
     {
         host.pressPeerKey ("alt + T", 't');
@@ -1128,8 +1128,8 @@ std::optional<ScenarioResult> runRegionTakeControls (GuiHost& host, ScenarioCont
                         && audioTrack.regions.front().file.getFullPathName().toStdString() == liveFile,
                     "Alt+T or Alt+Shift+T changed the audio region");
     } });
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickAudioRegion (0, 0, true), "the audio region did not take a right-click"); } });
+    steps->push_back ({ 700, [] {}, [&host] { return host.clickAudioRegion (0, 0, true); },
+                        "the audio region did not take a right-click", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx]
     {
         const auto items = host.contextMenuItems();
@@ -1191,12 +1191,10 @@ std::optional<ScenarioResult> runMarkerGestures (GuiHost& host, ScenarioContext&
                         + std::to_string (dropped) + " (marker at "
                         + (markers.empty() ? std::string ("none") : std::to_string (markers.front().timelineSamples)) + ")");
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    {
-        ctx.expect (host.clickTapeMarker (0, true), "the marker pill did not take a right-click");
-    } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Rename \"chorus\"..."), "the marker menu has no Rename item"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickTapeMarker (0, true); },
+                        "the marker pill did not take a right-click", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Rename \"chorus\"..."); },
+                        "the marker menu has no Rename item", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, type]
     {
         if (! ctx.expect (host.focusModalTextInput(), "Rename did not open a text input")) return;
@@ -1224,8 +1222,8 @@ std::optional<ScenarioResult> runMarkerGestures (GuiHost& host, ScenarioContext&
                     "Escape did not keep the default marker name");
         ctx.expect (host.clickTapeMarker (1, true), "the marker pill did not take a right-click");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Delete \"bridge\""), "the marker menu has no Delete item"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Delete \"bridge\""); },
+                        "the marker menu has no Delete item", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&ctx, &markers, unnamed]
     {
         ctx.expect (markers.size() == 1 && markers.front().timelineSamples == unnamed,
@@ -1819,8 +1817,10 @@ std::optional<ScenarioResult> runTapeProtectedGestures (GuiHost& host, ScenarioC
         for (const bool gain : { false, true })
         {
             for (const int track : { 2, 0, 1, 3 })
-                steps->push_back ({ 700, [&host, &ctx, track]
-                { ctx.expect (host.clickAudioRegion (track, 0, false, track == 2 ? 0 : 2), "group selection failed"); } });
+                steps->push_back ({ 700, [] {},
+                                    [&host, track]
+                                    { return host.clickAudioRegion (track, 0, false, track == 2 ? 0 : 2); },
+                                    "group selection failed", {}, kSettleBoundMs });
             steps->push_back ({ 700, [&host, &ctx, gain]
             {
                 const auto point = host.tapeRegionPoint (2, 0, "body");
@@ -2027,8 +2027,8 @@ std::optional<ScenarioResult> runTapeGestureBounds (GuiHost& host, ScenarioConte
     }
     else
     {
-        steps->push_back ({ 300, [&host, &ctx]
-        { ctx.expect (host.clickAudioRegion (0, 0), "could not select first region"); } });
+        steps->push_back ({ 300, [] {}, [&host] { return host.clickAudioRegion (0, 0); },
+                            "could not select first region", {}, kSettleBoundMs });
         steps->push_back ({ 150, [&host, &ctx, &track]
         {
             ctx.expect (host.pressPeerKey ("delete", 0), "delete key was not handled");

@@ -100,8 +100,8 @@ std::optional<ScenarioResult> runMultiImportTargets (GuiHost& host, ScenarioCont
     } });
     for (int row = 0; row < 2; ++row)
     {
-        steps->push_back ({ 200, [&host, &ctx, row]
-        { ctx.expect (host.clickMultiImportTarget (row), "file target dropdown is unavailable"); } });
+        steps->push_back ({ 200, [] {}, [&host, row] { return host.clickMultiImportTarget (row); },
+                            "file target dropdown is unavailable", {}, kSettleBoundMs });
         steps->push_back ({ 150, [&host, &ctx]
         { ctx.expect (host.pressPeerKey ("end", 0), "dropdown End key was not handled"); } });
         steps->push_back ({ 150, [&host, &ctx]
@@ -201,8 +201,8 @@ std::optional<ScenarioResult> runImportModeConfirmation (GuiHost& host, Scenario
         };
         for (const bool accept : { false, true })
         {
-            steps->push_back ({ 250, [&host, &ctx]
-            { ctx.expect (host.clickModalButton ("Import"), "target picker Import button is unavailable"); } });
+            steps->push_back ({ 250, [] {}, [&host] { return host.clickModalButton ("Import"); },
+                                "target picker Import button is unavailable", {}, kSettleBoundMs });
             steps->push_back ({ 250, [&host, &ctx, leg, unchanged, accept]
             {
                 const auto text = host.confirmationText();
@@ -456,8 +456,8 @@ std::optional<ScenarioResult> runImportTargetFollowsUndo (GuiHost& host, Scenari
         ctx.expect (row.size() == 6 && switchesToStereo (row[3]), "the empty MIDI track reads '" + joinedRow (row) + "'");
         ctx.expect (host.clickModalButton ("Import"), "the picker's Import button is unavailable");
     } });
-    steps->push_back ({ 250, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Switch"), "importing onto the MIDI track did not ask to switch it"); } });
+    steps->push_back ({ 250, [] {}, [&host] { return host.clickModalButton ("Switch"); },
+                        "importing onto the MIDI track did not ask to switch it", {}, kSettleBoundMs });
     steps->push_back ({ 250, [&host, &ctx, trackIs, file]
     {
         ctx.expect (trackIs (Track::Mode::Stereo, 1), "the first import did not switch track 1 to Stereo with its region");
@@ -528,8 +528,8 @@ std::optional<ScenarioResult> runImportPickersFollowHistory (GuiHost& host, Scen
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 250, [&host, &ctx, first, second]
     { ctx.expect (host.dropFilesOnTrack (0, { first, second }), "the two-file drop was rejected"); } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Auto-assign"), "the multi-file picker has no Auto-assign"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Auto-assign"); },
+                        "the multi-file picker has no Auto-assign", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, flips]
     {
         ctx.expect (host.multiImportRows() == std::vector<std::string> { "First.wav\t0", "Second.wav\t1" },
@@ -723,8 +723,9 @@ std::optional<ScenarioResult> runDpImportConfirmation (GuiHost& host, ScenarioCo
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 150, [&host, &ctx]
     { ctx.expect (host.clickFileMenu(), "File menu is unavailable"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Import DP-24/32 Session (experimental)..."), "DP import menu item is unavailable"); } });
+    steps->push_back ({ 200, [] {},
+                        [&host] { return host.clickContextMenuItem ("Import DP-24/32 Session (experimental)..."); },
+                        "DP import menu item is unavailable", {}, kSettleBoundMs });
     const auto chooseFile = [&host, &ctx]
     {
         ctx.expect (host.focusFileName(), "DP file browser did not open");
@@ -766,8 +767,9 @@ std::optional<ScenarioResult> runDpImportConfirmation (GuiHost& host, ScenarioCo
         um.perform (new ParamEditAction ([] {}, [] {}));
         ctx.expect (host.clickFileMenu(), "File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Import DP-24/32 Session (experimental)..."), "DP import menu item is unavailable"); } });
+    steps->push_back ({ 200, [] {},
+                        [&host] { return host.clickContextMenuItem ("Import DP-24/32 Session (experimental)..."); },
+                        "DP import menu item is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 250, chooseFile });
     // The job writes into the audio folder the session had when it started, so
     // Save and Save As wait for it the way they wait for a render.
@@ -1129,8 +1131,8 @@ std::optional<ScenarioResult> runFileBrowserHeldUp (GuiHost& host, ScenarioConte
     const auto shown = [&host] { return host.fileBrowserFolder().lexically_normal(); };
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&host, &ctx] { ctx.expect (host.clickFileMenu(), "the File menu is unavailable"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save as..."), "the File menu has no Save as..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save as..."); },
+                        "the File menu has no Save as...", {}, kSettleBoundMs });
     steps->push_back ({ 700, [&host, &ctx, deepest]
     {
         if (! ctx.expect (host.clickFileBrowserControl (true), "the Save As browser did not open")) return;
@@ -1162,8 +1164,8 @@ std::optional<ScenarioResult> runFileBrowserHeldUp (GuiHost& host, ScenarioConte
                         ctx.expect (host.clickFileBrowserUp(), "the browser has no Up button");
                         ctx.expect (host.clickModalButton ("New folder..."), "the Save As browser has no New folder button");
                     } });
-                    createSteps->push_back ({ 100, [&host, &ctx]
-                    { ctx.expect (host.clickModalButton ("Create"), "the new folder row has no Create button"); } });
+                    createSteps->push_back ({ 100, [] {}, [&host] { return host.clickModalButton ("Create"); },
+                                              "the new folder row has no Create button", {}, kSettleBoundMs });
                     createSteps->push_back ({ 100, [&host, &ctx, shown, created]
                     {
                         ctx.expect (shown() == created, "Create did not open the new folder");
@@ -1261,8 +1263,8 @@ std::optional<ScenarioResult> runFileBrowserKeysStayInside (GuiHost& host, Scena
                                 + host.modalText() + "'");
             } });
         }
-        steps->push_back ({ 200, [&host, &ctx, where]
-        { ctx.expect (host.clickFileBrowserControl (false), where + " is not there to click"); } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickFileBrowserControl (false); },
+                            where + " is not there to click", {}, kSettleBoundMs });
         auto before = std::make_shared<std::array<bool, 3>>();
         auto markers = std::make_shared<std::size_t>();
         steps->push_back ({ 100, [&host, &ctx, &session, before, markers, where]
@@ -1314,8 +1316,8 @@ std::optional<ScenarioResult> runFileBrowserTabFromPath (GuiHost& host, Scenario
     ctx.cleanup ([&host] { drainModals (host); });
     auto steps = std::make_shared<std::vector<Step>>();
     pushFileMenuSteps (host, ctx, *steps, "Import Audio or MIDI...");
-    steps->push_back ({ 400, [&host, &ctx]
-    { ctx.expect (host.clickFileBrowserControl (true), "the Import browser's path box is not there to click"); } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.clickFileBrowserControl (true); },
+                        "the Import browser's path box is not there to click", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx]
     {
         if (! ctx.expect (host.fileBrowserFocus() == "path",
@@ -1551,8 +1553,8 @@ std::optional<ScenarioResult> runDropAtPlayhead (GuiHost& host, ScenarioContext&
             before();
             ctx.expect (host.dropFilesOnTrack (track, { file }), "the drop was rejected");
         } });
-        steps->push_back ({ 300, [&host, &ctx]
-        { ctx.expect (host.clickModalButton ("Import"), "the import target picker did not open"); } });
+        steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Import"); },
+                            "the import target picker did not open", {}, kSettleBoundMs });
     };
     importAfterDrop (1, [&host, &ctx, file, playhead]
     {
@@ -1705,11 +1707,8 @@ std::optional<ScenarioResult> runImportRefusals (GuiHost& host, ScenarioContext&
             ctx.expect (host.modalStackEmpty(), how + ": a modal was still open");
             ctx.expect (host.clickFileMenu(), how + ": the File menu is unavailable");
         } });
-        steps->push_back ({ 200, [&host, &ctx, how]
-        {
-            ctx.expect (host.clickContextMenuItem ("Import Audio or MIDI..."),
-                        how + ": the File menu has no Import Audio or MIDI...");
-        } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Import Audio or MIDI..."); },
+                            how + ": the File menu has no Import Audio or MIDI...", {}, kSettleBoundMs });
     };
     const auto pick = [&host, &ctx, steps, openImport] (const std::string& how, const fs::path& file)
     {
@@ -1732,8 +1731,8 @@ std::optional<ScenarioResult> runImportRefusals (GuiHost& host, ScenarioContext&
             return host.fileBrowserFolder().lexically_normal() == file.parent_path().lexically_normal()
                    && ! host.fileBrowserScanning();
         }, how + ": the Import browser did not finish scanning the requested folder", {}, kSettleBoundMs });
-        steps->push_back ({ 200, [&host, &ctx, how]
-        { ctx.expect (host.clickModalButton ("Open"), how + ": the Import browser has no Open button"); } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                            how + ": the Import browser has no Open button", {}, kSettleBoundMs });
     };
     const auto alerted = [&host, &ctx, steps, regionCount, audioFolderEmpty] (const std::string& how,
                                                                               const std::string& expected)
@@ -1864,8 +1863,8 @@ std::optional<ScenarioResult> runImportUndoStep (GuiHost& host, ScenarioContext&
             um.perform (new RecordCommitAction (session, engine, { diff }));
             ctx.expect (host.dropFilesOnTrack (t, { t == audioTrack ? wav : mid }), "the drop was rejected");
         } });
-        steps->push_back ({ 300, [&host, &ctx, what]
-        { ctx.expect (host.clickModalButton ("Import"), "the import target picker did not open for the " + what + " file"); } });
+        steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Import"); },
+                            "the import target picker did not open for the " + what + " file", {}, kSettleBoundMs });
         steps->push_back ({ 700, [&host, &ctx, &session, &engine, t, what, count]
         {
             ctx.expect (count (t) == 2, "the " + what + " import did not add a region beside the recorded one");
@@ -1899,10 +1898,10 @@ std::optional<ScenarioResult> runImportUndoStep (GuiHost& host, ScenarioContext&
     const auto midiCount = [&switched] { return (int) switched.midiRegions.current().size(); };
     steps->push_back ({ 300, [&host, &ctx, mid]
     { ctx.expect (host.dropFilesOnTrack (audioTrack, { mid }), "the drop on the audio track was rejected"); } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Import"), "the import target picker did not open for the switching import"); } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Switch"), "the import did not ask to switch the track to MIDI"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Import"); },
+                        "the import target picker did not open for the switching import", {}, kSettleBoundMs });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Switch"); },
+                        "the import did not ask to switch the track to MIDI", {}, kSettleBoundMs });
     steps->push_back ({ 700, [&host, &ctx, &engine, &switched, midiCount]
     {
         ctx.expect (switched.mode.load() == (int) Track::Mode::Midi && midiCount() == 1,
@@ -1977,10 +1976,10 @@ std::optional<ScenarioResult> runImportSwitchStripMode (GuiHost& host, ScenarioC
     steps->push_back ({ 0, [&host, &ctx, mid]
     { ctx.expect (host.dropFilesOnTrack (kStripIndex, { mid }), "the drop on the first track was rejected"); },
       shows (Track::Mode::Mono), "the strip did not show the Mono track the case set up", {}, kFollowBoundMs });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Import"), "the import target picker did not open"); } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Switch"), "the import did not ask to switch the track to MIDI"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Import"); },
+                        "the import target picker did not open", {}, kSettleBoundMs });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Switch"); },
+                        "the import did not ask to switch the track to MIDI", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &track]
     {
         ctx.expect (track.mode.load() == (int) Track::Mode::Midi, "the import did not switch the track to MIDI");
@@ -2065,8 +2064,8 @@ std::optional<ScenarioResult> runMultiImportSwitchesMode (GuiHost& host, Scenari
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 300, [&host, &ctx, wav, mid]
     { ctx.expect (host.dropFilesOnTrack (0, { wav, mid }), "the two-file drop was rejected"); } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Auto-assign"), "the multi-file picker has no Auto-assign"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Auto-assign"); },
+                        "the multi-file picker has no Auto-assign", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx]
     {
         ctx.expect (host.multiImportRows() == std::vector<std::string> { "Wide.wav\t0", "Notes.mid\t1" },
@@ -2168,8 +2167,8 @@ std::optional<ScenarioResult> runImportWithoutDevice (GuiHost& host, ScenarioCon
                     "MIDI refresh changed the detached timeline's rate");
         ctx.expect (host.dropFilesOnTrack (audioTrack, { wav }), "the audio drop was rejected");
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Import"), "the import target picker did not open for the audio file"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Import"); },
+                        "the import target picker did not open for the audio file", {}, kSettleBoundMs });
     steps->push_back ({ 700, [&host, &ctx, &session, rate, standIn, mid]
     {
         const auto& regions = session.track (audioTrack).regions;
@@ -2187,8 +2186,8 @@ std::optional<ScenarioResult> runImportWithoutDevice (GuiHost& host, ScenarioCon
         }
         ctx.expect (host.dropFilesOnTrack (midiTrack, { mid }), "the MIDI drop was rejected");
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Import"), "the import target picker did not open for the MIDI file"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Import"); },
+                        "the import target picker did not open for the MIDI file", {}, kSettleBoundMs });
     steps->push_back ({ 700, [&ctx, &session, standIn]
     {
         const auto& regions = session.track (midiTrack).midiRegions.current();

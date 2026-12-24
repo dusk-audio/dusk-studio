@@ -150,8 +150,8 @@ std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioCo
 
     // The insert slot's own click, and a press on the console beside the editor.
     const EditorRef unit { EditorKind::channelUnit, kStripIndex };
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.panelClick ("console", "track.0.insert"), "the console has no insert on track 1"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.panelClick ("console", "track.0.insert"); },
+                        "the console has no insert on track 1", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&host, &ctx, unit, expectCovered]
     {
         expectCovered (unit);
@@ -567,7 +567,8 @@ std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, Scenar
     for (const std::string menu : { "File", "View", "Settings" })
         underMenu ("MIXING", mixing, menu);
 
-    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickMenuBar ("File"), "the File menu is unavailable"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickMenuBar ("File"); },
+                        "the File menu is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.panelPointer ("console", "track.0.insert", 0.5f, true), "the console has no track.0.insert"); },
         [&host] { return ! host.contextMenuItems().empty(); }, "File did not open" });

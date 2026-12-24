@@ -639,8 +639,8 @@ std::optional<ScenarioResult> runStartupOnDemand (GuiHost& host, ScenarioContext
     pushStaysStill (host, ctx, *steps, startup, "the recent sessions list");
     pushDrawsOn (host, ctx, *steps, startup, "moving the pointer over the startup dialog",
                  [&host] { return host.panelInput ("startup", "hover"); }, Cause::input);
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickStartupControl ("row:1"), "the second recent session did not take a click"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickStartupControl ("row:1"); },
+                        "the second recent session did not take a click", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, [&host] { return host.startupSelectedRow() == 1; },
                         "the second recent session was not selected" });
     const auto beforeUpdate = std::make_shared<std::uint64_t> (0);

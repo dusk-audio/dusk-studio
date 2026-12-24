@@ -342,8 +342,8 @@ std::optional<ScenarioResult> runMasterTapeEditorOnDemand (GuiHost& host, Scenar
 
     static constexpr const char* kTag = "tape-editor";
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickMasterTape (true), "the master TAPE label is not on screen"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickMasterTape (true); },
+                        "the master TAPE label is not on screen", {}, kSettleBoundMs });
     pushOpened (host, ctx, *steps, kTag, [&host] { return host.masterTapeEditorDrawn(); }, "the master tape editor");
     pushRests (host, ctx, *steps, kTag, "the idle master tape editor");
     pushDraws (host, ctx, *steps, kTag, "the tape's input changing in the session", [&master]

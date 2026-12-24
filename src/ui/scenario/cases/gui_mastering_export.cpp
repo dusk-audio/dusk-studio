@@ -106,8 +106,8 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
     host.switchToStage (GuiHost::Stage::Mastering);
     auto registration = std::make_shared<std::vector<bool>>();
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 400, [&host, &ctx]
-    { ctx.expect (host.clickMasteringButton ("Load latest mixdown"), "latest mixdown button unavailable"); } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.clickMasteringButton ("Load latest mixdown"); },
+                        "latest mixdown button unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&host, &ctx, &engine, &player, source, registration]
     {
         ctx.expect (player.isLoaded() && player.getLoadedFile() == source,
@@ -129,8 +129,8 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
         for (const char ch : output.string())
             host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Save"), "export destination was not accepted"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Save"); },
+                        "export destination was not accepted", {}, kSettleBoundMs });
 
     // Export again onto that file, named without its extension: the file it
     // would really write is asked about, Cancel keeps it and Replace exports
@@ -141,8 +141,8 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
         const auto before = fileBytes (output);
         const auto exportAs = [&host, &ctx, output] (std::vector<Step>& into)
         {
-            into.push_back ({ 300, [&host, &ctx]
-            { ctx.expect (host.clickMasteringButton ("Export master..."), "export button unavailable"); } });
+            into.push_back ({ 300, [] {}, [&host] { return host.clickMasteringButton ("Export master..."); },
+                              "export button unavailable", {}, kSettleBoundMs });
             into.push_back ({ 200, [] {},
                 [&host] { return host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"); }, "archive preset unavailable" });
             into.push_back ({ 200, [&host, &ctx, output]
@@ -150,8 +150,8 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
                 ctx.expect (host.focusFileName(), "export file browser unavailable");
                 typeReplacing (host, (output.parent_path() / output.stem()).string());
             } });
-            into.push_back ({ 150, [&host, &ctx]
-            { ctx.expect (host.clickModalButton ("Save"), "export destination was not accepted"); } });
+            into.push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Save"); },
+                              "export destination was not accepted", {}, kSettleBoundMs });
         };
         const auto answer = [&host, &ctx] (const std::string& button)
         {
@@ -301,8 +301,8 @@ std::optional<ScenarioResult> runMasterExportOntoMixRefused (GuiHost& host, Scen
     auto registration = std::make_shared<std::vector<bool>>();
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 400, [&host, &ctx]
-    { ctx.expect (host.clickMasteringButton ("Load latest mixdown"), "latest mixdown button unavailable"); } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.clickMasteringButton ("Load latest mixdown"); },
+                        "latest mixdown button unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&ctx, &engine, onMix, registration]
     {
         ctx.expect (onMix(), "latest mixdown did not load the session mix");
@@ -311,8 +311,8 @@ std::optional<ScenarioResult> runMasterExportOntoMixRefused (GuiHost& host, Scen
     } });
     for (const auto& attempt : attempts)
     {
-        steps->push_back ({ 300, [&host, &ctx]
-        { ctx.expect (host.clickMasteringButton ("Export master..."), "export button unavailable"); } });
+        steps->push_back ({ 300, [] {}, [&host] { return host.clickMasteringButton ("Export master..."); },
+                            "export button unavailable", {}, kSettleBoundMs });
         steps->push_back ({ 200, [] {},
             [&host] { return host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"); }, "archive preset unavailable" });
         steps->push_back ({ 200, [&host, &ctx, typed = attempt.typed]
@@ -320,8 +320,8 @@ std::optional<ScenarioResult> runMasterExportOntoMixRefused (GuiHost& host, Scen
             ctx.expect (host.focusFileName(), "export file browser unavailable");
             typeReplacing (host, typed);
         } });
-        steps->push_back ({ 150, [&host, &ctx]
-        { ctx.expect (host.clickModalButton ("Save"), "export destination was not accepted"); } });
+        steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Save"); },
+                            "export destination was not accepted", {}, kSettleBoundMs });
         steps->push_back ({ 300, [&host, &ctx, onMix, registration, mix, mixBytes, attempt]
         {
             const auto what = "Export master onto '" + attempt.typed + "'";
@@ -570,8 +570,8 @@ std::optional<ScenarioResult> runMixdownCancelReleasesMix (GuiHost& host, Scenar
             typeReplacing (host, "mixdown");
             ctx.expect (host.clickModalButton ("Save"), "the bounce browser has no Save button");
         } });
-        bounce->push_back ({ 500, [&host, &ctx]
-        { ctx.expect (host.clickModalButton ("Replace"), "a bounce over mixdown.wav did not ask to replace it"); } });
+        bounce->push_back ({ 500, [] {}, [&host] { return host.clickModalButton ("Replace"); },
+                             "a bounce over mixdown.wav did not ask to replace it", {}, kSettleBoundMs });
         bounce->push_back ({ 100, [&ctx, &player]
         { ctx.expect (! player.isLoaded(), "the bounce started with the mastering player still holding mixdown.wav"); } });
         runSteps (ctx, bounce, [&host, &ctx, &player, same, held, mix]
@@ -704,8 +704,8 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
             host.switchToStage (GuiHost::Stage::Mixing);
             ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
         } });
-        into.push_back ({ 150, [&host, &ctx]
-        { ctx.expect (host.clickContextMenuItem ("Bounce stems..."), "the File menu has no Bounce stems..."); } });
+        into.push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Bounce stems..."); },
+                          "the File menu has no Bounce stems...", {}, kSettleBoundMs });
         into.push_back ({ 700, [&host, &ctx, base]
         {
             if (! ctx.expect (host.focusFileName(), "Bounce stems... showed '" + host.modalText() + "', not its browser"))
@@ -713,8 +713,8 @@ std::optional<ScenarioResult> runBounceStemsReleasesMix (GuiHost& host, Scenario
             typeReplacing (host, base.string());
             ctx.expect (host.clickModalButton ("Save"), "the stems browser has no Save button");
         } });
-        into.push_back ({ 500, [&host, &ctx]
-        { ctx.expect (host.clickModalButton ("Overwrite"), "a stems bounce over the loaded stem did not ask to overwrite it"); } });
+        into.push_back ({ 500, [] {}, [&host] { return host.clickModalButton ("Overwrite"); },
+                          "a stems bounce over the loaded stem did not ask to overwrite it", {}, kSettleBoundMs });
         into.push_back ({ 100, [&host, &ctx, &player, longRender]
         {
             if (longRender)
@@ -864,8 +864,8 @@ std::optional<ScenarioResult> runRefusedMixdownKeepsMix (GuiHost& host, Scenario
         ctx.expect (engine.getTransport().isPlaying(), "the transport did not start");
         host.startMixdown();
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Realtime"), "Mixdown with a hardware insert did not offer Realtime"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Realtime"); },
+                        "Mixdown with a hardware insert did not offer Realtime", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &engine, &player, held, holdsMix]
     {
         ctx.expect (! host.renderRunning(), "the realtime mixdown started with the transport rolling");
@@ -974,8 +974,8 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickMasteringButton ("Export master..."), "export button unavailable"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickMasteringButton ("Export master..."); },
+                        "export button unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 200, [] {},
         [&host] { return host.clickContextMenuItem ("WAV 24-bit \xe2\x80\x94 session rate"); }, "archive preset unavailable" });
     steps->push_back ({ 200, [&host, &ctx, output]
@@ -983,8 +983,8 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
         ctx.expect (host.focusFileName(), "export file browser unavailable");
         typeReplacing (host, output.string());
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Save"), "export destination was not accepted"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Save"); },
+                        "export destination was not accepted", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (host.renderRunning(), "the export did not start");
@@ -996,8 +996,8 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
         ctx.expect (host.renderRunning(), "the stage click interrupted the export");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export");
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save"), "the File menu has no Save"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Save"); },
+                        "the File menu has no Save", {}, kSettleBoundMs });
     steps->push_back ({ 100, [refused]
     { refused ("Session not saved: finish or cancel the render first", "File > Save"); } });
     steps->push_back ({ 50, [&host, other] { host.requestSessionSwitch (other); } });
@@ -1006,15 +1006,15 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
         refused ("Session not switched: finish or cancel the master export first", "A session switch");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export");
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save as..."), "the File menu has no Save as..."); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Save as..."); },
+                        "the File menu has no Save as...", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&host, &ctx, refused]
     {
         refused ("Session not saved: finish or cancel the render first", "File > Save as...");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export");
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Clean out unreferenced files..."), "the File menu has no Clean out"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Clean out unreferenced files..."); },
+                        "the File menu has no Clean out", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&host, &ctx, refused]
     {
         refused ("Nothing cleaned out: finish or cancel the render first", "File > Clean out unreferenced files...");
@@ -1107,8 +1107,8 @@ std::optional<ScenarioResult> runSwitchRefusedNamesRender (GuiHost& host, Scenar
             host.switchToStage (GuiHost::Stage::Mixing);
             ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
         } });
-        into.push_back ({ 150, [&host, &ctx]
-        { ctx.expect (host.clickContextMenuItem ("Bounce stems..."), "the File menu has no Bounce stems..."); } });
+        into.push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Bounce stems..."); },
+                          "the File menu has no Bounce stems...", {}, kSettleBoundMs });
         into.push_back ({ 700, [&host, &ctx, folder]
         {
             if (! ctx.expect (host.focusFileName(), "Bounce stems... showed '" + host.modalText() + "', not its browser"))
@@ -1120,11 +1120,10 @@ std::optional<ScenarioResult> runSwitchRefusedNamesRender (GuiHost& host, Scenar
     legs->push_back ({ "freeze", [&host, &ctx] (std::vector<Step>& into)
     {
         into.push_back ({ 300, [&host] { host.switchToStage (GuiHost::Stage::Recording); } });
-        into.push_back ({ 300, [&host, &ctx]
-        {
-            ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "print", 1, false),
-                        "track 1 has no FREEZE button to click");
-        } });
+        into.push_back ({ 300, [] {},
+                          [&host]
+                          { return host.clickStripControl (GuiHost::StripKind::Channel, 0, "print", 1, false); },
+                          "track 1 has no FREEZE button to click", {}, kSettleBoundMs });
     } });
 
     auto runLeg = std::make_shared<std::function<void (std::size_t)>>();

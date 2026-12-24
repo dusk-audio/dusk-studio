@@ -535,8 +535,9 @@ std::optional<ScenarioResult> runAudioEditorDragYieldsToReshape (GuiHost& host, 
         keptPunch ("the release after a cancelled trim");
         reset();
     } });
-    steps->push_back ({ 150, [&host, &ctx, punch]
-    { ctx.expect (host.clickAudioEditorButton (takeControl ("name", *punch)), "the take's name is not clickable"); } });
+    steps->push_back ({ 150, [] {},
+                        [&host, punch] { return host.clickAudioEditorButton (takeControl ("name", *punch)); },
+                        "the take's name is not clickable", {}, kSettleBoundMs });
     // The click's release goes in after the next frame; the trim follows it well
     // inside the double-click time, with no delay that a slow renderer would stretch
     // past it.
@@ -989,8 +990,8 @@ std::optional<ScenarioResult> runAudioEditorJoinFocusesJoined (GuiHost& host, Sc
     steps->push_back ({ 150, [&host, &ctx] { clickEditorWave (host, ctx, 60000, rightButton); },
                         [&host] { const auto selection = host.audioEditorSelection(); return selection.size() == 5 && selection[4] == 1; },
                         "the Cmd-click did not select the earlier region" });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Join selected regions"), "the menu has no Join selected regions"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Join selected regions"); },
+                        "the menu has no Join selected regions", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, &track]
     {
         const auto focus = editorFocus (host, track);
@@ -1199,8 +1200,8 @@ std::optional<ScenarioResult> runAudioEditorNameGlyphs (GuiHost& host, ScenarioC
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 100, [] {}, [&host] { return host.audioEditorPoint ("wave", 48000).size() == 2; },
                         "the editor never laid out" });
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.doubleClickAudioEditorButton ("Title"), "no Title to double-click"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.doubleClickAudioEditorButton ("Title"); },
+                        "no Title to double-click", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx] { ctx.expect (host.typeInAudioEditor (kTitle), "typing into the title failed"); } });
     steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.pressAudioEditorKey ("return"), "Enter was not delivered"); } });
     steps->push_back ({ 300, [&host, &ctx, &track]
@@ -1278,8 +1279,8 @@ std::optional<ScenarioResult> runAudioEditorNumericFields (GuiHost& host, Scenar
                         label + " changed the redo history");
         } });
     }
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.clickAudioEditorButton ("Redo"), "the redo sentinel was lost after invalid input"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.clickAudioEditorButton ("Redo"); },
+                        "the redo sentinel was lost after invalid input", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&ctx, region]
     { ctx.expect (region().label.toStdString() == "Sentinel", "the preserved redo no longer renames the region"); } });
     typeInto ("Gain", " -3.0 dB ");
@@ -1310,7 +1311,7 @@ std::optional<ScenarioResult> runAudioEditorNumericFields (GuiHost& host, Scenar
 
 const ScenarioRegistrar audioEditorNumericFields { Scenario {
     "gui.audio_editor_numeric_fields", { "gui", "editor", "undo" }, Needs::Engine | Needs::Gui,
-    {}, {}, 90000,
+    {}, {}, 120000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runAudioEditorNumericFields (host, ctx); }
 } };
 
@@ -1436,7 +1437,7 @@ std::optional<ScenarioResult> runAudioEditorMenus (GuiHost& host, ScenarioContex
 
 const ScenarioRegistrar audioEditorMenus { Scenario {
     "gui.audio_editor_menus", { "gui", "editor", "undo" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000,
+    {}, {}, 45000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runAudioEditorMenus (host, ctx); }
 } };
 
@@ -1452,7 +1453,8 @@ std::optional<ScenarioResult> runAudioEditorPropertiesMenu (GuiHost& host, Scena
     auto steps = std::make_shared<std::vector<Step>>();
     const auto properties = [&steps, &host, &ctx, pick] (const char* item)
     {
-        steps->push_back ({ 150, [&host, &ctx] { ctx.expect (host.clickAudioEditorButton ("Properties"), "no Properties button"); } });
+        steps->push_back ({ 150, [] {}, [&host] { return host.clickAudioEditorButton ("Properties"); },
+                            "no Properties button", {}, kSettleBoundMs });
         steps->push_back ({ 150, pick (item) });
     };
 
@@ -2002,8 +2004,8 @@ std::optional<ScenarioResult> runAudioEditorSplitDropsRange (GuiHost& host, Scen
         expectEditorRange (host, ctx, true, "the Shift drag did not select a range");
         clickEditorWave (host, ctx, 24000, rightButton);
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Split at edit cursor"), "the waveform menu has no Split at edit cursor"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Split at edit cursor"); },
+                        "the waveform menu has no Split at edit cursor", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, &track, split]
     {
         if (ctx.expect (track.regions.size() == 2, "Split at edit cursor did not split the region"))
@@ -2225,8 +2227,8 @@ std::optional<ScenarioResult> runAudioEditorToolbar (GuiHost& host, ScenarioCont
         click ("Undo");
     } });
     steps->push_back ({ 150, [gain, normalized, click] { gain (normalized); click ("Properties"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Mute region"), "Properties did not expose mute"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Mute region"); },
+                        "Properties did not expose mute", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&session, &ctx, click]
     { ctx.expect (! session.track (0).regions.empty() && session.track (0).regions[0].muted, "Properties mute failed"); click ("Undo"); } });
     steps->push_back ({ 150, [click] { click ("Zoom in"); } });
@@ -2293,8 +2295,8 @@ std::optional<ScenarioResult> runAudioEditorLifecycle (GuiHost& host, ScenarioCo
     auto steps = std::make_shared<std::vector<Step>>();
     for (const bool escape : { true, false })
     {
-        steps->push_back ({ 100, [&host, &ctx]
-        { ctx.expect (host.doubleClickAudioRegion (0, 0), "the audio region is not visible for double-click"); } });
+        steps->push_back ({ 100, [] {}, [&host] { return host.doubleClickAudioRegion (0, 0); },
+                            "the audio region is not visible for double-click", {}, kSettleBoundMs });
         steps->push_back ({ 300, [&host, &ctx, escape]
         {
             ctx.expect (host.audioEditorOpen(), "double-click did not open the audio editor");

@@ -2058,8 +2058,8 @@ std::optional<ScenarioResult> runTransportKeys (GuiHost& host, ScenarioContext& 
     } });
     steps->push_back ({ 100, [&ctx, &host]
     { ctx.expect (host.pressKey ("shift + M", 'M'), "the time-signature key was not handled"); } });
-    steps->push_back ({ 200, [&ctx, &host]
-    { ctx.expect (host.clickContextMenuItem ("3/4"), "the time-signature menu did not offer 3/4"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("3/4"); },
+                        "the time-signature menu did not offer 3/4", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&ctx, &host, &session, plain, &transport, second]
     {
         ctx.expect (session.beatsPerBar.load() == 3 && session.beatUnit.load() == 4,
@@ -2101,8 +2101,8 @@ std::optional<ScenarioResult> runTunerKeys (GuiHost& host, ScenarioContext& ctx)
     const auto plain = [&host] (char letter) { return host.pressPeerKey (keyCodeDescription (letter), letter); };
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickAudioRegion (0, 0), "could not select the region with a timeline click"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickAudioRegion (0, 0); },
+                        "could not select the region with a timeline click", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx, plain]
     {
         plain ('u');

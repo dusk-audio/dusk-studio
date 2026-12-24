@@ -232,8 +232,8 @@ std::optional<ScenarioResult> runTimelineLightTheme (GuiHost& host, ScenarioCont
         ctx.session().addMarker (at, "Verse");
         ctx.expect (host.clickTapeMarker (0, true), "the marker did not take a right-click");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Rename \"Verse\"..."), "the marker's menu has no Rename item"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Rename \"Verse\"..."); },
+                        "the marker's menu has no Rename item", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, expectShade]
     {
         if (const auto prompt = readWindow (host, ctx, "alert", "rename-light"))

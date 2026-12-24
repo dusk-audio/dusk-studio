@@ -1755,10 +1755,8 @@ std::optional<ScenarioResult> runPortableRestore (GuiHost& host, ScenarioContext
         ctx.expect (fs::exists (autosave), "a control edit after portable restore was not autosaved");
         ctx.expect (host.requestQuit(), "a control edit after portable restore did not ask before quitting");
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    {
-        ctx.expect (host.clickModalButton ("Cancel"), "could not cancel the control edit's quit prompt");
-    } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Cancel"); },
+                        "could not cancel the control edit's quit prompt", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, autosave]
     {
         auto* instance = ctx.engine().getChannelStrip (kStripIndex).getNativeMultisampleSlot().getInstance();

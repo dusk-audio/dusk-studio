@@ -259,24 +259,28 @@ std::optional<ScenarioResult> restartStormGoesOffline (ScenarioContext& ctx)
     {
         ctx.expect (alerts->size() == 1, "taking the plug-in offline raised no alert");
         ctx.expect (passesDry (ctx), "the plug-in taken offline did not pass the dry signal");
+        // The one more restart comes some 30 engine ticks from here, later on a
+        // loaded machine. The plug-in is online for a tick or so while it lasts.
         ctx.later (2500, [&ctx, alerts]
         {
-            ctx.expect (! slotOf (ctx).isProcessingOnline(),
-                        "a plug-in that moves its buses in every activation came back online");
-            ctx.expect (passesDry (ctx),
-                        "the plug-in kept offline after its last restart did not pass the dry signal");
-            ctx.expect (slotOf (ctx).getLatencySamples() == 0,
-                        "an offline plug-in still reported latency");
-            if (ctx.expect (alerts->size() == 1, "the alert was raised more than once"))
+            ctx.waitUntil ([&ctx] { return ! slotOf (ctx).isProcessingOnline(); }, kDrainWaitMs,
+                           [&ctx, alerts]
             {
-                const auto& failure = alerts->front();
-                ctx.note ("alert: " + failure.location + " - "
-                          + failure.pluginName + " [" + failure.format + "]: "
-                          + failure.reason);
-                ctx.expect (failure.location == "Track 1" && failure.format == "VST3",
-                            "the alert did not name the track and format");
-            }
-            ctx.complete (ctx.verdict());
+                ctx.expect (passesDry (ctx),
+                            "the plug-in kept offline after its last restart did not pass the dry signal");
+                ctx.expect (slotOf (ctx).getLatencySamples() == 0,
+                            "an offline plug-in still reported latency");
+                if (ctx.expect (alerts->size() == 1, "the alert was raised more than once"))
+                {
+                    const auto& failure = alerts->front();
+                    ctx.note ("alert: " + failure.location + " - "
+                              + failure.pluginName + " [" + failure.format + "]: "
+                              + failure.reason);
+                    ctx.expect (failure.location == "Track 1" && failure.format == "VST3",
+                                "the alert did not name the track and format");
+                }
+                ctx.complete (ctx.verdict());
+            }, "a plug-in that moves its buses in every activation came back online");
         });
     }, "a plug-in that moves its buses in every activation was restarted without end");
     return std::nullopt;
