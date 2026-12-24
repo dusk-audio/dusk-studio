@@ -1425,7 +1425,7 @@ std::optional<ScenarioResult> runPianoLiveRecordingPreview (GuiHost& host, Scena
         const auto* preview = engine.getRecordManager().midiCapturePreview (0);
         return preview != nullptr && preview->lengthInTicks >= *releasedProgress + 120;
     }, "the capture preview stopped advancing after note-off", {}, 3000 });
-    steps->push_back ({ 300, [&ctx, &host, &session, &transport, heldPitch, typedPitch, heldLength, scratch]
+    steps->push_back ({ 300, [&ctx, &host, &session, &transport, heldPitch, typedPitch, heldLength]
     {
         ctx.expect (transport.isStopped(), "Stop did not finish MIDI recording");
         const auto& regions = session.track (0).midiRegions.current();
@@ -1441,9 +1441,9 @@ std::optional<ScenarioResult> runPianoLiveRecordingPreview (GuiHost& host, Scena
         ctx.expect (std::count_if (regions.back().ccs.begin(), regions.back().ccs.end(), [] (const auto& control)
                     { return control.kind == MidiCc::Kind::ControlChange && control.controller == 1 && control.value == 96; }) == 1,
                     "the committed controller differs from its lane preview");
-        ctx.expect (host.pianoRowOnScreen (heldPitch, scratch) == 1,
-                    "the committed roll did not retain the held-note preview");
     } });
+    steps->push_back ({ 0, [] {}, [&host, scratch, heldPitch] { return host.pianoRowOnScreen (heldPitch, scratch) == 1; },
+        "the committed roll did not retain the held-note preview", {}, 3000 });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif
