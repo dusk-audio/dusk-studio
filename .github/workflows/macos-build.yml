@@ -275,6 +275,21 @@ jobs:
             ${{ runner.temp }}/dusk-runtime/lib
           key: window-program-mac-${{ github.run_id }}
 
+      - name: The suites can find the program
+        # A failed save is only a warning. "Re-run failed jobs" would then repeat
+        # the suites without a program, as this job had passed.
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/DuskStudio_artefacts/Release
+            build/*-fixture.clap
+            build/VST3
+            build/tests/*-fixture.lv2
+            ${{ runner.temp }}/dusk-runtime/lib
+          key: window-program-mac-${{ github.run_id }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
       - &ccache-stats
         name: ccache stats
         if: always()

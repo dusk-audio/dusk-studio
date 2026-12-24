@@ -643,10 +643,11 @@ selectors.
 
 `linux-build.yml`, `macos-build.yml` and `windows-tests.yml` have the same shape.
 One job builds the app and another builds and runs the Catch2 suite, side by side.
-The app goes to the jobs after it through the Actions cache and is deleted from
-there when the run has passed; it is never offered as a download, because the Linux
-and macOS builds are not free. A failed run keeps it, so that **Re-run failed jobs**
-finds it, until GitHub drops it.
+On Linux and macOS the app goes to the jobs after it through the Actions cache and is
+deleted from there when the run has passed; it is never offered as a download, because
+those builds are not free. A failed run keeps it, so that **Re-run failed jobs** finds
+it, until GitHub drops it. On Windows it is the artifact `duskstudio-windows-x64`, kept
+for three days, which is where `hands-on windows` gets it.
 
 | Job | What it proves |
 |---|---|

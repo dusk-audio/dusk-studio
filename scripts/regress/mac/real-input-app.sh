@@ -4,7 +4,7 @@
 # With DUSK_REAL_INPUT_PLAIN_START=1 the app starts without a scenario, for the
 # microphone prompt, and the first line here is "pid <number>".
 set -uo pipefail
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "$DUSK_REAL_INPUT_HOST")
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 "$DUSK_REAL_INPUT_HOST")
 RUN=".cache/dusk-real-input-$$"
 pid=""
 summary=""

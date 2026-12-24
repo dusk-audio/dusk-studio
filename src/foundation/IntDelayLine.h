@@ -20,6 +20,7 @@ public:
     {
         totalSize = std::max (4, maxDelay + 2);
         buffer.assign ((size_t) totalSize, 0.0f);
+        delayInt = std::min (delayInt, totalSize - 2);
         reset();
     }
 

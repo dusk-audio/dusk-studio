@@ -181,6 +181,21 @@ jobs:
             build-linux/native-tests/dusk-native-wayland-probe
           key: window-program-linux-${{ github.run_id }}
 
+      - name: The suites can find the program
+        # A failed save is only a warning. "Re-run failed jobs" would then repeat
+        # the suites without a program, as this job had passed.
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build-linux/DuskStudio_artefacts/Release
+            build-linux/*-fixture.clap
+            build-linux/VST3
+            build-linux/tests/*-fixture.lv2
+            build-linux/native-tests/dusk-native-wayland-probe
+          key: window-program-linux-${{ github.run_id }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
       - &ccache-stats
         name: ccache stats
         if: always()

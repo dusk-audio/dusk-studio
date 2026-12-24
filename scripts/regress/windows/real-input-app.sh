@@ -5,7 +5,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST="$DUSK_REAL_INPUT_HOST"
-SSH=(-i "$DUSK_REAL_INPUT_KEY" -o BatchMode=yes -o ConnectTimeout=15)
+SSH=(-i "$DUSK_REAL_INPUT_KEY" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
 D="$DUSK_REAL_INPUT_GUEST_DIR"
 TASK=dusk-real-input
 work="$(mktemp -d)"
