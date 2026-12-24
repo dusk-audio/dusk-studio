@@ -365,6 +365,10 @@ canonical source.
 - **The piano roll could show an empty grid after recording.** With a take
   recorded over the start of the region it showed, it could end up scrolled past
   the new take on Stop. It keeps its place on the timeline.
+- **An SFZ file could close Dusk Studio.** The SFZ engine's internal checks were
+  built into release versions and ended the app when one failed. A file that set
+  CC 512, one past the last CC there is, was enough. The checks are left out now,
+  and the engine ignores such numbers.
 - **SFZ and SF2 samples could end early in a bounce.** An offline bounce, stem
   bounce or freeze can run faster than the disk delivers samples, and a note
   that got ahead of it lost its tail the first time its sample played. Offline

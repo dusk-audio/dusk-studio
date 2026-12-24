@@ -2193,7 +2193,7 @@ Click a track's **Insert** slot and choose **SFZ Manager...** to load an instrum
 - **Master tune**: −100 to +100 cents.
 - **Polyphony cap**: 1 to 256 voices.
 
-During playback, long samples are read from disk as they play. An offline bounce, stem bounce or freeze waits for them, so every note sounds to its end however fast the render runs. A realtime bounce plays at normal speed and does not wait.
+During playback, long samples are read from disk as they play. An offline bounce, stem bounce or freeze waits for them, so every note sounds to its end however fast the render runs. **Cancel** ends such a wait at once. A realtime bounce plays at normal speed and does not wait.
 
 Click a loaded instrument’s **Insert** slot to open its Soundfont editor. The console stays visible and dimmed behind it. When the instrument supplies an ARIA skin, its artwork and controls appear in the editor. Use **Program** to switch between instruments in a multi-program ARIA bank.
 
