@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "TestFolderLink.h"
 #include "TestTempDirectory.h"
 #include "foundation/Base64.h"
 #include "session/SavedLv2States.h"
@@ -91,4 +92,52 @@ TEST_CASE ("No older LV2 state goes while a saved copy of the session cannot be 
     stdfs::remove (session / "session.json.autosave");
     duskstudio::savedlv2states::dropUnnamed (session);
     CHECK (generationsOf (track).empty());
+}
+
+TEST_CASE ("A save leaves the LV2 states behind a linked folder to the session they belong to",
+           "[session][backups][lv2]")
+{
+    const duskstudio::test::TempDirectory temp ("dusk-saved-lv2-states-");
+    const auto original = temp.path() / "original";
+    const auto second = temp.path() / "second";
+    const auto slot = original / "state" / "lv2" / "track01";
+    const auto backup = original / "backups" / "20261108-143005Z_session.json";
+    writeGeneration (slot / "cur", "the latest");
+    writeGeneration (slot / "kept-1", "named by the original's backup");
+    write (slot / "copy" / "loop.wav", "shared audio");
+    writeSession (original / "session.json", "the latest");
+    writeSession (backup, "named by the original's backup");
+    writeSession (second / "session.json", "the second session's own");
+
+    const auto secondSlot = second / "state" / "lv2" / "track01";
+    SECTION ("the slot is a link")
+    {
+        stdfs::create_directories (secondSlot.parent_path());
+        duskstudio::test::linkFolder (slot, secondSlot);
+    }
+    SECTION ("the folder of all slots is a link")
+    {
+        stdfs::create_directories (second / "state");
+        duskstudio::test::linkFolder (original / "state" / "lv2", second / "state" / "lv2");
+    }
+    SECTION ("the state folder is a link")
+    {
+        duskstudio::test::linkFolder (original / "state", second / "state");
+    }
+    SECTION ("only the store of shared files is a link")
+    {
+        writeGeneration (secondSlot / "kept-1", "named by nothing");
+        duskstudio::test::linkFolder (slot / "copy", secondSlot / "copy");
+    }
+
+    duskstudio::savedlv2states::dropUnnamed (second);
+    CHECK (generationsOf (slot) == std::vector<std::string> { "copy", "cur", "kept-1" });
+    CHECK (stdfs::exists (slot / "kept-1" / "loop.wav"));
+    CHECK (stdfs::exists (slot / "copy" / "loop.wav"));
+
+    duskstudio::savedlv2states::dropUnnamed (original);
+    CHECK (stdfs::exists (slot / "kept-1" / "loop.wav"));
+    stdfs::remove (backup);
+    duskstudio::savedlv2states::dropUnnamed (original);
+    CHECK_FALSE (stdfs::exists (slot / "kept-1"));
 }

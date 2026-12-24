@@ -1775,19 +1775,23 @@ void AudioEngine::unfreezeTrack (int trackIndex)
 
     // Delete the baked WAV - but only one we created: inside the session's audio
     // dir and named like our freeze output. A corrupt session could otherwise
-    // point frozenAudioPath at an unrelated user file, and deleteFile() is
-    // destructive.
-    const juce::File wav (track.frozenAudioPath);
-    const auto audioDir  = session.getAudioDirectory();
-    const auto freezeDir = audioDir.getChildFile (freezefiles::kFolder);
-    const auto parent    = wav.getParentDirectory();
+    // point frozenAudioPath at an unrelated user file, and a deleted file is
+    // gone.
+    const auto sessionDir = std::filesystem::u8path (session.getSessionDirectory().getFullPathName().toStdString());
+    const auto wav = std::filesystem::u8path (track.frozenAudioPath.toStdString());
+    const auto audioDir = sessionDir / "audio";
+    const auto folder = wav.parent_path();
     // Current freezes live in <audio>/freeze/; older sessions wrote straight into
     // <audio>/. The name has to be one of this track's, so a corrupt path can't
     // delete another track's render.
-    const bool engineOwned = (parent == freezeDir || parent == audioDir)
-                          && freezefiles::isRenderOf (wav.getFileName().toStdString(), trackIndex);
-    if (engineOwned && wav.existsAsFile())
-        wav.deleteFile();
+    // A folder that is a link may be another session's, whose render has the
+    // same kind of name.
+    std::error_code error;
+    const bool engineOwned = (folder == audioDir / freezefiles::kFolder || folder == audioDir)
+                          && freezefiles::isRenderOf (wav.filename().u8string(), trackIndex)
+                          && dusk::fs::linkedFolderBelow (sessionDir, folder, error).empty();
+    if (engineOwned && std::filesystem::is_regular_file (dusk::fs::nativeIOPath (wav), error))
+        std::filesystem::remove (dusk::fs::nativeIOPath (wav), error);
     track.frozenAudioPath.clear();
     track.frozenRegion = AudioRegion {};
 }

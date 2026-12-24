@@ -136,8 +136,11 @@ bool pinned (const stdfs::path& file)
     return false;
 }
 
-void retain (const stdfs::path& folder, Result& result)
+void retain (const stdfs::path& sessionDir, const stdfs::path& folder, Result& result)
 {
+    // Another session's backups are not this one's to thin out.
+    std::error_code linkError;
+    if (! dusk::fs::linkedFolderBelow (sessionDir, folder, linkError).empty()) return;
     for (const auto& name : namesToRemove (backupsIn (folder, &result), std::chrono::system_clock::now()))
     {
         const auto file = folder / stdfs::u8path (name);
@@ -187,7 +190,7 @@ void writeNew (Result& result, const stdfs::path& sessionDir, std::chrono::syste
             return;
         }
         result.written.push_back (target);
-        retain (folder, result);
+        retain (sessionDir, folder, result);
         return;
     }
     result.failures.push_back ({ folder, std::make_error_code (std::errc::file_exists) });

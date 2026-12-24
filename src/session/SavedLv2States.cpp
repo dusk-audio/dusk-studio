@@ -3,6 +3,7 @@
 #include "SessionBackups.h"
 #include "../engine/LegacyStateBase64.h"
 #include "../engine/lv2/Lv2StatePaths.h"
+#include "../foundation/Fs.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -55,12 +56,15 @@ bool addStatesOf (const std::filesystem::path& sessionFile, StateHashes& states)
 void dropUnnamed (const std::filesystem::path& sessionDir)
 {
     std::error_code ec;
+    const auto root = sessionDir / "state" / "lv2";
+    if (! dusk::fs::linkedFolderBelow (sessionDir, root, ec).empty()) return;
     std::vector<std::filesystem::path> slots;
-    std::filesystem::directory_iterator it (sessionDir / "state" / "lv2", ec);
+    std::filesystem::directory_iterator it (root, ec);
     const std::filesystem::directory_iterator end;
     for (; ! ec && it != end; it.increment (ec))
     {
         std::error_code notListed;
+        if (! dusk::fs::linkedFolderBelow (root, it->path(), notListed).empty()) continue;
         if (! lv2::statepaths::keptGenerations (it->path(), notListed).empty())
             slots.push_back (it->path());
     }

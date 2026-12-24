@@ -668,6 +668,33 @@ ScenarioResult savedFreezeOutlivesLaterOnes (ScenarioContext& ctx)
         engine.unfreezeTrack (0);
         ctx.expect (std::filesystem::exists (other), std::string ("unfreezing track 1 deleted ") + name);
     }
+
+    // A freeze folder that leads to another session's holds that session's renders.
+    if (! freezeNow (ctx, 0)) return ctx.verdict();
+    const auto render = session.track (0).frozenRegion.filePath();
+    const auto freezeFolder = render.parent_path();
+    const auto elsewhere = ctx.tempDir() / "another session's freezes";
+    const auto aside = freezeFolder.parent_path() / "freeze-aside";
+    std::error_code moved, linked, ignored;
+    std::filesystem::copy (freezeFolder, elsewhere, std::filesystem::copy_options::recursive, moved);
+    if (! moved) std::filesystem::rename (freezeFolder, aside, moved);
+    if (! ctx.expect (! moved, "could not lay out another session's freeze folder")) return ctx.verdict();
+    std::filesystem::create_directory_symlink (elsewhere, freezeFolder, linked);
+    engine.unfreezeTrack (0);
+   #if defined (_WIN32)
+    // Windows lets only some accounts make a symbolic link.
+    if (linked) ctx.note ("no symbolic links for this account: a linked freeze folder was not tried");
+   #else
+    ctx.expect (! linked, "could not link the freeze folder to another session's");
+   #endif
+    if (! linked)
+        ctx.expect (std::filesystem::exists (elsewhere / render.filename()),
+                    "unfreezing deleted a render from the folder the freeze folder is a link to");
+    if (std::filesystem::is_directory (aside, ignored))
+    {
+        std::filesystem::remove (freezeFolder, ignored);
+        std::filesystem::rename (aside, freezeFolder, ignored);
+    }
     return ctx.verdict();
 }
 

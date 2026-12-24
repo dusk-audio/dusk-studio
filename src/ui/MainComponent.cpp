@@ -6849,6 +6849,14 @@ void MainComponent::cleanOutUnreferencedFiles()
                           "connected, then try again.");
         return;
     }
+    if (! unreferenced.linkedFolder.empty())
+    {
+        const auto name = unreferenced.linkedFolder.lexically_relative (toPath (session.getSessionDirectory())).generic_u8string();
+        alerts::info ("Clean out",
+                      "The " + name + " folder of this session is a link to another folder. "
+                      "Other sessions may use the files in it, so nothing was deleted.");
+        return;
+    }
     if (unreferenced.referenceUnreadable)
     {
         showDuskAlert (*this, "Clean out",
