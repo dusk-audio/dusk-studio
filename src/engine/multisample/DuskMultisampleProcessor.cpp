@@ -223,10 +223,6 @@ bool DuskMultisampleProcessor::activate (double sampleRate, int maxBlockFrames,
         const juce::SpinLock::ScopedLockType lock (sfizzLock);
         sfizz_set_sample_rate (impl->synth, (float) sampleRate);
         sfizz_set_samples_per_block (impl->synth, maxBlockFrames);
-        // sfizz logs a change of this mode. The engine prepares its inserts
-        // again after every offline render, so ending the mode here keeps that
-        // write off the audio thread.
-        sfizz_disable_freewheeling (impl->synth);
         currentBlockSize.store (maxBlockFrames, std::memory_order_release);
     }
     active.store (true, std::memory_order_release);

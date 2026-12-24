@@ -2631,6 +2631,22 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/dusk-fizz/src/sfizz.h")
     unset(_dsk_chk_c)
 
     add_subdirectory(external/dusk-fizz EXCLUDE_FROM_ALL)
+
+    # sfizz asks for its debug prints in release builds too. They go to
+    # std::cerr from the audio thread and the file loading threads with no lock
+    # between them, so leave them to debug builds.
+    foreach(_dsk_sfizz_target IN ITEMS sfizz_parser sfizz_messaging sfizz_internal)
+        foreach(_dsk_sfizz_property IN ITEMS COMPILE_DEFINITIONS INTERFACE_COMPILE_DEFINITIONS)
+            get_target_property(_dsk_sfizz_definitions ${_dsk_sfizz_target} ${_dsk_sfizz_property})
+            if(_dsk_sfizz_definitions)
+                list(REMOVE_ITEM _dsk_sfizz_definitions "SFIZZ_ENABLE_RELEASE_DBG=1")
+                set_property(TARGET ${_dsk_sfizz_target}
+                    PROPERTY ${_dsk_sfizz_property} "${_dsk_sfizz_definitions}")
+            endif()
+        endforeach()
+    endforeach()
+    unset(_dsk_sfizz_definitions)
+
     target_link_libraries(DuskStudio PRIVATE sfizz::static sfizz::pugixml)
     target_compile_definitions(DuskStudio PRIVATE DUSKSTUDIO_HAS_MULTISAMPLE=1)
     target_sources(DuskStudio PRIVATE
