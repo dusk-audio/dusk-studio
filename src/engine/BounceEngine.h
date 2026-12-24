@@ -3,7 +3,6 @@
 #include <juce_core/juce_core.h>
 #include "OfflineRenderQuality.h"
 #include "../session/Session.h"
-#include "../foundation/Fs.h"
 #include "../foundation/Text.h"
 #include "audiofile/IFileWriteSink.h"
 #include <algorithm>
@@ -179,25 +178,10 @@ public:
         bool replaces;
     };
 
-    static bool isFileThere (const std::filesystem::path& file)
-    {
-        std::error_code ignored;
-        return std::filesystem::is_regular_file (dusk::fs::nativeIOPath (file), ignored);
-    }
+    static bool isFileThere (const std::filesystem::path& file);
 
     static std::vector<StemDestination> collectStemTargets (const Session& session,
-                                                             const std::filesystem::path& base)
-    {
-        std::vector<StemDestination> targets;
-        visitStemRoutes (session, [&] (StemTarget::Kind kind, int index, const std::string& tag, const std::string& name)
-        {
-            auto file = kind == StemTarget::Kind::Track ? stemOutputFile (base, index, name)
-                                                        : namedStemOutputFile (base, tag, name);
-            const bool replaces = isFileThere (file);
-            targets.push_back ({ kind, index, std::move (file), replaces });
-        });
-        return targets;
-    }
+                                                             const std::filesystem::path& base);
 
     // True when any rendered track's strip or any aux lane has a hardware
     // insert routed. Offline renders can't run the external loop (the device
