@@ -5,7 +5,8 @@
 # there too, for those cases alone against the app already installed.
 # --hands-on is what GitHub's Macs cannot do: it builds the app only and runs the
 # real-input cases in the node's desktop session, with the node's own mouse and
-# keyboard through Screen Sharing.
+# keyboard through Screen Sharing. --gui-scenarios adds the window suite to the
+# source leg, for when GitHub has no Mac to run it on.
 #
 # The node is key-auth only and never uses sudo. Its toolchain lives in ~/bin
 # and ~/tools. The configure helper supplies its build flags. There is no
@@ -43,11 +44,16 @@ FREE_COLD_GB="${DUSK_REGRESS_MAC_FREE_COLD_GB:-$(regress_floor_cold "$REGRESS_MA
 FREE_WARM_GB="${DUSK_REGRESS_MAC_FREE_WARM_GB:-$(regress_floor_warm "$REGRESS_MAC_RUN_GB")}"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
 HANDS_ON=0
+GUI=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --hands-on)
             HANDS_ON=1
+            shift
+            ;;
+        --gui-scenarios)
+            GUI=1
             shift
             ;;
         --host)
@@ -58,6 +64,7 @@ while [[ $# -gt 0 ]]; do
         *) regress_die "unknown option '$1' for the mac target" ;;
     esac
 done
+((HANDS_ON == 0 || GUI == 0)) || regress_die "hands-on runs the real-input cases only; --gui-scenarios goes with the mac target"
 
 [[ "$FREE_COLD_GB" =~ ^[0-9]+$ && "$FREE_WARM_GB" =~ ^[0-9]+$ ]] \
     || regress_die "DUSK_REGRESS_MAC_FREE_COLD_GB and DUSK_REGRESS_MAC_FREE_WARM_GB are whole numbers of GB"
@@ -717,6 +724,50 @@ mac_scenarios_leg() {
     return 0
 }
 
+leg_ipc_selftest() {
+    mac_run 180 <<'REMOTE'
+set -euo pipefail
+perl -e 'alarm shift @ARGV; exec @ARGV' 90 env DUSKSTUDIO_RUN_IPC_SELFTEST=1 \
+    "$REGRESS_BUILD/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio"
+REMOTE
+}
+
+mac_screen_locked() {
+    ssh "${SSH_OPTS[@]}" "$MAC_HOST" 'ioreg -n Root -d1 | grep -q "CGSSessionScreenIsLocked\"=Yes"'
+}
+
+# One app instance after another: a case needs the keyboard, and the desktop has one.
+leg_gui_scenarios() {
+    if mac_screen_locked; then
+        "${DUSK_REGRESS_VNC_PYTHON:-${XDG_DATA_HOME:-$HOME/.local/share}/dusk-regress/vnc/bin/python}" \
+            "${REPO_ROOT}/scripts/regress/mac/vnc.py" --host "${MAC_HOST##*@}" --user "${MAC_HOST%%@*}" unlock || true
+        ! mac_screen_locked || { echo "error: the Mac's screen is locked and did not unlock" >&2; return 1; }
+    fi
+    mac_run 3000 <<'REMOTE'
+set -euo pipefail
+export PATH="$HOME/bin:$PATH"
+cd "$REGRESS_SOURCE"
+caffeinate -d -i -u -s -w $$ &
+DUSK_REGRESS_GUI_BUDGET=2700 bash scripts/regress/mac-gui-part.sh \
+    "$REGRESS_BUILD/DuskStudio_artefacts/Release/DuskStudio.app/Contents/MacOS/DuskStudio" \
+    "$REGRESS_TEST_BUILD:$REGRESS_SOURCE/tests/fixtures" 1/1 "$TMPDIR/window-suite"
+REMOTE
+}
+mac_gui_scenarios_leg() {
+    printf '\n--- scenarios-gui ---\n'
+    local start=$SECONDS log rc=0 note
+    log="$(mktemp "${TMPDIR:-/tmp}/duskstudio-mac-window-suite.XXXXXX")"
+    leg_gui_scenarios 2>&1 | tee "$log" || rc=$?
+    note="$(sed -n 's/^=== scenarios: \(.*\) ===$/\1/p' "$log" | tail -1)"
+    note="${note:-no result}$(sed -n 's/^\[UNSTEADY\] \([^:]*\):.*/, \1 only on its second try/p' "$log" | tr -d '\n')"
+    if ((rc == 0)); then
+        rm -f "$log"
+        regress_record scenarios-gui PASS "$((SECONDS - start))" "$note"
+    else
+        regress_record scenarios-gui FAIL "$((SECONDS - start))" "${note}; kept in ${log}"
+    fi
+}
+
 # shellcheck source=scripts/regress/real-input-host.sh
 source "${REPO_ROOT}/scripts/regress/real-input-host.sh"
 leg_real_input() {
@@ -778,9 +829,13 @@ else
     regress_leg "selftest" leg_selftest
     mac_scenarios_leg
 
-    regress_skip "gui-launch" "foreground desktop session required for native GUI input"
-    regress_skip "scenarios-gui" "foreground desktop session required for native GUI input"
-    regress_skip "ipc-selftest" "GitHub runs it with every push, in part 1 of the macOS window suite"
+    if ((GUI)); then
+        regress_leg "ipc-selftest" leg_ipc_selftest
+        mac_gui_scenarios_leg
+    else
+        regress_skip "ipc-selftest" "GitHub runs it with every push; --gui-scenarios runs it here"
+        regress_skip "scenarios-gui" "GitHub runs it with every push; --gui-scenarios runs it here"
+    fi
 fi
 
 regress_leg "mac-restore" restore_branch

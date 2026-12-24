@@ -609,6 +609,7 @@ scripts/regress.sh linux --scenarios-only
 scripts/regress.sh linux --tarball /path/to/dusk-studio-X.Y.Z-Linux-x86_64.tar.xz
 scripts/regress.sh linux --release-run 1234567890
 scripts/regress.sh mac
+scripts/regress.sh mac --gui-scenarios   # plus the window suite, when GitHub has no Mac
 scripts/regress.sh mac --dmg /path/to/dusk-studio-X.Y.Z-macOS-arm64.dmg
 scripts/regress.sh mac --release-run 1234567890
 scripts/regress.sh mac --window-activation-only

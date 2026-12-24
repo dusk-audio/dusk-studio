@@ -100,6 +100,8 @@ usage: scripts/regress.sh prepush [--ctest regex] [--engine terms] [--gui terms]
   mac      drive the M3 Air over ssh: push HEAD, configure, build, ctest,
            headless self-test
              --host <user@host>  default marc@macbook-air.local
+             --gui-scenarios     also the window suite and the IPC self-test, on
+                                 the Air's desktop, for when GitHub has no Mac
              --dmg <path>        package mode: install this disk image into
                                  /Applications on the Air, build the fixture
                                  plug-ins there from this checkout's HEAD, run
