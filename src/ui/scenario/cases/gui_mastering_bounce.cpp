@@ -50,9 +50,11 @@ std::optional<ScenarioResult> runMasteringTargets (GuiHost& host, ScenarioContex
     const auto originalPeak = meters.meterTruePeakDb.load();
     host.switchToStage (GuiHost::Stage::Mastering);
     engine.suspendProcessing();
-    ctx.cleanup ([&host, &engine, &meters, originalStage, originalTarget, originalIntegrated, originalPeak]
+    const auto originalScale = static_cast<float> (host.uiScale());
+    ctx.cleanup ([&host, &engine, &meters, originalStage, originalTarget, originalIntegrated, originalPeak, originalScale]
     {
         drainModals (host);
+        host.restoreUiScale (originalScale);
         host.restoreMasteringTarget (originalTarget);
         meters.targetPresetIndex.store (originalTarget);
         meters.meterIntegratedLufs.store (originalIntegrated);
@@ -67,6 +69,28 @@ std::optional<ScenarioResult> runMasteringTargets (GuiHost& host, ScenarioContex
     // readings are recoloured on the view's timer, so each check waits for the
     // state it reads rather than for a fixed time.
     auto steps = std::make_shared<std::vector<Step>>();
+    // The page rounds the picker's place at the UI scale, and the view watches that
+    // place to move an open list along.
+    auto opened = std::make_shared<int> (0);
+    for (const float scale : { 0.8f, 1.2f })
+    {
+        steps->push_back ({ 0, [&host, scale] { host.restoreUiScale (scale); } });
+        steps->push_back ({ 200, [&host, &ctx, opened]
+        {
+            *opened = host.contextMenusOpened();
+            ctx.expect (host.clickMasteringTarget(), "the mastering target picker is not on screen");
+        }, [&host] { return host.modalStackEmpty(); }, "the previous target picker never closed" });
+        steps->push_back ({ 0, [] {}, [&host] { return ! host.modalStackEmpty(); },
+                            "the mastering target picker did not open", [&host] { host.clickMasteringTarget(); } });
+        steps->push_back ({ 150, [&host, &ctx, opened, scale]
+        {
+            ctx.expect (host.contextMenusOpened() == *opened + 1,
+                        "one click opened the target picker " + std::to_string (host.contextMenusOpened() - *opened)
+                            + " times at a UI scale of " + std::to_string (scale));
+            drainModals (host);
+        } });
+    }
+    steps->push_back ({ 0, [&host, originalScale] { host.restoreUiScale (originalScale); } });
     for (int index = 0; index < (int) names.size(); ++index)
     {
         const float listHeight = 8.0f + 26.0f * static_cast<float> (names.size());

@@ -369,6 +369,9 @@ canonical source.
   built into release versions and ended the app when one failed. A file that set
   CC 512, one past the last CC there is, was enough. The checks are left out now,
   and the engine ignores such numbers.
+- **The MASTERING Target list could open twice.** At some UI scales, 80% and
+  120% among them, the list closed and opened again a moment after a click, and
+  a quick pick was lost. It opens once now.
 - **SFZ and SF2 samples could end early in a bounce.** An offline bounce, stem
   bounce or freeze can run faster than the disk delivers samples, and a note
   that got ahead of it lost its tail the first time its sample played. Offline

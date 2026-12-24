@@ -275,6 +275,8 @@ public:
     virtual bool closeContextMenuWindow() = 0;
     // True while the open menu is drawn by the native view rather than its stand-in.
     virtual bool contextMenuNative() const = 0;
+    // How many menus have opened since the start, submenus not counted.
+    virtual int contextMenusOpened() const = 0;
     // The middle of the open menu's row reading `text`, x then y in the main window's
     // pixels; empty when it has none that can be picked.
     virtual std::vector<int> contextMenuItemPoint (const std::string& text) const = 0;

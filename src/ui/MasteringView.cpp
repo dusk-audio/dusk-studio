@@ -405,12 +405,14 @@ void MasteringView::openPage (const MasteringShell::Placement& placement)
     };
     services.showMenu = [this] (dusk::MenuModel menu, float x, float y)
     {
-        later ([this, pendingMenu = std::move (menu), x, y]() mutable
+        // The page's own place for the picker can be a pixel off this layout's at a UI
+        // scale, and the timer watches this one.
+        later ([this, pendingMenu = std::move (menu), x, y, anchorX = currentLayout().target.bounds.x]() mutable
         {
             if (! shell.showMenu) return;
             if (pendingMenu.presentation)
             {
-                targetAnchorX = pendingTargetX = static_cast<int> (x);
+                targetAnchorX = pendingTargetX = anchorX;
                 targetMenu = std::move (pendingMenu);
                 shell.showMenu (targetMenu, x, y);
             }

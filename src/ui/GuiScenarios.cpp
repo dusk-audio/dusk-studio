@@ -2153,6 +2153,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return false;
     }
     bool contextMenuNative() const override { return contextMenuNativeForScenario(); }
+    int contextMenusOpened() const override { return contextMenusOpenedForScenario(); }
     std::vector<int> contextMenuItemPoint (const std::string& text) const override
     {
         int x = 0, y = 0;
