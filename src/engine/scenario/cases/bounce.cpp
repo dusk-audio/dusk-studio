@@ -4275,6 +4275,17 @@ std::optional<ScenarioResult> oneRenderAtATime (ScenarioContext& ctx)
             {
                 ctx.expect (second->getLastError().empty(), "the next render failed: " + second->getLastError());
                 ctx.expect (! engine.isRenderClaimed(), "a finished render still holds the engine");
+
+                // The UI's timer may not run between a press and the render's end.
+                auto& stopped = engine.getTransport();
+                const auto stands = stopped.getPlayhead();
+                ctx.expect (engine.claimRender(), "the engine could not be claimed again");
+                ctx.session().pendingTransportPlayhead.store (stands + 4800);
+                ctx.session().pendingTransportAction.store ((int) PendingTransportAction::Play);
+                engine.releaseRender();
+                engine.serviceTransportRequests();
+                ctx.expect (stopped.isStopped() && stopped.getPlayhead() == stands,
+                            "a press under a render moved the transport after it");
                 ctx.complete (ctx.verdict());
             }, "the next render never finished");
         }, "the first render never finished");

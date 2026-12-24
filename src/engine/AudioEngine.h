@@ -314,7 +314,7 @@ public:
         bool expected = false;
         return renderClaimed.compare_exchange_strong (expected, true, std::memory_order_acq_rel);
     }
-    void releaseRender() noexcept { renderClaimed.store (false, std::memory_order_release); }
+    void releaseRender() noexcept;
     bool isRenderClaimed() const noexcept { return renderClaimed.load (std::memory_order_acquire); }
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     bool requestNativeMultisampleLoad (
@@ -1148,6 +1148,7 @@ private:
     std::unique_ptr<sfz::LibraryService> sfzLibrary;
     std::atomic<unsigned> assetRenderHolds { 0 };
     std::atomic<bool> renderClaimed { false };
+    void discardTransportRequests() noexcept;
     std::mutex assetPauseMutex;
     void updateAssetWorkPause() noexcept;
     // takeStarting: Record is about to open its files, with the audio thread

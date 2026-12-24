@@ -2131,14 +2131,24 @@ void AudioEngine::updateAssetWorkPause() noexcept
 #endif
 }
 
+void AudioEngine::discardTransportRequests() noexcept
+{
+    session.pendingTransportAction.exchange ((int) PendingTransportAction::None, std::memory_order_acquire);
+    session.pendingTransportPlayhead.exchange ((std::int64_t) -1, std::memory_order_relaxed);
+}
+
+void AudioEngine::releaseRender() noexcept
+{
+    // What came in since the last service was meant for the render's transport,
+    // and would move the live one.
+    discardTransportRequests();
+    renderClaimed.store (false, std::memory_order_release);
+}
+
 void AudioEngine::setOfflineRenderActive (bool active) noexcept
 {
     if (! active && offlineRenderActive.load (std::memory_order_acquire))
-    {
-        session.pendingTransportAction.exchange ((int) PendingTransportAction::None,
-                                                 std::memory_order_acquire);
-        session.pendingTransportPlayhead.exchange ((std::int64_t) -1, std::memory_order_relaxed);
-    }
+        discardTransportRequests();
     offlineRenderActive.store (active, std::memory_order_release);
     updateAssetWorkPause();
 }
@@ -2959,9 +2969,7 @@ AudioEngine::TransportService AudioEngine::serviceTransportRequests()
     const bool offline = offlineRenderActive.load (std::memory_order_acquire);
     if (offline || isRenderClaimed())
     {
-        session.pendingTransportAction.exchange ((int) PendingTransportAction::None,
-                                                 std::memory_order_acquire);
-        session.pendingTransportPlayhead.exchange ((std::int64_t) -1, std::memory_order_relaxed);
+        discardTransportRequests();
         // A realtime bounce plays the live engine, which still settles its strips.
         if (! offline) settleStripSettings();
         return done;
