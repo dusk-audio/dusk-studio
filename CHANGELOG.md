@@ -174,12 +174,12 @@ canonical source.
   picker sits under the header, and its list opens inside the panel with
   every preset showing. Picking the name it shows applies that preset again,
   and it reads **Select preset...** again once another session opens.
-- **Compressors run at the plug-in's own 2x, and cost more.** Every
-  compressor runs Multi-Comp 2's own 2x oversampling, whatever **Effect
-  Oversampling** is set to, because that is where its sound was matched to
-  the plug-in. An engaged strip compressor costs roughly three times the
-  CPU the old one did. A compressor that is off is not run at all and costs
-  nothing.
+- **Compressors run at the plug-in's own 2x.** Every compressor runs
+  Multi-Comp 2's own 2x oversampling, whatever **Effect Oversampling** is set
+  to, because that is where its sound was matched to the plug-in. At 1x
+  Effect Oversampling an engaged strip compressor costs about a tenth more
+  CPU than the old one did at 48 kHz, and a third less at 96 kHz. A
+  compressor that is off is not run at all and costs nothing.
 - **Compressor latency only while it is needed.** Multi-Comp 2 delays the
   signal by about 73 samples at 44.1 and 48 kHz and 79 at 96 kHz. The
   strips, the buses and the master each carry that delay only while one of

@@ -57,27 +57,34 @@ std::size_t nearestEnum (const builtin::DafParamDesc& desc, float value) noexcep
     return nearest;
 }
 
+// Multi-Comp 2 names no unit to its hosts for the FET's INPUT and OUTPUT, and
+// prints dB on its own face.
+std::string readoutUnit (CompParamId id, const builtin::DafParamDesc& desc)
+{
+    return id == CompParamId::FetInput || id == CompParamId::FetOutput ? "dB" : desc.unit;
+}
+
 // A value whose text Multi-Comp 2 leaves to its host, printed as the plug-in's
 // own settings drawer prints one: a switch or stepped control by its label,
 // otherwise no decimals for a bare number or a percentage and one with any
 // other unit, the unit after a space.
-std::string hostText (const builtin::DafParamDesc& desc, float value)
+std::string hostText (const builtin::DafParamDesc& desc, const std::string& unit, float value)
 {
     if (! desc.enumValues.empty())
     {
         const auto i = nearestEnum (desc, value);
         return i < desc.enumLabels.size() ? desc.enumLabels[i] : std::string();
     }
-    const int decimals = desc.unit.empty() || desc.unit == "%" ? 0 : 1;
+    const int decimals = unit.empty() || unit == "%" ? 0 : 1;
     const float scale = decimals == 0 ? 1.0f : 10.0f;
     const float shown = std::abs (value * scale) < 0.5f ? 0.0f : value;   // no "-0.0"
     char number[32] {};
     std::snprintf (number, sizeof number, "%.*f", decimals, (double) shown);
-    return desc.unit.empty() ? std::string (number) : std::string (number) + " " + desc.unit;
+    return unit.empty() ? std::string (number) : std::string (number) + " " + unit;
 }
 
 // What hostText writes, a label or a number with or without the unit.
-bool hostValueFromText (const builtin::DafParamDesc& desc, const std::string& raw, float& value)
+bool hostValueFromText (const builtin::DafParamDesc& desc, const std::string& unit, const std::string& raw, float& value)
 {
     const auto text = dusk::text::trim (raw);
     if (text.empty()) return false;
@@ -92,8 +99,8 @@ bool hostValueFromText (const builtin::DafParamDesc& desc, const std::string& ra
     char* end = nullptr;
     const double parsed = std::strtod (begin, &end);
     if (end == begin || ! std::isfinite (parsed)) return false;
-    const auto unit = dusk::text::toLowerCase (dusk::text::trim (end));
-    if (! unit.empty() && unit != dusk::text::toLowerCase (desc.unit)) return false;
+    const auto suffix = dusk::text::toLowerCase (dusk::text::trim (end));
+    if (! suffix.empty() && suffix != dusk::text::toLowerCase (unit)) return false;
     value = desc.enumValues.empty() ? (float) parsed
                                     : desc.enumValues[nearestEnum (desc, (float) parsed)];
     return true;
@@ -431,7 +438,8 @@ std::string MultiCompStage::valueText (CompParamId id, float value) const
     char text[64] {};
     if (impl->plugin->getParameterValueText ((std::uint32_t) index, value, text, (std::uint32_t) sizeof text))
         return text;
-    return hostText (impl->plugin->params()[(std::size_t) index], value);
+    const auto& desc = impl->plugin->params()[(std::size_t) index];
+    return hostText (desc, readoutUnit (id, desc), value);
 }
 
 std::string MultiCompStage::stepsText (CompParamId id, const char* separator) const
@@ -461,7 +469,7 @@ bool MultiCompStage::valueFromText (CompParamId id, const std::string& text, flo
     float parsed = 0.0f;
     const auto typed = dusk::text::trim (text);
     const bool read = ownText ? plugin.getParameterValueFromText ((std::uint32_t) index, typed.c_str(), parsed)
-                              : hostValueFromText (desc, typed, parsed);
+                              : hostValueFromText (desc, readoutUnit (id, desc), typed, parsed);
     if (! read) return false;
     if (! std::isfinite (parsed)) return false;
     value = clampCompParam (id, parsed);

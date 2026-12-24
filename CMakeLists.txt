@@ -2410,7 +2410,6 @@ std::unique_ptr<DafEditor> createMasterTubeEditor (
             "${_duskstudio_multi_comp_2_dir}" MultiComp2DAF MULTICOMP2)
         set(_duskstudio_multi_comp_2_definitions
             MULTICOMP2_EMBEDDED_UI=1
-            MULTICOMP_FIXED_OPTO_CALIBRATION=1
             ${_duskstudio_multi_comp_2_version})
         duskstudio_add_daf_builtin_library(
             dusk_daf_multi_comp_2 OFF DuskMultiComp2

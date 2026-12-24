@@ -48,8 +48,7 @@ float inverseControlLaw (const std::array<float, 17>& values, float target) noex
 constexpr float kOldTimeScale = 2.0f;
 
 // The reference's time to release half way after a 1 s tone at 4:1 with the
-// Release knob at 0.5, which the release law is fitted to
-// (core/MultiCompModes.hpp, the fbReleasePotFixed note).
+// Release knob at 0.5, which the release law is fitted to.
 constexpr double kFetHalfReleaseAtMidSeconds = 0.337;
 
 // Where the reference VCA's onset sits for a THRESHOLD reading: the RMS of a
@@ -252,7 +251,7 @@ float optoGain (float gainPct) noexcept
 
 // The old cell's side-chain gain was the cube of the knob (core/OptoCompressor.hpp,
 // stage 5) and the new one is a measured table into a different cell model
-// (core/MultiCompOptoCell.hpp sideChainGain); no reading of one matches the
+// (core/MultiCompOptoLoop.hpp); no reading of one matches the
 // other, so the knob keeps its place.
 float optoPeakReduction (float peakReductionPct) noexcept
 {
@@ -261,7 +260,7 @@ float optoPeakReduction (float peakReductionPct) noexcept
 
 // The old Input was plain decibels into the detector (core/FETCompressor.hpp);
 // the new value sets a measured pot whose gain is its trim plus the pot law
-// (core/MultiCompModes.hpp fetInputGainDb). The position playing the old gain
+// (core/MultiCompFetStage.hpp FetBlackVoice). The position playing the old gain
 // keeps the drive into the threshold, exact from -2.1 to +39.85 dB.
 float fetInput (float inputDb) noexcept
 {
@@ -269,7 +268,7 @@ float fetInput (float inputDb) noexcept
     return -20.0f + 60.0f * position;
 }
 
-// Same for the Output pot (core/MultiCompModes.hpp fetOutputGainDb), exact up
+// Same for the Output pot (core/MultiCompFetStage.hpp FetBlackVoice), exact up
 // to its +4.36 dB top.
 float fetOutput (float outputDb) noexcept
 {
@@ -282,9 +281,8 @@ float fetOutput (float outputDb) noexcept
 // overshoot / attack with attack = fbAttackSeconds * 10^(curve u^2 - slope u),
 // u = position - 0.5, times the ratio's attack scale; near its settled point
 // that is a one-pole of 20 / ln 10 * reductionSlope * attack seconds, which
-// at the slow stop gives the 1.2-1.5 ms the reference shows (the turn-on note
-// in core/MultiCompModes.hpp). All keeps the feed-forward arm there, so it is
-// placed on the 4:1 law. A time slower than the law reaches takes the slow
+// at the slow stop gives the 1.2-1.5 ms the reference shows. All is placed on
+// the 4:1 law. A time slower than the law reaches takes the slow
 // stop, where the turn-on law starts slowest.
 float fetAttack (float attackMs, int ratioIndex) noexcept
 {
@@ -329,7 +327,7 @@ float fetRelease (float releaseMs) noexcept
 
 // Both cores treat -10 dB as the unit's own setting: the old one hard-wired it
 // before the control existed, the new one measured its law there
-// (core/MultiCompModes.hpp fetReferenceReductionDb). The law around it is a
+// (core/MultiCompFetStage.hpp FetControls). The law around it is a
 // different shape, so the setting keeps its value.
 float fetThreshold (float thresholdDb) noexcept
 {

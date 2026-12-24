@@ -5,7 +5,7 @@
 #include "session/CompMigrationTables.h"
 #include "session/CompParams.h"
 
-#include <core/MultiCompModes.hpp>
+#include <core/MultiCompFetStage.hpp>
 #include <core/MultiCompParams.hpp>
 #include <core/MultiCompVcaLaw.hpp>
 
@@ -13,12 +13,11 @@
 #include <string>
 
 using Catch::Matchers::WithinAbs;
-using Catch::Matchers::WithinRel;
 
 // The session stores Multi-Comp 2's parameters in the plug-in's host domain
 // under its own symbols, and the format 11 migration lands old values on its
 // laws. Both were copied from the donor so the session layer builds without
-// it; these hold each copy to the donor it came from.
+// it; these hold each copy the donor still publishes to it.
 
 TEST_CASE ("Comp donor guard: every stored parameter has the plug-in's host range, default and type",
            "[compressor][session][donor]")
@@ -64,38 +63,21 @@ TEST_CASE ("Comp donor guard: the migration's copied tables equal Multi-Comp 2's
         }
     }
 
-    SECTION ("FET BLACK voice")
+    SECTION ("FET BLACK pots")
     {
-        const auto& voice = duskaudio::kFetBlackVoice;
+        using Voice = duskaudio::FetBlackVoice;
+        REQUIRE (mirror::kFetInputRelativeDb.size() == Voice::kInput.size());
+        REQUIRE (mirror::kFetOutputRelativeDb.size() == Voice::kOutput.size());
         for (std::size_t i = 0; i < mirror::kFetInputRelativeDb.size(); ++i)
         {
             CAPTURE (i);
-            CHECK_THAT (mirror::kFetInputRelativeDb[i], WithinAbs (voice.inputRelativeDb[i], 0.0f));
-            CHECK_THAT (mirror::kFetOutputRelativeDb[i], WithinAbs (voice.outputRelativeDb[i], 0.0f));
+            CHECK_THAT (mirror::kFetInputRelativeDb[i], WithinAbs (Voice::kInput[i], 0.0f));
+            CHECK_THAT (mirror::kFetOutputRelativeDb[i], WithinAbs (Voice::kOutput[i], 0.0f));
         }
-        CHECK_THAT (mirror::kFetInputTrimDb, WithinAbs (voice.inputTrimDb, 0.0f));
-        CHECK_THAT (mirror::kFetOutputTrimDb, WithinAbs (voice.outputTrimDb, 0.0f));
-        // The migration reads the four ratio positions it maps old ratios onto.
-        for (std::size_t r = 0; r < mirror::kFetReductionSlopes.size(); ++r)
-        {
-            CAPTURE (r);
-            CHECK_THAT (mirror::kFetReductionSlopes[r], WithinAbs (voice.reductionSlopes[r], 0.0f));
-            CHECK_THAT (mirror::kFetAttackScales[r], WithinAbs (voice.attackScales[r], 0.0f));
-        }
-    }
-
-    SECTION ("FET BLACK dynamics")
-    {
-        // The donor stores these as floats; the migration does its arithmetic
-        // in double, so each copy is the float's decimal, within a float step.
-        const auto& d = duskaudio::kFetDynamicsDefaults;
-        CHECK_THAT (mirror::kFbAttackSeconds,   WithinRel ((double) d[38], 1.0e-7));
-        CHECK_THAT (mirror::kFbAttackSlope,     WithinRel ((double) d[39], 1.0e-7));
-        CHECK_THAT (mirror::kFbAttackCurve,     WithinRel ((double) d[40], 1.0e-7));
-        CHECK_THAT (mirror::kFbRatioExponent,   WithinRel ((double) d[41], 1.0e-7));
-        CHECK_THAT (mirror::kFbReleasePotFixed, WithinRel ((double) d[60], 1.0e-7));
-        CHECK_THAT (mirror::kFbReleasePotStart, WithinRel ((double) d[61], 1.0e-7));
-        CHECK_THAT (mirror::kFbReleasePotEnd,   WithinRel ((double) d[62], 1.0e-7));
+        // The donor counts 8.5 dB of the unit's gain behind the gain element that
+        // the migration counts ahead of it. Together the two trims agree.
+        CHECK_THAT (mirror::kFetInputTrimDb + mirror::kFetOutputTrimDb,
+                    WithinAbs (Voice::kInputTrimDb + Voice::kOutputTrimDb, 0.02f));
     }
 
     SECTION ("VCA COMPRESSION law")
@@ -106,24 +88,6 @@ TEST_CASE ("Comp donor guard: the migration's copied tables equal Multi-Comp 2's
             CAPTURE (i);
             CHECK_THAT (mirror::kVcaCompressLaw[i].x, WithinAbs (duskaudio::vcaLaw::kCompressLaw[i].position, 0.0f));
             CHECK_THAT (mirror::kVcaCompressLaw[i].y, WithinAbs (duskaudio::vcaLaw::kCompressLaw[i].ratio, 0.0f));
-        }
-    }
-
-    SECTION ("VCA detector calibration")
-    {
-        using duskaudio::vcaLaw::kDetectorCalibration;
-        using duskaudio::vcaLaw::kHotDetectorCalibration;
-        REQUIRE (mirror::kVcaDetectorCalibration.size()
-                 == kDetectorCalibration.size() + kHotDetectorCalibration.size() - 1);
-        REQUIRE_THAT (kHotDetectorCalibration.front().levelDb, WithinAbs (kDetectorCalibration.back().levelDb, 0.0f));
-        for (std::size_t i = 0; i < mirror::kVcaDetectorCalibration.size(); ++i)
-        {
-            const bool hot = i >= kDetectorCalibration.size();
-            const auto& donor = hot ? kHotDetectorCalibration[i - kDetectorCalibration.size() + 1]
-                                    : kDetectorCalibration[i];
-            CAPTURE (i, hot);
-            CHECK_THAT (mirror::kVcaDetectorCalibration[i].x, WithinAbs (donor.levelDb, 0.0f));
-            CHECK_THAT (mirror::kVcaDetectorCalibration[i].y, WithinAbs (donor.correctionDb, 0.0f));
         }
     }
 }

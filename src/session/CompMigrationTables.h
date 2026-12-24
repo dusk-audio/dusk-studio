@@ -4,7 +4,10 @@
 
 // Multi-Comp 2's own constants that the format 11 -> 12 migration needs, copied
 // so the session layer builds without the donor. tests/comp_donor_guards.cpp
-// holds each copy to the donor's value.
+// holds the tapers, pots and ratio law to the donor's values. The FET timing and
+// the VCA detector tables are the measurements of the reference units Multi-Comp 2
+// had when format 12 was made; its later cores model the same units another way
+// and publish no such constants.
 namespace duskstudio::legacycomp::mirror
 {
 struct Point { float x, y; };
@@ -21,9 +24,9 @@ constexpr std::array<Point, 22> kOptoGainTaper {{
     { 76.750000f, 31.3f },  { 81.208333f, 34.0f }, { 85.666667f, 36.2f }, { 90.125000f, 37.3f },
     { 94.583333f, 37.7f },  { 99.041667f, 37.7f } }};
 
-// Mirrors core/MultiCompModes.hpp kFetBlackVoice: inputRelativeDb,
-// outputRelativeDb, inputTrimDb, outputTrimDb, reductionSlopes and
-// attackScales (Multi-Comp 2).
+// The two pots mirror core/MultiCompFetStage.hpp FetBlackVoice kInput and
+// kOutput (Multi-Comp 2). The trims put the pots' gain where the unit's detector
+// law was measured.
 constexpr std::array<float, 17> kFetInputRelativeDb {{
     -41.949972f, -40.349972f, -37.919972f, -35.199972f, -27.579973f, -25.519973f,
     -23.209974f, -17.159975f, -13.389977f, -9.519981f, -8.019983f, -6.429985f,
@@ -37,10 +40,7 @@ constexpr float kFetOutputTrimDb = 4.360566f;
 constexpr std::array<float, 4> kFetReductionSlopes { 0.82857823f, 0.90319133f, 0.93707197f, 0.96619657f };
 constexpr std::array<float, 4> kFetAttackScales    { 1.0f, 0.65f, 0.45f, 0.25f };
 
-// Mirrors core/MultiCompModes.hpp kFetDynamicsDefaults [38] fbAttackSeconds,
-// [39] fbAttackSlope, [40] fbAttackCurve, [41] fbRatioExponent,
-// [60] fbReleasePotFixed, [61] fbReleasePotStart, [62] fbReleasePotEnd
-// (Multi-Comp 2, FET BLACK).
+// FET BLACK's Attack law and Release pot as measured on the reference unit.
 constexpr double kFbAttackSeconds  = 0.00010914402;
 constexpr double kFbAttackSlope    = 1.1925094;
 constexpr double kFbAttackCurve    = -1.5139126;
@@ -58,8 +58,7 @@ constexpr std::array<Point, 22> kVcaCompressLaw {{
     { 80.0f, 8.939f },  { 85.0f, 11.243f }, { 90.0f, 15.932f }, { 95.0f, 32.424f },
     { 97.5f, 87.972f }, { 100.0f, -85.418f } }};
 
-// Mirrors core/MultiCompVcaLaw.hpp kDetectorCalibration followed by
-// kHotDetectorCalibration without its repeated 0 dB point (Multi-Comp 2).
+// What the reference VCA's detector reads off a level, over the level.
 constexpr std::array<Point, 23> kVcaDetectorCalibration {{
     { -56.0f, 0.0000f },  { -55.0f, 0.4237f },  { -54.0f, 0.1705f },  { -52.0f, -0.2395f },
     { -50.0f, -0.5287f }, { -48.0f, -0.7115f }, { -46.0f, -0.8128f }, { -44.0f, -0.8555f },
