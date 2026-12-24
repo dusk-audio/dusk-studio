@@ -712,6 +712,9 @@ canonical source.
 - **Frames drawn twice on macOS.** Some frames of a panel or a built-in
   editor were drawn a second time with the same picture, which cost GPU time.
   Each frame is now drawn once.
+- **Blank panels in a virtual Mac.** A Mac without graphics acceleration, such
+  as a virtual machine, showed the console and every other native panel empty.
+  macOS' software renderer now draws them.
 
 ## [0.16.0] - 2026-11-01
 
