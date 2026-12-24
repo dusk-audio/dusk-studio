@@ -350,6 +350,9 @@ public:
     // draw on demand as they do outside a run, and with `floor` off they also skip the
     // periodic frame. Every case that turns this on turns it off in its cleanup.
     virtual void panelFramesOnDemand (bool onDemand, bool floor) = 0;
+    // Holds back the frames of the open native panel with this log tag; false while none
+    // is open. Every case that holds them back lets them go in its cleanup.
+    virtual bool pausePanelFrames (const std::string& logTag, bool paused) = 0;
     // Frames the open DAF editor with this log tag ("comp-editor", "channel-eq-editor",
     // "builtin-plugin-editor", ...) has completed; empty while none is open or where
     // its backend counts none.

@@ -258,7 +258,9 @@ std::optional<ScenarioResult> runAutomation (GuiHost& host, ScenarioContext& ctx
         ctx.expect (lane (AutomationParam::Mute).pointsConst().size() == marks->muteCount,
                     "a mute click in TOUCH was recorded");
         strip->clickMute();
-    } });
+    }, [lane]
+    { return laneHolds (lane (AutomationParam::FaderDb).pointsConst(), AutomationParam::FaderDb, -3.0f, kDbTolerance); },
+       "TOUCH did not record the fader while it was held", {}, kSettleBoundMs });
     // Third pass, WRITE over the start only.
     steps->push_back ({ 0, [&params, &track, roll]
     {
@@ -282,7 +284,9 @@ std::optional<ScenarioResult> runAutomation (GuiHost& host, ScenarioContext& ctx
                     "a WRITE pass erased the automation after where it stopped");
         ctx.expect (timesAscend (fader), "the fader lane is out of time order");
         track.automationMode.store ((int) AutomationMode::Off, std::memory_order_release);
-    } });
+    }, [lane]
+    { return laneHolds (lane (AutomationParam::FaderDb).pointsConst(), AutomationParam::FaderDb, -15.0f, kDbTolerance); },
+       "a WRITE pass over the start was not recorded", {}, kSettleBoundMs });
 
     static constexpr std::int64_t kPendingTarget = 172800000;
     const std::array<AutomationLane*, 4> pendingLanes {
@@ -338,18 +342,27 @@ std::optional<ScenarioResult> runAutomation (GuiHost& host, ScenarioContext& ctx
         aux.returnLevelDb.store (-29.0f);
         engine.getPlaybackEngine().holdLocateReadyForTest (false);
     } });
-    steps->push_back ({ 200, [&engine] { engine.stop(); } });
-    steps->push_back ({ 100, [&ctx, pendingLanes]
+    steps->push_back ({ 200, [&engine] { engine.stop(); },
+                        [&engine] { return engine.getTransport().getAutomationPosition().samples > kPendingTarget; },
+                        "the seek did not commit once the audio was ready", {}, kSettleBoundMs });
+    const auto recordedAfterSeek = [] (const AutomationLane& pending)
+    {
+        const auto& points = pending.pointsConst();
+        return std::any_of (points.begin(), points.end(),
+                            [] (const AutomationPoint& p) { return p.timeSamples >= kPendingTarget; });
+    };
+    steps->push_back ({ 100, [&ctx, pendingLanes, recordedAfterSeek]
     {
         for (std::size_t i = 0; i < pendingLanes.size(); ++i)
-        {
-            const auto& points = pendingLanes[i]->pointsConst();
-            ctx.expect (laneHolds (points, AutomationParam::FaderDb, -23.0f - 2.0f * (float) i, kDbTolerance)
-                            && std::any_of (points.begin(), points.end(), [] (const AutomationPoint& p)
-                                            { return p.timeSamples >= kPendingTarget; }),
+            ctx.expect (laneHolds (pendingLanes[i]->pointsConst(), AutomationParam::FaderDb,
+                                   -23.0f - 2.0f * (float) i, kDbTolerance)
+                            && recordedAfterSeek (*pendingLanes[i]),
                         "strip family " + std::to_string (i) + " did not record after the seek committed");
-        }
-    } });
+    }, [pendingLanes, recordedAfterSeek]
+    {
+        return std::all_of (pendingLanes.begin(), pendingLanes.end(),
+                            [&recordedAfterSeek] (const auto* pending) { return recordedAfterSeek (*pending); });
+    }, "a strip did not record after the seek committed", {}, kSettleBoundMs });
 
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
@@ -1316,8 +1329,8 @@ std::optional<ScenarioResult> runSettingsMidiBindings (GuiHost& host, ScenarioCo
         ctx.expect (host.audioSettingsOpen(), "Done did not return to audio settings");
         host.closeAudioSettings();
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (! host.audioSettingsOpen(), "audio settings did not finish closing"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return ! host.audioSettingsOpen(); },
+                       "audio settings did not finish closing" });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif
@@ -1769,19 +1782,33 @@ std::optional<ScenarioResult> runMeterClip (GuiHost& host, ScenarioContext& ctx)
     host.switchToStage (GuiHost::Stage::Recording);
     engine.getTransport().setPlayhead (0);
     engine.play();
+    // The console reads the meters 30 times a second on this thread, and the hold
+    // starts at its last read of an overload. Two polls and a period back it had
+    // certainly read one.
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto kReadPeriod = std::chrono::milliseconds (50);
+    auto polls = std::make_shared<std::vector<Clock::time_point>>();
+    auto held = std::make_shared<Clock::time_point>();
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 300, [&host, &engine, &ctx, &track]
+    steps->push_back ({ 300, [&host, &engine, &ctx, &track, polls, held]
     {
         // The session copy, published after each block like the meters read
         // it: the strip's own value reads silence while a block is running.
         ctx.expect (track.meterOutLDb.load (std::memory_order_relaxed) > 0.0f, "fixture did not cross 0 dBFS");
         ctx.expect (host.meterClip (0), "overload did not light the red clip bar");
         engine.stop();
-    } });
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.meterClip (0), "clip bar cleared before one second"); } });
-    steps->push_back ({ 600, [&host, &ctx]
-    { ctx.expect (! host.meterClip (0), "clip bar did not clear after one second"); } });
+        *held = *std::find_if (polls->rbegin() + 2, polls->rend(),
+                               [latest = polls->back()] (Clock::time_point at) { return latest - at >= kReadPeriod; });
+    }, [polls]
+    {
+        polls->push_back (Clock::now());
+        return polls->size() > 2 && *(polls->end() - 3) - polls->front() >= kReadPeriod;
+    }, "the meters were never read", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [&ctx, held]
+    {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - *held).count();
+        ctx.expect (ms >= 1000, "clip bar cleared " + std::to_string (ms) + " ms after the overload, before one second");
+    }, [&host] { return ! host.meterClip (0); }, "clip bar did not clear after one second", {}, 2000 });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

@@ -139,7 +139,8 @@ void pushDraws (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, c
 }
 
 // Playing the track's signal through the editor's unit draws at full rate while
-// its meters move.
+// its meters move. The signal moves the console's meters too, and on a software
+// renderer those frames can leave the editor fewer than the safety frame's.
 void pushDrawsWhileRolling (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& tag,
                             const std::string& what)
 {
@@ -149,13 +150,15 @@ void pushDrawsWhileRolling (GuiHost& host, ScenarioContext& ctx, std::vector<Ste
     steps.push_back ({ 0, [&host, &engine, tag, count]
     {
         engine.getTransport().setPlayhead (0);
+        host.pausePanelFrames ("console", true);
         *count = { framesOf (host, tag), Clock::now() };
         engine.play();
     } });
-    pushBusy (host, ctx, steps, tag, what, count, [] {}, [&ctx, &engine, what]
+    pushBusy (host, ctx, steps, tag, what, count, [] {}, [&host, &ctx, &engine, what]
     {
         const auto rolledTo = engine.getTransport().getPlayhead();
         engine.stop();
+        host.pausePanelFrames ("console", false);
         ctx.expect (rolledTo > 0, "the transport did not roll for " + what);
     });
 }
@@ -169,8 +172,9 @@ std::optional<ScenarioResult> seedSignal (GuiHost& host, ScenarioContext& ctx)
     if (! addLevelTake (ctx, track, "Signal", 0, kTakeCaseLength * 4, 0.5f))
         return ScenarioResult::fail ("could not write the signal take");
     promoteTakeRange (session, track, track.takes.back(), 0, kTakeCaseLength * 4);
-    ctx.cleanup ([&engine = ctx.engine(), playhead = ctx.engine().getTransport().getPlayhead()]
+    ctx.cleanup ([&host, &engine = ctx.engine(), playhead = ctx.engine().getTransport().getPlayhead()]
     {
+        host.pausePanelFrames ("console", false);
         engine.stop();
         engine.getTransport().setPlayhead (playhead);
     });

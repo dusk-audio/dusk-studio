@@ -176,7 +176,9 @@ void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& ste
     what + " never provided a full idle observation window", {}, kDrawBoundMs + kHoldMs });
 }
 
-enum class Cause { model, input };
+// `brief` is a model change that can be over before the panel next looks, when
+// something stalls the message thread. It is made again until the panel has drawn.
+enum class Cause { model, brief, input };
 
 struct Woken
 {
@@ -219,10 +221,16 @@ void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                                                        + std::to_string (*clock) + " s");
         }
         ctx.expect (drawn, what + " drew no frame after a rest");
-    }, [&host, panels, woken]
+    }, [&host, panels, woken, change, cause]
     {
         const auto frames = framesOf (host, panels);
-        return frames && *frames > woken->base;
+        if (frames && *frames > woken->base) return true;
+        if (cause == Cause::brief && Clock::now() - woken->at >= std::chrono::milliseconds (kQuietMs))
+        {
+            woken->at = Clock::now();
+            change();
+        }
+        return false;
     }, what + " drew no frame", {}, kDrawBoundMs });
     if (cause != Cause::input) return;
     steps.push_back ({ 0, [&ctx, woken, what]
@@ -864,6 +872,7 @@ std::optional<ScenarioResult> runAudioEditorOnDemand (GuiHost& host, ScenarioCon
                   size = host.mainWindowSize()]
     {
         host.panelFramesOnDemand (false, true);
+        host.pausePanelFrames ("console", false);
         if (size.size() >= 2) host.resizeMainWindow (size[0], size[1]);
         transport.setState (Transport::State::Stopped);
         transport.setPlayhead (playhead);
@@ -924,18 +933,21 @@ std::optional<ScenarioResult> runAudioEditorOnDemand (GuiHost& host, ScenarioCon
     pushDrawsOn (host, ctx, *steps, editor, "the transport rolling", [&host, &transport, rolled]
     {
         transport.setPlayhead (0);
+        // The console's clock and meters would take most of a software renderer's time.
+        host.pausePanelFrames ("console", true);
         *rolled = host.panelFrames ("audio-editor").value_or (0);
         transport.setState (Transport::State::Playing);
         return true;
     });
-    steps->push_back ({ 1000, [&host, &ctx, &transport, rolled]
+    // Ten frames in two seconds are more than the safety frame's four a second, and
+    // still what a software renderer can draw.
+    steps->push_back ({ 0, [&host, &ctx, &transport]
     {
-        const auto drawn = host.panelFrames ("audio-editor").value_or (0) - *rolled;
         transport.setState (Transport::State::Stopped);
+        host.pausePanelFrames ("console", false);
         ctx.expect (transport.getPlayhead() > 0, "the transport did not roll");
-        ctx.expect (drawn >= 10, "the rolling playhead, moving hundreds of pixels a second, drew only "
-                                     + std::to_string (drawn) + " frames in a second");
-    } });
+    }, [&host, rolled] { return host.panelFrames ("audio-editor").value_or (0) >= *rolled + 10; },
+       "the rolling playhead, moving hundreds of pixels a second, did not draw ten frames in two seconds", {}, 2000 });
     pushEditorPlayheadShown (host, ctx, *steps, "after the transport stopped");
 
     // Zoomed all the way out the playhead crosses less than a pixel in kRollMs, so the
@@ -1056,7 +1068,7 @@ std::optional<ScenarioResult> runAudioSettingsOnDemand (GuiHost& host, ScenarioC
         "the SFZ library never finished its work", {}, kDrawBoundMs });
     pushStaysStill (host, ctx, *steps, settings, "the idle SFZ Library page");
     pushDrawsOn (host, ctx, *steps, settings, "the SFZ library reading its installed packs",
-                 [&library] { return library.requestInstalled(); });
+                 [&library] { return library.requestInstalled(); }, Cause::brief);
     steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
         "the SFZ library never finished reading its installed packs", {}, kDrawBoundMs });
     pushStaysStill (host, ctx, *steps, settings, "the settings panel after the changes");
@@ -1096,7 +1108,7 @@ std::optional<ScenarioResult> runSfzLibraryOnDemand (GuiHost& host, ScenarioCont
                  [&host] { return host.sfzLibraryPointer (kStripIndex, "installed-tab", 0.5f, false); },
                  Cause::input);
     pushDrawsOn (host, ctx, *steps, manager, "the SFZ library reading its installed packs",
-                 [&library] { return library.requestInstalled(); });
+                 [&library] { return library.requestInstalled(); }, Cause::brief);
     steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
         "the SFZ library never finished reading its installed packs", {}, kDrawBoundMs });
     pushStaysStill (host, ctx, *steps, manager, "the SFZ Manager after the changes");

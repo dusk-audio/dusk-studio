@@ -778,7 +778,7 @@ std::optional<ScenarioResult> runArtworkCategories (GuiHost& host, ScenarioConte
             "a brass pack cover overrode the selected Tuba program", {}, kSettleBoundMs });
         steps->push_back ({ 0, [&ctx, tubaCapture] { exportCapture (ctx, tubaCapture, "sfz-tuba.ppm"); },
             [tubaCapture] { std::error_code error; return fs::is_regular_file (tubaCapture, error); },
-            "Tuba preview capture did not arrive", {}, kSettleBoundMs });
+            "Tuba preview capture did not arrive" });
     }
     pushCategory (*steps, host, ctx, "all", [state] { return state->initialInstalled + 1; });
     steps->push_back ({ 0, [&host, &ctx, state]

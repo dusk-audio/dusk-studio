@@ -1283,6 +1283,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) onDemand; (void) floor;
        #endif
     }
+    bool pausePanelFrames (const std::string& logTag, bool paused) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        if (window == nullptr) return false;
+        window->pauseFramesForScenario (paused);
+        return true;
+       #else
+        (void) logTag; (void) paused; return false;
+       #endif
+    }
     std::optional<std::uint64_t> panelFrames (const std::string& logTag) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI

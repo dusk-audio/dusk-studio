@@ -514,7 +514,7 @@ std::optional<ScenarioResult> runMasteringCompMeters (GuiHost& host, ScenarioCon
         return ScenarioResult::fail ("could not widen the mastering workspace");
 
     const auto source = ctx.tempDir() / "noise.wav";
-    std::vector<float> left (480000), right (left.size());
+    std::vector<float> left (1440000), right (left.size());
     std::uint32_t noise = 0x2468u;
     for (std::size_t i = 0; i < left.size(); ++i)
     {
