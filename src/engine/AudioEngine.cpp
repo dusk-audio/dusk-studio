@@ -3967,7 +3967,12 @@ void AudioEngine::setNativeInsertsOfflineRender (bool offline,
     for (auto& laneStrip : auxLaneStrips)
         for (int s = 0; s < AuxLaneParams::kMaxLanePlugins; ++s)
             laneStrip.getHardwareInsertSlot (s).setOfflineRender (offline);
-    // LV2 is the one host that acts on it: its Worker replies are waited for.
+    // Two hosts act on it: LV2 waits for its Worker replies, the soundfont
+    // engine for samples still being read from disk.
+#if DUSKSTUDIO_HAS_MULTISAMPLE
+    for (auto& strip : stripStorage)
+        strip.getNativeMultisampleSlot().setOfflineRender (offline, renderCancelled);
+#endif
 #if DUSKSTUDIO_HAS_NATIVE_LV2
     for (auto& strip : stripStorage)
         strip.getNativeLv2Slot().setOfflineRender (offline, renderCancelled);
