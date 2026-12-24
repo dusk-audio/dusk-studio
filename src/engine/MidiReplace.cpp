@@ -191,18 +191,41 @@ void placeMidiTake (std::vector<MidiRegion>& regions, MidiRegion take, std::int6
         const bool keptAfter = keep (after, length, clock.at (after), regionEnd);
         playsOnAfter = playsOnAfter || keptAfter;
 
+        // A take covers from the tick the part before it ends on, so between the
+        // two every event is in one of them. The offset is rounded, which can put
+        // the events at either end a tick outside the take: they move onto it.
         const auto offset = takeClock.tickAt (region.timelineStart);
         const auto keepCovered = [&] (const MidiTakeRef& earlier)
         {
-            const auto from = std::max<std::int64_t> (0, -offset);
-            const auto to = std::min (earlier.lengthInTicks, coveredTicks - offset);
+            const auto from = before;
+            auto to = firstTickFrom (clock, earlier.lengthInTicks, end);
             MidiTakeRef covered;
-            if (playsIn (earlier, from, to))  covered = slice (earlier, from, to);
-            else if (keptBefore || keptAfter) return;
-            for (auto& note : covered.notes) note.startTick += from + offset;
-            for (auto& control : covered.ccs) control.atTick += from + offset;
             covered.lengthInTicks = coveredTicks;
+            // An earlier take can play on after the region has ended. With no part
+            // after the take to hold that, it stays whole here.
+            if (! keptAfter && playsIn (earlier, to, earlier.lengthInTicks))
+            {
+                to = earlier.lengthInTicks;
+                covered.lengthInTicks = std::max (coveredTicks, to + offset);
+            }
             covered.provenance = earlier.provenance;
+            if (playsIn (earlier, from, to))
+            {
+                auto part = slice (earlier, from, to);
+                const auto last = std::max<std::int64_t> (0, covered.lengthInTicks - 1);
+                for (auto& note : part.notes)
+                {
+                    const auto noteEnd = note.startTick + note.lengthInTicks + from + offset;
+                    note.startTick = std::clamp<std::int64_t> (note.startTick + from + offset, 0, last);
+                    if (note.lengthInTicks > 0)
+                        note.lengthInTicks = std::max<std::int64_t> (1, std::min (noteEnd, last + 1) - note.startTick);
+                }
+                for (auto& control : part.ccs)
+                    control.atTick = std::clamp<std::int64_t> (control.atTick + from + offset, 0, last);
+                covered.notes = std::move (part.notes);
+                covered.ccs = std::move (part.ccs);
+            }
+            else if (keptBefore || keptAfter) return;
             take.previousTakes.push_back (std::move (covered));
         };
         keepCovered (makeMidiTakeRef (region));

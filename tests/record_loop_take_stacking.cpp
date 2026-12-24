@@ -983,6 +983,32 @@ TEST_CASE ("A short last MIDI pass leaves the older region to the longest pass, 
     REQUIRE (current.previousTakes[2].notes == std::vector<MidiNote> { { 1, 47, 80, 0, 7 } });
 }
 
+TEST_CASE ("Recording over a short last MIDI pass keeps the longer pass before it whole",
+           "[recording][recordmanager][loop-takes][midi][history]")
+{
+    const auto temp = makeSessionDir ("dusk-midi-over-short-pass-");
+    Session session;
+    armTrack (session, temp.dir, Track::Mode::Midi);
+
+    RecordManager manager (session);
+    const auto plan = loopPlan();
+    REQUIRE (manager.startRecording (960.0, 100, 0, plan));
+    writeMidiPass (manager, 1, 100, oneNote (60, 6, 7), 8);
+    writeMidiPass (manager, 2, 100, oneNote (64, 0, 2), 3);
+    manager.stopRecording (103);
+    REQUIRE (manager.startRecording (960.0, 100, 0));
+    manager.writeMidiBlock (0, oneNote (67, 0, 2), 0, nullptr, 3);
+    manager.stopRecording (103);
+
+    const auto regions = session.track (0).midiRegions.current();
+    REQUIRE (regions.size() == 1);
+    REQUIRE (regions[0].notes == std::vector<MidiNote> { { 1, 67, 100, 0, 2 } });
+    REQUIRE (regions[0].previousTakes.size() == 2);
+    REQUIRE (regions[0].previousTakes[0].notes == std::vector<MidiNote> { { 1, 64, 100, 0, 2 } });
+    REQUIRE (regions[0].previousTakes[1].lengthInTicks == 8);
+    REQUIRE (regions[0].previousTakes[1].notes == std::vector<MidiNote> { { 1, 60, 100, 6, 1 } });
+}
+
 TEST_CASE ("Loop commit diff snapshots provenance and takes for undo",
            "[recording][recordmanager][loop-takes][undo]")
 {

@@ -4,6 +4,7 @@
 #include "engine/MidiReplace.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <optional>
 
 using namespace duskstudio;
@@ -294,5 +295,107 @@ TEST_CASE ("A MIDI punch leaves the notes around it on their beats", "[recording
         REQUIRE (regions[2].previousTakes.size() == 1);
         CHECK (regions[2].previousTakes[0].notes.size() == kLast - kFirst);
         CHECK (regions[2].previousTakes[0].notes.front().startTick == 0);
+    }
+}
+
+TEST_CASE ("An earlier take longer than its region keeps its end under a new take", "[recording][midi][replace]")
+{
+    auto old = region (100, 300, { { 1, 60, 90, 0, 50 } });
+    MidiTakeRef longer;
+    longer.lengthInTicks = 800;
+    longer.notes = { { 1, 40, 80, 20, 30 }, { 1, 41, 80, 600, 50 } };
+    longer.ccs = { control (1, 90, 700) };
+    old.previousTakes.push_back (longer);
+    std::vector<MidiRegion> regions { old };
+
+    SECTION ("the whole region is recorded over")
+    {
+        place (regions, region (100, 300, { { 1, 72, 100, 0, 20 } }));
+        REQUIRE (regions.size() == 1);
+        REQUIRE (regions[0].previousTakes.size() == 2);
+        CHECK (regions[0].previousTakes[0].lengthInTicks == 300);
+        CHECK (regions[0].previousTakes[1].lengthInTicks == 800);
+        CHECK (regions[0].previousTakes[1].notes == longer.notes);
+        CHECK (setAt (regions[0].previousTakes[1].ccs, 1, 700) == 90);
+    }
+    SECTION ("its last part is recorded over")
+    {
+        place (regions, region (200, 300, { { 1, 72, 100, 0, 20 } }));
+        REQUIRE (regions.size() == 2);
+        CHECK (regions[0].previousTakes[0].notes == std::vector<MidiNote> { { 1, 40, 80, 20, 30 } });
+        const auto& earlier = regions[1].previousTakes;
+        REQUIRE (earlier.size() == 1);
+        CHECK (earlier[0].lengthInTicks == 700);
+        CHECK (earlier[0].notes == std::vector<MidiNote> { { 1, 41, 80, 500, 50 } });
+    }
+    SECTION ("the region goes on after the take")
+    {
+        place (regions, region (100, 200, { { 1, 72, 100, 0, 20 } }));
+        REQUIRE (regions.size() == 2);
+        CHECK (regions[0].timelineStart == 300);
+        CHECK (regions[0].previousTakes[0].notes == std::vector<MidiNote> { { 1, 41, 80, 400, 50 } });
+        const auto& earlier = regions[1].previousTakes;
+        REQUIRE (earlier.size() == 2);
+        CHECK (earlier[1].lengthInTicks == 200);
+        CHECK (earlier[1].notes == std::vector<MidiNote> { { 1, 40, 80, 20, 30 } });
+    }
+}
+
+// At 48 kHz and 120 BPM a tick is 50 samples, and a take can start and end on
+// any of them.
+TEST_CASE ("No event at the edge of a MIDI take is lost wherever in a tick the take falls", "[recording][midi][replace]")
+{
+    static constexpr double kSampleRate = 48000.0;
+    static constexpr std::int64_t kTick = 50, kFirst = 480, kLast = 680, kLength = 960;
+    TempoMap constant, changes;
+    constant.setPoints ({ { 0, kBpm } });
+    changes.setPoints ({ { 0, kBpm }, { 26000, 97.3f }, { 32000, 151.0f } });
+
+    MidiRegion old = region (0, kLength, {});
+    MidiTakeRef earlier;
+    earlier.lengthInTicks = kLength;
+    for (std::int64_t tick = 0; tick < kLength; ++tick)
+        if (std::abs (tick - kFirst) < 4 || std::abs (tick - kLast) < 4)
+        {
+            const auto key = (int) (tick % 128);
+            old.notes.push_back ({ 1, key, 90, tick, 1 });
+            earlier.notes.push_back ({ 1, key, 80, tick, 1 });
+            old.ccs.push_back (control (20 + key % 8, key, tick));
+        }
+    old.previousTakes.push_back (earlier);
+
+    for (const TempoMap* map : { (const TempoMap*) nullptr, (const TempoMap*) &constant, (const TempoMap*) &changes })
+    {
+        const auto sampleOf = [&] (std::int64_t tick)
+        { return map != nullptr ? map->ticksToSamples (tick, kSampleRate) : ticksToSamples (tick, kSampleRate, kBpm); };
+        old.lengthInSamples = sampleOf (kLength);
+        for (std::int64_t startsIn = 0; startsIn < kTick; startsIn += 5)
+            for (std::int64_t endsIn = 0; endsIn < kTick; endsIn += 5)
+            {
+                MidiRegion take;
+                take.timelineStart = sampleOf (kFirst) + startsIn;
+                take.lengthInSamples = sampleOf (kLast) + endsIn - take.timelineStart;
+                take.lengthInTicks = map != nullptr
+                    ? map->samplesToTicks (sampleOf (kLast) + endsIn, kSampleRate) - map->samplesToTicks (take.timelineStart, kSampleRate)
+                    : samplesToTicks (take.lengthInSamples, kSampleRate, kBpm);
+                take.notes.push_back ({ 1, 1, 100, 0, 1 });
+                std::vector<MidiRegion> regions { old };
+                placeMidiTake (regions, take, take.lengthInSamples, 8, map, kSampleRate, kBpm);
+
+                INFO ("start + " << startsIn << ", end + " << endsIn << (map == nullptr ? "" : map == &constant ? ", one tempo" : ", tempo changes"));
+                REQUIRE (regions.size() == 3);
+                const auto& history = regions[2].previousTakes;
+                REQUIRE (history.size() == 2);
+                const auto notesIn = [] (const MidiTakeRef& t)
+                {
+                    for (const auto& note : t.notes)
+                        CHECK ((note.startTick >= 0 && note.lengthInTicks == 1 && note.startTick < t.lengthInTicks));
+                    return t.notes.size();
+                };
+                CHECK (notesIn (makeMidiTakeRef (regions[0])) + notesIn (makeMidiTakeRef (regions[1]))
+                       + notesIn (history[0]) == old.notes.size());
+                CHECK (notesIn (regions[0].previousTakes.at (0)) + notesIn (regions[1].previousTakes.at (0))
+                       + notesIn (history[1]) == earlier.notes.size());
+            }
     }
 }
