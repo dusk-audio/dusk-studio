@@ -246,12 +246,14 @@ instead of passing with a smaller suite.
 How it runs in CI:
 
 - `linux-build.yml` configures with `-DDUSKSTUDIO_BUILD_TESTS=ON`, builds
-  `dusk-studio-tests`, and runs `ctest`.
+  `dusk-studio-tests`, and runs `ctest`. Beside that it runs the self-tests, the
+  headless scenarios, the window suite in parts and the desktop legs.
 - `linux-sanitizer.yml` runs the same suite twice, once under TSan and once
-  under ASan and UBSan.
+  under ASan and UBSan, split over two and three machines.
 - `raspberry-pi-build.yml` runs it on `ubuntu-22.04-arm`.
-- `macos-build.yml` runs it on `macos-15`.
-- `windows-tests.yml` runs it on `windows-2022`, and before running it greps
+- `macos-build.yml` runs it, the self-tests, the headless scenarios and the
+  window suite in parts on `macos-26`.
+- `windows-tests.yml` runs the same on `windows-2022`. Before `ctest` it greps
   the `ctest -N` inventory for four named `ipc-stub` cases and eight named
   `FileImporter` cases, so a build that silently drops those Windows
   regressions fails rather than passing with fewer tests.

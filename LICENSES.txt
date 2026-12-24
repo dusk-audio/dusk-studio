@@ -190,7 +190,7 @@ Dusk Audio plugins (donor DSP cores)
 
 dusk-fizz (SFZ / SoundFont sampler engine — powers the multisample instrument)
   Version  : 1.2.3 lineage, submodule rev
-             ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+             ea7489379b34435267111135d28edd9f03b59d3c
   License  : BSD-2-Clause (external/dusk-fizz/LICENSE)
   Path     : external/dusk-fizz/ (git submodule, built as a static library)
   Fork home: https://github.com/dusk-audio/dusk-fizz (Dusk-maintained hard
@@ -3215,7 +3215,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 --------------------------------------------------------------------------------
 sfizz 1.2.3 — BSD-2-Clause
 external/dusk-fizz/LICENSE, submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 BSD 2-Clause License
@@ -3274,7 +3274,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 --------------------------------------------------------------------------------
 st_audiofile — BSD-2-Clause
 external/dusk-fizz/external/st_audiofile/LICENSE.md at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 BSD 2-Clause License
@@ -3306,7 +3306,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 --------------------------------------------------------------------------------
 atomic_queue — MIT
 external/dusk-fizz/external/atomic_queue/LICENSE at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 MIT License
@@ -3360,7 +3360,7 @@ SOFTWARE.
 --------------------------------------------------------------------------------
 jsl — Boost Software License 1.0
 external/dusk-fizz/external/jsl/LICENSE.md at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 # Boost Software License - Version 1.0 - August 17th, 2003
@@ -3428,7 +3428,7 @@ freely, subject to the following restrictions:
 --------------------------------------------------------------------------------
 kiss_fft — BSD-3-Clause
 external/dusk-fizz/src/external/kiss_fft/COPYING at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 Copyright (c) 2003-2010 Mark Borgerding
@@ -3446,7 +3446,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 --------------------------------------------------------------------------------
 pugixml — MIT
 external/dusk-fizz/src/external/pugixml/LICENSE.md at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 MIT License
@@ -3486,7 +3486,7 @@ Copyright (C) 2003, by Kristen Wegner (kristen@tima.net)
 --------------------------------------------------------------------------------
 spline — BSD-3-Clause repository license / Beer-Ware source notice
 external/dusk-fizz/src/external/spline/LICENSE at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 BSD 3-Clause License
@@ -3527,7 +3527,7 @@ For more information visit www.rabiensoftware.com
 
 The compiled external/dusk-fizz/src/external/spline/spline/spline.cpp carries the
 same attribution and this distinct complete Beer-Ware permission notice at
-sfizz rev ae27c099331612b0dab7d2b700e0ac406e5c5c3c:
+sfizz rev ea7489379b34435267111135d28edd9f03b59d3c:
 
 "THE BEER-WARE LICENSE" (Revision 42): Devin Lane wrote this file. As long as you retain
 this notice you can do whatever you want with this stuff. If we meet some day, and you
@@ -3536,7 +3536,7 @@ think this stuff is worth it, you can buy me a beer in return.
 --------------------------------------------------------------------------------
 tunings — MIT
 external/dusk-fizz/src/external/tunings/LICENSE.md at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 Copyright 2019-2020, Paul Walker
@@ -3550,7 +3550,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 --------------------------------------------------------------------------------
 cpuid — BSD-3-Clause
 external/dusk-fizz/src/external/cpuid/LICENSE.rst at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 cpuid license
@@ -3588,7 +3588,7 @@ cpuid is provided under the "BSD (3-clause) License"::
 --------------------------------------------------------------------------------
 cpuid platform — BSD-3-Clause
 external/dusk-fizz/src/external/cpuid/platform/LICENSE.rst at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 platform license
@@ -3626,7 +3626,7 @@ platform is provided under the "BSD (3-clause) License"::
 --------------------------------------------------------------------------------
 hiir — WTFPL version 2
 external/dusk-fizz/src/external/hiir/license.txt at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
         DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
@@ -3704,7 +3704,7 @@ SPDX-License-Identifier: CC0-1.0
 --------------------------------------------------------------------------------
 cephes — redistribution permission (excerpt) and BSD-3-Clause wrapper
 external/dusk-fizz/external/cephes/LICENSE.txt at sfizz submodule rev
-ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 ==== NOTE ====
@@ -3863,7 +3863,7 @@ nested submodule rev 78864a4a2e769e426be8cfd78ae7f5f72e236c33
 --------------------------------------------------------------------------------
 stb_vorbis 1.22 — MIT / public domain dual license
 external/dusk-fizz/external/st_audiofile/thirdparty/stb_vorbis/LICENSE at sfizz
-submodule rev ae27c099331612b0dab7d2b700e0ac406e5c5c3c
+submodule rev ea7489379b34435267111135d28edd9f03b59d3c
 --------------------------------------------------------------------------------
 
 This software is available under 2 licenses -- choose whichever you prefer.

@@ -56,6 +56,8 @@ dusk::MenuModel modelOf (const juce::PopupMenu& menu)
     return model;
 }
 
+int menusOpened = 0;
+
 // What the menu reports, once, whichever of its levels the user ends it from.
 struct OpenMenu
 {
@@ -429,6 +431,7 @@ void showContextMenuAt (const dusk::MenuModel& model,
         return;
     }
 
+    ++menusOpened;
     auto menu = std::make_shared<OpenMenu>();
     menu->onResult = std::move (onResult);
     menu->openedFrom = openedFrom;
@@ -587,7 +590,7 @@ bool clickContextMenuItemForScenario (const std::string& text)
         return false;
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (auto* window = panel->nativeWindow())
-        return window->clickControlForScenario (text);
+        return window->clickControlOnceDrawnForScenario (text);
    #endif
     panel->choose (row, false);
     return true;
@@ -598,7 +601,7 @@ bool clickContextMenuAtForScenario (float xFraction, float yFraction)
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (const auto* panel = openMenuForScenario())
         if (auto* window = panel->nativeWindow())
-            return window->clickControlForScenario ("at:" + std::to_string (xFraction) + "," + std::to_string (yFraction));
+            return window->clickControlOnceDrawnForScenario ("at:" + std::to_string (xFraction) + "," + std::to_string (yFraction));
    #else
     (void) xFraction;
     (void) yFraction;
@@ -616,6 +619,11 @@ bool contextMenuKeyForScenario (const std::string& description)
     (void) description;
    #endif
     return false;
+}
+
+int contextMenusOpenedForScenario()
+{
+    return menusOpened;
 }
 
 bool contextMenuNativeForScenario()

@@ -86,8 +86,8 @@ std::optional<ScenarioResult> runAudioEditorFieldKeysFromShell (GuiHost& host, S
         steps->push_back ({ 100, click, nameShown, "the take's header never came into view" });
         steps->push_back ({ 100, [] {}, renaming, timeout });
     };
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.doubleClickAudioRegion (0, 0), "the region is not visible for a double-click"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.doubleClickAudioRegion (0, 0); },
+                        "the region is not visible for a double-click", {}, kSettleBoundMs });
     steps->push_back ({ 100, [] {}, [&host] { return host.audioEditorTakeLanes().size() == 2; },
                         "the double-click did not open the editor on the take lanes" });
     openName ("a double-click on the take's name did not open it for typing");
@@ -933,13 +933,11 @@ std::optional<ScenarioResult> runAudioEditorQuitKey (GuiHost& host, ScenarioCont
         if (! ctx.expect (host.modalText().rfind ("Save changes before quitting?", 0) == 0,
                           how + " showed '" + host.modalText() + "' rather than the quit prompt"))
             return;
-        ctx.expect (! host.audioEditorOpen(), how + " left the editor up over the quit prompt");
         ctx.expect (fileBytes (sessionJson) == written, how + " saved the session before the prompt was answered");
         ctx.expect (host.clickModalButton ("Cancel"), "the quit prompt did not offer Cancel");
     };
     const auto running = [&host, &ctx, &engine, &track] (const std::string& how)
     {
-        ctx.expect (host.modalStackEmpty(), "Cancel after " + how + " left '" + host.modalText() + "' up");
         ctx.expect (engine.isAudioCallbackRegistered() && ! host.engineDetached() && host.autosaveRunning(),
                     "Cancel after " + how + " left audio or autosave parked");
         ctx.expect (track.regions.size() == 1, "Cancel after " + how + " did not leave the session as it was");
@@ -955,26 +953,26 @@ std::optional<ScenarioResult> runAudioEditorQuitKey (GuiHost& host, ScenarioCont
         shellQuit();
     }, [&track] { return track.regions.size() == 1; }, "Delete did not delete the focused region" });
     steps->push_back ({ 100, [cancelPrompt] { cancelPrompt ("Quit at the shell's window"); },
-                        [&host] { return ! host.modalStackEmpty(); },
-                        "Quit pressed at the shell's window over the editor did not ask about the unsaved edit" });
+                        [&host] { return ! host.modalStackEmpty() && ! host.audioEditorOpen(); },
+                        "Quit pressed at the shell's window over the editor did not close it and ask about the unsaved edit" });
     steps->push_back ({ 400, [&host, &ctx, running]
     {
         running ("Quit at the shell's window");
         ctx.expect (host.openAudioEditor (0, 0), "the editor did not reopen after the cancelled quit");
-    } });
+    }, [&host] { return host.modalStackEmpty(); }, "Cancel after Quit at the shell's window left the prompt up", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&host, &ctx, unsaved]
     {
         if (! unsaved()) { ctx.complete (ctx.verdict()); return; }
         ctx.expect (host.pressAudioEditorKey ("command + Q"), "Quit was not delivered to the editor");
     }, laidOut, "the reopened editor never laid out" });
     steps->push_back ({ 100, [cancelPrompt] { cancelPrompt ("Quit at the editor's child"); },
-                        [&host] { return ! host.modalStackEmpty(); },
-                        "Quit pressed at the editor's child did not ask about the unsaved edit" });
+                        [&host] { return ! host.modalStackEmpty() && ! host.audioEditorOpen(); },
+                        "Quit pressed at the editor's child did not close it and ask about the unsaved edit" });
     steps->push_back ({ 400, [&host, &ctx, running]
     {
         running ("Quit at the editor's child");
         ctx.expect (host.openAudioEditor (0, 0), "the editor did not reopen after the second cancelled quit");
-    } });
+    }, [&host] { return host.modalStackEmpty(); }, "Cancel after Quit at the editor's child left the prompt up", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&host, &ctx, requests]
     {
         *requests = host.audioEditorKeyboardRequests();
@@ -1115,15 +1113,16 @@ std::optional<ScenarioResult> runAudioEditorKeys (GuiHost& host, ScenarioContext
     ctx.engine().getUndoManager().clearUndoHistory();
     if (! expanded) host.pressKey ("T", 't');
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.doubleClickAudioRegion (0, 0), "could not open the first region"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.doubleClickAudioRegion (0, 0); },
+                        "could not open the first region", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &session]
     {
         session.editMode = EditMode::Range;
         ctx.expect (host.pressPeerKey ("G", 'g'), "the editor did not handle G");
         ctx.expect (session.editMode == EditMode::Grab, "G did not select Grab mode");
         ctx.expect (host.clickAudioEditorWaveform(), "could not place the edit cursor with the mouse");
-    } });
+    }, [&host] { return host.audioEditorOpen() && host.audioEditorPoint ("wave", 12000).size() == 2; },
+    "the double-clicked region's editor never laid out" });
     // The click releases a frame later, and keys wait while the button is down.
     steps->push_back ({ 100, [&host, &ctx]
     { ctx.expect (host.pressAudioEditorKey ("command + E"), "the editor did not handle Split"); } });

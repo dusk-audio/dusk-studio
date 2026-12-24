@@ -4,6 +4,8 @@
 #include "engine/multisample/NativeMultisampleSlot.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -11,7 +13,14 @@
 #include <random>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
+
+#if ! defined(_WIN32)
+ #include <fcntl.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+#endif
 
 namespace
 {
@@ -160,3 +169,76 @@ TEST_CASE ("An offline render plays a soundfont's samples to their end", "[multi
     }
     CHECK (cutShort == 0);
 }
+
+#if ! defined(_WIN32)
+// Once the start of the sample is loaded a pipe takes the file's place. As long
+// as this test holds it open, the read of the rest gets neither data nor an end,
+// like one from a drive that stopped answering.
+TEST_CASE ("Cancelling an offline render ends its wait for a soundfont's samples", "[multisample][slot]")
+{
+    const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
+    REQUIRE_FALSE (cleanup.path.empty());
+
+    static constexpr double sampleRate = 48000.0;
+    static constexpr int blockSize = 1024;
+    const auto sample = cleanup.path / "stuck.wav";
+    {
+        const std::vector<float> samples ((std::size_t) (blockSize * 256), 0.1f);
+        dusk::audio::WriteSpec spec;
+        spec.sampleRate = sampleRate;
+        spec.numChannels = 1;
+        spec.bitsPerSample = 16;
+        auto writer = dusk::audio::FileWriter::create (sample, spec);
+        REQUIRE (writer);
+        REQUIRE (writer->writeInterleaved (samples.data(), (std::int64_t) samples.size()));
+    }
+    const auto soundfont = cleanup.path / "stuck.sfz";
+    {
+        std::ofstream file (soundfont);
+        file << "<region> key=60 loop_mode=one_shot sample=stuck.wav\n";
+        REQUIRE (file.good());
+    }
+
+    std::string error;
+    auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+    INFO (error);
+    REQUIRE (primed);
+    REQUIRE (primed.instance->getNumRegions() == 1);
+    duskstudio::NativeMultisampleSlot slot;
+    REQUIRE (slot.commit (primed, blockSize));
+
+    std::filesystem::remove (sample);
+    REQUIRE (mkfifo (sample.c_str(), 0600) == 0);
+    const int pipe = open (sample.c_str(), O_RDWR);
+    REQUIRE (pipe >= 0);
+
+    std::atomic<bool> cancelled { false }, ended { false };
+    slot.setOfflineRender (true, &cancelled);
+    std::thread render ([&slot, &ended]
+    {
+        std::vector<float> left ((std::size_t) blockSize), right ((std::size_t) blockSize);
+        dusk::MidiBuffer noteOn;
+        noteOn.reserveBytes (64);
+        const std::uint8_t down[] { 0x90, 60, 127 };
+        noteOn.addEvent (down, 3, 0);
+        slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize, &noteOn);
+        ended.store (true, std::memory_order_release);
+    });
+    const auto endsWithin = [&ended] (std::chrono::milliseconds limit)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + limit;
+        while (! ended.load (std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for (std::chrono::milliseconds (5));
+        return ended.load (std::memory_order_acquire);
+    };
+    const bool waited = ! endsWithin (std::chrono::milliseconds (200));
+    cancelled.store (true, std::memory_order_relaxed);
+    const bool endedOnCancel = endsWithin (std::chrono::seconds (10));
+
+    std::filesystem::remove (sample);
+    close (pipe);
+    render.join();
+    CHECK (waited);
+    CHECK (endedOnCancel);
+}
+#endif

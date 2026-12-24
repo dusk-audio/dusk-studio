@@ -1,0 +1,49 @@
+name: macOS retry
+
+# GitHub cancels a job that no machine picks up within 15 minutes, which happens
+# to macOS jobs at busy hours and turns their check red. This starts exactly
+# those runs again. A run that failed on a machine stays as it is.
+
+on:
+  workflow_run:
+    workflows: [macOS build]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    name: Start the jobs no Mac picked up again
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Look for them and start them
+        run: |
+          jobs="$(gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[]')"
+          waited="$(jq -r 'select(.conclusion == "cancelled" and .runner_id == 0) | .name' <<<"$jobs")"
+          # A job that ran into its time limit is cancelled too, on a machine.
+          broken="$(jq -r 'select(((.conclusion == "failure" and (.steps | any(.conclusion == "failure")))
+              or .conclusion == "timed_out" or (.conclusion == "cancelled" and .runner_id != 0))
+              and (.name | startswith("Build + tests") | not)) | .name' <<<"$jobs")"
+          if [[ -z "$waited" || -n "$broken" ]]; then
+            echo "nothing to start again: waited in vain: ${waited:-none}; failed on a machine: ${broken:-none}"
+            exit 0
+          fi
+          # A run of an older commit would cancel the newer one's run.
+          if [[ "$EVENT" == pull_request ]]; then
+            head="$(gh api "repos/$HEAD_REPO/git/ref/heads/$BRANCH" --jq .object.sha || true)"
+            [[ "$head" == "$SHA" ]] || { echo "$BRANCH has moved on from $SHA"; exit 0; }
+          fi
+          echo "starting again: $waited"
+          gh run rerun "$RUN" --failed

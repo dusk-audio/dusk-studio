@@ -150,8 +150,8 @@ std::optional<ScenarioResult> runNativeConsoleEditors (GuiHost& host, ScenarioCo
 
     // The insert slot's own click, and a press on the console beside the editor.
     const EditorRef unit { EditorKind::channelUnit, kStripIndex };
-    steps->push_back ({ 100, [&host, &ctx]
-    { ctx.expect (host.panelClick ("console", "track.0.insert"), "the console has no insert on track 1"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.panelClick ("console", "track.0.insert"); },
+                        "the console has no insert on track 1", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&host, &ctx, unit, expectCovered]
     {
         expectCovered (unit);
@@ -235,13 +235,13 @@ std::optional<ScenarioResult> runNativeConsoleEditorRealInput (GuiHost& host, Sc
     });
     keepStage (host, ctx);
     host.switchToStage (GuiHost::Stage::Recording);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
     const EditorRef unit { EditorKind::channelUnit, kStripIndex };
     const auto at = [&host] (std::string control) { return [&host, control] { return host.consoleControlPoint (control); }; };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && consoleUp (host); },
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host) && consoleUp (host); },
                         "the window did not go full screen with the console up", {}, kBoundMs });
     // Under native Wayland the shell window never sees the pointer over the console's
     // child, so the driver lines up on the transport row, which is JUCE's however far
@@ -567,7 +567,8 @@ std::optional<ScenarioResult> runNativePanelsUnderMenuBar (GuiHost& host, Scenar
     for (const std::string menu : { "File", "View", "Settings" })
         underMenu ("MIXING", mixing, menu);
 
-    steps->push_back ({ 0, [&host, &ctx] { ctx.expect (host.clickMenuBar ("File"), "the File menu is unavailable"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickMenuBar ("File"); },
+                        "the File menu is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.panelPointer ("console", "track.0.insert", 0.5f, true), "the console has no track.0.insert"); },
         [&host] { return ! host.contextMenuItems().empty(); }, "File did not open" });

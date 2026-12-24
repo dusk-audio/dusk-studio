@@ -4,6 +4,7 @@
 #include "console/ConsoleEditors.h"
 #include "../dsp/PhaseAnalyzer.h"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <array>
@@ -275,6 +276,8 @@ public:
     virtual bool closeContextMenuWindow() = 0;
     // True while the open menu is drawn by the native view rather than its stand-in.
     virtual bool contextMenuNative() const = 0;
+    // How many menus have opened since the start, submenus not counted.
+    virtual int contextMenusOpened() const = 0;
     // The middle of the open menu's row reading `text`, x then y in the main window's
     // pixels; empty when it has none that can be picked.
     virtual std::vector<int> contextMenuItemPoint (const std::string& text) const = 0;
@@ -347,6 +350,9 @@ public:
     // draw on demand as they do outside a run, and with `floor` off they also skip the
     // periodic frame. Every case that turns this on turns it off in its cleanup.
     virtual void panelFramesOnDemand (bool onDemand, bool floor) = 0;
+    // Holds back the frames of the open native panel with this log tag; false while none
+    // is open. Every case that holds them back lets them go in its cleanup.
+    virtual bool pausePanelFrames (const std::string& logTag, bool paused) = 0;
     // Frames the open DAF editor with this log tag ("comp-editor", "channel-eq-editor",
     // "builtin-plugin-editor", ...) has completed; empty while none is open or where
     // its backend counts none.
@@ -375,6 +381,11 @@ public:
     virtual bool panelClick (const std::string& logTag, const std::string& control) = 0;
     // The same with the right button, pressed and released there.
     virtual bool panelRightClick (const std::string& logTag, const std::string& control) = 0;
+    // A left click there with Alt held at the press, the keyboard leaving the panel before
+    // the press is drawn.
+    virtual bool panelAltClickAsFocusLeaves (const std::string& logTag, const std::string& control) = 0;
+    // The same for a key, as DuskPanelWindow::inputForScenario reads it.
+    virtual bool panelKeyAsFocusLeaves (const std::string& logTag, const std::string& key) = 0;
     // Two left clicks there, close enough together to count as a double-click.
     virtual bool panelDoubleClick (const std::string& logTag, const std::string& control) = 0;
     // A left press at the centre of that control, moved `pixelsUp` higher and let
@@ -508,6 +519,7 @@ public:
     // "quit", clicked where the dialog last drew it; "scroll-down" wheels the
     // list. False when the control is not on screen.
     virtual bool clickStartupControl (const std::string& control) = 0;
+    virtual bool doubleClickStartupControl (const std::string& control) = 0;
     // Wheels the list by `wheel` notches, which may be a trackpad's fraction.
     virtual bool scrollStartupList (float wheel) = 0;
     virtual int startupSelectedRow() const = 0;
@@ -1061,4 +1073,7 @@ public:
 // queued on it. A panel takes that input a frame at a time, so a case that reads
 // the result straight after sending it is reading a race with the renderer.
 bool panelInputSeen();
+// Whether every native panel shows what it should or has drawn since `since`. Controls
+// are found where the last frame put them.
+bool panelsDrawnSince (std::chrono::steady_clock::time_point since);
 } // namespace duskstudio::scenario

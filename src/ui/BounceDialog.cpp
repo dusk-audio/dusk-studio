@@ -2,6 +2,8 @@
 #include "AppConfig.h"
 #include "../session/Session.h"
 
+#include <cstdio>
+
 namespace duskstudio
 {
 namespace
@@ -250,6 +252,7 @@ void BounceDialog::finalizeIfStopped()
     {
         titleLabel.setText ("Bounce failed", juce::dontSendNotification);
         statusLabel.setText (err, juce::dontSendNotification);
+        std::fprintf (stderr, "[Dusk Studio/bounce] failed: %s\n", err.c_str());
     }
 
     cancelButton.setVisible (false);

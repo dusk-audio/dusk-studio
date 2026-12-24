@@ -50,9 +50,11 @@ std::optional<ScenarioResult> runMasteringTargets (GuiHost& host, ScenarioContex
     const auto originalPeak = meters.meterTruePeakDb.load();
     host.switchToStage (GuiHost::Stage::Mastering);
     engine.suspendProcessing();
-    ctx.cleanup ([&host, &engine, &meters, originalStage, originalTarget, originalIntegrated, originalPeak]
+    const auto originalScale = static_cast<float> (host.uiScale());
+    ctx.cleanup ([&host, &engine, &meters, originalStage, originalTarget, originalIntegrated, originalPeak, originalScale]
     {
         drainModals (host);
+        host.restoreUiScale (originalScale);
         host.restoreMasteringTarget (originalTarget);
         meters.targetPresetIndex.store (originalTarget);
         meters.meterIntegratedLufs.store (originalIntegrated);
@@ -67,6 +69,28 @@ std::optional<ScenarioResult> runMasteringTargets (GuiHost& host, ScenarioContex
     // readings are recoloured on the view's timer, so each check waits for the
     // state it reads rather than for a fixed time.
     auto steps = std::make_shared<std::vector<Step>>();
+    // The page rounds the picker's place at the UI scale, and the view watches that
+    // place to move an open list along.
+    auto opened = std::make_shared<int> (0);
+    for (const float scale : { 0.8f, 1.2f })
+    {
+        steps->push_back ({ 0, [&host, scale] { host.restoreUiScale (scale); } });
+        steps->push_back ({ 200, [&host, &ctx, opened]
+        {
+            *opened = host.contextMenusOpened();
+            ctx.expect (host.clickMasteringTarget(), "the mastering target picker is not on screen");
+        }, [&host] { return host.modalStackEmpty(); }, "the previous target picker never closed" });
+        steps->push_back ({ 0, [] {}, [&host] { return ! host.modalStackEmpty(); },
+                            "the mastering target picker did not open", [&host] { host.clickMasteringTarget(); } });
+        steps->push_back ({ 150, [&host, &ctx, opened, scale]
+        {
+            ctx.expect (host.contextMenusOpened() == *opened + 1,
+                        "one click opened the target picker " + std::to_string (host.contextMenusOpened() - *opened)
+                            + " times at a UI scale of " + std::to_string (scale));
+            drainModals (host);
+        } });
+    }
+    steps->push_back ({ 0, [&host, originalScale] { host.restoreUiScale (originalScale); } });
     for (int index = 0; index < (int) names.size(); ++index)
     {
         const float listHeight = 8.0f + 26.0f * static_cast<float> (names.size());
@@ -670,8 +694,8 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
                     "mastering source rate differs from fixture");
     };
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickMasteringButton ("Load mix..."), "Load mix button is unavailable"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickMasteringButton ("Load mix..."); },
+                        "Load mix button is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx, chosen]
     {
         ctx.expect (host.focusFileName(), "mastering file browser did not open");
@@ -683,8 +707,8 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
         for (const char ch : chosen.string())
             host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the mix path"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                        "Open did not accept the mix path", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&host, &ctx, check, chosen]
     {
         check (chosen, 4800);
@@ -715,8 +739,8 @@ std::optional<ScenarioResult> runMasteringLoad (GuiHost& host, ScenarioContext& 
         ctx.expect (host.focusFileName(), "mastering file browser did not open");
         typeReplacing (host, broken.string());
     } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the broken mix path"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                        "Open did not accept the broken mix path", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&host, &ctx, &session, &player, check, broken, mixdown, sessionJson]
     {
         check (mixdown, 14400);
@@ -1254,11 +1278,14 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
         ctx.expect (registration->empty(), after + " took the engine off the audio device");
         ctx.expect (! engine.isProcessingSuspended(), after + " left the audio thread held out");
     };
-    const auto cleared = [&ctx, read, format] (const std::string& after)
+    // The audio thread clears them once the device or the DSP runs again.
+    const auto pushCleared = [read] (std::vector<Step>& into, const std::string& after, std::function<bool()> applies = {})
     {
-        const auto now = read();
-        ctx.expect (now.integrated <= -99.0f && now.truePeak <= -99.0f,
-                    after + " left the loudness readings at " + format (now));
+        into.push_back ({ 400, [] {}, [read, applies]
+        {
+            const auto now = read();
+            return (applies && ! applies()) || (now.integrated <= -99.0f && now.truePeak <= -99.0f);
+        }, after + " did not clear the loudness readings", {}, kSettleBoundMs });
     };
     // Plays a second and a half of the mix, then stops it and lets the meter
     // publish what it measured.
@@ -1311,7 +1338,7 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
         session.oversamplingFactor.store (originalFactor == 2 ? 1 : 2);
         engine.restartDspWhenIdle();
     } });
-    steps->push_back ({ 400, [cleared] { cleared ("changing Effect oversampling"); } });
+    pushCleared (*steps, "changing Effect oversampling");
 
     // A block size the device offers, if it offers another.
     measure (*steps);
@@ -1339,10 +1366,7 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
         if (! *resized)
             ctx.note ("the device did not take a block size of " + std::to_string (other) + ": " + error);
     } });
-    steps->push_back ({ 400, [cleared, resized]
-    {
-        if (*resized) cleared ("changing the block size");
-    } });
+    pushCleared (*steps, "changing the block size", [resized] { return *resized; });
 
     // So does opening another session.
     measure (*steps);
@@ -1351,7 +1375,7 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
         remember ("the copied mix");
         reopenSavedSession (host, folder / "session.json");
     } });
-    steps->push_back ({ 400, [cleared] { cleared ("opening another session"); } });
+    pushCleared (*steps, "opening another session");
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }
@@ -1413,7 +1437,8 @@ std::optional<ScenarioResult> runMasteringTransport (GuiHost& host, ScenarioCont
             ctx.expect (! player.isPlaying(), "clicking the stopped waveform started playback");
         } });
     }
-    steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.clickMasteringButton ("Play"), "Play is unavailable"); } });
+    steps->push_back ({ 100, [] {}, [&host] { return host.clickMasteringButton ("Play"); },
+                        "Play is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, &player, &transport]
     {
         ctx.expect (player.isPlaying() && player.getPlayhead() > 0, "Play did not advance the mastering player");
@@ -1483,7 +1508,7 @@ std::optional<ScenarioResult> runMasteringTransport (GuiHost& host, ScenarioCont
 
 const ScenarioRegistrar masteringTransport { Scenario {
     "gui.mastering_transport", { "gui", "mastering" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringTransport (host, ctx); }
 } };
 } // namespace

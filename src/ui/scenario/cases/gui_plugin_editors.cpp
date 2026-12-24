@@ -774,11 +774,10 @@ void runCrashedHealthLabelLeg (GuiHost& host, ScenarioContext& ctx, StripHandle*
         ctx.expect (strip->insertLabel() == kStubCrashed,
                     "the crashed insert reads \"" + strip->insertLabel() + "\"");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickInsert (kStripIndex, true), "the insert did not receive a right-click"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Re-enable plugin (crashed)"),
-                  "the crashed insert's menu offered no Re-enable entry"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickInsert (kStripIndex, true); },
+                        "the insert did not receive a right-click", {}, kSettleBoundMs });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Re-enable plugin (crashed)"); },
+                        "the crashed insert's menu offered no Re-enable entry", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&ctx, strip, &slot]
     {
         ctx.expect (! slot.wasCrashed(), "Re-enable left the slot crashed");
@@ -859,11 +858,11 @@ std::optional<ScenarioResult> runSlotHealthLabels (GuiHost& host, ScenarioContex
                     "the stalled insert reads \"" + strip->insertLabel() + "\"");
 
         auto steps = std::make_shared<std::vector<Step>>();
-        steps->push_back ({ 200, [&host, &ctx]
-        { ctx.expect (host.clickInsert (kStripIndex, true), "the insert did not receive a right-click"); } });
-        steps->push_back ({ 200, [&host, &ctx]
-        { ctx.expect (host.clickContextMenuItem ("Re-enable plugin (auto-bypassed)"),
-                      "the stalled insert's menu offered no Re-enable entry"); } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickInsert (kStripIndex, true); },
+                            "the insert did not receive a right-click", {}, kSettleBoundMs });
+        steps->push_back ({ 200, [] {},
+                            [&host] { return host.clickContextMenuItem ("Re-enable plugin (auto-bypassed)"); },
+                            "the stalled insert's menu offered no Re-enable entry", {}, kSettleBoundMs });
         steps->push_back ({ 300, [&ctx, strip, &slot]
         {
             ctx.expect (! slot.wasAutoBypassed(), "Re-enable left the slot stalled");
@@ -1526,8 +1525,8 @@ std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioCont
                                     "bypass changed a send level");
                 } });
             }
-            steps->push_back ({ 0, [&host, &ctx, module]
-            { ctx.expect (host.clickStripModule (0, module, true, false), "module label is unavailable"); } });
+            steps->push_back ({ 0, [] {}, [&host, module] { return host.clickStripModule (0, module, true, false); },
+                                "module label is unavailable", {}, kSettleBoundMs });
             steps->push_back ({ 0, [&host] { host.closeStripModuleEditors (0); },
                 editorOpen, "module label did not open its editor", {}, kSettleBoundMs });
             for (const bool label : { false, true })
@@ -1552,7 +1551,7 @@ std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioCont
 
 const ScenarioRegistrar splitModuleButtons { Scenario {
     "gui.split_module_buttons", { "gui", "strip" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000,
+    {}, {}, 45000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runSplitModuleButtons (host, ctx); }
 } };
 
@@ -1598,8 +1597,8 @@ std::optional<ScenarioResult> runEditorTitleNamesStrip (GuiHost& host, ScenarioC
     const std::string renamed = "Ribbon Room";
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&session, opened] { session.track (0).name = opened.c_str(); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickStripModule (0, 0, true, false), "EQ module label is unavailable"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickStripModule (0, 0, true, false); },
+                        "EQ module label is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, opened, shows]
     {
         ctx.expect (host.stripModuleEditorTitle (0, 0) == opened,
@@ -1687,8 +1686,8 @@ std::optional<ScenarioResult> runMasterTapeEditor (GuiHost& host, ScenarioContex
     const auto tapeClosed = [&host] { return ! host.masterTapeEditorOpen() && host.consoleCover() <= 0.0f; };
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickMasterTape (true), "the master TAPE label is unavailable"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickMasterTape (true); },
+                        "the master TAPE label is unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, &session, &engine, stripStage]
     {
         ctx.expect (host.masterTapeEditorOpen(), "TAPE did not open the tape editor");
@@ -1781,20 +1780,20 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
     auto steps = std::make_shared<std::vector<Step>>();
     const auto menu = [&host, &ctx, steps] (const std::string& label)
     {
-        steps->push_back ({ 200, [&host, &ctx]
-        { ctx.expect (host.clickInsert (0, true), "insert did not receive a right-click"); } });
-        steps->push_back ({ 200, [&host, &ctx, label]
-        { ctx.expect (host.clickContextMenuItem (label), "insert menu item is unavailable: " + label); } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickInsert (0, true); },
+                            "insert did not receive a right-click", {}, kSettleBoundMs });
+        steps->push_back ({ 200, [] {}, [&host, label] { return host.clickContextMenuItem (label); },
+                            "insert menu item is unavailable: " + label, {}, kSettleBoundMs });
     };
     const auto button = [&host, &ctx, steps] (const std::string& label)
     {
-        steps->push_back ({ 200, [&host, &ctx, label]
-        { ctx.expect (host.clickModalButton (label), "insert dialog button is unavailable: " + label); } });
+        steps->push_back ({ 200, [] {}, [&host, label] { return host.clickModalButton (label); },
+                            "insert dialog button is unavailable: " + label, {}, kSettleBoundMs });
     };
     menu ("Add insert...");
     button ("Plugin (VST3 / CLAP / LV2 / AU)");
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.panelClick ("plugin-picker", "browse"), "the picker has no Browse file..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.panelClick ("plugin-picker", "browse"); },
+                        "the picker has no Browse file...", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx, fixture]
     {
         ctx.expect (host.focusFileName(), "insert file browser did not open");
@@ -1844,8 +1843,8 @@ std::optional<ScenarioResult> runInsertContextMenu (GuiHost& host, ScenarioConte
     { ctx.expect (strip.insertMode.load() == ChannelStrip::kInsertHardware, "Hardware Insert did not change the insert mode"); } });
     const auto hardwareDone = [&host, &ctx, steps]
     {
-        steps->push_back ({ 300, [&host, &ctx]
-        { ctx.expect (host.panelClick ("hardware-insert", "done"), "hardware insert panel has no Done"); } });
+        steps->push_back ({ 300, [] {}, [&host] { return host.panelClick ("hardware-insert", "done"); },
+                            "hardware insert panel has no Done", {}, kSettleBoundMs });
     };
     hardwareDone();
     menu ("Edit hardware insert...");
@@ -2472,7 +2471,8 @@ std::optional<ScenarioResult> runTunerOverEditors (GuiHost& host, ScenarioContex
         ctx.expect (! host.tunerOpen(), "Escape did not close the tuner over the aux lane");
         host.switchToStage (GuiHost::Stage::Mixing);
     }, auxEditorUp, "DuskVerb 2's editor did not come back after the tuner closed", {}, kSettleBoundMs });
-    steps->push_back ({ 200, [&host, &ctx] { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickInsert (0, false); },
+                        "insert button unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 800, [&host, &ctx, plain]
     {
         plain ('u');
@@ -2554,10 +2554,11 @@ std::optional<ScenarioResult> runPluginEditorTabLeftAlone (GuiHost& host, Scenar
 // format, and an edit that publishes the routing keeps those channels.
 ScenarioResult hardwareRoutingSurvivesReopen (GuiHost&, ScenarioContext& ctx)
 {
-    auto& devices = ctx.engine().getDeviceManager();
-    const auto channels = hwinsert::channelsOf (devices);
-    if (channels.outputs.size() < 2 || channels.inputs.size() < 2)
-        return ScenarioResult::skip ("requires at least two input and output channels");
+    hwinsert::DeviceChannels channels;
+    channels.present = true;
+    channels.outputs = { "Out 1", "Out 2" };
+    channels.inputs = { "In 1", "In 2" };
+    channels.sampleRate = 48000.0;
 
     for (const int format : { hwinsert::kStereo, hwinsert::kMidSide, hwinsert::kMono })
     {
@@ -2574,7 +2575,7 @@ ScenarioResult hardwareRoutingSurvivesReopen (GuiHost&, ScenarioContext& ctx)
 
         for (int reopen = 0; reopen != 2; ++reopen)
         {
-            hwinsert::Controller panel (params, [&devices] { return hwinsert::channelsOf (devices); }, true);
+            hwinsert::Controller panel (params, [&channels] { return channels; }, true);
             const auto mono = format == hwinsert::kMono;
             const auto outputs = hwinsert::choices (channels.outputs, mono);
             const auto inputs = hwinsert::choices (channels.inputs, mono);
@@ -2704,11 +2705,10 @@ const ScenarioRegistrar nativeForeignEditors { Scenario {
         } });
         for (int cycle = 0; cycle != 3; ++cycle)
         {
-            steps->push_back ({ 200, [&ctx, &host]
-            {
-                ctx.expect (host.clickStripControl (GuiHost::StripKind::Aux, kAuxLane, "insert", 1, false),
-                            "aux insert click did not reach the slot");
-            } });
+            steps->push_back ({ 200, [] {},
+                                [&host]
+                                { return host.clickStripControl (GuiHost::StripKind::Aux, kAuxLane, "insert", 1, false); },
+                                "aux insert click did not reach the slot", {}, kSettleBoundMs });
             steps->push_back ({ 300, [&host, checkEditor]
             {
                 checkEditor();
@@ -2719,11 +2719,10 @@ const ScenarioRegistrar nativeForeignEditors { Scenario {
                 ctx.expect (host.modalStackEmpty(), "aux close left a modal");
             } });
         }
-        steps->push_back ({ 200, [&ctx, &host]
-        {
-            ctx.expect (host.clickStripControl (GuiHost::StripKind::Aux, kAuxLane, "insert", 1, false),
-                        "aux insert did not reopen before stage switch");
-        } });
+        steps->push_back ({ 200, [] {},
+                            [&host]
+                            { return host.clickStripControl (GuiHost::StripKind::Aux, kAuxLane, "insert", 1, false); },
+                            "aux insert did not reopen before stage switch", {}, kSettleBoundMs });
         steps->push_back ({ 300, [&ctx, &host, hasX11, checkEditor]
         {
             checkEditor();

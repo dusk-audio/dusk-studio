@@ -1283,6 +1283,17 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         (void) onDemand; (void) floor;
        #endif
     }
+    bool pausePanelFrames (const std::string& logTag, bool paused) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        if (window == nullptr) return false;
+        window->pauseFramesForScenario (paused);
+        return true;
+       #else
+        (void) logTag; (void) paused; return false;
+       #endif
+    }
     std::optional<std::uint64_t> panelFrames (const std::string& logTag) const override
     {
        #if DUSKSTUDIO_HAS_NATIVE_UI
@@ -1419,6 +1430,29 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
             && window->pointerControlForScenario (control, 0.5f, false, Window::scenarioRightButton);
        #else
         (void) logTag; (void) control; return false;
+       #endif
+    }
+    bool panelAltClickAsFocusLeaves (const std::string& logTag, const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        using Window = imgui::DuskPanelWindow;
+        auto* window = Window::openForScenario (logTag);
+        return window != nullptr && window->focusForScenario()
+            && window->pointerControlForScenario (control, 0.5f, true, Window::scenarioAlt)
+            && window->keyboardFocusForScenario (false)
+            && window->pointerControlForScenario (control, 0.5f, false);
+       #else
+        (void) logTag; (void) control; return false;
+       #endif
+    }
+    bool panelKeyAsFocusLeaves (const std::string& logTag, const std::string& key) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        auto* window = imgui::DuskPanelWindow::openForScenario (logTag);
+        return window != nullptr && window->focusForScenario() && window->inputForScenario (key)
+            && window->keyboardFocusForScenario (false);
+       #else
+        (void) logTag; (void) key; return false;
        #endif
     }
     bool panelPointer (const std::string& logTag, const std::string& control, float position, bool pressed) override
@@ -2130,6 +2164,7 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         return false;
     }
     bool contextMenuNative() const override { return contextMenuNativeForScenario(); }
+    int contextMenusOpened() const override { return contextMenusOpenedForScenario(); }
     std::vector<int> contextMenuItemPoint (const std::string& text) const override
     {
         int x = 0, y = 0;
@@ -2425,6 +2460,15 @@ struct MainComponent::ScenarioGuiHost final : scenario::GuiHost
         if (! startupDialogOpen()) return false;
         if (control == "scroll-down") return owner.startupWindow->inputForScenario (control);
         return owner.startupWindow->clickControlForScenario (control);
+       #else
+        (void) control;
+        return false;
+       #endif
+    }
+    bool doubleClickStartupControl (const std::string& control) override
+    {
+       #if DUSKSTUDIO_HAS_NATIVE_UI
+        return startupDialogOpen() && owner.startupWindow->doubleClickControlForScenario (control);
        #else
         (void) control;
         return false;
@@ -5203,6 +5247,16 @@ bool scenario::panelInputSeen()
    #if DUSKSTUDIO_HAS_NATIVE_UI
     return imgui::DuskPanelWindow::inputSeenForScenario();
    #else
+    return true;
+   #endif
+}
+
+bool scenario::panelsDrawnSince (std::chrono::steady_clock::time_point since)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return imgui::DuskPanelWindow::drawnSinceForScenario (since);
+   #else
+    (void) since;
     return true;
    #endif
 }

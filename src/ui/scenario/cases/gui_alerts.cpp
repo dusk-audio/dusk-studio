@@ -111,8 +111,9 @@ std::optional<ScenarioResult> runAlertKeys (GuiHost& host, ScenarioContext& ctx)
                     "the confirm reads '" + joinedLines (host.confirmationText()) + "'");
         const auto layout = host.modalLayout();
         ctx.expect (layout.size() == 7 && layout[6] == 1, "the window behind the confirm is not dimmed");
-        ctx.expect (host.modalHasKeyboardFocus(), "the confirm did not take the keyboard");
     } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.modalHasKeyboardFocus(); },
+                        "the confirm did not take the keyboard", {}, kSettleBoundMs });
     key ("return");
     answered ("primary", "Return on a confirm");
     raise ([answers] { raiseConfirm (answers, false); }, "a confirm");
@@ -326,7 +327,7 @@ std::optional<ScenarioResult> runAlertRealPicks (GuiHost& host, ScenarioContext&
         if (host.fullScreen()) host.pressKey ("F11");
         host.resizeMainWindow (size[0], size[1]);
     });
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
     auto answers = std::make_shared<Answers>();
@@ -351,7 +352,7 @@ std::optional<ScenarioResult> runAlertRealPicks (GuiHost& host, ScenarioContext&
                             {}, kBoundMs });
     };
 
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen(); }, "the window did not go full screen", {}, kBoundMs });
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host); }, "the window did not go full screen", {}, kBoundMs });
     // Under native Wayland the shell window never sees the pointer over the console's
     // child, which fills the middle of the window, so the driver lines up on the
     // transport row.

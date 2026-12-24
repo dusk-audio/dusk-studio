@@ -111,11 +111,11 @@ void pushDrag (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, co
 }
 
 // A click on a console or panel control, then a wait for what it should do.
-void pushClick (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& panel,
+void pushClick (GuiHost& host, std::vector<Step>& steps, const std::string& panel,
                 const std::string& target, std::function<bool()> done, const std::string& timeout)
 {
-    steps.push_back ({ 100, [&host, &ctx, panel, target]
-    { ctx.expect (host.panelClick (panel, target), "the " + panel + " has no " + target); } });
+    steps.push_back ({ 100, [] {}, [&host, panel, target] { return host.panelClick (panel, target); },
+                       "the " + panel + " has no " + target, {}, kSettleBoundMs });
     steps.push_back ({ 0, [] {}, std::move (done), timeout });
 }
 
@@ -136,8 +136,8 @@ void pushMenuPick (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps
 void pushTyped (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& readout,
                 const std::string& text)
 {
-    steps.push_back ({ 100, [&host, &ctx, readout]
-    { ctx.expect (host.panelClick ("console", readout), "the console has no " + readout); } });
+    steps.push_back ({ 100, [] {}, [&host, readout] { return host.panelClick ("console", readout); },
+                       "the console has no " + readout, {}, kSettleBoundMs });
     appendPanelTextCommit (host, ctx, steps, "console", text);
 }
 
@@ -170,11 +170,11 @@ std::optional<ScenarioResult> runNativeConsoleBus (GuiHost& host, ScenarioContex
     steps->push_back ({ 0, [] {}, [&strip] { return ! strip.panTouched.load() && strip.pan.load() > 0.9f; },
                         "a drag up on the bus pan did not turn it hard right" });
 
-    pushClick (host, ctx, *steps, "console", control ("mute"), [&strip] { return strip.mute.load(); },
+    pushClick (host, *steps, "console", control ("mute"), [&strip] { return strip.mute.load(); },
                "a click on M did not mute the bus");
-    pushClick (host, ctx, *steps, "console", control ("solo"),
+    pushClick (host, *steps, "console", control ("solo"),
                [&strip, &session] { return strip.solo.load() && session.anyBusSoloed(); }, "a click on S did not solo the bus");
-    pushClick (host, ctx, *steps, "console", control ("solo"),
+    pushClick (host, *steps, "console", control ("solo"),
                [&strip, &session] { return ! strip.solo.load() && ! session.anyBusSoloed(); },
                "a second click on S left the bus soloed");
 
@@ -191,23 +191,23 @@ std::optional<ScenarioResult> runNativeConsoleBus (GuiHost& host, ScenarioContex
     pushTyped (host, ctx, *steps, control ("eq.hpf.value"), "off");
     steps->push_back ({ 0, [] {}, [&strip] { return ! strip.hpfEnabled.load(); }, "typing OFF did not turn the highpass off" });
 
-    pushClick (host, ctx, *steps, "console", control ("eq.enabled"), [&strip] { return ! strip.eqEnabled.load(); },
+    pushClick (host, *steps, "console", control ("eq.enabled"), [&strip] { return ! strip.eqEnabled.load(); },
                "the EQ lamp did not bypass the bus EQ");
 
-    pushClick (host, ctx, *steps, "console", control ("automation"), busShown (host, control ("automation.Touch")),
+    pushClick (host, *steps, "console", control ("automation"), busShown (host, control ("automation.Touch")),
                "a click on the automation mode opened no dropdown");
-    pushClick (host, ctx, *steps, "console", control ("automation.Read"),
+    pushClick (host, *steps, "console", control ("automation.Read"),
                [&strip] { return strip.automationMode.load() == (int) AutomationMode::Read; },
                "picking Read did not put the bus in READ");
     steps->push_back ({ 0, [] {}, [&host, &strip]
     { return host.modalStackEmpty() && strip.automationMode.load() == (int) AutomationMode::Read; },
                         "picking Read did not put the bus in READ" });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.panelClick ("console", control ("mute")), "no bus mute"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.panelClick ("console", control ("mute")); },
+                        "no bus mute", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&ctx, &strip] { ctx.expect (strip.mute.load(), "a click on M in READ changed the mute"); } });
-    pushClick (host, ctx, *steps, "console", control ("automation"), busShown (host, control ("automation.Off")),
+    pushClick (host, *steps, "console", control ("automation"), busShown (host, control ("automation.Off")),
                "a second click on the automation mode opened no dropdown");
-    pushClick (host, ctx, *steps, "console", control ("automation.Off"),
+    pushClick (host, *steps, "console", control ("automation.Off"),
                [&strip] { return strip.automationMode.load() == (int) AutomationMode::Off; },
                "picking Off did not take the bus out of READ");
     steps->push_back ({ 0, [] {}, [&host, &strip]
@@ -240,7 +240,7 @@ std::optional<ScenarioResult> runNativeConsoleBusEq (GuiHost& host, ScenarioCont
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 0, [] {}, busShown (host, control ("eq.editor")), "the console never showed bus 2's EQ header",
                         {}, kBoundMs });
-    pushClick (host, ctx, *steps, "console", control ("eq.editor"), [&host, panel]
+    pushClick (host, *steps, "console", control ("eq.editor"), [&host, panel]
     {
         return host.consoleEditorOpen (panel) && host.panelShown ("bus-eq") == 1
             && host.panelFrames ("bus-eq").value_or (0) > 0;
@@ -254,7 +254,7 @@ std::optional<ScenarioResult> runNativeConsoleBusEq (GuiHost& host, ScenarioCont
     pushDrag (host, ctx, *steps, "bus-eq", "mid", 0.5f, "mid", 0.0f);
     steps->push_back ({ 0, [] {}, [&strip] { return strip.eqMidGainDb.load() > 1.0f && strip.eqEnabled.load(); },
                         "a drag up on the panel's MID knob did not raise it and engage the EQ" });
-    pushClick (host, ctx, *steps, "bus-eq", "enable", [&strip] { return ! strip.eqEnabled.load(); },
+    pushClick (host, *steps, "bus-eq", "enable", [&strip] { return ! strip.eqEnabled.load(); },
                "the panel's EQ switch did not bypass the bus EQ");
     steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.panelInput ("bus-eq", "escape"), "the panel took no Escape"); } });
     steps->push_back ({ 0, [] {}, [&host, panel] { return ! host.consoleEditorOpen (panel) && host.panelShown ("bus-eq") < 0; },
@@ -264,7 +264,7 @@ std::optional<ScenarioResult> runNativeConsoleBusEq (GuiHost& host, ScenarioCont
 
     // A press on the dimmed console closes the panel and nothing else, even when the
     // button comes up on the insert slot after the dim has gone.
-    pushClick (host, ctx, *steps, "console", control ("eq.editor"), [&host, panel]
+    pushClick (host, *steps, "console", control ("eq.editor"), [&host, panel]
     { return host.consoleEditorOpen (panel) && host.panelFrames ("bus-eq").value_or (0) > 0; },
                "the EQ header's label did not open the bus EQ panel again");
     steps->push_back ({ 100, [&host, &ctx]
@@ -309,9 +309,9 @@ std::optional<ScenarioResult> runNativeConsoleBusCompact (GuiHost& host, Scenari
         ctx.expect (! host.consoleControlPoint (control ("fader")).empty(), "the compact bus strip lost its fader");
         ctx.expect (! host.consoleControlPoint (control ("comp")).empty(), "the compact bus strip lost its COMP slot");
     } });
-    pushClick (host, ctx, *steps, "console", control ("eq.enabled"), [&strip] { return strip.eqEnabled.load(); },
+    pushClick (host, *steps, "console", control ("eq.enabled"), [&strip] { return strip.eqEnabled.load(); },
                "the compact EQ lamp did not engage the EQ");
-    pushClick (host, ctx, *steps, "console", control ("eq.editor"),
+    pushClick (host, *steps, "console", control ("eq.editor"),
                [&host, panel] { return host.consoleEditorOpen (panel) && host.panelShown ("bus-eq") == 1; },
                "the compact EQ pill's label did not open the bus EQ panel");
     steps->push_back ({ 100, [&host, &ctx] { ctx.expect (host.panelInput ("bus-eq", "escape"), "the panel took no Escape"); } });

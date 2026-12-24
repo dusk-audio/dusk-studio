@@ -1558,6 +1558,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tools/msvc-hazards.py"
                 --self-test)
+    add_test(NAME gui-parts-contract
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/gui_parts.py"
+                "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(gui-parts-contract PROPERTIES TIMEOUT 120)
     # update-patrons.py writes its credentials file with os.fchmod, which the
     # maintainer machines have and Windows Python does not.
     if(NOT WIN32)

@@ -31,6 +31,32 @@ namespace duskstudio::scenario::gui
 {
 float notch (float n) { return n * wheel::profile().lineNotchDelta; }
 
+namespace
+{
+// A software renderer can spend a step's whole wait on one frame of another panel.
+void afterWait (ScenarioContext& ctx, int delayMs, std::function<void()> next)
+{
+    using Clock = std::chrono::steady_clock;
+    if (delayMs <= 0)
+    {
+        ctx.later (0, std::move (next));
+        return;
+    }
+    const auto since = Clock::now();
+    const auto deadline = since + std::chrono::milliseconds (delayMs + kFrameBoundMs);
+    auto poll = std::make_shared<std::function<void()>>();
+    std::weak_ptr<std::function<void()>> weakPoll = poll;
+    *poll = [&ctx, since, deadline, weakPoll, next = std::move (next)]
+    {
+        if (panelsDrawnSince (since) || Clock::now() >= deadline)
+            next();
+        else if (auto again = weakPoll.lock())
+            ctx.later (kUntilPollMs, [again] { (*again)(); });
+    };
+    ctx.later (delayMs, [poll] { (*poll)(); });
+}
+} // namespace
+
 void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
                std::function<void()> onDone)
 {
@@ -65,7 +91,7 @@ void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
                 if (panelInputSeen())
                 {
                     if (runner != nullptr)
-                        ctx.later (delay, [runner, next] { (*runner) (next); });
+                        afterWait (ctx, delay, [runner, next] { (*runner) (next); });
                     return;
                 }
                 if (Clock::now() >= deadline)
@@ -115,8 +141,10 @@ void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
             if (waiting.retry && ! *retried && now >= retryAt)
             {
                 *retried = true;
-                ctx.note ("step " + std::to_string (index) + " was still waiting after "
-                          + std::to_string (kRetryAfterMs) + " ms and ran its retry");
+                const auto late = "step " + std::to_string (index) + " was still waiting after "
+                                + std::to_string (kRetryAfterMs) + " ms and ran its retry";
+                ctx.note (late);
+                std::fprintf (stderr, "[Dusk Studio/scenario] %s\n", late.c_str());
                 waiting.retry();
             }
             if (auto next = weakPoll.lock())
@@ -125,7 +153,7 @@ void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
         (*poll)();
     };
 
-    ctx.later (steps->empty() ? 0 : steps->front().delayMs, [runFrom] { (*runFrom) (0); });
+    afterWait (ctx, steps->empty() ? 0 : steps->front().delayMs, [runFrom] { (*runFrom) (0); });
 }
 
 std::optional<std::string> activePanelInputText (const std::string& panel)
@@ -163,6 +191,19 @@ void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx)
     });
 }
 
+bool goFullScreen (GuiHost& host)
+{
+    static std::chrono::steady_clock::time_point asked {};
+    if (host.fullScreen()) return true;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - asked >= std::chrono::seconds (2))
+    {
+        asked = now;
+        host.pressKey ("F11");
+    }
+    return false;
+}
+
 std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext& ctx)
 {
     const auto size = host.mainWindowSize();
@@ -181,7 +222,7 @@ std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext
     if (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") != nullptr)
     {
         keepFullscreenMode (host, ctx);
-        if (! host.fullScreen()) host.pressKey ("F11");
+        goFullScreen (host);
     }
     else if (! host.fullScreen() && ! host.resizeMainWindow (1600, 1120))
         return ScenarioResult::fail ("could not size the window for full strips");
@@ -190,7 +231,7 @@ std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext
 
 bool fullConsoleDrawn (GuiHost& host)
 {
-    return (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr || host.fullScreen())
+    return (std::getenv ("DUSKSTUDIO_REAL_INPUT_DRIVER") == nullptr || goFullScreen (host))
         && host.timelineViewMatches (false) && ! host.stripCompact (0)
         && host.panelShown ("console") == 1 && host.panelFrames ("console").value_or (0) > 0;
 }

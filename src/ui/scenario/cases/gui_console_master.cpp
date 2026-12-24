@@ -111,11 +111,11 @@ void pushDrag (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, co
 }
 
 // A click on a console control, then a wait for what it should do.
-void pushClick (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& target,
+void pushClick (GuiHost& host, std::vector<Step>& steps, const std::string& target,
                 std::function<bool()> done, const std::string& timeout)
 {
-    steps.push_back ({ 100, [&host, &ctx, target]
-    { ctx.expect (host.panelClick ("console", target), "the console has no " + target); } });
+    steps.push_back ({ 100, [] {}, [&host, target] { return host.panelClick ("console", target); },
+                       "the console has no " + target, {}, kSettleBoundMs });
     steps.push_back ({ 0, [] {}, std::move (done), timeout });
 }
 
@@ -140,8 +140,8 @@ void pushMenuPick (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps
 void pushTyped (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& readout,
                 const std::string& text)
 {
-    steps.push_back ({ 100, [&host, &ctx, readout]
-    { ctx.expect (host.panelClick ("console", readout), "the console has no " + readout); } });
+    steps.push_back ({ 100, [] {}, [&host, readout] { return host.panelClick ("console", readout); },
+                       "the console has no " + readout, {}, kSettleBoundMs });
     appendPanelTextCommit (host, ctx, steps, "console", text);
 }
 
@@ -169,13 +169,13 @@ std::optional<ScenarioResult> runNativeConsoleMaster (GuiHost& host, ScenarioCon
     steps->push_back ({ 0, [] {}, [&master] { return closeTo (master.faderDb.load(), -6.0f); },
                         "typing -6 into the master fader's readout did not set -6 dB" });
 
-    pushClick (host, ctx, *steps, "master.mute", [&master] { return master.mute.load(); },
+    pushClick (host, *steps, "master.mute", [&master] { return master.mute.load(); },
                "a click on M did not mute the master");
-    pushClick (host, ctx, *steps, "master.mute", [&master] { return ! master.mute.load(); },
+    pushClick (host, *steps, "master.mute", [&master] { return ! master.mute.load(); },
                "a second click on M left the master muted");
-    pushClick (host, ctx, *steps, "master.mono", [&master] { return master.monoSum.load(); },
+    pushClick (host, *steps, "master.mono", [&master] { return master.monoSum.load(); },
                "a click on STEREO did not fold the master to mono");
-    pushClick (host, ctx, *steps, "master.mono", [&master] { return ! master.monoSum.load(); },
+    pushClick (host, *steps, "master.mono", [&master] { return ! master.monoSum.load(); },
                "a click on MONO did not put the master back in stereo");
 
     pushDrag (host, ctx, *steps, "master.eq.lfBoost", 0.5f, "master", 0.0f);
@@ -190,12 +190,12 @@ std::optional<ScenarioResult> runNativeConsoleMaster (GuiHost& host, ScenarioCon
         return host.modalStackEmpty() && closeTo (master.eqLfBoost.load(), 0.0f, 1.0e-3f)
             && closeTo (master.eqHfBoostFreq.load(), 8000.0f, 0.5f) && master.eqEnabled.load();
     }, "Reset EQ did not put the Tube EQ flat and leave it engaged" });
-    pushClick (host, ctx, *steps, "master.eq.enabled", [&master] { return ! master.eqEnabled.load(); },
+    pushClick (host, *steps, "master.eq.enabled", [&master] { return ! master.eqEnabled.load(); },
                "the EQ lamp did not bypass the Tube EQ");
 
-    pushClick (host, ctx, *steps, "master.automation", masterShown (host, "master.automation.Read"),
+    pushClick (host, *steps, "master.automation", masterShown (host, "master.automation.Read"),
                "the master automation dropdown did not open");
-    pushClick (host, ctx, *steps, "master.automation.Read",
+    pushClick (host, *steps, "master.automation.Read",
                [&master] { return master.automationMode.load() == static_cast<int> (AutomationMode::Read); },
                "picking Read did not put the master in READ");
     steps->push_back ({ 0, [] {}, [&host, &master]
@@ -204,11 +204,11 @@ std::optional<ScenarioResult> runNativeConsoleMaster (GuiHost& host, ScenarioCon
     pushDrag (host, ctx, *steps, "master.fader", 0.5f, "master.fader", 0.0f);
     steps->push_back ({ 300, [&ctx, &master]
     { ctx.expect (closeTo (master.faderDb.load(), -6.0f), "a drag on the master fader in READ moved it"); } });
-    pushClick (host, ctx, *steps, "master.mute", [&master] { return master.mute.load(); },
+    pushClick (host, *steps, "master.mute", [&master] { return master.mute.load(); },
                "a click on M in READ did not mute the master");
-    pushClick (host, ctx, *steps, "master.automation", masterShown (host, "master.automation.Off"),
+    pushClick (host, *steps, "master.automation", masterShown (host, "master.automation.Off"),
                "the master automation dropdown did not open");
-    pushClick (host, ctx, *steps, "master.automation.Off",
+    pushClick (host, *steps, "master.automation.Off",
                [&master] { return master.automationMode.load() == static_cast<int> (AutomationMode::Off); },
                "picking Off did not take the master out of READ");
     steps->push_back ({ 0, [] {}, [&host, &master]
@@ -243,34 +243,34 @@ std::optional<ScenarioResult> runNativeConsoleMasterTape (GuiHost& host, Scenari
     steps->push_back ({ 0, [] {}, [&host]
     { return fullConsoleDrawn (host) && shows (host, "master.tape.input") && shows (host, "master.tape.expand"); },
                         "the console never showed the TAPE module with its controls open", {}, kBoundMs });
-    pushClick (host, ctx, *steps, "master.tape.enabled", [&master] { return master.tapeEnabled.load(); },
+    pushClick (host, *steps, "master.tape.enabled", [&master] { return master.tapeEnabled.load(); },
                "the TAPE lamp did not engage the tape");
-    pushClick (host, ctx, *steps, "master.tape.enabled", [&master] { return ! master.tapeEnabled.load(); },
+    pushClick (host, *steps, "master.tape.enabled", [&master] { return ! master.tapeEnabled.load(); },
                "a second click on the TAPE lamp left the tape in");
-    pushClick (host, ctx, *steps, "master.tape.expand",
+    pushClick (host, *steps, "master.tape.expand",
                [&host] { return ! shows (host, "master.tape.input") && shows (host, "master.tape.american"); },
                "the - did not fold the tape controls away under SWISS | AMERICAN");
 
-    pushClick (host, ctx, *steps, "master.tape.american",
+    pushClick (host, *steps, "master.tape.american",
                [&master, &tape] { return tape.machine.load() == 1 && master.tapeEnabled.load(); },
                "AMERICAN did not pick the American deck and engage the tape with the controls folded");
-    pushClick (host, ctx, *steps, "master.tape.expand", [&host] { return shows (host, "master.tape.input"); },
+    pushClick (host, *steps, "master.tape.expand", [&host] { return shows (host, "master.tape.input"); },
                "the + did not open the tape controls again");
     pushDrag (host, ctx, *steps, "master.tape.input", 0.5f, "master.tape.american", 0.5f);
     steps->push_back ({ 0, [] {}, [&tape] { return tape.inputGainDb.load() > 1.0f; },
                         "a drag up on INPUT did not raise the tape's input" });
-    pushClick (host, ctx, *steps, "master.tape.autoBias", [&tape] { return ! tape.autoCal.load(); },
+    pushClick (host, *steps, "master.tape.autoBias", [&tape] { return ! tape.autoCal.load(); },
                "AUTO BIAS did not let go of the bias");
     pushTyped (host, ctx, *steps, "master.tape.bias.value", "+10");
     steps->push_back ({ 0, [] {}, [&tape] { return closeTo (tape.bias.load(), 60.0f, 0.05f); },
                         "typing +10 into BIAS did not set it 10 above its default" });
-    pushClick (host, ctx, *steps, "master.tape.link", [&tape] { return ! tape.autoComp.load(); },
+    pushClick (host, *steps, "master.tape.link", [&tape] { return ! tape.autoComp.load(); },
                "the lock did not unlink the tape's gains");
     pushMenuPick (host, ctx, *steps, "master.tape.speed", false, "3.75", "30");
     steps->push_back ({ 0, [] {}, [&host, &tape] { return host.modalStackEmpty() && tape.speed.load() == 2; },
                         "picking 30 did not run the tape at 30 IPS" });
 
-    pushClick (host, ctx, *steps, "master.tape.editor", [&host, editor] { return host.consoleEditorOpen (editor); },
+    pushClick (host, *steps, "master.tape.editor", [&host, editor] { return host.consoleEditorOpen (editor); },
                "the TAPE label did not open Tape Machine 2's editor");
     steps->push_back ({ 300, [&host, &ctx]
     {

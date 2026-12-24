@@ -35,14 +35,17 @@ def running(pid):
         return False
 
 
+# A shell starts a background job with SIGINT ignored, and bash cannot trap a signal
+# that it inherits ignored, so the runners started here would never see a Ctrl-C.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+
 with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
     root = Path(scratch)
     runner_tmp = root / "tmp"
     runner_tmp.mkdir()
     locks = root / "locks"
     child_environment = dict(os.environ, DUSK_REGRESS_RECORD_FILE=str(root / "results.tsv"),
-                             TMPDIR=str(runner_tmp), DUSK_REGRESS_LOCK_DIR=str(locks),
-                             DUSK_REGRESS_SERIAL_LOCAL="0")
+                             TMPDIR=str(runner_tmp), DUSK_REGRESS_LOCK_DIR=str(locks))
     child_environment.pop("DUSK_REGRESS_REBUILD", None)
     select = runpy.run_path(str(repo / "scripts/regress/quick.py"))["select"]
     inventory = """  Test  #1: low shelf
@@ -60,6 +63,7 @@ with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
                            (["standard", "--gui", "gui:all"], "gui=all budget=3600"),
                            (["quick", "--gui", "gui.aux_sources, all"], "budget=3600"),
                            (["quick", "--gui", "tag:gui"], "budget=3600"),
+                           (["release"], "GitHub's checks, then hands-on mac, windows, linux"),
                            (["release", "--no-scenarios"], None),
                            (["standard"], "engine=all"), (["standard", "--ctest", "one"], None),
                            (["quick", "--gui"], None), (["quick", "--clean"], None)):
@@ -69,11 +73,6 @@ with tempfile.TemporaryDirectory(prefix="dusk-regress-contract-") as scratch:
             assert result.returncode != 0, args
         else:
             assert result.returncode == 0 and expected in result.stdout, (args, result.stderr)
-
-    release = subprocess.check_output(["bash", str(repo / "scripts/regress.sh"), "release"],
-                                      env=dry, text=True, timeout=5)
-    for flag in ("--clean-first", "--perf", "--rtsan", "--release-checks", "--gui-scenarios", "windows-source.sh"):
-        assert flag in release, (flag, release)
 
     sandbox_harness = r'''
 set -euo pipefail
@@ -314,67 +313,17 @@ sleep 5
     runners = scripts / "regress"
     runners.mkdir(parents=True)
     shutil.copyfile(repo / "scripts/regress.sh", scripts / "regress.sh")
-    stub_runners = ("linux", "mac", "windows-source")
-    for platform in stub_runners:
-        (runners / f"{platform}.sh").write_text(
-            "#!/usr/bin/env bash\n"
-            "set -eu\n"
-            f"echo $$ > '{root}/{platform}.pid'\n"
-            f"printf '%s\\n' \"$@\" > '{root}/{platform}.args'\n"
-            "timeout --kill-after=2 60 bash -c '\n"
-            f'echo $$ > "{root}/{platform}.managed"\n'
-            "sleep 60 &\n"
-            f'echo $! > "{root}/{platform}.child"\n'
-            "wait\n' &\n"
-            f"echo $! > '{root}/{platform}.timeout'\n"
-            "wait\n"
-        )
-    (runners / "clean.sh").write_text(f"#!/usr/bin/env bash\ntouch '{root}/clean.called'\n")
-    process = subprocess.Popen(
-        ["bash", str(scripts / "regress.sh"), "prepush", "--clean"],
-        env=child_environment,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        start_new_session=True,
-    )
-    groups = {process.pid}
-    try:
-        markers = [root / f"{platform}.{kind}"
-                   for platform in stub_runners
-                   for kind in ("pid", "timeout", "managed", "child")]
-        wait_for(lambda: all(marker.exists() and marker.read_text().strip()
-                             for marker in markers))
-        children = [int(marker.read_text()) for marker in markers]
-        for pid in children:
-            group = os.getpgid(pid)
-            groups.add(group)
-            assert group != process.pid, "runner shares the caller's process group"
-        assert (root / "linux.args").read_text().splitlines() == ["--gui-scenarios"], \
-            "prepush did not enable GUI scenarios by default"
-        process.send_signal(signal.SIGINT)
-        stdout, stderr = process.communicate(timeout=5)
-        assert process.returncode == 130, (process.returncode, stdout, stderr)
-        wait_for(lambda: not any(running(pid) for pid in children))
-        log_dir = Path(stdout.split("logs in ", 1)[1].splitlines()[0])
-        assert log_dir.is_dir(), "an interrupted prepush removed its logs"
-        assert not (root / "clean.called").exists(), "an interrupted prepush --clean cleaned the hosts"
-    finally:
-        for group in groups:
-            try:
-                os.killpg(group, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        process.wait()
-
-    logs_root = root / "prepush-logs"
+    logs_root = root / "stub-runners"
     logs_runners = logs_root / "scripts/regress"
     logs_runners.mkdir(parents=True)
     shutil.copyfile(repo / "scripts/regress.sh", logs_root / "scripts/regress.sh")
     for runner, platform in (("linux", "linux"), ("mac", "mac"), ("windows-source", "windows"),
-                             ("windows", "windows")):
+                             ("windows", "windows"), ("windows-hands-on", "windows"), ("github-checks", "github")):
         (logs_runners / f"{runner}.sh").write_text(
             "#!/usr/bin/env bash\n"
             f'status="${{REGRESS_TEST_{platform.upper()}:-PASS}}"\n'
             'printf "args:%s\\n" "$*"\n'
+            f'echo {runner} >>"{logs_root}/order"\n'
             '[[ "$status" != INT ]] || exit 130\n'
             'if [[ "$status" == SLEEP ]]; then\n'
             '    sleep 3600 &\n'
@@ -382,12 +331,6 @@ sleep 5
             f'    trap \'kill $child; echo $$ >"{logs_root}/{runner}.term"; exit 143\' TERM\n'
             f'    echo $$ >"{logs_root}/{runner}.sleeping"\n'
             '    wait "$child"\n'
-            'fi\n'
-            'if [[ "${REGRESS_TEST_LOCAL_ORDER:-0}" == 1 ]]; then\n'
-            + ({
-                "linux": f'    sleep 0.2\n    touch "{logs_root}/linux.finished"\n',
-                "windows-source": f'    [[ -e "{logs_root}/linux.finished" ]] || exit 17\n',
-            }.get(runner, '    :\n')) +
             'fi\n'
             f'[[ -z "${{DUSK_REGRESS_RECORD_FILE:-}}" ]] || printf "{platform}\\t%s\\tstub\\t0\\t\\n" "$status" >>"$DUSK_REGRESS_RECORD_FILE"\n'
             '[[ "$status" == PASS ]]\n'
@@ -402,75 +345,6 @@ sleep 5
     )
     logs_tmp = logs_root / "tmp"
     logs_tmp.mkdir()
-    week = 7 * 24 * 3600
-
-    def log_folder(name):
-        folder = logs_tmp / name
-        folder.mkdir()
-        (folder / "linux.log").write_text("old\n")
-        return folder
-
-    def age(path, seconds):
-        stamp = time.time() - seconds
-        for item in [*path.iterdir(), path]:
-            os.utime(item, (stamp, stamp))
-
-    stale = log_folder("dusk-prepush.stale")
-    fresh = log_folder("dusk-prepush.fresh")
-    owned = log_folder("dusk-prepush.owned")
-    other = log_folder("dusk-regress-all.stale")
-    capture = log_folder("dusk-capture.stale")
-    activation = log_folder("duskstudio-gnome-activation.stale")
-    file_drop = log_folder("duskstudio-gnome-drop.stale")
-    native_activation = log_folder("duskstudio-native-activation.stale")
-    native_gui = log_folder("duskstudio-native-gui.stale")
-    native_embed = log_folder("duskstudio-gnome-native-embed.stale")
-    asked_to_keep = log_folder("duskstudio-x11-drop.stale")
-    owner_lock = open(owned / ".lock", "w")
-    fcntl.flock(owner_lock, fcntl.LOCK_EX)
-    for folder in (stale, owned, other, capture, activation, file_drop, native_activation, native_gui,
-                   native_embed, asked_to_keep):
-        age(folder, week + 3600)
-    age(fresh, week - 3600)
-
-    def prepush_logs(**statuses):
-        result = subprocess.run(["/bin/bash", str(logs_root / "scripts/regress.sh"), "prepush"],
-                                env=dict(child_environment, TMPDIR=str(logs_tmp), **statuses),
-                                capture_output=True, text=True, timeout=20)
-        return result, Path(result.stdout.split("logs in ", 1)[1].splitlines()[0])
-
-    try:
-        result, log_dir = prepush_logs()
-        assert result.returncode == 0, (result.stdout, result.stderr)
-        assert "regress prepush: OK" in result.stdout, result.stdout
-        assert log_dir.parent == logs_tmp, log_dir
-        assert not log_dir.exists(), "a passing prepush kept its logs"
-        assert str(log_dir) not in result.stdout.split("RESULT", 1)[1], result.stdout
-        assert not stale.exists(), "a week-old prepush folder was not pruned"
-        for folder in (capture, activation, file_drop, native_activation, native_gui, native_embed):
-            assert not folder.exists(), f"a week-old {folder.name} kept by a failed leg was not pruned"
-        for folder in (fresh, owned, other, asked_to_keep):
-            assert folder.is_dir(), f"pruning removed {folder.name}"
-
-        result, log_dir = prepush_logs(REGRESS_TEST_MAC="FAIL")
-        assert result.returncode == 1, (result.stdout, result.stderr)
-        verdict = result.stdout.split("regress prepush: FAILED", 1)[1]
-        assert log_dir.is_dir() and (log_dir / "mac.log").is_file(), "a failing prepush lost its logs"
-        assert str(log_dir) in verdict, result.stdout
-        assert not clean_trace.exists(), "prepush without --clean cleaned the hosts"
-
-        result, log_dir = prepush_logs(DUSK_REGRESS_SERIAL_LOCAL="1", REGRESS_TEST_LOCAL_ORDER="1")
-        assert result.returncode == 0, ("Windows began before the Linux leg finished", result.stdout)
-        assert "regress prepush: OK" in result.stdout and not log_dir.exists(), result.stdout
-
-        result, log_dir = prepush_logs(DUSK_REGRESS_SERIAL_LOCAL="1", REGRESS_TEST_LINUX="FAIL")
-        assert result.returncode == 1 and "regress prepush: FAILED" in result.stdout
-        assert "windows/source" in result.stdout and "windows/stub" not in result.stdout
-        assert "mac/stub" in result.stdout and "linux/stub" in result.stdout
-    finally:
-        owner_lock.close()
-    assert owned.is_dir()
-
     def regress(*arguments, **statuses):
         clean_trace.unlink(missing_ok=True)
         environment = dict(child_environment, TMPDIR=str(logs_tmp), **statuses)
@@ -480,26 +354,44 @@ sleep 5
         cleaned = clean_trace.read_text().splitlines() if clean_trace.exists() else None
         return result, cleaned
 
-    result, cleaned = regress("prepush", "--clean", "--host", "u@h")
-    assert result.returncode == 0 and "regress prepush: OK" in result.stdout, (result.stdout, result.stderr)
-    assert cleaned == ["all", "--host", "u@h"], cleaned
-    assert "mac/clean" in result.stdout, result.stdout
-    result, cleaned = regress("prepush", "--clean", "--host", "u@h",
-                              DUSK_REGRESS_SERIAL_LOCAL="1", REGRESS_TEST_LINUX="FAIL")
-    assert result.returncode == 1 and cleaned == ["mac", "--host", "u@h"], (result.stdout, cleaned)
-    result, cleaned = regress("release", REGRESS_TEST_LINUX="FAIL")
-    assert result.returncode == 1 and cleaned == ["mac"], (result.stdout, cleaned)
-    result, cleaned = regress("prepush", "--clean", REGRESS_TEST_CLEAN="FAIL")
-    assert result.returncode == 1 and "regress prepush: FAILED" in result.stdout, result.stdout
-    assert cleaned == ["all"], cleaned
-    result, cleaned = regress("prepush", "--clean", REGRESS_TEST_WINDOWS="FAIL")
-    assert result.returncode == 1 and cleaned == ["all"], ("a failed prepush --clean did not clean", result.stdout)
-    # A runner stopped on its own, with no signal to the prepush, still costs
-    # the clean, as it does in a single-platform or `all` run.
-    result, cleaned = regress("prepush", "--clean", REGRESS_TEST_MAC="INT")
-    assert result.returncode == 1 and cleaned is None, ("a prepush --clean cleaned after a stopped runner", result.stdout)
-    assert "no clean, a runner was stopped (mac)" in result.stdout and "regress prepush: FAILED" in result.stdout, \
-        result.stdout
+    def order_of(*arguments, **statuses):
+        (logs_root / "order").unlink(missing_ok=True)
+        result, cleaned = regress(*arguments, **statuses)
+        assert cleaned is None, (arguments, cleaned)
+        order = logs_root / "order"
+        return result, order.read_text().split() if order.exists() else []
+
+    # A push is checked on this box alone; GitHub does the rest.
+    result, order = order_of("prepush", "--gui", "gui.window_keys")
+    assert result.returncode == 0 and order == ["linux"], (result.stdout, result.stderr, order)
+    assert "args:quick --gui gui.window_keys" in result.stdout, result.stdout
+    result, order = order_of("prepush", REGRESS_TEST_LINUX="FAIL")
+    assert result.returncode == 1, result.stdout
+    for system, runner, given in (("linux", "linux", "args:hands-on --release-checks"),
+                                  ("mac", "mac", "args:--hands-on --release-checks"),
+                                  ("windows", "windows-hands-on", "args:--release-checks")):
+        result, order = order_of("hands-on", system, "--release-checks")
+        assert result.returncode == 0 and order == [runner] and given in result.stdout, (system, result.stdout, order)
+    for arguments in (["hands-on"], ["hands-on", "all"], ["hands-on", "--host", "u@h"]):
+        result, order = order_of(*arguments)
+        assert result.returncode == 2 and not order, (arguments, result.stdout, result.stderr)
+
+    # A release: GitHub first, then one system after another, and nothing goes on
+    # after a failure.
+    result, order = order_of("release")
+    assert result.returncode == 0 and "regress release: OK" in result.stdout, (result.stdout, result.stderr)
+    assert order == ["github-checks", "mac", "windows-hands-on", "linux"], order
+    assert "args:hands-on --release-checks --wait-for-guest" in result.stdout, result.stdout
+    result, order = order_of("release", REGRESS_TEST_GITHUB="FAIL")
+    assert result.returncode == 1 and order == ["github-checks"], (result.stdout, order)
+    assert result.stdout.count("something before it failed") == 3, result.stdout
+    result, order = order_of("release", REGRESS_TEST_WINDOWS="FAIL")
+    assert result.returncode == 1 and order == ["github-checks", "mac", "windows-hands-on"], (result.stdout, order)
+    result, order = order_of("release", REGRESS_TEST_MAC="INT")
+    assert result.returncode == 130 and order == ["github-checks", "mac"], (result.stdout, order)
+    result, order = order_of("release", "--clean")
+    assert result.returncode == 2 and not order, (result.stdout, result.stderr)
+
     for arguments, host in ((["mac", "--clean", "--host", "u@h"], ["mac", "--host", "u@h"]),
                             (["windows-source", "--clean"], ["windows"]),
                             (["clean", "windows"], ["windows"])):
@@ -522,34 +414,36 @@ sleep 5
     result, cleaned = regress("all", "--clean")
     assert result.returncode == 0 and cleaned == ["all"], (result.stdout, cleaned)
 
-    # A TERM to the --clean wrapper reaches the runner, and nothing is cleaned.
-    clean_trace.unlink(missing_ok=True)
+    # A TERM to regress.sh alone reaches the runner it waits for, nothing is
+    # cleaned and no other system starts.
     term_environment = dict(child_environment, TMPDIR=str(logs_tmp), REGRESS_TEST_MAC="SLEEP")
     term_environment.pop("DUSK_REGRESS_RECORD_FILE")
-    wrapper = subprocess.Popen(["/bin/bash", str(logs_root / "scripts/regress.sh"), "mac", "--clean"],
-                               env=term_environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               text=True, start_new_session=True)
-    try:
-        sleeping = logs_root / "mac.sleeping"
-        wait_for(lambda: sleeping.exists() and sleeping.read_text().strip())
-        wrapper.send_signal(signal.SIGTERM)
-        stdout, stderr = wrapper.communicate(timeout=10)
-        assert wrapper.returncode == 143, (wrapper.returncode, stdout, stderr)
-        assert (logs_root / "mac.term").exists(), "the TERM did not reach the runner"
-        assert not clean_trace.exists(), "a terminated run was cleaned"
-    finally:
-        stub = logs_root / "mac.sleeping"
-        for pid, kill in ((wrapper.pid, os.killpg),
-                          (int(stub.read_text()) if stub.exists() else None, os.kill)):
-            if pid is not None and running(pid):
-                try:
-                    kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-        wrapper.wait()
+    sleeping, ended = logs_root / "mac.sleeping", logs_root / "mac.term"
+    for arguments, started in ((["mac", "--clean"], ["mac"]), (["release"], ["github-checks", "mac"])):
+        for trace in (clean_trace, sleeping, ended, logs_root / "order"):
+            trace.unlink(missing_ok=True)
+        wrapper = subprocess.Popen(["/bin/bash", str(logs_root / "scripts/regress.sh"), *arguments],
+                                   env=term_environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, start_new_session=True)
+        try:
+            wait_for(lambda: sleeping.exists() and sleeping.read_text().strip())
+            wrapper.send_signal(signal.SIGTERM)
+            stdout, stderr = wrapper.communicate(timeout=10)
+            assert wrapper.returncode == 143, (arguments, wrapper.returncode, stdout, stderr)
+            assert ended.exists(), ("the TERM did not reach the runner", arguments)
+            assert not clean_trace.exists(), ("a terminated run was cleaned", arguments)
+            assert (logs_root / "order").read_text().split() == started, arguments
+        finally:
+            for pid, kill in ((wrapper.pid, os.killpg),
+                              (int(sleeping.read_text()) if sleeping.exists() else None, os.kill)):
+                if pid is not None and running(pid):
+                    try:
+                        kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            wrapper.wait()
 
-    # The three runners of a prepush take their locks at the same moment, and
-    # after a reboot the lock folder is not there yet: every one of them has to
+    # Runners may take their locks at the same moment, and after a reboot the lock folder is not there yet: every one of them has to
     # get its lock, whichever makes the folder.
     taker = (
         'source "$1/scripts/regress/common.sh"\n'
@@ -587,6 +481,7 @@ sleep 5
 
     shutil.copyfile(repo / "scripts/regress/mac.sh", runners / "mac.sh")
     shutil.copyfile(repo / "scripts/regress/common.sh", runners / "common.sh")
+    shutil.copyfile(repo / "scripts/regress/real-input-host.sh", runners / "real-input-host.sh")
     (root / "DONOR_REV").write_text("0" * 40 + "\n")
     (root / "DAF_REV").write_text("2" * 40 + "\n")
     (root / "RUST_TOOLCHAIN").write_text("1.87.0\n")
@@ -625,7 +520,7 @@ sleep 5
     environment = dict(child_environment, HOME=str(remote_home),
                        PATH=f"{mocks}:{os.environ['PATH']}")
     process = subprocess.Popen(
-        ["/bin/bash", str(scripts / "regress.sh"), "prepush"], env=environment,
+        ["/bin/bash", str(scripts / "regress.sh"), "mac"], env=environment,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         start_new_session=True,
     )
@@ -641,13 +536,12 @@ sleep 5
                                  env=environment, capture_output=True, text=True, timeout=10)
         assert refused.returncode == 1 and "a run on this box is using the mac host" in refused.stdout, \
             ("a clean ran beside a live mac run", refused.stdout, refused.stderr)
-        process.send_signal(signal.SIGINT)
+        # Ctrl-C reaches the whole foreground group.
+        os.killpg(process.pid, signal.SIGINT)
         stdout, stderr = process.communicate(timeout=20)
         assert process.returncode == 130, (process.returncode, stdout, stderr)
-        log_dir = Path(stdout.split("logs in ", 1)[1].splitlines()[0])
-        mac_log = (log_dir / "mac.log").read_text()
-        assert "not acknowledged" not in mac_log, mac_log
-        wait_for(lambda: not running(remote_pid), "the remote run outlived the cancellation prepush waited for")
+        assert "not acknowledged" not in stdout + stderr, (stdout, stderr)
+        wait_for(lambda: not running(remote_pid), "the remote run outlived the cancellation the runner waited for")
     finally:
         for pid in (remote_pid, process.pid):
             if pid is not None and running(pid):
@@ -657,37 +551,46 @@ sleep 5
                     pass
         process.wait()
 
+    # The leg's own part: gui_parts.py is covered by tests/gui_parts.py.
     cache = root / "cache" / "gui-case-ms.tsv"
+    launcher = root / "gui-launch.sh"
+    launcher.write_text(r'''#!/usr/bin/env bash
+set -eu
+names="$(sed 's/^gui://' "$1")"
+marker="${DUSK_REGRESS_TEST_CACHE%/*}"
+mkdir -p "$marker"
+[[ "$DUSK_REGRESS_APP" == /the/app && "$DUSK_REGRESS_FIXTURE_ROOTS" == /the/fixtures && "$3" == 5 ]] || exit 9
+printf '[RUN] %s\n' "$names" >"$2"
+case "$names" in
+    gui.first|gui.second) sleep 0.1; touch "$marker/$names" ;;
+    gui.timed) [[ -f "$marker/gui.first" && -f "$marker/gui.second" ]] || exit 1 ;;
+    *) exit 1 ;;
+esac
+printf '[PASS] %s (7 ms)\n=== scenarios: 1 pass, 0 fail, 0 skip ===\n' "$names" >>"$2"
+''')
     environment = dict(child_environment, DUSK_REGRESS_TEST_ROOT=str(repo),
-                       DUSK_REGRESS_TEST_CACHE=str(cache))
+                       DUSK_REGRESS_TEST_CACHE=str(cache), DUSK_REGRESS_TEST_LAUNCHER=str(launcher))
     harness = r'''
 set -euo pipefail
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/common.sh"
 source "$DUSK_REGRESS_TEST_ROOT/scripts/regress/scenarios.sh"
 GUI_TIMES_FILE="$DUSK_REGRESS_TEST_CACHE"
+GUI_LAUNCH=(bash "$DUSK_REGRESS_TEST_LAUNCHER")
 DUSK_REGRESS_GUI_SHARDS=2
+APP_BIN=/the/app
+SCENARIO_FIXTURE_ROOTS=/the/fixtures
 scenarios_list() { printf 'gui.first\ngui.timed [gui,renderer-budget]\ngui.second\n'; }
-sandboxed_app_run() {
-    local scenario="${2#gui:}" marker="${DUSK_REGRESS_TEST_CACHE%/*}"
-    printf '[RUN] %s\n' "$scenario"
-    mkdir -p "$marker"
-    case "$scenario" in
-        gui.first|gui.second)
-            sleep 0.1
-            touch "$marker/$scenario"
-            ;;
-        gui.timed) [[ -f "$marker/gui.first" && -f "$marker/gui.second" ]] || return 1 ;;
-        *) return 1 ;;
-    esac
-    printf '[PASS] %s (7 ms)\n=== scenarios: 1 pass, 0 fail, 0 skip ===\n' "$scenario"
-}
 scenarios_gui_sharded_leg scenarios-gui 5
+scenarios_list() { printf 'device.list_all\n'; }
+scenarios_gui_sharded_leg scenarios-none 5
 regress_summary 'GUI schedule'
 '''
     result = subprocess.run(["bash", "-c", harness], env=environment,
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert "=== scenarios: 3 pass, 0 fail, 0 skip ===" in result.stdout, result.stdout
+    assert re.search(r"^PASS +scenarios-gui ", result.stdout, re.M), result.stdout
+    assert re.search(r"^SKIP +scenarios-none .*gui scenarios not in this binary", result.stdout, re.M), result.stdout
     assert sorted(cache.read_text().splitlines()) == ["gui.first\t7", "gui.second\t7", "gui.timed\t7"], \
         "fresh timing cache is missing a case"
 
@@ -1161,7 +1064,7 @@ claim_unlock() {
     linux_runners = linux_root / "scripts/regress"
     linux_runners.mkdir(parents=True)
     for name in ("linux.sh", "common.sh", "xvfb.sh", "scenarios.sh", "null-audio.sh", "capture.sh",
-                 "idle-wakeups.sh", "perf-ratchet.sh", "console-budget.sh", "rtsan.sh"):
+                 "idle-wakeups.sh", "perf-ratchet.sh", "console-budget.sh", "rtsan.sh", "native-legs.sh"):
         shutil.copyfile(repo / "scripts/regress" / name, linux_runners / name)
     required_tools = linux_root / "bin"
     required_tools.mkdir()
@@ -1169,6 +1072,16 @@ claim_unlock() {
         tool = required_tools / name
         tool.write_text("#!/bin/sh\necho 'unexpected tool invocation' >&2\nexit 1\n")
         tool.chmod(0o755)
+    guest_state = required_tools / "virsh"
+    guest_state.write_text('#!/bin/sh\necho "${REGRESS_TEST_GUEST:-shut off}"\n')
+    guest_state.chmod(0o755)
+    for arguments in (["--scenarios-only"], ["--perf"], ["standard"], ["hands-on"]):
+        result = subprocess.run(
+            ["/bin/bash", str(linux_runners / "linux.sh"), *arguments],
+            env=dict(child_environment, PATH=f"{required_tools}:{os.environ['PATH']}", REGRESS_TEST_GUEST="running"),
+            capture_output=True, text=True, timeout=5,
+        )
+        assert result.returncode != 0 and "one system at a time" in result.stderr, (arguments, result)
     for arguments in (["--scenarios-only"], ["--scenarios-only", "--gui-scenarios"]):
         result = subprocess.run(
             ["/bin/bash", str(linux_runners / "linux.sh"), *arguments],
@@ -1483,24 +1396,9 @@ for arg in sys.argv[1:-1]:
     assert f"update.cmd {base_sha} {base_sha}; exit" in calls[2][1], calls[2]
     git("checkout", "-q", "--detach", head_sha)
 
-    for arguments in (["--msi", "x.msi"], ["--fixtures-run", "1"], ["--release-run", "1"]):
-        result = subprocess.run(["/bin/bash", str(win_root / "scripts/regress.sh"), "prepush", *arguments],
-                                env=dict(win_environment, DUSK_REGRESS_DRY_RUN="1"),
-                                capture_output=True, text=True, timeout=5)
-        assert result.returncode == 2, (arguments, result.stdout, result.stderr)
-    for arguments, expected in (([], "--gui-scenarios"),
-                                (["--gui-scenarios"], "--gui-scenarios"),
-                                (["--no-scenarios"], "--no-scenarios --gui-scenarios")):
-        result = subprocess.run(["/bin/bash", str(win_root / "scripts/regress.sh"), "prepush", *arguments],
-                                env=dict(win_environment, DUSK_REGRESS_DRY_RUN="1"),
-                                capture_output=True, text=True, timeout=5)
-        assert result.returncode == 0, result.stderr
-        assert f"linux:   {expected}\n" in result.stdout, result.stdout
-        assert "windows: source leg" in result.stdout, result.stdout
-
     win_trace.write_text("")
     process = subprocess.Popen(
-        ["/bin/bash", str(win_root / "scripts/regress.sh"), "prepush"],
+        ["/bin/bash", str(win_root / "scripts/regress.sh"), "windows-source"],
         env=dict(win_environment, REGRESS_TEST_BUILD_HANG="1"),
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         start_new_session=True,
@@ -1517,17 +1415,15 @@ for arg in sys.argv[1:-1]:
         assert refused.returncode == 1 and "a run on this box is using the windows guest" in refused.stdout, \
             ("a clean ran beside a live windows-source run", refused.stdout, refused.stderr)
         assert len(win_trace.read_text().splitlines()) == kinds_before, "the refused clean reached the guest"
-        process.send_signal(signal.SIGINT)
+        # Ctrl-C reaches the whole foreground group.
+        os.killpg(process.pid, signal.SIGINT)
         stdout, stderr = process.communicate(timeout=20)
         assert process.returncode == 130, (process.returncode, stdout, stderr)
         wait_for(lambda: not running(hung), "the Windows leg's ssh outlived the interrupt")
         kinds = [line.split("\t", 1)[0] for line in win_trace.read_text().splitlines()]
         assert kinds[-1] == "cancel", kinds
-        log_dir = Path(stdout.split("logs in ", 1)[1].splitlines()[0])
-        windows_log = (log_dir / "windows.log").read_text()
-        assert "windows-source started" in windows_log, windows_log
-        assert "stopping the run in" in windows_log, windows_log
-        assert "could not confirm" not in windows_log, windows_log
+        assert "stopping the run in" in stdout, (stdout, stderr)
+        assert "could not confirm" not in stdout + stderr, (stdout, stderr)
     finally:
         for pid in (hung, process.pid):
             if pid is not None and running(pid):
@@ -2142,7 +2038,7 @@ bb_pipewire_clock_body
         rc, out = console_judge([bench_run()], budget=broken)
         assert rc == 2, (broken, out)
 
-print("regression runner: interrupt cleanup, runtime dirs under a long TMPDIR, prepush log folders, "
+print("regression runner: interrupt cleanup, runtime dirs under a long TMPDIR, the order of a release, "
       "capture leg, timing cache, Mac paths, "
       "missing app, Windows source leg, added submodule checkouts, the host locks, the host clean pass "
       "idle wake-up budgets, the perf ratchet, the console budget, and an Xvfb that ends with its shell"

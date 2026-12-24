@@ -63,6 +63,9 @@ constexpr unsigned int kPlateBorder = 0x3a3a42ffu;
 // it for whatever that event set in motion.
 constexpr int kSettledFrames = 2;
 constexpr float kFrameSeconds = 1.0f / 60.0f;
+// The most a scenario run rests after a slow frame, long enough for the runner to
+// see that its input was drawn and to send the next.
+constexpr auto kScenarioFrameRest = std::chrono::milliseconds (50);
 int panelsWithUnseenScenarioInput = 0;
 int scenarioInputHeldBack = 0;
 int panelFramesDrawing = 0;
@@ -88,7 +91,9 @@ bool scenarioFramesOnDemand = false;
 bool scenarioFrameFloor = true;
 
 // The scenario runner and the screenshot harness count frames and wait for them, so
-// under either one the panels draw continuously unless a case asks otherwise.
+// under either one the panels draw continuously unless a case asks otherwise. One
+// dimmed behind a dialog draws as it does in use: on a software renderer its frames
+// would hold up the dialog in front.
 bool harnessDrawsContinuously()
 {
     static const bool continuous = std::getenv ("DUSKSTUDIO_RUN_SCENARIOS") != nullptr
@@ -566,7 +571,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             MotionEvent motion;
             motion.pos = { point.x, point.y };
             motion.absolutePos = motion.pos;
-            onMotion (motion);
+            scenarioMotion (motion);
             MouseEvent click;
             click.button = DGL::kMouseButtonLeft;
             click.pos = motion.pos;
@@ -574,6 +579,27 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             click.press = true;
             scenarioButton (click);
             releasePending = point;
+        }
+
+        // For a panel that has yet to draw: the click waits for its second frame, and
+        // counts as input not seen until then.
+        void clickOnceDrawnForScenario (const std::string& control)
+        {
+            noteScenarioInput();
+            clickOnceDrawn = control;
+        }
+
+        // Pointer input a new panel would lose (see takesPointerForScenario) waits for
+        // its second frame, in the order it was sent.
+        void sendOnceTakenForScenario (std::function<void()> send)
+        {
+            if (framesShown >= 2)
+            {
+                send();
+                return;
+            }
+            noteScenarioInput();
+            waitingPointer.push_back (std::move (send));
         }
 
         // Both clicks are queued at once: the view takes one button event a frame and
@@ -585,7 +611,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             MotionEvent motion;
             motion.pos = { point.x, point.y };
             motion.absolutePos = motion.pos;
-            onMotion (motion);
+            scenarioMotion (motion);
             MouseEvent click;
             click.button = DGL::kMouseButtonLeft;
             click.pos = motion.pos;
@@ -604,7 +630,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             const bool command = (modifiers & scenarioCommand) != 0;
             const auto mods = frameworkModifiers ((modifiers & scenarioShift) != 0,
                                                   command && ! commandIsSuper(),
-                                                  command && commandIsSuper(), false);
+                                                  command && commandIsSuper(),
+                                                  (modifiers & scenarioAlt) != 0);
             movePointerForScenario (point, mods);
             MouseEvent button;
             if (pressed)
@@ -624,6 +651,13 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         {
             fromScenario = true;
             onMouse (event);
+            fromScenario = false;
+        }
+
+        void scenarioMotion (const MotionEvent& event)
+        {
+            fromScenario = true;
+            onMotion (event);
             fromScenario = false;
         }
 
@@ -652,7 +686,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             MotionEvent motion;
             motion.pos = { getWidth() * 0.5, getHeight() * 0.5 };
             motion.absolutePos = motion.pos;
-            onMotion (motion);
+            scenarioMotion (motion);
             ScrollEvent scroll;
             scroll.pos = motion.pos;
             scroll.absolutePos = motion.pos;
@@ -702,7 +736,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 if (input != "hover") motion.mod = DGL::kModifierShift;
                 motion.pos = { getWidth() * 0.5, getHeight() * 0.5 };
                 motion.absolutePos = motion.pos;
-                onMotion (motion);
+                scenarioMotion (motion);
                 return true;
             }
             const auto chord = parseKeyDescription (input);
@@ -737,6 +771,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             return ! stamp || stamp == drawnStamp;
         }
 
+        std::chrono::steady_clock::time_point frameBegunForScenario() const noexcept { return drawnAt - drawTook; }
+
         // `what` names the event, for a scenario that finds a panel drawing when
         // nothing should have reached it.
         void noteActivity (const char* what)
@@ -766,6 +802,18 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             quietFrames = 0;
         }
 
+        // A hidden panel draws no frame, and a key it had not seen would act when it is
+        // next shown.
+        void dropWaitingKeys()
+        {
+            if (imguiContext == nullptr) return;
+            auto& queue = imguiContext->InputEventsQueue;
+            for (int i = queue.Size - 1; i >= 0; --i)
+                if (queue[i].Type == ImGuiInputEventType_Key || queue[i].Type == ImGuiInputEventType_Text)
+                    queue.erase (queue.Data + i);
+            imguiContext->IO.ClearInputKeys();
+        }
+
         // A hidden panel draws no frame, so the input it had is not waited for.
         void forgetScenarioInput()
         {
@@ -782,6 +830,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             if (quietFrames < kSettledFrames)
                 --panelsWithUnseenScenarioInput;
             quietFrames = kSettledFrames;
+            clickOnceDrawn.reset();
+            waitingPointer.clear();
         }
 
         void focusForScenario (bool focused)
@@ -797,7 +847,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         {
             owner.pumpAccessibility (getWindow());
             const auto now = std::chrono::steady_clock::now();
-            if (frameWanted (now))
+            const bool yields = yieldsToScenario (now);
+            if (! yields && frameWanted (now))
             {
                 lastWantedAt = now;
                 noteFrameRequest (wantedFor);
@@ -805,7 +856,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             }
             else
             {
-                afterGap = true;
+                afterGap = afterGap || ! yields;
                 if (owner.shown && (! scenarioFramesOnDemand || scenarioFrameFloor) && now - drawnAt >= owner.frameFloor())
                 {
                     noteFrameRequest ("the periodic frame");
@@ -837,8 +888,9 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
 
         bool onMotion (const MotionEvent& event) override
         {
-            // Native pointer exits have no knowledge of buttons held by the scenario.
-            if (event.leftWindow() && (scenarioPointerHeld || quietFrames < kSettledFrames))
+            // The system's own pointer has no knowledge of a scenario's. Windows sends a
+            // move for it, resting, whenever a window opens or closes under it.
+            if (! fromScenario && (scenarioPointerHeld || quietFrames < kSettledFrames))
                 return false;
             noteActivity ("pointer motion");
             return DGL::ImGuiTopLevelWidget::onMotion (event);
@@ -871,7 +923,15 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             keyboardFocused = event.focus;
             if (owner.accessibility != nullptr)
                 owner.accessibility->setWindowFocused (event.focus);
+            ImVector<ImGuiInputEvent> waiting;
+            ImGuiKeyChord modifiers = ImGuiMod_None;
+            if (! event.focus && event.mode == DGL::kCrossingNormal && imguiContext != nullptr && owner.shown)
+            {
+                waiting = imguiContext->InputEventsQueue;
+                modifiers = imguiContext->IO.KeyMods;
+            }
             DGL::ImGuiTopLevelWidget::onFocusChanged (event);
+            keepWaitingInput (waiting, modifiers);
             // A grab crossing lends the focus to a grab and gets it back; it does
             // not mean the user has left the window.
             if (! event.focus && event.mode == DGL::kCrossingNormal && owner.view != nullptr)
@@ -890,6 +950,51 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             if (key.key == DGL::kKeyPadEnter) key.key = DGL::kKeyEnter;
             DGL::ImGuiTopLevelWidget::onKeyboard (key);
             return true;
+        }
+
+        // The framework forgets every key when the focus goes, the ones that wait for the
+        // next frame included. The console hands the focus back after each press, so a
+        // shell shortcut can be among them, or the Alt of a click. They are kept, and let
+        // go behind the last event, because their releases go to another window. Of what
+        // is typed into a field only the modifiers stay: the field closes with the focus.
+        void keepWaitingInput (const ImVector<ImGuiInputEvent>& waiting, ImGuiKeyChord modifiers)
+        {
+            const auto usesKeys = [] (const ImGuiInputEvent& event)
+            { return event.Type != ImGuiInputEventType_MousePos && event.Type != ImGuiInputEventType_Focus; };
+            if (std::none_of (waiting.begin(), waiting.end(), usesKeys)) return;
+
+            auto& queue = imguiContext->InputEventsQueue;
+            queue.resize (0);
+            std::vector<ImGuiKey> held;
+            const auto add = [&queue, &held] (const ImGuiInputEvent& event)
+            {
+                queue.push_back (event);
+                if (event.Type != ImGuiInputEventType_Key) return;
+                held.erase (std::remove (held.begin(), held.end(), event.Key.Key), held.end());
+                if (event.Key.Down) held.push_back (event.Key.Key);
+            };
+            const auto addKey = [this, &add] (ImGuiKey key, bool down)
+            {
+                ImGuiInputEvent event;
+                event.Type = ImGuiInputEventType_Key;
+                event.Source = ImGuiInputSource_Keyboard;
+                event.EventId = imguiContext->InputEventsNextEventId++;
+                event.Key.Key = key;
+                event.Key.Down = down;
+                event.Key.AnalogValue = down ? 1.0f : 0.0f;
+                add (event);
+            };
+            for (const auto modifier : { ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt, ImGuiMod_Super })
+                if ((modifiers & modifier) != 0) addKey (modifier, true);
+            const bool typing = imguiContext->IO.WantTextInput;
+            for (const auto& event : waiting)
+            {
+                const bool typed = event.Type == ImGuiInputEventType_Text
+                    || (event.Type == ImGuiInputEventType_Key && (event.Key.Key & ImGuiMod_Mask_) == 0);
+                if (! (typing && typed)) add (event);
+            }
+            const auto left = held;
+            for (const auto key : left) addKey (key, false);
         }
 
         // Dear ImGui times a double-click on the wall clock, and the scenario runner
@@ -964,6 +1069,19 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 release.absolutePos = release.pos;
                 onMouse (release);
             }
+            if (clickOnceDrawn && framesShown > 0)
+            {
+                ImVec2 point;
+                if (owner.view != nullptr && owner.view->controlPointForScenario (*clickOnceDrawn, point))
+                    clickForScenario (point);
+                else
+                    std::fprintf (stderr, "[Dusk Studio/%s] drew no '%s' to click\n",
+                                  owner.logTag.c_str(), clickOnceDrawn->c_str());
+                clickOnceDrawn.reset();
+            }
+            if (framesShown > 0)
+                for (const auto& send : std::exchange (waitingPointer, {}))
+                    send();
             advanceScenarioDrag();
             if (quietFrames < kSettledFrames)
             {
@@ -1003,10 +1121,12 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                     ~Drawing() { --panelFramesDrawing; }
                 } drawing;
                 const auto cpuBefore = threadCpuTime();
+                const auto begun = std::chrono::steady_clock::now();
                 DGL::ImGuiTopLevelWidget::onDisplay();
                 owner.frameCpu += threadCpuTime() - cpuBefore;
+                drawnAt = std::chrono::steady_clock::now();
+                drawTook = drawnAt - begun;
             }
-            drawnAt = std::chrono::steady_clock::now();
             framesOwed = std::max (0, framesOwed - 1);
             // A frame nothing here asked for is the system's: an expose, a resize.
             if (asked == nullptr) ++systemRepaints;
@@ -1026,12 +1146,23 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
                 askedFor = reason;
         }
 
+        // Panels share the message thread, and a software renderer holds it for a whole
+        // frame. Drawing continuously, a panel leaves it to the one whose input is not
+        // drawn yet, and after a slow frame to the runner.
+        bool yieldsToScenario (std::chrono::steady_clock::time_point now) const
+        {
+            if (! harnessDrawsContinuously() || quietFrames < kSettledFrames) return false;
+            return panelsWithUnseenScenarioInput > 0
+                || now - drawnAt < std::min<std::chrono::steady_clock::duration> (drawTook, kScenarioFrameRest);
+        }
+
         // Asked between frames, so Dear ImGui's state is what the last frame left.
         bool frameWanted (std::chrono::steady_clock::time_point now)
         {
             const auto wanted = [this] (const char* why) { wantedFor = why; return true; };
             if (! owner.shown) return false;
-            if (harnessDrawsContinuously()) return wanted ("the harness draws every frame");
+            if (harnessDrawsContinuously() && owner.coverDim() <= 0.0f)
+                return wanted ("the harness draws every frame");
             if (! owner.capturePath.empty()) return wanted ("a capture");
             if (owner.view == nullptr || imguiContext == nullptr) return wanted ("no view yet");
             if (framesOwed > 0 || now - lastInputAt < kInputHold) return wanted (lastActivity);
@@ -1125,7 +1256,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             motion.mod = modifiers;
             motion.pos = { point.x, point.y };
             motion.absolutePos = motion.pos;
-            onMotion (motion);
+            scenarioMotion (motion);
         }
 
         // Let the widget consume the press and motion on separate frames before
@@ -1163,6 +1294,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         bool fromScenario = false;
         bool scenarioPointerHeld = false;
         std::optional<ImVec2> releasePending;
+        std::optional<std::string> clickOnceDrawn;
+        std::vector<std::function<void()>> waitingPointer;
         std::optional<ScenarioDrag> scenarioDrag;
         int quietFrames = kSettledFrames;
         bool holdNextFrame = false;
@@ -1177,6 +1310,7 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
         std::chrono::steady_clock::time_point lastFrameAt;
         ImGuiContext* imguiContext = nullptr;
         std::chrono::steady_clock::time_point lastInputAt, lastWantedAt, drawnAt;
+        std::chrono::steady_clock::duration drawTook {};
         std::optional<std::uint64_t> drawnStamp;
         unsigned int drawnWidth = 0, drawnHeight = 0;
         double drawnScale = 0.0;
@@ -1819,7 +1953,11 @@ bool DuskPanelWindow::setShown (bool shown)
         impl->accessibility->setHidden (! shown);
     impl->pace (shown);
     if (shown) wake();
-    else if (impl->panelWidget != nullptr) impl->panelWidget->forgetScenarioInput();
+    else if (impl->panelWidget != nullptr)
+    {
+        impl->panelWidget->dropWaitingKeys();
+        impl->panelWidget->forgetScenarioInput();
+    }
     return true;
 }
 
@@ -1871,7 +2009,16 @@ bool DuskPanelWindow::clickControlForScenario (const std::string& control)
     if (! isOpen() || impl->view == nullptr || impl->panelWidget == nullptr
         || ! impl->view->controlPointForScenario (control, point)) return false;
     if (auto* window = impl->host.window()) window->focus();
-    impl->panelWidget->clickForScenario (point);
+    impl->panelWidget->sendOnceTakenForScenario ([widget = impl->panelWidget, point]
+    { widget->clickForScenario (point); });
+    return true;
+}
+bool DuskPanelWindow::clickControlOnceDrawnForScenario (const std::string& control)
+{
+    if (! isShown() || impl->panelWidget == nullptr || takesPointerForScenario())
+        return clickControlForScenario (control);
+    if (auto* window = impl->host.window()) window->focus();
+    impl->panelWidget->clickOnceDrawnForScenario (control);
     return true;
 }
 std::optional<ImVec4> DuskPanelWindow::controlRectForScenario (const std::string& control) const
@@ -1895,7 +2042,8 @@ bool DuskPanelWindow::doubleClickControlForScenario (const std::string& control)
     if (! isOpen() || impl->view == nullptr || impl->panelWidget == nullptr
         || ! impl->view->controlPointForScenario (control, point)) return false;
     if (auto* window = impl->host.window()) window->focus();
-    impl->panelWidget->doubleClickForScenario (point);
+    impl->panelWidget->sendOnceTakenForScenario ([widget = impl->panelWidget, point]
+    { widget->doubleClickForScenario (point); });
     return true;
 }
 bool DuskPanelWindow::dragControlForScenario (const std::string& control, int pixelsUp)
@@ -1945,7 +2093,8 @@ bool DuskPanelWindow::pointerControlForScenario (const std::string& control, flo
     ImVec2 point;
     if (! isOpen() || impl->view == nullptr || impl->panelWidget == nullptr
         || ! impl->view->controlPointForScenario (control, point, position)) return false;
-    impl->panelWidget->pointerForScenario (point, pressed, modifiers);
+    impl->panelWidget->sendOnceTakenForScenario ([widget = impl->panelWidget, point, pressed, modifiers]
+    { widget->pointerForScenario (point, pressed, modifiers); });
     return true;
 }
 bool DuskPanelWindow::keyboardFocusForScenario (bool focused)
@@ -2072,6 +2221,16 @@ void DuskPanelWindow::holdInputForScenario (int count) noexcept
 bool DuskPanelWindow::inputSeenForScenario() noexcept
 {
     return panelsWithUnseenScenarioInput == 0 && scenarioInputHeldBack == 0;
+}
+bool DuskPanelWindow::drawnSinceForScenario (std::chrono::steady_clock::time_point since) noexcept
+{
+    const auto& windows = liveWindows();
+    return std::all_of (windows.begin(), windows.end(), [since] (const auto* window)
+    {
+        const auto* widget = window->impl->panelWidget;
+        return ! window->isOpen() || ! window->isShown() || window->impl->framesPausedForScenario
+            || widget == nullptr || widget->frameBegunForScenario() >= since || widget->drawnCurrentForScenario();
+    });
 }
 bool DuskPanelWindow::drawingForScenario() noexcept
 {

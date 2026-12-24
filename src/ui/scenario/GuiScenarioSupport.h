@@ -39,7 +39,8 @@ constexpr int kAuxSlot    = 0;
 //
 // The delay of the step after one that sent a native panel input starts once the
 // panel has drawn that input, so a slow renderer cannot leave a drag half
-// delivered when the next step reads its result.
+// delivered when the next step reads its result. A delay above 0 also lasts until
+// every panel has drawn what the step changed, kFrameBoundMs longer at most.
 constexpr int kUntilBoundMs = 15000;
 
 struct Step
@@ -60,6 +61,7 @@ float notch (float n);
 constexpr int kSettleBoundMs = 5000;
 constexpr int kUntilPollMs  = 10;
 constexpr int kRetryAfterMs = 3000;
+constexpr int kFrameBoundMs = 1000;
 
 void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
                std::function<void()> onDone);
@@ -68,6 +70,10 @@ std::optional<std::string> activePanelInputText (const std::string& panel);
 void appendPanelTextCommit (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                             const std::string& panel, const std::string& text);
 void keepFullscreenMode (GuiHost& host, ScenarioContext& ctx);
+// Whether the window is full screen, asking for it when it is not. macOS drops a
+// request made while the last full screen change still animates, so a wait calls this
+// until it holds and the request is made again.
+bool goFullScreen (GuiHost& host);
 std::optional<ScenarioResult> prepareFullConsole (GuiHost& host, ScenarioContext& ctx);
 bool fullConsoleDrawn (GuiHost& host);
 // Whether nothing covers that panel's or DAF editor's window, as far as the display

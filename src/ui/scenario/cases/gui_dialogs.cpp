@@ -69,7 +69,7 @@ std::optional<ScenarioResult> runDialogRealPicks (GuiHost& host, ScenarioContext
     track.inputSource.store (-2);
     track.inputSourceR.store (-2);
     host.switchToStage (GuiHost::Stage::Recording);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
     auto steps = std::make_shared<std::vector<Step>>();
@@ -91,7 +91,7 @@ std::optional<ScenarioResult> runDialogRealPicks (GuiHost& host, ScenarioContext
     };
     const auto listClosed = [&host, dialogUp] { return host.modalCount() == 1 && dialogUp(); };
 
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && ! host.ioControlPoint (0, "button").empty(); },
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host) && ! host.ioControlPoint (0, "button").empty(); },
                         "the window did not go full screen with the I/O button on screen", {}, kBoundMs });
     // Under native Wayland the shell window never sees the pointer over the console's
     // child, where the I/O button is, so the driver lines up on the transport row.
@@ -206,7 +206,7 @@ std::optional<ScenarioResult> runHardwareInsertRealPicks (GuiHost& host, Scenari
         params->dryWet.store (1.0f);
     }
     host.switchToStage (GuiHost::Stage::Recording);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
     auto steps = std::make_shared<std::vector<Step>>();
@@ -233,7 +233,7 @@ std::optional<ScenarioResult> runHardwareInsertRealPicks (GuiHost& host, Scenari
     const auto pair = hwinsert::choices (channels.outputs, false)[1].text;
     const auto single = hwinsert::choices (channels.inputs, true)[1].text;
 
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen(); }, "the window did not go full screen", {}, kBoundMs });
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host); }, "the window did not go full screen", {}, kBoundMs });
     // Under native Wayland the shell window never sees the pointer over the panel's own
     // surface, so the driver lines up on the transport row before the panel opens.
     pushRealPointerAlignment (host, ctx, *steps, [&host]
@@ -435,7 +435,7 @@ std::optional<ScenarioResult> runFreezeRealPicks (GuiHost& host, ScenarioContext
     drainThenAwaitStoppedFreeze (host, ctx);
     strip->restoreTrackMode ((int) Track::Mode::Midi);
     host.switchToStage (GuiHost::Stage::Recording);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
     static constexpr double kLongSeconds = 1200.0;
@@ -482,7 +482,7 @@ std::optional<ScenarioResult> runFreezeRealPicks (GuiHost& host, ScenarioContext
         return bounds.size() >= 4 ? std::vector<int> { bounds[2] - 200, 60 } : std::vector<int> {};
     };
 
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen(); }, "the window did not go full screen", {}, kBoundMs });
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host); }, "the window did not go full screen", {}, kBoundMs });
     // Under native Wayland the shell window never sees the pointer over the panel's own
     // surface, so the driver lines up on the transport row before the panel opens.
     pushRealPointerAlignment (host, ctx, *steps, outside, kBoundMs);
@@ -739,7 +739,7 @@ std::optional<ScenarioResult> runAuxReturnRealInput (GuiHost& host, ScenarioCont
     lane.params.returnLevelDb.store (-60.0f);
     lane.params.automationMode.store ((int) AutomationMode::Off);
     host.switchToStage (GuiHost::Stage::Recording);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
     static constexpr const char* kStrip = "aux-1-return";
@@ -769,7 +769,7 @@ std::optional<ScenarioResult> runAuxReturnRealInput (GuiHost& host, ScenarioCont
         return [&lane, m] { return lane.params.automationMode.load() == (int) m; };
     };
 
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen(); }, "the window did not go full screen", {}, kBoundMs });
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host); }, "the window did not go full screen", {}, kBoundMs });
     // Under native Wayland the shell window never sees the pointer over a native
     // surface, so the driver lines up on the transport row before the AUX stage shows.
     pushRealPointerAlignment (host, ctx, *steps, [&host]
@@ -872,7 +872,7 @@ std::optional<ScenarioResult> runPluginPickerRealPicks (GuiHost& host, ScenarioC
     });
     strip->restoreTrackMode ((int) Track::Mode::Mono);
     host.switchToStage (GuiHost::Stage::Mixing);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     static constexpr int kBoundMs = 30000;
     auto steps = std::make_shared<std::vector<Step>>();
@@ -895,7 +895,7 @@ std::optional<ScenarioResult> runPluginPickerRealPicks (GuiHost& host, ScenarioC
         input ("click", chooserPlugin, "press the chooser's Plugin button " + why, pickerUp);
     };
 
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && ! host.insertPoint (0).empty(); },
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host) && ! host.insertPoint (0).empty(); },
                         "the window did not go full screen with the first insert on screen", {}, kBoundMs });
     // Under native Wayland the shell window never sees the pointer over the panel's own
     // surface, so the driver lines up on the transport row before the panel opens.

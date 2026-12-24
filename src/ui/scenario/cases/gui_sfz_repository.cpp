@@ -778,7 +778,7 @@ std::optional<ScenarioResult> runArtworkCategories (GuiHost& host, ScenarioConte
             "a brass pack cover overrode the selected Tuba program", {}, kSettleBoundMs });
         steps->push_back ({ 0, [&ctx, tubaCapture] { exportCapture (ctx, tubaCapture, "sfz-tuba.ppm"); },
             [tubaCapture] { std::error_code error; return fs::is_regular_file (tubaCapture, error); },
-            "Tuba preview capture did not arrive", {}, kSettleBoundMs });
+            "Tuba preview capture did not arrive" });
     }
     pushCategory (*steps, host, ctx, "all", [state] { return state->initialInstalled + 1; });
     steps->push_back ({ 0, [&host, &ctx, state]
@@ -1755,10 +1755,8 @@ std::optional<ScenarioResult> runPortableRestore (GuiHost& host, ScenarioContext
         ctx.expect (fs::exists (autosave), "a control edit after portable restore was not autosaved");
         ctx.expect (host.requestQuit(), "a control edit after portable restore did not ask before quitting");
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    {
-        ctx.expect (host.clickModalButton ("Cancel"), "could not cancel the control edit's quit prompt");
-    } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickModalButton ("Cancel"); },
+                        "could not cancel the control edit's quit prompt", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx, autosave]
     {
         auto* instance = ctx.engine().getChannelStrip (kStripIndex).getNativeMultisampleSlot().getInstance();
@@ -1974,11 +1972,11 @@ const ScenarioRegistrar workflow { Scenario {
 } };
 const ScenarioRegistrar artworkCategories { Scenario {
     "gui.sfz_artwork_categories", { "gui", "sfz", "repository", "multisample" }, Needs::Engine | Needs::Gui,
-    {}, {}, 60000, [] (GuiHost& host, ScenarioContext& ctx) { return runArtworkCategories (host, ctx); }
+    {}, {}, 90000, [] (GuiHost& host, ScenarioContext& ctx) { return runArtworkCategories (host, ctx); }
 } };
 const ScenarioRegistrar artworkSubtypes { Scenario {
     "gui.sfz_artwork_subtypes", { "gui", "sfz", "repository", "multisample" }, Needs::Engine | Needs::Gui,
-    {}, {}, 60000, [] (GuiHost& host, ScenarioContext& ctx) { return runArtworkCategories (host, ctx, true); }
+    {}, {}, 95000, [] (GuiHost& host, ScenarioContext& ctx) { return runArtworkCategories (host, ctx, true); }
 } };
 const ScenarioRegistrar storageMove { Scenario {
     "gui.sfz_library_storage_move", { "gui", "sfz", "repository", "multisample", "settings" }, Needs::Engine | Needs::Gui,
@@ -2006,11 +2004,11 @@ const ScenarioRegistrar relinkFailure { Scenario {
 } };
 const ScenarioRegistrar keypadEnter { Scenario {
     "gui.sfz_search_keypad_enter", { "gui", "sfz", "repository", "multisample" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000, [] (GuiHost& host, ScenarioContext& ctx) { return runSearchKey (host, ctx, false); }
+    {}, {}, 40000, [] (GuiHost& host, ScenarioContext& ctx) { return runSearchKey (host, ctx, false); }
 } };
 const ScenarioRegistrar shellEnter { Scenario {
     "gui.sfz_search_shell_enter", { "gui", "sfz", "repository", "multisample" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000, [] (GuiHost& host, ScenarioContext& ctx) { return runSearchKey (host, ctx, true); }
+    {}, {}, 40000, [] (GuiHost& host, ScenarioContext& ctx) { return runSearchKey (host, ctx, true); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

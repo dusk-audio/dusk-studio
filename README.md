@@ -71,7 +71,7 @@ private releases repo, with a signed `SHA256SUMS` beside them. What is left
 before 1.0 is release engineering, low-spec and Raspberry Pi performance, and
 deeper accessibility.
 
-The C++ suite declares 2903 Catch2 test cases across 387 test source files.
+The C++ suite declares 2905 Catch2 test cases across 387 test source files.
 Linux amd64, Linux arm64 and macOS build and run it on every push; Windows runs
 it on every push and PR; ThreadSanitizer and ASan plus UBSan run it on every
 push and PR. All of those, plus the framework-coupling ratchet, are required
@@ -188,7 +188,7 @@ src/
     console/   # the console: channel, bus and master strips as one native DAF view
     imgui/     # native surfaces: startup, audio settings, audio editor, unit editors, keyboard, MASTERING page
   util/        # native log storage + CrashHandler signal reports
-tests/         # 2903 Catch2 test cases declared in C++ (session, recording, MIDI, IPC, DSP)
+tests/         # 2905 Catch2 test cases declared in C++ (session, recording, MIDI, IPC, DSP)
 packaging/     # .desktop, AppStream, MIME, macOS bundle, for tarball + DMG builds
 docs/          # maintainer guide, the 1.0 plan, migration plans
   DuskStudio.md  # authoritative product spec
@@ -224,10 +224,11 @@ After a build, sanity check with `DuskStudio --version`. It prints the app,
 framework and platform strings and exits 0, which makes it a useful
 paste-target for support DMs.
 
-CI builds and tests every push to `main` on Linux (Ubuntu 22.04 GCC, amd64 and
-arm64) and macOS (14 Apple Silicon, Ninja plus ccache). `windows-tests.yml`
-runs the Catch2 suite on Server 2022 MSVC on every push and PR.
-`linux-sanitizer.yml` runs it under ThreadSanitizer and under ASan plus UBSan on
+CI builds and tests every push to `main` and every PR on Linux (Ubuntu 22.04 GCC, amd64 and
+arm64), macOS (26 on Apple Silicon, Ninja plus ccache) and Windows (Server 2022,
+MSVC): the Catch2 suite on all of them, and the window suite, split over several
+machines, on amd64 Linux, macOS and Windows.
+`linux-sanitizer.yml` runs the Catch2 suite under ThreadSanitizer and under ASan plus UBSan on
 every push and PR, and runs a RealtimeSanitizer build of the app through its
 self-test and headless scenarios, failing on any report outside
 `tools/rtsan-suppressions.txt`. A `v*` tag runs `release.yml`, which builds the

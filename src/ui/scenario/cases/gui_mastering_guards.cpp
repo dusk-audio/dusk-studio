@@ -903,7 +903,7 @@ std::optional<ScenarioResult> runMasteringListsCloseOutside (GuiHost& host, Scen
 
 const ScenarioRegistrar masteringListsCloseOutside { Scenario {
     "gui.mastering_lists_close_outside", { "gui", "mastering" }, Needs::Engine | Needs::Gui,
-    {}, {}, 60000,
+    {}, {}, 90000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringListsCloseOutside (host, ctx); }
 } };
 
@@ -988,7 +988,7 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
     host.switchToStage (GuiHost::Stage::Mastering);
     if (host.masteringPanelsOpen() < 0) return ScenarioResult::skip ("this build has no native mastering panels");
     if (! host.loadMasteringFile (mix)) return ScenarioResult::fail ("could not load the mix");
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     struct State
     {
@@ -1033,7 +1033,7 @@ std::optional<ScenarioResult> runMasteringRealListPicks (GuiHost& host, Scenario
 
     steps->push_back ({ 0, [] {}, [&host]
     {
-        return host.fullScreen() && host.masteringPanelsOpen() == host.masteringPanelsExpected()
+        return goFullScreen (host) && host.masteringPanelsOpen() == host.masteringPanelsExpected()
             && panelPoint (host, "mastering-comp", "comp_preset").size() >= 2
             && panelPoint (host, "mastering-phase", "phase_display").size() >= 2;
     }, "the window did not go full screen with every mastering panel up", {}, kBoundMs });

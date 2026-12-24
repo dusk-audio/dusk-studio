@@ -74,3 +74,19 @@ TEST_CASE ("IntDelayLine reset clears history like juce", "[foundation][dsp]")
         REQUIRE (d.popSample() == j.popSample (0));
     }
 }
+
+TEST_CASE ("IntDelayLine keeps its delay inside a line made shorter", "[foundation][dsp]")
+{
+    dusk::audio::IntDelayLine d;
+    d.setMaximumDelayInSamples (10);
+    d.setDelay (10);
+    d.setMaximumDelayInSamples (2);
+
+    std::vector<float> output;
+    for (int i = 0; i < 12; ++i)
+    {
+        d.pushSample (i == 0 ? 1.0f : 0.0f);
+        output.push_back (d.popSample());
+    }
+    CHECK (output == std::vector<float> { 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+}

@@ -18,6 +18,11 @@ namespace
 {
 constexpr auto kSf2PresetFallbackMessage =
     "SF2 preset could not be loaded; using preset 0";
+
+bool isRenderCancelled (void* flag)
+{
+    return static_cast<const std::atomic<bool>*> (flag)->load (std::memory_order_relaxed);
+}
 }
 
 struct DuskMultisampleProcessor::Impl
@@ -739,12 +744,14 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
     // sfizz keeps only the start of each sample in memory. An offline render
     // outruns the disk, and a voice that gets past the start before the rest is
     // read ends there, so in freewheeling mode sfizz first waits for the files.
-    // Every block goes by its own flag, so a device block never waits, and a
-    // cancelled render starts no further wait.
-    if (io.offlineRender
-        && (io.renderCancelled == nullptr || ! io.renderCancelled->load (std::memory_order_relaxed)))
+    // Every block goes by its own flags, so a device block never waits, and
+    // cancelling the render ends a wait.
+    if (io.offlineRender)
     {
         const dusk::rt::ScopedBlockingAllowed offline { "offline render: waits for samples still being read from disk" };
+        sfizz_set_freewheeling_interrupt (impl->synth,
+                                          io.renderCancelled != nullptr ? isRenderCancelled : nullptr,
+                                          const_cast<std::atomic<bool>*> (io.renderCancelled));
         sfizz_enable_freewheeling (impl->synth);
         sfizz_render_block (impl->synth, chans, 2, numSamples);
         return;

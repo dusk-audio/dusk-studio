@@ -14,6 +14,18 @@ REGRESS_LEG_STATUS=()
 REGRESS_LEG_SECONDS=()
 REGRESS_LEG_NOTE=()
 
+# The CI checks a merge to main has to pass.
+# shellcheck disable=SC2034
+REGRESS_REQUIRED_CHECKS=(
+    "De-JUCE ratchet"
+    "Build + tests (GCC Release, Ubuntu 22.04, amd64)"
+    "Build + tests (GCC Release, Ubuntu 22.04, arm64)"
+    "Build + tests (clang Release, macOS arm64)"
+    "Catch2 tests (MSVC x64 Release, Windows)"
+    "Catch2 tests (TSan, Ubuntu 22.04)"
+    "Catch2 tests (ASan + UBSan, Ubuntu 26.04)"
+)
+
 # `regress.sh all` sets DUSK_REGRESS_RECORD_FILE and prints one table from
 # what every platform appends there, labelled with each runner's platform.
 REGRESS_PLATFORM=""
@@ -109,7 +121,8 @@ regress_scenario_unfinished() {
 # regress_scenario_leg <name> <secs> <log> <rc>: records one run of the in-app
 # scenario suite. PASS needs the exit status, the absence of any [FAIL] line and
 # the terminal summary line: a crash after the last case would otherwise pass on
-# a lucky status. Skipped cases carry their reasons into the note.
+# a lucky status. Skipped cases carry their reasons into the note, and fail the
+# leg with REGRESS_SKIPS_FAIL=1.
 regress_scenario_leg() {
     local name="$1" secs="$2" log="$3" rc="$4"
     local verdict=PASS note=""
@@ -136,6 +149,7 @@ regress_scenario_leg() {
         if ((skipped > 0)); then
             skiplist="$(sed -n 's/^\[SKIP\] //p' "$log" | tr '\n' '|' | sed 's/|$//; s/|/; /g')"
             note="${skipped} skipped: ${skiplist}"
+            [[ -z "${REGRESS_SKIPS_FAIL:-}" ]] || verdict=FAIL
         fi
     fi
     regress_record "$name" "$verdict" "$secs" "$note"
@@ -241,7 +255,7 @@ REGRESS_HOST_LOCK_FD=""
 regress_host_lock() {
     local host="$1" mode="$2" dir fd
     dir="$(regress_lock_dir)"
-    # The runners of one prepush start together, so a runner whose mkdir loses
+    # Runners can start together, so a runner whose mkdir loses
     # the race to make the folder takes the one the winner made.
     mkdir -p "$(dirname "$dir")" 2>/dev/null
     mkdir -m 700 "$dir" 2>/dev/null
@@ -265,6 +279,50 @@ regress_host_unlock() {
     [[ -n "$REGRESS_HOST_LOCK_FD" ]] || return 0
     exec {REGRESS_HOST_LOCK_FD}>&-
     REGRESS_HOST_LOCK_FD=""
+}
+
+# regress_guest_off [seconds]: the win11 guest runs on this box, and only one
+# system is compiled or tested here at a time. Waits that long for it to go off.
+regress_guest_off() {
+    local wait="${1:-0}" vm="${DUSK_REGRESS_WIN_VM:-win11}" start=$SECONDS said=0 state
+    command -v virsh >/dev/null 2>&1 || return 0
+    while state="$(virsh -c qemu:///system domstate "$vm" 2>/dev/null | head -1)"
+        [[ -n "$state" && "$state" != "shut off" && "$state" != crashed ]]; do
+        if ((SECONDS - start >= wait)); then
+            echo "error: the ${vm} guest is ${state} on this computer; one system at a time. Shut it down first: virsh -c qemu:///system shutdown ${vm}" >&2
+            return 1
+        fi
+        ((said)) || echo "waiting for the ${vm} guest to be shut down: virsh -c qemu:///system shutdown ${vm}"
+        said=1
+        sleep 5
+    done
+}
+
+# regress_remove_old_scratch: the capture leg and the legs on a private session
+# keep their scratch folders when they fail. A week later nobody reads them.
+regress_remove_old_scratch() {
+    find "${TMPDIR:-/tmp}" -mindepth 1 -maxdepth 1 -type d \
+        \( -name 'dusk-prepush.*' -o -name 'dusk-capture.*' -o -name 'duskstudio-gnome-*.*' \
+        -o -name 'duskstudio-native-*.*' -o -name 'duskstudio-a11y-probe.*' \) \
+        -user "$(id -u)" -mmin +$((7 * 24 * 60)) -print0 \
+        | while IFS= read -r -d '' stale; do
+            rm -rf -- "$stale"
+        done || true
+}
+
+# regress_workstation_lock: one hands-on run at a time on this box. The Windows
+# guest runs on it, so a Linux and a Windows run would share its cores and its
+# memory, and the speed checks of the one would measure the other. The lock ends
+# with the process.
+regress_workstation_lock() {
+    local dir fd
+    dir="$(regress_lock_dir)"
+    mkdir -p "$(dirname "$dir")" 2>/dev/null
+    mkdir -m 700 "$dir" 2>/dev/null
+    exec {fd}>>"${dir}/workstation.lock" || return 1
+    flock -x -n "$fd" && return 0
+    echo "error: another hands-on run is using this computer; run one system after the other" >&2
+    return 1
 }
 
 # regress_win_root_ok <path>: an absolute Windows path of plain names, none of

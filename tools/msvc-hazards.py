@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Catch, in the lines a branch adds, two Windows build breaks that GCC and
-Clang accept, before regress prepush spends ten minutes on an MSVC build:
+Clang accept, before GitHub spends minutes on an MSVC build:
 
   - an identifier <windows.h> defines away as a macro: near, far (minwindef.h),
     small (rpcndr.h) or interface (objbase.h). Wherever windows.h is reachable,

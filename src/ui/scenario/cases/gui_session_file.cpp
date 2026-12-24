@@ -244,8 +244,8 @@ std::optional<ScenarioResult> runFreshSessionSaveStampsRate (GuiHost& host, Scen
     };
     const auto saveAs = [&host, &ctx] (std::vector<Step>& steps, const fs::path& target, const std::string& how)
     {
-        steps.push_back ({ 200, [&host, &ctx, how]
-        { ctx.expect (host.clickContextMenuItem ("Save"), how + ": the File menu has no Save"); } });
+        steps.push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save"); },
+                           how + ": the File menu has no Save", {}, kSettleBoundMs });
         steps.push_back ({ 700, [&host, &ctx, target, how]
         {
             if (! ctx.expect (host.modalText().rfind ("Save session as...", 0) == 0,
@@ -993,8 +993,8 @@ std::optional<ScenarioResult> runSaveAsOtherSession (GuiHost& host, ScenarioCont
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&host, &ctx] { ctx.expect (host.clickFileMenu(), "the File menu is unavailable"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save as..."), "the File menu has no Save as..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save as..."); },
+                        "the File menu has no Save as...", {}, kSettleBoundMs });
     steps->push_back ({ 700, [saveIntoOther] { saveIntoOther ("File > Save as..."); } });
     steps->push_back ({ 700, [refused] { refused ("File > Save as..."); } });
     steps->push_back ({ 400, [&host, &ctx, &session, &fader, kept, mine, mineBytes, untitled, dirtied]
@@ -1005,8 +1005,8 @@ std::optional<ScenarioResult> runSaveAsOtherSession (GuiHost& host, ScenarioCont
         fader.store (dirtied);
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Open..."), "the File menu has no Open..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Open..."); },
+                        "the File menu has no Open...", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&host, &ctx]
     {
         ctx.expect (host.modalText().rfind ("Save changes before opening another session?", 0) == 0,
@@ -1092,8 +1092,8 @@ std::optional<ScenarioResult> runOpenSessionFolder (GuiHost& host, ScenarioConte
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&host, &ctx] { ctx.expect (host.clickFileMenu(), "the File menu is unavailable"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Open..."), "the File menu has no Open..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Open..."); },
+                        "the File menu has no Open...", {}, kSettleBoundMs });
     steps->push_back ({ 700, [&host, &ctx, target]
     {
         if (! ctx.expect (host.modalText().rfind ("Open session.json", 0) == 0,
@@ -1222,8 +1222,8 @@ std::optional<ScenarioResult> runSaveFailedAlert (GuiHost& host, ScenarioContext
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&host, &ctx] { ctx.expect (host.clickFileMenu(), "the File menu is unavailable"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save"), "the File menu has no Save"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save"); },
+                        "the File menu has no Save", {}, kSettleBoundMs });
     steps->push_back ({ 800, [alerted] { alerted ("File > Save"); } });
     steps->push_back ({ 400, [&host, &ctx, kept]
     {
@@ -1433,8 +1433,8 @@ std::optional<ScenarioResult> runFreshSessionSaveAsks (GuiHost& host, ScenarioCo
 
     auto steps = std::make_shared<std::vector<Step>>();
     steps->push_back ({ 200, [&host, &ctx] { ctx.expect (host.clickFileMenu(), "the File menu is unavailable"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save"), "the File menu has no Save"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save"); },
+                        "the File menu has no Save", {}, kSettleBoundMs });
     steps->push_back ({ 700, [askedWhere] { askedWhere ("File > Save"); } });
     steps->push_back ({ 400, [&host, &ctx]
     {
@@ -1479,8 +1479,8 @@ std::optional<ScenarioResult> runFreshSessionSaveAsks (GuiHost& host, ScenarioCo
         fader.store (edited);
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save"), "the File menu has no Save"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save"); },
+                        "the File menu has no Save", {}, kSettleBoundMs });
     steps->push_back ({ 700, [&host, &ctx, openedJson, edited]
     {
         ctx.expect (host.modalStackEmpty(), "File > Save on an opened session showed '" + host.modalText() + "'");
@@ -1602,11 +1602,8 @@ std::optional<ScenarioResult> runUnsavedSessionSparesUntitled (GuiHost& host, Sc
     // Every take in the folder belongs to the other session, so Clean out
     // would offer to delete them all.
     steps->push_back ({ 200, [&host, &ctx] { ctx.expect (host.clickFileMenu(), "the File menu is unavailable"); } });
-    steps->push_back ({ 200, [&host, &ctx]
-    {
-        ctx.expect (host.clickContextMenuItem ("Clean out unreferenced files..."),
-                    "the File menu has no Clean out unreferenced files...");
-    } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Clean out unreferenced files..."); },
+                        "the File menu has no Clean out unreferenced files...", {}, kSettleBoundMs });
     steps->push_back ({ 400, [&host, &ctx, untouched, theirTake]
     {
         const auto text = host.modalText();
@@ -1632,8 +1629,8 @@ std::optional<ScenarioResult> runUnsavedSessionSparesUntitled (GuiHost& host, Sc
         ctx.expect (host.modalStackEmpty(), "Clean out left '" + host.modalText() + "' up");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Open..."), "the File menu has no Open..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Open..."); },
+                        "the File menu has no Open...", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&host, &ctx]
     {
         ctx.expect (host.modalText().rfind ("Save changes before opening another session?", 0) == 0,
@@ -1660,8 +1657,8 @@ std::optional<ScenarioResult> runUnsavedSessionSparesUntitled (GuiHost& host, Sc
                     "the next autosave after Don't Save does not hold the edit");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save as..."), "the File menu has no Save as..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save as..."); },
+                        "the File menu has no Save as...", {}, kSettleBoundMs });
     steps->push_back ({ 700, [saveAs, untitled] { saveAs ("Save As into the launch folder", untitled); } });
     steps->push_back ({ 700, [&host, &ctx, untouched]
     {
@@ -1676,8 +1673,8 @@ std::optional<ScenarioResult> runUnsavedSessionSparesUntitled (GuiHost& host, Sc
         ctx.expect (currentSessionDirectory (session) == untitled, "a refused Save As moved the session");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save as..."), "the File menu has no Save as..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save as..."); },
+                        "the File menu has no Save as...", {}, kSettleBoundMs });
     steps->push_back ({ 700, [saveAs, saved] { saveAs ("Save As from the never-saved session", saved); } });
     steps->push_back ({ 800, [&host, &ctx, &session, untouched, saved, notes, editedAgain, privateAutosave]
     {
@@ -1728,8 +1725,8 @@ std::optional<ScenarioResult> runUnsavedSessionSparesUntitled (GuiHost& host, Sc
         untouched ("The new session's autosave");
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save as..."), "the File menu has no Save as..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save as..."); },
+                        "the File menu has no Save as...", {}, kSettleBoundMs });
     steps->push_back ({ 700, [saveAs, taken] { saveAs ("Save As of the recorded session", taken); } });
     steps->push_back ({ 800, [&host, &ctx, &session, untouched, fresh, taken, takeFile, regionFile]
     {
@@ -1829,11 +1826,9 @@ std::optional<ScenarioResult> runCleanOutAlerts (GuiHost& host, ScenarioContext&
             ctx.expect (host.modalStackEmpty(), how + ": a modal was still open");
             ctx.expect (host.clickFileMenu(), how + ": the File menu is unavailable");
         } });
-        steps->push_back ({ 200, [&host, &ctx, how]
-        {
-            ctx.expect (host.clickContextMenuItem ("Clean out unreferenced files..."),
-                        how + ": the File menu has no Clean out unreferenced files...");
-        } });
+        steps->push_back ({ 200, [] {},
+                            [&host] { return host.clickContextMenuItem ("Clean out unreferenced files..."); },
+                            how + ": the File menu has no Clean out unreferenced files...", {}, kSettleBoundMs });
     };
     const auto alerted = [&host, &ctx, steps] (const std::string& how, const std::string& body)
     {
@@ -1985,7 +1980,7 @@ std::optional<ScenarioResult> runCleanOutAlerts (GuiHost& host, ScenarioContext&
 
 const ScenarioRegistrar cleanOutAlerts { Scenario {
     "gui.clean_out_alerts", { "gui", "session", "messages" }, Needs::Engine | Needs::Gui,
-    {}, {}, 20000,
+    {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runCleanOutAlerts (host, ctx); }
 } };
 
@@ -2086,11 +2081,9 @@ std::optional<ScenarioResult> runCleanOutWhileRecording (GuiHost& host, Scenario
             ctx.expect (host.modalStackEmpty(), how + ": a modal was still open");
             ctx.expect (host.clickFileMenu(), how + ": the File menu is unavailable");
         } });
-        steps->push_back ({ 200, [&host, &ctx, how]
-        {
-            ctx.expect (host.clickContextMenuItem ("Clean out unreferenced files..."),
-                        how + ": the File menu has no Clean out unreferenced files...");
-        } });
+        steps->push_back ({ 200, [] {},
+                            [&host] { return host.clickContextMenuItem ("Clean out unreferenced files..."); },
+                            how + ": the File menu has no Clean out unreferenced files...", {}, kSettleBoundMs });
     };
     // Without the guard the confirmation lists the take; pressing Delete on it,
     // as a user would, is what loses the take.
@@ -2159,10 +2152,8 @@ std::optional<ScenarioResult> runCleanOutWhileRecording (GuiHost& host, Scenario
     } });
 
     choose ("stopped");
-    steps->push_back ({ 400, [&host, &ctx]
-    {
-        ctx.expect (host.clickModalButton ("Delete"), "stopped: the confirmation has no Delete button");
-    } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.clickModalButton ("Delete"); },
+                        "stopped: the confirmation has no Delete button", {}, kSettleBoundMs });
     steps->push_back ({ 400, [&host, &ctx, takes, regionFiles, stray]
     {
         ctx.expect (host.modalStackEmpty(), "stopped: '" + host.modalText() + "' is still up");

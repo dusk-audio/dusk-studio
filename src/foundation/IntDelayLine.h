@@ -20,6 +20,7 @@ public:
     {
         totalSize = std::max (4, maxDelay + 2);
         buffer.assign ((size_t) totalSize, 0.0f);
+        delayInt = std::min (delayInt, totalSize - 2);
         reset();
     }
 
@@ -38,17 +39,22 @@ public:
     void pushSample (float sample) noexcept
     {
         buffer[(size_t) writePos] = sample;
-        writePos = (writePos + totalSize - 1) % totalSize;
+        writePos = previous (writePos);
     }
 
     float popSample() noexcept
     {
-        const float result = buffer[(size_t) ((readPos + delayInt) % totalSize)];
-        readPos = (readPos + totalSize - 1) % totalSize;
+        const int at = readPos + delayInt;
+        const float result = buffer[(size_t) (at < totalSize ? at : at - totalSize)];
+        readPos = previous (readPos);
         return result;
     }
 
 private:
+    // A comparison, because a division per sample is what a silent strip or a
+    // bypassed stage would cost most.
+    int previous (int pos) const noexcept { return pos > 0 ? pos - 1 : totalSize - 1; }
+
     std::vector<float> buffer;
     int totalSize = 4;
     int writePos  = 0;

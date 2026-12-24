@@ -103,6 +103,34 @@ def check_allow(img, x, y):
 CHECKS = {"allow": check_allow}
 
 
+def press_prompt(client, x, y):
+    """A privacy prompt ignores a press that arrives with the pointer: it takes the
+    click only once the pointer has come onto the button and rested there, and a
+    press and release sent as one event does not count. Approach from the side,
+    wait, then press and let go."""
+    client.mouseMove(x - 30, y - 10)
+    time.sleep(0.3)
+    for step in range(1, 7):
+        client.mouseMove(x - 30 + 5 * step, y - 10 + step * 10 // 6)
+        time.sleep(0.05)
+    client.mouseMove(x, y)
+    time.sleep(1.0)
+    client.mouseDown(1)
+    time.sleep(0.15)
+    client.mouseUp(1)
+
+
+def unlock(client, password):
+    client.keyPress("shift")
+    time.sleep(1.5)
+    for ch in password:
+        client.keyPress(ch)
+        time.sleep(0.05)
+    time.sleep(0.3)
+    client.keyPress("enter")
+    time.sleep(4)
+
+
 def connect(host, user, login):
     from vncdotool import api
 
@@ -127,8 +155,8 @@ def main():
     click.add_argument("--cap")
     click.add_argument("--expect", choices=sorted(CHECKS))
     click.add_argument("--pre-cap")
-    unlock = sub.add_parser("unlock")
-    unlock.add_argument("--cap")
+    unlocking = sub.add_parser("unlock")
+    unlocking.add_argument("--cap")
     keys = sub.add_parser("keys")
     keys.add_argument("key", nargs="+")
     keys.add_argument("--cap")
@@ -151,30 +179,10 @@ def main():
                 if reason:
                     print(f"vnc.py: not clicked: {reason}", file=sys.stderr)
                     return NOT_ON_SCREEN
-            # A privacy prompt ignores a press that arrives with the pointer: it
-            # takes the click only once the pointer has come onto the button and
-            # rested there, and a press and release sent as one event does not
-            # count. Approach from the side, wait, then press and let go.
-            client.mouseMove(args.x - 30, args.y - 10)
-            time.sleep(0.3)
-            for step in range(1, 7):
-                client.mouseMove(args.x - 30 + 5 * step, args.y - 10 + step * 10 // 6)
-                time.sleep(0.05)
-            client.mouseMove(args.x, args.y)
-            time.sleep(1.0)
-            client.mouseDown(1)
-            time.sleep(0.15)
-            client.mouseUp(1)
+            press_prompt(client, args.x, args.y)
             time.sleep(2)
         elif args.cmd == "unlock":
-            client.keyPress("shift")
-            time.sleep(1.5)
-            for ch in password:
-                client.keyPress(ch)
-                time.sleep(0.05)
-            time.sleep(0.3)
-            client.keyPress("enter")
-            time.sleep(4)
+            unlock(client, password)
         elif args.cmd == "keys":
             for key in args.key:
                 client.keyPress(key)

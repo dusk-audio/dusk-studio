@@ -329,9 +329,11 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
     strip.setEqMode (EqMode::EType);
     const auto originalScale = static_cast<float> (host.uiScale());
     const bool timelineWas = host.setTimelineShown (false);
-    ctx.cleanup ([&host, originalScale, timelineWas, tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
+    ctx.cleanup ([&host, &ctx, originalScale, timelineWas, editModeWas = ctx.session().editMode,
+                  tapeTrack = host.tapeSelectedTrack(), focused = host.consoleFocusedStrip()]
     {
         drainModals (host);
+        ctx.session().editMode = editModeWas;
         if (host.consoleCapturesKeyboard()) host.panelInput ("console", "escape");
         host.restoreUiScale (originalScale);
         host.setTimelineShown (timelineWas);
@@ -440,11 +442,25 @@ std::optional<ScenarioResult> runNativeConsoleEq (GuiHost& host, ScenarioContext
         return host.panelFrames ("context-menu").value_or (2) >= 2 && host.contextMenuItemEnabled ("Reset EQ");
     }, "a right-click on the EQ header did not offer Reset EQ" });
 
-    steps->push_back ({ 0, [] {}, [&host, &strip]
+    steps->push_back ({ 0, [&host, &ctx, &strip]
+    {
+        strip.hmGainDb.store (5.0f);
+        ctx.expect (host.panelAltClickAsFocusLeaves ("console", "track.0.eq.hm.gain"),
+                    "the console has no HM gain knob on track 1");
+    }, [&host, &strip]
     {
         return ! strip.eqLfBell.load (std::memory_order_relaxed) && strip.eqEnabled.load (std::memory_order_relaxed)
             && strip.eqMode() == EqMode::GType && host.contextMenuItems().empty();
     }, "Reset EQ did not put the LF band back to a shelf, keeping the voicing and the engage switch" });
+
+    steps->push_back ({ 0, [&host, &ctx]
+    {
+        ctx.session().editMode = EditMode::Range;
+        ctx.expect (host.panelKeyAsFocusLeaves ("console", "g"), "the console took no key");
+    }, [&strip] { return std::abs (strip.hmGainDb.load()) < 1.0e-3f; },
+       "an Alt-click drawn after the keyboard left the console did not reset the HM gain" });
+    steps->push_back ({ 0, [] {}, [&ctx] { return ctx.session().editMode == EditMode::Grab; },
+                        "a G drawn after the keyboard left the console did not reach the shell" });
 
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

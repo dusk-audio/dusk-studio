@@ -1,0 +1,137 @@
+# The scenarios a system may skip, each with the only reason it may give.
+# The window cases of Windows have their list in scripts/regress/windows/lib.ps1.
+# "linux" and "mac" are the window suite on GitHub's machines, and the names with
+# "-engine" the suite without a window there; "mac-real-input" is the hands-on run
+# on the Mac. scripts/regress.sh hands-on linux runs what the two Linux lists skip
+# for the ALSA sequencer or for realtime priority.
+# system	case	reason
+linux	gui.a11y_console	runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR
+linux	gui.a11y_fixture	runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR
+linux	gui.a11y_mastering	runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR
+linux	gui.alert_real_picks	requires a driver sending real pointer input
+linux	gui.aux_builtin_editor_real_menu_press	requires a driver sending real pointer input
+linux	gui.aux_return_real_input	requires a driver sending real pointer input
+linux	gui.comp_editor_keys_real_input	requires a driver sending real pointer input
+linux	gui.comp_editor_sidechain_real_input	requires a driver sending real pointer input
+linux	gui.console_real_input_menus	requires a driver sending real pointer input
+linux	gui.console_real_input_record	requires a driver sending real pointer input
+linux	gui.console_real_input_strip	requires a driver sending real pointer input
+linux	gui.context_menu_real_picks	requires a driver sending real pointer input
+linux	gui.dialog_real_picks	requires a driver sending real pointer input
+linux	gui.dp_stereo_finalization_failure	requires an owned TMPDIR and native finalization fault fixture
+linux	gui.freeze_real_picks	requires a driver sending real pointer input
+linux	gui.hardware_insert_real_picks	requires a driver sending real pointer input
+linux	gui.marker_real_rename	requires a driver sending real pointer input
+linux	gui.mastering_real_list_picks	requires a driver sending real pointer input
+linux	gui.midi_io_selectors	ALSA sequencer is unavailable
+linux	gui.native_console_bus_real_input	requires a driver sending real pointer input
+linux	gui.native_console_editor_real_input	requires a driver sending real pointer input
+linux	gui.native_console_master_real_input	requires a driver sending real pointer input
+linux	gui.native_console_rename_keys_real_input	requires a driver sending real pointer input
+linux	gui.native_console_rename_real_input	requires a driver sending real pointer input
+linux	gui.native_console_scroll_real_input	requires a driver sending real pointer input
+linux	gui.native_console_sends_real_input	requires a driver sending real pointer input
+linux	gui.native_wayland_foreign_editors	requires a native Wayland main window
+linux	gui.piano_keyboard_midi_output	ALSA sequencer is unavailable
+linux	gui.pick_opens_native_editor	requires the seeded plugin-picker cache
+linux	gui.plugin_picker_filter_and_load	requires the seeded plugin-picker cache
+linux	gui.plugin_picker_real_picks	requires a driver sending real pointer input
+linux	gui.settings_plugin_scan	requires an isolated profile with DUSKSTUDIO_SETTINGS_SCAN_TEST set
+linux	gui.settings_rescan_devices	ALSA sequencer is unavailable
+linux-engine	device.pipewire_deferred_rate_change_follows	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
+linux-engine	device.pipewire_longer_cycle_keeps_mastering	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
+linux-engine	device.pipewire_longer_cycle_keeps_playing	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
+linux-engine	device.pipewire_longer_cycle_keeps_recording	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
+linux-engine	device.pipewire_open_adopts_graph_rate	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
+linux-engine	device.pipewire_rate_change_follows	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
+linux-engine	device.pipewire_restart_reports_adopted_rate	requires the owned private PipeWire graph (DUSKSTUDIO_PIPEWIRE_CLOCK_FIXTURE)
+linux-engine	device.pipewire_server_loss_commits	requires an owned private PipeWire loss harness
+linux-engine	engine.dsp_lane_back_on_realtime_after_stop	the DSP worker got no realtime priority here (RLIMIT_RTPRIO, RTKit)
+linux-engine	midi.hotplug_waits_for_stop	ALSA sequencer is unavailable
+linux-engine	region.renders_refuse_a_file_that_fails_to_sync	requires the native audio-file fault fixture
+linux-engine	scan.cancel_au	AU scanning is macOS only
+mac	gui.a11y_console	runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR
+mac	gui.a11y_fixture	runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR
+mac	gui.a11y_mastering	runs under an accessibility probe leg, with DUSKSTUDIO_A11Y_PROBE_DIR
+mac	gui.alert_real_picks	requires a driver sending real pointer input
+mac	gui.aux_builtin_editor_real_menu_press	requires a driver sending real pointer input
+mac	gui.aux_return_real_input	requires a driver sending real pointer input
+mac	gui.clap_no_window_message	only the Linux host looks for a plug-in window in the container
+mac	gui.comp_editor_bus_face	reads the window back through the X server
+mac	gui.comp_editor_keys_real_input	requires a driver sending real pointer input
+mac	gui.comp_editor_sidechain_button	reads the window back through the X server
+mac	gui.comp_editor_sidechain_real_input	requires a driver sending real pointer input
+mac	gui.comp_editor_sidechain_session_switch	reads the window back through the X server
+mac	gui.comp_editor_strip_face	reads the window back through the X server
+mac	gui.console_real_input_menus	requires a driver sending real pointer input
+mac	gui.console_real_input_record	requires a driver sending real pointer input
+mac	gui.console_real_input_strip	requires a driver sending real pointer input
+mac	gui.context_menu_real_picks	requires a driver sending real pointer input
+mac	gui.dialog_real_picks	requires a driver sending real pointer input
+mac	gui.dp_stereo_finalization_failure	requires the native finalization fault fixture
+mac	gui.dsp_readout_realtime_count	the realtime CPU-time guard is Linux-only
+mac	gui.freeze_real_picks	requires a driver sending real pointer input
+mac	gui.hardware_insert_real_picks	requires a driver sending real pointer input
+mac	gui.lv2_editor_reflects_state	the fixture's only UI is an X11 widget, built on Linux alone
+mac	gui.lv2_midi_learn	the LV2 fixture UI could not be embedded on this display
+mac	gui.marker_real_rename	requires a driver sending real pointer input
+mac	gui.mastering_comp_panel_painted	reads the window back through the X server
+mac	gui.mastering_panels_filled	reads the window back through the X server
+mac	gui.mastering_real_list_picks	requires a driver sending real pointer input
+mac	gui.midi_io_selectors	virtual MIDI destination fixture requires ALSA sequencer
+mac	gui.native_console_bus_real_input	requires a driver sending real pointer input
+mac	gui.native_console_editor_real_input	requires a driver sending real pointer input
+mac	gui.native_console_master_real_input	requires a driver sending real pointer input
+mac	gui.native_console_rename_keys_real_input	requires a driver sending real pointer input
+mac	gui.native_console_rename_real_input	requires a driver sending real pointer input
+mac	gui.native_console_scroll_real_input	requires a driver sending real pointer input
+mac	gui.native_console_sends_real_input	requires a driver sending real pointer input
+mac	gui.native_wayland_foreign_editors	requires a native Wayland main window
+mac	gui.oop_editor_reopen_embeds_new_window	reads the embedded editor window back through the X server
+mac	gui.piano_keyboard_midi_output	virtual MIDI destination fixture requires ALSA sequencer
+mac	gui.piano_live_recording_preview	requires the native virtual keyboard and X server readback
+mac	gui.piano_roll_follows_take	reads the window back through the X server
+mac	gui.piano_roll_keeps_its_region	reads the window back through the X server
+mac	gui.piano_roll_shows_each_take	reads the window back through the X server
+mac	gui.pick_opens_native_editor	requires the seeded plugin-picker cache
+mac	gui.plugin_editor_tab_left_alone	needs the Linux CLAP fixture
+mac	gui.plugin_picker_filter_and_load	requires the seeded plugin-picker cache
+mac	gui.plugin_picker_real_picks	requires a driver sending real pointer input
+mac	gui.settings_plugin_scan	requires an isolated profile with DUSKSTUDIO_SETTINGS_SCAN_TEST set
+mac	gui.settings_rescan_devices	requires native settings and ALSA sequencer
+mac	gui.timeline_light_theme	reads the window back through the X server
+mac-real-input	gui.hardware_insert_real_picks	requires at least two input and output channels
+mac-engine	device.pipewire_deferred_rate_change_follows	built without the native PipeWire backend
+mac-engine	device.pipewire_longer_cycle_keeps_mastering	built without the native PipeWire backend
+mac-engine	device.pipewire_longer_cycle_keeps_playing	built without the native PipeWire backend
+mac-engine	device.pipewire_longer_cycle_keeps_recording	built without the native PipeWire backend
+mac-engine	device.pipewire_open_adopts_graph_rate	built without the native PipeWire backend
+mac-engine	device.pipewire_rate_change_follows	built without the native PipeWire backend
+mac-engine	device.pipewire_restart_reports_adopted_rate	built without the native PipeWire backend
+mac-engine	device.pipewire_server_loss_commits	built without the native PipeWire backend
+mac-engine	engine.dsp_lane_back_on_realtime_after_stop	the realtime CPU-time guard is Linux-only
+mac-engine	region.renders_refuse_a_file_that_fails_to_sync	requires the native audio-file fault fixture
+windows-engine	bounce.export_master_finalization_failure_keeps_previous	filling the disk takes a POSIX file size limit
+windows-engine	device.pipewire_deferred_rate_change_follows	built without the native PipeWire backend
+windows-engine	device.pipewire_longer_cycle_keeps_mastering	built without the native PipeWire backend
+windows-engine	device.pipewire_longer_cycle_keeps_playing	built without the native PipeWire backend
+windows-engine	device.pipewire_longer_cycle_keeps_recording	built without the native PipeWire backend
+windows-engine	device.pipewire_open_adopts_graph_rate	built without the native PipeWire backend
+windows-engine	device.pipewire_rate_change_follows	built without the native PipeWire backend
+windows-engine	device.pipewire_restart_reports_adopted_rate	built without the native PipeWire backend
+windows-engine	device.pipewire_server_loss_commits	built without the native PipeWire backend
+windows-engine	engine.dsp_lane_back_on_realtime_after_stop	the realtime CPU-time guard is Linux-only
+windows-engine	lv2.earlier_saves_open_with_their_files	missing fixture: file_state.lv2
+windows-engine	lv2.earlier_saves_open_with_their_settings	missing fixture: state_probe.lv2
+windows-engine	lv2.file_state_inside_session	missing fixture: file_state.lv2
+windows-engine	lv2.large_store_timing_bound	missing fixture: file_state.lv2
+windows-engine	lv2.latency_follows_reported_port	built without the native LV2 host
+windows-engine	lv2.midi_seams_keep_live_keys	missing fixture: midi_seam_probe.lv2
+windows-engine	lv2.params_numbering_stable	missing fixture: many_patch.lv2
+windows-engine	lv2.pending_state_follows_save_as	missing fixture: file_state.lv2
+windows-engine	lv2.worker_processes_and_bounces	missing fixture: worker.lv2
+windows-engine	oop.killed_child_bypasses	Windows tracks the child by handle, not by pid
+windows-engine	oop.unload_reaps_child	Windows tracks the child by handle, not by pid
+windows-engine	region.renders_refuse_a_file_that_fails_to_sync	requires the native audio-file fault fixture
+windows-engine	scan.cancel_au	AU scanning is macOS only
+windows-engine	scan.cancel_lv2	built without the native LV2 host

@@ -29,9 +29,15 @@ permissions:
   actions: write
 
 jobs:
+  # A sanitizer makes the suite several times slower, so each of the two deals
+  # its tests out over a few machines.
   tsan-tests:
-    name: Catch2 tests (TSan, Ubuntu 22.04)
+    name: TSan tests (part ${{ matrix.part }})
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
 
     env:
       # second_deadlock_stack=1 — capture both lock-acquire sites when a
@@ -157,21 +163,22 @@ jobs:
         # TSAN_OPTIONS=exitcode=66 above makes any race end ctest with a
         # non-zero status, which fails this step.
         run: |
-          ctest --test-dir build-tsan --output-on-failure --parallel 4
+          ctest --test-dir build-tsan --output-on-failure --parallel 4 \
+            -I "${{ matrix.part }},,${{ strategy.job-total }}"
 
       - name: ccache stats
         if: always()
         run: ccache -s
 
       - name: Save ccache objects (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-linux-tsan-${{ github.sha }}
 
       - name: Prune older ccache snapshots (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -183,8 +190,12 @@ jobs:
               done
 
   asan-ubsan-tests:
-    name: Catch2 tests (ASan + UBSan, Ubuntu 26.04)
+    name: ASan + UBSan tests (part ${{ matrix.part }})
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
 
     env:
       # Leak detection stays on except for the two intentional shutdown-safety
@@ -285,9 +296,11 @@ jobs:
         # devices still referenced by detached, formerly wedged I/O threads.
         run: |
           ctest --test-dir build-asan --output-on-failure --parallel 4 \
+            -I "${{ matrix.part }},,${{ strategy.job-total }}" \
             -E '^(NativeInsertSlot bumps its generation on every identity change|AlsaAudioIODevice: wedged I/O thread leaks the device, never frees it)$'
 
       - name: Run the tests that leak by design under ASan + UBSan
+        if: matrix.part == 1
         env:
           ASAN_OPTIONS: "halt_on_error=1:abort_on_error=1:detect_leaks=0:symbolize=1"
         run: |
@@ -299,14 +312,14 @@ jobs:
         run: ccache -s
 
       - name: Save ccache objects (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-linux-asan-ubsan-ubuntu26-${{ github.sha }}
 
       - name: Prune older ccache snapshots (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -316,6 +329,26 @@ jobs:
             | while IFS= read -r id; do
                 gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
               done
+
+  # The branch rules ask for these two names. A job that is skipped counts as
+  # passed there, so they always run.
+  tsan-verdict:
+    name: Catch2 tests (TSan, Ubuntu 22.04)
+    needs: tsan-tests
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.tsan-tests.result }}" = success
+
+  asan-ubsan-verdict:
+    name: Catch2 tests (ASan + UBSan, Ubuntu 26.04)
+    needs: asan-ubsan-tests
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.asan-ubsan-tests.result }}" = success
 
   rtsan-app:
     name: App self-test + scenarios (RTSan, Ubuntu 26.04)

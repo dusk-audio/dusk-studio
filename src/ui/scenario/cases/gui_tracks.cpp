@@ -35,11 +35,9 @@ std::optional<ScenarioResult> runTrackNameAndColour (GuiHost& host, ScenarioCont
     host.switchToStage (GuiHost::Stage::Mixing);
     auto& track = ctx.session().track (0);
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 300, [&host, &ctx]
-    {
-        ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "name", 2, false),
-                    "the strip name did not take a double-click");
-    } });
+    steps->push_back ({ 300, [] {},
+                        [&host] { return host.clickStripControl (GuiHost::StripKind::Channel, 0, "name", 2, false); },
+                        "the strip name did not take a double-click", {}, kSettleBoundMs });
     steps->push_back ({ 200, [&host, &ctx]
     {
         const bool console = host.panelShown ("console") == 1;
@@ -329,8 +327,8 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
             ctx.expect (host.clickTapeTrackName (track, 1, 4), "the track's name did not take a right-click");
         } });
         for (const auto& item : path)
-            steps->push_back ({ 200, [&host, &ctx, item]
-            { ctx.expect (host.clickContextMenuItem (item), "the track name menu has no " + item); } });
+            steps->push_back ({ 200, [] {}, [&host, item] { return host.clickContextMenuItem (item); },
+                                "the track name menu has no " + item, {}, kSettleBoundMs });
     };
     const auto undo = [&host, &ctx, steps, mark]
     {
@@ -394,8 +392,8 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
         picked (all, "right-clicking a selected name changed the selection");
         ctx.expect (host.clickContextMenuItem ("Color"), "the track name menu has no Color");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Blue"), "the Color submenu has no Blue"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Blue"); },
+                        "the Color submenu has no Blue", {}, kSettleBoundMs });
     steps->push_back ({ 300, [regionsHold, trackZeroUntouched, costs]
     {
         regionsHold ([] (const AudioRegion& r) { return r.customColour.getARGB() == blue; },
@@ -452,8 +450,8 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
         costs (1, 1, "undoing Lock regions");
         ctx.expect (host.clickAudioRegion (second, 0, true), "the region did not take a right-click");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Lock region"), "the region menu has no Lock region"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Lock region"); },
+                        "the region menu has no Lock region", {}, kSettleBoundMs });
     menu (first, { "Delete regions" });
     steps->push_back ({ 300, [&ctx, &session, trackZeroUntouched, costs]
     {
@@ -635,7 +633,7 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
 
 const ScenarioRegistrar timelineTrackMultiselect { Scenario {
     "gui.timeline_track_multiselect", { "gui", "region" }, Needs::Engine | Needs::Gui,
-    {}, {}, 40000,
+    {}, {}, 55000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runTimelineTrackMultiselect (host, ctx); }
 } };
 
@@ -1098,7 +1096,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
 
 const ScenarioRegistrar timelineTrackMove { Scenario {
     "gui.timeline_track_move", { "gui", "region" }, Needs::Engine | Needs::Gui,
-    {}, {}, 40000,
+    {}, {}, 55000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runTimelineTrackMove (host, ctx); }
 } };
 
@@ -1130,16 +1128,12 @@ std::optional<ScenarioResult> runCloneRefusals (GuiHost& host, ScenarioContext& 
             ctx.expect (host.clickStripControl (GuiHost::StripKind::Channel, 0, "name", 1, true),
                         how + ": the strip name did not take a right-click");
         } });
-        steps->push_back ({ 200, [&host, &ctx, how]
-        {
-            ctx.expect (host.clickContextMenuItem ("Clone to track..."),
-                        how + ": the strip menu has no Clone to track...");
-        } });
-        steps->push_back ({ 200, [&host, &ctx, how]
-        {
-            ctx.expect (host.clickContextMenuItem (console::menus::trackMenuLabel (ctx.session(), 1)),
-                        how + ": the Clone to track... submenu has no track 2");
-        } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Clone to track..."); },
+                            how + ": the strip menu has no Clone to track...", {}, kSettleBoundMs });
+        steps->push_back ({ 200, [] {},
+                            [&host, &ctx]
+                            { return host.clickContextMenuItem (console::menus::trackMenuLabel (ctx.session(), 1)); },
+                            how + ": the Clone to track... submenu has no track 2", {}, kSettleBoundMs });
     };
     const auto alerted = [&host, &ctx, &dest, steps, destName] (const std::string& how,
                                                                 const std::string& expected)
@@ -1285,8 +1279,8 @@ std::optional<ScenarioResult> runTrackMoveUndoUnderMenu (GuiHost& host, Scenario
     }
 
     // An editor holds its strip, not a row, and the move closes it with the strip.
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickStripModule (0, 0, true, false), "the moved track's EQ label is not on screen"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickStripModule (0, 0, true, false); },
+                        "the moved track's EQ label is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, &engine]
     {
         ctx.expect (host.stripModuleEditorOpen (0, 0), "the EQ label did not open its editor");
@@ -1593,7 +1587,8 @@ std::optional<ScenarioResult> runContextMenuKeys (GuiHost& host, ScenarioContext
         ctx.expect (regionColour() == 0xffd05f5fu, "Escape changed the region");
     } });
     steps->push_back ({ 200, open });
-    steps->push_back ({ 300, [&host, &ctx] { ctx.expect (host.clickContextMenuItem ("Color"), "the menu has no Color"); } });
+    steps->push_back ({ 300, [] {}, [&host] { return host.clickContextMenuItem ("Color"); },
+                        "the menu has no Color", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&host, &ctx, submenuRead]
     {
         ctx.expect (submenuRead(), "clicking Color did not open its submenu");
@@ -1648,7 +1643,7 @@ std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioCo
         host.resizeMainWindow (size[0], size[1]);
     });
     host.switchToStage (GuiHost::Stage::Recording);
-    if (! host.fullScreen()) host.pressKey ("F11");
+    goFullScreen (host);
 
     auto& regions = ctx.session().track (0).regions;
     const auto regionColour = [&regions] { return regions.empty() ? 0u : regions.front().customColour.getARGB(); };
@@ -1670,7 +1665,7 @@ std::optional<ScenarioResult> runContextMenuRealPicks (GuiHost& host, ScenarioCo
     const auto name = [&host] { return host.tapeTrackNamePoint (0); };
     const auto row = [&host] (std::string text) { return [&host, text] { return host.contextMenuItemPoint (text); }; };
 
-    steps->push_back ({ 0, [] {}, [&host] { return host.fullScreen() && ! host.tapeTrackNamePoint (0).empty(); },
+    steps->push_back ({ 0, [] {}, [&host] { return goFullScreen (host) && ! host.tapeTrackNamePoint (0).empty(); },
                         "the window did not go full screen with the track name on screen", {}, kBoundMs });
     pushRealPointerAlignment (host, ctx, *steps, name, kBoundMs);
 

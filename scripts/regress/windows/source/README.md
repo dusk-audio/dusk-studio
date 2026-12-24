@@ -1,7 +1,6 @@
 # Windows source leg, guest side
 
-`scripts/regress/windows-source.sh` (and `scripts/regress.sh prepush`, which
-runs it after Linux passes by default) builds the checkout's HEAD in the
+`scripts/regress.sh windows-source` builds the checkout's HEAD in the
 libvirt `win11` guest over ssh and runs CI's Windows checks there. On every run
 it replaces `<tree>\regress\` in the guest with this folder, `.cmd` files
 converted to CRLF, so nothing here is ever edited in the guest.

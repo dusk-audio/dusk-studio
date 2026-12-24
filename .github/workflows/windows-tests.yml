@@ -27,23 +27,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  tests:
-    # Runner-agnostic name on purpose: the required-status-check context in the
-    # branch ruleset matches this string, so it must NOT carry the runner image
-    # version. Re-pinning runs-on below (when an image is retired) then never
-    # renames the check and silently breaks the gate.
-    name: Catch2 tests (MSVC x64 Release, Windows)
+  # The app and the unit tests compile side by side, and the window suite starts
+  # as soon as the app is there.
+  app:
+    name: App (Windows)
     # Pinned to windows-2022: windows-latest migrated to windows-2025, whose
     # image no longer resolves the "Visual Studio 17 2022" CMake generator.
     runs-on: windows-2022
-
-    env:
+    env: &build-env
       SCCACHE_GHA_ENABLED: "true"
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-binary-cache
       VCPKG_BINARY_SOURCES: "clear;default,readwrite"
 
     steps:
-      - name: Checkout Dusk Studio
+      - &checkout
+        name: Checkout Dusk Studio
         uses: actions/checkout@v7
         with:
           # external/dusk-fizz is a submodule; without recursive checkout the
@@ -53,31 +51,28 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Check regression profile snapshots
-        shell: powershell
-        run: |
-          foreach ($snapshotTemp in @($env:TEMP, $env:TEMP.ToLowerInvariant(), (Join-Path $env:TEMP '.'))) {
-            $env:TEMP = $snapshotTemp
-            .\tests\windows_regress_snapshot.ps1
-          }
-
-      - name: Clone JUCE 8.0.4
+      - &juce
+        name: Clone JUCE 8.0.4
         shell: bash
         run: |
           git clone --depth 1 --branch 8.0.4 \
             https://github.com/juce-framework/JUCE.git \
             "${RUNNER_TEMP}/JUCE"
 
-      - name: Install the pinned Rust toolchain
+      - &rust
+        name: Install the pinned Rust toolchain
         uses: ./.github/actions/rust-toolchain
 
-      - name: Clone Dusk plugins
+      - &donor
+        name: Clone Dusk plugins
         uses: ./.github/actions/clone-donor
 
-      - name: Clone DAF
+      - &daf
+        name: Clone DAF
         uses: ./.github/actions/clone-daf-stack
 
-      - name: Fetch Steinberg ASIO SDK
+      - &asio
+        name: Fetch Steinberg ASIO SDK
         # The app target requires ASIO on Windows. Use the same fetch as
         # release.yml so PR CI compiles the release audio-device path.
         shell: bash
@@ -98,13 +93,15 @@ jobs:
           fi
           echo "ASIOSDK_PATH=${RUNNER_TEMP}/asiosdk-extract" >> "$GITHUB_ENV"
 
-      - name: Set up MSVC x64 host and target
+      - &msvc
+        name: Set up MSVC x64 host and target
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: amd64
           vsversion: '2022'
 
-      - name: Cache vcpkg binary archives
+      - &vcpkg-cache
+        name: Cache vcpkg binary archives
         uses: actions/cache@2c8a9bd7457de244a408f35966fab2fb45fda9c8 # v6.0.0
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
@@ -113,7 +110,8 @@ jobs:
             vcpkg-windows-2022-x64-windows-static-${{ hashFiles('vcpkg.json') }}-
             vcpkg-windows-2022-x64-windows-static-
 
-      - name: Install static manifest dependencies (vcpkg)
+      - &vcpkg
+        name: Install static manifest dependencies (vcpkg)
         shell: bash
         # x64-windows-static = static libs + /MT static CRT, matching the whole
         # tree's CMAKE_MSVC_RUNTIME_LIBRARY (sfizz forces /MT). The -md triplet
@@ -128,13 +126,15 @@ jobs:
           vcpkg install --triplet x64-windows-static
           echo "VCPKG_PREFIX=${GITHUB_WORKSPACE//\\//}/vcpkg_installed/x64-windows-static" >> "$GITHUB_ENV"
 
-      - name: Set up sccache
+      - &sccache
+        name: Set up sccache
         id: sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: v0.16.0
 
-      - name: Fetch pinned Mesa llvmpipe fallback
+      - &mesa
+        name: Fetch pinned Mesa llvmpipe fallback
         shell: pwsh
         run: |
           $destination = Join-Path $env:RUNNER_TEMP "dusk-mesa-softgl"
@@ -142,7 +142,8 @@ jobs:
           "MESA_SOFTGL_PATH=$($destination.Replace('\', '/'))" |
             Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Configure tests (CMake / Ninja / MSVC x64)
+      - &configure
+        name: Configure tests (CMake / Ninja / MSVC x64)
         shell: bash
         run: |
           # DAF's cmake re-parses these paths, so backslashes from RUNNER_TEMP
@@ -176,14 +177,15 @@ jobs:
               echo "::error::${option} was not enabled in the test configure" >&2; exit 1; }
           done
 
-      - name: Build app and test binary
+      - name: Build the app and the fixture plug-ins
         # Building DuskStudio covers Windows-only app sources such as the
-        # native CLAP/VST3 editors and pulls dusk_native_ui transitively. The
-        # Catch2 target also depends on dusk-studio-plugin-host and resolves
-        # that child through its configured $<TARGET_FILE:...> path. The child
-        # is beside the app in DuskStudio_artefacts/Release with Ninja too.
+        # native CLAP/VST3 editors and pulls dusk_native_ui transitively.
         shell: bash
-        run: cmake --build build-tests --target DuskStudio dusk-studio-tests dusk-windows-software-opengl-probe -j4
+        run: |
+          set -euo pipefail
+          mapfile -t fixtures < <(cmake --build build-tests --target help \
+            | grep -oE 'dusk-studio-[A-Za-z0-9_-]+-fixture' | sort -u)
+          cmake --build build-tests --target DuskStudio "${fixtures[@]}" dusk-windows-software-opengl-probe -j4
 
       - name: Verify packaged Mesa selects llvmpipe
         shell: pwsh
@@ -202,7 +204,8 @@ jobs:
             throw "Windows software OpenGL probe failed (exit $LASTEXITCODE)"
           }
 
-      - name: sccache stats
+      - &sccache-stats
+        name: sccache stats
         if: ${{ !cancelled() && steps.sccache.outcome == 'success' }}
         shell: bash
         run: sccache --show-stats
@@ -229,6 +232,42 @@ jobs:
             build-tests/VST3/
           retention-days: 3
           if-no-files-found: error
+
+  tests:
+    name: Unit tests (Windows)
+    runs-on: windows-2022
+    env: *build-env
+    steps:
+      - *checkout
+
+      - name: Check regression profile snapshots
+        shell: powershell
+        run: |
+          foreach ($snapshotTemp in @($env:TEMP, $env:TEMP.ToLowerInvariant(), (Join-Path $env:TEMP '.'))) {
+            $env:TEMP = $snapshotTemp
+            .\tests\windows_regress_snapshot.ps1
+          }
+
+      - *juce
+      - *rust
+      - *donor
+      - *daf
+      - *asio
+      - *msvc
+      - *vcpkg-cache
+      - *vcpkg
+      - *sccache
+      - *mesa
+      - *configure
+
+      - name: Build the test binary
+        # The Catch2 target also depends on dusk-studio-plugin-host and resolves
+        # that child through its configured $<TARGET_FILE:...> path. The child
+        # is beside the app in DuskStudio_artefacts/Release with Ninja too.
+        shell: bash
+        run: cmake --build build-tests --target dusk-studio-tests -j4
+
+      - *sccache-stats
 
       - name: Run tests
         # Full Catch2 suite on MSVC. FileImporter fixtures close their writers
@@ -271,3 +310,119 @@ jobs:
             }
           done
           ctest --test-dir build-tests --output-on-failure --parallel 2
+
+  headless:
+    name: Self-test + scenarios (Windows)
+    needs: app
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - &checkout-only
+        name: Checkout Dusk Studio
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - &built-app
+        name: Fetch the built app
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: duskstudio-windows-x64
+          path: program/app
+
+      - &fixture-plugins
+        name: Fetch the fixture plug-ins
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: duskstudio-windows-fixtures
+          path: program/fixtures
+
+      - &sound-card
+        name: Install a sound card
+        # These machines have none, and most of the suite plays or records.
+        # VB-CABLE, whose output is also its input.
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+        timeout-minutes: 4
+
+      - name: Self-tests and scenario suite
+        shell: powershell
+        run: |
+          .\scripts\regress\windows\gui-part.ps1 -App program\app\DuskStudio.exe `
+            -Fixtures "program\fixtures;tests\fixtures" -Part engine -Out engine-suite
+          # Fails for whatever failed above, and names it in the summary.
+          python scripts\regress\gui_parts.py check --suite engine --system windows engine-suite
+          exit $LASTEXITCODE
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: engine-suite-windows
+          path: engine-suite/
+          retention-days: 3
+          overwrite: true
+
+  window:
+    name: Window suite (Windows, part ${{ matrix.part }})
+    needs: app
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - *checkout-only
+      - *built-app
+      - *fixture-plugins
+      - *sound-card
+
+      - name: Window suite
+        shell: powershell
+        run: |
+          .\scripts\regress\windows\gui-part.ps1 -App program\app\DuskStudio.exe `
+            -Fixtures "program\fixtures;tests\fixtures" `
+            -Part "${{ matrix.part }}/${{ strategy.job-total }}" -Out window-suite
+          exit $LASTEXITCODE
+
+      - name: Keep the part's logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: window-suite-windows-${{ matrix.part }}
+          path: window-suite/
+          retention-days: 3
+          overwrite: true
+
+  # The branch rules ask for this name. It stands for every job above it: a job
+  # that is skipped counts as passed there, so this one always runs, and fails
+  # unless each of them succeeded.
+  verdict:
+    name: Catch2 tests (MSVC x64 Release, Windows)
+    needs: [app, tests, headless, window]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Dusk Studio
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the parts' results
+        if: ${{ needs.window.result != 'skipped' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: window-suite-windows-*
+          path: window-suite
+
+      - name: Every window case ran exactly once
+        if: ${{ !cancelled() && needs.window.result != 'skipped' }}
+        run: python3 scripts/regress/gui_parts.py check --system windows window-suite
+
+      - name: Every job passed
+        if: always()
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$JOBS"
+          jq -e 'all(.[]; .result == "success")' <<<"$JOBS" >/dev/null

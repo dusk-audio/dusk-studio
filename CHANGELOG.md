@@ -5,7 +5,7 @@ All notable changes to Dusk Studio. Format loosely follows
 back-filled from `git log`; once tags exist this file is the
 canonical source.
 
-## [0.18.0] - 2026-12-22
+## [0.18.0] - 2026-12-24
 
 ### Added
 
@@ -362,6 +362,16 @@ canonical source.
 
 ### Fixed
 
+- **The piano roll could show an empty grid after recording.** With a take
+  recorded over the start of the region it showed, it could end up scrolled past
+  the new take on Stop. It keeps its place on the timeline.
+- **An SFZ file could close Dusk Studio.** The SFZ engine's internal checks were
+  built into release versions and ended the app when one failed. A file that set
+  CC 512, one past the last CC there is, was enough. The checks are left out now,
+  and the engine ignores such numbers.
+- **The MASTERING Target list could open twice.** At some UI scales, 80% and
+  120% among them, the list closed and opened again a moment after a click, and
+  a quick pick was lost. It opens once now.
 - **SFZ and SF2 samples could end early in a bounce.** An offline bounce, stem
   bounce or freeze can run faster than the disk delivers samples, and a note
   that got ahead of it lost its tail the first time its sample played. Offline
@@ -709,6 +719,16 @@ canonical source.
   was enough. Windows moves the keyboard while the panel that asked for it
   is still drawing, and the panel giving it up took the drawing over. Each
   panel now finishes drawing on its own.
+- **High-resolution mouse wheels.** On Windows and native Wayland, a wheel
+  that reports a notch in several small turns moved a stepped knob in the
+  native panels by one step for each of them. The small turns now add up, so
+  the knob moves once for each whole notch.
+- **Frames drawn twice on macOS.** Some frames of a panel or a built-in
+  editor were drawn a second time with the same picture, which cost GPU time.
+  Each frame is now drawn once.
+- **Blank panels in a virtual Mac.** A Mac without graphics acceleration, such
+  as a virtual machine, showed the console and every other native panel empty.
+  macOS' software renderer now draws them.
 
 ## [0.16.0] - 2026-11-01
 

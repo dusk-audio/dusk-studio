@@ -186,25 +186,25 @@ std::error_code copyAccessPermissions (const std::filesystem::path& source,
     if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
 
     SECURITY_INFORMATION changes = 0;
-    if (! sameFileDacl (original, staged))
-    {
-        const auto inheritance = (original.control & SE_DACL_PROTECTED) != 0 ? PROTECTED_DACL_SECURITY_INFORMATION
-                                                                             : UNPROTECTED_DACL_SECURITY_INFORMATION;
-        changes |= DACL_SECURITY_INFORMATION | inheritance;
-    }
+    if (! sameFileDacl (original, staged)) changes |= DACL_SECURITY_INFORMATION;
     if (! sameFileSid (original.owner, staged.owner)) changes |= OWNER_SECURITY_INFORMATION;
     if (! sameFileSid (original.group, staged.group)) changes |= GROUP_SECURITY_INFORMATION;
     if (! sameFileAcl (original.label, staged.label)) changes |= LABEL_SECURITY_INFORMATION;
     if (changes == 0) return {};
-    auto stagingName = temporary.native();
-    status = SetNamedSecurityInfoW (stagingName.data(), SE_FILE_OBJECT, changes,
-                                    original.owner, original.group, original.acl, original.label);
-    if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
+    // SetNamedSecurityInfo would work out the inherited entries again from the
+    // folder, which doubles, adds or drops some. This stores them as they are, and
+    // the inheritance markers of the two lists when asked to.
+    const auto markers = ((original.control & SE_DACL_AUTO_INHERITED) != 0 ? SE_DACL_AUTO_INHERIT_REQ : 0)
+                       | ((original.control & SE_SACL_AUTO_INHERITED) != 0 ? SE_SACL_AUTO_INHERIT_REQ : 0);
+    if (! SetSecurityDescriptorControl (original.descriptor.get(), SE_DACL_AUTO_INHERIT_REQ | SE_SACL_AUTO_INHERIT_REQ,
+                                        static_cast<SECURITY_DESCRIPTOR_CONTROL> (markers))
+        || ! SetFileSecurityW (temporary.c_str(), changes, original.descriptor.get()))
+        return { static_cast<int> (GetLastError()), std::system_category() };
 
     WindowsFileAccess applied;
     status = applied.read (temporary);
     if (status != ERROR_SUCCESS) return { static_cast<int> (status), std::system_category() };
-    // Automatic inheritance on the staging directory can alter the applied ACL.
+    // A file server can keep less than it was given.
     if (! sameFileSid (original.owner, applied.owner) || ! sameFileSid (original.group, applied.group)
         || ! sameFileDacl (original, applied) || ! sameFileAcl (original.label, applied.label))
         return std::make_error_code (std::errc::permission_denied);

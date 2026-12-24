@@ -318,14 +318,9 @@ void SuiteRunner::finishCurrent (ScenarioResult result)
         context.reset();
         if (world != nullptr)
             failPassOnDirt (name, world->reset());
-        if (guiHost == nullptr)
-        {
-            runNext();
-            return;
-        }
 
-        // A cleanup that cleared the undo history left a change callback on the
-        // queue, and the views it wakes would otherwise land mid-sweep.
+        // What the case, its cleanup or the reset left on the queue would otherwise
+        // land in the middle of the sweep or of the next case.
         dusk::callAsync ([this, guard, name]
         {
             if (guard.expired()) return;

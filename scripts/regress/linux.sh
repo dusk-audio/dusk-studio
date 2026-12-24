@@ -18,6 +18,8 @@ REGRESS_PLATFORM=linux
 source "${REPO_ROOT}/scripts/regress/xvfb.sh"
 # shellcheck source=scripts/regress/scenarios.sh
 source "${REPO_ROOT}/scripts/regress/scenarios.sh"
+# shellcheck source=scripts/regress/native-legs.sh
+source "${REPO_ROOT}/scripts/regress/native-legs.sh"
 # shellcheck source=scripts/regress/capture.sh
 source "${REPO_ROOT}/scripts/regress/capture.sh"
 # shellcheck source=scripts/regress/idle-wakeups.sh
@@ -68,6 +70,21 @@ if [[ ${1:-} == quick || ${1:-} == standard ]]; then
         printf '%s: ctest=%s engine=%s gui=%s budget=%s\n' "$DEV_MODE" "$test_pattern" "$engine_cases" "$gui_cases" "$gui_budget"
         exit 0
     fi
+elif [[ ${1:-} == hands-on ]]; then
+    # What GitHub's Linux machines cannot do: the speed checks, whose figures are
+    # recorded on this box, and the cases that need the ALSA sequencer or realtime
+    # priority.
+    DEV_MODE=hands-on
+    shift
+    wait_for_guest=0
+    while (($#)); do
+        case "$1" in
+            --release-checks) RELEASE_CHECKS=1 ;;
+            --wait-for-guest) wait_for_guest=1800 ;;
+            *) regress_die "unknown option '$1' for hands-on linux" ;;
+        esac
+        shift
+    done
 fi
 
 while [[ $# -gt 0 ]]; do
@@ -122,6 +139,8 @@ while [[ $# -gt 0 ]]; do
         *) regress_die "unknown option '$1' for the linux target" ;;
     esac
 done
+regress_guest_off "${wait_for_guest:-0}" || exit 1
+if [[ "$DEV_MODE" == hands-on ]]; then regress_workstation_lock || exit 1; fi
 
 if ((SCENARIOS_ONLY)); then RUN_SCENARIOS=1; fi
 
@@ -163,152 +182,13 @@ resolve_app_bin() {
     regress_note "build type ${build_type}: ${APP_BIN}"
 }
 
+# At the lowest priority, so the machine stays usable for whoever sits at it.
 run_build() {
     if [[ -n "${DUSK_REGRESS_BUILD_LOCK:-}" ]]; then
-        flock "${DUSK_REGRESS_BUILD_LOCK}" "$@"
+        flock "${DUSK_REGRESS_BUILD_LOCK}" nice -n 19 "$@"
     else
-        "$@"
+        nice -n 19 "$@"
     fi
-}
-
-# gnome-session.sh runs its drivers with python3 from this PATH.
-NATIVE_SESSION_PATH=/usr/local/bin:/usr/bin:/bin
-
-# The native legs SKIP with a reason where the frameworks, the private GNOME
-# session's tools or (python module given) the Python bindings of the python3
-# that <python PATH> finds are missing.
-# Usage: native_leg_preflight <python PATH> <python module check or ""> <tool>...
-native_leg_preflight() {
-    local targets tool python_path="$1" python_check="$2"
-    local -a needs=()
-    shift 2
-    targets="$(cmake --build build --target help)" || return $?
-    if [[ "$targets" != *dusk-native-wayland-probe* ]]; then
-        REGRESS_SKIP_REASON="frameworks lack shared Wayland embedding APIs"
-        return 77
-    fi
-    for tool in "$@"; do
-        command -v "$tool" >/dev/null 2>&1 || needs+=("$tool")
-    done
-    if [[ -n "$python_check" ]] \
-        && ! env -i PATH="$python_path" python3 -I -c "$python_check" 2>/dev/null; then
-        needs+=("python3 with GObject introspection (Gio, GTK 4)")
-    fi
-    if ((${#needs[@]})); then
-        REGRESS_SKIP_REASON="needs ${needs[*]}"
-        return 77
-    fi
-}
-
-# gnome-session.sh exits 77 when it has no PipeWire socket to play through.
-native_session_run() {
-    local rc=0
-    bash "$@" || rc=$?
-    if ((rc == REGRESS_SKIP_RC)); then
-        REGRESS_SKIP_REASON="no PipeWire socket; the app would open the sound card through ALSA"
-    fi
-    return "$rc"
-}
-
-NATIVE_GIO_CHECK='import gi; from gi.repository import Gio, GLib'
-NATIVE_GTK_CHECK='import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gio, GLib, Gtk'
-
-# The embedding driver starts its private session with its own interpreter.
-leg_native_wayland_embedding() {
-    native_leg_preflight "$PATH" "$NATIVE_GIO_CHECK" mutter dbus-run-session Xwayland wl-copy wl-paste \
-        || return $?
-    if ((!SCENARIOS_ONLY)); then
-        run_build cmake --build build --target dusk-native-wayland-probe -j"${JOBS}" || return $?
-    fi
-    python3 scripts/regress/native-wayland-embedding.py build/native-tests/dusk-native-wayland-probe || return $?
-    python3 scripts/regress/native-wayland-embedding.py build/native-tests/dusk-native-wayland-probe --with-x11
-}
-
-leg_native_window_activation() {
-    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session || return $?
-    native_session_run scripts/regress/native-window-activation.sh "$APP_BIN"
-}
-
-leg_native_gui_scenarios() {
-    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GIO_CHECK" mutter dbus-run-session Xwayland || return $?
-    if ! grep -qx 'DUSKSTUDIO_NATIVE_CLAP:BOOL=ON' build/CMakeCache.txt; then
-        REGRESS_SKIP_REASON="needs native CLAP"
-        return 77
-    fi
-    native_session_run scripts/regress/native-gui-scenarios.sh "$APP_BIN" || return $?
-    native_session_run scripts/regress/native-gui-scenarios.sh "$APP_BIN" --without-x11
-}
-
-# Every MASTERING list picked from with the compositor's own pointer, under native
-# Wayland and under X11 through Xwayland: the scenario harness's own clicks go
-# straight into a panel's widget and never meet the window system.
-leg_native_mastering_lists() {
-    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
-    native_session_run scripts/regress/native-mastering-lists.sh "$APP_BIN"
-}
-
-# A context menu opened, walked and closed with the compositor's own pointer and
-# keyboard, under native Wayland and under X11 through Xwayland, where the keys reach
-# whichever of the menu and the window behind it holds the keyboard.
-leg_native_context_menu() {
-    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
-    native_session_run scripts/regress/native-context-menu.sh "$APP_BIN"
-}
-
-# A confirm, a decision and a text input answered with the compositor's own pointer
-# and keyboard, under native Wayland and under X11 through Xwayland, with Ctrl+V
-# pasting from the session's clipboard.
-leg_native_alerts() {
-    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland wl-copy || return $?
-    native_session_run scripts/regress/native-alerts.sh "$APP_BIN"
-}
-
-# A module editor opened by a click on the native console and dismissed by a press on
-# the console beside it, with the compositor's own pointer, under native Wayland and
-# under X11 through Xwayland: the console stays up and dimmed under the editor. Then an
-# AUX send and a bus fader are dragged, a bus is coloured and its EQ panel turned, a
-# strip is renamed by a double-click on its name, typing and Return, a track's and a
-# bus's name are opened, cancelled and committed from the keyboard, and in a narrow
-# window the console's scroll bar and the wheel move it.
-leg_native_console_editors() {
-    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
-    native_session_run scripts/regress/native-console-editors.sh "$APP_BIN"
-}
-
-# The same console real-input cases on a bare X server with no Wayland compositor,
-# every press, drag, wheel turn and key made through XTest: the X11-only machine.
-leg_native_console_input() {
-    local -a needs=()
-    local tool
-    for tool in Xvfb gcc; do
-        command -v "$tool" >/dev/null 2>&1 || needs+=("$tool")
-    done
-    printf '#include <X11/extensions/XTest.h>\n' | gcc -E -x c - >/dev/null 2>&1 \
-        || needs+=("the libXtst headers")
-    if ((${#needs[@]})); then
-        REGRESS_SKIP_REASON="needs ${needs[*]}"
-        return 77
-    fi
-    native_session_run scripts/regress/native-console-input.sh "$APP_BIN"
-}
-
-# The strip dialogs opened, picked from and closed with the compositor's own
-# pointer and keyboard, under native Wayland and under X11 through Xwayland.
-leg_native_dialogs() {
-    native_leg_preflight "$NATIVE_SESSION_PATH" "$NATIVE_GTK_CHECK" mutter dbus-run-session Xwayland || return $?
-    native_session_run scripts/regress/native-dialogs.sh "$APP_BIN"
-}
-
-# The accessibility fixture read and driven through AT-SPI, the way a screen
-# reader reaches the app, under native Wayland and under X11 through Xwayland.
-leg_a11y_probe() {
-    native_leg_preflight "$NATIVE_SESSION_PATH" 'import gi; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi, GLib' \
-        mutter dbus-run-session Xwayland gdbus || return $?
-    if ! grep -qx 'DUSKSTUDIO_WITH_ACCESSKIT:BOOL=ON' build/CMakeCache.txt; then
-        REGRESS_SKIP_REASON="the app was built without AccessKit"
-        return 77
-    fi
-    native_session_run scripts/regress/a11y-probe.sh "$APP_BIN"
 }
 
 # The Windows runner refuses a GUI catalog of any size but the one lib.ps1
@@ -389,25 +269,15 @@ leg_release_metadata() {
     scripts/release-metadata-check.sh
 }
 
-# The CI checks a merge to main has to pass. A ruleset that requires fewer
-# lets a red job merge, which is what the WARN names.
-RULESET_REQUIRED=(
-    "De-JUCE ratchet"
-    "Build + tests (GCC Release, Ubuntu 22.04, amd64)"
-    "Build + tests (GCC Release, Ubuntu 22.04, arm64)"
-    "Build + tests (clang Release, macOS arm64)"
-    "Catch2 tests (MSVC x64 Release, Windows)"
-    "Catch2 tests (TSan, Ubuntu 22.04)"
-    "Catch2 tests (ASan + UBSan, Ubuntu 26.04)"
-)
-
+# A ruleset that requires fewer checks than the list lets a red job merge, which
+# is what the WARN names.
 leg_github_ruleset() {
     local present check missing=""
     present="$(gh api "repos/${REPO_SLUG}/rulesets/${RULESET_ID}" \
         --jq '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context')"
     echo "ruleset ${RULESET_ID} requires:"
     while IFS= read -r check; do echo "  $check"; done <<<"$present"
-    for check in "${RULESET_REQUIRED[@]}"; do
+    for check in "${REGRESS_REQUIRED_CHECKS[@]}"; do
         grep -qxF -- "$check" <<<"$present" || missing="${missing}${missing:+; }${check}"
     done
     [[ -z "$missing" ]] || echo "warn: ruleset ${RULESET_ID} does not require: ${missing}"
@@ -443,6 +313,21 @@ PY
         return 1
     }
     printf '%s\n' "$out"
+}
+
+# The pre-tag legs of --release-checks.
+regress_release_checks() {
+    regress_leg "release-metadata" leg_release_metadata
+    if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+        regress_leg_soft "github-ruleset" leg_github_ruleset
+    else
+        regress_skip "github-ruleset" "gh is not authenticated"
+    fi
+    if [[ -f "$PATREON_CONFIG" && -d ../plugins ]]; then
+        regress_leg_soft "patreon-freshness" leg_patreon_freshness
+    else
+        regress_skip "patreon-freshness" "needs ${PATREON_CONFIG} and a ../plugins checkout"
+    fi
 }
 
 # The hosted Ubuntu runners grant no realtime priority and a 64 KiB memlock
@@ -770,6 +655,28 @@ else
         regress_summary "regress linux"
         exit 1
     fi
+    if [[ "$DEV_MODE" == hands-on ]]; then
+        regress_remove_old_scratch
+        regress_leg "perf-suite" leg_perf
+        regress_leg "console-budget" leg_console_budget
+        regress_leg "bb-idle-wakeups" leg_bb_idle_wakeups
+        regress_at_exit null_audio_stop
+        null_audio_start || true
+        for system in linux linux-engine; do
+            cases="$(awk -F'\t' -v list="$system" \
+                '$1 == list && $3 ~ /^(ALSA sequencer is unavailable|the DSP worker got no realtime priority)/ { print $2 }' \
+                tools/gui-case-skips.tsv | paste -sd,)"
+            [[ -n "$cases" ]] || regress_die "tools/gui-case-skips.tsv names no $system case for this box"
+            if [[ "$system" == linux ]]; then
+                REGRESS_SKIPS_FAIL=1 scenarios_headless_leg window-cases "gui:$cases" 300
+            else
+                REGRESS_SKIPS_FAIL=1 scenarios_headless_leg engine-cases "$cases" 300
+            fi
+        done
+        if ((RELEASE_CHECKS)); then regress_release_checks; fi
+        regress_summary "regress hands-on linux"
+        exit
+    fi
     if ((!SCENARIOS_ONLY)); then
         regress_leg "build-tests" run_build cmake --build build-tests ${DUSK_REGRESS_REBUILD:+--clean-first} \
             --target dusk-studio-tests -j"${JOBS}"
@@ -919,17 +826,7 @@ elif ((PACKAGE_MODE)); then
 fi
 
 if ((RELEASE_CHECKS)); then
-    regress_leg "release-metadata" leg_release_metadata
-    if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-        regress_leg_soft "github-ruleset" leg_github_ruleset
-    else
-        regress_skip "github-ruleset" "gh is not authenticated"
-    fi
-    if [[ -f "$PATREON_CONFIG" && -d ../plugins ]]; then
-        regress_leg_soft "patreon-freshness" leg_patreon_freshness
-    else
-        regress_skip "patreon-freshness" "needs ${PATREON_CONFIG} and a ../plugins checkout"
-    fi
+    regress_release_checks
 else
     for leg in release-metadata github-ruleset patreon-freshness; do
         regress_skip "$leg" "not requested (--release-checks)"

@@ -79,4 +79,6 @@ bool clickContextMenuAtForScenario (float xFraction, float yFraction);
 // no native view draws the menu.
 bool contextMenuKeyForScenario (const std::string& description);
 bool contextMenuNativeForScenario();
+// How many menus have opened since the start, submenus not counted.
+int contextMenusOpenedForScenario();
 } // namespace duskstudio

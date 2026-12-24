@@ -9,13 +9,16 @@
 #   hangs it. Acquire::http::Timeout only bounds socket inactivity; a mirror
 #   trickling bytes never trips it, so a retry loop alone never gets its
 #   second attempt (run 32272023755 sat in apt-get for 70+ minutes with
-#   retries "enabled"). Hence timeout(1) around every apt invocation.
+#   retries "enabled"). Hence timeout(1) around every apt invocation. A sick
+#   mirror gives itself away early: a healthy one sends 100 MB in ten seconds.
+#   So the packages are downloaded in a step of their own, the first tries are
+#   short and each later one gets longer. What arrived is kept for the next.
 #
 #   MIRROR PINNING. azure.archive.ubuntu.com and archive.ubuntu.com take
 #   turns being the sick one; the arm64 ports archive adds ports.ubuntu.com
 #   (under-resourced) vs mirrors.mit.edu. Pinning EITHER side is the bug, so
-#   after the first failed attempt this script switches to the other mirror
-#   in the machine's family and keeps going.
+#   after each failed attempt this script switches to the other mirror in the
+#   machine's family and keeps going.
 #
 # Families:
 #   x86 runners:  azure.archive.ubuntu.com <-> archive.ubuntu.com
@@ -31,9 +34,10 @@
 set -uo pipefail
 
 ATTEMPTS="${APT_ATTEMPTS:-3}"
-UPDATE_TIMEOUT="${APT_UPDATE_TIMEOUT:-120}"
+UPDATE_TIMEOUT="${APT_UPDATE_TIMEOUT:-30}"
+DOWNLOAD_TIMEOUT="${APT_DOWNLOAD_TIMEOUT:-45}"
 INSTALL_TIMEOUT="${APT_INSTALL_TIMEOUT:-300}"
-RETRY_SLEEP="${APT_RETRY_SLEEP:-10}"
+RETRY_SLEEP="${APT_RETRY_SLEEP:-2}"
 APT_OPTS=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
 
 # A typo'd override must fail loudly, not turn the installer into a no-op
@@ -49,6 +53,7 @@ require_positive_int() {
 }
 require_positive_int APT_ATTEMPTS        "$ATTEMPTS"
 require_positive_int APT_UPDATE_TIMEOUT  "$UPDATE_TIMEOUT"
+require_positive_int APT_DOWNLOAD_TIMEOUT "$DOWNLOAD_TIMEOUT"
 require_positive_int APT_INSTALL_TIMEOUT "$INSTALL_TIMEOUT"
 case "$RETRY_SLEEP" in
     '' | *[!0-9]* )
@@ -134,7 +139,6 @@ current_mirror() {
 }
 
 # Move to whichever mirror we are NOT on, within this machine's family.
-# Called once, after the first failure.
 switch_mirror() {
     local to
     if [ "$(mirror_family)" = "ports" ]; then
@@ -155,15 +159,22 @@ switch_mirror() {
     echo "::notice::apt switching mirror to ${to}"
 }
 
+install_packages() {
+    "${SUDO[@]}" timeout "$1" env DEBIAN_FRONTEND=noninteractive \
+        apt-get install -y --no-install-recommends "${APT_OPTS[@]}" "${@:2}" "${packages[@]}"
+}
+
+# attempt <number>: the limits triple with every try.
 attempt() {
-    "${SUDO[@]}" timeout "$UPDATE_TIMEOUT" apt-get update "${APT_OPTS[@]}" || return 1
+    local scale=$((3 ** ($1 - 1)))
+    "${SUDO[@]}" timeout "$((UPDATE_TIMEOUT * scale))" apt-get update "${APT_OPTS[@]}" || return 1
     [ "$update_only" -eq 1 ] && return 0
-    "${SUDO[@]}" timeout "$INSTALL_TIMEOUT" env DEBIAN_FRONTEND=noninteractive \
-        apt-get install -y --no-install-recommends "${APT_OPTS[@]}" "${packages[@]}"
+    install_packages "$((DOWNLOAD_TIMEOUT * scale))" --download-only || return 1
+    install_packages "$INSTALL_TIMEOUT"
 }
 
 for i in $(seq 1 "$ATTEMPTS"); do
-    if attempt; then
+    if attempt "$i"; then
         # apt exiting 0 is not proof; verify the packages are present so a
         # miss fails here with a clear message, not three steps later.
         # dpkg -s alone would not be proof either: it succeeds for a package
@@ -186,6 +197,6 @@ for i in $(seq 1 "$ATTEMPTS"); do
     fi
 
     echo "::warning::apt attempt ${i} failed or timed out; retrying in ${RETRY_SLEEP}s"
-    [ "$i" -eq 1 ] && switch_mirror
+    switch_mirror
     sleep "$RETRY_SLEEP"
 done

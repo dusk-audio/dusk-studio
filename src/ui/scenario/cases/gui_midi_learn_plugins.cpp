@@ -28,10 +28,10 @@ namespace
 {
 // Replaces what the picker's filter holds with `text`: a press on the field, then,
 // once the field keeps the keys, select-all, Backspace and the text.
-void pushPickerFilter (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& text)
+void pushPickerFilter (GuiHost& host, std::vector<Step>& steps, const std::string& text)
 {
-    steps.push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.panelClick ("plugin-picker", "filter"), "the picker filter took no click"); } });
+    steps.push_back ({ 150, [] {}, [&host] { return host.panelClick ("plugin-picker", "filter"); },
+                       "the picker filter took no click", {}, kSettleBoundMs });
     steps.push_back ({ 0, [&host, text]
     {
         host.panelInput ("plugin-picker", commandChord ('A'));
@@ -99,8 +99,8 @@ std::optional<ScenarioResult> runBuiltinMidiLearn (GuiHost& host, ScenarioContex
     if (auto* handle = host.strip (0)) handle->refreshInsertButton();
     ctx.expect (strip.insertLastTouchedParamIndex() == -1, "fresh unit already has a touched parameter");
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 250, [&host, &ctx]
-    { ctx.expect (host.clickInsert (0, false), "insert button unavailable"); } });
+    steps->push_back ({ 250, [] {}, [&host] { return host.clickInsert (0, false); },
+                        "insert button unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&host, &ctx, control, position]
     { ctx.expect (host.builtinPointer (0, control, position, true), "native " + control + " pointer down failed"); } });
     steps->push_back ({ 150, [&host, &ctx, control, position]
@@ -116,10 +116,10 @@ std::optional<ScenarioResult> runBuiltinMidiLearn (GuiHost& host, ScenarioContex
     { ctx.expect (host.clickInsert (0, true), "insert context menu unavailable"); },
         [&host] { return host.hoverConsoleControl ("track.0.insert"); },
         "the insert did not accept pointer input after the built-in editor closed" });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("MIDI Learn last-touched parameter"), "last-touched Learn action unavailable"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("MIDI Learn (this track)..."), "track Learn action unavailable"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn last-touched parameter"); },
+                       "last-touched Learn action unavailable", {}, kSettleBoundMs });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn (this track)..."); },
+                       "track Learn action unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&engine, &session, &ctx]
     {
         const auto pending = session.midiLearnPending.load();
@@ -352,8 +352,8 @@ std::optional<ScenarioResult> runNativeMidiLearn (GuiHost& host, ScenarioContext
         drainModals (host);
     } });
 
-    steps->push_back ({ 250, [&host, &ctx]
-    { ctx.expect (host.clickInsert (kStripIndex, true), "insert context menu unavailable"); } });
+    steps->push_back ({ 250, [] {}, [&host] { return host.clickInsert (kStripIndex, true); },
+                        "insert context menu unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn last-touched parameter"); },
                        "last-touched Learn action unavailable", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, [&host] { return host.clickContextMenuItem ("MIDI Learn (this track)..."); },
@@ -463,15 +463,15 @@ const ScenarioRegistrar vst3MidiLearn { Scenario {
 // the name to open.
 void pushSoundfontPath (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::filesystem::path& file)
 {
-    steps.push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickInsert (0), "insert button did not receive a click"); } });
+    steps.push_back ({ 150, [] {}, [&host] { return host.clickInsert (0); },
+                       "insert button did not receive a click", {}, kSettleBoundMs });
    #if DUSKSTUDIO_HAS_NATIVE_UI
     steps.push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (! host.clickModalButton ("Soundfont (.sfz / .sf2 / .bank.xml)"),
                     "insert chooser retained the redundant Soundfont option");
         ctx.expect (host.clickModalButton ("SFZ Manager..."), "SFZ Manager did not open");
-    } });
+    }, [&host] { return ! host.modalStackEmpty(); }, "the insert chooser did not open", {}, kSettleBoundMs });
     steps.push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.sfzLibraryPointer (0, "local-folders", 0.5f, true), "local folder button press failed"); },
     [&host] { return host.sfzLibraryPointer (0, "local-folders", 0.5f, false); },
@@ -481,8 +481,8 @@ void pushSoundfontPath (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& 
     steps.push_back ({ 0, [] {}, [&host] { return host.clickModalButton ("Open local file..."); },
                        "local library did not offer a file browser" });
    #else
-    steps.push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Soundfont (.sfz / .sf2 / .bank.xml)"), "soundfont chooser did not open"); } });
+    steps.push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Soundfont (.sfz / .sf2 / .bank.xml)"); },
+                       "soundfont chooser did not open", {}, kSettleBoundMs });
    #endif
     steps.push_back ({ 150, [&host, &ctx, file]
     {
@@ -772,8 +772,8 @@ std::optional<ScenarioResult> runLoadFailureAlerts (GuiHost& host, ScenarioConte
         if (! dusk::fs::writeStringToFile (file, "neither a soundfont nor a bank\n"))
             return ScenarioResult::fail ("could not write the files that do not load");
         pushSoundfontPath (host, ctx, *steps, file);
-        steps->push_back ({ 200, [&host, &ctx]
-        { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the soundfont path"); } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                            "Open did not accept the soundfont path", {}, kSettleBoundMs });
         expectAlert (name, text);
         steps->push_back ({ 0, [&host] { host.closeSfzLibrary (0); } });
     }
@@ -822,12 +822,12 @@ std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContex
     });
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickInsert (0), "insert button did not receive a click"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "insert chooser did not open"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.panelClick ("plugin-picker", "browse"), "picker did not offer Browse file"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickInsert (0); },
+                        "insert button did not receive a click", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
+                        "insert chooser did not open", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [] {}, [&host] { return host.panelClick ("plugin-picker", "browse"); },
+                        "picker did not offer Browse file", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx, fixture]
     {
         ctx.expect (host.focusFileName(), "file browser filename entry was not available");
@@ -839,8 +839,8 @@ std::optional<ScenarioResult> runPluginBrowseFile (GuiHost& host, ScenarioContex
         for (const char ch : fixture->string())
             host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the fixture path"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                        "Open did not accept the fixture path", {}, kSettleBoundMs });
     steps->push_back ({ 1200, [&host, &ctx, &slot, &channel, fixture]
     {
         ctx.expect (channel.isNativeVst3Loaded(), "Browse file did not load the VST3 through the native host");
@@ -888,11 +888,11 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
     });
     if (readyStrip (host, ctx) == nullptr) return ScenarioResult::fail ("channel strip is unavailable");
     auto steps = std::make_shared<std::vector<Step>>();
-    const auto filter = [&host, &ctx, steps] (const std::string& value) { pushPickerFilter (host, ctx, *steps, value); };
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickInsert (0), "insert button did not receive a click"); } });
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "insert chooser did not open"); } });
+    const auto filter = [&host, steps] (const std::string& value) { pushPickerFilter (host, *steps, value); };
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickInsert (0); },
+                        "insert button did not receive a click", {}, kSettleBoundMs });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
+                        "insert chooser did not open", {}, kSettleBoundMs });
     steps->push_back ({ 0, [&host, &ctx]
     {
         const auto headers = host.pickerRows (true);
@@ -924,8 +924,8 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
                     "unmatched filter retained rows or empty groups");
     } });
     filter ("picker");
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.panelClick ("plugin-picker", "group"), "grouping button was missing"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.panelClick ("plugin-picker", "group"); },
+                        "grouping button was missing", {}, kSettleBoundMs });
     steps->push_back ({ 150, [&host, &ctx]
     {
         ctx.expect (host.pickerRows (true) == std::vector<std::string> { "DELAY", "EQ" },
@@ -950,8 +950,8 @@ std::optional<ScenarioResult> runPluginPicker (GuiHost& host, ScenarioContext& c
     steps->push_back ({ 300, [&host, &ctx]
     { ctx.expect (! host.modalStackEmpty() && ! host.pickerRows (true).empty(), "Escape in the filter closed the picker"); } });
     filter ("Picker Alpha");
-    steps->push_back ({ 150, [&host, &ctx]
-    { ctx.expect (host.clickPickerRow ("Picker Alpha  (CLAP)"), "plugin row did not receive a click"); } });
+    steps->push_back ({ 150, [] {}, [&host] { return host.clickPickerRow ("Picker Alpha  (CLAP)"); },
+                        "plugin row did not receive a click", {}, kSettleBoundMs });
     steps->push_back ({ 500, [&host, &ctx, &engine, &session, fixture]
     {
         ctx.expect (host.pickerRows (true).empty() && host.pickerRows (false).empty(),
@@ -1257,7 +1257,7 @@ std::optional<ScenarioResult> runPickOpensNativeEditor (GuiHost& host, ScenarioC
     { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "the insert chooser has no Plugin button"); },
                        chooserUp (host), "clicking the empty insert opened no chooser" });
     steps->push_back ({ 0, [] {}, [&host] { return ! host.pickerRows (true).empty(); }, "the chooser opened no picker" });
-    pushPickerFilter (host, ctx, *steps, "Window Pick");
+    pushPickerFilter (host, *steps, "Window Pick");
     steps->push_back ({ 0, [&host, &ctx]
     { ctx.expect (host.clickPickerRow (kRow), "the picker row for the CLAP fixture took no click"); },
                        [&host]
@@ -1382,10 +1382,10 @@ std::optional<ScenarioResult> runPluginKindMismatch (GuiHost& host, ScenarioCont
             if (auto* strip = host.strip (0)) strip->refreshInsertButton();
             ctx.expect (host.clickInsert (0), "insert button did not receive a click");
         } });
-        steps->push_back ({ 150, [&host, &ctx]
-        { ctx.expect (host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"), "insert chooser did not open"); } });
-        steps->push_back ({ 150, [&host, &ctx]
-        { ctx.expect (host.panelClick ("plugin-picker", "browse"), "picker did not offer Browse file"); } });
+        steps->push_back ({ 150, [] {}, [&host] { return host.clickModalButton ("Plugin (VST3 / CLAP / LV2 / AU)"); },
+                            "insert chooser did not open", {}, kSettleBoundMs });
+        steps->push_back ({ 150, [] {}, [&host] { return host.panelClick ("plugin-picker", "browse"); },
+                            "picker did not offer Browse file", {}, kSettleBoundMs });
         steps->push_back ({ 150, [&host, &ctx, leg]
         {
             ctx.expect (host.focusFileName(), "file browser filename entry was not available");
@@ -1397,8 +1397,8 @@ std::optional<ScenarioResult> runPluginKindMismatch (GuiHost& host, ScenarioCont
             for (const char ch : leg.file.string())
                 host.pressPeerKey (ch == ' ' ? "Space" : std::string (1, ch), ch);
         } });
-        steps->push_back ({ 200, [&host, &ctx]
-        { ctx.expect (host.clickModalButton ("Open"), "Open did not accept the fixture path"); } });
+        steps->push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Open"); },
+                            "Open did not accept the fixture path", {}, kSettleBoundMs });
         steps->push_back ({ 200, [&host, &ctx, &slot, leg]
         {
             ctx.expect (host.modalText() ==

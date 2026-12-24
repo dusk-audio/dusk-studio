@@ -176,20 +176,23 @@ void pushStaysStill (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& ste
     what + " never provided a full idle observation window", {}, kDrawBoundMs + kHoldMs });
 }
 
-enum class Cause { model, input };
+// `brief` is a model change that can be over before the panel next looks, when
+// something stalls the message thread. It is made again until the panel has drawn.
+enum class Cause { model, brief, input };
 
 struct Woken
 {
     std::uint64_t base = 0, seen = 0;
     Clock::time_point at {}, lastFrame {}, lastPoll {};
+    bool polledLate = false;
 };
 
 // Panels at rest draw again once `change` has run, and the first frame after the
 // rest moves Dear ImGui's clock by a frame, not by the rest. After input they keep
 // drawing for long enough that a hover delay can run out. That watch times a frame
-// by the poll that finds it, so a poll more than kPollGapMs after the last one,
-// before the watch has seen enough, makes the input again and watches from there:
-// an input `change` must be one that can be made twice.
+// by the poll that finds it, or by the poll before when that one came more than
+// kPollGapMs later. A watch with such a gap that has not seen enough makes the input
+// again and watches from there: an input `change` must be one that can be made twice.
 void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                   const Panels& panels, const std::string& what, std::function<bool()> change,
                   Cause cause = Cause::model)
@@ -203,6 +206,7 @@ void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
         for (const auto& tag : panels)
             host.panelClockAfterRest (tag);
         woken->at = woken->lastFrame = woken->lastPoll = Clock::now();
+        woken->polledLate = false;
         ctx.expect (change(), what + " could not be made");
     } });
     steps.push_back ({ 0, [&host, &ctx, panels, what]
@@ -217,10 +221,16 @@ void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                                                        + std::to_string (*clock) + " s");
         }
         ctx.expect (drawn, what + " drew no frame after a rest");
-    }, [&host, panels, woken]
+    }, [&host, panels, woken, change, cause]
     {
         const auto frames = framesOf (host, panels);
-        return frames && *frames > woken->base;
+        if (frames && *frames > woken->base) return true;
+        if (cause == Cause::brief && Clock::now() - woken->at >= std::chrono::milliseconds (kQuietMs))
+        {
+            woken->at = Clock::now();
+            change();
+        }
+        return false;
     }, what + " drew no frame", {}, kDrawBoundMs });
     if (cause != Cause::input) return;
     steps.push_back ({ 0, [&ctx, woken, what]
@@ -232,22 +242,22 @@ void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
     {
         const auto now = Clock::now();
         const auto frames = framesOf (host, panels);
-        const bool stalled = now - woken->lastPoll > std::chrono::milliseconds (kPollGapMs);
-        woken->lastPoll = now;
-        if (stalled && woken->lastFrame - woken->at < std::chrono::milliseconds (kDrawsOnForMs))
-        {
-            ctx.note (what + ": a poll came late, so the input was made again");
-            woken->seen = frames.value_or (woken->seen);
-            woken->at = woken->lastFrame = now;
-            ctx.expect (change(), what + " could not be made again");
-            return false;
-        }
+        const auto polledBefore = std::exchange (woken->lastPoll, now);
+        const bool late = now - polledBefore > std::chrono::milliseconds (kPollGapMs);
+        woken->polledLate = woken->polledLate || late;
         if (frames && *frames != woken->seen)
         {
             woken->seen = *frames;
-            woken->lastFrame = now;
+            woken->lastFrame = late ? polledBefore : now;
         }
-        return now - woken->at >= std::chrono::milliseconds (kDrawsOnForMs + 1000);
+        if (now - woken->at < std::chrono::milliseconds (kDrawsOnForMs + 1000)) return false;
+        if (! woken->polledLate || woken->lastFrame - woken->at >= std::chrono::milliseconds (kDrawsOnForMs))
+            return true;
+        ctx.note (what + ": a poll came late, so the input was made again");
+        woken->at = woken->lastFrame = now;
+        woken->polledLate = false;
+        ctx.expect (change(), what + " could not be made again");
+        return false;
     }, what + " was not watched to its end", {}, kDrawBoundMs });
 }
 
@@ -629,8 +639,8 @@ std::optional<ScenarioResult> runStartupOnDemand (GuiHost& host, ScenarioContext
     pushStaysStill (host, ctx, *steps, startup, "the recent sessions list");
     pushDrawsOn (host, ctx, *steps, startup, "moving the pointer over the startup dialog",
                  [&host] { return host.panelInput ("startup", "hover"); }, Cause::input);
-    steps->push_back ({ 0, [&host, &ctx]
-    { ctx.expect (host.clickStartupControl ("row:1"), "the second recent session did not take a click"); } });
+    steps->push_back ({ 0, [] {}, [&host] { return host.clickStartupControl ("row:1"); },
+                        "the second recent session did not take a click", {}, kSettleBoundMs });
     steps->push_back ({ 0, [] {}, [&host] { return host.startupSelectedRow() == 1; },
                         "the second recent session was not selected" });
     const auto beforeUpdate = std::make_shared<std::uint64_t> (0);
@@ -862,6 +872,7 @@ std::optional<ScenarioResult> runAudioEditorOnDemand (GuiHost& host, ScenarioCon
                   size = host.mainWindowSize()]
     {
         host.panelFramesOnDemand (false, true);
+        host.pausePanelFrames ("console", false);
         if (size.size() >= 2) host.resizeMainWindow (size[0], size[1]);
         transport.setState (Transport::State::Stopped);
         transport.setPlayhead (playhead);
@@ -922,18 +933,21 @@ std::optional<ScenarioResult> runAudioEditorOnDemand (GuiHost& host, ScenarioCon
     pushDrawsOn (host, ctx, *steps, editor, "the transport rolling", [&host, &transport, rolled]
     {
         transport.setPlayhead (0);
+        // The console's clock and meters would take most of a software renderer's time.
+        host.pausePanelFrames ("console", true);
         *rolled = host.panelFrames ("audio-editor").value_or (0);
         transport.setState (Transport::State::Playing);
         return true;
     });
-    steps->push_back ({ 1000, [&host, &ctx, &transport, rolled]
+    // Ten frames in two seconds are more than the safety frame's four a second, and
+    // still what a software renderer can draw.
+    steps->push_back ({ 0, [&host, &ctx, &transport]
     {
-        const auto drawn = host.panelFrames ("audio-editor").value_or (0) - *rolled;
         transport.setState (Transport::State::Stopped);
+        host.pausePanelFrames ("console", false);
         ctx.expect (transport.getPlayhead() > 0, "the transport did not roll");
-        ctx.expect (drawn >= 10, "the rolling playhead, moving hundreds of pixels a second, drew only "
-                                     + std::to_string (drawn) + " frames in a second");
-    } });
+    }, [&host, rolled] { return host.panelFrames ("audio-editor").value_or (0) >= *rolled + 10; },
+       "the rolling playhead, moving hundreds of pixels a second, did not draw ten frames in two seconds", {}, 2000 });
     pushEditorPlayheadShown (host, ctx, *steps, "after the transport stopped");
 
     // Zoomed all the way out the playhead crosses less than a pixel in kRollMs, so the
@@ -1054,7 +1068,7 @@ std::optional<ScenarioResult> runAudioSettingsOnDemand (GuiHost& host, ScenarioC
         "the SFZ library never finished its work", {}, kDrawBoundMs });
     pushStaysStill (host, ctx, *steps, settings, "the idle SFZ Library page");
     pushDrawsOn (host, ctx, *steps, settings, "the SFZ library reading its installed packs",
-                 [&library] { return library.requestInstalled(); });
+                 [&library] { return library.requestInstalled(); }, Cause::brief);
     steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
         "the SFZ library never finished reading its installed packs", {}, kDrawBoundMs });
     pushStaysStill (host, ctx, *steps, settings, "the settings panel after the changes");
@@ -1094,7 +1108,7 @@ std::optional<ScenarioResult> runSfzLibraryOnDemand (GuiHost& host, ScenarioCont
                  [&host] { return host.sfzLibraryPointer (kStripIndex, "installed-tab", 0.5f, false); },
                  Cause::input);
     pushDrawsOn (host, ctx, *steps, manager, "the SFZ library reading its installed packs",
-                 [&library] { return library.requestInstalled(); });
+                 [&library] { return library.requestInstalled(); }, Cause::brief);
     steps->push_back ({ 0, [] {}, [&library] { return ! library.snapshot().busy; },
         "the SFZ library never finished reading its installed packs", {}, kDrawBoundMs });
     pushStaysStill (host, ctx, *steps, manager, "the SFZ Manager after the changes");

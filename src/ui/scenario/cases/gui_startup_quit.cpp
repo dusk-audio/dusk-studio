@@ -469,8 +469,8 @@ std::optional<ScenarioResult> runPromptSaveKeepsBoundTake (GuiHost& host, Scenar
     } });
     steps->push_back ({ 400, [promptUp] { promptUp ("Save changes before quitting?", "Quit"); } });
     recordsUnder ("the quit prompt");
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Save"), "the quit prompt did not offer Save"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Save"); },
+                        "the quit prompt did not offer Save", {}, kSettleBoundMs });
     steps->push_back ({ 700, [&host, &ctx, &session, &transport, promptUp]
     {
         if (! promptUp ("Save session as...", "Save in the quit prompt")) return;
@@ -488,8 +488,8 @@ std::optional<ScenarioResult> runPromptSaveKeepsBoundTake (GuiHost& host, Scenar
     steps->push_back ({ 400, [promptUp]
     { promptUp ("Save changes before opening another session?", "The session switch"); } });
     recordsUnder ("the session-switch prompt");
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickModalButton ("Save"), "the session-switch prompt did not offer Save"); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickModalButton ("Save"); },
+                        "the session-switch prompt did not offer Save", {}, kSettleBoundMs });
     steps->push_back ({ 700, [promptUp, saveAs, kept]
     {
         if (promptUp ("Save session as...", "Save in the session-switch prompt"))
@@ -507,8 +507,8 @@ std::optional<ScenarioResult> runPromptSaveKeepsBoundTake (GuiHost& host, Scenar
         session.setTrackArmed (0, true);
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Save as..."), "the File menu has no Save as..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Save as..."); },
+                        "the File menu has no Save as...", {}, kSettleBoundMs });
     steps->push_back ({ 700, [promptUp] { promptUp ("Save session as...", "File > Save as..."); } });
     recordsUnder ("the Save As browser");
     steps->push_back ({ 200, [saveAs, keptAgain] { saveAs ("Save As", keptAgain); } });
@@ -628,6 +628,8 @@ std::optional<ScenarioResult> runStartupClicks (GuiHost& host, ScenarioContext& 
     };
     const auto click = [&host, &ctx] (const std::string& control)
     { ctx.expect (host.clickStartupControl (control), "the startup dialog did not show " + control); };
+    const auto doubleClick = [&host, &ctx] (const std::string& control)
+    { ctx.expect (host.doubleClickStartupControl (control), "the startup dialog did not show " + control); };
     const auto chosen = [&host, &ctx] (const std::string& expected, const std::string& what)
     {
         ctx.expect (host.startupChoice() == expected, what + " chose '" + host.startupChoice() + "'");
@@ -653,8 +655,7 @@ std::optional<ScenarioResult> runStartupClicks (GuiHost& host, ScenarioContext& 
         chosen (recentChoice (1), "Open after selecting the second row");
         reopen (false);
     } });
-    steps->push_back ({ 400, [click] { click ("row:2"); } });
-    steps->push_back ({ 100, [click] { click ("row:2"); } });
+    steps->push_back ({ 400, [doubleClick] { doubleClick ("row:2"); } });
     steps->push_back ({ 300, [reopen, chosen, recentChoice]
     {
         chosen (recentChoice (2), "double-clicking the third row");
@@ -700,8 +701,7 @@ std::optional<ScenarioResult> runStartupClicks (GuiHost& host, ScenarioContext& 
         chosen ("quit", "Quit");
         reopen (true);
     } });
-    steps->push_back ({ 400, [click] { click ("row:1"); } });
-    steps->push_back ({ 100, [click] { click ("row:1"); } });
+    steps->push_back ({ 400, [doubleClick] { doubleClick ("row:1"); } });
     steps->push_back ({ 1000, [&ctx, &session, chosen, recentChoice, recents]
     {
         chosen (recentChoice (1), "double-clicking the second row to open it");
@@ -716,7 +716,7 @@ std::optional<ScenarioResult> runStartupClicks (GuiHost& host, ScenarioContext& 
 
 const ScenarioRegistrar startupClicks { Scenario {
     "gui.startup_recent_clicks", { "gui", "startup" }, Needs::Engine | Needs::Gui,
-    {}, {}, 20000,
+    {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runStartupClicks (host, ctx); }
 } };
 
@@ -756,6 +756,8 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
 
     const auto click = [&host, &ctx] (const std::string& control)
     { ctx.expect (host.clickStartupControl (control), "the startup dialog did not show " + control); };
+    const auto doubleClick = [&host, &ctx] (const std::string& control)
+    { ctx.expect (host.doubleClickStartupControl (control), "the startup dialog did not show " + control); };
     const auto shown = [&host, &ctx] (const std::string& title, const std::string& what)
     {
         ctx.expect (! host.startupDialogOpen(), what + " left the startup dialog up");
@@ -928,19 +930,16 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
         host.closeStartupDialog();
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("New session..."), "the File menu has no New session..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("New session..."); },
+                        "the File menu has no New session...", {}, kSettleBoundMs });
     steps->push_back ({ 600, [cancel] { cancel ("Name your new session", "File > New"); } });
     steps->push_back ({ 700, [stays, reopen]
     {
         stays ("Cancel in the browser after File > New");
         reopen();
     } });
-    const auto openRow = [&steps, click] (const std::string& row)
-    {
-        steps->push_back ({ 400, [click, row] { click (row); } });
-        steps->push_back ({ 100, [click, row] { click (row); } });
-    };
+    const auto openRow = [&steps, doubleClick] (const std::string& row)
+    { steps->push_back ({ 400, [doubleClick, row] { doubleClick (row); } }); };
     openRow ("row:0");
     steps->push_back ({ 700, [&host, &ctx, cancel, noSession]
     {
@@ -1008,8 +1007,8 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
         host.closeStartupDialog();
         ctx.expect (host.clickFileMenu(), "the File menu is unavailable");
     } });
-    steps->push_back ({ 200, [&host, &ctx]
-    { ctx.expect (host.clickContextMenuItem ("Open..."), "the File menu has no Open..."); } });
+    steps->push_back ({ 200, [] {}, [&host] { return host.clickContextMenuItem ("Open..."); },
+                        "the File menu has no Open...", {}, kSettleBoundMs });
     steps->push_back ({ 600, [cancel]
     { cancel ("Save changes before opening another session?", "File > Open over unsaved changes"); } });
     steps->push_back ({ 700, [stays] { stays ("Cancel in the unsaved-changes prompt after File > Open"); } });
@@ -1020,7 +1019,7 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
 
 const ScenarioRegistrar startupCancel { Scenario {
     "gui.startup_cancel_returns", { "gui", "startup" }, Needs::Engine | Needs::Gui,
-    {}, {}, 45000,
+    {}, {}, 75000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runStartupCancel (host, ctx); }
 } };
 
@@ -1140,8 +1139,8 @@ std::optional<ScenarioResult> runStartupSaveReplaced (GuiHost& host, ScenarioCon
     host.closeStartupDialog();
     ctx.expect (host.openStartupDialog ({}, true), "the startup dialog did not open");
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 400, [&host, &ctx]
-    { ctx.expect (host.clickStartupControl ("tab-open"), "the startup dialog did not show its Open tab"); } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.clickStartupControl ("tab-open"); },
+                        "the startup dialog did not show its Open tab", {}, kSettleBoundMs });
     steps->push_back ({ 600, [&host, &ctx]
     {
         ctx.expect (host.modalText().rfind ("Save changes before opening another session?", 0) == 0,
@@ -1247,13 +1246,11 @@ std::optional<ScenarioResult> runStartupNewCreates (GuiHost& host, ScenarioConte
     host.closeStartupDialog();
     if (! host.openStartupDialog ({}, true)) return ScenarioResult::fail ("the startup dialog did not open");
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 400, [&host, &ctx]
-    { ctx.expect (host.clickStartupControl ("tab-new"), "the startup dialog did not show its NEW tab"); } });
-    steps->push_back ({ 300, [&host, &ctx, templateIndex]
-    {
-        ctx.expect (host.clickStartupControl ("template:" + templateIndex),
-                    "NEW did not list Singer-Songwriter as template " + templateIndex);
-    } });
+    steps->push_back ({ 400, [] {}, [&host] { return host.clickStartupControl ("tab-new"); },
+                        "the startup dialog did not show its NEW tab", {}, kSettleBoundMs });
+    steps->push_back ({ 300, [] {},
+                        [&host, templateIndex] { return host.clickStartupControl ("template:" + templateIndex); },
+                        "NEW did not list Singer-Songwriter as template " + templateIndex, {}, kSettleBoundMs });
     steps->push_back ({ 700, [&host, &ctx, created]
     {
         if (! ctx.expect (host.modalText().rfind ("Name your new session", 0) == 0,

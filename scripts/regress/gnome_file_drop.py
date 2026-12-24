@@ -14,6 +14,7 @@ there, a MIDI file dropped on track 3 makes it a MIDI track with the notes, and 
 WAVs dropped at once each land on a track.
 """
 
+import ctypes
 import json
 import os
 import subprocess
@@ -207,6 +208,32 @@ def read_lines(path):
         return []
 
 
+def x11_rect(window):
+    """A window's client rectangle in root coordinates, None when it is gone. Not from
+    xdotool: the one in Ubuntu counts the offset inside the window frame twice."""
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    # Xlib ends the process on an error, such as a window that has closed, unless it is handled.
+    handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda _display, _error: 0)
+    x11.XSetErrorHandler(handler)
+    opened = x11.XOpenDisplay(None)
+    if not opened:
+        raise Failure("cannot open the X display")
+    display = ctypes.c_void_p(opened)
+    root, child, target = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_ulong(int(window))
+    x, y = ctypes.c_int(), ctypes.c_int()
+    width, height, border, depth = (ctypes.c_uint() for _ in range(4))
+    try:
+        if not x11.XGetGeometry(display, target, *map(ctypes.byref, (root, x, y, width, height, border, depth))):
+            return None
+        if not x11.XTranslateCoordinates(display, target, root, 0, 0, *map(ctypes.byref, (x, y, child))):
+            return None
+    finally:
+        x11.XCloseDisplay(display)
+        x11.XSetErrorHandler(None)
+    return x.value, y.value, width.value, height.value
+
+
 class App:
     def __init__(self, binary, work, session_file):
         self.work = work
@@ -240,11 +267,8 @@ class App:
         """The visible top-level window and its client rectangle in root coordinates."""
         best = None
         for w in self.windows:
-            geometry = dict(line.split("=", 1) for line in
-                            self.xdotool("getwindowgeometry", "--shell", w).split() if "=" in line)
-            try:
-                rect = tuple(int(geometry[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
-            except (KeyError, ValueError):
+            rect = x11_rect(w)
+            if rect is None:
                 continue
             if best is None or rect[2] * rect[3] > best[1][2] * best[1][3]:
                 best = (w, rect)

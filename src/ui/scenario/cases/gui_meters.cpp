@@ -553,10 +553,11 @@ std::optional<ScenarioResult> runHiddenViewRefreshRests (GuiHost& host, Scenario
         host.setTimelineShown (expanded);
         transport.setPlayhead (playhead);
     });
-    const auto expectRefresh = [&host, &ctx] (const char* view, bool running, const std::string& when)
+    // A stage or a timeline change reaches the views on their own timers.
+    const auto refreshes = [&host] (bool tape, bool miniTimeline, bool mastering)
     {
-        ctx.expect (host.viewRefreshRunning (view) == running,
-                    std::string ("the ") + view + " refresh " + (running ? "does not run " : "still runs ") + when);
+        return host.viewRefreshRunning ("tape") == tape && host.viewRefreshRunning ("mini-timeline") == miniTimeline
+            && host.viewRefreshRunning ("mastering") == mastering && host.viewRefreshRunning ("waveform") == mastering;
     };
     auto clock = std::make_shared<std::string>();
     auto paints = std::make_shared<int> (0);
@@ -567,37 +568,29 @@ std::optional<ScenarioResult> runHiddenViewRefreshRests (GuiHost& host, Scenario
         host.setTimelineShown (true);
         transport.setPlayhead (0);
     } });
-    steps->push_back ({ kHiddenMs, [&host, expectRefresh]
+    steps->push_back ({ kHiddenMs, [&host] { host.setTimelineShown (false); },
+        [refreshes] { return refreshes (true, false, false); },
+        "with the timeline shown, the tape's refresh is not the only one to run", {}, kSettleBoundMs });
+    steps->push_back ({ kHiddenMs, [&host, paints]
     {
-        expectRefresh ("tape", true, "while the timeline shows");
-        expectRefresh ("mini-timeline", false, "while the timeline shows in its place");
-        expectRefresh ("mastering", false, "while another stage shows");
-        expectRefresh ("waveform", false, "while another stage shows");
-        host.setTimelineShown (false);
-    } });
-    steps->push_back ({ kHiddenMs, [&host, expectRefresh, paints]
-    {
-        expectRefresh ("tape", false, "while the timeline is collapsed");
-        expectRefresh ("mini-timeline", true, "while it stands in for the collapsed timeline");
         *paints = host.tapePaints();
         host.setTimelineShown (true);
-    } });
-    steps->push_back ({ kHiddenMs, [&host, &ctx, expectRefresh, paints, clock]
+    }, [refreshes] { return refreshes (false, true, false); },
+        "with the timeline collapsed, the mini timeline's refresh is not the only one to run", {}, kSettleBoundMs });
+    steps->push_back ({ kHiddenMs, [&host, clock]
     {
-        expectRefresh ("tape", true, "once the timeline shows again");
-        expectRefresh ("mini-timeline", false, "once the timeline shows again");
-        ctx.expect (host.tapePaints() > *paints, "the tape strip drew nothing when the timeline showed again");
         *clock = host.clockText();
         host.switchToStage (GuiHost::Stage::Aux);
-    } });
+    }, [&host, refreshes, paints] { return refreshes (true, false, false) && host.tapePaints() > *paints; },
+        "the tape strip did not draw and alone take the refresh back when the timeline showed again", {}, kSettleBoundMs });
     steps->push_back ({ kHiddenMs, [&engine, &transport]
     {
         transport.setPlayhead (static_cast<std::int64_t> (90.0 * engine.getTimelineSampleRate()));
-    } });
-    steps->push_back ({ kHiddenMs, [&host, &ctx, expectRefresh, clock]
+    }, [refreshes] { return refreshes (false, false, false); },
+        "a hidden view's refresh still runs on the AUX stage", {}, kSettleBoundMs });
+    steps->push_back ({ kHiddenMs, [&host, &ctx, refreshes, clock]
     {
-        expectRefresh ("tape", false, "while the AUX stage shows");
-        expectRefresh ("mini-timeline", false, "while the AUX stage shows");
+        ctx.expect (refreshes (false, false, false), "a hidden view's refresh started again on the AUX stage");
         ctx.expect (host.clockText() == *clock,
                     "the hidden transport bar's clock went from \"" + *clock + "\" to \"" + host.clockText() + "\"");
         host.switchToStage (GuiHost::Stage::Recording);
@@ -609,18 +602,11 @@ std::optional<ScenarioResult> runHiddenViewRefreshRests (GuiHost& host, Scenario
                     "while it was hidden");
         host.switchToStage (GuiHost::Stage::Mastering);
     } });
-    steps->push_back ({ kHiddenMs, [&host, expectRefresh]
-    {
-        expectRefresh ("mastering", true, "while the MASTERING stage shows");
-        expectRefresh ("waveform", true, "while the MASTERING stage shows");
-        host.switchToStage (GuiHost::Stage::Recording);
-    }, [&host] { return ! host.viewRefreshRunning ("tape"); },
-        "the tape refresh still runs while the MASTERING stage shows", {}, kSettleBoundMs });
-    steps->push_back ({ kHiddenMs, [expectRefresh]
-    {
-        expectRefresh ("mastering", false, "after the MASTERING stage was left");
-        expectRefresh ("waveform", false, "after the MASTERING stage was left");
-    } });
+    steps->push_back ({ kHiddenMs, [&host] { host.switchToStage (GuiHost::Stage::Recording); },
+        [refreshes] { return refreshes (false, false, true); },
+        "on the MASTERING stage, its own refreshes are not the only ones to run", {}, kSettleBoundMs });
+    steps->push_back ({ kHiddenMs, [] {}, [refreshes] { return refreshes (true, false, false); },
+        "after the MASTERING stage was left, the tape's refresh is not the only one to run", {}, kSettleBoundMs });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

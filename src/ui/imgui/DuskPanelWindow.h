@@ -369,7 +369,8 @@ public:
     {
         scenarioShift = 1,
         scenarioCommand = 2,
-        scenarioRightButton = 4
+        scenarioRightButton = 4,
+        scenarioAlt = 8
     };
 
     // Whether pointer input sent now reaches the item under it: Dear ImGui's
@@ -377,6 +378,9 @@ public:
     // mouse's hover off every item for that frame, so a click it takes is lost.
     bool takesPointerForScenario() const noexcept;
     bool clickControlForScenario (const std::string& control);
+    // The same for a panel that may not have drawn yet. The caller knows it holds
+    // the control: a click still waiting is reported as made.
+    bool clickControlOnceDrawnForScenario (const std::string& control);
     // Where the view's last frame put the control, in the window's pixels; empty
     // where the view reports none.
     std::optional<ImVec2> controlAtForScenario (const std::string& control, float position = 0.5f) const;
@@ -438,12 +442,15 @@ public:
     static void holdInputForScenario (int count) noexcept;
     // Whether every open panel has drawn the input its ...ForScenario calls queued.
     static bool inputSeenForScenario() noexcept;
+    // Whether every panel on screen shows what it should, or has begun and finished a
+    // frame since `since`; one with a moving meter is never up to date for long.
+    static bool drawnSinceForScenario (std::chrono::steady_clock::time_point since) noexcept;
     // Whether any panel is inside its own frame now.
     static bool drawingForScenario() noexcept;
-    // Scenario runs and screenshot captures draw every panel continuously, because
-    // they count and wait for frames. On, the panels draw on demand as they do
-    // outside a run; `floor` off also drops the periodic safety frame, so an idle
-    // panel's count holds exactly.
+    // Scenario runs and screenshot captures draw every panel that nothing dims
+    // continuously, because they count and wait for frames. On, those draw on demand
+    // too, as they do outside a run; `floor` off also drops the periodic safety
+    // frame, so an idle panel's count holds exactly.
     static void framesOnDemandForScenario (bool onDemand, bool floor) noexcept;
     // How far the last frame drawn after a rest moved Dear ImGui's clock, in
     // seconds; cleared by the call, and empty when no such frame was drawn since.

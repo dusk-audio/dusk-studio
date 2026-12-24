@@ -3,7 +3,7 @@ description: >
   Hardened apt-get update + install: timeout(1) around every apt
   invocation (Acquire timeouts alone cannot stop a byte-dribbling mirror,
   which is how a "retried" install still sat stuck for 70+ minutes),
-  three attempts, and an automatic mirror switch after the first failure.
+  three attempts, and an automatic mirror switch after each failure.
   x86 runners flip azure.archive.ubuntu.com <-> archive.ubuntu.com; arm64
   runners are normalized onto mirrors.mit.edu with ports.ubuntu.com as
   the fallback, with IPv4 forced. Logic lives in apt_install.sh next to

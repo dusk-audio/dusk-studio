@@ -24,7 +24,8 @@ def drive(binary, work):
     cache = Path(binary).resolve().parents[2] / "CMakeCache.txt"
     if not os.environ.get("DISPLAY"):
         cases.append("gui.mastering_dropdowns_keep_modules")
-    if os.environ.get("DISPLAY") and "DUSKSTUDIO_NATIVE_LV2:BOOL=ON" in cache.read_text():
+    # An app without its build tree comes from GitHub, built with every option on.
+    if os.environ.get("DISPLAY") and (not cache.exists() or "DUSKSTUDIO_NATIVE_LV2:BOOL=ON" in cache.read_text()):
         cases.append("gui.lv2_editor_reflects_state")
     config, music = work / "config", work / "music"
     config.mkdir()
