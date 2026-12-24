@@ -758,6 +758,8 @@ struct DuskPanelWindow::Impl final : private dusk::Timer
             return ! stamp || stamp == drawnStamp;
         }
 
+        std::chrono::steady_clock::time_point frameBegunForScenario() const noexcept { return drawnAt - drawTook; }
+
         // `what` names the event, for a scenario that finds a panel drawing when
         // nothing should have reached it.
         void noteActivity (const char* what)
@@ -2198,6 +2200,16 @@ void DuskPanelWindow::holdInputForScenario (int count) noexcept
 bool DuskPanelWindow::inputSeenForScenario() noexcept
 {
     return panelsWithUnseenScenarioInput == 0 && scenarioInputHeldBack == 0;
+}
+bool DuskPanelWindow::drawnSinceForScenario (std::chrono::steady_clock::time_point since) noexcept
+{
+    const auto& windows = liveWindows();
+    return std::all_of (windows.begin(), windows.end(), [since] (const auto* window)
+    {
+        const auto* widget = window->impl->panelWidget;
+        return ! window->isOpen() || ! window->isShown() || window->impl->framesPausedForScenario
+            || widget == nullptr || widget->frameBegunForScenario() >= since || widget->drawnCurrentForScenario();
+    });
 }
 bool DuskPanelWindow::drawingForScenario() noexcept
 {

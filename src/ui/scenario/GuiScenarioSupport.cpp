@@ -31,6 +31,32 @@ namespace duskstudio::scenario::gui
 {
 float notch (float n) { return n * wheel::profile().lineNotchDelta; }
 
+namespace
+{
+// A software renderer can spend a step's whole wait on one frame of another panel.
+void afterWait (ScenarioContext& ctx, int delayMs, std::function<void()> next)
+{
+    using Clock = std::chrono::steady_clock;
+    if (delayMs <= 0)
+    {
+        ctx.later (0, std::move (next));
+        return;
+    }
+    const auto since = Clock::now();
+    const auto deadline = since + std::chrono::milliseconds (delayMs + kFrameBoundMs);
+    auto poll = std::make_shared<std::function<void()>>();
+    std::weak_ptr<std::function<void()>> weakPoll = poll;
+    *poll = [&ctx, since, deadline, weakPoll, next = std::move (next)]
+    {
+        if (panelsDrawnSince (since) || Clock::now() >= deadline)
+            next();
+        else if (auto again = weakPoll.lock())
+            ctx.later (kUntilPollMs, [again] { (*again)(); });
+    };
+    ctx.later (delayMs, [poll] { (*poll)(); });
+}
+} // namespace
+
 void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
                std::function<void()> onDone)
 {
@@ -65,7 +91,7 @@ void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
                 if (panelInputSeen())
                 {
                     if (runner != nullptr)
-                        ctx.later (delay, [runner, next] { (*runner) (next); });
+                        afterWait (ctx, delay, [runner, next] { (*runner) (next); });
                     return;
                 }
                 if (Clock::now() >= deadline)

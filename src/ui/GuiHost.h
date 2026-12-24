@@ -4,6 +4,7 @@
 #include "console/ConsoleEditors.h"
 #include "../dsp/PhaseAnalyzer.h"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <array>
@@ -1069,4 +1070,7 @@ public:
 // queued on it. A panel takes that input a frame at a time, so a case that reads
 // the result straight after sending it is reading a race with the renderer.
 bool panelInputSeen();
+// Whether every native panel shows what it should or has drawn since `since`. Controls
+// are found where the last frame put them.
+bool panelsDrawnSince (std::chrono::steady_clock::time_point since);
 } // namespace duskstudio::scenario

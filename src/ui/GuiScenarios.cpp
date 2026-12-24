@@ -5240,6 +5240,16 @@ bool scenario::panelInputSeen()
    #endif
 }
 
+bool scenario::panelsDrawnSince (std::chrono::steady_clock::time_point since)
+{
+   #if DUSKSTUDIO_HAS_NATIVE_UI
+    return imgui::DuskPanelWindow::drawnSinceForScenario (since);
+   #else
+    (void) since;
+    return true;
+   #endif
+}
+
 void MainComponent::runGuiScenarios (std::string spec)
 {
     auto& run = guiRun;

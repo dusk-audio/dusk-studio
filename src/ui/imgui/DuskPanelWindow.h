@@ -442,6 +442,9 @@ public:
     static void holdInputForScenario (int count) noexcept;
     // Whether every open panel has drawn the input its ...ForScenario calls queued.
     static bool inputSeenForScenario() noexcept;
+    // Whether every panel on screen shows what it should, or has begun and finished a
+    // frame since `since`; one with a moving meter is never up to date for long.
+    static bool drawnSinceForScenario (std::chrono::steady_clock::time_point since) noexcept;
     // Whether any panel is inside its own frame now.
     static bool drawingForScenario() noexcept;
     // Scenario runs and screenshot captures draw every panel that nothing dims
