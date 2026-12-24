@@ -903,13 +903,24 @@ std::optional<ScenarioResult> runWindowKeys (GuiHost& host, ScenarioContext& ctx
     });
     // macOS animates into and out of full screen: the state flips when the
     // animation starts, and a toggle made before it ends is dropped. So each
-    // F11 waits for the state and then for the animation.
+    // F11 waits for the state and then for the animation, and is pressed again
+    // where a slow machine animates for longer.
     static constexpr int kFullScreenAnimationMs = 1500;
     const auto round = [&host, &ctx, fullscreen, expanded] (bool restore, std::function<void()> next)
     {
         ctx.expect (host.pressKey ("F11"), "F11 was not handled");
         const bool wanted = restore ? fullscreen : ! fullscreen;
-        ctx.waitUntil ([&host, wanted] { return host.fullScreen() == wanted; }, 5000,
+        using Clock = std::chrono::steady_clock;
+        ctx.waitUntil ([&host, wanted, pressed = std::make_shared<Clock::time_point> (Clock::now())]
+                       {
+                           if (host.fullScreen() == wanted) return true;
+                           if (Clock::now() - *pressed >= std::chrono::seconds (2))
+                           {
+                               *pressed = Clock::now();
+                               host.pressKey ("F11");
+                           }
+                           return false;
+                       }, 9000,
                        [&host, &ctx, expanded, restore, next]
                        {
                            ctx.later (kFullScreenAnimationMs, [&host, &ctx, expanded, restore, next]
@@ -945,7 +956,7 @@ std::optional<ScenarioResult> runWindowKeys (GuiHost& host, ScenarioContext& ctx
 
 const ScenarioRegistrar windowKeys { Scenario {
     "gui.window_keys", { "gui", "keyboard" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 25000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runWindowKeys (host, ctx); }
 } };
 

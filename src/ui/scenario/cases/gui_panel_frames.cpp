@@ -182,14 +182,15 @@ struct Woken
 {
     std::uint64_t base = 0, seen = 0;
     Clock::time_point at {}, lastFrame {}, lastPoll {};
+    bool polledLate = false;
 };
 
 // Panels at rest draw again once `change` has run, and the first frame after the
 // rest moves Dear ImGui's clock by a frame, not by the rest. After input they keep
 // drawing for long enough that a hover delay can run out. That watch times a frame
-// by the poll that finds it, so a poll more than kPollGapMs after the last one,
-// before the watch has seen enough, makes the input again and watches from there:
-// an input `change` must be one that can be made twice.
+// by the poll that finds it, or by the poll before when that one came more than
+// kPollGapMs later. A watch with such a gap that has not seen enough makes the input
+// again and watches from there: an input `change` must be one that can be made twice.
 void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
                   const Panels& panels, const std::string& what, std::function<bool()> change,
                   Cause cause = Cause::model)
@@ -203,6 +204,7 @@ void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
         for (const auto& tag : panels)
             host.panelClockAfterRest (tag);
         woken->at = woken->lastFrame = woken->lastPoll = Clock::now();
+        woken->polledLate = false;
         ctx.expect (change(), what + " could not be made");
     } });
     steps.push_back ({ 0, [&host, &ctx, panels, what]
@@ -232,22 +234,22 @@ void pushDrawsOn (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps,
     {
         const auto now = Clock::now();
         const auto frames = framesOf (host, panels);
-        const bool stalled = now - woken->lastPoll > std::chrono::milliseconds (kPollGapMs);
-        woken->lastPoll = now;
-        if (stalled && woken->lastFrame - woken->at < std::chrono::milliseconds (kDrawsOnForMs))
-        {
-            ctx.note (what + ": a poll came late, so the input was made again");
-            woken->seen = frames.value_or (woken->seen);
-            woken->at = woken->lastFrame = now;
-            ctx.expect (change(), what + " could not be made again");
-            return false;
-        }
+        const auto polledBefore = std::exchange (woken->lastPoll, now);
+        const bool late = now - polledBefore > std::chrono::milliseconds (kPollGapMs);
+        woken->polledLate = woken->polledLate || late;
         if (frames && *frames != woken->seen)
         {
             woken->seen = *frames;
-            woken->lastFrame = now;
+            woken->lastFrame = late ? polledBefore : now;
         }
-        return now - woken->at >= std::chrono::milliseconds (kDrawsOnForMs + 1000);
+        if (now - woken->at < std::chrono::milliseconds (kDrawsOnForMs + 1000)) return false;
+        if (! woken->polledLate || woken->lastFrame - woken->at >= std::chrono::milliseconds (kDrawsOnForMs))
+            return true;
+        ctx.note (what + ": a poll came late, so the input was made again");
+        woken->at = woken->lastFrame = now;
+        woken->polledLate = false;
+        ctx.expect (change(), what + " could not be made again");
+        return false;
     }, what + " was not watched to its end", {}, kDrawBoundMs });
 }
 
