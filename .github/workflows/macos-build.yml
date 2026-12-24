@@ -206,11 +206,6 @@ jobs:
         name: Clone DAF
         uses: ./.github/actions/clone-daf-stack
 
-      - name: Take a software renderer too (trial)
-        run: |
-          sed -i '' '/^    NSOpenGLPFAAccelerated,$/d' "$RUNNER_TEMP/DAF/dgl/src/pugl-upstream/src/mac_gl.m"
-          git -C "$RUNNER_TEMP/DAF" diff --stat
-
       - &configure
         name: Configure (Release)
         run: |
@@ -420,12 +415,6 @@ jobs:
         run: |
           clang -framework ApplicationServices scripts/regress/mac/display.c -o "$RUNNER_TEMP/display"
           "$RUNNER_TEMP/display" 1920 1080
-
-      - name: Pictures of the desktop (trial)
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p window-suite
-          nohup bash -c 'for i in $(seq -w 1 40); do sleep 20; screencapture -x "window-suite/desktop-$i.png"; done' >/dev/null 2>&1 &
 
       - name: Window suite
         if: ${{ !cancelled() }}
