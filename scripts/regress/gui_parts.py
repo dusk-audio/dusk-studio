@@ -37,6 +37,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 WINDOWS_LIB = ROOT / "scripts/regress/windows/lib.ps1"
 SKIPS_FILE = ROOT / "tools/gui-case-skips.tsv"
 UNTIMED_MS = 3000
+# What the app does between two cases, which no case's own time holds. It adds up
+# in a part that got many short ones.
+BETWEEN_MS = 500
 # Past this many failures a second try says nothing about chance.
 RERUN_LIMIT = 5
 # An app that dies takes the rest of its cases with it. They get a new instance,
@@ -92,7 +95,7 @@ def deal(cases, times, count, load=None):
     lists = [[] for _ in range(count)]
     for name in sorted(cases, key=lambda n: (-times.get(n, UNTIMED_MS), order[n])):
         target = load.index(min(load))
-        load[target] += times.get(name, UNTIMED_MS)
+        load[target] += times.get(name, UNTIMED_MS) + BETWEEN_MS
         lists[target].append(name)
     return [sorted(names, key=order.get) for names in lists]
 
