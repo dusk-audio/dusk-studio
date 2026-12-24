@@ -693,6 +693,12 @@ and nobody using it meanwhile. The Mac run answers the microphone prompt with
 **Allow**, types the login password at the lock screen when the screen is locked,
 and presses nothing else that macOS puts up.
 
+While a `mac` or `hands-on mac` run is going, the Air's own screen shows it: the
+step, how far it is, what failed and whether the Mac is free to use. The board
+(`scripts/regress/mac/status-board.js`) lies on the desktop behind every window
+and takes no mouse or keyboard input, so watch it on the Air or through Screen
+Sharing without clicking. It keeps the result up for an hour.
+
 The Mac source leg can use a dedicated validation tree in place of the node's
 `src/dusk-studio` and `src/DAF`: a checkout marked with
 `git config dusk.validationWorktree true`, a clean DAF checkout at `DAF_REV`
@@ -779,7 +785,7 @@ runs and are cleaned at its end (below).
 
 | Host | What a run writes | Removed by | What stays |
 |---|---|---|---|
-| Air, source leg | `~/.cache/dusk-regress/regress-<8 hex>-<pid>/`: a pid file while a leg runs, and `t/`, the `TMPDIR` of every leg; the checkout's claim, `~/.cache/dusk-regress/source-claim-<checksum>`; the `regress-<sha>` branch it pushes | the run's `footprint` leg, or its exit, Ctrl-C included once the cancel is acknowledged; the branch when the node goes back to its previous branch | the node's own `build/` and `build-tests/`, and DAF moved to `DAF_REV` |
+| Air, source leg | `~/.cache/dusk-regress/regress-<8 hex>-<pid>/`: a pid file while a leg runs, and `t/`, the `TMPDIR` of every leg; the checkout's claim, `~/.cache/dusk-regress/source-claim-<checksum>`; the `regress-<sha>` branch it pushes | the run's `footprint` leg, or its exit, Ctrl-C included once the cancel is acknowledged; the branch when the node goes back to its previous branch | the node's own `build/` and `build-tests/`, DAF moved to `DAF_REV`, and the status board's folder `~/.cache/dusk-regress/board/` |
 | Air, package leg | `~/dusk-regress-pkg/<timestamp>/` (marker `.dusk-regress-run`), each launch's `TMPDIR` inside it; a `regress-pkg-<sha>` branch for a moment | the `footprint` leg, and the run's exit, Ctrl-C included | `/Applications/DuskStudio.app` and the fixture worktree `~/src/dusk-studio-regress` with its `build-tests/` |
 | Guest, source leg | `<tree>\regress\` with `head.bundle`, and `<tree>\tmp\`, the `TEMP` and `TMP` of every step | the `footprint` leg removes the bundle and `tmp`; after Ctrl-C the next preflight does | the tree, `C:\Users\marc\dusk-audit-win` (marker `.dusk-regress-tree`), with the commit it last built in `stamps\built-commit` |
 | Guest, package leg | `%LOCALAPPDATA%\dusk-regress-<timestamp>\` (marker `.dusk-regress-run`), each launch's `TEMP` and the app's log and crash reports inside it | `run-cleanup`, which first sends the folder's logs, phase 4's logs and every launch's app log and `crash-*.txt` here (`posts/guest-*`); a folder whose evidence it could not read or send (a refused read, a failed post, or more than 64 MB) is kept, named under `left in the guest:`, and fails the leg. A folder that still holds Notepad's saved session, which phase 4 did not put back, is kept the same way. A later run names an earlier run's folder under `left in the guest:` and leaves it; a clean removes it only after any saved Notepad session has been restored and its backup removed | the installed package (uninstalling needs a UAC prompt), and the `temp_*` and `dusk-*` entries that appeared in the account's `TEMP` while phase 4 ran |

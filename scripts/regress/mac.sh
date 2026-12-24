@@ -367,6 +367,18 @@ claim_unlock
 restore_pending() {
     [[ -n "$MAC_PREV_BRANCH" ]] && ((!MAC_RESTORED)) && [[ ! -f "$MAC_CLAIM_LOST" ]]
 }
+# The copy ends with the last process that writes to it, which a helper that hangs
+# would put off for good.
+mac_board_end() {
+    [[ -n "$MAC_BOARD_PID" ]] || return 0
+    exec >&3
+    local attempt
+    for ((attempt = 0; attempt < 100; ++attempt)); do
+        kill -0 "$MAC_BOARD_PID" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    kill -KILL "$MAC_BOARD_PID" 2>/dev/null || true
+}
 mac_cleanup() {
     if restore_pending; then
         restore_branch || true
@@ -378,7 +390,9 @@ mac_cleanup() {
         mac_teardown 1 || true
     fi
     rm -f "$MAC_RUN_STATE" "$MAC_RUN_BLOCKED" "$MAC_CLAIM_LOST"
+    mac_board_end
 }
+MAC_BOARD_PID=""
 trap mac_cleanup EXIT
 
 # Two source runs in one checkout move it under each other, so a run claims the
@@ -736,13 +750,42 @@ mac_screen_locked() {
     ssh "${SSH_OPTS[@]}" "$MAC_HOST" 'ioreg -n Root -d1 | grep -q "CGSSessionScreenIsLocked\"=Yes"'
 }
 
+mac_unlock_screen() {
+    mac_screen_locked || return 0
+    "${DUSK_REGRESS_VNC_PYTHON:-${XDG_DATA_HOME:-$HOME/.local/share}/dusk-regress/vnc/bin/python}" \
+        "${REPO_ROOT}/scripts/regress/mac/vnc.py" --host "${MAC_HOST##*@}" --user "${MAC_HOST%%@*}" unlock 2>/dev/null || true
+    ! mac_screen_locked
+}
+
+# The node's own screen shows the run, through mac/status-board.js: this script's
+# output goes to its feed as well, cut down to the lines the board reads. The
+# copy outlives a Ctrl-C (tee -i: bash does not pass on an ignored INT here) and
+# a lost feed (tee -p), or the clean-up would end at its first line. The feed says
+# so when a run ends without a result.
+mac_board_feed() {
+    {
+        printf '%s commit %s\n%s plan %s\n' "$EPOCHSECONDS" "$HEAD_SHORT" "$EPOCHSECONDS" "$1"
+        grep --line-buffered -E '^--- [a-z-]+ ---$|^\[(PASS|FAIL|SKIP|WARN)\] [a-z-]+ +[0-9]+s|^\[[0-9]+/[0-9]+\]|^ *[0-9]+/[0-9]+ Test |^regress mac: ' \
+            | while IFS= read -r line; do printf '%s %s\n' "$EPOCHSECONDS" "${line:0:80}"; done
+    } | ssh "${SSH_OPTS[@]}" "$MAC_HOST" 'cd ~/.cache/dusk-regress/board && : >feed || exit
+        pkill -f "status-board.js .*/board/feed"
+        nohup osascript -l JavaScript status-board.js "$PWD/feed" >board.log 2>&1 &
+        caffeinate -d -i -u -s -w $$ &
+        cat >>feed
+        grep -q " regress mac: " feed || echo "$(date +%s) regress mac: stopped" >>feed' >/dev/null 2>&1
+}
+mac_board_start() {
+    ssh "${SSH_OPTS[@]}" "$MAC_HOST" 'mkdir -p ~/.cache/dusk-regress/board && cat >~/.cache/dusk-regress/board/status-board.js' \
+        <"${REPO_ROOT}/scripts/regress/mac/status-board.js" 2>/dev/null || return 0
+    mac_unlock_screen || regress_note "the Mac's screen is locked, so its status board stays hidden"
+    exec 3>&1
+    exec > >(trap '' INT TERM HUP; exec tee -ip >(mac_board_feed "$1") >&3)
+    MAC_BOARD_PID=$!
+}
+
 # One app instance after another: a case needs the keyboard, and the desktop has one.
 leg_gui_scenarios() {
-    if mac_screen_locked; then
-        "${DUSK_REGRESS_VNC_PYTHON:-${XDG_DATA_HOME:-$HOME/.local/share}/dusk-regress/vnc/bin/python}" \
-            "${REPO_ROOT}/scripts/regress/mac/vnc.py" --host "${MAC_HOST##*@}" --user "${MAC_HOST%%@*}" unlock || true
-        ! mac_screen_locked || { echo "error: the Mac's screen is locked and did not unlock" >&2; return 1; }
-    fi
+    mac_unlock_screen || { echo "error: the Mac's screen is locked and did not unlock" >&2; return 1; }
     mac_run 3000 <<'REMOTE'
 set -euo pipefail
 export PATH="$HOME/bin:$PATH"
@@ -807,6 +850,14 @@ else
         "exit ${preflight_rc}"
     regress_summary "regress mac" || true
     exit 1
+fi
+
+if ((HANDS_ON)); then
+    mac_board_start "push-head build-app real-input mac-restore"
+elif ((GUI)); then
+    mac_board_start "push-head build-app build-tests ctest selftest scenarios ipc-selftest scenarios-gui mac-restore"
+else
+    mac_board_start "push-head build-app build-tests ctest selftest scenarios mac-restore"
 fi
 
 regress_leg "push-head" leg_push

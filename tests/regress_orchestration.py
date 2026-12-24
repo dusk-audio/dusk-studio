@@ -647,9 +647,10 @@ elif args[:1]==['rev-parse']:
     for name, contents in {
         "git": git_mock,
         "bash": '#!/bin/bash\nexec /bin/bash "$@"\n',
+        # An interrupted ssh leaves the far side running.
         "ssh": "#!/usr/bin/python3\nimport subprocess,sys\n"
-               "sys.exit(subprocess.run(['/bin/bash','-c',sys.argv[-1]],"
-               "start_new_session=True).returncode)\n",
+               "p = subprocess.Popen(['/bin/bash','-c',sys.argv[-1]],start_new_session=True)\n"
+               "try: sys.exit(p.wait())\nexcept KeyboardInterrupt: sys.exit(255)\n",
         "mktemp": '''#!/usr/bin/python3
 import os,sys,tempfile
 args=sys.argv[1:]
@@ -1008,6 +1009,49 @@ claim_unlock() {
     # This HOME is too long for a socket path under the run's folder, so the
     # tests keep the node's TMPDIR.
     assert all(call["tmpdir"] == environment["TMPDIR"] for call in calls), calls
+
+    # The node's status board reads a copy of the run's output. A Ctrl-C reaches
+    # the copy as well, and its connection can drop: neither may take the run's
+    # own output away, or the run ends before its clean-up.
+    board = runners / "mac/status-board.js"
+    board.parent.mkdir()
+    board.write_text("// board\n")
+    for name, contents in {
+        "ioreg": "#!/bin/bash\n",
+        "caffeinate": "#!/bin/bash\n",
+        "osascript": "#!/bin/bash\n",
+        "pkill": "#!/bin/bash\n[[ -z ${REGRESS_TEST_LOSE_FEED:-} ]] || kill -KILL $PPID\n",
+    }.items():
+        (mocks / name).write_text(contents)
+        (mocks / name).chmod(0o755)
+    feed = remote_home / ".cache/dusk-regress/board/feed"
+    result, calls = configured_run({})
+    assert result.returncode == 0 and "regress mac: OK" in result.stdout, (result.stdout, result.stderr)
+    fed = [line.split(" ", 1)[1] for line in feed.read_text().splitlines()]
+    assert fed[0].startswith("commit ") and fed[1].startswith("plan push-head ") and "--- build-app ---" in fed \
+        and fed[-1] == "regress mac: OK", fed
+    result, calls = configured_run({"REGRESS_TEST_LOSE_FEED": "1"})
+    assert result.returncode == 0 and "regress mac: OK" in result.stdout, \
+        ("a run ended with its board", result.returncode, result.stdout, result.stderr)
+    held_build = root / "board-hold"
+    trace.write_text("")
+    process = subprocess.Popen(["/bin/bash", str(runners / "mac.sh")],
+                               env=dict(environment, REGRESS_TEST_HOLD=str(held_build)),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        wait_for(lambda: '"command": "cmake"' in trace.read_text() and "--- build-app ---" in feed.read_text(),
+                 "the board never heard of the build")
+        os.killpg(process.pid, signal.SIGINT)
+        stdout, stderr = process.communicate(timeout=20)
+    finally:
+        held_build.touch()
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+    assert process.returncode == 130 and "--- restoring " in stdout, (process.returncode, stdout, stderr)
+    assert feed.read_text().splitlines()[-1].endswith(" regress mac: stopped"), feed.read_text()
+    assert not run_folders(remote_home), ("an interrupted run left its folder", run_folders(remote_home))
+    shutil.rmtree(board.parent)
     assert any(call["command"] == configured_helper.name and
                call["args"][0] == str(app_build) for call in calls), calls
     assert any(call["command"] == configured_helper.name and
