@@ -613,16 +613,16 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
     };
 
     auto steps = std::make_shared<std::vector<Step>>();
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.dragStripComp (Kind::Channel, kStripIndex, "fet_input", 30), "the strip's FET INPUT knob is not on screen"); } });
+    steps->push_back ({ 300, [] {}, [&host]
+    { return host.dragStripComp (Kind::Channel, kStripIndex, "fet_input", 30); }, "the strip's FET INPUT knob is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&ctx, &strip, moved]
     {
         ctx.expect (moved (CompParamId::FetInput), "dragging the FET strip's INPUT knob left it at its default");
         ctx.expect (strip.compEnabled.load(), "dragging the INPUT knob did not engage the compressor");
         strip.compEnabled.store (false);
     } });
-    steps->push_back ({ 600, [&host, &ctx]
-    { ctx.expect (host.dragStripComp (Kind::Channel, kStripIndex, "fet_attack", 60), "the strip's FET ATK knob is not on screen"); } });
+    steps->push_back ({ 600, [] {}, [&host]
+    { return host.dragStripComp (Kind::Channel, kStripIndex, "fet_attack", 60); }, "the strip's FET ATK knob is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&ctx, &strip, moved]
     {
         ctx.expect (moved (CompParamId::FetAttack), "dragging the FET ATK knob left it at its default");
@@ -630,16 +630,16 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
         strip.compEnabled.store (false);
         strip.compMode.store (0);
     } });
-    steps->push_back ({ 300, [&host, &ctx]
-    { ctx.expect (host.clickStripComp (Kind::Channel, kStripIndex, "opto_limit", 1), "the strip's LIMIT switch is not on screen"); } });
+    steps->push_back ({ 300, [] {}, [&host]
+    { return host.clickStripComp (Kind::Channel, kStripIndex, "opto_limit", 1); }, "the strip's LIMIT switch is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&ctx, &strip, value]
     {
         ctx.expect (value (CompParamId::OptoLimit) > 0.5f, "a click on LIMIT did not switch it on");
         ctx.expect (strip.compEnabled.load(), "switching LIMIT on did not engage the compressor");
         strip.compEnabled.store (false);
     } });
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickStripComp (Kind::Channel, kStripIndex, "opto_limit", 1), "the strip's LIMIT switch is not on screen"); } });
+    steps->push_back ({ 700, [] {}, [&host]
+    { return host.clickStripComp (Kind::Channel, kStripIndex, "opto_limit", 1); }, "the strip's LIMIT switch is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 100, [&ctx, &strip, value, others]
     {
         ctx.expect (value (CompParamId::OptoLimit) < 0.5f, "a second click on LIMIT did not switch it off");
@@ -648,8 +648,8 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
         strip.comp.set (CompParamId::OptoPeakReduction, 40.0f);
         others->copyFrom (strip.comp);
     } });
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickStripComp (Kind::Channel, kStripIndex, "opto_peak_reduction", 2), "the strip's REDUCTION knob is not on screen"); } });
+    steps->push_back ({ 700, [] {}, [&host]
+    { return host.clickStripComp (Kind::Channel, kStripIndex, "opto_peak_reduction", 2); }, "the strip's REDUCTION knob is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&ctx, &strip, moved, othersKept, others]
     {
         ctx.expect (! moved (CompParamId::OptoPeakReduction), "a double-click on the engaged strip's REDUCTION knob left it at "
@@ -660,8 +660,8 @@ std::optional<ScenarioResult> runCompStripFaceEngages (GuiHost& host, ScenarioCo
         strip.comp.set (CompParamId::OptoPeakReduction, 40.0f);
         others->copyFrom (strip.comp);
     } });
-    steps->push_back ({ 700, [&host, &ctx]
-    { ctx.expect (host.clickStripComp (Kind::Channel, kStripIndex, "opto_peak_reduction", 2), "the strip's REDUCTION knob is not on screen"); } });
+    steps->push_back ({ 700, [] {}, [&host]
+    { return host.clickStripComp (Kind::Channel, kStripIndex, "opto_peak_reduction", 2); }, "the strip's REDUCTION knob is not on screen", {}, kSettleBoundMs });
     steps->push_back ({ 300, [&ctx, &strip, moved, othersKept]
     {
         ctx.expect (! moved (CompParamId::OptoPeakReduction), "a double-click on the bypassed strip's REDUCTION knob left it at "

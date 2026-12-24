@@ -72,7 +72,8 @@ mac	gui.dp_stereo_finalization_failure	requires the native finalization fault fi
 mac	gui.dsp_readout_realtime_count	the realtime CPU-time guard is Linux-only
 mac	gui.freeze_real_picks	requires a driver sending real pointer input
 mac	gui.hardware_insert_real_picks	requires a driver sending real pointer input
-mac	gui.hardware_insert_routing_reopens	requires at least two input and output channels
+mac	gui.lv2_editor_reflects_state	the fixture's only UI is an X11 widget, built on Linux alone
+mac	gui.lv2_midi_learn	the LV2 fixture UI could not be embedded on this display
 mac	gui.marker_real_rename	requires a driver sending real pointer input
 mac	gui.mastering_comp_panel_painted	reads the window back through the X server
 mac	gui.mastering_panels_filled	reads the window back through the X server

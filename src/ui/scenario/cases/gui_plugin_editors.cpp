@@ -2554,10 +2554,11 @@ std::optional<ScenarioResult> runPluginEditorTabLeftAlone (GuiHost& host, Scenar
 // format, and an edit that publishes the routing keeps those channels.
 ScenarioResult hardwareRoutingSurvivesReopen (GuiHost&, ScenarioContext& ctx)
 {
-    auto& devices = ctx.engine().getDeviceManager();
-    const auto channels = hwinsert::channelsOf (devices);
-    if (channels.outputs.size() < 2 || channels.inputs.size() < 2)
-        return ScenarioResult::skip ("requires at least two input and output channels");
+    hwinsert::DeviceChannels channels;
+    channels.present = true;
+    channels.outputs = { "Out 1", "Out 2" };
+    channels.inputs = { "In 1", "In 2" };
+    channels.sampleRate = 48000.0;
 
     for (const int format : { hwinsert::kStereo, hwinsert::kMidSide, hwinsert::kMono })
     {
@@ -2574,7 +2575,7 @@ ScenarioResult hardwareRoutingSurvivesReopen (GuiHost&, ScenarioContext& ctx)
 
         for (int reopen = 0; reopen != 2; ++reopen)
         {
-            hwinsert::Controller panel (params, [&devices] { return hwinsert::channelsOf (devices); }, true);
+            hwinsert::Controller panel (params, [&channels] { return channels; }, true);
             const auto mono = format == hwinsert::kMono;
             const auto outputs = hwinsert::choices (channels.outputs, mono);
             const auto inputs = hwinsert::choices (channels.inputs, mono);

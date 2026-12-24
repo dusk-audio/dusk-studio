@@ -1946,16 +1946,14 @@ std::optional<ScenarioResult> runAuxSelectors (GuiHost& host, ScenarioContext& c
     auto steps = std::make_shared<std::vector<Step>>();
     for (const int lane : { 3, 1, 0, 2 })
     {
-        steps->push_back ({ 100, [&host, &ctx, lane]
-        { ctx.expect (host.clickAuxSelector (lane), "the AUX selector is unavailable"); } });
-        steps->push_back ({ 100, [&host, &ctx, lane]
-        {
-            ctx.expect (host.auxLaneLayoutMatches (lane), "AUX did not show exactly the selected lane at full width");
-            host.switchToStage (GuiHost::Stage::Mixing);
-        } });
+        steps->push_back ({ 100, [] {}, [&host, lane] { return host.clickAuxSelector (lane); },
+                            "the AUX selector is unavailable", {}, kSettleBoundMs });
+        steps->push_back ({ 100, [&host] { host.switchToStage (GuiHost::Stage::Mixing); },
+                            [&host, lane] { return host.auxLaneLayoutMatches (lane); },
+                            "AUX did not show exactly the selected lane at full width", {}, kSettleBoundMs });
         steps->push_back ({ 100, [&host] { host.switchToStage (GuiHost::Stage::Aux); } });
-        steps->push_back ({ 100, [&host, &ctx, lane]
-        { ctx.expect (host.auxLaneLayoutMatches (lane), "changing stages lost the selected AUX lane"); } });
+        steps->push_back ({ 100, [] {}, [&host, lane] { return host.auxLaneLayoutMatches (lane); },
+                            "changing stages lost the selected AUX lane", {}, kSettleBoundMs });
     }
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;

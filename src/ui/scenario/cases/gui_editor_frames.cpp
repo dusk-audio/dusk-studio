@@ -19,12 +19,13 @@ namespace
 // The donor's DAF editors draw on their own (DuskRestingEditor.hpp): at rest a
 // safety frame every 250 ms, after a change or input for at least a second. The
 // host cannot turn the safety frame off, so rest is a rate no higher than it, and
-// busy is more frames than it could draw: a software renderer draws the largest
-// faces at about ten frames a second.
+// busy is more frames than it could draw. A software renderer can draw the largest
+// faces at six frames a second, too close to the safety frame's four to tell in one
+// second, so busy may take up to kBusyWindows of them.
 constexpr int kRestWindowMs = 2000;
 constexpr int kSafetyFrameMs = 250;
 constexpr int kBusyWindowMs = 1000;
-constexpr std::uint64_t kBusyFrames = 8;
+constexpr int kBusyWindows = 3;
 constexpr int kEditorBoundMs = 10000;
 
 using Clock = std::chrono::steady_clock;
@@ -35,6 +36,17 @@ struct Count
     std::uint64_t base = 0;
     Clock::time_point at {};
 };
+
+std::int64_t msSince (Clock::time_point at)
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - at).count();
+}
+
+// The most the safety frame draws in `ms`, with one for each end of the window.
+std::uint64_t safetyFramesIn (std::int64_t ms)
+{
+    return static_cast<std::uint64_t> (ms / kSafetyFrameMs + 2);
+}
 
 std::uint64_t framesOf (GuiHost& host, const std::string& tag)
 {
@@ -70,13 +82,45 @@ void pushRests (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, c
                        kEditorBoundMs + 2 * (quietWindowMs - kBusyWindowMs) });
     steps.push_back ({ 0, [&host, &ctx, tag, what, count]
     {
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - count->at).count();
+        const auto ms = msSince (count->at);
         const auto drawn = framesOf (host, tag) - count->base;
-        const auto most = static_cast<std::uint64_t> (ms / kSafetyFrameMs + 2);
+        const auto most = safetyFramesIn (ms);
         ctx.expect (drawn <= most, what + " drew " + std::to_string (drawn) + " frames in " + std::to_string (ms)
                                        + " ms with nothing changing, more than the safety frame's " + std::to_string (most));
     }, [count] { return Clock::now() - count->at >= std::chrono::milliseconds (kRestWindowMs); },
        what + " did not finish the idle measurement" });
+}
+
+// Waits until the editor has drawn more than the safety frame could since `count`,
+// judged after each window. `again` runs between two windows; `done` runs before
+// the verdict.
+void pushBusy (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, const std::string& tag,
+               const std::string& what, std::shared_ptr<Count> count, std::function<void()> again,
+               std::function<void()> done)
+{
+    struct Seen
+    {
+        int windows = 1;
+        std::uint64_t drawn = 0;
+        std::int64_t ms = 0;
+    };
+    auto seen = std::make_shared<Seen>();
+    steps.push_back ({ 0, [&ctx, what, seen, done]
+    {
+        done();
+        ctx.expect (seen->drawn > safetyFramesIn (seen->ms),
+                    what + " drew only " + std::to_string (seen->drawn) + " frames in " + std::to_string (seen->ms)
+                        + " ms, no more than the safety frame could");
+    }, [&host, tag, count, seen, again]
+    {
+        seen->ms = msSince (count->at);
+        if (seen->ms < static_cast<std::int64_t> (seen->windows) * kBusyWindowMs) return false;
+        seen->drawn = framesOf (host, tag) - count->base;
+        if (seen->drawn > safetyFramesIn (seen->ms) || seen->windows >= kBusyWindows) return true;
+        ++seen->windows;
+        again();
+        return false;
+    }, what + " did not finish its measurement" });
 }
 
 // After `change` the editor draws at its full rate, not at the safety frame's.
@@ -84,17 +128,14 @@ void pushDraws (GuiHost& host, ScenarioContext& ctx, std::vector<Step>& steps, c
                 const std::string& what, std::function<bool()> change)
 {
     auto count = std::make_shared<Count>();
+    const auto make = [&ctx, what, change] { ctx.expect (change(), what + " could not be made"); };
     steps.push_back ({ 0, [] {}, settled (host, tag), "the editor never came to rest before " + what, {}, kEditorBoundMs });
-    steps.push_back ({ 0, [&host, &ctx, tag, what, change, count]
+    steps.push_back ({ 0, [&host, tag, make, count]
     {
         *count = { framesOf (host, tag), Clock::now() };
-        ctx.expect (change(), what + " could not be made");
+        make();
     } });
-    steps.push_back ({ kBusyWindowMs, [&host, &ctx, tag, what, count]
-    {
-        const auto drawn = framesOf (host, tag) - count->base;
-        ctx.expect (drawn >= kBusyFrames, what + " drew only " + std::to_string (drawn) + " frames in the second after it");
-    } });
+    pushBusy (host, ctx, steps, tag, what, count, make, [] {});
 }
 
 // Playing the track's signal through the editor's unit draws at full rate while
@@ -111,14 +152,12 @@ void pushDrawsWhileRolling (GuiHost& host, ScenarioContext& ctx, std::vector<Ste
         *count = { framesOf (host, tag), Clock::now() };
         engine.play();
     } });
-    steps.push_back ({ kBusyWindowMs, [&host, &ctx, &engine, tag, what, count]
+    pushBusy (host, ctx, steps, tag, what, count, [] {}, [&ctx, &engine, what]
     {
-        const auto drawn = framesOf (host, tag) - count->base;
         const auto rolledTo = engine.getTransport().getPlayhead();
         engine.stop();
         ctx.expect (rolledTo > 0, "the transport did not roll for " + what);
-        ctx.expect (drawn >= kBusyFrames, what + " drew only " + std::to_string (drawn) + " frames in a second");
-    } });
+    });
 }
 
 // Track 0 holds a steady take that plays through its strip once the transport rolls.

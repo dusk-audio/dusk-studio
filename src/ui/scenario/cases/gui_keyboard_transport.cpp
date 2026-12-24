@@ -1620,8 +1620,11 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
         return ScenarioResult::skip ("requires a stopped transport and no modal");
     if (rate <= 0.0) return ScenarioResult::skip ("requires a running audio device");
     const auto original = transport.getPlayhead();
+    // Panels that drew every frame would stall the hold on a software renderer.
+    host.panelFramesOnDemand (true, false);
     ctx.cleanup ([&host, &transport, original]
     {
+        host.panelFramesOnDemand (false, true);
         host.pressTitledControl ("Rewind", false);
         host.pressTitledControl ("Fast forward", false);
         transport.setPlayhead (original);
