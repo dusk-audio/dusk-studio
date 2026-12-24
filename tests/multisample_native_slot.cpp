@@ -3,6 +3,7 @@
 
 #include "engine/audiofile/FileWriter.h"
 #include "engine/multisample/NativeMultisampleSlot.h"
+#include "TestTempDirectory.h"
 
 #include <algorithm>
 #include <atomic>
@@ -222,13 +223,12 @@ TEST_CASE ("A sample that cannot be read in an offline render is counted", "[mul
 // report, and one the render plays itself still is.
 TEST_CASE ("A read that failed before a render is not counted by it", "[multisample][slot]")
 {
-    const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
-    REQUIRE_FALSE (cleanup.path.empty());
+    const duskstudio::test::TempDirectory folder ("dusk-multisample-late-read");
 
     static constexpr double sampleRate = 48000.0;
     static constexpr int blockSize = 64;
-    REQUIRE (writeLongSample (cleanup.path / "gone.wav", sampleRate, 262144));
-    const auto soundfont = cleanup.path / "gone.sfz";
+    REQUIRE (writeLongSample (folder.path() / "gone.wav", sampleRate, 262144));
+    const auto soundfont = folder.path() / "gone.sfz";
     {
         std::ofstream file (soundfont);
         file << "<region> key=60 loop_mode=one_shot sample=gone.wav\n";
@@ -240,7 +240,7 @@ TEST_CASE ("A read that failed before a render is not counted by it", "[multisam
     REQUIRE (primed);
     duskstudio::NativeMultisampleSlot slot;
     REQUIRE (slot.commit (primed, blockSize));
-    std::filesystem::remove (cleanup.path / "gone.wav");
+    std::filesystem::remove (folder.path() / "gone.wav");
 
     std::vector<float> left ((std::size_t) blockSize), right ((std::size_t) blockSize);
     dusk::MidiBuffer noteOn;

@@ -676,6 +676,8 @@ ScenarioResult savedFreezeOutlivesLaterOnes (ScenarioContext& ctx)
     const auto elsewhere = ctx.tempDir() / "another session's freezes";
     const auto aside = freezeFolder.parent_path() / "freeze-aside";
     std::error_code moved, linked, ignored;
+    // Windows does not rename a folder with an open file in it.
+    engine.getPlaybackEngine().stopPlayback();
     std::filesystem::copy (freezeFolder, elsewhere, std::filesystem::copy_options::recursive, moved);
     if (! moved) std::filesystem::rename (freezeFolder, aside, moved);
     if (! ctx.expect (! moved, "could not lay out another session's freeze folder")) return ctx.verdict();
