@@ -345,7 +345,11 @@ bool BounceEngine::claimEngine()
     }
     engineClaimed.store (true, std::memory_order_release);
     for (int t = 0; t < Session::kNumTracks; ++t)
-        soundfontFailuresBefore[(std::size_t) t] = engine.getChannelStrip (t).soundfontReadFailures();
+    {
+        auto& strip = engine.getChannelStrip (t);
+        strip.forgetUncountedSoundfontFailures();
+        soundfontFailuresBefore[(std::size_t) t] = strip.soundfontReadFailures();
+    }
     return true;
 }
 

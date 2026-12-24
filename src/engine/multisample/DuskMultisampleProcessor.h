@@ -106,6 +106,9 @@ public:
     {
         return failedSampleReads.exchange (0, std::memory_order_relaxed);
     }
+    // A read can fail after the last block that would have counted it. The next
+    // block leaves out what failed before it. Any thread.
+    void forgetUncountedFailedReads() noexcept { forgetFailedReads.store (true, std::memory_order_release); }
 
     // Reload the retained soundfont path from disk. No-op when no path is
     // retained. Returns true on success.
@@ -197,6 +200,8 @@ public:
 
     // Cleared or destroyed instruments whose synths still wait for their reads.
     static int synthsBeingFreedForTest() noexcept;
+    // Failed reads as the synth has them, counted by a block or not.
+    unsigned synthFailedReadsForTest() const noexcept;
    #endif
 
     // Control-block metadata for the stock auto-skin (non-ARIA SFZ that
@@ -231,6 +236,7 @@ private:
     double currentSampleRate = 0.0;   // guarded by sfizzLock; 0 until activate()
     unsigned synthFailedReads = 0;    // guarded by sfizzLock; the current synth's own count
     std::atomic<std::uint32_t> failedSampleReads { 0 };
+    std::atomic<bool> forgetFailedReads { false };
     // Distinguishes a retained retry path from an instrument sfizz still holds.
     std::atomic<bool> runtimeLoaded { false };
     juce::String loadedFilePath;     // retained across failed loads

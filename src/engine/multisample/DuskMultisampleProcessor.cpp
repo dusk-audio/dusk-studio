@@ -324,6 +324,13 @@ bool DuskMultisampleProcessor::reloadCurrentFile (std::string& errorMessage)
     return loadSf2File (f, errorMessage, presetToRestore);
 }
 
+#if defined(DUSKSTUDIO_TESTS)
+unsigned DuskMultisampleProcessor::synthFailedReadsForTest() const noexcept
+{
+    return sfizz_get_num_failed_sample_loads (impl->synth);
+}
+#endif
+
 void DuskMultisampleProcessor::clearRuntimeState (bool preservePresetMetadata)
 {
     if (impl != nullptr)
@@ -716,6 +723,9 @@ void DuskMultisampleProcessor::processBlock (const hosting::PortBuffers& io) noe
     // Under the render lock: sfizz is sized for the activate() block size and a
     // longer block would run past its scratch.
     if (numSamples > currentBlockSize.load (std::memory_order_acquire)) return;
+
+    if (forgetFailedReads.exchange (false, std::memory_order_acquire))
+        synthFailedReads = sfizz_get_num_failed_sample_loads (impl->synth);
 
     // Apply RT-safe override drift before MIDI dispatch. Each
     // setter is a no-op when the cached "last applied" equals the

@@ -271,11 +271,17 @@ public:
     // How often a sample of the strip's soundfonts could not be read when a note
     // needed it. Any thread; only goes up.
     std::uint32_t soundfontReadFailures() const noexcept { return multisampleReadFailures.load (std::memory_order_relaxed); }
+    // Keeps a render from being blamed for a note played before it. Message thread.
+    void forgetUncountedSoundfontFailures() noexcept
+    {
+        if (auto* instrument = nativeMultisampleSlot.getInstance()) instrument->forgetUncountedFailedReads();
+    }
 #else
     bool isNativeMultisampleLoaded() const noexcept { return false; }
     void unloadNativeMultisample() noexcept {}
     bool nativeMultisampleReloadFailed() const noexcept { return false; }
     std::uint32_t soundfontReadFailures() const noexcept { return 0; }
+    void forgetUncountedSoundfontFailures() noexcept {}
 #endif
 
     // Built-in unit rung - same contract as the CLAP block above, with a

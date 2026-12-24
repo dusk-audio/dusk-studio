@@ -218,6 +218,59 @@ TEST_CASE ("A sample that cannot be read in an offline render is counted", "[mul
     CHECK (slot.getInstance()->takeFailedSampleReads() == 1);
 }
 
+// A live note whose read fails after the last live block is not the render's to
+// report, and one the render plays itself still is.
+TEST_CASE ("A read that failed before a render is not counted by it", "[multisample][slot]")
+{
+    const ScopedPathCleanup cleanup { createUniqueTempDirectory() };
+    REQUIRE_FALSE (cleanup.path.empty());
+
+    static constexpr double sampleRate = 48000.0;
+    static constexpr int blockSize = 64;
+    REQUIRE (writeLongSample (cleanup.path / "gone.wav", sampleRate, 262144));
+    const auto soundfont = cleanup.path / "gone.sfz";
+    {
+        std::ofstream file (soundfont);
+        file << "<region> key=60 loop_mode=one_shot sample=gone.wav\n";
+        REQUIRE (file.good());
+    }
+    std::string error;
+    auto primed = duskstudio::NativeMultisampleSlot::prime (soundfont, sampleRate, blockSize, error);
+    INFO (error);
+    REQUIRE (primed);
+    duskstudio::NativeMultisampleSlot slot;
+    REQUIRE (slot.commit (primed, blockSize));
+    std::filesystem::remove (cleanup.path / "gone.wav");
+
+    std::vector<float> left ((std::size_t) blockSize), right ((std::size_t) blockSize);
+    dusk::MidiBuffer noteOn;
+    noteOn.reserveBytes (64);
+    const std::uint8_t down[] { 0x90, 60, 100 };
+    REQUIRE (noteOn.addEvent (down, 3, 0));
+    const auto play = [&] (const dusk::MidiBuffer* events)
+    {
+        slot.processStereo (left.data(), right.data(), left.data(), right.data(), blockSize, events);
+        return slot.getInstance()->takeFailedSampleReads();
+    };
+    const auto counted = play (&noteOn);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+    while (slot.getInstance()->synthFailedReadsForTest() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for (std::chrono::milliseconds (1));
+    REQUIRE (slot.getInstance()->synthFailedReadsForTest() == 1);
+
+    slot.setOfflineRender (true, nullptr);
+    SECTION ("without a render's claim the next block counts it")
+    {
+        CHECK (counted + play (nullptr) == 1);
+    }
+    SECTION ("after a render's claim the next block leaves it out")
+    {
+        slot.getInstance()->forgetUncountedFailedReads();
+        CHECK (play (nullptr) == 0);
+        CHECK (play (&noteOn) == 1);
+    }
+}
+
 #if ! defined(_WIN32)
 // Once the start of the sample is loaded a pipe takes the file's place. As long
 // as this test holds it open, the read of the rest gets neither data nor an end,
