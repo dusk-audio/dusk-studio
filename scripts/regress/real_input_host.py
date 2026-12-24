@@ -213,6 +213,8 @@ class WindowsGuest:
 
     def begin(self):
         self.size = self.picture("start")
+        # Each start of the app has a launcher of its own, which counts from 0.
+        self.clips = 0
 
     def send(self, *events):
         reply = self.monitor(self.guest, json.dumps(

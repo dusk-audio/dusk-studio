@@ -406,13 +406,13 @@ run_platform() {
     return 0
 }
 if [[ "$TARGET" == release ]]; then
-    run_platform github github-checks
-    for platform in mac windows linux; do
+    for platform in github mac windows linux; do
         if ((rc != 0)); then
             printf '%s\tSKIP\thands-on\t0\tsomething before it failed\n' "$platform" >>"$RECORD_FILE"
             continue
         fi
         case "$platform" in
+            github) run_platform github github-checks ;;
             mac) run_platform mac mac --hands-on ;;
             windows) run_platform windows windows-hands-on ;;
             linux) run_platform linux linux hands-on --release-checks --wait-for-guest ;;

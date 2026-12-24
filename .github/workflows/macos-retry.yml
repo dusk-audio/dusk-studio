@@ -25,6 +25,7 @@ jobs:
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
       EVENT: ${{ github.event.workflow_run.event }}
       BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
       SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Look for them and start them
@@ -41,7 +42,7 @@ jobs:
           fi
           # A run of an older commit would cancel the newer one's run.
           if [[ "$EVENT" == pull_request ]]; then
-            head="$(gh api "repos/$GH_REPO/git/ref/heads/$BRANCH" --jq .object.sha || true)"
+            head="$(gh api "repos/$HEAD_REPO/git/ref/heads/$BRANCH" --jq .object.sha || true)"
             [[ "$head" == "$SHA" ]] || { echo "$BRANCH has moved on from $SHA"; exit 0; }
           fi
           echo "starting again: $waited"

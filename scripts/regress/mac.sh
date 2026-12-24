@@ -722,8 +722,10 @@ source "${REPO_ROOT}/scripts/regress/real-input-host.sh"
 leg_real_input() {
     local python="${DUSK_REGRESS_VNC_PYTHON:-${XDG_DATA_HOME:-$HOME/.local/share}/dusk-regress/vnc/bin/python}"
     [[ -x "$python" ]] || python=python3
+    local build="$MAC_BUILD_DIR"
+    [[ "$build" == /* ]] || build="${MAC_REMOTE_REPO}/${build}"
     real_input_host "$python" mac "$MAC_HOST" \
-        "${MAC_REMOTE_REPO}/${MAC_BUILD_DIR}/DuskStudio_artefacts/Release/DuskStudio.app" \
+        "${build}/DuskStudio_artefacts/Release/DuskStudio.app" \
         "${MAC_REMOTE_REPO}/tests/fixtures"
 }
 

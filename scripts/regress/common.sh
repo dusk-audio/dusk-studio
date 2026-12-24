@@ -284,11 +284,12 @@ regress_host_unlock() {
 # regress_guest_off [seconds]: the win11 guest runs on this box, and only one
 # system is compiled or tested here at a time. Waits that long for it to go off.
 regress_guest_off() {
-    local wait="${1:-0}" vm="${DUSK_REGRESS_WIN_VM:-win11}" start=$SECONDS said=0
+    local wait="${1:-0}" vm="${DUSK_REGRESS_WIN_VM:-win11}" start=$SECONDS said=0 state
     command -v virsh >/dev/null 2>&1 || return 0
-    while [[ "$(virsh -c qemu:///system domstate "$vm" 2>/dev/null | head -1)" == running ]]; do
+    while state="$(virsh -c qemu:///system domstate "$vm" 2>/dev/null | head -1)"
+        [[ -n "$state" && "$state" != "shut off" && "$state" != crashed ]]; do
         if ((SECONDS - start >= wait)); then
-            echo "error: the ${vm} guest is running on this computer; one system at a time. Shut it down first: virsh -c qemu:///system shutdown ${vm}" >&2
+            echo "error: the ${vm} guest is ${state} on this computer; one system at a time. Shut it down first: virsh -c qemu:///system shutdown ${vm}" >&2
             return 1
         fi
         ((said)) || echo "waiting for the ${vm} guest to be shut down: virsh -c qemu:///system shutdown ${vm}"
