@@ -362,6 +362,31 @@ canonical source.
 
 ### Fixed
 
+- **The transport could spoil a running render.** Pressing **Space** during a
+  master export stopped the player, and the rest of the file was silent. File >
+  Mixdown started a second render on top of the first. While a render runs,
+  the transport, undo, stage and bounce commands now wait, from the keyboard,
+  the menus, control surfaces and MIDI bindings alike, and a render whose
+  playback is disturbed anyway fails and leaves the earlier file in place.
+- **Bounce stems could overwrite a file it had not asked about.** A track
+  armed from a control surface while the overwrite question was open added its
+  stem to the bounce, over any file of that name. The question now comes back
+  with the new file in its list.
+- **A MIDI take could shorten or drop what it was recorded over.** A take
+  longer than the one recorded over it lost its end from the region's previous
+  takes, and an event less than a tick from a punch that was off the grid
+  could vanish from both the region and its takes.
+- **Cleanup could delete files of another session.** With `audio/`,
+  `audio/freeze/`, `backups/` or `state/` linked to another session's folder,
+  Clean out, unfreezing, backup retention and the save-time cleanup of LV2
+  files counted that session's files as their own. They leave linked folders
+  alone now, and Clean out says why.
+- **A bounce finished with notes missing when a soundfont lost a sample.** A
+  sample that could no longer be read, on an unplugged drive for one, cut its
+  notes short without a word. The render now stops and names the track.
+- **Clearing a soundfont could freeze the window.** With a sample still being
+  read from a drive that had stopped answering, Clear and unload waited for
+  it. They no longer do.
 - **The piano roll could show an empty grid after recording.** With a take
   recorded over the start of the region it showed, it could end up scrolled past
   the new take on Stop. It keeps its place on the timeline.
