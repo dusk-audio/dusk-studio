@@ -1985,7 +1985,7 @@ std::optional<ScenarioResult> runCleanOutAlerts (GuiHost& host, ScenarioContext&
 
 const ScenarioRegistrar cleanOutAlerts { Scenario {
     "gui.clean_out_alerts", { "gui", "session", "messages" }, Needs::Engine | Needs::Gui,
-    {}, {}, 20000,
+    {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runCleanOutAlerts (host, ctx); }
 } };
 

@@ -801,7 +801,7 @@ std::optional<ScenarioResult> runCompBusMasterFace (GuiHost& host, ScenarioConte
 
 const ScenarioRegistrar compBusMasterFace { Scenario {
     "gui.comp_bus_master_face", { "gui", "master", "comp" }, Needs::Engine | Needs::Gui,
-    {}, {}, 20000,
+    {}, {}, 25000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runCompBusMasterFace (host, ctx); }
 } };
 

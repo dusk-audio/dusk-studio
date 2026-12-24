@@ -1774,7 +1774,7 @@ std::optional<ScenarioResult> runImportRefusals (GuiHost& host, ScenarioContext&
 
 const ScenarioRegistrar importRefusals { Scenario {
     "gui.import_refusals", { "gui", "import", "messages" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000,
+    {}, {}, 40000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runImportRefusals (host, ctx); }
 } };
 

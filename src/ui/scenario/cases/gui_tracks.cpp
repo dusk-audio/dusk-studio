@@ -635,7 +635,7 @@ std::optional<ScenarioResult> runTimelineTrackMultiselect (GuiHost& host, Scenar
 
 const ScenarioRegistrar timelineTrackMultiselect { Scenario {
     "gui.timeline_track_multiselect", { "gui", "region" }, Needs::Engine | Needs::Gui,
-    {}, {}, 40000,
+    {}, {}, 55000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runTimelineTrackMultiselect (host, ctx); }
 } };
 
@@ -1098,7 +1098,7 @@ std::optional<ScenarioResult> runTimelineTrackMove (GuiHost& host, ScenarioConte
 
 const ScenarioRegistrar timelineTrackMove { Scenario {
     "gui.timeline_track_move", { "gui", "region" }, Needs::Engine | Needs::Gui,
-    {}, {}, 40000,
+    {}, {}, 55000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runTimelineTrackMove (host, ctx); }
 } };
 

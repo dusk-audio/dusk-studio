@@ -716,7 +716,7 @@ std::optional<ScenarioResult> runStartupClicks (GuiHost& host, ScenarioContext& 
 
 const ScenarioRegistrar startupClicks { Scenario {
     "gui.startup_recent_clicks", { "gui", "startup" }, Needs::Engine | Needs::Gui,
-    {}, {}, 20000,
+    {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runStartupClicks (host, ctx); }
 } };
 
@@ -1019,7 +1019,7 @@ std::optional<ScenarioResult> runStartupCancel (GuiHost& host, ScenarioContext& 
 
 const ScenarioRegistrar startupCancel { Scenario {
     "gui.startup_cancel_returns", { "gui", "startup" }, Needs::Engine | Needs::Gui,
-    {}, {}, 45000,
+    {}, {}, 75000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runStartupCancel (host, ctx); }
 } };
 

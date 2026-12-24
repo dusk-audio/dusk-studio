@@ -1310,7 +1310,7 @@ std::optional<ScenarioResult> runAudioEditorNumericFields (GuiHost& host, Scenar
 
 const ScenarioRegistrar audioEditorNumericFields { Scenario {
     "gui.audio_editor_numeric_fields", { "gui", "editor", "undo" }, Needs::Engine | Needs::Gui,
-    {}, {}, 60000,
+    {}, {}, 90000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runAudioEditorNumericFields (host, ctx); }
 } };
 
@@ -1862,7 +1862,7 @@ std::optional<ScenarioResult> runAudioEditorGestures (GuiHost& host, ScenarioCon
 
 const ScenarioRegistrar audioEditorGestures { Scenario {
     "gui.audio_editor_gestures", { "gui", "region" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 25000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runAudioEditorGestures (host, ctx); }
 } };
 

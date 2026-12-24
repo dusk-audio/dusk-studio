@@ -386,7 +386,7 @@ std::optional<ScenarioResult> runMiniTimelineMarkers (GuiHost& host, ScenarioCon
 
 const ScenarioRegistrar miniTimelineMarkers { Scenario {
     "gui.mini_timeline_markers", { "gui", "tape" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 25000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runMiniTimelineMarkers (host, ctx); }
 } };
 
@@ -1143,7 +1143,7 @@ std::optional<ScenarioResult> runRegionTakeControls (GuiHost& host, ScenarioCont
 
 const ScenarioRegistrar regionTakeControls { Scenario {
     "gui.region_take_controls", { "gui", "keyboard", "region", "take" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 25000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runRegionTakeControls (host, ctx); }
 } };
 

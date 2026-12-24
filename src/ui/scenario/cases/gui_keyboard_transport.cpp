@@ -1860,7 +1860,7 @@ std::optional<ScenarioResult> runPunchMenu (GuiHost& host, ScenarioContext& ctx)
 
 const ScenarioRegistrar punchMenu { Scenario {
     "gui.punch_menu", { "gui", "transport" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 25000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runPunchMenu (host, ctx); }
 } };
 

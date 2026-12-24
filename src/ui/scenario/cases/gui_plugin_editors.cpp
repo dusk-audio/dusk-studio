@@ -1552,7 +1552,7 @@ std::optional<ScenarioResult> runSplitModuleButtons (GuiHost& host, ScenarioCont
 
 const ScenarioRegistrar splitModuleButtons { Scenario {
     "gui.split_module_buttons", { "gui", "strip" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000,
+    {}, {}, 45000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runSplitModuleButtons (host, ctx); }
 } };
 

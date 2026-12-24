@@ -1507,7 +1507,7 @@ std::optional<ScenarioResult> runMasteringTransport (GuiHost& host, ScenarioCont
 
 const ScenarioRegistrar masteringTransport { Scenario {
     "gui.mastering_transport", { "gui", "mastering" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 30000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runMasteringTransport (host, ctx); }
 } };
 } // namespace

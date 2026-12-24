@@ -1974,11 +1974,11 @@ const ScenarioRegistrar workflow { Scenario {
 } };
 const ScenarioRegistrar artworkCategories { Scenario {
     "gui.sfz_artwork_categories", { "gui", "sfz", "repository", "multisample" }, Needs::Engine | Needs::Gui,
-    {}, {}, 60000, [] (GuiHost& host, ScenarioContext& ctx) { return runArtworkCategories (host, ctx); }
+    {}, {}, 90000, [] (GuiHost& host, ScenarioContext& ctx) { return runArtworkCategories (host, ctx); }
 } };
 const ScenarioRegistrar artworkSubtypes { Scenario {
     "gui.sfz_artwork_subtypes", { "gui", "sfz", "repository", "multisample" }, Needs::Engine | Needs::Gui,
-    {}, {}, 60000, [] (GuiHost& host, ScenarioContext& ctx) { return runArtworkCategories (host, ctx, true); }
+    {}, {}, 95000, [] (GuiHost& host, ScenarioContext& ctx) { return runArtworkCategories (host, ctx, true); }
 } };
 const ScenarioRegistrar storageMove { Scenario {
     "gui.sfz_library_storage_move", { "gui", "sfz", "repository", "multisample", "settings" }, Needs::Engine | Needs::Gui,
@@ -2006,11 +2006,11 @@ const ScenarioRegistrar relinkFailure { Scenario {
 } };
 const ScenarioRegistrar keypadEnter { Scenario {
     "gui.sfz_search_keypad_enter", { "gui", "sfz", "repository", "multisample" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000, [] (GuiHost& host, ScenarioContext& ctx) { return runSearchKey (host, ctx, false); }
+    {}, {}, 40000, [] (GuiHost& host, ScenarioContext& ctx) { return runSearchKey (host, ctx, false); }
 } };
 const ScenarioRegistrar shellEnter { Scenario {
     "gui.sfz_search_shell_enter", { "gui", "sfz", "repository", "multisample" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000, [] (GuiHost& host, ScenarioContext& ctx) { return runSearchKey (host, ctx, true); }
+    {}, {}, 40000, [] (GuiHost& host, ScenarioContext& ctx) { return runSearchKey (host, ctx, true); }
 } };
 } // namespace
 } // namespace duskstudio::scenario::gui

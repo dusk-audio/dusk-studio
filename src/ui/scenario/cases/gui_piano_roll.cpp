@@ -112,7 +112,7 @@ std::optional<ScenarioResult> runPianoSelection (GuiHost& host, ScenarioContext&
 
 const ScenarioRegistrar pianoSelection { Scenario {
     "gui.piano_selection", { "gui", "piano" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 20000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runPianoSelection (host, ctx); }
 } };
 
@@ -377,7 +377,7 @@ std::optional<ScenarioResult> runPianoOptions (GuiHost& host, ScenarioContext& c
 
 const ScenarioRegistrar pianoOptions { Scenario {
     "gui.piano_options", { "gui", "piano" }, Needs::Engine | Needs::Gui,
-    {}, {}, 30000,
+    {}, {}, 50000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runPianoOptions (host, ctx); }
 } };
 

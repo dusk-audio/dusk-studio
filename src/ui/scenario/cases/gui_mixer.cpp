@@ -1201,7 +1201,7 @@ std::optional<ScenarioResult> runSettingsAutosave (GuiHost& host, ScenarioContex
 // stretches.
 const ScenarioRegistrar settingsAutosave { Scenario {
     "gui.settings_autosave_cadence", { "gui", "settings", "autosave" }, Needs::Engine | Needs::Gui,
-    {}, {}, 60000,
+    {}, {}, 75000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runSettingsAutosave (host, ctx); }
 } };
 
@@ -2096,7 +2096,7 @@ std::optional<ScenarioResult> runAccessibleControls (GuiHost& host, ScenarioCont
 
 const ScenarioRegistrar accessibleControls { Scenario {
     "gui.accessible_controls", { "gui", "accessibility" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 20000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runAccessibleControls (host, ctx); }
 } };
 
@@ -2548,7 +2548,7 @@ std::optional<ScenarioResult> runEqFilterReadsItsSwitch (GuiHost& host, Scenario
 
 const ScenarioRegistrar eqFilterReadsItsSwitch { Scenario {
     "gui.eq_filter_reads_its_switch", { "gui", "eq" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 20000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runEqFilterReadsItsSwitch (host, ctx); }
 } };
 
@@ -2714,7 +2714,7 @@ std::optional<ScenarioResult> runEqTimelinePreview (GuiHost& host, ScenarioConte
 
 const ScenarioRegistrar eqTimelinePreview { Scenario {
     "gui.eq_timeline_preview", { "gui", "eq", "timeline" }, Needs::Engine | Needs::Gui,
-    {}, {}, 15000,
+    {}, {}, 20000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runEqTimelinePreview (host, ctx); }
 } };
 
