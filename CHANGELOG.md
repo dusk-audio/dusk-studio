@@ -375,7 +375,8 @@ canonical source.
 - **A MIDI take could shorten or drop what it was recorded over.** A take
   longer than the one recorded over it lost its end from the region's previous
   takes, and an event less than a tick from a punch that was off the grid
-  could vanish from both the region and its takes.
+  could vanish from both the region and its takes. So could the end of a
+  previous take when the punch-out fell within a tick of the region's start.
 - **Cleanup could delete files of another session.** With `audio/`,
   `audio/freeze/`, `backups/` or `state/` linked to another session's folder,
   Clean out, unfreezing, backup retention and the save-time cleanup of LV2

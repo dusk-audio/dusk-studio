@@ -101,9 +101,10 @@ MidiTakeRef slice (const MidiTakeRef& take, std::int64_t from, std::int64_t to)
 }
 
 // The ticks [from, to) of a region, with its earlier takes cut the same way, or
-// none when nothing plays there. A part that starts later runs to the end of
-// each take. Where it sits is the caller's to set.
-std::optional<MidiRegion> partOf (const MidiRegion& region, std::int64_t from, std::int64_t to)
+// none when nothing plays there. The part that plays the region out runs to the
+// end of each take, which can be past the region's. Where it sits is the caller's
+// to set.
+std::optional<MidiRegion> partOf (const MidiRegion& region, std::int64_t from, std::int64_t to, bool playsOut)
 {
     const auto playing = makeMidiTakeRef (region);
     bool plays = playsIn (playing, from, to);
@@ -112,7 +113,7 @@ std::optional<MidiRegion> partOf (const MidiRegion& region, std::int64_t from, s
     part.previousTakes.clear();
     for (const auto& take : region.previousTakes)
     {
-        const auto takeTo = from > 0 ? take.lengthInTicks : std::min (to, take.lengthInTicks);
+        const auto takeTo = playsOut ? take.lengthInTicks : std::min (to, take.lengthInTicks);
         if (! playsIn (take, from, takeTo)) continue;
         part.previousTakes.push_back (slice (take, from, takeTo));
         plays = true;
@@ -177,18 +178,19 @@ void placeMidiTake (std::vector<MidiRegion>& regions, MidiRegion take, std::int6
         if (before > 0 && clock.at (before) > start) --before;
         const auto after = firstTickFrom (clock, length, end);
 
-        const auto keep = [&] (std::int64_t from, std::int64_t to, std::int64_t partStart, std::int64_t partEnd)
+        const auto keep = [&] (std::int64_t from, std::int64_t to, std::int64_t partStart, std::int64_t partEnd,
+                               bool playsOut)
         {
             if (from >= to) return false;
-            auto part = partOf (region, from, to);
+            auto part = partOf (region, from, to, playsOut);
             if (! part) return false;
             part->timelineStart = partStart;
             part->lengthInSamples = partEnd - partStart;
             kept.push_back (std::move (*part));
             return true;
         };
-        const bool keptBefore = keep (0, before, region.timelineStart, clock.at (before));
-        const bool keptAfter = keep (after, length, clock.at (after), regionEnd);
+        const bool keptBefore = keep (0, before, region.timelineStart, clock.at (before), false);
+        const bool keptAfter = keep (after, length, clock.at (after), regionEnd, true);
         playsOnAfter = playsOnAfter || keptAfter;
 
         // A take covers from the tick the part before it ends on, so between the

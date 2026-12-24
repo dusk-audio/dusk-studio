@@ -399,3 +399,37 @@ TEST_CASE ("No event at the edge of a MIDI take is lost wherever in a tick the t
             }
     }
 }
+
+// Tick 0 of a region is played to the nearest tick of the tempo map, which can be
+// after the region's own start and the end of the take over it.
+TEST_CASE ("An earlier take keeps its end when a take covers none of its region's ticks", "[recording][midi][replace][tempo]")
+{
+    static constexpr double kSampleRate = 48000.0;
+    static constexpr std::int64_t kTick = 50, kOnTick = 48000;
+    TempoMap map;
+    map.setPoints ({ { 0, kBpm } });
+    for (std::int64_t startsIn = 0; startsIn < kTick; ++startsIn)
+        for (std::int64_t covered = 1; covered < 2 * kTick; ++covered)
+        {
+            auto old = region (kOnTick + startsIn, 300, { { 1, 60, 90, 20, 10 } });
+            old.lengthInSamples = 300 * kTick;
+            MidiTakeRef earlier;
+            earlier.lengthInTicks = 800;
+            earlier.notes.push_back ({ 1, 41, 80, 600, 50 });
+            old.previousTakes.push_back (earlier);
+
+            const auto end = old.timelineStart + covered;
+            auto take = region (0, map.samplesToTicks (end, kSampleRate), { { 1, 72, 90, 10, 20 } });
+            take.lengthInSamples = end;
+            std::vector<MidiRegion> regions { old };
+            placeMidiTake (regions, take, end, 8, &map, kSampleRate, kBpm);
+
+            int found = 0;
+            for (const auto& placed : regions)
+                for (const auto& before : placed.previousTakes)
+                    found += (int) std::count_if (before.notes.begin(), before.notes.end(),
+                                                  [] (const MidiNote& note) { return note.noteNumber == 41; });
+            INFO ("start + " << startsIn << ", covered " << covered);
+            CHECK (found == 1);
+        }
+}
