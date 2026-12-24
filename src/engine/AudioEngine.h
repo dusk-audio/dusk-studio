@@ -303,6 +303,19 @@ public:
     bool changeSfzLibraryLocation (std::filesystem::path destination, bool moveExisting, std::string& error);
     std::vector<sfz::ManagedSfzLocator> managedSfzInUse() const;
     void setAssetRenderActive (bool active) noexcept;
+
+    // One render at a time drives the engine: a bounce, stems, a freeze or a
+    // master export each move the transport, the stage and the mastering player.
+    // BounceEngine claims it before anything else of a render happens and lets
+    // go once the live engine is back. While it is claimed the transport is the
+    // render's alone, so transport input from the user has to be left out.
+    bool claimRender() noexcept
+    {
+        bool expected = false;
+        return renderClaimed.compare_exchange_strong (expected, true, std::memory_order_acq_rel);
+    }
+    void releaseRender() noexcept { renderClaimed.store (false, std::memory_order_release); }
+    bool isRenderClaimed() const noexcept { return renderClaimed.load (std::memory_order_acquire); }
 #if DUSKSTUDIO_HAS_MULTISAMPLE
     bool requestNativeMultisampleLoad (
         int trackIndex, std::filesystem::path path,
@@ -1134,6 +1147,7 @@ private:
     RecordManager   recordManager   { session };
     std::unique_ptr<sfz::LibraryService> sfzLibrary;
     std::atomic<unsigned> assetRenderHolds { 0 };
+    std::atomic<bool> renderClaimed { false };
     std::mutex assetPauseMutex;
     void updateAssetWorkPause() noexcept;
     // takeStarting: Record is about to open its files, with the audio thread

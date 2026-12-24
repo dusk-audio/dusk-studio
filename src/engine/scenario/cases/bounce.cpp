@@ -4195,6 +4195,184 @@ std::optional<ScenarioResult> pendingInstrumentRefusesRender (ScenarioContext& c
    #endif
 }
 
+// One render at a time drives the engine. A second worker is refused in every
+// mode while the first runs, before it accepts its target: from there on it may
+// close the mix the first one is reading.
+std::optional<ScenarioResult> oneRenderAtATime (ScenarioContext& ctx)
+{
+    static constexpr int kLength = 48000;
+    auto& engine = ctx.engine();
+    auto& player = engine.getMasteringPlayer();
+    const auto source = ctx.tempDir() / "tone.wav";
+    if (! writeMono (source, sine (440.0f, 0.25f, kLength)) || ! player.loadFile (source))
+        return ScenarioResult::fail ("could not lay out the mix");
+    ctx.cleanup ([&player] { player.unloadFile(); });
+    placeRegion (ctx, 0, source, 0, kLength);
+
+    // The first worker detaches the device on this thread, so it cannot get
+    // past its start until the refusals below are done.
+    Render exportMix;
+    exportMix.mode = BounceEngine::Mode::MasteringChain;
+    exportMix.tailSeconds = 0.1;
+    const auto master = ctx.sessionDir() / "master.wav";
+    auto first = startRender (ctx, master, exportMix);
+    if (first == nullptr) return std::nullopt;
+
+    auto second = std::make_shared<BounceEngine> (engine, ctx.session());
+    ctx.cleanup ([second] { second->cancel(); });
+    auto accepted = std::make_shared<int> (0);
+    second->onAccepted = [accepted] { ++*accepted; };
+    const auto target = ctx.sessionDir() / "second.wav";
+    const std::string kept = "existing output must survive refusal";
+    if (! dusk::fs::writeStringToFile (target, kept))
+        return ScenarioResult::fail ("could not seed the second target");
+    const auto refused = [&ctx, second, accepted, target, kept] (bool started, const std::string& what)
+    {
+        ctx.expect (! started && ! second->isRendering(), what + " started during a master export");
+        ctx.expect (second->getLastError() == "Another render is running. Finish or cancel it first.",
+                    what + " was refused with '" + second->getLastError() + "'");
+        ctx.expect (*accepted == 0, what + " accepted its target before it was refused");
+        ctx.expect (dusk::fs::loadFileAsString (target) == kept, what + " changed its target");
+    };
+    using Mode = BounceEngine::Mode;
+    const auto start = [second, target] (Mode mode, bool realtime)
+    {
+        return second->start (target, kRate, 1024, 0.1, mode, BounceEngine::Format::Wav, 320, 24, realtime);
+    };
+    refused (start (Mode::MasterMix, false), "a mixdown");
+    refused (start (Mode::MasterMix, true), "a realtime mixdown");
+    refused (start (Mode::Stems, false), "a stem bounce");
+    refused (start (Mode::MasteringChain, false), "a second master export");
+    refused (second->startFreeze (0, target, kLength, kRate), "a freeze");
+    refused (second->renderFreezeTrack (0, target, kLength, kRate), "a direct freeze");
+    second->cancel();
+
+    // The live engine is still up here, as it is all through a realtime bounce.
+    auto& transport = engine.getTransport();
+    const auto stood = transport.getPlayhead();
+    transport.locate (stood + 4800);
+    ctx.expect (transport.getPlayhead() == stood, "a locate moved the playhead under a render");
+    ctx.session().pendingTransportPlayhead.store (stood + 4800);
+    ctx.session().pendingTransportAction.store ((int) PendingTransportAction::Play);
+    engine.serviceTransportRequests();
+    ctx.expect (transport.isStopped() && transport.getPlayhead() == stood,
+                "a control surface moved the transport under a render");
+
+    ctx.waitUntil ([first] { return first->finished.load (std::memory_order_acquire); }, kRenderTimeoutMs,
+        [&ctx, &engine, first, second, master, target, accepted]
+        {
+            ctx.expect (first->ok, "the first render failed: " + first->error);
+            const auto audio = readBack (master);
+            ctx.expect (audio && audio->info.numFrames == kLength + 4800 && audio->peak() > 0.01f,
+                        "the first render's file is not whole");
+            if (! ctx.expect (second->start (target, kRate, 1024, 0.1), "the next render was refused: " + second->getLastError()))
+            {
+                ctx.complete (ctx.verdict());
+                return;
+            }
+            ctx.expect (*accepted == 1, "the next render did not accept its target");
+            ctx.waitUntil ([second] { return ! second->isRendering(); }, kRenderTimeoutMs, [&ctx, &engine, second]
+            {
+                ctx.expect (second->getLastError().empty(), "the next render failed: " + second->getLastError());
+                ctx.expect (! engine.isRenderClaimed(), "a finished render still holds the engine");
+                ctx.complete (ctx.verdict());
+            }, "the next render never finished");
+        }, "the first render never finished");
+    return std::nullopt;
+}
+
+// A render whose transport or player something else stops or moves ends with an
+// error and leaves the earlier file, instead of finishing one that is silent or
+// jumps from there on.
+std::optional<ScenarioResult> interruptedRenderKeepsPreviousFile (ScenarioContext& ctx)
+{
+    static constexpr int kLength = 480000;
+    auto& engine = ctx.engine();
+    auto& transport = engine.getTransport();
+    auto& player = engine.getMasteringPlayer();
+    const auto source = ctx.tempDir() / "tone.wav";
+    if (! writeMono (source, sine (440.0f, 0.25f, kLength)) || ! player.loadFile (source))
+        return ScenarioResult::fail ("could not lay out the mix");
+    const bool loopWas = transport.isLoopEnabled();
+    const auto startWas = transport.getLoopStart(), endWas = transport.getLoopEnd();
+    ctx.cleanup ([&transport, &player, loopWas, startWas, endWas]
+    {
+        player.unloadFile();
+        transport.setLoopRange (startWas, endWas);
+        transport.setLoopEnabled (loopWas);
+    });
+    placeRegion (ctx, 0, source, 0, kLength);
+
+    using Mode = BounceEngine::Mode;
+    struct Leg { std::string name; Mode mode; std::function<void()> disturb; };
+    const auto stop = [&transport] { transport.setState (Transport::State::Stopped); };
+    const auto locate = [&transport] { transport.requestLocate (0); };
+    const auto loop = [&transport]
+    {
+        transport.setLoopRange (0, 24000);
+        transport.setLoopEnabled (true);
+    };
+    auto legs = std::make_shared<std::vector<Leg>> (std::vector<Leg> {
+        { "a master export with its player stopped", Mode::MasteringChain, [&player] { player.stop(); } },
+        { "a master export with its player moved",   Mode::MasteringChain, [&player] { player.setPlayhead (0); } },
+        { "a mixdown with the transport stopped",    Mode::MasterMix,      stop },
+        { "a mixdown with the playhead moved",       Mode::MasterMix,      locate },
+        { "a mixdown with loop switched on",         Mode::MasterMix,      loop },
+        { "stems with the transport stopped",        Mode::Stems,          stop },
+        { "a freeze with the playhead moved",        Mode::FreezeTrack,    locate } });
+
+    auto next = std::make_shared<std::function<void (std::size_t)>>();
+    std::weak_ptr<std::function<void (std::size_t)>> weakNext = next;
+    ctx.cleanup ([next] {});
+    *next = [&ctx, legs, weakNext] (std::size_t index)
+    {
+        if (index == legs->size())
+        {
+            ctx.complete (ctx.verdict());
+            return;
+        }
+        const auto& leg = (*legs)[index];
+        const auto base = ctx.sessionDir() / ("interrupted-" + std::to_string (index) + ".wav");
+        auto target = base;
+        if (leg.mode == Mode::Stems)
+            target = BounceEngine::collectStemTargets (ctx.session(), base).front().file;
+        const bool replaces = leg.mode != Mode::FreezeTrack;
+        const std::string previous = "an earlier file, kept byte for byte";
+        if (replaces && ! dusk::fs::writeStringToFile (target, previous))
+        {
+            ctx.complete (ScenarioResult::fail ("could not lay out the earlier file"));
+            return;
+        }
+        Render render;
+        render.mode = leg.mode;
+        render.tailSeconds = 0.1;
+        render.freezeSamples = kLength;
+        auto disturbed = std::make_shared<std::atomic<bool>> (false);
+        auto run = startRender (ctx, base, render, {}, [disturbed, disturb = leg.disturb] (BounceEngine&, float progress)
+        {
+            if (progress > 0.25f && ! disturbed->exchange (true)) disturb();
+        });
+        if (run == nullptr) return;
+        ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire); }, kRenderTimeoutMs,
+            [&ctx, run, disturbed, target, replaces, previous, name = leg.name, index, next = weakNext.lock()]
+            {
+                ctx.expect (disturbed->load(), name + " was never disturbed");
+                ctx.expect (! run->ok, name + " reported success");
+                ctx.expect (run->error == "Playback was stopped or moved during the render",
+                            name + " reported '" + run->error + "'");
+                std::error_code ignored;
+                ctx.expect (replaces ? dusk::fs::loadFileAsString (target) == previous
+                                     : ! std::filesystem::exists (target, ignored),
+                            name + (replaces ? " changed the earlier file" : " left its file behind"));
+                ctx.expect (! ctx.engine().isRenderClaimed(), name + " still holds the engine");
+                ctx.engine().getTransport().setLoopEnabled (false);
+                (*next) (index + 1);
+            }, leg.name + " never finished");
+    };
+    (*next) (0);
+    return std::nullopt;
+}
+
 const ScenarioRegistrar mixRegistrar { Scenario {
     "bounce.master_mix_file", { "bounce" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return masterMixFile (ctx); }, 120000 } };
@@ -4287,6 +4465,12 @@ const ScenarioRegistrar loopOffRegistrar { Scenario {
     DUSK_CLAP_CASE (instrumentLoopOffPastTheSeam), 120000 } };
 #undef DUSK_CLAP_CASE
 
+const ScenarioRegistrar oneAtATimeRegistrar { Scenario {
+    "bounce.one_render_at_a_time", { "bounce", "stems", "freeze", "mastering" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return oneRenderAtATime (ctx); }, 120000 } };
+const ScenarioRegistrar interruptedRegistrar { Scenario {
+    "bounce.interrupted_render_keeps_previous_file", { "bounce", "stems", "freeze", "mastering" }, Needs::Engine, {},
+    [] (ScenarioContext& ctx) { return interruptedRenderKeepsPreviousFile (ctx); }, 180000 } };
 const ScenarioRegistrar cancelRegistrar { Scenario {
     "bounce.cancel_leaves_no_file", { "bounce" }, Needs::Engine, {},
     [] (ScenarioContext& ctx) { return cancelLeavesNoFile (ctx); }, 120000 } };

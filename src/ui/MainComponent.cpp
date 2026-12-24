@@ -1856,6 +1856,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     // Bounce: Ctrl/Cmd+B (Logic-style; intuitive "B for Bounce")
     if (code == 'B' && cmd) { menuItemSelected (1011, 0); return true; }              // Bounce
 
+    // Window: F11 and View > Full Screen share the same path.
+    if (key == juce::KeyPress::F11Key)
+        return toggleFullScreen();
+
+    // A render plays the transport or the mastering player into its file, so the
+    // keys that stop, move or loop them do nothing until it is over.
+    if (engine.isRenderClaimed() && isModalForwardableShortcut (key)) return true;
+
     // Transport: Space toggles play/stop, R toggles record
     // Pro Tools / Reaper / Logic / Bitwig all use Space as the universal
     // play-stop toggle. R for record matches Pro Tools / Cubase. Both
@@ -2086,10 +2094,6 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             }
         }
     }
-
-    // Window: F11 and View > Full Screen share the same path.
-    if (key == juce::KeyPress::F11Key)
-        return toggleFullScreen();
 
     return false;
 }
@@ -2975,7 +2979,7 @@ void MainComponent::openShortcuts()
 void MainComponent::switchToStage (AudioEngine::Stage s)
 {
     if (engine.getStage() == s) return;
-    if (masteringView && masteringView->exporting())
+    if (engine.isRenderClaimed() || (masteringView && masteringView->exporting()))
     {
         syncStageUi (engine.getStage());
         return;
@@ -3113,6 +3117,8 @@ void MainComponent::reloadMasteringMixAfterRender (const std::filesystem::path& 
 
 void MainComponent::doMixdown()
 {
+    if (refusedWhileRendering ("Mixdown not started")) return;
+
     // One-shot bounce of the master mix to <sessionDir>/mixdown.wav, then
     // auto-switch to Mastering with that file loaded. No file dialog -
     // overwrites mixdown.wav each time. The "Bounce..." button retains
@@ -3815,11 +3821,15 @@ bool MainComponent::createNewSessionAt (const juce::File& dir, SessionTemplate t
 // out would take them for strays.
 bool MainComponent::refusedWhileBusy (const char* refusal)
 {
-    const char* busy = dpImportJob != nullptr     ? "DP import"
-                     : ! runningRenders().empty() ? "render"
-                                                  : nullptr;
-    if (busy == nullptr) return false;
-    setStatusText ((std::string (refusal) + ": finish or cancel the " + busy + " first").c_str());
+    if (dpImportJob == nullptr) return refusedWhileRendering (refusal);
+    setStatusText ((std::string (refusal) + ": finish or cancel the DP import first").c_str());
+    return true;
+}
+
+bool MainComponent::refusedWhileRendering (const char* refusal)
+{
+    if (runningRenders().empty()) return false;
+    setStatusText ((std::string (refusal) + ": finish or cancel the render first").c_str());
     return true;
 }
 
@@ -5496,6 +5506,8 @@ void MainComponent::openFromFilePrompt (std::function<void (bool opened)> onReso
 
 void MainComponent::openBounceDialog()
 {
+    if (refusedWhileRendering ("Bounce not started")) return;
+
     auto defaultDir = session.getSessionDirectory();
     if (! defaultDir.isDirectory())
         defaultDir = toFile (dusk::fs::appMusicDir());
@@ -5573,6 +5585,8 @@ void MainComponent::openBounceDialog()
 
 void MainComponent::openBounceStemsDialog()
 {
+    if (refusedWhileRendering ("Stem bounce not started")) return;
+
     // Pick a base WAV; per-stem filenames derive from it via
     // BounceEngine::stemOutputFile (<base>_<NN>_<sanitized-track>.wav).
     // Default into a stems/ subfolder - a full set is 20+ files and would
@@ -7594,6 +7608,8 @@ void MainComponent::undoOrRedo (bool redo)
             return;
         }
     }
+    // It could take back a region the render is still reading.
+    if (refusedWhileRendering (redo ? "Nothing redone" : "Nothing undone")) return;
     undoOrExplain (engine, *this, redo);
    #if DUSKSTUDIO_HAS_NATIVE_UI
     if (pianoRollShowing())

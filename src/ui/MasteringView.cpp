@@ -387,11 +387,14 @@ void MasteringView::openPage (const MasteringShell::Placement& placement)
     services.load = [this] { later ([this] { doLoadPrompt(); }); };
     services.loadLatest = [this] { later ([this] { doLoadLatestMixdown(); }); };
     services.exportMaster = [this] (float x, float y) { later ([this, x, y] { doExport (x, y); }); };
-    services.rewind = [this] { engine.getMasteringPlayer().setPlayhead (0); };
-    services.play = [this] { engine.getMasteringPlayer().play(); };
-    services.stop = [this] { engine.getMasteringPlayer().stop(); };
+    services.rewind = [this] { if (! engine.isRenderClaimed()) engine.getMasteringPlayer().setPlayhead (0); };
+    services.play = [this] { if (! engine.isRenderClaimed()) engine.getMasteringPlayer().play(); };
+    services.stop = [this] { if (! engine.isRenderClaimed()) engine.getMasteringPlayer().stop(); };
     services.resetLoudness = [this] { engine.getMasteringChain().resetLoudness(); };
-    services.seek = [this] (std::int64_t frame) { engine.getMasteringPlayer().setPlayhead (frame); };
+    services.seek = [this] (std::int64_t frame)
+    {
+        if (! engine.isRenderClaimed()) engine.getMasteringPlayer().setPlayhead (frame);
+    };
     services.setTarget = [this] (int target)
     {
         session.mastering().targetPresetIndex.store (ms::clampTarget (target), std::memory_order_relaxed);

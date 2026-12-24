@@ -217,7 +217,8 @@ public:
                   OfflineRenderQuality quality = OfflineRenderQuality::High) noexcept;
     ~BounceEngine() override;
 
-    // False if a render is already in flight. sampleRate <= 0 uses
+    // False if a render is already in flight, here or in another BounceEngine
+    // on the same engine. sampleRate <= 0 uses
     // engine's current rate. blockSize 1024 amortises overhead vs
     // realtime. tail = silence appended so reverb/comp tails decay.
     // wavBitDepth: 24 (default) or 16 - 16 gets TPDF dither at ±1 LSB
@@ -282,7 +283,8 @@ public:
     std::int64_t  getRenderedSamples() const noexcept { return renderedSamples.load (std::memory_order_relaxed); }
 
     // Runs on the caller's thread after the request passes validation and
-    // before the worker opens any output file.
+    // before the worker opens any output file. The engine is this render's alone
+    // by then, so it may close a file the render is about to replace.
     std::function<void()>                  onAccepted;
 
     // Called on the worker thread. Use dusk::callAsync for UI.
@@ -386,6 +388,18 @@ private:
     void holdAssetRenderPause() noexcept;
     void releaseAssetRenderPause() noexcept;
 
+    // The engine's render claim (AudioEngine::claimRender), refused with a
+    // start error while another BounceEngine has it.
+    bool claimEngine();
+    void releaseEngine() noexcept;
+    // Since the claim, whether a soundfont was cut short by a sample file that
+    // could not be read. Sets the error, naming the track.
+    bool soundfontCutShort();
+
+    // Last step of run(): the claim goes first, so that whoever sees
+    // isRendering() turn false can start the next render at once.
+    void finishRun (bool succeeded);
+
     // Run fn on the message thread and block the worker until it completes.
     // The offline render detaches the audio device and re-prepares the engine,
     // which reaches every hosted plugin's activate/deactivate - CLAP (and the
@@ -405,14 +419,22 @@ private:
 
     // Drive one offline callback block. A concurrent process-gate early-out
     // does not advance engine state, so wait for the gate and retry instead of
-    // committing its silent output. Returns false when cancelled or when the
-    // process gate stays raised past the bounded retry window.
+    // committing its silent output. Returns false when cancelled, when the
+    // process gate stays raised past the bounded retry window, or when
+    // something other than the render moved or stopped what it plays.
     bool processOfflineBlock (const float* const* inputChannelData,
                               int numInputChannels,
                               float* const* outputChannelData,
                               int numOutputChannels,
                               int numSamples,
                               const device::CallbackContext& context);
+
+    // The render owns the stage, the transport and the mastering player. A block
+    // played after someone else stopped or moved them would go into the file as
+    // if it belonged there. watchPlayback notes where a render that has just been
+    // set in motion stands; playbackUndisturbed compares after each block.
+    void watchPlayback() noexcept;
+    bool playbackUndisturbed() const noexcept;
 
     AudioEngine& engine;
     Session&     session;
@@ -433,17 +455,21 @@ private:
     int          renderWavBitDepth = 24;
     int          freezeTrackIndex = -1;   // Mode::FreezeTrack target
     std::int64_t  freezeLenSamples = 0;
+    std::int64_t  playedUpTo       = 0;   // transport position after the last block
+    std::uint64_t playerRevision   = 0;
+    std::array<std::uint32_t, Session::kNumTracks> soundfontFailuresBefore {};
 
     std::atomic<bool>  rendering        { false };
     std::atomic<bool>  cancelRequested  { false };
     std::atomic<bool>  pauseHeld        { false };
+    std::atomic<bool>  engineClaimed    { false };
     std::atomic<float> progress         { 0.0f };
     std::atomic<std::int64_t> renderedSamples { 0 };
     std::atomic<int>   totalStemsToRender { 0 };
     std::string lastError;
     mutable std::mutex lastErrorLock;
 
-    void setStartError (const char* message);
+    void setError (std::string message);
     bool prepareRender (double sampleRate, int blockSize, double tailSeconds, Mode mode,
                         Format format, int mp3BitrateKbps, int wavBitDepth, bool realtimeCapture);
     bool launchRender();

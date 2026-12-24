@@ -917,7 +917,7 @@ AudioEngine::AudioEngine (Session& sessionToBindTo, int initialWorkers)
     playbackEngine.bindTransport (transport);
     transport.onLocate = [this] (std::int64_t position)
     {
-        if (offlineRenderActive.load (std::memory_order_acquire)
+        if (offlineRenderActive.load (std::memory_order_acquire) || isRenderClaimed()
             || recordManager.isLoopCaptureActive()) return;
         if (transport.isStopped()) transport.commitLocate (position);
         else transport.requestLocate (position);
@@ -2956,11 +2956,14 @@ void AudioEngine::pressStop()
 AudioEngine::TransportService AudioEngine::serviceTransportRequests()
 {
     TransportService done;
-    if (offlineRenderActive.load (std::memory_order_acquire))
+    const bool offline = offlineRenderActive.load (std::memory_order_acquire);
+    if (offline || isRenderClaimed())
     {
         session.pendingTransportAction.exchange ((int) PendingTransportAction::None,
                                                  std::memory_order_acquire);
         session.pendingTransportPlayhead.exchange ((std::int64_t) -1, std::memory_order_relaxed);
+        // A realtime bounce plays the live engine, which still settles its strips.
+        if (! offline) settleStripSettings();
         return done;
     }
 

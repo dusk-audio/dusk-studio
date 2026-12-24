@@ -14,9 +14,11 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -90,8 +92,29 @@ void checkBounce (ScenarioContext& ctx, const std::filesystem::path& path)
                                + " samples did not sound to their end in the bounce");
 }
 
+void bounceTo (ScenarioContext& ctx, const std::shared_ptr<Run>& run, const std::filesystem::path& out,
+               std::function<void()> then)
+{
+    run->finished.store (false, std::memory_order_relaxed);
+    run->bounce = std::make_unique<BounceEngine> (ctx.engine(), ctx.session());
+    run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
+    {
+        raw->ok = ok;
+        raw->error = std::move (error);
+        raw->finished.store (true, std::memory_order_release);
+    };
+    if (! ctx.expect (run->bounce->start (out, kRate, 1024, 0.2,
+                                          BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav),
+                      "the bounce refused to start: " + run->bounce->getLastError()))
+    { ctx.complete (ctx.verdict()); return; }
+    ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire) && ! run->bounce->isRendering(); },
+                   90000, std::move (then), "the bounce never finished");
+}
+
 // An offline bounce outruns the disk. The sampler has to be told, or every
-// sample that was not played before loses its tail in the file.
+// sample that was not played before loses its tail in the file. With a sample
+// gone there is no whole file to make, so the bounce fails and the one from
+// before stays.
 std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
 {
     auto& engine = ctx.engine();
@@ -150,30 +173,37 @@ std::optional<ScenarioResult> bouncePlaysWholeSamples (ScenarioContext& ctx)
         if (! ctx.expect (run->loadSucceeded, "the soundfont did not load: " + run->error))
         { ctx.complete (ctx.verdict()); return; }
 
-        const auto out = ctx.sessionDir() / "tails.wav";
-        run->bounce = std::make_unique<BounceEngine> (ctx.engine(), ctx.session());
         ctx.cleanup ([run] { run->bounce.reset(); });
-        run->bounce->onFinished = [raw = run.get()] (bool ok, std::string error)
-        {
-            raw->ok = ok;
-            raw->error = std::move (error);
-            raw->finished.store (true, std::memory_order_release);
-        };
-        if (! ctx.expect (run->bounce->start (out, kRate, 1024, 0.2,
-                                              BounceEngine::Mode::MasterMix, BounceEngine::Format::Wav),
-                          "the bounce refused to start: " + run->bounce->getLastError()))
+        const auto out = ctx.sessionDir() / "tails.wav";
+        const auto sample = ctx.tempDir() / (std::to_string (kNotes / 2) + ".wav");
+        const auto away = ctx.tempDir() / "unplugged.wav";
+        std::error_code moved;
+        std::filesystem::rename (sample, away, moved);
+        if (! ctx.expect (! moved && dusk::fs::writeStringToFile (out, "the bounce before this one"),
+                          "could not take a sample away"))
         { ctx.complete (ctx.verdict()); return; }
 
-        ctx.waitUntil ([run] { return run->finished.load (std::memory_order_acquire)
-                                      && ! run->bounce->isRendering(); },
-                       90000,
-                       [&ctx, run, out]
-                       {
-                           if (ctx.expect (run->ok, "the bounce failed: " + run->error))
-                               checkBounce (ctx, out);
-                           ctx.complete (ctx.verdict());
-                       },
-                       "the bounce never finished");
+        bounceTo (ctx, run, out, [&ctx, run, out, sample, away]
+        {
+            ctx.expect (! run->ok, "a bounce with a missing sample finished as if it were whole");
+            ctx.expect (run->error == "A sample of the soundfont on track " + std::to_string (kTrack + 1)
+                                          + " could not be read. Check that the drive holding its files is connected, "
+                                            "then render again.",
+                        "the bounce with a missing sample ended with '" + run->error + "'");
+            ctx.expect (dusk::fs::loadFileAsString (out) == "the bounce before this one",
+                        "the bounce with a missing sample replaced the file from before");
+            std::error_code returned;
+            std::filesystem::rename (away, sample, returned);
+            if (! ctx.expect (! returned, "could not put the sample back"))
+            { ctx.complete (ctx.verdict()); return; }
+
+            bounceTo (ctx, run, out, [&ctx, run, out]
+            {
+                if (ctx.expect (run->ok, "the bounce failed: " + run->error))
+                    checkBounce (ctx, out);
+                ctx.complete (ctx.verdict());
+            });
+        });
     }, "the soundfont load did not finish");
     return std::nullopt;
 }

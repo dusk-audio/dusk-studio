@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -95,11 +96,13 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
     spec.sampleRate = 48000;
     spec.numChannels = 2;
     auto writer = dusk::audio::FileWriter::create (source, spec);
-    std::vector<float> signal (4800);
+    // Long enough that the Space below lands while it renders.
+    static constexpr int kSourceFrames = 48000 * 10;
+    std::vector<float> signal ((std::size_t) kSourceFrames);
     for (size_t i = 0; i < signal.size(); ++i)
         signal[i] = 0.1f * (float) std::sin (6.283185307179586 * 440.0 * (double) i / 48000.0);
     const float* channels[] = { signal.data(), signal.data() };
-    if (! writer || ! writer->write (channels, 2, 4800) || ! writer->flush())
+    if (! writer || ! writer->write (channels, 2, kSourceFrames) || ! writer->flush())
         return ScenarioResult::fail ("could not write mixdown");
     writer.reset();
     applySessionDirectory (session, ctx.tempDir());
@@ -183,6 +186,9 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
             }, "the export after Replace did not finish");
         });
     };
+    steps->push_back ({ 0, [&host] { host.pressPeerKey ("spacebar", ' '); },
+                        [&host, &player] { return host.renderRunning() && player.isPlaying(); },
+                        "the export never played the mix", {}, kSettleBoundMs });
     runSteps (ctx, steps, [&host, &ctx, &engine, &session, output, registration, exportOverExisting]
     {
         ctx.waitUntil ([&host] { return host.clickModalButton ("Close"); }, 20000,
@@ -199,13 +205,17 @@ std::optional<ScenarioResult> runMasteringExportWorkflow (GuiHost& host, Scenari
                     ctx.expect (info.numChannels == 2 && info.bitsPerSample == 24, "export format is not stereo 24-bit WAV");
                     ctx.expect (std::abs (info.sampleRate - engine.getCurrentSampleRate()) < 0.01,
                                 "archive export did not use session rate");
-                    ctx.expect (info.numFrames == (std::int64_t) std::llround (info.sampleRate * 5.1),
+                    ctx.expect (info.numFrames == (std::int64_t) std::llround (info.sampleRate * 15.0),
                                 "export length does not include source and tail");
                     std::vector<float> left (4096), right (4096);
                     float* channelsOut[] = { left.data(), right.data() };
                     ctx.expect (reader->read (channelsOut, 2, 0, 4096) == 4096, "could not read exported audio");
                     const auto peak = *std::max_element (left.begin(), left.end());
                     ctx.expect (peak > 0.001f && peak <= 1.0f, "export did not carry the loaded mix signal");
+                    ctx.expect (reader->read (channelsOut, 2, (std::int64_t) (info.sampleRate * 9.5), 4096) == 4096,
+                                "could not read the end of the exported mix");
+                    ctx.expect (*std::max_element (left.begin(), left.end()) > 0.9f * peak,
+                                "Space during the export silenced the rest of the master");
                 }
                 reader.reset();
                 // The live re-prepare after the render must not clear what the
@@ -1015,11 +1025,47 @@ std::optional<ScenarioResult> runSaveRefusedDuringExport (GuiHost& host, Scenari
     } });
     steps->push_back ({ 150, [] {}, [&host] { return host.clickContextMenuItem ("Clean out unreferenced files..."); },
                         "the File menu has no Clean out", {}, kSettleBoundMs });
-    steps->push_back ({ 100, [&host, &ctx, refused]
+    steps->push_back ({ 100, [refused]
+    { refused ("Nothing cleaned out: finish or cancel the render first", "File > Clean out unreferenced files..."); } });
+    // A second render would close the mix this one reads and move the engine
+    // from under it.
+    for (const auto& [item, refusal] : { std::pair { "Mixdown", "Mixdown not started" },
+                                         std::pair { "Bounce...", "Bounce not started" },
+                                         std::pair { "Bounce stems...", "Stem bounce not started" } })
     {
-        refused ("Nothing cleaned out: finish or cancel the render first", "File > Clean out unreferenced files...");
-        ctx.expect (host.clickModalButton ("Cancel"), "the export did not offer Cancel");
-    } });
+        steps->push_back ({ 50, [&host, &ctx]
+        { ctx.expect (host.clickFileMenu(), "the File menu is unavailable during the export"); } });
+        steps->push_back ({ 150, [] {}, [&host, item = std::string (item)] { return host.clickContextMenuItem (item); },
+                            std::string ("the File menu has no ") + item, {}, kSettleBoundMs });
+        steps->push_back ({ 100, [&host, &ctx, refused, item = std::string (item), refusal = std::string (refusal)]
+        {
+            refused (refusal + ": finish or cancel the render first", "File > " + item);
+            ctx.expect (host.hostedRenderCount() == 1, "File > " + item + " put a second render beside the export");
+        } });
+    }
+    steps->push_back ({ 50, [&host] { host.pressPeerKey (commandChord ('Z'), 'z'); } });
+    steps->push_back ({ 100, [refused] { refused ("Nothing undone: finish or cancel the render first", "Undo"); } });
+    // The export plays the mastering player: no transport key may stop or move it.
+    for (const auto& [name, key, text] : { std::tuple { "Space", "spacebar", ' ' }, std::tuple { "Home", "home", '\0' },
+                                           std::tuple { "Period", ".", '.' }, std::tuple { "R", "R", 'r' } })
+        for (const bool atPeer : { true, false })
+        {
+            auto from = std::make_shared<std::int64_t>();
+            steps->push_back ({ 50, [&host, &player, from, atPeer, key = std::string (key), text = text]
+            {
+                *from = player.getPlayhead();
+                if (atPeer) host.pressPeerKey (key, text);
+                else        host.pressKey (key, text);
+            } });
+            steps->push_back ({ 100, [&host, &ctx, &engine, &player, from, name = std::string (name)]
+            {
+                ctx.expect (player.isPlaying() && player.getPlayhead() > *from && host.renderRunning(),
+                            name + " stopped or moved what the export plays");
+                ctx.expect (engine.getTransport().isStopped(), name + " rolled the transport during the export");
+            } });
+        }
+    steps->push_back ({ 50, [&host, &ctx]
+    { ctx.expect (host.clickModalButton ("Cancel"), "the export did not offer Cancel"); } });
     runSteps (ctx, steps, [&host, &ctx, &engine]
     {
         ctx.waitUntil ([&host] { return ! host.renderRunning(); }, 5000, [&host, &ctx, &engine]
