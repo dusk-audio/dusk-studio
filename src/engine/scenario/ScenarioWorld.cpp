@@ -2,6 +2,7 @@
 
 #include "ScenarioContext.h"
 #include "../AudioEngine.h"
+#include "../MidiAudition.h"
 #include "../../dsp/AuxLaneStrip.h"
 #include "../../dsp/ChannelStrip.h"
 #include "../../session/Session.h"
@@ -264,6 +265,12 @@ std::vector<std::string> ScenarioWorld::reset()
     // the next one must drive blocks itself with no hardware running.
     prepareOffline();
     engineRef.recomputePdc();
+
+    // A track takes no live notes until its audition gate has closed.
+    static constexpr int kQuietBlocks = 2 + (int) (midi::AuditionGate::kQuietSeconds * ScenarioContext::kSampleRate
+                                                   / ScenarioContext::kBlockSize);
+    engineRef.releaseAuditions();
+    ScenarioContext (sessionRef, engineRef, {}).pump (kQuietBlocks);
     return dirt;
 }
 } // namespace duskstudio::scenario
