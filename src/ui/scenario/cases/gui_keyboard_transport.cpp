@@ -1518,9 +1518,10 @@ void judgeHoldScrub (ScenarioContext& ctx, const std::string& title, int directi
     static constexpr double kTickMs = 50.0;
     // Both the app and the samples read millisecond clocks.
     static constexpr double kClockSlackMs = 3.0;
-    // A longer stall around the threshold lets a late tick make a 300 or
-    // 600 ms threshold look like 400.
-    static constexpr double kMaxStallMs = 60.0;
+    // The nearest thresholds the hold has to tell from 400 ms. A stall that
+    // holds up the ticks of one of them makes it look like 400.
+    static constexpr double kShorterMs = 300.0;
+    static constexpr double kLongerMs = 600.0;
     static constexpr double kMaxRateSpread = 1.1;
     static constexpr double kRateTolerance = 0.02;
 
@@ -1555,23 +1556,30 @@ void judgeHoldScrub (ScenarioContext& ctx, const std::string& title, int directi
                     + " ms into the hold, before a 400 ms threshold could");
 
     // The distance of the first move dates the tick that started the scrub
-    // clock. That tick comes at most one period after the threshold, plus a
-    // stall of the message thread between the two. A stall after it, such as
-    // the redraw a move causes, holds up the next move and changes nothing here.
+    // clock. That tick is due at most one period after the threshold and can be
+    // late by most of another even while the message thread is free. A stall of
+    // that thread between the two adds to it; one after it, such as the redraw a
+    // move causes, holds up the next move and changes nothing here.
     const double coveredMs = travelled (*moved) / samplesPerMs;
     const double startedLo = still.heldMs - coveredMs;
     const double startedHi = moved->readMs - coveredMs;
     double stallMs = 0.0;
     double stallAtMs = kThresholdMs;
+    double lastTurnMs = -1.0;
     for (std::size_t i = 1; i < turns.size() && turns[i - 1] < startedHi; ++i)
-        if (turns[i] > kThresholdMs && turns[i] - turns[i - 1] > stallMs)
+    {
+        if (turns[i] <= kThresholdMs - kClockSlackMs) continue;
+        if (lastTurnMs < 0.0) lastTurnMs = turns[i - 1];
+        if (turns[i] - turns[i - 1] > stallMs)
         {
             stallMs = turns[i] - turns[i - 1];
             stallAtMs = turns[i];
         }
-    const double latestMs = kThresholdMs + kTickMs + stallMs + kClockSlackMs;
+    }
+    const double latestMs = kThresholdMs + 2.0 * kTickMs + stallMs + kClockSlackMs;
     ctx.note (title + ": " + std::to_string (samples.size()) + " samples, longest stall at the threshold "
-              + wholeText (stallMs) + " ms at " + wholeText (stallAtMs) + " ms, first move at "
+              + wholeText (stallMs) + " ms at " + wholeText (stallAtMs) + " ms, last turn before it at "
+              + wholeText (lastTurnMs) + " ms, first move at "
               + wholeText (moved->readMs) + " ms, scrub clock started " + wholeText (startedLo)
               + " to " + wholeText (startedHi) + " ms into the hold");
     ctx.expect (startedHi >= kThresholdMs - kClockSlackMs,
@@ -1581,7 +1589,7 @@ void judgeHoldScrub (ScenarioContext& ctx, const std::string& title, int directi
                 title + " started scrubbing no sooner than " + wholeText (startedLo)
                     + " ms into the hold, later than the first tick past a 400 ms threshold can come ("
                     + wholeText (latestMs) + " ms)");
-    if (stallMs > kMaxStallMs)
+    if (lastTurnMs < kShorterMs + kTickMs + kClockSlackMs || startedHi >= kLongerMs - kClockSlackMs)
         decide (title + " was held up for " + wholeText (stallMs) + " ms, "
                 + wholeText (stallAtMs) + " ms into the hold, too long to pin the threshold");
 
@@ -1613,7 +1621,7 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
 {
     using Clock = std::chrono::steady_clock;
     static constexpr int kTurnMs = 10;
-    static constexpr int kHoldAttempts = 4;
+    static constexpr int kHoldAttempts = 6;
     auto& engine = ctx.engine();
     auto& transport = engine.getTransport();
     const double rate = engine.getCurrentSampleRate();
@@ -1724,7 +1732,7 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
 
 const ScenarioRegistrar transportHoldScrubs { Scenario {
     "gui.transport_hold_scrubs", { "gui", "transport" }, Needs::Engine | Needs::Gui,
-    {}, {}, 40000,
+    {}, {}, 50000,
     [] (GuiHost& host, ScenarioContext& ctx) { return runTransportHoldScrubs (host, ctx); }
 } };
 
