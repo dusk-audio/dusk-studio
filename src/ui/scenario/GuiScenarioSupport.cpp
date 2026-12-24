@@ -31,6 +31,27 @@ namespace duskstudio::scenario::gui
 {
 float notch (float n) { return n * wheel::profile().lineNotchDelta; }
 
+namespace
+{
+using Milliseconds = std::chrono::duration<double, std::milli>;
+
+// Runs `next` once the app has had `wait` to act in. One long frame or a panel being
+// made can hold the message thread for all of a wait, and what the next step looks at
+// has then had no turn, so a stretch without one counts kLongestTurn at most.
+void afterTurns (ScenarioContext& ctx, Milliseconds wait, std::function<void()> next)
+{
+    static constexpr Milliseconds kTurn { 20.0 };
+    static constexpr Milliseconds kLongestTurn { 50.0 };
+    const auto asked = std::chrono::steady_clock::now();
+    ctx.later ((int) std::ceil (std::min (wait, kTurn).count()), [&ctx, wait, asked, next = std::move (next)]() mutable
+    {
+        const auto left = wait - std::min<Milliseconds> (std::chrono::steady_clock::now() - asked, kLongestTurn);
+        if (left.count() <= 0.0) next();
+        else afterTurns (ctx, left, std::move (next));
+    });
+}
+} // namespace
+
 void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
                std::function<void()> onDone)
 {
@@ -65,7 +86,7 @@ void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
                 if (panelInputSeen())
                 {
                     if (runner != nullptr)
-                        ctx.later (delay, [runner, next] { (*runner) (next); });
+                        afterTurns (ctx, Milliseconds (delay), [runner, next] { (*runner) (next); });
                     return;
                 }
                 if (Clock::now() >= deadline)
@@ -127,7 +148,7 @@ void runSteps (ScenarioContext& ctx, std::shared_ptr<std::vector<Step>> steps,
         (*poll)();
     };
 
-    ctx.later (steps->empty() ? 0 : steps->front().delayMs, [runFrom] { (*runFrom) (0); });
+    afterTurns (ctx, Milliseconds (steps->empty() ? 0 : steps->front().delayMs), [runFrom] { (*runFrom) (0); });
 }
 
 std::optional<std::string> activePanelInputText (const std::string& panel)
