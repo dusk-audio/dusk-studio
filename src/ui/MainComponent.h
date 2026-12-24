@@ -5,7 +5,9 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 #include "EmbeddedModal.h"
 #include "DuskMenuBar.h"
 #include "DuskStudioLookAndFeel.h"
@@ -146,6 +148,11 @@ private:
     bool openAudioSettingsForCapture (const std::string& capturePath);
     void openBounceDialog();
     void openBounceStemsDialog();
+    // Renders the stems named after `base` once every existing file it would
+    // replace is in `replaceable` and realtime is chosen, asking for whichever
+    // is missing.
+    void bounceStems (const std::filesystem::path& base, std::vector<std::filesystem::path> replaceable,
+                      std::optional<bool> realtime);
     bool toggleFullScreen();
     // Hardware inserts print dry offline; when the session has any, ask
     // whether to bounce in realtime instead. launch receives the choice.

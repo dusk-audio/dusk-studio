@@ -647,7 +647,7 @@ std::int64_t BounceEngine::computeBounceLength (double sampleRate, double tail) 
 
 bool BounceEngine::start (const std::filesystem::path& outFile, double sr, int bs, double tail,
                           Mode mode, Format format, int mp3BitrateKbps, int wavBitDepth,
-                          bool realtimeCapture)
+                          bool realtimeCapture, std::optional<std::vector<StemDestination>> stems)
 {
     if (mode == Mode::MasteringChain)
         return startMasterExport (outFile, sr, bs, tail, format, mp3BitrateKbps, wavBitDepth);
@@ -663,7 +663,7 @@ bool BounceEngine::start (const std::filesystem::path& outFile, double sr, int b
     outputFile = std::move (path);
     if (mode == Mode::Stems)
     {
-        stemTargets = collectStemTargets (session, outputFile);
+        stemTargets = stems ? std::move (*stems) : collectStemTargets (session, outputFile);
         if (stemTargets.empty())
         {
             setError ("No tracks with content or armed for recording");

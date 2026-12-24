@@ -85,6 +85,7 @@
 #include "../foundation/Text.h"
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 
 namespace duskstudio
 {
@@ -5616,59 +5617,69 @@ void MainComponent::openBounceStemsDialog()
         if (! outFile.hasFileExtension ("wav"))
             outFile = outFile.withFileExtension ("wav");
 
-        // Preflight: the base WAV is never written for stems - the real
-        // targets are the derived stem files. Ask BounceEngine for the exact
-        // set it would write (tracks + bus / aux stems) and warn if any
-        // already exist.
-        juce::StringArray conflicts;
-        for (const auto& tgt : BounceEngine::collectStemTargets (session, outFile))
-            if (tgt.file.existsAsFile())
-                conflicts.add (tgt.file.getFileName());
+        bounceStems (toPath (outFile), {}, std::nullopt);
+    });
+}
 
-        const auto basePath = toPath (outFile);
-        auto launch = [this, basePath] (bool realtime)
-        {
-            auto panel = std::make_unique<BounceDialog> (engine, session,
-                                                           basePath,
-                                                           BounceEngine::Mode::Stems,
-                                                           BounceEngine::Format::Wav,
-                                                           320, 0.0, 24, realtime,
-                                                           [this, basePath]
-                                                           {
-                                                               for (const auto& stem : BounceEngine::collectStemTargets (session, basePath))
-                                                                   releaseMasteringMixFor (stem.file);
-                                                           });
-            panel->setSize (520, 200);
-            juce::Component::SafePointer<MainComponent> safeThis (this);
-            panel->onRequestClose = [safeThis, basePath]
-            {
-                if (safeThis == nullptr) return;
-                safeThis->bounceModal.close();
-                for (const auto& stem : BounceEngine::collectStemTargets (safeThis->session, basePath))
-                    safeThis->reloadMasteringMixAfterRender (stem.file);
-            };
-            bounceModal.show (*this, std::move (panel), {}, false, false);
-        };
+// The base WAV is never written for stems: the files are the ones BounceEngine
+// derives from it. A control surface can arm or rename a track while either
+// question is up and so change which files those are, so the set is read again
+// after each answer, and a file the user has not agreed to replace is asked
+// about. The render gets the set that was checked.
+void MainComponent::bounceStems (const std::filesystem::path& base,
+                                 std::vector<std::filesystem::path> replaceable,
+                                 std::optional<bool> realtime)
+{
+    const auto stems = BounceEngine::collectStemTargets (session, base);
+    std::vector<std::filesystem::path> existing;
+    std::string names;
+    for (const auto& stem : stems)
+    {
+        std::error_code ignored;
+        if (! std::filesystem::is_regular_file (stem.file, ignored)) continue;
+        existing.push_back (stem.file);
+        names += stem.file.filename().u8string() + "\n";
+    }
 
-        if (conflicts.isEmpty())
-        {
-            askBounceRealtime (launch);
-            return;
-        }
-
-        const auto msg = "These stem files already exist and will be overwritten:\n\n"
-                       + conflicts.joinIntoString ("\n")
-                       + "\n\nContinue?";
-        juce::Component::SafePointer<MainComponent> safe (this);
-        showDuskConfirm (*this, "Overwrite stems?", msg,
+    juce::Component::SafePointer<MainComponent> safe (this);
+    if (std::any_of (existing.begin(), existing.end(), [&replaceable] (const std::filesystem::path& file)
+        { return std::find (replaceable.begin(), replaceable.end(), file) == replaceable.end(); }))
+    {
+        alerts::confirm ("Overwrite stems?",
+                         "These stem files already exist and will be overwritten:\n\n" + names + "\nContinue?",
                          "Overwrite",
-                         [safe, launch]() mutable
+                         [safe, base, existing, realtime]
                          {
-                             if (safe.getComponent() != nullptr)
-                                 safe->askBounceRealtime (launch);
+                             if (safe != nullptr) safe->bounceStems (base, existing, realtime);
                          },
                          "Cancel", {}, /*destructive*/ true);
-    });
+        return;
+    }
+    if (! realtime)
+    {
+        askBounceRealtime ([this, base, replaceable] (bool chosen) { bounceStems (base, replaceable, chosen); });
+        return;
+    }
+
+    auto panel = std::make_unique<BounceDialog> (engine, session, base,
+                                                   BounceEngine::Mode::Stems,
+                                                   BounceEngine::Format::Wav,
+                                                   320, 0.0, 24, *realtime,
+                                                   [this, stems]
+                                                   {
+                                                       for (const auto& stem : stems)
+                                                           releaseMasteringMixFor (stem.file);
+                                                   },
+                                                   stems);
+    panel->setSize (520, 200);
+    panel->onRequestClose = [safe, stems]
+    {
+        if (safe == nullptr) return;
+        safe->bounceModal.close();
+        for (const auto& stem : stems)
+            safe->reloadMasteringMixAfterRender (stem.file);
+    };
+    bounceModal.show (*this, std::move (panel), {}, false, false);
 }
 
 // One undo step per imported file, so undoing a step from before it that puts

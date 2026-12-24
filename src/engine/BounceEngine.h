@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -142,9 +143,8 @@ public:
     // The stem files a Stems bounce against `base` would write, in render
     // order: tracks with content or armed, then buses any of those tracks
     // route into, then aux lanes any of them send to. Message thread: it reads
-    // the regions, names and automation lanes edits replace. start() takes the
-    // render's list from here and the UI's overwrite-conflict check does too,
-    // so the two can't drift.
+    // the regions, names and automation lanes edits replace. The UI asks about
+    // the existing files in this list and hands the same list to start().
     struct StemTarget
     {
         // Mix is never produced by collectStemTargets; the realtime
@@ -234,6 +234,9 @@ public:
     // external loop needs the device rolling. Renders at the device rate,
     // always WAV, at the user's live oversampling (it prints what you hear,
     // minus the monitoring click). The transport must be stopped to start.
+    //
+    // stems (Stems only): the files to write, as the user was asked about them.
+    // Left out, they are collected from the session here.
     bool start (const std::filesystem::path& outputFile,
                 double sampleRate = 0.0,
                 int blockSize = 1024,
@@ -242,7 +245,8 @@ public:
                 Format format = Format::Wav,
                 int mp3BitrateKbps = 320,
                 int wavBitDepth = 24,
-                bool realtimeCapture = false);
+                bool realtimeCapture = false,
+                std::optional<std::vector<StemDestination>> stems = std::nullopt);
 
     bool startMasterExport (const std::filesystem::path& outputPath,
                             double sampleRate, int blockSize, double tailSeconds,

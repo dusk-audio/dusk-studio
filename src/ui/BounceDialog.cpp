@@ -32,7 +32,8 @@ BounceDialog::BounceDialog (AudioEngine& e,
                               double sampleRate,
                               int bitDepth,
                               bool realtime,
-                              std::function<void()> beforeRender)
+                              std::function<void()> beforeRender,
+                              std::optional<std::vector<BounceEngine::StemDestination>> stems)
     : outputFile (f.u8string()),
       renderMode (mode),
       progressBar (progressValue)
@@ -110,7 +111,7 @@ BounceDialog::BounceDialog (AudioEngine& e,
     // complexity of marshalling callbacks back to a Component that might be
     // closing.
     const bool started = bounceEngine->start (f, sampleRate, 1024, 5.0, renderMode, format,
-                                             mp3BitrateKbps, bitDepth, realtime);
+                                             mp3BitrateKbps, bitDepth, realtime, std::move (stems));
     if (! started)
     {
         finished = true;
