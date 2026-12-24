@@ -139,6 +139,8 @@ void MasterBus::processTubeEq (float* left, float* right, int numSamples, bool e
     }
     if (runEq)
         updateEqParameters();
+    else if (osLatencySamples == 0)
+        return;
 
     for (int offset = 0; offset < numSamples; offset += eqMaxBlock)
     {
