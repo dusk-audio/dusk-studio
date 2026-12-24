@@ -362,6 +362,9 @@ canonical source.
 
 ### Fixed
 
+- **The piano roll could show an empty grid after recording.** With a take
+  recorded over the start of the region it showed, it could end up scrolled past
+  the new take on Stop. It keeps its place on the timeline.
 - **SFZ and SF2 samples could end early in a bounce.** An offline bounce, stem
   bounce or freeze can run faster than the disk delivers samples, and a note
   that got ahead of it lost its tail the first time its sample played. Offline

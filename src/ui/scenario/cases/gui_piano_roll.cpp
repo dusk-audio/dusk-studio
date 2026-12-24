@@ -1419,6 +1419,9 @@ std::optional<ScenarioResult> runPianoLiveRecordingPreview (GuiHost& host, Scena
         ctx.expect (host.pianoRowOnScreen (heldPitch, scratch) == 1, "the released note vanished before Stop");
         unchanged();
         engine.pressStop();
+        // The roll goes to the take in a later message. The key makes it look at
+        // the trimmed region first, as a frame drawn in between does.
+        ctx.expect (host.pressPeerKey ("G", 'g'), "the piano roll did not take G after Stop");
     }, [&engine, releasedProgress]
     {
         engine.serviceMidiRecording();

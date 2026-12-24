@@ -42,6 +42,7 @@ public:
     virtual void focusRegion (int region) = 0;
     virtual void followTrack (int track) = 0;
     virtual void followRegionEdits() = 0;
+    // Follows a yieldDragToRecordCommit() for the same commit, whose view it keeps.
     virtual void showCommittedRegion (int region = -1) = 0;
     virtual void showSwappedTake() = 0;
     virtual void yieldDragToRecordCommit() = 0;

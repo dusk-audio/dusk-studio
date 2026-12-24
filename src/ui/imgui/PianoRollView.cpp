@@ -122,6 +122,8 @@ public:
         popupRequested = Popup::none;
         cancelPopups = true;
         rememberRegion();
+        shownBeforeCommit = shown;
+        leftTickBeforeCommit = (double) shown.startTick + (double) scrollX / pixelsPerTick;
     }
 
     void followRegionEdits() override;
@@ -368,6 +370,10 @@ private:
     std::uint32_t seenRegionEdits = 0;
     int shownRegionCount = 0;
     RegionAnchor shown, leftForTake;
+    // The view when a record commit begins. The commit can trim the start of the
+    // region shown, and the roll may draw that before showCommittedRegion() runs.
+    RegionAnchor shownBeforeCommit;
+    double leftTickBeforeCommit = 0.0;
     std::vector<MidiNote> shownNotes;
     std::vector<MidiCc> shownCcs;
     std::int64_t shownTicks = 0;
@@ -1900,11 +1906,9 @@ void PianoRollViewImpl::showCommittedRegion (int committedIndex)
     if (trackIdx < 0 || trackIdx >= Session::kNumTracks) return;
     const auto count = (int) session.track (trackIdx).midiRegions.current().size();
     if (count == 0) return;
-    const auto left = shown;
-    const double absoluteLeftTick = (double) shown.startTick + (double) scrollX / pixelsPerTick;
     showRegion (committedIndex >= 0 && committedIndex < count ? committedIndex : count - 1);
-    scrollX = std::max (0, (int) std::round ((absoluteLeftTick - (double) shown.startTick) * pixelsPerTick));
-    leftForTake = left;
+    scrollX = std::max (0, (int) std::round ((leftTickBeforeCommit - (double) shown.startTick) * pixelsPerTick));
+    leftForTake = shownBeforeCommit;
 }
 
 void PianoRollViewImpl::stepRecordNoteOn (int noteNumber, int velocity, int channel)
