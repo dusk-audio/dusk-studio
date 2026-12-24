@@ -1278,11 +1278,14 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
         ctx.expect (registration->empty(), after + " took the engine off the audio device");
         ctx.expect (! engine.isProcessingSuspended(), after + " left the audio thread held out");
     };
-    const auto cleared = [&ctx, read, format] (const std::string& after)
+    // The audio thread clears them once the device or the DSP runs again.
+    const auto pushCleared = [read] (std::vector<Step>& into, const std::string& after, std::function<bool()> applies = {})
     {
-        const auto now = read();
-        ctx.expect (now.integrated <= -99.0f && now.truePeak <= -99.0f,
-                    after + " left the loudness readings at " + format (now));
+        into.push_back ({ 400, [] {}, [read, applies]
+        {
+            const auto now = read();
+            return (applies && ! applies()) || (now.integrated <= -99.0f && now.truePeak <= -99.0f);
+        }, after + " did not clear the loudness readings", {}, kSettleBoundMs });
     };
     // Plays a second and a half of the mix, then stops it and lets the meter
     // publish what it measured.
@@ -1335,7 +1338,7 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
         session.oversamplingFactor.store (originalFactor == 2 ? 1 : 2);
         engine.restartDspWhenIdle();
     } });
-    steps->push_back ({ 400, [cleared] { cleared ("changing Effect oversampling"); } });
+    pushCleared (*steps, "changing Effect oversampling");
 
     // A block size the device offers, if it offers another.
     measure (*steps);
@@ -1363,10 +1366,7 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
         if (! *resized)
             ctx.note ("the device did not take a block size of " + std::to_string (other) + ": " + error);
     } });
-    steps->push_back ({ 400, [cleared, resized]
-    {
-        if (*resized) cleared ("changing the block size");
-    } });
+    pushCleared (*steps, "changing the block size", [resized] { return *resized; });
 
     // So does opening another session.
     measure (*steps);
@@ -1375,7 +1375,7 @@ std::optional<ScenarioResult> runMasteringLoudnessSurvivesSave (GuiHost& host, S
         remember ("the copied mix");
         reopenSavedSession (host, folder / "session.json");
     } });
-    steps->push_back ({ 400, [cleared] { cleared ("opening another session"); } });
+    pushCleared (*steps, "opening another session");
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
 }

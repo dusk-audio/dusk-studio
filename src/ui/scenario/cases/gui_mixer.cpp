@@ -170,7 +170,14 @@ std::optional<ScenarioResult> runAutomation (GuiHost& host, ScenarioContext& ctx
         aux.mute.store (false, std::memory_order_relaxed);
     } });
     steps->push_back ({ 0, [strip] { strip->clickSolo(); } });
-    // The strips splice a pass on their first timer tick after the stop.
+    // Each strip splices its pass on its own timer after the stop.
+    const auto spliced = [&track, &bus, &master, &aux]
+    {
+        const auto written = [] (auto& lanes)
+        { return ! lanes[(std::size_t) AutomationParam::FaderDb].pointsConst().empty(); };
+        return written (track.automationLanes) && written (bus.automationLanes)
+            && written (master.automationLanes) && written (aux.automationLanes);
+    };
     steps->push_back ({ 400, [&engine] { engine.stop(); } });
     steps->push_back ({ 100, [&ctx, &params, &track, &bus, &master, &aux, lane, marks, roll]
     {
@@ -225,7 +232,7 @@ std::optional<ScenarioResult> runAutomation (GuiHost& host, ScenarioContext& ctx
         params.panTouched.store (true, std::memory_order_relaxed);
         params.pan.store (-0.8f, std::memory_order_relaxed);
         roll();
-    } });
+    }, spliced, "a strip did not record its WRITE pass after the stop", {}, kSettleBoundMs });
     steps->push_back ({ 250, [&params, strip]
     {
         params.faderTouched.store (false, std::memory_order_relaxed);
@@ -652,11 +659,10 @@ std::optional<ScenarioResult> runSettingsUiScale (GuiHost& host, ScenarioContext
     } });
     steps->push_back ({ 200, [&host, &ctx, windowHeld]
     {
-        ctx.expect (! host.audioSettingsOpen(), "settings did not close");
         ctx.expect (std::abs (host.uiScale() - appconfig::getUiScaleOverride()) < 0.001,
                     "closing Settings discarded the scale");
         windowHeld ("after Settings closed");
-    } });
+    }, [&host] { return ! host.audioSettingsOpen(); }, "settings did not close", {}, kSettleBoundMs });
     runSteps (ctx, steps, [&ctx] { ctx.complete (ctx.verdict()); });
     return std::nullopt;
    #endif
