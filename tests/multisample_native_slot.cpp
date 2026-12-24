@@ -221,7 +221,7 @@ TEST_CASE ("A sample that cannot be read in an offline render is counted", "[mul
 
 // A live note whose read fails after the last live block is not the render's to
 // report, and one the render plays itself still is.
-TEST_CASE ("A read that failed before a render is not counted by it", "[multisample][slot]")
+TEST_CASE ("A read that failed before a render is not counted by it", "[multisample][slot][ipc]")
 {
     const duskstudio::test::TempDirectory folder ("dusk-multisample-late-read");
 

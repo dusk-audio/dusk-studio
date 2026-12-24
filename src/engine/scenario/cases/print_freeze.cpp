@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -582,6 +583,20 @@ bool freezeNow (ScenarioContext& ctx, int track)
     return true;
 }
 
+// A junction on Windows, which any account may create, unlike a symbolic link.
+bool linkFolder (std::filesystem::path target, std::filesystem::path link)
+{
+   #if defined (_WIN32)
+    const auto command = L"mklink /J \"" + link.make_preferred().native() + L"\" \""
+                       + target.make_preferred().native() + L"\" >nul";
+    return _wsystem (command.c_str()) == 0;
+   #else
+    std::error_code error;
+    std::filesystem::create_directory_symlink (target, link, error);
+    return ! error;
+   #endif
+}
+
 // A session saved while a track was frozen names that render. Whatever is
 // frozen after it, session.json and a backup open onto the audio they were saved
 // with or onto the live track, and unfreezing deletes no file but the track's own.
@@ -675,23 +690,18 @@ ScenarioResult savedFreezeOutlivesLaterOnes (ScenarioContext& ctx)
     const auto freezeFolder = render.parent_path();
     const auto elsewhere = ctx.tempDir() / "another session's freezes";
     const auto aside = freezeFolder.parent_path() / "freeze-aside";
-    std::error_code moved, linked, ignored;
+    std::error_code moved, ignored;
     // Windows does not rename a folder with an open file in it.
     engine.getPlaybackEngine().stopPlayback();
     std::filesystem::copy (freezeFolder, elsewhere, std::filesystem::copy_options::recursive, moved);
     if (! moved) std::filesystem::rename (freezeFolder, aside, moved);
     if (! ctx.expect (! moved, "could not lay out another session's freeze folder")) return ctx.verdict();
-    std::filesystem::create_directory_symlink (elsewhere, freezeFolder, linked);
-    engine.unfreezeTrack (0);
-   #if defined (_WIN32)
-    // Windows lets only some accounts make a symbolic link.
-    if (linked) ctx.note ("no symbolic links for this account: a linked freeze folder was not tried");
-   #else
-    ctx.expect (! linked, "could not link the freeze folder to another session's");
-   #endif
-    if (! linked)
+    if (ctx.expect (linkFolder (elsewhere, freezeFolder), "could not link the freeze folder to another session's"))
+    {
+        engine.unfreezeTrack (0);
         ctx.expect (std::filesystem::exists (elsewhere / render.filename()),
                     "unfreezing deleted a render from the folder the freeze folder is a link to");
+    }
     if (std::filesystem::is_directory (aside, ignored))
     {
         std::filesystem::remove (freezeFolder, ignored);
