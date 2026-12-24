@@ -10,12 +10,27 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# to_front <pid>: a script's child stays behind the Finder, where it gets no
+# keys. "open" brings a running app to the front, but starts a second one while
+# the first has not registered yet.
+to_front() {
+    local i
+    for ((i = 0; i < 60; i++)); do
+        kill -0 "$1" 2>/dev/null || return 0
+        [[ "$(lsappinfo info -only pid "$(lsappinfo front)")" != *"=$1" ]] || return 0
+        [[ -z "$(lsappinfo find pid="$1")" ]] || open "${DUSK_REGRESS_APP%/Contents/MacOS/*}"
+        sleep 0.25
+    done
+    echo "warning: the app did not come to the front" >&2
+}
+
 # app_run <spec> <log> <seconds>: one run of the app in a private profile.
-# macOS has no timeout(1). The folder sits right under /tmp because a socket
-# path in it has to fit in a sockaddr_un.
+# macOS has no timeout(1). The folder sits right under /private/tmp because a
+# socket path in it has to fit in a sockaddr_un, and /tmp itself is a link, which
+# the SFZ library refuses.
 app_run() {
     local spec="$1" log="$2" seconds="$3" d pid rc=0 config
-    d="$(mktemp -d /tmp/dusk-gui.XXXXXX)" || return 1
+    d="$(mktemp -d /private/tmp/dusk-gui.XXXXXX)" || return 1
     config="$d/home/.config/Dusk Studio"
     mkdir -p "$d/config" "$d/runtime" "$d/music" "$d/tmp" "$config" && chmod 700 "$d/runtime" || return 1
     # The 1120-point layouts have to fit on the screen.
@@ -30,6 +45,7 @@ app_run() {
     pid=$!
     trap 'kill -9 "$pid" 2>/dev/null; rm -rf "$d"; exit 143' TERM INT
     SECONDS=0
+    [[ "$spec" != gui:* ]] || to_front "$pid"
     while kill -0 "$pid" 2>/dev/null && ((SECONDS < seconds)); do sleep 0.5; done
     if kill -0 "$pid" 2>/dev/null; then
         kill -9 "$pid" 2>/dev/null
