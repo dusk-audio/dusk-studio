@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -25,6 +26,7 @@
 #include <regex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -1492,10 +1494,12 @@ const ScenarioRegistrar shortcutsShortWindow { Scenario {
     [] (GuiHost& host, ScenarioContext& ctx) { return runShortcutsShortWindow (host, ctx); }
 } };
 
+// The playhead, read between the two times.
 struct HoldSample
 {
     double heldMs;
     std::int64_t playhead;
+    double readMs;
 };
 
 std::string wholeText (double value) { return std::to_string (std::llround (value)); }
@@ -1503,11 +1507,12 @@ std::string wholeText (double value) { return std::to_string (std::llround (valu
 // The scrub runs on a 20 Hz timer whose first tick past the threshold only
 // starts the clock; every later tick moves the playhead ten times the time
 // since the tick before, so a late tick moves it further instead of losing
-// time. The samples pin each move between two reads, and every judgement below
-// is drawn from those bounds rather than from when a step happened to run.
+// time. The samples, read on a thread of their own, pin each move between two
+// reads, and every judgement below is drawn from those bounds rather than from
+// when a step happened to run. `turns` are the times the message thread ran.
 void judgeHoldScrub (ScenarioContext& ctx, const std::string& title, int direction,
                      double samplesPerMs, const std::vector<HoldSample>& samples,
-                     std::string& undecided)
+                     const std::vector<double>& turns, std::string& undecided)
 {
     static constexpr double kThresholdMs = 400.0;
     static constexpr double kTickMs = 50.0;
@@ -1545,33 +1550,29 @@ void judgeHoldScrub (ScenarioContext& ctx, const std::string& title, int directi
                                        [end] (const HoldSample& s) { return s.playhead == end; });
 
     // A move is only possible once a tick has seen the threshold pass.
-    ctx.expect (moved->heldMs >= kThresholdMs - kClockSlackMs,
-                title + " moved the playhead " + wholeText (moved->heldMs)
+    ctx.expect (moved->readMs >= kThresholdMs - kClockSlackMs,
+                title + " moved the playhead " + wholeText (moved->readMs)
                     + " ms into the hold, before a 400 ms threshold could");
 
     // The distance of the first move dates the tick that started the scrub
     // clock. That tick comes at most one period after the threshold, plus a
-    // stall of the message thread between the threshold and the first move,
-    // which holds up the samples too and shows as a gap between them.
-    double stallMs = 0.0;
-    double stallAtMs = moved->heldMs;
-    for (auto s = moved; s != samples.begin(); --s)
-    {
-        const double gap = s->heldMs - (s - 1)->heldMs;
-        if (gap > stallMs)
-        {
-            stallMs = gap;
-            stallAtMs = s->heldMs;
-        }
-        if ((s - 1)->heldMs < kThresholdMs) break;
-    }
+    // stall of the message thread between the two. A stall after it, such as
+    // the redraw a move causes, holds up the next move and changes nothing here.
     const double coveredMs = travelled (*moved) / samplesPerMs;
     const double startedLo = still.heldMs - coveredMs;
-    const double startedHi = moved->heldMs - coveredMs;
+    const double startedHi = moved->readMs - coveredMs;
+    double stallMs = 0.0;
+    double stallAtMs = kThresholdMs;
+    for (std::size_t i = 1; i < turns.size() && turns[i - 1] < startedHi; ++i)
+        if (turns[i] > kThresholdMs && turns[i] - turns[i - 1] > stallMs)
+        {
+            stallMs = turns[i] - turns[i - 1];
+            stallAtMs = turns[i];
+        }
     const double latestMs = kThresholdMs + kTickMs + stallMs + kClockSlackMs;
-    ctx.note (title + ": " + std::to_string (samples.size()) + " samples, longest gap near the threshold "
+    ctx.note (title + ": " + std::to_string (samples.size()) + " samples, longest stall at the threshold "
               + wholeText (stallMs) + " ms at " + wholeText (stallAtMs) + " ms, first move at "
-              + wholeText (moved->heldMs) + " ms, scrub clock started " + wholeText (startedLo)
+              + wholeText (moved->readMs) + " ms, scrub clock started " + wholeText (startedLo)
               + " to " + wholeText (startedHi) + " ms into the hold");
     ctx.expect (startedHi >= kThresholdMs - kClockSlackMs,
                 title + " started scrubbing by " + wholeText (startedHi)
@@ -1581,10 +1582,10 @@ void judgeHoldScrub (ScenarioContext& ctx, const std::string& title, int directi
                     + " ms into the hold, later than the first tick past a 400 ms threshold can come ("
                     + wholeText (latestMs) + " ms)");
     if (stallMs > kMaxStallMs)
-        decide (title + " went " + wholeText (stallMs) + " ms without a sample, "
+        decide (title + " was held up for " + wholeText (stallMs) + " ms, "
                 + wholeText (stallAtMs) + " ms into the hold, too long to pin the threshold");
 
-    const double shortestMs = settled == moved ? 0.0 : (settled - 1)->heldMs - moved->heldMs;
+    const double shortestMs = settled == moved ? 0.0 : (settled - 1)->heldMs - moved->readMs;
     if (shortestMs <= 0.0)
     {
         decide (title + " made its whole scrub between two samples, too few to time it");
@@ -1592,7 +1593,7 @@ void judgeHoldScrub (ScenarioContext& ctx, const std::string& title, int directi
     }
     // As a multiple of 10x, over the span from the first move to the last.
     const double distance = travelled (*settled) - travelled (*moved);
-    const double slowest = distance / ((settled->heldMs - still.heldMs) * samplesPerMs);
+    const double slowest = distance / ((settled->readMs - still.heldMs) * samplesPerMs);
     const double fastest = distance / (shortestMs * samplesPerMs);
     ctx.note (title + " scrubbed at " + std::to_string (10.0 * slowest) + " to "
               + std::to_string (10.0 * fastest) + " times real time");
@@ -1611,7 +1612,7 @@ void judgeHoldScrub (ScenarioContext& ctx, const std::string& title, int directi
 std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioContext& ctx)
 {
     using Clock = std::chrono::steady_clock;
-    static constexpr int kSampleMs = 10;
+    static constexpr int kTurnMs = 10;
     static constexpr int kHoldAttempts = 4;
     auto& engine = ctx.engine();
     auto& transport = engine.getTransport();
@@ -1633,9 +1634,29 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
 
     struct Hold
     {
+        ~Hold() { stopSampling(); }
+
+        double heldMs() const
+        { return std::chrono::duration<double, std::milli> (Clock::now() - pressed).count(); }
+
+        void sample (const Transport& transport)
+        {
+            const auto before = heldMs();
+            const auto playhead = transport.getPlayhead();
+            samples.push_back ({ before, playhead, heldMs() });
+        }
+
+        void stopSampling()
+        {
+            released.store (true);
+            if (sampler.joinable()) sampler.join();
+        }
+
         Clock::time_point pressed;
-        bool released = false;
+        std::atomic<bool> released { false };
         std::vector<HoldSample> samples;
+        std::vector<double> turns;
+        std::thread sampler;
     };
     // Rewind, then Fast forward, each again when a stall left its hold undecided.
     auto runHold = std::make_shared<std::function<void (bool, int)>>();
@@ -1646,31 +1667,34 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
         auto undecided = std::make_shared<std::string>();
         auto steps = std::make_shared<std::vector<Step>>();
         auto state = std::make_shared<Hold>();
-        const auto sample = [&transport, state]
-        {
-            const double heldMs = std::chrono::duration<double, std::milli> (Clock::now() - state->pressed).count();
-            state->samples.push_back ({ heldMs, transport.getPlayhead() });
-        };
         auto poll = std::make_shared<std::function<void()>>();
         std::weak_ptr<std::function<void()>> weakPoll = poll;
-        *poll = [&ctx, state, sample, weakPoll]
+        *poll = [&ctx, state, weakPoll]
         {
-            if (state->released) return;
-            sample();
+            if (state->released.load()) return;
+            state->turns.push_back (state->heldMs());
             if (auto self = weakPoll.lock())
-                ctx.later (kSampleMs, [self] { (*self)(); });
+                ctx.later (kTurnMs, [self] { (*self)(); });
         };
         steps->push_back ({ 200, [&host, &ctx, &transport, start, title, state, poll]
         {
             transport.setPlayhead (start);
             state->pressed = Clock::now();
+            state->sampler = std::thread ([&transport, hold = state.get()]
+            {
+                while (! hold->released.load())
+                {
+                    hold->sample (transport);
+                    std::this_thread::sleep_for (std::chrono::milliseconds (1));
+                }
+            });
             (*poll)();
             ctx.expect (host.pressTitledControl (title, true), title + " did not take a press");
         } });
-        steps->push_back ({ 2400, [&host, &ctx, &transport, title, state, sample]
+        steps->push_back ({ 2400, [&host, &ctx, &transport, title, state]
         {
-            sample();
-            state->released = true;
+            state->stopSampling();
+            state->sample (transport);
             ctx.expect (host.pressTitledControl (title, false), title + " did not take a release");
             ctx.expect (transport.getPlayhead() == state->samples.back().playhead,
                         title + " jumped on the release that ended the scrub");
@@ -1680,7 +1704,7 @@ std::optional<ScenarioResult> runTransportHoldScrubs (GuiHost& host, ScenarioCon
             ctx.expect (transport.getPlayhead() == state->samples.back().playhead,
                         title + " moved the playhead after the release that ended the scrub");
             ctx.expect (transport.isStopped(), title + " scrubbing started the transport");
-            judgeHoldScrub (ctx, title, forward ? 1 : -1, 10.0 * rate / 1000.0, state->samples, *undecided);
+            judgeHoldScrub (ctx, title, forward ? 1 : -1, 10.0 * rate / 1000.0, state->samples, state->turns, *undecided);
         } });
         runSteps (ctx, steps, [&ctx, self = weakHold.lock(), forward, attempt, undecided]
         {
